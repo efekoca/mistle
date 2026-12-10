@@ -1,0 +1,10 @@
+/target
+/dist
+/build
+.DS_Store
+*.metallib
+
+# Swift (Home app)
+.build/
+.swiftpm/
+xcuserdata/
