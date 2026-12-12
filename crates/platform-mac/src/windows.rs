@@ -2,7 +2,6 @@
 //! for pausing a screen. While the mouse button is down on a window, only that window is followed,
 //! at display rate, since it may be dragged. Needs no permission.
 
-use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::Ordering::Relaxed;
@@ -13,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::stats::COUNTERS;
 use block2::RcBlock;
+use effects_core::screens::{Area, Signals, Snapshot};
 use effects_core::{Rect, Window};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
@@ -24,54 +24,6 @@ use objc2_core_graphics::{
     CGWindowListCreate, CGWindowListCreateDescriptionFromArray, CGWindowListOption,
     kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
-
-/// The latest poll's app windows (layer 0).
-#[derive(Default)]
-pub(crate) struct Snapshot {
-    /// On screen, front to back, in global coordinates with the origin at the top-left of the
-    /// main screen.
-    pub windows: Vec<Window>,
-    /// Off screen but not closed: hidden, on another Space, or minimised unless Accessibility
-    /// says so.
-    pub held: Vec<u32>,
-    /// Lately found minimised through Accessibility: their piles spill.
-    pub minimised: Vec<u32>,
-    /// Recent readings of the window under a press, oldest first: frames may come too far apart
-    /// to tell a throw.
-    pub trail: VecDeque<Window>,
-}
-
-/// Readings kept in the trail; a quarter second at the press interval.
-const TRAIL: usize = 16;
-
-impl Snapshot {
-    /// The windows on the screen at `frame`, in its coordinates, and the ids of those waiting off
-    /// it: held, or open but elsewhere, so that their piles wait instead of dropping as if closed.
-    pub fn on(&self, frame: &Rect) -> (Vec<Window>, Vec<u32>) {
-        let (here, elsewhere): (Vec<&Window>, Vec<&Window>) =
-            self.windows.iter().partition(|w| w.frame.intersects(frame));
-        let windows = here
-            .into_iter()
-            .map(|w| Window {
-                frame: w.frame.relative_to(frame),
-                ..*w
-            })
-            .collect();
-        let held = self
-            .held
-            .iter()
-            .copied()
-            .chain(elsewhere.iter().map(|w| w.id));
-        (windows, held.collect())
-    }
-
-    fn note(&mut self, reading: Window) {
-        if self.trail.len() == TRAIL {
-            self.trail.pop_front();
-        }
-        self.trail.push_back(reading);
-    }
-}
 
 pub(crate) type Windows = Arc<Mutex<Snapshot>>;
 
@@ -210,38 +162,19 @@ impl Departures {
 /// How long a minimised window stays in the snapshot for each screen to spill its pile.
 const MINIMISED_FOR: Duration = Duration::from_secs(2);
 
-/// A screen in window list coordinates, and the height of its menu bar.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Area {
-    pub frame: Rect,
-    pub menu_bar: f64,
-}
-
-impl Area {
-    /// A screen from its frame and visible frame in AppKit's coordinates, which grow upward from
-    /// the bottom of the main screen, `main_height` tall.
-    pub fn new(frame: CGRect, visible: CGRect, main_height: f64) -> Self {
-        let top = frame.origin.y + frame.size.height;
-        Self {
-            frame: Rect::new(
-                frame.origin.x,
-                main_height - top,
-                frame.size.width,
-                frame.size.height,
-            ),
-            menu_bar: top - (visible.origin.y + visible.size.height),
-        }
+/// A screen from its frame and visible frame in AppKit's coordinates, which grow upward from
+/// the bottom of the main screen, `main_height` tall.
+pub(crate) fn area(frame: CGRect, visible: CGRect, main_height: f64) -> Area {
+    let top = frame.origin.y + frame.size.height;
+    Area {
+        frame: Rect::new(
+            frame.origin.x,
+            main_height - top,
+            frame.size.width,
+            frame.size.height,
+        ),
+        menu_bar: top - (visible.origin.y + visible.size.height),
     }
-}
-
-/// What one poll saw on a screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Signals {
-    /// An app window spans the screen from the menu bar's bottom edge to the screen's, as a
-    /// full-screen window does. A maximised window stops at the Dock.
-    pub covered: bool,
-    /// Mission Control or Show Desktop is up.
-    pub overview: bool,
 }
 
 struct Listed {
@@ -693,6 +626,7 @@ fn parse(dict: &CFDictionary<CFString, CFType>) -> Option<Listed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use effects_core::screens::TRAIL;
     use objc2_core_foundation::{CGPoint, CGSize};
 
     #[test]
@@ -778,23 +712,6 @@ mod tests {
         // Hidden rather than minimised: given up after a while.
         assert_eq!(settle(&[2, 4], 2.5, true), (vec![], vec![]));
         assert!(departures.0.is_empty());
-    }
-
-    #[test]
-    fn windows_off_a_screen_wait_there_rather_than_close() {
-        let at = |id, x| Window {
-            id,
-            frame: Rect::new(x, 0.0, 400.0, 300.0),
-            seen: 0.0,
-        };
-        let snapshot = Snapshot {
-            windows: vec![at(1, 100.0), at(2, 2000.0)],
-            held: vec![3],
-            ..Snapshot::default()
-        };
-        let (windows, held) = snapshot.on(&Rect::new(1512.0, 0.0, 1512.0, 982.0));
-        let here: Vec<_> = windows.iter().map(|w| (w.id, w.frame.x)).collect();
-        assert_eq!((here, held), (vec![(2, 488.0)], vec![3, 1]));
     }
 
     const AREA: Area = Area {
@@ -969,13 +886,13 @@ mod tests {
         let rect = |x, y, w, h| CGRect::new(CGPoint::new(x, y), CGSize::new(w, h));
         let main = rect(0.0, 0.0, 1512.0, 982.0);
         [
-            Area::new(main, rect(0.0, 0.0, 1512.0, 949.0), 982.0),
-            Area::new(
+            area(main, rect(0.0, 0.0, 1512.0, 949.0), 982.0),
+            area(
                 rect(1512.0, -98.0, 1920.0, 1080.0),
                 rect(1512.0, -98.0, 1920.0, 1055.0),
                 982.0,
             ),
-            Area::new(
+            area(
                 rect(0.0, 982.0, 1920.0, 1080.0),
                 rect(0.0, 982.0, 1920.0, 1080.0),
                 982.0,

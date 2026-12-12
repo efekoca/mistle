@@ -2,15 +2,15 @@
 //! `target/stills/<name>.bmp`, composited over a dark backdrop the way the compositor blends.
 
 use effects_core::objects::{Ball, Desk, Saved};
+use effects_core::screens::Snapshot;
 use effects_core::{DEFAULT_WIND, DENSITIES, Rect, WINDS, Window};
+use effects_render::piles::Ledger;
 use effects_render::{DOCK, Params, Snow};
 use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
 
 use crate::overlay::Target;
-use crate::piles::Ledger;
 use crate::snow::Scene;
-use crate::windows::Snapshot;
 
 const WIDTH: f32 = 800.0;
 const HEIGHT: f32 = 500.0;
@@ -1210,7 +1210,7 @@ fn two_screens(frames: usize, windows: impl Fn(usize) -> Vec<Window>, share: boo
             done.commit();
             done.waitUntilCompleted();
             if share {
-                ledger.after(i, &snow, scene, frame as f64 / 30.0);
+                ledger.after(i, &snow, scene.piles(), frame as f64 / 30.0);
             }
         }
     }

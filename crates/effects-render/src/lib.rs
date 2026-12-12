@@ -3,6 +3,8 @@
 
 use std::collections::VecDeque;
 
+pub mod piles;
+
 use bytemuck::{Pod, Zeroable};
 use effects_core::objects::{BALLS, Ball};
 use effects_core::{DEFAULT_WIND, Density, Rect, WINDS, Wind, Window};
@@ -213,6 +215,17 @@ pub struct Params {
 /// The area in square points of `units` of scooped pile height, as the shader counts it.
 pub fn scooped_area(units: u32) -> f64 {
     f64::from(units) / FIXED * f64::from(COL_W)
+}
+
+/// Translucent pixels (alpha 1..=254) in a run of 8-bit 4-channel pixels with alpha last, and how
+/// many of them have a colour byte above alpha.
+pub fn premultiplied_check(pixels: &[u8]) -> (u64, u64) {
+    let (mut translucent, mut over) = (0, 0);
+    for px in pixels.chunks_exact(4).filter(|px| px[3] > 0 && px[3] < 255) {
+        translucent += 1;
+        over += u64::from(px[0].max(px[1]).max(px[2]) > px[3]);
+    }
+    (translucent, over)
 }
 
 /// A window's pile as one screen keeps it: the window, its slot, and when it last caught snow
@@ -1782,5 +1795,22 @@ mod tests {
         let rust = offsets!(Surface: x0, y, width, order, vel, shed, debris, shift, had);
         assert_eq!(members, rust);
         assert_eq!(wgsl_layout("Particle").1 as usize, PARTICLE_BYTES);
+    }
+
+    #[test]
+    fn premultiplied_check_counts_translucent_and_over_alpha_pixels() {
+        let pixels = [
+            0, 0, 0, 0, // transparent
+            10, 0, 0, 0, // transparent with colour, not translucent
+            255, 255, 255, 255, // opaque
+            100, 128, 50, 128, // translucent, valid
+            129, 0, 0, 128, // channel 0 over alpha
+            0, 200, 0, 128, // channel 1 over alpha
+            0, 0, 254, 253, // channel 2 over alpha
+            1, 1, 1, 1, // boundary alpha 1, valid
+            254, 254, 254, 254, // boundary alpha 254, valid
+        ];
+        assert_eq!(premultiplied_check(&pixels), (6, 3));
+        assert_eq!(premultiplied_check(&[]), (0, 0));
     }
 }

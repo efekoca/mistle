@@ -2,7 +2,7 @@
 //! Coordinates are a screen's points, origin top-left, y down; the floor is the screen's bottom edge.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -442,6 +442,63 @@ impl Desk {
     }
 }
 
+/// Every screen's objects, by screen key; screens not seen yet keep theirs in `kept`.
+#[derive(Default)]
+pub struct Desks {
+    path: Option<PathBuf>,
+    kept: Objects,
+    desks: Vec<(String, Desk)>,
+}
+
+impl Desks {
+    /// Loads the objects kept in `objects.json` beside the settings at `path`; without a path there
+    /// are none and nothing is saved.
+    pub fn load(path: Option<PathBuf>) -> Self {
+        let path = path.map(|p| p.with_file_name("objects.json"));
+        let kept = path.as_deref().map(Objects::load).unwrap_or_default();
+        Self {
+            path,
+            kept,
+            desks: Vec::new(),
+        }
+    }
+
+    /// Runs `f` on the desk of screen `key`, which is `size` points.
+    pub fn desk<T>(&mut self, key: &str, size: [f64; 2], f: impl FnOnce(&mut Desk) -> T) -> T {
+        let i = match self.desks.iter().position(|(k, _)| k == key) {
+            Some(i) => i,
+            None => {
+                let kept = self.kept.screens.remove(key).unwrap_or_default();
+                let desk = Desk::new(size[0], size[1], &kept);
+                self.desks.push((key.to_owned(), desk));
+                self.desks.len() - 1
+            }
+        };
+        let desk = &mut self.desks[i].1;
+        desk.fit(size[0], size[1]);
+        f(desk)
+    }
+
+    /// What to write: kept objects merged with every live desk's saved ones, empty screens dropped.
+    pub fn to_save(&self) -> Option<(PathBuf, Objects)> {
+        let path = self.path.clone()?;
+        let mut objects = self.kept.clone();
+        for (key, desk) in &self.desks {
+            objects.screens.insert(key.clone(), desk.saved());
+        }
+        objects.screens.retain(|_, saved| !saved.is_empty());
+        Some((path, objects))
+    }
+
+    /// Takes every object off every screen.
+    pub fn clear(&mut self) {
+        self.kept = Objects::default();
+        for (_, desk) in &mut self.desks {
+            desk.clear();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,5 +750,89 @@ mod tests {
         let desk = Desk::new(800.0, 500.0, &saved);
         assert_eq!(desk.saved()[0].radii.len(), STACK);
         assert!(desk.balls().count() <= BALLS);
+    }
+
+    #[test]
+    fn kept_objects_for_an_unseen_screen_are_restored_when_first_seen() {
+        let dir = std::env::temp_dir().join(format!("dw-desks-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kept_saved = vec![Saved {
+            x: 200.0,
+            radii: vec![20.0],
+        }];
+        let mut objects = Objects::default();
+        objects.screens.insert("unseen".into(), kept_saved.clone());
+        objects.save(&dir.join("objects.json")).unwrap();
+
+        let mut desks = Desks::load(Some(dir.join("settings.json")));
+        assert_eq!(
+            desks.desk("unseen", [800.0, 500.0], |d| d.saved()),
+            kept_saved
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn to_save_merges_kept_and_live_screens_and_drops_empty_ones() {
+        let dir = std::env::temp_dir().join(format!("dw-desks-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ball = vec![Saved {
+            x: 200.0,
+            radii: vec![20.0],
+        }];
+        let mut objects = Objects::default();
+        objects.screens.insert("unseen".into(), ball.clone());
+        objects.screens.insert("emptied".into(), ball.clone());
+        objects.save(&dir.join("objects.json")).unwrap();
+
+        let mut desks = Desks::load(Some(dir.join("settings.json")));
+        desks.desk("emptied", [800.0, 500.0], |d| d.clear());
+        desks.desk("live", [800.0, 500.0], |d| d.add(150.0));
+        desks.desk("never_had", [800.0, 500.0], |_| ());
+
+        let (path, saved) = desks.to_save().unwrap();
+        assert_eq!(path, dir.join("objects.json"));
+        assert_eq!(saved.screens.get("unseen"), Some(&ball));
+        assert_eq!(
+            saved.screens.get("live"),
+            Some(&vec![Saved {
+                x: 150.0,
+                radii: vec![NEW_RADIUS],
+            }])
+        );
+        assert!(!saved.screens.contains_key("emptied"));
+        assert!(!saved.screens.contains_key("never_had"));
+
+        assert_eq!(Desks::default().to_save(), None);
+        assert_eq!(Desks::load(None).to_save(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clear_empties_kept_and_live_desks() {
+        let dir = std::env::temp_dir().join(format!("dw-desks-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut objects = Objects::default();
+        objects.screens.insert(
+            "unseen".into(),
+            vec![Saved {
+                x: 200.0,
+                radii: vec![20.0],
+            }],
+        );
+        objects.save(&dir.join("objects.json")).unwrap();
+
+        let mut desks = Desks::load(Some(dir.join("settings.json")));
+        desks.desk("live", [800.0, 500.0], |d| d.add(100.0));
+        desks.clear();
+
+        assert!(desks.to_save().unwrap().1.screens.is_empty());
+        assert!(desks.desk("live", [800.0, 500.0], |d| d.saved()).is_empty());
+        assert!(
+            desks
+                .desk("unseen", [800.0, 500.0], |d| d.saved())
+                .is_empty()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

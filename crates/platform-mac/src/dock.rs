@@ -10,11 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
-use effects_core::Rect;
-
-use crate::Slot;
-use crate::windows::Area;
 use dispatch2::{DispatchQueue, DispatchTime};
+use effects_core::Rect;
+use effects_core::screens::{Area, Slot};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, MainThreadMarker};

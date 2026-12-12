@@ -8,7 +8,6 @@ mod ipc;
 mod menu;
 mod overlay;
 mod pause;
-mod piles;
 mod render;
 mod snow;
 pub mod stats;
@@ -25,6 +24,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
+use effects_core::screens::{Area, Placement, Slot, unchanged};
 use effects_core::{DENSITIES, Settings, WINDS};
 use effects_render::Snow;
 use objc2::rc::Retained;
@@ -149,42 +149,10 @@ struct Rig {
 
 /// Every screen's overlay, in the order of `NSScreen::screens`.
 struct Overlays {
-    areas: Vec<windows::Area>,
+    areas: Vec<Area>,
     docks: Vec<Slot<dock::Dock>>,
     paused: Vec<Slot<pause::Screen>>,
     links: Vec<Slot<render::Link>>,
-}
-
-/// A screen's piece of an overlay after the screens change: kept from the old screen at an index,
-/// when that screen is unchanged, or new.
-pub(crate) enum Slot<T> {
-    Kept(usize),
-    New(T),
-}
-
-impl<T> Slot<T> {
-    /// The pieces in the order of `slots`, kept ones taken from `old`; and the old ones left over.
-    pub fn assemble(old: Vec<T>, slots: Vec<Self>) -> (Vec<T>, Vec<T>) {
-        let mut old: Vec<Option<T>> = old.into_iter().map(Some).collect();
-        let pieces = slots
-            .into_iter()
-            .map(|slot| match slot {
-                Slot::Kept(i) => old[i].take().expect("each old piece kept once"),
-                Slot::New(piece) => piece,
-            })
-            .collect();
-        (pieces, old.into_iter().flatten().collect())
-    }
-}
-
-/// A screen's display, frame and scale.
-type Placement = (u32, [f64; 4], f64);
-
-/// For each screen of `now`, the screen of `before` it is unchanged from, if any.
-fn unchanged(before: &[Placement], now: &[Placement]) -> Vec<Option<usize>> {
-    now.iter()
-        .map(|screen| before.iter().position(|b| b == screen))
-        .collect()
 }
 
 pub(crate) fn display(screen: &NSScreen) -> u32 {
@@ -220,12 +188,12 @@ fn arrangement(mtm: MainThreadMarker) -> Vec<Placement> {
 }
 
 /// Each screen in window list coordinates, with its menu bar.
-fn areas(mtm: MainThreadMarker) -> Vec<windows::Area> {
+fn areas(mtm: MainThreadMarker) -> Vec<Area> {
     let screens = NSScreen::screens(mtm);
     let main_height = screens.firstObject().map_or(0.0, |s| s.frame().size.height);
     screens
         .iter()
-        .map(|screen| windows::Area::new(screen.frame(), screen.visibleFrame(), main_height))
+        .map(|screen| windows::area(screen.frame(), screen.visibleFrame(), main_height))
         .collect()
 }
 
@@ -348,38 +316,5 @@ fn follow_screens(
             None,
             &block,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_unchanged_screens_keep_their_overlays() {
-        let built_in = (1, [0.0, 0.0, 1512.0, 982.0], 2.0);
-        let external = (2, [1512.0, 0.0, 2560.0, 1440.0], 1.0);
-        let both = [built_in, external];
-        // Plugged in, then unplugged: the built-in screen stays.
-        assert_eq!(unchanged(&[built_in], &both), [Some(0), None]);
-        assert_eq!(unchanged(&both, &[built_in]), [Some(0)]);
-        // Listed in another order.
-        assert_eq!(unchanged(&both, &[external, built_in]), [Some(1), Some(0)]);
-        // Rescaled, moved, or another display in the same place.
-        for other in [
-            (2, external.1, 2.0),
-            (2, [-2560.0, 0.0, 2560.0, 1440.0], 1.0),
-            (3, external.1, 1.0),
-        ] {
-            assert_eq!(unchanged(&both, &[built_in, other]), [Some(0), None]);
-        }
-    }
-
-    #[test]
-    fn kept_pieces_come_from_the_old_screens_and_the_rest_are_left_over() {
-        let slots = vec![Slot::Kept(2), Slot::New("d"), Slot::Kept(0)];
-        let (pieces, left) = Slot::assemble(vec!["a", "b", "c"], slots);
-        assert_eq!(pieces, ["c", "d", "a"]);
-        assert_eq!(left, ["b"]);
     }
 }

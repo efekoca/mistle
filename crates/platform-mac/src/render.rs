@@ -11,8 +11,10 @@ use std::time::Duration;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 
+use effects_core::screens::Slot;
 use effects_core::{DENSITIES, Rect, WINDS, Window};
 use effects_render::Snow;
+use effects_render::piles::Ledger;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
@@ -22,14 +24,12 @@ use objc2_foundation::{NSObject, NSRunLoop, NSRunLoopCommonModes};
 use objc2_metal::MTLCommandQueue;
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink};
 
-use crate::Slot;
 use crate::control::{CLEAN, DENSITY, WIND};
 
 /// Mirrors the system's Reduce Motion setting; the main thread keeps it current.
 pub(crate) static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 use crate::overlay::Target;
-use crate::piles::Ledger;
-use crate::snow::Scene;
+use crate::snow::{Buffer, Scene};
 use crate::stats::{CHECK_SURFACE, COUNTERS, SURFACE_CHECK, name_thread};
 use crate::windows::Windows;
 
@@ -182,7 +182,7 @@ impl Ticker {
             s.scene.render(&s.queue, texture, &params, &copies);
             if shared {
                 let now = CACurrentMediaTime();
-                LEDGER.with(|l| l.borrow_mut().after(screen, &snow, &s.scene, now));
+                LEDGER.with(|l| l.borrow_mut().after(screen, &snow, s.scene.piles(), now));
             }
         });
         if !drawn {
@@ -236,7 +236,7 @@ pub(crate) type Link = (Retained<CADisplayLink>, Retained<Ticker>);
 thread_local! {
     /// The render thread's display links, one per screen.
     static LINKS: RefCell<Vec<Link>> = const { RefCell::new(Vec::new()) };
-    static LEDGER: RefCell<Ledger> = RefCell::new(Ledger::default());
+    static LEDGER: RefCell<Ledger<Buffer>> = RefCell::new(Ledger::default());
 }
 
 /// Runs `links` on the render thread from now on, for the screens at `frames`; links kept from

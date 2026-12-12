@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use effects_core::Rect;
-use effects_core::objects::{Desk, Objects};
+use effects_core::objects::{Desk, Desks};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSColor, NSEvent, NSPanel, NSScreen, NSView};
@@ -18,63 +18,31 @@ use objc2_quartz_core::CACurrentMediaTime;
 
 use crate::overlay;
 
-/// Every screen's objects, by screen key; screens not seen yet keep theirs in `kept`.
-struct Desks {
-    path: Option<PathBuf>,
-    kept: Objects,
-    desks: Vec<(String, Desk)>,
-}
-
 static DESKS: Mutex<Option<Desks>> = Mutex::new(None);
 
 /// Loads the objects kept in `objects.json` beside the settings at `path`; without a path there
 /// are none and nothing is saved.
 pub(crate) fn load(path: Option<PathBuf>) {
-    let path = path.map(|p| p.with_file_name("objects.json"));
-    let kept = path.as_deref().map(Objects::load).unwrap_or_default();
-    *DESKS.lock().unwrap() = Some(Desks {
-        path,
-        kept,
-        desks: Vec::new(),
-    });
+    *DESKS.lock().unwrap() = Some(Desks::load(path));
 }
 
 /// Runs `f` on the desk of screen `key`, which is `size` points.
 pub(crate) fn desk<T>(key: &str, size: [f64; 2], f: impl FnOnce(&mut Desk) -> T) -> T {
-    let mut desks = DESKS.lock().unwrap();
-    let desks = desks.get_or_insert_with(|| Desks {
-        path: None,
-        kept: Objects::default(),
-        desks: Vec::new(),
-    });
-    let i = match desks.desks.iter().position(|(k, _)| k == key) {
-        Some(i) => i,
-        None => {
-            let kept = desks.kept.screens.remove(key).unwrap_or_default();
-            let desk = Desk::new(size[0], size[1], &kept);
-            desks.desks.push((key.to_owned(), desk));
-            desks.desks.len() - 1
-        }
-    };
-    let desk = &mut desks.desks[i].1;
-    desk.fit(size[0], size[1]);
-    f(desk)
+    DESKS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Desks::default)
+        .desk(key, size, f)
 }
 
 /// Writes every screen's objects.
 pub(crate) fn save() {
-    let (path, objects) = {
+    let pending = {
         let guard = DESKS.lock().unwrap();
-        let Some(desks) = guard.as_ref() else { return };
-        let Some(path) = desks.path.clone() else {
-            return;
-        };
-        let mut objects = desks.kept.clone();
-        for (key, desk) in &desks.desks {
-            objects.screens.insert(key.clone(), desk.saved());
-        }
-        objects.screens.retain(|_, saved| !saved.is_empty());
-        (path, objects)
+        guard.as_ref().and_then(Desks::to_save)
+    };
+    let Some((path, objects)) = pending else {
+        return;
     };
     if let Err(e) = objects.save(&path) {
         eprintln!("saving objects to {}: {e}", path.display());
@@ -103,10 +71,7 @@ pub(crate) fn add_snowball(mtm: MainThreadMarker) {
 /// Takes every object off every screen.
 pub(crate) fn clear() {
     if let Some(desks) = DESKS.lock().unwrap().as_mut() {
-        desks.kept = Objects::default();
-        for (_, desk) in &mut desks.desks {
-            desk.clear();
-        }
+        desks.clear();
     }
     save();
 }

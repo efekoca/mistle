@@ -2,6 +2,7 @@
 
 pub mod ipc;
 pub mod objects;
+pub mod screens;
 pub mod wallpaper;
 
 /// A rectangle in points, origin top-left, y down.

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use effects_core::wallpaper::{self, Previous, Variant};
+use effects_core::wallpaper::{self, Previous};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -23,17 +23,6 @@ pub(crate) fn folder() -> Option<PathBuf> {
     path.is_dir().then_some(path)
 }
 
-/// The wallpaper files in `folder`, by name.
-pub(crate) fn variants(folder: &Path) -> Vec<Variant> {
-    let mut list: Vec<Variant> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| Variant::parse(entry.ok()?.file_name().to_str()?))
-        .collect();
-    list.sort_by(|a, b| a.file.cmp(&b.file));
-    list
-}
-
 /// Puts the wallpaper from `folder` that suits each screen on it, remembering what it showed.
 /// Goes on past a screen that fails; returns every failure.
 pub(crate) fn apply(
@@ -41,7 +30,7 @@ pub(crate) fn apply(
     folder: &Path,
     previous: &mut Previous,
 ) -> Result<(), String> {
-    let list = variants(folder);
+    let list = wallpaper::variants(folder);
     let workspace = NSWorkspace::sharedWorkspace();
     let options = fill();
     let mut errors = Vec::new();
@@ -136,27 +125,4 @@ fn fill() -> Options {
         ]
     };
     NSDictionary::from_slices(&keys, &[&*scaling, &*clipping])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lists_only_wallpaper_files() {
-        let dir = std::env::temp_dir().join(format!("dw-wallpapers-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in [
-            "winter-5120x2880.heic",
-            "winter-3024x1964.heic",
-            "winter-3024x1964.png",
-            "readme.txt",
-        ] {
-            std::fs::write(dir.join(name), b"").unwrap();
-        }
-        let names: Vec<String> = variants(&dir).into_iter().map(|v| v.file).collect();
-        assert_eq!(names, ["winter-3024x1964.heic", "winter-5120x2880.heic"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 }

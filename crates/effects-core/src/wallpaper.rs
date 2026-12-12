@@ -1,5 +1,7 @@
 //! Which wallpaper file suits a screen, and what each screen showed before ours.
 
+use std::path::Path;
+
 /// Aspect ratios this close, as a difference of `ln(width / height)`, are one shape: notched
 /// laptops go with 16:10 and 21:9 screens with each other, while 16:10, 16:9 (0.105 apart) and 21:9
 /// stay apart.
@@ -36,6 +38,17 @@ impl Variant {
             height,
         })
     }
+}
+
+/// The wallpaper files in `folder`, by name.
+pub fn variants(folder: &Path) -> Vec<Variant> {
+    let mut list: Vec<Variant> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Variant::parse(entry.ok()?.file_name().to_str()?))
+        .collect();
+    list.sort_by(|a, b| a.file.cmp(&b.file));
+    list
 }
 
 /// The variant for a screen of `width` by `height` pixels: of those closest to its shape, the
@@ -236,5 +249,23 @@ mod tests {
         assert_eq!(prev.take("a"), None);
         assert_eq!(prev.take("b"), Some("file:///Users/me/other.jpg".into()));
         assert!(prev.0.is_empty());
+    }
+
+    #[test]
+    fn lists_only_wallpaper_files() {
+        let dir = std::env::temp_dir().join(format!("dw-wallpapers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "winter-5120x2880.heic",
+            "winter-3024x1964.heic",
+            "winter-3024x1964.png",
+            "readme.txt",
+        ] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        let names: Vec<String> = variants(&dir).into_iter().map(|v| v.file).collect();
+        assert_eq!(names, ["winter-3024x1964.heic", "winter-5120x2880.heic"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

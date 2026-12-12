@@ -1,6 +1,8 @@
 //! What the agent and Home say to each other over a Unix socket: one JSON object a line, its kind
 //! in `type`. Example lines both sides test against are in `protocol.jsonl` beside this crate.
 
+pub mod server;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{DENSITIES, Settings, WINDS};

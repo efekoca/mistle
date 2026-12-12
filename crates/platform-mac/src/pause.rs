@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
+use effects_core::screens::{Signals, Slot};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_app_kit::{
@@ -25,10 +26,9 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::CADisplayLink;
 
-use crate::Slot;
 use crate::render::on_render_thread;
 use crate::stats::{COUNTERS, event as log, since_start};
-use crate::windows::{self, Rate, Signals};
+use crate::windows::{self, Rate};
 
 /// Why a screen is paused; several can hold at once.
 mod reason {

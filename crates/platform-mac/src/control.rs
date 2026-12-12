@@ -8,14 +8,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Duration;
 
 use dispatch2::{DispatchQueue, DispatchTime};
+use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
 use effects_core::{DEFAULT_DENSITY, DEFAULT_WIND, DENSITIES, Settings, WINDS};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSScreen, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{NSArray, NSBundle, NSString, NSURL};
-
-use crate::ipc::{Client, Event, Server};
 
 /// Indices into `DENSITIES` and `WINDS` of the presets on screen, and whether windows are kept
 /// clean; the render thread applies them.
@@ -51,7 +50,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) {
     let server = path.as_deref().and_then(|path| {
         let socket = path.with_file_name("agent.sock");
         let heard = |_: &Server, event| DispatchQueue::main().exec_async(move || heard(event));
-        Server::listen(&socket, heard)
+        crate::ipc::listen(&socket, heard)
             .inspect_err(|e| eprintln!("not listening at {}: {e}", socket.display()))
             .ok()
     });

@@ -137,10 +137,9 @@ impl Target {
     pub fn premultiplied_check(&self) -> (u64, u64) {
         let (mut translucent, mut over) = (0, 0);
         self.read_front(|row| {
-            for px in row.chunks_exact(4).filter(|px| px[3] > 0 && px[3] < 255) {
-                translucent += 1;
-                over += u64::from(px[0].max(px[1]).max(px[2]) > px[3]);
-            }
+            let (t, o) = effects_render::premultiplied_check(row);
+            translucent += t;
+            over += o;
         });
         (translucent, over)
     }
