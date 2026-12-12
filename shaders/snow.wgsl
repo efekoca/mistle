@@ -197,7 +197,7 @@ fn hidden(pt: vec2f, order: u32) -> bool {
 // Linear light to the sRGB transfer curve, which Display P3 shares. The compositor blends the stored
 // bytes as encoded and premultiplied, so colour is computed linear and stored as (encode(c) * a, a).
 fn encode(c: vec3f) -> vec3f {
-    return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308));
+    return select(1.055 * pow(max(c, vec3f(0.0)), vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308));
 }
 
 fn ndc(p: vec2f) -> vec4f {
@@ -610,13 +610,13 @@ fn noise(p: vec2f) -> f32 {
 // turns as it rolls and the same faint rim.
 @fragment
 fn ball_fs(in: BallOut) -> @location(0) vec4f {
-    if hidden(in.world, params.rects) {
-        return vec4f(0.0);
-    }
     let b = in.ball;
     let d = in.world - b.xy;
     let edge = length(d) - b.z;
     let px = max(fwidth(edge), 1e-3);
+    if hidden(in.world, params.rects) {
+        return vec4f(0.0);
+    }
     let r = params.fade_rect;
     let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
     let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
