@@ -10,5 +10,4 @@ workspace = true
 
 [dependencies]
 effects-core = { path = "../effects-core" }
-effects-render = { path = "../effects-render" }
 platform-mac = { path = "../platform-mac" }

@@ -1,0 +1,238 @@
+//! The status item and its menu. Choices go through `control`, which ticks them here.
+
+use std::cell::OnceCell;
+
+use effects_core::ipc::Command;
+use effects_core::{DENSITIES, Settings, WINDS};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
+};
+use objc2_foundation::{NSString, ns_string};
+
+use crate::control;
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DWMenuTarget"]
+    struct MenuTarget;
+
+    impl MenuTarget {
+        #[unsafe(method(chooseDensity:))]
+        fn choose_density(&self, item: &NSMenuItem) {
+            let name = DENSITIES[item.tag() as usize].0.into();
+            let _ = control::apply(Command::SetDensity { name }, None);
+        }
+
+        #[unsafe(method(chooseWind:))]
+        fn choose_wind(&self, item: &NSMenuItem) {
+            let name = WINDS[item.tag() as usize].0.into();
+            let _ = control::apply(Command::SetWind { name }, None);
+        }
+
+        #[unsafe(method(toggleDockSupport:))]
+        fn toggle_dock_support(&self, _item: &NSMenuItem) {
+            let on = !control::settings().dock_support;
+            let _ = control::apply(Command::SetDockSupport { on }, None);
+        }
+
+        #[unsafe(method(togglePause:))]
+        fn toggle_pause(&self, _item: &NSMenuItem) {
+            let paused = !control::settings().paused;
+            let _ = control::apply(Command::SetPaused { paused }, None);
+        }
+
+        #[unsafe(method(makeSnowball:))]
+        fn make_snowball(&self, _item: &NSMenuItem) {
+            crate::hit::add_snowball(self.mtm());
+        }
+
+        #[unsafe(method(removeObjects:))]
+        fn remove_objects(&self, _item: &NSMenuItem) {
+            crate::hit::clear();
+        }
+
+        #[unsafe(method(openHome:))]
+        fn open_home(&self, _item: &NSMenuItem) {
+            control::open_home(false);
+        }
+    }
+);
+
+/// The items that show the settings.
+struct Items {
+    state: Retained<NSMenuItem>,
+    toggle: Retained<NSMenuItem>,
+    densities: Retained<NSMenu>,
+    winds: Retained<NSMenu>,
+    dock: Retained<NSMenuItem>,
+}
+
+thread_local! {
+    static ITEMS: OnceCell<Items> = const { OnceCell::new() };
+}
+
+/// Shows the snow's state.
+pub(crate) fn show_status(status: &str) {
+    ITEMS.with(|items| {
+        if let Some(items) = items.get() {
+            items.state.setTitle(&NSString::from_str(status));
+        }
+    })
+}
+
+/// Ticks the chosen presets and Dock support, and offers to pause or resume.
+pub(crate) fn refresh(settings: &Settings) {
+    ITEMS.with(|items| {
+        let Some(items) = items.get() else { return };
+        check(&items.densities, settings.density() as isize);
+        check(&items.winds, settings.wind() as isize);
+        items.dock.setState(state(settings.dock_support));
+        items.toggle.setTitle(if settings.paused {
+            ns_string!("Resume Snow")
+        } else {
+            ns_string!("Pause Snow")
+        });
+    })
+}
+
+fn state(on: bool) -> isize {
+    if on {
+        NSControlStateValueOn
+    } else {
+        NSControlStateValueOff
+    }
+}
+
+/// Ticks the item whose tag is `tag`.
+fn check(menu: &NSMenu, tag: isize) {
+    for item in menu.itemArray().iter() {
+        item.setState(state(item.tag() == tag));
+    }
+}
+
+fn item(
+    mtm: MainThreadMarker,
+    title: &NSString,
+    action: Option<Sel>,
+    key: &NSString,
+    target: Option<&AnyObject>,
+) -> Retained<NSMenuItem> {
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), title, action, key)
+    };
+    unsafe { item.setTarget(target) };
+    item
+}
+
+/// The status item, and the menu target that must live as long as it.
+pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retained<AnyObject>) {
+    let target: Retained<MenuTarget> = unsafe { msg_send![MenuTarget::alloc(mtm), init] };
+    let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+    if let Some(button) = status.button(mtm) {
+        button.setTitle(ns_string!("❄"));
+    }
+    let presets = |title: &NSString, names: &mut dyn Iterator<Item = &str>, action| {
+        let menu = NSMenu::new(mtm);
+        for (i, name) in names.enumerate() {
+            let preset = item(
+                mtm,
+                &NSString::from_str(name),
+                Some(action),
+                ns_string!(""),
+                Some(&target),
+            );
+            preset.setTag(i as isize);
+            menu.addItem(&preset);
+        }
+        let parent = item(mtm, title, None, ns_string!(""), None);
+        parent.setSubmenu(Some(&menu));
+        (parent, menu)
+    };
+    let (density, densities) = presets(
+        ns_string!("Density"),
+        &mut DENSITIES.iter().map(|p| p.0),
+        sel!(chooseDensity:),
+    );
+    let (wind, winds) = presets(
+        ns_string!("Wind"),
+        &mut WINDS.iter().map(|p| p.0),
+        sel!(chooseWind:),
+    );
+
+    let state = item(mtm, ns_string!("Starting"), None, ns_string!(""), None);
+    state.setEnabled(false);
+    let toggle = item(
+        mtm,
+        ns_string!("Pause Snow"),
+        Some(sel!(togglePause:)),
+        ns_string!("p"),
+        Some(&target),
+    );
+    let menu = NSMenu::new(mtm);
+    // Otherwise the menu re-enables the status line.
+    menu.setAutoenablesItems(false);
+    menu.addItem(&state);
+    menu.addItem(&toggle);
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    menu.addItem(&density);
+    menu.addItem(&wind);
+    let dock = item(
+        mtm,
+        ns_string!("Dock Support"),
+        Some(sel!(toggleDockSupport:)),
+        ns_string!(""),
+        Some(&target),
+    );
+    dock.setToolTip(Some(ns_string!(
+        "Uses Accessibility to find the Dock exactly, on any side and when it hides, and to let \
+         snow fall from minimised windows."
+    )));
+    menu.addItem(&dock);
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    for (title, action) in [
+        (ns_string!("Make a Snowball"), sel!(makeSnowball:)),
+        (ns_string!("Remove Objects"), sel!(removeObjects:)),
+    ] {
+        menu.addItem(&item(
+            mtm,
+            title,
+            Some(action),
+            ns_string!(""),
+            Some(&target),
+        ));
+    }
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    let settings = item(
+        mtm,
+        ns_string!("Settings…"),
+        Some(sel!(openHome:)),
+        ns_string!(","),
+        Some(&target),
+    );
+    settings.setEnabled(control::has_home());
+    menu.addItem(&settings);
+    menu.addItem(&item(
+        mtm,
+        ns_string!("Quit"),
+        Some(sel!(terminate:)),
+        ns_string!("q"),
+        None,
+    ));
+    status.setMenu(Some(&menu));
+    ITEMS.with(|items| {
+        let _ = items.set(Items {
+            state,
+            toggle,
+            densities,
+            winds,
+            dock,
+        });
+    });
+    refresh(&control::settings());
+    (status, target.into_super().into())
+}

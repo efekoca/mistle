@@ -1,1 +1,1786 @@
-//! GPU particle simulation, snow accumulation and drawing.
+//! GPU particle simulation, snow accumulation and drawing, independent of the platform renderer: the
+//! WGSL source, the buffer layouts it expects and the per-frame parameters.
+
+use std::collections::VecDeque;
+
+use bytemuck::{Pod, Zeroable};
+use effects_core::objects::{BALLS, Ball};
+use effects_core::{DEFAULT_WIND, Density, Rect, WINDS, Wind, Window};
+
+pub const SNOW_WGSL: &str = include_str!("../../../shaders/snow.wgsl");
+
+/// Accumulation surfaces: slot 0 is the screen bottom, `DOCK` the Dock, the others belong to
+/// windows.
+pub const SLOTS: usize = 16;
+pub const DOCK: usize = SLOTS - 1;
+/// The window slots, as a mask.
+const WINDOW_SLOTS: u32 = (1 << DOCK) - 2;
+pub const COLS: usize = 1024;
+const COL_W: f32 = 2.0;
+pub const MAX_PARTICLES: usize = 20_000;
+/// Particles after the flakes for clumps of thrown snow, used in turn.
+pub const DEBRIS: usize = 4096;
+/// Seconds a clump lives at most.
+const DEBRIS_LIFE: f32 = 4.0;
+pub const PARTICLE_BYTES: usize = 32;
+pub const HEIGHT_BYTES: usize = SLOTS * COLS * 4;
+/// Pile heights are stored in fixed point, this many to a point.
+const FIXED: f64 = 256.0;
+pub const WORKGROUP: usize = 64;
+
+/// Reduce Motion: less wind, never more than a share of the default, and fewer large foreground
+/// flakes. Provisional, not yet tuned on screen.
+const REDUCED_WIND: f32 = 0.4;
+const REDUCED_FRONT: f32 = 0.3;
+
+/// Far flakes fade around a window while it moves, since their mask trails it on screen by a few
+/// frames. Seconds to fade out, to stay faded after the last move and to come back.
+const FADE_IN: f32 = 0.1;
+const FADE_HOLD: f32 = 0.25;
+const FADE_OUT: f32 = 0.3;
+/// Points around the region, at least; twice the last step's shift covers the mask's lag.
+const FADE_MARGIN: f32 = 24.0;
+
+/// A window that stops short, brakes hard or turns back throws part of its pile. Provisional, not yet tuned on
+/// screen. Readings further apart than `GAP` seconds can't tell a throw from a jump, so they
+/// restart a window's track; polls between presses are further apart than that.
+const GAP: f64 = 0.09;
+/// Speed is averaged over at least `SPAN`; a window that has not moved for `STILL` has stopped.
+const SPAN: f64 = 0.06;
+const STILL: f64 = 0.04;
+/// Share of its speed a window must reverse within one span to count as turning back. Braking hard,
+/// it keeps at most `KEEP`, and at least `SUDDEN` of its speed goes beyond what the slowing of the
+/// span before foretold: a hand easing a window to rest slows down steadily.
+const TURN: f64 = 0.3;
+const KEEP: f64 = 0.2;
+const SUDDEN: f64 = 0.7;
+/// Speeds in points per second: the least that throws snow, and the least that throws the most.
+const FLING: f64 = 600.0;
+const FLING_FULL: f64 = 2000.0;
+/// Most of a pile one throw takes, as a share of its bands.
+const TEAR_MAX: f32 = 0.8;
+/// Reduce Motion throws this share of the snow, this much slower.
+const REDUCED_TEAR: f32 = 0.4;
+/// The share shed by a window that closed on screen: all of its pile drops, unkicked.
+const SPILL: f32 = 1.0;
+
+/// How hard snow grips a moving window: the most its speed across the screen changes per second, in
+/// points per second squared. A window that speeds up or slows down harder leaves it sliding.
+/// Provisional, not yet tuned on screen.
+const GRIP: f64 = 4000.0;
+/// The window's speed that the snow follows is fitted over this long: over a shorter span, or as a
+/// plain difference, the window server's 60 Hz steps make it jitter enough to rock the pile in a
+/// steady drag.
+const SLIDE_SPAN: f64 = 0.1;
+/// Snow lagging the window by less than this, in points per second, holds: what is left of the
+/// window server's steps in its fitted speed does not move the pile.
+const STICK: f64 = 250.0;
+
+/// The pointer sweeps snow within `REACH` points of its path, once it has moved `STIR` since the
+/// reading the path starts from; readings more than `PAUSE` seconds apart start over. Swept snow
+/// flies at the pointer's speed, at most `SWEEP_MAX`. Provisional, not yet tuned on screen.
+const REACH: f32 = 4.0;
+const STIR: f64 = 0.5;
+const PAUSE: f64 = 0.25;
+const SWEEP_MAX: f64 = 1500.0;
+
+/// The highest a pile gets; mirrors `max_height` in snow.wgsl.
+fn pile_max(slot: usize) -> f64 {
+    if slot == 0 { 22.0 } else { 12.0 }
+}
+
+/// Whether a window this size gets a pile; tooltips, palettes and the like don't.
+pub fn catches_snow(frame: &Rect) -> bool {
+    frame.width >= 120.0 && frame.height >= 60.0
+}
+
+/// Mirrors `Surface` in snow.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Surface {
+    pub x0: f32,
+    pub y: f32,
+    pub width: f32,
+    pub order: u32,
+    /// Velocity of the snow this surface throws, or spills off its ends as it slides, this frame,
+    /// in points per second.
+    pub vel: [f32; 2],
+    /// Share of the pile's bands thrown this frame.
+    pub shed: f32,
+    /// First clump particle of the throw, one per column.
+    pub debris: u32,
+    /// Columns the pile moves by this frame, so that it stays put on screen as the surface changes
+    /// width or slides along it, and the columns it had before; none if it stayed.
+    pub shift: i32,
+    pub had: u32,
+    _pad: [u32; 2],
+}
+
+impl Surface {
+    /// Throws `shed` of the pile's bands at `vel`, as clumps from `cursor` on; returns the next
+    /// free clump.
+    fn throw(&mut self, shed: f32, vel: [f32; 2], cursor: u32) -> u32 {
+        (self.shed, self.vel, self.debris) = (shed, vel, cursor);
+        (cursor + self.columns() as u32) % DEBRIS as u32
+    }
+
+    /// Moves the pile `shift` columns, from `had` columns to this surface's width; what is left
+    /// outside falls as clumps from `cursor` on. Returns the next free clump.
+    fn resize(&mut self, shift: i32, had: i32, cursor: u32) -> u32 {
+        let fell = shift.clamp(0, had) + (had - self.columns() - shift).max(0);
+        (self.shift, self.had, self.debris) = (shift, had as u32, cursor);
+        (cursor + fell as u32) % DEBRIS as u32
+    }
+
+    fn columns(&self) -> i32 {
+        (self.width / COL_W).ceil() as i32
+    }
+}
+
+/// Where a surface last caught snow, and the part of a column its pile is off by after width
+/// changes.
+#[derive(Clone, Copy, Default)]
+struct Placement {
+    at: Option<(f64, f64)>,
+    carry: f64,
+}
+
+impl Placement {
+    /// Places the surface at `x`, `width` wide. If its width changed, returns the columns its pile
+    /// moves by to stay put on screen, and the columns it had. A surface that moves as it changes
+    /// width, both edges the same way, carries its pile.
+    fn place(&mut self, x: f64, width: f64) -> Option<(i32, i32)> {
+        let (was, had) = self.at.replace((x, width))?;
+        if width == had {
+            return None;
+        }
+        let (left, right) = (x - was, x + width - was - had);
+        let shift = if left * right > 0.0 {
+            0
+        } else {
+            self.carry += left / f64::from(COL_W);
+            let shift = self.carry.round();
+            self.carry -= shift;
+            shift as i32
+        };
+        Some((shift, (had / f64::from(COL_W)).ceil() as i32))
+    }
+}
+
+/// Mirrors `Params` in snow.wgsl (uniform layout).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct Params {
+    pub screen: [f32; 2],
+    pub time: f32,
+    pub dt: f32,
+    pub count: u32,
+    pub rects: u32,
+    pub seed: u32,
+    pub clear_mask: u32,
+    /// The wind's swirl strength.
+    pub wind: f32,
+    pub deposit: f32,
+    pub front_share: f32,
+    pub front_alpha: f32,
+    /// Slots whose pile is kept but neither drawn nor caught on: the window is off screen or
+    /// catches no snow for now.
+    pub hold_mask: u32,
+    /// How far far flakes fade inside `fade_rect`, 0 to 1.
+    pub fade: f32,
+    /// Clump particles to run and draw after the flakes: all while one may be flying, else none.
+    pub debris: u32,
+    /// The wind's drift to the right at the height of a gust, in points per second.
+    pub drift: f32,
+    pub surface: [Surface; SLOTS],
+    pub rect: [[f32; 4]; SLOTS],
+    pub fade_rect: [f32; 4],
+    /// The pointer's path this frame, from x, y to x, y, and the velocity of the snow it sweeps.
+    pub sweep: [f32; 4],
+    pub sweep_vel: [f32; 2],
+    /// Slots the pointer may sweep this frame, and how far from its path it reaches.
+    pub sweep_mask: u32,
+    pub reach: f32,
+    /// Slots that catch no snow: windows are kept clean.
+    pub clean_mask: u32,
+    pub ball_count: u32,
+    /// Where a ball rolled along the floor this frame, from x to x: it picks up the snow there.
+    pub scoop: [f32; 2],
+    /// Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
+    pub balls: [[f32; 4]; BALLS],
+}
+
+/// The area in square points of `units` of scooped pile height, as the shader counts it.
+pub fn scooped_area(units: u32) -> f64 {
+    f64::from(units) / FIXED * f64::from(COL_W)
+}
+
+/// A window's pile as one screen keeps it: the window, its slot, and when it last caught snow
+/// there, in seconds on a clock every screen shares.
+pub type Pile = (u32, usize, f64);
+
+/// How piles follow windows from screen to screen. A window on this screen without a pile here
+/// takes the pile another screen caught for it most recently; a pile kept here for a window that
+/// has caught snow on another screen since is let go. `visible` are the windows on this screen,
+/// `others` the other screens' piles by screen. Returns the piles to adopt, as window, screen and
+/// slot, and the windows to let go.
+pub fn trade(
+    mine: &[Pile],
+    visible: &[u32],
+    others: &[(usize, &[Pile])],
+) -> (Vec<(u32, usize, usize)>, Vec<u32>) {
+    let latest = |id: u32| {
+        others
+            .iter()
+            .flat_map(|&(screen, piles)| {
+                piles
+                    .iter()
+                    .filter(move |p| p.0 == id)
+                    .map(move |p| (screen, p.1, p.2))
+            })
+            .max_by(|a, b| a.2.total_cmp(&b.2))
+    };
+    let adopt = visible
+        .iter()
+        .filter(|&&id| !mine.iter().any(|p| p.0 == id))
+        .filter_map(|&id| latest(id).map(|(screen, slot, _)| (id, screen, slot)))
+        .collect();
+    let release = mine
+        .iter()
+        .filter(|p| !visible.contains(&p.0))
+        .filter(|p| latest(p.0).is_some_and(|(_, _, t)| t > p.2))
+        .map(|p| p.0)
+        .collect();
+    (adopt, release)
+}
+
+/// One screen's snow on the CPU side: time and which window owns each accumulation slot.
+#[derive(Clone, Copy)]
+struct Owner {
+    id: u32,
+    /// Frame the window last caught snow; held slots give way oldest first.
+    live_at: u64,
+}
+
+pub struct Snow {
+    params: Params,
+    frame: u64,
+    owners: [Option<Owner>; SLOTS],
+    density: Density,
+    wind: Wind,
+    reduce_motion: bool,
+    /// Last step's mask rectangles by window.
+    masks: Vec<(u32, [f32; 4])>,
+    last_move: f32,
+    motion: [Motion; SLOTS],
+    /// Throws seen in readings between frames, for the next step.
+    pending: [Option<Throw>; SLOTS],
+    /// Next free clump particle, and until when one may be flying.
+    cursor: u32,
+    debris_until: f32,
+    /// The Dock and the gap under it, as last set. A Dock gone for now keeps its pile, like a
+    /// window.
+    dock: Option<Rect>,
+    placement: [Placement; SLOTS],
+    /// Each slot's surface when its window last caught snow: where its pile spills from.
+    shown: [Surface; SLOTS],
+    /// Windows gone for a reason that spills their pile even if it was kept for a while.
+    spilling: Vec<u32>,
+    /// Windows whose pile another screen takes over or hands over, for the next step, and the
+    /// slots the taken piles got in the last one.
+    adopting: Vec<u32>,
+    handing: Vec<u32>,
+    adopted: Vec<(u32, usize)>,
+    /// The pointer's latest reading and the one its path starts from: when, and where.
+    pointer: Option<(f64, [f64; 2])>,
+    pointer_last: Option<(f64, [f64; 2])>,
+    /// Windows catch no snow, and the slots whose pile has yet to fall since.
+    clean: bool,
+    unshed: u32,
+}
+
+impl Snow {
+    pub fn new(width: f32, height: f32, density: Density, fps: f32) -> Self {
+        let mut params = Params::zeroed();
+        params.screen = [width, height];
+        params.dt = 1.0 / fps;
+        params.seed = 0x5eed;
+        params.deposit = 0.12;
+        params.reach = REACH;
+        params.surface[0] = Surface {
+            y: height,
+            width,
+            ..Surface::default()
+        };
+        let mut snow = Self {
+            params,
+            frame: 0,
+            owners: [None; SLOTS],
+            density,
+            wind: WINDS[DEFAULT_WIND].1,
+            reduce_motion: false,
+            masks: Vec::new(),
+            last_move: f32::NEG_INFINITY,
+            motion: Default::default(),
+            pending: [None; SLOTS],
+            cursor: 0,
+            debris_until: f32::NEG_INFINITY,
+            dock: None,
+            placement: [Placement::default(); SLOTS],
+            shown: [Surface::default(); SLOTS],
+            spilling: Vec::new(),
+            adopting: Vec::new(),
+            handing: Vec::new(),
+            adopted: Vec::new(),
+            pointer: None,
+            pointer_last: None,
+            clean: false,
+            unshed: 0,
+        };
+        snow.apply();
+        snow
+    }
+
+    /// Takes effect as flakes respawn; flakes beyond a lowered count stop where they are, hidden.
+    pub fn set_density(&mut self, density: Density) {
+        self.density = density;
+        self.apply();
+    }
+
+    pub fn set_wind(&mut self, wind: Wind) {
+        self.wind = wind;
+        self.apply();
+    }
+
+    pub fn set_reduce_motion(&mut self, reduce: bool) {
+        self.reduce_motion = reduce;
+        self.apply();
+    }
+
+    fn apply(&mut self) {
+        let (wind, front) = if self.reduce_motion {
+            let calm = WINDS[DEFAULT_WIND].1;
+            let wind = Wind {
+                swirl: self.wind.swirl.min(calm.swirl) * REDUCED_WIND,
+                drift: self.wind.drift.min(calm.drift) * REDUCED_WIND,
+            };
+            (wind, REDUCED_FRONT)
+        } else {
+            (self.wind, 1.0)
+        };
+        let p = &mut self.params;
+        p.count = self.density.flakes.min(MAX_PARTICLES as u32);
+        p.front_share = self.density.front_share * front;
+        p.front_alpha = self.density.front_alpha;
+        (p.wind, p.drift) = (wind.swirl, wind.drift);
+    }
+
+    pub fn params(&self) -> &Params {
+        &self.params
+    }
+
+    /// The Dock and the gap under it, in this screen's coordinates. It stands in front of every
+    /// window and catches snow that falls past them.
+    pub fn set_dock(&mut self, dock: Option<Rect>) {
+        self.dock = dock;
+    }
+
+    /// Keeps windows clean: their piles fall once, and they catch no snow until it is turned off.
+    /// A window away when it is turned on drops its pile on coming back.
+    pub fn set_clean_windows(&mut self, on: bool) {
+        if on != self.clean {
+            self.unshed = if on { WINDOW_SLOTS } else { 0 };
+            self.clean = on;
+        }
+    }
+
+    /// Spills window `id`'s pile at the next step if the window is gone by then, though its pile
+    /// was kept since it left the screen: the window was found minimised only after it left.
+    pub fn spill(&mut self, id: u32) {
+        self.spilling.push(id);
+    }
+
+    /// Window `id`, if it gets a slot at the next step, keeps what is in it: its pile is being
+    /// copied there from another screen. `adopted` then says which slot.
+    pub fn adopt(&mut self, id: u32) {
+        self.adopting.push(id);
+    }
+
+    /// Windows given a slot at the last step whose pile was adopted, with the slot.
+    pub fn adopted(&self) -> &[(u32, usize)] {
+        &self.adopted
+    }
+
+    /// Lets window `id` go without spilling at the next step unless it is on screen here: its
+    /// pile lives on another screen now.
+    pub fn hand_over(&mut self, id: u32) {
+        self.handing.push(id);
+    }
+
+    /// The windows that own a slot here: id, slot, and whether it caught snow at the last step.
+    pub fn piles(&self) -> impl Iterator<Item = (u32, usize, bool)> + '_ {
+        let last = self.frame.wrapping_sub(1);
+        (1..DOCK).filter_map(move |s| self.owners[s].map(|o| (o.id, s, o.live_at == last)))
+    }
+
+    /// Where the pointer is, in this screen's coordinates, read at `seen` seconds. Moving through a
+    /// pile, it sweeps the snow off.
+    pub fn set_pointer(&mut self, seen: f64, at: [f64; 2]) {
+        self.pointer = Some((seen, at));
+    }
+
+    /// The pointer sweeps nothing until it is set again: it is carrying an object.
+    pub fn hide_pointer(&mut self) {
+        (self.pointer, self.pointer_last) = (None, None);
+    }
+
+    /// The desktop objects' balls to draw, and where one rolled along the floor since the last
+    /// frame, for this frame only.
+    pub fn set_objects(&mut self, balls: impl Iterator<Item = Ball>, scoop: Option<[f64; 2]>) {
+        let p = &mut self.params;
+        p.ball_count = 0;
+        for (slot, b) in p.balls.iter_mut().zip(balls) {
+            *slot = [b.x as f32, b.y as f32, b.r as f32, b.spin as f32];
+            p.ball_count += 1;
+        }
+        p.scoop = scoop.map_or([0.0; 2], |s| [s[0] as f32, s[1] as f32]);
+    }
+
+    /// Advances one frame. `windows` are front to back, in this screen's coordinates; `held` are
+    /// windows that still exist off screen. A window keeps its slot and pile while it is in
+    /// either; a newly assigned slot starts empty, and a held one is given up only when a visible
+    /// window needs it. A window that closes on screen drops its pile from where it was.
+    pub fn step(&mut self, windows: &[Window], held: &[u32]) -> &Params {
+        let frame = self.frame;
+        self.frame += 1;
+        let p = &mut self.params;
+        p.time = frame as f32 * p.dt;
+        let catching: Vec<&Window> = windows
+            .iter()
+            .filter(|w| catches_snow(&w.frame))
+            .take(DOCK - 1)
+            .collect();
+        let mut spill = 0;
+        for s in 1..DOCK {
+            let Some(o) = self.owners[s] else { continue };
+            if windows.iter().any(|w| w.id == o.id) {
+                continue;
+            }
+            if self.handing.contains(&o.id) {
+                self.owners[s] = None;
+            } else if !held.contains(&o.id) {
+                self.owners[s] = None;
+                let spills = o.live_at + 1 == frame || self.spilling.contains(&o.id);
+                spill |= u32::from(spills) << s;
+            }
+        }
+        self.spilling.clear();
+        self.handing.clear();
+        self.adopted.clear();
+        let last = p.surface;
+        p.surface[1..].fill(Surface::default());
+        for s in (1..DOCK).filter(|&s| spill & 1 << s != 0) {
+            p.surface[s] = Surface {
+                shift: 0,
+                had: 0,
+                ..self.shown[s]
+            };
+            self.cursor = p.surface[s].throw(SPILL, [0.0; 2], self.cursor);
+        }
+        let mut clear = 0;
+        let mut order = 0;
+        let mut fell = false;
+        if let Some(d) = self.dock {
+            if self.placement[DOCK].at.is_none() {
+                clear |= 1 << DOCK;
+            }
+            let width = (d.width as f32).min(COLS as f32 * COL_W);
+            p.surface[DOCK] = Surface {
+                x0: d.x as f32,
+                y: d.y as f32,
+                width,
+                ..Surface::default()
+            };
+            if let Some((shift, had)) = self.placement[DOCK].place(d.x, f64::from(width)) {
+                let cursor = p.surface[DOCK].resize(shift, had, self.cursor);
+                fell |= cursor != self.cursor;
+                self.cursor = cursor;
+            }
+            p.rect[0] = [d.x as f32, d.y as f32, d.width as f32, d.height as f32];
+            order = 1;
+        }
+        let mut masks = Vec::with_capacity(catching.len());
+        for w in &catching {
+            let owned = self
+                .owners
+                .iter()
+                .position(|o| o.is_some_and(|o| o.id == w.id));
+            let slot = match owned {
+                Some(slot) => slot,
+                None => {
+                    let held_slot = (1..DOCK)
+                        .filter(|&s| {
+                            self.owners[s].is_some_and(|o| !catching.iter().any(|c| c.id == o.id))
+                        })
+                        .min_by_key(|&s| self.owners[s].map(|o| o.live_at));
+                    let free = (1..DOCK).find(|&s| self.owners[s].is_none() && spill & 1 << s == 0);
+                    let Some(slot) = free.or(held_slot) else {
+                        continue;
+                    };
+                    if self.adopting.contains(&w.id) {
+                        self.adopted.push((w.id, slot));
+                    } else {
+                        clear |= 1 << slot;
+                    }
+                    self.motion[slot] = Motion::default();
+                    self.pending[slot] = None;
+                    self.placement[slot] = Placement::default();
+                    slot
+                }
+            };
+            self.owners[slot] = Some(Owner {
+                id: w.id,
+                live_at: frame,
+            });
+            let f = w.frame;
+            let width = (f.width as f32).min(COLS as f32 * COL_W);
+            p.surface[slot] = Surface {
+                x0: f.x as f32,
+                y: f.y as f32,
+                width,
+                order,
+                ..Surface::default()
+            };
+            let now = self.motion[slot].sample(w.seen, f);
+            let mut dropped = false;
+            if let Some((shift, had)) = self.placement[slot].place(f.x, f64::from(width)) {
+                let cursor = p.surface[slot].resize(shift, had, self.cursor);
+                dropped = cursor != self.cursor;
+                self.cursor = cursor;
+            }
+            fell |= dropped;
+            // What falls off a resized pile uses this frame's clumps; a throw waits a frame, and
+            // a slide for both.
+            let throw = self.pending[slot].take().or(now);
+            if dropped {
+                self.pending[slot] = throw;
+            } else if let Some(throw) = throw {
+                let (shed, vel) = tear(throw, self.reduce_motion);
+                if shed > 0.0 {
+                    self.cursor = p.surface[slot].throw(shed, vel, self.cursor);
+                }
+            }
+            let surf = &mut p.surface[slot];
+            if surf.had == 0 && surf.shed == 0.0 {
+                let (columns, speed) = self.motion[slot].slid();
+                if columns != 0 {
+                    // What slides off an end falls at the snow's speed.
+                    surf.vel = [speed as f32, 0.0];
+                    self.cursor = surf.resize(-columns, surf.columns(), self.cursor);
+                    fell = true;
+                }
+            }
+            if self.unshed & 1 << slot != 0 && surf.had == 0 {
+                self.unshed &= !(1 << slot);
+                self.cursor = surf.throw(SPILL, [0.0; 2], self.cursor);
+                fell = true;
+            }
+            p.rect[order as usize] = [f.x as f32, f.y as f32, f.width as f32, f.height as f32];
+            masks.push((w.id, p.rect[order as usize]));
+            order += 1;
+            self.shown[slot] = p.surface[slot];
+        }
+        self.adopting.clear();
+        p.rects = order;
+        p.surface[0].order = order;
+        p.clear_mask = clear;
+        p.clean_mask = if self.clean { WINDOW_SLOTS } else { 0 };
+        let dock_gone = self.dock.is_none() && self.placement[DOCK].at.is_some();
+        p.hold_mask = (1..DOCK)
+            .filter(|&s| self.owners[s].is_some_and(|o| o.live_at != frame))
+            .fold(u32::from(dock_gone) << DOCK, |mask, s| mask | 1 << s);
+        self.sweep(&last);
+        let p = &mut self.params;
+        if fell || p.sweep_mask != 0 || p.surface.iter().any(|s| s.shed > 0.0) {
+            self.debris_until = p.time + DEBRIS_LIFE;
+        }
+        p.debris = if p.time < self.debris_until {
+            DEBRIS as u32
+        } else {
+            0
+        };
+        self.fade(&masks);
+        self.masks = masks;
+        &self.params
+    }
+
+    /// Lets the pointer sweep the piles along its path since the last reading. Only surfaces that
+    /// stayed put and throw nothing this frame are swept, each with clumps for its swept columns.
+    fn sweep(&mut self, last: &[Surface; SLOTS]) {
+        let p = &mut self.params;
+        p.sweep_mask = 0;
+        let (Some((t0, a)), Some((t1, b))) = (self.pointer_last, self.pointer) else {
+            self.pointer_last = self.pointer;
+            return;
+        };
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let moved = d[0].hypot(d[1]);
+        let span = t1 - t0;
+        if span > PAUSE {
+            self.pointer_last = self.pointer;
+        }
+        // A slow pointer's path grows over several frames, so that it sweeps at any frame rate.
+        if span <= 0.0 || span > PAUSE || moved < STIR {
+            return;
+        }
+        self.pointer_last = self.pointer;
+        let calm = if self.reduce_motion {
+            REDUCED_TEAR
+        } else {
+            1.0
+        };
+        let k = (SWEEP_MAX * span / moved).min(1.0) * f64::from(calm) / span;
+        p.sweep = [a[0], a[1], b[0], b[1]].map(|v| v as f32);
+        p.sweep_vel = [d[0] * k, d[1].min(0.0) * k].map(|v| v as f32);
+        let reach = f64::from(REACH);
+        let (left, right) = (a[0].min(b[0]) - reach, a[0].max(b[0]) + reach);
+        let unsettled = p.clear_mask | p.hold_mask;
+        let mut mask = 0;
+        for (s, (surf, was)) in p.surface.iter_mut().zip(last).enumerate() {
+            let busy = unsettled & 1 << s != 0
+                || surf.shed > 0.0
+                || surf.had != 0
+                || (surf.x0, surf.y, surf.width) != (was.x0, was.y, was.width);
+            let y = f64::from(surf.y);
+            // The pointer reaches a pile only from above the surface's edge.
+            if surf.width == 0.0
+                || busy
+                || a[1].min(b[1]) > y
+                || a[1].max(b[1]) + reach < y - pile_max(s)
+            {
+                continue;
+            }
+            // A column more each side, since the shader rounds on its own.
+            let x0 = f64::from(surf.x0);
+            let start = (((left - x0) / f64::from(COL_W)).floor() as i64 - 1).max(0);
+            let end = (((right - x0) / f64::from(COL_W)).floor() as i64 + 1)
+                .min((surf.width / COL_W).ceil() as i64 - 1);
+            if start > end {
+                continue;
+            }
+            let ring = DEBRIS as i64;
+            surf.debris = (i64::from(self.cursor) - start).rem_euclid(ring) as u32;
+            self.cursor = ((i64::from(self.cursor) + end - start + 1) % ring) as u32;
+            mask |= 1 << s;
+        }
+        p.sweep_mask = mask;
+    }
+
+    /// Takes readings of windows made between frames, in this screen's coordinates, so that a
+    /// throw does not depend on the frame rate. Readings already seen are skipped.
+    pub fn track(&mut self, readings: &[Window]) {
+        for w in readings {
+            let owned = self
+                .owners
+                .iter()
+                .position(|o| o.is_some_and(|o| o.id == w.id));
+            if let Some(slot) = owned
+                && let Some(throw) = self.motion[slot].sample(w.seen, w.frame)
+            {
+                self.pending[slot] = Some(throw);
+            }
+        }
+    }
+
+    fn fade(&mut self, masks: &[(u32, [f32; 4])]) {
+        let p = &mut self.params;
+        let moved = masks.iter().filter_map(|&(id, new)| {
+            let &(_, old) = self.masks.iter().find(|m| m.0 == id && m.1 != new)?;
+            let shift = (new[0] - old[0]).abs().max((new[1] - old[1]).abs());
+            Some(grow(union(old, new), FADE_MARGIN.max(2.0 * shift)))
+        });
+        if let Some(region) = moved.reduce(union) {
+            p.fade_rect = region;
+            self.last_move = p.time;
+        }
+        p.fade = if p.time - self.last_move < FADE_HOLD {
+            (p.fade + p.dt / FADE_IN).min(1.0)
+        } else {
+            (p.fade - p.dt / FADE_OUT).max(0.0)
+        };
+    }
+}
+
+/// Snow leaving a window: its velocity relative to the window, and on screen.
+#[derive(Clone, Copy, Debug)]
+struct Throw {
+    slip: [f64; 2],
+    vel: [f64; 2],
+}
+
+/// A window's recent frames, to tell when it stops short, brakes hard or turns back.
+#[derive(Default)]
+struct Motion {
+    /// When each frame was read, oldest first.
+    track: VecDeque<(f64, Rect)>,
+    /// When the window reached where it is, and whether that stop has been handled.
+    arrived: f64,
+    stopped: bool,
+    /// One jolt throws once: nothing throws before this.
+    calm_until: f64,
+    /// The snow's speed across the screen, and the columns it has slid along the window that the
+    /// pile has not yet moved by.
+    snow: f64,
+    slid: f64,
+}
+
+impl Motion {
+    /// Takes a reading of the window; returns the snow it throws, if any.
+    fn sample(&mut self, seen: f64, frame: Rect) -> Option<Throw> {
+        let size = |r: Rect| (r.width, r.height);
+        let previous = self.track.back().map(|&(t, _)| t);
+        match self.track.back() {
+            Some(&(t, _)) if seen <= t => return None,
+            Some(&(t, last)) if seen - t <= GAP && size(last) == size(frame) => {
+                if (last.x, last.y) != (frame.x, frame.y) {
+                    self.arrived = seen;
+                    self.stopped = false;
+                }
+            }
+            // Read too far apart, or resized: start over.
+            _ => {
+                self.track.clear();
+                self.arrived = seen;
+                self.stopped = true;
+            }
+        }
+        self.track.push_back((seen, frame));
+        // Half a second covers the measurements below at any frame rate.
+        while self.track.front().is_some_and(|&(t, _)| t < seen - 0.5) {
+            self.track.pop_front();
+        }
+        // The snow stops sliding well within half a second.
+        self.slide(previous.map_or(0.0, |t| (seen - t).min(0.5)));
+        let stop = !self.stopped && seen - self.arrived >= STILL;
+        self.stopped |= stop;
+        if seen < self.calm_until {
+            return None;
+        }
+        let throw = if stop { self.stop() } else { self.jolt(seen) }?;
+        self.calm_until = seen + 2.0 * SPAN;
+        Some(throw)
+    }
+
+    /// Lets the snow slide for the `dt` seconds up to the newest reading: it closes the gap to the
+    /// window's speed then at `GRIP`, until it moves with the window. Worked out exactly over the
+    /// readings, so the frame rate does not change it.
+    fn slide(&mut self, dt: f64) {
+        let window = self.speed().unwrap_or(0.0);
+        let gap = window - self.snow;
+        if gap == 0.0 {
+            return;
+        }
+        let closing = (gap.abs() / GRIP).min(dt);
+        let change = gap.signum() * GRIP * closing;
+        self.snow = if closing < dt {
+            window
+        } else {
+            self.snow + change
+        };
+        // It slides only while it lags by more than `STICK`, the lag shrinking at `GRIP`.
+        let over = gap.abs() - STICK;
+        if over > 0.0 {
+            let t = (over / GRIP).min(dt);
+            self.slid -= gap.signum() * (over - 0.5 * GRIP * t) * t / f64::from(COL_W);
+        }
+    }
+
+    /// The window's speed across the screen at the newest reading, fitted over the last
+    /// `SLIDE_SPAN`; none until the readings cover `SPAN`.
+    fn speed(&self) -> Option<f64> {
+        let &(end, _) = self.track.back()?;
+        let recent: Vec<(f64, f64)> = self
+            .track
+            .iter()
+            .filter(|s| s.0 >= end - SLIDE_SPAN)
+            .map(|&(t, r)| (t, r.x))
+            .collect();
+        if end - recent[0].0 < SPAN {
+            return None;
+        }
+        let n = recent.len() as f64;
+        let (t, x) = recent
+            .iter()
+            .fold((0.0, 0.0), |(a, b), &(t, x)| (a + t / n, b + x / n));
+        let (num, den) = recent.iter().fold((0.0, 0.0), |(a, b), &(u, y)| {
+            (a + (u - t) * (y - x), b + (u - t) * (u - t))
+        });
+        Some(num / den)
+    }
+
+    /// The whole columns the snow has slid since the last call, toward the window's right, and its
+    /// speed.
+    fn slid(&mut self) -> (i32, f64) {
+        let columns = self.slid.trunc();
+        self.slid -= columns;
+        (columns as i32, self.snow)
+    }
+
+    /// The snow's speed as the window came to rest.
+    fn stop(&self) -> Option<Throw> {
+        let on_the_way = self.track.iter().rev().find(|s| s.0 < self.arrived)?.0;
+        let (t0, t1, v) = self.velocity(on_the_way)?;
+        // An average lags a window that slows down by itself: carry the trend from the span
+        // before to the end, and throw no faster than the average.
+        let left = self.velocity(t0).map_or(1.0, |(s0, _, u)| {
+            let k = (t1 - t0) / (t1 - s0);
+            let end = [v[0] + (v[0] - u[0]) * k, v[1] + (v[1] - u[1]) * k];
+            dot(end, v) / dot(v, v)
+        });
+        let vel = v.map(|c| c * left.clamp(0.0, 1.0));
+        Some(Throw { slip: vel, vel })
+    }
+
+    /// The snow's speed if the window just turned back or braked hard.
+    fn jolt(&self, seen: f64) -> Option<Throw> {
+        let (s0, _, before) = self.velocity(seen - SPAN)?;
+        let (_, _, after) = self.velocity(seen)?;
+        let speed2 = dot(before, before);
+        if speed2 == 0.0 {
+            return None;
+        }
+        // Speeds along the way, as shares of the speed before.
+        let kept = dot(before, after) / speed2;
+        let braked = kept < KEEP
+            && self.velocity(s0).is_some_and(|(_, _, earlier)| {
+                let foretold = 2.0 - dot(earlier, before) / speed2;
+                foretold - kept >= SUDDEN
+            });
+        (kept < -TURN || braked).then_some(Throw {
+            slip: [before[0] - after[0], before[1] - after[1]],
+            vel: before,
+        })
+    }
+
+    /// Average velocity over at least `SPAN`, up to the newest reading no later than `end`, and
+    /// the span's start and end.
+    fn velocity(&self, end: f64) -> Option<(f64, f64, [f64; 2])> {
+        let &(t1, b) = self.track.iter().rev().find(|s| s.0 <= end)?;
+        let &(t0, a) = self.track.iter().rev().find(|s| s.0 <= t1 - SPAN)?;
+        Some((t0, t1, [(b.x - a.x) / (t1 - t0), (b.y - a.y) / (t1 - t0)]))
+    }
+}
+
+fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+/// The share of a pile thrown, and the snow's velocity.
+fn tear(throw: Throw, reduce_motion: bool) -> (f32, [f32; 2]) {
+    // Snow moving down against the window stays on it.
+    let (slip, vel) = (throw.slip, throw.vel);
+    let share = ((slip[0].hypot(slip[1].min(0.0)) - FLING) / (FLING_FULL - FLING)).clamp(0.0, 1.0);
+    let calm = if reduce_motion { REDUCED_TEAR } else { 1.0 };
+    (
+        TEAR_MAX * share as f32 * calm,
+        [vel[0] as f32 * calm, vel[1].min(0.0) as f32 * calm],
+    )
+}
+
+fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
+    let right = (a[0] + a[2]).max(b[0] + b[2]);
+    let bottom = (a[1] + a[3]).max(b[1] + b[3]);
+    [x, y, right - x, bottom - y]
+}
+
+fn grow(r: [f32; 4], by: f32) -> [f32; 4] {
+    [r[0] - by, r[1] - by, r[2] + 2.0 * by, r[3] + 2.0 * by]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use effects_core::DENSITIES;
+
+    fn window(id: u32, x: f64) -> Window {
+        Window {
+            id,
+            frame: Rect::new(x, 100.0, 400.0, 300.0),
+            seen: 0.0,
+        }
+    }
+
+    /// The window's top-left follows `path`, which the window server updates at 60 Hz and reports
+    /// in whole points. Polls read it at `polls`; each frame at `fps` takes the readings made
+    /// since the last one. Returns the window's surface every frame.
+    fn drag(
+        snow: &mut Snow,
+        polls: &[f64],
+        fps: f64,
+        path: impl Fn(f64) -> (f64, f64),
+    ) -> Vec<Surface> {
+        let read = |t: f64| {
+            let (x, y) = path((t * 60.0).floor() / 60.0);
+            let frame = Rect::new(x.round(), y.round(), 400.0, 300.0);
+            Window {
+                id: 7,
+                frame,
+                seen: t,
+            }
+        };
+        let end = polls.last().unwrap() + 0.1;
+        let mut next = 0;
+        (0..)
+            .map(|k| polls[0] + k as f64 / fps)
+            .take_while(|&t| t <= end)
+            .map(|t| {
+                let first = next;
+                while next < polls.len() && polls[next] <= t {
+                    next += 1;
+                }
+                let between: Vec<Window> = polls[first..next].iter().map(|&p| read(p)).collect();
+                snow.track(&between);
+                snow.step(&[read(polls[next - 1])], &[]).surface[1]
+            })
+            .collect()
+    }
+
+    /// Readings during a press and just after, from 1 s on for `secs`: the window alone every
+    /// 16 ms, every sixth time the full list.
+    fn polls(secs: f64) -> Vec<f64> {
+        polls_from(1.0, secs)
+    }
+
+    fn polls_from(start: f64, secs: f64) -> Vec<f64> {
+        let gaps = [0.017, 0.017, 0.018, 0.017, 0.017, 0.02];
+        let mut t = start;
+        let mut readings = vec![t];
+        for gap in gaps.iter().cycle() {
+            t += gap;
+            if t >= 1.0 + secs {
+                return readings;
+            }
+            readings.push(t);
+        }
+        unreachable!()
+    }
+
+    const RATES: [f64; 3] = [15.0, 30.0, 60.0];
+
+    fn snow() -> Snow {
+        Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0)
+    }
+
+    fn throws(surfaces: &[Surface]) -> Vec<Surface> {
+        surfaces.iter().filter(|s| s.shed > 0.0).copied().collect()
+    }
+
+    /// Throws at each frame rate for a window following `path` from 1 s on for `secs`.
+    fn thrown(secs: f64, path: impl Fn(f64) -> (f64, f64) + Copy) -> Vec<Vec<Surface>> {
+        RATES
+            .iter()
+            .map(|&fps| throws(&drag(&mut snow(), &polls(secs), fps, path)))
+            .collect()
+    }
+
+    /// A hand's aimed move: `distance` points in `secs` seconds, starting and ending at rest.
+    fn aimed(distance: f64, secs: f64) -> impl Fn(f64) -> (f64, f64) + Copy {
+        move |t: f64| {
+            let s = ((t - 1.0) / secs).clamp(0.0, 1.0);
+            (
+                distance * s * s * s * (10.0 - 15.0 * s + 6.0 * s * s),
+                100.0,
+            )
+        }
+    }
+
+    /// Columns the pile slides by at each frame rate, frame by frame, for a window following `path`
+    /// from 1 s on for `secs`; positive toward the window's left.
+    fn slides(secs: f64, path: impl Fn(f64) -> (f64, f64) + Copy) -> Vec<Vec<i32>> {
+        RATES
+            .iter()
+            .map(|&fps| {
+                // Pressed a moment before it moves, as a hand does.
+                drag(&mut snow(), &polls_from(0.8, secs), fps, path)
+                    .iter()
+                    .map(|s| s.shift)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// A drag that speeds up at `accel` for half a second and keeps on.
+    fn ramp(accel: f64) -> impl Fn(f64) -> (f64, f64) + Copy {
+        move |t: f64| {
+            let s = (t - 1.0).clamp(0.0, 0.5);
+            (
+                0.5 * accel * s * s + 0.5 * accel * (t - 1.5).max(0.0),
+                100.0,
+            )
+        }
+    }
+
+    #[test]
+    fn a_steady_hand_carries_the_pile_without_sliding() {
+        let gentle = slides(1.5, aimed(300.0, 1.0));
+        let steady = slides(1.5, ramp(3000.0));
+        assert!(
+            gentle.iter().chain(&steady).flatten().all(|&c| c == 0),
+            "{gentle:?} {steady:?}"
+        );
+        // Yanked to 3000 pt/s, the snow slides, then rides along: at 50 pt a step of the window
+        // server's updates it still creeps back a little.
+        for (fps, s) in RATES
+            .iter()
+            .zip(slides(1.5, |t| (3000.0 * (t - 1.0).max(0.0), 100.0)))
+        {
+            let (all, rest) = (s.iter().sum::<i32>(), &s[s.len() - (0.7 * fps) as usize..]);
+            assert!(rest.iter().sum::<i32>() * 10 < all, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_jerked_away_slides_its_snow_back_smoothly() {
+        let s = slides(1.0, |t| (1200.0 * (t - 1.0).max(0.0), 100.0));
+        let totals: Vec<i32> = s.iter().map(|s| s.iter().sum()).collect();
+        println!(
+            "columns slid back at 15, 30 and 60 fps: {totals:?}; at 60 fps {:?}",
+            s[2]
+        );
+        assert!(
+            totals
+                .iter()
+                .all(|&t| (25..=60).contains(&t) && (t - totals[0]).abs() <= 1)
+        );
+        // The slide grows from nothing and is over once the snow moves with the window.
+        assert!(s[2].iter().all(|&c| (0..=8).contains(&c)), "{:?}", s[2]);
+        for (fps, s) in RATES.iter().zip(&s) {
+            assert!(s[s.len() - (0.4 * fps) as usize..].iter().all(|&c| c == 0));
+        }
+    }
+
+    #[test]
+    fn windows_kept_clean_drop_their_piles_once_and_catch_nothing() {
+        let mut snow = snow();
+        let windows = [window(1, 100.0), window(2, 600.0)];
+        let shed = |p: &Params| [1, 2].map(|s| p.surface[s].shed);
+        snow.step(&windows, &[]);
+        snow.set_clean_windows(true);
+        let p = *snow.step(&windows, &[]);
+        assert_eq!((shed(&p), p.clean_mask & 0b110), ([SPILL; 2], 0b110));
+        assert_eq!(
+            p.clean_mask & (1 | 1 << DOCK),
+            0,
+            "the bottom and the Dock still catch"
+        );
+        snow.set_clean_windows(true);
+        let p = *snow.step(&windows, &[]);
+        assert_eq!((shed(&p), p.clean_mask), ([0.0; 2], WINDOW_SLOTS));
+        assert_eq!(p.rects, 2, "they still hide the snow behind them");
+        snow.set_clean_windows(false);
+        assert_eq!(snow.step(&windows, &[]).clean_mask, 0);
+    }
+
+    #[test]
+    fn a_window_away_when_kept_clean_drops_its_pile_on_coming_back() {
+        let mut snow = snow();
+        let (a, b) = (window(1, 100.0), window(2, 600.0));
+        snow.step(&[a, b], &[]);
+        // Set every frame, as the render thread does.
+        for _ in 0..3 {
+            snow.set_clean_windows(true);
+            snow.step(&[a], &[2]);
+        }
+        snow.set_clean_windows(true);
+        let p = *snow.step(&[a, b], &[]);
+        let slot = snow.piles().find(|p| p.0 == 2).unwrap().1;
+        assert_eq!(p.surface[slot].shed, SPILL);
+    }
+
+    #[test]
+    fn a_quick_aimed_move_slides_the_pile_back_then_forward() {
+        // The commonest quick move: provisional, pinned so that tuning on screen changes it on purpose.
+        for s in slides(1.0, aimed(300.0, 0.3)) {
+            let back: i32 = s.iter().filter(|&&c| c > 0).sum();
+            let forward: i32 = s.iter().filter(|&&c| c < 0).sum();
+            assert!(
+                (45..=70).contains(&back) && (-25..=-8).contains(&forward),
+                "{s:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_stopped_short_slides_its_snow_forward_and_still_throws() {
+        let path = |t: f64| (1200.0 * (t - 1.0).clamp(0.0, 0.3), 100.0);
+        for s in slides(0.8, path) {
+            let back: i32 = s.iter().filter(|&&c| c > 0).sum();
+            let forward: i32 = s.iter().filter(|&&c| c < 0).sum();
+            assert!(back > 10 && forward < -3, "{s:?}");
+        }
+        assert!(thrown(0.8, path).iter().all(|t| t.len() == 1));
+    }
+
+    #[test]
+    fn a_fast_drag_that_eases_to_a_stop_throws_nothing() {
+        // From rest straight to 1500 pt/s for half a second, then easing out over 0.3 s.
+        let path = |t: f64| {
+            let s = (t - 1.0).max(0.0);
+            let ease = ((s - 0.5) / 0.3).clamp(0.0, 1.0);
+            (
+                1500.0 * s.min(0.5) + 150.0 * (1.0 - (1.0 - ease).powi(3)),
+                100.0,
+            )
+        };
+        assert!(thrown(1.5, path).iter().all(Vec::is_empty));
+        // At 50 pt a step of the window server's updates, without coming to rest.
+        let fast = thrown(0.6, |t| (3000.0 * (t - 1.0), 100.0));
+        assert!(fast.iter().all(Vec::is_empty), "{fast:?}");
+    }
+
+    #[test]
+    fn aimed_moves_come_to_rest_without_throwing() {
+        // Quicker hops, 0.2 s and under, still throw.
+        for (distance, secs) in [(300.0, 0.3), (400.0, 0.4), (800.0, 0.6), (600.0, 0.25)] {
+            let t = thrown(1.0, aimed(distance, secs));
+            assert!(
+                t.iter().all(Vec::is_empty),
+                "{distance} pt in {secs} s: {t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sudden_stop_throws_part_of_the_pile_forward_once() {
+        for t in thrown(0.8, |t| (1200.0 * (t - 1.0).min(0.3), 100.0)) {
+            assert_eq!(t.len(), 1, "{t:?}");
+            let s = t[0];
+            assert!(s.shed > 0.0 && s.shed <= TEAR_MAX);
+            assert!(
+                (s.vel[0] - 1200.0).abs() < 400.0 && s.vel[1] == 0.0,
+                "{s:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn braking_hard_throws_the_snow_forward() {
+        // From 1500 pt/s down to 200 at 1.3 s, and on.
+        let path = |t: f64| {
+            let s = t - 1.0;
+            (1500.0 * s.min(0.3) + 200.0 * (s - 0.3).max(0.0), 100.0)
+        };
+        for t in thrown(0.8, path) {
+            assert_eq!(t.len(), 1, "{t:?}");
+            assert!((t[0].vel[0] - 1500.0).abs() < 450.0, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn snow_is_thrown_up_but_not_down() {
+        for t in thrown(0.8, |t| (0.0, 600.0 - 1500.0 * (t - 1.0).min(0.3))) {
+            assert!(t.len() == 1 && t[0].vel[1] < -1000.0, "{t:?}");
+        }
+        let lowered = thrown(0.8, |t| (0.0, 100.0 + 1500.0 * (t - 1.0).min(0.3)));
+        assert!(lowered.iter().all(Vec::is_empty), "{lowered:?}");
+    }
+
+    #[test]
+    fn shaking_throws_snow_at_the_turns_and_swaying_does_not() {
+        use std::f64::consts::TAU;
+        for t in thrown(1.0, |t| {
+            (500.0 + 120.0 * (TAU * 4.0 * (t - 1.0)).sin(), 100.0)
+        }) {
+            assert!(t.len() >= 4, "{} throws", t.len());
+            assert!(t.iter().any(|s| s.vel[0] > 0.0) && t.iter().any(|s| s.vel[0] < 0.0));
+        }
+        let swayed = thrown(2.0, |t| {
+            (500.0 + 100.0 * (TAU * 0.5 * (t - 1.0)).sin(), 100.0)
+        });
+        assert!(swayed.iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn jumps_returns_and_resizes_throw_nothing() {
+        let mut snow = snow();
+        let at = |x: f64, y: f64, width: f64, seen: f64| Window {
+            id: 7,
+            frame: Rect::new(x, y, width, 300.0),
+            seen,
+        };
+        // Polls between presses are 100 ms apart; a keyboard move lands between two of them.
+        for w in [
+            at(0.0, 100.0, 400.0, 1.0),
+            at(600.0, 100.0, 400.0, 1.1),
+            at(600.0, 100.0, 400.0, 1.2),
+        ] {
+            assert_eq!(snow.step(&[w], &[]).surface[1].shed, 0.0);
+        }
+        // Off screen for a while, then back somewhere else.
+        snow.step(&[], &[7]);
+        for w in [at(100.0, 300.0, 400.0, 5.0), at(100.0, 300.0, 400.0, 5.016)] {
+            assert_eq!(snow.step(&[w], &[]).surface[1].shed, 0.0);
+        }
+        // Dragging the left edge fast, then letting go.
+        for t in polls(0.5) {
+            let s = 1200.0 * (t - 1.0).min(0.2);
+            let p = *snow.step(&[at(100.0 - s, 300.0, 400.0 + s, 5.0 + t)], &[]);
+            assert_eq!(p.surface[1].shed, 0.0);
+        }
+    }
+
+    #[test]
+    fn reduce_motion_throws_less_snow_less_far() {
+        let stop = |reduce| {
+            let mut snow = snow();
+            snow.set_reduce_motion(reduce);
+            let path = |t: f64| (1500.0 * (t - 1.0).min(0.3), 100.0);
+            throws(&drag(&mut snow, &polls(0.8), 30.0, path))[0]
+        };
+        let (full, reduced) = (stop(false), stop(true));
+        assert!(reduced.shed > 0.0 && reduced.shed <= full.shed * 0.5 + 1e-6);
+        assert!(reduced.vel[0] < full.vel[0] * 0.5);
+    }
+
+    #[test]
+    fn clumps_run_only_while_one_may_fly() {
+        let mut snow = snow();
+        drag(&mut snow, &polls(0.8), 30.0, |t| {
+            (1200.0 * (t - 1.0).min(0.3), 100.0)
+        });
+        assert_eq!(snow.params().debris, DEBRIS as u32);
+        // Off screen from here on, so that its pile does not drop as from a closed window.
+        for _ in 0..(DEBRIS_LIFE * 30.0) as usize {
+            snow.step(&[], &[7]);
+        }
+        assert_eq!(snow.params().debris, 0);
+    }
+
+    #[test]
+    fn far_flakes_fade_around_a_moving_window_and_return_once_it_stops() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        snow.step(&[window(7, 0.0)], &[]);
+        let p = *snow.step(&[window(7, 40.0)], &[]);
+        assert!(p.fade > 0.0);
+        let [x, y, w, h] = p.fade_rect;
+        assert!(
+            x < 0.0 && x + w > 440.0,
+            "covers where the window was and is: {x} {w}"
+        );
+        assert!(y < 100.0 && y + h > 400.0);
+        // Moving on: the region follows instead of growing.
+        snow.step(&[window(7, 600.0)], &[]);
+        let p = *snow.step(&[window(7, 640.0)], &[]);
+        assert!(p.fade_rect[0] > 500.0, "{:?}", p.fade_rect);
+        let mut stopped = p;
+        for _ in 0..30 {
+            stopped = *snow.step(&[window(7, 640.0)], &[]);
+        }
+        assert_eq!(stopped.fade, 0.0);
+    }
+
+    #[test]
+    fn still_windows_fade_nothing() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        for _ in 0..3 {
+            assert_eq!(snow.step(&[window(7, 0.0)], &[]).fade, 0.0);
+        }
+        // A window that appears or goes away does not move.
+        assert_eq!(snow.step(&[window(9, 0.0)], &[]).fade, 0.0);
+    }
+
+    #[test]
+    fn windows_keep_their_slot_and_new_slots_start_empty() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        let p = *snow.step(&[window(7, 0.0), window(9, 500.0)], &[]);
+        assert_eq!(p.clear_mask, 0b110);
+        assert_eq!((p.rects, p.surface[0].order), (2, 2));
+
+        let p = *snow.step(&[window(9, 520.0)], &[]);
+        assert_eq!(p.clear_mask, 0);
+        assert_eq!(p.surface[1].shed, SPILL, "7 closed and drops its pile");
+        assert_eq!((p.surface[2].x0, p.surface[2].order), (520.0, 0));
+
+        let p = *snow.step(&[window(11, 0.0), window(9, 520.0)], &[]);
+        assert_eq!(p.clear_mask, 0b10);
+        assert_eq!(p.surface[2].order, 1);
+    }
+
+    #[test]
+    fn reduce_motion_survives_a_density_change() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        let calm = (snow.params().wind, snow.params().front_share);
+        snow.set_reduce_motion(true);
+        snow.set_density(DENSITIES[3].1);
+        let p = *snow.params();
+        assert_eq!(p.wind, calm.0 * REDUCED_WIND);
+        assert_eq!(p.front_share, DENSITIES[3].1.front_share * REDUCED_FRONT);
+        assert_eq!(p.count, DENSITIES[3].1.flakes);
+        snow.set_reduce_motion(false);
+        assert_eq!(snow.params().front_share, DENSITIES[3].1.front_share);
+    }
+
+    #[test]
+    fn the_default_wind_is_the_old_one_and_reduce_motion_calms_a_blizzard() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        let p = *snow.params();
+        // Before presets the wind was a swirl of 1.5 and a drift of six times that.
+        assert_eq!((p.wind, p.drift), (1.5, 9.0));
+        snow.set_wind(WINDS[3].1);
+        assert_eq!(snow.params().drift, WINDS[3].1.drift);
+        snow.set_reduce_motion(true);
+        let p = *snow.params();
+        assert_eq!((p.wind, p.drift), (1.5 * REDUCED_WIND, 9.0 * REDUCED_WIND));
+        snow.set_wind(WINDS[0].1);
+        assert_eq!(snow.params().drift, WINDS[0].1.drift * REDUCED_WIND);
+    }
+
+    #[test]
+    fn a_window_that_stops_catching_leaves_no_stale_surface() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        snow.step(&[window(7, 0.0)], &[]);
+        let shrunk = Window {
+            id: 7,
+            frame: Rect::new(0.0, 100.0, 100.0, 30.0),
+            seen: 0.0,
+        };
+        let p = *snow.step(&[shrunk], &[]);
+        assert_eq!(p.surface[1].width, 0.0, "still catching at its old size");
+        assert_eq!(p.hold_mask, 0b10, "its pile waits for it to grow back");
+    }
+
+    #[test]
+    fn hidden_windows_keep_their_pile_and_closed_ones_drop_it() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        snow.step(&[window(7, 0.0)], &[]);
+        // Minimised, hidden or on another Space: off screen but still there.
+        let p = *snow.step(&[], &[7]);
+        assert_eq!(
+            (p.hold_mask, p.clear_mask, p.surface[1].width),
+            (0b10, 0, 0.0)
+        );
+        let p = *snow.step(&[window(7, 300.0)], &[]);
+        assert_eq!((p.hold_mask, p.clear_mask, p.surface[1].x0), (0, 0, 300.0));
+        // Closed: in neither list. Its pile drops from where it was, and the slot is free only
+        // once it has.
+        let p = *snow.step(&[window(9, 600.0)], &[]);
+        assert_eq!(
+            p.surface[1],
+            Surface {
+                x0: 300.0,
+                y: 100.0,
+                width: 400.0,
+                order: 0,
+                shed: SPILL,
+                ..Surface::default()
+            }
+        );
+        assert_eq!(
+            (p.surface[2].x0, p.clear_mask, p.debris),
+            (600.0, 0b100, DEBRIS as u32)
+        );
+        let p = *snow.step(&[window(9, 600.0), window(11, 0.0)], &[]);
+        assert_eq!((p.surface[1].shed, p.clear_mask), (0.0, 0b10));
+        // Closed while off screen: its pile goes unseen.
+        snow.step(&[window(9, 600.0)], &[11]);
+        let p = *snow.step(&[window(9, 600.0)], &[]);
+        assert_eq!(p.surface[1], Surface::default());
+    }
+
+    #[test]
+    fn piles_follow_windows_between_screens() {
+        // Window 7 caught snow on screen 1 until 10 s, then crossed to screen 2; window 8 is
+        // hidden on both.
+        let left: [Pile; 2] = [(7, 3, 10.0), (8, 4, 5.0)];
+        let (adopt, release) = trade(&[(8, 1, 5.0)], &[7], &[(1, &left)]);
+        assert_eq!((adopt, release), (vec![(7, 1, 3)], vec![]));
+        // Straddling both, each screen keeps its own.
+        let right: [Pile; 2] = [(7, 2, 10.5), (8, 1, 5.0)];
+        assert_eq!(trade(&left, &[7], &[(2, &right)]), (vec![], vec![]));
+        // Wholly on screen 2 now: screen 1 lets its copy go; hidden 8 stays.
+        let (adopt, release) = trade(&[(7, 3, 10.4), (8, 4, 5.0)], &[], &[(2, &right)]);
+        assert_eq!((adopt, release), (vec![], vec![7]));
+        // A window seen nowhere else is left alone.
+        assert_eq!(trade(&[], &[9], &[(2, &right)]), (vec![], vec![]));
+        // With two other screens, the most recent pile wins.
+        let older: [Pile; 1] = [(7, 6, 9.0)];
+        let (adopt, _) = trade(&[], &[7], &[(1, &older), (2, &right)]);
+        assert_eq!(adopt, [(7, 2, 2)]);
+    }
+
+    #[test]
+    fn an_adopted_pile_is_kept_and_a_handed_one_goes_without_spilling() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        snow.adopt(7);
+        let p = *snow.step(&[window(7, 0.0)], &[]);
+        assert_eq!((p.clear_mask, snow.adopted()), (0, &[(7, 1)][..]));
+        assert_eq!(snow.piles().collect::<Vec<_>>(), [(7, 1, true)]);
+        let p = *snow.step(&[window(7, 0.0)], &[]);
+        assert_eq!(snow.adopted(), &[]);
+        assert_eq!(p.clear_mask, 0);
+        // Gone at once to another screen: no spill, unlike a window that closed.
+        snow.hand_over(7);
+        let p = *snow.step(&[], &[]);
+        assert_eq!((p.surface[1].shed, p.debris), (0.0, 0));
+        assert_eq!(snow.piles().count(), 0);
+        // Handing over a window still on screen here does nothing.
+        snow.step(&[window(8, 0.0)], &[]);
+        snow.hand_over(8);
+        snow.step(&[window(8, 0.0)], &[]);
+        assert_eq!(snow.piles().collect::<Vec<_>>(), [(8, 1, true)]);
+    }
+
+    #[test]
+    fn a_window_found_minimised_after_it_left_spills_from_where_it_was() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        snow.step(&[window(7, 200.0)], &[]);
+        snow.step(&[], &[7]);
+        // Asked while it is still kept: nothing happens until it is let go.
+        snow.spill(7);
+        assert_eq!(snow.step(&[], &[7]).surface[1].shed, 0.0);
+        snow.step(&[], &[7]);
+        snow.spill(7);
+        let p = *snow.step(&[], &[]);
+        assert_eq!(
+            (p.surface[1].x0, p.surface[1].width, p.surface[1].shed),
+            (200.0, 400.0, SPILL)
+        );
+        // Let go without being asked, it goes unseen, as a window closed off screen.
+        snow.step(&[window(8, 0.0)], &[]);
+        snow.step(&[], &[8]);
+        assert_eq!(snow.step(&[], &[]).surface[1], Surface::default());
+    }
+
+    #[test]
+    fn held_slots_give_way_to_visible_windows() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        let all: Vec<Window> = (1..DOCK as u32).map(|id| window(id, 0.0)).collect();
+        snow.step(&all, &[]);
+        snow.step(&all[1..], &[1]);
+        let mut shown = all[1..].to_vec();
+        shown.push(window(99, 0.0));
+        let p = *snow.step(&shown, &[1]);
+        assert_eq!((p.rects, p.hold_mask, p.clear_mask), (14, 0, 0b10));
+    }
+
+    #[test]
+    fn the_pointer_sweeps_still_piles_it_passes_from_above() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        let t = std::cell::Cell::new(0.0);
+        let at = |snow: &mut Snow, x: f64, y: f64, windows: &[Window]| {
+            snow.set_pointer(t.get(), [x, y]);
+            t.set(t.get() + 1.0 / 30.0);
+            *snow.step(windows, &[])
+        };
+        let still = [window(7, 100.0)];
+        assert_eq!(
+            at(&mut snow, 200.0, 96.0, &still).sweep_mask,
+            0,
+            "no path yet"
+        );
+        // Along the window's top: columns 196 to 224 less a column each side, from clump 0 on.
+        let p = at(&mut snow, 220.0, 96.0, &still);
+        assert_eq!((p.sweep_mask, p.sweep), (0b10, [200.0, 96.0, 220.0, 96.0]));
+        assert!((p.sweep_vel[0] - 600.0).abs() < 1e-3 && p.sweep_vel[1] == 0.0);
+        assert_eq!((p.surface[1].debris + 47) % DEBRIS as u32, 0);
+        assert_eq!(p.debris, DEBRIS as u32);
+        let p = at(&mut snow, 400.0, 70.0, &still);
+        assert_eq!(
+            (p.surface[1].debris + 57) % DEBRIS as u32,
+            17,
+            "the next clumps"
+        );
+        assert!(
+            (p.sweep_vel[0] - 1484.6).abs() < 0.1 && p.sweep_vel[1] < 0.0,
+            "fast, capped, and up: {:?}",
+            p.sweep_vel
+        );
+        assert_eq!(
+            at(&mut snow, 400.2, 70.0, &still).sweep_mask,
+            0,
+            "barely moved"
+        );
+        t.set(t.get() + 1.0);
+        assert_eq!(
+            at(&mut snow, 300.0, 96.0, &still).sweep_mask,
+            0,
+            "after a pause"
+        );
+        assert_eq!(at(&mut snow, 300.3, 96.0, &still).sweep_mask, 0);
+        let p = at(&mut snow, 300.6, 96.0, &still);
+        assert_eq!(
+            (p.sweep_mask, p.sweep[0]),
+            (0b10, 300.0),
+            "a slow pointer sweeps once it has moved far enough"
+        );
+        // Inside the window, its pile is out of reach; far above it, too.
+        at(&mut snow, 300.0, 110.0, &still);
+        assert_eq!(at(&mut snow, 340.0, 110.0, &still).sweep_mask, 0);
+        at(&mut snow, 300.0, 60.0, &still);
+        assert_eq!(at(&mut snow, 340.0, 60.0, &still).sweep_mask, 0);
+        // The screen bottom.
+        at(&mut snow, 300.0, 980.0, &still);
+        assert_eq!(at(&mut snow, 340.0, 980.0, &still).sweep_mask, 1);
+        // A window dragged along with the pointer keeps its pile.
+        at(&mut snow, 300.0, 96.0, &still);
+        assert_eq!(
+            at(&mut snow, 340.0, 96.0, &[window(7, 140.0)]).sweep_mask,
+            0
+        );
+        // The Dock, once it has stood a frame.
+        snow.set_dock(Some(Rect::new(374.0, 896.0, 764.0, 86.0)));
+        at(&mut snow, 500.0, 894.0, &still);
+        assert_eq!(at(&mut snow, 540.0, 894.0, &still).sweep_mask, 1 << DOCK);
+        snow.set_reduce_motion(true);
+        at(&mut snow, 300.0, 96.0, &still);
+        let p = at(&mut snow, 320.0, 96.0, &still);
+        assert!((p.sweep_vel[0] - 600.0 * REDUCED_TEAR).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_dock_stands_in_front_of_every_window() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        snow.set_dock(Some(Rect::new(374.0, 896.0, 764.0, 86.0)));
+        let p = *snow.step(&[window(7, 0.0), window(9, 500.0)], &[]);
+        assert_eq!(
+            p.surface[DOCK],
+            Surface {
+                x0: 374.0,
+                y: 896.0,
+                width: 764.0,
+                ..Surface::default()
+            }
+        );
+        assert_eq!(p.rect[0], [374.0, 896.0, 764.0, 86.0]);
+        let orders = (p.surface[1].order, p.surface[2].order, p.surface[0].order);
+        assert_eq!((p.rects, orders), (3, (1, 2, 3)));
+        assert_eq!(p.clear_mask, 0b110 | 1 << DOCK);
+
+        snow.set_dock(None);
+        let p = *snow.step(&[window(7, 0.0), window(9, 500.0)], &[]);
+        assert_eq!(
+            (p.rects, p.surface[DOCK], p.surface[1].order),
+            (2, Surface::default(), 0)
+        );
+    }
+
+    #[test]
+    fn a_resized_window_keeps_its_pile_in_place_and_drops_the_rest() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        let at = |id, x, width| Window {
+            id,
+            frame: Rect::new(x, 100.0, width, 300.0),
+            seen: 0.0,
+        };
+        // The pile's shift, the clumps taken for what falls, and whether clumps run.
+        let step = |snow: &mut Snow, windows: &[Window], held: &[u32]| {
+            let before = snow.cursor;
+            let p = *snow.step(windows, held);
+            let taken = (snow.cursor + DEBRIS as u32 - before) % DEBRIS as u32;
+            (p.surface[1].shift, taken, p.debris > 0)
+        };
+        assert_eq!(step(&mut snow, &[at(7, 300.0, 400.0)], &[]), (0, 0, false));
+        assert_eq!(step(&mut snow, &[at(7, 300.0, 400.0)], &[]), (0, 0, false));
+        assert_eq!(
+            step(&mut snow, &[at(7, 300.0, 360.0)], &[]),
+            (0, 20, true),
+            "the right end falls"
+        );
+        assert_eq!(snow.params().surface[1].debris, 0);
+        assert_eq!(
+            step(&mut snow, &[at(7, 341.0, 319.0)], &[]),
+            (21, 21, true),
+            "the pile stays put and the left end falls"
+        );
+        assert_eq!(snow.params().surface[1].debris, 20);
+        assert_eq!(
+            step(&mut snow, &[at(7, 342.0, 318.0)], &[]),
+            (0, 1, true),
+            "half columns add up"
+        );
+        assert_eq!(
+            step(&mut snow, &[at(7, 200.0, 300.0)], &[]),
+            (0, 9, true),
+            "moved as it resized, both edges the same way: the pile goes along"
+        );
+        assert_eq!(
+            step(&mut snow, &[at(7, 100.0, 400.0)], &[]),
+            (-50, 0, true),
+            "grown to the left: the new part starts empty"
+        );
+        step(&mut snow, &[], &[7]);
+        assert_eq!(snow.params().hold_mask, 0b10);
+        assert_eq!(
+            step(&mut snow, &[at(7, 100.0, 300.0)], &[]),
+            (0, 50, true),
+            "back from elsewhere, narrower than when it left"
+        );
+        assert_eq!(step(&mut snow, &[at(7, 120.0, 280.0)], &[]), (10, 10, true));
+        let p = *snow.step(&[], &[]);
+        assert_eq!(
+            (p.surface[1].shed, p.surface[1].shift),
+            (SPILL, 0),
+            "closed right after a resize, the pile drops from where it is"
+        );
+        let p = *snow.step(&[at(9, 120.0, 200.0)], &[]);
+        assert_eq!(
+            (p.clear_mask, p.surface[1].shift, p.surface[1].debris),
+            (0b10, 0, 0),
+            "a new window starts afresh"
+        );
+    }
+
+    #[test]
+    fn a_dock_that_changes_width_keeps_its_pile_in_place() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        let at = |snow: &mut Snow, x: f64, width: f64| {
+            snow.set_dock(Some(Rect::new(x, 896.0, width, 86.0)));
+            let p = snow.step(&[], &[]);
+            (p.surface[DOCK].shift, p.clear_mask)
+        };
+        assert_eq!(
+            at(&mut snow, 400.0, 700.0),
+            (0, 1 << DOCK),
+            "a new Dock starts empty"
+        );
+        // Grows by tiles of 61 pt, half on each side: 15.25 columns a tile.
+        let mut moved = 0;
+        for tile in 1..=8 {
+            let grown = 30.5 * f64::from(tile);
+            let (shift, clear) = at(&mut snow, 400.0 - grown, 700.0 + 2.0 * grown);
+            moved += shift;
+            assert_eq!(clear, 0);
+            assert!(
+                (f64::from(moved) * 2.0 + grown).abs() <= 1.0,
+                "{moved} columns"
+            );
+        }
+        assert_eq!(moved, -122);
+        assert_eq!(
+            at(&mut snow, 300.0, 1188.0).0,
+            0,
+            "a Dock moved whole takes its pile along"
+        );
+        assert_eq!(at(&mut snow, 330.5, 1127.0), (15, 0), "one tile fewer");
+        snow.set_dock(None);
+        let p = *snow.step(&[], &[]);
+        assert_eq!(
+            (p.surface[DOCK].width, p.hold_mask),
+            (0.0, 1 << DOCK),
+            "a Dock gone for now"
+        );
+        assert_eq!(
+            at(&mut snow, 330.5, 1127.0),
+            (0, 0),
+            "comes back to its pile"
+        );
+        assert_eq!(snow.params().hold_mask, 0);
+    }
+
+    #[test]
+    fn small_windows_catch_no_snow() {
+        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
+        let tooltip = Window {
+            id: 3,
+            frame: Rect::new(0.0, 0.0, 100.0, 30.0),
+            seen: 0.0,
+        };
+        assert_eq!(snow.step(&[tooltip], &[]).rects, 0);
+    }
+
+    /// Byte offsets of every member of the WGSL struct `name`, and its size.
+    fn wgsl_layout(name: &str) -> (Vec<(String, u32)>, u32) {
+        let module = naga::front::wgsl::parse_str(SNOW_WGSL).expect("valid WGSL");
+        module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match &ty.inner {
+                naga::TypeInner::Struct { members, span } if ty.name.as_deref() == Some(name) => {
+                    let offsets = members
+                        .iter()
+                        .map(|m| (m.name.clone().unwrap_or_default(), m.offset))
+                        .collect();
+                    Some((offsets, *span))
+                }
+                _ => None,
+            })
+            .expect(name)
+    }
+
+    /// The value of the WGSL constant `name`.
+    fn wgsl_const(name: &str) -> f64 {
+        let module = naga::front::wgsl::parse_str(SNOW_WGSL).expect("valid WGSL");
+        let (_, c) = module
+            .constants
+            .iter()
+            .find(|(_, c)| c.name.as_deref() == Some(name))
+            .expect(name);
+        match module.global_expressions[c.init] {
+            naga::Expression::Literal(naga::Literal::U32(v)) => v.into(),
+            naga::Expression::Literal(naga::Literal::F32(v)) => v.into(),
+            ref e => panic!("{name}: {e:?}"),
+        }
+    }
+
+    #[test]
+    fn constants_match_the_shader() {
+        for (name, value) in [
+            ("SLOTS", SLOTS as f64),
+            ("DOCK", DOCK as f64),
+            ("COLS", COLS as f64),
+            ("COL_W", COL_W.into()),
+            ("MAX_PARTICLES", MAX_PARTICLES as f64),
+            ("DEBRIS", DEBRIS as f64),
+            ("DEBRIS_LIFE", DEBRIS_LIFE.into()),
+            ("SPILL", SPILL.into()),
+            ("FIXED", FIXED),
+            ("BALLS", BALLS as f64),
+        ] {
+            assert_eq!(wgsl_const(name), value, "{name}");
+        }
+    }
+
+    #[test]
+    fn layouts_match_the_shader() {
+        let (members, span) = wgsl_layout("Params");
+        assert_eq!(span as usize, size_of::<Params>());
+        macro_rules! offsets {
+            ($ty:ident: $($field:ident),*) => { vec![$((stringify!($field).to_owned(), std::mem::offset_of!($ty, $field) as u32)),*] };
+        }
+        let rust = offsets!(
+            Params: screen,
+            time,
+            dt,
+            count,
+            rects,
+            seed,
+            clear_mask,
+            wind,
+            deposit,
+            front_share,
+            front_alpha,
+            hold_mask,
+            fade,
+            debris,
+            drift,
+            surface,
+            rect,
+            fade_rect,
+            sweep,
+            sweep_vel,
+            sweep_mask,
+            reach,
+            clean_mask,
+            ball_count,
+            scoop,
+            balls
+        );
+        assert_eq!(members, rust);
+        let (members, span) = wgsl_layout("Surface");
+        assert_eq!(span as usize, size_of::<Surface>());
+        let rust = offsets!(Surface: x0, y, width, order, vel, shed, debris, shift, had);
+        assert_eq!(members, rust);
+        assert_eq!(wgsl_layout("Particle").1 as usize, PARTICLE_BYTES);
+    }
+}

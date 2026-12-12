@@ -1,0 +1,1132 @@
+//! App window frames from the window list, polled off the main thread, and the window-list signals
+//! for pausing a screen. While the mouse button is down on a window, only that window is followed,
+//! at display rate, since it may be dragged. Needs no permission.
+
+use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::thread::Thread;
+use std::time::{Duration, Instant};
+
+use crate::stats::COUNTERS;
+use block2::RcBlock;
+use effects_core::{Rect, Window};
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSScreen};
+use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFString, CFType, CGRect};
+use objc2_core_graphics::{
+    CGEvent, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo,
+    CGWindowListCreate, CGWindowListCreateDescriptionFromArray, CGWindowListOption,
+    kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
+};
+
+/// The latest poll's app windows (layer 0).
+#[derive(Default)]
+pub(crate) struct Snapshot {
+    /// On screen, front to back, in global coordinates with the origin at the top-left of the
+    /// main screen.
+    pub windows: Vec<Window>,
+    /// Off screen but not closed: hidden, on another Space, or minimised unless Accessibility
+    /// says so.
+    pub held: Vec<u32>,
+    /// Lately found minimised through Accessibility: their piles spill.
+    pub minimised: Vec<u32>,
+    /// Recent readings of the window under a press, oldest first: frames may come too far apart
+    /// to tell a throw.
+    pub trail: VecDeque<Window>,
+}
+
+/// Readings kept in the trail; a quarter second at the press interval.
+const TRAIL: usize = 16;
+
+impl Snapshot {
+    /// The windows on the screen at `frame`, in its coordinates, and the ids of those waiting off
+    /// it: held, or open but elsewhere, so that their piles wait instead of dropping as if closed.
+    pub fn on(&self, frame: &Rect) -> (Vec<Window>, Vec<u32>) {
+        let (here, elsewhere): (Vec<&Window>, Vec<&Window>) =
+            self.windows.iter().partition(|w| w.frame.intersects(frame));
+        let windows = here
+            .into_iter()
+            .map(|w| Window {
+                frame: w.frame.relative_to(frame),
+                ..*w
+            })
+            .collect();
+        let held = self
+            .held
+            .iter()
+            .copied()
+            .chain(elsewhere.iter().map(|w| w.id));
+        (windows, held.collect())
+    }
+
+    fn note(&mut self, reading: Window) {
+        if self.trail.len() == TRAIL {
+            self.trail.pop_front();
+        }
+        self.trail.push_back(reading);
+    }
+}
+
+pub(crate) type Windows = Arc<Mutex<Snapshot>>;
+
+/// Polls between rechecks that held windows still exist.
+const RECHECK_POLLS: u32 = 20;
+/// Windows held at most, newest kept; there are only 15 pile slots per screen.
+const MAX_HELD: usize = 32;
+
+/// Tracks which app windows that left the screen still exist. Asks the window server only when a
+/// window leaves, and every `RECHECK_POLLS` polls for those it holds. Apps that hide windows
+/// instead of closing them keep those held until the cap pushes them out.
+#[derive(Default)]
+struct Presence {
+    seen: Vec<u32>,
+    held: Vec<u32>,
+    polls: u32,
+}
+
+impl Presence {
+    fn update(&mut self, on_screen: &[u32], existing: impl Fn(&[u32]) -> Vec<u32>) -> &[u32] {
+        let left: Vec<u32> = self
+            .seen
+            .iter()
+            .copied()
+            .filter(|id| !on_screen.contains(id))
+            .collect();
+        if !left.is_empty() {
+            self.held.extend(existing(&left));
+        }
+        self.held.retain(|id| !on_screen.contains(id));
+        let over = self.held.len().saturating_sub(MAX_HELD);
+        self.held.drain(..over);
+        self.polls += 1;
+        if self.polls % RECHECK_POLLS == 0 && !self.held.is_empty() {
+            self.held = existing(&self.held);
+        }
+        self.seen = on_screen.to_vec();
+        &self.held
+    }
+
+    fn release(&mut self, id: u32) {
+        self.held.retain(|&h| h != id);
+    }
+}
+
+/// Windows that just left the screen while still open, asked about through Accessibility for a
+/// while: a minimised window may say so only after it has gone.
+#[derive(Default)]
+struct Departures(Vec<Departed>);
+
+struct Departed {
+    id: u32,
+    pid: i32,
+    /// Where it was last seen, and last stood still: a minimising window leaves mid-animation.
+    frames: [Rect; 2],
+    left: Instant,
+    /// The minimised frames in the app's last answer and its window count, for the log.
+    answer: (Vec<Rect>, usize),
+}
+
+/// How long a departed window is asked about: longer than the minimise animation.
+const ASK_FOR: Duration = Duration::from_secs(2);
+
+impl Departures {
+    fn add(&mut self, gone: impl Iterator<Item = (u32, i32, [Rect; 2])>, now: Instant) {
+        self.0.extend(gone.map(|(id, pid, frames)| Departed {
+            id,
+            pid,
+            frames,
+            left: now,
+            answer: (Vec::new(), 0),
+        }));
+    }
+
+    /// Asks each app once about its departed windows still `held`; returns those found minimised.
+    /// An app that does not answer is not asked again: a hung app costs one timeout, and its
+    /// windows stay held.
+    fn settle(
+        &mut self,
+        held: &[u32],
+        now: Instant,
+        mut ask: impl FnMut(i32) -> Option<Vec<(bool, Rect)>>,
+    ) -> Vec<u32> {
+        self.0.retain(|d| {
+            let asking = now.duration_since(d.left) < ASK_FOR;
+            if !asking && held.contains(&d.id) {
+                let (frames, count) = &d.answer;
+                crate::stats::event(format!(
+                    "window {} at {:?} not found minimised; its app's {count} windows, minimised at {frames:?}",
+                    d.id, d.frames
+                ));
+            }
+            asking && held.contains(&d.id)
+        });
+        let mut pids: Vec<i32> = self.0.iter().map(|d| d.pid).collect();
+        pids.sort_unstable();
+        pids.dedup();
+        let mut found = Vec::new();
+        for pid in pids {
+            let Some(answer) = ask(pid) else {
+                crate::stats::event(format!("app {pid} did not answer; its windows stay held"));
+                self.0.retain(|d| d.pid != pid);
+                continue;
+            };
+            let frames: Vec<Rect> = answer.iter().filter(|a| a.0).map(|a| a.1).collect();
+            self.0.retain_mut(|d| {
+                if d.pid != pid {
+                    return true;
+                }
+                let near = |a: f64, b: f64| (a - b).abs() <= 2.0;
+                let same = |f: &Rect, was: &Rect| {
+                    near(f.x, was.x)
+                        && near(f.y, was.y)
+                        && near(f.width, was.width)
+                        && near(f.height, was.height)
+                };
+                if frames
+                    .iter()
+                    .any(|f| d.frames.iter().any(|was| same(f, was)))
+                {
+                    crate::stats::event(format!(
+                        "window {} minimised, found {} ms after it left the list",
+                        d.id,
+                        now.duration_since(d.left).as_millis()
+                    ));
+                    found.push(d.id);
+                    return false;
+                }
+                d.answer = (frames.clone(), answer.len());
+                true
+            });
+        }
+        found
+    }
+}
+/// How long a minimised window stays in the snapshot for each screen to spill its pile.
+const MINIMISED_FOR: Duration = Duration::from_secs(2);
+
+/// A screen in window list coordinates, and the height of its menu bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Area {
+    pub frame: Rect,
+    pub menu_bar: f64,
+}
+
+impl Area {
+    /// A screen from its frame and visible frame in AppKit's coordinates, which grow upward from
+    /// the bottom of the main screen, `main_height` tall.
+    pub fn new(frame: CGRect, visible: CGRect, main_height: f64) -> Self {
+        let top = frame.origin.y + frame.size.height;
+        Self {
+            frame: Rect::new(
+                frame.origin.x,
+                main_height - top,
+                frame.size.width,
+                frame.size.height,
+            ),
+            menu_bar: top - (visible.origin.y + visible.size.height),
+        }
+    }
+}
+
+/// What one poll saw on a screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Signals {
+    /// An app window spans the screen from the menu bar's bottom edge to the screen's, as a
+    /// full-screen window does. A maximised window stops at the Dock.
+    pub covered: bool,
+    /// Mission Control or Show Desktop is up.
+    pub overview: bool,
+}
+
+struct Listed {
+    window: Window,
+    layer: i64,
+    pid: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rate {
+    Off,
+    /// While every screen waits on a signal that also comes as a notification.
+    Slow,
+    Fast,
+}
+
+static RATE: AtomicU8 = AtomicU8::new(Rate::Fast as u8);
+static THREAD: OnceLock<Thread> = OnceLock::new();
+/// Set by `poll_now`: the next poll reads the full list.
+static URGENT: AtomicBool = AtomicBool::new(false);
+/// The screens, numbered by arrangement: signals carry the number of the arrangement they were
+/// read for.
+static AREAS: Mutex<(u64, Vec<Area>)> = Mutex::new((0, Vec::new()));
+/// Where the left mouse button went down, in window list coordinates, while it is held.
+static PRESSED: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+/// How often the window under a press is queried, and every how many of those the whole list is,
+/// for the order a click changes.
+const PRESS_INTERVAL: Duration = Duration::from_millis(16);
+/// The poll interval otherwise, while some screen is running.
+const INTERVAL: Duration = Duration::from_millis(100);
+const FULL_EVERY: u32 = 6;
+/// Unchanged frames after which a held press, such as a text selection, falls back to normal polls.
+const SETTLED: u32 = 30;
+
+/// Unchanged frames a released window is still followed for, so the poll sees where a throw stops;
+/// and the most polls that takes, should the window keep changing.
+const TAIL: u32 = 6;
+const TAIL_MAX: u32 = 30;
+
+/// Full reads of an unchanged list after which it is read in full only every other poll: the polls
+/// between ask for the window numbers alone, at a fraction of the cost, and a change there reads the
+/// full list at once. A window moved without a change of order is then seen up to 200 ms late.
+const QUIET: u32 = 10;
+
+/// Which polls of a calm list may ask for the window numbers alone.
+#[derive(Default)]
+struct Cadence {
+    /// Full reads in a row that found the list unchanged.
+    quiet: u32,
+    /// The last poll asked for the numbers alone.
+    checked: bool,
+}
+
+impl Cadence {
+    /// Whether this poll may ask for the window numbers alone; `busy` when something may be moving.
+    fn numbers_only(&mut self, busy: bool) -> bool {
+        self.checked = !busy && !self.checked && self.quiet >= QUIET;
+        self.checked
+    }
+
+    /// Notes a full read, or something moving.
+    fn saw(&mut self, changed: bool) {
+        self.quiet = if changed { 0 } else { self.quiet + 1 };
+    }
+}
+
+/// What to poll while the left button is held on an app window, and just after.
+#[derive(Default)]
+struct Press {
+    /// Where the button went down, while it is down.
+    at: Option<(f64, f64)>,
+    /// The front app window there.
+    target: Option<u32>,
+    follows: u32,
+    /// Polls since the window's frame last changed.
+    still: u32,
+    last: Option<Rect>,
+}
+
+impl Press {
+    /// The window to query alone this time; `None` means a full poll. `at` is the press, if any.
+    fn next(&mut self, at: Option<(f64, f64)>, list: &[Listed]) -> Option<u32> {
+        match at {
+            Some(point) if self.at != at => {
+                *self = Self {
+                    at,
+                    target: under(point, list),
+                    ..Self::default()
+                };
+            }
+            // Released: a full poll picks up the new order at once.
+            None if self.at.take().is_some() => {
+                self.follows = 0;
+                return None;
+            }
+            _ => {}
+        }
+        let id = self.target.filter(|_| self.fast())?;
+        self.follows += 1;
+        (self.follows % FULL_EVERY != 0).then_some(id)
+    }
+
+    /// The window closed; the rest of the press polls normally.
+    fn lost(&mut self) {
+        self.target = None;
+    }
+
+    /// Notes the pressed window's frame from the latest poll.
+    fn saw(&mut self, frame: Rect) {
+        self.still = if self.last == Some(frame) {
+            self.still + 1
+        } else {
+            0
+        };
+        self.last = Some(frame);
+    }
+
+    /// Faster than the normal rate while the window may be moving.
+    fn fast(&self) -> bool {
+        let moving = match self.at {
+            Some(_) => self.still < SETTLED,
+            None => self.still < TAIL && self.follows < TAIL_MAX,
+        };
+        self.target.is_some() && moving
+    }
+}
+
+/// Watches the left mouse button over other apps' windows; mouse monitors need no permission. Keep
+/// the monitor alive.
+pub(crate) fn follow_presses(mtm: MainThreadMarker) -> Option<Retained<AnyObject>> {
+    let block = RcBlock::new(move |event: NonNull<NSEvent>| {
+        let down = unsafe { event.as_ref() }.r#type() == NSEventType::LeftMouseDown;
+        let at = NSEvent::mouseLocation();
+        // The main screen's height flips AppKit's coordinates to the window list's.
+        let main_height = NSScreen::screens(mtm)
+            .firstObject()
+            .map_or(0.0, |s| s.frame().size.height);
+        *PRESSED.lock().unwrap() = down.then_some((at.x, main_height - at.y));
+        // A paused screen does not follow windows.
+        if RATE.load(Relaxed) == Rate::Fast as u8 {
+            poll_now();
+        }
+    });
+    NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
+        NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp,
+        &block,
+    )
+}
+
+pub(crate) fn set_rate(rate: Rate) {
+    if RATE.swap(rate as u8, Relaxed) == Rate::Off as u8 && rate != Rate::Off {
+        poll_now();
+    }
+}
+
+/// Reads the full list without waiting out the interval.
+pub(crate) fn poll_now() {
+    URGENT.store(true, Relaxed);
+    if let Some(thread) = THREAD.get() {
+        thread.unpark();
+    }
+}
+
+/// Where the pointer is, in window list coordinates.
+fn pointer() -> Option<(f64, f64)> {
+    CGEvent::new(None).map(|event| {
+        let at = CGEvent::location(Some(&event));
+        (at.x, at.y)
+    })
+}
+
+/// Makes `areas` the screens to poll for, as arrangement `number`.
+pub(crate) fn set_areas(number: u64, areas: Vec<Area>) {
+    *AREAS.lock().unwrap() = (number, areas);
+    poll_now();
+}
+
+/// Polls the window list into `shared`, passing each poll's signals per screen to `report`, with
+/// the number of the arrangement they were read for.
+pub(crate) fn poll(shared: Windows, mut report: impl FnMut(u64, Vec<Signals>) + Send + 'static) {
+    let thread = std::thread::spawn(move || {
+        crate::stats::name_thread(c"windows");
+        let mut presence = Presence::default();
+        let mut list = Vec::new();
+        let mut press = Press::default();
+        let mut exact = crate::dock::Exact::default();
+        let mut dock = crate::dock::Watch::default();
+        let mut departures = Departures::default();
+        let mut minimised: Vec<(u32, Instant)> = Vec::new();
+        let mut last_ids: Vec<(u32, i32, Rect)> = Vec::new();
+        let mut still: Vec<(u32, Rect)> = Vec::new();
+        let mut cadence = Cadence::default();
+        loop {
+            while RATE.load(Relaxed) == Rate::Off as u8 {
+                std::thread::park();
+            }
+            let fast = RATE.load(Relaxed) == Rate::Fast as u8;
+            let urgent = URGENT.swap(false, Relaxed);
+            // A paused screen follows nothing, a released window included.
+            if !fast {
+                press = Press::default();
+            }
+            let at = PRESSED.lock().unwrap().filter(|_| fast);
+            // After a release, this full poll picks up the new order at once.
+            if let Some(id) = press.next(at, &list) {
+                match follow(id, &shared) {
+                    Some(frame) => press.saw(frame),
+                    None => press.lost(),
+                }
+                std::thread::park_timeout(PRESS_INTERVAL);
+                continue;
+            }
+            dock.check();
+            let busy = !fast || urgent || at.is_some() || press.fast();
+            if cadence.numbers_only(busy) && same_order(&list) {
+                COUNTERS.number_polls.fetch_add(1, Relaxed);
+                std::thread::park_timeout(INTERVAL);
+                continue;
+            }
+            COUNTERS.full_polls.fetch_add(1, Relaxed);
+            let read = on_screen();
+            cadence.saw(!same_list(&list, &read));
+            list = read;
+            let followed = list
+                .iter()
+                .find(|w| Some(w.window.id) == press.target)
+                .map(|w| w.window);
+            if let Some(w) = followed {
+                press.saw(w.frame);
+            }
+            let (number, areas) = AREAS.lock().unwrap().clone();
+            let signals: Vec<Signals> = areas.iter().map(|a| signals(a, &list)).collect();
+            // Overviews list windows at thumbnail and off-screen positions: keep the real ones.
+            if !signals.iter().any(|s| s.overview) {
+                let windows: Vec<Window> = list
+                    .iter()
+                    .filter(|w| w.layer == 0)
+                    .map(|w| w.window)
+                    .collect();
+                // Only windows that can own a pile are worth holding.
+                let catching: Vec<(u32, i32, Rect)> = list
+                    .iter()
+                    .filter(|w| w.layer == 0 && effects_render::catches_snow(&w.window.frame))
+                    .map(|w| (w.window.id, w.pid, w.window.frame))
+                    .collect();
+                let ids: Vec<u32> = catching.iter().map(|w| w.0).collect();
+                presence.update(&ids, existing);
+                let ax = crate::ax::on();
+                if ax {
+                    let now = Instant::now();
+                    let gone = last_ids.iter().filter(|w| !ids.contains(&w.0));
+                    departures.add(
+                        gone.map(|&(id, pid, frame)| {
+                            let at = still.iter().find(|s| s.0 == id).map_or(frame, |s| s.1);
+                            (id, pid, [frame, at])
+                        }),
+                        now,
+                    );
+                    for id in departures.settle(&presence.held, now, crate::ax::windows) {
+                        presence.release(id);
+                        minimised.push((id, now));
+                    }
+                    let changed = !ids.iter().copied().eq(last_ids.iter().map(|w| w.0));
+                    if exact.follow(&areas, pointer(), changed) {
+                        cadence.saw(true);
+                    }
+                } else {
+                    departures.0.clear();
+                    exact.stop();
+                }
+                minimised.retain(|(_, t)| t.elapsed() < MINIMISED_FOR);
+                still = catching
+                    .iter()
+                    .map(|&(id, _, frame)| {
+                        let kept = last_ids.iter().any(|w| w.0 == id && w.2 == frame);
+                        let was = still.iter().find(|s| s.0 == id).map(|s| s.1);
+                        (id, if kept { frame } else { was.unwrap_or(frame) })
+                    })
+                    .collect();
+                last_ids = catching;
+                let mut snapshot = shared.lock().unwrap();
+                (snapshot.windows, snapshot.held) = (windows, presence.held.clone());
+                snapshot.minimised = minimised.iter().map(|m| m.0).collect();
+                if let Some(w) = followed {
+                    snapshot.note(w);
+                }
+            }
+            report(number, signals);
+            std::thread::park_timeout(if press.fast() {
+                PRESS_INTERVAL
+            } else if RATE.load(Relaxed) == Rate::Slow as u8 {
+                Duration::from_millis(500)
+            } else {
+                INTERVAL
+            });
+        }
+    });
+    THREAD.set(thread.thread().clone()).expect("one poller");
+}
+
+fn signals(area: &Area, list: &[Listed]) -> Signals {
+    let s = area.frame;
+    let spans = |r: Rect, top: f64| {
+        r.x <= s.x
+            && r.x + r.width >= s.x + s.width
+            && r.y <= s.y + top
+            && r.y + r.height >= s.y + s.height
+    };
+    let covered = list
+        .iter()
+        .any(|w| w.layer == 0 && spans(w.window.frame, area.menu_bar));
+    // Mission Control is a WindowManager window at layer 19 over the screen, Show Desktop one at 18.
+    // Before WindowManager drew them (macOS 14), both were the Dock's, at layer 18.
+    let overview = list.iter().any(|w| {
+        overview_layer(w.layer)
+            && spans(w.window.frame, 0.0)
+            && matches!(
+                process_name(w.pid).as_deref(),
+                Some("WindowManager" | "Dock")
+            )
+    });
+    Signals { covered, overview }
+}
+
+/// The front app window at `at`.
+fn under(at: (f64, f64), list: &[Listed]) -> Option<u32> {
+    let (x, y) = at;
+    list.iter()
+        .filter(|w| w.layer == 0)
+        .find(|w| {
+            let f = w.window.frame;
+            x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height
+        })
+        .map(|w| w.window.id)
+}
+
+/// Updates one window's frame in the snapshot with a query for it alone.
+fn follow(id: u32, shared: &Windows) -> Option<Rect> {
+    let read = describe(&[id])?.first()?.window;
+    let mut snapshot = shared.lock().unwrap();
+    if let Some(w) = snapshot.windows.iter_mut().find(|w| w.id == id) {
+        *w = read;
+    }
+    snapshot.note(read);
+    Some(read.frame)
+}
+
+/// Seconds on the clock window readings are stamped with.
+fn now() -> f64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed().as_secs_f64()
+}
+
+/// Those of `ids` that are still windows, on screen or not.
+fn existing(ids: &[u32]) -> Vec<u32> {
+    describe(ids).map_or_else(
+        || ids.to_vec(),
+        |list| list.iter().map(|w| w.window.id).collect(),
+    )
+}
+
+/// The given windows, on screen or not; closed ones are left out.
+fn describe(ids: &[u32]) -> Option<Vec<Listed>> {
+    let mut values: Vec<*const c_void> =
+        ids.iter().map(|&id| id as usize as *const c_void).collect();
+    // The array holds raw CGWindowIDs, so it must not retain its values.
+    let array = unsafe {
+        CFArray::new(
+            None,
+            values.as_mut_ptr(),
+            values.len() as isize,
+            std::ptr::null(),
+        )
+    }?;
+    let list = unsafe { CGWindowListCreateDescriptionFromArray(Some(&array)) }?;
+    Some(parse_all(&list))
+}
+
+fn process_name(pid: i32) -> Option<String> {
+    let mut name = [0u8; 64];
+    let len = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+    (len > 0).then(|| String::from_utf8_lossy(&name[..len as usize]).into_owned())
+}
+
+fn shown() -> CGWindowListOption {
+    CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements
+}
+
+fn on_screen() -> Vec<Listed> {
+    list(shown())
+}
+
+/// Whether the windows on screen are still those of `list`, in its order.
+fn same_order(list: &[Listed]) -> bool {
+    CGWindowListCreate(shown(), 0).is_some_and(|ids| {
+        (0..ids.count())
+            .map(|i| unsafe { ids.value_at_index(i) } as usize as u32)
+            .eq(list.iter().map(|w| w.window.id))
+    })
+}
+
+/// Whether two lists agree on the windows the poller uses: app windows and overviews. Other
+/// layers, such as menu bar items that change width, would keep a still list from calming.
+fn same_list(a: &[Listed], b: &[Listed]) -> bool {
+    let used = |w: &&Listed| w.layer == 0 || overview_layer(w.layer);
+    let key = |w: &Listed| (w.window.id, w.layer, w.window.frame);
+    a.iter()
+        .filter(used)
+        .map(key)
+        .eq(b.iter().filter(used).map(key))
+}
+
+fn overview_layer(layer: i64) -> bool {
+    matches!(layer, 18 | 19)
+}
+
+fn list(option: CGWindowListOption) -> Vec<Listed> {
+    CGWindowListCopyWindowInfo(option, 0).map_or_else(Vec::new, |list| parse_all(&list))
+}
+
+fn parse_all(list: &CFArray) -> Vec<Listed> {
+    (0..list.count())
+        .filter_map(|i| {
+            let dict = unsafe { list.value_at_index(i) }.cast::<CFDictionary<CFString, CFType>>();
+            parse(unsafe { &*dict })
+        })
+        .collect()
+}
+
+fn parse(dict: &CFDictionary<CFString, CFType>) -> Option<Listed> {
+    let number = |key: &CFString| dict.get(key)?.downcast::<CFNumber>().ok()?.as_i64();
+    let bounds = dict
+        .get(unsafe { kCGWindowBounds })?
+        .downcast::<CFDictionary>()
+        .ok()?;
+    let mut r = CGRect::default();
+    unsafe { CGRectMakeWithDictionaryRepresentation(Some(&bounds), &mut r) }.then_some(())?;
+    Some(Listed {
+        window: Window {
+            id: number(unsafe { kCGWindowNumber })? as u32,
+            frame: Rect::new(r.origin.x, r.origin.y, r.size.width, r.size.height),
+            seen: now(),
+        },
+        layer: number(unsafe { kCGWindowLayer })?,
+        pid: number(unsafe { kCGWindowOwnerPID })? as i32,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_core_foundation::{CGPoint, CGSize};
+
+    #[test]
+    fn a_calm_list_is_read_in_full_every_other_poll() {
+        fn polls(cadence: &mut Cadence, n: usize, busy: bool) -> Vec<bool> {
+            (0..n)
+                .map(|_| {
+                    let numbers = cadence.numbers_only(busy);
+                    if !numbers {
+                        cadence.saw(false);
+                    }
+                    numbers
+                })
+                .collect()
+        }
+        let quiet = QUIET as usize;
+        let calm = |n| [vec![false; quiet], [true, false].repeat(n)].concat();
+        let mut cadence = Cadence::default();
+        assert_eq!(polls(&mut cadence, quiet + 4, false), calm(2));
+        // A press, a trigger or a moving Dock: every poll reads in full, without starting over.
+        assert_eq!(polls(&mut cadence, 3, true), [false; 3]);
+        assert_eq!(polls(&mut cadence, 2, false), [true, false]);
+        cadence.saw(true);
+        assert_eq!(polls(&mut cadence, quiet + 2, false), calm(1));
+    }
+
+    #[test]
+    fn only_app_windows_and_overviews_count_as_a_change() {
+        let frame = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let moved = Rect { x: 10.0, ..frame };
+        let both = |layer| (vec![listed(layer, frame)], vec![listed(layer, moved)]);
+        for (layer, counts) in [(0, true), (19, true), (24, false), (25, false)] {
+            let (a, b) = both(layer);
+            assert_eq!(!same_list(&a, &b), counts, "layer {layer}");
+        }
+    }
+
+    #[test]
+    fn window_numbers_come_in_the_order_of_the_full_list() {
+        // A window may open or move between the two queries: one agreeing try is enough.
+        assert!((0..3).any(|_| same_order(&on_screen())));
+        let mut reversed = on_screen();
+        reversed.reverse();
+        assert!(reversed.len() < 2 || !same_order(&reversed));
+        assert!(on_screen().is_empty() || !same_order(&[]));
+    }
+
+    #[test]
+    fn departed_windows_are_asked_about_once_per_app_until_found_minimised_or_given_up() {
+        let t = Instant::now();
+        let at = |x| Rect::new(x, 100.0, 400.0, 300.0);
+        let mut departures = Departures::default();
+        // 1 left mid-animation, away from where it stood.
+        let gone = [
+            (1, 10, [Rect::new(300.0, 400.0, 420.0, 200.0), at(0.0)]),
+            (2, 10, [at(500.0); 2]),
+            (3, 20, [at(0.0); 2]),
+            (4, 30, [at(0.0); 2]),
+            (5, 40, [at(0.0); 2]),
+        ];
+        departures.add(gone.into_iter(), t);
+        let mut asked = Vec::new();
+        let mut settle = |held: &[u32], after: f64, minimised: bool| {
+            asked.clear();
+            let found = departures.settle(held, t + Duration::from_secs_f64(after), |pid| {
+                asked.push(pid);
+                match pid {
+                    10 => Some(vec![(minimised, at(0.0)), (false, at(500.0))]),
+                    20 => Some(vec![(true, Rect { x: 1.5, ..at(0.0) })]),
+                    _ => None,
+                }
+            });
+            (found, asked.clone())
+        };
+        // 5 closed; 3 minimised already; 30 hung; 1 not minimised yet.
+        assert_eq!(
+            settle(&[1, 2, 3, 4], 0.0, false),
+            (vec![3], vec![10, 20, 30])
+        );
+        // The flag comes up after the window left; the hung app is not asked again.
+        assert_eq!(settle(&[1, 2, 4], 0.5, true), (vec![1], vec![10]));
+        assert_eq!(settle(&[2, 4], 1.5, true), (vec![], vec![10]));
+        // Hidden rather than minimised: given up after a while.
+        assert_eq!(settle(&[2, 4], 2.5, true), (vec![], vec![]));
+        assert!(departures.0.is_empty());
+    }
+
+    #[test]
+    fn windows_off_a_screen_wait_there_rather_than_close() {
+        let at = |id, x| Window {
+            id,
+            frame: Rect::new(x, 0.0, 400.0, 300.0),
+            seen: 0.0,
+        };
+        let snapshot = Snapshot {
+            windows: vec![at(1, 100.0), at(2, 2000.0)],
+            held: vec![3],
+            ..Snapshot::default()
+        };
+        let (windows, held) = snapshot.on(&Rect::new(1512.0, 0.0, 1512.0, 982.0));
+        let here: Vec<_> = windows.iter().map(|w| (w.id, w.frame.x)).collect();
+        assert_eq!((here, held), (vec![(2, 488.0)], vec![3, 1]));
+    }
+
+    const AREA: Area = Area {
+        frame: Rect::new(0.0, 0.0, 1512.0, 982.0),
+        menu_bar: 33.0,
+    };
+
+    fn listed(layer: i64, frame: Rect) -> Listed {
+        Listed {
+            window: Window {
+                id: 1,
+                frame,
+                seen: 0.0,
+            },
+            layer,
+            pid: std::process::id() as i32,
+        }
+    }
+
+    #[test]
+    fn a_press_finds_the_front_app_window() {
+        let window = |id, layer, x| Listed {
+            window: Window {
+                id,
+                frame: Rect::new(x, 100.0, 400.0, 300.0),
+                seen: 0.0,
+            },
+            layer,
+            pid: 1,
+        };
+        // Front to back: a palette over two overlapping app windows.
+        let list = [window(1, 3, 0.0), window(2, 0, 100.0), window(3, 0, 0.0)];
+        assert_eq!(under((150.0, 200.0), &list), Some(2));
+        assert_eq!(under((50.0, 200.0), &list), Some(3));
+        assert_eq!(under((50.0, 50.0), &list), None);
+    }
+
+    fn app_window(id: u32, x: f64) -> Listed {
+        Listed {
+            window: Window {
+                id,
+                frame: Rect::new(x, 100.0, 400.0, 300.0),
+                seen: 0.0,
+            },
+            layer: 0,
+            pid: 1,
+        }
+    }
+
+    #[test]
+    fn a_press_follows_its_window_with_full_polls_between() {
+        let list = [app_window(2, 0.0)];
+        let mut press = Press::default();
+        let polls: Vec<_> = (0..FULL_EVERY)
+            .map(|_| press.next(Some((50.0, 200.0)), &list))
+            .collect();
+        assert_eq!(polls[..5], [Some(2); 5]);
+        assert_eq!(polls[5], None);
+        assert!(press.fast());
+        press.lost();
+        assert!(!press.fast());
+        // Released, or pressed outside app windows: full polls at the normal rate.
+        assert_eq!(press.next(None, &list), None);
+        assert_eq!(press.next(Some((900.0, 200.0)), &list), None);
+        assert!(!press.fast());
+    }
+
+    #[test]
+    fn a_released_window_is_followed_until_it_stops() {
+        let list = [app_window(2, 0.0)];
+        let moved = Rect::new(10.0, 100.0, 400.0, 300.0);
+        let mut press = Press::default();
+        press.next(Some((50.0, 200.0)), &list);
+        press.saw(list[0].window.frame);
+        press.saw(moved);
+        // Released while moving: a full poll, then the window alone until it has been still a while.
+        assert_eq!(press.next(None, &list), None);
+        assert_eq!(press.next(None, &list), Some(2));
+        for _ in 0..TAIL {
+            assert!(press.fast());
+            press.saw(moved);
+        }
+        assert!(!press.fast());
+        assert_eq!(press.next(None, &list), None);
+        // Nor does a window that keeps changing after the release keep the fast rate.
+        press.next(Some((50.0, 200.0)), &list);
+        press.next(None, &list);
+        let polls = (0..100)
+            .take_while(|&x| {
+                press.saw(Rect::new(x as f64, 100.0, 400.0, 300.0));
+                press.next(None, &list);
+                press.fast()
+            })
+            .count();
+        assert!(polls < TAIL_MAX as usize, "{polls}");
+        // A click that moved nothing has no tail.
+        press.next(Some((60.0, 200.0)), &list);
+        for _ in 0..=TAIL {
+            press.saw(moved);
+        }
+        press.next(None, &list);
+        assert!(!press.fast());
+    }
+
+    #[test]
+    fn a_new_press_looks_up_its_window_again() {
+        let list = [app_window(2, 0.0), app_window(3, 500.0)];
+        let mut press = Press::default();
+        press.next(Some((50.0, 200.0)), &list);
+        // The release went unseen.
+        assert_eq!(press.next(Some((550.0, 200.0)), &list), Some(3));
+    }
+
+    #[test]
+    fn a_still_pressed_window_falls_back_to_normal_polls_until_it_moves() {
+        let list = [app_window(2, 0.0)];
+        let mut press = Press::default();
+        let at = Some((50.0, 200.0));
+        for _ in 0..=SETTLED {
+            press.next(at, &list);
+            press.saw(list[0].window.frame);
+        }
+        assert_eq!(press.next(at, &list), None);
+        assert!(!press.fast());
+        press.saw(Rect::new(10.0, 100.0, 400.0, 300.0));
+        assert!(press.fast());
+        assert_eq!(press.next(at, &list), Some(2));
+    }
+
+    #[test]
+    fn one_window_can_be_queried_alone() {
+        let list = on_screen();
+        let Some(w) = list.iter().find(|w| w.layer == 0) else {
+            return;
+        };
+        let alone = describe(&[w.window.id]).expect("description");
+        assert_eq!(alone.len(), 1);
+        assert_eq!(
+            (alone[0].window.id, alone[0].window.frame),
+            (w.window.id, w.window.frame)
+        );
+        assert!(alone[0].window.seen >= w.window.seen);
+    }
+
+    /// Read-only: queries a real window twice.
+    #[test]
+    fn followed_readings_are_kept_newest_last_up_to_a_limit() {
+        let list = on_screen();
+        let Some(w) = list.iter().find(|w| w.layer == 0) else {
+            return;
+        };
+        let shared = Windows::default();
+        follow(w.window.id, &shared);
+        follow(w.window.id, &shared);
+        let seen: Vec<f64> = shared
+            .lock()
+            .unwrap()
+            .trail
+            .iter()
+            .map(|r| r.seen)
+            .collect();
+        assert!(seen.len() == 2 && seen[0] < seen[1], "{seen:?}");
+        let mut snapshot = Snapshot::default();
+        for _ in 0..TRAIL + 4 {
+            snapshot.note(w.window);
+        }
+        assert_eq!(snapshot.trail.len(), TRAIL);
+    }
+
+    /// The main screen, one to its right that is taller, and one above it.
+    fn three_screens() -> [Area; 3] {
+        let rect = |x, y, w, h| CGRect::new(CGPoint::new(x, y), CGSize::new(w, h));
+        let main = rect(0.0, 0.0, 1512.0, 982.0);
+        [
+            Area::new(main, rect(0.0, 0.0, 1512.0, 949.0), 982.0),
+            Area::new(
+                rect(1512.0, -98.0, 1920.0, 1080.0),
+                rect(1512.0, -98.0, 1920.0, 1055.0),
+                982.0,
+            ),
+            Area::new(
+                rect(0.0, 982.0, 1920.0, 1080.0),
+                rect(0.0, 982.0, 1920.0, 1080.0),
+                982.0,
+            ),
+        ]
+    }
+
+    #[test]
+    fn screens_are_placed_in_window_list_coordinates() {
+        let areas = three_screens();
+        assert_eq!(areas[0], AREA);
+        assert_eq!(
+            (areas[1].frame, areas[1].menu_bar),
+            (Rect::new(1512.0, 0.0, 1920.0, 1080.0), 25.0)
+        );
+        assert_eq!(
+            (areas[2].frame, areas[2].menu_bar),
+            (Rect::new(0.0, -1080.0, 1920.0, 1080.0), 0.0),
+            "above the main screen, without a menu bar"
+        );
+    }
+
+    #[test]
+    fn each_screen_gets_the_windows_on_it_and_holds_the_rest() {
+        let [main, right, above] = three_screens();
+        let at = |id, x, y| Window {
+            id,
+            frame: Rect::new(x, y, 400.0, 300.0),
+            seen: 0.0,
+        };
+        let snapshot = Snapshot {
+            // On the main screen, across into the right one, flush with the right one's left
+            // edge, and on the screen above.
+            windows: vec![
+                at(1, 100.0, 100.0),
+                at(2, 1300.0, 100.0),
+                at(3, 1512.0, 500.0),
+                at(4, 200.0, -600.0),
+            ],
+            held: vec![9],
+            ..Snapshot::default()
+        };
+        let on = |area: Area| {
+            let (windows, held) = snapshot.on(&area.frame);
+            let here: Vec<_> = windows
+                .iter()
+                .map(|w| (w.id, w.frame.x, w.frame.y))
+                .collect();
+            (here, held)
+        };
+        assert_eq!(
+            on(main),
+            (vec![(1, 100.0, 100.0), (2, 1300.0, 100.0)], vec![9, 3, 4])
+        );
+        assert_eq!(
+            on(right),
+            (vec![(2, -212.0, 100.0), (3, 0.0, 500.0)], vec![9, 1, 4])
+        );
+        assert_eq!(on(above), (vec![(4, 200.0, 480.0)], vec![9, 1, 2, 3]));
+    }
+
+    #[test]
+    fn a_full_screen_window_covers_only_its_screen() {
+        let [main, right, _] = three_screens();
+        let full = [listed(0, Rect::new(1512.0, 25.0, 1920.0, 1055.0))];
+        assert!(signals(&right, &full).covered);
+        assert!(!signals(&main, &full).covered);
+    }
+
+    #[test]
+    fn full_screen_covers_but_maximised_does_not() {
+        let full = listed(0, Rect::new(0.0, 33.0, 1512.0, 949.0));
+        let maximised = listed(0, Rect::new(0.0, 33.0, 1512.0, 867.0));
+        assert!(signals(&AREA, &[full]).covered);
+        assert!(!signals(&AREA, &[maximised]).covered);
+    }
+
+    #[test]
+    fn windows_that_leave_are_held_until_they_close() {
+        let mut presence = Presence::default();
+        let alive = |ids: &[u32]| ids.iter().copied().filter(|&id| id != 3).collect();
+        presence.update(&[1, 2, 3], alive);
+        // 2 was minimised and 3 closed.
+        assert_eq!(presence.update(&[1], alive), [2]);
+        assert_eq!(presence.update(&[1, 2], alive), [] as [u32; 0]);
+        presence.update(&[1], alive);
+        // Closed while held: dropped at the next recheck.
+        let gone = |ids: &[u32]| ids.iter().copied().filter(|&id| id != 2).collect();
+        for _ in 0..RECHECK_POLLS {
+            presence.update(&[1], gone);
+        }
+        assert_eq!(presence.held, [] as [u32; 0]);
+    }
+
+    #[test]
+    fn held_windows_are_capped_newest_first() {
+        let mut presence = Presence::default();
+        let alive = |ids: &[u32]| ids.to_vec();
+        let all: Vec<u32> = (0..MAX_HELD as u32 + 5).collect();
+        presence.update(&all, alive);
+        let held = presence.update(&[], alive).to_vec();
+        assert_eq!(held.len(), MAX_HELD);
+        assert_eq!(held[0], 5);
+    }
+
+    #[test]
+    fn closed_windows_do_not_exist() {
+        let list = on_screen();
+        let real: Vec<u32> = list.iter().map(|w| w.window.id).take(3).collect();
+        assert_eq!(existing(&real), real, "on-screen windows exist");
+        assert!(existing(&[u32::MAX - 7]).is_empty());
+    }
+
+    /// Read-only: asks about the app windows the window server knows but does not show, such as
+    /// those on other Spaces or minimised.
+    #[test]
+    fn off_screen_windows_exist() {
+        let shown: Vec<u32> = on_screen().iter().map(|w| w.window.id).collect();
+        let mut off: Vec<u32> = list(CGWindowListOption::OptionAll)
+            .iter()
+            .filter(|w| w.layer == 0 && !shown.contains(&w.window.id))
+            .map(|w| w.window.id)
+            .collect();
+        let mut found = existing(&off);
+        off.sort();
+        found.sort();
+        println!(
+            "{} off-screen app windows, {} found",
+            off.len(),
+            found.len()
+        );
+        assert_eq!(found, off);
+    }
+
+    #[test]
+    fn overview_is_only_window_managers_or_the_docks() {
+        assert!(process_name(std::process::id() as i32).is_some());
+        assert!(!signals(&AREA, &[listed(19, AREA.frame)]).overview);
+        // The Dock runs in every login session.
+        let Some(dock) = std::process::Command::new("pgrep")
+            .args(["-x", "Dock"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok()?.trim().parse().ok())
+        else {
+            return;
+        };
+        let overview = Listed {
+            pid: dock,
+            ..listed(18, AREA.frame)
+        };
+        assert!(signals(&AREA, &[overview]).overview);
+    }
+}

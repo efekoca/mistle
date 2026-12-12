@@ -1,0 +1,14 @@
+// Example lines of the protocol between the agent and Home (see src/ipc.rs), one of each kind.
+// Both sides read this file in their tests: each line must read and write back unchanged.
+{"type":"set_density","name":"Heavy"}
+{"type":"set_wind","name":"Blizzard"}
+{"type":"set_paused","paused":true}
+{"type":"set_dock_support","on":true}
+{"type":"set_keep_windows_clean","on":false}
+{"type":"set_screen","key":"610-a050-0","on":false}
+{"type":"set_wallpaper","on":true}
+{"type":"preview","density":"Very heavy","wind":"Blizzard"}
+{"type":"preview","wind":"Calm"}
+{"type":"end_preview"}
+{"type":"state","version":2,"densities":["Very light","Light","Moderate","Heavy","Very heavy"],"winds":["Calm","Breeze","Windy","Blizzard"],"density":"Light","wind":"Breeze","paused":false,"status":"Snowing","dock_support":"estimated","keep_windows_clean":false,"screens":[{"key":"610-a050-0","name":"Built-in Retina Display","on":true},{"key":"4c2d-7193-4b0e1a2f","name":"LG UltraFine","on":false}],"previewing":false,"wallpaper":false,"wallpaper_available":true}
+{"type":"error","message":"unknown density 'Torrential'"}

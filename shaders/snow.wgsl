@@ -1,0 +1,675 @@
+// Snow: fixed-seed particles, curl-noise wind, accumulation on window tops, the Dock and the screen
+// bottom.
+// Coordinates are screen points, origin top-left, y down. Layouts mirror `effects_render`.
+
+const SLOTS: u32 = 16u;
+// Slot 0 is the screen bottom and the last the Dock; the rest belong to windows.
+const DOCK: u32 = SLOTS - 1u;
+const COLS: u32 = 1024u;
+const COL_W: f32 = 2.0;
+// Heights are fixed point so that landing can use atomic adds.
+const FIXED: f32 = 256.0;
+// Slope beyond which snow slides to a neighbouring column: 0.5 pt per 2 pt column.
+const REPOSE: i32 = 128;
+const MAX_PARTICLES: u32 = 20000u;
+// Clumps of thrown snow follow the flakes in the particle buffer, used in turn.
+const DEBRIS: u32 = 4096u;
+const PARTICLES: u32 = MAX_PARTICLES + DEBRIS;
+const DEBRIS_LIFE: f32 = 4.0;
+// Points per second squared, pulling clumps down.
+const GRAVITY: f32 = 1800.0;
+// Columns that tear off together, so a throw takes the pile in pieces.
+const BAND: u32 = 8u;
+// The share shed by a window that closed on screen: all of its pile drops, unkicked.
+const SPILL: f32 = 1.0;
+// Balls of desktop objects on one screen at most, and the share of the floor's snow a rolling ball
+// leaves in its track.
+const BALLS: u32 = 24u;
+const SCOOP_KEEP: f32 = 0.15;
+// Spread of clump velocities, low and high corners as x, y, x, y: thrown snow is kicked up to clear
+// the pile, spilled snow just drops, swept snow sprays up a little.
+const THROWN: vec4f = vec4f(-40.0, -100.0, 40.0, -300.0);
+const SPILLED: vec4f = vec4f(-15.0, 0.0, 15.0, 60.0);
+const SWEPT: vec4f = vec4f(-30.0, -30.0, 30.0, -150.0);
+const PI: f32 = 3.1415927;
+// Depths: flakes up to BACK fall behind every window, flakes from WINDOW_LAYER pass in front of them
+// all and land only on the Dock and the screen bottom, so a maximised window does not catch nearly
+// all of the snow; flakes from FRONT land nowhere.
+const BACK: f32 = 0.35;
+const WINDOW_LAYER: f32 = 0.6;
+const FRONT: f32 = 0.95;
+// Where a window in front lies under another's edge, the edge keeps this share of the depths it
+// would catch and the window under it the rest: each catches some of the snow, however many stand
+// behind. Elsewhere edges catch alike, since the order of windows that don't overlap can't be seen.
+const BEHIND: f32 = 0.5;
+// Flakes wrap around horizontally this far off screen, out of sight.
+const WRAP: f32 = 10.0;
+const TAU: f32 = 6.2831853;
+
+struct Surface {
+    x0: f32,
+    y: f32,
+    width: f32,
+    // Number of windows in front of this surface; they hide it.
+    order: u32,
+    // This frame's throw: the snow's velocity, the share of bands torn off and the first clump.
+    vel: vec2f,
+    shed: f32,
+    debris: u32,
+    // Columns the pile moves by this frame, so that it stays put on screen as the surface changes
+    // width or slides along it, and the columns it had before; none if it stayed. What leaves an end
+    // falls at `vel`.
+    shift: i32,
+    @size(12) had: u32,
+}
+
+struct Params {
+    screen: vec2f,
+    time: f32,
+    dt: f32,
+    count: u32,
+    rects: u32,
+    seed: u32,
+    clear_mask: u32,
+    wind: f32,
+    deposit: f32,
+    // Share of large, soft foreground flakes and their opacity.
+    front_share: f32,
+    front_alpha: f32,
+    // Slots whose pile is kept unchanged while their window is off screen.
+    hold_mask: u32,
+    // How far far flakes fade inside `fade_rect`: their mask trails a moving window on screen.
+    fade: f32,
+    // Clumps to run and draw after the flakes.
+    debris: u32,
+    // The wind's drift to the right at the height of a gust, in points per second; `wind` scales
+    // its swirl.
+    drift: f32,
+    surface: array<Surface, 16>,
+    // The Dock, then window rectangles front to back: x, y, width, height.
+    rect: array<vec4f, 16>,
+    fade_rect: vec4f,
+    // The pointer's path this frame, from x, y to x, y, and the velocity of the snow it sweeps.
+    sweep: vec4f,
+    sweep_vel: vec2f,
+    // Slots the pointer may sweep this frame, and how far from its path it reaches.
+    sweep_mask: u32,
+    reach: f32,
+    // Slots that catch no snow: windows are kept clean.
+    clean_mask: u32,
+    ball_count: u32,
+    // Where a ball rolled along the floor this frame, from x to x: it picks up the snow there.
+    scoop: vec2f,
+    // Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
+    balls: array<vec4f, 24>,
+}
+
+struct Particle {
+    pos: vec2f,
+    vel: vec2f,
+    z: f32,
+    size: f32,
+    phase: f32,
+    seed: u32,
+}
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read_write> particles: array<Particle, PARTICLES>;
+@group(0) @binding(2) var<storage, read_write> heights: array<atomic<u32>, 16384>;
+@group(0) @binding(3) var<storage, read_write> relaxed: array<atomic<u32>, 16384>;
+@group(0) @binding(4) var<storage, read> particles_ro: array<Particle, PARTICLES>;
+@group(0) @binding(5) var<storage, read> heights_ro: array<u32, 16384>;
+// Pile height the rolling balls picked up, ever; the CPU reads how much it grew.
+@group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
+
+fn pcg(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+fn rand(s: ptr<function, u32>) -> f32 {
+    *s = pcg(*s);
+    return f32(*s) / 4294967295.0;
+}
+
+fn fall_speed(z: f32) -> f32 {
+    return mix(14.0, 46.0, z);
+}
+
+fn max_height(slot: u32) -> f32 {
+    return select(12.0, 22.0, slot == 0u);
+}
+
+fn spawn(i: u32, seed: u32, anywhere: bool) -> Particle {
+    var s = pcg(i ^ pcg(seed));
+    var p: Particle;
+    let front = rand(&s) < params.front_share;
+    let z = rand(&s);
+    p.z = select(z * FRONT, FRONT + 0.05 * z, front);
+    p.size = select(mix(0.7, 2.2, p.z) * mix(0.8, 1.25, rand(&s)), mix(3.5, 6.5, rand(&s)), front);
+    let y = select(-10.0 - rand(&s) * 40.0, rand(&s) * params.screen.y, anywhere);
+    // Across the whole wrap span: spawning only on screen leaves a gap the wind carries in from the
+    // left edge.
+    p.pos = vec2f(rand(&s) * (params.screen.x + 2.0 * WRAP) - WRAP, y);
+    p.vel = vec2f(0.0, fall_speed(p.z));
+    p.phase = rand(&s) * 6.2831853;
+    p.seed = s;
+    return p;
+}
+
+// Velocity of a divergence-free swirl: the curl of a sum of travelling sine waves. Horizontal wave
+// numbers are rounded to whole periods over the wrap span, so flakes leaving one edge meet the same
+// wind at the other; otherwise the density jumps at the seam.
+fn swirl(p: vec2f, t: f32) -> vec2f {
+    let waves = array<vec4f, 3>(
+        vec4f(0.0061, 0.0043, 0.21, 0.0),
+        vec4f(-0.0037, 0.0089, 0.13, 1.7),
+        vec4f(0.011, -0.0071, 0.33, 4.1),
+    );
+    let amps = array<f32, 3>(900.0, 700.0, 300.0);
+    let span = params.screen.x + 2.0 * WRAP;
+    var v = vec2f(0.0);
+    for (var i = 0; i < 3; i++) {
+        let k = waves[i];
+        let periods = max(1.0, round(abs(k.x) * span / TAU));
+        let kx = sign(k.x) * periods * TAU / span;
+        let c = cos(kx * (p.x + WRAP) + k.y * p.y + k.z * t + k.w) * amps[i];
+        v += vec2f(c * k.y, -c * kx);
+    }
+    return v;
+}
+
+fn inside(pt: vec2f, r: vec4f) -> bool {
+    return pt.x >= r.x && pt.x < r.x + r.z && pt.y >= r.y && pt.y < r.y + r.w;
+}
+
+// True if one of the first `order` windows covers the point.
+fn hidden(pt: vec2f, order: u32) -> bool {
+    for (var r = 0u; r < min(order, params.rects); r++) {
+        if inside(pt, params.rect[r]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Linear light to the sRGB transfer curve, which Display P3 shares. The compositor blends the stored
+// bytes as encoded and premultiplied, so colour is computed linear and stored as (encode(c) * a, a).
+fn encode(c: vec3f) -> vec3f {
+    return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308));
+}
+
+fn ndc(p: vec2f) -> vec4f {
+    return vec4f(p.x / params.screen.x * 2.0 - 1.0, 1.0 - p.y / params.screen.y * 2.0, 0.0, 1.0);
+}
+
+@compute @workgroup_size(64)
+fn init(@builtin(global_invocation_id) id: vec3u) {
+    if id.x < MAX_PARTICLES {
+        particles[id.x] = spawn(id.x, params.seed, true);
+    } else if id.x < PARTICLES {
+        particles[id.x] = Particle();
+    }
+    if id.x < SLOTS * COLS {
+        atomicStore(&heights[id.x], 0u);
+        atomicStore(&relaxed[id.x], 0u);
+    }
+}
+
+// Swept test against the snow lines, between the previous and the new position, of the surfaces the
+// particle is not in front of. `amount` is the height the particle adds, spread over three columns.
+fn land(prev: vec2f, p: Particle, amount: f32) -> bool {
+    for (var s = 0u; s < SLOTS; s++) {
+        if land_on(s, prev, p, amount) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Column `c` of slot `s` in the heights stored before this frame: a surface's columns move when it
+// changes width.
+fn stored(s: u32, c: i32) -> i32 {
+    let k = c + params.surface[s].shift;
+    return select(-1, i32(s * COLS) + k, k >= 0 && k < i32(COLS));
+}
+
+fn stored_height(s: u32, c: i32) -> i32 {
+    let at = stored(s, c);
+    return select(0, i32(atomicLoad(&heights[u32(max(at, 0))])), at >= 0);
+}
+
+// How near the back a flake must be to land on surface `s` at `x` rather than pass in front of it.
+// The Dock and the screen bottom stand in front of every window.
+fn depth(s: u32, x: f32) -> f32 {
+    if s == 0u || s == DOCK {
+        return FRONT;
+    }
+    let surf = params.surface[s];
+    var d = WINDOW_LAYER;
+    // Past the Dock, which comes first when there is one.
+    for (var r = select(0u, 1u, params.surface[DOCK].width > 0.0); r < min(surf.order, params.rects); r++) {
+        let w = params.rect[r];
+        if x >= w.x && x < w.x + w.z && w.y > surf.y {
+            d = mix(BACK, d, BEHIND);
+        }
+    }
+    return d;
+}
+
+fn land_on(s: u32, prev: vec2f, p: Particle, amount: f32) -> bool {
+    let surf = params.surface[s];
+    let u = p.pos.x - surf.x0;
+    if u < 0.0 || u >= surf.width {
+        return false;
+    }
+    let c = i32(min(u32(u / COL_W), COLS - 1u));
+    let at = stored(s, c);
+    if at < 0 {
+        return false;
+    }
+    let idx = u32(at);
+    let h = f32(atomicLoad(&heights[idx])) / FIXED;
+    let top = surf.y - h;
+    if prev.y > top || p.pos.y < top || hidden(vec2f(p.pos.x, surf.y - 0.5), surf.order)
+        || p.z >= depth(s, p.pos.x) || (params.clean_mask & (1u << s)) != 0u {
+        return false;
+    }
+    if h < max_height(s) {
+        // Spread over three columns so single landings don't leave spikes.
+        let q = u32(amount * FIXED / 4.0);
+        let n = i32(surface_columns(s));
+        atomicAdd(&heights[idx], 2u * q);
+        atomicAdd(&heights[select(idx, idx - 1u, c > 0 && stored(s, c - 1) >= 0)], q);
+        atomicAdd(&heights[select(idx, idx + 1u, c + 1 < n && stored(s, c + 1) >= 0)], q);
+    }
+    return true;
+}
+
+@compute @workgroup_size(64)
+fn update(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if i >= params.count + params.debris {
+        return;
+    }
+    if i >= params.count {
+        fly(particle(i));
+        return;
+    }
+    var p = particles[i];
+    let t = params.time;
+    let gust = 0.6 + 0.4 * sin(t * 0.07 + 1.3);
+    let wind = swirl(p.pos, t) * params.wind + vec2f(params.drift * gust, 0.0);
+    let sway = vec2f(cos(t * mix(0.6, 1.4, fract(p.phase)) + p.phase) * mix(4.0, 12.0, p.z), 0.0);
+    let target_vel = vec2f(0.0, fall_speed(p.z)) + (wind + sway) * mix(0.4, 1.0, p.z);
+    p.vel = mix(p.vel, target_vel, 1.0 - exp(-3.0 * params.dt));
+    let prev = p.pos;
+    p.pos += p.vel * params.dt;
+    let span = params.screen.x + 2.0 * WRAP;
+    if p.pos.x < -WRAP {
+        p.pos.x += span;
+    } else if p.pos.x > params.screen.x + WRAP {
+        p.pos.x -= span;
+    }
+    let lands = p.z > BACK && p.z < FRONT && land(prev, p, params.deposit * p.size);
+    if lands || p.pos.y > params.screen.y + 12.0 {
+        p = spawn(i, p.seed, false);
+    }
+    particles[i] = p;
+}
+
+// Buffer index of the `i`th particle run or drawn: flakes, then clumps.
+fn particle(i: u32) -> u32 {
+    return select(MAX_PARTICLES + i - params.count, i, i < params.count);
+}
+
+fn alive(p: Particle) -> bool {
+    return p.size > 0.0 && params.time - p.phase < DEBRIS_LIFE;
+}
+
+// A clump flies until it lands, which gives back the snow it carries, or leaves the screen.
+fn fly(i: u32) {
+    var p = particles[i];
+    if !alive(p) {
+        return;
+    }
+    p.vel.y += GRAVITY * params.dt;
+    let prev = p.pos;
+    p.pos += p.vel * params.dt;
+    let gone = p.pos.y > params.screen.y + 12.0 || abs(p.pos.x - 0.5 * params.screen.x) > 0.5 * params.screen.x + WRAP;
+    if gone || land(prev, p, PI * p.size * p.size / COL_W) {
+        p.size = 0.0;
+    }
+    particles[i] = p;
+}
+
+// Whether column `c` of `slot` is in a band this frame's throw tears off.
+fn torn(slot: u32, c: u32) -> bool {
+    var s = pcg(slot * COLS + c / BAND) ^ bitcast<u32>(params.time);
+    return rand(&s) < params.surface[slot].shed;
+}
+
+// Throws the snow of column `c` between heights `base` and `base + h` as one clump of the same area,
+// at `vel` give or take a fifth plus a random `spread`; `clump` is its place among the surface's
+// clumps this frame. Snow hidden behind a window in front goes unseen.
+fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: vec4f) {
+    let surf = params.surface[slot];
+    var s = pcg(slot * COLS + clump) ^ pcg(bitcast<u32>(params.time));
+    var p: Particle;
+    p.pos = vec2f(surf.x0 + (f32(c) + rand(&s)) * COL_W, surf.y - base - h * rand(&s));
+    if hidden(p.pos, surf.order) {
+        return;
+    }
+    let scale = mix(0.8, 1.2, rand(&s));
+    let x = rand(&s);
+    let y = rand(&s);
+    p.vel = vel * scale + mix(spread.xy, spread.zw, vec2f(x, y));
+    p.z = 0.5;
+    p.size = sqrt(h * COL_W / PI);
+    p.phase = params.time;
+    p.seed = s;
+    particles[MAX_PARTICLES + (surf.debris + clump) % DEBRIS] = p;
+}
+
+// Narrows `t` to where `a + t * d` lies between `lo` and `hi`.
+fn within(t: vec2f, a: f32, d: f32, lo: f32, hi: f32) -> vec2f {
+    if abs(d) < 1e-6 {
+        return select(vec2f(1.0, 0.0), t, a >= lo && a <= hi);
+    }
+    let u = (lo - a) / d;
+    let v = (hi - a) / d;
+    return vec2f(max(t.x, min(u, v)), min(t.y, max(u, v)));
+}
+
+// The height column `c` of `slot` keeps after the pointer's path this frame, or -1 if the path
+// misses it. The pointer sweeps the snow from its depth up, and reaches a pile only from above the
+// surface's edge: never through its own window.
+fn swept(slot: u32, c: u32) -> f32 {
+    let surf = params.surface[slot];
+    let r = params.reach;
+    let x = surf.x0 + (f32(c) + 0.5) * COL_W;
+    let a = params.sweep.xy;
+    let d = params.sweep.zw - a;
+    var t = within(vec2f(0.0, 1.0), a.x, d.x, x - r, x + r);
+    t = within(t, a.y, d.y, -1e9, surf.y);
+    if t.x > t.y {
+        return -1.0;
+    }
+    return max(surf.y - max(a.y + t.x * d.y, a.y + t.y * d.y) - r, 0.0);
+}
+
+fn surface_columns(slot: u32) -> u32 {
+    return u32(ceil(params.surface[slot].width / COL_W));
+}
+
+// Snow that slides from a column of height `a` to a neighbour of height `b`. Both columns compute
+// the same value, so mass is conserved exactly.
+fn slide(a: i32, b: i32) -> i32 {
+    return max(a - b - REPOSE, 0) / 4;
+}
+
+@compute @workgroup_size(64)
+fn relax(@builtin(global_invocation_id) id: vec3u) {
+    let idx = id.x;
+    if idx >= SLOTS * COLS {
+        return;
+    }
+    let s = idx / COLS;
+    let c = idx % COLS;
+    if (params.hold_mask & (1u << s)) != 0u {
+        atomicStore(&relaxed[idx], atomicLoad(&heights[idx]));
+        return;
+    }
+    let n = surface_columns(s);
+    let surf = params.surface[s];
+    let clear = (params.clear_mask & (1u << s)) != 0u;
+    // Stored column `c` lies at `at` now. Past the surface's new ends, its snow falls; the clumps
+    // of the left end come first.
+    let at = i32(c) - surf.shift;
+    if !clear && c < surf.had && (at < 0 || at >= i32(n)) {
+        let had = i32(atomicLoad(&heights[idx]));
+        if had >= i32(FIXED / 2.0) {
+            let clump = select(u32(max(surf.shift, 0) + at - i32(n)), c, at < 0);
+            toss(s, at, clump, 0.0, f32(had) / FIXED, surf.vel, SPILLED);
+        }
+    }
+    if c >= n || clear {
+        atomicStore(&relaxed[idx], 0u);
+        return;
+    }
+    let h = stored_height(s, i32(c));
+    if surf.shed > 0.0 && torn(s, c) {
+        if h >= i32(FIXED / 2.0) {
+            let spill = surf.shed >= SPILL;
+            toss(s, i32(c), c, 0.0, f32(h) / FIXED, select(surf.vel, vec2f(0.0), spill), select(THROWN, SPILLED, spill));
+        }
+        atomicStore(&relaxed[idx], 0u);
+        return;
+    }
+    if (params.sweep_mask & (1u << s)) != 0u {
+        let keep = i32(swept(s, c) * FIXED);
+        let mid = surf.y - 0.5 * f32(h + keep) / FIXED;
+        if keep >= 0 && h > keep && !hidden(vec2f(surf.x0 + (f32(c) + 0.5) * COL_W, mid), surf.order) {
+            if h - keep >= i32(FIXED / 4.0) {
+                toss(s, i32(c), c, f32(keep) / FIXED, f32(h - keep) / FIXED, params.sweep_vel, SWEPT);
+            }
+            atomicStore(&relaxed[idx], u32(keep));
+            return;
+        }
+    }
+    // The screen bottom is walled; snow slides off the ends of a window.
+    let wall = s == 0u;
+    let l = stored_height(s, i32(c) - 1);
+    let r = stored_height(s, i32(c) + 1);
+    let left = select(select(0, h, wall), l, c > 0u);
+    let right = select(select(0, h, wall), r, c + 1u < n);
+    let inflow = select(0, slide(left, h), c > 0u) + select(0, slide(right, h), c + 1u < n);
+    var out = max(h - slide(h, left) - slide(h, right) + inflow, 0);
+    let x = surf.x0 + (f32(c) + 0.5) * COL_W;
+    if wall && x >= params.scoop.x && x < params.scoop.y {
+        let keep = i32(f32(out) * SCOOP_KEEP);
+        atomicAdd(&scooped, u32(out - keep));
+        out = keep;
+    }
+    atomicStore(&relaxed[idx], u32(out));
+}
+
+// Window corners are rounded: a pile drapes down a corner's curve and ends where it turns steeper
+// than 45 degrees.
+const CORNER: f32 = 10.0;
+const STEEP: f32 = CORNER * (1.0 - sqrt(0.5));
+// Cool sky light in hollows and toward the base of a pile.
+const SKY: vec3f = vec3f(0.74, 0.82, 0.95);
+// The slope at which a pile is fully lit or fully in shade.
+const SLOPE_LIGHT: f32 = 0.2;
+// A soft shadow where a pile meets its window, and a faint rim so it reads on light backgrounds.
+const SHADE: vec3f = vec3f(0.02, 0.03, 0.06);
+const SHADOW: f32 = 3.0;
+const SHADOW_ALPHA: f32 = 0.35;
+const RIM: f32 = 1.25;
+const RIM_ALPHA: f32 = 0.22;
+
+struct SnowOut {
+    @builtin(position) pos: vec4f,
+    @location(0) world: vec2f,
+    @location(1) @interpolate(flat) slot: u32,
+}
+
+@vertex
+fn snow_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) slot: u32) -> SnowOut {
+    let surf = params.surface[slot];
+    let corner = vec2f(f32(v & 1u), f32(v >> 1u));
+    let top = surf.y - max_height(slot) - 2.0;
+    let bottom = surf.y + select(0.0, STEEP + SHADOW, slot != 0u);
+    let world = vec2f(surf.x0 + corner.x * surf.width, mix(top, bottom, corner.y));
+    return SnowOut(ndc(world), world, slot);
+}
+
+fn column_height(slot: u32, c: i32) -> f32 {
+    let n = i32(surface_columns(slot));
+    return f32(heights_ro[slot * COLS + u32(clamp(c, 0, n - 1))]) / FIXED;
+}
+
+// The pile's height at `x`, along a Catmull-Rom curve through the columns, and its slope for
+// shading: the curve's tangents at the columns, blended so a peak turns over a column's width.
+fn pile_height(slot: u32, x: f32) -> vec2f {
+    let u = (x - params.surface[slot].x0) / COL_W - 0.5;
+    let c = i32(floor(u));
+    let t = fract(u);
+    let p0 = column_height(slot, c - 1);
+    let p1 = column_height(slot, c);
+    let p2 = column_height(slot, c + 1);
+    let p3 = column_height(slot, c + 2);
+    let a = 0.5 * (p2 - p0);
+    let b = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+    let d = 1.5 * (p1 - p2) + 0.5 * (p3 - p0);
+    let h = p1 + t * (a + t * (b + t * d));
+    let slope = mix(a, 0.5 * (p3 - p1), t) / COL_W;
+    return select(vec2f(0.0), vec2f(h, slope), h > 0.0);
+}
+
+@fragment
+fn snow_fs(in: SnowOut) -> @location(0) vec4f {
+    let surf = params.surface[in.slot];
+    let px = max(fwidth(in.world.y), 1e-3);
+    if hidden(in.world, surf.order) {
+        return vec4f(0.0);
+    }
+    let x = in.world.x;
+    var pile = pile_height(in.slot, x);
+    var base = surf.y;
+    if in.slot != 0u {
+        let left = x - surf.x0 < surf.x0 + surf.width - x;
+        let d = min(x - surf.x0, surf.x0 + surf.width - x);
+        let s = clamp((d - STEEP) / (CORNER - STEEP), 0.0, 1.0);
+        let thin = s * s * (3.0 - 2.0 * s);
+        let grow = 6.0 * s * (1.0 - s) / (CORNER - STEEP) * select(-1.0, 1.0, left);
+        pile = vec2f(pile.x * thin, pile.y * thin + pile.x * grow);
+        let r = CORNER - min(d, CORNER);
+        base += CORNER - sqrt(max(CORNER * CORNER - r * r, 0.0));
+    }
+    let h = pile.x;
+    let present = smoothstep(0.15, 0.5, h);
+    let depth = in.world.y - (base - h);
+    // Across the surface rather than straight down, so steep ends stay as sharp as flat tops.
+    let into = depth / sqrt(1.0 + pile.y * pile.y);
+    let over_base = clamp((base - in.world.y) / px + 0.5, 0.0, 1.0);
+    let a = clamp(into / px + 0.5, 0.0, 1.0) * over_base * present * 0.97;
+
+    // Light from the upper left: the surface is white where it faces the light and takes the sky's
+    // tone where it turns away. Below it the body cools toward the base of a tall pile. Bands
+    // scale with the height so that thin piles stay white.
+    let facing = clamp(pile.y / SLOPE_LIGHT, -1.0, 1.0);
+    let surface = mix(vec3f(1.0), SKY, 0.85 * max(-facing, 0.0));
+    let down = clamp(depth / max(h, 1e-3), 0.0, 1.0);
+    let tall = smoothstep(1.0, 5.0, h);
+    let body = mix(vec3f(1.0), SKY, (0.15 + 0.6 * smoothstep(0.4, 1.0, down)) * tall);
+    var color = mix(body, surface, 1.0 - smoothstep(0.0, clamp(0.35 * h, 0.5, 2.0), depth));
+    color *= 1.0 - 0.1 * tall * (1.0 - smoothstep(0.0, clamp(0.3 * h, 0.5, 2.5), base - in.world.y));
+
+    let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, -into)) * over_base * present;
+    let below = in.world.y - base;
+    let fade = 1.0 - smoothstep(0.0, SHADOW, below);
+    let shadow = SHADOW_ALPHA * fade * fade * clamp(below / px + 0.5, 0.0, 1.0)
+        * smoothstep(0.15, 3.0, h);
+    let under = (rim + shadow) * (1.0 - a);
+    return vec4f(encode(color) * a + encode(SHADE) * under, a + under);
+}
+
+// Light falls on a ball from the upper left and in front.
+const BALL_LIGHT: vec3f = vec3f(-0.45, -0.6, 0.66);
+
+struct BallOut {
+    @builtin(position) pos: vec4f,
+    @location(0) world: vec2f,
+    @location(1) @interpolate(flat) ball: vec4f,
+}
+
+@vertex
+fn ball_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> BallOut {
+    let b = params.balls[i];
+    let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
+    let world = b.xy + corner * (b.z + RIM + 1.0);
+    return BallOut(ndc(world), world, b);
+}
+
+fn hash2(p: vec2f) -> f32 {
+    return f32(pcg(bitcast<u32>(i32(p.x)) ^ pcg(bitcast<u32>(i32(p.y))))) / 4294967295.0;
+}
+
+fn noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash2(i), hash2(i + vec2f(1.0, 0.0)), u.x),
+        mix(hash2(i + vec2f(0.0, 1.0)), hash2(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+
+// A ball of packed snow, behind every window and the Dock: lit like a pile, with a faint grain that
+// turns as it rolls and the same faint rim.
+@fragment
+fn ball_fs(in: BallOut) -> @location(0) vec4f {
+    if hidden(in.world, params.rects) {
+        return vec4f(0.0);
+    }
+    let b = in.ball;
+    let d = in.world - b.xy;
+    let edge = length(d) - b.z;
+    let px = max(fwidth(edge), 1e-3);
+    let r = params.fade_rect;
+    let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
+    let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
+    let a = clamp(0.5 - edge / px, 0.0, 1.0) * shown;
+    let q = d / b.z;
+    let n = vec3f(q, sqrt(max(1.0 - dot(q, q), 0.0)));
+    let lit = clamp(dot(n, normalize(BALL_LIGHT)), 0.0, 1.0);
+    let turn = vec2f(cos(b.w) * q.x + sin(b.w) * q.y, cos(b.w) * q.y - sin(b.w) * q.x);
+    let grain = noise(turn * 9.0 + 7.0);
+    let color = mix(SKY, vec3f(1.0), smoothstep(0.05, 0.85, lit)) * (0.97 + 0.03 * grain);
+    let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, edge)) * clamp(edge / px + 0.5, 0.0, 1.0) * shown;
+    let under = rim * (1.0 - a);
+    return vec4f(encode(color) * a + encode(SHADE) * under, a + under);
+}
+
+struct FlakeOut {
+    @builtin(position) pos: vec4f,
+    @location(0) local: vec2f,
+    @location(1) radius: f32,
+    @location(2) alpha: f32,
+    @location(3) soft: f32,
+}
+
+@vertex
+fn flake_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> FlakeOut {
+    let p = particles_ro[particle(i)];
+    let front = p.z >= FRONT;
+    var alpha = select(mix(0.30, 0.92, p.z), params.front_alpha, front);
+    if i >= params.count {
+        alpha = select(0.0, 0.95, alive(p));
+    }
+    // Far flakes fall behind windows.
+    if p.z <= BACK {
+        let r = params.fade_rect;
+        let outside = length(max(max(r.xy - p.pos, p.pos - r.xy - r.zw), vec2f(0.0)));
+        alpha *= 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
+        if hidden(p.pos, params.rects) {
+            alpha = 0.0;
+        }
+    }
+    let soft = select(0.0, 0.8, front);
+    // Room for the soft edge, which reaches half its width past the radius, plus a pixel of AA.
+    let extent = p.size * (1.0 + 0.5 * soft) + 1.0;
+    let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
+    let local = corner * extent * select(0.0, 1.0, alpha > 0.0);
+    return FlakeOut(ndc(p.pos + local), local, p.size, alpha, soft);
+}
+
+@fragment
+fn flake_fs(in: FlakeOut) -> @location(0) vec4f {
+    let d = length(in.local) - in.radius;
+    let width = max(in.soft * in.radius, max(fwidth(d), 1e-3));
+    let a = clamp(0.5 - d / width, 0.0, 1.0) * in.alpha;
+    // White encodes to itself.
+    return vec4f(vec3f(a), a);
+}
