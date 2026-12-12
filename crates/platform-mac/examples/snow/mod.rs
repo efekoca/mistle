@@ -1,4 +1,4 @@
-//! Faz 0 snow scene spike: one WGSL scene (`snow.wgsl`) run on Metal directly, through naga's MSL
+//! Snow scene spike: one WGSL scene (`snow.wgsl`) run on Metal directly, through naga's MSL
 //! translation, or through wgpu, for the renderer A/B. Fixed seed; window tops come from the window
 //! list, polled off the main thread.
 

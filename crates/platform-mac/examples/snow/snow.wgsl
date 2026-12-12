@@ -1,4 +1,4 @@
-// Faz 0 snow scene spike: fixed-seed particles, curl-noise wind, accumulation on window tops and the
+// Snow scene spike: fixed-seed particles, curl-noise wind, accumulation on window tops and the
 // screen bottom. Coordinates are screen points, origin top-left, y down. Throwaway.
 
 const SLOTS: u32 = 16u;

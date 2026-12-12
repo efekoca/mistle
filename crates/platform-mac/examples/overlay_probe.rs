@@ -16,7 +16,7 @@
 //! - iosurface: the same clear into one of a few IOSurfaces, set as a plain layer's contents (no CAMetalLayer)
 //! - iosurface-tint: same, with a faint tint every other second, for checking that updates reach the screen
 //! - iosurface-stall: same, with a 100 ms main-thread stall every other second, a known answer for pacing analysis
-//! - iosurface-snow: the Faz 0 snow scene (examples/snow) instead of the clear; `[snow-count]` flakes, default 3000
+//! - iosurface-snow: the snow scene from examples/snow instead of the clear; `[snow-count]` flakes, default 3000
 //! - iosurface-snow-wgpu: the same scene rendered through wgpu
 //! - metal:   same, driven by a CAMetalDisplayLink on a dedicated thread
 //! - tint:    one faint visible frame, for checking click-through by hand

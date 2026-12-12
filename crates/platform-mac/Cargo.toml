@@ -29,7 +29,7 @@ naga = { version = "31.0.1", features = ["wgsl-in", "msl-out"] }
 
 [dev-dependencies]
 serde_json = "1"
-# Used only by the Faz 0 measurement spikes in examples/.
+# Used only by the measurement spikes in examples/.
 naga = { version = "31.0.1", features = ["wgsl-in", "msl-out"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["metal", "wgsl"] }
 pollster = "1.0.3"
