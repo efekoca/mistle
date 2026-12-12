@@ -33,8 +33,8 @@ $5
 </dict></plist>
 PLIST
 }
-plist "$app" dev.mistle.agent Mistle Mistle "<key>LSUIElement</key><true/>"
-plist "$helper" dev.mistle.home Mistle Home ""
+plist "$app" app.getmistle.mistle Mistle Mistle "<key>LSUIElement</key><true/>"
+plist "$helper" app.getmistle.mistle.home Mistle Home ""
 
 # The helper first: signing the outer bundle seals what is inside it.
 codesign -f --timestamp=none -s "${SIGN:--}" "$helper"
