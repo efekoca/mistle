@@ -109,6 +109,9 @@ pub struct State {
     pub paused: bool,
     /// The menu's status line.
     pub status: String,
+    /// A write failed and the live settings still differ from the saved file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_error: Option<String>,
     pub dock_support: DockSupport,
     pub keep_windows_clean: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -351,6 +354,14 @@ mod tests {
         assert_eq!(state.winds, names(&WINDS));
         assert_eq!(state.frame_rates, FRAME_RATES);
         assert_eq!(state.fps, crate::DEFAULT_FPS);
+    }
+
+    #[test]
+    fn outstanding_save_errors_are_optional_on_v3() {
+        let (_, mut value) = examples().find(|(_, v)| v["type"] == "state").unwrap();
+        value["settings_error"] = serde_json::json!("Write failed");
+        let message: Message = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(message).unwrap(), value);
     }
 
     #[test]

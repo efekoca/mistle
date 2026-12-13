@@ -72,6 +72,35 @@ final class AgentTests: XCTestCase {
         }
     }
 
+    func testSaveWarningFollowsTheSharedStateButCommandErrorsStayLocal() async throws {
+        let fake = try FakeAgent()
+        let agent = Agent(path: fake.path)
+        let example = try XCTUnwrap(ProtocolTests.examples.first { $0.contains(Data(#""state""#.utf8)) })
+        let saved = String(decoding: example, as: UTF8.self)
+        let pending = saved.replacingOccurrences(of: #""version":3"#,
+            with: #""version":3,"settings_error":"Could not save""#)
+        agent.connect()
+        await Task.detached { fake.accept() }.value
+        fake.say(pending)
+        await until { agent.state != nil }
+        XCTAssertEqual(agent.problem, "Could not save")
+        // The initiating client also receives an error for older versions of Home.
+        fake.say(#"{"type":"error","message":"Could not save"}"#)
+        fake.say(saved.replacingOccurrences(of: #""paused":false"#, with: #""paused":true"#))
+        await until { agent.state?.paused == true }
+        XCTAssertNil(agent.problem)
+        fake.say(pending)
+        fake.say(#"{"type":"error","message":"Busy"}"#)
+        fake.say(saved)
+        await until { agent.state?.paused == false && agent.problem == "Busy" }
+        XCTAssertEqual(agent.problem, "Busy")
+        fake.say(pending)
+        fake.say(saved.replacingOccurrences(of: #""paused":false"#, with: #""paused":true"#))
+        await until { agent.state?.paused == true }
+        XCTAssertEqual(agent.problem, "Busy")
+        fake.leave()
+    }
+
     func testVersionMismatchAndRecovery() async throws {
         let fake = try FakeAgent()
         let agent = Agent(path: fake.path)

@@ -39,7 +39,7 @@ struct Control {
     path: Option<PathBuf>,
     /// Excludes command-line overrides and retains unsaved changes for the next write.
     saved: Option<Settings>,
-    unsaved: bool,
+    settings_error: Option<String>,
     library: Rc<crate::wallpaper::Library>,
     wallpaper_blocker: Option<String>,
     wallpaper_changing: bool,
@@ -53,7 +53,7 @@ struct Control {
 
 impl Control {
     fn status_line(&self) -> String {
-        if self.unsaved {
+        if self.settings_error.is_some() {
             format!("{} · Settings not saved", self.status)
         } else {
             self.status.into()
@@ -85,7 +85,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             settings,
             path,
             saved: None,
-            unsaved: false,
+            settings_error: None,
             library: Rc::new(crate::wallpaper::Library::bundled()),
             wallpaper_blocker: None,
             wallpaper_changing: false,
@@ -221,8 +221,7 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
             .map_err(|e| format!("Couldn't save wallpaper settings. {e}"))?;
         c.saved = Some(disk);
         copy(&mut c.settings);
-        if c.unsaved {
-            c.unsaved = false;
+        if c.settings_error.take().is_some() {
             crate::menu::show_status(&c.status_line());
         }
         Ok(())
@@ -365,8 +364,9 @@ fn save(edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
             eprintln!("saving settings to {}: {e}", path.display());
             format!("Couldn't save your settings. Changes may be lost when Mistle quits. {e}")
         });
-        if c.unsaved != result.is_err() {
-            c.unsaved = result.is_err();
+        let changed = c.settings_error.is_some() != result.is_err();
+        c.settings_error = result.as_ref().err().cloned();
+        if changed {
             crate::menu::show_status(&c.status_line());
         }
         result
@@ -468,6 +468,7 @@ fn state(c: &Control) -> State {
         fps: s.fps(),
         paused: s.paused,
         status: c.status_line(),
+        settings_error: c.settings_error.clone(),
         dock_support: if !crate::dock::supported() {
             DockSupport::Off
         } else if crate::ax::on() {
@@ -682,6 +683,7 @@ mod tests {
         assert_eq!(settings(), original);
         with(|c| {
             c.status = "Paused";
+            assert_eq!(c.settings_error.as_ref(), Some(&message));
             assert_eq!(c.status_line(), "Paused · Settings not saved");
         })
         .unwrap();
@@ -689,6 +691,7 @@ mod tests {
         std::fs::remove_dir(&partial).unwrap();
         save(|s| s.set_density(3)).unwrap();
         assert_eq!(with(|c| c.status_line()).unwrap(), "Paused");
+        assert_eq!(with(|c| c.settings_error.clone()), Some(None));
         let after = Settings::load(&path);
         assert_eq!((after.fps(), after.wind(), after.density()), (20, 2, 3));
         assert!(!after.wallpaper);

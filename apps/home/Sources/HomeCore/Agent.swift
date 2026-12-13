@@ -12,8 +12,9 @@ public final class Agent {
     /// None until the agent answers, and again once it goes away.
     public private(set) var state: AgentState?
     public private(set) var incompatibleVersion: Int?
-    /// The agent's answer to the last command it could not act on.
-    public private(set) var problem: String?
+    /// A menu edit or another client can retry the write at any time.
+    public var problem: String? { commandError ?? state?.settingsError }
+    private var commandError: String?
 
     @ObservationIgnored private let path: String
     @ObservationIgnored private var connection: NWConnection?
@@ -57,7 +58,7 @@ public final class Agent {
 
     public func send(_ command: Command) {
         guard state != nil else { return }
-        problem = nil
+        commandError = nil
         connection?.send(content: Wire.line(command), completion: .idempotent)
     }
 
@@ -89,7 +90,9 @@ public final class Agent {
                 case .state(let state):
                     incompatibleVersion = nil
                     self.state = state
-                case .error(let message): problem = message
+                case .error(let message):
+                    // The agent echoes save failures to the sender for older Home builds.
+                    commandError = message == state?.settingsError ? nil : message
                 }
             } catch let mismatch as IncompatibleVersion {
                 // A peer cannot change versions mid-connection.
@@ -108,7 +111,7 @@ public final class Agent {
         buffer.removeAll()
         state = nil
         incompatibleVersion = nil
-        problem = nil
+        commandError = nil
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1))
             self?.connect()

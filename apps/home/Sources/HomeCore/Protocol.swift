@@ -168,6 +168,7 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var paused: Bool
     /// The menu's status line.
     public var status: String
+    public var settingsError: String?
     public var dockSupport: DockSupport
     public var keepWindowsClean: Bool
     public var screens: [Screen]
