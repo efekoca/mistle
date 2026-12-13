@@ -25,9 +25,22 @@ fn sole_height(slot: u32, x: f32) -> f32 {
     let c = i32(floor((x - surf.x0) * surf.inv_col_w));
     let last = max(0, i32(surface_columns(slot)) - 1);
     let span = max(1, i32(round(3.0 * surf.inv_col_w)));
-    return 0.25 * (column_height(slot, c - span, last)
+    let h = 0.25 * (column_height(slot, c - span, last)
         + 2.0 * column_height(slot, c, last)
         + column_height(slot, c + span, last));
+    if slot == DOCK {
+        // The visible bed in snow_fs thins and curves down at both ends.
+        let d = min(x - surf.x0, surf.x0 + surf.width - x);
+        if d <= STEEP {
+            return 0.0;
+        }
+        if d < CORNER {
+            let r = CORNER - d;
+            let drop = CORNER - sqrt(CORNER * CORNER - r * r);
+            return max(0.0, h * smoothstep(STEEP, CORNER, d) - drop);
+        }
+    }
+    return h;
 }
 
 @vertex

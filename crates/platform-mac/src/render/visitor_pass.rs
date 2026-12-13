@@ -92,6 +92,16 @@ impl Stage {
         fence.waitUntilCompleted();
         assert_eq!(self.scene.scooped(), 0);
     }
+
+    fn crown(&mut self, depth: u32) -> usize {
+        let seed = self.pile([depth * 256; COLS]);
+        self.draw(&[seed]);
+        let (width, pixels) = self.target.front_pixels();
+        pixels
+            .chunks_exact(4 * width)
+            .position(|row| row.chunks_exact(4).any(|p| p[3] > 180))
+            .unwrap()
+    }
 }
 
 #[test]
@@ -214,23 +224,49 @@ fn boots_rise_with_the_bed_on_the_dock_and_the_floor() {
             .scene
             .set_visitor(Some(frame.pose), frame.anchor, frame.clip);
         stage.snow.set_visit(Some(&frame));
-        let mut crown = |depth: u32| {
-            let seed = stage.pile([depth * 256; COLS]);
-            stage.draw(&[seed]);
-            let (width, pixels) = stage.target.front_pixels();
-            pixels
-                .chunks_exact(4 * width)
-                .position(|row| row.chunks_exact(4).any(|p| p[3] > 180))
-                .unwrap()
-        };
-        let bare = crown(0);
+        let bare = stage.crown(0);
         for depth in [4, 10, if dock.is_some() { 12 } else { 22 }] {
-            let shift = (bare - crown(depth)) as f32 * 0.5;
+            let shift = (bare - stage.crown(depth)) as f32 * 0.5;
             assert!(
                 (shift - (depth as f32 - 1.6)).abs() <= 0.5,
                 "rise {shift} on {depth} pt"
             );
         }
+    }
+}
+
+#[test]
+fn dock_snow_does_not_lift_a_boot_past_the_visible_bed() {
+    for (width, dock, x, expected) in [
+        (192, Rect::new(18.5, 96., 155., 48.), 20.5, 0.),
+        (192, Rect::new(18.5, 96., 155., 48.), 170.5, 0.),
+        // Six points in, the 12 pt bed rises about 4 pt before compression.
+        (192, Rect::new(14.5, 96., 163., 48.), 20.5, 2.4),
+        // The Dock continues beyond its last stored column.
+        (2220, Rect::new(8., 96., 2200., 48.), 2097.5, 0.),
+    ] {
+        let mut stage = Stage::new([width, 144], 2, 60, Some(dock));
+        stage.visit.start([width as f64, 144.], Some(dock), &[]);
+        loop {
+            assert!(advance_visit(
+                &stage.scene,
+                &mut stage.snow,
+                &mut stage.visit,
+                Some(dock),
+                false
+            ));
+            let [left, right, weight, _] = stage.snow.params().boots;
+            if (left + (right - left) * weight - x).abs() < 0.01 {
+                break;
+            }
+        }
+        let bare = stage.crown(0);
+        let snowy = stage.crown(12);
+        let rise = (bare as f32 - snowy as f32) * 0.5;
+        assert!(
+            (rise - expected).abs() <= 0.5,
+            "sole at {x}, crown {bare} -> {snowy}, rise {rise} pt"
+        );
     }
 }
 
