@@ -64,7 +64,7 @@ impl Lane {
 
     /// Choose once, at the invitation. Moving a window later must never
     /// teleport the character or change the length of a stride.
-    fn greeting(&self, windows: &[Window]) -> Option<f64> {
+    fn greeting(&self, windows: &[Window], dock: Option<Rect>) -> Option<f64> {
         let preferred = ((self.left + self.right) * 0.5 - 8.).round();
         // Leave room for the hat even on a full bed of snow.
         let height = 68. + if self.dock { 12. } else { 22. };
@@ -77,6 +77,7 @@ impl Lane {
         let mut occupied: Vec<_> = windows
             .iter()
             .map(|w| w.frame)
+            .chain(dock)
             .filter(|r| r.intersects(&band))
             .collect();
         occupied.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
@@ -133,7 +134,7 @@ impl Visit {
         let Some(lane) = Lane::new(size, dock) else {
             return;
         };
-        let Some(stop) = lane.greeting(windows) else {
+        let Some(stop) = lane.greeting(windows, dock) else {
             return;
         };
         // Include the furthest reach of the lantern before the first visible step.
@@ -350,6 +351,26 @@ mod tests {
         assert!(!visit.running());
         visit.start(SCREEN, DOCK, &[obstacle(0., 94., 384., 50.)]);
         assert!(visit.running());
+    }
+
+    #[test]
+    fn a_dock_too_small_to_walk_on_still_masks_the_floor() {
+        let mut visit = Visit::default();
+        let dock = Some(Rect::new(148., 76., 88., 68.));
+        visit.start(SCREEN, dock, &[]);
+        let trip = visit.0.as_ref().unwrap();
+        assert!(!trip.lane.dock);
+        assert_eq!(trip.stop, 148. - FRONT);
+        visit.cancel();
+
+        // Only the gap occupied by the Dock would fit.
+        let windows = [obstacle(0., 64., 148., 80.), obstacle(236., 64., 148., 80.)];
+        visit.start(SCREEN, dock, &windows);
+        assert!(!visit.running());
+
+        let side = Some(Rect::new(0., 0., 64., 144.));
+        visit.start([160., 144.], side, &[]);
+        assert_eq!(visit.0.as_ref().unwrap().stop, 64. + BACK);
     }
 
     #[test]
