@@ -6,6 +6,8 @@ pub mod plow;
 pub mod power;
 pub mod screens;
 pub mod tree;
+pub mod visit;
+pub mod visitor;
 pub mod wallpaper;
 
 /// A rectangle in points, origin top-left, y down.

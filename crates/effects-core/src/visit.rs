@@ -1,0 +1,321 @@
+//! A single visit, timed in active simulation seconds. Only a whole stride
+//! reaches the stop pose, so the same foot starts the next stride.
+
+use crate::Rect;
+use crate::objects::shelf;
+use crate::visitor::{Motion, Pose, sample};
+
+const STEP: f64 = 15.;
+const CYCLE: f64 = 2. * STEP;
+const SPEED: f64 = 40.;
+const BLEND: f64 = 0.25;
+const SETTLE: f64 = 1.10;
+const LIFT: f64 = 1.48;
+const REST: f64 = 0.72;
+const PAUSE: f64 = BLEND + SETTLE + LIFT + REST + BLEND;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub pose: Pose,
+    pub anchor: [f32; 2],
+    pub clip: [f32; 2],
+    pub on_dock: bool,
+    /// Two planted sole centres and the fraction of weight on the right.
+    pub support: [f32; 3],
+    /// World x of a sole landing during this step, never repeated while standing.
+    pub footprint: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Lane {
+    left: f64,
+    right: f64,
+    ground: f64,
+    dock: bool,
+}
+
+impl Lane {
+    fn new([width, height]: [f64; 2], dock: Option<Rect>) -> Option<Self> {
+        if !width.is_finite() || !height.is_finite() || width < 96. || height < 68. {
+            return None;
+        }
+        if let Some(d) = shelf(dock, height) {
+            let left = d.x.max(0.);
+            let right = (d.x + d.width).min(width);
+            if right - left >= 96. && (68.0..=height).contains(&d.y) {
+                return Some(Self {
+                    left,
+                    right,
+                    ground: d.y,
+                    dock: true,
+                });
+            }
+        }
+        Some(Self {
+            left: 0.,
+            right: width,
+            ground: height,
+            dock: false,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct Trip {
+    lane: Lane,
+    stop: f64,
+    approach: f64,
+    elapsed: f64,
+}
+
+/// The render thread owns one of these per display. There is no queued visit.
+#[derive(Debug, Default)]
+pub struct Visit(Option<Trip>);
+
+impl Visit {
+    pub fn running(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
+        if self.running() {
+            return;
+        }
+        let Some(lane) = Lane::new(size, dock) else {
+            return;
+        };
+        let stop = ((lane.left + lane.right) * 0.5 - 8.).round();
+        // Include the furthest reach of the lantern before the first visible step.
+        let distance = ((stop - lane.left + 45.) / CYCLE).ceil() * CYCLE;
+        self.0 = Some(Trip {
+            lane,
+            stop,
+            approach: distance / SPEED,
+            elapsed: 0.,
+        });
+    }
+
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+
+    pub fn step(
+        &mut self,
+        dt: f64,
+        size: [f64; 2],
+        dock: Option<Rect>,
+        reduced: bool,
+    ) -> Option<Frame> {
+        let trip = self.0.as_mut()?;
+        let Some(lane) = Lane::new(size, dock) else {
+            self.cancel();
+            return None;
+        };
+        // A new surface ends the visit. A one-point change in Dock height
+        // should move both boots with the surface, without restarting the gait.
+        if lane.dock != trip.lane.dock
+            || (lane.ground - trip.lane.ground).abs() > 2.
+            || trip.stop - 41. < lane.left - 1.
+            || trip.stop + 45. > lane.right + 1.
+            || !dt.is_finite()
+            || dt < 0.
+        {
+            self.cancel();
+            return None;
+        }
+        let stretch = if reduced { 1.5 } else { 1. };
+        let previous = trip.elapsed - trip.approach;
+        trip.elapsed += dt / stretch;
+        let t = trip.elapsed - trip.approach;
+        let travel = |time: f64| (time - time.clamp(0., PAUSE)) * SPEED;
+        let distance = travel(t);
+        let x = trip.stop + distance;
+        if x - 41. >= lane.right {
+            self.cancel();
+            return None;
+        }
+
+        let step = (distance / STEP + 1e-8).floor();
+        let contact = trip.stop + (step + 0.5) * STEP;
+        let landed = step > (travel(previous) / STEP + 1e-8).floor();
+        let footprint =
+            (landed && (lane.left..lane.right).contains(&contact)).then_some(contact as f32);
+        let mut pose = sample(motion(t, distance, stretch), reduced);
+        // Blink on the walk. The expression during the gesture has priority.
+        if !(0.0..PAUSE).contains(&t) && (trip.elapsed + 0.91) % 4.28 < 0.12 {
+            pose.blink();
+        }
+        let centre = trip.stop + (distance / STEP).round() * STEP;
+        let weight = (0.5 + (x - centre) / 6.).clamp(0., 1.);
+        Some(Frame {
+            pose,
+            anchor: [x as f32, lane.ground as f32],
+            clip: [lane.left as f32, lane.right as f32],
+            on_dock: lane.dock,
+            support: [
+                (centre - 0.5 * STEP) as f32,
+                (centre + 0.5 * STEP) as f32,
+                (weight * weight * (3. - 2. * weight)) as f32,
+            ],
+            footprint,
+        })
+    }
+}
+
+fn motion(t: f64, distance: f64, stretch: f64) -> Motion {
+    if !(0.0..PAUSE).contains(&t) {
+        return Motion::Walk {
+            distance: distance.rem_euclid(CYCLE) as f32,
+        };
+    }
+    if t < BLEND {
+        return Motion::Blend {
+            walk: (1. - t / BLEND) as f32,
+        };
+    }
+    let rest = |elapsed: f64, duration: f64, blink: bool| {
+        // Return the breathing torso to neutral before the next keyed pose.
+        let fade = ((duration - elapsed) / 0.32).clamp(0., 1.);
+        Motion::Stand {
+            seconds: (elapsed * fade * fade * (3. - 2. * fade)) as f32,
+            blink,
+        }
+    };
+    let t = t - BLEND;
+    if t < SETTLE {
+        return rest(t, SETTLE, (0.42..0.54).contains(&t));
+    }
+    let t = t - SETTLE;
+    if t < LIFT {
+        return Motion::Lift {
+            seconds: (t * stretch) as f32,
+        };
+    }
+    let t = t - LIFT;
+    if t < REST {
+        return rest(t, REST, false);
+    }
+    Motion::Blend {
+        walk: ((t - REST) / BLEND) as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: [f64; 2] = [384., 144.];
+    const DOCK: Option<Rect> = Some(Rect::new(32.5, 94., 311., 50.));
+
+    fn pass(dock: Option<Rect>, fps: usize, reduced: bool) -> (Vec<f32>, f64) {
+        let mut visit = Visit::default();
+        visit.start(SCREEN, dock);
+        let dt = 1. / fps as f64;
+        let mut ticks = 0;
+        let mut footprints = Vec::new();
+        let mut stationary = 0;
+        let mut previous = -100.;
+        let mut smiles = 0;
+        let mut glints = 0;
+        let mut blinks = 0;
+        while let Some(frame) = visit.step(dt, SCREEN, dock, reduced) {
+            ticks += 1;
+            assert!(ticks < 30 * fps);
+            let x = frame.anchor[0];
+            assert!(x >= previous);
+            if ticks > 1 {
+                assert!(x - previous <= (dt * SPEED) as f32 + 0.001);
+            }
+            if x == previous {
+                stationary += 1;
+                assert!(frame.footprint.is_none());
+            }
+            previous = x;
+            assert_eq!(frame.on_dock, dock.is_some());
+            assert_eq!(frame.anchor[1], dock.map_or(144., |r| r.y as f32));
+            if let Some(sole) = frame.footprint {
+                assert!(sole >= frame.clip[0] && sole < frame.clip[1]);
+                // A landing crossed between samples belongs at its exact contact x.
+                assert!((sole - (x + 7.5)).abs() <= (dt * SPEED) as f32 + 0.001);
+                if let Some(&last) = footprints.last() {
+                    assert_eq!(sole - last, STEP as f32);
+                }
+                footprints.push(sole);
+            }
+            smiles += usize::from(frame.pose.parts[14].tile == 20);
+            blinks += usize::from(frame.pose.parts[14].tile == 19);
+            glints += usize::from(frame.pose.parts[17].opacity > 0.);
+            if reduced {
+                assert_eq!(frame.pose.parts[2].tile, 21);
+            }
+            if ticks % 7 == 0 {
+                visit.start(SCREEN, dock);
+            }
+        }
+        let stretch = if reduced { 1.5 } else { 1. };
+        assert!((stationary as f64 * dt - stretch * PAUSE).abs() < dt * 2.1);
+        assert!((smiles as f64 * dt - stretch * 0.60).abs() <= dt * 1.1);
+        assert_eq!(glints == 0, reduced);
+        assert!(blinks > 0 && footprints.len() >= 18);
+        assert!(!visit.running());
+        (footprints, ticks as f64 * dt)
+    }
+
+    #[test]
+    fn visits_keep_the_same_footfalls_and_one_greeting_at_all_frame_rates() {
+        for dock in [None, DOCK] {
+            let (expected, duration) = pass(dock, 60, false);
+            for fps in [15, 20, 30, 60] {
+                for reduced in [true, false] {
+                    let (steps, seconds) = pass(dock, fps, reduced);
+                    assert_eq!(steps, expected);
+                    let stretch = if reduced { 1.5 } else { 1. };
+                    assert!((seconds - duration * stretch).abs() < 0.08);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changing_speed_or_display_budget_never_restarts_the_visit() {
+        let mut visit = Visit::default();
+        visit.start(SCREEN, None);
+        let mut previous = -56.;
+        let mut last_foot = None;
+        for i in 0..1000 {
+            let dt = [1. / 15., 1. / 60., 1. / 20., 1. / 30.][i % 4];
+            let Some(frame) = visit.step(dt, SCREEN, None, i % 10 < 5) else {
+                break;
+            };
+            assert!((0.0..=2.667).contains(&(frame.anchor[0] - previous)));
+            previous = frame.anchor[0];
+            if let Some(foot) = frame.footprint {
+                if let Some(last) = last_foot {
+                    assert_eq!(foot - last, 15.);
+                }
+                last_foot = Some(foot);
+            }
+        }
+        assert!(previous > 420. && !visit.running());
+    }
+
+    #[test]
+    fn one_point_dock_jitter_is_safe_but_lost_support_cancels() {
+        let mut visit = Visit::default();
+        visit.start(SCREEN, DOCK);
+        let first = visit.step(0.01, SCREEN, DOCK, false).unwrap();
+        let raised = Some(Rect::new(32.5, 93., 311., 51.));
+        let next = visit.step(0.01, SCREEN, raised, false).unwrap();
+        assert!(next.anchor[0] > first.anchor[0]);
+        assert_eq!(next.anchor[1] - first.anchor[1], -1.);
+        assert!(visit.step(0.01, SCREEN, None, false).is_none());
+        assert!(visit.step(0.01, SCREEN, DOCK, false).is_none());
+        visit.start(SCREEN, None);
+        visit.cancel();
+        assert!(visit.step(0.01, SCREEN, None, false).is_none());
+        for size in [[90., 100.], [100., 67.], [f64::NAN, 100.]] {
+            visit.start(size, None);
+            assert!(!visit.running());
+        }
+    }
+}
