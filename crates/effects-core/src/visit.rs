@@ -193,8 +193,8 @@ impl Visit {
         let footprint =
             (landed && (lane.left..lane.right).contains(&contact)).then_some(contact as f32);
         let mut pose = sample(motion(t, distance, stretch), reduced);
-        // Blink on the walk. The expression during the gesture has priority.
-        if !(0.0..PAUSE).contains(&t) && (trip.elapsed + 0.91) % 4.28 < 0.12 {
+        // Anchor the whole cadence to the blink 420 ms into settling.
+        if (t - (BLEND + 0.42)).rem_euclid(4.28) < 0.12 {
             pose.blink();
         }
         let centre = trip.stop + (distance / STEP).round() * STEP;
@@ -225,17 +225,17 @@ fn motion(t: f64, distance: f64, stretch: f64) -> Motion {
             walk: (1. - t / BLEND) as f32,
         };
     }
-    let rest = |elapsed: f64, duration: f64, blink: bool| {
+    let rest = |elapsed: f64, duration: f64| {
         // Return the breathing torso to neutral before the next keyed pose.
         let fade = ((duration - elapsed) / 0.32).clamp(0., 1.);
         Motion::Stand {
             seconds: (elapsed * fade * fade * (3. - 2. * fade)) as f32,
-            blink,
+            blink: false,
         }
     };
     let t = t - BLEND;
     if t < SETTLE {
-        return rest(t, SETTLE, (0.42..0.54).contains(&t));
+        return rest(t, SETTLE);
     }
     let t = t - SETTLE;
     if t < LIFT {
@@ -245,7 +245,7 @@ fn motion(t: f64, distance: f64, stretch: f64) -> Motion {
     }
     let t = t - LIFT;
     if t < REST {
-        return rest(t, REST, false);
+        return rest(t, REST);
     }
     Motion::Blend {
         walk: ((t - REST) / BLEND) as f32,
@@ -383,6 +383,41 @@ mod tests {
                     assert_eq!(steps, expected);
                     let stretch = if reduced { 1.5 } else { 1. };
                     assert!((seconds - duration * stretch).abs() < 0.08);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn blinks_keep_the_authored_interval_through_the_stop_and_restart() {
+        for width in [300., 384., 536., 1512.] {
+            let size = [width, 144.];
+            for fps in [15, 60] {
+                let mut visit = Visit::default();
+                visit.start(size, None, &[]);
+                let mut elapsed = 0.;
+                let mut starts = Vec::new();
+                let mut closed = false;
+                for tick in 0..fps * 90 {
+                    let reduced = tick / (fps * 2) % 2 == 1;
+                    let dt = 1. / f64::from(fps);
+                    let Some(frame) = visit.step(dt, size, None, reduced) else {
+                        break;
+                    };
+                    elapsed += if reduced { dt / 1.5 } else { dt };
+                    let blink = frame.pose.parts[14].tile == 19;
+                    if blink && !closed {
+                        starts.push(elapsed);
+                    } else if !blink && closed {
+                        let duration = elapsed - starts.last().unwrap();
+                        assert!((duration - 0.12).abs() <= dt + 1e-6, "{duration}");
+                    }
+                    closed = blink;
+                }
+                assert!(starts.len() >= 3 && !visit.running());
+                for pair in starts.windows(2) {
+                    let gap = pair[1] - pair[0];
+                    assert!((3.0..=6.).contains(&gap), "width {width}, gap {gap}");
                 }
             }
         }
