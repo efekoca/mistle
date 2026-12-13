@@ -1,6 +1,49 @@
 //! Which wallpaper file suits a screen, and what each screen showed before ours.
 
+pub mod change;
+
 use std::path::Path;
+
+/// Scene IDs are also the file stems in the bundle and the values on the wire.
+pub const SCENES: [&str; 4] = [
+    "alpine-village",
+    "pine-valley",
+    "aurora-fjord",
+    "lantern-bridge",
+];
+pub const DEFAULT_SCENE: &str = "aurora-fjord";
+
+/// Stable shader codes, independent of the order in the gallery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MotionScene {
+    AuroraFjord = 0,
+    AlpineVillage = 1,
+    PineValley = 2,
+    LanternBridge = 3,
+}
+
+impl MotionScene {
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "aurora-fjord" => Some(Self::AuroraFjord),
+            "alpine-village" => Some(Self::AlpineVillage),
+            "pine-valley" => Some(Self::PineValley),
+            "lantern-bridge" => Some(Self::LanternBridge),
+            _ => None,
+        }
+    }
+
+    /// Local HEIC schedule. At dawn only the lighthouse is lit.
+    pub fn strength(self, minute: u16) -> Option<f32> {
+        match minute {
+            390..720 if self == Self::AuroraFjord => Some(0.0),
+            390..1050 => None,
+            1050..1320 => Some(0.75),
+            _ => Some(1.0),
+        }
+    }
+}
 
 /// Aspect ratios this close, as a difference of `ln(width / height)`, are one shape: notched
 /// laptops go with 16:10 and 21:9 screens with each other, while 16:10, 16:9 (0.105 apart) and 21:9
@@ -16,6 +59,12 @@ pub struct Variant {
 }
 
 impl Variant {
+    fn belongs_to(&self, scene: &str) -> bool {
+        self.file
+            .rsplit_once('-')
+            .is_some_and(|(stem, _)| stem == scene)
+    }
+
     /// Parses `<stem>-<width>x<height>.heic`; anything else is `None`.
     pub fn parse(file_name: &str) -> Option<Self> {
         let (stem, size) = file_name.strip_suffix(".heic")?.rsplit_once('-')?;
@@ -45,10 +94,32 @@ pub fn variants(folder: &Path) -> Vec<Variant> {
     let mut list: Vec<Variant> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
-        .filter_map(|entry| Variant::parse(entry.ok()?.file_name().to_str()?))
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let variant = Variant::parse(entry.file_name().to_str()?)?;
+            let metadata = entry.metadata().ok()?;
+            (metadata.is_file() && metadata.len() > 0).then_some(variant)
+        })
         .collect();
     list.sort_by(|a, b| a.file.cmp(&b.file));
     list
+}
+
+/// Only recognised scenes with files in this build can be selected.
+pub fn scenes(variants: &[Variant]) -> Vec<String> {
+    SCENES
+        .into_iter()
+        .filter(|id| variants.iter().any(|v| v.belongs_to(id)))
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn for_scene(variants: &[Variant], scene: &str) -> Vec<Variant> {
+    variants
+        .iter()
+        .filter(|v| v.belongs_to(scene))
+        .cloned()
+        .collect()
 }
 
 /// The variant for a screen of `width` by `height` pixels: of those closest to its shape, the
@@ -57,11 +128,15 @@ pub fn pick(width: u32, height: u32, variants: &[Variant]) -> Option<&Variant> {
     if width == 0 || height == 0 {
         return None;
     }
-    let aspect = |w: u32, h: u32| (f64::from(w) / f64::from(h)).ln();
-    let off = |v: &Variant| (aspect(v.width, v.height) - aspect(width, height)).abs();
+    let screen = (f64::from(width) / f64::from(height)).ln();
+    let aspect = |v: &Variant| (f64::from(v.width) / f64::from(v.height)).ln();
     let usable = || variants.iter().filter(|v| v.width > 0 && v.height > 0);
-    let best = usable().map(off).min_by(f64::total_cmp)?;
-    let shape = || usable().filter(move |v| off(v) <= best + ASPECT_TOLERANCE);
+    // Group files around the closest framing. A screen between 16:10 and 16:9
+    // must not merge those two groups and let the smaller file win.
+    let closest = usable()
+        .map(aspect)
+        .min_by(|a, b| (a - screen).abs().total_cmp(&(b - screen).abs()))?;
+    let shape = || usable().filter(move |v| (aspect(v) - closest).abs() <= ASPECT_TOLERANCE);
     let area = |v: &&Variant| u64::from(v.width) * u64::from(v.height);
     shape()
         .filter(|v| v.width >= width && v.height >= height)
@@ -93,6 +168,80 @@ impl Previous {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_fjord_has_motion_outside_dusk_and_night() {
+        assert_eq!(MotionScene::from_id("pine-valley-special"), None);
+        for (id, code) in SCENES.into_iter().zip([1, 2, 0, 3]) {
+            let scene = MotionScene::from_id(id).unwrap();
+            assert_eq!(scene as u8, code);
+            let dawn = (scene == MotionScene::AuroraFjord).then_some(0.0);
+            for (minute, expected) in [
+                (0, Some(1.0)),
+                (389, Some(1.0)),
+                (390, dawn),
+                (719, dawn),
+                (720, None),
+                (1049, None),
+                (1050, Some(0.75)),
+                (1319, Some(0.75)),
+                (1320, Some(1.0)),
+                (1439, Some(1.0)),
+            ] {
+                assert_eq!(scene.strength(minute), expected, "{id} at {minute}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_scene_never_borrows_another_scenes_resolution() {
+        let available = [
+            "alpine-village-3024x1964.heic",
+            "aurora-fjord-3840x2160.heic",
+            "aurora-fjord-5120x2160.heic",
+            "pine-valley-special-3840x2160.heic",
+        ]
+        .into_iter()
+        .map(|name| Variant::parse(name).unwrap())
+        .collect::<Vec<_>>();
+        assert_eq!(scenes(&available), ["alpine-village", "aurora-fjord"]);
+        let scene = for_scene(&available, DEFAULT_SCENE);
+        assert_eq!(
+            pick(3024, 1964, &scene).unwrap().file,
+            "aurora-fjord-3840x2160.heic"
+        );
+        assert_eq!(
+            pick(3440, 1440, &scene).unwrap().file,
+            "aurora-fjord-5120x2160.heic"
+        );
+        assert!(for_scene(&available, "pine-valley").is_empty());
+    }
+
+    #[test]
+    fn winter_framing_matches_the_preview_before_optimizing_pixel_count() {
+        let variants = [
+            "aurora-fjord-3840x2160.heic",
+            "aurora-fjord-3840x2400.heic",
+            "aurora-fjord-5120x2160.heic",
+        ]
+        .map(|file| Variant::parse(file).unwrap());
+        for (width, height, expected) in [
+            (3024, 1964, 1),
+            (3456, 2234, 1),
+            (2560, 1664, 1),
+            (2880, 1800, 1),
+            (1800, 1080, 1),
+            (1920, 1080, 0),
+            (5120, 2880, 0),
+            (3440, 1440, 2),
+        ] {
+            assert_eq!(
+                pick(width, height, &variants),
+                Some(&variants[expected]),
+                "{width}x{height}"
+            );
+        }
+    }
 
     #[test]
     fn parses_variant_file_names() {
@@ -262,8 +411,10 @@ mod tests {
             "winter-3024x1964.png",
             "readme.txt",
         ] {
-            std::fs::write(dir.join(name), b"").unwrap();
+            std::fs::write(dir.join(name), b"sample").unwrap();
         }
+        std::fs::write(dir.join("empty-20x10.heic"), b"").unwrap();
+        std::fs::create_dir(dir.join("folder-20x10.heic")).unwrap();
         let names: Vec<String> = variants(&dir).into_iter().map(|v| v.file).collect();
         assert_eq!(names, ["winter-3024x1964.heic", "winter-5120x2880.heic"]);
         std::fs::remove_dir_all(&dir).unwrap();

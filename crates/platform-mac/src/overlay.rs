@@ -113,16 +113,25 @@ impl Target {
         }
     }
 
-    /// Draws into a surface the compositor is not holding and makes it the layer's contents.
-    /// Returns false, drawing nothing, if every other surface is still held.
+    #[cfg(test)]
     pub fn present(&self, draw: impl FnOnce(&Texture)) -> bool {
+        self.present_if(|texture| {
+            draw(texture);
+            true
+        })
+    }
+
+    /// A cancelled frame must leave the compositor on the previous surface.
+    pub fn present_if(&self, draw: impl FnOnce(&Texture) -> bool) -> bool {
         let front = self.front.get();
         let Some(back) = (0..SURFACES).find(|&i| i != front && !self.surfaces[i].0.is_in_use())
         else {
             return false;
         };
         let (surface, texture) = &self.surfaces[back];
-        draw(texture);
+        if !draw(texture) {
+            return false;
+        }
         let contents: &CFType = surface;
         CATransaction::begin();
         CATransaction::setDisableActions(true);

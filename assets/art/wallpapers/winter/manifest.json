@@ -1,0 +1,79 @@
+{
+  "season": "winter",
+  "format": {
+    "heic": "10-bit Display P3, h24 solar-free time-based dynamic wallpaper",
+    "times": {
+      "dawn": "06:30",
+      "day": "12:00",
+      "dusk": "17:30",
+      "night": "22:00"
+    },
+    "appearanceIndices": {
+      "light": 1,
+      "dark": 3
+    }
+  },
+  "scenes": [
+    {
+      "id": "alpine-village",
+      "default": false,
+      "files": {
+        "landscape": "alpine-village/16x9.heic",
+        "laptop": "alpine-village/16x10.heic",
+        "ultrawide": "alpine-village/21x9.heic",
+        "previewNight": "alpine-village/preview-night.jpg",
+        "previewDay": "alpine-village/preview-day.jpg"
+      },
+      "ambientHooks": {
+        "livingAurora": false,
+        "cozyMotion": true
+      }
+    },
+    {
+      "id": "pine-valley",
+      "default": false,
+      "files": {
+        "landscape": "pine-valley/16x9.heic",
+        "laptop": "pine-valley/16x10.heic",
+        "ultrawide": "pine-valley/21x9.heic",
+        "previewNight": "pine-valley/preview-night.jpg",
+        "previewDay": "pine-valley/preview-day.jpg"
+      },
+      "ambientHooks": {
+        "livingAurora": false,
+        "cozyMotion": true
+      }
+    },
+    {
+      "id": "aurora-fjord",
+      "default": true,
+      "files": {
+        "landscape": "aurora-fjord/16x9.heic",
+        "laptop": "aurora-fjord/16x10.heic",
+        "ultrawide": "aurora-fjord/21x9.heic",
+        "previewNight": "aurora-fjord/preview-night.jpg",
+        "previewDay": "aurora-fjord/preview-day.jpg",
+        "sceneMeta": "aurora-fjord/scene-meta.json"
+      },
+      "ambientHooks": {
+        "livingAurora": true,
+        "cozyMotion": true
+      }
+    },
+    {
+      "id": "lantern-bridge",
+      "default": false,
+      "files": {
+        "landscape": "lantern-bridge/16x9.heic",
+        "laptop": "lantern-bridge/16x10.heic",
+        "ultrawide": "lantern-bridge/21x9.heic",
+        "previewNight": "lantern-bridge/preview-night.jpg",
+        "previewDay": "lantern-bridge/preview-day.jpg"
+      },
+      "ambientHooks": {
+        "livingAurora": false,
+        "cozyMotion": true
+      }
+    }
+  ]
+}

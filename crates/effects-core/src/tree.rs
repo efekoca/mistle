@@ -1,0 +1,156 @@
+//! One decoration shared by every active display. Each desk owns its own position.
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// Desktop size in percent. Home's ornament editor uses its own fixed zoom.
+pub fn valid_size(percent: u16) -> bool {
+    (60..=150).contains(&percent) && percent % 5 == 0
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lights {
+    Off,
+    Warm,
+    Color,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Tree {
+    pub enabled: bool,
+    pub star: bool,
+    pub snow: bool,
+    pub lights: Lights,
+    /// Top to bottom in tree.svg. Zero leaves a branch bare. The remaining IDs
+    /// follow the atlas rows: baubles, cones and bells, bows and stars.
+    #[serde(deserialize_with = "ornaments")]
+    pub ornaments: [u8; 13],
+}
+
+fn ornaments<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 13], D::Error> {
+    let slots = <[u8; 13]>::deserialize(d)?;
+    if slots.iter().any(|&id| id > 12) {
+        return Err(serde::de::Error::custom("unknown tree ornament"));
+    }
+    Ok(slots)
+}
+
+impl Default for Tree {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            star: true,
+            snow: true,
+            lights: Lights::Warm,
+            ornaments: [1, 7, 0, 2, 5, 6, 9, 4, 1, 0, 3, 12, 10],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Settings, ipc::Command};
+
+    #[test]
+    fn size_survives_edits_from_older_home_and_resetting_positions() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.tree_size(), 100);
+        assert!(
+            serde_json::to_value(&settings)
+                .unwrap()
+                .get("tree_size")
+                .is_none()
+        );
+        for percent in (60..=150).step_by(5) {
+            settings.apply(&Command::SetTreeSize { percent }).unwrap();
+            let mut tree = settings.tree();
+            tree.enabled = !tree.enabled;
+            tree.ornaments.rotate_left(1);
+            settings.apply(&Command::SetTree { tree }).unwrap();
+            settings.apply(&Command::ResetTreePositions).unwrap();
+            settings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+            assert_eq!(settings.tree_size(), percent);
+            assert_eq!(settings.tree(), tree);
+        }
+    }
+
+    #[test]
+    fn bad_size_does_not_discard_a_design_or_replace_the_active_setting() {
+        let mut settings = Settings::default();
+        settings
+            .apply(&Command::SetTreeSize { percent: 125 })
+            .unwrap();
+        let tree = Tree {
+            enabled: true,
+            lights: Lights::Off,
+            ..Tree::default()
+        };
+        settings.apply(&Command::SetTree { tree }).unwrap();
+        settings
+            .wallpaper_before
+            .remember("A", "file:///winter.heic", false);
+        for bad in [
+            "-5", "0", "55", "67", "151", "125.5", "65536", "null", r#""100""#,
+        ] {
+            let command = format!(r#"{{"type":"set_tree_size","percent":{bad}}}"#);
+            assert!(
+                Command::parse(&command)
+                    .and_then(|c| settings.apply(&c))
+                    .is_err()
+            );
+            assert_eq!(settings.tree_size(), 125);
+
+            let mut disk = serde_json::to_value(&settings).unwrap();
+            disk["tree_size"] = serde_json::from_str(bad).unwrap();
+            let read: Settings = serde_json::from_value(disk).unwrap();
+            assert_eq!(read.tree_size(), 100);
+            assert_eq!(read.tree(), tree);
+            assert_eq!(read.wallpaper_before, settings.wallpaper_before);
+        }
+    }
+
+    #[test]
+    fn hidden_until_requested_and_preserved_across_launches() {
+        let mut settings: Settings = serde_json::from_str(r#"{"paused":true,"fps":15}"#).unwrap();
+        assert!(!settings.tree().enabled);
+        assert!(
+            serde_json::to_value(&settings)
+                .unwrap()
+                .get("tree")
+                .is_none()
+        );
+        let mut tree = Tree {
+            enabled: true,
+            lights: Lights::Color,
+            ..Tree::default()
+        };
+        for enabled in [true, false, true] {
+            tree.enabled = enabled;
+            settings.apply(&Command::SetTree { tree }).unwrap();
+            settings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+            assert_eq!(settings.tree(), tree);
+            assert!(settings.paused);
+            assert_eq!(settings.fps(), 15);
+        }
+    }
+
+    #[test]
+    fn invalid_ornaments_never_reach_the_atlas_or_discard_wallpaper_backups() {
+        let mut settings = Settings::default();
+        settings
+            .wallpaper_before
+            .remember("A", "file:///winter.heic", false);
+        for bad in [vec![0; 12], vec![0; 14], vec![13; 13], vec![-1; 13]] {
+            let mut disk = serde_json::to_value(&settings).unwrap();
+            let mut tree = serde_json::to_value(Tree::default()).unwrap();
+            tree["ornaments"] = bad.into();
+            disk["tree"] = tree.clone();
+            let read: Settings = serde_json::from_value(disk).unwrap();
+            assert_eq!(read.wallpaper_before, settings.wallpaper_before);
+            assert!(read.tree.is_none());
+            let line = serde_json::json!({"type":"set_tree", "tree":tree}).to_string();
+            assert!(Command::parse(&line).is_err());
+        }
+    }
+}

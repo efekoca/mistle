@@ -21,10 +21,27 @@ pub enum Event {
 /// The clients connected now.
 #[derive(Clone, Default)]
 pub struct Server {
-    clients: Arc<Mutex<HashMap<Client, Sender<String>>>>,
+    clients: Arc<Mutex<HashMap<Client, Peer>>>,
+}
+
+struct Peer {
+    outgoing: Sender<String>,
+    // A client can connect while the main thread is still refreshing its
+    // first snapshot. In particular the wallpaper checks may not have run.
+    received_state: bool,
 }
 
 impl Server {
+    fn register(&self, id: Client, outgoing: Sender<String>) {
+        self.clients.lock().unwrap().insert(
+            id,
+            Peer {
+                outgoing,
+                received_state: false,
+            },
+        );
+    }
+
     /// Starts reading and writing threads for `id` and hands what it does to `on`, on its reading
     /// thread; lines that are not commands are answered here.
     pub fn join(
@@ -35,7 +52,6 @@ impl Server {
         on: Arc<impl Fn(&Server, Event) + Send + Sync + 'static>,
     ) -> io::Result<()> {
         let (send, lines) = channel::<String>();
-        self.clients.lock().unwrap().insert(id, send);
         thread::Builder::new()
             .name("ipc-write".into())
             .spawn(move || {
@@ -45,6 +61,7 @@ impl Server {
                     }
                 }
             })?;
+        self.register(id, send);
         let server = self.clone();
         thread::Builder::new()
             .name("ipc-read".into())
@@ -53,6 +70,9 @@ impl Server {
                 server.read(id, reader, &*on);
                 server.clients.lock().unwrap().remove(&id);
                 on(&server, Event::Left(id));
+            })
+            .inspect_err(|_| {
+                self.clients.lock().unwrap().remove(&id);
             })?;
         Ok(())
     }
@@ -87,16 +107,23 @@ impl Server {
         }
     }
 
+    pub fn has_clients(&self) -> bool {
+        !self.clients.lock().unwrap().is_empty()
+    }
+
     pub fn send(&self, id: Client, message: &Message) {
-        if let Some(client) = self.clients.lock().unwrap().get(&id) {
-            let _ = client.send(message.line());
+        if let Some(client) = self.clients.lock().unwrap().get_mut(&id) {
+            client.received_state |= matches!(message, Message::State(_));
+            let _ = client.outgoing.send(message.line());
         }
     }
 
     pub fn broadcast(&self, message: &Message) {
         let line = message.line();
         for client in self.clients.lock().unwrap().values() {
-            let _ = client.send(line.clone());
+            if client.received_state || !matches!(message, Message::State(_)) {
+                let _ = client.outgoing.send(line.clone());
+            }
         }
     }
 }
@@ -170,6 +197,36 @@ mod tests {
     }
 
     #[test]
+    fn broadcasts_cannot_overtake_the_first_refreshed_snapshot() {
+        let server = Server::default();
+        let connect = |id| {
+            let (send, lines) = channel();
+            server.register(id, send);
+            lines
+        };
+        let active = connect(1);
+        let joining = connect(2);
+        let state = include_str!("../../protocol.jsonl")
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Message>(line).ok())
+            .find(|m| matches!(m, Message::State(_)))
+            .unwrap();
+        server.send(1, &state);
+        assert_eq!(active.try_recv().unwrap(), state.line());
+        server.send(2, &error("invalid input"));
+        assert_eq!(joining.try_recv().unwrap(), error("invalid input").line());
+        server.broadcast(&state);
+        assert_eq!(active.try_recv().unwrap(), state.line());
+        assert!(joining.try_recv().is_err());
+        server.send(2, &state);
+        server.broadcast(&state);
+        assert_eq!(
+            joining.try_iter().collect::<Vec<_>>(),
+            [state.line(), state.line()]
+        );
+    }
+
+    #[test]
     fn lines_are_parsed_blanks_skipped_and_bad_lines_answered() {
         let input = b"{\"type\":\"set_paused\",\"paused\":true}\n\nnot json\n".to_vec();
         let (heard, written, closed) = drive(input);
@@ -182,6 +239,16 @@ mod tests {
         let messages = replies(&written, &closed);
         assert_eq!(messages.len(), 1);
         assert!(matches!(messages[0], Message::Error { .. }));
+    }
+
+    #[test]
+    fn motion_preference_reaches_the_agent() {
+        let (heard, _, _) = drive(b"{\"type\":\"set_wallpaper_motion\",\"on\":false}\n".to_vec());
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Joined(1));
+        assert_eq!(
+            heard.recv_timeout(WAIT).unwrap(),
+            Event::Said(1, Command::SetWallpaperMotion { on: false })
+        );
     }
 
     #[test]

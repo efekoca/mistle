@@ -122,7 +122,7 @@ struct Blizzard: View {
             title: "Let It Blow", symbol: "wind.snow",
             text: "This is a blizzard. It lasts while this page is open and isn’t saved; choose the wind you like in the settings."
         )
-        .onChange(of: visible, initial: true) { preview(visible) }
+        .onChange(of: visible && agent.state != nil, initial: true) { _, show in preview(show) }
         .onDisappear { preview(false) }
     }
 

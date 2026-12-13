@@ -1,0 +1,99 @@
+{
+  "referenceRadiusPt": 20,
+  "coordinates": {
+    "anchor": "Symbol viewBox units, measured from its top left. Use the intrinsic viewBox width and height.",
+    "targetR": "Offset from the carrying ball centre in multiples of that ball's radius r. Positive x right, positive y down.",
+    "tiltDeg": "Clockwise about the anchor. Independent of the snowball's spin.",
+    "transform": "translate(cx + r * targetR[0], cy + r * targetR[1]) rotate(tiltDeg) scale(sx, sy) translate(-anchor[0], -anchor[1])",
+    "scale": "Both axes use r / 20 except for scarf.sx. Scale the whole use about its anchor, keeping its intrinsic width and height."
+  },
+  "stack": {
+    "ballOrder": "bottom to top",
+    "centreSeparationPt": "lower.r + upper.r - 0.15 * min(lower.r, upper.r)",
+    "2": { "head": 1, "buttonCarrier": 0 },
+    "3": { "head": 2, "buttonCarrier": 1, "bareBase": 0 }
+  },
+  "paintOrder": ["balls", "buttons", "scarf", "leftEye", "rightEye", "nose", "hat"],
+  "fabric": {
+    "appliesTo": ["hat-top", "hat-top-dry", "hat-beanie", "hat-beanie-small", "scarf", "scarf-small"],
+    "attributesOnUse": {
+      "required": ["color", "fill"],
+      "note": "Set both color and fill on every fabric <use>. A missing paint can fall back to black (#000000).",
+      "color": "Wool, hat band and reflected colour on trim via currentColor.",
+      "fill": "Clasp, pompom, diamonds and woven stripes via inheritance."
+    },
+    "default": { "color": "themes.winter.ruby", "fill": "themes.winter.gold" },
+    "alternate": { "color": "themes.winter.sapphire", "fill": "core.silver" }
+  },
+  "detail": {
+    "smallBelowRadiusPt": 14,
+    "rule": "If the carrying ball has r < 14 pt, use smallSymbol when supplied. At 14 pt and above use symbol. Test head and button carrier independently.",
+    "changes": "Pointed two-plane carrot, two-tone coal, one cuff diamond and an uncut scarf end. Small variants keep the same viewBox, anchor, target, scale and tilt."
+  },
+  "hat": {
+    "file": "hats.svg",
+    "ball": "head",
+    "scale": "r / 20",
+    "select": "one",
+    "styles": [
+      { "symbol": "hat-top", "drySymbol": "hat-top-dry", "size": [48, 30], "anchor": [24, 27], "targetR": [0, -0.60], "tiltDeg": -7, "optionalSnowGroup": "hat-top-snow" },
+      { "symbol": "hat-beanie", "smallSymbol": "hat-beanie-small", "size": [36, 31.5], "anchor": [18, 28], "targetR": [0, -0.60], "tiltDeg": 3 }
+    ]
+  },
+  "scarf": {
+    "file": "scarf.svg",
+    "symbol": "scarf",
+    "smallSymbol": "scarf-small",
+    "ball": "head",
+    "size": [27.5, 29],
+    "anchor": [10, 5],
+    "neck": {
+      "h": "head.r",
+      "b": "buttonCarrier.r",
+      "d": "h + b - 0.15 * min(h, b)",
+      "y": "(d * d + h * h - b * b) / (2 * d)",
+      "halfWidth": "sqrt(h * h - y * y)",
+      "referenceHalfWidthPt": 8
+    },
+    "targetR": [0, "y / h"],
+    "scale": { "sx": "halfWidth / 8", "sy": "h / 20" },
+    "tiltDeg": 0,
+    "transform": "translate(head.cx, head.cy + y) scale(halfWidth / 8, h / 20) translate(-10, -5)"
+  },
+  "eyes": {
+    "file": "face.svg",
+    "ball": "head",
+    "size": [5, 5],
+    "anchor": [2.5, 2.5],
+    "centreSpacingR": 0.70,
+    "scale": "r / 20",
+    "tiltDeg": 0,
+    "leftEye": { "symbol": "coal-1", "smallSymbol": "coal-small", "targetR": [-0.30, -0.10] },
+    "rightEye": { "symbol": "coal-2", "smallSymbol": "coal-small", "targetR": [0.40, -0.10] }
+  },
+  "nose": {
+    "file": "face.svg",
+    "symbol": "nose-carrot",
+    "smallSymbol": "nose-carrot-small",
+    "ball": "head",
+    "size": [12, 5],
+    "anchor": [1, 2.5],
+    "targetR": [0, 0.20],
+    "scale": "r / 20",
+    "tiltDeg": 16
+  },
+  "buttons": {
+    "file": "face.svg",
+    "ball": "buttonCarrier",
+    "size": [5, 5],
+    "anchor": [2.5, 2.5],
+    "centreSpacingR": 0.40,
+    "scale": "r / 20",
+    "tiltDeg": 0,
+    "topToBottom": [
+      { "symbol": "coal-3", "smallSymbol": "coal-small", "targetR": [0, -0.35] },
+      { "symbol": "coal-1", "smallSymbol": "coal-small", "targetR": [0, 0.05] },
+      { "symbol": "coal-2", "smallSymbol": "coal-small", "targetR": [0, 0.45] }
+    ]
+  }
+}

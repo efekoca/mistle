@@ -6,6 +6,8 @@ use crate::{Pile, Snow, trade};
 struct Screen<B> {
     screen: usize,
     piles: Vec<Pile>,
+    /// Clean windows still take part in handovers, but have no snow to copy.
+    piled: u32,
     buffer: B,
 }
 
@@ -29,6 +31,28 @@ impl<B: Clone> Ledger<B> {
     /// Before `screen` steps with `visible` windows on it: which piles its snow adopts, and which
     /// it lets go.
     pub fn before(&self, screen: usize, snow: &mut Snow, visible: &[u32]) -> Incoming<B> {
+        let (incoming, release) = self.transfers(screen, visible);
+        for id in release {
+            snow.hand_over(id);
+        }
+        for &(id, _, _) in &incoming {
+            snow.adopt(id);
+        }
+        incoming
+    }
+
+    /// A source may have swapped buffers or reused its slot during a pause.
+    /// Resolve interrupted copies by window ID again before the next CPU step.
+    pub fn retry(&self, screen: usize, snow: &Snow) -> Vec<(B, usize, usize)> {
+        let ids: Vec<_> = snow.adopted().iter().map(|&(id, _)| id).collect();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let (incoming, _) = self.transfers(screen, &ids);
+        Self::copies(&incoming, snow)
+    }
+
+    fn transfers(&self, screen: usize, visible: &[u32]) -> (Incoming<B>, Vec<u32>) {
         let mine = self
             .screens
             .iter()
@@ -41,17 +65,17 @@ impl<B: Clone> Ledger<B> {
             .map(|s| (s.screen, &s.piles[..]))
             .collect();
         let (adopt, release) = trade(mine, visible, &others);
-        for id in release {
-            snow.hand_over(id);
-        }
-        adopt
+        let incoming = adopt
             .into_iter()
             .filter_map(|(id, from, slot)| {
                 let from = self.screens.iter().find(|s| s.screen == from)?;
-                snow.adopt(id);
+                if from.piled & 1 << slot == 0 {
+                    return None;
+                }
                 Some((id, from.buffer.clone(), slot))
             })
-            .collect()
+            .collect();
+        (incoming, release)
     }
 
     /// After the step: the copies to make before simulating, as buffer, slot there and slot here.
@@ -91,6 +115,7 @@ impl<B: Clone> Ledger<B> {
         self.screens.push(Screen {
             screen,
             piles,
+            piled: snow.piled,
             buffer,
         });
     }
@@ -100,6 +125,62 @@ impl<B: Clone> Ledger<B> {
 mod tests {
     use super::*;
     use effects_core::{DENSITIES, Rect, Window};
+
+    #[test]
+    fn an_interrupted_transfer_follows_the_window_and_never_a_reused_slot() {
+        let mut left = Snow::new(800.0, 500.0, DENSITIES[1].1, 30.0);
+        let mut right = Snow::new(800.0, 500.0, DENSITIES[1].1, 30.0);
+        let mut ledger = Ledger::default();
+        let window = Window {
+            id: 7,
+            frame: Rect::new(200.0, 200.0, 300.0, 100.0),
+            seen: 0.0,
+        };
+        left.step(&[window], &[]);
+        ledger.after(0, &left, "original", 1.0);
+        let incoming = ledger.before(1, &mut right, &[7]);
+        right.step(&[window], &[]);
+        assert_eq!(Ledger::copies(&incoming, &right), [("original", 1, 1)]);
+        // Right pauses before submitting the copy. Left keeps drawing.
+        left.step(&[], &[7]);
+        ledger.after(0, &left, "current", 2.0);
+        assert_eq!(ledger.retry(1, &right), [("current", 1, 1)]);
+        left.step(&[Window { id: 8, ..window }], &[]);
+        ledger.after(0, &left, "reused", 3.0);
+        assert_eq!(left.piles().next(), Some((8, 1, true)));
+        assert!(ledger.retry(1, &right).is_empty());
+    }
+
+    #[test]
+    fn a_clean_screen_spills_a_transferred_pile_only_once() {
+        let mut left = Snow::new(800.0, 500.0, DENSITIES[1].1, 30.0);
+        let mut right = Snow::new(800.0, 500.0, DENSITIES[1].1, 30.0);
+        let mut ledger = Ledger::default();
+        let w = Window {
+            id: 7,
+            frame: Rect::new(200.0, 200.0, 300.0, 100.0),
+            seen: 0.0,
+        };
+        left.step(&[w], &[]);
+        ledger.after(0, &left, "left", 1.0);
+        left.set_clean_windows(true);
+        left.step(&[], &[7]);
+        ledger.after(0, &left, "left", 2.0);
+
+        right.set_clean_windows(true);
+        let incoming = ledger.before(1, &mut right, &[7]);
+        let p = right.step(&[w], &[]);
+        assert_eq!(p.surface[1].shed, crate::SPILL);
+        assert_eq!(Ledger::copies(&incoming, &right), [("left", 1, 1)]);
+        ledger.after(1, &right, "right", 3.0);
+
+        ledger.before(0, &mut left, &[]);
+        assert_eq!(left.step(&[], &[7]).debris, 0);
+        ledger.after(0, &left, "left", 4.0);
+        assert!(ledger.before(0, &mut left, &[7]).is_empty());
+        let p = left.step(&[w], &[]);
+        assert_eq!((p.clear_mask, p.debris), (0b10, 0));
+    }
 
     #[test]
     fn a_window_moving_between_screens_copies_its_pile_and_releases_the_old_one() {

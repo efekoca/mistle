@@ -1,0 +1,154 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.909804,0.627451,0.266667,1.000000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.160784,0.152941,0.156863,1.000000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Sunshine",
+      "layers": [
+        {
+          "name": "Sun",
+          "image-name": "Sun.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.000000,0.952941,0.737255,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.000000,0.764706,0.219608,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "name": "Swim ring",
+      "layers": [
+        {
+          "name": "Stripes",
+          "image-name": "Stripes.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.145098,0.388235,0.501961,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.298039,0.588235,0.741176,1.000000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Swim-ring",
+          "image-name": "Swim-ring.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.000000,0.937255,0.800000,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.000000,0.929412,0.807843,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "name": "Face",
+      "layers": [
+        {
+          "name": "Shades",
+          "image-name": "Shades.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.176471,0.149020,0.168627,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.160784,0.152941,0.156863,1.000000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Snowball",
+          "image-name": "Snowball.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.000000,0.980392,0.945098,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.000000,0.980392,0.941176,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

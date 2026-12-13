@@ -2,7 +2,10 @@
 
 pub mod ipc;
 pub mod objects;
+pub mod plow;
+pub mod power;
 pub mod screens;
+pub mod tree;
 pub mod wallpaper;
 
 /// A rectangle in points, origin top-left, y down.
@@ -31,6 +34,10 @@ impl Rect {
             && other.y < self.y + self.height
     }
 
+    pub fn contains(&self, [x, y]: [f64; 2]) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
     /// The same rectangle in coordinates whose origin is `origin`'s top-left corner.
     pub fn relative_to(&self, origin: &Rect) -> Rect {
         Rect::new(
@@ -53,11 +60,11 @@ pub struct Density {
 
 /// Presets offered in the menu, lightest first.
 pub const DENSITIES: [(&str, Density); 5] = [
-    ("Very light", Density::new(700, 0.015, 0.12)),
-    ("Light", Density::new(1500, 0.02, 0.14)),
-    ("Moderate", Density::new(3000, 0.03, 0.18)),
-    ("Heavy", Density::new(6000, 0.04, 0.20)),
-    ("Very heavy", Density::new(12000, 0.05, 0.22)),
+    ("Very light", Density::new(700, 0.005, 0.12)),
+    ("Light", Density::new(1500, 0.007, 0.14)),
+    ("Moderate", Density::new(3000, 0.010, 0.18)),
+    ("Heavy", Density::new(6000, 0.012, 0.20)),
+    ("Very heavy", Density::new(12000, 0.015, 0.22)),
 ];
 
 /// Index of "Light" in `DENSITIES`.
@@ -98,6 +105,41 @@ impl Wind {
     }
 }
 
+pub const FRAME_RATES: [u32; 4] = [15, 20, 30, 60];
+pub const DEFAULT_FPS: u32 = 30;
+
+/// Strength of the scene animation when wallpaper motion is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum MotionLevel {
+    Gentle,
+    #[default]
+    Natural,
+    Vivid,
+}
+
+// Only string tokens are valid on the wire, including for unit variants.
+impl TryFrom<String> for MotionLevel {
+    type Error = &'static str;
+
+    fn try_from(token: String) -> Result<Self, Self::Error> {
+        match token.as_str() {
+            "gentle" => Ok(Self::Gentle),
+            "natural" => Ok(Self::Natural),
+            "vivid" => Ok(Self::Vivid),
+            _ => Err("unknown wallpaper motion level"),
+        }
+    }
+}
+
+// An unknown preference on disk must not discard wallpaper backups. IPC stays strict.
+fn saved_option<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    let value = serde::Deserialize::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
 /// What the agent keeps between launches. Presets are stored by name, so reordering them keeps the
 /// choice.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -105,6 +147,7 @@ impl Wind {
 pub struct Settings {
     pub density: Option<String>,
     pub wind: Option<String>,
+    pub fps: Option<u32>,
     /// Paused from the menu.
     pub paused: bool,
     /// Dock support through Accessibility.
@@ -117,7 +160,39 @@ pub struct Settings {
     pub toured: bool,
     /// Our winter wallpaper is on, and what each screen showed before it.
     pub wallpaper: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallpaper_scene: Option<String>,
+    /// Motion is enabled until the user opts out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallpaper_motion: Option<bool>,
+    #[serde(
+        deserialize_with = "saved_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wallpaper_motion_level: Option<MotionLevel>,
+    #[serde(
+        deserialize_with = "saved_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wallpaper_motion_details: Option<bool>,
     pub wallpaper_before: wallpaper::Previous,
+    #[serde(
+        deserialize_with = "saved_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tree: Option<tree::Tree>,
+    /// Separate from the decoration so older Home versions can still edit it.
+    #[serde(
+        deserialize_with = "saved_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tree_size: Option<u16>,
+    /// Only scheduled passes are a preference. A manual pass never survives a restart.
+    #[serde(
+        deserialize_with = "saved_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub snowplow_auto: Option<bool>,
 }
 
 fn preset<T>(name: Option<&str>, presets: &[(&str, T)], default: usize) -> usize {
@@ -133,6 +208,35 @@ impl Settings {
 
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         save_json(path, self)
+    }
+
+    pub fn tree(&self) -> tree::Tree {
+        self.tree.unwrap_or_default()
+    }
+
+    pub fn tree_size(&self) -> u16 {
+        self.tree_size
+            .filter(|&p| tree::valid_size(p))
+            .unwrap_or(100)
+    }
+
+    pub fn wallpaper_motion(&self) -> bool {
+        self.wallpaper_motion.unwrap_or(true)
+    }
+
+    pub fn wallpaper_motion_level(&self) -> MotionLevel {
+        self.wallpaper_motion_level.unwrap_or_default()
+    }
+
+    pub fn wallpaper_motion_details(&self) -> bool {
+        self.wallpaper_motion_details.unwrap_or(false)
+    }
+
+    pub fn scene(&self) -> &str {
+        self.wallpaper_scene
+            .as_deref()
+            .filter(|id| wallpaper::SCENES.contains(id))
+            .unwrap_or(wallpaper::DEFAULT_SCENE)
     }
 
     /// Index into `DENSITIES`.
@@ -151,6 +255,16 @@ impl Settings {
 
     pub fn set_wind(&mut self, index: usize) {
         self.wind = Some(WINDS[index].0.to_owned());
+    }
+
+    pub fn fps(&self) -> u32 {
+        self.fps
+            .filter(|fps| FRAME_RATES.contains(fps))
+            .unwrap_or(DEFAULT_FPS)
+    }
+
+    pub fn set_fps(&mut self, fps: u32) {
+        self.fps = Some(fps);
     }
 }
 
@@ -188,26 +302,54 @@ mod tests {
         let mut settings = Settings::default();
         settings.set_density(3);
         settings.set_wind(3);
+        settings.set_fps(60);
         settings.paused = true;
         settings.save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("Heavy") && text.contains("Blizzard"));
         let loaded = Settings::load(&path);
         assert_eq!(
-            (loaded.density(), loaded.wind(), loaded.paused),
-            (3, 3, true)
+            (loaded.density(), loaded.wind(), loaded.fps(), loaded.paused),
+            (3, 3, 60, true)
         );
         std::fs::write(&path, "{\"density\": \"Heavy\"}").unwrap();
         let older = Settings::load(&path);
         assert_eq!(
-            (older.density(), older.wind(), older.paused),
-            (3, DEFAULT_WIND, false)
+            (older.density(), older.wind(), older.fps(), older.paused),
+            (3, DEFAULT_WIND, 30, false)
         );
+        for fps in [45, 120] {
+            std::fs::write(&path, format!(r#"{{"fps":{fps}}}"#)).unwrap();
+            assert_eq!(Settings::load(&path).fps(), DEFAULT_FPS);
+        }
         std::fs::write(&path, "{\"density\": \"Gone\"}").unwrap();
         assert_eq!(Settings::load(&path).density(), DEFAULT_DENSITY);
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn missing_or_unknown_motion_level_keeps_other_settings_and_wallpaper_backups() {
+        let mut file = serde_json::json!({
+            "fps": 20,
+            "wallpaper": true,
+            "wallpaper_motion": false,
+            "wallpaper_before": [["display", "file:///original.heic"]]
+        });
+        let old: Settings = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(old.wallpaper_motion_level(), MotionLevel::Natural);
+        assert!(
+            serde_json::to_value(&old)
+                .unwrap()
+                .get("wallpaper_motion_level")
+                .is_none()
+        );
+        for unknown in [serde_json::json!("future"), serde_json::json!(42)] {
+            file["wallpaper_motion_level"] = unknown;
+            let loaded: Settings = serde_json::from_value(file.clone()).unwrap();
+            assert_eq!(loaded, old);
+        }
     }
 
     #[test]

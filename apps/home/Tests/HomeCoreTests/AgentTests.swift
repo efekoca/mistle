@@ -31,9 +31,15 @@ final class FakeAgent: @unchecked Sendable {
     }
 
     func accept() {
+        var pending = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        guard poll(&pending, 1, 5_000) > 0 else {
+            XCTFail("Home did not connect to the test socket")
+            return
+        }
         client = Darwin.accept(listener, nil, nil)
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
     }
 
     func say(_ line: String) {
@@ -66,6 +72,92 @@ final class AgentTests: XCTestCase {
         }
     }
 
+    func testVersionMismatchAndRecovery() async throws {
+        let fake = try FakeAgent()
+        let agent = Agent(path: fake.path)
+        let example = try XCTUnwrap(ProtocolTests.examples.first { $0.contains(Data(#""state""#.utf8)) })
+        let state = String(decoding: example, as: UTF8.self)
+        agent.connect()
+        await Task.detached { fake.accept() }.value
+        for version in [2, protocolVersion + 1] {
+            fake.say(version == 2
+                ? #"{"type":"state","version":2}"#
+                : state.replacingOccurrences(of: #""version":3"#, with: #""version":4"#))
+            await until { agent.incompatibleVersion != nil }
+            XCTAssertEqual(agent.incompatibleVersion, version)
+            XCTAssertNil(agent.state)
+            fake.leave()
+            await until { agent.incompatibleVersion == nil }
+            XCTAssertNil(agent.incompatibleVersion)
+            await Task.detached { fake.accept() }.value
+        }
+        fake.say(state)
+        await until { agent.state != nil }
+        XCTAssertNil(agent.incompatibleVersion)
+        XCTAssertEqual(agent.state?.version, protocolVersion)
+
+        fake.say(#"{"type":"state","version":3}"#)
+        fake.say(#"{"type":"state","version":"2"}"#)
+        fake.say(#"{"type":"state","version":2}"#)
+        fake.say(#"{"type":"error","message":"received"}"#)
+        await until { agent.problem != nil }
+        XCTAssertEqual(agent.problem, "received")
+        XCTAssertNil(agent.incompatibleVersion)
+        XCTAssertEqual(agent.state?.version, protocolVersion)
+    }
+
+    func testRefreshOnlyWithAgentSupport() async throws {
+        let fake = try FakeAgent()
+        let agent = Agent(path: fake.path)
+        agent.connect()
+        await Task.detached { fake.accept() }.value
+        let example = try XCTUnwrap(ProtocolTests.examples.first { $0.contains(Data(#""state""#.utf8)) })
+        let pending = String(decoding: example, as: UTF8.self)
+        fake.say(pending.replacingOccurrences(of: #""launch_at_login_requires_approval":true,"#, with: ""))
+        await until { agent.state != nil }
+        agent.refreshLoginStatus()
+        agent.send(.setPaused(true))
+        let first = await Task.detached { fake.hear() }.value
+        XCTAssertEqual(try Wire.decoder().decode(Command.self, from: Data(first.utf8)), .setPaused(true))
+
+        fake.say(pending)
+        await until { agent.state?.launchAtLoginRequiresApproval == true }
+        agent.refreshLoginStatus()
+        let refresh = await Task.detached { fake.hear() }.value
+        XCTAssertEqual(try Wire.decoder().decode(Command.self, from: Data(refresh.utf8)), .refresh)
+        fake.say(pending
+            .replacingOccurrences(of: #""launch_at_login_requires_approval":true"#, with: #""launch_at_login_requires_approval":false"#)
+            .replacingOccurrences(of: #""launch_at_login":false"#, with: #""launch_at_login":true"#))
+        await until { agent.state?.launchAtLogin == true }
+        XCTAssertEqual(agent.state?.launchAtLogin, true)
+        XCTAssertEqual(agent.state?.launchAtLoginRequiresApproval, false)
+    }
+
+    func testUnterminatedMessageIsBoundedAndTheNextConnectionStartsClean() async throws {
+        let fake = try FakeAgent()
+        let agent = Agent(path: fake.path)
+        let example = try XCTUnwrap(ProtocolTests.examples.first { $0.contains(Data(#""state""#.utf8)) })
+        let state = String(decoding: example, as: UTF8.self)
+        agent.connect()
+        await Task.detached { fake.accept() }.value
+        fake.say(state)
+        await until { agent.state != nil }
+        XCTAssertNotNil(agent.state)
+        let half = String(repeating: "x", count: 32 * 1024)
+        // The main queue must drain the socket while the test fills it.
+        await Task.detached {
+            fake.send(half)
+            fake.send(half)
+        }.value
+        await until { agent.state == nil }
+        XCTAssertNil(agent.state)
+        fake.leave()
+        await Task.detached { fake.accept() }.value
+        fake.say(state)
+        await until { agent.state != nil }
+        XCTAssertEqual(agent.state?.version, protocolVersion)
+    }
+
     func testHomeShowsWhatTheAgentSaysAndSendsItCommands() async throws {
         let fake = try FakeAgent()
         let agent = Agent(path: fake.path)
@@ -76,10 +168,12 @@ final class AgentTests: XCTestCase {
         await until { agent.state != nil }
         XCTAssertEqual(agent.state?.density, "Light")
 
-        agent.send(.setWind("Calm"))
-        let heard = await Task.detached { fake.hear() }.value
-        let command = try Wire.decoder().decode(Command.self, from: Data(heard.utf8))
-        XCTAssertEqual(command, .setWind("Calm"))
+        for sent in [Command.setWind("Calm"), .setFps(60), .setLaunchAtLogin(true)] {
+            agent.send(sent)
+            let heard = await Task.detached { fake.hear() }.value
+            let command = try Wire.decoder().decode(Command.self, from: Data(heard.utf8))
+            XCTAssertEqual(command, sent)
+        }
 
         fake.say(#"{"type":"error","message":"unknown wind 'Gale'"}"#)
         await until { agent.problem != nil }

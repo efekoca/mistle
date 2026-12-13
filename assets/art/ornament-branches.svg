@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <!-- Each sprig sits over the upper 14 × 8 pt of its pendant. Match the
+       direction and light of the supporting face in tree.svg. The shadow
+       can reach the shoulder, but never crosses the centre of the ornament. -->
+  <defs>
+    <linearGradient id="sprig-shade" x2=".18" y2="1">
+      <stop stop-color="#081F38" stop-opacity="0"/>
+      <stop offset=".45" stop-color="#081F38" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#081F38" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sprig-sun" x1=".8" x2=".3" y2="1">
+      <stop stop-color="#045856" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#009B7A"/>
+      <stop offset="1" stop-color="#56DBB2"/>
+    </linearGradient>
+    <linearGradient id="sprig-night" x1=".2" x2=".8" y2="1">
+      <stop stop-color="#073749" stop-opacity="0"/>
+      <stop offset=".62" stop-color="#045866"/>
+      <stop offset="1" stop-color="#1E958C"/>
+    </linearGradient>
+    <g id="sprig-left">
+      <path fill="url(#sprig-shade)" d="M2 6L9 0L14 2L11 7L9 5L4 8Z"/>
+      <path fill="url(#sprig-sun)" d="M1 5L9 0H13L7 6L8 3Z"/>
+      <path fill="#073749" opacity=".67" d="M7 6L8 3L11 1Z"/>
+      <path fill="#79F4CE" opacity=".65" d="M1 5L7 1.5L6 3Z"/>
+    </g>
+    <g id="sprig-right">
+      <path fill="url(#sprig-shade)" d="M0 1L7 0L14 7L8 5L10 8L4 6Z"/>
+      <path fill="url(#sprig-night)" d="M1 0H8L13 5L8 3.5L9.5 6Z"/>
+      <path fill="#073749" opacity=".72" d="M4 1.5L8 3.5L9.5 6Z"/>
+      <path fill="#47CBB8" opacity=".58" d="M9 1.5L13 5L10 3.5Z"/>
+    </g>
+    <g id="sprig-tip">
+      <path fill="url(#sprig-shade)" d="M1 1L6 0L13 2L8 8Z"/>
+      <path fill="url(#sprig-sun)" d="M1 0H7L7.5 5Z"/>
+      <path fill="url(#sprig-night)" d="M7 0H13L7.5 5Z"/>
+      <path fill="#20C69F" d="M5 2L7 3L7.5 5Z"/>
+    </g>
+  </defs>
+  <!-- The shifts only shorten the needles. Hangers stay on the same branches. -->
+  <symbol id="sprig-0" viewBox="0 0 14 8"><use href="#sprig-left" y="-2"/></symbol>
+  <symbol id="sprig-1" viewBox="0 0 14 8"><use href="#sprig-right" x="3"/></symbol>
+  <symbol id="sprig-2" viewBox="0 0 14 8"><use href="#sprig-left" x="-1"/></symbol>
+  <symbol id="sprig-3" viewBox="0 0 14 8"><use href="#sprig-tip" y="-2"/></symbol>
+  <symbol id="sprig-4" viewBox="0 0 14 8"><use href="#sprig-right" y="-3"/></symbol>
+  <symbol id="sprig-5" viewBox="0 0 14 8"><use href="#sprig-left" y="-3"/></symbol>
+  <symbol id="sprig-6" viewBox="0 0 14 8"><use href="#sprig-tip"/></symbol>
+  <symbol id="sprig-7" viewBox="0 0 14 8"><use href="#sprig-right" y="-1"/></symbol>
+  <symbol id="sprig-8" viewBox="0 0 14 8"><use href="#sprig-left" x="1" y="-2"/></symbol>
+  <symbol id="sprig-9" viewBox="0 0 14 8"><use href="#sprig-tip" y="-1"/></symbol>
+  <symbol id="sprig-10" viewBox="0 0 14 8"><use href="#sprig-right" x="1" y="-2"/></symbol>
+  <symbol id="sprig-11" viewBox="0 0 14 8"><use href="#sprig-left" y="-1"/></symbol>
+  <symbol id="sprig-12" viewBox="0 0 14 8"><use href="#sprig-right"/></symbol>
+</svg>

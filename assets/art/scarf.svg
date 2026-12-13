@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <!-- Anchor (10, 5) at the neck. At this height the wrap spans x = 2..18.
+       Scale x by neckHalfWidth / 8 and y by head.r / 20, about the anchor.
+       Both color (wool) and fill (woven bands) come from the use. -->
+  <defs>
+    <linearGradient id="scarf-wool" x1=".08" y1=".18" x2=".86" y2=".94">
+      <stop stop-color="#F3F9FF" stop-opacity=".19"/>
+      <stop offset=".43" stop-color="#F3F9FF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#081F38" stop-opacity=".26"/>
+    </linearGradient>
+    <linearGradient id="scarf-crease" x1=".34" y1=".04" x2=".68" y2=".97">
+      <stop stop-color="#081F38" stop-opacity=".54"/>
+      <stop offset=".62" stop-color="#073749" stop-opacity=".26"/>
+      <stop offset="1" stop-color="#ADCADF" stop-opacity=".32"/>
+    </linearGradient>
+    <linearGradient id="scarf-ridge" x1=".24" y1="0" x2=".69" y2="1">
+      <stop stop-color="#F3F9FF" stop-opacity=".48"/>
+      <stop offset=".54" stop-color="#F3F9FF" stop-opacity=".21"/>
+      <stop offset="1" stop-color="#F3F9FF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="scarf-shadow" x1=".34" y1=".05" x2=".68" y2="1">
+      <stop stop-color="#073749" stop-opacity=".09"/>
+      <stop offset=".8" stop-color="#081F38" stop-opacity=".44"/>
+      <stop offset="1" stop-color="#507392" stop-opacity=".4"/>
+    </linearGradient>
+    <g id="scarf-tail">
+      <path fill="currentColor" d="M13 8L19.5 8L22.5 12L25 18L26 21.5L23 24L19 25L17 24L16 20L15 14Z"/>
+      <path fill="url(#scarf-crease)" d="M13 8L19.5 8L22.5 12L19 14L15 14Z"/>
+      <path fill="url(#scarf-wool)" d="M15 14H19L16 20Z"/>
+      <path fill="url(#scarf-ridge)" d="M16 20L19 14L20 19Z"/>
+      <path fill="url(#scarf-shadow)" d="M19 14L22.5 12L25 18L20 19Z"/>
+      <path d="M16 20L20 19L25 18L26 21.5L21 23L17 24Z"/>
+      <path fill="url(#scarf-ridge)" d="M16 20L20 19L21 23L17 24Z"/>
+      <path fill="currentColor" opacity=".31" d="M20 19L25 18L26 21.5L21 23Z"/>
+    </g>
+    <g id="scarf-wrap">
+      <path fill="currentColor" d="M1.5 2L4 0L7 1.5L11 2.5L15 2L18 5L17 9L13 10.5L9 11L6 10.5L3 9.5L1.5 8L2 5Z"/>
+      <path fill="url(#scarf-wool)" d="M1.5 2L4 0L3.5 7.5L3 9.5L1.5 8L2 5Z"/>
+      <path fill="url(#scarf-ridge)" d="M7 1.5L11 2.5L15 2L9 4.5Z"/>
+      <path fill="url(#scarf-wool)" d="M7 1.5L9 4.5L15 2L10 9L6.5 8.5Z"/>
+      <path fill="url(#scarf-shadow)" d="M10 9L15 2L18 5L17 9L13 10.5Z"/>
+      <path fill="#081F38" opacity=".24" d="M6.5 8.5L10 9L13 10.5L9 11L6 10.5Z"/>
+      <path d="M4 0L7 1.5L6.5 8.5L6 10.5L3 9.5L3.5 7.5Z"/>
+      <path fill="url(#scarf-ridge)" d="M4 0L7 1.5L6.5 8.5L3.5 7.5Z"/>
+      <path fill="currentColor" opacity=".34" d="M3.5 7.5L6.5 8.5L6 10.5L3 9.5Z"/>
+    </g>
+    <g id="scarf-knot">
+      <path fill="currentColor" d="M11 6L13 2.5L17 .5L18.5 2.5L18 5L19.5 8L16.5 11.5L12 10Z"/>
+      <path fill="url(#scarf-ridge)" d="M11 6L13 2.5L17 .5L15.5 6L12 10Z"/>
+      <path fill="url(#scarf-wool)" d="M17 .5L18.5 2.5L18 5L15.5 6Z"/>
+      <path fill="url(#scarf-shadow)" d="M15.5 6L18 5L19.5 8L16.5 11.5L12 10Z"/>
+    </g>
+    <g id="scarf-front">
+      <use href="#scarf-wrap" color="inherit" fill="inherit"/>
+      <use href="#scarf-knot" color="inherit" fill="inherit"/>
+    </g>
+  </defs>
+
+  <symbol id="scarf" viewBox="0 0 27.5 29">
+    <use href="#scarf-tail" color="inherit" fill="inherit"/>
+    <g id="scarf-fringe">
+      <path fill="currentColor" d="M17 24L21 23L26 21.5L27.5 26L24 27.5L21 24.5L21 28L18.5 29Z"/>
+      <path fill="url(#scarf-ridge)" d="M17 24L21 23V24.5L18.5 29Z"/>
+      <path fill="url(#scarf-shadow)" d="M21 23L26 21.5L27.5 26L24 27.5L21 24.5Z"/>
+    </g>
+    <use href="#scarf-front" color="inherit" fill="inherit"/>
+  </symbol>
+  <symbol id="scarf-small" viewBox="0 0 27.5 29">
+    <use href="#scarf-tail" color="inherit" fill="inherit"/>
+    <path fill="currentColor" d="M17 24L21 23L26 21.5L27.5 26L23 27.5L18.5 29Z"/>
+    <path fill="url(#scarf-shadow)" d="M21 23L26 21.5L27.5 26L23 27.5Z"/>
+    <use href="#scarf-front" color="inherit" fill="inherit"/>
+  </symbol>
+</svg>

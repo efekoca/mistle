@@ -1,0 +1,98 @@
+{
+  "file": "plow.svg",
+  "units": "pt",
+  "nominalSize": [160, 80],
+  "anchor": [60, 80],
+  "coordinates": {
+    "origin": "Ground directly below the midpoint of the two axles. Right is +x, down is +y.",
+    "anchor": "In the nominal 160 by 80 frame. Add anchor to offset to get each use position in that frame.",
+    "viewBox": "[minX, minY, width, height]. Size each use to [width, height].",
+    "offset": "Tile top left relative to the ground anchor, including any glow padding.",
+    "pivot": "Relative to the top left of the rendered tile. Add offset for its position relative to the ground anchor.",
+    "transform": "translate(anchorX + offsetX, anchorY + offsetY) rotate(clockwiseDegrees, pivotX, pivotY) on a use at (0,0).",
+    "paintOrder": "Back to front. Composite the simulated snow last."
+  },
+  "direction": "Right only, travelling left to right. Never mirror. The light stays at the upper left.",
+  "mirror": false,
+  "assembly": {
+    "symbol": "plow", "viewBox": [0, -8, 160, 88], "offset": [-60, -88], "pivot": [60, 88],
+    "pose": "Fixed winter paint, snow present, blade down, wheels at zero, both lights on. Includes 8 pt of headroom for the beacon.",
+    "sweptBounds": [-60, -88, 164, 88],
+    "boundsNote": "Minimum x, minimum y, width and height relative to the anchor for the separate parts through the full lift, before optional bob."
+  },
+  "paint": {
+    "applyTo": ["plow-body", "plow-blade"],
+    "requiredOnEachUse": ["color", "fill"],
+    "color": "Enamel via currentColor on body, hopper, wheel arches, blade cheek and lip.",
+    "fill": "Inherited inlay on the hopper rim, door diamond and blade lip.",
+    "winter": { "color": "themes.winter.ruby", "fill": "themes.winter.gold" },
+    "swaps": [
+      { "color": "themes.winter.sapphire", "fill": "core.silver" },
+      { "color": "themes.winter.emerald", "fill": "themes.winter.gold" }
+    ],
+    "note": "Resolve tokens to hex values before setting the two attributes. Use the parts for custom paint. The convenience symbol has the winter pair baked in."
+  },
+  "paintOrder": ["body", "snow", "blade", "rearRotor", "rearShade", "frontRotor", "frontShade", "beacon", "headlight"],
+  "parts": {
+    "body": {
+      "symbol": "plow-body", "viewBox": [0, 10, 120, 59], "offset": [-60, -70], "pivot": [60, 53],
+      "motion": "Translate with vehicle. Optional vertical bob shared by snow, beacon and headlight: upwards only, at most 1.5 pt, because the tyre tops sit 0.5 pt below the arch ceiling at rest."
+    },
+    "snow": {
+      "symbol": "plow-snow", "viewBox": [0, 0, 94, 17], "offset": [-58, -72], "pivot": [68, 4],
+      "optional": true, "motion": "Follows body only. Roof and hopper."
+    },
+    "blade": {
+      "symbol": "plow-blade", "viewBox": [0, 0, 50, 40], "offset": [50, -40], "pivot": [7, 21],
+      "hinge": [57, -19], "downDeg": 0, "raisedDeg": -16,
+      "motion": "Rotate about hinge independently of body bob. Ground contact in the down pose only.",
+      "loweredEdge": [[77, 0], [100, 0]]
+    },
+    "rearRotor": {
+      "symbol": "plow-wheel-rotor", "viewBox": [0, 0, 34, 34], "offset": [-50, -34], "pivot": [17, 17],
+      "centre": [-33, -17], "radius": 17, "motion": "roll"
+    },
+    "rearShade": {
+      "symbol": "plow-wheel-shade", "viewBox": [0, 0, 34, 34], "offset": [-50, -34], "pivot": [17, 17],
+      "motion": "Translate with rear axle. Never rotate."
+    },
+    "frontRotor": {
+      "symbol": "plow-wheel-rotor", "viewBox": [0, 0, 34, 34], "offset": [16, -34], "pivot": [17, 17],
+      "centre": [33, -17], "radius": 17, "motion": "roll"
+    },
+    "frontShade": {
+      "symbol": "plow-wheel-shade", "viewBox": [0, 0, 34, 34], "offset": [16, -34], "pivot": [17, 17],
+      "motion": "Translate with front axle. Never rotate."
+    },
+    "beacon": {
+      "symbol": "plow-beacon-on", "viewBox": [0, 0, 28, 28], "offset": [-4, -88], "pivot": [14, 14],
+      "lightCentre": [10, -74], "motion": "Follows body. Switch symbol in place.",
+      "states": { "on": "plow-beacon-on", "off": "plow-beacon-off", "steady": "plow-beacon-steady" }
+    },
+    "headlight": {
+      "symbol": "plow-headlight-on", "viewBox": [0, 0, 28, 26], "offset": [41, -47], "pivot": [14, 13],
+      "lightCentre": [55, -34], "motion": "Follows body. Switch symbol in place.",
+      "states": { "on": "plow-headlight-on", "off": "plow-headlight-off", "steady": "plow-headlight-steady" }
+    }
+  },
+  "roll": {
+    "clockwiseRadians": "distanceTravelledPt / radius",
+    "clockwiseDegrees": "distanceTravelledPt * 180 / (radius * pi)",
+    "note": "Apply to rotors only. Both axles stay 17 pt above the ground."
+  },
+  "lights": {
+    "on": "Bright lens and local glow.",
+    "off": "Unlit glass and metal socket. No glow.",
+    "steady": "Reduce Motion. Fixed lower brightness on both lamps. Never flash or pulse."
+  },
+  "heap": {
+    "source": "Simulated snow only. The board heap is a stand-in.",
+    "contactProfile": [[100, 0], [100, -4], [94, -11], [91, -17], [91, -26]],
+    "startX": 100,
+    "region": "Push towards +x from the lowered tip at x=100. Along the rising face the inner boundary follows contactProfile, from ground upwards. Coordinates are relative to the anchor.",
+    "boardContact": [89.5, -21],
+    "boardOverlapPt": 1.5,
+    "boardTrailDepthPt": [4, 8],
+    "raised": "No ground push while lifted."
+  }
+}

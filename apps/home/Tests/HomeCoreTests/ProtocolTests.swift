@@ -19,6 +19,10 @@ final class ProtocolTests: XCTestCase {
         try JSONSerialization.jsonObject(with: data) as! NSDictionary
     }
 
+    private func stateExample() throws -> Data {
+        try XCTUnwrap(Self.examples.first { try json($0)["type"] as? String == "state" })
+    }
+
     func testEveryExampleReadsAndWritesBackTheSame() throws {
         var kinds: Set<String> = []
         for line in Self.examples {
@@ -33,22 +37,384 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 11, "one example of each kind")
+        XCTAssertEqual(kinds.count, 23, "one example of each kind")
     }
 
     func testTheExampleStateIsThisVersion() throws {
-        let line = try XCTUnwrap(Self.examples.first { try! json($0)["type"] as? String == "state" })
+        let line = try stateExample()
         guard case .state(let state) = try Wire.decoder().decode(Message.self, from: line) else {
             return XCTFail("a state")
         }
         XCTAssertEqual(state.version, protocolVersion)
+        XCTAssertEqual(state.frameRates, [15, 20, 30, 60])
+        XCTAssertEqual(state.fps, 30)
         XCTAssertEqual(state.dockSupport, .estimated)
         XCTAssertEqual(state.screens.map(\.on), [true, false])
+        XCTAssertEqual(state.launchAtLogin, false)
+        XCTAssertEqual(state.launchAtLoginAvailable, true)
+        XCTAssertEqual(state.powerSaving, false)
+        XCTAssertEqual(state.launchAtLoginRequiresApproval, true)
+
+        var legacy = try JSONSerialization.jsonObject(with: line) as! [String: Any]
+        XCTAssertNotNil(state.tree)
+        XCTAssertEqual(state.treeSize, 100)
+        legacy.removeValue(forKey: "tree_size")
+        let older = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertNil(older.treeSize)
+        XCTAssertEqual(older.tree, state.tree)
+        legacy.removeValue(forKey: "tree")
+        legacy.removeValue(forKey: "launch_at_login_requires_approval")
+        let data = try JSONSerialization.data(withJSONObject: legacy)
+        guard case .state(let old) = try Wire.decoder().decode(Message.self, from: data) else {
+            return XCTFail("expected a legacy v3 state")
+        }
+        XCTAssertNil(old.launchAtLoginRequiresApproval)
+        XCTAssertNil(old.tree)
     }
 
-    func testACommandIsOneLine() {
-        let line = Wire.line(.setScreen(key: "a", on: false))
-        XCTAssertEqual(line.last, 0x0A)
-        XCTAssertEqual(line.filter { $0 == 0x0A }.count, 1)
+    func testSnowplowCommandsAndLegacyState() throws {
+        XCTAssertEqual(try json(Wire.line(.runSnowplow)), ["type": "run_snowplow"])
+        for on in [false, true] {
+            let line = Wire.line(.setSnowplowAuto(on))
+            XCTAssertEqual(try json(line), ["type": "set_snowplow_auto", "on": on])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setSnowplowAuto(on))
+        }
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields.removeValue(forKey: "snowplow_auto")
+        fields.removeValue(forKey: "snowplow_running")
+        fields.removeValue(forKey: "snowplow_available")
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        let legacy = try Wire.decoder().decode(AgentState.self, from: data)
+        XCTAssertNil(legacy.snowplowAuto)
+        XCTAssertNil(legacy.snowplowRunning)
+        XCTAssertNil(SnowplowControls(legacy))
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
+    }
+
+    func testSnowplowAccessibilityHintsAndAvailability() throws {
+        var state = try Wire.decoder().decode(AgentState.self, from: stateExample())
+        let idle = try XCTUnwrap(SnowplowControls(state))
+        XCTAssertFalse(idle.automatic)
+        XCTAssertNil(idle.status)
+        XCTAssertTrue(idle.runHint.contains("enabled screen"))
+
+        state.snowplowAvailable = false
+        XCTAssertEqual(SnowplowControls(state)?.status, "Waiting for snow on an active display.")
+        state.snowplowAvailable = true
+        state.snowplowRunning = true
+        let running = try XCTUnwrap(SnowplowControls(state))
+        XCTAssertEqual(running.status, "Running…")
+        XCTAssertEqual(running.runHint, running.status)
+
+        state.snowplowRunning = false
+        state.paused = true
+        state.snowplowAuto = true
+        let paused = try XCTUnwrap(SnowplowControls(state))
+        XCTAssertTrue(paused.automatic)
+        XCTAssertEqual(paused.status, "Resume snowfall to run the snowplow.")
+        XCTAssertEqual(paused.runHint, paused.status)
+
+        state.snowplowRunning = nil
+        XCTAssertNil(SnowplowControls(state))
+        state.snowplowRunning = false
+        state.snowplowAuto = nil
+        XCTAssertNil(SnowplowControls(state))
+    }
+
+    func testTreeSizeAndPositionCommands() throws {
+        XCTAssertEqual(try json(Wire.line(.setTreeSize(120))), ["type": "set_tree_size", "percent": 120])
+        XCTAssertEqual(try json(Wire.line(.resetTreePositions)), ["type": "reset_tree_positions"])
+    }
+
+    func testTreeSizeCommitsOnceOnRelease() {
+        var edit = TreeSizeEdit()
+        XCTAssertNil(edit.editingChanged(true, saved: 100))
+        for percent in stride(from: 60, through: 150, by: 5) {
+            XCTAssertNil(edit.set(percent, saved: 100))
+            XCTAssertEqual(edit.draft, percent)
+        }
+        XCTAssertEqual(edit.editingChanged(false, saved: 100), .setTreeSize(150))
+        XCTAssertNil(edit.draft)
+        XCTAssertNil(edit.editingChanged(false, saved: 100))
+        XCTAssertNil(edit.editingChanged(true, saved: 150))
+        XCTAssertNil(edit.set(100, saved: 150))
+        XCTAssertNil(edit.set(150, saved: 150))
+        XCTAssertNil(edit.editingChanged(false, saved: 150))
+        // Discrete keyboard or VoiceOver changes need no drag callbacks.
+        XCTAssertEqual(edit.set(145, saved: 150), .setTreeSize(145))
+        XCTAssertNil(edit.set(145, saved: 145))
+    }
+
+    func testTreeDraftAndWire() throws {
+        let original = TreeDesign()
+        var draft = original
+        draft.place(1, at: 0)
+        draft.place(7, at: 2)
+        draft.place(3, at: 12)
+        XCTAssertFalse(draft.enabled)
+        XCTAssertEqual(original.ornaments, Array(repeating: 0, count: 13))
+        draft.enabled = true
+        for lights in TreeDesign.Lights.allCases {
+            draft.lights = lights
+            let line = Wire.line(.setTree(draft))
+            XCTAssertEqual(try json(line), ["type": "set_tree", "tree": [
+                "enabled": true, "snow": true, "star": true, "lights": lights.rawValue,
+                "ornaments": [1, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3]]])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setTree(draft))
+        }
+        draft.place(0, at: 2)
+        XCTAssertEqual(draft.ornaments[2], 0)
+        draft.clear()
+        XCTAssertEqual(draft.ornaments, original.ornaments)
+        XCTAssertTrue(draft.enabled)
+        XCTAssertEqual(draft.lights, .color)
+    }
+
+    func testOrnamentLayoutsRetainUnsavedEditsWithoutChangingOtherSettings() throws {
+        var tree = TreeDesign()
+        tree.enabled = true
+        tree.snow = false
+        tree.place(8, at: 3)
+        let mine = tree
+        var layouts = TreeDesign.Layouts()
+        var seen = Set<[Int]>()
+        for choice in TreeDesign.Arrangement.allCases {
+            layouts.select(choice, in: &tree)
+            XCTAssertTrue(seen.insert(tree.ornaments).inserted)
+            XCTAssertEqual(tree.ornaments.count, 13)
+            XCTAssertTrue(tree.ornaments.allSatisfy { (0...12).contains($0) })
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: Wire.line(.setTree(tree))), .setTree(tree))
+        }
+        tree.place(9, at: 0)
+        tree.lights = .color
+        tree.star = false
+        let edited = tree
+        layouts.select(.mine, in: &tree)
+        XCTAssertEqual(tree.ornaments, mine.ornaments)
+        XCTAssertEqual(tree.lights, .color)
+        XCTAssertFalse(tree.star)
+        XCTAssertTrue(tree.enabled)
+        XCTAssertFalse(tree.snow)
+        layouts.select(.candlelight, in: &tree)
+        XCTAssertEqual(tree, edited)
+    }
+
+    func testRejectsInvalidTreeSlots() throws {
+        var fields = try JSONSerialization.jsonObject(with: Wire.encoder().encode(TreeDesign())) as! [String: Any]
+        for ids in [[0], Array(repeating: 0, count: 14), Array(repeating: 13, count: 13),
+                    Array(repeating: -1, count: 13)] {
+            fields["ornaments"] = ids
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            XCTAssertThrowsError(try Wire.decoder().decode(TreeDesign.self, from: data))
+        }
+    }
+
+    func testWallpaperCommandsAndOptionalV3Fields() throws {
+        let scene = Command.setWallpaperScene("aurora-fjord")
+        XCTAssertEqual(try json(Wire.line(scene)), ["type": "set_wallpaper_scene", "scene": "aurora-fjord"])
+        XCTAssertEqual(try Wire.decoder().decode(Command.self, from: Wire.line(scene)), scene)
+        XCTAssertEqual(try json(Wire.line(.setWallpaper(false))), ["type": "set_wallpaper", "on": false])
+
+        let line = try stateExample()
+        var fields = try JSONSerialization.jsonObject(with: line) as! [String: Any]
+        for key in ["wallpaper_scene", "wallpaper_scenes", "wallpaper_blocker", "wallpaper_changing",
+                    "wallpaper_motion", "wallpaper_motion_scenes", "wallpaper_motion_level", "wallpaper_motion_details"] {
+            fields.removeValue(forKey: key)
+        }
+        let legacy = try JSONSerialization.data(withJSONObject: fields)
+        var state = try Wire.decoder().decode(AgentState.self, from: legacy)
+        XCTAssertNil(state.wallpaperScene)
+        XCTAssertNil(state.wallpaperScenes)
+        XCTAssertNil(state.wallpaperBlocker)
+        XCTAssertNil(state.wallpaperChanging)
+        XCTAssertNil(state.wallpaperMotion)
+        XCTAssertNil(state.wallpaperMotionScenes)
+        XCTAssertNil(state.wallpaperMotionLevel)
+        XCTAssertNil(state.wallpaperMotionDetails)
+        XCTAssertNil(state.selectScene(.auroraFjord))
+
+        fields["wallpaper_scenes"] = ["aurora-fjord", "pine-valley", "unknown"]
+        fields["wallpaper_scene"] = "pine-valley"
+        fields["wallpaper_blocker"] = "Unavailable on this desktop."
+        fields["wallpaper"] = false
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        state = try Wire.decoder().decode(AgentState.self, from: data)
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(state))), try json(data))
+        XCTAssertEqual(state.winterScenes, [.pineValley, .auroraFjord])
+        XCTAssertFalse(state.canToggleWallpaper)
+        XCTAssertEqual(state.selectScene(.auroraFjord), scene)
+        XCTAssertNil(state.selectScene(.lanternBridge))
+        state.wallpaper = true
+        state.wallpaperAvailable = false
+        XCTAssertTrue(state.canToggleWallpaper)
+        XCTAssertNil(state.selectScene(.auroraFjord))
+        state.wallpaperBlocker = nil
+        state.wallpaperAvailable = true
+        XCTAssertEqual(state.selectScene(.auroraFjord), scene)
+    }
+
+    func testLegacyMotionSupportsOnlyAuroraFjord() throws {
+        let line = try stateExample()
+        var fields = try JSONSerialization.jsonObject(with: line) as! [String: Any]
+        fields.removeValue(forKey: "wallpaper_motion_scenes")
+        var state = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertNil(state.wallpaperMotionScenes)
+        XCTAssertFalse(state.wallpaper)
+        XCTAssertEqual(state.sceneMotion, true)
+        state.wallpaperBlocker = "Unavailable on this desktop."
+        state.wallpaperMotion = false
+        XCTAssertEqual(state.sceneMotion, false)
+        XCTAssertEqual(try json(Wire.line(.setWallpaperMotion(false))), ["type": "set_wallpaper_motion", "on": false])
+        state.wallpaper = true
+        XCTAssertEqual(state.sceneMotion, false)
+        state.wallpaperMotion = nil
+        XCTAssertNil(state.sceneMotion)
+        state.wallpaperMotion = true
+        for scene in WinterScene.allCases where scene != .auroraFjord {
+            state.wallpaperScene = scene.id
+            XCTAssertNil(state.sceneMotion)
+            XCTAssertNil(state.selectMotionLevel(.gentle))
+        }
+        state.wallpaperScene = "aurora-fjord"
+        state.wallpaperScenes = ["pine-valley"]
+        XCTAssertNil(state.sceneMotion)
+    }
+
+    func testMotionRequiresBothGalleryAndAdvertisedSupport() throws {
+        let line = try stateExample()
+        var fields = try JSONSerialization.jsonObject(with: line) as! [String: Any]
+        fields["wallpaper_scenes"] = ["aurora-fjord", "pine-valley", "future"]
+        for supported in [["pine-valley", "lantern-bridge", "future"], []] {
+            fields["wallpaper_motion_scenes"] = supported
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            var state = try Wire.decoder().decode(AgentState.self, from: data)
+            XCTAssertEqual(state.wallpaperMotionScenes, supported)
+            XCTAssertEqual(try json(Wire.encoder().encode(Message.state(state))), try json(data))
+            XCTAssertNil(state.sceneMotion(for: .auroraFjord))
+            XCTAssertNil(state.sceneMotion(for: .lanternBridge))
+            XCTAssertEqual(state.sceneMotion(for: .pineValley), supported.isEmpty ? nil : true)
+            state.wallpaperScene = "future"
+            XCTAssertNil(state.sceneMotion)
+            XCTAssertNil(state.selectMotionLevel(.vivid))
+            state.wallpaperMotion = nil
+            XCTAssertNil(state.sceneMotion(for: .pineValley))
+        }
+    }
+
+    func testMotionLevelWireFormat() throws {
+        XCTAssertEqual(MotionLevel.allCases.map(\.title), ["Gentle", "Natural", "Vivid"])
+        for level in MotionLevel.allCases {
+            let command = Command.setWallpaperMotionLevel(level)
+            let line = Wire.line(command)
+            XCTAssertEqual(try json(line), ["type": "set_wallpaper_motion_level", "level": level.rawValue])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), command)
+        }
+    }
+
+    func testMotionDetailsWireFormatAndLegacyLevels() throws {
+        for on in [false, true] {
+            let command = Command.setWallpaperMotionDetails(on)
+            let line = Wire.line(command)
+            XCTAssertEqual(try json(line), ["type": "set_wallpaper_motion_details", "on": on])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), command)
+        }
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields.removeValue(forKey: "wallpaper_motion_details")
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        let legacy = try Wire.decoder().decode(AgentState.self, from: data)
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
+        XCTAssertNil(legacy.wallpaperMotionDetails)
+        XCTAssertFalse(legacy.canSelectMotionDetails)
+        XCTAssertNil(legacy.selectMotionDetails(true))
+        XCTAssertEqual(legacy.selectMotionLevel(.vivid), .setWallpaperMotionLevel(.vivid))
+    }
+
+    func testMotionDetailsAreSharedAndRequireAnEnabledSupportedScene() throws {
+        var state = try Wire.decoder().decode(AgentState.self, from: stateExample())
+        XCTAssertEqual(state.wallpaperMotionDetails, false)
+        for scene in WinterScene.allCases {
+            state.wallpaperScene = scene.id
+            XCTAssertTrue(state.canSelectMotionDetails)
+            XCTAssertNil(state.selectMotionDetails(false))
+            XCTAssertEqual(state.selectMotionDetails(true), .setWallpaperMotionDetails(true))
+        }
+        state.wallpaperMotionDetails = true
+        XCTAssertNil(state.selectMotionDetails(true))
+        XCTAssertEqual(state.selectMotionDetails(false), .setWallpaperMotionDetails(false))
+        XCTAssertEqual(state.wallpaperMotionLevel, .natural)
+        state.wallpaperChanging = true
+        XCTAssertNil(state.selectMotionDetails(false))
+        state.wallpaperChanging = false
+        state.wallpaperMotion = false
+        XCTAssertNil(state.selectMotionDetails(false))
+        XCTAssertEqual(state.wallpaperMotionDetails, true)
+        state.wallpaperMotion = true
+        state.wallpaperMotionScenes = []
+        XCTAssertNil(state.selectMotionDetails(false))
+    }
+
+    func testMotionLevelSelectionRequiresAnEnabledSupportedScene() throws {
+        let line = try stateExample()
+        var state = try Wire.decoder().decode(AgentState.self, from: line)
+        state.wallpaperMotionScenes = WinterScene.allCases.map(\.id)
+        XCTAssertEqual(state.wallpaperMotionLevel, .natural)
+        for scene in WinterScene.allCases {
+            state.wallpaperScene = scene.id
+            XCTAssertEqual(state.sceneMotion, true)
+            XCTAssertNil(state.selectMotionLevel(.natural))
+            XCTAssertEqual(state.selectMotionLevel(.vivid), .setWallpaperMotionLevel(.vivid))
+        }
+        state.wallpaperChanging = true
+        XCTAssertNil(state.selectMotionLevel(.gentle))
+        state.wallpaperChanging = false
+        state.wallpaperMotion = false
+        XCTAssertEqual(state.sceneMotion, false)
+        XCTAssertNil(state.selectMotionLevel(.gentle))
+        state.wallpaperMotion = true
+        state.wallpaperMotionScenes = ["aurora-fjord"]
+        state.wallpaperScene = "pine-valley"
+        XCTAssertNil(state.selectMotionLevel(.gentle))
+        state.wallpaperScene = "aurora-fjord"
+        XCTAssertEqual(state.selectMotionLevel(.gentle), .setWallpaperMotionLevel(.gentle))
+
+        var fields = try JSONSerialization.jsonObject(with: line) as! [String: Any]
+        fields.removeValue(forKey: "wallpaper_motion_level")
+        fields.removeValue(forKey: "wallpaper_motion_scenes")
+        let legacy = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertEqual(legacy.sceneMotion, true)
+        XCTAssertNil(legacy.wallpaperMotionLevel)
+        XCTAssertNil(legacy.selectMotionLevel(.vivid))
+    }
+
+    func testWallpaperControlsWaitForDesktopConfirmation() throws {
+        let line = try stateExample()
+        var fields = try JSONSerialization.jsonObject(with: line) as! [String: Any]
+        fields["wallpaper_available"] = true
+        fields["wallpaper_blocker"] = nil
+        fields["wallpaper_scenes"] = ["pine-valley", "aurora-fjord"]
+        fields["wallpaper_scene"] = "pine-valley"
+
+        for enabled in [false, true] {
+            fields["wallpaper"] = enabled
+            for changing: Bool? in [true, false, nil] {
+                fields["wallpaper_changing"] = changing
+                let data = try JSONSerialization.data(withJSONObject: fields)
+                let state = try Wire.decoder().decode(AgentState.self, from: data)
+                XCTAssertEqual(state.wallpaperChanging, changing)
+                XCTAssertEqual(state.canToggleWallpaper, changing != true)
+                XCTAssertEqual(state.winterScenes, [.pineValley, .auroraFjord])
+                XCTAssertEqual(state.selectScene(.auroraFjord),
+                               changing == true ? nil : .setWallpaperScene("aurora-fjord"))
+            }
+        }
+    }
+
+    func testACommandIsOneLine() throws {
+        for command in [Command.setScreen(key: "a", on: false), .setFps(60), .setLaunchAtLogin(true)] {
+            let line = Wire.line(command)
+            XCTAssertEqual(line.last, 0x0A)
+            XCTAssertEqual(line.filter { $0 == 0x0A }.count, 1)
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line.dropLast()), command)
+        }
     }
 }

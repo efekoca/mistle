@@ -12,6 +12,8 @@ use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLCreateSystemDefaultDevic
 use crate::overlay::Target;
 use crate::snow::Scene;
 
+mod plow;
+
 const WIDTH: f32 = 800.0;
 const HEIGHT: f32 = 500.0;
 const SCALE: f64 = 2.0;
@@ -192,6 +194,47 @@ fn window_top_catches_snow() {
     assert!(pile > 2000, "pile on the window: {pile} pixels");
     // A point inside the window, well below its top, holds no accumulation.
     assert!(image.pixel(400.0, 300.0)[3] <= 250);
+}
+
+#[test]
+fn a_wide_floor_has_its_own_snow_past_2048_points() {
+    // The first window covers the floor where its own columns would appear if the floor
+    // read past its slot. Move it away on the last frame to reveal the bare strip.
+    let last = 300;
+    let image = render_with(
+        2560.0,
+        160.0,
+        last + 1,
+        |f, snow| {
+            if f == last - 1 {
+                snow.set_pointer(0.0, [2460.0, 158.0]);
+            } else if f == last {
+                snow.set_pointer(0.1, [2500.0, 158.0]);
+            }
+        },
+        |f| {
+            let x = if f == last { 200.0 } else { 2048.0 };
+            vec![Window {
+                frame: Rect::new(x, 60.0, 400.0, 100.0),
+                ..WINDOW
+            }]
+        },
+        |_| Vec::new(),
+        |f, p| {
+            p.deposit *= 2.5;
+            if f == last {
+                (p.count, p.debris) = (0, 0);
+            }
+        },
+    );
+    let window = pile_on(&image, 60.0, 230.0, 570.0);
+    let bare = pile_on(&image, 160.0, 2078.0, 2418.0);
+    let swept = pile_on(&image, 160.0, 2460.0, 2500.0);
+    let right = pile_on(&image, 160.0, 2520.0, 2560.0);
+    assert!(window > 1.0, "window pile {window}");
+    assert_eq!(bare, 0.0, "window snow leaked onto the floor");
+    assert_eq!(swept, 0.0, "the pointer missed the floor");
+    assert!(right > 1.0, "floor pile at the right edge {right}");
 }
 
 #[test]
@@ -537,6 +580,61 @@ fn a_narrowed_window_keeps_its_pile_in_place_and_drops_the_rest() {
         fell_left > 1.0 && fell_right > 1.0,
         "the cut off snow falls"
     );
+}
+
+#[test]
+fn soft_foreground_flakes_stay_sparse_even_in_very_heavy_snow() {
+    // Same seeded Retina frame with and without the soft layer. Count pixels where
+    // that layer contributes at least half its peak opacity over the other flakes.
+    let frame = |alpha| {
+        render_at(
+            1512.0,
+            982.0,
+            1,
+            |_| Vec::new(),
+            |_| Vec::new(),
+            |_, p| p.front_alpha = alpha,
+        )
+    };
+    let alpha = DENSITIES.last().unwrap().1.front_alpha;
+    let (all, sharp) = (frame(alpha), frame(0.0));
+    let pixels = all
+        .bgra
+        .chunks_exact(4)
+        .zip(sharp.bgra.chunks_exact(4))
+        .filter(|(a, b)| f32::from(a[3].saturating_sub(b[3])) >= 0.5 * alpha * 255.0)
+        .count();
+    let share = pixels as f64 / (all.bgra.len() / 4) as f64;
+    println!("soft foreground: {pixels} pixels ({:.3}%)", 100.0 * share);
+    assert!(share > 0.001, "keep a hint of depth");
+    assert!(share < 0.005, "keep the soft layer clear of text");
+}
+
+#[test]
+fn power_saving_halves_falling_snow() {
+    let bright = |scale| {
+        let image = render_with(
+            WIDTH,
+            HEIGHT,
+            30,
+            |_, snow| snow.set_power_scale(scale),
+            |_| Vec::new(),
+            |_| Vec::new(),
+            |_, _| (),
+        );
+        let sky = (f64::from(HEIGHT - 50.0) * SCALE) as usize;
+        image
+            .bgra
+            .chunks_exact(4)
+            .take(sky * image.width)
+            .filter(|px| px[2] >= 96)
+            .count()
+    };
+    let (full, saving, none) = (bright(1.0), bright(0.5), bright(0.0));
+    println!("bright flake pixels in the sky: {full} -> {saving} -> {none}");
+    assert!(full > 1000);
+    assert!((0.4..0.6).contains(&(saving as f64 / full as f64)));
+    assert_eq!(none, 0);
 }
 
 #[test]
@@ -1165,9 +1263,20 @@ fn a_dock_that_narrows_drops_the_snow_of_its_ends() {
     );
 }
 
-/// Two screens side by side, each `WIDTH` wide, under one window list in global coordinates. With
-/// `share`, piles follow windows between them as on the agent. The last frame draws only piles.
-fn two_screens(frames: usize, windows: impl Fn(usize) -> Vec<Window>, share: bool) -> [Image; 2] {
+enum Transfer {
+    None,
+    Normal,
+    Interrupted,
+}
+
+/// Two screens side by side under one window list. The last frame draws only piles.
+fn two_screens(
+    frames: usize,
+    windows: impl Fn(usize) -> Vec<Window>,
+    transfer: Transfer,
+) -> [Image; 2] {
+    let share = !matches!(transfer, Transfer::None);
+    let mut interrupted = false;
     let device = MTLCreateSystemDefaultDevice().expect("Metal device");
     let queue = device.newCommandQueue().expect("command queue");
     let size = CGSize::new(f64::from(WIDTH) * SCALE, f64::from(HEIGHT) * SCALE);
@@ -1194,6 +1303,7 @@ fn two_screens(frames: usize, windows: impl Fn(usize) -> Vec<Window>, share: boo
         for (i, (target, snow, scene, area)) in screens.iter().enumerate() {
             let (windows, held) = snapshot.on(area);
             let mut snow = snow.borrow_mut();
+            assert!(scene.resume(&queue, || true, || ledger.retry(i, &snow)));
             let incoming = if share {
                 let ids: Vec<u32> = windows.iter().map(|w| w.id).collect();
                 ledger.before(i, &mut snow, &ids)
@@ -1205,6 +1315,19 @@ fn two_screens(frames: usize, windows: impl Fn(usize) -> Vec<Window>, share: boo
                 (params.count, params.debris) = (0, 0);
             }
             let copies = Ledger::copies(&incoming, &snow);
+            if matches!(transfer, Transfer::Interrupted) && !copies.is_empty() && !interrupted {
+                assert!(!target.present_if(|texture| scene.render_while(
+                    &queue,
+                    texture,
+                    &params,
+                    &copies,
+                    || {
+                        interrupted = true;
+                        false
+                    }
+                )));
+                continue;
+            }
             assert!(target.present(|texture| scene.render(&queue, texture, &params, &copies)));
             let done = queue.commandBuffer().expect("command buffer");
             done.commit();
@@ -1214,6 +1337,7 @@ fn two_screens(frames: usize, windows: impl Fn(usize) -> Vec<Window>, share: boo
             }
         }
     }
+    assert_eq!(interrupted, matches!(transfer, Transfer::Interrupted));
     let image = |target: &Target| {
         let (width, bgra) = target.front_pixels();
         Image { width, bgra }
@@ -1231,9 +1355,10 @@ fn a_window_moved_to_another_screen_takes_its_pile_along() {
         seen: 0.0,
     };
     let windows = move |frame: usize| vec![at(if frame < settle { 250.0 } else { 1050.0 })];
-    let before = two_screens(settle, windows, true);
-    let moved = two_screens(settle + 3, windows, true);
-    let alone = two_screens(settle + 3, windows, false);
+    let before = two_screens(settle, windows, Transfer::Normal);
+    let moved = two_screens(settle + 3, windows, Transfer::Normal);
+    let alone = two_screens(settle + 3, windows, Transfer::None);
+    let resumed = two_screens(settle + 3, windows, Transfer::Interrupted);
     moved[1].save("moved_to_the_right_screen");
     let pile = |image: &Image| pile_on(image, 300.0, 262.0, 538.0);
     let (was, took, fresh, left) = (
@@ -1247,6 +1372,10 @@ fn a_window_moved_to_another_screen_takes_its_pile_along() {
     );
     assert!(was > 1.5, "a pile to carry");
     assert!((took - was).abs() < 0.3, "the pile arrives whole");
+    assert!(
+        (pile(&resumed[1]) - took).abs() < 0.1,
+        "a pause during the copy preserves the pile"
+    );
     assert!(fresh < 1.0, "without sharing the window starts bare");
     assert!(left < 0.1, "nothing stays where the window was");
 }
@@ -1301,17 +1430,56 @@ fn balls_are_lit_from_the_upper_left_and_stay_behind_windows() {
 }
 
 #[test]
-fn a_rolling_ball_picks_up_the_floor_snow_it_passes() {
+fn new_balls_show_over_deep_floor_snow_but_stay_behind_windows_and_the_dock() {
+    let mut desk = Desk::new(288.0, 64.0, &[]);
+    assert!(desk.add(40.0));
+    assert!(desk.add(120.0));
+    assert!(desk.add(224.0));
+    let window = Window {
+        frame: Rect::new(160.0, 4.0, 128.0, 60.0),
+        ..WINDOW
+    };
+    let last = 60;
+    let image = render_with(
+        288.0,
+        64.0,
+        last + 1,
+        |frame, snow| {
+            snow.set_dock(Some(Rect::new(80.0, 24.0, 80.0, 40.0)));
+            if frame == last {
+                snow.set_objects(desk.balls(), None);
+            }
+        },
+        |_| vec![window],
+        |_| Vec::new(),
+        |frame, p| {
+            p.count = if frame == last {
+                0
+            } else {
+                effects_render::MAX_PARTICLES as u32
+            };
+            p.deposit *= 2.5;
+        },
+    );
+    // The pile reaches above the entire 16 pt ball. Compare opposite sides at the same depth.
+    assert_eq!(image.covered(Rect::new(32.0, 44.0, 16.0, 0.5), 240), 32);
+    let lit = image.at(34.0, 56.0).0;
+    let shaded = image.at(46.0, 56.0).0;
+    assert!(lit > shaded + 0.03, "lit {lit}, shaded {shaded}");
+    assert_eq!(image.at(120.0, 56.0).1, 0.0, "behind the Dock");
+    assert_eq!(image.at(224.0, 56.0).1, 0.0, "behind the window");
+}
+
+fn rolled(width: f32, height: f32, frames: usize, path: [f64; 2]) -> (Image, f64) {
     let device = MTLCreateSystemDefaultDevice().expect("Metal device");
     let queue = device.newCommandQueue().expect("command queue");
-    let size = CGSize::new(f64::from(WIDTH) * SCALE, f64::from(HEIGHT) * SCALE);
+    let size = CGSize::new(f64::from(width) * SCALE, f64::from(height) * SCALE);
     let target = Target::new(&device, size, SCALE);
-    let mut snow = Snow::new(WIDTH, HEIGHT, DENSITIES[4].1, 30.0);
+    let mut snow = Snow::new(width, height, DENSITIES[4].1, 30.0);
     let scene = Scene::new(&device, &queue, snow.params());
-    let frames = SECONDS * 30;
     let mut picked = 0u32;
     for frame in 0..frames {
-        let scoop = (frame == frames - 2).then_some([200.0, 400.0]);
+        let scoop = (frame == frames - 2).then_some(path);
         snow.set_objects(std::iter::empty(), scoop);
         let params = *snow.step(&[], &[]);
         assert!(target.present(|texture| scene.render(&queue, texture, &params, &[])));
@@ -1321,7 +1489,12 @@ fn a_rolling_ball_picks_up_the_floor_snow_it_passes() {
         picked = picked.wrapping_add(scene.scooped());
     }
     let (width, bgra) = target.front_pixels();
-    let image = Image { width, bgra };
+    (Image { width, bgra }, effects_render::scooped_area(picked))
+}
+
+#[test]
+fn a_rolling_ball_picks_up_the_floor_snow_it_passes() {
+    let (image, area) = rolled(WIDTH, HEIGHT, SECONDS * 30, [200.0, 400.0]);
     image.save("scooped");
     let floor = f64::from(HEIGHT);
     let track = pile_on(&image, floor, 220.0, 380.0);
@@ -1330,10 +1503,81 @@ fn a_rolling_ball_picks_up_the_floor_snow_it_passes() {
     assert!(beside > 1.0, "{beside}");
     assert!(track < 0.4 * beside, "track {track}, beside {beside}");
     // What the ball took is what left its 200 pt of the floor.
-    let area = effects_render::scooped_area(picked);
     let left = 0.85 * beside * 200.0;
     assert!(
         (area / left - 1.0).abs() < 0.35,
         "picked {area}, left {left}"
+    );
+}
+
+#[test]
+fn rolling_on_the_dock_and_floor_leaves_separate_tracks_and_spares_windows() {
+    let device = MTLCreateSystemDefaultDevice().expect("Metal device");
+    let queue = device.newCommandQueue().expect("command queue");
+    let size = CGSize::new(f64::from(WIDTH) * SCALE, f64::from(HEIGHT) * SCALE);
+    let target = Target::new(&device, size, SCALE);
+    let mut snow = Snow::new(WIDTH, HEIGHT, DENSITIES[4].1, 30.0);
+    let scene = Scene::new(&device, &queue, snow.params());
+    // Leave all three piles visible at the same x, with the Dock's origin away from zero.
+    let dock = Rect::new(200.0, 100.0, 400.0, 80.0);
+    snow.set_dock(Some(dock));
+    snow.step(&[WINDOW], &[]);
+
+    // Start each case with a flat 10 pt pile on every surface. Metal copies the array here.
+    let heights = [10 * 256u32; effects_render::COLS];
+    let pile = unsafe {
+        device.newBufferWithBytes_length_options(
+            std::ptr::NonNull::from(&heights).cast(),
+            size_of_val(&heights),
+            objc2_metal::MTLResourceOptions::StorageModeShared,
+        )
+    }
+    .expect("pile buffer");
+    let copies = [0, 1, DOCK].map(|slot| (pile.clone(), 0, slot));
+    let floor_path = Some([240.0, 360.0]);
+    let dock_path = Some([320.0, 480.0]);
+    for (floor, top, length) in [
+        (None, dock_path, 160.0),
+        (floor_path, None, 120.0),
+        (floor_path, dock_path, 280.0),
+    ] {
+        snow.set_objects(std::iter::empty(), floor);
+        snow.set_dock_scoop(top);
+        let mut params = *snow.step(&[WINDOW], &[]);
+        params.count = 0;
+        assert!(target.present(|texture| scene.render(&queue, texture, &params, &copies)));
+        let done = queue.commandBuffer().expect("command buffer");
+        done.commit();
+        done.waitUntilCompleted();
+        assert_eq!(effects_render::scooped_area(scene.scooped()), length * 8.5);
+
+        let (width, bgra) = target.front_pixels();
+        let image = Image { width, bgra };
+        // The paths overlap in the middle. Each pile should lose snow only on its own path.
+        for (y, path) in [
+            (f64::from(HEIGHT), floor),
+            (dock.y, top),
+            (WINDOW.frame.y, None),
+        ] {
+            for x in [280.0, 340.0, 440.0, 520.0] {
+                let cut = path.is_some_and(|[lo, hi]| (lo..hi).contains(&x));
+                let height = pile_on(&image, y, x - 8.0, x + 8.0);
+                assert_eq!(height, if cut { 1.5 } else { 10.0 }, "x={x} y={y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ball_picks_up_the_full_area_of_wide_floor_columns() {
+    // Each column here spans four points, twice the usual area at the same height.
+    let (image, area) = rolled(4096.0, 120.0, 540, [2600.0, 3200.0]);
+    let track = pile_on(&image, 120.0, 2620.0, 3180.0);
+    let beside = pile_on(&image, 120.0, 3300.0, 3900.0);
+    assert!(beside > 1.0 && track < 0.4 * beside, "{track} vs {beside}");
+    let expected = 0.85 * beside * 600.0;
+    assert!(
+        (area / expected - 1.0).abs() < 0.25,
+        "picked {area}, expected {expected}"
     );
 }

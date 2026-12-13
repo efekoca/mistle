@@ -4,8 +4,8 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU8};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
@@ -191,7 +191,34 @@ pub(crate) enum Rate {
     Fast,
 }
 
-static RATE: AtomicU8 = AtomicU8::new(Rate::Fast as u8);
+/// Capture both fields before reading windows. A poll can outlive a whole pause while waiting on AX.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Polling {
+    rate: Rate,
+    epoch: u64,
+}
+
+impl Polling {
+    /// Whether the new rate calls for waking the poller immediately.
+    pub(crate) fn change(&mut self, rate: Rate) -> bool {
+        let old = std::mem::replace(&mut self.rate, rate);
+        if old == rate {
+            return false;
+        }
+        self.epoch += 1;
+        old == Rate::Off || rate == Rate::Fast
+    }
+}
+
+static POLLING: Mutex<Polling> = Mutex::new(Polling {
+    rate: Rate::Fast,
+    epoch: 0,
+});
+
+pub(crate) fn polling() -> Polling {
+    *POLLING.lock().unwrap()
+}
+
 static THREAD: OnceLock<Thread> = OnceLock::new();
 /// Set by `poll_now`: the next poll reads the full list.
 static URGENT: AtomicBool = AtomicBool::new(false);
@@ -255,6 +282,16 @@ struct Press {
 }
 
 impl Press {
+    /// Even an urgent full poll must track the press for the following frame.
+    fn target_for_poll(
+        &mut self,
+        at: Option<(f64, f64)>,
+        list: &[Listed],
+        urgent: bool,
+    ) -> Option<u32> {
+        self.next(at, list).filter(|_| !urgent)
+    }
+
     /// The window to query alone this time; `None` means a full poll. `at` is the press, if any.
     fn next(&mut self, at: Option<(f64, f64)>, list: &[Listed]) -> Option<u32> {
         match at {
@@ -314,7 +351,7 @@ pub(crate) fn follow_presses(mtm: MainThreadMarker) -> Option<Retained<AnyObject
             .map_or(0.0, |s| s.frame().size.height);
         *PRESSED.lock().unwrap() = down.then_some((at.x, main_height - at.y));
         // A paused screen does not follow windows.
-        if RATE.load(Relaxed) == Rate::Fast as u8 {
+        if polling().rate == Rate::Fast {
             poll_now();
         }
     });
@@ -325,7 +362,7 @@ pub(crate) fn follow_presses(mtm: MainThreadMarker) -> Option<Retained<AnyObject
 }
 
 pub(crate) fn set_rate(rate: Rate) {
-    if RATE.swap(rate as u8, Relaxed) == Rate::Off as u8 && rate != Rate::Off {
+    if POLLING.lock().unwrap().change(rate) {
         poll_now();
     }
 }
@@ -354,7 +391,10 @@ pub(crate) fn set_areas(number: u64, areas: Vec<Area>) {
 
 /// Polls the window list into `shared`, passing each poll's signals per screen to `report`, with
 /// the number of the arrangement they were read for.
-pub(crate) fn poll(shared: Windows, mut report: impl FnMut(u64, Vec<Signals>) + Send + 'static) {
+pub(crate) fn poll(
+    shared: Windows,
+    mut report: impl FnMut(u64, Polling, Vec<Signals>) + Send + 'static,
+) {
     let thread = std::thread::spawn(move || {
         crate::stats::name_thread(c"windows");
         let mut presence = Presence::default();
@@ -367,19 +407,23 @@ pub(crate) fn poll(shared: Windows, mut report: impl FnMut(u64, Vec<Signals>) + 
         let mut last_ids: Vec<(u32, i32, Rect)> = Vec::new();
         let mut still: Vec<(u32, Rect)> = Vec::new();
         let mut cadence = Cadence::default();
+        let mut previous = None;
         loop {
-            while RATE.load(Relaxed) == Rate::Off as u8 {
+            let poll = polling();
+            if poll.rate == Rate::Off {
                 std::thread::park();
+                continue;
             }
-            let fast = RATE.load(Relaxed) == Rate::Fast as u8;
-            let urgent = URGENT.swap(false, Relaxed);
-            // A paused screen follows nothing, a released window included.
-            if !fast {
+            let fast = poll.rate == Rate::Fast;
+            let fresh = previous.replace(poll) != Some(poll);
+            let urgent = URGENT.swap(false, Relaxed) || fresh;
+            if fresh {
                 press = Press::default();
+                exact.stop();
             }
             let at = PRESSED.lock().unwrap().filter(|_| fast);
             // After a release, this full poll picks up the new order at once.
-            if let Some(id) = press.next(at, &list) {
+            if let Some(id) = press.target_for_poll(at, &list, urgent) {
                 match follow(id, &shared) {
                     Some(frame) => press.saw(frame),
                     None => press.lost(),
@@ -395,6 +439,7 @@ pub(crate) fn poll(shared: Windows, mut report: impl FnMut(u64, Vec<Signals>) + 
                 continue;
             }
             COUNTERS.full_polls.fetch_add(1, Relaxed);
+            let (number, areas) = AREAS.lock().unwrap().clone();
             let read = on_screen();
             cadence.saw(!same_list(&list, &read));
             list = read;
@@ -405,7 +450,6 @@ pub(crate) fn poll(shared: Windows, mut report: impl FnMut(u64, Vec<Signals>) + 
             if let Some(w) = followed {
                 press.saw(w.frame);
             }
-            let (number, areas) = AREAS.lock().unwrap().clone();
             let signals: Vec<Signals> = areas.iter().map(|a| signals(a, &list)).collect();
             // Overviews list windows at thumbnail and off-screen positions: keep the real ones.
             if !signals.iter().any(|s| s.overview) {
@@ -437,13 +481,20 @@ pub(crate) fn poll(shared: Windows, mut report: impl FnMut(u64, Vec<Signals>) + 
                         presence.release(id);
                         minimised.push((id, now));
                     }
-                    let changed = !ids.iter().copied().eq(last_ids.iter().map(|w| w.0));
-                    if exact.follow(&areas, pointer(), changed) {
-                        cadence.saw(true);
+                    if fast {
+                        let changed = !ids.iter().copied().eq(last_ids.iter().map(|w| w.0));
+                        if exact.follow(&areas, pointer(), changed) {
+                            cadence.saw(true);
+                        }
                     }
                 } else {
                     departures.0.clear();
                     exact.stop();
+                    if fast {
+                        let changed =
+                            fresh || !ids.iter().copied().eq(last_ids.iter().map(|w| w.0));
+                        dock.refresh_bottom(changed);
+                    }
                 }
                 minimised.retain(|(_, t)| t.elapsed() < MINIMISED_FOR);
                 still = catching
@@ -462,10 +513,10 @@ pub(crate) fn poll(shared: Windows, mut report: impl FnMut(u64, Vec<Signals>) + 
                     snapshot.note(w);
                 }
             }
-            report(number, signals);
+            report(number, poll, signals);
             std::thread::park_timeout(if press.fast() {
                 PRESS_INTERVAL
-            } else if RATE.load(Relaxed) == Rate::Slow as u8 {
+            } else if polling().rate == Rate::Slow {
                 Duration::from_millis(500)
             } else {
                 INTERVAL
@@ -553,7 +604,7 @@ fn describe(ids: &[u32]) -> Option<Vec<Listed>> {
     Some(parse_all(&list))
 }
 
-fn process_name(pid: i32) -> Option<String> {
+pub(crate) fn process_name(pid: i32) -> Option<String> {
     let mut name = [0u8; 64];
     let len = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
     (len > 0).then(|| String::from_utf8_lossy(&name[..len as usize]).into_owned())
@@ -759,6 +810,29 @@ mod tests {
             layer: 0,
             pid: 1,
         }
+    }
+
+    #[test]
+    fn a_restart_during_a_drag_forces_a_full_poll_then_keeps_following() {
+        let list = [app_window(2, 0.0)];
+        let mut press = Press::default();
+        let at = Some((50.0, 200.0));
+        assert_eq!(press.target_for_poll(at, &list, true), None);
+        assert!(press.fast());
+        assert_eq!(press.target_for_poll(at, &list, false), Some(2));
+        assert_eq!(press.target_for_poll(at, &list, true), None);
+    }
+
+    #[test]
+    fn returning_to_fast_wakes_the_poller_even_if_it_missed_slow() {
+        let mut poll = polling();
+        let old = poll;
+        assert!(!poll.change(Rate::Slow));
+        assert!(poll.change(Rate::Fast));
+        assert!(poll != old);
+        let current = poll;
+        assert!(!poll.change(Rate::Fast));
+        assert!(poll == current);
     }
 
     #[test]

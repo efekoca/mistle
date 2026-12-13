@@ -1,0 +1,486 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 88 68">
+  <!-- Right only. Ground (40,64). Place each tile at its viewBox origin.
+       Set color for cloth and fill for trim. Overlay snow separately. -->
+  <defs>
+    <!-- Translucent cuts over either of the two cloth paints. -->
+    <linearGradient id="vis-silk" x1=".08" y1=".08" x2=".81" y2=".97">
+      <stop stop-color="#F3F9FF" stop-opacity=".32"/>
+      <stop offset=".48" stop-color="#F3F9FF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#081F38" stop-opacity=".23"/>
+    </linearGradient>
+    <linearGradient id="vis-sun" x1=".16" y1=".07" x2=".84" y2=".91">
+      <stop stop-color="#F3F9FF" stop-opacity=".68"/>
+      <stop offset=".56" stop-color="#F3F9FF" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#B9F0F4" stop-opacity=".07"/>
+    </linearGradient>
+    <linearGradient id="vis-fold" x1=".26" y1=".07" x2=".77" y2="1">
+      <stop stop-color="#073749" stop-opacity=".14"/>
+      <stop offset=".82" stop-color="#081F38" stop-opacity=".64"/>
+      <stop offset="1" stop-color="#507392" stop-opacity=".56"/>
+    </linearGradient>
+    <linearGradient id="vis-reverse" x1=".34" y1=".06" x2=".65" y2="1">
+      <stop stop-color="#081F38" stop-opacity=".69"/>
+      <stop offset=".58" stop-color="#073749" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#ADCADF" stop-opacity=".24"/>
+    </linearGradient>
+    <linearGradient id="vis-rim" x1=".01" y1=".23" x2=".95" y2=".68">
+      <stop stop-color="#F3F9FF"/>
+      <stop offset=".44" stop-color="#B9F0F4"/>
+      <stop offset=".79" stop-color="#ADCADF"/>
+      <stop offset="1" stop-color="#507392"/>
+    </linearGradient>
+    <linearGradient id="vis-slate" x1=".09" y1=".14" x2=".79" y2=".95">
+      <stop stop-color="#507392"/>
+      <stop offset=".54" stop-color="#073749"/>
+      <stop offset="1" stop-color="#081F38"/>
+    </linearGradient>
+    <linearGradient id="vis-slate-cap" gradientUnits="userSpaceOnUse" gradientTransform="matrix(15 0 0 16 62.5 39)" x1=".09" y1=".14" x2=".79" y2=".95">
+      <stop stop-color="#507392"/>
+      <stop offset=".54" stop-color="#073749"/>
+      <stop offset="1" stop-color="#081F38"/>
+    </linearGradient>
+    <linearGradient id="vis-metal" x1=".11" y1=".06" x2=".84" y2=".9">
+      <stop stop-color="#ADCADF"/>
+      <stop offset=".43" stop-color="#507392"/>
+      <stop offset=".93" stop-color="#081F38"/>
+    </linearGradient>
+    <linearGradient id="vis-china" x1=".25" y1=".07" x2=".74" y2="1">
+      <stop stop-color="#ADCADF"/>
+      <stop offset=".36" stop-color="#F3F9FF"/>
+      <stop offset=".77" stop-color="#F3F9FF"/>
+      <stop offset="1" stop-color="#B9F0F4"/>
+    </linearGradient>
+    <linearGradient id="vis-return" x1=".16" y1="0" x2=".77" y2="1">
+      <stop stop-color="#081F38"/>
+      <stop offset=".72" stop-color="#073749"/>
+      <stop offset="1" stop-color="#507392"/>
+    </linearGradient>
+    <linearGradient id="vis-shaft" x1=".1" y1=".12" x2=".95" y2=".55">
+      <stop stop-color="#ADCADF"/>
+      <stop offset=".48" stop-color="#507392"/>
+      <stop offset="1" stop-color="#073749"/>
+    </linearGradient>
+    <linearGradient id="vis-hide" x1=".22" y1="0" x2=".6" y2="1">
+      <stop stop-color="#507392"/>
+      <stop offset="1" stop-color="#081F38"/>
+    </linearGradient>
+    <radialGradient id="vis-halo">
+      <stop stop-color="#FFE49A"/>
+      <stop offset=".54" stop-color="#FFE49A" stop-opacity=".86"/>
+      <stop offset=".78" stop-color="#E49A5A" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#E49A5A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="vis-lens" x1=".15" y1=".1" x2=".79" y2=".94">
+      <stop stop-color="#FFE49A"/>
+      <stop offset=".32" stop-color="#FFE49A"/>
+      <stop offset="1" stop-color="#E49A5A"/>
+    </linearGradient>
+
+    <!-- The mask and its cast shadow stay fixed across expressions. -->
+    <g id="vis-porcelain">
+      <path fill="url(#vis-slate)" d="M26 15L37 10H50L55 15V22L52 27L47 31H35L28 25Z"/>
+      <path fill="#081F38" d="M26 15L40 12L35 20L29 24Z"/>
+      <path fill="#507392" d="M26 15L30 19L34 25L28 25Z"/>
+      <path fill="url(#vis-metal)" d="M30 19L35 17L38 26L34 25Z"/>
+      <path fill="url(#vis-china)" d="M33 16L45 12L54 13L57.5 17V22L54 26L48 29H42L36 26L33 22Z"/>
+      <path fill="#ADCADF" d="M33 16L38 19.5L36 26L33 22Z"/>
+      <path fill="#B9F0F4" d="M38 19.5L40 24L42 29L36 26Z"/>
+      <path fill="#ADCADF" opacity=".76" d="M57.5 17V22L54 26L55.5 21Z M40 24L48 26H54L48 29H42Z"/>
+      <path fill="#507392" opacity=".5" d="M33 16L45 12L54 13L57.5 17L49 17.5L38 19.5L33 20.5Z"/>
+    </g>
+  </defs>
+
+  <symbol id="vis-head" viewBox="26 10 32 21">
+    <use href="#vis-porcelain"/>
+    <g fill="#081F38">
+      <rect x="40.5" y="18.5" width="5" height="6" rx="2.5"/>
+      <rect x="51" y="18" width="4.5" height="6" rx="2.25"/>
+    </g>
+    <g fill="#F3F9FF">
+      <circle cx="42.25" cy="20.25" r=".95"/>
+      <circle cx="52.75" cy="19.75" r=".9"/>
+    </g>
+    <g fill="#B9F0F4">
+      <circle cx="44" cy="22.5" r=".55"/>
+      <circle cx="54.25" cy="22" r=".55"/>
+    </g>
+  </symbol>
+  <symbol id="vis-head-blink" viewBox="26 10 32 21">
+    <use href="#vis-porcelain"/>
+    <path fill="#081F38" d="M40 20.5Q43 22 46 20.5Q45.5 23 43 23Q40.5 23 40 20.5Z M49.8 20Q52.5 21.5 55.2 20Q54.7 22.5 52.5 22.5Q50.3 22.5 49.8 20Z"/>
+  </symbol>
+  <symbol id="vis-head-happy" viewBox="26 10 32 21">
+    <use href="#vis-porcelain"/>
+    <path fill="#081F38" d="M40.37 21.77Q43 16.63 45.63 21.77A0.8 0.8 0 0 1 44.17 22.43Q43 19.17 41.83 22.43A0.8 0.8 0 0 1 40.37 21.77Z M50.82 21.27Q53.25 16.63 55.68 21.27A0.8 0.8 0 0 1 54.22 21.93Q53.25 19.17 52.28 21.93A0.8 0.8 0 0 1 50.82 21.27Z"/>
+  </symbol>
+
+  <symbol id="vis-hat" viewBox="13 0 52 21">
+    <path fill="url(#vis-return)" d="M13 15L28 12L52 10L65 13L62 16L53 15L41 16.5L30 19L22 21L16 19Z"/>
+    <path fill="#507392" d="M13 15L22 18L30 19L22 21L16 19Z M53 15L65 13L62 16Z"/>
+    <path fill="currentColor" d="M13 15L24 12L20 4L32 3L40 0L49 1L55 4.5L58 10L65 13L53 13L42 14L31 17L22 19L16 18Z"/>
+    <path fill="url(#vis-sun)" d="M20 4L32 3L40 0L35 7L24 12Z"/>
+    <path fill="url(#vis-silk)" d="M40 0L49 1L45 9L35 7Z"/>
+    <path fill="url(#vis-fold)" d="M49 1L55 4.5L58 10L45 9Z"/>
+    <path fill="#F3F9FF" opacity=".72" d="M20 4L32 3L40 0L32 4.5L23 5.5Z"/>
+    <path d="M22.5 9L34 6L45 5.5L56 6.333L58 10L45 9L34 11L24 12Z"/>
+    <path fill="url(#vis-sun)" d="M22.5 9L34 6L45 5.5L34 11L24 12Z"/>
+    <path fill="url(#vis-fold)" d="M45 5.5L56 6.333L58 10L45 9Z"/>
+    <path fill="url(#vis-sun)" d="M13 15L24 12L34 11L22 19Z"/>
+    <path fill="url(#vis-silk)" d="M22 19L34 11L45 9L42 14L31 17Z"/>
+    <path fill="url(#vis-fold)" d="M45 9L58 10L65 13H53L42 14Z"/>
+    <path fill="#081F38" opacity=".29" d="M13 15L22 17L31 15L42 12L53 11.5L65 13H53L42 14L31 17L22 19L16 18Z"/>
+    <path fill="#073749" opacity=".66" d="M34 8L39.5 8.5L36 11.5L34 15.5L32 11.5L28.5 8.5Z"/>
+    <path fill="#F3F9FF" d="M34 3L35.5 7L39.5 8.5L35.5 10L34 14L32.5 10L28.5 8.5L32.5 7Z"/>
+    <path fill="#ADCADF" d="M34 8.5H39.5L35.5 10L34 14Z"/>
+    <path fill="#B9F0F4" d="M28.5 8.5H34V14L32.5 10Z"/>
+  </symbol>
+  <symbol id="vis-snow" viewBox="13 7 52 10">
+    <path fill="#DDEAFB" d="M13 15L19 11L23 10.5L27 11L30 13L22 15.5Z M51 9.5L56 8L61 9.5L64 12.5L56 11.5Z"/>
+    <path fill="#FFFFFF" d="M15.44 14.04L21.83 12.97L25.13 11.32L23 11.05L19.2 11.53Z M52.86 9.41L56 10.04L59.14 9.41L56 8.47Z"/>
+  </symbol>
+  <symbol id="vis-glint" viewBox="36 2 5 5">
+    <path fill="#F3F9FF" d="M38.5 2L39.25 3.75L41 4.5L39.25 5.25L38.5 7L37.75 5.25L36 4.5L37.75 3.75Z"/>
+  </symbol>
+
+  <symbol id="vis-torso" viewBox="29 25 21 20">
+    <path fill="url(#vis-slate)" d="M29 34L35 25H45L49 31L50 40L46 45H35L30 42Z"/>
+    <path fill="url(#vis-metal)" d="M29 34L35 25L39 36L35 45L30 42Z"/>
+    <path fill="#507392" d="M39 36L45 25L49 31L46 39Z"/>
+    <path fill="#081F38" d="M30 42L39 36L46 39L50 40L46 45H35Z"/>
+  </symbol>
+  <symbol id="vis-cloak" viewBox="15 27 40 23">
+    <path fill="currentColor" d="M15 42L24 36L29 30L39 27L49 29L53 37L55 44L49 48L42 49.5L29 48L22 45Z"/>
+    <path fill="url(#vis-sun)" d="M15 42L24 36L29 30L36 31L26 41Z"/>
+    <path fill="url(#vis-silk)" d="M26 41L36 31L43 34L42 46Z"/>
+    <path fill="url(#vis-fold)" d="M26 41L36 31L33 44Z M43 34L53 37L55 44L49 48L42 49.5Z"/>
+    <path fill="url(#vis-reverse)" d="M29 30L39 27L49 29L53 37L43 34L36 31Z"/>
+    <path fill="#081F38" opacity=".5" d="M15 42L29 45L42 47L49 46L55 44L49 48L42 49.5L29 48L22 45Z"/>
+    <path d="M15 42L26 40L42 44L49 43L54 40.5L55 44L49 46L42 47L29 45Z"/>
+    <path fill="url(#vis-sun)" d="M15 42L26 40L29 45Z"/>
+    <path fill="url(#vis-fold)" d="M42 44L49 43L54 40.5L55 44L49 46L42 47Z"/>
+  </symbol>
+  <symbol id="vis-scarf-tail" viewBox="2 22 31 16">
+    <path d="M2 27L12 28L21 22H28L33 26L31 32L23 31L15 36L6 38L9 32Z"/>
+    <path fill="url(#vis-silk)" d="M2 27L12 28L15 36L9 32Z"/>
+    <path fill="url(#vis-reverse)" d="M6 38L9 32L15 36Z"/>
+    <path fill="url(#vis-sun)" d="M12 28L21 22L23 31L15 36Z"/>
+    <path fill="url(#vis-fold)" d="M21 22H28L33 26L31 32L23 31Z"/>
+    <path fill="currentColor" d="M8.5 27.65L12 28L15 36L11.5 36.78Z"/>
+    <path fill="url(#vis-sun)" d="M8.5 27.65L12 28L15 36L11.5 36.78Z"/>
+  </symbol>
+  <symbol id="vis-scarf" viewBox="25 22 30 13">
+    <path d="M25 26L28 22H33L41 26L49 27L54 24.5L55 29L52 33L44 35L34 33L28 31Z"/>
+    <path fill="url(#vis-sun)" d="M28 22H33L41 26L49 27L41 30L34 33L28 31Z"/>
+    <path fill="url(#vis-fold)" d="M41 30L49 27L54 24.5L55 29L52 33L44 35Z"/>
+    <path fill="url(#vis-reverse)" d="M28 31L33 22L38 24.5L34 33Z"/>
+    <path d="M25 26L28 22H33L35 26L32 31H28Z"/>
+    <path fill="url(#vis-sun)" d="M25 26L28 22H33L28 31Z"/>
+    <path fill="url(#vis-fold)" d="M28 31L35 26L32 31Z"/>
+  </symbol>
+
+  <symbol id="vis-arm-near" viewBox="28 30 13 20">
+    <path fill="url(#vis-metal)" d="M30 41L37 40L41 43V47L37 49.5L32 48.5L30 46Z"/>
+    <path fill="#081F38" d="M30 46L36 47L41 43V47L37 49.5L32 48.5Z"/>
+    <path fill="#ADCADF" d="M37 41L41 43V45L38 46L35 44Z"/>
+    <path fill="currentColor" d="M28 36L30 32L34 30L39 33V38L40 41L35 44H29L28 40Z"/>
+    <path fill="url(#vis-sun)" d="M28 36L30 32L34 30L33 37L28 40Z"/>
+    <path fill="url(#vis-silk)" d="M34 30L39 33L33 37Z"/>
+    <path fill="url(#vis-fold)" d="M28 40L33 37L39 33V38L40 41L35 44H29Z"/>
+    <path d="M28 40L34 40L39 38L40 41L35 44H29Z"/>
+    <path fill="url(#vis-rim)" opacity=".73" d="M28 40L34 40L35 44H29Z"/>
+    <path fill="url(#vis-fold)" d="M34 40L39 38L40 41L35 44Z"/>
+  </symbol>
+  <symbol id="vis-arm-far" viewBox="43 30 24 13">
+    <path fill="currentColor" d="M43 35L46 31L51 32L56 34L63 31L66 36L56 42L49 41Z"/>
+    <path fill="url(#vis-silk)" d="M46 31L51 32L56 34L63 31L56 38L49 38Z"/>
+    <path fill="url(#vis-fold)" d="M43 35L49 38H56L63 31L66 36L56 42L49 41Z"/>
+    <path d="M59.5 32.5L63 31L66 36L62.5 38.1Z"/>
+    <path fill="url(#vis-rim)" opacity=".63" d="M59.5 32.5L63 31L64.5 33.5L61 35.3Z"/>
+    <path fill="url(#vis-fold)" d="M61 35.3L64.5 33.5L66 36L62.5 38.1Z"/>
+  </symbol>
+  <symbol id="vis-hand" viewBox="63 29 11 8">
+    <path fill="url(#vis-hide)" d="M69 37L73 35L74 32L71 29L67 29L63.75 32.25L66 36L65.71 36.18Z"/>
+    <path fill="#507392" d="M68 32L71 29L67 29L63.75 32.25L64.07 32.79Z"/>
+    <path fill="#ADCADF" d="M70 31L74 32L71 29L67 29Z"/>
+    <path fill="#081F38" d="M69 37L73 35L74 32L68 32Z"/>
+    <path fill="url(#vis-metal)" d="M69 36L71 33L68 31L65 33L66 36Z"/>
+  </symbol>
+
+  <!-- Hidden links. The shin overlaps the knee from behind the hem. -->
+  <defs>
+    <path id="vis-link" d="M35.5 33.5L37 31H40L41.5 33.5V43.5L40 45.5H37L35.5 43.5Z"/>
+    <path id="vis-leg" d="M35 44L37 41.5H40L42 44L41.5 56L40.5 61H36.5L35.5 56Z"/>
+    <path id="vis-boot" d="M34 55L38.5 54L42.5 55V58.5L46 59.5L47 61V63L44.5 65H35.5L34 63.5Z"/>
+    <path id="vis-sole" d="M34 62.5L41 63L47 62V63L44.5 65H35.5L34 63.5Z"/>
+    <path id="vis-cuff" d="M34 55L38.5 54L42.5 55V57.5L38.5 56.5L34 57.5Z"/>
+    <path id="vis-toe" d="M37.5 61.5L42.5 58.5L46 59.5L47 61V62L41 63Z"/>
+  </defs>
+  <symbol id="vis-thigh-near" viewBox="35 31 7 15">
+    <use href="#vis-link" fill="url(#vis-shaft)"/>
+  </symbol>
+  <symbol id="vis-thigh-far" viewBox="35 31 7 15">
+    <use href="#vis-link" fill="url(#vis-slate)"/>
+  </symbol>
+  <symbol id="vis-shin-near" viewBox="35 41 7 20">
+    <use href="#vis-leg" fill="url(#vis-shaft)"/>
+    <path fill="#507392" d="M35 44L37 41.5L38 50L35.5 56Z"/>
+    <path fill="#081F38" opacity=".45" d="M42 44L41.5 56L38 58L38 50Z"/>
+    <path fill="#ADCADF" d="M35 44L36.5 48L37 54L35.5 56Z"/>
+  </symbol>
+  <symbol id="vis-shin-far" viewBox="35 41 7 20">
+    <use href="#vis-leg" fill="url(#vis-slate)"/>
+    <path fill="#507392" opacity=".72" d="M35 44L38 48L37.5 55L35.5 56Z"/>
+    <path fill="#081F38" opacity=".71" d="M38 48L42 44L41.5 56L37.5 55Z"/>
+  </symbol>
+  <symbol id="vis-boot-near" viewBox="34 54 13 11">
+    <use href="#vis-boot" fill="url(#vis-hide)"/>
+    <path fill="url(#vis-shaft)" d="M34 55L38.5 54L37.5 61.5L34 62.5Z"/>
+    <use href="#vis-toe" fill="url(#vis-metal)"/>
+    <path fill="#ADCADF" d="M37.5 61.5L42.5 58.5L46 59.5L41 61.5Z"/>
+    <use href="#vis-sole" fill="url(#vis-return)"/>
+    <path fill="#507392" d="M34 62.5L38 62.8L39 65H35.5L34 63.5Z"/>
+    <path fill="#ADCADF" opacity=".64" d="M41 63L47 62V63L44.5 65Z"/>
+    <use href="#vis-cuff" fill="url(#vis-rim)"/>
+    <path fill="#F3F9FF" d="M34 55L38.5 54L37 55.5L34 56.5Z"/>
+  </symbol>
+  <symbol id="vis-boot-far" viewBox="34 54 13 11">
+    <use href="#vis-boot" fill="#073749"/>
+    <path fill="url(#vis-slate)" d="M34 55L38.5 54L37.5 61.5L34 62.5Z"/>
+    <use href="#vis-toe" fill="url(#vis-slate)"/>
+    <path fill="#507392" d="M37.5 61.5L42.5 58.5L46 59.5L41 61.5Z"/>
+    <use href="#vis-sole" fill="url(#vis-hide)"/>
+    <path fill="#073749" d="M34 62.5L38 62.8L39 65H35.5L34 63.5Z"/>
+    <path fill="#507392" d="M41 63L47 62V63L44.5 65Z"/>
+    <use href="#vis-cuff" fill="#507392"/>
+    <path fill="#ADCADF" opacity=".65" d="M34 55L38.5 54L42.5 55L38.5 56L34 57.5Z"/>
+  </symbol>
+
+  <!-- The light part draws behind this frame and shows through the glass window. The hand part draws over the top of the bail. Only the lens and glow swap. -->
+  <symbol id="vis-lantern" viewBox="62 33 16 22">
+    <path fill="url(#vis-metal)" fill-rule="evenodd" d="M65 43V36L68 33H72L75 36V43Z M66.5 42H73.5V36.5L71.5 34.5H68.5L66.5 36.5Z"/>
+    <path fill="#ADCADF" d="M65 43V36L68 33L68.5 34.5L66.5 36.5V42Z"/>
+    <path fill="url(#vis-slate-cap)" d="M62.5 42.5L68 39H72L77.5 42.5L75.5 44.5H64.5Z"/>
+    <path fill="url(#vis-rim)" d="M62.5 42.5L68 39H72L68 42.5Z"/>
+    <path fill="#507392" d="M68 42.5L72 39L77.5 42.5Z"/>
+    <path fill="url(#vis-metal)" d="M65 51.5L69 52L75 51.5L73 54L70 55L67 54Z"/>
+    <path fill="#ADCADF" d="M65 51.5L69 52L67 54Z"/>
+  </symbol>
+  <defs>
+    <path id="vis-glass" fill="#E49A5A" d="M64.6 44.1H75.4L76 48L75 51.5L74 52.2H66L65 51.5L64 48Z"/>
+    <g id="vis-flame">
+      <path fill="url(#vis-lens)" d="M64.5 44.5H72L74 48L72 51.75L69 52L65 51.5L64 48Z"/>
+      <path fill="#FFE49A" d="M72 44.5H75.5L76 48L75 51.5L72 51.75L74 48Z"/>
+      <path fill="#F3F9FF" d="M69.5 44.65L71 46.5L74 48L71 49L69.5 52L68 49L65.5 48L68 46.5Z"/>
+    </g>
+  </defs>
+  <symbol id="vis-light-on" viewBox="59 37 22 22">
+    <circle cx="70" cy="48" r="10" fill="url(#vis-halo)" opacity=".6"/>
+    <use href="#vis-glass"/>
+    <use href="#vis-flame"/>
+  </symbol>
+  <symbol id="vis-light-steady" viewBox="59 37 22 22">
+    <circle cx="70" cy="48" r="9" fill="url(#vis-halo)" opacity=".22"/>
+    <use href="#vis-glass"/>
+    <use href="#vis-flame" opacity=".65"/>
+  </symbol>
+
+  <!-- Ground-cropped checks, indexed from the near contact. -->
+  <symbol id="vis-pose-stand" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="rotate(9.5934 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="rotate(9.5934 38.5 33.5) rotate(9.7433 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="rotate(9.5934 38.5 33.5) rotate(9.7433 38.5 44.5) rotate(-19.3367 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="rotate(-20.8392 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="rotate(-20.8392 38.5 33.5) rotate(9.7433 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="rotate(-20.8392 38.5 33.5) rotate(9.7433 38.5 44.5) rotate(11.0959 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit"/>
+  </symbol>
+  <symbol id="vis-snow-stand" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10"/>
+  </symbol>
+  <symbol id="vis-pose-1" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(8.6 30 27)"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(-10.5 49 35)"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22" transform="translate(0 0.34) rotate(-10.5 49 35) rotate(5.5 70 33)"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22" transform="translate(0 0.34) rotate(-10.5 49 35) rotate(5.5 70 33)"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8" transform="translate(0 0.34) rotate(-10.5 49 35)"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="translate(0 0.34) rotate(8.1061 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="translate(0 0.34) rotate(8.1061 38.5 33.5) rotate(15.2594 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="translate(0 0.34) rotate(8.1061 38.5 33.5) rotate(15.2594 38.5 44.5) rotate(-23.3655 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="translate(0 0.34) rotate(-25.7267 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="translate(0 0.34) rotate(-25.7267 38.5 33.5) rotate(15.2594 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="translate(0 0.34) rotate(-25.7267 38.5 33.5) rotate(15.2594 38.5 44.5) rotate(10.4673 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20" transform="translate(0 0.34)"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(5.2 40 31)"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(18 34 34)"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21" transform="translate(0 0.34)"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(1.9 41 15)"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit" transform="translate(0 0.34)"/>
+  </symbol>
+  <symbol id="vis-snow-1" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10" transform="translate(0 0.34) rotate(1.9 41 15)"/>
+  </symbol>
+  <symbol id="vis-pose-2" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(4 30 27)"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(-7.5 49 35)"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22" transform="translate(0 0.66) rotate(-7.5 49 35) rotate(-5 70 33)"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22" transform="translate(0 0.66) rotate(-7.5 49 35) rotate(-5 70 33)"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8" transform="translate(0 0.66) rotate(-7.5 49 35)"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="translate(0 0.66) rotate(-0.5976 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="translate(0 0.66) rotate(-0.5976 38.5 33.5) rotate(41.0603 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="translate(0 0.66) rotate(-0.5976 38.5 33.5) rotate(41.0603 38.5 44.5) rotate(-30.1744 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="translate(0 0.66) rotate(-31.0866 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="translate(0 0.66) rotate(-31.0866 38.5 33.5) rotate(38.8941 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="translate(0 0.66) rotate(-31.0866 38.5 33.5) rotate(38.8941 38.5 44.5) rotate(-7.8074 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20" transform="translate(0 0.66)"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(0.55 40 31)"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(12.5 34 34)"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21" transform="translate(0 0.66) rotate(-2.8 41 27)"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(-2.8 41 27) rotate(0.4 41 15)"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit" transform="translate(0 0.66)"/>
+  </symbol>
+  <symbol id="vis-snow-2" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10" transform="translate(0 0.66) rotate(-2.8 41 27) rotate(0.4 41 15)"/>
+  </symbol>
+  <symbol id="vis-pose-3" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit" transform="translate(0 0.12) rotate(-8.6 30 27)"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit" transform="translate(0 0.12)"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22" transform="translate(0 0.12) rotate(-13 70 33)"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22" transform="translate(0 0.12) rotate(-13 70 33)"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8" transform="translate(0 0.12)"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="translate(0 0.12) rotate(-18.3679 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="translate(0 0.12) rotate(-18.3679 38.5 33.5) rotate(59.203 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="translate(0 0.12) rotate(-18.3679 38.5 33.5) rotate(59.203 38.5 44.5) rotate(-40.576 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="translate(0 0.12) rotate(-19.5098 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="translate(0 0.12) rotate(-19.5098 38.5 33.5) rotate(33.6336 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="translate(0 0.12) rotate(-19.5098 38.5 33.5) rotate(33.6336 38.5 44.5) rotate(-14.1238 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20" transform="translate(0 0.12)"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit" transform="translate(0 0.12) rotate(-5.2 40 31)"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit" transform="translate(0 0.12)"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21" transform="translate(0 0.12)"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit" transform="translate(0 0.12) rotate(-1.9 41 15)"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit" transform="translate(0 0.12)"/>
+  </symbol>
+  <symbol id="vis-snow-3" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10" transform="translate(0 0.12) rotate(-1.9 41 15)"/>
+  </symbol>
+  <symbol id="vis-pose-4" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(-4 30 27)"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(7.5 49 35)"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22" transform="translate(0 -0.59) rotate(7.5 49 35) rotate(-13.5 70 33)"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22" transform="translate(0 -0.59) rotate(7.5 49 35) rotate(-13.5 70 33)"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8" transform="translate(0 -0.59) rotate(7.5 49 35)"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="translate(0 -0.59) rotate(-31.0222 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="translate(0 -0.59) rotate(-31.0222 38.5 33.5) rotate(31.6545 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="translate(0 -0.59) rotate(-31.0222 38.5 33.5) rotate(31.6545 38.5 44.5) rotate(-8.7308 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="translate(0 -0.59) rotate(-0.082 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="translate(0 -0.59) rotate(-0.082 38.5 33.5) rotate(14.6202 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="translate(0 -0.59) rotate(-0.082 38.5 33.5) rotate(14.6202 38.5 44.5) rotate(-14.5382 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20" transform="translate(0 -0.59)"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(-0.55 40 31)"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(-12.5 34 34)"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21" transform="translate(0 -0.59) rotate(2.8 41 27)"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(2.8 41 27) rotate(-0.4 41 15)"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit" transform="translate(0 -0.59)"/>
+  </symbol>
+  <symbol id="vis-snow-4" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10" transform="translate(0 -0.59) rotate(2.8 41 27) rotate(-0.4 41 15)"/>
+  </symbol>
+  <symbol id="vis-pose-5" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(8.6 30 27)"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(10.5 49 35)"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22" transform="translate(0 0.34) rotate(10.5 49 35) rotate(-5.5 70 33)"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22" transform="translate(0 0.34) rotate(10.5 49 35) rotate(-5.5 70 33)"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8" transform="translate(0 0.34) rotate(10.5 49 35)"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="translate(0 0.34) rotate(-25.7267 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="translate(0 0.34) rotate(-25.7267 38.5 33.5) rotate(15.2594 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="translate(0 0.34) rotate(-25.7267 38.5 33.5) rotate(15.2594 38.5 44.5) rotate(10.4673 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="translate(0 0.34) rotate(8.1061 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="translate(0 0.34) rotate(8.1061 38.5 33.5) rotate(15.2594 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="translate(0 0.34) rotate(8.1061 38.5 33.5) rotate(15.2594 38.5 44.5) rotate(-23.3655 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20" transform="translate(0 0.34)"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(5.2 40 31)"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(-18 34 34)"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21" transform="translate(0 0.34)"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit" transform="translate(0 0.34) rotate(1.9 41 15)"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit" transform="translate(0 0.34)"/>
+  </symbol>
+  <symbol id="vis-snow-5" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10" transform="translate(0 0.34) rotate(1.9 41 15)"/>
+  </symbol>
+  <symbol id="vis-pose-6" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(4 30 27)"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(7.5 49 35)"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22" transform="translate(0 0.66) rotate(7.5 49 35) rotate(5 70 33)"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22" transform="translate(0 0.66) rotate(7.5 49 35) rotate(5 70 33)"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8" transform="translate(0 0.66) rotate(7.5 49 35)"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="translate(0 0.66) rotate(-31.0866 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="translate(0 0.66) rotate(-31.0866 38.5 33.5) rotate(38.8941 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="translate(0 0.66) rotate(-31.0866 38.5 33.5) rotate(38.8941 38.5 44.5) rotate(-7.8074 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="translate(0 0.66) rotate(-0.5976 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="translate(0 0.66) rotate(-0.5976 38.5 33.5) rotate(41.0603 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="translate(0 0.66) rotate(-0.5976 38.5 33.5) rotate(41.0603 38.5 44.5) rotate(-30.1744 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20" transform="translate(0 0.66)"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(0.55 40 31)"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(-12.5 34 34)"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21" transform="translate(0 0.66) rotate(-2.8 41 27)"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit" transform="translate(0 0.66) rotate(-2.8 41 27) rotate(0.4 41 15)"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit" transform="translate(0 0.66)"/>
+  </symbol>
+  <symbol id="vis-snow-6" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10" transform="translate(0 0.66) rotate(-2.8 41 27) rotate(0.4 41 15)"/>
+  </symbol>
+  <symbol id="vis-pose-7" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit" transform="translate(0 0.12) rotate(-8.6 30 27)"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit" transform="translate(0 0.12)"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22" transform="translate(0 0.12) rotate(13 70 33)"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22" transform="translate(0 0.12) rotate(13 70 33)"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8" transform="translate(0 0.12)"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="translate(0 0.12) rotate(-19.5098 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="translate(0 0.12) rotate(-19.5098 38.5 33.5) rotate(33.6336 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="translate(0 0.12) rotate(-19.5098 38.5 33.5) rotate(33.6336 38.5 44.5) rotate(-14.1238 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="translate(0 0.12) rotate(-18.3679 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="translate(0 0.12) rotate(-18.3679 38.5 33.5) rotate(59.203 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="translate(0 0.12) rotate(-18.3679 38.5 33.5) rotate(59.203 38.5 44.5) rotate(-40.576 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20" transform="translate(0 0.12)"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit" transform="translate(0 0.12) rotate(-5.2 40 31)"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit" transform="translate(0 0.12)"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21" transform="translate(0 0.12)"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit" transform="translate(0 0.12) rotate(-1.9 41 15)"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit" transform="translate(0 0.12)"/>
+  </symbol>
+  <symbol id="vis-snow-7" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10" transform="translate(0 0.12) rotate(-1.9 41 15)"/>
+  </symbol>
+  <symbol id="vis-pose-8" viewBox="-4 -4 88 68">
+    <use href="#vis-scarf-tail" x="2" y="22" width="31" height="16" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(-4 30 27)"/>
+    <use href="#vis-arm-far" x="43" y="30" width="24" height="13" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(-7.5 49 35)"/>
+    <use href="#vis-light-on" x="59" y="37" width="22" height="22" transform="translate(0 -0.59) rotate(-7.5 49 35) rotate(13.5 70 33)"/>
+    <use href="#vis-lantern" x="62" y="33" width="16" height="22" transform="translate(0 -0.59) rotate(-7.5 49 35) rotate(13.5 70 33)"/>
+    <use href="#vis-hand" x="63" y="29" width="11" height="8" transform="translate(0 -0.59) rotate(-7.5 49 35)"/>
+    <use href="#vis-thigh-far" x="35" y="31" width="7" height="15" transform="translate(0 -0.59) rotate(-0.082 38.5 33.5)"/>
+    <use href="#vis-shin-far" x="35" y="41" width="7" height="20" transform="translate(0 -0.59) rotate(-0.082 38.5 33.5) rotate(14.6202 38.5 44.5)"/>
+    <use href="#vis-boot-far" x="34" y="54" width="13" height="11" transform="translate(0 -0.59) rotate(-0.082 38.5 33.5) rotate(14.6202 38.5 44.5) rotate(-14.5382 38.5 59.5)"/>
+    <use href="#vis-thigh-near" x="35" y="31" width="7" height="15" transform="translate(0 -0.59) rotate(-31.0222 38.5 33.5)"/>
+    <use href="#vis-shin-near" x="35" y="41" width="7" height="20" transform="translate(0 -0.59) rotate(-31.0222 38.5 33.5) rotate(31.6545 38.5 44.5)"/>
+    <use href="#vis-boot-near" x="34" y="54" width="13" height="11" transform="translate(0 -0.59) rotate(-31.0222 38.5 33.5) rotate(31.6545 38.5 44.5) rotate(-8.7308 38.5 59.5)"/>
+    <use href="#vis-torso" x="29" y="25" width="21" height="20" transform="translate(0 -0.59)"/>
+    <use href="#vis-cloak" x="15" y="27" width="40" height="23" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(-0.55 40 31)"/>
+    <use href="#vis-arm-near" x="28" y="30" width="13" height="20" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(12.5 34 34)"/>
+    <use href="#vis-head" x="26" y="10" width="32" height="21" transform="translate(0 -0.59) rotate(2.8 41 27)"/>
+    <use href="#vis-hat" x="13" y="0" width="52" height="21" color="inherit" fill="inherit" transform="translate(0 -0.59) rotate(2.8 41 27) rotate(-0.4 41 15)"/>
+    <use href="#vis-scarf" x="25" y="22" width="30" height="13" color="inherit" fill="inherit" transform="translate(0 -0.59)"/>
+  </symbol>
+  <symbol id="vis-snow-8" viewBox="-4 -4 88 68">
+    <use href="#vis-snow" x="13" y="7" width="52" height="10" transform="translate(0 -0.59) rotate(2.8 41 27) rotate(-0.4 41 15)"/>
+  </symbol>
+</svg>

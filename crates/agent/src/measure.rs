@@ -57,6 +57,7 @@ fn sample(window_server: &str) -> Sample {
 }
 
 pub fn spawn(warmup: f64, measure: f64, report: Option<String>) {
+    platform_mac::stats::start_measurement();
     std::thread::spawn(move || {
         let ws = output("pgrep", &["-x", "WindowServer"]);
         std::thread::sleep(Duration::from_secs_f64(warmup));

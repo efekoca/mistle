@@ -42,11 +42,29 @@ pub static SETUP: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Timestamped events: pauses and resumes, Dock readings, minimised windows.
 pub static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+static MEASURING: AtomicBool = AtomicBool::new(false);
+
+pub fn start_measurement() {
+    MEASURING.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn measuring() -> bool {
+    MEASURING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn setup(line: String) {
+    if measuring() {
+        SETUP.lock().unwrap().push(line);
+    }
+}
+
 /// Records an event, and prints it for a run from a terminal.
 pub fn event(line: String) {
     let line = format!("{:8.2} s  {line}", since_start());
     eprintln!("{line}");
-    EVENTS.lock().unwrap().push(line);
+    if measuring() {
+        EVENTS.lock().unwrap().push(line);
+    }
 }
 
 /// Set to have the render thread run `Target::premultiplied_check` on its next frame.
@@ -174,6 +192,15 @@ pub fn since_start() -> f64 {
 #[cfg(all(test, target_arch = "aarch64"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regular_sessions_do_not_accumulate_measurement_history() {
+        assert!(!measuring());
+        setup("screen changed".to_owned());
+        event("paused".to_owned());
+        assert!(SETUP.lock().unwrap().is_empty());
+        assert!(EVENTS.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn core_counters_agree_with_getrusage() {

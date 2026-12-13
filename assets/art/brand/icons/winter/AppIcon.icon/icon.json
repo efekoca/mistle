@@ -1,0 +1,154 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.545098,0.635294,0.690196,1.000000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.160784,0.152941,0.156863,1.000000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Scarf and snowfall",
+      "layers": [
+        {
+          "name": "Flurries",
+          "image-name": "Flurries.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.000000,0.992157,0.964706,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.000000,0.980392,0.941176,1.000000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Scarf",
+          "image-name": "Scarf.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.729412,0.160784,0.184314,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.925490,0.254902,0.180392,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "name": "Snowball",
+      "layers": [
+        {
+          "name": "Eyes",
+          "image-name": "Eyes.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.180392,0.149020,0.149020,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.160784,0.152941,0.156863,1.000000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Snowball",
+          "image-name": "Snowball.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.000000,0.992157,0.964706,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.000000,0.980392,0.941176,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "name": "Fold",
+      "layers": [
+        {
+          "name": "Scarf-end",
+          "image-name": "Scarf-end.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.568627,0.113725,0.160784,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.741176,0.168627,0.129412,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

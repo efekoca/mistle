@@ -1,0 +1,149 @@
+{
+  "file": "flakes.svg",
+  "cell": 128,
+  "margin": 8,
+  "symmetry": "D6",
+  "count": 10,
+  "presets": {
+    "defaultMode": "subtle",
+    "defaultSize": "small",
+    "sizeScales": {
+      "small": 1.0,
+      "medium": 1.28
+    },
+    "modes": [
+      {
+        "id": "natural",
+        "crystalShare": 0.0,
+        "minDepth": 1.0,
+        "crystalSizePt": [0, 0],
+        "rareHeroSizePt": [0, 0],
+        "rareHeroShare": 0.0,
+        "crystalAlpha": [0.0, 0.0],
+        "notes": "Pure soft procedural snow discs with zero geometric crystals."
+      },
+      {
+        "id": "subtle",
+        "crystalShare": 0.095,
+        "minDepth": 0.45,
+        "crystalSizePt": [7.5, 13.5],
+        "rareHeroSizePt": [13.8, 16.5],
+        "rareHeroShare": 0.035,
+        "crystalAlpha": [0.38, 0.62],
+        "notes": "Default: mostly soft natural snow discs mixed with tiny, translucent, slowly rotating crystals."
+      },
+      {
+        "id": "rich",
+        "crystalShare": 0.24,
+        "minDepth": 0.32,
+        "crystalSizePt": [10.5, 19.5],
+        "rareHeroSizePt": [19.5, 24.0],
+        "rareHeroShare": 0.05,
+        "crystalAlpha": [0.50, 0.80],
+        "notes": "Optional setting with a higher ratio of clearly visible faceted crystals."
+      }
+    ]
+  },
+  "flakes": [
+    {
+      "id": "flake-01",
+      "name": "Starplate",
+      "type": "stellar-plate",
+      "description": "Six broad diamond petals meeting around a crisp compact core.",
+      "minSizePt": 12,
+      "minPx": 24,
+      "smallPool": true,
+      "vertices": 36
+    },
+    {
+      "id": "flake-02",
+      "name": "Rime",
+      "type": "stellar-plate",
+      "description": "Clean slender ribs tipped with cut-glass diamond arrowheads.",
+      "minSizePt": 12,
+      "minPx": 24,
+      "smallPool": true,
+      "vertices": 42
+    },
+    {
+      "id": "flake-03",
+      "name": "Ray",
+      "type": "star",
+      "description": "Two-step tapered crystalline rays rising from faceted shoulders.",
+      "minSizePt": 16,
+      "minPx": 32,
+      "smallPool": true,
+      "vertices": 54
+    },
+    {
+      "id": "flake-04",
+      "name": "Halo",
+      "type": "plate",
+      "description": "Six trapezoidal cut-out windows framing a solid crystalline core.",
+      "minSizePt": 12,
+      "minPx": 24,
+      "smallPool": true,
+      "vertices": 60
+    },
+    {
+      "id": "flake-05",
+      "name": "Glass",
+      "type": "stellar-plate",
+      "description": "Faceted arms pierced with a single diamond window on every ray.",
+      "minSizePt": 24,
+      "minPx": 48,
+      "smallPool": false,
+      "vertices": 60
+    },
+    {
+      "id": "flake-06",
+      "name": "Glint",
+      "type": "star",
+      "description": "Long fine star rays accented with a pair of sharp inner collar spurs.",
+      "minSizePt": 20,
+      "minPx": 40,
+      "smallPool": false,
+      "vertices": 84
+    },
+    {
+      "id": "flake-07",
+      "name": "Trident",
+      "type": "star",
+      "description": "Elongated diamond tips flanked by angled crystalline frost barbs.",
+      "minSizePt": 16,
+      "minPx": 32,
+      "smallPool": true,
+      "vertices": 102
+    },
+    {
+      "id": "flake-08",
+      "name": "Wing",
+      "type": "dendrite",
+      "description": "Two pairs of angled side branches carrying a broad diamond tip.",
+      "minSizePt": 24,
+      "minPx": 48,
+      "smallPool": false,
+      "vertices": 156
+    },
+    {
+      "id": "flake-09",
+      "name": "Spruce",
+      "type": "dendrite",
+      "description": "Three tiers of 60-degree crystal branches tapering toward the tip.",
+      "minSizePt": 24,
+      "minPx": 48,
+      "smallPool": false,
+      "vertices": 204
+    },
+    {
+      "id": "flake-10",
+      "name": "Fern",
+      "type": "dendrite",
+      "description": "Four-tier fernlike dendrite swelling at mid-arm and tapering finely.",
+      "minSizePt": 24,
+      "minPx": 48,
+      "smallPool": false,
+      "vertices": 240
+    }
+  ]
+}

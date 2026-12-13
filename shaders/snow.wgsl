@@ -9,8 +9,8 @@ const COLS: u32 = 1024u;
 const COL_W: f32 = 2.0;
 // Heights are fixed point so that landing can use atomic adds.
 const FIXED: f32 = 256.0;
-// Slope beyond which snow slides to a neighbouring column: 0.5 pt per 2 pt column.
-const REPOSE: i32 = 128;
+// Slope beyond which snow slides to a neighbouring column.
+const REPOSE: f32 = 0.25;
 const MAX_PARTICLES: u32 = 20000u;
 // Clumps of thrown snow follow the flakes in the particle buffer, used in turn.
 const DEBRIS: u32 = 4096u;
@@ -22,7 +22,7 @@ const GRAVITY: f32 = 1800.0;
 const BAND: u32 = 8u;
 // The share shed by a window that closed on screen: all of its pile drops, unkicked.
 const SPILL: f32 = 1.0;
-// Balls of desktop objects on one screen at most, and the share of the floor's snow a rolling ball
+// Balls of desktop objects on one screen at most, and the share of the snow a rolling ball
 // leaves in its track.
 const BALLS: u32 = 24u;
 const SCOOP_KEEP: f32 = 0.15;
@@ -60,7 +60,10 @@ struct Surface {
     // width or slides along it, and the columns it had before; none if it stayed. What leaves an end
     // falls at `vel`.
     shift: i32,
-    @size(12) had: u32,
+    had: u32,
+    // Points per column and columns per point. A wide floor stretches its columns to fit.
+    col_w: f32,
+    inv_col_w: f32,
 }
 
 struct Params {
@@ -100,6 +103,16 @@ struct Params {
     ball_count: u32,
     // Where a ball rolled along the floor this frame, from x to x: it picks up the snow there.
     scoop: vec2f,
+    // Where it rolled on the Dock, also in screen coordinates.
+    dock_scoop: vec2f,
+    // Lowered blade tip in screen points, before and after the step. SLOTS when lifted.
+    plow: vec2f,
+    plow_slot: u32,
+    plow_flags: u32,
+    tire: vec2f,
+    tire_slot: u32,
+    tire_mask: u32,
+    padding: vec2u,
     // Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     balls: array<vec4f, 24>,
 }
@@ -119,8 +132,12 @@ struct Particle {
 @group(0) @binding(3) var<storage, read_write> relaxed: array<atomic<u32>, 16384>;
 @group(0) @binding(4) var<storage, read> particles_ro: array<Particle, PARTICLES>;
 @group(0) @binding(5) var<storage, read> heights_ro: array<u32, 16384>;
-// Pile height the rolling balls picked up, ever; the CPU reads how much it grew.
+// Pile height picked up by rolling balls, in standard-width columns.
 @group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
+// One writer per column in relax. Low 16 bits are the pressed height; high bits
+// remember the deepest cover so a buried mark cannot reappear on a later sweep.
+@group(0) @binding(10) var<storage, read_write> tracks: array<u32, 2048>;
+@group(0) @binding(11) var<storage, read> tracks_ro: array<u32, 2048>;
 
 fn pcg(v: u32) -> u32 {
     let s = v * 747796405u + 2891336453u;
@@ -147,7 +164,7 @@ fn spawn(i: u32, seed: u32, anywhere: bool) -> Particle {
     let front = rand(&s) < params.front_share;
     let z = rand(&s);
     p.z = select(z * FRONT, FRONT + 0.05 * z, front);
-    p.size = select(mix(0.7, 2.2, p.z) * mix(0.8, 1.25, rand(&s)), mix(3.5, 6.5, rand(&s)), front);
+    p.size = select(mix(0.7, 2.2, p.z) * mix(0.8, 1.25, rand(&s)), mix(2.1, 3.6, rand(&s)), front);
     let y = select(-10.0 - rand(&s) * 40.0, rand(&s) * params.screen.y, anywhere);
     // Across the whole wrap span: spawning only on screen leaves a gap the wind carries in from the
     // left edge.
@@ -206,6 +223,9 @@ fn ndc(p: vec2f) -> vec4f {
 
 @compute @workgroup_size(64)
 fn init(@builtin(global_invocation_id) id: vec3u) {
+    if id.x < 2u * COLS {
+        tracks[id.x] = 0u;
+    }
     if id.x < MAX_PARTICLES {
         particles[id.x] = spawn(id.x, params.seed, true);
     } else if id.x < PARTICLES {
@@ -218,10 +238,10 @@ fn init(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // Swept test against the snow lines, between the previous and the new position, of the surfaces the
-// particle is not in front of. `amount` is the height the particle adds, spread over three columns.
-fn land(prev: vec2f, p: Particle, amount: f32) -> bool {
+// particle is not in front of. The particle's area is spread over three columns.
+fn land(prev: vec2f, p: Particle, area: f32) -> bool {
     for (var s = 0u; s < SLOTS; s++) {
-        if land_on(s, prev, p, amount) {
+        if land_on(s, prev, p, area) {
             return true;
         }
     }
@@ -258,13 +278,13 @@ fn depth(s: u32, x: f32) -> f32 {
     return d;
 }
 
-fn land_on(s: u32, prev: vec2f, p: Particle, amount: f32) -> bool {
+fn land_on(s: u32, prev: vec2f, p: Particle, area: f32) -> bool {
     let surf = params.surface[s];
     let u = p.pos.x - surf.x0;
     if u < 0.0 || u >= surf.width {
         return false;
     }
-    let c = i32(min(u32(u / COL_W), COLS - 1u));
+    let c = i32(min(u32(u * surf.inv_col_w), COLS - 1u));
     let at = stored(s, c);
     if at < 0 {
         return false;
@@ -278,7 +298,7 @@ fn land_on(s: u32, prev: vec2f, p: Particle, amount: f32) -> bool {
     }
     if h < max_height(s) {
         // Spread over three columns so single landings don't leave spikes.
-        let q = u32(amount * FIXED / 4.0);
+        let q = u32(area * surf.inv_col_w * (FIXED / 4.0));
         let n = i32(surface_columns(s));
         atomicAdd(&heights[idx], 2u * q);
         atomicAdd(&heights[select(idx, idx - 1u, c > 0 && stored(s, c - 1) >= 0)], q);
@@ -312,7 +332,7 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     } else if p.pos.x > params.screen.x + WRAP {
         p.pos.x -= span;
     }
-    let lands = p.z > BACK && p.z < FRONT && land(prev, p, params.deposit * p.size);
+    let lands = p.z > BACK && p.z < FRONT && land(prev, p, params.deposit * p.size * COL_W);
     if lands || p.pos.y > params.screen.y + 12.0 {
         p = spawn(i, p.seed, false);
     }
@@ -338,7 +358,7 @@ fn fly(i: u32) {
     let prev = p.pos;
     p.pos += p.vel * params.dt;
     let gone = p.pos.y > params.screen.y + 12.0 || abs(p.pos.x - 0.5 * params.screen.x) > 0.5 * params.screen.x + WRAP;
-    if gone || land(prev, p, PI * p.size * p.size / COL_W) {
+    if gone || land(prev, p, PI * p.size * p.size) {
         p.size = 0.0;
     }
     particles[i] = p;
@@ -357,7 +377,7 @@ fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: ve
     let surf = params.surface[slot];
     var s = pcg(slot * COLS + clump) ^ pcg(bitcast<u32>(params.time));
     var p: Particle;
-    p.pos = vec2f(surf.x0 + (f32(c) + rand(&s)) * COL_W, surf.y - base - h * rand(&s));
+    p.pos = vec2f(surf.x0 + (f32(c) + rand(&s)) * surf.col_w, surf.y - base - h * rand(&s));
     if hidden(p.pos, surf.order) {
         return;
     }
@@ -366,7 +386,7 @@ fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: ve
     let y = rand(&s);
     p.vel = vel * scale + mix(spread.xy, spread.zw, vec2f(x, y));
     p.z = 0.5;
-    p.size = sqrt(h * COL_W / PI);
+    p.size = sqrt(h * surf.col_w / PI);
     p.phase = params.time;
     p.seed = s;
     particles[MAX_PARTICLES + (surf.debris + clump) % DEBRIS] = p;
@@ -382,31 +402,97 @@ fn within(t: vec2f, a: f32, d: f32, lo: f32, hi: f32) -> vec2f {
     return vec2f(max(t.x, min(u, v)), min(t.y, max(u, v)));
 }
 
-// The height column `c` of `slot` keeps after the pointer's path this frame, or -1 if the path
+// The height the column at `x` keeps after the pointer's path this frame, or -1 if the path
 // misses it. The pointer sweeps the snow from its depth up, and reaches a pile only from above the
 // surface's edge: never through its own window.
-fn swept(slot: u32, c: u32) -> f32 {
-    let surf = params.surface[slot];
+fn swept(x: f32, y: f32) -> f32 {
     let r = params.reach;
-    let x = surf.x0 + (f32(c) + 0.5) * COL_W;
     let a = params.sweep.xy;
     let d = params.sweep.zw - a;
     var t = within(vec2f(0.0, 1.0), a.x, d.x, x - r, x + r);
-    t = within(t, a.y, d.y, -1e9, surf.y);
+    t = within(t, a.y, d.y, -1e9, y);
     if t.x > t.y {
         return -1.0;
     }
-    return max(surf.y - max(a.y + t.x * d.y, a.y + t.y * d.y) - r, 0.0);
+    return max(y - max(a.y + t.x * d.y, a.y + t.y * d.y) - r, 0.0);
 }
 
 fn surface_columns(slot: u32) -> u32 {
-    return u32(ceil(params.surface[slot].width / COL_W));
+    let surf = params.surface[slot];
+    return min(COLS, u32(ceil(surf.width * surf.inv_col_w)));
 }
 
 // Snow that slides from a column of height `a` to a neighbour of height `b`. Both columns compute
 // the same value, so mass is conserved exactly.
-fn slide(a: i32, b: i32) -> i32 {
-    return max(a - b - REPOSE, 0) / 4;
+fn slide(a: i32, b: i32, repose: i32) -> i32 {
+    return max(a - b - repose, 0) / 4;
+}
+
+// The old tip blocks sliding in both directions while a bank is being pushed.
+fn relax_column(s: u32, c: u32, n: u32, blade: u32) -> i32 {
+    let surf = params.surface[s];
+    let h = stored_height(s, i32(c));
+    if surf.shed > 0.0 && torn(s, c) {
+        if h >= i32(FIXED / 2.0) {
+            let spill = surf.shed >= SPILL;
+            toss(s, i32(c), c, 0.0, f32(h) / FIXED, select(surf.vel, vec2f(0.0), spill), select(THROWN, SPILLED, spill));
+        }
+        return 0;
+    }
+    let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
+    if (params.sweep_mask & (1u << s)) != 0u {
+        let keep = i32(swept(x, surf.y) * FIXED);
+        let mid = surf.y - 0.5 * f32(h + keep) / FIXED;
+        if keep >= 0 && h > keep && !hidden(vec2f(x, mid), surf.order) {
+            if h - keep >= i32(FIXED / 4.0) {
+                toss(s, i32(c), c, f32(keep) / FIXED, f32(h - keep) / FIXED, params.sweep_vel, SWEPT);
+            }
+            return keep;
+        }
+    }
+    // The screen bottom is walled; snow slides off the ends of a window.
+    let wall = s == 0u;
+    let l = stored_height(s, i32(c) - 1);
+    let r = stored_height(s, i32(c) + 1);
+    let left = select(select(0, h, wall), select(l, h, c == blade), c > 0u);
+    let right = select(select(0, h, wall), select(r, h, c + 1u == blade), c + 1u < n);
+    let repose = i32(round(REPOSE * FIXED * surf.col_w));
+    let inflow = select(0, slide(left, h, repose), c > 0u) + select(0, slide(right, h, repose), c + 1u < n);
+    var out = max(h - slide(h, left, repose) - slide(h, right, repose) + inflow, 0);
+    let scoop = select(params.scoop, params.dock_scoop, s == DOCK);
+    if (wall || s == DOCK) && x >= scoop.x && x < scoop.y {
+        let keep = i32(f32(out) * SCOOP_KEEP);
+        atomicAdd(&scooped, u32(round(f32(out - keep) * (surf.col_w / COL_W))));
+        out = keep;
+    }
+    return out;
+}
+
+fn track_index(s: u32, c: u32) -> u32 {
+    return select(0u, COLS, s == DOCK) + c;
+}
+
+const COVER: u32 = 640u; // 2.5 pt of fresh snow, in fixed point.
+
+fn press_tire(s: u32, c: u32, height: u32) {
+    let j = track_index(s, c);
+    let surf = params.surface[s];
+    let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
+    if s == params.tire_slot && x >= params.tire.x && x < params.tire.y {
+        tracks[j] = select(0u, (height << 16u) | height, height >= 64u);
+        return;
+    }
+    let mark = tracks[j];
+    if mark == 0u {
+        return;
+    }
+    let pressed = mark & 65535u;
+    let peak = max(mark >> 16u, height);
+    if height + 96u < pressed || peak >= pressed + COVER || surf.had != 0u {
+        tracks[j] = 0u;
+    } else if peak > (mark >> 16u) {
+        tracks[j] = (peak << 16u) | pressed;
+    }
 }
 
 @compute @workgroup_size(64)
@@ -435,44 +521,23 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     if c >= n || clear {
-        atomicStore(&relaxed[idx], 0u);
-        return;
-    }
-    let h = stored_height(s, i32(c));
-    if surf.shed > 0.0 && torn(s, c) {
-        if h >= i32(FIXED / 2.0) {
-            let spill = surf.shed >= SPILL;
-            toss(s, i32(c), c, 0.0, f32(h) / FIXED, select(surf.vel, vec2f(0.0), spill), select(THROWN, SPILLED, spill));
+        if (params.tire_mask & (1u << s)) != 0u {
+            tracks[track_index(s, c)] = 0u;
         }
         atomicStore(&relaxed[idx], 0u);
         return;
     }
-    if (params.sweep_mask & (1u << s)) != 0u {
-        let keep = i32(swept(s, c) * FIXED);
-        let mid = surf.y - 0.5 * f32(h + keep) / FIXED;
-        if keep >= 0 && h > keep && !hidden(vec2f(surf.x0 + (f32(c) + 0.5) * COL_W, mid), surf.order) {
-            if h - keep >= i32(FIXED / 4.0) {
-                toss(s, i32(c), c, f32(keep) / FIXED, f32(h - keep) / FIXED, params.sweep_vel, SWEPT);
-            }
-            atomicStore(&relaxed[idx], u32(keep));
-            return;
-        }
+    // The blade stops the unswept pack sliding back into its track. A separate
+    // contact solve lifts the cut only after the ball and pointer have taken their share.
+    var blade = COLS + 1u;
+    if s == params.plow_slot {
+        blade = u32(max(0.0, ceil((params.plow.x - surf.x0) * surf.inv_col_w - 0.5)));
     }
-    // The screen bottom is walled; snow slides off the ends of a window.
-    let wall = s == 0u;
-    let l = stored_height(s, i32(c) - 1);
-    let r = stored_height(s, i32(c) + 1);
-    let left = select(select(0, h, wall), l, c > 0u);
-    let right = select(select(0, h, wall), r, c + 1u < n);
-    let inflow = select(0, slide(left, h), c > 0u) + select(0, slide(right, h), c + 1u < n);
-    var out = max(h - slide(h, left) - slide(h, right) + inflow, 0);
-    let x = surf.x0 + (f32(c) + 0.5) * COL_W;
-    if wall && x >= params.scoop.x && x < params.scoop.y {
-        let keep = i32(f32(out) * SCOOP_KEEP);
-        atomicAdd(&scooped, u32(out - keep));
-        out = keep;
+    let height = u32(relax_column(s, c, n, blade));
+    if (params.tire_mask & (1u << s)) != 0u {
+        press_tire(s, c, height);
     }
-    atomicStore(&relaxed[idx], u32(out));
+    atomicStore(&relaxed[idx], height);
 }
 
 // Window corners are rounded: a pile drapes down a corner's curve and ends where it turns steeper
@@ -506,26 +571,27 @@ fn snow_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) slot: u32) ->
     return SnowOut(ndc(world), world, slot);
 }
 
-fn column_height(slot: u32, c: i32) -> f32 {
-    let n = i32(surface_columns(slot));
-    return f32(heights_ro[slot * COLS + u32(clamp(c, 0, n - 1))]) / FIXED;
+fn column_height(slot: u32, c: i32, last: i32) -> f32 {
+    return f32(heights_ro[slot * COLS + u32(clamp(c, 0, last))]) / FIXED;
 }
 
 // The pile's height at `x`, along a Catmull-Rom curve through the columns, and its slope for
 // shading: the curve's tangents at the columns, blended so a peak turns over a column's width.
 fn pile_height(slot: u32, x: f32) -> vec2f {
-    let u = (x - params.surface[slot].x0) / COL_W - 0.5;
+    let surf = params.surface[slot];
+    let u = (x - surf.x0) * surf.inv_col_w - 0.5;
     let c = i32(floor(u));
     let t = fract(u);
-    let p0 = column_height(slot, c - 1);
-    let p1 = column_height(slot, c);
-    let p2 = column_height(slot, c + 1);
-    let p3 = column_height(slot, c + 2);
+    let last = max(i32(surface_columns(slot)) - 1, 0);
+    let p0 = column_height(slot, c - 1, last);
+    let p1 = column_height(slot, c, last);
+    let p2 = column_height(slot, c + 1, last);
+    let p3 = column_height(slot, c + 2, last);
     let a = 0.5 * (p2 - p0);
     let b = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
     let d = 1.5 * (p1 - p2) + 0.5 * (p3 - p0);
-    let h = p1 + t * (a + t * (b + t * d));
-    let slope = mix(a, 0.5 * (p3 - p1), t) / COL_W;
+    var h = p1 + t * (a + t * (b + t * d));
+    let slope = mix(a, 0.5 * (p3 - p1), t) * surf.inv_col_w;
     return select(vec2f(0.0), vec2f(h, slope), h > 0.0);
 }
 
@@ -549,7 +615,11 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
         let r = CORNER - min(d, CORNER);
         base += CORNER - sqrt(max(CORNER * CORNER - r * r, 0.0));
     }
-    let h = pile.x;
+    var trace = vec3f(0.0);
+    if (params.tire_mask & (1u << in.slot)) != 0u && pile.x > 0.0 {
+        trace = tire_imprint(in.slot, x - surf.x0, pile.x, in.world.y - base + pile.x, px);
+    }
+    let h = pile.x - trace.x;
     let present = smoothstep(0.15, 0.5, h);
     let depth = in.world.y - (base - h);
     // Across the surface rather than straight down, so steep ends stay as sharp as flat tops.
@@ -567,6 +637,9 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
     let body = mix(vec3f(1.0), SKY, (0.15 + 0.6 * smoothstep(0.4, 1.0, down)) * tall);
     var color = mix(body, surface, 1.0 - smoothstep(0.0, clamp(0.35 * h, 0.5, 2.0), depth));
     color *= 1.0 - 0.1 * tall * (1.0 - smoothstep(0.0, clamp(0.3 * h, 0.5, 2.5), base - in.world.y));
+
+    color = mix(color, vec3f(0.38, 0.54, 0.76), trace.y);
+    color = mix(color, vec3f(1.0), trace.z);
 
     let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, -into)) * over_base * present;
     let below = in.world.y - base;

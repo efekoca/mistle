@@ -1,13 +1,17 @@
 //! macOS system layer. The only crate allowed to call AppKit/CoreGraphics via `objc2`.
 
+mod ambient;
 mod ax;
 mod control;
 mod dock;
+mod games;
 mod hit;
 mod ipc;
+mod login;
 mod menu;
 mod overlay;
 mod pause;
+mod power;
 mod render;
 mod snow;
 pub mod stats;
@@ -24,6 +28,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
+use dispatch2::DispatchQueue;
 use effects_core::screens::{Area, Placement, Slot, unchanged};
 use effects_core::{DENSITIES, Settings, WINDS};
 use effects_render::Snow;
@@ -34,18 +39,17 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy,
     NSApplicationDidChangeScreenParametersNotification, NSScreen, NSWorkspace,
     NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::{CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayVendorNumber};
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSNumber, NSObjectProtocol, ns_string,
+    NSNotification, NSNotificationCenter, NSNotificationName, NSNumber, NSObjectProtocol, ns_string,
 };
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
-use objc2_quartz_core::CAFrameRateRange;
 use windows::Windows;
 
 pub struct Options {
-    pub fps: f32,
     /// What to start with; command-line choices may differ from the saved file.
     pub settings: Settings,
     /// Where changes are saved, with the socket Home reaches the agent at beside it; `None` saves
@@ -59,6 +63,37 @@ pub fn settings_path() -> PathBuf {
     PathBuf::from(home).join("Library/Application Support/Mistle/settings.json")
 }
 
+struct Observers {
+    center: Retained<NSNotificationCenter>,
+    tokens: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+}
+
+impl Drop for Observers {
+    fn drop(&mut self) {
+        for token in &self.tokens {
+            unsafe { self.center.removeObserver(token.as_ref()) };
+        }
+    }
+}
+
+fn observe(
+    center: Retained<NSNotificationCenter>,
+    names: &[&NSNotificationName],
+    refresh: fn(),
+) -> Observers {
+    // Process notifications can arrive on a background thread.
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+        DispatchQueue::main().exec_async(refresh);
+    });
+    let tokens = names
+        .iter()
+        .map(|name| unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+        })
+        .collect();
+    Observers { center, tokens }
+}
+
 /// Keeps `render::REDUCE_MOTION` in step with the system setting.
 fn follow_reduce_motion() -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
     let workspace = NSWorkspace::sharedWorkspace();
@@ -66,6 +101,7 @@ fn follow_reduce_motion() -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
         let reduce = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
         if render::REDUCE_MOTION.swap(reduce, Relaxed) != reduce {
             stats::event(format!("reduce motion: {reduce}"));
+            DispatchQueue::main().exec_async(pause::refresh_motion);
         }
     };
     read();
@@ -90,7 +126,10 @@ pub fn run(options: Options) {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let settings = options.settings;
-    control::install(settings.clone(), options.path.clone());
+    if let Err(error) = control::install(settings.clone(), options.path.clone()) {
+        eprintln!("Cannot start Mistle: {error}");
+        return;
+    }
     dock::support(mtm, settings.dock_support, false);
     hit::load(options.path.clone());
     hit::install(mtm);
@@ -101,11 +140,11 @@ pub fn run(options: Options) {
     let queue = device.newCommandQueue().expect("command queue");
     let windows = Windows::default();
     let (name, density) = DENSITIES[settings.density()];
-    stats::SETUP.lock().unwrap().push(format!(
+    stats::setup(format!(
         "snow: {name} ({} flakes) · wind {} · {} fps · dock support {}",
         density.flakes,
         WINDS[settings.wind()].0,
-        options.fps,
+        settings.fps(),
         if !settings.dock_support {
             "off"
         } else if ax::ON.load(Relaxed) {
@@ -118,7 +157,6 @@ pub fn run(options: Options) {
         device,
         queue,
         windows: windows.clone(),
-        fps: options.fps,
     };
     let overlays = build(mtm, &rig, &[]);
     let _docks = dock::follow(mtm, overlays.docks);
@@ -131,10 +169,22 @@ pub fn run(options: Options) {
         settings.paused,
         &settings.screens_off,
     );
+    let _power = power::follow();
+    let _games = games::follow();
     windows::set_areas(0, overlays.areas);
-    windows::poll(windows, pause::report());
+    // The first window poll can resume the screens, so apply the thermal limit first.
+    power::refresh(move |state| {
+        stats::setup(power::describe(state));
+        windows::poll(windows, pause::report());
+    });
     let _presses = windows::follow_presses(mtm);
     let _screens = follow_screens(mtm, rig);
+    let _spaces = observe(
+        NSWorkspace::sharedWorkspace().notificationCenter(),
+        &[unsafe { NSWorkspaceActiveSpaceDidChangeNotification }],
+        control::desktop_changed,
+    );
+    control::desktop_changed();
     control::tour_once();
     app.run();
 }
@@ -144,7 +194,6 @@ struct Rig {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     windows: Windows,
-    fps: f32,
 }
 
 /// Every screen's overlay, in the order of `NSScreen::screens`.
@@ -187,20 +236,28 @@ fn arrangement(mtm: MainThreadMarker) -> Vec<Placement> {
         .collect()
 }
 
-/// Each screen in window list coordinates, with its menu bar.
+/// Each screen in window list coordinates, with its menu bar. Keep trees below
+/// the camera housing even when the user hides the menu bar.
 fn areas(mtm: MainThreadMarker) -> Vec<Area> {
     let screens = NSScreen::screens(mtm);
     let main_height = screens.firstObject().map_or(0.0, |s| s.frame().size.height);
-    screens
+    let (areas, insets) = screens
         .iter()
-        .map(|screen| windows::area(screen.frame(), screen.visibleFrame(), main_height))
-        .collect()
+        .map(|screen| {
+            let area = windows::area(screen.frame(), screen.visibleFrame(), main_height);
+            let top = area.menu_bar.max(screen.safeAreaInsets().top);
+            (area, (screen_key(&screen), top))
+        })
+        .unzip();
+    hit::set_top_insets(insets);
+    areas
 }
 
 /// Builds an overlay, paused until the first poll, for every screen not in `kept`, which says
 /// which old screen each one is unchanged from.
 fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
-    let fps = rig.fps;
+    let fps = control::FPS.load(Relaxed) as f32;
+    let power_scale = f32::from_bits(render::POWER_SCALE.load(Relaxed));
     let density = control::DENSITY.load(Relaxed);
     let wind = control::WIND.load(Relaxed);
     let areas = areas(mtm);
@@ -226,11 +283,12 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             fps,
         );
         snow.set_wind(WINDS[wind].1);
+        snow.set_power_scale(power_scale);
         let scene = snow::Scene::new(&rig.device, &rig.queue, snow.params());
         // Measured: about the middle of the refresh interval, clear of the compositor's start.
         let refresh = screen.maximumFramesPerSecond();
         let phase = if refresh >= 100 { 0.003 } else { 0.007 };
-        stats::SETUP.lock().unwrap().push(format!(
+        stats::setup(format!(
             "screen {}x{} pt @{scale}x · max {refresh} fps · commit phase +{} ms",
             frame.size.width,
             frame.size.height,
@@ -246,29 +304,30 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             key: key.clone(),
             hover: Cell::new(None),
             target,
+            ambient: RefCell::default(),
             scene,
             snow: RefCell::new(snow),
+            plow: RefCell::default(),
             density: Cell::new(density),
             wind: Cell::new(wind),
             reduce_motion: Cell::new(false),
+            power_scale: Cell::new(power_scale),
             windows: rig.windows.clone(),
+            local: RefCell::default(),
             dock,
             frame: Cell::new(area.frame),
             phase,
-            interval: 1.0 / fps as f64,
+            interval: Cell::new(1.0 / f64::from(fps)),
             last_commit: Cell::new(0.0),
             paused: gate.clone(),
         });
         let link = unsafe { screen.displayLinkWithTarget_selector(&ticker, sel!(tick:)) };
-        link.setPreferredFrameRateRange(CAFrameRateRange {
-            minimum: fps,
-            maximum: fps,
-            preferred: fps,
-        });
+        link.setPreferredFrameRateRange(render::frame_rate(fps));
         paused.push(Slot::New(pause::Screen::new(
             key,
             panel,
             overlay::sentinel(mtm, frame),
+            ambient::Motion::new(rig.device.clone()),
             link.clone(),
             gate,
         )));

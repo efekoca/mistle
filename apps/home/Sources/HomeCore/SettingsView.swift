@@ -2,6 +2,7 @@
 // window and the menu bar always agree.
 
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 public struct SettingsView: View {
@@ -17,16 +18,35 @@ public struct SettingsView: View {
         Group {
             if let state = agent.state {
                 Form {
+                    if let problem = agent.problem {
+                        Section {
+                            Text(problem)
+                                .font(.callout)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     SnowSection(state: state, send: agent.send)
                     ScreensSection(state: state, send: agent.send)
                     WindowsSection(state: state, send: agent.send)
                     DockSection(state: state, send: agent.send)
+                    if let tree = state.tree {
+                        TreeSection(tree: tree, treeSize: state.treeSize, paused: state.paused, send: agent.send)
+                    }
+                    SnowplowSection(state: state, send: agent.send)
                     WallpaperSection(state: state, send: agent.send)
+                    GeneralSection(state: state, send: agent.send)
                     Section {
                         Button("Take the Tour Again", action: openTour)
                     }
                 }
                 .formStyle(.grouped)
+            } else if let version = agent.incompatibleVersion {
+                ContentUnavailableView {
+                    Label("Mistle Version Mismatch", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("The running agent uses protocol v\(version). Home needs v\(protocolVersion). Quit Mistle from the menu bar and reopen it from the same app bundle as Home.")
+                }
             } else {
                 NotRunning()
             }
@@ -53,8 +73,19 @@ struct SnowSection: View {
     let state: AgentState
     let send: (Command) -> Void
 
+    private var note: String? {
+        var parts: [String] = []
+        if state.fps == 60 {
+            parts.append("60 fps uses more battery.")
+        }
+        if state.powerSaving {
+            parts.append("Power saver is active: snowfall is reduced on battery, Low Power Mode, or high temperature.")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
     var body: some View {
-        Section("Snow") {
+        Section {
             LabeledContent("Status", value: state.status)
             Toggle(
                 "Snow Falls",
@@ -71,6 +102,64 @@ struct SnowSection: View {
                 selection: Binding(get: { state.wind }, set: { send(.setWind($0)) })
             ) {
                 ForEach(state.winds, id: \.self) { Text($0) }
+            }
+            Picker(
+                "Frame Rate",
+                selection: Binding(get: { state.fps }, set: { send(.setFps($0)) })
+            ) {
+                ForEach(state.frameRates, id: \.self) { rate in
+                    Text("\(rate) fps").tag(rate)
+                }
+            }
+            .accessibilityHint("Sets how often snow updates each second.")
+        } header: {
+            Text("Snow")
+        } footer: {
+            if let note { Note(note) }
+        }
+    }
+}
+
+struct SnowplowControls {
+    let automatic: Bool
+    let status: String?
+
+    init?(_ state: AgentState) {
+        guard let automatic = state.snowplowAuto, let running = state.snowplowRunning else { return nil }
+        self.automatic = automatic
+        if state.paused {
+            status = "Resume snowfall to run the snowplow."
+        } else if state.snowplowAvailable == false {
+            status = "Waiting for snow on an active display."
+        } else {
+            status = running ? "Running…" : nil
+        }
+    }
+
+    var runHint: String { status ?? "Pushes settled snow on each enabled screen." }
+}
+
+struct SnowplowSection: View {
+    let state: AgentState
+    let send: (Command) -> Void
+
+    var body: some View {
+        if let controls = SnowplowControls(state) {
+            Section {
+                HStack {
+                    Button("Run Snowplow") { send(.runSnowplow) }
+                        .disabled(controls.status != nil)
+                        .accessibilityHint(controls.runHint)
+                    if let status = controls.status { Note(status) }
+                }
+                Toggle("Run Automatically", isOn: Binding(
+                    get: { controls.automatic }, set: { send(.setSnowplowAuto($0)) }))
+                    .accessibilityLabel("Run Snowplow Automatically")
+                    .accessibilityHint("Runs every 12 minutes of snowfall unless Reduce Motion or power saving is on.")
+            } header: {
+                Text("Snowplow")
+            } footer: {
+                Note("The plow clears the top of the Dock or the bottom of the screen. It runs automatically every 12 minutes of snowfall when enabled. Reduce Motion and power saving pause automatic runs.")
             }
         }
     }
@@ -143,24 +232,29 @@ struct DockSection: View {
     }
 }
 
-struct WallpaperSection: View {
+struct GeneralSection: View {
     let state: AgentState
     let send: (Command) -> Void
 
     var body: some View {
         Section {
             Toggle(
-                "Winter Wallpaper",
-                isOn: Binding(get: { state.wallpaper }, set: { send(.setWallpaper($0)) }))
-            .disabled(!state.wallpaperAvailable)
-            .accessibilityHint("Puts the winter wallpaper on every screen.")
+                "Launch at Login",
+                isOn: Binding(get: { state.launchAtLogin }, set: { send(.setLaunchAtLogin($0)) }))
+            .disabled(!state.launchAtLoginAvailable || state.launchAtLoginRequiresApproval == true)
+            .accessibilityHint("Starts Mistle automatically when you sign in.")
         } header: {
-            Text("Wallpaper")
+            Text("General")
         } footer: {
-            Note(
-                state.wallpaperAvailable
-                    ? "Changes with the time of day. Turning it off puts back the pictures your screens showed before. macOS changes only the current desktop."
-                    : "This build has no wallpapers yet.")
+            if state.launchAtLoginRequiresApproval == true {
+                Note("macOS needs your approval. Turn on Mistle in System Settings under Login Items.")
+                Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+            } else {
+                Note(
+                    state.launchAtLoginAvailable
+                        ? "Starts Mistle automatically when you sign in to macOS."
+                        : "Available when Mistle runs from its app bundle.")
+            }
         }
     }
 }

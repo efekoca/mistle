@@ -1,0 +1,390 @@
+import AppKit
+import SwiftUI
+
+/// Browsing is local to the sheet. Saving a level and applying a scene are explicit actions.
+struct WallpaperPreview: View {
+    let state: AgentState
+    let send: (Command) -> Void
+    let thumbnail: (WinterScene, PreviewTime) -> CGImage?
+    @State var scene: WinterScene
+    @State var time: PreviewTime
+    var width: CGFloat? = nil
+    @State private var screenSize = previewSize(on: NSScreen.main)
+    @State private var zoom = ArtworkZoom()
+    @Environment(\.dismiss) private var dismiss
+
+    private static func previewSize(on screen: NSScreen?) -> CGSize {
+        let fallback = CGSize(width: 1280, height: 800)
+        return previewSize(frame: screen?.frame.size ?? fallback, visible: screen?.visibleFrame.size ?? fallback)
+    }
+
+    static func previewSize(frame: CGSize, visible: CGSize) -> CGSize {
+        let aspect = frame.width / frame.height
+        let width = floor(min(1280, visible.width - 80, (visible.height - 156) * aspect))
+        return CGSize(width: width, height: width / aspect)
+    }
+
+    private var size: CGSize {
+        guard let width else { return screenSize }
+        return CGSize(width: width, height: width * screenSize.height / screenSize.width)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ArtworkCanvas(
+                scene: scene, time: time, size: size, state: state, send: send,
+                zoom: $zoom, image: thumbnail(scene, time)
+            )
+            .transition(.identity)
+            .id(scene.id + time.rawValue)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    navigation.frame(width: 214, alignment: .leading)
+                    Spacer(minLength: 0)
+                    lighting
+                    magnification
+                    Spacer(minLength: 0)
+                    actions.frame(width: 214, alignment: .trailing)
+                }
+                VStack(spacing: 12) {
+                    HStack {
+                        navigation
+                        Spacer()
+                        actions
+                    }
+                    HStack {
+                        lighting
+                        Spacer()
+                        magnification
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+        }
+        .frame(width: size.width)
+        .background(.background)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
+    }
+
+    private var navigation: some View {
+        HStack(spacing: 10) {
+            ControlGroup {
+                Button("Previous Scene", systemImage: "chevron.left") { move(-1) }
+                    .keyboardShortcut(.leftArrow, modifiers: [])
+                    .help("Previous scene (←)")
+                Button("Next Scene", systemImage: "chevron.right") { move(1) }
+                    .keyboardShortcut(.rightArrow, modifiers: [])
+                    .help("Next scene (→)")
+            }
+            .labelStyle(.iconOnly)
+            .frame(width: 80)
+            .disabled(state.winterScenes.count < 2)
+            Text(scene.title).font(.headline).fixedSize().accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var lighting: some View {
+        Picker("Preview", selection: $time) {
+            Text("Day").tag(PreviewTime.day)
+            Text("Night").tag(PreviewTime.night)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .frame(width: 144)
+    }
+
+    private var magnification: some View {
+        ControlGroup {
+            Button("Zoom Out", systemImage: "minus.magnifyingglass") {
+                zoom.scale(to: zoom.factor - 0.5, in: size)
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            .disabled(zoom.factor <= 1)
+            .help("Zoom out")
+            Button {
+                zoom = ArtworkZoom()
+            } label: {
+                Text(zoom.factor == 1 ? "Fit" : "\(Int((zoom.factor * 100).rounded()))%")
+                    .monospacedDigit().frame(width: 44)
+            }
+            .keyboardShortcut("0", modifiers: .command)
+            .accessibilityLabel("Fit to Window")
+            .accessibilityValue(Double(zoom.factor).formatted(.percent.precision(.fractionLength(0))))
+            .help("Fit to window")
+            Button("Zoom In", systemImage: "plus.magnifyingglass") {
+                zoom.scale(to: zoom.factor + 0.5, in: size)
+            }
+            .keyboardShortcut("=", modifiers: .command)
+            .disabled(zoom.factor >= ArtworkZoom.limit)
+            .help("Zoom in")
+        }
+        .labelStyle(.iconOnly)
+        .frame(width: 154)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 12) {
+            if scene.id == state.wallpaperScene {
+                Label("Selected", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+            } else if let command = state.selectScene(scene) {
+                Button(state.wallpaper ? "Apply Scene" : "Select Scene") {
+                    send(command)
+                    dismiss()
+                }
+            }
+            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private func move(_ step: Int) {
+        let scenes = state.winterScenes
+        guard scenes.count > 1, let i = scenes.firstIndex(of: scene) else { return }
+        scene = scenes[(i + step + scenes.count) % scenes.count]
+        zoom = ArtworkZoom()
+    }
+}
+
+/// Scale around the detail under the pointer and keep all four edges covered.
+struct ArtworkZoom: Equatable {
+    static let limit: CGFloat = 3
+    private(set) var factor: CGFloat = 1
+    private(set) var offset = CGSize.zero
+
+    mutating func scale(to value: CGFloat, at anchor: UnitPoint = .center, in size: CGSize) {
+        let next = min(Self.limit, max(1, value))
+        let ratio = next / factor
+        factor = next
+        pan(by: CGSize(
+            width: (ratio - 1) * (offset.width - (anchor.x - 0.5) * size.width),
+            height: (ratio - 1) * (offset.height - (anchor.y - 0.5) * size.height)
+        ), in: size)
+    }
+
+    mutating func pan(by delta: CGSize, in size: CGSize) {
+        func clamp(_ value: CGFloat, _ length: CGFloat) -> CGFloat {
+            let edge = length * (factor - 1) / 2
+            return min(edge, max(-edge, value))
+        }
+        offset.width = clamp(offset.width + delta.width, size.width)
+        offset.height = clamp(offset.height + delta.height, size.height)
+    }
+}
+
+/// The canvas identity scopes playback and trials to one scene and lighting choice.
+struct PreviewMotion {
+    var override: Bool?
+    private var trial: MotionLevel?
+    private var trialDetails: Bool?
+
+    func level(saved: MotionLevel?) -> MotionLevel {
+        // Boolean-only agents used the original, gentle animation.
+        guard let saved else { return .gentle }
+        return trial ?? saved
+    }
+
+    mutating func tryLevel(_ level: MotionLevel) {
+        trial = level
+        override = true
+    }
+
+    func details(saved: Bool?) -> Bool? {
+        saved.map { trialDetails ?? $0 }
+    }
+
+    mutating func tryDetails(_ on: Bool) {
+        trialDetails = on
+        override = true
+    }
+
+    func saveLevel(for scene: WinterScene, in state: AgentState) -> Command? {
+        guard let trial, scene == state.selectedScene else { return nil }
+        return state.selectMotionLevel(trial)
+    }
+
+    func playback(
+        scene: WinterScene, time: PreviewTime, imageSize: CGSize,
+        state: AgentState, reduceMotion: Bool, available: @autoclosure () -> Bool
+    ) -> Bool? {
+        // Bundled JPEG fallbacks are 1600 × 900 and thumbnails are at most 480 px.
+        let framed = (imageSize.width == 3840 && (imageSize.height == 2160 || imageSize.height == 2400))
+            || imageSize == CGSize(width: 5120, height: 2160)
+        guard time == .night, let wallpaperMotion = state.sceneMotion(for: scene),
+            !reduceMotion, framed, available()
+        else { return nil }
+        return override ?? wallpaperMotion
+    }
+}
+
+private struct ArtworkCanvas: View {
+    let scene: WinterScene
+    let time: PreviewTime
+    let size: CGSize
+    let state: AgentState
+    let send: (Command) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion = PreviewMotion()
+    @Binding var zoom: ArtworkZoom
+    @State private var initial: ArtworkZoom?
+    @State var image: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        let imageSize = image.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+        let playing = motion.playback(
+            scene: scene, time: time, imageSize: imageSize, state: state,
+            reduceMotion: reduceMotion, available: AuroraPreview.available
+        )
+        ZStack {
+            if failed {
+                ContentUnavailableView("Preview Unavailable", systemImage: "photo")
+            } else if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable().interpolation(.high).scaledToFill()
+                    .frame(width: size.width * zoom.factor, height: size.height * zoom.factor)
+                    .offset(zoom.offset)
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .background(.black)
+        .overlay {
+            if playing == true {
+                AuroraPreview(
+                    imageSize: imageSize, viewport: size, zoom: zoom,
+                    level: motion.level(saved: state.wallpaperMotionLevel), scene: scene,
+                    wind: state.wind, details: motion.details(saved: state.wallpaperMotionDetails) ?? false
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .clipped()
+        .contentShape(Rectangle())
+        .gesture(MagnifyGesture().onChanged { value in
+            if initial == nil { initial = zoom }
+            var next = initial ?? zoom
+            next.scale(to: next.factor * value.magnification, at: value.startAnchor, in: size)
+            zoom = next
+        }.onEnded { _ in initial = nil })
+        .gesture(DragGesture().onChanged { value in
+            if initial == nil { initial = zoom }
+            var next = initial ?? zoom
+            next.pan(by: value.translation, in: size)
+            zoom = next
+        }.onEnded { _ in initial = nil })
+        .onTapGesture(count: 2) { point in
+            let anchor = UnitPoint(x: point.x / size.width, y: point.y / size.height)
+            zoom.scale(to: zoom.factor > 1 ? 1 : 2, at: anchor, in: size)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isImage)
+        .accessibilityLabel(failed ? "Preview unavailable" : "\(scene.title), \(time.rawValue) preview")
+        .help("Double-click to zoom. Drag to move around.")
+        .overlay(alignment: .bottomTrailing) {
+            if let playing {
+                PreviewMotionControls(scene: scene, state: state, playing: playing, motion: $motion, send: send)
+                    .padding(14)
+            }
+        }
+        .task {
+            let loaded = await WallpaperArtwork.load(scene, time: time, aspect: size.width / size.height)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            failed = loaded == nil
+        }
+    }
+}
+
+struct PreviewMotionControls: View {
+    let scene: WinterScene
+    let state: AgentState
+    let playing: Bool
+    @Binding var motion: PreviewMotion
+    let send: (Command) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                saveLevel
+                levelPicker
+                buttons
+            }
+            VStack(alignment: .trailing, spacing: 6) {
+                levelPicker
+                HStack(spacing: 8) {
+                    saveLevel
+                    buttons
+                }
+            }
+        }
+        .padding(6)
+        .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    @ViewBuilder private var saveLevel: some View {
+        if let command = motion.saveLevel(for: scene, in: state) {
+            let hint = "Use \(motion.level(saved: state.wallpaperMotionLevel).title) for all supported scenes."
+            Button("Save Level") { send(command) }
+                .buttonStyle(.borderedProminent)
+                .accessibilityHint(hint)
+                .help(hint)
+        }
+    }
+
+    @ViewBuilder private var levelPicker: some View {
+        if let saved = state.wallpaperMotionLevel {
+            Picker("\(scene.title) Preview Motion Level", selection: Binding(
+                get: { motion.level(saved: saved) },
+                set: { motion.tryLevel($0) }
+            )) {
+                ForEach(MotionLevel.allCases, id: \.self) { level in
+                    Text(level.title).tag(level)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .accessibilityHint("Changes only this preview.")
+            .help("Try a motion level without changing the desktop.")
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if let details = motion.details(saved: state.wallpaperMotionDetails) {
+            let showing = playing && details
+            let title = showing ? "Hide Extra Details in Preview" : "Show Extra Details in Preview"
+            Button {
+                motion.tryDetails(!showing)
+            } label: {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(showing ? .black : .white)
+                    .frame(width: 28, height: 28)
+                    .background(showing ? .white : .clear, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(title))
+            .accessibilityHint("Changes only this preview. \(scene.detailsDescription)")
+            .help(title)
+        }
+        let title = playing ? "Stop \(scene.title) Preview" : "Play \(scene.title) Preview"
+        Button {
+            motion.override = !playing
+        } label: {
+            Image(systemName: playing ? "stop.fill" : "play.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("p", modifiers: [.command, .shift])
+        .accessibilityLabel(Text(title))
+        .accessibilityHint("Changes only this preview.")
+        .help("\(title) (⇧⌘P)")
+    }
+}

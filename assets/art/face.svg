@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <!-- Core colours only. Pitch both carrot cuts 16 degrees about the root (1, 2.5).
+       Eyes and buttons share the same 5 pt cell. -->
+  <defs>
+    <linearGradient id="nose-ridge" x1=".08" y1="0" x2=".76" y2=".96">
+      <stop stop-color="#FFE49A"/>
+      <stop offset=".48" stop-color="#FFE49A"/>
+      <stop offset="1" stop-color="#E49A5A"/>
+    </linearGradient>
+    <linearGradient id="nose-ring" x1="0" y1=".22" x2=".83" y2=".52">
+      <stop stop-color="#E49A5A"/>
+      <stop offset=".34" stop-color="#FFE49A"/>
+      <stop offset="1" stop-color="#E49A5A"/>
+    </linearGradient>
+    <linearGradient id="nose-underside" gradientUnits="userSpaceOnUse" x1="1" y1="4" x2="10" y2="3">
+      <stop stop-color="#925038"/>
+      <stop offset=".36" stop-color="#925038" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#925038" stop-opacity=".18"/>
+    </linearGradient>
+    <linearGradient id="nose-root" x1="0" y1=".75" x2="1" y2=".33">
+      <stop stop-color="#073749" stop-opacity=".33"/>
+      <stop offset="1" stop-color="#073749" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="coal-cleft" x1=".21" y1=".08" x2=".67" y2=".9">
+      <stop stop-color="#507392"/>
+      <stop offset=".65" stop-color="#073749"/>
+      <stop offset="1" stop-color="#081F38"/>
+    </linearGradient>
+    <linearGradient id="coal-return" x1=".42" y1=".25" x2=".76" y2="1">
+      <stop stop-color="#081F38"/>
+      <stop offset="1" stop-color="#507392"/>
+    </linearGradient>
+  </defs>
+
+  <symbol id="nose-carrot" viewBox="0 0 12 5">
+    <path fill="#E49A5A" d="M0 1.5L1 0H3L5 .5H6.5L8 1L12 2L9 3L6 4.5L3 5H1.5L0 4Z"/>
+    <path fill="url(#nose-ridge)" d="M0 1.5L1 0H3L1.5 2Z"/>
+    <path fill="url(#nose-ring)" d="M3 0L5 .5L3.5 2.5Z M6.5 .5L8 1L6 2.5Z"/>
+    <path fill="url(#nose-underside)" d="M0 4L2 3.5L6 3L12 2L9 3L6 4.5L3 5H1.5Z"/>
+    <path fill="url(#nose-root)" d="M0 1.5L1.5 2L2 3.5L0 4Z"/>
+  </symbol>
+  <symbol id="coal-1" viewBox="0 0 5 5">
+    <path fill="#081F38" d="M0 1.5L1.5 0H3.5L5 1.5V3.5L3.5 5H1.5L0 4Z"/>
+    <path fill="#507392" d="M1.5 0H3.5L2 2Z"/>
+    <path fill="#ADCADF" opacity=".86" d="M0 1.5L1.5 0L2 2Z"/>
+    <path fill="url(#coal-cleft)" d="M0 1.5L2 2L1.5 5L0 4Z"/>
+    <path fill="#073749" d="M2 2L3.5 0L5 1.5Z"/>
+    <path fill="url(#coal-return)" d="M1.5 5L3 3.5H5L3.5 5Z"/>
+  </symbol>
+  <symbol id="coal-2" viewBox="0 0 5 5">
+    <path fill="#081F38" d="M0 2L1 .5L3 0L5 1.5V4L3 5L1 4.5Z"/>
+    <path fill="#507392" d="M0 2L1 .5L2 2Z"/>
+    <path fill="#ADCADF" opacity=".86" d="M1 .5L3 0L2 2Z"/>
+    <path fill="url(#coal-cleft)" d="M0 2H2L1 4.5Z M2 2L3 0L5 1.5Z"/>
+    <path fill="#073749" d="M1 4.5L2 2L3 5Z"/>
+    <path fill="url(#coal-return)" d="M3 5L5 1.5V4Z"/>
+  </symbol>
+  <symbol id="coal-3" viewBox="0 0 5 5">
+    <path fill="#081F38" d="M0 1L2 0L4 .5L5 2L4.5 4.5L2.5 5L.5 4Z"/>
+    <path fill="#507392" d="M2 0L4 .5L2 2Z"/>
+    <path fill="#ADCADF" opacity=".86" d="M0 1L2 0V2Z"/>
+    <path fill="url(#coal-cleft)" d="M0 1L2 2L.5 4Z"/>
+    <path fill="#073749" d="M2 2L4 .5L5 2Z M.5 4L2 2L2.5 5Z"/>
+    <path fill="url(#coal-return)" d="M2.5 5L5 2L4.5 4.5Z"/>
+  </symbol>
+
+  <!-- Below 14 pt keep the silhouettes, one sunlit plane and one turned plane. -->
+  <symbol id="nose-carrot-small" viewBox="0 0 12 5">
+    <path fill="#E49A5A" d="M0 1.5L1 0H3L6.5 .5L12 2L9 3L6 4.5L3 5H1.5L0 4Z"/>
+    <path fill="url(#nose-underside)" d="M0 4L2 3.5L6 3L12 2L9 3L6 4.5L3 5H1.5Z"/>
+  </symbol>
+  <symbol id="coal-small" viewBox="0 0 5 5">
+    <path fill="#081F38" d="M0 1.5L1.5 0H3.5L5 1.5V3.5L3.5 5H1.5L0 3.5Z"/>
+    <path fill="#507392" d="M0 1.5L1.5 0H3.5L0 3.5Z"/>
+  </symbol>
+</svg>

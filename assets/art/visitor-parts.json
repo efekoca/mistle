@@ -1,0 +1,402 @@
+{
+  "file": "visitor.svg",
+  "units": "pt",
+  "nominalSize": [88, 64],
+  "viewBox": [-4, -4, 88, 68],
+  "anchor": [40, 64],
+  "direction": "Right only, travelling left to right. Never mirror. The light stays at the upper left.",
+  "mirror": false,
+  "coordinates": {
+    "origin": "Rest frame, +x right, +y down. The top 4 pt are headroom. Standing height is 64 pt.",
+    "anchor": "Ground midway between the standing sole centres. Subtract the anchor after posing to draw at the ground position.",
+    "viewBox": "[x, y, width, height] in rest coordinates. Place each use at (x, y) with the given dimensions.",
+    "pivot": "Pivots, sole endpoints and contact points are local to the unposed SVG frame. Subtract the tile origin only for raster coordinates.",
+    "hip": "Both thighs share (38.5,33.5). Links measure 11 and 15 pt. The sole centre is (1.5,5.5) from the ankle. Apply stand angles even at rest.",
+    "transform": "Column vectors. Root = translate(dx,dy). Each part M = M_parent * translate(pivot) * rotate(angle) * translate(-pivot). Angles in degrees, clockwise positive, relative to parent.",
+    "socket": "Each socket names the pivot supplied by the child. There is no additional transform. The hip branches from root to keep both soles planted during breath.",
+    "paintOrder": "Zero-based, back to front, independent of hierarchy. Composite ground snow last."
+  },
+  "assembly": {
+    "viewBox": [-4, -4, 88, 68],
+    "offset": [-44, -68],
+    "stand": "vis-pose-stand",
+    "walk": ["vis-pose-1", "vis-pose-2", "vis-pose-3", "vis-pose-4", "vis-pose-5", "vis-pose-6", "vis-pose-7", "vis-pose-8"],
+    "snowStand": "vis-snow-stand",
+    "snowWalk": ["vis-snow-1", "vis-snow-2", "vis-snow-3", "vis-snow-4", "vis-snow-5", "vis-snow-6", "vis-snow-7", "vis-snow-8"],
+    "pose": "Index walk arrays by phase, starting at zero. Dry checks use the on lens. Add corresponding snow only in winter. Animate individual parts for other states and in-betweens.",
+    "sweptBounds": [-41, -67, 86, 68],
+    "boundsNote": "Conservative [minX,minY,width,height] relative to the anchor, including snow, glow, idle and subpixel sole travel. Excludes horizontal world travel. Checking poses crop at the ground."
+  },
+  "paint": {
+    "applyTo": ["vis-cloak", "vis-arm-near", "vis-arm-far", "vis-hat", "vis-scarf", "vis-scarf-tail", "vis-pose-stand", "vis-pose-1", "vis-pose-2", "vis-pose-3", "vis-pose-4", "vis-pose-5", "vis-pose-6", "vis-pose-7", "vis-pose-8"],
+    "requiredOnEachUse": ["color", "fill"],
+    "color": "Cloth via currentColor on hat, both sleeves, cloak and scarf tail stripe.",
+    "fill": "Inherited trim on scarf, tail, hat band, cuffs and hem binding.",
+    "winter": {"color": "themes.winter.sapphire", "fill": "themes.winter.mint"},
+    "swaps": {
+      "rain": {"color": "themes.rain.lagoon", "fill": "core.silver"},
+      "blossom": {"color": "themes.blossom.lilac", "fill": "themes.blossom.petal"}
+    },
+    "resolved": {
+      "winter": {"color": "#5479FA", "fill": "#79F4CE"},
+      "rain": {"color": "#008E98", "fill": "#ADCADF"},
+      "blossom": {"color": "#895BD1", "fill": "#F7BBE0"}
+    },
+    "tokens": {
+      "lagoon": {"hex": "#008E98", "role": "Rain cloth", "class": "theme", "theme": "rain"},
+      "lilac": {"hex": "#895BD1", "role": "Cherry blossom cloth", "class": "theme", "theme": "blossom"},
+      "petal": {"hex": "#F7BBE0", "role": "Cherry blossom trim", "class": "theme", "theme": "blossom"}
+    },
+    "note": "Resolve both tokens before use. Omitted paints default to black. The lantern glow overlays the far sleeve end, but the cloth paint itself carries no illumination."
+  },
+  "sockets": {
+    "hip": ["thighNear", "thighFar"],
+    "shoulderNear": ["armNear"],
+    "shoulderFar": ["armFar"],
+    "neck": ["head"]
+  },
+  "paintOrder": ["scarfTail", "armFar", "light", "lantern", "hand", "thighFar", "shinFar", "bootFar", "thighNear", "shinNear", "bootNear", "torso", "cloak", "armNear", "head", "hat", "snow", "glint", "scarf"],
+  "parts": {
+    "torso": {
+      "symbol": "vis-torso",
+      "viewBox": [29, 25, 21, 20],
+      "parent": "root",
+      "pivot": [38.5, 33.5],
+      "paintOrder": 11,
+      "paintClass": "core"
+    },
+    "cloak": {
+      "symbol": "vis-cloak",
+      "viewBox": [15, 27, 40, 23],
+      "parent": "torso",
+      "pivot": [40, 31],
+      "paintOrder": 12,
+      "paintClass": "theme"
+    },
+    "thighNear": {
+      "symbol": "vis-thigh-near",
+      "viewBox": [35, 31, 7, 15],
+      "parent": "root",
+      "pivot": [38.5, 33.5],
+      "paintOrder": 8,
+      "paintClass": "core",
+      "socket": "hip"
+    },
+    "shinNear": {
+      "symbol": "vis-shin-near",
+      "viewBox": [35, 41, 7, 20],
+      "parent": "thighNear",
+      "pivot": [38.5, 44.5],
+      "paintOrder": 9,
+      "paintClass": "core"
+    },
+    "bootNear": {
+      "symbol": "vis-boot-near",
+      "viewBox": [34, 54, 13, 11],
+      "parent": "shinNear",
+      "pivot": [38.5, 59.5],
+      "paintOrder": 10,
+      "paintClass": "core",
+      "contactPoint": [40, 65],
+      "sole": [[35.5, 65], [44.5, 65]]
+    },
+    "armNear": {
+      "symbol": "vis-arm-near",
+      "viewBox": [28, 30, 13, 20],
+      "parent": "torso",
+      "pivot": [34, 34],
+      "paintOrder": 13,
+      "paintClass": "theme",
+      "socket": "shoulderNear"
+    },
+    "thighFar": {
+      "symbol": "vis-thigh-far",
+      "viewBox": [35, 31, 7, 15],
+      "parent": "root",
+      "pivot": [38.5, 33.5],
+      "paintOrder": 5,
+      "paintClass": "core",
+      "socket": "hip"
+    },
+    "shinFar": {
+      "symbol": "vis-shin-far",
+      "viewBox": [35, 41, 7, 20],
+      "parent": "thighFar",
+      "pivot": [38.5, 44.5],
+      "paintOrder": 6,
+      "paintClass": "core"
+    },
+    "bootFar": {
+      "symbol": "vis-boot-far",
+      "viewBox": [34, 54, 13, 11],
+      "parent": "shinFar",
+      "pivot": [38.5, 59.5],
+      "paintOrder": 7,
+      "paintClass": "core",
+      "contactPoint": [40, 65],
+      "sole": [[35.5, 65], [44.5, 65]]
+    },
+    "armFar": {
+      "symbol": "vis-arm-far",
+      "viewBox": [43, 30, 24, 13],
+      "parent": "torso",
+      "pivot": [49, 35],
+      "paintOrder": 1,
+      "paintClass": "theme",
+      "socket": "shoulderFar"
+    },
+    "lantern": {
+      "symbol": "vis-lantern",
+      "viewBox": [62, 33, 16, 22],
+      "parent": "armFar",
+      "pivot": [70, 33],
+      "paintOrder": 3,
+      "paintClass": "core"
+    },
+    "light": {
+      "symbol": "vis-light-on",
+      "viewBox": [59, 37, 22, 22],
+      "parent": "lantern",
+      "pivot": [70, 48],
+      "paintOrder": 2,
+      "paintClass": "core",
+      "states": {"on": "vis-light-on", "steady": "vis-light-steady"}
+    },
+    "hand": {
+      "symbol": "vis-hand",
+      "viewBox": [63, 29, 11, 8],
+      "parent": "armFar",
+      "pivot": [70, 33],
+      "paintOrder": 4,
+      "paintClass": "core"
+    },
+    "head": {
+      "symbol": "vis-head",
+      "viewBox": [26, 10, 32, 21],
+      "parent": "torso",
+      "pivot": [41, 27],
+      "paintOrder": 14,
+      "paintClass": "core",
+      "socket": "neck",
+      "states": {"open": "vis-head", "blink": "vis-head-blink", "happy": "vis-head-happy"}
+    },
+    "hat": {
+      "symbol": "vis-hat",
+      "viewBox": [13, 0, 52, 21],
+      "parent": "head",
+      "pivot": [41, 15],
+      "paintOrder": 15,
+      "paintClass": "theme"
+    },
+    "snow": {
+      "symbol": "vis-snow",
+      "viewBox": [13, 7, 52, 10],
+      "parent": "hat",
+      "pivot": [23, 13],
+      "paintOrder": 16,
+      "paintClass": "winter",
+      "optional": true
+    },
+    "glint": {
+      "symbol": "vis-glint",
+      "viewBox": [36, 2, 5, 5],
+      "parent": "hat",
+      "pivot": [38.5, 4.5],
+      "paintOrder": 17,
+      "paintClass": "core",
+      "optional": true
+    },
+    "scarf": {
+      "symbol": "vis-scarf",
+      "viewBox": [25, 22, 30, 13],
+      "parent": "torso",
+      "pivot": [41, 29],
+      "paintOrder": 18,
+      "paintClass": "theme"
+    },
+    "scarfTail": {
+      "symbol": "vis-scarf-tail",
+      "viewBox": [2, 22, 31, 16],
+      "parent": "scarf",
+      "pivot": [30, 27],
+      "paintOrder": 0,
+      "paintClass": "theme"
+    }
+  },
+  "walk": {
+    "phaseCount": 8,
+    "stepLength": 15,
+    "cycleDistance": 30,
+    "cycleTimeSeconds": "2 * stepLength / speedPtPerSecond",
+    "phases": ["near contact", "down", "passing", "up", "far contact", "down", "passing", "up"],
+    "phase": "phi = (4 * distanceTravelledPt / stepLength) mod 8 at constant ground speed.",
+    "interpolation": {
+      "type": "periodic uniform Catmull-Rom",
+      "keys": "For every scalar take i = floor(phi), t = phi - i. Use indices (i-1,i,i+1,i+2) modulo 8 for p0,p1,p2,p3. Do not wrap angles.",
+      "formula": "0.5 * (2*p1 + (p2-p0)*t + (2*p0-5*p1+4*p2-p3)*t^2 + (3*p1-p0-3*p2+p3)*t^3)"
+    },
+    "stance": {"bootNear": [0, 4], "bootFar": [4, 8]},
+    "symmetry": "For thigh, shin and boot, Far[i] = Near[(i+4) mod 8]. The arms are independent: the far arm carries the lantern and swings less. Never reflect the geometry.",
+    "root": {"dx": [0, 0, 0, 0, 0, 0, 0, 0], "dy": [0.34, 0.66, 0.12, -0.59, 0.34, 0.66, 0.12, -0.59]},
+    "rotationDeg": {
+      "torso": [0, 0, 0, 0, 0, 0, 0, 0],
+      "cloak": [5.2, 0.55, -5.2, -0.55, 5.2, 0.55, -5.2, -0.55],
+      "thighNear": [-25.72672774, -31.086648, -19.5097778, -0.0819956, 8.10610792, -0.5976084, -18.3678684, -31.0222437],
+      "shinNear": [15.25938155, 38.8940961, 33.6335796, 14.620216, 15.25938155, 41.0603333, 59.203029, 31.6544538],
+      "bootNear": [10.46734619, -7.8074481, -14.1238018, -14.5382205, -23.36548947, -30.1744322, -40.5760471, -8.7308096],
+      "armNear": [18, 12.5, 0, -12.5, -18, -12.5, 0, 12.5],
+      "thighFar": [8.10610792, -0.5976084, -18.3678684, -31.0222437, -25.72672774, -31.086648, -19.5097778, -0.0819956],
+      "shinFar": [15.25938155, 41.0603333, 59.203029, 31.6544538, 15.25938155, 38.8940961, 33.6335796, 14.620216],
+      "bootFar": [-23.36548947, -30.1744322, -40.5760471, -8.7308096, 10.46734619, -7.8074481, -14.1238018, -14.5382205],
+      "armFar": [-10.5, -7.5, 0, 7.5, 10.5, 7.5, 0, -7.5],
+      "lantern": [5.5, -5, -13, -13.5, -5.5, 5, 13, 13.5],
+      "light": [0, 0, 0, 0, 0, 0, 0, 0],
+      "hand": [0, 0, 0, 0, 0, 0, 0, 0],
+      "head": [0, -2.8, 0, 2.8, 0, -2.8, 0, 2.8],
+      "hat": [1.9, 0.4, -1.9, -0.4, 1.9, 0.4, -1.9, -0.4],
+      "snow": [0, 0, 0, 0, 0, 0, 0, 0],
+      "glint": [0, 0, 0, 0, 0, 0, 0, 0],
+      "scarf": [0, 0, 0, 0, 0, 0, 0, 0],
+      "scarfTail": [8.6, 4, -8.6, -4, 8.6, 4, -8.6, -4]
+    },
+    "secondary": "Head counters the bob. Hat and trailing hem lag by about one phase, the scarf tip slightly longer. The leading arm carries the bail. Add its angle to the local lantern rotation for the pendulum in world space."
+  },
+  "stand": {
+    "root": {"dx": 0, "dy": 0},
+    "rotationDeg": {
+      "torso": 0,
+      "cloak": 0,
+      "thighNear": -20.83924879,
+      "shinNear": 9.74333317,
+      "bootNear": 11.09591562,
+      "armNear": 0,
+      "thighFar": 9.59340463,
+      "shinFar": 9.74333317,
+      "bootFar": -19.3367378,
+      "armFar": 0,
+      "lantern": 0,
+      "light": 0,
+      "hand": 0,
+      "head": 0,
+      "hat": 0,
+      "snow": 0,
+      "glint": 0,
+      "scarf": 0,
+      "scarfTail": 0
+    },
+    "breath": {
+      "amplitudeDeg": 1,
+      "periodMs": 3800,
+      "channel": "torso",
+      "wave": "At rest add amplitudeDeg * sin(2*pi*timeMs/periodMs). Fade to zero before lift or blending."
+    }
+  },
+  "blink": {
+    "part": "head",
+    "symbol": "vis-head-blink",
+    "durationMs": 120,
+    "intervalMs": [3000, 6000],
+    "restore": "vis-head",
+    "note": "Defer while happy."
+  },
+  "happy": {"part": "head", "symbol": "vis-head-happy", "durationMs": 600, "restore": "vis-head"},
+  "lift": {
+    "from": "stand",
+    "durationMs": 1480,
+    "interpolation": "Linear offsets in local degrees and linear glintOpacity. Hold each face until the next key. Hide the glint at opacity zero.",
+    "keyframes": [
+      {"ms": 0, "armFar": 0, "lantern": 0, "hat": 0, "glintOpacity": 0, "face": "open"},
+      {"ms": 100, "armFar": -6, "lantern": 10, "hat": -0.25, "glintOpacity": 0, "face": "open"},
+      {"ms": 220, "armFar": -23, "lantern": 30, "hat": -1.5, "glintOpacity": 0, "face": "open"},
+      {"ms": 300, "armFar": -32, "lantern": 35, "hat": -2.5, "glintOpacity": 0, "face": "happy"},
+      {"ms": 340, "armFar": -35, "lantern": 36, "hat": -3, "glintOpacity": 0, "face": "happy"},
+      {"ms": 450, "armFar": -35, "lantern": 29, "hat": -3, "glintOpacity": 1, "face": "happy"},
+      {"ms": 590, "armFar": -35, "lantern": 34, "hat": -3, "glintOpacity": 0, "face": "happy"},
+      {"ms": 745, "armFar": -35, "lantern": 38, "hat": -3, "glintOpacity": 0, "face": "happy"},
+      {"ms": 900, "armFar": -35, "lantern": 35, "hat": -3, "glintOpacity": 0, "face": "open"},
+      {"ms": 1030, "armFar": -29, "lantern": 26, "hat": -2.5, "glintOpacity": 0, "face": "open"},
+      {"ms": 1220, "armFar": -6, "lantern": 4, "hat": -0.75, "glintOpacity": 0, "face": "open"},
+      {"ms": 1320, "armFar": 0, "lantern": 2, "hat": 0, "glintOpacity": 0, "face": "open"},
+      {"ms": 1480, "armFar": 0, "lantern": 0, "hat": 0, "glintOpacity": 0, "face": "open"}
+    ],
+    "reduceMotion": "Use steady light, omit glint and all brightness changes. Stretch times by 1.5 and keep lantern = -armFar for a vertical hang."
+  },
+  "start": {"from": "stand", "to": "walk[0]", "durationMs": 250, "interpolation": "linear per channel"},
+  "stop": {"from": "walk[0]", "to": "stand", "durationMs": 250, "interpolation": "linear per channel"},
+  "lights": {
+    "on": "Warm lens with a 10 pt radial glow. The light draws behind the lantern frame.",
+    "steady": "Reduce Motion. Fixed calmer lens with a 9 pt glow. Never pulse or flash."
+  },
+  "snow": {
+    "part": "snow",
+    "parent": "hat",
+    "optional": true,
+    "note": "Brim dusting only. Omit for dry variants. The app supplies snow at ground level."
+  },
+  "verification": {
+    "samplesPerCycle": 256,
+    "method": "Uniform phi = j / 32 for j = 0..255. Wrap and include both stance endpoints. All distances in pt.",
+    "slip": "(stepLength / 4) * (phi - phi0) + x(phi) - x(phi0) over unwrapped stance. Swing clearance = max(64 - y) at sole centre.",
+    "bootNear": {
+      "maxSlip": 0.344007,
+      "stanceY": [63.912187, 64.239041],
+      "swingClearance": 3.210851,
+      "swingClearanceAtLowestSoleEdge": 3.096353,
+      "stanceEdgeY": [63.912187, 64.283806]
+    },
+    "bootFar": {
+      "maxSlip": 0.344007,
+      "stanceY": [63.912187, 64.239041],
+      "swingClearance": 3.210851,
+      "swingClearanceAtLowestSoleEdge": 3.096353,
+      "stanceEdgeY": [63.912187, 64.283806]
+    },
+    "jointRangesDeg": {
+      "torso": [0.0, 0.0],
+      "cloak": [-5.20771, 5.20771],
+      "thighNear": [-31.197325, 8.106108],
+      "shinNear": [12.138904, 59.338081],
+      "bootNear": [-41.272864, 10.467346],
+      "armNear": [-18.0, 18.0],
+      "thighFar": [-31.197325, 8.106108],
+      "shinFar": [12.138904, 59.338081],
+      "bootFar": [-41.272864, 10.467346],
+      "armFar": [-10.5, 10.5],
+      "lantern": [-14.273315, 14.273315],
+      "light": [0.0, 0.0],
+      "hand": [0.0, 0.0],
+      "head": [-2.8, 2.8],
+      "hat": [-1.912085, 1.912085],
+      "snow": [0.0, 0.0],
+      "glint": [0.0, 0.0],
+      "scarf": [0.0, 0.0],
+      "scarfTail": [-8.920282, 8.920282]
+    },
+    "rootRange": {"dx": [0.0, 0.0], "dy": [-0.591781, 0.665538]},
+    "contactSeparation": [15.0, 15.0],
+    "lanternWorldDeg": [-13.677185, 13.677185],
+    "hem": {
+      "method": "Minimum vertical distance to the lower cloak edge at matching x, measured over entire polygons. Positive = hidden. Shin cap includes the upper end through the knee pivot line. Includes walk, both blends, stand, breath and lift.",
+      "near": {"shinTopClearance": 2.571214, "thighClearance": 3.392394},
+      "far": {"shinTopClearance": 2.571214, "thighClearance": 3.392394},
+      "exposures": 0
+    },
+    "lanternGap": {
+      "method": "Minimum Euclidean separation including glow across all samples, testing against the entire head and both boots.",
+      "head": 3.160577,
+      "boots": 6.207312,
+      "ground": 1.832111
+    },
+    "blend": {
+      "intermediateSamplesEachWay": 5,
+      "soleY": [64.005207, 64.009549],
+      "jointGaps": 0,
+      "oppositeFootIntersections": 0
+    },
+    "jointGaps": 0,
+    "sampledExtents": {
+      "minXminYmaxXmaxY": [1.892118, -0.605791, 83.437369, 64.283806],
+      "note": "Uncropped rest coordinates including glow and snow. Checks cover 256 walk samples, both blends, stand, 41 breath samples, lift keys and 10 ms intervals including reduced motion. Glow disc sampled at 384 points."
+    }
+  }
+}

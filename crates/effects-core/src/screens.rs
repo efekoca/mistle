@@ -27,21 +27,29 @@ impl Snapshot {
     /// The windows on the screen at `frame`, in its coordinates, and the ids of those waiting off
     /// it: held, or open but elsewhere, so that their piles wait instead of dropping as if closed.
     pub fn on(&self, frame: &Rect) -> (Vec<Window>, Vec<u32>) {
-        let (here, elsewhere): (Vec<&Window>, Vec<&Window>) =
-            self.windows.iter().partition(|w| w.frame.intersects(frame));
-        let windows = here
-            .into_iter()
-            .map(|w| Window {
-                frame: w.frame.relative_to(frame),
-                ..*w
-            })
-            .collect();
-        let held = self
-            .held
-            .iter()
-            .copied()
-            .chain(elsewhere.iter().map(|w| w.id));
-        (windows, held.collect())
+        let mut local = Self::default();
+        self.project(frame, &mut local);
+        (local.windows, local.held)
+    }
+
+    /// Reuses a screen's storage across frames so the poller can unlock before simulation.
+    pub fn project(&self, frame: &Rect, local: &mut Self) {
+        let relative = |w: &Window| Window {
+            frame: w.frame.relative_to(frame),
+            ..*w
+        };
+        local.held.clone_from(&self.held);
+        local.minimised.clone_from(&self.minimised);
+        local.windows.clear();
+        for w in &self.windows {
+            if w.frame.intersects(frame) {
+                local.windows.push(relative(w));
+            } else {
+                local.held.push(w.id);
+            }
+        }
+        local.trail.clear();
+        local.trail.extend(self.trail.iter().map(relative));
     }
 
     pub fn note(&mut self, reading: Window) {
@@ -120,6 +128,36 @@ mod tests {
         let (windows, held) = snapshot.on(&Rect::new(1512.0, 0.0, 1512.0, 982.0));
         let here: Vec<_> = windows.iter().map(|w| (w.id, w.frame.x)).collect();
         assert_eq!((here, held), (vec![(2, 488.0)], vec![3, 1]));
+    }
+
+    #[test]
+    fn projecting_again_replaces_all_readings_without_losing_window_order() {
+        let frame = Rect::new(500.0, -100.0, 800.0, 600.0);
+        let window = |id| Window {
+            id,
+            frame,
+            seen: 1.0,
+        };
+        let mut snapshot = Snapshot {
+            windows: vec![window(5), window(2)],
+            held: vec![4],
+            minimised: vec![7],
+            ..Snapshot::default()
+        };
+        snapshot.note(window(5));
+        let mut local = Snapshot::default();
+        snapshot.project(&frame, &mut local);
+        assert_eq!(
+            local.windows.iter().map(|w| w.id).collect::<Vec<_>>(),
+            [5, 2]
+        );
+        assert_eq!(local.trail[0].frame, Rect::new(0.0, 0.0, 800.0, 600.0));
+        assert_eq!(local.minimised, [7]);
+        let storage = local.windows.capacity();
+        Snapshot::default().project(&frame, &mut local);
+        assert!(local.windows.is_empty() && local.held.is_empty());
+        assert!(local.trail.is_empty() && local.minimised.is_empty());
+        assert_eq!(local.windows.capacity(), storage);
     }
 
     #[test]

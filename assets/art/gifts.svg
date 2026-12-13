@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <!-- 1 unit = 1 pt. Edit just the two attributes on each gift-N symbol:
+       color = paper (currentColor), fill = satin (inherited by both bands and bow).
+       Lift gift-N-lid alone. Its shaded lower bevel travels with the lid.
+       Decimal intersections follow the sloping edges. Bottom 6–8 pt are snow-safe. -->
+  <defs>
+    <linearGradient id="gift-paper" x1=".12" y1=".1" x2=".82" y2=".91">
+      <stop stop-color="#F3F9FF" stop-opacity=".27"/>
+      <stop offset=".48" stop-color="#F3F9FF" stop-opacity="0"/>
+      <stop offset=".49" stop-color="#081F38" stop-opacity="0"/>
+      <stop offset="1" stop-color="#081F38" stop-opacity=".29"/>
+    </linearGradient>
+    <linearGradient id="gift-side" x1=".22" y1=".19" x2=".8" y2=".97">
+      <stop stop-color="#073749" stop-opacity=".48"/>
+      <stop offset=".65" stop-color="#073749" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#073749" stop-opacity=".15"/>
+    </linearGradient>
+    <linearGradient id="gift-light" x1=".15" y1=".13" x2=".84" y2=".7">
+      <stop stop-color="#F3F9FF" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#F3F9FF" stop-opacity=".14"/>
+    </linearGradient>
+    <linearGradient id="gift-silk" x1=".05" y1="0" x2=".68" y2="1">
+      <stop stop-color="#507392" stop-opacity=".22"/>
+      <stop offset=".28" stop-color="#507392" stop-opacity="0"/>
+      <stop offset=".62" stop-color="#F3F9FF" stop-opacity=".39"/>
+      <stop offset="1" stop-color="#F3F9FF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="gift-return" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#073749" stop-opacity=".24"/>
+      <stop offset=".68" stop-color="#073749" stop-opacity=".1"/>
+      <stop offset="1" stop-color="#ADCADF" stop-opacity=".42"/>
+    </linearGradient>
+    <linearGradient id="gift-turn" x1=".09" y1="1" x2=".48" y2=".03">
+      <stop stop-color="#073749" stop-opacity=".3"/>
+      <stop offset=".35" stop-color="#073749" stop-opacity="0"/>
+      <stop offset=".58" stop-color="#F3F9FF" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#507392" stop-opacity=".14"/>
+    </linearGradient>
+
+    <!-- Gold reflects the paper in its folds. Other satins reflect cool shadow. -->
+    <g id="gift-bow">
+      <path d="M-7 1L-11 -1L-12 -5L-10 -9L-6 -8L0 -2L5 -7L10 -8L12 -5L11 -1L7 1Z"/>
+      <path fill="url(#gift-turn)" d="M-12 -5L-10 -9L-6 -8L0 -2L-2 0L-8 -5Z"/>
+      <path fill="currentColor" opacity=".35" d="M-10 -4L-8 -5L-2 0L-8 -1Z M2 0L8 -5L10 -4L8 -1Z"/>
+      <path fill="#081F38" opacity=".31" d="M-10 -4L-8 -5L-2 0L-8 -1Z M2 0L8 -5L10 -4L8 -1Z"/>
+      <path fill="url(#gift-turn)" d="M0 -2L5 -7L10 -8L12 -5H8L2 0Z"/>
+      <path fill="currentColor" opacity=".24" d="M2 0L8 -1L10 -4L12 -5L11 -1L7 1H2Z"/>
+      <path fill="url(#gift-return)" d="M-11 -1H-8L-2 0L-4 1H-7Z M7 1L11 -1L12 -5L8 -1Z"/>
+      <path d="M-3 -2L0 -4L3 -2V1L0 2L-3 1Z"/>
+      <path fill="url(#gift-light)" d="M-3 -2L0 -4L3 -2L0 -1L-3 1Z"/>
+      <path fill="currentColor" opacity=".33" d="M3 -2V1L0 2V-1Z"/>
+      <path fill="url(#gift-return)" d="M3 -2V1L0 2V-1Z"/>
+    </g>
+  </defs>
+
+  <!-- Anchor (17, 34). Paper ruby, ribbon gold. -->
+  <symbol id="gift-1" viewBox="0 0 34 34" color="#F43D63" fill="#FFD064" overflow="visible">
+    <g id="gift-1-body">
+      <path fill="currentColor" d="M1 13L12 9L33 13V30.5L22 34L1 30.5Z"/>
+      <path fill="#081F38" opacity=".7" d="M3 13L12 10L31 13L22 16Z"/>
+      <path fill="url(#gift-paper)" d="M1 13L22 17V34L1 30.5Z"/>
+      <path fill="#081F38" opacity=".14" d="M1 30.5L22 20V34Z"/>
+      <path fill="url(#gift-side)" d="M22 17L33 13V30.5L22 34Z"/>
+      <path fill="#F3F9FF" opacity=".31" d="M1 13L3 13.5L1 30.5Z"/>
+      <path fill="#B9F0F4" opacity=".27" d="M33 20V30.5L30 31.454545Z"/>
+      <g id="gift-1-band">
+        <path d="M8 14.333333L14 15.47619V32.666667L8 31.666667Z M26 15.545455L30 14.090909V31.454545L26 32.727273Z"/>
+        <path fill="url(#gift-silk)" d="M8 14.333333L14 15.47619V32.666667L8 31.666667Z"/>
+        <path fill="currentColor" opacity=".33" d="M26 15.545455L30 14.090909V31.454545L26 32.727273Z"/>
+        <path fill="url(#gift-return)" d="M26 15.545455L30 14.090909V31.454545L26 32.727273Z"/>
+      </g>
+    </g>
+    <g id="gift-1-lid">
+      <path fill="currentColor" d="M0 10L12 6L34 10V15L22 19L0 15Z"/>
+      <path fill="url(#gift-light)" d="M0 10L12 6L34 10L22 14Z"/>
+      <path fill="url(#gift-side)" d="M22 14L34 10V15L22 19Z"/>
+      <path fill="url(#gift-paper)" d="M0 10L22 14V19L0 15Z"/>
+      <g id="gift-1-knot">
+        <path d="M8 16.454545V11.454545L20 7.454545L26 8.545455L14 12.545455V17.545455Z M4 8.666667L8 7.333333L30 11.333333V16.333333L26 17.666667V12.666667Z"/>
+        <path fill="url(#gift-light)" d="M8 11.454545L20 7.454545L26 8.545455L14 12.545455Z M4 8.666667L8 7.333333L30 11.333333L26 12.666667Z"/>
+        <path fill="url(#gift-silk)" d="M8 11.454545L14 12.545455V17.545455L8 16.454545Z"/>
+        <path fill="currentColor" opacity=".28" d="M26 12.666667L30 11.333333V16.333333L26 17.666667Z"/>
+        <path fill="url(#gift-return)" d="M26 12.666667L30 11.333333V16.333333L26 17.666667Z"/>
+        <use href="#gift-bow" transform="translate(17 9)"/>
+      </g>
+      <path fill="#081F38" opacity=".23" d="M0 13.5L22 17.5L34 13.5V15L22 19L0 15Z"/>
+    </g>
+  </symbol>
+
+  <!-- Anchor (14, 40). Paper sapphire, ribbon mint. -->
+  <symbol id="gift-2" viewBox="0 0 28 40" color="#5479FA" fill="#79F4CE" overflow="visible">
+    <g id="gift-2-body">
+      <path fill="currentColor" d="M1 13L10 9L27 13V37L18 40L1 37Z"/>
+      <path fill="#081F38" opacity=".7" d="M3 13L10 10L25 13L18 16Z"/>
+      <path fill="url(#gift-paper)" d="M1 13L18 17V40L1 37Z"/>
+      <path fill="#081F38" opacity=".14" d="M1 37L18 22V40Z"/>
+      <path fill="url(#gift-side)" d="M18 17L27 13V37L18 40Z"/>
+      <path fill="#F3F9FF" opacity=".31" d="M1 13L3 13.5L1 37Z"/>
+      <path fill="#B9F0F4" opacity=".27" d="M27 22V37L24 38Z"/>
+      <g id="gift-2-band" color="#073749">
+        <path d="M6.5 14.294118L11.5 15.470588V38.852941L6.5 37.970588Z M21 15.666667L25 13.888889V37.666667L21 39Z"/>
+        <path fill="url(#gift-silk)" d="M6.5 14.294118L11.5 15.470588V38.852941L6.5 37.970588Z"/>
+        <path fill="currentColor" opacity=".33" d="M21 15.666667L25 13.888889V37.666667L21 39Z"/>
+        <path fill="url(#gift-return)" d="M21 15.666667L25 13.888889V37.666667L21 39Z"/>
+      </g>
+    </g>
+    <g id="gift-2-lid">
+      <path fill="currentColor" d="M0 10L10 6L28 10V15L18 19L0 15Z"/>
+      <path fill="url(#gift-light)" d="M0 10L10 6L28 10L18 14Z"/>
+      <path fill="url(#gift-side)" d="M18 14L28 10V15L18 19Z"/>
+      <path fill="url(#gift-paper)" d="M0 10L18 14V19L0 15Z"/>
+      <g id="gift-2-knot" color="#073749">
+        <path d="M6.5 16.444444V11.444444L16.5 7.444444L21.5 8.555556L11.5 12.555556V17.555556Z M3 8.8L7 7.2L25 11.2V16.2L21 17.8V12.8Z"/>
+        <path fill="url(#gift-light)" d="M6.5 11.444444L16.5 7.444444L21.5 8.555556L11.5 12.555556Z M3 8.8L7 7.2L25 11.2L21 12.8Z"/>
+        <path fill="url(#gift-silk)" d="M6.5 11.444444L11.5 12.555556V17.555556L6.5 16.444444Z"/>
+        <path fill="currentColor" opacity=".28" d="M21 12.8L25 11.2V16.2L21 17.8Z"/>
+        <path fill="url(#gift-return)" d="M21 12.8L25 11.2V16.2L21 17.8Z"/>
+        <use href="#gift-bow" transform="translate(14 9) scale(.85 1)"/>
+      </g>
+      <path fill="#081F38" opacity=".23" d="M0 13.5L18 17.5L28 13.5V15L18 19L0 15Z"/>
+    </g>
+  </symbol>
+
+  <!-- Anchor (20, 30). Paper mint, ribbon ruby. -->
+  <symbol id="gift-3" viewBox="0 0 40 30" color="#79F4CE" fill="#F43D63" overflow="visible">
+    <g id="gift-3-body">
+      <path fill="currentColor" d="M1 13L14 9L39 13V26.5L26 30L1 26.5Z"/>
+      <path fill="#081F38" opacity=".7" d="M3 13L14 10L37 13L26 16Z"/>
+      <path fill="url(#gift-paper)" d="M1 13L26 17V30L1 26.5Z"/>
+      <path fill="#081F38" opacity=".14" d="M1 26.5L26 20V30Z"/>
+      <path fill="url(#gift-side)" d="M26 17L39 13V26.5L26 30Z"/>
+      <path fill="#F3F9FF" opacity=".31" d="M1 13L4 13.5L1 26.5Z"/>
+      <path fill="#B9F0F4" opacity=".27" d="M39 18V26.5L35 27.576923Z"/>
+      <g id="gift-3-band" color="#073749">
+        <path d="M10 14.44L16 15.4V28.6L10 27.76Z M30 15.769231L35 14.230769V27.576923L30 28.923077Z"/>
+        <path fill="url(#gift-silk)" d="M10 14.44L16 15.4V28.6L10 27.76Z"/>
+        <path fill="currentColor" opacity=".33" d="M30 15.769231L35 14.230769V27.576923L30 28.923077Z"/>
+        <path fill="url(#gift-return)" d="M30 15.769231L35 14.230769V27.576923L30 28.923077Z"/>
+      </g>
+    </g>
+    <g id="gift-3-lid">
+      <path fill="currentColor" d="M0 10L14 6L40 10V15L26 19L0 15Z"/>
+      <path fill="url(#gift-light)" d="M0 10L14 6L40 10L26 14Z"/>
+      <path fill="url(#gift-side)" d="M26 14L40 10V15L26 19Z"/>
+      <path fill="url(#gift-paper)" d="M0 10L26 14V19L0 15Z"/>
+      <g id="gift-3-knot" color="#073749">
+        <path d="M10 16.538462V11.538462L24 7.538462L30 8.461538L16 12.461538V17.461538Z M4 8.857143L9 7.428571L35 11.428571V16.428571L30 17.857143V12.857143Z"/>
+        <path fill="url(#gift-light)" d="M10 11.538462L24 7.538462L30 8.461538L16 12.461538Z M4 8.857143L9 7.428571L35 11.428571L30 12.857143Z"/>
+        <path fill="url(#gift-silk)" d="M10 11.538462L16 12.461538V17.461538L10 16.538462Z"/>
+        <path fill="currentColor" opacity=".28" d="M30 12.857143L35 11.428571V16.428571L30 17.857143Z"/>
+        <path fill="url(#gift-return)" d="M30 12.857143L35 11.428571V16.428571L30 17.857143Z"/>
+        <use href="#gift-bow" transform="translate(20 9)"/>
+      </g>
+      <path fill="#081F38" opacity=".23" d="M0 13.5L26 17.5L40 13.5V15L26 19L0 15Z"/>
+    </g>
+  </symbol>
+</svg>

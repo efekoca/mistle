@@ -5,10 +5,11 @@ pub mod server;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DENSITIES, Settings, WINDS};
+use crate::tree::Tree;
+use crate::{DENSITIES, FRAME_RATES, MotionLevel, Settings, WINDS};
 
 /// Raised whenever a change would break the other side.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The longest line either side accepts, newline included.
 pub const MAX_LINE: usize = 64 * 1024;
@@ -17,11 +18,16 @@ pub const MAX_LINE: usize = 64 * 1024;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    /// Request a fresh snapshot without changing settings.
+    Refresh,
     SetDensity {
         name: String,
     },
     SetWind {
         name: String,
+    },
+    SetFps {
+        fps: u32,
     },
     SetPaused {
         paused: bool,
@@ -33,12 +39,39 @@ pub enum Command {
     SetKeepWindowsClean {
         on: bool,
     },
+    SetTree {
+        tree: Tree,
+    },
+    SetTreeSize {
+        percent: u16,
+    },
+    /// Returns each tree to automatic placement without changing its design or size.
+    ResetTreePositions,
+    RunSnowplow,
+    SetSnowplowAuto {
+        on: bool,
+    },
     SetScreen {
         key: String,
         on: bool,
     },
     /// Puts our wallpaper on every screen, or what they showed before back.
     SetWallpaper {
+        on: bool,
+    },
+    SetWallpaperMotion {
+        on: bool,
+    },
+    SetWallpaperMotionLevel {
+        level: MotionLevel,
+    },
+    SetWallpaperMotionDetails {
+        on: bool,
+    },
+    SetWallpaperScene {
+        scene: String,
+    },
+    SetLaunchAtLogin {
         on: bool,
     },
     /// Shows presets on screen without saving them, until `EndPreview` or the sender leaves.
@@ -56,7 +89,7 @@ pub enum Command {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Message {
     /// Sent on connecting and after every change, whatever made it.
-    State(State),
+    State(Box<State>),
     /// A line the agent could not act on; the connection stays.
     Error { message: String },
 }
@@ -67,19 +100,59 @@ pub struct State {
     /// Preset names, lightest and calmest first.
     pub densities: Vec<String>,
     pub winds: Vec<String>,
+    pub frame_rates: Vec<u32>,
     /// The saved choices, whatever a preview shows.
     pub density: String,
     pub wind: String,
+    pub fps: u32,
     pub paused: bool,
     /// The menu's status line.
     pub status: String,
     pub dock_support: DockSupport,
     pub keep_windows_clean: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<Tree>,
+    /// Present on agents supporting adjustable size and free placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_size: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snowplow_auto: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snowplow_running: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snowplow_available: Option<bool>,
     pub screens: Vec<Screen>,
     pub previewing: bool,
     pub wallpaper: bool,
     /// This build has wallpapers to put on.
     pub wallpaper_available: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wallpaper_scenes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_scene: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_blocker: Option<String>,
+    /// The OS accepted the request but still reports the previous picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_changing: Option<bool>,
+    /// Saved preference, omitted by agents without scene motion support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_motion: Option<bool>,
+    /// The selected strength, including while motion is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_motion_level: Option<MotionLevel>,
+    /// Omitted by agents that only draw the original light pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_motion_details: Option<bool>,
+    /// Absent on older agents which animate only Aurora Fjord. An empty list disables all scenes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_motion_scenes: Option<Vec<String>>,
+    pub launch_at_login: bool,
+    pub launch_at_login_available: bool,
+    /// Present when the agent supports refreshing login status on demand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_at_login_requires_approval: Option<bool>,
+    pub power_saving: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,11 +178,22 @@ impl Command {
         serde_json::from_str(line).map_err(|e| format!("bad command: {e}"))
     }
 
-    /// Checks the preset names a command carries.
+    /// Checks the presets and frame rate a command carries.
     fn check(&self) -> Result<(), String> {
         match self {
             Command::SetDensity { name } => known(Some(name), &DENSITIES, "density"),
             Command::SetWind { name } => known(Some(name), &WINDS, "wind"),
+            Command::SetWallpaperScene { scene }
+                if !crate::wallpaper::SCENES.contains(&scene.as_str()) =>
+            {
+                Err("Unknown wallpaper scene.".into())
+            }
+            Command::SetFps { fps } if !FRAME_RATES.contains(fps) => {
+                Err(format!("unsupported frame rate '{fps}'"))
+            }
+            Command::SetTreeSize { percent } if !crate::tree::valid_size(*percent) => {
+                Err("Choose a tree size from 60% to 150% in steps of 5%.".into())
+            }
             Command::Preview { density, wind } => known(density.as_ref(), &DENSITIES, "density")
                 .and(known(wind.as_ref(), &WINDS, "wind")),
             _ => Ok(()),
@@ -144,10 +228,24 @@ impl Settings {
         match command {
             Command::SetDensity { name } => self.density = Some(name.clone()),
             Command::SetWind { name } => self.wind = Some(name.clone()),
+            Command::SetFps { fps } => self.set_fps(*fps),
             Command::SetPaused { paused } => self.paused = *paused,
             Command::SetDockSupport { on } => self.dock_support = *on,
             Command::SetKeepWindowsClean { on } => self.keep_windows_clean = *on,
+            Command::SetTree { tree } => self.tree = Some(*tree),
+            Command::SetTreeSize { percent } => self.tree_size = Some(*percent),
+            Command::SetSnowplowAuto { on } => self.snowplow_auto = Some(*on),
+            // Desktop actions never edit settings.json.
+            Command::ResetTreePositions | Command::RunSnowplow => {}
             Command::SetWallpaper { on } => self.wallpaper = *on,
+            Command::SetWallpaperMotion { on } => self.wallpaper_motion = Some(*on),
+            Command::SetWallpaperMotionDetails { on } => self.wallpaper_motion_details = Some(*on),
+            Command::SetWallpaperMotionLevel { level } => {
+                self.wallpaper_motion_level = Some(*level)
+            }
+            Command::SetWallpaperScene { scene } => self.wallpaper_scene = Some(scene.clone()),
+            // The OS owns the login item.
+            Command::SetLaunchAtLogin { .. } | Command::Refresh => {}
             Command::SetScreen { key, on } => {
                 self.screens_off.retain(|k| k != key);
                 if !on {
@@ -193,13 +291,25 @@ mod tests {
         }
         // Every kind of line has an example.
         for kind in [
+            "refresh",
             "set_density",
             "set_wind",
+            "set_fps",
             "set_paused",
             "set_dock_support",
             "set_keep_windows_clean",
             "set_screen",
+            "set_tree",
+            "set_tree_size",
+            "reset_tree_positions",
+            "set_snowplow_auto",
+            "run_snowplow",
             "set_wallpaper",
+            "set_wallpaper_scene",
+            "set_wallpaper_motion",
+            "set_wallpaper_motion_level",
+            "set_wallpaper_motion_details",
+            "set_launch_at_login",
             "preview",
             "end_preview",
             "state",
@@ -216,8 +326,190 @@ mod tests {
             unreachable!()
         };
         assert_eq!(state.version, VERSION);
+        assert_eq!(state.tree, Some(Tree::default()));
+        assert_eq!(state.tree_size, Some(100));
+        assert_eq!(state.snowplow_auto, Some(false));
+        assert_eq!(state.snowplow_running, Some(false));
+        assert_eq!(state.snowplow_available, Some(true));
+        assert_eq!(state.wallpaper_motion, Some(true));
+        assert_eq!(state.wallpaper_motion_level, Some(MotionLevel::Natural));
+        assert_eq!(state.wallpaper_motion_details, Some(false));
+        assert_eq!(
+            state.wallpaper_motion_scenes.as_ref(),
+            Some(&state.wallpaper_scenes)
+        );
+        assert_eq!(state.launch_at_login_requires_approval, Some(true));
         assert_eq!(state.densities, names(&DENSITIES));
         assert_eq!(state.winds, names(&WINDS));
+        assert_eq!(state.frame_rates, FRAME_RATES);
+        assert_eq!(state.fps, crate::DEFAULT_FPS);
+    }
+
+    #[test]
+    fn legacy_state_omits_motion_on_round_trip() {
+        let (_, mut old) = examples().find(|(_, v)| v["type"] == "state").unwrap();
+        for field in [
+            "snowplow_auto",
+            "snowplow_running",
+            "snowplow_available",
+            "tree_size",
+            "tree",
+            "wallpaper_motion_details",
+            "wallpaper_motion_scenes",
+            "wallpaper_motion_level",
+            "wallpaper_motion",
+        ] {
+            old.as_object_mut().unwrap().remove(field);
+            let message: Message = serde_json::from_value(old.clone()).unwrap();
+            assert_eq!(serde_json::to_value(message).unwrap(), old);
+        }
+    }
+
+    #[test]
+    fn only_the_automatic_plow_preference_is_persistent() {
+        let mut s: Settings =
+            serde_json::from_str(r#"{"tree_size":120,"snowplow_auto":"old"}"#).unwrap();
+        assert_eq!(s.tree_size(), 120);
+        assert_eq!(s.snowplow_auto, None);
+        let old = s.clone();
+        s.apply(&Command::RunSnowplow).unwrap();
+        assert_eq!(s, old);
+        assert!(Command::parse(r#"{"type":"set_snowplow_auto","on":1}"#).is_err());
+        for on in [true, false] {
+            s.apply(&Command::SetSnowplowAuto { on }).unwrap();
+            let json = serde_json::to_value(&s).unwrap();
+            assert!(json.get("snowplow_running").is_none());
+            let loaded: Settings = serde_json::from_value(json).unwrap();
+            assert_eq!(loaded.snowplow_auto, Some(on));
+            assert_eq!(loaded.tree_size(), 120);
+        }
+    }
+
+    #[test]
+    fn details_are_opt_in_and_independent_of_the_motion_switch_and_level() {
+        let mut settings = Settings::default();
+        assert!(!settings.wallpaper_motion_details());
+        assert!(
+            serde_json::to_value(&settings)
+                .unwrap()
+                .get("wallpaper_motion_details")
+                .is_none()
+        );
+        settings
+            .wallpaper_before
+            .remember("A", "file:///original.heic", false);
+        settings
+            .apply(&Command::SetWallpaperMotionDetails { on: true })
+            .unwrap();
+        settings
+            .apply(&Command::SetWallpaperMotion { on: false })
+            .unwrap();
+        settings
+            .apply(&Command::SetWallpaperMotionLevel {
+                level: MotionLevel::Vivid,
+            })
+            .unwrap();
+        let mut disk = serde_json::to_value(&settings).unwrap();
+        let mut saved: Settings = serde_json::from_value(disk.clone()).unwrap();
+        assert!(saved.wallpaper_motion_details());
+        saved
+            .apply(&Command::SetWallpaperMotionDetails { on: false })
+            .unwrap();
+        assert!(!saved.wallpaper_motion_details());
+        assert!(!saved.wallpaper_motion());
+        assert_eq!(saved.wallpaper_motion_level(), MotionLevel::Vivid);
+        disk["wallpaper_motion_details"] = "unknown".into();
+        let recovered: Settings = serde_json::from_value(disk).unwrap();
+        assert!(!recovered.wallpaper_motion_details());
+        assert_eq!(recovered.wallpaper_before, settings.wallpaper_before);
+        assert!(
+            serde_json::from_str::<Command>(r#"{"type":"set_wallpaper_motion_details","on":1}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn motion_defaults_on_and_persists_while_wallpaper_is_off() {
+        let mut s: Settings = serde_json::from_str(r#"{"fps":20,"wallpaper":false}"#).unwrap();
+        assert!(s.wallpaper_motion());
+        assert!(
+            serde_json::to_value(&s)
+                .unwrap()
+                .get("wallpaper_motion")
+                .is_none()
+        );
+        for on in [false, true] {
+            s.apply(&Command::SetWallpaperMotion { on }).unwrap();
+            s = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            assert_eq!(s.wallpaper_motion, Some(on));
+            assert_eq!(s.wallpaper_motion(), on);
+            assert!(!s.wallpaper);
+            assert_eq!(s.fps(), 20);
+        }
+    }
+
+    #[test]
+    fn motion_level_persists_independently_of_the_motion_switch() {
+        let mut s = Settings::default();
+        for (token, level) in [
+            ("gentle", MotionLevel::Gentle),
+            ("natural", MotionLevel::Natural),
+            ("vivid", MotionLevel::Vivid),
+        ] {
+            s.apply(&Command::SetWallpaperMotion { on: false }).unwrap();
+            let line = format!(r#"{{"type":"set_wallpaper_motion_level","level":"{token}"}}"#);
+            s.apply(&Command::parse(&line).unwrap()).unwrap();
+            assert!(!s.wallpaper_motion());
+            for on in [true, false] {
+                s.apply(&Command::SetWallpaperMotion { on }).unwrap();
+                let saved = serde_json::to_value(&s).unwrap();
+                assert_eq!(saved["wallpaper_motion_level"], token);
+                s = serde_json::from_value(saved).unwrap();
+                assert_eq!(s.wallpaper_motion_level(), level);
+                assert_eq!(s.wallpaper_motion(), on);
+            }
+        }
+    }
+
+    #[test]
+    fn selecting_a_scene_is_independent_of_enabling_wallpaper() {
+        let mut s: Settings = serde_json::from_str(r#"{"fps":20,"wallpaper":false}"#).unwrap();
+        assert_eq!(s.scene(), crate::wallpaper::DEFAULT_SCENE);
+        let cmd = Command::SetWallpaperScene {
+            scene: "pine-valley".into(),
+        };
+        s.apply(&cmd).unwrap();
+        let mut s: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(
+            (s.scene(), s.wallpaper, s.fps()),
+            ("pine-valley", false, 20)
+        );
+        s.apply(&Command::SetWallpaper { on: true }).unwrap();
+        let before = s.clone();
+        for bad in ["", "../alpine-village", "pine-valley-night"] {
+            assert!(
+                s.apply(&Command::SetWallpaperScene { scene: bad.into() })
+                    .is_err()
+            );
+            assert_eq!(s, before);
+        }
+    }
+
+    #[test]
+    fn only_supported_frame_rates_are_saved() {
+        let mut settings = Settings::default();
+        for fps in FRAME_RATES {
+            settings.apply(&Command::SetFps { fps }).unwrap();
+            assert_eq!(settings.fps, Some(fps));
+        }
+        let before = settings.clone();
+        for fps in [45, 120] {
+            assert_eq!(
+                settings.apply(&Command::SetFps { fps }),
+                Err(format!("unsupported frame rate '{fps}'"))
+            );
+            assert_eq!(settings, before);
+        }
     }
 
     #[test]
@@ -237,6 +529,11 @@ mod tests {
         let before = s.clone();
         for bad in [
             r#"{"type":"set_density","name":"Torrential"}"#,
+            r#"{"type":"set_wallpaper_motion_level","level":"future"}"#,
+            r#"{"type":"set_wallpaper_motion_level","level":"Vivid"}"#,
+            r#"{"type":"set_wallpaper_motion_level","level":1}"#,
+            r#"{"type":"set_wallpaper_motion_level","level":{"vivid":null}}"#,
+            r#"{"type":"set_wallpaper_motion_level"}"#,
             r#"{"type":"preview","wind":"Gale"}"#,
             r#"{"type":"toggle_paused"}"#,
             r#"{"type":"set_paused"}"#,
@@ -245,9 +542,11 @@ mod tests {
             assert!(set(&mut s, bad).is_err(), "{bad}");
         }
         set(&mut s, r#"{"type":"preview","density":"Very heavy"}"#).unwrap();
+        set(&mut s, r#"{"type":"refresh"}"#).unwrap();
+        set(&mut s, r#"{"type":"set_launch_at_login","on":true}"#).unwrap();
         assert_eq!(
             s, before,
-            "refused commands and previews leave the settings alone"
+            "refused commands, previews and login items leave the settings alone"
         );
     }
 }

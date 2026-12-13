@@ -2,20 +2,82 @@
 # Builds the agent and Home for Apple Silicon and Intel and assembles
 # target/bundle/Mistle.app, with Home in Contents/Helpers.
 # SIGN=<identity> signs both with that identity; otherwise they are signed ad hoc.
+# ICON_SEASON selects the app icon for both bundles (default: winter).
+# Pass --review to keep a running copy in target/bundle untouched.
+# Pass --output <new-path>/Mistle.app to leave both standard bundles untouched.
 set -euo pipefail
+
+case "$#:${1-}" in
+    0:) output=target/bundle/Mistle.app ;;
+    1:--review) output=target/review/Mistle.app ;;
+    2:--output)
+        output=$2
+        [[ "$output" = /* ]] || output="$PWD/$output"
+        if [[ "${output##*/}" != Mistle.app || -e "$output" || -L "$output" ]]; then
+            echo "--output must point to a Mistle.app that does not exist yet: $output" >&2
+            exit 1
+        fi
+        ;;
+    *) echo "Usage: scripts/bundle.sh [--review | --output <path>/Mistle.app]" >&2; exit 1 ;;
+esac
 cd "$(dirname "$0")/.."
 
-for target in aarch64-apple-darwin x86_64-apple-darwin; do
-    cargo build --release -p agent --target "$target"
+season=${ICON_SEASON-winter}
+case "$season" in
+    spring|summer|autumn|winter) ;;
+    *)
+        echo "Invalid ICON_SEASON '$season'. Expected spring, summer, autumn or winter." >&2
+        exit 1
+        ;;
+esac
+
+min_macos=14.0
+export MACOSX_DEPLOYMENT_TARGET="$min_macos"
+mkdir -p "$(dirname "$output")"
+work=$(mktemp -d "$(dirname "$output")/.mistle.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+app="$work/Mistle.app"
+helper="$app/Contents/Helpers/Home.app"
+xcrun actool "$PWD/assets/art/brand/icons/$season/AppIcon.icon" \
+    --compile "$work" --app-icon AppIcon --platform macosx --target-device mac \
+    --minimum-deployment-target "$min_macos" --output-partial-info-plist /dev/null \
+    --output-format human-readable-text >&2
+
+for bundle in "$app" "$helper"; do
+    mkdir -p "$bundle/Contents/"{MacOS,Resources}
+    # The icns that actool writes stops at 256 px; the shipped one has every size.
+    cp "$work/Assets.car" "assets/art/brand/icons/$season/AppIcon.icns" "$bundle/Contents/Resources/"
 done
+swift scripts/bundle-wallpapers.swift assets/art/wallpapers/winter "$app"
+cp assets/art/Tree.png "$helper/Contents/Resources/Tree.png"
+
+# Copy the exact Metal library embedded in the agent. Other Cargo profiles can
+# leave older builds in the same directory, so use this build's reported OUT_DIR.
+cargo build --release -p agent --target aarch64-apple-darwin \
+    --message-format=json-render-diagnostics > "$work/build.jsonl"
+swift - "$work/build.jsonl" "$helper/Contents/Resources/Aurora.metallib" <<'SWIFT'
+import Foundation
+let args = CommandLine.arguments
+let lines = try String(contentsOfFile: args[1], encoding: .utf8).split(separator: "\n")
+let libraries = try lines.compactMap { line -> URL? in
+    guard let event = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+          event["reason"] as? String == "build-script-executed",
+          let path = event["out_dir"] as? String else { return nil }
+    let output = URL(fileURLWithPath: path)
+    guard output.deletingLastPathComponent().lastPathComponent.hasPrefix("platform-mac-") else { return nil }
+    return output.appendingPathComponent("snow.metallib")
+}
+guard libraries.count == 1 else {
+    fputs("Expected one Metal library from platform-mac\n", stderr)
+    exit(1)
+}
+try FileManager.default.copyItem(at: libraries[0], to: URL(fileURLWithPath: args[2]))
+SWIFT
+cargo build --release -p agent --target x86_64-apple-darwin
 home=(swift build -c release --package-path apps/home --arch arm64 --arch x86_64)
 "${home[@]}"
 home_bin="$("${home[@]}" --show-bin-path)/Home"
 
-app=target/bundle/Mistle.app
-helper="$app/Contents/Helpers/Home.app"
-rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$helper/Contents/MacOS"
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/agent -output "$app/Contents/MacOS/Mistle"
 cp "$home_bin" "$helper/Contents/MacOS/Home"
 
@@ -28,7 +90,9 @@ plist() { # <path> <identifier> <name> <executable> <extra keys>
 <key>CFBundleName</key><string>$3</string>
 <key>CFBundleExecutable</key><string>$4</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleIconName</key><string>AppIcon</string>
+<key>LSMinimumSystemVersion</key><string>$min_macos</string>
 $5
 </dict></plist>
 PLIST
@@ -39,4 +103,20 @@ plist "$helper" app.getmistle.mistle.home Mistle Home ""
 # The helper first: signing the outer bundle seals what is inside it.
 codesign -f --timestamp=none -s "${SIGN:--}" "$helper"
 codesign -f --timestamp=none -s "${SIGN:--}" "$app"
-echo "$app"
+codesign --verify --deep --strict "$app"
+
+# Publish atomically. Only our standard builds can be swapped back into the
+# scratch directory for cleanup. Even a concurrent --output must never overwrite.
+swift - "$app" "$output" "${1-}" <<'SWIFT'
+import Foundation
+let args = CommandLine.arguments
+let output = URL(fileURLWithPath: args[2])
+let replace = args[3] != "--output"
+    && (try? output.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false
+    && Bundle(url: output)?.bundleIdentifier == "app.getmistle.mistle"
+if renamex_np(args[1], args[2], UInt32(replace ? RENAME_SWAP : RENAME_EXCL)) != 0 {
+    perror("Cannot install bundle at \(args[2])")
+    exit(1)
+}
+SWIFT
+echo "$output"

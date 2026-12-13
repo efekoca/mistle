@@ -1,0 +1,283 @@
+import SwiftUI
+
+struct TreeSizeEdit {
+    private(set) var draft: Int?
+
+    mutating func set(_ percent: Int, saved: Int) -> Command? {
+        // Keyboard and accessibility adjustments can arrive outside a drag.
+        guard draft != nil else { return percent == saved ? nil : .setTreeSize(percent) }
+        draft = percent
+        return nil
+    }
+
+    mutating func editingChanged(_ editing: Bool, saved: Int) -> Command? {
+        if editing {
+            draft = saved
+            return nil
+        }
+        defer { draft = nil }
+        guard let draft, draft != saved else { return nil }
+        return .setTreeSize(draft)
+    }
+}
+
+struct TreeSection: View {
+    let tree: TreeDesign
+    let treeSize: Int?
+    let paused: Bool
+    let send: (Command) -> Void
+    @State private var editing = false
+    @State private var sizeEdit = TreeSizeEdit()
+
+    private var percent: Int { sizeEdit.draft ?? treeSize ?? 100 }
+
+    var body: some View {
+        Section {
+            HStack(spacing: 8) {
+                TreePicture(tree: tree, scale: 0.26 * CGFloat(percent) / 100)
+                    .frame(width: 56, height: treeSize == nil ? 64 : 92)
+                    .background { WinterSky() }
+                    .clipShape(.rect(cornerRadius: 8))
+                Toggle("Show Tree", isOn: Binding(get: { tree.enabled }, set: { on in
+                    var updated = tree
+                    updated.enabled = on
+                    send(.setTree(updated))
+                }))
+                .toggleStyle(.switch)
+                .help("Show your Christmas tree on every enabled screen.")
+                Spacer(minLength: 0)
+                Button("Decorate…") { editing = true }
+                    .help("Decorate your tree even when it’s hidden.")
+                    .sheet(isPresented: $editing) {
+                        TreeEditor(draft: tree) { design in
+                            // The menu can change visibility while this sheet is open.
+                            var updated = design
+                            updated.enabled = tree.enabled
+                            send(.setTree(updated))
+                        }
+                    }
+            }
+            if let treeSize {
+                HStack {
+                    Text("Size")
+                    Slider(value: Binding(
+                        get: { Double(percent) },
+                        set: { value in
+                            if let command = sizeEdit.set(Int(value.rounded()), saved: treeSize) { send(command) }
+                        }
+                    ), in: 60...150, step: 5) { editing in
+                        if let command = sizeEdit.editingChanged(editing, saved: treeSize) { send(command) }
+                    }
+                    .labelsHidden()
+                    .accessibilityLabel("Tree size")
+                    .accessibilityValue("\(percent) percent")
+                    .help("Resize the tree on every screen from 60% to 150%.")
+                    Text("\(percent)%").monospacedDigit().frame(width: 44, alignment: .trailing)
+                        .accessibilityHidden(true)
+                    Button {
+                        send(.setTreeSize(100))
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                    }
+                    .disabled(percent == 100)
+                    .accessibilityLabel("Reset tree size to 100%")
+                    .help("Reset tree size to 100%.")
+                }
+                HStack {
+                    Spacer()
+                    Button("Reset Position") { send(.resetTreePositions) }
+                        .accessibilityHint("Restores the default position on every screen without changing size or decorations.")
+                        .help("Reset the tree’s position on every screen. Size and decorations stay the same.")
+                }
+            }
+        } header: {
+            Text("Christmas Tree")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if paused { Note("Resume snow to see the tree on your desktop.") }
+                if treeSize != nil {
+                    Note("Drag the trunk or branches in any direction on your desktop. Each screen remembers its own position.")
+                } else {
+                    Note("Enabled screens share one design. Drag the tree left or right on your desktop to move it.")
+                }
+            }
+        }
+    }
+}
+
+struct TreeEditor: View {
+    @State var draft: TreeDesign
+    let save: (TreeDesign) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected = 0
+    @State private var showSpots = true
+    @State private var layouts = TreeDesign.Layouts()
+    private let scale: CGFloat = 1.8
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack(spacing: 24) {
+                preview
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Decorate Your Tree").font(.title2.bold())
+                    Note("Select a spot on the tree, then choose an ornament.")
+                    palette
+                    HStack {
+                        Button("Remove") {
+                            showSpots = true
+                            draft.place(0, at: selected)
+                        }
+                            .disabled(draft.ornaments[selected] == 0)
+                            .help("Remove the selected ornament.")
+                        Spacer()
+                        Button("Clear All") {
+                            showSpots = true
+                            draft.clear()
+                        }
+                            .disabled(!draft.ornaments.contains { $0 != 0 })
+                            .help("Remove all ornaments from the tree.")
+                    }
+                    Divider()
+                    HStack {
+                        Toggle("Star", isOn: $draft.star).help("Top the tree with a star.")
+                        Spacer()
+                        Toggle("Snow", isOn: $draft.snow).help("Cover the branches with snow.")
+                    }
+                    .toggleStyle(.switch)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Lights").font(.headline)
+                        Picker("Lights", selection: $draft.lights) {
+                            ForEach(TreeDesign.Lights.allCases, id: \.self) { mode in
+                                Text(mode.rawValue.capitalized).tag(mode)
+                            }
+                        }
+                        .labelsHidden().pickerStyle(.segmented)
+                        .help("Choose warm or colorful lights, or turn them off.")
+                    }
+                }
+                .frame(width: 226)
+            }
+            HStack {
+                Picker("Ornament arrangement", selection: Binding(get: { layouts.selection }, set: { choice in
+                    layouts.select(choice, in: &draft)
+                    showSpots = false
+                })) {
+                    ForEach(TreeDesign.Arrangement.allCases, id: \.self) { choice in
+                        Text(choice.rawValue).tag(choice)
+                    }
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 278)
+                .help("Preview a layout. Mine restores the ornaments you had before trying a layout.")
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    save(draft)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .help("Save this design for all enabled screens.")
+            }
+            if !draft.enabled { Note("Turn on Show Tree to see your design on the desktop.") }
+        }
+        .padding(20)
+        .fixedSize()
+        .background(.background)
+    }
+
+    private var preview: some View {
+        TreePicture(tree: draft, scale: scale)
+            .overlay(alignment: .topLeading) {
+                ForEach(TreeArtwork.slots.indices, id: \.self) { index in
+                    let (x, y) = TreeArtwork.slots[index]
+                    let id = draft.ornaments[index]
+                    Button {
+                        selected = index
+                        showSpots = true
+                    } label: {
+                        ZStack {
+                            // Occupied spots display their ornament in the canvas underneath.
+                            Circle().fill(.clear)
+                            if id == 0 && showSpots {
+                                Circle().fill(.black.opacity(0.36))
+                                    .stroke(.white.opacity(0.55), lineWidth: 1)
+                                    .frame(width: 22, height: 22)
+                                Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                            }
+                            if selected == index && showSpots {
+                                Circle().stroke(.white, lineWidth: 2)
+                                    .shadow(color: .black.opacity(0.7), radius: 2)
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .frame(width: 33, height: 33).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Spot \(index + 1) of \(TreeArtwork.slots.count)")
+                    .accessibilityValue(name(id))
+                    .accessibilityHint("Select this spot, then choose an ornament.")
+                    .accessibilityAddTraits(selected == index ? .isSelected : [])
+                    .help("Spot \(index + 1) · \(name(id))")
+                    .position(x: x * scale, y: (y + 19) * scale)
+                }
+            }
+            .frame(width: 278, height: 434)
+            .background { WinterSky() }
+            .overlay(alignment: .topTrailing) {
+                let label = showSpots ? "Hide Ornament Guides" : "Show Ornament Guides"
+                Button { showSpots.toggle() } label: {
+                    Image(systemName: showSpots ? "eye.slash" : "eye")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(.black.opacity(0.32), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(label))
+                .help(label)
+                .padding(10)
+            }
+            .clipShape(.rect(cornerRadius: 14))
+    }
+
+    private func name(_ id: Int) -> String {
+        ["Empty", "Cranberry bauble", "Blue bauble", "Honey bauble", "Pearl bauble",
+         "Cranberry pinecone", "Blue pinecone", "Gold bell", "Ivory bell",
+         "Red bow", "Blue bow", "Gold star", "Ivory snowflake"][id]
+    }
+
+    private var palette: some View {
+        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            ForEach(0..<3) { row in
+                GridRow {
+                    ForEach(1..<5) { column in
+                        let id = row * 4 + column
+                        let active = draft.ornaments[selected] == id
+                        Button {
+                            showSpots = true
+                            draft.place(id, at: selected)
+                        } label: {
+                            if let image = TreeArtwork.ornaments[id - 1] {
+                                Image(decorative: image, scale: 3)
+                                    .resizable().frame(width: 28, height: 34)
+                                    .frame(width: 50, height: 46)
+                                    .background(.primary.opacity(0.065), in: .rect(cornerRadius: 8))
+                                    .overlay {
+                                        if active {
+                                            RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(name(id))
+                        .accessibilityHint("Place at spot \(selected + 1).")
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        .help("Place \(name(id).lowercased()) at spot \(selected + 1).")
+                    }
+                }
+            }
+        }
+    }
+}

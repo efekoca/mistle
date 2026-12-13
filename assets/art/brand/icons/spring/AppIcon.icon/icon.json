@@ -1,0 +1,172 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.847059,0.580392,0.588235,1.000000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.160784,0.152941,0.156863,1.000000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Blossom",
+      "layers": [
+        {
+          "name": "Pollen",
+          "image-name": "Pollen.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.000000,0.666667,0.211765,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.000000,0.741176,0.282353,1.000000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Blossom",
+          "image-name": "Blossom.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.000000,0.964706,0.890196,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.980392,0.647059,0.709804,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "name": "Leaves",
+      "layers": [
+        {
+          "name": "Right-leaf",
+          "image-name": "Right-leaf.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.219608,0.415686,0.266667,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.549020,0.725490,0.372549,1.000000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Left-leaf",
+          "image-name": "Left-leaf.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.129412,0.298039,0.184314,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.407843,0.584314,0.286275,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "name": "Face",
+      "layers": [
+        {
+          "name": "Eyes",
+          "image-name": "Eyes.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.188235,0.152941,0.160784,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.160784,0.152941,0.156863,1.000000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Snowball",
+          "image-name": "Snowball.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.000000,0.984314,0.941176,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.000000,0.980392,0.941176,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

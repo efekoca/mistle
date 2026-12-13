@@ -28,26 +28,28 @@ use objc2_quartz_core::CADisplayLink;
 
 use crate::render::on_render_thread;
 use crate::stats::{COUNTERS, event as log, since_start};
-use crate::windows::{self, Rate};
+use crate::windows::{self, Polling, Rate};
 
 /// Why a screen is paused; several can hold at once.
 mod reason {
-    pub const STARTING: u8 = 1;
-    pub const USER: u8 = 1 << 1;
-    pub const FULL_SCREEN: u8 = 1 << 2;
-    pub const OVERVIEW: u8 = 1 << 3;
-    pub const SYSTEM_SLEEP: u8 = 1 << 4;
-    pub const DISPLAY_SLEEP: u8 = 1 << 5;
-    pub const SESSION: u8 = 1 << 6;
+    pub const STARTING: u16 = 1;
+    pub const USER: u16 = 1 << 1;
+    pub const FULL_SCREEN: u16 = 1 << 2;
+    pub const OVERVIEW: u16 = 1 << 3;
+    pub const SYSTEM_SLEEP: u16 = 1 << 4;
+    pub const DISPLAY_SLEEP: u16 = 1 << 5;
+    pub const SESSION: u16 = 1 << 6;
     /// The user turned snow off on this screen.
-    pub const OFF: u8 = 1 << 7;
+    pub const OFF: u16 = 1 << 7;
+    pub const GAME: u16 = 1 << 8;
+    pub const THERMAL: u16 = 1 << 9;
     /// Reasons under which nothing needs the window list.
-    pub const IDLE: u8 = USER | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | OFF;
+    pub const IDLE: u16 = USER | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | OFF | GAME | THERMAL;
     /// Reasons whose end only the window list shows.
-    pub const WATCHED: u8 = STARTING | OVERVIEW;
-    /// Reasons under which nobody sees a fade: the snow stops at once.
-    pub const AT_ONCE: u8 = SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION;
-    pub const NAMES: [&str; 8] = [
+    pub const WATCHED: u16 = STARTING | OVERVIEW;
+    /// Skip the fade when invisible or when the GPU needs to be free at once.
+    pub const AT_ONCE: u16 = SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | GAME | THERMAL;
+    pub const NAMES: [&str; 10] = [
         "starting",
         "user",
         "full screen",
@@ -56,6 +58,8 @@ mod reason {
         "display sleep",
         "session inactive",
         "turned off",
+        "game",
+        "thermal limit",
     ];
 }
 use reason::*;
@@ -74,6 +78,7 @@ pub(crate) struct Screen {
     key: String,
     panel: Retained<NSPanel>,
     sentinel: Retained<NSPanel>,
+    motion: crate::ambient::Motion,
     link: Retained<CADisplayLink>,
     /// The render thread's gate, closed once the overlay has faded out.
     paused: Arc<AtomicBool>,
@@ -81,8 +86,8 @@ pub(crate) struct Screen {
     pausing: Cell<bool>,
     /// Bumped by every fade, so that a superseded fade's end does nothing.
     fade: Cell<u64>,
-    reasons: Cell<u8>,
-    /// `None` until the first poll.
+    reasons: Cell<u16>,
+    /// `None` until the first poll after launch or a polling stop.
     signals: Cell<Option<Signals>>,
     /// Since when the sentinel has been visible.
     visible_since: Cell<Option<Instant>>,
@@ -97,6 +102,7 @@ impl Screen {
         key: String,
         panel: Retained<NSPanel>,
         sentinel: Retained<NSPanel>,
+        motion: crate::ambient::Motion,
         link: Retained<CADisplayLink>,
         paused: Arc<AtomicBool>,
     ) -> Self {
@@ -108,6 +114,7 @@ impl Screen {
             key,
             panel,
             sentinel,
+            motion,
             link,
             paused,
             pausing: Cell::new(true),
@@ -120,10 +127,26 @@ impl Screen {
         }
     }
 
+    /// A kept screen can move to another slot. Its render gate, unlike its key, is unique.
+    fn callback(
+        &self,
+        f: impl Fn(&[Screen], usize) + Send + 'static,
+    ) -> impl Fn() + Send + 'static {
+        let gate = self.paused.clone();
+        move || {
+            with(|screens| {
+                if let Some(i) = screen_index(&gate, screens.iter().map(|s| &s.paused)) {
+                    f(screens, i);
+                }
+            })
+        }
+    }
+
     /// Fades the overlay out while the snow goes on falling, then stops it; `at_once` stops it
     /// now, even mid-fade.
     fn pause(&self, i: usize, at_once: bool) {
         if !self.pausing.replace(true) {
+            self.motion.hide();
             self.paused_at.set(since_start());
         } else if !at_once {
             return;
@@ -134,15 +157,12 @@ impl Screen {
             self.stop(i);
             return;
         }
-        fade(&self.panel, 0.0, move || {
-            with(|screens| {
-                if let Some(s) = screens.get(i)
-                    && s.fade.get() == token
-                {
-                    s.stop(i);
-                }
-            })
+        let done = self.callback(move |screens, i| {
+            if screens[i].fade.get() == token {
+                screens[i].stop(i);
+            }
         });
+        fade(&self.panel, 0.0, done);
     }
 
     /// Closes the render gate: nothing is drawn or committed from now on.
@@ -151,7 +171,11 @@ impl Screen {
             return;
         }
         let link = self.link.clone();
-        on_render_thread(move || link.setPaused(true));
+        let gate = self.paused.clone();
+        on_render_thread(move || {
+            link.setPaused(true);
+            crate::render::stop_plow(&gate);
+        });
         crate::hit::stopped(&self.key);
         self.panel.orderOut(None);
         // Stopped at once, it must still fade in when it resumes.
@@ -173,6 +197,8 @@ impl Screen {
             on_render_thread(move || link.setPaused(false));
         }
         fade(&self.panel, 1.0, || {});
+        crate::control::plow_changed();
+        refresh_motion();
         log(format!(
             "screen {i} resumed after {:.2} s · frames {} · whole run: ticks while paused {}, frames while paused {}",
             since_start() - self.paused_at.get(),
@@ -182,8 +208,7 @@ impl Screen {
         ));
     }
 
-    /// Re-derives the reasons that come from the window list and the sentinel of screen `i`.
-    fn evaluate(&self, i: usize) -> u8 {
+    fn update_visibility(&self) {
         let visible = self
             .sentinel
             .occlusionState()
@@ -193,28 +218,74 @@ impl Screen {
         } else if self.visible_since.get().is_none() {
             self.visible_since.set(Some(Instant::now()));
             let when = DispatchTime::try_from(HOLD).expect("short delay");
-            let _ = DispatchQueue::main().after(when, move || {
-                with(|screens| {
-                    if let Some(s) = screens.get(i) {
-                        set(screens, i, s.evaluate(i))
-                    }
-                })
-            });
+            let _ = DispatchQueue::main().after(when, self.callback(evaluate));
         }
-        let Some(signals) = self.signals.get() else {
-            return self.reasons.get();
-        };
-        let mut reasons = self.reasons.get() & !(STARTING | FULL_SCREEN | OVERVIEW);
-        if signals.overview {
-            reasons |= OVERVIEW;
-        }
-        let was = self.reasons.get() & FULL_SCREEN != 0;
-        let visible_for = self.visible_since.get().map(|t| t.elapsed());
-        if full_screen(signals.covered, visible_for, was) {
-            reasons |= FULL_SCREEN;
-        }
-        reasons
     }
+}
+
+fn screen_index<'a>(
+    gate: &Arc<AtomicBool>,
+    mut gates: impl Iterator<Item = &'a Arc<AtomicBool>>,
+) -> Option<usize> {
+    gates.position(|g| Arc::ptr_eq(g, gate))
+}
+
+fn evaluate(screens: &[Screen], i: usize) {
+    let visible = screens[i].visible_since.get().is_some();
+    screens[i].update_visibility();
+    set(screens, i, screens[i].reasons.get());
+    if visible != screens[i].visible_since.get().is_some() {
+        refresh_motion();
+    }
+}
+
+/// A maximised window can hide the wallpaper while foreground snow is still running.
+pub(crate) fn refresh_motion() {
+    let scene = crate::control::animated_wallpaper()
+        .filter(|_| !crate::render::REDUCE_MOTION.load(Relaxed));
+    let mut watching = false;
+    with(|screens| {
+        for s in screens {
+            if let Some((library, settings)) = &scene
+                && !s.pausing.get()
+                && s.visible_since.get().is_some()
+                && s.signals.get().is_some_and(|signals| !signals.covered)
+                && settings.wallpaper_before.get(&s.key).is_some()
+                && let Some(screen) = s.sentinel.screen()
+                && crate::screen_key(&screen) == s.key
+            {
+                watching = true;
+                s.motion
+                    .update(&s.paused, &screen, library, settings.scene());
+            } else {
+                s.motion.hide();
+            }
+        }
+    });
+    // Manual wallpaper changes and HEIC time transitions have no public notification.
+    thread_local! { static SCHEDULED: Cell<bool> = const { Cell::new(false) }; }
+    if watching && !SCHEDULED.replace(true) {
+        let when = DispatchTime::try_from(Duration::from_secs(3)).expect("short delay");
+        let _ = DispatchQueue::main().after(when, || {
+            SCHEDULED.set(false);
+            refresh_motion();
+        });
+    }
+}
+
+/// Clearing the last idle reason cannot resume a screen until its first fresh poll.
+fn window_reasons(was: u16, signals: Option<Signals>, visible_for: Option<Duration>) -> u16 {
+    let Some(signals) = signals else {
+        return was | STARTING;
+    };
+    let mut reasons = was & !(STARTING | FULL_SCREEN | OVERVIEW);
+    if signals.overview {
+        reasons |= OVERVIEW;
+    }
+    if full_screen(signals.covered, visible_for, was & FULL_SCREEN != 0) {
+        reasons |= FULL_SCREEN;
+    }
+    reasons
 }
 
 type Observer = Retained<ProtocolObject<dyn NSObjectProtocol>>;
@@ -232,13 +303,14 @@ thread_local! {
     static CONTROLLER: RefCell<Option<Controller>> = const { RefCell::new(None) };
     /// The pauses that hold for every screen, such as the user's or sleep; kept apart from the
     /// screens so they outlive a moment without any.
-    static EVERY: Cell<u8> = const { Cell::new(0) };
+    static EVERY: Cell<u16> = const { Cell::new(0) };
+    static POWER_SAVING: Cell<bool> = const { Cell::new(false) };
     /// Keys of the screens the user turned snow off on.
     static OFF_KEYS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// `OFF` if the user turned snow off on the screen with `key`.
-fn off(key: &str) -> u8 {
+fn off(key: &str) -> u16 {
     OFF_KEYS.with(|k| {
         if k.borrow().iter().any(|k| k == key) {
             OFF
@@ -263,17 +335,29 @@ fn with(f: impl FnOnce(&[Screen])) {
     })
 }
 
+/// The status may already say Snowing during the settling delay. Only offer a one-shot
+/// action when a display can actually present it.
+pub(crate) fn plow_available() -> bool {
+    let mut available = false;
+    with(|screens| {
+        available = screens
+            .iter()
+            .any(|s| s.reasons.get() == 0 && !s.paused.load(Relaxed));
+    });
+    available
+}
+
 fn watch_sentinels(screens: &[Screen]) -> Vec<Observer> {
     let default = NSNotificationCenter::defaultCenter();
-    let watch = |(i, screen): (usize, &Screen)| {
+    let watch = |screen: &Screen| {
         observe(
             &default,
             unsafe { NSWindowDidChangeOcclusionStateNotification },
             Some(&screen.sentinel),
-            move || with(|screens| set(screens, i, screens[i].evaluate(i))),
+            screen.callback(evaluate),
         )
     };
-    screens.iter().enumerate().map(watch).collect()
+    screens.iter().map(watch).collect()
 }
 
 /// Takes over the screens' pausing, on the main thread.
@@ -282,9 +366,9 @@ fn watch_sentinels(screens: &[Screen]) -> Vec<Observer> {
 pub(crate) fn install(screens: Vec<Screen>, by_user: bool, off: &[String]) {
     OFF_KEYS.with(|k| *k.borrow_mut() = off.to_vec());
     if by_user {
-        EVERY.with(|e| e.set(USER));
+        EVERY.set(USER);
     }
-    let every = EVERY.with(Cell::get);
+    let every = EVERY.get();
     for s in &screens {
         s.reasons.set(s.reasons.get() | every | self::off(&s.key));
     }
@@ -295,7 +379,7 @@ pub(crate) fn install(screens: Vec<Screen>, by_user: bool, off: &[String]) {
         None,
         || {
             windows::poll_now();
-            with(|screens| (0..screens.len()).for_each(|i| set(screens, i, screens[i].evaluate(i))))
+            with(|screens| (0..screens.len()).for_each(|i| evaluate(screens, i)))
         },
     )];
     let toggles = [
@@ -346,6 +430,7 @@ pub(crate) fn install(screens: Vec<Screen>, by_user: bool, off: &[String]) {
             panic!("pause controller installed twice");
         }
     });
+    with(settle);
 }
 
 /// Hands pausing over to `screens`, built for screen arrangement `arrangement`, and takes down the
@@ -353,7 +438,7 @@ pub(crate) fn install(screens: Vec<Screen>, by_user: bool, off: &[String]) {
 /// user's or sleep, carry over; new screens start paused, like at launch, until the first poll for
 /// them, and kept ones go on as they were.
 pub(crate) fn replace(arrangement: u64, screens: Vec<Slot<Screen>>) {
-    let every = EVERY.with(Cell::get);
+    let every = EVERY.get();
     let kept = screens
         .iter()
         .filter(|s| matches!(s, Slot::Kept(_)))
@@ -378,34 +463,54 @@ pub(crate) fn replace(arrangement: u64, screens: Vec<Slot<Screen>>) {
     }
     for s in old {
         s.paused.store(true, Relaxed);
+        s.motion.hide();
+        crate::hit::stopped(&s.key);
         s.panel.close();
         s.sentinel.close();
     }
     with(settle);
 }
 
-/// The window poller's callback: forwards a poll's signals to the main thread when they changed, or
-/// for a while after, when a covering window waits on the sentinel's occlusion.
-pub(crate) fn report() -> impl FnMut(u64, Vec<Signals>) + Send {
+/// Recheck sentinel occlusion for a while after a change. A restart counts even if the
+/// signals stayed the same.
+fn should_report() -> impl FnMut(u64, Polling, &[Signals]) -> bool {
     let mut last = None;
     let mut changed = Instant::now();
-    move |arrangement, signals| {
-        let now = Some((arrangement, signals.clone()));
-        if last != now {
-            last = now;
-            changed = Instant::now();
-        } else if !(signals.iter().any(|s| s.covered) && changed.elapsed() < RECHECK) {
+    move |arrangement, poll, signals| {
+        if let Some((number, previous, ref old)) = last
+            && number == arrangement
+            && previous == poll
+            && old == signals
+        {
+            return signals.iter().any(|s| s.covered) && changed.elapsed() < RECHECK;
+        }
+        last = Some((arrangement, poll, signals.to_vec()));
+        changed = Instant::now();
+        true
+    }
+}
+
+pub(crate) fn report() -> impl FnMut(u64, Polling, Vec<Signals>) + Send {
+    let mut forward = should_report();
+    move |arrangement, poll, signals| {
+        if !forward(arrangement, poll, &signals) {
             return;
         }
         DispatchQueue::main().exec_async(move || {
             CONTROLLER.with(|c| {
                 let c = c.borrow();
-                let Some(c) = c.as_ref().filter(|c| c.arrangement == arrangement) else {
+                let Some(c) = c
+                    .as_ref()
+                    .filter(|c| c.arrangement == arrangement && poll == windows::polling())
+                else {
                     return;
                 };
                 for (i, s) in signals.into_iter().enumerate().take(c.screens.len()) {
-                    c.screens[i].signals.set(Some(s));
-                    set(&c.screens, i, c.screens[i].evaluate(i));
+                    let old = c.screens[i].signals.replace(Some(s));
+                    evaluate(&c.screens, i);
+                    if old.is_some_and(|old| old.covered != s.covered) {
+                        refresh_motion();
+                    }
                 }
             })
         });
@@ -414,9 +519,20 @@ pub(crate) fn report() -> impl FnMut(u64, Vec<Signals>) + Send {
 
 /// Pauses or resumes every screen for the user.
 pub(crate) fn set_by_user(paused: bool) {
-    if (EVERY.with(Cell::get) & USER != 0) != paused {
-        with(|screens| set_all(screens, USER, paused));
-    }
+    with(|screens| set_all(screens, USER, paused));
+}
+
+pub(crate) fn set_game(paused: bool) {
+    with(|screens| set_all(screens, GAME, paused));
+}
+
+pub(crate) fn set_thermal(paused: bool) {
+    with(|screens| set_all(screens, THERMAL, paused));
+}
+
+pub(crate) fn set_power_saving(saving: bool) {
+    POWER_SAVING.set(saving);
+    with(settle);
 }
 
 /// Turns snow off on the screens with these keys, and on on the rest.
@@ -429,22 +545,22 @@ pub(crate) fn set_off(keys: &[String]) {
     });
 }
 
-fn set_all(screens: &[Screen], reason: u8, on: bool) {
-    EVERY.with(|e| {
-        e.set(if on {
-            e.get() | reason
-        } else {
-            e.get() & !reason
-        })
-    });
+fn set_all(screens: &[Screen], reason: u16, on: bool) {
+    let every = EVERY.get();
+    if (every & reason != 0) == on {
+        return;
+    }
+    let update = |r| if on { r | reason } else { r & !reason };
+    EVERY.set(update(every));
     for (i, s) in screens.iter().enumerate() {
-        let r = s.reasons.get();
-        set(screens, i, if on { r | reason } else { r & !reason });
+        set(screens, i, update(s.reasons.get()));
     }
 }
 
-fn set(screens: &[Screen], i: usize, reasons: u8) {
+fn set(screens: &[Screen], i: usize, reasons: u16) {
     let s = &screens[i];
+    let visible_for = s.visible_since.get().map(|t| t.elapsed());
+    let reasons = window_reasons(reasons, s.signals.get(), visible_for);
     if s.reasons.replace(reasons) == reasons {
         return;
     }
@@ -464,17 +580,13 @@ fn set(screens: &[Screen], i: usize, reasons: u8) {
         s.pause(i, reasons & AT_ONCE != 0);
     } else {
         let when = DispatchTime::try_from(SETTLE).expect("short delay");
-        let _ = DispatchQueue::main().after(when, move || {
-            with(|screens| {
-                // The screens may have been replaced since.
-                if let Some(s) = screens.get(i)
-                    && s.generation.get() == generation
-                    && s.reasons.get() == 0
-                {
-                    s.resume(i);
-                }
-            })
+        let resume = s.callback(move |screens, i| {
+            let s = &screens[i];
+            if s.generation.get() == generation && s.reasons.get() == 0 {
+                s.resume(i);
+            }
         });
+        let _ = DispatchQueue::main().after(when, resume);
     }
     settle(screens);
 }
@@ -483,6 +595,10 @@ fn set(screens: &[Screen], i: usize, reasons: u8) {
 fn settle(screens: &[Screen]) {
     let reasons = || screens.iter().map(|s| s.reasons.get());
     windows::set_rate(if reasons().all(|r| r & IDLE != 0) {
+        // Each screen must wait for a new list, including those enabled later in the same turn.
+        for s in screens {
+            s.signals.set(None);
+        }
         Rate::Off
     } else if reasons().all(|r| r != 0 && r & WATCHED == 0) {
         // A full-screen Space ends with a Space change, which polls at once.
@@ -490,24 +606,32 @@ fn settle(screens: &[Screen]) {
     } else {
         Rate::Fast
     });
-    crate::control::show_status(state(screens));
+    crate::control::show_status(state(reasons()));
 }
 
 /// The menu's status line.
-fn state(screens: &[Screen]) -> &'static str {
-    if screens.iter().any(|s| s.reasons.get() == 0) {
-        return "Snowing";
+fn state(screens: impl IntoIterator<Item = u16>) -> &'static str {
+    let mut r = 0;
+    for reasons in screens {
+        if reasons == 0 {
+            return if POWER_SAVING.get() {
+                "Snowing (power saver)"
+            } else {
+                "Snowing"
+            };
+        }
+        if reasons & OFF == 0 {
+            r |= reasons;
+        }
     }
-    // Why the screens that are on are paused.
-    let r = screens
-        .iter()
-        .map(|s| s.reasons.get())
-        .find(|r| r & OFF == 0)
-        .unwrap_or(OFF);
-    if r == OFF {
+    if r == 0 {
         "Off on every screen"
     } else if r & USER != 0 {
         "Paused"
+    } else if r & GAME != 0 {
+        "Paused for game"
+    } else if r & THERMAL != 0 {
+        "Paused for thermal limit"
     } else if r & FULL_SCREEN != 0 {
         "Paused for full screen"
     } else if r & OVERVIEW != 0 {
@@ -519,7 +643,7 @@ fn state(screens: &[Screen]) -> &'static str {
     }
 }
 
-fn describe(reasons: u8) -> String {
+fn describe(reasons: u16) -> String {
     let names: Vec<&str> = (0..NAMES.len())
         .filter(|b| reasons & (1 << b) != 0)
         .map(|b| NAMES[b])
@@ -552,6 +676,76 @@ fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_callbacks_follow_kept_screens_and_ignore_replacements() {
+        let gates: Vec<_> = (0..3).map(|_| Arc::new(AtomicBool::new(true))).collect();
+        let kept = gates[0].clone();
+        let removed = gates[1].clone();
+        let slots = vec![
+            Slot::Kept(2),
+            Slot::New(Arc::new(AtomicBool::new(true))),
+            Slot::Kept(0),
+        ];
+        let (current, _) = Slot::assemble(gates, slots);
+        assert_eq!(screen_index(&kept, current.iter()), Some(2));
+        assert_eq!(screen_index(&removed, current.iter()), None);
+    }
+
+    #[test]
+    fn all_screens_wait_for_a_fresh_poll_before_resuming() {
+        let waiting =
+            [GAME, GAME | FULL_SCREEN, GAME | OFF].map(|r| window_reasons(r & !GAME, None, None));
+        assert_eq!(waiting, [STARTING, STARTING | FULL_SCREEN, STARTING | OFF]);
+        let clear = Signals::default();
+        let covered = Signals {
+            covered: true,
+            ..clear
+        };
+        assert_eq!(window_reasons(waiting[0], Some(covered), None), FULL_SCREEN);
+        assert_eq!(window_reasons(waiting[1], Some(clear), None), 0);
+        assert_eq!(window_reasons(waiting[2], Some(clear), None), OFF);
+    }
+
+    #[test]
+    fn every_restart_reports_unchanged_signals_for_all_screens() {
+        let mut forward = should_report();
+        let mut poll = windows::polling();
+        let signals = [Signals::default(); 2];
+        assert!(forward(0, poll, &signals));
+        assert!(!forward(0, poll, &signals));
+        let delayed = poll;
+        for _ in 0..2 {
+            poll.change(Rate::Off);
+            assert!(poll.change(Rate::Fast));
+        }
+        assert!(delayed != poll);
+        assert!(forward(0, poll, &signals));
+        assert!(!forward(0, poll, &signals));
+        assert!(forward(1, poll, &signals));
+    }
+
+    #[test]
+    fn games_and_thermal_limits_stop_polling_and_take_priority_over_full_screen() {
+        assert_eq!(IDLE & (GAME | THERMAL), GAME | THERMAL);
+        assert_eq!(describe(GAME | THERMAL), "game + thermal limit");
+        assert_eq!(state([GAME | FULL_SCREEN]), "Paused for game");
+        assert_eq!(state([THERMAL | FULL_SCREEN]), "Paused for thermal limit");
+        assert_eq!(state([GAME | THERMAL]), "Paused for game");
+        assert_eq!(state([USER | GAME]), "Paused");
+        assert_eq!(state([OFF | THERMAL]), "Off on every screen");
+        assert_eq!(state([OVERVIEW, FULL_SCREEN]), "Paused for full screen");
+    }
+
+    #[test]
+    fn power_saving_is_shown_only_while_snowing() {
+        assert_eq!(state([OFF, 0]), "Snowing");
+        set_power_saving(true);
+        assert_eq!(state([FULL_SCREEN, 0]), "Snowing (power saver)");
+        assert_eq!(state([OFF, GAME]), "Paused for game");
+        set_power_saving(false);
+        assert_eq!(state([0]), "Snowing");
+    }
 
     #[test]
     fn a_full_screen_pause_outlasts_a_glimpse_of_the_desktop() {

@@ -11,12 +11,14 @@ import Observation
 public final class Agent {
     /// None until the agent answers, and again once it goes away.
     public private(set) var state: AgentState?
+    public private(set) var incompatibleVersion: Int?
     /// The agent's answer to the last command it could not act on.
     public private(set) var problem: String?
 
     @ObservationIgnored private let path: String
     @ObservationIgnored private var connection: NWConnection?
     @ObservationIgnored private var buffer = Data()
+    private static let maxLine = 64 * 1024
 
     /// The socket beside the agent's settings file.
     public static var socketPath: String {
@@ -54,31 +56,49 @@ public final class Agent {
     }
 
     public func send(_ command: Command) {
+        guard state != nil else { return }
+        problem = nil
         connection?.send(content: Wire.line(command), completion: .idempotent)
     }
 
+    public func refreshLoginStatus() {
+        // Earlier v3 agents do not understand refresh.
+        guard state?.launchAtLoginRequiresApproval != nil else { return }
+        connection?.send(content: Wire.line(.refresh), completion: .idempotent)
+    }
+
     private func receive() {
-        connection?.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) {
+        connection?.receive(minimumIncompleteLength: 1, maximumLength: Self.maxLine) {
             [weak self, weak connection] data, _, complete, error in
             MainActor.assumeIsolated {
                 guard let self, let connection, self.connection === connection else { return }
-                if let data { self.read(data) }
+                if let data, !self.read(data) { return self.drop() }
                 if complete || error != nil { self.drop() } else { self.receive() }
             }
         }
     }
 
-    private func read(_ data: Data) {
+    private func read(_ data: Data) -> Bool {
         buffer.append(data)
         while let end = buffer.firstIndex(of: 0x0A) {
+            guard end - buffer.startIndex < Self.maxLine else { return false }
             let line = buffer[buffer.startIndex..<end]
             buffer.removeSubrange(buffer.startIndex...end)
-            switch try? Wire.decoder().decode(Message.self, from: line) {
-            case .state(let state): self.state = state
-            case .error(let message): problem = message
-            case nil: break
+            do {
+                switch try Wire.decoder().decode(Message.self, from: line) {
+                case .state(let state):
+                    incompatibleVersion = nil
+                    self.state = state
+                case .error(let message): problem = message
+                }
+            } catch let mismatch as IncompatibleVersion {
+                // A peer cannot change versions mid-connection.
+                if state == nil { incompatibleVersion = mismatch.version }
+            } catch {
+                continue
             }
         }
+        return buffer.count < Self.maxLine
     }
 
     /// Forgets the agent, and looks for it again in a second.
@@ -87,6 +107,8 @@ public final class Agent {
         connection = nil
         buffer.removeAll()
         state = nil
+        incompatibleVersion = nil
+        problem = nil
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1))
             self?.connect()

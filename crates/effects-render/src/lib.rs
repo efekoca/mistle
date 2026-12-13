@@ -7,9 +7,14 @@ pub mod piles;
 
 use bytemuck::{Pod, Zeroable};
 use effects_core::objects::{BALLS, Ball};
+use effects_core::plow::BLADE_RUNOUT;
 use effects_core::{DEFAULT_WIND, Density, Rect, WINDS, Wind, Window};
 
-pub const SNOW_WGSL: &str = include_str!("../../../shaders/snow.wgsl");
+pub const SNOW_WGSL: &str = concat!(
+    include_str!("../../../shaders/snow.wgsl"),
+    "\n",
+    include_str!("../../../shaders/tire.wgsl"),
+);
 
 /// Accumulation surfaces: slot 0 is the screen bottom, `DOCK` the Dock, the others belong to
 /// windows.
@@ -86,11 +91,6 @@ const STIR: f64 = 0.5;
 const PAUSE: f64 = 0.25;
 const SWEEP_MAX: f64 = 1500.0;
 
-/// The highest a pile gets; mirrors `max_height` in snow.wgsl.
-fn pile_max(slot: usize) -> f64 {
-    if slot == 0 { 22.0 } else { 12.0 }
-}
-
 /// Whether a window this size gets a pile; tooltips, palettes and the like don't.
 pub fn catches_snow(frame: &Rect) -> bool {
     frame.width >= 120.0 && frame.height >= 60.0
@@ -98,7 +98,7 @@ pub fn catches_snow(frame: &Rect) -> bool {
 
 /// Mirrors `Surface` in snow.wgsl.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Surface {
     pub x0: f32,
     pub y: f32,
@@ -115,7 +115,20 @@ pub struct Surface {
     /// width or slides along it, and the columns it had before; none if it stayed.
     pub shift: i32,
     pub had: u32,
-    _pad: [u32; 2],
+    /// Only the floor can be wider than `COLS` ordinary columns. Keep both scales in the
+    /// uniform so landing and drawing can map points to columns without a division.
+    col_w: f32,
+    inv_col_w: f32,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Self {
+            col_w: COL_W,
+            inv_col_w: COL_W.recip(),
+            ..Self::zeroed()
+        }
+    }
 }
 
 impl Surface {
@@ -135,7 +148,7 @@ impl Surface {
     }
 
     fn columns(&self) -> i32 {
-        (self.width / COL_W).ceil() as i32
+        (self.width * self.inv_col_w).ceil().min(COLS as f32) as i32
     }
 }
 
@@ -208,11 +221,25 @@ pub struct Params {
     pub ball_count: u32,
     /// Where a ball rolled along the floor this frame, from x to x: it picks up the snow there.
     pub scoop: [f32; 2],
+    /// Where it rolled on the Dock, also in screen coordinates.
+    pub dock_scoop: [f32; 2],
+    /// The lowered blade's previous and current tip, in screen points.
+    pub plow: [f32; 2],
+    /// Only the floor or the Dock. SLOTS means the blade is up.
+    pub plow_slot: u32,
+    /// Bit 0 starts a fresh granular bed. Bit 1 damps airborne motion.
+    pub plow_flags: u32,
+    /// Rear axle path. Unlike the blade, it keeps touching snow on the way out.
+    pub tire: [f32; 2],
+    pub tire_slot: u32,
+    pub tire_mask: u32,
+    /// Keep the array of vec4s on a 16-byte boundary.
+    pub padding: [u32; 2],
     /// Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     pub balls: [[f32; 4]; BALLS],
 }
 
-/// The area in square points of `units` of scooped pile height, as the shader counts it.
+/// The shader reports scooped height in units of a standard-width column.
 pub fn scooped_area(units: u32) -> f64 {
     f64::from(units) / FIXED * f64::from(COL_W)
 }
@@ -278,8 +305,10 @@ struct Owner {
 pub struct Snow {
     params: Params,
     frame: u64,
+    elapsed: f64,
     owners: [Option<Owner>; SLOTS],
     density: Density,
+    power_scale: f32,
     wind: Wind,
     reduce_motion: bool,
     /// Last step's mask rectangles by window.
@@ -307,9 +336,9 @@ pub struct Snow {
     /// The pointer's latest reading and the one its path starts from: when, and where.
     pointer: Option<(f64, [f64; 2])>,
     pointer_last: Option<(f64, [f64; 2])>,
-    /// Windows catch no snow, and the slots whose pile has yet to fall since.
     clean: bool,
-    unshed: u32,
+    /// Window slots that may hold snow, including held and adopted piles.
+    piled: u32,
 }
 
 impl Snow {
@@ -320,16 +349,23 @@ impl Snow {
         params.seed = 0x5eed;
         params.deposit = 0.12;
         params.reach = REACH;
+        params.plow_slot = SLOTS as u32;
+        params.tire_slot = SLOTS as u32;
+        let col_w = COL_W.max(width / COLS as f32);
         params.surface[0] = Surface {
             y: height,
             width,
+            col_w,
+            inv_col_w: col_w.recip(),
             ..Surface::default()
         };
         let mut snow = Self {
             params,
             frame: 0,
+            elapsed: 0.0,
             owners: [None; SLOTS],
             density,
+            power_scale: 1.0,
             wind: WINDS[DEFAULT_WIND].1,
             reduce_motion: false,
             masks: Vec::new(),
@@ -348,7 +384,7 @@ impl Snow {
             pointer: None,
             pointer_last: None,
             clean: false,
-            unshed: 0,
+            piled: 0,
         };
         snow.apply();
         snow
@@ -362,6 +398,15 @@ impl Snow {
 
     pub fn set_wind(&mut self, wind: Wind) {
         self.wind = wind;
+        self.apply();
+    }
+
+    pub fn set_fps(&mut self, fps: f32) {
+        self.params.dt = 1.0 / fps;
+    }
+
+    pub fn set_power_scale(&mut self, scale: f32) {
+        self.power_scale = scale.clamp(0.0, 1.0);
         self.apply();
     }
 
@@ -382,8 +427,13 @@ impl Snow {
             (self.wind, 1.0)
         };
         let p = &mut self.params;
-        p.count = self.density.flakes.min(MAX_PARTICLES as u32);
-        p.front_share = self.density.front_share * front;
+        p.count = if self.power_scale <= 0.0 {
+            0
+        } else {
+            ((self.density.flakes as f32 * self.power_scale).round() as u32)
+                .clamp(1, MAX_PARTICLES as u32)
+        };
+        p.front_share = self.density.front_share * front * self.power_scale;
         p.front_alpha = self.density.front_alpha;
         (p.wind, p.drift) = (wind.swirl, wind.drift);
     }
@@ -401,10 +451,7 @@ impl Snow {
     /// Keeps windows clean: their piles fall once, and they catch no snow until it is turned off.
     /// A window away when it is turned on drops its pile on coming back.
     pub fn set_clean_windows(&mut self, on: bool) {
-        if on != self.clean {
-            self.unshed = if on { WINDOW_SLOTS } else { 0 };
-            self.clean = on;
-        }
+        self.clean = on;
     }
 
     /// Spills window `id`'s pile at the next step if the window is gone by then, though its pile
@@ -448,7 +495,7 @@ impl Snow {
     }
 
     /// The desktop objects' balls to draw, and where one rolled along the floor since the last
-    /// frame, for this frame only.
+    /// frame. Clears any previous path on the Dock.
     pub fn set_objects(&mut self, balls: impl Iterator<Item = Ball>, scoop: Option<[f64; 2]>) {
         let p = &mut self.params;
         p.ball_count = 0;
@@ -456,7 +503,45 @@ impl Snow {
             *slot = [b.x as f32, b.y as f32, b.r as f32, b.spin as f32];
             p.ball_count += 1;
         }
-        p.scoop = scoop.map_or([0.0; 2], |s| [s[0] as f32, s[1] as f32]);
+        p.scoop = scoop.unwrap_or_default().map(|x| x as f32);
+        p.dock_scoop = [0.0; 2];
+    }
+
+    /// Set after `set_objects` if a ball also rolled on the Dock this frame.
+    pub fn set_dock_scoop(&mut self, scoop: Option<[f64; 2]>) {
+        self.params.dock_scoop = scoop.unwrap_or_default().map(|x| x as f32);
+    }
+
+    fn path_slot([from, to]: [f32; 2], on_dock: bool) -> u32 {
+        if !from.is_finite() || !to.is_finite() || from >= to {
+            SLOTS as u32
+        } else if on_dock {
+            DOCK as u32
+        } else {
+            0
+        }
+    }
+
+    /// The path of the lowered tip this frame, from left to right in screen points.
+    pub fn set_plow(&mut self, path: Option<[f32; 2]>, on_dock: bool) {
+        let p = &mut self.params;
+        let next = path.unwrap_or_default();
+        let slot = Self::path_slot(next, on_dock);
+        let reset = slot != p.plow_slot || (p.plow[1] - next[0]).abs() > 0.001;
+        p.plow_flags =
+            u32::from(reset && slot < SLOTS as u32) | (u32::from(self.reduce_motion) << 1);
+        p.plow = next;
+        p.plow_slot = slot;
+    }
+
+    /// Advance the rear tire independently of the blade, including the raised exit pose.
+    pub fn set_tire(&mut self, path: Option<[f32; 2]>, on_dock: bool) {
+        let p = &mut self.params;
+        p.tire = path.unwrap_or_default();
+        p.tire_slot = Self::path_slot(p.tire, on_dock);
+        if p.tire_slot < SLOTS as u32 {
+            p.tire_mask |= 1 << p.tire_slot;
+        }
     }
 
     /// Advances one frame. `windows` are front to back, in this screen's coordinates; `held` are
@@ -467,7 +552,8 @@ impl Snow {
         let frame = self.frame;
         self.frame += 1;
         let p = &mut self.params;
-        p.time = frame as f32 * p.dt;
+        p.time = self.elapsed as f32;
+        self.elapsed += f64::from(p.dt);
         let catching: Vec<&Window> = windows
             .iter()
             .filter(|w| catches_snow(&w.frame))
@@ -479,13 +565,15 @@ impl Snow {
             if windows.iter().any(|w| w.id == o.id) {
                 continue;
             }
-            if self.handing.contains(&o.id) {
-                self.owners[s] = None;
-            } else if !held.contains(&o.id) {
-                self.owners[s] = None;
-                let spills = o.live_at + 1 == frame || self.spilling.contains(&o.id);
-                spill |= u32::from(spills) << s;
+            let handed = self.handing.contains(&o.id);
+            if !handed && held.contains(&o.id) {
+                continue;
             }
+            if !handed && (o.live_at + 1 == frame || self.spilling.contains(&o.id)) {
+                spill |= self.piled & (1 << s);
+            }
+            self.owners[s] = None;
+            self.piled &= !(1 << s);
         }
         self.spilling.clear();
         self.handing.clear();
@@ -542,12 +630,11 @@ impl Snow {
                     };
                     if self.adopting.contains(&w.id) {
                         self.adopted.push((w.id, slot));
+                        self.piled |= 1 << slot;
                     } else {
                         clear |= 1 << slot;
+                        self.piled &= !(1 << slot);
                     }
-                    self.motion[slot] = Motion::default();
-                    self.pending[slot] = None;
-                    self.placement[slot] = Placement::default();
                     slot
                 }
             };
@@ -564,6 +651,19 @@ impl Snow {
                 order,
                 ..Surface::default()
             };
+            p.rect[order as usize] = [f.x as f32, f.y as f32, f.width as f32, f.height as f32];
+            masks.push((w.id, p.rect[order as usize]));
+            order += 1;
+            let empty = self.piled & 1 << slot == 0;
+            if self.clean && empty {
+                continue;
+            }
+            if owned.is_none() || empty {
+                self.motion[slot] = Motion::default();
+                self.pending[slot] = None;
+                self.placement[slot] = Placement::default();
+                self.piled |= 1 << slot;
+            }
             let now = self.motion[slot].sample(w.seen, f);
             let mut dropped = false;
             if let Some((shift, had)) = self.placement[slot].place(f.x, f64::from(width)) {
@@ -593,14 +693,10 @@ impl Snow {
                     fell = true;
                 }
             }
-            if self.unshed & 1 << slot != 0 && surf.had == 0 {
-                self.unshed &= !(1 << slot);
+            if self.clean && surf.had == 0 {
+                self.piled &= !(1 << slot);
                 self.cursor = surf.throw(SPILL, [0.0; 2], self.cursor);
-                fell = true;
             }
-            p.rect[order as usize] = [f.x as f32, f.y as f32, f.width as f32, f.height as f32];
-            masks.push((w.id, p.rect[order as usize]));
-            order += 1;
             self.shown[slot] = p.surface[slot];
         }
         self.adopting.clear();
@@ -612,6 +708,12 @@ impl Snow {
         p.hold_mask = (1..DOCK)
             .filter(|&s| self.owners[s].is_some_and(|o| o.live_at != frame))
             .fold(u32::from(dock_gone) << DOCK, |mask, s| mask | 1 << s);
+        if let Some(s) = p.surface.get(p.plow_slot as usize) {
+            if s.width == 0.0 || p.plow[1] <= s.x0 || p.plow[0] >= s.x0 + s.width + BLADE_RUNOUT {
+                p.plow_slot = SLOTS as u32;
+                p.plow_flags = 0;
+            }
+        }
         self.sweep(&last);
         let p = &mut self.params;
         if fell || p.sweep_mask != 0 || p.surface.iter().any(|s| s.shed > 0.0) {
@@ -657,7 +759,7 @@ impl Snow {
         p.sweep_vel = [d[0] * k, d[1].min(0.0) * k].map(|v| v as f32);
         let reach = f64::from(REACH);
         let (left, right) = (a[0].min(b[0]) - reach, a[0].max(b[0]) + reach);
-        let unsettled = p.clear_mask | p.hold_mask;
+        let unsettled = p.clear_mask | p.hold_mask | p.clean_mask;
         let mut mask = 0;
         for (s, (surf, was)) in p.surface.iter_mut().zip(last).enumerate() {
             let busy = unsettled & 1 << s != 0
@@ -665,19 +767,17 @@ impl Snow {
                 || surf.had != 0
                 || (surf.x0, surf.y, surf.width) != (was.x0, was.y, was.width);
             let y = f64::from(surf.y);
+            let limit = if s == 0 { 22.0 } else { 12.0 };
             // The pointer reaches a pile only from above the surface's edge.
-            if surf.width == 0.0
-                || busy
-                || a[1].min(b[1]) > y
-                || a[1].max(b[1]) + reach < y - pile_max(s)
+            if surf.width == 0.0 || busy || a[1].min(b[1]) > y || a[1].max(b[1]) + reach < y - limit
             {
                 continue;
             }
             // A column more each side, since the shader rounds on its own.
             let x0 = f64::from(surf.x0);
-            let start = (((left - x0) / f64::from(COL_W)).floor() as i64 - 1).max(0);
-            let end = (((right - x0) / f64::from(COL_W)).floor() as i64 + 1)
-                .min((surf.width / COL_W).ceil() as i64 - 1);
+            let column = |x: f64| ((x - x0) * f64::from(surf.inv_col_w)).floor() as i64;
+            let start = (column(left) - 1).max(0);
+            let end = (column(right) + 1).min(i64::from(surf.columns()) - 1);
             if start > end {
                 continue;
             }
@@ -692,6 +792,9 @@ impl Snow {
     /// Takes readings of windows made between frames, in this screen's coordinates, so that a
     /// throw does not depend on the frame rate. Readings already seen are skipped.
     pub fn track(&mut self, readings: &[Window]) {
+        if self.clean {
+            return;
+        }
         for w in readings {
             let owned = self
                 .owners
@@ -1074,6 +1177,35 @@ mod tests {
     }
 
     #[test]
+    fn new_clean_windows_never_start_clumps_for_empty_slots() {
+        let mut snow = snow();
+        snow.set_clean_windows(true);
+        let w = window(1, 100.0);
+        snow.set_pointer(0.0, [200.0, 98.0]);
+        let p = snow.step(&[w], &[]);
+        assert_eq!((p.clear_mask, p.surface[1].shed, p.debris), (0b10, 0.0, 0));
+        snow.set_pointer(0.1, [220.0, 98.0]);
+        assert_eq!(snow.step(&[w], &[]).debris, 0, "nothing to sweep");
+        assert_eq!(snow.step(&[], &[]).debris, 0, "closed while clean");
+        assert_eq!(snow.step(&[window(2, 100.0)], &[]).debris, 0);
+        assert_eq!(snow.cursor, 0);
+    }
+
+    #[test]
+    fn a_clean_slot_spills_an_incoming_pile_once() {
+        let mut snow = snow();
+        snow.set_clean_windows(true);
+        snow.step(&[window(1, 100.0)], &[]);
+        snow.hand_over(1);
+        snow.adopt(2);
+        let w = window(2, 100.0);
+        let p = snow.step(&[w], &[]);
+        assert_eq!((p.clear_mask, p.surface[1].shed), (0, SPILL));
+        assert_eq!(p.debris, DEBRIS as u32);
+        assert_eq!(snow.step(&[w], &[]).surface[1].shed, 0.0);
+    }
+
+    #[test]
     fn windows_kept_clean_drop_their_piles_once_and_catch_nothing() {
         let mut snow = snow();
         let windows = [window(1, 100.0), window(2, 600.0)];
@@ -1321,6 +1453,51 @@ mod tests {
     }
 
     #[test]
+    fn changing_frame_rate_keeps_time_continuous() {
+        let mut snow = snow();
+        for (fps, start) in [(30, 0.0), (60, 1.0), (15, 2.0)] {
+            snow.set_fps(fps as f32);
+            assert_eq!(snow.params().dt, 1.0 / fps as f32);
+            for frame in 0..fps {
+                let p = snow.step(&[], &[]);
+                let expected = start + frame as f32 / fps as f32;
+                assert!((p.time - expected).abs() < 1e-6, "{} at {fps} fps", p.time);
+            }
+        }
+    }
+
+    #[test]
+    fn power_saving_scales_the_current_density_and_foreground() {
+        let mut snow = snow();
+        assert_eq!(snow.params().count, 1500);
+        snow.set_power_scale(0.5);
+        assert_eq!(snow.params().count, 750);
+        snow.set_density(DENSITIES[2].1);
+        assert_eq!(snow.params().count, 1500);
+        assert_eq!(snow.params().front_share, DENSITIES[2].1.front_share * 0.5);
+        snow.set_reduce_motion(true);
+        snow.set_power_scale(0.25);
+        assert_eq!(snow.params().count, 750);
+        assert_eq!(
+            snow.params().front_share,
+            DENSITIES[2].1.front_share * REDUCED_FRONT * 0.25
+        );
+        snow.set_power_scale(0.0);
+        assert_eq!(snow.params().count, 0);
+        snow.set_power_scale(1.0);
+        assert_eq!(snow.params().count, 3000);
+    }
+
+    #[test]
+    fn power_scale_is_bounded_and_keeps_a_flake_until_paused() {
+        let mut snow = snow();
+        for (scale, count) in [(-1.0, 0), (0.0001, 1), (0.005, 8), (2.0, 1500)] {
+            snow.set_power_scale(scale);
+            assert_eq!(snow.params().count, count);
+        }
+    }
+
+    #[test]
     fn reduce_motion_survives_a_density_change() {
         let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
         let calm = (snow.params().wind, snow.params().front_share);
@@ -1478,6 +1655,19 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_floor_reserves_clumps_for_the_columns_under_the_pointer() {
+        let mut snow = Snow::new(2560.0, 500.0, DENSITIES[1].1, 30.0);
+        snow.set_pointer(0.0, [2504.0, 498.0]);
+        snow.step(&[], &[]);
+        snow.set_pointer(0.1, [2560.0, 498.0]);
+        let p = snow.step(&[], &[]);
+        // At 2.5 pt per column, x 2500 is column 1000. Reserve one extra on the left.
+        assert_eq!(p.sweep_mask, 1);
+        assert_eq!((p.surface[0].debris + 999) % DEBRIS as u32, 0);
+        assert_eq!(snow.cursor, 25);
+    }
+
+    #[test]
     fn the_pointer_sweeps_still_piles_it_passes_from_above() {
         let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
         let t = std::cell::Cell::new(0.0);
@@ -1549,6 +1739,55 @@ mod tests {
         at(&mut snow, 300.0, 96.0, &still);
         let p = at(&mut snow, 320.0, 96.0, &still);
         assert!((p.sweep_vel[0] - 600.0 * REDUCED_TEAR).abs() < 1e-3);
+    }
+
+    #[test]
+    fn set_objects_starts_a_new_frame_of_floor_and_dock_paths() {
+        let mut snow = snow();
+        snow.set_objects(std::iter::empty(), Some([20.0, 90.0]));
+        snow.set_dock_scoop(Some([180.5, 240.0]));
+        let p = snow.step(&[], &[]);
+        assert_eq!(p.scoop, [20.0, 90.0]);
+        assert_eq!(p.dock_scoop, [180.5, 240.0]);
+
+        snow.set_objects(std::iter::empty(), None);
+        let p = snow.step(&[], &[]);
+        assert_eq!(p.scoop, [0.0; 2]);
+        assert_eq!(p.dock_scoop, [0.0; 2]);
+    }
+
+    #[test]
+    fn the_blade_only_pushes_right_on_its_own_surface() {
+        let mut snow = snow();
+        let idle = SLOTS as u32;
+        let path = [500.0, 508.0];
+        for motion in [None, Some([20.0, 20.0]), Some([32.0, 28.0])] {
+            snow.set_plow(motion, false);
+            assert_eq!(snow.step(&[], &[]).plow_slot, idle);
+        }
+        snow.set_plow(Some(path), true);
+        assert_eq!(snow.step(&[], &[]).plow_slot, idle, "no Dock");
+        snow.set_dock(Some(Rect::new(374.0, 896.0, 764.0, 86.0)));
+        snow.set_plow(Some([120.0, 125.0]), true);
+        assert_eq!(snow.step(&[], &[]).plow_slot, idle, "outside the Dock");
+        assert_eq!(snow.params().plow_flags, 0);
+        for (dock, slot) in [(true, DOCK), (false, 0)] {
+            snow.set_plow(Some(path), dock);
+            snow.set_objects(std::iter::empty(), None);
+            let p = snow.step(&[], &[]);
+            assert_eq!(p.plow_slot, slot as u32);
+            assert_eq!(p.plow, path);
+            assert_eq!(p.debris, 0);
+            assert_eq!(p.plow_flags & 1, 1);
+            snow.set_plow(Some([508., 514.]), dock);
+            assert_eq!(snow.step(&[], &[]).plow_flags & 1, 0);
+            snow.set_plow(Some(path), dock);
+            assert_eq!(snow.step(&[], &[]).plow_flags & 1, 1);
+            snow.set_plow(None, dock);
+            let p = snow.step(&[], &[]);
+            assert_eq!(p.plow_slot, idle);
+            assert_eq!(p.plow_flags & 1, 0);
+        }
     }
 
     #[test]
@@ -1787,12 +2026,21 @@ mod tests {
             clean_mask,
             ball_count,
             scoop,
+            dock_scoop,
+            plow,
+            plow_slot,
+            plow_flags,
+            tire,
+            tire_slot,
+            tire_mask,
+            padding,
             balls
         );
         assert_eq!(members, rust);
         let (members, span) = wgsl_layout("Surface");
         assert_eq!(span as usize, size_of::<Surface>());
-        let rust = offsets!(Surface: x0, y, width, order, vel, shed, debris, shift, had);
+        let rust =
+            offsets!(Surface: x0, y, width, order, vel, shed, debris, shift, had, col_w, inv_col_w);
         assert_eq!(members, rust);
         assert_eq!(wgsl_layout("Particle").1 as usize, PARTICLE_BYTES);
     }

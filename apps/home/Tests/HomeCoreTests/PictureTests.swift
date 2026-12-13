@@ -9,12 +9,14 @@ import XCTest
 final class PictureTests: XCTestCase {
     static let state = AgentState(
         densities: ["Very light", "Light", "Moderate", "Heavy", "Very heavy"],
-        winds: ["Calm", "Breeze", "Windy", "Blizzard"], density: "Light", wind: "Breeze", paused: false,
+        winds: ["Calm", "Breeze", "Windy", "Blizzard"], frameRates: [15, 20, 30, 60],
+        density: "Light", wind: "Breeze", fps: 30, paused: false,
         status: "Snowing", dockSupport: .estimated, keepWindowsClean: false,
         screens: [
             Screen(key: "610-a050-0", name: "Built-in Retina Display", on: true),
             Screen(key: "4c2d-7193-4b0e1a2f", name: "LG UltraFine", on: false),
-        ], previewing: false, wallpaper: false, wallpaperAvailable: true)
+        ], previewing: false, wallpaper: false, wallpaperAvailable: true,
+        launchAtLogin: false, launchAtLoginAvailable: true, powerSaving: false)
 
     static let stills = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -35,8 +37,189 @@ final class PictureTests: XCTestCase {
         XCTAssertGreaterThan(host.bounds.height, 100)
     }
 
+    private func artwork(_ scene: WinterScene) -> URL {
+        Self.stills.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("assets/art/wallpapers/winter/\(scene.id)")
+    }
+
+    private func preview(_ scene: WinterScene, _ time: PreviewTime) -> URL {
+        artwork(scene).appendingPathComponent("preview-\(time.rawValue).jpg")
+    }
+
+    static var galleryState: AgentState {
+        var state = Self.state
+        state.wallpaperScenes = WinterScene.allCases.map(\.id)
+        state.wallpaperScene = WinterScene.auroraFjord.id
+        state.wallpaperMotion = true
+        state.wallpaperMotionScenes = state.wallpaperScenes
+        state.wallpaperMotionLevel = .natural
+        state.wallpaperMotionDetails = false
+        return state
+    }
+
+    func testWinterGallery() throws {
+        var state = Self.galleryState
+        for time in PreviewTime.allCases {
+            for scene in WinterScene.allCases {
+                let url = preview(scene, time)
+                let image = try XCTUnwrap(WallpaperThumbnails.image(at: url))
+                XCTAssertEqual(image.width, 480)
+                XCTAssertEqual(image.height, 270)
+                XCTAssertTrue(image === WallpaperThumbnails.image(at: url))
+            }
+            if time == .night {
+                state.wallpaperScene = "lantern-bridge"
+                state.wallpaperBlocker = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this Mac in System Settings, then return here."
+            }
+            let gallery = Form {
+                WallpaperSection(state: state, send: { _ in XCTFail("Preview sent a command") },
+                                 previewURL: preview, time: time)
+            }
+            .formStyle(.grouped)
+            .frame(width: time == .day ? 460 : 340, height: 740)
+            try draw(gallery, "wallpaper_\(time.rawValue)")
+        }
+    }
+
+    func testNarrowMotionSettings() throws {
+        var state = Self.galleryState
+        state.wallpaperMotionLevel = .vivid
+        state.wallpaperMotionDetails = true
+
+        func render(_ scene: WinterScene, enabled: Bool, name: String) throws {
+            state.wallpaperScene = scene.id
+            state.wallpaperMotion = enabled
+            let gallery = Form {
+                WallpaperSection(state: state, send: { _ in XCTFail("Rendering sent a command") },
+                                 previewURL: preview, time: .night)
+            }
+            .formStyle(.grouped)
+            .frame(width: 340, height: 700)
+            try draw(gallery, "motion_\(name)")
+        }
+
+        try render(.auroraFjord, enabled: true, name: "on")
+        try render(.auroraFjord, enabled: false, name: "off")
+        for scene in WinterScene.allCases where scene != .auroraFjord {
+            try render(scene, enabled: true, name: scene.id)
+        }
+        state.wallpaperMotionDetails = nil
+        try render(.auroraFjord, enabled: true, name: "legacy")
+    }
+
+    func testPreviewMotionControls() throws {
+        let scene = WinterScene.auroraFjord
+        let image = try XCTUnwrap(WallpaperThumbnails.image(at: preview(scene, .night)))
+        var state = Self.galleryState
+        var motion = PreviewMotion()
+
+        func render(width: CGFloat, name: String) throws {
+            let playing = try XCTUnwrap(motion.override ?? state.sceneMotion(for: scene))
+            let view = Image(decorative: image, scale: 1)
+                .resizable().scaledToFill()
+                .frame(width: width, height: 140)
+                .clipped()
+                .overlay(alignment: .bottomTrailing) {
+                    PreviewMotionControls(
+                        scene: scene, state: state, playing: playing,
+                        motion: .constant(motion), send: { _ in XCTFail("Preview sent a command") }
+                    )
+                    .padding(14)
+                }
+                .environment(\.colorScheme, .dark)
+            try draw(view, "preview_controls_\(name)")
+        }
+
+        state.wallpaperMotion = false
+        try render(width: 340, name: "stopped")
+        state.wallpaperMotion = true
+        motion.tryLevel(.vivid)
+        motion.tryDetails(true)
+        try render(width: 340, name: "narrow")
+        try render(width: 540, name: "wide")
+        state.wallpaperMotionDetails = nil
+        try render(width: 540, name: "legacy")
+    }
+
+    func testTreeForegroundBranches() throws {
+        XCTAssertEqual(TreeArtwork.foregroundBranches.count, TreeArtwork.slots.count)
+        XCTAssertEqual(TreeArtwork.smallOrnaments.count, 12)
+        for (i, image) in TreeArtwork.foregroundBranches.enumerated() {
+            let branch = try XCTUnwrap(image, "Missing branch for slot \(i)")
+            XCTAssertEqual(branch.width, 42)
+            XCTAssertEqual(branch.height, 24)
+            for id in 1...12 {
+                let placed = try XCTUnwrap(TreeArtwork.ornament(id, at: i))
+                let row = [0, 1, 4, 5, 7, 11].contains(i) ? TreeArtwork.smallOrnaments : TreeArtwork.ornaments
+                XCTAssertTrue(placed === row[id - 1])
+            }
+        }
+    }
+
+    func testTree() throws {
+        XCTAssertNotNil(TreeArtwork.atlas)
+        XCTAssertEqual(TreeArtwork.slots.count, 13)
+        XCTAssertEqual(TreeArtwork.base?.width, 390)
+        XCTAssertTrue(TreeArtwork.ornaments.allSatisfy { $0?.height == 51 })
+        var tree = TreeDesign()
+        try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }, "tree_empty")
+        tree.lights = .color
+        tree.enabled = true
+        for slot in 0..<12 { tree.place(slot + 1, at: slot) }
+        try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }, "tree_editor")
+        let section = Form {
+            TreeSection(tree: tree, treeSize: nil, paused: true) { _ in XCTFail("Preview sent a command") }
+        }
+        .formStyle(.grouped).frame(width: 460, height: 210)
+        try draw(section, "tree_settings")
+        for (width, size) in [(340, 150), (460, 100), (340, 60)] {
+            let settings = Form {
+                TreeSection(tree: tree, treeSize: size, paused: true) { _ in XCTFail("Preview sent a command") }
+            }
+            .formStyle(.grouped).frame(width: CGFloat(width), height: 345)
+            try draw(settings, "tree_settings_\(width)_\(size)")
+        }
+        tree.snow = false
+        tree.star = false
+        tree.lights = .off
+        try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }
+            .environment(\.colorScheme, .dark), "tree_dark")
+    }
+
+    func testSnowplow() throws {
+        var state = Self.state
+        for mode in ["idle", "running", "paused"] {
+            state.snowplowAuto = mode != "idle"
+            state.snowplowRunning = mode == "running"
+            state.paused = mode == "paused"
+            let settings = Form {
+                SnowplowSection(state: state) { _ in XCTFail("Preview sent a command") }
+            }
+            .formStyle(.grouped).frame(width: mode == "idle" ? 460 : 340, height: 240)
+            try draw(settings, "snowplow_\(mode)")
+        }
+    }
+
     func testTheSettingsWindow() throws {
-        try draw(SettingsView(agent: Agent(showing: Self.state)) {}.frame(height: 860), "settings")
+        try draw(SettingsView(agent: Agent(showing: Self.state)) {}.frame(height: 1120), "settings")
+    }
+
+    func testLargeWallpaperPreview() throws {
+        var state = Self.galleryState
+        state.wallpaperScene = "pine-valley"
+        state.wallpaperBlocker = "Current wallpaper unavailable."
+        for scene in WinterScene.allCases {
+            let url = artwork(scene).appendingPathComponent("16x10.heic")
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            for time in PreviewTime.allCases where time == .night || scene == .auroraFjord {
+                let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, time == .day ? 1 : 3, nil))
+                let preview = WallpaperPreview(
+                    state: state, send: { _ in XCTFail("Preview sent a command") },
+                    thumbnail: { _, _ in image }, scene: scene, time: time, width: time == .night ? 1080 : 540)
+                let name = scene == .auroraFjord ? time.rawValue : "\(scene.id)_\(time.rawValue)"
+                try draw(preview, "enlarged_\(name)")
+            }
+        }
     }
 
     func testTheSettingsWithoutAnAgent() throws {

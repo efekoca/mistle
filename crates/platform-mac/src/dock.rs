@@ -1,7 +1,5 @@
-//! Where the Dock is, without Accessibility permission. Its edge and thickness come from the
-//! screen's visible frame; its length from the Dock's settings and the running apps, counted short:
-//! a pile that stops before the Dock's ends is better than one past them. Minimised windows can't
-//! be counted this way.
+//! Without Accessibility, the visible frame gives the bottom Dock's thickness. Window hit tests
+//! give its horizontal extent, including minimised windows. Counting tiles is the fallback.
 
 use std::ptr::NonNull;
 use std::sync::atomic::Ordering::Relaxed;
@@ -18,8 +16,14 @@ use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification,
-    NSRunningApplication, NSScreen, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
-    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
+    NSRunningApplication, NSScreen, NSWindow, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidLaunchApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification,
+};
+use objc2_core_foundation::{CFDictionary, CFNumber, CFString, CFType, CGPoint, CGRect};
+use objc2_core_graphics::{
+    CGWindowLevelForKey, CGWindowLevelKey, CGWindowListCopyWindowInfo, CGWindowListOption,
+    kCGWindowLayer, kCGWindowOwnerPID,
 };
 use objc2_foundation::{
     NSArray, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
@@ -46,23 +50,80 @@ pub(crate) struct Tiles {
 }
 
 /// The Dock and the gap under it on a screen `width` by `height` whose visible frame stops `inset`
-/// above the bottom, in the screen's coordinates. `None` when the Dock is not along this bottom, or
-/// too full to estimate: macOS then shrinks its tiles below the set size.
-pub(crate) fn strip(width: f64, height: f64, inset: f64, tiles: Tiles) -> Option<Rect> {
+/// above the bottom, in the screen's coordinates.
+fn strip(
+    width: f64,
+    height: f64,
+    inset: f64,
+    tiles: Tiles,
+    measure: impl FnOnce() -> Option<(f64, f64)>,
+) -> Option<Rect> {
     if tiles.edge != Edge::Bottom || tiles.autohide || inset <= 0.0 {
         return None;
     }
-    // Measured once, at tile size 56 on macOS 27: tiles 4 pt apart, 27 pt separators, 8 pt at each
-    // end, and the Dock's list 4 pt above the visible frame. Spacing scales down only, so that other
-    // sizes err short.
+    let (x, length) = measure().or_else(|| estimate(width, tiles))?;
+    // The Dock's list starts 4 pt above the visible frame.
+    let top = height - inset - 4.0 + GLASS;
+    Some(Rect::new(x, top, length, height - top))
+}
+
+fn estimate(width: f64, tiles: Tiles) -> Option<(f64, f64)> {
+    // Measured at tile size 56 on macOS 27: tiles 4 pt apart, 27 pt separators, 8 pt at each
+    // end. Spacing scales down only, so that other sizes err short.
     let k = (tiles.size / 56.0).min(1.0);
     let length =
         16.0 * k + tiles.count as f64 * (tiles.size + 4.0 * k) + tiles.separators as f64 * 27.0 * k;
-    if length > width {
+    // A crowded Dock shrinks its tiles below the configured size.
+    (length <= width).then_some(((width - length) / 2.0, length))
+}
+
+/// The Dock window can cover the entire screen, but only its strip accepts hits. Verify the
+/// centre hit against that one window's metadata before looking for the ends.
+fn measure(mtm: MainThreadMarker, pid: i32, frame: CGRect, inset: f64) -> Option<(f64, f64)> {
+    let width = frame.size.width.round() as i32;
+    let at = |x: i32| {
+        let point = CGPoint::new(
+            frame.origin.x + x as f64 + 0.5,
+            frame.origin.y + inset / 2.0,
+        );
+        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point, 0, mtm)
+    };
+    let id = at(width / 2);
+    if pid <= 0 || id <= 0 {
         return None;
     }
-    let top = height - inset - 4.0 + GLASS;
-    Some(Rect::new((width - length) / 2.0, top, length, height - top))
+    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id as u32)?;
+    // CGWindowListCopyWindowInfo returns an array of window dictionaries keyed by CFString.
+    let info = unsafe { list.cast_unchecked::<CFDictionary<CFString, CFType>>() }.get(0)?;
+    let number = |key: &CFString| info.get(key)?.downcast::<CFNumber>().ok()?.as_i64();
+    let level = CGWindowLevelForKey(CGWindowLevelKey::DockWindowLevelKey);
+    if number(unsafe { kCGWindowOwnerPID })? != i64::from(pid)
+        || number(unsafe { kCGWindowLayer })? != i64::from(level)
+    {
+        return None;
+    }
+    span(width, |x| at(x) == id)
+}
+
+/// At mid-height the tiles and their gaps form one continuous target. Search each half from
+/// the known centre hit. Reject a full-screen target or an end obscured by another window.
+fn span(width: i32, hit: impl Fn(i32) -> bool) -> Option<(f64, f64)> {
+    let edge = |mut outside: i32| {
+        let mut inside = width / 2;
+        while inside.abs_diff(outside) > 1 {
+            let mid = (inside + outside) / 2;
+            if hit(mid) {
+                inside = mid;
+            } else {
+                outside = mid;
+            }
+        }
+        inside
+    };
+    let left = edge(-1);
+    let right = edge(width) + 1;
+    (left > 0 && right < width && right - left > 1 && left.abs_diff(width - right) <= 1)
+        .then_some((left as f64, (right - left) as f64))
 }
 
 /// Reads the Dock's settings and counts Finder, the kept apps that aren't spacers, other running
@@ -130,7 +191,7 @@ static EDGE: AtomicU8 = AtomicU8::new(Edge::Bottom as u8);
 static AUTOHIDE: AtomicBool = AtomicBool::new(false);
 static STALE: AtomicBool = AtomicBool::new(true);
 
-/// Estimates each screen's Dock, or has the poller read it exactly.
+/// Refreshes each screen's bottom Dock or asks the poller to read it through Accessibility.
 pub(crate) fn update(mtm: MainThreadMarker) {
     let tiles = tiles();
     let pid =
@@ -143,16 +204,27 @@ pub(crate) fn update(mtm: MainThreadMarker) {
     }
     EDGE.store(tiles.edge as u8, Relaxed);
     AUTOHIDE.store(tiles.autohide, Relaxed);
+    STALE.store(true, Relaxed);
     if crate::ax::on() {
-        STALE.store(true, Relaxed);
         crate::windows::poll_now();
         return;
     }
+    read_bottom(mtm, pid, tiles);
+}
+
+fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
     let docks = DOCKS.lock().unwrap();
     for (screen, dock) in NSScreen::screens(mtm).iter().zip(docks.iter()) {
         let (f, v) = (screen.frame(), screen.visibleFrame());
         let inset = v.origin.y - f.origin.y;
-        *dock.lock().unwrap() = strip(f.size.width, f.size.height, inset, tiles);
+        let rect = strip(f.size.width, f.size.height, inset, tiles, || {
+            measure(mtm, pid, f, inset)
+        });
+        let mut previous = dock.lock().unwrap();
+        if *previous != rect {
+            crate::stats::event(format!("dock (bottom): strip {rect:?}"));
+            *previous = rect;
+        }
     }
 }
 
@@ -259,9 +331,33 @@ fn near(areas: &[Area], edge: Edge, (x, y): (f64, f64)) -> bool {
 #[derive(Default)]
 pub(crate) struct Watch {
     next: Option<Instant>,
+    bottom_due: Option<Instant>,
 }
 
 impl Watch {
+    // A minimised window changes the Dock without starting or quitting an app.
+    // Coalesce changes and measure once, after the tiles have finished moving.
+    fn due(&mut self, now: Instant, changed: bool) -> bool {
+        if changed {
+            self.bottom_due = Some(now + SETTLE);
+        }
+        self.bottom_due.take_if(|due| now >= *due).is_some()
+    }
+
+    pub fn refresh_bottom(&mut self, changed: bool) {
+        if EDGE.load(Relaxed) != Edge::Bottom as u8 || AUTOHIDE.load(Relaxed) {
+            return;
+        }
+        if self.due(Instant::now(), STALE.swap(false, Relaxed) || changed) {
+            DispatchQueue::main().exec_async(|| {
+                if !crate::ax::on() {
+                    let mtm = MainThreadMarker::new().expect("main queue");
+                    read_bottom(mtm, PID.load(Relaxed), tiles());
+                }
+            });
+        }
+    }
+
     pub fn check(&mut self) {
         let now = Instant::now();
         if alive(PID.load(Relaxed)) || self.next.is_some_and(|t| now < t) {
@@ -282,6 +378,7 @@ fn alive(pid: i32) -> bool {
 #[derive(Default)]
 pub(crate) struct Exact {
     last: Option<Option<Rect>>,
+    near_edge: Option<(f64, f64)>,
     sliding_until: Option<Instant>,
     settling_until: Option<Instant>,
 }
@@ -291,6 +388,20 @@ pub(crate) struct Exact {
 const SETTLE: Duration = Duration::from_secs(1);
 
 impl Exact {
+    fn needs_read(&mut self, now: Instant, near_edge: Option<(f64, f64)>, changed: bool) -> bool {
+        // Follow movement within the reveal zone and the slide away on exit, then let it rest.
+        if self.near_edge != near_edge {
+            self.near_edge = near_edge;
+            self.sliding_until = Some(now + SLIDE);
+        }
+        if changed {
+            self.settling_until = Some(now + SETTLE);
+        }
+        self.last.is_none()
+            || self.sliding_until.is_some_and(|t| now < t)
+            || self.settling_until.is_some_and(|t| now < t)
+    }
+
     /// Reads the Dock again when something may have moved it: an app started or quit, the screens
     /// or the Space changed, `windows_changed` (a minimised window has a tile too), or, for a
     /// Dock that hides, the pointer near its edge. Returns whether it keeps reading: the Dock may be
@@ -307,18 +418,12 @@ impl Exact {
             2 => Edge::Right,
             _ => Edge::Bottom,
         };
-        if AUTOHIDE.load(Relaxed) && pointer.is_some_and(|p| near(areas, edge, p)) {
-            self.sliding_until = Some(now + SLIDE);
-        }
-        if STALE.swap(false, Relaxed) || windows_changed {
-            self.settling_until = Some(now + SETTLE);
-        }
-        let reading = |e: &Self| {
-            [e.sliding_until, e.settling_until]
-                .iter()
-                .any(|t| t.is_some_and(|t| now < t))
-        };
-        if !(reading(self) || self.last.is_none()) {
+        let near_edge = pointer.filter(|&p| AUTOHIDE.load(Relaxed) && near(areas, edge, p));
+        if !self.needs_read(
+            now,
+            near_edge,
+            STALE.swap(false, Relaxed) || windows_changed,
+        ) {
             return false;
         }
         let strip = crate::ax::dock_strip(PID.load(Relaxed));
@@ -331,12 +436,12 @@ impl Exact {
         for (dock, at) in DOCKS.lock().unwrap().iter().zip(placed) {
             *dock.lock().unwrap() = at;
         }
-        reading(self)
+        true
     }
 
     /// Forgets the last reading, so that turning the exact path on again reads at once.
     pub fn stop(&mut self) {
-        self.last = None;
+        *self = Self::default();
     }
 }
 
@@ -390,6 +495,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_burst_of_minimisings_needs_just_one_read_after_the_last_change() {
+        let mut watch = Watch::default();
+        let now = Instant::now();
+        assert!(!watch.due(now, false));
+        assert!(!watch.due(now, true));
+        assert!(!watch.due(now + SETTLE / 2, true));
+        assert!(!watch.due(now + SETTLE, false));
+        assert!(watch.due(now + SETTLE * 2, false));
+        assert!(!watch.due(now + SETTLE * 3, false));
+    }
+
+    #[test]
     fn only_a_running_process_is_alive() {
         assert!(alive(std::process::id() as i32));
         assert!(!alive(0));
@@ -411,7 +528,7 @@ mod tests {
     fn the_estimate_falls_inside_the_measured_dock() {
         // Measured with Accessibility on a 1512 x 982 screen: x 254 to 1258, top 896 (the glass
         // at 901), with 11 apps, a separator, 4 minimised windows and the Trash.
-        let counted = strip(1512.0, 982.0, 82.0, SAMPLE).unwrap();
+        let counted = strip(1512.0, 982.0, 82.0, SAMPLE, || None).unwrap();
         assert_eq!(counted, Rect::new(374.5, 901.0, 763.0, 81.0));
         let all = strip(
             1512.0,
@@ -421,29 +538,66 @@ mod tests {
                 count: 16,
                 ..SAMPLE
             },
+            || None,
         )
         .unwrap();
         assert_eq!((all.x, all.width), (254.5, 1003.0));
     }
 
     #[test]
+    fn the_hit_region_includes_minimised_windows_beyond_the_estimate() {
+        // At 43 pt above the bottom, this Mac's Dock accepted hits throughout [126, 1386).
+        let tiles = Tiles {
+            count: 16,
+            ..SAMPLE
+        };
+        let dock = strip(1512.0, 982.0, 86.0, tiles, || {
+            span(1512, |x| (126..1386).contains(&x))
+        });
+        assert_eq!(dock, Some(Rect::new(126.0, 897.0, 1260.0, 85.0)));
+    }
+
+    #[test]
+    fn an_ambiguous_hit_region_keeps_the_estimate() {
+        for hits in [0..1512, 756..757, 126..1100] {
+            let dock = strip(1512.0, 982.0, 86.0, SAMPLE, || {
+                span(1512, |x| hits.contains(&x))
+            });
+            assert_eq!(dock, Some(Rect::new(374.5, 897.0, 763.0, 85.0)));
+        }
+        assert_eq!(
+            span(1511, |x| (126..1386).contains(&x)),
+            Some((126.0, 1260.0))
+        );
+    }
+
+    #[test]
     fn a_dock_elsewhere_or_hidden_gives_no_strip() {
-        assert_eq!(strip(1512.0, 982.0, 0.0, SAMPLE), None, "another screen");
+        let skip = || panic!("no need to probe");
+        assert_eq!(
+            strip(1512.0, 982.0, 0.0, SAMPLE, skip),
+            None,
+            "another screen"
+        );
         let side = Tiles {
             edge: Edge::Left,
             ..SAMPLE
         };
-        assert_eq!(strip(1512.0, 982.0, 82.0, side), None);
+        assert_eq!(strip(1512.0, 982.0, 82.0, side, skip), None);
         let hidden = Tiles {
             autohide: true,
             ..SAMPLE
         };
-        assert_eq!(strip(1512.0, 982.0, 82.0, hidden), None);
+        assert_eq!(strip(1512.0, 982.0, 82.0, hidden, skip), None);
         let crowded = Tiles {
             count: 40,
             ..SAMPLE
         };
-        assert_eq!(strip(1512.0, 982.0, 82.0, crowded), None);
+        assert_eq!(strip(1512.0, 982.0, 82.0, crowded, || None), None);
+        assert_eq!(
+            strip(1512.0, 982.0, 82.0, crowded, || Some((6.0, 1500.0))),
+            Some(Rect::new(6.0, 901.0, 1500.0, 81.0))
+        );
     }
 
     fn area(x: f64, y: f64, width: f64, height: f64) -> Area {
@@ -479,6 +633,39 @@ mod tests {
         let lower = place(&stacked, Some(Rect::new(254.0, 1976.0, 1004.0, 76.0)));
         assert_eq!(lower, [None, Some(Rect::new(254.0, 999.0, 1004.0, 81.0))]);
         assert_eq!(place(&screens, None), [None, None]);
+    }
+
+    #[test]
+    fn a_stationary_pointer_rests_until_it_moves_leaves_or_returns() {
+        let mut exact = Exact {
+            last: Some(None),
+            ..Exact::default()
+        };
+        let t = Instant::now();
+        let near = Some((700.0, 900.0));
+        let edge = Some((700.0, 981.0));
+        assert!(exact.needs_read(t, near, false));
+        assert!(exact.needs_read(t + SLIDE / 2, near, false));
+        assert!(!exact.needs_read(t + SLIDE, near, false));
+        assert!(exact.needs_read(t + SLIDE, edge, false));
+        assert!(!exact.needs_read(t + SLIDE * 2, edge, false));
+        assert!(exact.needs_read(t + SLIDE * 2, None, false));
+        assert!(!exact.needs_read(t + SLIDE * 3, None, false));
+        assert!(exact.needs_read(t + SLIDE * 3, edge, false));
+    }
+
+    #[test]
+    fn a_trigger_or_restart_refreshes_a_settled_dock() {
+        let mut exact = Exact {
+            last: Some(None),
+            ..Exact::default()
+        };
+        let t = Instant::now();
+        assert!(!exact.needs_read(t, None, false));
+        assert!(exact.needs_read(t, None, true));
+        assert!(!exact.needs_read(t + SETTLE, None, false));
+        exact.stop();
+        assert!(exact.needs_read(t + SETTLE, None, false));
     }
 
     #[test]

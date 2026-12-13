@@ -25,7 +25,7 @@ struct Root: View {
 
     var body: some View {
         Group {
-            if touring {
+            if touring && agent.incompatibleVersion == nil {
                 TourView(agent: agent) { touring = false }
             } else {
                 SettingsView(agent: agent) { touring = true }
@@ -34,6 +34,9 @@ struct Root: View {
         // Read in a view's body, so that a change redraws it.
         .environment(\.windowVisible, delegate.visible)
         .onAppear { agent.connect() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            agent.refreshLoginStatus()
+        }
     }
 }
 

@@ -1,78 +1,121 @@
 //! Desktop objects take the pointer through one shared panel just above the desktop icons. It sits
 //! below every app window, so the window server itself gives a window's clicks to the window even
-//! when the snapshot is stale. It covers the ball under the pointer, and is out of the way
+//! when the snapshot is stale. It covers the object under the pointer, and is out of the way
 //! otherwise; the render thread says when that changes.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 use effects_core::Rect;
 use effects_core::objects::{Desk, Desks};
+use effects_core::tree::Tree;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSColor, NSEvent, NSPanel, NSScreen, NSView};
+use objc2_app_kit::{NSAlert, NSColor, NSEvent, NSPanel, NSScreen, NSView};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGWindowLevelKey;
+use objc2_foundation::{NSString, ns_string};
 use objc2_quartz_core::CACurrentMediaTime;
 
 use crate::overlay;
 
-static DESKS: Mutex<Option<Desks>> = Mutex::new(None);
-
-/// Loads the objects kept in `objects.json` beside the settings at `path`; without a path there
-/// are none and nothing is saved.
-pub(crate) fn load(path: Option<PathBuf>) {
-    *DESKS.lock().unwrap() = Some(Desks::load(path));
+#[derive(Default)]
+struct Desktop {
+    desks: Desks,
+    tree: Tree,
+    tree_scale: f64,
+    top_insets: Vec<(String, f64)>,
 }
 
-/// Runs `f` on the desk of screen `key`, which is `size` points.
-pub(crate) fn desk<T>(key: &str, size: [f64; 2], f: impl FnOnce(&mut Desk) -> T) -> T {
-    DESKS
-        .lock()
-        .unwrap()
-        .get_or_insert_with(Desks::default)
-        .desk(key, size, f)
+// Copy the design under the existing lock so the hit shape matches the frame.
+static DESKTOP: LazyLock<Mutex<Desktop>> = LazyLock::new(Mutex::default);
+
+pub(crate) fn set_tree(tree: Tree, percent: u16) {
+    let mut desktop = DESKTOP.lock().unwrap();
+    desktop.tree = tree;
+    desktop.tree_scale = f64::from(percent) / 100.0;
+}
+
+/// Refresh on AppKit screen changes, including changes to menu bar visibility.
+pub(crate) fn set_top_insets(insets: Vec<(String, f64)>) {
+    DESKTOP.lock().unwrap().top_insets = insets;
+}
+
+pub(crate) fn load(path: Option<PathBuf>) {
+    let desks = Desks::load(path);
+    DESKTOP.lock().unwrap().desks = desks;
+}
+
+pub(crate) fn desk<T>(key: &str, size: [f64; 2], f: impl FnOnce(&mut Desk, Tree) -> T) -> T {
+    let mut desktop = DESKTOP.lock().unwrap();
+    let tree = desktop.tree;
+    let scale = desktop.tree_scale;
+    let top = desktop
+        .top_insets
+        .iter()
+        .find(|(k, _)| k == key)
+        .map_or(0., |(_, top)| *top);
+    desktop.desks.desk(key, size, |desk| {
+        desk.set_tree(tree.enabled, tree.star);
+        desk.set_tree_layout(scale, top);
+        f(desk, tree)
+    })
 }
 
 /// Writes every screen's objects.
 pub(crate) fn save() {
-    let pending = {
-        let guard = DESKS.lock().unwrap();
-        guard.as_ref().and_then(Desks::to_save)
-    };
-    let Some((path, objects)) = pending else {
-        return;
-    };
-    if let Err(e) = objects.save(&path) {
-        eprintln!("saving objects to {}: {e}", path.display());
+    if let Err(message) = save_objects() {
+        eprintln!("{message}");
     }
+}
+
+fn save_objects() -> Result<(), String> {
+    let pending = DESKTOP.lock().unwrap().desks.to_save();
+    let Some((path, objects)) = pending else {
+        return Ok(());
+    };
+    objects
+        .save(&path)
+        .map_err(|e| format!("Couldn’t save desktop positions. {e}"))
+}
+
+pub(crate) fn reset_tree_positions() -> Result<(), String> {
+    DESKTOP.lock().unwrap().desks.reset_tree_positions();
+    save_objects()
 }
 
 /// A new snowball on the floor of the screen under the pointer.
 pub(crate) fn add_snowball(mtm: MainThreadMarker) {
     let at = NSEvent::mouseLocation();
     let screens = NSScreen::screens(mtm);
-    let Some(screen) = screens.iter().find(|s| {
-        let f = s.frame();
-        at.x >= f.origin.x && at.x < f.origin.x + f.size.width
-    }) else {
+    let Some(screen) = screens.iter().find(|s| contains(s.frame(), at)) else {
+        placement_failed("Try again on a connected display.");
         return;
     };
-    let f = screen.frame();
-    let size = [f.size.width, f.size.height];
-    if desk(&crate::screen_key(&screen), size, |d| {
-        d.add(at.x - f.origin.x)
-    }) {
-        save();
-    }
+    crate::render::add_snowball(crate::screen_key(&screen), at.x - screen.frame().origin.x);
 }
 
-/// Takes every object off every screen.
+pub(crate) fn placement_failed(reason: &str) {
+    let alert = NSAlert::new(MainThreadMarker::new().expect("main queue"));
+    alert.setMessageText(ns_string!("Can’t Make a Snowball"));
+    alert.setInformativeText(&NSString::from_str(reason));
+    alert.runModal();
+}
+
+fn contains(frame: CGRect, at: CGPoint) -> bool {
+    Rect::new(
+        frame.origin.x,
+        frame.origin.y,
+        frame.size.width,
+        frame.size.height,
+    )
+    .contains([at.x, at.y])
+}
+
+/// Remove snowballs without changing tree positions or decorations.
 pub(crate) fn clear() {
-    if let Some(desks) = DESKS.lock().unwrap().as_mut() {
-        desks.clear();
-    }
+    DESKTOP.lock().unwrap().desks.clear();
     save();
 }
 
@@ -105,7 +148,7 @@ define_class!(
     }
 );
 
-/// The screen of the ball under the pointer: its key, and where it is in window list coordinates.
+/// The screen of the object under the pointer: its key, and where it is in window list coordinates.
 #[derive(Clone)]
 struct Target {
     key: String,
@@ -115,7 +158,7 @@ struct Target {
 struct Hit {
     panel: Retained<NSPanel>,
     target: Option<Target>,
-    /// Set from a press on a ball until the button comes up.
+    /// Set from a press on an object until the button comes up.
     pressed: bool,
 }
 
@@ -140,24 +183,24 @@ pub(crate) fn install(mtm: MainThreadMarker) {
     });
 }
 
-/// The render thread saw the pointer come onto a ball of screen `key`, at `screen`, or leave
-/// them, with `ball` its square on that screen. Ignored while a ball is held.
-pub(crate) fn hover(key: String, screen: Rect, ball: Option<Rect>) {
+/// Only cover the interactive part of the object under the pointer. During a
+/// drag the original panel keeps the gesture until mouse-up.
+pub(crate) fn hover(key: String, screen: Rect, area: Option<Rect>) {
     HIT.with(|h| {
         let mut h = h.borrow_mut();
         let Some(hit) = h.as_mut() else { return };
         if hit.pressed {
             return;
         }
-        match ball {
-            Some(ball) => {
+        match area {
+            Some(area) => {
                 let main_height = main_height(hit.panel.mtm());
                 let frame = CGRect::new(
                     CGPoint::new(
-                        screen.x + ball.x,
-                        main_height - (screen.y + ball.y + ball.height),
+                        screen.x + area.x,
+                        main_height - (screen.y + area.y + area.height),
                     ),
-                    CGSize::new(ball.width, ball.height),
+                    CGSize::new(area.width, area.height),
                 );
                 hit.panel.setFrame_display(frame, false);
                 if hit.target.is_none() {
@@ -181,7 +224,7 @@ pub(crate) fn stopped(key: &str) {
             return;
         };
         if hit.pressed {
-            desk(key, [target.screen.width, target.screen.height], |d| {
+            desk(key, [target.screen.width, target.screen.height], |d, _| {
                 d.release(CACurrentMediaTime())
             });
             hit.pressed = false;
@@ -208,7 +251,7 @@ enum Phase {
     Up,
 }
 
-/// Hands the pointer to the desk of the ball the panel is over.
+/// Hands the pointer to the desk of the object the panel is over.
 fn pointer(phase: Phase) {
     HIT.with(|h| {
         let mut h = h.borrow_mut();
@@ -221,7 +264,7 @@ fn pointer(phase: Phase) {
         // AppKit's y is up from the main screen's bottom; the window list's is down from its top.
         let local = [at.x - s.x, main_height(hit.panel.mtm()) - at.y - s.y];
         let now = CACurrentMediaTime();
-        desk(&target.key, [s.width, s.height], |d| match phase {
+        desk(&target.key, [s.width, s.height], |d, _| match phase {
             Phase::Down => hit.pressed = d.grab(local, now),
             Phase::Drag if hit.pressed => d.drag(local, now),
             Phase::Up if hit.pressed => {
@@ -234,4 +277,20 @@ fn pointer(phase: Phase) {
             hide(hit);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pointer_selects_one_of_two_vertically_stacked_displays() {
+        let frame = |y| CGRect::new(CGPoint::new(-300.0, y), CGSize::new(1280.0, 800.0));
+        for (y, upper) in [(-800.0, false), (-0.1, false), (0.0, true), (799.0, true)] {
+            let at = CGPoint::new(105.0, y);
+            assert_eq!(contains(frame(-800.0), at), !upper);
+            assert_eq!(contains(frame(0.0), at), upper);
+        }
+        assert!(!contains(frame(0.0), CGPoint::new(980.0, 100.0)));
+    }
 }

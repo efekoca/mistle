@@ -51,6 +51,18 @@ define_class!(
             crate::hit::add_snowball(self.mtm());
         }
 
+        #[unsafe(method(runSnowplow:))]
+        fn run_snowplow(&self, _item: &NSMenuItem) {
+            let _ = control::apply(Command::RunSnowplow, None);
+        }
+
+        #[unsafe(method(toggleTree:))]
+        fn toggle_tree(&self, _item: &NSMenuItem) {
+            let mut tree = control::settings().tree();
+            tree.enabled = !tree.enabled;
+            let _ = control::apply(Command::SetTree { tree }, None);
+        }
+
         #[unsafe(method(removeObjects:))]
         fn remove_objects(&self, _item: &NSMenuItem) {
             crate::hit::clear();
@@ -67,6 +79,8 @@ define_class!(
 struct Items {
     state: Retained<NSMenuItem>,
     toggle: Retained<NSMenuItem>,
+    tree: Retained<NSMenuItem>,
+    plow: Retained<NSMenuItem>,
     densities: Retained<NSMenu>,
     winds: Retained<NSMenu>,
     dock: Retained<NSMenuItem>,
@@ -92,12 +106,28 @@ pub(crate) fn refresh(settings: &Settings) {
         check(&items.densities, settings.density() as isize);
         check(&items.winds, settings.wind() as isize);
         items.dock.setState(state(settings.dock_support));
+        items.tree.setState(state(settings.tree().enabled));
         items.toggle.setTitle(if settings.paused {
             ns_string!("Resume Snow")
         } else {
             ns_string!("Pause Snow")
         });
     })
+}
+
+pub(crate) fn refresh_plow() {
+    ITEMS.with(|items| {
+        let Some(items) = items.get() else { return };
+        let running = crate::render::plow_running();
+        items.plow.setTitle(if running {
+            ns_string!("Snowplow Running…")
+        } else {
+            ns_string!("Run Snowplow")
+        });
+        items
+            .plow
+            .setEnabled(!running && crate::pause::plow_available());
+    });
 }
 
 fn state(on: bool) -> isize {
@@ -194,9 +224,20 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     )));
     menu.addItem(&dock);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
+    let tree = item(
+        mtm,
+        ns_string!("Christmas Tree"),
+        Some(sel!(toggleTree:)),
+        ns_string!(""),
+        Some(&target),
+    );
+    tree.setToolTip(Some(ns_string!(
+        "Resize and decorate in Settings. Resume Snow to see the tree."
+    )));
+    menu.addItem(&tree);
     for (title, action) in [
         (ns_string!("Make a Snowball"), sel!(makeSnowball:)),
-        (ns_string!("Remove Objects"), sel!(removeObjects:)),
+        (ns_string!("Remove Snowballs"), sel!(removeObjects:)),
     ] {
         menu.addItem(&item(
             mtm,
@@ -206,6 +247,17 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
             Some(&target),
         ));
     }
+    let plow = item(
+        mtm,
+        ns_string!("Run Snowplow"),
+        Some(sel!(runSnowplow:)),
+        ns_string!(""),
+        Some(&target),
+    );
+    plow.setToolTip(Some(ns_string!(
+        "Push settled snow to the right on each active display."
+    )));
+    menu.addItem(&plow);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     let settings = item(
         mtm,
@@ -228,11 +280,14 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
         let _ = items.set(Items {
             state,
             toggle,
+            tree,
+            plow,
             densities,
             winds,
             dock,
         });
     });
     refresh(&control::settings());
+    refresh_plow();
     (status, target.into_super().into())
 }

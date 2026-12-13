@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -18,19 +18,45 @@ pub(crate) fn listen(
     path: &Path,
     on: impl Fn(&Server, Event) + Send + Sync + 'static,
 ) -> io::Result<Server> {
-    if UnixStream::connect(path).is_ok() {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            "another agent is listening",
-        ));
-    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+    // Two simultaneous launches must not unlink each other's freshly bound sockets.
+    let busy = || io::Error::new(io::ErrorKind::AddrInUse, "another agent is listening");
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_EXLOCK | libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path.with_extension("lock"))
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::WouldBlock {
+                busy()
+            } else {
+                e
+            }
+        })?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_socket() => {
+            match UnixStream::connect(path) {
+                Ok(_) => return Err(busy()),
+                Err(e)
+                    if e.kind() == io::ErrorKind::ConnectionRefused
+                        || e.raw_os_error() == Some(libc::EPROTOTYPE) => {}
+                Err(e) => return Err(e),
+            }
+            fs::remove_file(path)?;
+        }
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "expected a socket",
+            ));
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
     let listener = UnixListener::bind(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
@@ -38,6 +64,7 @@ pub(crate) fn listen(
     let on = Arc::new(on);
     let s = server.clone();
     thread::Builder::new().name("ipc".into()).spawn(move || {
+        let _lock = lock;
         let next = AtomicU64::new(1);
         for stream in listener.incoming().flatten() {
             let id = next.fetch_add(1, Relaxed);
@@ -154,6 +181,39 @@ mod tests {
             .unwrap();
         s.shutdown(std::net::Shutdown::Both).unwrap();
         assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(id));
+    }
+
+    #[test]
+    fn simultaneous_launches_keep_one_listener_and_leave_regular_files_alone() {
+        let dir = std::env::temp_dir().join(format!("dw-race-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent.sock");
+        fs::write(&path, "keep").unwrap();
+        assert_eq!(
+            listen(&path, |_, _| {}).err().unwrap().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
+        fs::remove_file(&path).unwrap();
+        let start = std::sync::Barrier::new(4);
+        let winners = thread::scope(|scope| {
+            let jobs: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        match listen(&path, |_, _| {}) {
+                            Ok(_) => 1,
+                            Err(e) if e.kind() == io::ErrorKind::AddrInUse => 0,
+                            Err(e) => panic!("{e}"),
+                        }
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).sum::<usize>()
+        });
+        assert_eq!(winners, 1);
+        UnixStream::connect(&path).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

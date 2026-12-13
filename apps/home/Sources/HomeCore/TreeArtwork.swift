@@ -1,0 +1,102 @@
+import ImageIO
+import SwiftUI
+
+/// Coordinates in the original 130 × 200 tree, measured from the top left.
+enum TreeArtwork {
+    static let slots: [(CGFloat, CGFloat)] = [
+        (53, 52), (75, 53), (42, 79), (66, 86), (87, 79),
+        (34, 107.5), (62, 117), (94, 110), (26, 136), (67, 148),
+        (96, 141), (37, 168), (93, 168),
+    ]
+
+    static let bulbs: [(CGFloat, CGFloat, Int)] = [
+        (49, 20, 0), (61, 34.5, 1), (62.5, 54.5, 4), (48.5, 64, 3),
+        (44, 75.5, 1), (63.5, 87.5, 0), (78, 93, 2), (77, 105, 1),
+        (63.5, 112.5, 3), (38, 116, 2), (27.5, 122, 0), (29, 134, 1),
+        (39.5, 141, 3), (52, 147.5, 4), (64, 151.5, 0), (77, 154, 2), (97, 154, 1),
+    ]
+
+    static let atlas: CGImage? = {
+        var url = Bundle.main.url(forResource: "Tree", withExtension: "png")
+        if url == nil, Bundle.main.bundleURL.pathExtension != "app" {
+            url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../../../assets/art/Tree.png").standardized
+        }
+        guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width == 1200, image.height == 732 else { return nil }
+        return image
+    }()
+
+    private static func crop(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> CGImage? {
+        atlas?.cropping(to: CGRect(x: x * 3, y: y * 3, width: w * 3, height: h * 3))
+    }
+
+    static let base = crop(1, 1, 130, 200)
+    static let snow = crop(133, 1, 130, 200)
+    static let wire = crop(265, 1, 130, 200)
+    static let star = crop(200, 204, 22, 22)
+    static let ornaments = (0..<12).map { crop(1 + 16 * $0, 204, 14, 17) }
+    static let smallOrnaments = (0..<12).map { crop(193 + 16 * $0, 225, 14, 17) }
+    static func ornament(_ id: Int, at slot: Int) -> CGImage? {
+        switch slot {
+        case 0, 1, 4, 5, 7, 11: smallOrnaments[id - 1]
+        default: ornaments[id - 1]
+        }
+    }
+    static let foregroundBranches = slots.indices.map { i in
+        crop(230 + 16 * (i % 7), 204 + 10 * (i / 7), 14, 8)
+    }
+    static let lights = (0..<5).map { crop(1 + 18 * $0, 225, 16, 16) }
+}
+
+struct TreePicture: View {
+    let tree: TreeDesign
+    let scale: CGFloat
+
+    var body: some View {
+        Canvas { context, _ in
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: 0, y: 19)
+            func draw(_ image: CGImage?, _ x: CGFloat = 0, _ y: CGFloat = 0) {
+                guard let image else { return }
+                context.draw(Image(decorative: image, scale: 3), at: CGPoint(x: x, y: y), anchor: .topLeading)
+            }
+            draw(TreeArtwork.base)
+            if tree.snow { draw(TreeArtwork.snow) }
+            if tree.lights != .off {
+                draw(TreeArtwork.wire)
+                for (x, y, color) in TreeArtwork.bulbs {
+                    draw(TreeArtwork.lights[tree.lights == .warm ? 0 : color], x, y)
+                }
+            }
+            for (i, (id, (x, y))) in zip(tree.ornaments, TreeArtwork.slots).enumerated() where id != 0 {
+                draw(TreeArtwork.ornament(id, at: i), x - 7, y - 10)
+                draw(TreeArtwork.foregroundBranches[i], x - 7, y - 10)
+            }
+            if tree.star { draw(TreeArtwork.star, 54, -19) }
+        }
+        .frame(width: 130 * scale, height: 219 * scale)
+        .accessibilityHidden(true)
+    }
+}
+
+struct WinterSky: View {
+    var body: some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.48)
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
+                Gradient(colors: [Color(red: 0.17, green: 0.41, blue: 0.51),
+                                  Color(red: 0.045, green: 0.09, blue: 0.19)]),
+                center: center, startRadius: 0, endRadius: size.height * 0.61))
+            for i in 1...Int(max(1, size.height / 4)) {
+                let r = CGFloat(i % 4 + 2) * 0.45
+                let x = CGFloat(i * i * 37 % 997) / 997 * size.width
+                let y = CGFloat(i * 79 % 101) / 101 * size.height
+                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
+                             with: .color(.white.opacity(Double(i % 5 + 1) * 0.1)))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}

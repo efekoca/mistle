@@ -6,11 +6,38 @@ use std::process::Command;
 use std::{env, fs};
 
 use naga::back::msl;
+use naga::back::msl::sampler::{Filter, InlineSampler};
 
 fn main() {
     println!("cargo::rerun-if-changed=../../shaders");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let (source, names) = translate(effects_render::SNOW_WGSL);
+    for name in ["Tree", "Plow"] {
+        let stem = name.to_ascii_lowercase();
+        let converter = format!("../../scripts/{stem}-pixels.swift");
+        let atlas = format!("../../assets/art/{name}.png");
+        println!("cargo::rerun-if-changed={converter}");
+        println!("cargo::rerun-if-changed={atlas}");
+        let status = Command::new("swift")
+            .args([converter, atlas])
+            .arg(out.join(format!("{stem}.bgra")))
+            .status()
+            .expect("run atlas pixel converter");
+        assert!(status.success(), "{name} pixel conversion failed");
+    }
+
+    let wgsl = [
+        effects_render::SNOW_WGSL,
+        include_str!("../../shaders/tree.wgsl"),
+        include_str!("../../shaders/plow.wgsl"),
+        include_str!("../../shaders/granular.wgsl"),
+        include_str!("../../shaders/plow-snow.wgsl"),
+        include_str!("../../shaders/aurora.wgsl"),
+        include_str!("../../shaders/cozy.wgsl"),
+        include_str!("../../shaders/water-details.wgsl"),
+        include_str!("../../shaders/snow-details.wgsl"),
+    ]
+    .join("\n");
+    let (source, names, scratch) = translate(&wgsl);
     let metal = out.join("snow.metal");
     let air = out.join("snow.air");
     fs::write(&metal, source).expect("write MSL");
@@ -32,7 +59,7 @@ fn main() {
         .collect();
     fs::write(
         out.join("entry_points.rs"),
-        format!("/// (WGSL name, MSL name) of each entry point.\nconst ENTRY_POINTS: &[(&str, &str)] = &[\n{entries}];\n"),
+        format!("const PLOW_SCRATCH_BYTES: usize = {scratch};\n/// (WGSL name, MSL name) of each entry point.\nconst ENTRY_POINTS: &[(&str, &str)] = &[\n{entries}];\n"),
     )
     .expect("write entry points");
 }
@@ -49,8 +76,8 @@ fn xcrun(args: &[&str], input: &Path, output: &Path) {
     assert!(status.success(), "xcrun {args:?} failed");
 }
 
-/// WGSL to MSL. Every binding `n` of group 0 becomes buffer slot `n` in each stage.
-fn translate(wgsl: &str) -> (String, Vec<(String, String)>) {
+/// Buffer and texture bindings keep their slot numbers. The linear sampler is inlined.
+fn translate(wgsl: &str) -> (String, Vec<(String, String)>, u32) {
     let module =
         naga::front::wgsl::parse_str(wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(wgsl)));
     let info = naga::valid::Validator::new(
@@ -62,18 +89,30 @@ fn translate(wgsl: &str) -> (String, Vec<(String, String)>) {
     let resources: msl::BindingMap = module
         .global_variables
         .iter()
-        .filter_map(|(_, var)| var.binding)
-        .map(|binding| {
-            let target = msl::BindTarget {
-                buffer: Some(binding.binding as u8),
-                mutable: true,
-                ..Default::default()
-            };
-            (binding, target)
+        .filter_map(|(_, var)| {
+            let binding = var.binding?;
+            let slot = binding.binding as u8;
+            let mut target = msl::BindTarget::default();
+            match module.types[var.ty].inner {
+                naga::TypeInner::Image { .. } => target.texture = Some(slot),
+                naga::TypeInner::Sampler { .. } => {
+                    target.sampler = Some(msl::BindSamplerTarget::Inline(0));
+                }
+                _ => {
+                    target.buffer = Some(slot);
+                    target.mutable = true;
+                }
+            }
+            Some((binding, target))
         })
         .collect();
     let options = msl::Options {
         lang_version: (2, 4),
+        inline_samplers: vec![InlineSampler {
+            min_filter: Filter::Linear,
+            mag_filter: Filter::Linear,
+            ..Default::default()
+        }],
         per_entry_point_map: module
             .entry_points
             .iter()
@@ -96,5 +135,16 @@ fn translate(wgsl: &str) -> (String, Vec<(String, String)>) {
         .zip(translated.entry_point_names)
         .map(|(e, name)| (e.name.clone(), name.expect("entry point")))
         .collect();
-    (source, names)
+    // Naga emits a dynamic threadgroup argument. Allocate its exact WGSL layout.
+    let scratch = module
+        .types
+        .iter()
+        .find_map(|(_, ty)| match &ty.inner {
+            naga::TypeInner::Struct { span, .. } if ty.name.as_deref() == Some("PlowScratch") => {
+                Some(*span)
+            }
+            _ => None,
+        })
+        .expect("PlowScratch layout");
+    (source, names, scratch)
 }

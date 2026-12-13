@@ -3,37 +3,75 @@
 
 import Foundation
 
-public let protocolVersion = 2
+public let protocolVersion = 3
 
-/// Home to the agent. Each sets a value rather than toggling one.
+public enum MotionLevel: String, Codable, CaseIterable, Sendable {
+    case gentle, natural, vivid
+
+    public var title: String {
+        switch self {
+        case .gentle: "Gentle"
+        case .natural: "Natural"
+        case .vivid: "Vivid"
+        }
+    }
+}
+
+/// Home to the agent. Settings use explicit values so updates never toggle twice.
 public enum Command: Codable, Equatable, Sendable {
+    case refresh
     case setDensity(String)
     case setWind(String)
+    case setFps(Int)
     case setPaused(Bool)
     case setDockSupport(Bool)
     case setKeepWindowsClean(Bool)
     case setScreen(key: String, on: Bool)
     /// Puts the winter wallpaper on every screen, or what they showed before back.
     case setWallpaper(Bool)
+    case setTree(TreeDesign)
+    case setTreeSize(Int)
+    case resetTreePositions
+    case runSnowplow
+    case setSnowplowAuto(Bool)
+    case setWallpaperMotion(Bool)
+    case setWallpaperMotionLevel(MotionLevel)
+    case setWallpaperMotionDetails(Bool)
+    case setWallpaperScene(String)
+    case setLaunchAtLogin(Bool)
     /// Shows presets on screen without saving them, until `endPreview` or Home leaves.
     case preview(density: String?, wind: String?)
     case endPreview
 
     private enum Key: String, CodingKey {
-        case type, name, paused, on, key, density, wind
+        case type, name, fps, paused, on, key, density, wind, scene, level, tree, percent
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         switch try c.decode(String.self, forKey: .type) {
+        case "refresh": self = .refresh
         case "set_density": self = .setDensity(try c.decode(String.self, forKey: .name))
         case "set_wind": self = .setWind(try c.decode(String.self, forKey: .name))
+        case "set_fps": self = .setFps(try c.decode(Int.self, forKey: .fps))
         case "set_paused": self = .setPaused(try c.decode(Bool.self, forKey: .paused))
         case "set_dock_support": self = .setDockSupport(try c.decode(Bool.self, forKey: .on))
         case "set_keep_windows_clean": self = .setKeepWindowsClean(try c.decode(Bool.self, forKey: .on))
         case "set_screen":
             self = .setScreen(key: try c.decode(String.self, forKey: .key), on: try c.decode(Bool.self, forKey: .on))
+        case "set_tree": self = .setTree(try c.decode(TreeDesign.self, forKey: .tree))
+        case "set_tree_size": self = .setTreeSize(try c.decode(Int.self, forKey: .percent))
+        case "reset_tree_positions": self = .resetTreePositions
+        case "run_snowplow": self = .runSnowplow
+        case "set_snowplow_auto": self = .setSnowplowAuto(try c.decode(Bool.self, forKey: .on))
         case "set_wallpaper": self = .setWallpaper(try c.decode(Bool.self, forKey: .on))
+        case "set_wallpaper_motion": self = .setWallpaperMotion(try c.decode(Bool.self, forKey: .on))
+        case "set_wallpaper_motion_level":
+            self = .setWallpaperMotionLevel(try c.decode(MotionLevel.self, forKey: .level))
+        case "set_wallpaper_motion_details":
+            self = .setWallpaperMotionDetails(try c.decode(Bool.self, forKey: .on))
+        case "set_wallpaper_scene": self = .setWallpaperScene(try c.decode(String.self, forKey: .scene))
+        case "set_launch_at_login": self = .setLaunchAtLogin(try c.decode(Bool.self, forKey: .on))
         case "preview":
             self = .preview(
                 density: try c.decodeIfPresent(String.self, forKey: .density),
@@ -47,12 +85,17 @@ public enum Command: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Key.self)
         switch self {
+        case .refresh:
+            try c.encode("refresh", forKey: .type)
         case .setDensity(let name):
             try c.encode("set_density", forKey: .type)
             try c.encode(name, forKey: .name)
         case .setWind(let name):
             try c.encode("set_wind", forKey: .type)
             try c.encode(name, forKey: .name)
+        case .setFps(let fps):
+            try c.encode("set_fps", forKey: .type)
+            try c.encode(fps, forKey: .fps)
         case .setPaused(let paused):
             try c.encode("set_paused", forKey: .type)
             try c.encode(paused, forKey: .paused)
@@ -66,8 +109,36 @@ public enum Command: Codable, Equatable, Sendable {
             try c.encode("set_screen", forKey: .type)
             try c.encode(key, forKey: .key)
             try c.encode(on, forKey: .on)
+        case .setTree(let tree):
+            try c.encode("set_tree", forKey: .type)
+            try c.encode(tree, forKey: .tree)
+        case .setTreeSize(let percent):
+            try c.encode("set_tree_size", forKey: .type)
+            try c.encode(percent, forKey: .percent)
+        case .resetTreePositions:
+            try c.encode("reset_tree_positions", forKey: .type)
+        case .runSnowplow:
+            try c.encode("run_snowplow", forKey: .type)
+        case .setSnowplowAuto(let on):
+            try c.encode("set_snowplow_auto", forKey: .type)
+            try c.encode(on, forKey: .on)
         case .setWallpaper(let on):
             try c.encode("set_wallpaper", forKey: .type)
+            try c.encode(on, forKey: .on)
+        case .setWallpaperMotion(let on):
+            try c.encode("set_wallpaper_motion", forKey: .type)
+            try c.encode(on, forKey: .on)
+        case .setWallpaperMotionLevel(let level):
+            try c.encode("set_wallpaper_motion_level", forKey: .type)
+            try c.encode(level, forKey: .level)
+        case .setWallpaperMotionDetails(let on):
+            try c.encode("set_wallpaper_motion_details", forKey: .type)
+            try c.encode(on, forKey: .on)
+        case .setWallpaperScene(let scene):
+            try c.encode("set_wallpaper_scene", forKey: .type)
+            try c.encode(scene, forKey: .scene)
+        case .setLaunchAtLogin(let on):
+            try c.encode("set_launch_at_login", forKey: .type)
             try c.encode(on, forKey: .on)
         case .preview(let density, let wind):
             try c.encode("preview", forKey: .type)
@@ -85,9 +156,11 @@ public struct AgentState: Codable, Equatable, Sendable {
     /// Preset names, lightest and calmest first.
     public var densities: [String]
     public var winds: [String]
+    public var frameRates: [Int]
     /// The saved choices, whatever a preview shows.
     public var density: String
     public var wind: String
+    public var fps: Int
     public var paused: Bool
     /// The menu's status line.
     public var status: String
@@ -95,20 +168,48 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var keepWindowsClean: Bool
     public var screens: [Screen]
     public var previewing: Bool
+    public var tree: TreeDesign?
+    /// Older v3 agents only support horizontal dragging.
+    public var treeSize: Int?
+    /// Older v3 agents omit the snowplow fields.
+    public var snowplowAuto: Bool?
+    public var snowplowRunning: Bool?
+    public var snowplowAvailable: Bool?
     public var wallpaper: Bool
     /// This build has wallpapers to put on.
     public var wallpaperAvailable: Bool
+    /// Older v3 agents omit the gallery and only understand setWallpaper.
+    public var wallpaperScenes: [String]?
+    public var wallpaperScene: String?
+    public var wallpaperBlocker: String?
+    public var wallpaperChanging: Bool?
+    /// Missing when the agent does not support scene motion.
+    public var wallpaperMotion: Bool?
+    /// Older v3 agents with motion support animate only Aurora Fjord.
+    public var wallpaperMotionScenes: [String]?
+    /// Older v3 agents may support only the motion switch.
+    public var wallpaperMotionLevel: MotionLevel?
+    /// Missing when the agent does not support extra details.
+    public var wallpaperMotionDetails: Bool?
+    public var launchAtLogin: Bool
+    public var launchAtLoginAvailable: Bool
+    public var launchAtLoginRequiresApproval: Bool?
+    public var powerSaving: Bool
 
     public init(
-        version: Int = protocolVersion, densities: [String], winds: [String], density: String, wind: String,
-        paused: Bool, status: String, dockSupport: DockSupport, keepWindowsClean: Bool, screens: [Screen],
-        previewing: Bool, wallpaper: Bool, wallpaperAvailable: Bool
+        version: Int = protocolVersion, densities: [String], winds: [String], frameRates: [Int],
+        density: String, wind: String, fps: Int, paused: Bool, status: String,
+        dockSupport: DockSupport, keepWindowsClean: Bool, screens: [Screen], previewing: Bool,
+        wallpaper: Bool, wallpaperAvailable: Bool, launchAtLogin: Bool,
+        launchAtLoginAvailable: Bool, powerSaving: Bool
     ) {
         self.version = version
         self.densities = densities
         self.winds = winds
+        self.frameRates = frameRates
         self.density = density
         self.wind = wind
+        self.fps = fps
         self.paused = paused
         self.status = status
         self.dockSupport = dockSupport
@@ -117,6 +218,9 @@ public struct AgentState: Codable, Equatable, Sendable {
         self.previewing = previewing
         self.wallpaper = wallpaper
         self.wallpaperAvailable = wallpaperAvailable
+        self.launchAtLogin = launchAtLogin
+        self.launchAtLoginAvailable = launchAtLoginAvailable
+        self.powerSaving = powerSaving
     }
 }
 
@@ -141,6 +245,10 @@ public struct Screen: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct IncompatibleVersion: Error {
+    let version: Int
+}
+
 /// The agent to Home.
 public enum Message: Codable, Equatable, Sendable {
     case state(AgentState)
@@ -148,13 +256,20 @@ public enum Message: Codable, Equatable, Sendable {
     case error(String)
 
     private enum Key: String, CodingKey {
-        case type, message
+        case type, message, version
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         switch try c.decode(String.self, forKey: .type) {
-        case "state": self = .state(try AgentState(from: decoder))
+        case "state":
+            // Other versions may have an entirely different state payload.
+            let version = try c.decode(UInt32.self, forKey: .version)
+            guard version > 0 else {
+                throw DecodingError.dataCorruptedError(forKey: .version, in: c, debugDescription: "invalid version")
+            }
+            guard version == protocolVersion else { throw IncompatibleVersion(version: Int(version)) }
+            self = .state(try AgentState(from: decoder))
         case "error": self = .error(try c.decode(String.self, forKey: .message))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(other)")
