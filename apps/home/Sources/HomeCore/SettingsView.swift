@@ -9,6 +9,8 @@ public struct SettingsView: View {
     let agent: Agent
     let openTour: () -> Void
 
+    @State private var selection: SettingsTab = .snow
+
     public init(agent: Agent, openTour: @escaping () -> Void) {
         self.agent = agent
         self.openTour = openTour
@@ -17,30 +19,8 @@ public struct SettingsView: View {
     public var body: some View {
         Group {
             if let state = agent.state {
-                Form {
-                    if let problem = agent.problem {
-                        Section {
-                            Text(problem)
-                                .font(.callout)
-                                .foregroundStyle(.red)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    SnowSection(state: state, send: agent.send)
-                    ScreensSection(state: state, send: agent.send)
-                    WindowsSection(state: state, send: agent.send)
-                    DockSection(state: state, send: agent.send)
-                    if let tree = state.tree {
-                        TreeSection(tree: tree, treeSize: state.treeSize, paused: state.paused, send: agent.send)
-                    }
-                    SnowplowSection(state: state, send: agent.send)
-                    WallpaperSection(state: state, send: agent.send)
-                    GeneralSection(state: state, send: agent.send)
-                    Section {
-                        Button("Take the Tour Again", action: openTour)
-                    }
-                }
-                .formStyle(.grouped)
+                SettingsTabs(state: state, problem: agent.problem, selection: $selection,
+                             send: agent.send, openTour: openTour)
             } else if let version = agent.incompatibleVersion {
                 ContentUnavailableView {
                     Label("Mistle Version Mismatch", systemImage: "exclamationmark.triangle")
