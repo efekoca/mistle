@@ -200,6 +200,40 @@ fn still_visitor_matches_posed_parts_at_all_three_scales() {
 }
 
 #[test]
+fn fully_hidden_visitors_do_not_load_the_atlas() {
+    each_canvas(|canvas, _| {
+        let pose = Some(sample(STAND, false));
+        let blank = canvas.draw(None);
+        let cover = [32., 0., 64., H as f32];
+        canvas.clip = [32., 96.];
+        canvas.params.rect[0] = cover;
+        canvas.params.rects = 1;
+        assert!(canvas.draw(pose) == blank);
+        assert!(
+            canvas.scene.visitor_gpu.get().is_none(),
+            "covered by window"
+        );
+
+        canvas.params.rects = 0;
+        canvas.params.fade = 1.;
+        canvas.params.fade_rect = cover;
+        assert!(canvas.draw(pose) == blank);
+        assert!(canvas.scene.visitor_gpu.get().is_none(), "faded out");
+
+        canvas.params.fade = 0.;
+        canvas.anchor[1] = -4.;
+        assert!(canvas.draw(pose) == blank);
+        assert!(canvas.scene.visitor_gpu.get().is_none(), "above screen");
+
+        canvas.anchor = GROUND;
+        canvas.params.rects = 1;
+        canvas.params.rect[0][2] = 32.;
+        assert!(canvas.draw(pose) != blank);
+        assert!(canvas.scene.visitor_gpu.get().is_some());
+    });
+}
+
+#[test]
 fn lane_window_dock_and_drag_fade_use_screen_points() {
     each_canvas(|canvas, s| {
         let pose = sample(Motion::Walk { distance: 12.25 }, false);

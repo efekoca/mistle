@@ -213,7 +213,7 @@ impl Scene {
             enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
         }
         self.draw_plow(&enc);
-        self.draw_visitor(&enc, &self.heights[1 - current]);
+        self.draw_visitor(&enc, &self.heights[1 - current], params);
         enc.setRenderPipelineState(&self.accumulation);
         unsafe {
             enc.drawPrimitives_vertexStart_vertexCount_instanceCount(

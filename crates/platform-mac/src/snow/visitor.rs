@@ -88,7 +88,6 @@ impl Resources {
 
 // Mirrors VisitorSprite. The pose already includes all parent and pivot transforms.
 #[repr(C)]
-#[derive(Clone, Copy)]
 struct Sprite {
     origin: [f32; 2],
     size: [f32; 2],
@@ -100,42 +99,61 @@ struct Sprite {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Frame([Sprite; PARTS]);
+pub(super) struct Frame {
+    pose: Pose,
+    anchor: [f32; 2],
+    clip: [f32; 2],
+}
+
+impl Frame {
+    fn hidden(&self, p: &Params) -> bool {
+        // Swept bounds include the lantern, filtered sole edges and room for
+        // a full snow bed. Leave partial coverage to the fragment shader.
+        let [x, y] = self.anchor;
+        let left = (x - 41.).max(self.clip[0]).max(0.);
+        let right = (x + 45.).min(self.clip[1]).min(p.screen[0]);
+        let top = (y - 68. - 32.).max(0.);
+        let bottom = (y + 2.).min(p.screen[1]);
+        let covers =
+            |[x, y, w, h]: [f32; 4]| x <= left && x + w >= right && y <= top && y + h >= bottom;
+        left >= right
+            || top >= bottom
+            || (p.fade == 1. && covers(p.fade_rect))
+            || p.rect[..p.rects as usize].iter().copied().any(covers)
+    }
+}
 
 impl Scene {
     pub(crate) fn set_visitor(&self, pose: Option<Pose>, anchor: [f32; 2], clip: [f32; 2]) {
-        let [left, right] = clip;
-        // Conservative swept bounds in visitor-parts.json, relative to the ground anchor.
-        let frame = pose.filter(|p| {
-            left < right
-                && anchor[0] + 45. > left
-                && anchor[0] - 41. < right
-                && p.parts.iter().any(|part| part.opacity > 0.)
-        });
-        self.visitor.set(frame.map(|pose| {
-            Frame(pose.parts.map(|part| {
-                let [u, v, w, h] = TILES[part.tile];
-                Sprite {
-                    origin: [anchor[0] + part.origin[0], anchor[1] + part.origin[1]],
-                    size: [w, h],
-                    tile: [u, v],
-                    rotation: part.rotation,
-                    clip,
-                    opacity: part.opacity.clamp(0., 1.),
-                    _pad: 0.,
-                }
-            }))
-        }));
+        self.visitor
+            .set(pose.map(|pose| Frame { pose, anchor, clip }));
     }
 
     pub(super) fn draw_visitor(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         bed: &Buffer,
+        params: &Params,
     ) {
-        let Some(Frame(parts)) = self.visitor.get() else {
+        let Some(frame) = self.visitor.get() else {
             return;
         };
+        if frame.hidden(params) || !frame.pose.parts.iter().any(|part| part.opacity > 0.) {
+            return;
+        }
+        let Frame { pose, anchor, clip } = frame;
+        let parts = pose.parts.map(|part| {
+            let [u, v, w, h] = TILES[part.tile];
+            Sprite {
+                origin: [anchor[0] + part.origin[0], anchor[1] + part.origin[1]],
+                size: [w, h],
+                tile: [u, v],
+                rotation: part.rotation,
+                clip,
+                opacity: part.opacity.clamp(0., 1.),
+                _pad: 0.,
+            }
+        });
         let gpu = self
             .visitor_gpu
             .get_or_init(|| Resources::new(&self.library));
