@@ -48,6 +48,7 @@ pub enum Command {
     /// Returns each tree to automatic placement without changing its design or size.
     ResetTreePositions,
     RunSnowplow,
+    InviteHesper,
     SetSnowplowAuto {
         on: bool,
     },
@@ -121,6 +122,10 @@ pub struct State {
     pub snowplow_running: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowplow_available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hesper_running: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hesper_available: Option<bool>,
     pub screens: Vec<Screen>,
     pub previewing: bool,
     pub wallpaper: bool,
@@ -236,7 +241,7 @@ impl Settings {
             Command::SetTreeSize { percent } => self.tree_size = Some(*percent),
             Command::SetSnowplowAuto { on } => self.snowplow_auto = Some(*on),
             // Desktop actions never edit settings.json.
-            Command::ResetTreePositions | Command::RunSnowplow => {}
+            Command::ResetTreePositions | Command::RunSnowplow | Command::InviteHesper => {}
             Command::SetWallpaper { on } => self.wallpaper = *on,
             Command::SetWallpaperMotion { on } => self.wallpaper_motion = Some(*on),
             Command::SetWallpaperMotionDetails { on } => self.wallpaper_motion_details = Some(*on),
@@ -304,6 +309,7 @@ mod tests {
             "reset_tree_positions",
             "set_snowplow_auto",
             "run_snowplow",
+            "invite_hesper",
             "set_wallpaper",
             "set_wallpaper_scene",
             "set_wallpaper_motion",
@@ -331,6 +337,8 @@ mod tests {
         assert_eq!(state.snowplow_auto, Some(false));
         assert_eq!(state.snowplow_running, Some(false));
         assert_eq!(state.snowplow_available, Some(true));
+        assert_eq!(state.hesper_available, Some(true));
+        assert_eq!(state.hesper_running, Some(false));
         assert_eq!(state.wallpaper_motion, Some(true));
         assert_eq!(state.wallpaper_motion_level, Some(MotionLevel::Natural));
         assert_eq!(state.wallpaper_motion_details, Some(false));
@@ -352,6 +360,8 @@ mod tests {
             "snowplow_auto",
             "snowplow_running",
             "snowplow_available",
+            "hesper_running",
+            "hesper_available",
             "tree_size",
             "tree",
             "wallpaper_motion_details",
@@ -372,6 +382,7 @@ mod tests {
         assert_eq!(s.tree_size(), 120);
         assert_eq!(s.snowplow_auto, None);
         let old = s.clone();
+        s.apply(&Command::InviteHesper).unwrap();
         s.apply(&Command::RunSnowplow).unwrap();
         assert_eq!(s, old);
         assert!(Command::parse(r#"{"type":"set_snowplow_auto","on":1}"#).is_err());

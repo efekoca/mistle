@@ -8,8 +8,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSAlert, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem, NSStatusBar,
+    NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSString, ns_string};
 
@@ -53,7 +53,16 @@ define_class!(
 
         #[unsafe(method(runSnowplow:))]
         fn run_snowplow(&self, _item: &NSMenuItem) {
-            let _ = control::apply(Command::RunSnowplow, None);
+            if let Err(reason) = control::apply(Command::RunSnowplow, None) {
+                event_failed(crate::render::Event::Plow, &reason);
+            }
+        }
+
+        #[unsafe(method(inviteHesper:))]
+        fn invite_hesper(&self, _item: &NSMenuItem) {
+            if let Err(reason) = control::apply(Command::InviteHesper, None) {
+                event_failed(crate::render::Event::Hesper, &reason);
+            }
         }
 
         #[unsafe(method(toggleTree:))]
@@ -81,6 +90,7 @@ struct Items {
     toggle: Retained<NSMenuItem>,
     tree: Retained<NSMenuItem>,
     plow: Retained<NSMenuItem>,
+    hesper: Retained<NSMenuItem>,
     densities: Retained<NSMenu>,
     winds: Retained<NSMenu>,
     dock: Retained<NSMenuItem>,
@@ -115,18 +125,35 @@ pub(crate) fn refresh(settings: &Settings) {
     })
 }
 
-pub(crate) fn refresh_plow() {
+pub(crate) fn event_failed(request: crate::render::Event, reason: &str) {
+    let alert = NSAlert::new(MainThreadMarker::new().expect("main queue"));
+    alert.setMessageText(if request == crate::render::Event::Hesper {
+        ns_string!("Can’t Invite Hesper")
+    } else {
+        ns_string!("Can’t Run the Snowplow")
+    });
+    alert.setInformativeText(&NSString::from_str(reason));
+    alert.runModal();
+}
+
+pub(crate) fn refresh_events() {
+    use crate::render::Event;
     ITEMS.with(|items| {
         let Some(items) = items.get() else { return };
-        let running = crate::render::plow_running();
-        items.plow.setTitle(if running {
+        let event = crate::render::event();
+        items.plow.setTitle(if event == Event::Plow {
             ns_string!("Snowplow Running…")
         } else {
             ns_string!("Run Snowplow")
         });
-        items
-            .plow
-            .setEnabled(!running && crate::pause::plow_available());
+        items.hesper.setTitle(if event == Event::Hesper {
+            ns_string!("Hesper Is Visiting…")
+        } else {
+            ns_string!("Invite Hesper")
+        });
+        let enabled = event == Event::Idle && crate::pause::event_available();
+        items.plow.setEnabled(enabled);
+        items.hesper.setEnabled(enabled);
     });
 }
 
@@ -258,6 +285,17 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
         "Push settled snow to the right on each active display."
     )));
     menu.addItem(&plow);
+    let hesper = item(
+        mtm,
+        ns_string!("Invite Hesper"),
+        Some(sel!(inviteHesper:)),
+        ns_string!(""),
+        Some(&target),
+    );
+    hesper.setToolTip(Some(ns_string!(
+        "Watch Hesper walk across the snow and raise a lantern on one active display."
+    )));
+    menu.addItem(&hesper);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     let settings = item(
         mtm,
@@ -282,12 +320,13 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
             toggle,
             tree,
             plow,
+            hesper,
             densities,
             winds,
             dock,
         });
     });
     refresh(&control::settings());
-    refresh_plow();
+    refresh_events();
     (status, target.into_super().into())
 }

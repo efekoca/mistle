@@ -83,7 +83,7 @@ pub(crate) struct Screen {
     /// The render thread's gate, closed once the overlay has faded out.
     paused: Arc<AtomicBool>,
     /// Whether the screen is paused or fading out to be.
-    pausing: Cell<bool>,
+    pausing: Arc<AtomicBool>,
     /// Bumped by every fade, so that a superseded fade's end does nothing.
     fade: Cell<u64>,
     reasons: Cell<u16>,
@@ -105,6 +105,7 @@ impl Screen {
         motion: crate::ambient::Motion,
         link: Retained<CADisplayLink>,
         paused: Arc<AtomicBool>,
+        pausing: Arc<AtomicBool>,
     ) -> Self {
         panel.setAlphaValue(0.0);
         panel.orderOut(None);
@@ -117,7 +118,7 @@ impl Screen {
             motion,
             link,
             paused,
-            pausing: Cell::new(true),
+            pausing,
             fade: Cell::new(0),
             reasons: Cell::new(STARTING),
             signals: Cell::new(None),
@@ -145,7 +146,7 @@ impl Screen {
     /// Fades the overlay out while the snow goes on falling, then stops it; `at_once` stops it
     /// now, even mid-fade.
     fn pause(&self, i: usize, at_once: bool) {
-        if !self.pausing.replace(true) {
+        if !self.pausing.swap(true, Relaxed) {
             self.motion.hide();
             self.paused_at.set(since_start());
         } else if !at_once {
@@ -174,7 +175,7 @@ impl Screen {
         let gate = self.paused.clone();
         on_render_thread(move || {
             link.setPaused(true);
-            crate::render::stop_plow(&gate);
+            crate::render::stop_events(&gate);
         });
         crate::hit::stopped(&self.key);
         self.panel.orderOut(None);
@@ -187,7 +188,7 @@ impl Screen {
     }
 
     fn resume(&self, i: usize) {
-        if !self.pausing.replace(false) {
+        if !self.pausing.swap(false, Relaxed) {
             return;
         }
         self.fade.set(self.fade.get() + 1);
@@ -197,7 +198,7 @@ impl Screen {
             on_render_thread(move || link.setPaused(false));
         }
         fade(&self.panel, 1.0, || {});
-        crate::control::plow_changed();
+        crate::control::event_changed();
         refresh_motion();
         log(format!(
             "screen {i} resumed after {:.2} s · frames {} · whole run: ticks while paused {}, frames while paused {}",
@@ -247,7 +248,7 @@ pub(crate) fn refresh_motion() {
     with(|screens| {
         for s in screens {
             if let Some((library, settings)) = &scene
-                && !s.pausing.get()
+                && !s.pausing.load(Relaxed)
                 && s.visible_since.get().is_some()
                 && s.signals.get().is_some_and(|signals| !signals.covered)
                 && settings.wallpaper_before.get(&s.key).is_some()
@@ -335,14 +336,20 @@ fn with(f: impl FnOnce(&[Screen])) {
     })
 }
 
+/// A display can still be rendering during a fade, but accepting a new
+/// event then would discard it as soon as the fade completes.
+pub(crate) fn can_start_event(paused: &AtomicBool, pausing: &AtomicBool) -> bool {
+    !pausing.load(Relaxed) && !paused.load(Relaxed)
+}
+
 /// The status may already say Snowing during the settling delay. Only offer a one-shot
 /// action when a display can actually present it.
-pub(crate) fn plow_available() -> bool {
+pub(crate) fn event_available() -> bool {
     let mut available = false;
     with(|screens| {
         available = screens
             .iter()
-            .any(|s| s.reasons.get() == 0 && !s.paused.load(Relaxed));
+            .any(|s| can_start_event(&s.paused, &s.pausing));
     });
     available
 }

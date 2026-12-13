@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use dispatch2::DispatchQueue;
 
 use effects_core::objects::{Desk, PlacementError};
 use effects_core::screens::{Slot, Snapshot};
+use effects_core::visit::Visit;
 use effects_core::{DENSITIES, Rect, WINDS};
 use effects_render::Snow;
 use effects_render::piles::Ledger;
@@ -41,6 +42,7 @@ pub(crate) struct ScreenRender {
     pub scene: Scene,
     pub snow: RefCell<Snow>,
     pub plow: RefCell<effects_core::plow::Plow>,
+    pub visit: RefCell<Visit>,
     /// This screen's place in `NSScreen::screens`; it changes when the screens do.
     pub screen: Cell<usize>,
     pub key: String,
@@ -64,6 +66,8 @@ pub(crate) struct ScreenRender {
     pub last_commit: Cell<f64>,
     /// Set while the screen is paused: nothing may be drawn or committed.
     pub paused: Arc<AtomicBool>,
+    /// Set as soon as a fade out starts, cleared only after settling.
+    pub pausing: Arc<AtomicBool>,
 }
 
 define_class!(
@@ -156,15 +160,28 @@ impl Ticker {
             let now = CACurrentMediaTime();
             let size = snow.params().screen.map(f64::from);
             let dt = f64::from(snow.params().dt);
-            let mut plow = s.plow.borrow_mut();
-            let was_running = plow.running();
-            let automatic = crate::control::PLOW_AUTO.load(Relaxed) && scale >= 1.0;
-            let pass = plow.step(dt, size, dock, automatic, reduce);
-            drop(plow);
-            if was_running != pass.is_some() {
-                update_plow_status();
+            let automatic =
+                crate::control::PLOW_AUTO.load(Relaxed) && scale >= 1.0 && !s.pausing.load(Relaxed);
+            if event() == Event::Hesper {
+                // Only the invited display walks. Hold the automatic plow
+                // clock on every display until the visit has finished.
+                s.plow.borrow_mut().hold(automatic, reduce);
+                let mut visit = s.visit.borrow_mut();
+                if visit.running() && !advance_visit(&s.scene, &mut snow, &mut visit, dock, reduce)
+                {
+                    drop(visit);
+                    update_event_status();
+                }
+            } else {
+                let mut plow = s.plow.borrow_mut();
+                let was_running = plow.running();
+                let pass = plow.step(dt, size, dock, automatic, reduce);
+                drop(plow);
+                if was_running != pass.is_some() {
+                    update_event_status();
+                }
+                apply_plow(&s.scene, &mut snow, pass);
             }
-            apply_plow(&s.scene, &mut snow, pass);
             let (holding, under, settled, tree, base, tree_scale) =
                 crate::hit::desk(&s.key, size, |desk, tree| {
                     desk.gain(effects_render::scooped_area(s.scene.scooped()));
@@ -346,58 +363,172 @@ fn apply_plow(scene: &Scene, snow: &mut Snow, pass: Option<effects_core::plow::F
     snow.set_tire(pass.and_then(|f| f.tire), on_dock);
 }
 
+fn advance_visit(
+    scene: &Scene,
+    snow: &mut Snow,
+    visit: &mut Visit,
+    dock: Option<Rect>,
+    reduced: bool,
+) -> bool {
+    let p = snow.params();
+    let frame = visit.step(p.dt.into(), p.screen.map(f64::from), dock, reduced);
+    snow.set_visit(frame.as_ref());
+    if let Some(frame) = frame {
+        scene.set_visitor(Some(frame.pose), frame.anchor, frame.clip);
+        true
+    } else {
+        scene.set_visitor(None, [0.; 2], [0.; 2]);
+        false
+    }
+}
+
 #[cfg(test)]
 mod plow_exit;
 #[cfg(test)]
 mod plow_pass;
 #[cfg(test)]
 mod tire_tests;
+#[cfg(test)]
+mod visitor_pass;
 
-/// Only the render thread writes this flag, and only on a start, stop or display change.
-static PLOW_RUNNING: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn plow_running() -> bool {
-    PLOW_RUNNING.load(Relaxed)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Event {
+    Idle,
+    Plow,
+    Hesper,
 }
 
-fn update_plow_status() {
-    let running =
-        LINKS.with_borrow(|links| links.iter().any(|(_, t)| t.ivars().plow.borrow().running()));
-    if PLOW_RUNNING.swap(running, Relaxed) != running {
-        DispatchQueue::main().exec_async(crate::control::plow_changed);
+impl Event {
+    /// Check again on the render queue. The automatic plow or an earlier
+    /// command may have started after Home read the last snapshot.
+    pub fn admits(self, request: Event) -> Result<bool, &'static str> {
+        match self {
+            _ if self == request => Ok(false),
+            Event::Idle => Ok(true),
+            Event::Plow => Err("Wait for the snowplow to finish."),
+            Event::Hesper => Err("Wait for Hesper to finish the visit."),
+        }
     }
 }
 
-pub(crate) fn run_snowplow() {
-    on_render_thread(|| {
-        if plow_running() {
-            return;
+/// One snapshot for the menu and Home. Only the render thread writes it.
+static EVENT: AtomicU8 = AtomicU8::new(Event::Idle as u8);
+
+pub(crate) fn event() -> Event {
+    match EVENT.load(Relaxed) {
+        x if x == Event::Plow as u8 => Event::Plow,
+        x if x == Event::Hesper as u8 => Event::Hesper,
+        _ => Event::Idle,
+    }
+}
+
+impl ScreenRender {
+    fn running(&self) -> Option<Event> {
+        if self.plow.borrow().running() {
+            Some(Event::Plow)
+        } else if self.visit.borrow().running() {
+            Some(Event::Hesper)
+        } else {
+            None
         }
-        LINKS.with_borrow(|links| {
-            for (_, ticker) in links {
-                let s = ticker.ivars();
-                if !s.paused.load(Relaxed) {
-                    let size = s.snow.borrow().params().screen.map(f64::from);
-                    let dock = *s.dock.lock().unwrap();
-                    s.plow.borrow_mut().start(size, dock);
-                }
-            }
-        });
-        update_plow_status();
+    }
+
+    fn cancel_events(&self) {
+        self.plow.borrow_mut().cancel();
+        self.visit.borrow_mut().cancel();
+        let mut snow = self.snow.borrow_mut();
+        apply_plow(&self.scene, &mut snow, None);
+        snow.set_visit(None);
+        self.scene.set_visitor(None, [0.; 2], [0.; 2]);
+    }
+}
+
+fn update_event_status() {
+    let now = LINKS.with_borrow(|links| {
+        links
+            .iter()
+            .find_map(|(_, t)| t.ivars().running())
+            .unwrap_or(Event::Idle)
+    });
+    if EVENT.swap(now as u8, Relaxed) != now as u8 {
+        DispatchQueue::main().exec_async(crate::control::event_changed);
+    }
+}
+
+pub(crate) fn start_event(request: Event, from: Option<effects_core::ipc::server::Client>) {
+    on_render_thread(move || {
+        let result = LINKS
+            .with_borrow(|links| try_start_event(request, links.iter().map(|(_, t)| t.ivars())));
+        match result {
+            Ok(()) => update_event_status(),
+            Err(reason) => DispatchQueue::main()
+                .exec_async(move || crate::control::event_failed(from, request, reason)),
+        }
     });
 }
 
+fn try_start_event<'a>(
+    request: Event,
+    screens: impl Iterator<Item = &'a ScreenRender> + Clone,
+) -> Result<(), &'static str> {
+    let current = screens
+        .clone()
+        .find_map(ScreenRender::running)
+        .unwrap_or(Event::Idle);
+    if !current.admits(request)? {
+        return Ok(());
+    }
+    let mut eligible = false;
+    let mut started = false;
+    for s in screens {
+        if !crate::pause::can_start_event(&s.paused, &s.pausing) {
+            continue;
+        }
+        eligible = true;
+        let size = s.snow.borrow().params().screen.map(f64::from);
+        let dock = *s.dock.lock().unwrap();
+        match request {
+            Event::Hesper => {
+                let mut visit = s.visit.borrow_mut();
+                let (windows, _) = s.windows.lock().unwrap().on(&s.frame.get());
+                visit.start(size, dock, &windows);
+                if visit.running() {
+                    return Ok(());
+                }
+            }
+            Event::Plow => {
+                let mut plow = s.plow.borrow_mut();
+                plow.start(size, dock);
+                started |= plow.running();
+            }
+            Event::Idle => return Ok(()),
+        }
+    }
+    if started {
+        Ok(())
+    } else if !eligible {
+        Err("Wait for snow to resume on a display, then try again.")
+    } else if request == Event::Hesper {
+        Err(
+            "Make a little room above the Dock or along the bottom of the screen, then invite Hesper again.",
+        )
+    } else {
+        Err("The snowplow needs a wider stretch of snow.")
+    }
+}
+
 /// Called on the render thread when this display's link stops.
-pub(crate) fn stop_plow(gate: &Arc<AtomicBool>) {
+pub(crate) fn stop_events(gate: &Arc<AtomicBool>) {
     LINKS.with_borrow(|links| {
         for (_, ticker) in links {
             let s = ticker.ivars();
             if Arc::ptr_eq(gate, &s.paused) {
-                s.plow.borrow_mut().cancel();
+                s.cancel_events();
             }
         }
     });
-    update_plow_status();
+    update_event_status();
 }
 
 /// Use the same screen-local obstacles as rendering and hit testing. The frame that sees the
@@ -447,7 +578,7 @@ fn run_links(links: Vec<Slot<Link>>, frames: &[Rect]) {
         ticker.ivars().frame.set(*frame);
     }
     LINKS.set(links);
-    update_plow_status();
+    update_event_status();
     LEDGER.with(|l| l.take());
     for (link, _) in &old {
         link.invalidate();

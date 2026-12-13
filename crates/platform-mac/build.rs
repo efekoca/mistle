@@ -11,7 +11,7 @@ use naga::back::msl::sampler::{Filter, InlineSampler};
 fn main() {
     println!("cargo::rerun-if-changed=../../shaders");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    for name in ["Tree", "Plow"] {
+    for name in ["Tree", "Plow", "Visitor"] {
         let stem = name.to_ascii_lowercase();
         let converter = format!("../../scripts/{stem}-pixels.swift");
         let atlas = format!("../../assets/art/{name}.png");
@@ -29,6 +29,7 @@ fn main() {
         effects_render::SNOW_WGSL,
         include_str!("../../shaders/tree.wgsl"),
         include_str!("../../shaders/plow.wgsl"),
+        include_str!("../../shaders/visitor.wgsl"),
         include_str!("../../shaders/granular.wgsl"),
         include_str!("../../shaders/plow-snow.wgsl"),
         include_str!("../../shaders/aurora.wgsl"),

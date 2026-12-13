@@ -109,6 +109,8 @@ struct SnowplowControls {
         self.automatic = automatic
         if state.paused {
             status = "Resume snowfall to run the snowplow."
+        } else if state.hesperRunning == true && state.hesperAvailable != nil {
+            status = "Wait for Hesper to finish visiting."
         } else if state.snowplowAvailable == false {
             status = "Waiting for snow on an active display."
         } else {

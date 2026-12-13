@@ -1,10 +1,13 @@
 //! A single visit, timed in active simulation seconds. Only a whole stride
 //! reaches the stop pose, so the same foot starts the next stride.
 
-use crate::Rect;
 use crate::objects::shelf;
 use crate::visitor::{Motion, Pose, sample};
+use crate::{Rect, Window};
 
+// Horizontal reach of the sweeping scarf and raised lantern, in points.
+const BACK: f64 = 41.;
+const FRONT: f64 = 45.;
 const STEP: f64 = 15.;
 const CYCLE: f64 = 2. * STEP;
 const SPEED: f64 = 40.;
@@ -58,6 +61,52 @@ impl Lane {
             dock: false,
         })
     }
+
+    /// Choose once, at the invitation. Moving a window later must never
+    /// teleport the character or change the length of a stride.
+    fn greeting(&self, windows: &[Window]) -> Option<f64> {
+        let preferred = ((self.left + self.right) * 0.5 - 8.).round();
+        // Leave room for the hat even on a full bed of snow.
+        let height = 68. + if self.dock { 12. } else { 22. };
+        let band = Rect::new(
+            self.left,
+            self.ground - height,
+            self.right - self.left,
+            height,
+        );
+        let mut occupied: Vec<_> = windows
+            .iter()
+            .map(|w| w.frame)
+            .filter(|r| r.intersects(&band))
+            .collect();
+        occupied.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
+        let mut best = None;
+        let mut nearest = f64::INFINITY;
+        let mut left = self.left;
+        for (right, end) in occupied
+            .iter()
+            .map(|r| (r.x, r.x + r.width))
+            .chain([(self.right, self.right)])
+        {
+            let lo = left + BACK;
+            let hi = right - FRONT;
+            if lo <= hi {
+                // Prefer a whole point but allow an exact subpixel fit.
+                let x = if lo.ceil() <= hi.floor() {
+                    preferred.clamp(lo.ceil(), hi.floor())
+                } else {
+                    preferred.clamp(lo, hi)
+                };
+                let d = (x - preferred).abs();
+                if d < nearest {
+                    nearest = d;
+                    best = Some(x);
+                }
+            }
+            left = left.max(end);
+        }
+        best
+    }
 }
 
 #[derive(Debug)]
@@ -77,16 +126,18 @@ impl Visit {
         self.0.is_some()
     }
 
-    pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
+    pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>, windows: &[Window]) {
         if self.running() {
             return;
         }
         let Some(lane) = Lane::new(size, dock) else {
             return;
         };
-        let stop = ((lane.left + lane.right) * 0.5 - 8.).round();
+        let Some(stop) = lane.greeting(windows) else {
+            return;
+        };
         // Include the furthest reach of the lantern before the first visible step.
-        let distance = ((stop - lane.left + 45.) / CYCLE).ceil() * CYCLE;
+        let distance = ((stop - lane.left + FRONT) / CYCLE).ceil() * CYCLE;
         self.0 = Some(Trip {
             lane,
             stop,
@@ -115,8 +166,8 @@ impl Visit {
         // should move both boots with the surface, without restarting the gait.
         if lane.dock != trip.lane.dock
             || (lane.ground - trip.lane.ground).abs() > 2.
-            || trip.stop - 41. < lane.left - 1.
-            || trip.stop + 45. > lane.right + 1.
+            || trip.stop - BACK < lane.left - 1.
+            || trip.stop + FRONT > lane.right + 1.
             || !dt.is_finite()
             || dt < 0.
         {
@@ -130,7 +181,7 @@ impl Visit {
         let travel = |time: f64| (time - time.clamp(0., PAUSE)) * SPEED;
         let distance = travel(t);
         let x = trip.stop + distance;
-        if x - 41. >= lane.right {
+        if x - BACK >= lane.right {
             self.cancel();
             return None;
         }
@@ -209,7 +260,7 @@ mod tests {
 
     fn pass(dock: Option<Rect>, fps: usize, reduced: bool) -> (Vec<f32>, f64) {
         let mut visit = Visit::default();
-        visit.start(SCREEN, dock);
+        visit.start(SCREEN, dock, &[]);
         let dt = 1. / fps as f64;
         let mut ticks = 0;
         let mut footprints = Vec::new();
@@ -249,7 +300,7 @@ mod tests {
                 assert_eq!(frame.pose.parts[2].tile, 21);
             }
             if ticks % 7 == 0 {
-                visit.start(SCREEN, dock);
+                visit.start(SCREEN, dock, &[]);
             }
         }
         let stretch = if reduced { 1.5 } else { 1. };
@@ -259,6 +310,46 @@ mod tests {
         assert!(blinks > 0 && footprints.len() >= 18);
         assert!(!visit.running());
         (footprints, ticks as f64 * dt)
+    }
+
+    fn obstacle(x: f64, y: f64, width: f64, height: f64) -> Window {
+        Window {
+            frame: Rect::new(x, y, width, height),
+            id: 1,
+            seen: 0.,
+        }
+    }
+
+    #[test]
+    fn the_greeting_uses_the_nearest_clear_space_in_either_direction() {
+        let stop = |windows: &[Window]| {
+            let mut visit = Visit::default();
+            visit.start(SCREEN, None, windows);
+            visit.0.map(|trip| trip.stop)
+        };
+        assert_eq!(stop(&[obstacle(0., 0., 384., 54.)]), Some(184.));
+        let middle = obstacle(140.5, 70., 55., 70.);
+        let left = obstacle(-30., 80., 150., 100.);
+        let right = obstacle(230., 90., 160., 54.);
+        assert_eq!(stop(&[middle]), Some(237.));
+        assert_eq!(stop(&[middle, right]), Some(95.));
+        assert_eq!(stop(&[right, middle]), Some(95.));
+        assert_eq!(stop(&[left, middle, right]), None);
+        // Only the top of the hat on deep snow would be hidden.
+        assert_eq!(stop(&[obstacle(0., 0., 384., 55.)]), None);
+    }
+
+    #[test]
+    fn the_greeting_respects_dock_edges_and_the_full_lantern_reach() {
+        let mut visit = Visit::default();
+        visit.start(SCREEN, DOCK, &[obstacle(32.5, 0., 225., 94.)]);
+        // The only remaining opening is exactly 86 points on a half-pixel edge.
+        assert_eq!(visit.0.as_ref().unwrap().stop, 298.5);
+        visit.cancel();
+        visit.start(SCREEN, DOCK, &[obstacle(32.5, 0., 225.25, 94.)]);
+        assert!(!visit.running());
+        visit.start(SCREEN, DOCK, &[obstacle(0., 94., 384., 50.)]);
+        assert!(visit.running());
     }
 
     #[test]
@@ -279,7 +370,7 @@ mod tests {
     #[test]
     fn changing_speed_or_display_budget_never_restarts_the_visit() {
         let mut visit = Visit::default();
-        visit.start(SCREEN, None);
+        visit.start(SCREEN, None, &[]);
         let mut previous = -56.;
         let mut last_foot = None;
         for i in 0..1000 {
@@ -302,7 +393,7 @@ mod tests {
     #[test]
     fn one_point_dock_jitter_is_safe_but_lost_support_cancels() {
         let mut visit = Visit::default();
-        visit.start(SCREEN, DOCK);
+        visit.start(SCREEN, DOCK, &[]);
         let first = visit.step(0.01, SCREEN, DOCK, false).unwrap();
         let raised = Some(Rect::new(32.5, 93., 311., 51.));
         let next = visit.step(0.01, SCREEN, raised, false).unwrap();
@@ -310,11 +401,11 @@ mod tests {
         assert_eq!(next.anchor[1] - first.anchor[1], -1.);
         assert!(visit.step(0.01, SCREEN, None, false).is_none());
         assert!(visit.step(0.01, SCREEN, DOCK, false).is_none());
-        visit.start(SCREEN, None);
+        visit.start(SCREEN, None, &[]);
         visit.cancel();
         assert!(visit.step(0.01, SCREEN, None, false).is_none());
         for size in [[90., 100.], [100., 67.], [f64::NAN, 100.]] {
-            visit.start(size, None);
+            visit.start(size, None, &[]);
             assert!(!visit.running());
         }
     }

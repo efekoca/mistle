@@ -296,6 +296,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         ));
         let key = screen_key(&screen);
         let gate = Arc::new(AtomicBool::new(true));
+        let pausing = Arc::new(AtomicBool::new(true));
         let dock = Arc::new(Mutex::new(None));
         docks.push(Slot::New(dock.clone()));
         let ticker = render::Ticker::new(render::ScreenRender {
@@ -308,6 +309,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             scene,
             snow: RefCell::new(snow),
             plow: RefCell::default(),
+            visit: RefCell::default(),
             density: Cell::new(density),
             wind: Cell::new(wind),
             reduce_motion: Cell::new(false),
@@ -320,6 +322,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             interval: Cell::new(1.0 / f64::from(fps)),
             last_commit: Cell::new(0.0),
             paused: gate.clone(),
+            pausing: pausing.clone(),
         });
         let link = unsafe { screen.displayLinkWithTarget_selector(&ticker, sel!(tick:)) };
         link.setPreferredFrameRateRange(render::frame_rate(fps));
@@ -330,6 +333,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             ambient::Motion::new(rig.device.clone()),
             link.clone(),
             gate,
+            pausing,
         )));
         links.push(Slot::New((link, ticker)));
     }

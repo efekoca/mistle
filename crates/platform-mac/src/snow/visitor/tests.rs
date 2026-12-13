@@ -1,0 +1,333 @@
+use super::*;
+use crate::overlay::Target;
+use effects_core::visitor::{Motion, sample};
+use effects_core::{DENSITIES, Rect, Window, plow, tree::Tree};
+use effects_render::Snow;
+use objc2_core_foundation::CGSize;
+use objc2_metal::MTLCopyAllDevices;
+
+const W: usize = 128;
+const H: usize = 96;
+const GROUND: [f32; 2] = [64., 80.];
+const SCREEN: [f32; 2] = [0., W as f32];
+const STAND: Motion = Motion::Stand {
+    seconds: 0.,
+    blink: false,
+};
+
+#[test]
+fn atlas_matches_the_rig_and_keeps_clear_gutters() {
+    let rig: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../assets/art/visitor-parts.json")).unwrap();
+    let order = rig["paintOrder"].as_array().unwrap();
+    assert_eq!(order.len(), PARTS);
+    assert_eq!(size_of::<Sprite>(), 48);
+    let names = order
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .chain(["head", "head", "light"]);
+    let mut occupied = vec![false; WIDTH * HEIGHT];
+    for (name, rect) in names.zip(TILES) {
+        let [x, y, w, h] = rect.map(|v| v as usize);
+        let view = &rig["parts"][name]["viewBox"];
+        assert_eq!(view[2], w, "{name}");
+        assert_eq!(view[3], h, "{name}");
+        let mut visible = 0;
+        for row in 3 * (y - 1)..3 * (y + h + 1) {
+            for col in 3 * (x - 1)..3 * (x + w + 1) {
+                let i = row * WIDTH + col;
+                assert!(!occupied[i], "overlap at {name}");
+                occupied[i] = true;
+                let a = PIXELS[4 * i + 3];
+                if (x..x + w).contains(&(col / 3)) && (y..y + h).contains(&(row / 3)) {
+                    visible += usize::from(a > 32);
+                } else {
+                    assert_eq!(a, 0, "gutter at {name}");
+                }
+            }
+        }
+        assert!(visible > w * h / 2 && visible < w * h * 9, "{name}");
+    }
+}
+
+struct Canvas {
+    scene: Scene,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    target: Target,
+    params: Params,
+    copies: Vec<(Buffer, usize, usize)>,
+    anchor: [f32; 2],
+    clip: [f32; 2],
+}
+
+fn each_canvas(mut check: impl FnMut(&mut Canvas, usize)) {
+    let devices = MTLCopyAllDevices();
+    assert!(devices.count() > 0);
+    for device in devices.iter() {
+        for scale in [1, 2, 3] {
+            let queue = device.newCommandQueue().unwrap();
+            let size = CGSize::new((W * scale) as f64, (H * scale) as f64);
+            let mut snow = Snow::new(W as f32, H as f32, DENSITIES[0].1, 30.);
+            let mut params = *snow.step(&[], &[]);
+            params.count = 0;
+            let mut canvas = Canvas {
+                scene: Scene::new(&device, &queue, &params),
+                queue,
+                target: Target::new(&device, size, scale as f64),
+                params,
+                copies: Vec::new(),
+                anchor: GROUND,
+                clip: SCREEN,
+            };
+            check(&mut canvas, scale);
+        }
+    }
+}
+
+impl Canvas {
+    fn draw(&self, pose: Option<Pose>) -> Vec<u8> {
+        self.scene.set_visitor(pose, self.anchor, self.clip);
+        assert!(self.target.present(|texture| {
+            self.scene
+                .render(&self.queue, texture, &self.params, &self.copies);
+        }));
+        let fence = self.queue.commandBuffer().unwrap();
+        fence.commit();
+        fence.waitUntilCompleted();
+        self.target.front_pixels().1
+    }
+}
+
+// Bilinear taps in texel space, with texel centres at half integers.
+fn tap(x: f32, y: f32) -> [f32; 4] {
+    let (x, y) = (x - 0.5, y - 0.5);
+    let i = (y as usize * WIDTH + x as usize) * 4;
+    let row = |i: usize| {
+        let left = f32::from(PIXELS[i]);
+        left + x.fract() * (f32::from(PIXELS[i + 4]) - left)
+    };
+    std::array::from_fn(|c| {
+        let top = row(i + c);
+        top + y.fract() * (row(i + c + WIDTH * 4) - top)
+    })
+}
+
+// Inverse-map each pixel centre through the articulated pose. At 1× four taps
+// give a 3×3 box average for aligned parts.
+fn reference(pose: Pose, anchor: [f32; 2], s: usize) -> Vec<[u8; 4]> {
+    let mut image = vec![[0u8; 4]; W * H * s * s];
+    for part in pose.parts {
+        let [u, v, w, h] = TILES[part.tile];
+        let [c, sin] = part.rotation;
+        for (i, dst) in image.iter_mut().enumerate() {
+            let point = |i: usize| (i as f32 + 0.5) / s as f32;
+            let dx = point(i % (W * s)) - anchor[0] - part.origin[0];
+            let dy = point(i / (W * s)) - anchor[1] - part.origin[1];
+            let (x, y) = (c * dx + sin * dy, c * dy - sin * dx);
+            if x < -0.5 || x > w + 0.5 || y < -0.5 || y > h + 0.5 {
+                continue;
+            }
+            let (x, y) = (3. * (u + x), 3. * (v + y));
+            let color = if s == 1 {
+                let d = 2. / 3.;
+                let taps = [
+                    tap(x - d, y - d),
+                    tap(x - d, y + d),
+                    tap(x + d, y - d),
+                    tap(x + d, y + d),
+                ];
+                std::array::from_fn(|c| taps.iter().map(|t| t[c]).sum::<f32>() / 4.)
+            } else {
+                tap(x, y)
+            };
+            let src = color.map(|v| v * part.opacity);
+            for c in 0..4 {
+                dst[c] = (src[c] + (1. - src[3] / 255.) * f32::from(dst[c])).round() as u8;
+            }
+        }
+    }
+    image
+}
+
+#[test]
+fn still_visitor_matches_posed_parts_at_all_three_scales() {
+    each_canvas(|canvas, s| {
+        let blank = canvas.draw(None);
+        assert!(blank.iter().all(|&v| v == 0));
+        for clip in [[80., 80.], [0., 20.], [110., W as f32]] {
+            canvas.clip = clip;
+            assert!(canvas.draw(Some(sample(STAND, false))) == blank);
+        }
+        canvas.clip = SCREEN;
+        let mut invisible = sample(STAND, false);
+        for part in &mut invisible.parts {
+            part.opacity = 0.;
+        }
+        assert!(canvas.draw(Some(invisible)) == blank);
+        assert!(canvas.scene.visitor_gpu.get().is_none());
+        for (motion, reduced) in [
+            (STAND, false),
+            (
+                Motion::Stand {
+                    seconds: 0.9,
+                    blink: true,
+                },
+                false,
+            ),
+            (Motion::Walk { distance: 8.2 }, false),
+            (Motion::Blend { walk: 0.5 }, false),
+            (Motion::Lift { seconds: 0.395 }, false),
+            (Motion::Lift { seconds: 0.675 }, true),
+        ] {
+            let pose = sample(motion, reduced);
+            let actual = canvas.draw(Some(pose));
+            let expected = reference(pose, canvas.anchor, s);
+            assert_eq!(actual.len(), expected.len() * 4);
+            for (i, (p, q)) in actual.chunks_exact(4).zip(expected).enumerate() {
+                assert!(p[..3].iter().all(|&v| v <= p[3]));
+                assert!(
+                    p.iter().zip(q).all(|(&a, b)| a.abs_diff(b) <= 4),
+                    "{motion:?} at {}x{} ({s}×): {p:?} vs {q:?}",
+                    i % (W * s),
+                    i / (W * s)
+                );
+            }
+            canvas.anchor = [64.25, 80.4];
+        }
+        assert!(canvas.scene.visitor_gpu.get().is_some());
+        assert!(canvas.draw(None) == blank);
+    });
+}
+
+#[test]
+fn lane_window_dock_and_drag_fade_use_screen_points() {
+    each_canvas(|canvas, s| {
+        let pose = sample(Motion::Walk { distance: 12.25 }, false);
+        let full = canvas.draw(Some(pose));
+        let window = Window {
+            id: 1,
+            frame: Rect::new(62., -19., 120., 60.),
+            seen: 0.,
+        };
+        let dock = Rect::new(61., 69., 17., 27.);
+        let mut snow = Snow::new(W as f32, H as f32, DENSITIES[0].1, 30.);
+        snow.set_dock(Some(dock));
+        canvas.params = *snow.step(&[window], &[]);
+        canvas.params.count = 0;
+        assert_eq!(canvas.params.rects, 2);
+        canvas.clip = [40.1, 96.9];
+        let masked = canvas.draw(Some(pose));
+        let mut covered = [0; 4];
+        for (i, (a, b)) in full.chunks_exact(4).zip(masked.chunks_exact(4)).enumerate() {
+            let point = |n: usize| (n as f64 + 0.5) / s as f64;
+            let p = [point(i % (W * s)), point(i / (W * s))];
+            let masks = [
+                p[0] < 40.1,
+                p[0] >= 96.9,
+                window.frame.contains(p),
+                dock.contains(p),
+            ];
+            if let Some(mask) = masks.iter().position(|&hidden| hidden) {
+                covered[mask] += usize::from(a[3] > 0);
+                assert_eq!(b, [0; 4], "{p:?}");
+            } else {
+                assert_eq!(a, b, "{p:?}");
+            }
+        }
+        assert!(covered.iter().all(|&n| n > 0), "{covered:?}");
+
+        canvas.params.rects = 0;
+        canvas.clip = SCREEN;
+        let stand = sample(STAND, false);
+        let full = canvas.draw(Some(stand));
+        canvas.params.fade = 1.;
+        canvas.params.fade_rect = [0., 0., 86., H as f32];
+        let faded = canvas.draw(Some(stand));
+        for (i, (a, b)) in full.chunks_exact(4).zip(faded.chunks_exact(4)).enumerate() {
+            let x = ((i % (W * s)) as f32 + 0.5) / s as f32;
+            if x <= 86. {
+                assert_eq!(b, [0; 4]);
+            } else if x >= 102. {
+                assert_eq!(a, b);
+            } else if i / (W * s * s) == 64 {
+                // Only the lens and its halo cross this row of the fade.
+                let t = (x - 86.) / 16.;
+                let gain = t * t * (3. - 2. * t);
+                for c in 0..4 {
+                    assert!(b[c].abs_diff((f32::from(a[c]) * gain).round() as u8) <= 1);
+                }
+            }
+        }
+    });
+}
+
+fn assert_over(front: &[u8], back: &[u8], both: &[u8]) {
+    for (i, ((a, b), p)) in front
+        .chunks_exact(4)
+        .zip(back.chunks_exact(4))
+        .zip(both.chunks_exact(4))
+        .enumerate()
+    {
+        for c in 0..4 {
+            let under = u16::from(b[c]) * u16::from(255 - a[3]);
+            let expected = a[c].saturating_add(((under + 127) / 255) as u8);
+            assert!(
+                p[c].abs_diff(expected) <= 3,
+                "pixel {i}: {a:?} over {b:?} gave {p:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn visitor_covers_a_fading_plow_and_sits_behind_snow_and_tree() {
+    each_canvas(|canvas, s| {
+        canvas.anchor[1] = H as f32;
+        let pose = Some(sample(STAND, false));
+        let visitor = canvas.draw(pose);
+        canvas.scene.set_plow(Some(plow::Pose {
+            anchor: canvas.anchor,
+            clip: SCREEN,
+            wheel: 0.,
+            lift: 0.,
+            bob: 0.,
+            beacon: 0.,
+            opacity: 0.4,
+            reduced: false,
+        }));
+        let plow = canvas.draw(None);
+        assert_over(&visitor, &plow, &canvas.draw(pose));
+        canvas.scene.set_plow(None);
+
+        let heights = [8 * 256u32; COLS];
+        let pile = unsafe {
+            canvas.queue.device().newBufferWithBytes_length_options(
+                NonNull::from(&heights).cast(),
+                size_of_val(&heights),
+                MTLResourceOptions::StorageModeShared,
+            )
+        }
+        .unwrap();
+        canvas.copies.push((pile, 0, 0));
+        let snow = canvas.draw(None);
+        for x in [57, 71] {
+            let alpha = ((H - 2) * W * s * s + x * s) * 4 + 3;
+            assert!(snow[alpha] > 240 && visitor[alpha] > 240);
+        }
+        assert_over(&snow, &visitor, &canvas.draw(pose));
+        canvas.scene.set_tree(
+            Tree {
+                enabled: true,
+                ..Tree::default()
+            },
+            Some([64., H as f64]),
+            0.6,
+            0.,
+            true,
+        );
+        canvas.params.ball_count = 1;
+        canvas.params.balls[0] = [94., 80., 10., 0.];
+        let foreground = canvas.draw(None);
+        assert_over(&foreground, &visitor, &canvas.draw(pose));
+    });
+}

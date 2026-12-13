@@ -33,6 +33,7 @@ public enum Command: Codable, Equatable, Sendable {
     case setTreeSize(Int)
     case resetTreePositions
     case runSnowplow
+    case inviteHesper
     case setSnowplowAuto(Bool)
     case setWallpaperMotion(Bool)
     case setWallpaperMotionLevel(MotionLevel)
@@ -62,6 +63,7 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_tree": self = .setTree(try c.decode(TreeDesign.self, forKey: .tree))
         case "set_tree_size": self = .setTreeSize(try c.decode(Int.self, forKey: .percent))
         case "reset_tree_positions": self = .resetTreePositions
+        case "invite_hesper": self = .inviteHesper
         case "run_snowplow": self = .runSnowplow
         case "set_snowplow_auto": self = .setSnowplowAuto(try c.decode(Bool.self, forKey: .on))
         case "set_wallpaper": self = .setWallpaper(try c.decode(Bool.self, forKey: .on))
@@ -117,6 +119,8 @@ public enum Command: Codable, Equatable, Sendable {
             try c.encode(percent, forKey: .percent)
         case .resetTreePositions:
             try c.encode("reset_tree_positions", forKey: .type)
+        case .inviteHesper:
+            try c.encode("invite_hesper", forKey: .type)
         case .runSnowplow:
             try c.encode("run_snowplow", forKey: .type)
         case .setSnowplowAuto(let on):
@@ -175,6 +179,9 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var snowplowAuto: Bool?
     public var snowplowRunning: Bool?
     public var snowplowAvailable: Bool?
+    /// Preview agents report both fields when visits are supported.
+    public var hesperRunning: Bool?
+    public var hesperAvailable: Bool?
     public var wallpaper: Bool
     /// This build has wallpapers to put on.
     public var wallpaperAvailable: Bool

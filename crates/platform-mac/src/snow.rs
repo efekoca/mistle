@@ -25,8 +25,11 @@ use crate::stats::COUNTERS;
 
 mod aurora;
 mod granular;
+#[cfg(test)]
+mod interrupted;
 mod plow;
 mod tree;
+mod visitor;
 
 include!(concat!(env!("OUT_DIR"), "/entry_points.rs"));
 static LIBRARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/snow.metallib"));
@@ -45,6 +48,8 @@ pub(crate) struct Scene {
     balls: Render,
     plow: Cell<Option<effects_core::plow::Pose>>,
     plow_gpu: OnceCell<plow::Resources>,
+    visitor: Cell<Option<visitor::Frame>>,
+    visitor_gpu: OnceCell<visitor::Resources>,
     granular: OnceCell<granular::Solver>,
     tree: Cell<Option<tree::Frame>>,
     tree_gpu: OnceCell<tree::Resources>,
@@ -96,6 +101,8 @@ impl Scene {
             balls: render("ball_vs", "ball_fs"),
             plow: Cell::default(),
             plow_gpu: OnceCell::new(),
+            visitor: Cell::default(),
+            visitor_gpu: OnceCell::new(),
             granular: OnceCell::new(),
             tree: Cell::default(),
             tree_gpu: OnceCell::new(),
@@ -206,6 +213,7 @@ impl Scene {
             enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
         }
         self.draw_plow(&enc);
+        self.draw_visitor(&enc, &self.heights[1 - current]);
         enc.setRenderPipelineState(&self.accumulation);
         unsafe {
             enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
@@ -246,6 +254,10 @@ impl Scene {
         enc.endEncoding();
         if !active() {
             let mut step = Box::new(*params);
+            // Pausing cancels both events. Keep track_mask so existing marks still age.
+            step.plow_slot = SLOTS as u32;
+            step.tire_slot = SLOTS as u32;
+            step.foot_slot = SLOTS as u32;
             // Another display can reuse a source slot before we resume.
             for (_, _, slot) in copies {
                 step.clear_mask |= 1 << slot;

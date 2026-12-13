@@ -108,6 +108,14 @@ impl Plow {
         self.trip = None;
     }
 
+    /// Another event owns the lane. Freeze elapsed time but still honour a
+    /// user opt-out, power saving or Reduce Motion during that event.
+    pub fn hold(&mut self, automatic: bool, reduced: bool) {
+        if !automatic || reduced {
+            self.idle = 0.;
+        }
+    }
+
     /// `automatic` includes the user's schedule preference and the current power budget.
     pub fn step(
         &mut self,
@@ -312,6 +320,20 @@ mod tests {
             );
             assert_eq!(plow.step(0.04, SIZE, changed, false, false), None);
             assert_eq!(plow.step(0.04, SIZE, DOCK, false, false), None);
+        }
+    }
+
+    #[test]
+    fn an_intervening_visit_only_preserves_a_continuously_enabled_timer() {
+        for (automatic, reduced) in [(true, false), (false, false), (true, true)] {
+            let mut plow = Plow::default();
+            assert!(plow.step(INTERVAL - 1., SIZE, DOCK, true, false).is_none());
+            plow.hold(automatic, reduced);
+            plow.hold(true, false);
+            assert_eq!(
+                plow.step(1., SIZE, DOCK, true, false).is_some(),
+                automatic && !reduced
+            );
         }
     }
 

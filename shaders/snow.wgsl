@@ -111,8 +111,10 @@ struct Params {
     plow_flags: u32,
     tire: vec2f,
     tire_slot: u32,
-    tire_mask: u32,
-    padding: vec2u,
+    track_mask: u32,
+    foot_x: f32,
+    foot_slot: u32,
+    boots: vec4f,
     // Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     balls: array<vec4f, 24>,
 }
@@ -134,8 +136,10 @@ struct Particle {
 @group(0) @binding(5) var<storage, read> heights_ro: array<u32, 16384>;
 // Pile height picked up by rolling balls, in standard-width columns.
 @group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
-// One writer per column in relax. Low 16 bits are the pressed height; high bits
-// remember the deepest cover so a buried mark cannot reappear on a later sweep.
+// Floor and Dock heights are capped at 22 and 12 pt. Store up to 32 pt
+// in 13 bits, 3 bits of sole pressure (0 for tires), and the peak cover
+// in the top 16 bits so an old mark cannot reappear after a sweep.
+const PRESSED: u32 = 8191u;
 @group(0) @binding(10) var<storage, read_write> tracks: array<u32, 2048>;
 @group(0) @binding(11) var<storage, read> tracks_ro: array<u32, 2048>;
 
@@ -474,24 +478,33 @@ fn track_index(s: u32, c: u32) -> u32 {
 
 const COVER: u32 = 640u; // 2.5 pt of fresh snow, in fixed point.
 
-fn press_tire(s: u32, c: u32, height: u32) {
+fn press_track(s: u32, c: u32, height: u32) {
     let j = track_index(s, c);
     let surf = params.surface[s];
     let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
     if s == params.tire_slot && x >= params.tire.x && x < params.tire.y {
-        tracks[j] = select(0u, (height << 16u) | height, height >= 64u);
+        tracks[j] = select(0u, (height << 16u) | height, height >= 64u && height <= PRESSED);
         return;
+    }
+    if s == params.foot_slot && height >= 64u && height <= PRESSED {
+        let offset = x - params.foot_x;
+        let pressure = 1.0 - smoothstep(1.4, 4.9, abs(offset));
+        let sole = u32(round(7.0 * pressure));
+        if sole != 0u {
+            tracks[j] = (height << 16u) | (sole << 13u) | height;
+            return;
+        }
     }
     let mark = tracks[j];
     if mark == 0u {
         return;
     }
-    let pressed = mark & 65535u;
+    let pressed = mark & PRESSED;
     let peak = max(mark >> 16u, height);
     if height + 96u < pressed || peak >= pressed + COVER || surf.had != 0u {
         tracks[j] = 0u;
     } else if peak > (mark >> 16u) {
-        tracks[j] = (peak << 16u) | pressed;
+        tracks[j] = (peak << 16u) | (mark & 65535u);
     }
 }
 
@@ -521,7 +534,7 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     if c >= n || clear {
-        if (params.tire_mask & (1u << s)) != 0u {
+        if (params.track_mask & (1u << s)) != 0u {
             tracks[track_index(s, c)] = 0u;
         }
         atomicStore(&relaxed[idx], 0u);
@@ -534,8 +547,8 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
         blade = u32(max(0.0, ceil((params.plow.x - surf.x0) * surf.inv_col_w - 0.5)));
     }
     let height = u32(relax_column(s, c, n, blade));
-    if (params.tire_mask & (1u << s)) != 0u {
-        press_tire(s, c, height);
+    if (params.track_mask & (1u << s)) != 0u {
+        press_track(s, c, height);
     }
     atomicStore(&relaxed[idx], height);
 }
@@ -616,8 +629,8 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
         base += CORNER - sqrt(max(CORNER * CORNER - r * r, 0.0));
     }
     var trace = vec3f(0.0);
-    if (params.tire_mask & (1u << in.slot)) != 0u && pile.x > 0.0 {
-        trace = tire_imprint(in.slot, x - surf.x0, pile.x, in.world.y - base + pile.x, px);
+    if (params.track_mask & (1u << in.slot)) != 0u && pile.x > 0.0 {
+        trace = track_imprint(in.slot, x - surf.x0, pile.x, in.world.y - base + pile.x, px);
     }
     let h = pile.x - trace.x;
     let present = smoothstep(0.15, 0.5, h);

@@ -232,9 +232,11 @@ pub struct Params {
     /// Rear axle path. Unlike the blade, it keeps touching snow on the way out.
     pub tire: [f32; 2],
     pub tire_slot: u32,
-    pub tire_mask: u32,
-    /// Keep the array of vec4s on a 16-byte boundary.
-    pub padding: [u32; 2],
+    pub track_mask: u32,
+    pub foot_x: f32,
+    pub foot_slot: u32,
+    /// Left and right support points, load transfer and surface index plus one.
+    pub boots: [f32; 4],
     /// Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     pub balls: [[f32; 4]; BALLS],
 }
@@ -351,6 +353,7 @@ impl Snow {
         params.reach = REACH;
         params.plow_slot = SLOTS as u32;
         params.tire_slot = SLOTS as u32;
+        params.foot_slot = SLOTS as u32;
         let col_w = COL_W.max(width / COLS as f32);
         params.surface[0] = Surface {
             y: height,
@@ -540,7 +543,24 @@ impl Snow {
         p.tire = path.unwrap_or_default();
         p.tire_slot = Self::path_slot(p.tire, on_dock);
         if p.tire_slot < SLOTS as u32 {
-            p.tire_mask |= 1 << p.tire_slot;
+            p.track_mask |= 1 << p.tire_slot;
+        }
+    }
+
+    /// Only an actual landing presses a mark. Continuous contact follows the snow height.
+    pub fn set_visit(&mut self, frame: Option<&effects_core::visit::Frame>) {
+        let p = &mut self.params;
+        p.foot_slot = SLOTS as u32;
+        p.boots = [0.; 4];
+        if let Some(frame) = frame {
+            let slot = if frame.on_dock { DOCK as u32 } else { 0 };
+            let [left, right, weight] = frame.support;
+            p.boots = [left, right, weight, (slot + 1) as f32];
+            if let Some(x) = frame.footprint {
+                p.foot_x = x;
+                p.foot_slot = slot;
+                p.track_mask |= 1 << slot;
+            }
         }
     }
 
@@ -2032,8 +2052,10 @@ mod tests {
             plow_flags,
             tire,
             tire_slot,
-            tire_mask,
-            padding,
+            track_mask,
+            foot_x,
+            foot_slot,
+            boots,
             balls
         );
         assert_eq!(members, rust);

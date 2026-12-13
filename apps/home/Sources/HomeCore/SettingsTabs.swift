@@ -7,7 +7,9 @@ enum SettingsTab: String, CaseIterable {
     case general = "General"
 
     static func available(in state: AgentState) -> [Self] {
-        allCases.filter { $0 != .objects || state.tree != nil || SnowplowControls(state) != nil }
+        allCases.filter {
+            $0 != .objects || state.tree != nil || SnowplowControls(state) != nil || VisitorControls(state) != nil
+        }
     }
 
     func resolved(in tabs: [Self]) -> Self {
@@ -68,6 +70,7 @@ struct SettingsTabs: View {
             if let tree = state.tree {
                 TreeSection(tree: tree, treeSize: state.treeSize, paused: state.paused, send: send)
             }
+            VisitorSection(state: state, send: send)
             SnowplowSection(state: state, send: send)
         case .wallpaper:
             WallpaperSection(state: state, send: send)

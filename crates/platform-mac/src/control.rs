@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::time::Duration;
 
+use crate::render::Event as DesktopEvent;
 use dispatch2::{DispatchQueue, DispatchTime};
 use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
@@ -128,12 +129,17 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         publish();
         return result;
     }
-    if matches!(command, Command::RunSnowplow) {
-        if !crate::pause::plow_available() {
+    if matches!(command, Command::RunSnowplow | Command::InviteHesper) {
+        if !crate::pause::event_available() {
             return Err("Wait for snow to resume on a display, then try again.".into());
         }
-        if !crate::render::plow_running() {
-            crate::render::run_snowplow();
+        let request = if matches!(command, Command::RunSnowplow) {
+            DesktopEvent::Plow
+        } else {
+            DesktopEvent::Hesper
+        };
+        if crate::render::event().admits(request)? {
+            crate::render::start_event(request, from);
         }
         return Ok(());
     }
@@ -386,8 +392,25 @@ fn show() {
     crate::menu::refresh(&settings);
 }
 
-pub(crate) fn plow_changed() {
-    crate::menu::refresh_plow();
+/// The render queue can reject a request after the menu or IPC handler
+/// has returned. Only the client that made the request should see the error.
+pub(crate) fn event_failed(from: Option<Client>, request: DesktopEvent, reason: &'static str) {
+    if let Some(client) = from {
+        if let Some(server) = with(|c| c.server.clone()).flatten() {
+            server.send(
+                client,
+                &Message::Error {
+                    message: reason.into(),
+                },
+            );
+        }
+    } else {
+        crate::menu::event_failed(request, reason);
+    }
+}
+
+pub(crate) fn event_changed() {
+    crate::menu::refresh_events();
     publish();
 }
 
@@ -398,7 +421,7 @@ pub(crate) fn show_status(status: &'static str) {
             .flatten()
     {
         crate::menu::show_status(&line);
-        plow_changed();
+        event_changed();
     }
 }
 
@@ -433,6 +456,8 @@ fn state(c: &Control) -> State {
     let mtm = MainThreadMarker::new().expect("main thread");
     let s = &c.settings;
     let login = crate::login::current();
+    let event = crate::render::event();
+    let available = crate::pause::event_available();
     State {
         version: ipc::VERSION,
         densities: ipc::names(&DENSITIES),
@@ -454,8 +479,10 @@ fn state(c: &Control) -> State {
         tree: Some(s.tree()),
         tree_size: Some(s.tree_size()),
         snowplow_auto: Some(s.snowplow_auto.unwrap_or(false)),
-        snowplow_running: Some(crate::render::plow_running()),
-        snowplow_available: Some(crate::pause::plow_available()),
+        snowplow_running: Some(event == DesktopEvent::Plow),
+        snowplow_available: Some(available && event != DesktopEvent::Hesper),
+        hesper_running: Some(event == DesktopEvent::Hesper),
+        hesper_available: Some(available && event != DesktopEvent::Plow),
         screens: NSScreen::screens(mtm)
             .iter()
             .map(|screen| {

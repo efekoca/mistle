@@ -1,6 +1,6 @@
 // The wheel presses the loose surface. Its outline and both sides of the
 // shallow hollow stay in screen points as the wheel rolls away.
-fn tire_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> vec3f {
+fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> vec3f {
     // Keep the Dock's own cast shadow below the pile untouched.
     let reach = min(height, 3.5);
     if height <= 0.15 || depth < -RIM || depth >= reach {
@@ -13,14 +13,27 @@ fn tire_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> ve
     if mark == 0u {
         return vec3f(0.0);
     }
-    let bed = mark & 65535u;
+    let bed = mark & PRESSED;
     let cover = f32((mark >> 16u) - bed) / f32(COVER);
     var exposed = (1.0 - smoothstep(0.0, 1.0, cover)) * smoothstep(0.15, 1.1, f32(bed) / FIXED);
 
     // Feather the ends inside the pressed columns, never into untouched snow.
     let offset = fract(u) - 0.5;
     let next = clamp(i32(c) + select(-1, 1, offset > 0.0), 0, i32(COLS) - 1);
-    if tracks_ro[track_index(slot, u32(next))] == 0u {
+    let neighbour = tracks_ro[track_index(slot, u32(next))];
+    let sole = f32((mark >> 13u) & 7u);
+    if sole > 0.0 {
+        // Interpolate pressure across the boot, leaving a shallow blue
+        // hollow and a soft illuminated edge just under the snow line.
+        let adjacent = f32((neighbour >> 13u) & 7u);
+        let pressure = mix(sole, adjacent, abs(offset)) * exposed / 7.0;
+        let recess = min(0.95, height * 0.32) * pressure;
+        let d = depth - recess;
+        let shade = 1.0 - smoothstep(0.0, 1.1 + 0.5 * px, abs(d - 0.25));
+        let lip = 1.0 - smoothstep(0.0, 0.5 + 0.5 * px, abs(d - 1.45));
+        return vec3f(recess, 0.44 * pressure * shade, 0.28 * pressure * lip);
+    }
+    if neighbour == 0u {
         exposed *= 1.0 - smoothstep(0.0, 0.5, abs(offset));
     }
 

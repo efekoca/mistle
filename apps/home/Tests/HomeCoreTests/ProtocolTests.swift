@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 23, "one example of each kind")
+        XCTAssertEqual(kinds.count, 24, "one example of each kind")
     }
 
     func testTheExampleStateIsThisVersion() throws {
@@ -57,6 +57,8 @@ final class ProtocolTests: XCTestCase {
 
         var legacy = try JSONSerialization.jsonObject(with: line) as! [String: Any]
         XCTAssertNotNil(state.tree)
+        XCTAssertEqual(state.hesperRunning, false)
+        XCTAssertEqual(state.hesperAvailable, true)
         XCTAssertEqual(state.treeSize, 100)
         legacy.removeValue(forKey: "tree_size")
         let older = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: legacy))
@@ -70,6 +72,24 @@ final class ProtocolTests: XCTestCase {
         }
         XCTAssertNil(old.launchAtLoginRequiresApproval)
         XCTAssertNil(old.tree)
+    }
+
+    func testHesperCommandAndLegacyState() throws {
+        let line = Wire.line(.inviteHesper)
+        XCTAssertEqual(try json(line), ["type": "invite_hesper"])
+        XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .inviteHesper)
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields["hesper_running"] = true
+        fields["hesper_available"] = false
+        let state = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertEqual(state.hesperRunning, true)
+        XCTAssertEqual(state.hesperAvailable, false)
+        fields.removeValue(forKey: "hesper_running")
+        fields.removeValue(forKey: "hesper_available")
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        let legacy = try Wire.decoder().decode(AgentState.self, from: data)
+        XCTAssertNil(VisitorControls(legacy))
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
     }
 
     func testSnowplowCommandsAndLegacyState() throws {
