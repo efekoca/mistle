@@ -90,7 +90,14 @@ final class AgentTests: XCTestCase {
         await until { agent.state?.paused == true }
         XCTAssertNil(agent.problem)
         fake.say(pending)
+        await until { agent.state?.settingsError != nil }
+        agent.send(.inviteHesper)
+        let invite = await Task.detached { fake.hear() }.value
+        XCTAssertEqual(try Wire.decoder().decode(Command.self, from: Data(invite.utf8)), .inviteHesper)
         fake.say(#"{"type":"error","message":"Busy"}"#)
+        await until { agent.problem?.contains("Busy") == true }
+        XCTAssertEqual(agent.problem, "Could not save\nBusy",
+                       "A rejected action must not hide an outstanding save warning on the Objects tab")
         fake.say(saved)
         await until { agent.state?.paused == false && agent.problem == "Busy" }
         XCTAssertEqual(agent.problem, "Busy")

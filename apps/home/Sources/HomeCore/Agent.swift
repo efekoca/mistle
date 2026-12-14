@@ -13,7 +13,11 @@ public final class Agent {
     public private(set) var state: AgentState?
     public private(set) var incompatibleVersion: Int?
     /// A menu edit or another client can retry the write at any time.
-    public var problem: String? { commandError ?? state?.settingsError }
+    public var problem: String? {
+        guard let warning = state?.settingsError else { return commandError }
+        guard let commandError, commandError != warning else { return warning }
+        return "\(warning)\n\(commandError)"
+    }
     private var commandError: String?
 
     @ObservationIgnored private let path: String

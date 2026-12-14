@@ -63,10 +63,12 @@ final class SettingsTabsTests: XCTestCase {
         state.snowplowRunning = true
         let blocked = try XCTUnwrap(VisitorControls(state))
         XCTAssertEqual(blocked.status, "Wait for the snowplow to finish.")
-        XCTAssertEqual(blocked.hint, blocked.status)
+        XCTAssertTrue(blocked.hint.isEmpty, "A disabled action's status must be separate from optional VoiceOver hints")
         state.snowplowRunning = false
         state.hesperAvailable = true
-        XCTAssertNil(try XCTUnwrap(VisitorControls(state)).status)
+        let recovered = try XCTUnwrap(VisitorControls(state))
+        XCTAssertNil(recovered.status)
+        XCTAssertEqual(recovered.hint, ready.hint)
         XCTAssertNil(try XCTUnwrap(SnowplowControls(state)).status)
     }
 

@@ -16,7 +16,9 @@ struct VisitorControls {
         }
     }
 
-    var hint: String { status ?? "Hesper walks through the snow on one screen and raises a lantern." }
+    var hint: String {
+        status == nil ? "Hesper walks through the snow on one screen and raises a lantern." : ""
+    }
 }
 
 struct VisitorSection: View {
@@ -30,7 +32,11 @@ struct VisitorSection: View {
                     Button("Invite Hesper") { send(.inviteHesper) }
                         .disabled(controls.status != nil)
                         .accessibilityHint(controls.hint)
-                    Note(controls.hint).accessibilityHidden(true)
+                    if let status = controls.status {
+                        Note(status)
+                    } else {
+                        Note(controls.hint).accessibilityHidden(true)
+                    }
                 }
             }
         }
