@@ -176,6 +176,8 @@ pub struct Desk {
     floor: f64,
     next_id: u64,
     hold: Option<Hold>,
+    /// Another display can save while a stack is split or still in flight.
+    before_drag: Option<Vec<Saved>>,
     /// A drag can cross from one surface to the other between frames.
     scoop: Option<[f64; 2]>,
     dock_scoop: Option<[f64; 2]>,
@@ -196,6 +198,7 @@ impl Desk {
             floor: height,
             next_id: 0,
             hold: None,
+            before_drag: None,
             scoop: None,
             dock_scoop: None,
             roller: None,
@@ -430,6 +433,7 @@ impl Desk {
     pub fn clear(&mut self) {
         self.unsaved |= !self.objects.is_empty();
         self.objects.clear();
+        self.before_drag = None;
         if matches!(self.hold, Some(Hold::Balls { .. })) {
             self.hold = None;
         }
@@ -471,6 +475,9 @@ impl Desk {
         let Some((i, j)) = self.under(at) else {
             return self.grab_tree(at);
         };
+        if self.before_drag.is_none() {
+            self.before_drag = Some(self.saved());
+        }
         let mut object = self.objects.remove(i);
         let rest = Object {
             id: object.id,
@@ -644,6 +651,7 @@ impl Desk {
         let save = self.unsaved && settled;
         if save {
             self.unsaved = false;
+            self.before_drag = None;
         }
         save
     }
@@ -788,7 +796,8 @@ impl Desks {
         let path = self.path.clone()?;
         let mut objects = self.kept.clone();
         for (key, desk) in &self.desks {
-            objects.screens.insert(key.clone(), desk.saved());
+            let balls = desk.before_drag.clone().unwrap_or_else(|| desk.saved());
+            objects.screens.insert(key.clone(), balls);
             if let Some(x) = desk.tree.saved_x {
                 objects.tree_x.insert(key.clone(), x);
                 if let Some(y) = desk.tree.saved_y {
@@ -1427,6 +1436,51 @@ mod tests {
     }
 
     #[test]
+    fn saving_another_screen_during_a_drag_keeps_the_last_settled_stack() {
+        let dir = std::env::temp_dir().join(format!("mistle-stack-{}", std::process::id()));
+        let settings = dir.join("settings.json");
+        let path = dir.join("objects.json");
+        let size = [800., 500.];
+        let initial: Objects = serde_json::from_str(
+            r#"{"screens":{"A":[{"x":200,"radii":[30,20,12]}],"offline":[{"x":500,"radii":[10]}]},
+                "tree_x":{"offline":440},"tree_y":{"offline":230}}"#,
+        )
+        .unwrap();
+        initial.save(&path).unwrap();
+        let mut desks = Desks::load(Some(settings));
+        desks.desk("A", size, |d| {
+            let top = d.balls().last().unwrap();
+            assert!(d.grab([top.x, top.y], 0.));
+            d.drag([420., 200.], 0.2);
+        });
+        desks.desk("B", size, |d| {
+            d.add(100.);
+            assert!(d.step(DT));
+        });
+        for held in [true, false] {
+            if !held {
+                desks.desk("A", size, |d| {
+                    d.release(0.5);
+                    assert!(!d.step(DT));
+                });
+            }
+            let (file, snapshot) = desks.to_save().unwrap();
+            snapshot.save(&file).unwrap();
+            let saved = Objects::load(&path);
+            assert_eq!(saved.screens["A"], initial.screens["A"], "held={held}");
+            assert_eq!(saved.screens["B"][0].x, 100.);
+            assert_eq!(saved.screens["offline"], initial.screens["offline"]);
+            assert_eq!(saved.tree_x, initial.tree_x);
+            assert_eq!(saved.tree_y, initial.tree_y);
+        }
+        assert!(desks.desk("A", size, settle));
+        let saved = desks.to_save().unwrap().1;
+        assert_eq!(saved.screens["A"][0].radii, [30., 20.]);
+        assert_eq!(saved.screens["A"][1].x, 420.);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn clear_empties_kept_and_live_desks() {
         let dir = std::env::temp_dir().join(format!("dw-desks-clear-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1441,7 +1495,11 @@ mod tests {
         objects.save(&dir.join("objects.json")).unwrap();
 
         let mut desks = Desks::load(Some(dir.join("settings.json")));
-        desks.desk("live", [800.0, 500.0], |d| d.add(100.0));
+        desks.desk("live", [800.0, 500.0], |d| {
+            d.add(100.0);
+            assert!(d.grab([100., 500. - NEW_RADIUS], 0.));
+            d.drag([350., 300.], 0.1);
+        });
         desks.clear();
 
         assert!(desks.to_save().unwrap().1.screens.is_empty());
