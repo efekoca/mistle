@@ -18,16 +18,23 @@ struct VisitorOut {
     @location(3) @interpolate(flat) opacity: f32,
 }
 
-// Both boots use the same post-relaxation bed as the visible pile. Average
-// across a sole so a single flake landing cannot jerk all 19 parts upwards.
+// The nine-point sole spans at most five column centres. Fade their weights
+// to zero at the edges so crossing a column boundary never jolts the pose.
 fn sole_height(slot: u32, x: f32) -> f32 {
     let surf = params.surface[slot];
-    let c = i32(floor((x - surf.x0) * surf.inv_col_w));
+    let u = (x - surf.x0) * surf.inv_col_w;
+    let c = i32(floor(u));
+    let offset = fract(u) - 0.5;
     let last = max(0, i32(surface_columns(slot)) - 1);
-    let span = max(1, i32(round(3.0 * surf.inv_col_w)));
-    let h = 0.25 * (column_height(slot, c - span, last)
-        + 2.0 * column_height(slot, c, last)
-        + column_height(slot, c + span, last));
+    let radius = max(1.0, SOLE_RADIUS * surf.inv_col_w);
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var i = -2; i <= 2; i++) {
+        let w = 1.0 - smoothstep(0.0, radius, abs(f32(i) - offset));
+        sum += w * column_height(slot, c + i, last);
+        weight += w;
+    }
+    let h = sum / weight;
     if slot == DOCK {
         // The visible bed in snow_fs thins and curves down at both ends.
         let d = min(x - surf.x0, surf.x0 + surf.width - x);
@@ -47,8 +54,8 @@ fn sole_height(slot: u32, x: f32) -> f32 {
 fn visitor_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VisitorOut {
     let sprite = visitor_sprites[i];
     let corner = vec2f(f32(v & 1u), f32(v >> 1u));
-    // Carry a half-point of clear gutter through the rotation for filtered edges.
-    let local = corner * (sprite.size + 1.0) - 0.5;
+    // Keep a half screen point of clear gutter for the 1× filter.
+    let local = corner * (sprite.size * VISITOR_SCALE + 1.0) - 0.5;
     let axis = sprite.rotation;
     let turn = mat2x2f(axis, vec2f(-axis.y, axis.x));
     var world = sprite.origin + turn * local;
@@ -56,17 +63,16 @@ fn visitor_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) ->
     if stance.w > 0.0 {
         let slot = u32(stance.w) - 1u;
         let h = mix(sole_height(slot, stance.x), sole_height(slot, stance.y), stance.z);
-        world.y -= h - min(1.6, 0.4 * h);
+        world.y -= max(0.0, h - 0.35);
     }
-    return VisitorOut(ndc(world), world, sprite.tile + local, sprite.clip, sprite.opacity);
+    let atlas = sprite.tile + local / VISITOR_SCALE;
+    return VisitorOut(ndc(world), world, atlas, sprite.clip, sprite.opacity);
 }
 
 @fragment
 fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
-    // Subpixel vertex snapping on small rotated limbs can move the derivative
-    // across the 1× filter threshold. Keep a stable 3×3 footprint there.
-    let width = 3.0 * fwidth(in.world.y);
-    let pixel = select(width, 3.0, abs(width - 3.0) < 0.01);
+    // One screen pixel in atlas texels, independent of joint rotation.
+    let pixel = 3.0 * length(dpdx(in.atlas));
     if in.opacity <= 0.0 || in.world.x < in.clip.x || in.world.x >= in.clip.y || hidden(in.world, params.rects) {
         return vec4f(0.0);
     }

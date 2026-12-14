@@ -1,6 +1,7 @@
 //! The visitor's posed joints in paint order, between the plow and the snow.
 
 use super::*;
+use effects_core::visit::{BACK, FRONT, HEIGHT as VISITOR_HEIGHT, SCALE};
 use effects_core::visitor::{PARTS, Pose};
 use objc2_metal::{
     MTLGPUFamily, MTLOrigin, MTLRegion, MTLStorageMode, MTLTexture, MTLTextureDescriptor,
@@ -110,9 +111,9 @@ impl Frame {
         // Swept bounds include the lantern, filtered sole edges and room for
         // a full snow bed. Leave partial coverage to the fragment shader.
         let [x, y] = self.anchor;
-        let left = (x - 41.).max(self.clip[0]).max(0.);
-        let right = (x + 45.).min(self.clip[1]).min(p.screen[0]);
-        let top = (y - 68. - 32.).max(0.);
+        let left = (x - BACK as f32).max(self.clip[0]).max(0.);
+        let right = (x + FRONT as f32).min(self.clip[1]).min(p.screen[0]);
+        let top = (y - VISITOR_HEIGHT as f32 - 32.).max(0.);
         let bottom = (y + 2.).min(p.screen[1]);
         let covers =
             |[x, y, w, h]: [f32; 4]| x <= left && x + w >= right && y <= top && y + h >= bottom;
@@ -142,10 +143,14 @@ impl Scene {
             return;
         }
         let Frame { pose, anchor, clip } = frame;
+        let scale = SCALE as f32;
         let parts = pose.parts.map(|part| {
             let [u, v, w, h] = TILES[part.tile];
             Sprite {
-                origin: [anchor[0] + part.origin[0], anchor[1] + part.origin[1]],
+                origin: [
+                    anchor[0] + part.origin[0] * scale,
+                    anchor[1] + part.origin[1] * scale,
+                ],
                 size: [w, h],
                 tile: [u, v],
                 rotation: part.rotation,

@@ -113,7 +113,7 @@ struct Params {
     tire_slot: u32,
     track_mask: u32,
     foot_x: f32,
-    foot_slot: u32,
+    foot_load: f32,
     boots: vec4f,
     // Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     balls: array<vec4f, 24>,
@@ -294,7 +294,8 @@ fn land_on(s: u32, prev: vec2f, p: Particle, area: f32) -> bool {
         return false;
     }
     let idx = u32(at);
-    let h = f32(atomicLoad(&heights[idx])) / FIXED;
+    let units = atomicLoad(&heights[idx]);
+    let h = f32(units) / FIXED;
     let top = surf.y - h;
     if prev.y > top || p.pos.y < top || hidden(vec2f(p.pos.x, surf.y - 0.5), surf.order)
         || p.z >= depth(s, p.pos.x) || (params.clean_mask & (1u << s)) != 0u {
@@ -304,9 +305,17 @@ fn land_on(s: u32, prev: vec2f, p: Particle, area: f32) -> bool {
         // Spread over three columns so single landings don't leave spikes.
         let q = u32(area * surf.inv_col_w * (FIXED / 4.0));
         let n = i32(surface_columns(s));
-        atomicAdd(&heights[idx], 2u * q);
-        atomicAdd(&heights[select(idx, idx - 1u, c > 0 && stored(s, c - 1) >= 0)], q);
-        atomicAdd(&heights[select(idx, idx + 1u, c + 1 < n && stored(s, c + 1) >= 0)], q);
+        let left = select(idx, idx - 1u, c > 0 && stored(s, c - 1) >= 0);
+        let right = select(idx, idx + 1u, c + 1 < n && stored(s, c + 1) >= 0);
+        var a = q;
+        var b = q;
+        if (params.track_mask & (1u << s)) != 0u {
+            a = fresh_share(s, idx, left, units, q);
+            b = fresh_share(s, idx, right, units, q);
+        }
+        atomicAdd(&heights[idx], 4u * q - a - b);
+        atomicAdd(&heights[left], a);
+        atomicAdd(&heights[right], b);
     }
     return true;
 }
@@ -477,6 +486,9 @@ fn track_index(s: u32, c: u32) -> u32 {
 }
 
 const COVER: u32 = 640u; // 2.5 pt of fresh snow, in fixed point.
+// Share the visitor's scale between the boot pressure, support and artwork.
+const VISITOR_SCALE: f32 = 0.92;
+const SOLE_RADIUS: f32 = 4.5 * VISITOR_SCALE;
 
 fn press_track(s: u32, c: u32, height: u32) {
     let j = track_index(s, c);
@@ -485,15 +497,6 @@ fn press_track(s: u32, c: u32, height: u32) {
     if s == params.tire_slot && x >= params.tire.x && x < params.tire.y {
         tracks[j] = select(0u, (height << 16u) | height, height >= 64u && height <= PRESSED);
         return;
-    }
-    if s == params.foot_slot && height >= 64u && height <= PRESSED {
-        let offset = x - params.foot_x;
-        let pressure = 1.0 - smoothstep(1.4, 4.9, abs(offset));
-        let sole = u32(round(7.0 * pressure));
-        if sole != 0u {
-            tracks[j] = (height << 16u) | (sole << 13u) | height;
-            return;
-        }
     }
     let mark = tracks[j];
     if mark == 0u {

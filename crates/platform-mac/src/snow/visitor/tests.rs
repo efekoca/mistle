@@ -98,48 +98,41 @@ impl Canvas {
     }
 }
 
-// Bilinear taps in texel space, with texel centres at half integers.
-fn tap(x: f32, y: f32) -> [f32; 4] {
-    let (x, y) = (x - 0.5, y - 0.5);
-    let i = (y as usize * WIDTH + x as usize) * 4;
-    let row = |i: usize| {
-        let left = f32::from(PIXELS[i]);
-        left + x.fract() * (f32::from(PIXELS[i + 4]) - left)
-    };
-    std::array::from_fn(|c| {
-        let top = row(i + c);
-        top + y.fract() * (row(i + c + WIDTH * 4) - top)
-    })
+// Integrate the source texels directly. A one-texel box is a bilinear tap.
+fn atlas_average(x: f32, y: f32, width: f32) -> [f32; 4] {
+    let (x, y) = (x - width * 0.5, y - width * 0.5);
+    let overlap = |start: f32, i: usize| (start + width).min(i as f32 + 1.) - start.max(i as f32);
+    let mut sum = [0.; 4];
+    for row in y.floor() as usize..((y + width).ceil() as usize).min(HEIGHT) {
+        for col in x.floor() as usize..((x + width).ceil() as usize).min(WIDTH) {
+            let area = overlap(x, col) * overlap(y, row);
+            let i = (row * WIDTH + col) * 4;
+            for c in 0..4 {
+                sum[c] += area * f32::from(PIXELS[i + c]);
+            }
+        }
+    }
+    sum.map(|v| v / (width * width))
 }
 
-// Inverse-map each pixel centre through the articulated pose. At 1× four taps
-// give a 3×3 box average for aligned parts.
+// Inverse-map each pixel centre through the scaled, articulated pose.
 fn reference(pose: Pose, anchor: [f32; 2], s: usize) -> Vec<[u8; 4]> {
+    let scale = SCALE as f32;
+    let width = if s == 1 { 3. / scale } else { 1. };
+    let gutter = 0.5 / scale;
     let mut image = vec![[0u8; 4]; W * H * s * s];
     for part in pose.parts {
         let [u, v, w, h] = TILES[part.tile];
         let [c, sin] = part.rotation;
         for (i, dst) in image.iter_mut().enumerate() {
             let point = |i: usize| (i as f32 + 0.5) / s as f32;
-            let dx = point(i % (W * s)) - anchor[0] - part.origin[0];
-            let dy = point(i / (W * s)) - anchor[1] - part.origin[1];
+            let dx = (point(i % (W * s)) - anchor[0]) / scale - part.origin[0];
+            let dy = (point(i / (W * s)) - anchor[1]) / scale - part.origin[1];
             let (x, y) = (c * dx + sin * dy, c * dy - sin * dx);
-            if x < -0.5 || x > w + 0.5 || y < -0.5 || y > h + 0.5 {
+            if x < -gutter || x > w + gutter || y < -gutter || y > h + gutter {
                 continue;
             }
-            let (x, y) = (3. * (u + x), 3. * (v + y));
-            let color = if s == 1 {
-                let d = 2. / 3.;
-                let taps = [
-                    tap(x - d, y - d),
-                    tap(x - d, y + d),
-                    tap(x + d, y - d),
-                    tap(x + d, y + d),
-                ];
-                std::array::from_fn(|c| taps.iter().map(|t| t[c]).sum::<f32>() / 4.)
-            } else {
-                tap(x, y)
-            };
+            let color = atlas_average(3. * (u + x), 3. * (v + y), width);
             let src = color.map(|v| v * part.opacity);
             for c in 0..4 {
                 dst[c] = (src[c] + (1. - src[3] / 255.) * f32::from(dst[c])).round() as u8;
@@ -200,13 +193,39 @@ fn still_visitor_matches_posed_parts_at_all_three_scales() {
 }
 
 #[test]
+fn standing_height_and_lantern_reach_scale_about_the_ground_anchor() {
+    each_canvas(|canvas, s| {
+        let image = canvas.draw(Some(sample(STAND, false)));
+        let solid = |p: &[u8]| p[3] >= 128;
+        let top = image.chunks_exact(4).position(solid).unwrap() / (W * s);
+        let bottom = image.chunks_exact(4).rposition(solid).unwrap() / (W * s) + 1;
+        let px = 0.92 * s as f32;
+        assert_eq!(bottom, GROUND[1] as usize * s);
+        assert!(((bottom - top) as f32 - 64. * px).abs() <= 1.);
+
+        // At the lens centre the glass spans x = 24..36 in the standing art.
+        let y = (bottom as f32 - 16. * px) as usize;
+        let row = image.chunks_exact(4 * W * s).nth(y).unwrap();
+        let x = GROUND[0] as usize * s;
+        let mut glass = row
+            .chunks_exact(4)
+            .enumerate()
+            .skip(x + 18 * s)
+            .filter_map(|(i, p)| solid(p).then_some(i - x));
+        let left = glass.next().unwrap();
+        let right = glass.next_back().unwrap() + 1;
+        assert!((left as f32 - 24. * px).abs() <= 1.);
+        assert!((right as f32 - 36. * px).abs() <= 1.);
+    });
+}
+
+#[test]
 fn fully_hidden_visitors_do_not_load_the_atlas() {
     each_canvas(|canvas, _| {
         let pose = Some(sample(STAND, false));
         let blank = canvas.draw(None);
-        let cover = [32., 0., 64., H as f32];
-        canvas.clip = [32., 96.];
-        canvas.params.rect[0] = cover;
+        // This covers the scaled sweep but leaves both ends of the original exposed.
+        canvas.params.rect[0] = [26., 0., 80., H as f32];
         canvas.params.rects = 1;
         assert!(canvas.draw(pose) == blank);
         assert!(
@@ -215,8 +234,9 @@ fn fully_hidden_visitors_do_not_load_the_atlas() {
         );
 
         canvas.params.rects = 0;
+        canvas.clip = [32., 96.];
         canvas.params.fade = 1.;
-        canvas.params.fade_rect = cover;
+        canvas.params.fade_rect = [32., 0., 64., H as f32];
         assert!(canvas.draw(pose) == blank);
         assert!(canvas.scene.visitor_gpu.get().is_none(), "faded out");
 
@@ -274,18 +294,20 @@ fn lane_window_dock_and_drag_fade_use_screen_points() {
         canvas.clip = SCREEN;
         let stand = sample(STAND, false);
         let full = canvas.draw(Some(stand));
+        let lens_row = ((GROUND[1] - 16. * SCALE as f32) * s as f32) as usize;
+        let edge = 82.;
         canvas.params.fade = 1.;
-        canvas.params.fade_rect = [0., 0., 86., H as f32];
+        canvas.params.fade_rect = [0., 0., edge, H as f32];
         let faded = canvas.draw(Some(stand));
         for (i, (a, b)) in full.chunks_exact(4).zip(faded.chunks_exact(4)).enumerate() {
             let x = ((i % (W * s)) as f32 + 0.5) / s as f32;
-            if x <= 86. {
+            if x <= edge {
                 assert_eq!(b, [0; 4]);
-            } else if x >= 102. {
+            } else if x >= edge + 16. {
                 assert_eq!(a, b);
-            } else if i / (W * s * s) == 64 {
+            } else if i / (W * s) == lens_row {
                 // Only the lens and its halo cross this row of the fade.
-                let t = (x - 86.) / 16.;
+                let t = (x - edge) / 16.;
                 let gain = t * t * (3. - 2. * t);
                 for c in 0..4 {
                     assert!(b[c].abs_diff((f32::from(a[c]) * gain).round() as u8) <= 1);

@@ -24,21 +24,29 @@ input=(-v error -nostdin -loop 1 -framerate 60 -i "$bg"
     -f rawvideo -pix_fmt bgra -s 1152x648 -r 60 -i pipe:0)
 composite="[0:v]scale=1152:648:flags=lanczos,format=rgba[bg];
         [bg][1:v]overlay=alpha=premultiplied:shortest=1:format=rgb"
-# 40 pt/s at 3x, with a 228-frame pause after six seconds.
+# Walk 248.4 pt to x=185. Keep the camera still through the 3.8 s greeting.
+offset='(35.2*(n+1)/60-248.4)'
+follow="clip(3*(185+min(0,$offset)+max(0,$offset-35.2*3.8))-236,0,640)"
 unset MISTLE_VISITOR_REDUCED
+# The fixed camera plays the first five seconds of visible steps at half
+# speed. Keep every original frame so the transfer of weight is visible.
 capture_visit | ffmpeg "${input[@]}" -filter_complex "
-    $composite,split[all][source];
+    $composite,split=3[all][source][feet];
     [all]scale=$convert[wide];
-    [source]crop=512:288:'clip(-168+2*(n+1)-2*clip(n+1-360,0,228)-236,0,640)':360,
-        scale=1024:576:flags=lanczos:$convert[close]" \
+    [source]crop=512:288:'$follow':360,
+        scale=1024:576:flags=lanczos:$convert[close];
+    [feet]trim=start_frame=120:end_frame=420,setpts=2*(PTS-STARTPTS),
+        crop=320:108:96:540,scale=1280:432:flags=lanczos:$convert[trail]" \
     -map '[wide]' "${encode[@]}" "$out/hesper-60fps.mp4" \
-    -map '[close]' "${encode[@]}" "$out/hesper-close.mp4"
+    -map '[close]' "${encode[@]}" "$out/hesper-close.mp4" \
+    -map '[trail]' -r 30 "${encode[@]}" "$out/hesper-footprints.mp4"
 MISTLE_VISITOR_REDUCED=1 capture_visit | ffmpeg "${input[@]}" \
     -filter_complex "$composite,scale=$convert[wide]" \
     -map '[wide]' "${encode[@]}" "$out/hesper-reduced.mp4"
 for clip in "$out"/*.mp4; do
-    count=960
+    count=1080
     if [[ "$clip" == *-reduced.mp4 ]]; then count=1440; fi
+    if [[ "$clip" == *-footprints.mp4 ]]; then count=300; fi
     [[ $(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
         -of default=nw=1:nk=1 "$clip") == "$count" ]]
     echo "$clip"

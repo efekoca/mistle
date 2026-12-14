@@ -23,15 +23,13 @@ fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> v
     let neighbour = tracks_ro[track_index(slot, u32(next))];
     let sole = f32((mark >> 13u) & 7u);
     if sole > 0.0 {
-        // Interpolate pressure across the boot, leaving a shallow blue
-        // hollow and a soft illuminated edge just under the snow line.
+        // The displaced bed already supplies the hollow. Only tint the packed snow.
         let adjacent = f32((neighbour >> 13u) & 7u);
-        let pressure = mix(sole, adjacent, abs(offset)) * exposed / 7.0;
-        let recess = min(0.95, height * 0.32) * pressure;
-        let d = depth - recess;
-        let shade = 1.0 - smoothstep(0.0, 1.1 + 0.5 * px, abs(d - 0.25));
-        let lip = 1.0 - smoothstep(0.0, 0.5 + 0.5 * px, abs(d - 1.45));
-        return vec3f(recess, 0.44 * pressure * shade, 0.28 * pressure * lip);
+        let blend = smoothstep(0.0, select(1.0, 0.5, adjacent == 0.0), abs(offset));
+        let pressure = mix(sole, adjacent, blend) * exposed / 7.0;
+        let shade = 1.0 - smoothstep(0.0, 1.1 + 0.5 * px, abs(depth - 0.25));
+        let lip = 1.0 - smoothstep(0.0, 0.5 + 0.5 * px, abs(depth - 1.45));
+        return vec3f(0.0, 0.30 * pressure * shade, 0.16 * pressure * lip);
     }
     if neighbour == 0u {
         exposed *= 1.0 - smoothstep(0.0, 0.5, abs(offset));

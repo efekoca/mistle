@@ -14,6 +14,8 @@ pub const SNOW_WGSL: &str = concat!(
     include_str!("../../../shaders/snow.wgsl"),
     "\n",
     include_str!("../../../shaders/tire.wgsl"),
+    "\n",
+    include_str!("../../../shaders/footprint.wgsl"),
 );
 
 /// Accumulation surfaces: slot 0 is the screen bottom, `DOCK` the Dock, the others belong to
@@ -233,8 +235,9 @@ pub struct Params {
     pub tire: [f32; 2],
     pub tire_slot: u32,
     pub track_mask: u32,
+    /// Planted sole centre and this step's share of the landing impulse.
     pub foot_x: f32,
-    pub foot_slot: u32,
+    pub foot_load: f32,
     /// Left and right support points, load transfer and surface index plus one.
     pub boots: [f32; 4],
     /// Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
@@ -306,6 +309,7 @@ struct Owner {
 
 pub struct Snow {
     params: Params,
+    foot_progress: f32,
     frame: u64,
     elapsed: f64,
     owners: [Option<Owner>; SLOTS],
@@ -353,7 +357,6 @@ impl Snow {
         params.reach = REACH;
         params.plow_slot = SLOTS as u32;
         params.tire_slot = SLOTS as u32;
-        params.foot_slot = SLOTS as u32;
         let col_w = COL_W.max(width / COLS as f32);
         params.surface[0] = Surface {
             y: height,
@@ -364,6 +367,7 @@ impl Snow {
         };
         let mut snow = Self {
             params,
+            foot_progress: 1.,
             frame: 0,
             elapsed: 0.0,
             owners: [None; SLOTS],
@@ -547,20 +551,25 @@ impl Snow {
         }
     }
 
-    /// Only an actual landing presses a mark. Continuous contact follows the snow height.
+    /// A landing transfers weight once, even if the visitor then stands still.
     pub fn set_visit(&mut self, frame: Option<&effects_core::visit::Frame>) {
         let p = &mut self.params;
-        p.foot_slot = SLOTS as u32;
-        p.boots = [0.; 4];
-        if let Some(frame) = frame {
-            let slot = if frame.on_dock { DOCK as u32 } else { 0 };
-            let [left, right, weight] = frame.support;
-            p.boots = [left, right, weight, (slot + 1) as f32];
-            if let Some(x) = frame.footprint {
-                p.foot_x = x;
-                p.foot_slot = slot;
-                p.track_mask |= 1 << slot;
-            }
+        let Some(frame) = frame else {
+            p.foot_load = 0.;
+            p.boots = [0.; 4];
+            self.foot_progress = 1.;
+            return;
+        };
+        let slot = if frame.on_dock { DOCK } else { 0 };
+        let [left, right, weight] = frame.support;
+        if p.boots[3] != (slot + 1) as f32 {
+            self.foot_progress = 1.;
+        }
+        p.boots = [left, right, weight, (slot + 1) as f32];
+        if let Some(x) = frame.footprint {
+            p.foot_x = x;
+            self.foot_progress = 0.;
+            p.track_mask |= 1 << slot;
         }
     }
 
@@ -574,6 +583,15 @@ impl Snow {
         let p = &mut self.params;
         p.time = self.elapsed as f32;
         self.elapsed += f64::from(p.dt);
+        p.foot_load = 0.;
+        if self.foot_progress < 1. {
+            // Integrate the same 100 ms contact pulse even across a frame-rate change.
+            const CONTACT: f32 = 0.1;
+            let pulse = |t: f32| t * t * (3. - 2. * t);
+            let start = self.foot_progress;
+            self.foot_progress = (start + p.dt / CONTACT).min(1.);
+            p.foot_load = pulse(self.foot_progress) - pulse(start);
+        }
         let catching: Vec<&Window> = windows
             .iter()
             .filter(|w| catches_snow(&w.frame))
@@ -1780,6 +1798,41 @@ mod tests {
     }
 
     #[test]
+    fn a_landing_loads_the_bed_once_even_when_frame_rate_changes() {
+        let mut visit = effects_core::visit::Visit::default();
+        let size = [384., 216.];
+        visit.start(size, None, &[]);
+        let landing = loop {
+            let frame = visit.step(1. / 60., size, None, false).unwrap();
+            if frame.footprint.is_some() {
+                break frame;
+            }
+        };
+        for rates in [[15., 15.], [30., 30.], [60., 60.], [60., 15.], [20., 60.]] {
+            let mut snow = snow();
+            snow.set_visit(Some(&landing));
+            let mut standing = landing;
+            standing.footprint = None;
+            let mut impulse = 0.;
+            for i in 0..12 {
+                snow.set_fps(rates[i % 2]);
+                let load = snow.step(&[], &[]).foot_load;
+                assert!((0.0..=1.0).contains(&load));
+                if i >= 6 {
+                    assert_eq!(load, 0.);
+                }
+                impulse += load;
+                snow.set_visit(Some(&standing));
+            }
+            assert!((impulse - 1.).abs() < 1e-6);
+            snow.set_visit(Some(&landing));
+            assert!(snow.step(&[], &[]).foot_load > 0.);
+            snow.set_visit(None);
+            assert_eq!(snow.step(&[], &[]).foot_load, 0.);
+        }
+    }
+
+    #[test]
     fn the_blade_only_pushes_right_on_its_own_surface() {
         let mut snow = snow();
         let idle = SLOTS as u32;
@@ -2011,6 +2064,10 @@ mod tests {
             ("SPILL", SPILL.into()),
             ("FIXED", FIXED),
             ("BALLS", BALLS as f64),
+            (
+                "VISITOR_SCALE",
+                f64::from(effects_core::visit::SCALE as f32),
+            ),
         ] {
             assert_eq!(wgsl_const(name), value, "{name}");
         }
@@ -2057,7 +2114,7 @@ mod tests {
             tire_slot,
             track_mask,
             foot_x,
-            foot_slot,
+            foot_load,
             boots,
             balls
         );

@@ -1,12 +1,14 @@
 //! Offscreen visits use the same clock, Metal surface and layer order as the menu.
 use super::*;
-use effects_core::visit::Frame;
+use effects_core::visit::{Frame, SCALE};
 use effects_core::visitor::{Motion, sample};
 use effects_render::{COLS, DOCK};
 use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLCommandBuffer, MTLCreateSystemDefaultDevice, MTLDevice, MTLResourceOptions};
 use std::io::{BufWriter, Write};
 use std::ptr::NonNull;
+
+mod physics;
 
 struct Stage {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -93,9 +95,41 @@ impl Stage {
         assert_eq!(self.scene.scooped(), 0);
     }
 
+    fn landing(&self, x: f32, on_dock: bool, weight: f32) -> Frame {
+        let stride = (15. * SCALE) as f32;
+        let [width, floor] = self.snow.params().screen;
+        let y = if on_dock {
+            self.dock.unwrap().y as f32
+        } else {
+            floor
+        };
+        Frame {
+            pose: sample(Motion::Walk { distance: 0. }, false),
+            anchor: [x - stride / 2., y],
+            clip: [0., width],
+            on_dock,
+            support: [x - stride, x, weight],
+            footprint: Some(x),
+        }
+    }
+
+    // Keep the edges at rest so only the step can move snow.
+    fn dock_bed(&self, depth: u32) -> [u32; COLS] {
+        let n = self.dock.unwrap().width as usize / 2;
+        let mut pile = [0; COLS];
+        for (i, h) in pile[..n].iter_mut().enumerate() {
+            *h = depth.min((i + 1).min(n - i) as u32 * 128);
+        }
+        pile
+    }
+
     fn crown(&mut self, depth: u32) -> usize {
         let seed = self.pile([depth * 256; COLS]);
         self.draw(&[seed]);
+        self.top()
+    }
+
+    fn top(&self) -> usize {
         let (width, pixels) = self.target.front_pixels();
         pixels
             .chunks_exact(4 * width)
@@ -160,49 +194,73 @@ fn pressed_snow_is_local_and_fresh_snow_cannot_reveal_a_buried_print() {
     for scale in [1, 2, 3] {
         for shelf in [None, Some(dock)] {
             let mut stage = Stage::new([200, 144], scale, 30, shelf);
-            let step = Frame {
-                pose: sample(Motion::Walk { distance: 0. }, false),
-                anchor: [92.5, 144.],
-                clip: [0., 200.],
-                on_dock: shelf.is_some(),
-                support: [85., 100., 0.5],
-                footprint: Some(100.),
-            };
-            // Render the same bed in each sample, including its tapered edges.
-            let mut bed = |pt: u32, landing: bool| {
-                let seed = stage.pile([pt * 256; COLS]);
-                stage.snow.set_visit(landing.then_some(&step));
+            let step = stage.landing(101., shelf.is_some(), 0.5);
+            let bed = |stage: &mut Stage, pt: u32| {
+                let pile = if shelf.is_some() {
+                    stage.dock_bed(pt * 256)
+                } else {
+                    [pt * 256; COLS]
+                };
+                let seed = stage.pile(pile);
                 stage.draw(&[seed]);
                 stage.target.front_pixels().1
             };
+            let plant = |stage: &mut Stage| {
+                stage.snow.set_visit(Some(&step));
+                for _ in 0..3 {
+                    stage.draw(&[]);
+                }
+                stage.snow.set_visit(None);
+            };
+            let bare = bed(&mut stage, 0);
+            plant(&mut stage);
             assert!(
-                bed(0, false) == bed(0, true),
+                bare == stage.target.front_pixels().1,
                 "a print appeared on bare ground"
             );
-            let blank = bed(6, false);
-            let covered = bed(9, false);
-            let fresh = bed(6, true);
-            let mut changed = 0;
+            let covered = bed(&mut stage, 9);
+            let blank = bed(&mut stage, 6);
+            plant(&mut stage);
+            // Allow the loose shoulders to settle without replacing the pile.
+            for _ in 0..30 {
+                stage.draw(&[]);
+            }
+            let fresh = stage.target.front_pixels().1;
             let base = (if shelf.is_some() { 96 } else { 144 }) * scale;
+            let mut hollow = false;
+            let mut banks = [false; 2];
             for (i, (a, b)) in blank.chunks_exact(4).zip(fresh.chunks_exact(4)).enumerate() {
                 if a != b {
                     let x = i % (200 * scale);
                     let y = i / (200 * scale);
-                    assert!((95 * scale..105 * scale).contains(&x), "x {x}");
-                    assert!((base - 8 * scale..base).contains(&y), "y {y}");
-                    changed += 1;
+                    // Include displaced snow, settling and the cubic surface filter.
+                    assert!(x.abs_diff(101 * scale) <= 14 * scale, "x {x}");
+                    assert!((base - 9 * scale..base).contains(&y), "y {y}");
+                    if (100 * scale..102 * scale).contains(&x) {
+                        hollow |= a[3].saturating_sub(b[3]) > 32;
+                    } else if b[3].saturating_sub(a[3]) > 16 {
+                        banks[usize::from(x > 101 * scale)] = true;
+                    }
                 }
             }
-            assert!(changed >= 6 * scale * scale);
-            assert!(fresh == bed(6, false), "a print slid after the foot lifted");
-            assert!(covered == bed(9, false));
-            assert!(blank == bed(6, false), "an old print reappeared");
+            assert!(
+                hollow && banks == [true, true],
+                "hollow {hollow}, banks {banks:?}, {scale}x"
+            );
+            stage.draw(&[]);
+            assert!(
+                fresh == stage.target.front_pixels().1,
+                "the settled print slid"
+            );
+            assert!(covered == bed(&mut stage, 9));
+            assert!(blank == bed(&mut stage, 6), "an old print reappeared");
         }
     }
 }
 
 #[test]
 fn boots_rise_with_the_bed_on_the_dock_and_the_floor() {
+    let half_step = (7.5 * SCALE) as f32;
     for dock in [None, Some(Rect::new(8., 96., 176., 48.))] {
         let mut stage = Stage::new([192, 144], 2, 30, dock);
         let y = if dock.is_some() { 96. } else { 144. };
@@ -217,7 +275,7 @@ fn boots_rise_with_the_bed_on_the_dock_and_the_floor() {
             anchor: [96., y],
             clip: [0., 192.],
             on_dock: dock.is_some(),
-            support: [89., 103., 0.5],
+            support: [96. - half_step, 96. + half_step, 0.5],
             footprint: None,
         };
         stage
@@ -228,7 +286,7 @@ fn boots_rise_with_the_bed_on_the_dock_and_the_floor() {
         for depth in [4, 10, if dock.is_some() { 12 } else { 22 }] {
             let shift = (bare - stage.crown(depth)) as f32 * 0.5;
             assert!(
-                (shift - (depth as f32 - 1.6)).abs() <= 0.5,
+                (shift - (depth as f32 - 0.35)).abs() <= 0.5,
                 "rise {shift} on {depth} pt"
             );
         }
@@ -237,13 +295,15 @@ fn boots_rise_with_the_bed_on_the_dock_and_the_floor() {
 
 #[test]
 fn dock_snow_does_not_lift_a_boot_past_the_visible_bed() {
+    // At a 13.8 pt step, the planted soles either side of the 88 pt stop
+    // land at x = 25.9 and 163.9 near the two rounded corners.
     for (width, dock, x, expected) in [
-        (192, Rect::new(18.5, 96., 155., 48.), 20.5, 0.),
-        (192, Rect::new(18.5, 96., 155., 48.), 170.5, 0.),
-        // Six points in, the 12 pt bed rises about 4 pt before compression.
-        (192, Rect::new(14.5, 96., 163., 48.), 20.5, 2.4),
+        (192, Rect::new(24., 96., 142., 48.), 25.9, 0.),
+        (192, Rect::new(24., 96., 142., 48.), 163.9, 0.),
+        // Six points in, the 12 pt bed rises about 4 pt before sole overlap.
+        (192, Rect::new(19.9, 96., 150.2, 48.), 25.9, 3.65),
         // The Dock continues beyond its last stored column.
-        (2220, Rect::new(8., 96., 2200., 48.), 2097.5, 0.),
+        (2220, Rect::new(8., 96., 2200., 48.), 2101.5, 0.),
     ] {
         let mut stage = Stage::new([width, 144], 2, 60, Some(dock));
         stage.visit.start([width as f64, 144.], Some(dock), &[]);
@@ -289,8 +349,9 @@ fn arrival_greeting_and_exit() {
     }));
     let initial = [seed];
     let mut steps = 0;
+    let mut pressing = false;
     stage.visit.start([384., 216.], None, &[]);
-    let frames = fps * if reduced { 24 } else { 16 };
+    let frames = fps * if reduced { 24 } else { 18 };
     for i in 1..=frames {
         let moving = advance_visit(
             &stage.scene,
@@ -301,7 +362,8 @@ fn arrival_greeting_and_exit() {
         );
         stage.draw(if i == 1 { &initial } else { &[] });
         let p = stage.snow.params();
-        steps += usize::from(p.foot_slot == 0);
+        steps += usize::from(!pressing && p.foot_load > 0.);
+        pressing = p.foot_load > 0.;
         if i != frames / 2 && i != frames && !exporting {
             continue;
         }
@@ -312,14 +374,14 @@ fn arrival_greeting_and_exit() {
                 .count()
         };
         if i == frames / 2 {
-            assert!(moving && solid(184) >= 25 * scale);
+            assert!(moving && solid(185) >= 25 * scale);
             assert!(solid(64) < 10 * scale);
         }
         if i == frames {
             assert!(!moving && !stage.visit.running());
             assert_eq!(p.boots, [0.; 4]);
-            assert_eq!(p.foot_slot, effects_render::SLOTS as u32);
-            assert!(solid(184) < 10 * scale);
+            assert_eq!(p.foot_load, 0.);
+            assert!(solid(185) < 10 * scale);
         }
         if let Some(out) = &mut file {
             out.write_all(&pixels).unwrap();
@@ -328,5 +390,5 @@ fn arrival_greeting_and_exit() {
     if let Some(out) = &mut file {
         out.flush().unwrap();
     }
-    assert_eq!(steps, 25);
+    assert_eq!(steps, 27);
 }

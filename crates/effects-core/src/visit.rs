@@ -5,20 +5,29 @@ use crate::objects::shelf;
 use crate::visitor::{Motion, Pose, sample};
 use crate::{Rect, Window};
 
-// Horizontal reach of the sweeping scarf and raised lantern, in points.
-const BACK: f64 = 41.;
-const FRONT: f64 = 45.;
-const STEP: f64 = 15.;
+// Art units to screen points, including the sweeping scarf and raised lantern.
+pub const SCALE: f64 = 0.92;
+pub const BACK: f64 = 41. * SCALE;
+pub const FRONT: f64 = 45. * SCALE;
+pub const HEIGHT: f64 = 68. * SCALE;
+// Decimal screen coordinates and scaled art can differ by a few ulps at a flush edge.
+const FIT_EPSILON: f64 = 1e-9;
+const MIN_WIDTH: f64 = 96. * SCALE;
+const STEP: f64 = 15. * SCALE;
 const CYCLE: f64 = 2. * STEP;
-const SPEED: f64 = 40.;
+const SPEED: f64 = 35.2;
+const REDUCED_SPEED: f64 = 40. / 1.5;
 const BLEND: f64 = 0.25;
 const SETTLE: f64 = 1.10;
 const LIFT: f64 = 1.48;
 const REST: f64 = 0.72;
 const PAUSE: f64 = BLEND + SETTLE + LIFT + REST + BLEND;
+const BLINK_PERIOD: f64 = 4.28;
+const BLINK_DURATION: f64 = 0.12;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
+    /// Original art units. The renderer scales these about the ground anchor.
     pub pose: Pose,
     pub anchor: [f32; 2],
     pub clip: [f32; 2],
@@ -39,13 +48,17 @@ struct Lane {
 
 impl Lane {
     fn new([width, height]: [f64; 2], dock: Option<Rect>) -> Option<Self> {
-        if !width.is_finite() || !height.is_finite() || width < 96. || height < 68. {
+        if !width.is_finite()
+            || !height.is_finite()
+            || width + FIT_EPSILON < MIN_WIDTH
+            || height < HEIGHT
+        {
             return None;
         }
         if let Some(d) = shelf(dock, height) {
             let left = d.x.max(0.);
             let right = (d.x + d.width).min(width);
-            if right - left >= 96. && (68.0..=height).contains(&d.y) {
+            if right - left + FIT_EPSILON >= MIN_WIDTH && (HEIGHT..=height).contains(&d.y) {
                 return Some(Self {
                     left,
                     right,
@@ -65,14 +78,14 @@ impl Lane {
     /// Choose once, at the invitation. Moving a window later must never
     /// teleport the character or change the length of a stride.
     fn greeting(&self, windows: &[Window], dock: Option<Rect>) -> Option<f64> {
-        let preferred = ((self.left + self.right) * 0.5 - 8.).round();
+        let preferred = ((self.left + self.right) * 0.5 - 8. * SCALE).round();
         // Leave room for the hat even on a full bed of snow.
-        let height = 68. + if self.dock { 12. } else { 22. };
+        let height = HEIGHT + if self.dock { 12. } else { 22. };
         let band = Rect::new(
             self.left,
-            self.ground - height,
+            self.ground - height + FIT_EPSILON,
             self.right - self.left,
-            height,
+            height - 2. * FIT_EPSILON,
         );
         let mut occupied: Vec<_> = windows
             .iter()
@@ -91,12 +104,12 @@ impl Lane {
         {
             let lo = left + BACK;
             let hi = right - FRONT;
-            if lo <= hi {
+            if lo <= hi + FIT_EPSILON {
                 // Prefer a whole point but allow an exact subpixel fit.
                 let x = if lo.ceil() <= hi.floor() {
                     preferred.clamp(lo.ceil(), hi.floor())
                 } else {
-                    preferred.clamp(lo, hi)
+                    preferred.clamp(lo, hi.max(lo))
                 };
                 let d = (x - preferred).abs();
                 if d < nearest {
@@ -114,8 +127,38 @@ impl Lane {
 struct Trip {
     lane: Lane,
     stop: f64,
-    approach: f64,
-    elapsed: f64,
+    /// Signed screen points from the greeting, independent of animation time.
+    distance: f64,
+    /// Greeting and blink progress in authored seconds.
+    pause: f64,
+    blink: Option<f64>,
+}
+
+impl Trip {
+    fn advance(&mut self, dt: f64, speed: f64, stretch: f64) {
+        let approach = (-self.distance / speed).max(0.);
+        // Predict arrival once. Changing speed must not restart a blink.
+        let blink = self.blink.get_or_insert(-approach / stretch - BLEND - 0.42);
+        *blink = (*blink + dt / stretch).rem_euclid(BLINK_PERIOD);
+        if dt < approach {
+            self.distance += dt * speed;
+            return;
+        }
+
+        let remaining = (dt - approach) / stretch;
+        if self.distance < 0. {
+            // A mode switch on the approach can move a blink into the smile.
+            // Defer it to the open face, including when one tick spans the lift.
+            let next = (remaining - *blink).rem_euclid(BLINK_PERIOD);
+            let smile = BLEND + SETTLE + 0.30;
+            if next + BLINK_DURATION > smile && next < smile + 0.60 {
+                *blink = (remaining - (smile + 0.60)).rem_euclid(BLINK_PERIOD);
+            }
+        }
+        let resting = remaining.min(PAUSE - self.pause);
+        self.pause += resting;
+        self.distance = self.distance.max(0.) + (remaining - resting) * stretch * speed;
+    }
 }
 
 /// The render thread owns one of these per display. There is no queued visit.
@@ -142,8 +185,9 @@ impl Visit {
         self.0 = Some(Trip {
             lane,
             stop,
-            approach: distance / SPEED,
-            elapsed: 0.,
+            distance: -distance,
+            pause: 0.,
+            blink: None,
         });
     }
 
@@ -175,12 +219,14 @@ impl Visit {
             self.cancel();
             return None;
         }
-        let stretch = if reduced { 1.5 } else { 1. };
-        let previous = trip.elapsed - trip.approach;
-        trip.elapsed += dt / stretch;
-        let t = trip.elapsed - trip.approach;
-        let travel = |time: f64| (time - time.clamp(0., PAUSE)) * SPEED;
-        let distance = travel(t);
+        let (speed, stretch) = if reduced {
+            (REDUCED_SPEED, 1.5)
+        } else {
+            (SPEED, 1.)
+        };
+        let previous = trip.distance;
+        trip.advance(dt, speed, stretch);
+        let distance = trip.distance;
         let x = trip.stop + distance;
         if x - BACK >= lane.right {
             self.cancel();
@@ -188,21 +234,20 @@ impl Visit {
         }
 
         let step = (distance / STEP + 1e-8).floor();
-        let contact = trip.stop + (step + 0.5) * STEP;
-        let landed = step > (travel(previous) / STEP + 1e-8).floor();
-        let footprint =
-            (landed && (lane.left..lane.right).contains(&contact)).then_some(contact as f32);
-        let mut pose = sample(motion(t, distance, stretch), reduced);
-        // Anchor the whole cadence to the blink 420 ms into settling.
-        if (t - (BLEND + 0.42)).rem_euclid(4.28) < 0.12 {
+        let contact = (trip.stop + (step + 0.5) * STEP) as f32;
+        let landed = step > (previous / STEP + 1e-8).floor();
+        let clip = [lane.left as f32, lane.right as f32];
+        let footprint = (landed && (clip[0]..clip[1]).contains(&contact)).then_some(contact);
+        let mut pose = sample(motion(trip.pause, distance, stretch), reduced);
+        if trip.blink.is_some_and(|phase| phase < BLINK_DURATION) {
             pose.blink();
         }
         let centre = trip.stop + (distance / STEP).round() * STEP;
-        let weight = (0.5 + (x - centre) / 6.).clamp(0., 1.);
+        let weight = (0.5 + (x - centre) / (6. * SCALE)).clamp(0., 1.);
         Some(Frame {
             pose,
             anchor: [x as f32, lane.ground as f32],
-            clip: [lane.left as f32, lane.right as f32],
+            clip,
             on_dock: lane.dock,
             support: [
                 (centre - 0.5 * STEP) as f32,
@@ -215,9 +260,9 @@ impl Visit {
 }
 
 fn motion(t: f64, distance: f64, stretch: f64) -> Motion {
-    if !(0.0..PAUSE).contains(&t) {
+    if distance != 0. || t >= PAUSE {
         return Motion::Walk {
-            distance: distance.rem_euclid(CYCLE) as f32,
+            distance: (distance.rem_euclid(CYCLE) / SCALE) as f32,
         };
     }
     if t < BLEND {
@@ -259,58 +304,73 @@ mod tests {
     const SCREEN: [f64; 2] = [384., 144.];
     const DOCK: Option<Rect> = Some(Rect::new(32.5, 94., 311., 50.));
 
-    fn pass(dock: Option<Rect>, fps: usize, reduced: bool) -> (Vec<f32>, f64) {
+    fn pass(dock: Option<Rect>, fps: usize, reduced: bool) {
+        let (size, start, stop, right, first, count) = if dock.is_some() {
+            (SCREEN, -12.2, 181., 343.5, 36.1, 23)
+        } else {
+            ([384., 216.], -63.4, 185., 384., 12.5, 27)
+        };
+        let (speed, stretch) = if reduced {
+            (40. / 1.5, 1.5)
+        } else {
+            (35.2, 1.)
+        };
+        let arrival = (stop - start) / speed;
+        let pause = 3.8 * stretch;
+        let exit = arrival + pause + (right + 37.72 - stop) / speed;
         let mut visit = Visit::default();
-        visit.start(SCREEN, dock, &[]);
+        visit.start(size, dock, &[]);
         let dt = 1. / fps as f64;
         let mut ticks = 0;
-        let mut footprints = Vec::new();
+        let mut footprints = 0;
         let mut stationary = 0;
-        let mut previous = -100.;
+        let mut previous = visit.step(0., size, dock, reduced).unwrap().anchor[0];
+        assert_eq!(previous, start as f32);
         let mut smiles = 0;
         let mut glints = 0;
-        let mut blinks = 0;
-        while let Some(frame) = visit.step(dt, SCREEN, dock, reduced) {
+        while let Some(frame) = visit.step(dt, size, dock, reduced) {
             ticks += 1;
             assert!(ticks < 30 * fps);
             let x = frame.anchor[0];
             assert!(x >= previous);
-            if ticks > 1 {
-                assert!(x - previous <= (dt * SPEED) as f32 + 0.001);
-            }
+            let t = ticks as f64 * dt - arrival;
+            let expected = stop + speed * (t - t.clamp(0., pause));
+            assert_eq!(x, expected as f32);
             if x == previous {
                 stationary += 1;
                 assert!(frame.footprint.is_none());
             }
             previous = x;
             assert_eq!(frame.on_dock, dock.is_some());
-            assert_eq!(frame.anchor[1], dock.map_or(144., |r| r.y as f32));
+            assert_eq!(frame.anchor[1], dock.map_or(size[1], |r| r.y) as f32);
             if let Some(sole) = frame.footprint {
                 assert!(sole >= frame.clip[0] && sole < frame.clip[1]);
                 // A landing crossed between samples belongs at its exact contact x.
-                assert!((sole - (x + 7.5)).abs() <= (dt * SPEED) as f32 + 0.001);
-                if let Some(&last) = footprints.last() {
-                    assert_eq!(sole - last, STEP as f32);
-                }
-                footprints.push(sole);
+                assert!((sole - (x + 6.9)).abs() <= (dt * speed) as f32 + 0.00005);
+                assert_eq!(sole, frame.support[1]);
+                assert_eq!(sole, (first + footprints as f64 * 13.8) as f32);
+                footprints += 1;
             }
             smiles += usize::from(frame.pose.parts[14].tile == 20);
-            blinks += usize::from(frame.pose.parts[14].tile == 19);
+            let phase = (t / stretch - 0.67).rem_euclid(4.28);
+            // Either adjacent frame can own a transition exactly on a tick.
+            if phase.min(4.28 - phase).min((phase - 0.12).abs()) > 1e-9 {
+                assert_eq!(frame.pose.parts[14].tile == 19, phase < 0.12);
+            }
             glints += usize::from(frame.pose.parts[17].opacity > 0.);
             if reduced {
                 assert_eq!(frame.pose.parts[2].tile, 21);
             }
             if ticks % 7 == 0 {
-                visit.start(SCREEN, dock, &[]);
+                visit.start(size, dock, &[]);
             }
         }
-        let stretch = if reduced { 1.5 } else { 1. };
-        assert!((stationary as f64 * dt - stretch * PAUSE).abs() < dt * 2.1);
+        assert_eq!(ticks + 1, (exit * fps as f64).ceil() as usize);
+        assert!((stationary as f64 * dt - pause).abs() < dt * 2.1);
         assert!((smiles as f64 * dt - stretch * 0.60).abs() <= dt * 1.1);
         assert_eq!(glints == 0, reduced);
-        assert!(blinks > 0 && footprints.len() >= 18);
+        assert_eq!(footprints, count);
         assert!(!visit.running());
-        (footprints, ticks as f64 * dt)
     }
 
     fn obstacle(x: f64, y: f64, width: f64, height: f64) -> Window {
@@ -328,29 +388,32 @@ mod tests {
             visit.start(SCREEN, None, windows);
             visit.0.map(|trip| trip.stop)
         };
-        assert_eq!(stop(&[obstacle(0., 0., 384., 54.)]), Some(184.));
+        assert_eq!(stop(&[obstacle(0., 0., 384., 59.44)]), Some(185.));
         let middle = obstacle(140.5, 70., 55., 70.);
         let left = obstacle(-30., 80., 150., 100.);
         let right = obstacle(230., 90., 160., 54.);
-        assert_eq!(stop(&[middle]), Some(237.));
-        assert_eq!(stop(&[middle, right]), Some(95.));
-        assert_eq!(stop(&[right, middle]), Some(95.));
+        assert_eq!(stop(&[middle]), Some(234.));
+        assert_eq!(stop(&[middle, right]), Some(99.));
+        assert_eq!(stop(&[right, middle]), Some(99.));
         assert_eq!(stop(&[left, middle, right]), None);
         // Only the top of the hat on deep snow would be hidden.
-        assert_eq!(stop(&[obstacle(0., 0., 384., 55.)]), None);
+        assert_eq!(stop(&[obstacle(0., 0., 384., 59.45)]), None);
     }
 
     #[test]
     fn the_greeting_respects_dock_edges_and_the_full_lantern_reach() {
         let mut visit = Visit::default();
-        visit.start(SCREEN, DOCK, &[obstacle(32.5, 0., 225., 94.)]);
-        // The only remaining opening is exactly 86 points on a half-pixel edge.
-        assert_eq!(visit.0.as_ref().unwrap().stop, 298.5);
+        // The remaining 79.12 points leave no room to round the anchor.
+        visit.start(SCREEN, DOCK, &[obstacle(32.5, 0., 231.88, 94.)]);
+        assert_eq!(visit.0.as_ref().unwrap().stop, 302.1);
         visit.cancel();
-        visit.start(SCREEN, DOCK, &[obstacle(32.5, 0., 225.25, 94.)]);
+        visit.start(SCREEN, DOCK, &[obstacle(32.5, 0., 231.89, 94.)]);
         assert!(!visit.running());
-        visit.start(SCREEN, DOCK, &[obstacle(0., 94., 384., 50.)]);
-        assert!(visit.running());
+        visit.start(SCREEN, DOCK, &[obstacle(0., 0., 384., 19.45)]);
+        assert!(!visit.running());
+        let edges = [obstacle(0., 0., 384., 19.44), obstacle(0., 94., 384., 50.)];
+        visit.start(SCREEN, DOCK, &edges);
+        assert_eq!(visit.0.as_ref().unwrap().stop, 181.);
     }
 
     #[test]
@@ -360,7 +423,7 @@ mod tests {
         visit.start(SCREEN, dock, &[]);
         let trip = visit.0.as_ref().unwrap();
         assert!(!trip.lane.dock);
-        assert_eq!(trip.stop, 148. - FRONT);
+        assert_eq!(trip.stop, 106.);
         visit.cancel();
 
         // Only the gap occupied by the Dock would fit.
@@ -370,22 +433,66 @@ mod tests {
 
         let side = Some(Rect::new(0., 0., 64., 144.));
         visit.start([160., 144.], side, &[]);
-        assert_eq!(visit.0.as_ref().unwrap().stop, 64. + BACK);
+        assert_eq!(visit.0.as_ref().unwrap().stop, 102.);
     }
 
     #[test]
     fn visits_keep_the_same_footfalls_and_one_greeting_at_all_frame_rates() {
         for dock in [None, DOCK] {
-            let (expected, duration) = pass(dock, 60, false);
             for fps in [15, 20, 30, 60] {
                 for reduced in [true, false] {
-                    let (steps, seconds) = pass(dock, fps, reduced);
-                    assert_eq!(steps, expected);
-                    let stretch = if reduced { 1.5 } else { 1. };
-                    assert!((seconds - duration * stretch).abs() < 0.08);
+                    pass(dock, fps, reduced);
                 }
             }
         }
+    }
+
+    #[test]
+    fn both_soles_stay_over_their_world_contacts_through_the_stride() {
+        for (reduced, speed, pause) in [(false, 35.2, 3.8), (true, 40. / 1.5, 5.7)] {
+            let mut visit = Visit::default();
+            visit.start(SCREEN, None, &[]);
+            let mut frame = visit
+                .step(248.4 / speed + pause, SCREEN, None, reduced)
+                .unwrap();
+            for (boot, contact) in [(10, 191.9), (7, 205.7)] {
+                assert_eq!(frame.support[1], contact);
+                for i in 0..=128 {
+                    if i > 0 {
+                        frame = visit
+                            .step(13.8 / (128. * speed), SCREEN, None, reduced)
+                            .unwrap();
+                    }
+                    // Sole centre (40, 65) relative to the boot tile at (34, 54).
+                    let part = frame.pose.parts[boot];
+                    let [c, s] = part.rotation;
+                    let sole = frame.anchor[0] + 0.92 * (part.origin[0] + 6. * c - 11. * s);
+                    // The authored curve deviates by at most 0.34401 art units.
+                    assert!((sole - contact).abs() < 0.317, "{boot} at {i}: {sole}");
+                    let [left, right, weight] = frame.support;
+                    assert!((right - left - 13.8).abs() < 0.00005);
+                    assert!(
+                        (left == contact && weight <= 0.5) || (right == contact && weight >= 0.5)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn weight_transfers_across_six_scaled_art_units() {
+        let mut visit = Visit::default();
+        visit.start(SCREEN, None, &[]);
+        let mut frame = visit
+            .step((248.4 - 1.38) / 35.2, SCREEN, None, false)
+            .unwrap();
+        assert_eq!(frame.support, [178.1, 191.9, 0.15625]);
+        frame = visit.step(1.38 / 35.2 + 1., SCREEN, None, false).unwrap();
+        assert_eq!(frame.support, [178.1, 191.9, 0.5]);
+        assert_eq!(frame.footprint, Some(191.9));
+        frame = visit.step(2.8 + 1.38 / 35.2, SCREEN, None, false).unwrap();
+        assert_eq!(frame.support, [178.1, 191.9, 0.84375]);
+        assert_eq!(frame.footprint, None);
     }
 
     #[test]
@@ -407,6 +514,8 @@ mod tests {
                     elapsed += if reduced { dt / 1.5 } else { dt };
                     let blink = frame.pose.parts[14].tile == 19;
                     if blink && !closed {
+                        let switched = visit.step(0., size, None, !reduced).unwrap();
+                        assert_eq!(switched.pose.parts[14].tile, 19);
                         starts.push(elapsed);
                     } else if !blink && closed {
                         let duration = elapsed - starts.last().unwrap();
@@ -427,23 +536,59 @@ mod tests {
     fn changing_speed_or_display_budget_never_restarts_the_visit() {
         let mut visit = Visit::default();
         visit.start(SCREEN, None, &[]);
-        let mut previous = -56.;
-        let mut last_foot = None;
+        let mut previous = -63.4;
+        let mut last_foot: Option<f32> = None;
         for i in 0..1000 {
             let dt = [1. / 15., 1. / 60., 1. / 20., 1. / 30.][i % 4];
-            let Some(frame) = visit.step(dt, SCREEN, None, i % 10 < 5) else {
+            let reduced = i % 10 < 5;
+            let Some(frame) = visit.step(dt, SCREEN, None, reduced) else {
                 break;
             };
-            assert!((0.0..=2.667).contains(&(frame.anchor[0] - previous)));
+            let speed = if reduced { 40. / 1.5 } else { 35.2 };
+            assert!((0.0..=(dt * speed) as f32 + 0.00005).contains(&(frame.anchor[0] - previous)));
             previous = frame.anchor[0];
             if let Some(foot) = frame.footprint {
                 if let Some(last) = last_foot {
-                    assert_eq!(foot - last, 15.);
+                    assert!((foot - last - 13.8).abs() < 0.00005);
                 }
                 last_foot = Some(foot);
             }
         }
-        assert!(previous > 420. && !visit.running());
+        assert!((421.72 - 35.2 / 15.0..421.72).contains(&previous));
+        assert!(!visit.running());
+    }
+
+    #[test]
+    fn mode_changes_preserve_walk_and_lift_phase_and_carry_time_past_both_boundaries() {
+        let mut visit = Visit::default();
+        visit.start(SCREEN, None, &[]);
+        let mut step = |dt, reduced| visit.step(dt, SCREEN, None, reduced).unwrap();
+        let walk = step(2., false);
+        let slower = step(0., true);
+        assert_eq!(walk.anchor[0], 7.);
+        assert_eq!(walk.anchor, slower.anchor);
+        assert_eq!(walk.support, slower.support);
+        assert_eq!(walk.pose.parts[10].origin, slower.pose.parts[10].origin);
+
+        // 178 points to go, then 1.55 authored seconds into the greeting.
+        let lift = step(6.675 + 1.55 * 1.5, true);
+        assert_eq!(lift.anchor[0], 185.);
+        assert_eq!(lift.footprint, Some(191.9));
+        let expected = sample(Motion::Lift { seconds: 0.20 }, false);
+        for frame in [lift, step(0., false)] {
+            assert_eq!(frame.pose.parts[1].rotation, expected.parts[1].rotation);
+        }
+        assert_eq!(step(0.2, false).pose.parts[14].tile, 20);
+        let leaving = step(2.05 * 1.5 + 0.15, true);
+        assert_eq!(leaving.anchor[0], 189.);
+        assert_eq!(leaving.footprint, None);
+
+        let mut single = Visit::default();
+        single.start(SCREEN, None, &[]);
+        let through = single.step(9.315 + 5.7 + 0.15, SCREEN, None, true).unwrap();
+        assert_eq!(through.anchor, leaving.anchor);
+        assert_eq!(through.support, leaving.support);
+        assert_eq!(through.pose.parts[10].origin, leaving.pose.parts[10].origin);
     }
 
     #[test]
@@ -460,9 +605,24 @@ mod tests {
         visit.start(SCREEN, None, &[]);
         visit.cancel();
         assert!(visit.step(0.01, SCREEN, None, false).is_none());
-        for size in [[90., 100.], [100., 67.], [f64::NAN, 100.]] {
+    }
+
+    #[test]
+    fn the_floor_and_the_visible_dock_share_the_scaled_minimum_size() {
+        let mut visit = Visit::default();
+        for size in [[88.31, 100.], [100., 62.55], [f64::NAN, 100.]] {
             visit.start(size, None, &[]);
             assert!(!visit.running());
+        }
+        visit.start([88.32, 62.56], None, &[]);
+        assert!(visit.running());
+        for (width, y, supported) in [
+            (88.32, 62.56, true),
+            (88.31, 62.56, false),
+            (88.32, 62.55, false),
+        ] {
+            let dock = Some(Rect::new(-10., y, width + 10., 144. - y));
+            assert_eq!(Lane::new(SCREEN, dock).unwrap().dock, supported);
         }
     }
 }

@@ -51,6 +51,7 @@ pub(crate) struct Scene {
     plow_gpu: OnceCell<plow::Resources>,
     visitor: Cell<Option<visitor::Frame>>,
     visitor_gpu: OnceCell<visitor::Resources>,
+    press_boot: OnceCell<Compute>,
     granular: OnceCell<granular::Solver>,
     tree: Cell<Option<tree::Frame>>,
     tree_gpu: OnceCell<tree::Resources>,
@@ -100,6 +101,7 @@ impl Scene {
             plow_gpu: OnceCell::new(),
             visitor: Cell::default(),
             visitor_gpu: OnceCell::new(),
+            press_boot: OnceCell::new(),
             granular: OnceCell::new(),
             tree: Cell::default(),
             tree_gpu: OnceCell::new(),
@@ -256,7 +258,7 @@ impl Scene {
             // Pausing cancels both events. Keep track_mask so existing marks still age.
             step.plow_slot = SLOTS as u32;
             step.tire_slot = SLOTS as u32;
-            step.foot_slot = SLOTS as u32;
+            step.foot_load = 0.;
             // Another display can reuse a source slot before we resume.
             for (_, _, slot) in copies {
                 step.clear_mask |= 1 << slot;
@@ -314,6 +316,24 @@ impl Scene {
             dispatch(&enc, &self.update, particles);
         }
         dispatch(&enc, &self.relax, SLOTS * COLS);
+        if params.foot_load > 0. {
+            let press = self.press_boot.get_or_init(|| {
+                self.library
+                    .device()
+                    .newComputePipelineStateWithFunction_error(&function(
+                        &self.library,
+                        "press_boot",
+                    ))
+                    .expect("boot contact")
+            });
+            let one = MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            };
+            enc.setComputePipelineState(press);
+            enc.dispatchThreadgroups_threadsPerThreadgroup(one, one);
+        }
         if params.plow_slot < SLOTS as u32 {
             self.granular().advance(&enc);
         }

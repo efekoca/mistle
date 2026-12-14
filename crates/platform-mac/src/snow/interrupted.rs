@@ -43,7 +43,8 @@ fn resuming_keeps_old_tracks_and_replays_only_the_scoop_and_window_copy() {
     snow.set_plow(Some([124., 132.]), false);
     let mut step = *snow.step(&windows, &[]);
     // Exercise both events in disjoint stretches of the same interrupted step.
-    step.foot_slot = 0;
+    step.boots = [156.2, 170., 0.5, 1.];
+    step.foot_load = 1.;
     step.foot_x = 170.;
     let copies = vec![(pile, 0, snow.adopted()[0].1)];
     assert!(!target.present_if(|texture| scene.render_while(
