@@ -98,6 +98,7 @@ impl Plan {
     pub fn execute(
         self,
         old: &Settings,
+        current: impl Fn(usize) -> Option<String>,
         mut persist: impl FnMut(&Settings) -> Result<(), String>,
         mut set: impl FnMut(usize, &str, bool) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -112,6 +113,10 @@ impl Plan {
         let mut applied = 0;
         let result = (|| -> Result<(), String> {
             for change in &self.changes {
+                // A Space switch can invalidate the snapshot between display writes.
+                if current(change.display).as_ref() != Some(&change.from) {
+                    return Err(DIFFERENT.into());
+                }
                 set(change.display, &change.to, on)?;
                 applied += 1;
             }
@@ -126,7 +131,10 @@ impl Plan {
 
         let mut failed = Vec::new();
         for change in self.changes[..applied].iter().rev() {
-            if set(change.display, &change.from, change.was_ours).is_err() {
+            // The getter may still report the old picture while the write is in flight.
+            let expected =
+                current(change.display).is_some_and(|url| url == change.from || url == change.to);
+            if !expected || set(change.display, &change.from, change.was_ours).is_err() {
                 failed.push(&change.key);
             }
         }
@@ -211,6 +219,7 @@ mod tests {
         let plan = Plan::prepare(enabled(), &[screen("a", "original")], |_| true).unwrap();
         let result = plan.execute(
             &Settings::default(),
+            |_| panic!("queried OS before recording original"),
             |next| {
                 assert!(!next.wallpaper);
                 assert_eq!(next.wallpaper_before.get("a"), Some("original"));
@@ -234,6 +243,7 @@ mod tests {
         let mut writes = 0;
         let result = plan.execute(
             &old,
+            |_| Some("first".into()),
             |s| {
                 writes += 1;
                 if writes == 1 {
@@ -264,6 +274,7 @@ mod tests {
             let applied = Cell::new(false);
             let result = plan.execute(
                 &old,
+                |_| Some("first".into()),
                 |s| {
                     assert_eq!(s.wallpaper, applied.get());
                     writes.push((s.wallpaper, s.wallpaper_before.get("a").is_some()));
@@ -305,6 +316,7 @@ mod tests {
         let events = RefCell::new(Vec::new());
         let result = plan.execute(
             &Settings::default(),
+            |i| Some(["first", "second", "third"][i].into()),
             |s| {
                 assert!(!s.wallpaper);
                 events
@@ -345,6 +357,7 @@ mod tests {
         assert!(
             plan.execute(
                 &old,
+                |i| Some(["first", "second"][i].into()),
                 |s| {
                     disk = s.clone();
                     Ok(())
@@ -375,6 +388,7 @@ mod tests {
         let mut writes = 0;
         let result = plan.execute(
             &old,
+            |_| Some(current.borrow().clone()),
             |s| {
                 writes += 1;
                 assert_eq!(s, &next);
@@ -403,6 +417,7 @@ mod tests {
         let mut disk = old.clone();
         plan.execute(
             &old,
+            |_| Some("winter-previous".into()),
             |s| {
                 disk = s.clone();
                 Ok(())
@@ -422,6 +437,7 @@ mod tests {
             let restored = Cell::new(false);
             plan.execute(
                 &disk.clone(),
+                |_| Some("winter-active".into()),
                 |s| {
                     assert!(restored.get());
                     disk = s.clone();
@@ -438,6 +454,67 @@ mod tests {
             assert!(disk.wallpaper_before.get(key).is_none());
         }
         assert!(disk.wallpaper_before.0.is_empty());
+    }
+
+    #[test]
+    fn a_space_switch_between_writes_cannot_overwrite_a_manual_picture() {
+        let mut old = enabled();
+        old.wallpaper_before.remember("a", "first", false);
+        old.wallpaper_before.remember("b", "second", false);
+        let mut next = old.clone();
+        next.wallpaper = false;
+        let screens = [screen("a", "winter-a"), screen("b", "winter-b")];
+        let plan = Plan::prepare(next, &screens, |_| true).unwrap();
+        let visible = screens.map(|s| RefCell::new(s.current.unwrap()));
+        let mut disk = old.clone();
+        let result = plan.execute(
+            &old,
+            |i| Some(visible[i].borrow().clone()),
+            |s| {
+                disk.clone_from(s);
+                Ok(())
+            },
+            |i, url, _| {
+                visible[i].replace(url.into());
+                if i == 0 && url == "first" {
+                    visible[1].replace("manual".into());
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(*visible[1].borrow(), "manual");
+        assert_eq!(result, Err(DIFFERENT.into()));
+        assert_eq!(*visible[0].borrow(), "winter-a");
+        assert_eq!(disk, old);
+    }
+
+    #[test]
+    fn a_rollback_cannot_overwrite_a_manual_picture() {
+        let screens = [screen("a", "first"), screen("b", "second")];
+        let plan = Plan::prepare(enabled(), &screens, |_| true).unwrap();
+        let visible = screens.map(|s| RefCell::new(s.current.unwrap()));
+        let mut disk = Settings::default();
+        let result = plan.execute(
+            &Settings::default(),
+            |i| Some(visible[i].borrow().clone()),
+            |s| {
+                disk.clone_from(s);
+                Ok(())
+            },
+            |i, url, _| {
+                if i == 1 {
+                    visible[0].replace("manual".into());
+                    return Err("rejected".into());
+                }
+                visible[i].replace(url.into());
+                Ok(())
+            },
+        );
+        assert_eq!(*visible[0].borrow(), "manual");
+        assert!(result.unwrap_err().starts_with("rejected"));
+        assert!(!disk.wallpaper);
+        assert_eq!(disk.wallpaper_before.get("a"), Some("first"));
+        assert_eq!(disk.wallpaper_before.get("b"), None);
     }
 
     #[test]
@@ -458,6 +535,7 @@ mod tests {
             let mut restored = Vec::new();
             plan.execute(
                 &old,
+                |i| Some([other, "winter-b"][i].into()),
                 |s| {
                     disk = s.clone();
                     Ok(())
@@ -479,6 +557,7 @@ mod tests {
             .unwrap()
             .execute(
                 &disk,
+                |_| panic!("queried another desktop"),
                 |_| panic!("rewrote unchanged settings"),
                 |_, _, _| panic!("overwrote another desktop"),
             )
@@ -488,6 +567,7 @@ mod tests {
                 .unwrap()
                 .execute(
                     &disk.clone(),
+                    |_| Some("winter-a".into()),
                     |s| {
                         disk = s.clone();
                         Ok(())

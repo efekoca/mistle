@@ -21,6 +21,13 @@ use objc2_foundation::{NSBundle, NSDictionary, NSFileManager, NSNumber, NSString
 
 type Options = Retained<NSDictionary<NSWorkspaceDesktopImageOptionKey, AnyObject>>;
 
+fn current_url(workspace: &NSWorkspace, screen: &NSScreen) -> Option<String> {
+    workspace
+        .desktopImageURLForScreen(screen)?
+        .absoluteString()
+        .map(|url| url.to_string())
+}
+
 /// AppKit's setter can return before its getter reflects the new URLs.
 #[derive(Default)]
 pub(crate) struct Pending {
@@ -38,6 +45,7 @@ impl Pending {
         plan: Plan,
         old: &Settings,
         restoring: bool,
+        current: impl Fn(usize) -> Option<String>,
         mut persist: impl FnMut(&Settings) -> Result<(), String>,
         mut set: impl FnMut(usize, &str, bool) -> Result<String, String>,
     ) -> Result<(), String> {
@@ -57,7 +65,7 @@ impl Pending {
             }
             persist(&checkpoint)
         };
-        let result = plan.execute(old, save, |index, text, ours| {
+        let result = plan.execute(old, current, save, |index, text, ours| {
             let key = set(index, text, ours)?;
             if !restoring && !ours {
                 rollbacks.borrow_mut().push((key, text.to_owned()));
@@ -78,10 +86,7 @@ impl Pending {
         let workspace = NSWorkspace::sharedWorkspace();
         self.reconcile(next, |key| {
             let screen = screens.iter().find(|s| crate::screen_key(s) == key)?;
-            workspace
-                .desktopImageURLForScreen(&screen)?
-                .absoluteString()
-                .map(|url| url.to_string())
+            current_url(&workspace, &screen)
         })
     }
 
@@ -205,7 +210,8 @@ impl Library {
         let workspace = NSWorkspace::sharedWorkspace();
         let fill = fill();
         let defaults: Options = NSDictionary::new();
-        pending.submit(plan, old, restoring, persist, |index, text, ours| {
+        let current = |index: usize| current_url(&workspace, &screens[index]);
+        let set = |index: usize, text: &str, ours: bool| {
             let url =
                 NSURL::URLWithString(&NSString::from_str(text)).ok_or("Invalid wallpaper URL.")?;
             let options = if ours { &fill } else { &defaults };
@@ -219,7 +225,8 @@ impl Library {
                 )
             })?;
             Ok(crate::screen_key(&screens[index]))
-        })
+        };
+        pending.submit(plan, old, restoring, current, persist, set)
     }
 }
 
@@ -292,6 +299,119 @@ fn fill() -> Options {
 mod tests {
     use super::*;
 
+    struct Screen {
+        key: &'static str,
+        pixels: (u32, u32),
+        picture: RefCell<String>,
+    }
+
+    impl Screen {
+        fn picture(&self) -> String {
+            self.picture.borrow().clone()
+        }
+    }
+
+    fn change(
+        disk: &mut Settings,
+        screens: &[&Screen],
+        scene: Option<&str>,
+    ) -> Result<Pending, String> {
+        let mut next = disk.clone();
+        next.wallpaper = scene.is_some();
+        if let Some(scene) = scene {
+            next.wallpaper_scene = Some(scene.into());
+        }
+        let files = [
+            "aurora-fjord-3840x2160.heic",
+            "aurora-fjord-3840x2400.heic",
+            "aurora-fjord-5120x2160.heic",
+            "pine-valley-3840x2160.heic",
+            "pine-valley-3840x2400.heic",
+            "pine-valley-5120x2160.heic",
+        ]
+        .map(|file| Variant::parse(file).unwrap());
+        let variants = wallpaper::for_scene(&files, next.scene());
+        let displays = screens
+            .iter()
+            .map(|s| Display {
+                key: s.key.into(),
+                current: Some(s.picture()),
+                ours: s.picture.borrow().starts_with("/bundle/"),
+                target: wallpaper::pick(s.pixels.0, s.pixels.1, &variants)
+                    .map(|v| format!("/bundle/{}", v.file)),
+            })
+            .collect::<Vec<_>>();
+        let plan = Plan::prepare(next, &displays, |_| true)?;
+        let mut pending = Pending::default();
+        pending.submit(
+            plan,
+            &disk.clone(),
+            scene.is_none(),
+            |i| Some(screens[i].picture()),
+            |s| {
+                disk.clone_from(s);
+                Ok(())
+            },
+            |i, url, ours| {
+                assert_eq!(ours, url.starts_with("/bundle/"));
+                screens[i].picture.replace(url.into());
+                Ok(screens[i].key.into())
+            },
+        )?;
+        Ok(pending)
+    }
+
+    #[test]
+    fn a_reconnected_ultrawide_follows_the_scene_and_restores_only_in_its_own_space() {
+        let mut disk = Settings::default();
+        let laptop = Screen {
+            key: "laptop",
+            pixels: (3024, 1964),
+            picture: RefCell::new("lake.jpg".into()),
+        };
+        let wide = Screen {
+            key: "wide",
+            pixels: (3440, 1440),
+            picture: RefCell::new("forest.jpg".into()),
+        };
+        let fjord = Some("aurora-fjord");
+        let pine = Some("pine-valley");
+        change(&mut disk, &[&laptop, &wide], fjord).unwrap();
+        assert_eq!(laptop.picture(), "/bundle/aurora-fjord-3840x2400.heic");
+        assert_eq!(wide.picture(), "/bundle/aurora-fjord-5120x2160.heic");
+
+        change(&mut disk, &[&laptop], pine).unwrap();
+        assert_eq!(laptop.picture(), "/bundle/pine-valley-3840x2400.heic");
+        assert_eq!(disk.wallpaper_before.get("wide"), Some("forest.jpg"));
+        let pending = change(&mut disk, &[&wide, &laptop], pine).unwrap();
+        assert_eq!(wide.picture(), "/bundle/pine-valley-5120x2160.heic");
+        assert_eq!(pending.targets, [("wide".into(), wide.picture())]);
+
+        let winter = wide.picture.replace("manual.jpg".into());
+        assert!(!pending.reconcile(&mut disk, |_| Some(wide.picture())));
+        let before = disk.clone();
+        assert!(change(&mut disk, &[&laptop, &wide], fjord).is_err());
+        assert_eq!(disk, before);
+        assert_eq!(laptop.picture(), "/bundle/pine-valley-3840x2400.heic");
+        let off = change(&mut disk, &[&laptop, &wide], None).unwrap();
+        assert!(!disk.wallpaper);
+        assert_eq!(disk.wallpaper_before, before.wallpaper_before);
+        assert_eq!(laptop.picture(), "lake.jpg");
+        assert!(off.reconcile(&mut disk, |key| (key == "laptop").then(|| laptop.picture())));
+        assert_eq!(disk.wallpaper_before.get("laptop"), None);
+        assert!(change(&mut disk, &[&wide], None).unwrap().is_empty());
+        assert_eq!(wide.picture(), "manual.jpg");
+        assert_eq!(disk.wallpaper_before.get("wide"), Some("forest.jpg"));
+
+        wide.picture.replace(winter);
+        let retry = change(&mut disk, &[&wide], None).unwrap();
+        assert_eq!(wide.picture(), "forest.jpg");
+        assert!(!retry.reconcile(&mut disk, |_| None));
+        assert_eq!(disk.wallpaper_before.get("wide"), Some("forest.jpg"));
+        assert!(retry.reconcile(&mut disk, |_| Some(wide.picture())));
+        assert!(disk.wallpaper_before.0.is_empty());
+    }
+
     #[test]
     fn motion_requires_the_exact_picture_in_this_bundle() {
         let folder = PathBuf::from("/bundle");
@@ -350,6 +470,7 @@ mod tests {
                 plan,
                 &old,
                 false,
+                |i| screens[i].current.clone(),
                 |s| {
                     disk = s.clone();
                     Ok(())
@@ -405,6 +526,7 @@ mod tests {
                 plan,
                 &old,
                 true,
+                |i| screens[i].current.clone(),
                 |s| {
                     assert_eq!(s, &next);
                     Ok(())
