@@ -218,9 +218,14 @@ fn preset<T>(name: Option<&str>, presets: &[(&str, T)], default: usize) -> usize
 }
 
 impl Settings {
+    /// A writer needs to distinguish a new profile from an unreadable one.
+    pub fn try_load(path: &std::path::Path) -> std::io::Result<Self> {
+        load_json(path)
+    }
+
     /// Missing or unreadable settings fall back to the defaults.
     pub fn load(path: &std::path::Path) -> Self {
-        load_json(path).unwrap_or_default()
+        Self::try_load(path).unwrap_or_default()
     }
 
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {

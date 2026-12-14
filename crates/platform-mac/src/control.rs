@@ -38,7 +38,7 @@ struct Control {
     /// Where changes are saved; `None` while measuring.
     path: Option<PathBuf>,
     /// Excludes command-line overrides and retains unsaved changes for the next write.
-    saved: Option<Settings>,
+    saved: Result<Settings, String>,
     settings_error: Option<String>,
     library: Rc<crate::wallpaper::Library>,
     wallpaper_blocker: Option<String>,
@@ -79,13 +79,20 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             crate::ipc::listen(&socket, heard)
         })
         .transpose()?;
+    // Never write a fallback over a file recovered while this session was running.
+    let saved = path
+        .as_deref()
+        .map_or_else(|| Ok(Settings::default()), Settings::try_load)
+        .map_err(|e| {
+            format!("Couldn't read your settings. Check the file and restart Mistle to save changes. {e}")
+        });
     FPS.store(settings.fps(), Relaxed);
     CONTROL.with(|c| {
         *c.borrow_mut() = Some(Control {
             settings,
             path,
-            saved: None,
-            settings_error: None,
+            settings_error: saved.as_ref().err().cloned(),
+            saved,
             library: Rc::new(crate::wallpaper::Library::bundled()),
             wallpaper_blocker: None,
             wallpaper_changing: false,
@@ -210,7 +217,7 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
             .path
             .as_ref()
             .ok_or("Wallpaper settings are unavailable.")?;
-        let mut disk = c.saved.clone().unwrap_or_else(|| Settings::load(path));
+        let mut disk = c.saved.clone()?;
         let copy = |s: &mut Settings| {
             s.wallpaper = next.wallpaper;
             s.wallpaper_scene.clone_from(&next.wallpaper_scene);
@@ -219,7 +226,7 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
         copy(&mut disk);
         disk.save(path)
             .map_err(|e| format!("Couldn't save wallpaper settings. {e}"))?;
-        c.saved = Some(disk);
+        c.saved = Ok(disk);
         copy(&mut c.settings);
         if c.settings_error.take().is_some() {
             crate::menu::show_status(&c.status_line());
@@ -360,7 +367,7 @@ fn sync_wallpaper(mtm: MainThreadMarker, screens_changed: bool) {
 fn save(edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
     with(|c| {
         let Some(path) = &c.path else { return Ok(()) };
-        let saved = c.saved.get_or_insert_with(|| Settings::load(path));
+        let saved = c.saved.as_mut().map_err(|e| e.clone())?;
         edit(saved);
         let result = saved.save(path).map_err(|e| {
             eprintln!("saving settings to {}: {e}", path.display());
@@ -651,6 +658,35 @@ mod tests {
         s.wallpaper = true;
         assert_eq!(wallpaper_request(&s, false), None);
         assert_eq!(wallpaper_request(&s, true), Some(true));
+    }
+
+    #[test]
+    fn defaults_from_a_broken_file_cannot_replace_a_recovered_profile() {
+        let dir = std::env::temp_dir().join(format!("dw-recovered-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, r#"{"fps":"#).unwrap();
+        install(Settings::load(&path), Some(path.clone())).unwrap();
+        let error = save(|s| s.toured = true).unwrap_err();
+        assert_eq!(with(|c| c.settings_error.clone()), Some(Some(error)));
+
+        let recovered = r#"{"fps":20,"wallpaper_before":[["B","file:///original.jpg"]]}"#;
+        std::fs::write(&path, recovered).unwrap();
+        assert!(save(|s| s.set_density(2)).is_err());
+        assert!(persist_wallpaper(&settings()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), recovered);
+
+        // A second simulated launch needs its own IPC listener.
+        let restart = dir.join("again");
+        std::fs::create_dir(&restart).unwrap();
+        std::fs::rename(&path, restart.join("settings.json")).unwrap();
+        let path = restart.join("settings.json");
+        install(Settings::load(&path), Some(path.clone())).unwrap();
+        save(|s| s.set_density(2)).unwrap();
+        let disk = Settings::load(&path);
+        assert_eq!((disk.fps(), disk.density()), (20, 2));
+        assert_eq!(disk.wallpaper_before.get("B"), Some("file:///original.jpg"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
