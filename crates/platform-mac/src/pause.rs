@@ -43,13 +43,16 @@ mod reason {
     pub const OFF: u16 = 1 << 7;
     pub const GAME: u16 = 1 << 8;
     pub const THERMAL: u16 = 1 << 9;
+    /// The compositor covered the foreground panel before the destination Space was known.
+    pub const OCCLUDED: u16 = 1 << 10;
     /// Reasons under which nothing needs the window list.
     pub const IDLE: u16 = USER | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | OFF | GAME | THERMAL;
     /// Reasons whose end only the window list shows.
     pub const WATCHED: u16 = STARTING | OVERVIEW;
     /// Snow must not follow a Space transition into a full-screen app.
-    pub const AT_ONCE: u16 = FULL_SCREEN | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | GAME | THERMAL;
-    pub const NAMES: [&str; 10] = [
+    pub const AT_ONCE: u16 =
+        FULL_SCREEN | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | GAME | THERMAL | OCCLUDED;
+    pub const NAMES: [&str; 11] = [
         "starting",
         "user",
         "full screen",
@@ -60,6 +63,7 @@ mod reason {
         "turned off",
         "game",
         "thermal limit",
+        "overlay occluded",
     ];
 }
 use reason::*;
@@ -84,6 +88,8 @@ pub(crate) struct Screen {
     paused: Arc<AtomicBool>,
     /// Whether the screen is paused or fading out to be.
     pausing: Arc<AtomicBool>,
+    /// Keep the panel ordered during a swipe so a cancelled gesture can reveal it again.
+    concealed: Cell<bool>,
     /// Bumped by every fade, so that a superseded fade's end does nothing.
     fade: Cell<u64>,
     reasons: Cell<u16>,
@@ -119,6 +125,7 @@ impl Screen {
             link,
             paused,
             pausing,
+            concealed: Cell::new(false),
             fade: Cell::new(0),
             reasons: Cell::new(STARTING),
             signals: Cell::new(None),
@@ -146,6 +153,7 @@ impl Screen {
     /// Fades the overlay out while the snow goes on falling, then stops it; `at_once` stops it
     /// now, even mid-fade.
     fn pause(&self, i: usize, at_once: bool) {
+        let at_once = at_once || self.concealed.get();
         if !self.pausing.swap(true, Relaxed) {
             self.paused_at.set(since_start());
         } else if !at_once {
@@ -168,18 +176,35 @@ impl Screen {
 
     /// Closes the render gate: nothing is drawn or committed from now on.
     fn stop(&self, i: usize) {
-        if self.paused.swap(true, Relaxed) {
+        let conceal = self.reasons.get() == OCCLUDED;
+        let was_concealed = self.concealed.replace(conceal);
+        if self.paused.swap(true, Relaxed) && (!was_concealed || conceal) {
             return;
         }
         let link = self.link.clone();
         let gate = self.paused.clone();
         on_render_thread(move || {
             link.setPaused(true);
-            crate::render::stop_events(&gate);
+            if !conceal {
+                crate::render::stop_events(&gate);
+            }
         });
-        // Retarget the animator at zero duration so an interrupted fade-in cannot restore alpha.
-        set_alpha(&self.panel, 0.0, 0.0, None);
-        self.panel.orderOut(None);
+        if conceal {
+            self.panel
+                .contentView()
+                .expect("overlay view")
+                .setHidden(true);
+        } else {
+            // Interrupt a fade-in before ordering out so it cannot restore alpha.
+            set_alpha(&self.panel, 0.0, 0.0, None);
+            self.panel.orderOut(None);
+            if was_concealed {
+                self.panel
+                    .contentView()
+                    .expect("overlay view")
+                    .setHidden(false);
+            }
+        }
         crate::hit::stopped(&self.key);
         log(format!(
             "screen {i} stopped · frames {}",
@@ -193,7 +218,14 @@ impl Screen {
         }
         self.fade.set(self.fade.get() + 1);
         if self.paused.swap(false, Relaxed) {
-            self.panel.orderFrontRegardless();
+            if self.concealed.replace(false) {
+                self.panel
+                    .contentView()
+                    .expect("overlay view")
+                    .setHidden(false);
+            } else {
+                self.panel.orderFrontRegardless();
+            }
             // Ordering the panel can synchronously deliver another occlusion change.
             if self.pausing.load(Relaxed) {
                 return;
@@ -278,10 +310,31 @@ pub(crate) fn refresh_motion() {
     }
 }
 
+fn overlay_reasons(reasons: u16, paused: bool, concealed: bool, visible: bool) -> u16 {
+    if reasons & !OCCLUDED != 0 || (paused && !concealed) {
+        return reasons;
+    }
+    if visible { 0 } else { OCCLUDED }
+}
+
+fn overlay_changed(screens: &[Screen], i: usize) {
+    let s = &screens[i];
+    let visible = s
+        .panel
+        .occlusionState()
+        .contains(NSWindowOcclusionState::Visible);
+    let old = s.reasons.get();
+    let next = overlay_reasons(old, s.paused.load(Relaxed), s.concealed.get(), visible);
+    if next != old {
+        set(screens, i, next);
+        windows::poll_now();
+    }
+}
+
 /// Clearing the last idle reason cannot resume a screen until its first fresh poll.
 fn window_reasons(was: u16, signals: Option<Signals>, visible_for: Option<Duration>) -> u16 {
     let Some(signals) = signals else {
-        return was | STARTING;
+        return (was & !OCCLUDED) | STARTING;
     };
     let mut reasons = was & !(STARTING | FULL_SCREEN | OVERVIEW);
     if signals.overview {
@@ -289,6 +342,11 @@ fn window_reasons(was: u16, signals: Option<Signals>, visible_for: Option<Durati
     }
     if full_screen(signals.covered, visible_for, was & FULL_SCREEN != 0) {
         reasons |= FULL_SCREEN;
+    }
+    // A confirmed pause takes the panel out of the window list, so its visibility
+    // notification must no longer be required to resume.
+    if reasons & !OCCLUDED != 0 {
+        reasons &= !OCCLUDED;
     }
     reasons
 }
@@ -299,8 +357,7 @@ struct Controller {
     screens: Vec<Screen>,
     /// The screen arrangement `screens` were built for; signals read for another are stale.
     arrangement: u64,
-    /// One per screen's sentinel.
-    sentinels: Vec<Observer>,
+    panels: Vec<Observer>,
     _observers: Vec<Observer>,
 }
 
@@ -358,17 +415,18 @@ pub(crate) fn event_available() -> bool {
     available
 }
 
-fn watch_sentinels(screens: &[Screen]) -> Vec<Observer> {
+fn watch_panels(screens: &[Screen]) -> Vec<Observer> {
     let default = NSNotificationCenter::defaultCenter();
-    let watch = |screen: &Screen| {
-        observe(
-            &default,
-            unsafe { NSWindowDidChangeOcclusionStateNotification },
-            Some(&screen.sentinel),
-            screen.callback(evaluate),
-        )
-    };
-    screens.iter().map(watch).collect()
+    let name = unsafe { NSWindowDidChangeOcclusionStateNotification };
+    screens
+        .iter()
+        .flat_map(|s| {
+            [
+                observe(&default, name, Some(&s.sentinel), s.callback(evaluate)),
+                observe(&default, name, Some(&s.panel), s.callback(overlay_changed)),
+            ]
+        })
+        .collect()
 }
 
 /// Takes over the screens' pausing, on the main thread.
@@ -431,7 +489,7 @@ pub(crate) fn install(screens: Vec<Screen>, by_user: bool, off: &[String]) {
         }));
     }
     let controller = Controller {
-        sentinels: watch_sentinels(&screens),
+        panels: watch_panels(&screens),
         screens,
         arrangement: 0,
         _observers: observers,
@@ -456,7 +514,7 @@ pub(crate) fn replace(arrangement: u64, screens: Vec<Slot<Screen>>) {
         .count();
     log(format!("screens replaced: {}, {kept} kept", screens.len()));
     // Swapped first: closing a panel may post notifications whose observers read the screens.
-    let (old, old_sentinels) = CONTROLLER.with(|c| {
+    let (old, old_panels) = CONTROLLER.with(|c| {
         let mut c = c.borrow_mut();
         let c = c.as_mut().expect("pause controller installed");
         c.arrangement = arrangement;
@@ -464,12 +522,12 @@ pub(crate) fn replace(arrangement: u64, screens: Vec<Slot<Screen>>) {
         for s in &screens {
             s.reasons.set(s.reasons.get() | every | off(&s.key));
         }
-        let sentinels = watch_sentinels(&screens);
+        let panels = watch_panels(&screens);
         c.screens = screens;
-        (old, std::mem::replace(&mut c.sentinels, sentinels))
+        (old, std::mem::replace(&mut c.panels, panels))
     });
     let default = NSNotificationCenter::defaultCenter();
-    for observer in old_sentinels {
+    for observer in old_panels {
         unsafe { default.removeObserver(observer.as_ref()) };
     }
     for s in old {
@@ -756,6 +814,33 @@ mod tests {
         assert_eq!(state([OFF, GAME]), "Paused for game");
         set_power_saving(false);
         assert_eq!(state([0]), "Snowing");
+    }
+
+    #[test]
+    fn a_space_swipe_hides_the_overlay_before_the_window_list_changes() {
+        let desktop = Some(Signals::default());
+        let hidden = overlay_reasons(0, false, false, false);
+        assert_ne!(hidden & AT_ONCE, 0);
+        assert_eq!(window_reasons(hidden, desktop, None), hidden);
+        let covered = Some(Signals {
+            covered: true,
+            overview: false,
+        });
+        assert_eq!(window_reasons(hidden, covered, None), FULL_SCREEN);
+        assert_eq!(window_reasons(hidden | USER, desktop, None), USER);
+        assert_eq!(overlay_reasons(FULL_SCREEN, true, false, true), FULL_SCREEN);
+    }
+
+    #[test]
+    fn a_cancelled_swipe_can_resume_without_a_space_change() {
+        let hidden = overlay_reasons(0, false, false, false);
+        assert_ne!(hidden, 0);
+        let settling = overlay_reasons(hidden, true, true, true);
+        assert_eq!(settling, 0);
+        // A second swipe during the settling delay must invalidate the queued return.
+        assert_eq!(overlay_reasons(settling, true, true, false), hidden);
+        // Our own orderOut must not create a new pause that waits for orderFront.
+        assert_eq!(overlay_reasons(0, true, false, false), 0);
     }
 
     #[test]
