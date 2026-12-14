@@ -285,12 +285,32 @@ impl Settings {
     }
 }
 
-fn load_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+fn load_json<T: serde::de::DeserializeOwned + Default>(
+    path: &std::path::Path,
+) -> std::io::Result<T> {
+    use std::io::{Error, ErrorKind};
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(e),
+    };
+    // Serde can also decode structs from positional arrays, which are not profile files.
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Expected a JSON object.",
+        ));
+    }
+    serde_json::from_slice(&bytes).map_err(|e| Error::new(ErrorKind::InvalidData, e))
 }
 
 /// Writes beside the file and renames over it, so a crash never leaves it half written.
-fn save_json(path: &std::path::Path, value: &impl serde::Serialize) -> std::io::Result<()> {
+fn save_json<T>(path: &std::path::Path, value: &T) -> std::io::Result<()>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + Default,
+{
+    // Runtime defaults are safe to use, but must never replace an unreadable record.
+    load_json::<T>(path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -377,6 +397,38 @@ mod tests {
             assert_eq!(Settings::load(&path), expected, "{key}");
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn fallback_values_never_overwrite_a_damaged_profile() {
+        let dir = std::env::temp_dir().join(format!("mistle-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("settings.json");
+        let objects = dir.join("objects.json");
+        for original in [
+            r#"{"wallpaper_before":[["B","file:///original.jpg"]],"fps":"#,
+            r#"{"wallpaper_before":[["B","file:///original.jpg"],["A"]]}"#,
+            r#"{"wallpaper_before":[["B","file:///original.jpg"]],"screens_off":[1]}"#,
+            r#"[]"#,
+        ] {
+            std::fs::write(&settings, original).unwrap();
+            let mut loaded = Settings::load(&settings);
+            loaded.toured = true;
+            assert!(loaded.save(&settings).is_err(), "{original}");
+            assert_eq!(std::fs::read_to_string(&settings).unwrap(), original);
+        }
+        for original in [
+            r#"{"tree_x":{"B":247},"screens":{"A":["#,
+            r#"{"tree_x":{"B":247},"screens":{"A":[{"x":101,"radii":null}]}}"#,
+        ] {
+            std::fs::write(&objects, original).unwrap();
+            let mut desks = objects::Desks::load(Some(settings.clone()));
+            desks.desk("C", [800., 500.], |desk| desk.add(300.));
+            let (path, snapshot) = desks.to_save().unwrap();
+            assert!(snapshot.save(&path).is_err(), "{original}");
+            assert_eq!(std::fs::read_to_string(&objects).unwrap(), original);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
