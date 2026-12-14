@@ -1,7 +1,7 @@
 //! A single visit, timed in active simulation seconds. Only a whole stride
 //! reaches the stop pose, so the same foot starts the next stride.
 
-use crate::objects::shelf;
+use crate::objects::{shelf, support_moved};
 use crate::visitor::{Motion, Pose, sample};
 use crate::{Rect, Window};
 
@@ -207,10 +207,9 @@ impl Visit {
             self.cancel();
             return None;
         };
-        // A new surface ends the visit. A one-point change in Dock height
-        // should move both boots with the surface, without restarting the gait.
+        // Follow the same surface without restarting the gait.
         if lane.dock != trip.lane.dock
-            || (lane.ground - trip.lane.ground).abs() > 2.
+            || support_moved(lane.dock, lane.ground - trip.lane.ground)
             || trip.stop - BACK < lane.left - 1.
             || trip.stop + FRONT > lane.right + 1.
             || !dt.is_finite()
@@ -589,6 +588,25 @@ mod tests {
         assert_eq!(through.anchor, leaving.anchor);
         assert_eq!(through.support, leaving.support);
         assert_eq!(through.pose.parts[10].origin, leaving.pose.parts[10].origin);
+    }
+
+    #[test]
+    fn dock_reflow_keeps_the_visit_in_step_until_support_is_lost() {
+        let size = [1512., 982.];
+        let dock = |left, y| Some(Rect::new(left, y, 1512. - 2. * left, 982. - y));
+        let mut visit = Visit::default();
+        visit.start(size, dock(62., 897.), &[]);
+        for (i, (left, y)) in [(48., 898.), (46., 901.), (48., 898.), (62., 897.)]
+            .into_iter()
+            .enumerate()
+        {
+            let frame = visit.step(0.25, size, dock(left, y), false).unwrap();
+            assert!(frame.on_dock);
+            assert_eq!(frame.anchor[1], y as f32);
+            let expected = 3.8 + (i + 1) as f32 * 8.8;
+            assert!((frame.anchor[0] - expected).abs() < 0.001);
+        }
+        assert!(visit.step(0.25, size, dock(62., 925.), false).is_none());
     }
 
     #[test]

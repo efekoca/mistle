@@ -1,6 +1,7 @@
 //! One left-to-right snowplow pass on the bottom Dock or the screen floor.
 
-use crate::{Rect, objects::shelf};
+use crate::Rect;
+use crate::objects::{shelf, support_moved};
 
 /// Rigid parts use point coordinates relative to the centre of the two ground contacts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,7 +142,7 @@ impl Plow {
         let lane = Lane::new(size, dock);
         // The Dock can disappear, or appear under a floor pass. Do not teleport the vehicle
         // or move snow on a second surface. A changing Dock length just moves its clip edges.
-        if lane.dock != trip.lane.dock || (lane.y - trip.lane.y).abs() > 2.0 {
+        if lane.dock != trip.lane.dock || support_moved(lane.dock, lane.y - trip.lane.y) {
             self.cancel();
             return None;
         }
@@ -305,6 +306,19 @@ mod tests {
             plow.step(1. / 30., SIZE, side, false, true);
         }
         assert!(!plow.running());
+    }
+
+    #[test]
+    fn dock_reflow_keeps_the_blade_on_the_same_pass() {
+        let mut plow = Plow::default();
+        plow.start(SIZE, DOCK);
+        let before = plow.step(2., SIZE, DOCK, false, false).unwrap();
+        let dock = Some(Rect::new(46., 901., 1420., 81.));
+        let after = plow.step(0.05, SIZE, dock, false, false).unwrap();
+        assert!(after.on_dock);
+        assert_eq!(after.pose.anchor[1], 901.);
+        assert_eq!(after.sweep.unwrap()[0], before.sweep.unwrap()[1]);
+        assert!(after.pose.wheel > before.pose.wheel);
     }
 
     #[test]

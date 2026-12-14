@@ -82,6 +82,12 @@ pub(crate) fn shelf(dock: Option<Rect>, floor: f64) -> Option<Rect> {
     dock.filter(|d| d.width > d.height && d.y > 0.0 && d.y + d.height >= floor - 1.0)
 }
 
+/// Adding or removing a Dock item can shift its top by four points.
+/// Compare with the original height so a retracting Dock cannot drift away.
+pub(crate) fn support_moved(on_dock: bool, delta_y: f64) -> bool {
+    delta_y.abs() > if on_dock { 4.0 } else { 2.0 }
+}
+
 fn surface_at(ledge: Option<Rect>, floor: f64, x: f64) -> f64 {
     ledge
         .filter(|d| x >= d.x && x < d.x + d.width)
