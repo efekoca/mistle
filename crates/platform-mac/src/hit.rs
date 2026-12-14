@@ -71,7 +71,15 @@ pub(crate) fn save() {
 }
 
 fn save_objects(edit: impl FnOnce(&mut Objects)) -> Result<(), String> {
-    let pending = DESKTOP.lock().unwrap().desks.to_save();
+    let pending = {
+        let desktop = DESKTOP.lock().unwrap();
+        if let Some(error) = desktop.desks.load_error() {
+            return Err(format!(
+                "Couldn’t read desktop positions. Check objects.json and restart Mistle to save changes. {error}"
+            ));
+        }
+        desktop.desks.to_save()
+    };
     let Some((path, mut objects)) = pending else {
         return Ok(());
     };
@@ -286,8 +294,38 @@ fn pointer(phase: Phase) {
 mod tests {
     use super::*;
 
+    static PROFILE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_desktop_loaded_without_its_objects_cannot_overwrite_a_recovered_file() {
+        let _profile = PROFILE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("mistle-recovered-{}", std::process::id()));
+        let path = dir.join("objects.json");
+        let settings = dir.join("settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, r#"{"screens":{"#).unwrap();
+        load(Some(settings.clone()));
+        let recovered = r#"{"tree_x":{"B":450},"screens":{"B":[{"x":260,"radii":[22,17]}]}}"#;
+        std::fs::write(&path, recovered).unwrap();
+        desk("A", [800., 500.], |desk, _| desk.add(300.));
+        save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), recovered);
+        assert!(reset_tree_positions().is_err());
+
+        load(Some(settings));
+        desk("A", [800., 500.], |desk, _| desk.add(300.));
+        save();
+        let after = Objects::load(&path);
+        assert_eq!(after.tree_x["B"], 450.);
+        assert_eq!(after.screens["B"][0].radii, [22., 17.]);
+        assert_eq!(after.screens["A"][0].x, 300.);
+        load(None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_failed_tree_reset_cannot_leak_into_a_later_object_save() {
+        let _profile = PROFILE.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("mistle-reset-{}", std::process::id()));
         let path = dir.join("objects.json");
         let original = r#"{"tree_x":{"A":200,"B":450},"tree_y":{"B":240},

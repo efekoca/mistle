@@ -761,6 +761,7 @@ impl Desk {
 #[derive(Default)]
 pub struct Desks {
     path: Option<PathBuf>,
+    load_error: Option<std::io::Error>,
     kept: Objects,
     desks: Vec<(String, Desk)>,
 }
@@ -769,13 +770,25 @@ impl Desks {
     /// Loads the objects kept in `objects.json` beside the settings at `path`; without a path there
     /// are none and nothing is saved.
     pub fn load(path: Option<PathBuf>) -> Self {
-        let path = path.map(|p| p.with_file_name("objects.json"));
-        let kept = path.as_deref().map(Objects::load).unwrap_or_default();
-        Self {
-            path,
-            kept,
-            desks: Vec::new(),
+        let Some(path) = path.map(|p| p.with_file_name("objects.json")) else {
+            return Self::default();
+        };
+        match crate::load_json(&path) {
+            Ok(kept) => Self {
+                path: Some(path),
+                kept,
+                ..Self::default()
+            },
+            // A recovered file needs a fresh load before this desk can safely save.
+            Err(error) => Self {
+                load_error: Some(error),
+                ..Self::default()
+            },
         }
+    }
+
+    pub fn load_error(&self) -> Option<&std::io::Error> {
+        self.load_error.as_ref()
     }
 
     /// Runs `f` on the desk of screen `key`, which is `size` points.

@@ -427,10 +427,11 @@ mod tests {
             r#"{"tree_x":{"B":247},"screens":{"A":[{"x":101,"radii":null}]}}"#,
         ] {
             std::fs::write(&objects, original).unwrap();
+            assert!(objects::Objects::load(&objects).save(&objects).is_err());
             let mut desks = objects::Desks::load(Some(settings.clone()));
             desks.desk("C", [800., 500.], |desk| desk.add(300.));
-            let (path, snapshot) = desks.to_save().unwrap();
-            assert!(snapshot.save(&path).is_err(), "{original}");
+            assert!(desks.load_error().is_some());
+            assert!(desks.to_save().is_none(), "{original}");
             assert_eq!(std::fs::read_to_string(&objects).unwrap(), original);
         }
         std::fs::remove_dir_all(dir).unwrap();
