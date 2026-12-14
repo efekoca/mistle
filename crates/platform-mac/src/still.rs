@@ -1381,6 +1381,42 @@ fn a_window_moved_to_another_screen_takes_its_pile_along() {
 }
 
 #[test]
+fn a_replacement_window_masks_the_desktop_while_the_old_pile_spills() {
+    let mut desk = Desk::new(288., 128., &[]);
+    assert!(desk.add(64.) && desk.add(224.));
+    let mut windows: Vec<_> = (1..DOCK as u32)
+        .map(|id| Window {
+            id,
+            frame: Rect::new(0., 0., 128., 64.),
+            seen: 0.,
+        })
+        .collect();
+    let old = windows.clone();
+    windows[0] = Window {
+        id: 99,
+        frame: Rect::new(152., 60., 136., 68.),
+        seen: 0.1,
+    };
+    let image = render_with(
+        288.,
+        128.,
+        2,
+        |_, snow| snow.set_objects(desk.balls(), None),
+        |i| if i == 0 { old.clone() } else { windows.clone() },
+        |_| vec![],
+        |i, p| {
+            p.count = 0;
+            if i == 1 {
+                assert_eq!(p.surface[1].shed, 1.);
+                assert_eq!(p.surface[2].order, 1);
+            }
+        },
+    );
+    assert!(image.at(64., 120.).1 > 0.94);
+    assert_eq!(image.at(224., 120.).1, 0.);
+}
+
+#[test]
 fn balls_are_lit_from_the_upper_left_and_stay_behind_windows() {
     let desk = Desk::new(
         f64::from(WIDTH),

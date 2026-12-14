@@ -632,6 +632,13 @@ impl Snow {
         }
         let mut masks = Vec::with_capacity(catching.len());
         for w in &catching {
+            // A closing window can still own the last slot for its spill this frame.
+            // The new window already occludes the desktop, even before it gets a pile.
+            let f = w.frame;
+            let window_order = order;
+            p.rect[order as usize] = [f.x as f32, f.y as f32, f.width as f32, f.height as f32];
+            masks.push((w.id, p.rect[order as usize]));
+            order += 1;
             let owned = self
                 .owners
                 .iter()
@@ -662,18 +669,14 @@ impl Snow {
                 id: w.id,
                 live_at: frame,
             });
-            let f = w.frame;
             let width = (f.width as f32).min(COLS as f32 * COL_W);
             p.surface[slot] = Surface {
                 x0: f.x as f32,
                 y: f.y as f32,
                 width,
-                order,
+                order: window_order,
                 ..Surface::default()
             };
-            p.rect[order as usize] = [f.x as f32, f.y as f32, f.width as f32, f.height as f32];
-            masks.push((w.id, p.rect[order as usize]));
-            order += 1;
             let empty = self.piled & 1 << slot == 0;
             if self.clean && empty {
                 continue;
