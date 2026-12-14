@@ -104,6 +104,71 @@ fn a_landing_on_bare_ground_or_dock_creates_no_snow() {
 }
 
 #[test]
+fn a_clear_dock_accepts_a_previously_blocked_visit() {
+    // Bottom 216 pt of a 1512 × 982 pt display. The window ends one point above the Dock.
+    let mut file = std::env::var_os("MISTLE_DOCK_FRAMES")
+        .map(|path| BufWriter::new(std::fs::File::create(path).unwrap()));
+    let (scale, fps) = if file.is_some() { (2, 60) } else { (1, 15) };
+    let shelf = Rect::new(62., 131., 1388., 85.);
+    let dock = Some(shelf);
+    let mut stage = Stage::new([1512, 216], scale, fps, dock);
+    let size = stage.snow.params().screen.map(f64::from);
+    let window = effects_core::Window {
+        id: 1,
+        frame: Rect::new(0., -733., 1512., 863.),
+        seen: 0.,
+    };
+    stage.visit.start(size, dock, &[window]);
+    assert!(!stage.visit.running());
+    let bed = stage.dock_bed(BED);
+    stage.draw(&[stage.pile(bed)]);
+    stage.visit.start(size, dock, &[]);
+    let mut contacts = 0;
+    let mut pressing = false;
+    let mut expected = bed.iter().sum::<u32>();
+    let mut piles = heights(&stage);
+    let last = shelf.width as usize / 2 - 1;
+    for i in 1..=47 * fps {
+        // Both ends of the Dock are open. Each 2 pt column sheds a quarter of
+        // the height above the half-point repose limit on the next settle.
+        for edge in [0, last] {
+            expected -= piles[DOCK][edge].saturating_sub(128) / 4;
+        }
+        let moving = advance_visit(&stage.scene, &mut stage.snow, &mut stage.visit, dock, false);
+        stage.draw(&[]);
+        piles = heights(&stage);
+        assert_eq!(piles[DOCK].iter().sum::<u32>(), expected, "frame {i}");
+        assert!(piles[0].iter().all(|&h| h == 0));
+        let p = stage.snow.params();
+        if p.foot_load > 0. && !pressing {
+            assert_eq!(p.boots[3], (DOCK + 1) as f32);
+            assert!((p.foot_x - (65.9 + 13.8 * contacts as f32)).abs() < 0.001);
+            contacts += 1;
+        }
+        pressing = p.foot_load > 0.;
+        if i == 23 * fps {
+            assert!(moving);
+            assert_eq!(contacts, 51);
+            let (width, pixels) = stage.target.front_pixels();
+            let solid = (60 * scale..116 * scale)
+                .filter(|y| pixels[(y * width + 749 * scale) * 4 + 3] > 180)
+                .count();
+            assert!(solid > 25 * scale);
+        }
+        if let Some(out) = &mut file {
+            out.write_all(&stage.target.front_pixels().1).unwrap();
+        }
+    }
+    if let Some(out) = &mut file {
+        out.flush().unwrap();
+    }
+    assert_eq!(contacts, 101);
+    assert!(!stage.visit.running());
+    assert_eq!(stage.snow.params().boots, [0.; 4]);
+    assert!(piles[DOCK][346] < BED, "no hollow next to the greeting");
+}
+
+#[test]
 fn the_pose_follows_the_actual_hollow_and_a_deeper_bed_yields_further() {
     let mut stage = Stage::new([208, 128], 3, 30, None);
     let step = stage.landing(101., false, 1.);
