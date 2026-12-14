@@ -135,11 +135,13 @@ impl TryFrom<String> for MotionLevel {
 }
 
 // An unknown preference on disk must not discard wallpaper backups. IPC stays strict.
-fn saved_option<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
+fn saved_preference<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
     let value = serde::Deserialize::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).ok())
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// What the agent keeps between launches. Presets are stored by name, so reordering them keeps the
@@ -147,51 +149,64 @@ fn saved_option<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "saved_preference")]
     pub density: Option<String>,
+    #[serde(deserialize_with = "saved_preference")]
     pub wind: Option<String>,
+    #[serde(deserialize_with = "saved_preference")]
     pub fps: Option<u32>,
     /// Paused from the menu.
+    #[serde(deserialize_with = "saved_preference")]
     pub paused: bool,
     /// Dock support through Accessibility.
+    #[serde(deserialize_with = "saved_preference")]
     pub dock_support: bool,
     /// Windows catch no snow.
+    #[serde(deserialize_with = "saved_preference")]
     pub keep_windows_clean: bool,
     /// Keys of the screens without snow.
     pub screens_off: Vec<String>,
     /// The first-run tour was shown.
+    #[serde(deserialize_with = "saved_preference")]
     pub toured: bool,
     /// Our winter wallpaper is on, and what each screen showed before it.
     pub wallpaper: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub wallpaper_scene: Option<String>,
     /// Motion is enabled until the user opts out.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub wallpaper_motion: Option<bool>,
     #[serde(
-        deserialize_with = "saved_option",
+        deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
     pub wallpaper_motion_level: Option<MotionLevel>,
     #[serde(
-        deserialize_with = "saved_option",
+        deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
     pub wallpaper_motion_details: Option<bool>,
     pub wallpaper_before: wallpaper::Previous,
     #[serde(
-        deserialize_with = "saved_option",
+        deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
     pub tree: Option<tree::Tree>,
     /// Separate from the decoration so older Home versions can still edit it.
     #[serde(
-        deserialize_with = "saved_option",
+        deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
     pub tree_size: Option<u16>,
     /// Only scheduled passes are a preference. A manual pass never survives a restart.
     #[serde(
-        deserialize_with = "saved_option",
+        deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
     pub snowplow_auto: Option<bool>,
@@ -328,6 +343,39 @@ mod tests {
         assert_eq!(Settings::load(&path).density(), DEFAULT_DENSITY);
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_bad_preference_does_not_erase_unrelated_choices_or_restore_urls_on_save() {
+        let path = std::env::temp_dir().join(format!("mistle-prefs-{}.json", std::process::id()));
+        let base = serde_json::json!({
+            "screens_off": ["unplugged"],
+            "tree_size": 130,
+            "wallpaper": true,
+            "wallpaper_before": [["A", "file:///first.jpg"], ["unplugged", "file:///other.jpg"]]
+        });
+        let mut expected: Settings = serde_json::from_value(base.clone()).unwrap();
+        expected.set_wind(2);
+        for key in [
+            "density",
+            "wind",
+            "fps",
+            "paused",
+            "dock_support",
+            "keep_windows_clean",
+            "toured",
+            "wallpaper_scene",
+            "wallpaper_motion",
+        ] {
+            let mut file = base.clone();
+            file[key] = serde_json::json!({"bad": true});
+            std::fs::write(&path, file.to_string()).unwrap();
+            let mut loaded = Settings::load(&path);
+            loaded.set_wind(2);
+            loaded.save(&path).unwrap();
+            assert_eq!(Settings::load(&path), expected, "{key}");
+        }
         std::fs::remove_file(path).unwrap();
     }
 
