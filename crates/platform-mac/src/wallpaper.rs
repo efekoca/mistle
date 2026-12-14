@@ -1,6 +1,7 @@
 //! Puts our wallpaper on every screen and the previous ones back. `setDesktopImageURL` changes only
 //! the current Space; no public API reaches the others.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::ptr::{self, NonNull};
 
@@ -22,9 +23,56 @@ type Options = Retained<NSDictionary<NSWorkspaceDesktopImageOptionKey, AnyObject
 
 /// AppKit's setter can return before its getter reflects the new URLs.
 #[derive(Default)]
-pub(crate) struct Pending(Vec<(String, String)>);
+pub(crate) struct Pending {
+    targets: Vec<(String, String)>,
+    restoring: bool,
+}
 
 impl Pending {
+    pub fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+    }
+
+    fn submit(
+        &mut self,
+        plan: Plan,
+        old: &Settings,
+        restoring: bool,
+        mut persist: impl FnMut(&Settings) -> Result<(), String>,
+        mut set: impl FnMut(usize, &str, bool) -> Result<String, String>,
+    ) -> Result<(), String> {
+        // A failed switch can also request a restore. Keep those originals through
+        // the plan's cleanup, just as we do when the user switches the wallpaper off.
+        let rollbacks = RefCell::new(Vec::<(String, String)>::new());
+        let save = |settings: &Settings| {
+            let mut checkpoint = settings.clone();
+            if restoring {
+                checkpoint
+                    .wallpaper_before
+                    .clone_from(&old.wallpaper_before);
+            } else {
+                for (key, url) in rollbacks.borrow().iter() {
+                    checkpoint.wallpaper_before.remember(key, url, false);
+                }
+            }
+            persist(&checkpoint)
+        };
+        let result = plan.execute(old, save, |index, text, ours| {
+            let key = set(index, text, ours)?;
+            if !restoring && !ours {
+                rollbacks.borrow_mut().push((key, text.to_owned()));
+            } else {
+                self.targets.push((key, text.to_owned()));
+            }
+            Ok(())
+        });
+        if result.is_err() {
+            self.targets = rollbacks.into_inner();
+        }
+        self.restoring = restoring || result.is_err();
+        result
+    }
+
     pub fn check(&self, mtm: MainThreadMarker, next: &mut Settings) -> bool {
         let screens = NSScreen::screens(mtm);
         let workspace = NSWorkspace::sharedWorkspace();
@@ -39,10 +87,10 @@ impl Pending {
 
     fn reconcile(&self, next: &mut Settings, current: impl Fn(&str) -> Option<String>) -> bool {
         let mut complete = true;
-        for (key, target) in &self.0 {
+        for (key, target) in &self.targets {
             if current(key).as_ref() != Some(target) {
                 complete = false;
-            } else if !next.wallpaper && next.wallpaper_before.get(key) == Some(target) {
+            } else if self.restoring && next.wallpaper_before.get(key) == Some(target) {
                 next.wallpaper_before.take(key);
             }
         }
@@ -148,28 +196,16 @@ impl Library {
         mtm: MainThreadMarker,
         old: &Settings,
         next: Settings,
-        mut persist: impl FnMut(&Settings) -> Result<(), String>,
-    ) -> Result<Option<Pending>, String> {
+        persist: impl FnMut(&Settings) -> Result<(), String>,
+        pending: &mut Pending,
+    ) -> Result<(), String> {
         let screens = NSScreen::screens(mtm).iter().collect::<Vec<_>>();
         let restoring = !next.wallpaper;
         let plan = self.plan(&screens, next, valid_picture)?;
         let workspace = NSWorkspace::sharedWorkspace();
         let fill = fill();
         let defaults: Options = NSDictionary::new();
-        let mut pending = Pending::default();
-        let save = |settings: &Settings| {
-            if restoring {
-                // Keep recovery URLs on disk until macOS confirms the restoration.
-                let mut checkpoint = settings.clone();
-                checkpoint
-                    .wallpaper_before
-                    .clone_from(&old.wallpaper_before);
-                persist(&checkpoint)
-            } else {
-                persist(settings)
-            }
-        };
-        plan.execute(old, save, |index, text, ours| {
+        pending.submit(plan, old, restoring, persist, |index, text, ours| {
             let url =
                 NSURL::URLWithString(&NSString::from_str(text)).ok_or("Invalid wallpaper URL.")?;
             let options = if ours { &fill } else { &defaults };
@@ -182,12 +218,8 @@ impl Library {
                     e.localizedDescription()
                 )
             })?;
-            pending
-                .0
-                .push((crate::screen_key(&screens[index]), text.to_owned()));
-            Ok(())
-        })?;
-        Ok((!pending.0.is_empty()).then_some(pending))
+            Ok(crate::screen_key(&screens[index]))
+        })
     }
 }
 
@@ -283,7 +315,10 @@ mod tests {
             ..Default::default()
         };
         next.wallpaper_before.remember("A", "photo", false);
-        let pending = Pending(vec![("A".into(), "pine".into())]);
+        let pending = Pending {
+            targets: vec![("A".into(), "pine".into())],
+            restoring: false,
+        };
         for old in ["photo", "fjord"] {
             assert!(!pending.reconcile(&mut next, |_| Some(old.into())));
         }
@@ -292,14 +327,91 @@ mod tests {
     }
 
     #[test]
+    fn rollback_keeps_the_original_until_the_display_confirms_it() {
+        for already_on in [false, true] {
+            let mut old = Settings {
+                wallpaper: already_on,
+                ..Settings::default()
+            };
+            old.wallpaper_before.remember("offline", "other.jpg", false);
+            let mut next = old.clone();
+            next.wallpaper = true;
+            let screens = ["A", "B"].map(|key| Display {
+                key: key.into(),
+                current: Some(format!("{key}.jpg")),
+                ours: false,
+                target: Some("winter".into()),
+            });
+            let plan = Plan::prepare(next, &screens, |_| true).unwrap();
+            let mut disk = old.clone();
+            let mut pending = Pending::default();
+            let mut requests = Vec::new();
+            let result = pending.submit(
+                plan,
+                &old,
+                false,
+                |s| {
+                    disk = s.clone();
+                    Ok(())
+                },
+                |i, url, _| {
+                    requests.push((i, url.to_owned()));
+                    if i == 1 {
+                        return Err("second screen refused".into());
+                    }
+                    Ok(screens[i].key.clone())
+                },
+            );
+            assert_eq!(result, Err("second screen refused".into()));
+            assert_eq!(
+                requests,
+                [
+                    (0, "winter".into()),
+                    (1, "winter".into()),
+                    (0, "A.jpg".into())
+                ]
+            );
+            assert_eq!(disk.wallpaper, already_on);
+            assert_eq!(disk.wallpaper_before.get("B"), None);
+            assert_eq!(disk.wallpaper_before.get("A"), Some("A.jpg"));
+            assert!(!pending.reconcile(&mut disk, |_| None));
+            assert!(!pending.reconcile(&mut disk, |_| Some("winter".into())));
+            assert_eq!(disk.wallpaper_before.get("A"), Some("A.jpg"));
+            assert!(pending.reconcile(&mut disk, |_| Some("A.jpg".into())));
+            assert_eq!(disk, old);
+        }
+    }
+
+    #[test]
     fn release_only_confirmed_originals_even_if_a_display_disconnects() {
-        let mut next = Settings::default();
-        next.wallpaper_before.remember("A", "a.jpg", false);
-        next.wallpaper_before.remember("B", "b.jpg", false);
-        let pending = Pending(vec![
-            ("B".into(), "b.jpg".into()),
-            ("A".into(), "a.jpg".into()),
-        ]);
+        let mut old = Settings {
+            wallpaper: true,
+            ..Settings::default()
+        };
+        old.wallpaper_before.remember("A", "a.jpg", false);
+        old.wallpaper_before.remember("B", "b.jpg", false);
+        let mut next = old.clone();
+        next.wallpaper = false;
+        let screens = ["B", "A"].map(|key| Display {
+            key: key.into(),
+            current: Some("pine".into()),
+            ours: true,
+            target: None,
+        });
+        let plan = Plan::prepare(next.clone(), &screens, |_| true).unwrap();
+        let mut pending = Pending::default();
+        pending
+            .submit(
+                plan,
+                &old,
+                true,
+                |s| {
+                    assert_eq!(s, &next);
+                    Ok(())
+                },
+                |i, _, _| Ok(screens[i].key.clone()),
+            )
+            .unwrap();
         let before = next.clone();
         assert!(!pending.reconcile(&mut next, |_| Some("pine".into())));
         assert_eq!(next, before);

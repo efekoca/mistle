@@ -244,7 +244,9 @@ fn change_wallpaper(mtm: MainThreadMarker, command: &Command) -> Result<(), Stri
     if matches!(command, Command::SetWallpaperScene { .. }) && !next.wallpaper {
         return persist_wallpaper(&next);
     }
-    if let Some(pending) = library.change(mtm, &old, next, persist_wallpaper)? {
+    let mut pending = crate::wallpaper::Pending::default();
+    let result = library.change(mtm, &old, next, persist_wallpaper, &mut pending);
+    if !pending.is_empty() {
         with(|c| {
             c.wallpaper_changing = true;
             c.wallpaper_blocker = None;
@@ -252,7 +254,7 @@ fn change_wallpaper(mtm: MainThreadMarker, command: &Command) -> Result<(), Stri
         wait_for_wallpaper(pending, 40);
     }
     crate::pause::refresh_motion();
-    Ok(())
+    result
 }
 
 fn wallpaper_error(message: String) {
