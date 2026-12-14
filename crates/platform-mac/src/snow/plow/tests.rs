@@ -1,6 +1,6 @@
 use super::*;
 use crate::overlay::Target;
-use effects_core::{DENSITIES, Rect, Window, tree::Tree};
+use effects_core::{DENSITIES, Rect, Window, plow::Plow, tree::Tree};
 use effects_render::Snow;
 use objc2::AllocAnyThread;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
@@ -56,11 +56,15 @@ struct Canvas {
 
 impl Canvas {
     fn new(scale: usize) -> Self {
+        Self::with_width(scale, W)
+    }
+
+    fn with_width(scale: usize, width: usize) -> Self {
         let device = MTLCreateSystemDefaultDevice().unwrap();
         let queue = device.newCommandQueue().unwrap();
-        let size = CGSize::new((W * scale) as f64, (H * scale) as f64);
+        let size = CGSize::new((width * scale) as f64, (H * scale) as f64);
         let target = Target::new(&device, size, scale as f64);
-        let mut snow = Snow::new(W as f32, H as f32, DENSITIES[0].1, 30.);
+        let mut snow = Snow::new(width as f32, H as f32, DENSITIES[0].1, 30.);
         let mut params = *snow.step(&[], &[]);
         params.count = 0;
         let scene = Scene::new(&device);
@@ -163,6 +167,73 @@ fn still_plow_is_lazy_premultiplied_and_fades_as_one_object() {
             assert!(pixel(&full, s, x, 99)[3] > 230);
         }
         assert!(canvas.draw(None) == blank);
+    }
+}
+
+#[test]
+fn dock_pass_fades_the_whole_plow_at_both_ends() {
+    let width = 352;
+    let size = [width as f64, H as f64];
+    let dock = Some(Rect::new(16., 100., 320., 12.));
+    let mut plow = Plow::default();
+    plow.start(size, dock);
+    let poses: Vec<_> = std::iter::from_fn(|| plow.step(1. / 60., size, dock, false, false))
+        .map(|frame| {
+            assert!(frame.on_dock);
+            frame.pose
+        })
+        .collect();
+    let middle = poses.len() / 2;
+    let centre = poses[middle];
+    assert!(poses[0].opacity < 0.01 && poses.last().unwrap().opacity < 0.01);
+    assert_eq!(centre.opacity, 1.);
+    for (i, pair) in poses.windows(2).enumerate() {
+        let delta = pair[1].opacity - pair[0].opacity;
+        let gain = if i < middle { delta } else { -delta };
+        assert!((0.0..=0.06).contains(&gain), "opacity jump at {i}: {delta}");
+    }
+    let edges = [0..middle, middle..poses.len()].map(|range| {
+        let error = |i: &usize| (poses[*i].opacity - 0.5).abs();
+        poses[range.min_by(|a, b| error(a).total_cmp(&error(b))).unwrap()]
+    });
+    let mut snow = Snow::new(width as f32, H as f32, DENSITIES[0].1, 60.);
+    snow.set_dock(dock);
+    snow.set_plow(None, true);
+    snow.set_power_scale(0.);
+    let params = *snow.step(&[], &[]);
+    for s in [1, 2] {
+        let mut canvas = Canvas::with_width(s, width);
+        let plain = canvas.draw(Some(centre));
+        assert!(plain.contains(&255));
+        canvas.params = params;
+        assert!(canvas.draw(Some(centre)) == plain);
+        for pose in edges {
+            assert_eq!(pose.clip, [16., 336.]);
+            assert!((pose.opacity - 0.5).abs() < 0.05);
+            let actual = canvas.draw(Some(pose));
+            let full = canvas.draw(Some(Pose {
+                opacity: 1.,
+                ..pose
+            }));
+            let [left, right] = pose.clip.map(|x| x as usize * s);
+            let entering = pose.anchor[0] < centre.anchor[0];
+            let [rim, near, inner] = [0, 4 * s, 8 * s].map(|d| {
+                let x = if entering { left + d } else { right - 1 - d };
+                *full[4 * x + 3..]
+                    .iter()
+                    .step_by(4 * width * s)
+                    .max()
+                    .unwrap()
+            });
+            assert!(
+                rim <= 4 && rim < near && near < inner,
+                "{rim}, {near}, {inner}"
+            );
+            for (i, (&a, b)) in actual.iter().zip(full).enumerate() {
+                let expected = (f32::from(b) * pose.opacity).round() as u8;
+                assert!(a.abs_diff(expected) <= 2, "{pose:?}, byte {i} at {s}×");
+            }
+        }
     }
 }
 

@@ -230,6 +230,7 @@ pub struct Params {
     /// Only the floor or the Dock. SLOTS means the blade is up.
     pub plow_slot: u32,
     /// Bit 0 starts a fresh granular bed. Bit 1 damps airborne motion.
+    /// Bit 2 keeps the Dock edge fade active even after the blade lifts.
     pub plow_flags: u32,
     /// Rear axle path. Unlike the blade, it keeps touching snow on the way out.
     pub tire: [f32; 2],
@@ -535,8 +536,9 @@ impl Snow {
         let next = path.unwrap_or_default();
         let slot = Self::path_slot(next, on_dock);
         let reset = slot != p.plow_slot || (p.plow[1] - next[0]).abs() > 0.001;
-        p.plow_flags =
-            u32::from(reset && slot < SLOTS as u32) | (u32::from(self.reduce_motion) << 1);
+        p.plow_flags = u32::from(reset && slot < SLOTS as u32)
+            | (u32::from(self.reduce_motion) << 1)
+            | (u32::from(on_dock) << 2);
         p.plow = next;
         p.plow_slot = slot;
     }
@@ -2064,6 +2066,7 @@ mod tests {
             ("SPILL", SPILL.into()),
             ("FIXED", FIXED),
             ("BALLS", BALLS as f64),
+            ("BLADE_FADE", effects_core::plow::BLADE_FADE),
             (
                 "VISITOR_SCALE",
                 f64::from(effects_core::visit::SCALE as f32),

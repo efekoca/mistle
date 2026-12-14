@@ -25,6 +25,9 @@ const INTERVAL: f64 = 12.0 * 60.0;
 /// Keep pushing until the curved face (9 pt behind the tip) and its load clear the edge.
 pub const BLADE_RUNOUT: f32 = 16.0;
 
+/// Distance in points over which the plow and the snow it carries appear together.
+pub const BLADE_FADE: f64 = 76.0;
+
 /// One frame of the vehicle, including the blade's path beyond the last snow column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -184,13 +187,9 @@ impl Plow {
                 lift,
                 bob: bob as f32,
                 beacon: beacon as f32,
-                // A screen clips the truck naturally. Soften the rounded Dock ends
-                // only while the axles are still outside the lane.
-                opacity: if lane.dock {
-                    smooth((tip - lane.left).min(lane.right + TIP + REAR - tip) / 18.0)
-                } else {
-                    1.0
-                },
+                // About half a second at any speed. Keep the whole vehicle
+                // solid whenever both axles are supported.
+                opacity: smooth((tip - lane.left).min(lane.right + TIP + REAR - tip) / BLADE_FADE),
                 reduced,
             },
             sweep: contact(0.0, blade_end),
@@ -228,7 +227,7 @@ mod tests {
                 assert!(f.on_dock && p.anchor[0] > previous);
                 assert!((p.anchor[0] - 26. - p.wheel * 17.).abs() < 0.001);
                 assert!((0.0..=1.5).contains(&p.bob));
-                if p.anchor[0] + 33. >= p.clip[0] && p.anchor[0] - 33. <= p.clip[1] {
+                if p.anchor[0] - 33. >= p.clip[0] && p.anchor[0] + 33. <= p.clip[1] {
                     assert_eq!(p.opacity, 1.);
                 }
                 if let Some([x0, x1]) = f.sweep {

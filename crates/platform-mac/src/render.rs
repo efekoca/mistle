@@ -375,6 +375,7 @@ fn advance_visit(
     snow.set_visit(frame.as_ref());
     if let Some(frame) = frame {
         scene.set_visitor(Some(frame.pose), frame.anchor, frame.clip);
+        scene.set_visitor_opacity(frame.opacity());
         true
     } else {
         scene.set_visitor(None, [0.; 2], [0.; 2]);

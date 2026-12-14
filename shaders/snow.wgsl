@@ -7,6 +7,7 @@ const SLOTS: u32 = 16u;
 const DOCK: u32 = SLOTS - 1u;
 const COLS: u32 = 1024u;
 const COL_W: f32 = 2.0;
+const BLADE_FADE: f32 = 76.0;
 // Heights are fixed point so that landing can use atomic adds.
 const FIXED: f32 = 256.0;
 // Slope beyond which snow slides to a neighbouring column.
@@ -428,6 +429,12 @@ fn swept(x: f32, y: f32) -> f32 {
         return -1.0;
     }
     return max(y - max(a.y + t.x * d.y, a.y + t.y * d.y) - r, 0.0);
+}
+
+// A hard crop in the middle of the desktop cuts straight through a moving
+// silhouette. Ease to zero inside the two ends, in screen points.
+fn dock_edge(x: f32, clip: vec2f, reach: f32) -> f32 {
+    return smoothstep(0.0, reach, min(x - clip.x, clip.y - x));
 }
 
 fn surface_columns(slot: u32) -> u32 {

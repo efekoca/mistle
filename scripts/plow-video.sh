@@ -1,13 +1,51 @@
 #!/bin/bash
-# Capture the real Metal pass offscreen. No desktop recording or profile changes.
+# Capture the real Metal pass offscreen. Use --dock for both ends of the Dock.
 set -euo pipefail
+if [[ $# -gt 1 || ($# -eq 1 && "$1" != --dock) ]]; then
+    echo "Usage: scripts/plow-video.sh [--dock]" >&2
+    exit 1
+fi
 for tool in cargo ffmpeg ffprobe; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 cd "$(dirname "$0")/.."
 mkdir -p target/review
 out=$(mktemp -d "$PWD/target/review/plow-video.XXXXXX")
+verify() {
+    local frames
+    frames=$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
+        -of default=nw=1:nk=1 "$1")
+    [[ $frames == "$2" ]] || { echo "$1: expected $2 frames, got $frames" >&2; exit 1; }
+    echo "$1"
+}
 # Keep test output on stderr and stream the raw pixels through descriptor 3.
+if [[ ${1-} == --dock ]]; then
+    command -v swift >/dev/null || { echo "Missing swift" >&2; exit 1; }
+    bg="$out/pine.png"
+    trap 'rm -f "$bg"' EXIT
+    swift scripts/visitor-dock.swift assets/art/wallpapers/winter/pine-valley/16x10.heic "$bg"
+    encode=(-an -c:v libx264 -crf 13 -preset fast -pix_fmt yuv420p -movflags +faststart
+        -color_primaries smpte432 -color_trc iec61966-2-1 -colorspace bt709)
+    convert='out_color_matrix=bt709:out_range=tv,format=yuv420p'
+    # Hold the camera still at each end for three seconds, including the
+    # half-second before arrival and after departure. Keep every 60 Hz frame.
+    MISTLE_PLOW_DOCK_FRAMES=/dev/fd/3 cargo test --locked -p platform-mac --lib \
+        render::plow_pass::dock_pass_clears_the_snow_at_both_ends \
+        -- --exact 3>&1 1>&2 |
+        ffmpeg -v error -nostdin -loop 1 -framerate 60 -i "$bg" \
+            -f rawvideo -pix_fmt bgra -s 3024x432 -r 60 -i pipe:0 -filter_complex "
+            [0:v]format=rgba[bg];
+            [bg][1:v]overlay=alpha=premultiplied:shortest=1:format=rgb,split[all][source];
+            [all]scale=$convert[wide];
+            [source]select='lt(n,180)+gte(n,480)',crop=1024:432:'if(lt(n,180),0,iw-ow)':0,
+                setpts=N/(60*TB),scale=2048:864:flags=lanczos:$convert[close]" \
+            -map '[wide]' "${encode[@]}" "$out/plow-dock.mp4" \
+            -map '[close]' "${encode[@]}" "$out/plow-dock-close.mp4"
+    verify "$out/plow-dock.mp4" 660
+    verify "$out/plow-dock-close.mp4" 360
+    exit 0
+fi
+
 capture_plow() {
     MISTLE_PLOW_FRAMES=/dev/fd/3 cargo test --locked -p platform-mac --lib \
         render::plow_pass::blade_carries_a_visible_bank_then_leaves_the_screen_and_the_snow_settles \
@@ -28,7 +66,5 @@ capture_plow | ffmpeg -v error -nostdin -loop 1 -framerate 60 \
     -map '[wide]' "${encode[@]}" "$out/plow-60fps.mp4" \
     -map '[close]' -r 30 "${encode[@]}" "$out/plow-close.mp4"
 for clip in "$out"/*.mp4; do
-    [[ $(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
-        -of default=nw=1:nk=1 "$clip") == 400 ]]
-    echo "$clip"
+    verify "$clip" 400
 done

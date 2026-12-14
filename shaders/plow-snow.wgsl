@@ -86,6 +86,10 @@ fn plow_snow_fs(in: PlowSnowOut) -> @location(0) vec4f {
     let r = params.fade_rect;
     let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
     let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
-    let a = 0.97 * coverage * shown;
+    // A newly gathered bank should never appear ahead of a still invisible blade.
+    let entering = smoothstep(0.0, BLADE_FADE, params.plow.y - surf.x0);
+    let clip = vec2f(surf.x0, surf.x0 + surf.width);
+    let edge = select(1.0, dock_edge(in.world.x, clip, 12.0), slot == DOCK);
+    let a = 0.97 * coverage * shown * entering * edge;
     return vec4f(encode(color) * a, a);
 }

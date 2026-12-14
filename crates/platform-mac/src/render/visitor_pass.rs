@@ -320,6 +320,8 @@ fn dock_snow_does_not_lift_a_boot_past_the_visible_bed() {
                 break;
             }
         }
+        // Measure the hat at full opacity even during the entry and exit ramps.
+        stage.scene.set_visitor_opacity(1.);
         let bare = stage.crown(0);
         let snowy = stage.crown(12);
         let rise = (bare as f32 - snowy as f32) * 0.5;

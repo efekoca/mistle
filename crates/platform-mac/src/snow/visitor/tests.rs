@@ -1,7 +1,7 @@
 use super::*;
 use crate::overlay::Target;
 use effects_core::visitor::{Motion, sample};
-use effects_core::{DENSITIES, Rect, Window, plow, tree::Tree};
+use effects_core::{DENSITIES, Rect, Window, plow, tree::Tree, visit::Visit};
 use effects_render::Snow;
 use objc2_core_foundation::CGSize;
 use objc2_metal::MTLCopyAllDevices;
@@ -60,11 +60,15 @@ struct Canvas {
     clip: [f32; 2],
 }
 
-fn each_canvas(mut check: impl FnMut(&mut Canvas, usize)) {
+fn each_canvas(check: impl FnMut(&mut Canvas, usize)) {
+    at_scales(&[1, 2, 3], check);
+}
+
+fn at_scales(scales: &[usize], mut check: impl FnMut(&mut Canvas, usize)) {
     let devices = MTLCopyAllDevices();
     assert!(devices.count() > 0);
     for device in devices.iter() {
-        for scale in [1, 2, 3] {
+        for &scale in scales {
             let queue = device.newCommandQueue().unwrap();
             let size = CGSize::new((W * scale) as f64, (H * scale) as f64);
             let mut snow = Snow::new(W as f32, H as f32, DENSITIES[0].1, 30.);
@@ -87,6 +91,10 @@ fn each_canvas(mut check: impl FnMut(&mut Canvas, usize)) {
 impl Canvas {
     fn draw(&self, pose: Option<Pose>) -> Vec<u8> {
         self.scene.set_visitor(pose, self.anchor, self.clip);
+        self.render()
+    }
+
+    fn render(&self) -> Vec<u8> {
         assert!(self.target.present(|texture| {
             self.scene
                 .render(&self.queue, texture, &self.params, &self.copies);
@@ -96,6 +104,75 @@ impl Canvas {
         fence.waitUntilCompleted();
         self.target.front_pixels().1
     }
+}
+
+#[test]
+fn dock_visit_fades_the_whole_visitor_at_both_ends() {
+    let size = [W as f64, H as f64];
+    let dock = Some(Rect::new(8., 80., 112., 16.));
+    let mut visit = Visit::default();
+    visit.start(size, dock, &[]);
+    let frames: Vec<_> = std::iter::from_fn(|| visit.step(1. / 30., size, dock, false)).collect();
+    let middle = frames.len() / 2;
+    let greeting = frames[middle];
+    assert_eq!(frames[0].opacity(), 0.);
+    assert_eq!(frames.last().unwrap().opacity(), 0.);
+    assert_eq!(greeting.opacity(), 1.);
+    for (i, pair) in frames.windows(2).enumerate() {
+        let delta = pair[1].opacity() - pair[0].opacity();
+        let gain = if i < middle { delta } else { -delta };
+        assert!((0.0..=0.06).contains(&gain), "opacity jump at {i}: {delta}");
+    }
+    let edges = [0..middle, middle..frames.len()].map(|range| {
+        let error = |i: &usize| (frames[*i].opacity() - 0.5).abs();
+        frames[range.min_by(|a, b| error(a).total_cmp(&error(b))).unwrap()]
+    });
+    at_scales(&[1, 2], |canvas, s| {
+        canvas.anchor = greeting.anchor;
+        canvas.clip = greeting.clip;
+        let plain = canvas.draw(Some(greeting.pose));
+        assert!(plain.contains(&255));
+        let mut snow = Snow::new(W as f32, H as f32, DENSITIES[0].1, 30.);
+        snow.set_power_scale(0.);
+        snow.set_dock(dock);
+        snow.set_visit(Some(&greeting));
+        canvas.params = *snow.step(&[], &[]);
+        canvas.scene.set_visitor_opacity(greeting.opacity());
+        assert!(canvas.render() == plain, "greeting changed at {s}×");
+        canvas.scene.set_visitor_opacity(0.);
+        assert!(canvas.render().iter().all(|&b| b == 0));
+
+        for frame in edges {
+            let opacity = frame.opacity();
+            assert!(frame.on_dock && (opacity - 0.5).abs() < 0.05);
+            assert_eq!(frame.clip, [8., 120.]);
+            snow.set_visit(Some(&frame));
+            canvas.params = *snow.step(&[], &[]);
+            canvas.anchor = frame.anchor;
+            canvas.clip = frame.clip;
+            let full = canvas.draw(Some(frame.pose));
+            let [left, right] = frame.clip.map(|x| x as usize * s);
+            let entering = frame.anchor[0] < greeting.anchor[0];
+            let [rim, near, inner] = [0, 4 * s, 8 * s].map(|d| {
+                let x = if entering { left + d } else { right - 1 - d };
+                *full[4 * x + 3..].iter().step_by(4 * W * s).max().unwrap()
+            });
+            assert!(
+                rim <= 4 && rim < near && near < inner,
+                "{rim}, {near}, {inner}"
+            );
+            canvas.scene.set_visitor_opacity(opacity);
+            let faded = canvas.render();
+            for (i, (&a, b)) in faded.iter().zip(full).enumerate() {
+                let expected = (f32::from(b) * opacity).round() as u8;
+                assert!(
+                    a.abs_diff(expected) <= 2,
+                    "byte {i} at {s}×, x={}",
+                    frame.anchor[0]
+                );
+            }
+        }
+    });
 }
 
 // Integrate the source texels directly. A one-texel box is a bilinear tap.

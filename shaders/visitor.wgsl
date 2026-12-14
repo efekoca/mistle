@@ -5,7 +5,7 @@ struct VisitorSprite {
     rotation: vec2f,
     clip: vec2f,
     opacity: f32,
-    padding: f32,
+    feather: f32,
 }
 
 @group(0) @binding(15) var<uniform> visitor_sprites: array<VisitorSprite, 19>;
@@ -16,6 +16,7 @@ struct VisitorOut {
     @location(1) atlas: vec2f,
     @location(2) @interpolate(flat) clip: vec2f,
     @location(3) @interpolate(flat) opacity: f32,
+    @location(4) @interpolate(flat) feather: f32,
 }
 
 // The nine-point sole spans at most five column centres. Fade their weights
@@ -66,7 +67,7 @@ fn visitor_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) ->
         world.y -= max(0.0, h - 0.35);
     }
     let atlas = sprite.tile + local / VISITOR_SCALE;
-    return VisitorOut(ndc(world), world, atlas, sprite.clip, sprite.opacity);
+    return VisitorOut(ndc(world), world, atlas, sprite.clip, sprite.opacity, sprite.feather);
 }
 
 @fragment
@@ -79,5 +80,9 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
     let r = params.fade_rect;
     let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
     let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
-    return tree_sample(in.atlas, pixel) * (shown * in.opacity);
+    var edge = 1.0;
+    if in.feather > 0.0 {
+        edge = dock_edge(in.world.x, in.clip, in.feather);
+    }
+    return tree_sample(in.atlas, pixel) * (shown * in.opacity * edge);
 }

@@ -38,6 +38,16 @@ pub struct Frame {
     pub footprint: Option<f32>,
 }
 
+impl Frame {
+    /// Ease in over a stride. Even on the shortest Dock the greeting is fully visible.
+    pub fn opacity(&self) -> f32 {
+        let x = self.anchor[0];
+        let margin = (x - self.clip[0]).min(self.clip[1] - x);
+        let t = ((margin + 12.) / 34.).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Lane {
     left: f64,

@@ -31,14 +31,18 @@ if [[ ${1-} == --dock ]]; then
         ffmpeg -v error -nostdin -loop 1 -framerate 60 -i "$bg" \
             -f rawvideo -pix_fmt bgra -s 3024x432 -r 60 -i pipe:0 -filter_complex "
             [0:v]format=rgba[bg];
-            [bg][1:v]overlay=alpha=premultiplied:shortest=1:format=rgb,split[all][source];
+            [bg][1:v]overlay=alpha=premultiplied:shortest=1:format=rgb,split=3[all][source][ends];
             [all]scale=$convert[wide];
             [source]trim=start_frame=960:end_frame=1800,setpts=PTS-STARTPTS,
-                crop=512:288:1260:52,scale=1024:576:flags=lanczos:$convert[close]" \
+                crop=512:288:1260:52,scale=1024:576:flags=lanczos:$convert[close];
+            [ends]select='lt(n,360)+gte(n,2460)',crop=512:288:'if(lt(n,360),0,iw-ow)':52,
+                setpts=N/(60*TB),scale=1024:576:flags=lanczos:$convert[edges]" \
             -map '[wide]' "${encode[@]}" "$out/hesper-dock.mp4" \
-            -map '[close]' "${encode[@]}" "$out/hesper-dock-close.mp4"
+            -map '[close]' "${encode[@]}" "$out/hesper-dock-close.mp4" \
+            -map '[edges]' "${encode[@]}" "$out/hesper-dock-edges.mp4"
     verify "$out/hesper-dock.mp4" 2820
     verify "$out/hesper-dock-close.mp4" 840
+    verify "$out/hesper-dock-edges.mp4" 720
     exit 0
 fi
 sips --matchTo "/System/Library/ColorSync/Profiles/Display P3.icc" -s format png \

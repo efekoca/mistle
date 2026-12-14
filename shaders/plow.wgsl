@@ -47,5 +47,6 @@ fn plow_fs(in: PlowOut) -> @location(0) vec4f {
     let r = params.fade_rect;
     let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
     let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
-    return color * shown;
+    let edge = select(1.0, dock_edge(in.world.x, in.clip, 32.0), (params.plow_flags & 4u) != 0u);
+    return color * (shown * edge);
 }
