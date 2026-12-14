@@ -166,6 +166,11 @@ impl Objects {
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         crate::save_json(path, self)
     }
+
+    pub fn reset_tree_positions(&mut self) {
+        self.tree_x.clear();
+        self.tree_y.clear();
+    }
 }
 
 /// One screen's objects.
@@ -811,8 +816,7 @@ impl Desks {
 
     /// Let each screen choose a fresh spot on its next frame, including after reconnecting.
     pub fn reset_tree_positions(&mut self) {
-        self.kept.tree_x.clear();
-        self.kept.tree_y.clear();
+        self.kept.reset_tree_positions();
         for (_, desk) in &mut self.desks {
             desk.reset_tree_position();
         }

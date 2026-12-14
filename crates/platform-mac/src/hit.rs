@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
 use effects_core::Rect;
-use effects_core::objects::{Desk, Desks};
+use effects_core::objects::{Desk, Desks, Objects};
 use effects_core::tree::Tree;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -65,24 +65,27 @@ pub(crate) fn desk<T>(key: &str, size: [f64; 2], f: impl FnOnce(&mut Desk, Tree)
 
 /// Writes every screen's objects.
 pub(crate) fn save() {
-    if let Err(message) = save_objects() {
+    if let Err(message) = save_objects(|_| {}) {
         eprintln!("{message}");
     }
 }
 
-fn save_objects() -> Result<(), String> {
+fn save_objects(edit: impl FnOnce(&mut Objects)) -> Result<(), String> {
     let pending = DESKTOP.lock().unwrap().desks.to_save();
-    let Some((path, objects)) = pending else {
+    let Some((path, mut objects)) = pending else {
         return Ok(());
     };
+    edit(&mut objects);
     objects
         .save(&path)
         .map_err(|e| format!("Couldn’t save desktop positions. {e}"))
 }
 
 pub(crate) fn reset_tree_positions() -> Result<(), String> {
+    // A rejected reset must not be retried by a later snowball save.
+    save_objects(Objects::reset_tree_positions)?;
     DESKTOP.lock().unwrap().desks.reset_tree_positions();
-    save_objects()
+    Ok(())
 }
 
 /// A new snowball on the floor of the screen under the pointer.
@@ -282,6 +285,41 @@ fn pointer(phase: Phase) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_tree_reset_cannot_leak_into_a_later_object_save() {
+        let dir = std::env::temp_dir().join(format!("mistle-reset-{}", std::process::id()));
+        let path = dir.join("objects.json");
+        let original = r#"{"tree_x":{"A":200,"B":450},"tree_y":{"B":240},
+            "screens":{"B":[{"x":123,"radii":[24,16]}]}}"#;
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, original).unwrap();
+        let initial = Objects::load(&path);
+        load(Some(dir.join("settings.json")));
+        desk("A", [800., 500.], |_, _| {});
+
+        let partial = path.with_extension("partial");
+        std::fs::create_dir(&partial).unwrap();
+        assert!(reset_tree_positions().is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::remove_dir(&partial).unwrap();
+        desk("A", [800., 500.], |desk, _| desk.add(300.));
+        save();
+        let after = Objects::load(&path);
+        assert_eq!(after.tree_x, initial.tree_x);
+        assert_eq!(after.tree_y, initial.tree_y);
+        assert_eq!(after.screens["B"], initial.screens["B"]);
+        assert_eq!(after.screens["A"][0].x, 300.);
+
+        reset_tree_positions().unwrap();
+        let reset = Objects::load(&path);
+        assert!(reset.tree_x.is_empty() && reset.tree_y.is_empty());
+        assert_eq!(reset.screens, after.screens);
+        save();
+        assert_eq!(Objects::load(&path), reset);
+        load(None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn the_pointer_selects_one_of_two_vertically_stacked_displays() {
