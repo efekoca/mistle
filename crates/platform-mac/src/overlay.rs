@@ -27,6 +27,10 @@ pub(crate) const FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm;
 /// One on screen, one the compositor may still be reading, one to draw into.
 const SURFACES: usize = 3;
 
+const SPACES: NSWindowCollectionBehavior = NSWindowCollectionBehavior::CanJoinAllSpaces
+    .union(NSWindowCollectionBehavior::Stationary)
+    .union(NSWindowCollectionBehavior::IgnoresCycle);
+
 /// The overlay: shows `layer`, above every app window.
 pub(crate) fn panel(mtm: MainThreadMarker, frame: CGRect, layer: &CALayer) -> Retained<NSPanel> {
     let panel = bare(mtm, frame, CGWindowLevelKey::OverlayWindowLevelKey, 0);
@@ -42,6 +46,8 @@ pub(crate) fn panel(mtm: MainThreadMarker, frame: CGRect, layer: &CALayer) -> Re
 /// does not, because the menu bar and Dock leave parts of it visible.
 pub(crate) fn sentinel(mtm: MainThreadMarker, frame: CGRect) -> Retained<NSPanel> {
     let panel = bare(mtm, frame, CGWindowLevelKey::DesktopIconWindowLevelKey, 1);
+    // Only this empty probe needs to follow the full-screen window to observe its occlusion.
+    panel.setCollectionBehavior(SPACES | NSWindowCollectionBehavior::FullScreenAuxiliary);
     panel.orderFrontRegardless();
     panel
 }
@@ -66,12 +72,9 @@ pub(crate) fn bare(
     panel.setHasShadow(false);
     panel.setBackgroundColor(Some(&NSColor::clearColor()));
     panel.setLevel((CGWindowLevelForKey(level) + offset) as isize);
-    panel.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::Stationary
-            | NSWindowCollectionBehavior::FullScreenAuxiliary
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
+    // Let the compositor exclude the overlay and hit targets during the Space transition,
+    // before the window list and the occlusion notification have caught up.
+    panel.setCollectionBehavior(SPACES | NSWindowCollectionBehavior::FullScreenNone);
     panel
 }
 

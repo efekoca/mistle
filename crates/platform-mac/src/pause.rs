@@ -1,5 +1,5 @@
-//! Pausing a screen: its snow fades out as it falls, then stops, and the screen draws and commits
-//! nothing until it resumes where it stopped. Reasons combine; a screen resumes once none is left.
+//! A screen stops immediately or after fading out. It draws and commits nothing until all
+//! reasons have cleared and it resumes where it stopped.
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use block2::RcBlock;
+use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchQueue, DispatchTime};
 use effects_core::screens::{Signals, Slot};
 use objc2::rc::Retained;
@@ -47,8 +47,8 @@ mod reason {
     pub const IDLE: u16 = USER | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | OFF | GAME | THERMAL;
     /// Reasons whose end only the window list shows.
     pub const WATCHED: u16 = STARTING | OVERVIEW;
-    /// Skip the fade when invisible or when the GPU needs to be free at once.
-    pub const AT_ONCE: u16 = SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | GAME | THERMAL;
+    /// Snow must not follow a Space transition into a full-screen app.
+    pub const AT_ONCE: u16 = FULL_SCREEN | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | GAME | THERMAL;
     pub const NAMES: [&str; 10] = [
         "starting",
         "user",
@@ -80,7 +80,7 @@ pub(crate) struct Screen {
     sentinel: Retained<NSPanel>,
     motion: crate::ambient::Motion,
     link: Retained<CADisplayLink>,
-    /// The render thread's gate, closed once the overlay has faded out.
+    /// The render thread's gate, closed when the overlay stops.
     paused: Arc<AtomicBool>,
     /// Whether the screen is paused or fading out to be.
     pausing: Arc<AtomicBool>,
@@ -147,7 +147,6 @@ impl Screen {
     /// now, even mid-fade.
     fn pause(&self, i: usize, at_once: bool) {
         if !self.pausing.swap(true, Relaxed) {
-            self.motion.hide();
             self.paused_at.set(since_start());
         } else if !at_once {
             return;
@@ -156,14 +155,15 @@ impl Screen {
         self.fade.set(token);
         if at_once {
             self.stop(i);
-            return;
+        } else {
+            let done = self.callback(move |screens, i| {
+                if screens[i].fade.get() == token {
+                    screens[i].stop(i);
+                }
+            });
+            set_alpha(&self.panel, 0.0, FADE, Some(&RcBlock::new(done)));
         }
-        let done = self.callback(move |screens, i| {
-            if screens[i].fade.get() == token {
-                screens[i].stop(i);
-            }
-        });
-        fade(&self.panel, 0.0, done);
+        self.motion.hide();
     }
 
     /// Closes the render gate: nothing is drawn or committed from now on.
@@ -177,10 +177,10 @@ impl Screen {
             link.setPaused(true);
             crate::render::stop_events(&gate);
         });
-        crate::hit::stopped(&self.key);
+        // Retarget the animator at zero duration so an interrupted fade-in cannot restore alpha.
+        set_alpha(&self.panel, 0.0, 0.0, None);
         self.panel.orderOut(None);
-        // Stopped at once, it must still fade in when it resumes.
-        self.panel.setAlphaValue(0.0);
+        crate::hit::stopped(&self.key);
         log(format!(
             "screen {i} stopped · frames {}",
             COUNTERS.frames.load(Relaxed)
@@ -194,10 +194,14 @@ impl Screen {
         self.fade.set(self.fade.get() + 1);
         if self.paused.swap(false, Relaxed) {
             self.panel.orderFrontRegardless();
+            // Ordering the panel can synchronously deliver another occlusion change.
+            if self.pausing.load(Relaxed) {
+                return;
+            }
             let link = self.link.clone();
             on_render_thread(move || link.setPaused(false));
         }
-        fade(&self.panel, 1.0, || {});
+        set_alpha(&self.panel, 1.0, FADE, None);
         crate::control::event_changed();
         refresh_motion();
         log(format!(
@@ -662,12 +666,12 @@ fn describe(reasons: u16) -> String {
     }
 }
 
-fn fade(panel: &NSPanel, alpha: f64, done: impl Fn() + 'static) {
+fn set_alpha(panel: &NSPanel, alpha: f64, duration: f64, done: Option<&DynBlock<dyn Fn()>>) {
     let changes = RcBlock::new(|context: NonNull<NSAnimationContext>| {
-        unsafe { context.as_ref() }.setDuration(FADE);
+        unsafe { context.as_ref() }.setDuration(duration);
         panel.animator().setAlphaValue(alpha);
     });
-    NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&RcBlock::new(done)));
+    NSAnimationContext::runAnimationGroup_completionHandler(&changes, done);
 }
 
 fn observe(
@@ -752,6 +756,22 @@ mod tests {
         assert_eq!(state([OFF, GAME]), "Paused for game");
         set_power_saving(false);
         assert_eq!(state([0]), "Snowing");
+    }
+
+    #[test]
+    fn full_screen_stops_immediately_even_during_another_pause() {
+        for reason in [0, USER, OFF, OVERVIEW] {
+            let signals = Signals {
+                covered: true,
+                overview: reason == OVERVIEW,
+            };
+            let visible = window_reasons(reason, Some(signals), Some(Duration::ZERO));
+            assert_eq!(visible, reason);
+            assert_eq!(visible & AT_ONCE, 0);
+            let hidden = window_reasons(visible, Some(signals), None);
+            assert_eq!(hidden, reason | FULL_SCREEN);
+            assert_eq!(hidden & AT_ONCE, FULL_SCREEN);
+        }
     }
 
     #[test]
