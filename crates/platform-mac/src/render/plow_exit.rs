@@ -32,7 +32,7 @@ fn both_axles_exit_over_cleared_snow_and_neither_edge_keeps_a_bank() {
             let mut snow = Snow::new(600., 144., DENSITIES[0].1, fps as f32);
             snow.set_power_scale(0.);
             snow.set_dock(dock);
-            let scene = Scene::new(&device, &queue, snow.params());
+            let scene = Scene::new(&device);
             let render = |snow: &mut Snow, copies: &[(Buffer, usize, usize)]| {
                 let mut params = *snow.step(&[], &[]);
                 params.count = 0;

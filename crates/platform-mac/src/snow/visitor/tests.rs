@@ -71,7 +71,7 @@ fn each_canvas(mut check: impl FnMut(&mut Canvas, usize)) {
             let mut params = *snow.step(&[], &[]);
             params.count = 0;
             let mut canvas = Canvas {
-                scene: Scene::new(&device, &queue, &params),
+                scene: Scene::new(&device),
                 queue,
                 target: Target::new(&device, size, scale as f64),
                 params,

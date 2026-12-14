@@ -184,7 +184,7 @@ fn pass(width: usize, fps: usize, slot: usize, depth: u32, speed: usize) -> Pass
     let target = Target::new(&device, size, SCALE);
     let mut snow = Snow::new(width as f32, 240.0, DENSITIES[1].1, fps as f32);
     snow.set_power_scale(0.0);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
 
     // Three visible piles share x coordinates, even beyond 2048 pt on a wide floor.
     let x = width as f64 - 720.5;
@@ -375,7 +375,7 @@ fn a_glancing_collision_transfers_momentum_and_resists_slip_in_free_fall() {
     let target = Target::new(&device, CGSize::new(256.0 * SCALE, 64.0 * SCALE), SCALE);
     let mut snow = Snow::new(256.0, 64.0, DENSITIES[1].1, 60.0);
     snow.set_power_scale(0.0);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     let mut readback = Readback::new(&device);
 
     // Start a pass so that the next step continues with our initial conditions.
@@ -464,7 +464,7 @@ fn reduce_motion_limits_launch_speed_and_a_cancelled_load_cannot_reappear() {
     let target = Target::new(&device, CGSize::new(256.0 * SCALE, 96.0 * SCALE), SCALE);
     let mut snow = Snow::new(256.0, 96.0, DENSITIES[1].1, 60.0);
     snow.set_power_scale(0.0);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     let mut readback = Readback::new(&device);
     let mut cut = None;
     for reduced in [false, true] {
@@ -523,7 +523,7 @@ fn a_small_load_and_a_full_bank_run_off_without_a_last_column_spike() {
                 snow.set_dock(Some(Rect::new(0.0, 96.0, RIGHT as f64, 48.0)));
             }
             snow.step(&[], &[]);
-            let scene = Scene::new(&device, &queue, snow.params());
+            let scene = Scene::new(&device);
             let copies = [(seed(&device, &[depth * FIXED; COLS]), 0, slot)];
             let mut mass = Mass::default();
             let mut bed = depth * FIXED * N as u32;
@@ -585,7 +585,7 @@ fn an_overlapping_ball_only_gets_its_own_snow_as_the_blade_crosses_the_edge() {
     let target = Target::new(&device, CGSize::new(256.0 * SCALE, 64.0 * SCALE), SCALE);
     let mut snow = Snow::new(256.0, 64.0, DENSITIES[1].1, 15.0);
     snow.set_power_scale(0.0);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     let seed = seed(&device, &[10 * FIXED; COLS]);
     snow.set_objects(std::iter::empty(), Some([236.0, 248.0]));
     snow.set_plow(Some([246.0, 257.0]), false);

@@ -89,7 +89,7 @@ impl Canvas {
         let mut snow = Snow::new(width as f32, height as f32, DENSITIES[0].1, 30.);
         let mut params = *snow.step(&[], &[]);
         params.count = 0;
-        let scene = Scene::new(&device, &queue, &params);
+        let scene = Scene::new(&device);
         Self {
             scene,
             queue,

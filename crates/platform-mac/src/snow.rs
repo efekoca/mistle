@@ -41,6 +41,7 @@ type Commands = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 
 pub(crate) struct Scene {
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    init: Cell<Option<Compute>>,
     update: Compute,
     relax: Compute,
     accumulation: Render,
@@ -73,11 +74,7 @@ pub(crate) struct Scene {
 }
 
 impl Scene {
-    pub fn new(
-        device: &ProtocolObject<dyn MTLDevice>,
-        queue: &ProtocolObject<dyn MTLCommandQueue>,
-        params: &Params,
-    ) -> Self {
+    pub fn new(device: &ProtocolObject<dyn MTLDevice>) -> Self {
         let library = device
             .newLibraryWithData_error(&DispatchData::from_static_bytes(LIBRARY))
             .expect("Metal library");
@@ -92,8 +89,8 @@ impl Scene {
                 .newBufferWithLength_options(len, MTLResourceOptions::StorageModePrivate)
                 .expect("buffer")
         };
-        let init = compute("init");
-        let scene = Self {
+        Self {
+            init: Cell::new(Some(compute("init"))),
             update: compute("update"),
             relax: compute("relax"),
             accumulation: render("snow_vs", "snow_fs"),
@@ -121,15 +118,7 @@ impl Scene {
             current: Cell::new(0),
             pending: Cell::default(),
             last: RefCell::default(),
-        };
-        let commands = queue.commandBuffer().expect("command buffer");
-        let enc = commands.computeCommandEncoder().expect("compute encoder");
-        scene.bind_compute(&enc, params, 0);
-        dispatch(&enc, &init, (MAX_PARTICLES + DEBRIS).max(SLOTS * COLS));
-        enc.endEncoding();
-        // All subsequent work uses this queue, so initialisation need not block AppKit.
-        commands.commit();
-        scene
+        }
     }
 
     /// Pile height rolling balls picked up since the last call, in the shader's fixed point. A
@@ -159,6 +148,7 @@ impl Scene {
     pub fn resume(
         &self,
         queue: &ProtocolObject<dyn MTLCommandQueue>,
+        live: &Params,
         active: impl FnOnce() -> bool,
         retry: impl FnOnce() -> Vec<(Buffer, usize, usize)>,
     ) -> bool {
@@ -166,12 +156,20 @@ impl Scene {
             let commands = queue.commandBuffer().expect("command buffer");
             let current = 1 - self.current.get();
             let copies = retry();
-            let mut step = *params;
+            // Keep the interrupted window and object work, but respect the settings at wake.
+            let mut step = Params {
+                count: live.count,
+                front_share: live.front_share,
+                wind: live.wind,
+                drift: live.drift,
+                ..*params
+            };
             for (_, _, slot) in &copies {
                 step.clear_mask &= !(1 << slot);
             }
-            self.simulate(&commands, &step, current, &copies);
+            let init = self.simulate(&commands, &step, current, &copies);
             if !active() {
+                self.init.set(init);
                 self.pending.set(Some(params));
                 return false;
             }
@@ -200,7 +198,7 @@ impl Scene {
         }
         let current = 1 - self.current.get();
         let commands = queue.commandBuffer().expect("command buffer");
-        self.simulate(&commands, params, current, copies);
+        let init = self.simulate(&commands, params, current, copies);
         let particles = (params.count + params.debris) as usize;
 
         let enc = transparent_pass(&commands, target);
@@ -253,6 +251,7 @@ impl Scene {
         }
         enc.endEncoding();
         if !active() {
+            self.init.set(init);
             let mut step = Box::new(*params);
             // Pausing cancels both events. Keep track_mask so existing marks still age.
             step.plow_slot = SLOTS as u32;
@@ -274,13 +273,22 @@ impl Scene {
         true
     }
 
+    /// Seed on the first active step, before incoming copies, using the current power
+    /// and motion settings. Return the pipeline for retry if this submission is cancelled.
     fn simulate(
         &self,
         commands: &Commands,
         params: &Params,
         current: usize,
         copies: &[(Buffer, usize, usize)],
-    ) {
+    ) -> Option<Compute> {
+        let init = self.init.take();
+        if let Some(pipeline) = &init {
+            let enc = commands.computeCommandEncoder().expect("compute encoder");
+            self.bind_compute(&enc, params, current);
+            dispatch(&enc, pipeline, (MAX_PARTICLES + DEBRIS).max(SLOTS * COLS));
+            enc.endEncoding();
+        }
         if !copies.is_empty() {
             // One queue runs every screen's work in order, so the other screen's last frame is
             // done with its buffer before this copy reads it.
@@ -310,6 +318,7 @@ impl Scene {
             self.granular().advance(&enc);
         }
         enc.endEncoding();
+        init
     }
 
     fn bind_compute(
@@ -424,12 +433,46 @@ mod tests {
     use objc2_metal::MTLCreateSystemDefaultDevice;
 
     #[test]
+    fn cancelling_the_first_frame_and_its_retry_seeds_the_scene_once() {
+        let device = MTLCreateSystemDefaultDevice().unwrap();
+        let queue = device.newCommandQueue().unwrap();
+        let second_frame = |interrupt: bool| {
+            let target = Target::new(&device, CGSize::new(256., 128.), 1.);
+            let scene = Scene::new(&device);
+            let mut snow = Snow::new(256., 128., DENSITIES[2].1, 30.);
+            if !interrupt {
+                snow.set_reduce_motion(true);
+                snow.set_power_scale(0.5);
+            }
+            let first = snow.step(&[], &[]);
+            let drawn =
+                target.present_if(|tex| scene.render_while(&queue, tex, first, &[], || !interrupt));
+            assert_eq!(drawn, !interrupt);
+            if interrupt {
+                assert!(!scene.resume(&queue, snow.params(), || false, Vec::new));
+                snow.set_reduce_motion(true);
+                snow.set_power_scale(0.5);
+                assert!(scene.resume(&queue, snow.params(), || true, Vec::new));
+            }
+            let second = snow.step(&[], &[]);
+            assert!(target.present(|tex| scene.render(&queue, tex, second, &[])));
+            let fence = queue.commandBuffer().unwrap();
+            fence.commit();
+            fence.waitUntilCompleted();
+            target.front_pixels().1
+        };
+        let uninterrupted = second_frame(false);
+        assert!(uninterrupted.iter().any(|&b| b > 0));
+        assert!(second_frame(true) == uninterrupted);
+    }
+
+    #[test]
     fn a_pause_at_submission_keeps_the_visible_surface_and_defers_one_step() {
         let device = MTLCreateSystemDefaultDevice().unwrap();
         let queue = device.newCommandQueue().unwrap();
         let target = Target::new(&device, CGSize::new(256.0, 128.0), 1.0);
         let mut snow = Snow::new(256.0, 128.0, DENSITIES[1].1, 30.0);
-        let scene = Scene::new(&device, &queue, snow.params());
+        let scene = Scene::new(&device);
         let finish = || {
             let end = queue.commandBuffer().unwrap();
             end.commit();
@@ -452,10 +495,10 @@ mod tests {
         finish();
         assert_eq!(scene.current.get(), before);
         assert!(visible == target.front_pixels());
-        assert!(!scene.resume(&queue, || false, Vec::new));
+        assert!(!scene.resume(&queue, snow.params(), || false, Vec::new));
         assert_eq!(scene.current.get(), before);
-        assert!(scene.resume(&queue, || true, Vec::new));
-        assert!(scene.resume(&queue, || true, Vec::new));
+        assert!(scene.resume(&queue, snow.params(), || true, Vec::new));
+        assert!(scene.resume(&queue, snow.params(), || true, Vec::new));
         assert_ne!(scene.current.get(), before);
         let next = snow.step(&[], &[]);
         assert!(target.present(|texture| scene.render(&queue, texture, next, &[])));

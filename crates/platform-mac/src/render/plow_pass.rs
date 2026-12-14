@@ -17,7 +17,7 @@ fn blade_carries_a_visible_bank_then_leaves_the_screen_and_the_snow_settles() {
     let frames = fps * 20 / 3;
     let midpoint = fps * 3;
     let mut snow = Snow::new(600., 144., DENSITIES[0].1, fps as f32);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     let mut plow = Plow::default();
     let size = [600., 144.];
     let pile: [u32; effects_render::COLS] = std::array::from_fn(|i| {

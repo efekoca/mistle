@@ -27,7 +27,7 @@ impl Stage {
         snow.set_power_scale(0.);
         snow.set_dock(dock);
         snow.step(&[], &[]);
-        let scene = Scene::new(&device, &queue, snow.params());
+        let scene = Scene::new(&device);
         Self {
             queue,
             target,

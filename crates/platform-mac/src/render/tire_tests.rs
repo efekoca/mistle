@@ -88,7 +88,7 @@ fn pass(slot: usize, scale: usize) {
         frame: Rect::new(SHELF.x, 16.0, SHELF.width, 60.0),
         seen: 0.0,
     };
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     let mut frame = |path, copies: &[(Buffer, usize, usize)]| {
         snow.set_tire(path, slot == DOCK);
         let params = snow.step(&[window], &[]);

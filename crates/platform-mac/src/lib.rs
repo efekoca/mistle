@@ -284,7 +284,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         );
         snow.set_wind(WINDS[wind].1);
         snow.set_power_scale(power_scale);
-        let scene = snow::Scene::new(&rig.device, &rig.queue, snow.params());
+        let scene = snow::Scene::new(&rig.device);
         // Measured: about the middle of the refresh interval, clear of the compositor's start.
         let refresh = screen.maximumFramesPerSecond();
         let phase = if refresh >= 100 { 0.003 } else { 0.007 };

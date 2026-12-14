@@ -133,7 +133,7 @@ fn render_with(
     let size = CGSize::new(f64::from(width) * SCALE, f64::from(height) * SCALE);
     let target = Target::new(&device, size, SCALE);
     let mut snow = Snow::new(width, height, DENSITIES[4].1, 30.0);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     // A surface stays in use until the GPU finishes with it; on screen frames are far enough apart.
     let finish = || {
         let done = queue.commandBuffer().expect("command buffer");
@@ -582,15 +582,18 @@ fn a_narrowed_window_keeps_its_pile_in_place_and_drops_the_rest() {
     );
 }
 
-#[test]
-fn soft_foreground_flakes_stay_sparse_even_in_very_heavy_snow() {
+fn first_frame_soft_share(reduced: bool, power: f32) -> f64 {
     // Same seeded Retina frame with and without the soft layer. Count pixels where
     // that layer contributes at least half its peak opacity over the other flakes.
     let frame = |alpha| {
-        render_at(
+        render_with(
             1512.0,
             982.0,
             1,
+            |_, snow| {
+                snow.set_reduce_motion(reduced);
+                snow.set_power_scale(power);
+            },
             |_| Vec::new(),
             |_| Vec::new(),
             |_, p| p.front_alpha = alpha,
@@ -604,10 +607,25 @@ fn soft_foreground_flakes_stay_sparse_even_in_very_heavy_snow() {
         .zip(sharp.bgra.chunks_exact(4))
         .filter(|(a, b)| f32::from(a[3].saturating_sub(b[3])) >= 0.5 * alpha * 255.0)
         .count();
-    let share = pixels as f64 / (all.bgra.len() / 4) as f64;
-    println!("soft foreground: {pixels} pixels ({:.3}%)", 100.0 * share);
+    pixels as f64 / (all.bgra.len() / 4) as f64
+}
+
+#[test]
+fn soft_foreground_flakes_stay_sparse_even_in_very_heavy_snow() {
+    let share = first_frame_soft_share(false, 1.);
     assert!(share > 0.001, "keep a hint of depth");
     assert!(share < 0.005, "keep the soft layer clear of text");
+}
+
+#[test]
+fn first_frame_uses_the_motion_and_power_settings_at_resume() {
+    let full = first_frame_soft_share(false, 1.);
+    let reduced = first_frame_soft_share(true, 1.) / full;
+    let saving = first_frame_soft_share(false, 0.5) / full;
+    // Reduce Motion scales the share to 30%. Battery halves both share and count.
+    println!("relative soft coverage on the first frame: reduced {reduced:.3}, saving {saving:.3}");
+    assert!((0.15..0.5).contains(&reduced));
+    assert!((0.1..0.4).contains(&saving));
 }
 
 #[test]
@@ -1284,7 +1302,7 @@ fn two_screens(
         .map(|i| {
             let target = Target::new(&device, size, SCALE);
             let snow = Snow::new(WIDTH, HEIGHT, DENSITIES[4].1, 30.0);
-            let scene = Scene::new(&device, &queue, snow.params());
+            let scene = Scene::new(&device);
             let area = Rect::new(
                 f64::from(i) * f64::from(WIDTH),
                 0.0,
@@ -1303,7 +1321,7 @@ fn two_screens(
         for (i, (target, snow, scene, area)) in screens.iter().enumerate() {
             let (windows, held) = snapshot.on(area);
             let mut snow = snow.borrow_mut();
-            assert!(scene.resume(&queue, || true, || ledger.retry(i, &snow)));
+            assert!(scene.resume(&queue, snow.params(), || true, || ledger.retry(i, &snow)));
             let incoming = if share {
                 let ids: Vec<u32> = windows.iter().map(|w| w.id).collect();
                 ledger.before(i, &mut snow, &ids)
@@ -1512,7 +1530,7 @@ fn rolled(width: f32, height: f32, frames: usize, path: [f64; 2]) -> (Image, f64
     let size = CGSize::new(f64::from(width) * SCALE, f64::from(height) * SCALE);
     let target = Target::new(&device, size, SCALE);
     let mut snow = Snow::new(width, height, DENSITIES[4].1, 30.0);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     let mut picked = 0u32;
     for frame in 0..frames {
         let scoop = (frame == frames - 2).then_some(path);
@@ -1553,7 +1571,7 @@ fn rolling_on_the_dock_and_floor_leaves_separate_tracks_and_spares_windows() {
     let size = CGSize::new(f64::from(WIDTH) * SCALE, f64::from(HEIGHT) * SCALE);
     let target = Target::new(&device, size, SCALE);
     let mut snow = Snow::new(WIDTH, HEIGHT, DENSITIES[4].1, 30.0);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     // Leave all three piles visible at the same x, with the Dock's origin away from zero.
     let dock = Rect::new(200.0, 100.0, 400.0, 80.0);
     snow.set_dock(Some(dock));

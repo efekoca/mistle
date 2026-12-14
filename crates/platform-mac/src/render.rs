@@ -140,11 +140,11 @@ impl Ticker {
                 [at.x - frame.x, at.y - frame.y]
             });
             let active = || !s.paused.load(Relaxed);
-            let retry = || LEDGER.with_borrow(|l| l.retry(screen, &s.snow.borrow()));
-            if !active() || !s.scene.resume(&s.queue, active, retry) {
+            let mut snow = s.snow.borrow_mut();
+            let retry = || LEDGER.with_borrow(|l| l.retry(screen, &snow));
+            if !active() || !s.scene.resume(&s.queue, snow.params(), active, retry) {
                 return false;
             }
-            let mut snow = s.snow.borrow_mut();
             // Only with more than one screen may a pile change screen.
             let shared = LINKS.with(|l| l.borrow().len() > 1);
             let incoming = if shared {

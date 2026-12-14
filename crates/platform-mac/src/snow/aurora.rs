@@ -80,8 +80,6 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::overlay::Target;
-    use effects_core::DENSITIES;
-    use effects_render::Snow;
     use objc2_core_foundation::CGSize;
     use objc2_metal::MTLCreateSystemDefaultDevice;
 
@@ -99,8 +97,7 @@ mod tests {
         fn new(width: usize, height: usize) -> Self {
             let device = MTLCreateSystemDefaultDevice().unwrap();
             let queue = device.newCommandQueue().unwrap();
-            let snow = Snow::new(width as f32, height as f32, DENSITIES[0].1, 30.0);
-            let scene = Scene::new(&device, &queue, snow.params());
+            let scene = Scene::new(&device);
             let target = Target::new(&device, CGSize::new(width as f64, height as f64), 1.0);
             Self {
                 scene,

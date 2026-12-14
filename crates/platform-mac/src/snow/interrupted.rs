@@ -12,7 +12,7 @@ fn resuming_keeps_old_tracks_and_replays_only_the_scoop_and_window_copy() {
     let target = Target::new(&device, CGSize::new(256., 160.), 1.);
     let mut snow = Snow::new(256., 160., DENSITIES[0].1, 30.);
     snow.set_power_scale(0.);
-    let scene = Scene::new(&device, &queue, snow.params());
+    let scene = Scene::new(&device);
     let draw = |params: &Params, copies: &[(Buffer, usize, usize)]| {
         assert!(target.present(|texture| scene.render(&queue, texture, params, copies)));
         let end = queue.commandBuffer().unwrap();
@@ -57,8 +57,8 @@ fn resuming_keeps_old_tracks_and_replays_only_the_scoop_and_window_copy() {
     snow.set_plow(None, false);
     snow.set_visit(None);
     snow.set_objects(std::iter::empty(), None);
-    assert!(!scene.resume(&queue, || false, || copies.clone()));
-    assert!(scene.resume(&queue, || true, || copies));
+    assert!(!scene.resume(&queue, snow.params(), || false, || copies.clone()));
+    assert!(scene.resume(&queue, snow.params(), || true, || copies));
     let after = draw(snow.step(&windows, &[]), &[]);
 
     assert!(scene.scooped() > 0);
