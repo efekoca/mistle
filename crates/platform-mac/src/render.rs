@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use dispatch2::DispatchQueue;
 use effects_core::objects::{Desk, PlacementError};
 use effects_core::screens::{Slot, Snapshot};
 use effects_core::visit::{Greeting, Visit};
+use effects_core::weather::{self, RestingWind};
 use effects_core::{DENSITIES, FlakeMode, FlakeSize, ObjectLayer, Rect, WINDS, Window};
 use effects_render::Snow;
 use effects_render::piles::Ledger;
@@ -26,7 +27,7 @@ use objc2_foundation::{NSObject, NSRunLoop, NSRunLoopCommonModes};
 use objc2_metal::MTLCommandQueue;
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange};
 
-use crate::control::{CLEAN, DENSITY, WIND};
+use crate::control::{CLEAN, DENSITY, RESTING_WIND, WIND};
 use crate::hit::Area;
 use crate::overlay::Target;
 use crate::snow::{Buffer, Scene};
@@ -35,6 +36,38 @@ use crate::windows::Windows;
 
 pub(crate) static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 pub(crate) static POWER_SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+pub(crate) const FULL_WIND: u32 = 1.0_f32.to_bits();
+
+static RESTING: Mutex<RestingWind> = Mutex::new(RestingWind::new());
+static SHARE: AtomicU32 = AtomicU32::new(FULL_WIND);
+/// `CACurrentMediaTime` of the next refresh of `SHARE`, as `f64` bits.
+static SHARE_DUE: AtomicU64 = AtomicU64::new(0);
+
+/// The resting share of the chosen wind. Whichever screen first finds it due refreshes it, about
+/// twice a minute; the curve is far slower than that.
+fn wind_share(now: f64) -> u32 {
+    if !RESTING_WIND.load(Relaxed) {
+        return FULL_WIND;
+    }
+    let due = SHARE_DUE.load(Relaxed);
+    if now >= f64::from_bits(due)
+        && SHARE_DUE
+            .compare_exchange(due, (now + 30.0).to_bits(), Relaxed, Relaxed)
+            .is_ok()
+    {
+        let share = RESTING.lock().unwrap().update(now, local_minutes());
+        SHARE.store((share as f32).to_bits(), Relaxed);
+    }
+    SHARE.load(Relaxed)
+}
+
+/// Local wall-clock minutes since the epoch.
+fn local_minutes() -> f64 {
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
+    unsafe { libc::localtime_r(&now, &mut tm) };
+    (now + tm.tm_gmtoff) as f64 / 60.0
+}
 
 pub(crate) struct ScreenRender {
     pub queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -49,9 +82,10 @@ pub(crate) struct ScreenRender {
     pub key: String,
     /// The hit region under the pointer as last told to the main thread, and when.
     pub hover: Cell<Option<(Area, f64)>>,
-    /// Indices into `DENSITIES` and `WINDS` that `snow` uses.
+    /// Index into `DENSITIES` that `snow` uses.
     pub density: Cell<usize>,
-    pub wind: Cell<usize>,
+    /// Index into `WINDS` and the resting share of it (`f32` bits) that `snow` uses.
+    pub wind: Cell<(usize, u32)>,
     pub reduce_motion: Cell<bool>,
     pub power_scale: Cell<f32>,
     pub windows: Windows,
@@ -104,9 +138,10 @@ impl Ticker {
         if s.density.replace(density) != density {
             s.snow.borrow_mut().set_density(DENSITIES[density].1);
         }
-        let wind = WIND.load(Relaxed);
+        let wind = (WIND.load(Relaxed), wind_share(vsync));
         if s.wind.replace(wind) != wind {
-            s.snow.borrow_mut().set_wind(WINDS[wind].1);
+            let rested = weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1));
+            s.snow.borrow_mut().set_wind(rested);
         }
         s.snow.borrow_mut().set_clean_windows(CLEAN.load(Relaxed));
         let reduce = REDUCE_MOTION.load(Relaxed);

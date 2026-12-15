@@ -318,7 +318,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             plow: RefCell::default(),
             visit: RefCell::default(),
             density: Cell::new(density),
-            wind: Cell::new(wind),
+            wind: Cell::new((wind, render::FULL_WIND)),
             reduce_motion: Cell::new(false),
             power_scale: Cell::new(power_scale),
             windows: rig.windows.clone(),

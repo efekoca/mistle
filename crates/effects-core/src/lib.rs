@@ -10,6 +10,7 @@ pub mod tree;
 pub mod visit;
 pub mod visitor;
 pub mod wallpaper;
+pub mod weather;
 
 /// A rectangle in points, origin top-left, y down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

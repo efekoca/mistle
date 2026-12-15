@@ -62,7 +62,7 @@ impl Stage {
             pausing: Arc::default(),
             hover: Cell::default(),
             density: Cell::new(0),
-            wind: Cell::new(0),
+            wind: Cell::new((0, crate::render::FULL_WIND)),
             reduce_motion: Cell::new(false),
             power_scale: Cell::new(0.),
             phase: 0.,

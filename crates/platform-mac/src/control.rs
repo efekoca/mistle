@@ -27,6 +27,8 @@ pub(crate) static WIND: AtomicUsize = AtomicUsize::new(DEFAULT_WIND);
 pub(crate) static FPS: AtomicU32 = AtomicU32::new(DEFAULT_FPS);
 pub(crate) static CLEAN: AtomicBool = AtomicBool::new(false);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
+/// The saved profile never picked a wind, so the default breeze rests over the day.
+pub(crate) static RESTING_WIND: AtomicBool = AtomicBool::new(false);
 
 /// How often, and how many times, to look whether Accessibility was granted after asking.
 const TRUST_CHECK: Duration = Duration::from_secs(2);
@@ -386,14 +388,23 @@ fn save(edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
     .unwrap_or(Ok(()))
 }
 
+/// Only a saved profile that never picked a wind rests it; a measurement or a preview keeps the
+/// wind it was given.
+fn rests(saving: bool, settings: &Settings, preview: Option<usize>) -> bool {
+    saving && settings.wind.is_none() && preview.is_none()
+}
+
 /// Puts the settings, or a preview, on screen and in the menu.
 fn show() {
-    let Some((settings, preview)) = with(|c| (c.settings.clone(), c.preview)) else {
+    let Some((settings, preview, saving)) =
+        with(|c| (c.settings.clone(), c.preview, c.path.is_some()))
+    else {
         return;
     };
     let (_, density, wind) = preview.unwrap_or_default();
     DENSITY.store(density.unwrap_or(settings.density()), Relaxed);
     WIND.store(wind.unwrap_or(settings.wind()), Relaxed);
+    RESTING_WIND.store(rests(saving, &settings, wind), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     crate::hit::set_objects(
@@ -656,6 +667,16 @@ mod tests {
             });
             assert!(animated_wallpaper().is_none());
         }
+    }
+
+    #[test]
+    fn only_an_untouched_saved_wind_rests() {
+        let mut s = Settings::default();
+        assert!(rests(true, &s, None));
+        assert!(!rests(false, &s, None));
+        assert!(!rests(true, &s, Some(1)));
+        s.set_wind(1);
+        assert!(!rests(true, &s, None));
     }
 
     #[test]
