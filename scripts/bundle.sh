@@ -49,7 +49,7 @@ for bundle in "$app" "$helper"; do
     cp "$work/Assets.car" "assets/art/brand/icons/$season/AppIcon.icns" "$bundle/Contents/Resources/"
 done
 swift scripts/bundle-wallpapers.swift assets/art/wallpapers/winter "$app"
-cp assets/art/Tree.png "$helper/Contents/Resources/Tree.png"
+cp assets/art/Tree.png assets/art/Snowman.png assets/art/flakes.svg assets/art/flakes.json "$helper/Contents/Resources/"
 
 # Copy the exact Metal library embedded in the agent. Other Cargo profiles can
 # leave older builds in the same directory, so use this build's reported OUT_DIR.

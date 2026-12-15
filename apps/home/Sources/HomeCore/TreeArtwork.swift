@@ -1,6 +1,23 @@
 import ImageIO
 import SwiftUI
 
+enum HomeArtwork {
+    static func url(_ name: String, in bundle: Bundle = .main) -> URL? {
+        if let url = bundle.url(forResource: name, withExtension: nil) { return url }
+        guard bundle.bundleURL.pathExtension.lowercased() != "app" else { return nil }
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../assets/art/\(name)").standardized
+    }
+
+    static func atlas(_ name: String, width: Int, height: Int) -> CGImage? {
+        guard let url = url(name), let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width == width, image.height == height,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+        return image
+    }
+}
+
 /// Coordinates in the original 130 × 200 tree, measured from the top left.
 enum TreeArtwork {
     static let slots: [(CGFloat, CGFloat)] = [
@@ -16,17 +33,7 @@ enum TreeArtwork {
         (39.5, 141, 3), (52, 147.5, 4), (64, 151.5, 0), (77, 154, 2), (97, 154, 1),
     ]
 
-    static let atlas: CGImage? = {
-        var url = Bundle.main.url(forResource: "Tree", withExtension: "png")
-        if url == nil, Bundle.main.bundleURL.pathExtension != "app" {
-            url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-                .appendingPathComponent("../../../../assets/art/Tree.png").standardized
-        }
-        guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              image.width == 1200, image.height == 732 else { return nil }
-        return image
-    }()
+    static let atlas = HomeArtwork.atlas("Tree.png", width: 1200, height: 732)
 
     private static func crop(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> CGImage? {
         atlas?.cropping(to: CGRect(x: x * 3, y: y * 3, width: w * 3, height: h * 3))
@@ -49,6 +56,23 @@ enum TreeArtwork {
         crop(230 + 16 * (i % 7), 204 + 10 * (i / 7), 14, 8)
     }
     static let lights = (0..<5).map { crop(1 + 18 * $0, 225, 16, 16) }
+
+    static func draw(_ tree: TreeDesign, using draw: (CGImage?, CGFloat, CGFloat) throws -> Void) rethrows {
+        try draw(tree.snow ? snowyBase : base, 0, 0)
+        guard !tree.plain else { return }
+        try draw(gifts, 0, 160)
+        if tree.lights != .off {
+            try draw(wire, 0, 0)
+            for (x, y, color) in bulbs {
+                try draw(lights[tree.lights == .warm ? 0 : color], x, y)
+            }
+        }
+        for (i, (id, (x, y))) in zip(tree.ornaments, slots).enumerated() where id != 0 {
+            try draw(ornament(id, at: i), x - 7, y - 10)
+            try draw(foregroundBranches[i], x - 7, y - 10)
+        }
+        if tree.star { try draw(star, 54, -19) }
+    }
 }
 
 struct TreePicture: View {
@@ -59,24 +83,10 @@ struct TreePicture: View {
         Canvas { context, _ in
             context.scaleBy(x: scale, y: scale)
             context.translateBy(x: 0, y: 19)
-            func draw(_ image: CGImage?, _ x: CGFloat = 0, _ y: CGFloat = 0) {
+            TreeArtwork.draw(tree) { image, x, y in
                 guard let image else { return }
                 context.draw(Image(decorative: image, scale: 3), at: CGPoint(x: x, y: y), anchor: .topLeading)
             }
-            draw(tree.snow ? TreeArtwork.snowyBase : TreeArtwork.base)
-            guard !tree.plain else { return }
-            draw(TreeArtwork.gifts, 0, 160)
-            if tree.lights != .off {
-                draw(TreeArtwork.wire)
-                for (x, y, color) in TreeArtwork.bulbs {
-                    draw(TreeArtwork.lights[tree.lights == .warm ? 0 : color], x, y)
-                }
-            }
-            for (i, (id, (x, y))) in zip(tree.ornaments, TreeArtwork.slots).enumerated() where id != 0 {
-                draw(TreeArtwork.ornament(id, at: i), x - 7, y - 10)
-                draw(TreeArtwork.foregroundBranches[i], x - 7, y - 10)
-            }
-            if tree.star { draw(TreeArtwork.star, 54, -19) }
         }
         .frame(width: 130 * scale, height: 219 * scale)
         .accessibilityHidden(true)
