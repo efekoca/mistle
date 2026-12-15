@@ -29,6 +29,8 @@ pub enum Command {
     SetWind {
         name: String,
     },
+    /// Forgets the chosen wind, so the default breeze rests over the day again.
+    RestWind,
     SetFps {
         fps: u32,
     },
@@ -323,6 +325,7 @@ impl Settings {
         match command {
             Command::SetDensity { name } => self.density = Some(name.clone()),
             Command::SetWind { name } => self.wind = Some(name.clone()),
+            Command::RestWind => self.wind = None,
             Command::SetFps { fps } => self.set_fps(*fps),
             Command::SetPaused { paused } => self.paused = *paused,
             Command::SetDockSupport { on } => self.dock_support = *on,
@@ -403,6 +406,7 @@ mod tests {
             "refresh",
             "set_density",
             "set_wind",
+            "rest_wind",
             "set_fps",
             "set_paused",
             "set_dock_support",
@@ -736,6 +740,20 @@ mod tests {
             );
             assert_eq!(s, before);
         }
+    }
+
+    #[test]
+    fn resting_the_wind_forgets_the_choice() {
+        let mut settings = Settings::default();
+        settings
+            .apply(&Command::SetWind {
+                name: "Calm".into(),
+            })
+            .unwrap();
+        assert_eq!(settings.wind.as_deref(), Some("Calm"));
+        settings.apply(&Command::RestWind).unwrap();
+        assert_eq!(settings.wind, None);
+        assert_eq!(WINDS[settings.wind()].0, "Breeze");
     }
 
     #[test]

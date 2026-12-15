@@ -3,6 +3,7 @@
 {"type":"refresh"}
 {"type":"set_density","name":"Heavy"}
 {"type":"set_wind","name":"Blizzard"}
+{"type":"rest_wind"}
 {"type":"set_fps","fps":60}
 {"type":"set_paused","paused":true}
 {"type":"set_dock_support","on":true}

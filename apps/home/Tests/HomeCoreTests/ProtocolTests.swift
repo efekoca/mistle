@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 36, "one example of each kind")
+        XCTAssertEqual(kinds.count, 37, "one example of each kind")
     }
 
     func testTheExampleStateIsThisVersion() throws {

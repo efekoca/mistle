@@ -135,6 +135,7 @@ struct Note: View {
 
 struct SnowSection: View {
     static let restingWindNote = "The breeze rises and settles through the day. Choose a wind, or keep this one steady."
+    static let steadyWindNote = "Your wind stays the same all day."
 
     let state: AgentState
     let send: (Command) -> Void
@@ -184,6 +185,14 @@ struct SnowSection: View {
                         Button("Keep Steady") { send(.setWind(state.wind)) }
                             .controlSize(.small)
                             .accessibilityHint("Keeps the \(state.wind) wind at full strength all day.")
+                    }
+                } else if state.windResting == false && !state.previewing {
+                    HStack(alignment: .firstTextBaseline) {
+                        Note(Self.steadyWindNote)
+                        Spacer(minLength: 8)
+                        Button("Let It Rest") { send(.restWind) }
+                            .controlSize(.small)
+                            .accessibilityHint("Returns to a breeze that rises and settles through the day.")
                     }
                 }
             }
