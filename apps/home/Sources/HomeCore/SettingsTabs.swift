@@ -9,7 +9,7 @@ enum SettingsTab: String, CaseIterable {
     static func available(in state: AgentState) -> [Self] {
         allCases.filter {
             $0 != .objects || state.objectLayer != nil || state.snowmanStyle != nil || state.tree != nil
-                || SnowplowControls(state) != nil || VisitorControls(state) != nil
+                || state.memory != nil || SnowplowControls(state) != nil || VisitorControls(state) != nil
         }
     }
 
@@ -90,6 +90,9 @@ struct SettingsTabs: View {
             WindowsSection(state: state, send: send)
             DockSection(state: state, send: send)
         case .objects:
+            if let memory = state.memory {
+                MemorySection(memory: memory, send: send)
+            }
             if let layer = state.objectLayer {
                 ObjectLayerSection(layer: layer, send: send)
             }

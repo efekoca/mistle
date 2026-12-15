@@ -174,6 +174,8 @@ struct Flight {
     vel: [f64; 2],
     /// Set on pointer release, even for a drop from rest.
     released: bool,
+    /// A dragged head returned to its own base is still the same snowman.
+    dragged_from: Option<u64>,
 }
 
 impl Flight {
@@ -263,6 +265,7 @@ impl Object {
 enum Hold {
     Balls {
         id: u64,
+        source: u64,
         /// From the pointer to the bottom ball's centre.
         offset: [f64; 2],
         /// The pointer's recent readings: when, and where.
@@ -328,6 +331,7 @@ pub struct Desk {
     roller: Option<u64>,
     /// Something changed that is kept and has come to rest since `saved` was last taken.
     unsaved: bool,
+    new_snowman: bool,
     /// Recheck resting objects when the Dock moves, including the first frame after loading.
     last_dock: Option<Rect>,
     reduced_motion: bool,
@@ -348,6 +352,7 @@ impl Desk {
             dock_scoop: None,
             roller: None,
             unsaved: false,
+            new_snowman: false,
             last_dock: None,
             reduced_motion: false,
         };
@@ -589,6 +594,7 @@ impl Desk {
     pub fn clear(&mut self) {
         self.unsaved |= !self.objects.is_empty();
         self.objects.clear();
+        self.new_snowman = false;
         self.before_drag = None;
         if matches!(self.hold, Some(Hold::Balls { .. })) {
             self.hold = None;
@@ -697,6 +703,7 @@ impl Desk {
             self.before_drag = Some(self.saved());
         }
         let mut object = self.objects.remove(i);
+        let source = object.id;
         let rest = Object {
             id: object.id,
             balls: object.balls.drain(..j).collect(),
@@ -714,6 +721,7 @@ impl Desk {
         }
         let b = object.bottom();
         self.hold = Some(Hold::Balls {
+            source,
             id: object.id,
             offset: [b.x - at[0], b.y - at[1]],
             trail: VecDeque::from([(seen, at)]),
@@ -726,7 +734,9 @@ impl Desk {
     /// to the floor rolls, picking up the snow it passes.
     pub fn drag(&mut self, at: [f64; 2], seen: f64) {
         let (id, offset, trail) = match &mut self.hold {
-            Some(Hold::Balls { id, offset, trail }) => (*id, *offset, trail),
+            Some(Hold::Balls {
+                id, offset, trail, ..
+            }) => (*id, *offset, trail),
             Some(Hold::Tree(drag)) => return drag.move_to(at),
             None => return,
         };
@@ -777,8 +787,18 @@ impl Desk {
 
     /// Only balls fly on at the pointer's speed when released.
     pub fn release(&mut self, seen: f64) {
-        let (id, trail) = match self.hold.take() {
-            Some(Hold::Balls { id, trail, .. }) => (id, trail),
+        self.finish_drag(seen, true);
+    }
+
+    pub fn cancel_drag(&mut self, seen: f64) {
+        self.finish_drag(seen, false);
+    }
+
+    fn finish_drag(&mut self, seen: f64, user: bool) {
+        let (id, trail, source) = match self.hold.take() {
+            Some(Hold::Balls {
+                id, trail, source, ..
+            }) => (id, trail, source),
             Some(Hold::Tree(drag)) => return self.release_tree(drag),
             None => return,
         };
@@ -804,8 +824,14 @@ impl Desk {
             object.flight = Some(Flight {
                 vel: if grounded { [0.0; 2] } else { vel },
                 released: true,
+                dragged_from: (user && trail.len() > 1).then_some(source),
             });
         }
+    }
+
+    /// Consume only when the desktop reports a settled change.
+    pub fn take_new_snowman(&mut self) -> bool {
+        std::mem::take(&mut self.new_snowman)
     }
 
     /// The ball may already have been released or landed by the time the GPU sees its path.
@@ -975,6 +1001,9 @@ impl Desk {
                     .impact(normal_speed * transfer);
                 self.transfer_scoops(object.id, 0, lower.id, lower.balls.len());
                 lower.balls.extend(object.balls);
+                if lower.balls.len() == 2 && flight.dragged_from.is_some_and(|id| id != lower.id) {
+                    self.new_snowman = true;
+                }
                 lower.stack();
                 self.objects.push(lower);
                 return true;
@@ -1533,6 +1562,7 @@ mod tests {
                 "{fps} fps"
             );
             assert_eq!(desk.balls().next().unwrap().y, 412.0);
+            assert!(desk.take_new_snowman());
         }
     }
 
@@ -1688,6 +1718,40 @@ mod tests {
         assert_eq!(balls[1].x, 200.0);
         assert!(balls[1].seam_below(balls[0]).is_some());
         assert!((420.0..426.0).contains(&balls[1].y));
+    }
+
+    #[test]
+    fn only_a_new_pair_after_a_user_drop_reports_a_memory() {
+        let mut desk = dropped_on_big(20.0);
+        assert!(desk.take_new_snowman());
+        assert!(!desk.take_new_snowman());
+        let mut desk = Desk::new(800., 500., &desk.saved());
+        desk.step(DT);
+        assert!(!desk.take_new_snowman());
+        for y in [470., 422.] {
+            assert!(desk.grab([200., y], 0.));
+            desk.drag([200., 300.], 0.1);
+            desk.release(0.5);
+            assert!(settle(&mut desk));
+            assert_eq!(desk.snowman_heads(), 0b10);
+            assert!(!desk.take_new_snowman());
+        }
+        desk.add(500.);
+        assert!(desk.grab([500., 492.], 0.));
+        desk.drag([200., 280.], 0.1);
+        desk.release(0.5);
+        assert!(settle(&mut desk));
+        assert_eq!(desk.snowman_heads(), 0b100);
+        assert!(!desk.take_new_snowman());
+        desk.clear();
+        desk.add(200.);
+        desk.add(500.);
+        assert!(desk.grab([500., 492.], 0.));
+        desk.drag([200., 280.], 0.1);
+        desk.cancel_drag(0.5);
+        assert!(settle(&mut desk));
+        assert_eq!(desk.snowman_heads(), 0b10);
+        assert!(!desk.take_new_snowman());
     }
 
     #[test]

@@ -80,7 +80,7 @@ pub(crate) fn desk<T>(
 }
 
 /// Each write flushes the disk, so keep it off the main thread and in order.
-static WRITES: LazyLock<DispatchRetained<DispatchQueue>> =
+pub(crate) static WRITES: LazyLock<DispatchRetained<DispatchQueue>> =
     LazyLock::new(|| DispatchQueue::new("app.getmistle.mistle.objects", None));
 
 /// Writes every screen's objects.
@@ -283,7 +283,7 @@ pub(crate) fn stopped(key: &str) {
             desk(
                 key,
                 [target.screen.width, target.screen.height],
-                |d, _, _, _| d.release(CACurrentMediaTime()),
+                |d, _, _, _| d.cancel_drag(CACurrentMediaTime()),
             );
             hit.pressed = false;
         }

@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -59,15 +59,21 @@ fn wind_share(now: f64) -> u32 {
             .compare_exchange(due, (now + 30.0).to_bits(), Relaxed, Relaxed)
             .is_ok()
     {
-        let share = RESTING.lock().unwrap().update(now, local_minutes());
+        let share = RESTING
+            .lock()
+            .unwrap()
+            .update(now, local_minutes(SystemTime::now()));
         SHARE.store((share as f32).to_bits(), Relaxed);
     }
     SHARE.load(Relaxed)
 }
 
 /// Local wall-clock minutes since the epoch.
-fn local_minutes() -> f64 {
-    let now = unsafe { libc::time(std::ptr::null_mut()) };
+pub(crate) fn local_minutes(time: SystemTime) -> f64 {
+    let now = time
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as libc::time_t;
     let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
     unsafe { libc::localtime_r(&now, &mut tm) };
     (now + tm.tm_gmtoff) as f64 / 60.0
@@ -227,18 +233,27 @@ impl Ticker {
                 }
                 apply_plow(&s.scene, &mut snow, pass);
             }
-            let (holding, under, settled, tree, base, tree_scale) =
+            let (holding, under, tree, base, tree_scale) =
                 crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
                     desk.set_reduce_motion(reduce);
                     desk.gain(effects_render::scooped_area(s.scene.scooped()));
-                    let settled = desk.step_on_desktop(dt, dock, object_windows(layer, windows));
+                    if desk.step_on_desktop(dt, dock, object_windows(layer, windows)) {
+                        let formed = desk.take_new_snowman().then(SystemTime::now);
+                        DispatchQueue::main().exec_async(move || {
+                            crate::hit::save();
+                            if let Some(at) = formed {
+                                let drift =
+                                    weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1)).drift;
+                                crate::control::offer_memory(at, style, density, drift);
+                            }
+                        });
+                    }
                     submit_objects(&mut snow, desk, layer);
                     s.scene.set_snowmen(desk.snowman_heads(), style);
                     let under = pointer.and_then(|at| object_area(desk, at, windows, dock, layer));
                     (
                         desk.holding(),
                         under,
-                        settled,
                         tree,
                         desk.tree_base(),
                         desk.tree_scale(),
@@ -250,9 +265,6 @@ impl Ticker {
                 Some(_) if holding => snow.hide_pointer(),
                 Some(at) => snow.set_pointer(now, at),
                 None => {}
-            }
-            if settled {
-                DispatchQueue::main().exec_async(crate::hit::save);
             }
             snow.track(trail.make_contiguous());
             snow.step(windows, held);

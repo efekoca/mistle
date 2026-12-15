@@ -6,12 +6,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use crate::render::Event as DesktopEvent;
 use dispatch2::{DispatchQueue, DispatchTime};
 use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
+use effects_core::memory::Memories;
 use effects_core::wallpaper::MotionScene;
 use effects_core::{
     DEFAULT_DENSITY, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS,
@@ -42,6 +44,9 @@ struct Control {
     /// Excludes command-line overrides and retains unsaved changes for the next write.
     saved: Result<Settings, String>,
     settings_error: Option<String>,
+    memories: Option<Arc<Mutex<Memories>>>,
+    memory: Option<ipc::Memory>,
+    memory_error: Option<String>,
     library: Rc<crate::wallpaper::Library>,
     wallpaper_blocker: Option<String>,
     wallpaper_changing: bool,
@@ -88,6 +93,15 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
         .map_err(|e| {
             format!("Couldn't read your settings. Check the file and restart Mistle to save changes. {e}")
         });
+    let memories = path
+        .as_ref()
+        .map(|p| Memories::recover(&p.with_file_name("memory.json")))
+        .transpose();
+    let memory_error = memories
+        .as_ref()
+        .err()
+        .map(|e| format!("Couldn’t read your memory. Check memory.json and restart Mistle. {e}"));
+    let memories = memories.ok().flatten();
     crate::render::hesper::install(path.as_deref(), settings.hesper_auto());
     FPS.store(settings.fps(), Relaxed);
     CONTROL.with(|c| {
@@ -95,6 +109,9 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             settings,
             path,
             settings_error: saved.as_ref().err().cloned(),
+            memory: memories.as_ref().and_then(Memories::visible).cloned(),
+            memories: memories.map(|cards| Arc::new(Mutex::new(cards))),
+            memory_error,
             saved,
             library: Rc::new(crate::wallpaper::Library::bundled()),
             wallpaper_blocker: None,
@@ -149,11 +166,25 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             crate::hit::add_snowball(mtm);
             return Ok(());
         }
-        Command::StackSnowballs
-        | Command::SeparateSnowman
-        | Command::RemoveSnowballs { .. }
-        | Command::KeepMemory
-        | Command::ForgetMemory => return Err("This version of Mistle can’t do that yet.".into()),
+        Command::StackSnowballs | Command::SeparateSnowman | Command::RemoveSnowballs { .. } => {
+            return Err("This version of Mistle can’t do that yet.".into());
+        }
+        Command::KeepMemory | Command::ForgetMemory => {
+            let shown = with(|c| c.memory.clone())
+                .flatten()
+                .ok_or("There’s no memory to edit.")?;
+            return edit_memory(move |cards| {
+                // A second click on a disappearing offer must not discard the kept card below.
+                if cards.visible() != Some(&shown) {
+                    return false;
+                }
+                if command == Command::KeepMemory {
+                    cards.keep()
+                } else {
+                    cards.forget()
+                }
+            });
+        }
         _ => {}
     }
     if matches!(command, Command::RunSnowplow | Command::InviteHesper) {
@@ -232,6 +263,52 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     show();
     publish();
     result
+}
+
+pub(crate) fn offer_memory(
+    now: SystemTime,
+    style: effects_core::SnowmanStyle,
+    density: usize,
+    drift: f32,
+) {
+    let minutes = crate::render::local_minutes(now).floor() as i64;
+    let _ = edit_memory(move |cards| cards.offer(minutes, style, density, drift));
+}
+
+/// Only the serial writer touches the full profile. AppKit shows its last committed card.
+fn edit_memory(edit: impl FnOnce(&mut Memories) -> bool + Send + 'static) -> Result<(), String> {
+    let (path, profile) = with(|c| {
+        Some((
+            c.path.as_ref()?.with_file_name("memory.json"),
+            c.memories.clone()?,
+        ))
+    })
+    .flatten()
+    .ok_or("Memories are unavailable.")?;
+    crate::hit::WRITES.exec_async(move || {
+        let mut cards = profile.lock().unwrap();
+        let mut next = cards.clone();
+        if !edit(&mut next) {
+            return;
+        }
+        let error = match next.save(&path) {
+            Ok(()) => {
+                *cards = next;
+                None
+            }
+            Err(e) => Some(format!("Couldn’t save your memory. {e}")),
+        };
+        let visible = cards.visible().cloned();
+        drop(cards);
+        DispatchQueue::main().exec_async(move || {
+            with(|c| {
+                c.memory = visible;
+                c.memory_error = error;
+            });
+            publish();
+        });
+    });
+    Ok(())
 }
 
 /// A failed wallpaper save must never be retried implicitly with an unrelated setting.
@@ -524,7 +601,10 @@ fn state(c: &Control) -> State {
         fps: s.fps(),
         paused: s.paused,
         status: c.status_line(),
-        settings_error: c.settings_error.clone(),
+        settings_error: match (&c.settings_error, &c.memory_error) {
+            (Some(settings), Some(memory)) => Some(format!("{settings}\n{memory}")),
+            (settings, memory) => settings.clone().or_else(|| memory.clone()),
+        },
         dock_support: if !crate::dock::supported() {
             DockSupport::Off
         } else if crate::ax::on() {
@@ -579,7 +659,7 @@ fn state(c: &Control) -> State {
         power_saving: c.power_saving,
         wind_resting: Some(RESTING_WIND.load(Relaxed)),
         snowballs: None,
-        memory: None,
+        memory: c.memory.clone(),
         objects_error: None,
     }
 }

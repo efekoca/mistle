@@ -2,6 +2,7 @@
 
 pub mod hesper_schedule;
 pub mod ipc;
+pub mod memory;
 pub mod objects;
 mod persistence;
 pub mod plow;

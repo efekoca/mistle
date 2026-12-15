@@ -1,0 +1,181 @@
+//! A single offered print can cover, but never implicitly replace, a kept one.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ipc::{Light, Memory};
+use crate::{DENSITIES, SnowmanStyle, WINDS, persistence};
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Memories {
+    offered: Option<Memory>,
+    kept: Option<Memory>,
+    /// The local day of the last offer. Recipes carry no date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offered_on: Option<i64>,
+}
+
+impl Memories {
+    pub fn recover(path: &Path) -> std::io::Result<Self> {
+        persistence::load(path, true)
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        persistence::save(path, self)
+    }
+
+    pub fn visible(&self) -> Option<&Memory> {
+        self.offered.as_ref().or(self.kept.as_ref())
+    }
+
+    /// Called only when two individual snowballs have just settled together, with local
+    /// wall-clock minutes since the epoch. A clock set back waits for a later day.
+    pub fn offer(&mut self, minutes: i64, style: SnowmanStyle, density: usize, drift: f32) -> bool {
+        let day = minutes.div_euclid(1440);
+        if self.offered_on.is_some_and(|last| last >= day) {
+            return false;
+        }
+        let wind = WINDS
+            .iter()
+            .min_by(|(_, a), (_, b)| (a.drift - drift).abs().total_cmp(&(b.drift - drift).abs()))
+            .unwrap();
+        self.offered = Some(Memory {
+            style,
+            balls: 2,
+            wind: wind.0.into(),
+            density: DENSITIES[density].0.into(),
+            light: match minutes.rem_euclid(1440) / 60 {
+                6..=10 => Light::Morning,
+                11..=16 => Light::Day,
+                17..=20 => Light::Evening,
+                _ => Light::Night,
+            },
+            kept: false,
+        });
+        self.offered_on = Some(day);
+        true
+    }
+
+    pub fn keep(&mut self) -> bool {
+        let Some(mut card) = self.offered.take() else {
+            return false;
+        };
+        card.kept = true;
+        self.kept = Some(card);
+        true
+    }
+
+    pub fn forget(&mut self) -> bool {
+        self.offered.take().or_else(|| self.kept.take()).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::weather;
+
+    fn offer(cards: &mut Memories, hour: i64) -> bool {
+        cards.offer(hour * 60, SnowmanStyle::Beanie, 2, WINDS[1].1.drift)
+    }
+
+    #[test]
+    fn local_light_and_the_nearest_felt_wind() {
+        use Light::*;
+        for (hour, light) in [
+            (5, Night),
+            (6, Morning),
+            (10, Morning),
+            (11, Day),
+            (16, Day),
+            (17, Evening),
+            (20, Evening),
+            (21, Night),
+        ] {
+            let mut cards = Memories::default();
+            assert!(offer(&mut cards, hour));
+            let card = cards.visible().unwrap();
+            assert_eq!(card.light, light);
+            assert_eq!(card.wind, "Breeze");
+            assert_eq!(card.density, "Moderate");
+            assert_eq!(card.style, SnowmanStyle::Beanie);
+            assert_eq!(card.balls, 2);
+            assert!(!card.kept);
+        }
+        let mut cards = Memories::default();
+        let drift = weather::rested(WINDS[1].1, weather::share(0.) as f32).drift;
+        assert!(cards.offer(0, SnowmanStyle::Plain, 0, drift));
+        assert_eq!(cards.visible().unwrap().wind, "Calm");
+    }
+
+    #[test]
+    fn one_per_local_day_even_after_forgetting_or_clock_rollback() {
+        let mut cards = Memories::default();
+        assert!(!cards.keep());
+        assert!(!cards.forget());
+        assert!(offer(&mut cards, 23));
+        assert!(cards.keep());
+        assert!(!cards.keep());
+        assert!(offer(&mut cards, 24 + 8));
+        assert!(!offer(&mut cards, 24 + 18));
+        assert_eq!(cards.visible().unwrap().light, Light::Morning);
+        assert!(offer(&mut cards, 48 + 12));
+        assert_eq!(cards.visible().unwrap().light, Light::Day);
+        assert!(cards.forget());
+        assert!(cards.visible().unwrap().kept);
+        assert_eq!(cards.visible().unwrap().light, Light::Night);
+        assert!(!offer(&mut cards, 24));
+        assert!(!offer(&mut cards, 48 + 17));
+        assert!(offer(&mut cards, 72 + 18));
+        assert!(cards.keep());
+        assert_eq!(cards.visible().unwrap().light, Light::Evening);
+        assert!(cards.forget());
+        assert!(cards.visible().is_none());
+    }
+
+    #[test]
+    fn local_midnight_reopens_the_offer_even_within_one_utc_day() {
+        let mut cards = Memories::default();
+        let mut at = |utc: i64| cards.offer(utc + 180, SnowmanStyle::Plain, 0, WINDS[2].1.drift);
+        assert!(at(20 * 60 + 59));
+        assert!(at(21 * 60));
+        assert!(!at(24 * 60));
+        assert_eq!(cards.visible().unwrap().light, Light::Night);
+    }
+
+    #[test]
+    fn recovery_preserves_the_daily_limit_and_cannot_resurrect_a_forgotten_card() {
+        let dir = std::env::temp_dir().join(format!("mistle-memory-{}", std::process::id()));
+        let path = dir.join("memory.json");
+        let mut cards = Memories::recover(&path).unwrap();
+        assert!(offer(&mut cards, 23));
+        assert!(cards.keep());
+        assert!(offer(&mut cards, 32));
+        cards.save(&path).unwrap();
+        let mut cards = Memories::recover(&path).unwrap();
+        assert!(!cards.visible().unwrap().kept);
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), 4);
+        assert_eq!(json["offered_on"], 1);
+        assert_eq!(json["offered"].as_object().unwrap().len(), 6);
+        assert!(cards.forget());
+        std::fs::create_dir(path.with_extension("partial")).unwrap();
+        assert!(cards.save(&path).is_err());
+        assert!(!Memories::recover(&path).unwrap().visible().unwrap().kept);
+        std::fs::remove_dir(path.with_extension("partial")).unwrap();
+        cards.save(&path).unwrap();
+        std::fs::write(&path, "{").unwrap();
+        let mut cards = Memories::recover(&path).unwrap();
+        assert!(cards.visible().unwrap().kept);
+        assert!(cards.forget());
+        cards.save(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let mut cards = Memories::recover(&path).unwrap();
+        assert!(cards.visible().is_none());
+        assert!(!offer(&mut cards, 47));
+        assert!(offer(&mut cards, 48));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

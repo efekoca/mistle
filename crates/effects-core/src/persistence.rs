@@ -12,6 +12,13 @@ const SCHEMA: u32 = 1;
 
 pub(super) trait Profile: Serialize + DeserializeOwned + Default {
     const REQUIRED: &'static str;
+    /// Restoring an older backup must never undo a deliberate removal.
+    const MIRRORED: bool = false;
+}
+
+impl Profile for crate::memory::Memories {
+    const REQUIRED: &'static str = "offered";
+    const MIRRORED: bool = true;
 }
 
 impl Profile for crate::Settings {
@@ -132,7 +139,8 @@ pub(super) fn save<T: Profile>(path: &Path, value: &T) -> io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     // Seed the first snapshot too. Never rotate an unreadable primary into the backup.
-    replace(&backup, current.as_ref().map_or(&bytes, |(_, old)| old))?;
+    let previous = current.as_ref().filter(|_| !T::MIRRORED);
+    replace(&backup, previous.map_or(&bytes, |(_, old)| old))?;
     replace(path, &bytes)
 }
 
