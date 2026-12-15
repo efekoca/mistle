@@ -5,30 +5,114 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
+public struct AppVersion: Equatable, Sendable {
+    public static let fallback = AppVersion(version: "0.0.0", build: "dev")
+
+    public let version: String
+    public let build: String
+
+    public init(version: String, build: String) {
+        self.version = version
+        self.build = build
+    }
+
+    public static func from(info: [String: Any]?) -> AppVersion {
+        let rawVersion = (info?["CFBundleShortVersionString"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawBuild = (info?["CFBundleVersion"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let version = rawVersion.flatMap { $0.isEmpty ? nil : $0 } ?? fallback.version
+        let build = rawBuild.flatMap { $0.isEmpty ? nil : $0 } ?? fallback.build
+        return AppVersion(version: version, build: build)
+    }
+
+    public static func from(bundle: Bundle = .main) -> AppVersion {
+        // Avoid picking up Xcode or xctest metadata when running outside the app bundle.
+        guard bundle.bundleURL.pathExtension == "app",
+              bundle.bundleIdentifier?.hasPrefix("app.getmistle.mistle") == true
+        else { return fallback }
+        return from(info: bundle.infoDictionary)
+    }
+
+    public static var current: AppVersion { from() }
+
+    public var displayString: String { "\(version) (\(build))" }
+}
+
+enum DisplayAvailability {
+    static func unavailableReason(in state: AgentState) -> String {
+        let base = state.status.components(separatedBy: " · ").first ?? state.status
+        if (!state.screens.isEmpty && state.screens.allSatisfy { !$0.on })
+            || base == "Off on every screen"
+        {
+            return "Turn on a display in Snow."
+        }
+        switch base {
+        case "Paused for game":
+            return "Paused while a game is active."
+        case "Paused for thermal limit":
+            return "Paused while this Mac cools down."
+        case "Paused for full screen":
+            return "Paused while an app is in full screen."
+        case "Paused for Mission Control":
+            return "Paused during Mission Control."
+        case "Starting":
+            return "Waiting for displays to start."
+        case "Paused":
+            return "Effects are paused on every display."
+        default:
+            return "Waiting for snow on an active display."
+        }
+    }
+}
+
 public struct SettingsView: View {
     let agent: Agent
+    let showTour: Bool
+    let version: AppVersion
+    let finishTour: () -> Void
     let openTour: () -> Void
 
     @State private var selection: SettingsTab = .snow
+    @State private var tourGeneration = 0
 
-    public init(agent: Agent, openTour: @escaping () -> Void) {
+    public init(
+        agent: Agent,
+        showTour: Bool = false,
+        version: AppVersion = .current,
+        finishTour: @escaping () -> Void = {},
+        openTour: @escaping () -> Void = {}
+    ) {
         self.agent = agent
+        self.showTour = showTour
+        self.version = version
+        self.finishTour = finishTour
         self.openTour = openTour
     }
 
     public var body: some View {
         Group {
             if let state = agent.state {
-                SettingsTabs(state: state, problem: agent.problem, selection: $selection,
-                             send: agent.send, openTour: openTour)
-            } else if let version = agent.incompatibleVersion {
-                ContentUnavailableView {
-                    Label("Mistle Version Mismatch", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text("The running agent uses protocol v\(version). Home needs v\(protocolVersion). Quit Mistle from the menu bar and reopen it from the same app bundle as Home.")
-                }
+                SettingsTabs(
+                    state: state,
+                    problem: agent.problem,
+                    selection: $selection,
+                    showTour: showTour,
+                    tourGeneration: tourGeneration,
+                    version: version,
+                    send: agent.send,
+                    finishTour: finishTour,
+                    openTour: {
+                        tourGeneration += 1
+                        openTour()
+                    }
+                )
+            } else if let incompatible = agent.incompatibleVersion {
+                VersionMismatch(agentVersion: incompatible)
+            } else if agent.connectionState == .connecting {
+                Connecting()
             } else {
-                NotRunning()
+                NotRunning(retry: agent.canRetry ? { agent.retry() } : nil)
             }
         }
         .frame(width: 460)
@@ -55,6 +139,9 @@ struct SnowSection: View {
 
     private var note: String? {
         var parts: [String] = []
+        if state.paused {
+            parts.append("Snow and desktop objects are hidden while paused. Your wallpaper stays as set.")
+        }
         if state.fps == 60 {
             parts.append("60 fps uses more battery.")
         }
@@ -68,9 +155,9 @@ struct SnowSection: View {
         Section {
             LabeledContent("Status", value: state.status)
             Toggle(
-                "Snow Falls",
+                "Enable Effects",
                 isOn: Binding(get: { !state.paused }, set: { send(.setPaused(!$0)) }))
-            .accessibilityHint("Pauses or resumes the snow on every screen.")
+            .accessibilityHint("Pauses or resumes snow and desktop objects on every screen without changing your wallpaper.")
             Picker(
                 "Density",
                 selection: Binding(get: { state.density }, set: { send(.setDensity($0)) })
@@ -133,7 +220,9 @@ private struct SnowflakeControls: View {
                 .accessibilityHint(sizeHint)
                 .help(sizeHint)
             }
-            Note(styleHint)
+            Note(mode == .natural && size != nil
+                ? "Natural uses only soft flakes. Choose Subtle or Rich to adjust crystal size."
+                : styleHint)
         }
         .pickerStyle(.segmented)
         .controlSize(.small)
@@ -159,11 +248,11 @@ struct SnowplowControls {
         guard let automatic = state.snowplowAuto, let running = state.snowplowRunning else { return nil }
         self.automatic = automatic
         if state.paused {
-            status = "Resume snowfall to run the snowplow."
+            status = "Resume effects to run the snowplow."
         } else if state.hesperRunning == true && state.hesperAvailable != nil {
             status = "Wait for Hesper to finish visiting."
         } else if state.snowplowAvailable == false {
-            status = "Waiting for snow on an active display."
+            status = DisplayAvailability.unavailableReason(in: state)
         } else {
             status = running ? "Running…" : nil
         }
@@ -188,11 +277,11 @@ struct SnowplowSection: View {
                 Toggle("Run Automatically", isOn: Binding(
                     get: { controls.automatic }, set: { send(.setSnowplowAuto($0)) }))
                     .accessibilityLabel("Run Snowplow Automatically")
-                    .accessibilityHint("Runs every 12 minutes of snowfall unless Reduce Motion or power saving is on.")
+                    .accessibilityHint("Runs after 12 active minutes per display. Power saving and Reduce Motion stop automatic runs and restart the wait.")
             } header: {
                 Text("Snowplow")
             } footer: {
-                Note("The plow clears the top of the Dock or the bottom of the screen. It runs automatically every 12 minutes of snowfall when enabled. Reduce Motion and power saving pause automatic runs.")
+                Note("The plow clears the top of the Dock or the bottom of the screen. Automatic runs happen after 12 active minutes per display; power saving and Reduce Motion stop automatic runs and restart the wait.")
             }
         }
     }
@@ -259,7 +348,7 @@ struct DockSection: View {
             Text("Dock")
         } footer: {
             Note(
-                "Without it, snow settles where the Dock usually sits at the bottom of the screen. With it, snow finds the Dock on any side and when it hides, and falls from windows you minimise. macOS asks for Accessibility only when you turn it on."
+                "Without it, snow settles where the Dock usually sits at the bottom of the screen. With it, snow finds the Dock on any side and when it hides, and falls from windows you minimize. macOS asks for Accessibility only when you turn it on."
             )
         }
     }
@@ -292,15 +381,118 @@ struct GeneralSection: View {
     }
 }
 
-struct NotRunning: View {
+struct PrivacySection: View {
+    static let items: [(title: String, detail: String)] = [
+        ("Window layout", "Positions, sizes, and owner process names—never window titles or contents."),
+        ("Pointer position", "Used to brush snow piles and grab desktop objects."),
+        ("Mouse button timing", "Left mouse button presses in other apps are observed passively to follow dragged windows—never captured or blocked."),
+        ("Frontmost app", "Used to pause automatically for games and full-screen apps."),
+        ("Power and thermal state", "Used to reduce snowfall on battery, Low Power Mode, or high temperature."),
+        ("Local time", "Used for time-of-day winter scenes."),
+        ("Idle time", "Used to time Hesper’s visits."),
+    ]
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Self.items, id: \.title) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text("\(Text(item.title).fontWeight(.medium)): \(item.detail)")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.vertical, 2)
+        } header: {
+            Text("What Mistle Uses")
+        } footer: {
+            Note("No screen recording and no keyboard monitoring. Optional Dock Support uses Accessibility only if you turn it on. Network access will be used only for updates and licensing (not active yet).")
+        }
+    }
+}
+
+struct AboutSection: View {
+    let version: AppVersion
+
+    var body: some View {
+        Section("About") {
+            LabeledContent("Version") {
+                Text(version.displayString)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+}
+
+struct Connecting: View {
     var body: some View {
         ContentUnavailableView {
-            Label("Mistle Isn’t Running", systemImage: "snowflake")
+            VStack(spacing: 12) {
+                EolinIcon(sleeping: false, size: 36)
+                    .foregroundStyle(.tint)
+                Text("Connecting to Mistle…")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
         } description: {
-            Text("Settings show here while the snow runs.")
+            VStack(spacing: 10) {
+                Text("Checking for Mistle on this Mac.")
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+struct VersionMismatch: View {
+    let agentVersion: Int
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Mistle Version Mismatch", systemImage: "exclamationmark.triangle")
+        } description: {
+            VStack(spacing: 6) {
+                Text("Quit Mistle from the menu bar, then reopen the updated app.")
+                Text("Agent protocol v\(agentVersion) · Home protocol v\(protocolVersion)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+}
+
+struct NotRunning: View {
+    var retry: (() -> Void)? = nil
+
+    var body: some View {
+        ContentUnavailableView {
+            VStack(spacing: 12) {
+                EolinIcon(sleeping: true, size: 36)
+                    .foregroundStyle(.secondary)
+                Text("Mistle Isn’t Running")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+        } description: {
+            Text("Settings appear here while Mistle is running.")
         } actions: {
             if Agent.canLaunch {
-                Button("Start Mistle") { Agent.launch() }
+                Button("Start Mistle") {
+                    Agent.launch()
+                    retry?()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            if let retry {
+                Button("Try Again", action: retry)
             }
         }
     }

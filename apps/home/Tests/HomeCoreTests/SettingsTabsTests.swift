@@ -73,9 +73,9 @@ final class SettingsTabsTests: XCTestCase {
         state.hesperAvailable = true
         XCTAssertEqual(VisitorControls(state)?.status, "Hesper is visiting…")
         state.paused = true
-        XCTAssertEqual(VisitorControls(state)?.status, "Resume snowfall to invite Hesper.")
+        XCTAssertEqual(VisitorControls(state)?.status, "Resume effects to invite Hesper.")
         state.hesperRunning = false
-        XCTAssertEqual(VisitorControls(state)?.status, "Resume snowfall to invite Hesper.")
+        XCTAssertEqual(VisitorControls(state)?.status, "Resume effects to invite Hesper.")
         state.paused = false
         state.hesperAvailable = false
         XCTAssertEqual(VisitorControls(state)?.status, "Waiting for snow on an active display.")
@@ -89,6 +89,79 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertNil(recovered.status)
         XCTAssertEqual(recovered.hint, ready.hint)
         XCTAssertNil(try XCTUnwrap(SnowplowControls(state)).status)
+    }
+
+    func testKnownPauseReasonsReplaceGenericWaitingMessage() throws {
+        var state = PictureTests.state
+        state.snowplowAuto = false
+        state.snowplowRunning = false
+        state.snowplowAvailable = false
+        state.hesperRunning = false
+        state.hesperAvailable = false
+
+        let cases: [(status: String, expected: String)] = [
+            ("Off on every screen", "Turn on a display in Snow."),
+            ("Paused for game", "Paused while a game is active."),
+            ("Paused for game · Settings not saved", "Paused while a game is active."),
+            ("Paused for thermal limit", "Paused while this Mac cools down."),
+            ("Paused for full screen", "Paused while an app is in full screen."),
+            ("Paused for Mission Control", "Paused during Mission Control."),
+            ("Starting", "Waiting for displays to start."),
+            ("Paused", "Effects are paused on every display."),
+            ("Snowing", "Waiting for snow on an active display."),
+        ]
+        for (status, expected) in cases {
+            state.status = status
+            XCTAssertEqual(SnowplowControls(state)?.status, expected, "snowplow for \(status)")
+            XCTAssertEqual(VisitorControls(state)?.status, expected, "visitor for \(status)")
+        }
+
+        state.status = "Snowing"
+        state.screens = [
+            Screen(key: "a", name: "Built-in", on: false),
+            Screen(key: "b", name: "External", on: false),
+        ]
+        XCTAssertEqual(SnowplowControls(state)?.status, "Turn on a display in Snow.")
+        XCTAssertEqual(VisitorControls(state)?.status, "Turn on a display in Snow.")
+    }
+
+    func testTourStoreRemembersCompletionInHomeDefaults() throws {
+        let suite = "app.getmistle.mistle.home.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = TourStore(defaults: defaults)
+        XCTAssertFalse(store.completed)
+        XCTAssertTrue(store.shouldShowOnLaunch(arguments: []))
+        XCTAssertTrue(store.shouldShowOnLaunch(arguments: ["Home", "--tour"]))
+
+        store.markCompleted()
+        XCTAssertTrue(store.completed)
+        XCTAssertFalse(store.shouldShowOnLaunch(arguments: []))
+        XCTAssertTrue(store.shouldShowOnLaunch(arguments: ["Home", "--tour"]))
+    }
+
+    func testAppVersionReadsBundleInfoAndFallsBack() {
+        XCTAssertEqual(AppVersion.current, AppVersion.fallback)
+        XCTAssertEqual(AppVersion.fallback.displayString, "0.0.0 (dev)")
+        let parsed = AppVersion.from(info: [
+            "CFBundleShortVersionString": "1.2.3",
+            "CFBundleVersion": "45",
+        ])
+        XCTAssertEqual(parsed, AppVersion(version: "1.2.3", build: "45"))
+        XCTAssertEqual(parsed.displayString, "1.2.3 (45)")
+        let blank = AppVersion.from(info: [
+            "CFBundleShortVersionString": "  ",
+            "CFBundleVersion": "",
+        ])
+        XCTAssertEqual(blank, AppVersion.fallback)
+    }
+
+    func testPrivacySectionCoversRequiredDisclosures() {
+        let text = PrivacySection.items.map { "\($0.title): \($0.detail)" }.joined(separator: "\n").lowercased()
+        for phrase in ["positions", "owner process", "titles", "pointer", "left mouse button", "frontmost", "power", "thermal", "local time", "idle time"] {
+            XCTAssertTrue(text.contains(phrase), "Missing privacy disclosure for '\(phrase)'")
+        }
     }
 
     func testSelectionSurvivesUpdatesUnlessTabDisappears() throws {
@@ -124,6 +197,7 @@ final class SettingsTabsTests: XCTestCase {
         for tab in SettingsTab.allCases {
             try render(tab, state: state, height: 420, name: tab.rawValue.lowercased())
         }
+        try render(.general, state: state, height: 780, name: "general_full")
         try render(.snow, state: state, width: 340, height: 420, name: "snow_narrow")
         state.flakeMode = .natural
         state.flakeSize = .medium

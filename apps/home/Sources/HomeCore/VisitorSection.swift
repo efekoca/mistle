@@ -11,11 +11,11 @@ struct VisitorControls {
         automatic = state.hesperAuto
         canEnd = running && automatic != nil
         if state.paused {
-            status = "Resume snowfall to invite Hesper."
+            status = "Resume effects to invite Hesper."
         } else if state.snowplowRunning == true {
             status = "Wait for the snowplow to finish."
         } else if !available {
-            status = "Waiting for snow on an active display."
+            status = DisplayAvailability.unavailableReason(in: state)
         } else {
             status = running ? "Hesper is visiting…" : nil
         }

@@ -230,4 +230,40 @@ final class AgentTests: XCTestCase {
         await until { agent.state == nil }
         XCTAssertNil(agent.state, "an agent that leaves takes its state with it")
     }
+
+    func testConnectionStateTracksConnectingConnectedUnreachableAndRetry() async throws {
+        let offline = Agent(path: "")
+        XCTAssertEqual(offline.connectionState, .unreachable)
+        XCTAssertFalse(offline.canRetry)
+
+        let missing = Agent(path: NSTemporaryDirectory() + "dw-missing-\(UUID().uuidString).sock")
+        XCTAssertEqual(missing.connectionState, .connecting)
+        XCTAssertTrue(missing.canRetry)
+        missing.connect()
+        await until { missing.connectionState == .unreachable }
+        XCTAssertEqual(missing.connectionState, .unreachable)
+
+        let fake = try FakeAgent()
+        let agent = Agent(path: fake.path)
+        let example = try XCTUnwrap(ProtocolTests.examples.first { $0.contains(Data(#""state""#.utf8)) })
+        let state = String(decoding: example, as: UTF8.self)
+        XCTAssertEqual(agent.connectionState, .connecting)
+        agent.connect()
+        await Task.detached { fake.accept() }.value
+        fake.say(state)
+        await until { agent.connectionState == .connected }
+        XCTAssertEqual(agent.connectionState, .connected)
+
+        fake.leave()
+        await until { agent.connectionState == .unreachable }
+        XCTAssertEqual(agent.connectionState, .unreachable)
+
+        agent.retry()
+        XCTAssertEqual(agent.connectionState, .connecting)
+        await Task.detached { fake.accept() }.value
+        fake.say(state)
+        await until { agent.connectionState == .connected }
+        XCTAssertEqual(agent.connectionState, .connected)
+        fake.leave()
+    }
 }

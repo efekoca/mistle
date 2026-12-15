@@ -1,19 +1,34 @@
 //! The status item and its menu. Choices go through `control`, which ticks them here.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 
 use effects_core::ipc::Command;
 use effects_core::{DENSITIES, Settings, WINDS};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem, NSStatusBar,
-    NSStatusItem, NSVariableStatusItemLength,
+    NSAccessibility, NSAlert, NSBitmapImageRep, NSControlStateValueOff, NSControlStateValueOn,
+    NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton, NSStatusItem,
+    NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSString, ns_string};
+use objc2_foundation::{NSData, NSSize, NSString, ns_string};
 
 use crate::control;
+
+const GLYPH_SIZE: NSSize = NSSize::new(18.0, 18.0);
+
+const GLYPH_AWAKE: [&[u8]; 3] = [
+    include_bytes!("../../../assets/art/brand/menubar/glyph@1x.png"),
+    include_bytes!("../../../assets/art/brand/menubar/glyph@2x.png"),
+    include_bytes!("../../../assets/art/brand/menubar/glyph@3x.png"),
+];
+
+const GLYPH_SLEEPING: [&[u8]; 3] = [
+    include_bytes!("../../../assets/art/brand/menubar/glyph-paused@1x.png"),
+    include_bytes!("../../../assets/art/brand/menubar/glyph-paused@2x.png"),
+    include_bytes!("../../../assets/art/brand/menubar/glyph-paused@3x.png"),
+];
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -91,6 +106,11 @@ define_class!(
 
 /// The items that show the settings.
 struct Items {
+    button: Option<Retained<NSStatusBarButton>>,
+    awake: Retained<NSImage>,
+    sleeping: Retained<NSImage>,
+    paused: Cell<bool>,
+    status: RefCell<String>,
     state: Retained<NSMenuItem>,
     toggle: Retained<NSMenuItem>,
     tree: Retained<NSMenuItem>,
@@ -105,11 +125,52 @@ thread_local! {
     static ITEMS: OnceCell<Items> = const { OnceCell::new() };
 }
 
-/// Shows the snow's state.
+fn glyph_image(reps: &[&[u8]]) -> Retained<NSImage> {
+    let image = NSImage::initWithSize(NSImage::alloc(), GLYPH_SIZE);
+    for bytes in reps {
+        let data = NSData::with_bytes(bytes);
+        let rep =
+            NSBitmapImageRep::imageRepWithData(&data).expect("bundled menu bar glyph must decode");
+        rep.setSize(GLYPH_SIZE);
+        image.addRepresentation(&rep);
+    }
+    image.setTemplate(true);
+    image.setAccessibilityDescription(Some(ns_string!("Mistle")));
+    image
+}
+
+/// Sleeping eyes and dimmed tint when effects are paused or inactive on every display.
+fn is_sleeping(status: &str, user_paused: bool) -> bool {
+    if user_paused {
+        return true;
+    }
+    let base = status.split(" · ").next().unwrap_or(status);
+    base == "Off on every screen" || base.starts_with("Paused")
+}
+
+fn update_button(items: &Items) {
+    let Some(button) = items.button.as_deref() else {
+        return;
+    };
+    let status = items.status.borrow();
+    let sleeping = is_sleeping(&status, items.paused.get());
+    button.setImage(Some(if sleeping {
+        &items.sleeping
+    } else {
+        &items.awake
+    }));
+    button.setAppearsDisabled(sleeping);
+    button.setAccessibilityLabel(Some(ns_string!("Mistle")));
+    button.setAccessibilityValueDescription(Some(&NSString::from_str(&status)));
+}
+
+/// Shows the effects' state.
 pub(crate) fn show_status(status: &str) {
     ITEMS.with(|items| {
         if let Some(items) = items.get() {
             items.state.setTitle(&NSString::from_str(status));
+            items.status.borrow_mut().replace_range(.., status);
+            update_button(items);
         }
     })
 }
@@ -122,11 +183,13 @@ pub(crate) fn refresh(settings: &Settings) {
         check(&items.winds, settings.wind() as isize);
         items.dock.setState(state(settings.dock_support));
         items.tree.setState(state(settings.tree().enabled));
+        items.paused.set(settings.paused);
         items.toggle.setTitle(if settings.paused {
-            ns_string!("Resume Snow")
+            ns_string!("Resume Effects")
         } else {
-            ns_string!("Pause Snow")
+            ns_string!("Pause Effects")
         });
+        update_button(items);
     })
 }
 
@@ -209,9 +272,9 @@ fn item(
 pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retained<AnyObject>) {
     let target: Retained<MenuTarget> = unsafe { msg_send![MenuTarget::alloc(mtm), init] };
     let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    if let Some(button) = status.button(mtm) {
-        button.setTitle(ns_string!("❄"));
-    }
+    let button = status.button(mtm);
+    let awake = glyph_image(&GLYPH_AWAKE);
+    let sleeping = glyph_image(&GLYPH_SLEEPING);
     let presets = |title: &NSString, names: &mut dyn Iterator<Item = &str>, action| {
         let menu = NSMenu::new(mtm);
         for (i, name) in names.enumerate() {
@@ -244,7 +307,7 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     state.setEnabled(false);
     let toggle = item(
         mtm,
-        ns_string!("Pause Snow"),
+        ns_string!("Pause Effects"),
         Some(sel!(togglePause:)),
         ns_string!("p"),
         Some(&target),
@@ -266,7 +329,7 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     );
     dock.setToolTip(Some(ns_string!(
         "Uses Accessibility to find the Dock exactly, on any side and when it hides, and to let \
-         snow fall from minimised windows."
+         snow fall from minimized windows."
     )));
     menu.addItem(&dock);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -278,7 +341,7 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
         Some(&target),
     );
     tree.setToolTip(Some(ns_string!(
-        "Resize and decorate in Settings. Resume Snow to see the tree."
+        "Resize and decorate in Settings. Resume Effects to see the tree."
     )));
     menu.addItem(&tree);
     for (title, action) in [
@@ -332,6 +395,11 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     status.setMenu(Some(&menu));
     ITEMS.with(|items| {
         let _ = items.set(Items {
+            button,
+            awake,
+            sleeping,
+            paused: Cell::new(false),
+            status: RefCell::new("Starting".into()),
             state,
             toggle,
             tree,
@@ -345,4 +413,52 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     refresh(&control::settings());
     refresh_events();
     (status, target.into_super().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eolin_glyphs_load_as_multi_scale_templates_with_accessibility() {
+        let awake = glyph_image(&GLYPH_AWAKE);
+        let sleeping = glyph_image(&GLYPH_SLEEPING);
+        for image in [&awake, &sleeping] {
+            assert!(image.isTemplate());
+            assert_eq!(image.size(), GLYPH_SIZE);
+            assert_eq!(
+                image.accessibilityDescription().as_deref(),
+                Some(ns_string!("Mistle"))
+            );
+            let reps = image.representations();
+            assert_eq!(reps.count(), 3);
+            let pixels: Vec<(isize, isize)> = reps
+                .iter()
+                .map(|rep| {
+                    assert_eq!(rep.size(), GLYPH_SIZE);
+                    (rep.pixelsWide(), rep.pixelsHigh())
+                })
+                .collect();
+            assert_eq!(pixels, [(18, 18), (36, 36), (54, 54)]);
+        }
+        assert_ne!(GLYPH_AWAKE[0], GLYPH_SLEEPING[0]);
+    }
+
+    #[test]
+    fn sleeping_glyph_tracks_paused_and_inactive_states() {
+        assert!(!is_sleeping("Starting", false));
+        assert!(!is_sleeping("Snowing", false));
+        assert!(!is_sleeping("Snowing (power saver)", false));
+        assert!(!is_sleeping("Snowing · Settings not saved", false));
+
+        assert!(is_sleeping("Starting", true));
+        assert!(is_sleeping("Snowing", true));
+        assert!(is_sleeping("Paused", false));
+        assert!(is_sleeping("Paused · Settings not saved", false));
+        assert!(is_sleeping("Paused for game", false));
+        assert!(is_sleeping("Paused for full screen", false));
+        assert!(is_sleeping("Paused for thermal limit", false));
+        assert!(is_sleeping("Paused for Mission Control", false));
+        assert!(is_sleeping("Off on every screen", false));
+    }
 }

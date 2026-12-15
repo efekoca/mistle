@@ -23,9 +23,10 @@ final class PictureTests: XCTestCase {
         .appendingPathComponent("../../target/stills").standardized
 
     /// The view drawn at its own size, saved as `home_<name>.png`.
-    func draw(_ view: some View, _ name: String) throws {
+    func draw(_ view: some View, _ name: String, scheme: ColorScheme = .light) throws {
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, .light))
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme))
+        host.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         host.frame = CGRect(origin: .zero, size: host.fittingSize)
         host.layoutSubtreeIfNeeded()
         let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -201,7 +202,29 @@ final class PictureTests: XCTestCase {
     }
 
     func testTheSettingsWindow() throws {
-        try draw(SettingsView(agent: Agent(showing: Self.state)) {}.frame(height: 1120), "settings")
+        try draw(SettingsView(agent: Agent(showing: Self.state)).frame(height: 1120), "settings")
+        var state = Self.state
+        state.tree = TreeDesign()
+        state.objectLayer = .behind
+        state.snowmanStyle = .topHat
+        state.hesperRunning = false
+        state.hesperAvailable = true
+        state.snowplowAuto = false
+        state.snowplowRunning = false
+        state.snowplowAvailable = true
+        try draw(
+            SettingsView(agent: Agent(showing: state), showTour: true)
+                .frame(height: 640)
+                .background(Color(nsColor: .windowBackgroundColor)),
+            "settings_tour"
+        )
+        try draw(
+            SettingsView(agent: Agent(showing: state), showTour: true)
+                .frame(height: 640)
+                .background(Color(nsColor: .windowBackgroundColor)),
+            "settings_tour_dark",
+            scheme: .dark
+        )
     }
 
     func testLargeWallpaperPreview() throws {
@@ -223,13 +246,39 @@ final class PictureTests: XCTestCase {
     }
 
     func testTheSettingsWithoutAnAgent() throws {
-        try draw(SettingsView(agent: Agent(path: "")) {}, "not_running")
+        try draw(
+            SettingsView(agent: Agent(path: ""))
+                .frame(height: 420)
+                .background(Color(nsColor: .windowBackgroundColor)),
+            "not_running"
+        )
+        try draw(
+            SettingsView(agent: Agent(path: "/tmp/mistle-connecting.sock"))
+                .frame(height: 420)
+                .background(Color(nsColor: .windowBackgroundColor)),
+            "connecting"
+        )
+        try draw(
+            SettingsView(agent: Agent(path: "/tmp/mistle-connecting.sock"))
+                .frame(height: 420)
+                .background(Color(nsColor: .windowBackgroundColor)),
+            "connecting_dark",
+            scheme: .dark
+        )
     }
 
     func testTheTourPages() throws {
-        let agent = Agent(showing: Self.state)
-        for page in 0..<6 {
-            try draw(TourView(agent: agent, startingAt: page) {}, "tour_\(page)")
+        for page in 0..<TourView.count {
+            let card = TourView(startingAt: page, canExploreObjects: true, finish: {}, exploreObjects: {})
+                .padding(16)
+                .frame(width: 460)
+                .background(Color(nsColor: .windowBackgroundColor))
+            try draw(card, "tour_\(page)")
         }
+        let darkFinal = TourView(startingAt: TourView.count - 1, canExploreObjects: true, finish: {}, exploreObjects: {})
+            .padding(16)
+            .frame(width: 460)
+            .background(Color(nsColor: .windowBackgroundColor))
+        try draw(darkFinal, "tour_2_dark", scheme: .dark)
     }
 }

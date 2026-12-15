@@ -81,6 +81,10 @@ home_bin="$("${home[@]}" --show-bin-path)/Home"
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/agent -output "$app/Contents/MacOS/Mistle"
 cp "$home_bin" "$helper/Contents/MacOS/Home"
 
+version=${VERSION:-$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\([^"]*\)"/\1/p' Cargo.toml | head -n 1)}
+version=${version:-0.0.0}
+build=${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}
+
 plist() { # <path> <identifier> <name> <executable> <extra keys>
     cat > "$1/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -89,6 +93,8 @@ plist() { # <path> <identifier> <name> <executable> <extra keys>
 <key>CFBundleIdentifier</key><string>$2</string>
 <key>CFBundleName</key><string>$3</string>
 <key>CFBundleExecutable</key><string>$4</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIconName</key><string>AppIcon</string>

@@ -22,8 +22,14 @@ struct SettingsTabs: View {
     let state: AgentState
     let problem: String?
     @Binding var selection: SettingsTab
+    var showTour = false
+    var tourGeneration = 0
+    var version: AppVersion = .current
     let send: (Command) -> Void
+    var finishTour: () -> Void = {}
     let openTour: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let tabs = SettingsTab.available(in: state)
@@ -48,12 +54,28 @@ struct SettingsTabs: View {
                     .padding(.bottom, 12)
             }
             Divider()
+            if showTour {
+                TourView(
+                    canExploreObjects: tabs.contains(.objects),
+                    finish: finishTour,
+                    exploreObjects: {
+                        selection = .objects
+                        finishTour()
+                    }
+                )
+                .id(tourGeneration)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .transition(reduceMotion ? .identity : .opacity)
+                Divider()
+            }
             Form {
                 sections(for: current)
             }
             .formStyle(.grouped)
             .id(current)
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showTour)
         .onChange(of: tabs, initial: true) { _, available in
             selection = selection.resolved(in: available)
         }
@@ -83,9 +105,15 @@ struct SettingsTabs: View {
             WallpaperSection(state: state, send: send)
         case .general:
             GeneralSection(state: state, send: send)
-            Section {
-                Button("Take the Tour Again", action: openTour)
+            Section("Tour") {
+                HStack {
+                    Button(showTour ? "Restart Tour" : "Take the Tour Again", action: openTour)
+                        .accessibilityHint("Shows the three-step introduction at the top of Settings.")
+                    Spacer()
+                }
             }
+            PrivacySection()
+            AboutSection(version: version)
         }
     }
 }
@@ -118,7 +146,7 @@ private struct ObjectLayerSection: View {
             .controlSize(.small)
             .accessibilityHint("Sets when the tree, snowballs and snowmen appear in front of windows on every screen.")
         } footer: {
-            Note("\(note) Dock icons stay on top. Hesper and the snowplow always pass over windows without blocking clicks.")
+            Note("\(note) Dock icons stay on top. Hesper and the snowplow pass over windows without blocking clicks.")
         }
     }
 }
@@ -149,7 +177,7 @@ private struct SnowmanSection: View {
             .accessibilityHint(hint)
             .help(hint)
         } footer: {
-            Note("Choose Make a Snowball in the menu bar. Roll it through snow to grow it. Stack two or three, smallest on top. This style applies to all snowmen.")
+            Note("Choose Make a Snowball in the menu bar. Roll it through snow to grow it, and drop one snowball onto another to stack up to three. Lift the top ball to take them apart. This style applies to all snowmen.")
         }
     }
 }

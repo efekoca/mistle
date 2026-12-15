@@ -21,16 +21,26 @@ struct HomeApp: App {
 struct Root: View {
     let agent: Agent
     let delegate: Delegate
-    @State private var touring = CommandLine.arguments.contains("--tour")
+    private let tourStore: TourStore
+    @State private var touring: Bool
+
+    init(agent: Agent, delegate: Delegate, tourStore: TourStore = TourStore()) {
+        self.agent = agent
+        self.delegate = delegate
+        self.tourStore = tourStore
+        _touring = State(initialValue: tourStore.shouldShowOnLaunch())
+    }
 
     var body: some View {
-        Group {
-            if touring && agent.incompatibleVersion == nil {
-                TourView(agent: agent) { touring = false }
-            } else {
-                SettingsView(agent: agent) { touring = true }
-            }
-        }
+        SettingsView(
+            agent: agent,
+            showTour: touring,
+            finishTour: {
+                tourStore.markCompleted()
+                touring = false
+            },
+            openTour: { touring = true }
+        )
         // Read in a view's body, so that a change redraws it.
         .environment(\.windowVisible, delegate.visible)
         .onAppear { agent.connect() }

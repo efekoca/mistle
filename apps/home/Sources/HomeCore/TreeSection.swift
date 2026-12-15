@@ -94,7 +94,7 @@ struct TreeSection: View {
             Text("Christmas Tree")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                if paused { Note("Resume snow to see the tree on your desktop.") }
+                if paused { Note("Resume effects to see the tree on your desktop.") }
                 if treeSize != nil {
                     Note("Drag the trunk or branches in any direction on your desktop. Each screen remembers its own position.")
                 } else {

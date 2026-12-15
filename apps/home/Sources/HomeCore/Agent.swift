@@ -9,9 +9,17 @@ import Observation
 @MainActor
 @Observable
 public final class Agent {
+    public enum ConnectionState: Equatable, Sendable {
+        case connecting
+        case connected
+        case unreachable
+    }
+
     /// None until the agent answers, and again once it goes away.
     public private(set) var state: AgentState?
     public private(set) var incompatibleVersion: Int?
+    public private(set) var connectionState: ConnectionState
+    public var canRetry: Bool { !path.isEmpty }
     /// A menu edit or another client can retry the write at any time.
     public var problem: String? {
         guard let warning = state?.settingsError else { return commandError }
@@ -22,6 +30,7 @@ public final class Agent {
 
     @ObservationIgnored private let path: String
     @ObservationIgnored private var connection: NWConnection?
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var buffer = Data()
     private static let maxLine = 64 * 1024
 
@@ -33,17 +42,21 @@ public final class Agent {
 
     public init(path: String = Agent.socketPath) {
         self.path = path
+        self.connectionState = path.isEmpty ? .unreachable : .connecting
     }
 
     /// Shows `state` without an agent, as for pictures of the window.
     public init(showing state: AgentState) {
         self.path = ""
         self.state = state
+        self.connectionState = .connected
     }
 
     /// Connects, and keeps reconnecting while the agent is away.
     public func connect() {
         guard !path.isEmpty, connection == nil else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
         let connection = NWConnection(to: .unix(path: path), using: .tcp)
         self.connection = connection
         connection.stateUpdateHandler = { [weak self, weak connection] update in
@@ -58,6 +71,18 @@ public final class Agent {
             }
         }
         connection.start(queue: .main)
+    }
+
+    /// Retries right away and shows the connecting state until the attempt resolves.
+    public func retry() {
+        guard !path.isEmpty else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        connection?.cancel()
+        connection = nil
+        buffer.removeAll()
+        connectionState = .connecting
+        connect()
     }
 
     public func send(_ command: Command) {
@@ -94,6 +119,7 @@ public final class Agent {
                 case .state(let state):
                     incompatibleVersion = nil
                     self.state = state
+                    connectionState = .connected
                 case .error(let message):
                     // The agent echoes save failures to the sender for older Home builds.
                     commandError = message == state?.settingsError ? nil : message
@@ -116,8 +142,11 @@ public final class Agent {
         state = nil
         incompatibleVersion = nil
         commandError = nil
-        Task { @MainActor [weak self] in
+        connectionState = .unreachable
+        reconnectTask?.cancel()
+        reconnectTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             self?.connect()
         }
     }

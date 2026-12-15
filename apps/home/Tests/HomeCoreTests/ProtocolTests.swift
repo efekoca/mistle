@@ -236,7 +236,7 @@ final class ProtocolTests: XCTestCase {
         state.snowplowAuto = true
         let paused = try XCTUnwrap(SnowplowControls(state))
         XCTAssertTrue(paused.automatic)
-        XCTAssertEqual(paused.status, "Resume snowfall to run the snowplow.")
+        XCTAssertEqual(paused.status, "Resume effects to run the snowplow.")
         XCTAssertEqual(paused.runHint, paused.status)
 
         state.snowplowRunning = nil
