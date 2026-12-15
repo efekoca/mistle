@@ -105,7 +105,7 @@ struct SettingsTabs: View {
                 SnowballsSection(controls: controls, send: send)
             }
             if let memory = state.memory {
-                MemorySection(memory: memory, previewing: state.previewing, send: send)
+                MemorySection(memory: memory, previewing: state.previewing && state.recipeTrial == nil, send: send)
             }
             if let layer = state.objectLayer {
                 ObjectLayerSection(layer: layer, send: send)
@@ -118,6 +118,9 @@ struct SettingsTabs: View {
             }
             if let tree = state.tree {
                 TreeSection(tree: tree, treeSize: state.treeSize, paused: state.paused, send: send)
+            }
+            if let code = state.recipe {
+                RecipeSection(code: code, trial: state.recipeTrial, send: send)
             }
             VisitorSection(state: state, send: send)
             SnowplowSection(state: state, send: send)

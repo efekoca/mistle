@@ -427,6 +427,24 @@ final class SettingsTabsTests: XCTestCase {
         try render(.objects, state: snowballs, height: 640, name: "objects_snowballs_snowman")
     }
 
+    func testRecipeSharingAndTrial() throws {
+        _ = NSApplication.shared
+        let line = try XCTUnwrap(ProtocolTests.examples.first {
+            String(decoding: $0, as: UTF8.self).contains("\"recipe_trial\"")
+        })
+        let example = try Wire.decoder().decode(AgentState.self, from: line)
+        var state = PictureTests.state
+        state.paused = false
+        state.status = "Snowing"
+        state.memory = example.memory
+        state.recipe = example.recipe
+        try render(.objects, state: state, height: 700, name: "objects_recipe")
+        state.previewing = true
+        state.recipeTrial = example.recipeTrial
+        try render(.objects, state: state, height: 700, name: "objects_recipe_trial")
+        try render(.objects, state: state, width: 340, height: 800, name: "objects_recipe_trial_narrow")
+    }
+
     func testFlakePickersWhilePaused() throws {
         _ = NSApplication.shared
         var state = PictureTests.state

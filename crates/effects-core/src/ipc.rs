@@ -6,6 +6,7 @@ pub mod server;
 use serde::{Deserialize, Serialize};
 
 use crate::effects_break::{Clock, EffectsBreak};
+use crate::recipe::Recipe;
 use crate::tree::Tree;
 use crate::{
     DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings, SnowmanStyle,
@@ -130,6 +131,14 @@ pub enum Command {
         wind: Option<String>,
     },
     EndPreview,
+    /// Shows a recipe's weather on screen, and its tree and scene in Home, until `EndPreview`.
+    PreviewRecipe {
+        code: String,
+    },
+    /// Applies all of a recipe or none of it. It never turns the wallpaper on.
+    ApplyRecipe {
+        code: String,
+    },
 }
 
 /// The agent to Home.
@@ -242,6 +251,12 @@ pub struct State {
     pub snowman: Option<Vec<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<Memory>,
+    /// The code for the tree, scene and weather in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<String>,
+    /// The recipe on trial, decoded so Home can draw what the screen can't show yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_trial: Option<RecipeTrial>,
     /// Saving the desktop objects failed, so they may not survive a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub objects_error: Option<String>,
@@ -252,6 +267,12 @@ pub struct State {
 pub struct Snowballs {
     pub loose: u32,
     pub snowmen: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecipeTrial {
+    pub code: String,
+    pub recipe: Recipe,
 }
 
 /// The recipe of the moment two balls first became a snowman. Home draws the card from it; no
@@ -324,6 +345,9 @@ impl Command {
             }
             Command::Preview { density, wind } => known(density.as_ref(), &DENSITIES, "density")
                 .and(known(wind.as_ref(), &WINDS, "wind")),
+            Command::PreviewRecipe { code } | Command::ApplyRecipe { code } => {
+                Recipe::decode(code).map(drop)
+            }
             _ => Ok(()),
         }
     }
@@ -418,7 +442,8 @@ impl Settings {
                     self.screens_off.push(key.clone());
                 }
             }
-            Command::Preview { .. } | Command::EndPreview => {}
+            Command::ApplyRecipe { code } => self.apply_recipe(&Recipe::decode(code)?),
+            Command::Preview { .. } | Command::EndPreview | Command::PreviewRecipe { .. } => {}
         }
         Ok(())
     }
@@ -495,6 +520,8 @@ mod tests {
             "set_launch_at_login",
             "preview",
             "end_preview",
+            "preview_recipe",
+            "apply_recipe",
             "state",
             "error",
         ] {
@@ -514,6 +541,10 @@ mod tests {
             Some(crate::effects_break::MAX_MINUTES)
         );
         assert_eq!(state.break_until_ms, None);
+        let trial = state.recipe_trial.unwrap();
+        assert_eq!(Recipe::decode(&trial.code), Ok(trial.recipe));
+        let own = Recipe::of(&Settings::default());
+        assert_eq!(state.recipe, Some(own.code()));
         assert_eq!(state.tree, Some(Tree::default()));
         assert_eq!(state.tree_size, Some(100));
         assert_eq!(state.object_layer, Some(ObjectLayer::Behind));

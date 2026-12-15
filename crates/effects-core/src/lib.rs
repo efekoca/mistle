@@ -8,6 +8,7 @@ pub mod objects;
 mod persistence;
 pub mod plow;
 pub mod power;
+pub mod recipe;
 pub mod screens;
 pub mod star_path;
 pub mod tree;

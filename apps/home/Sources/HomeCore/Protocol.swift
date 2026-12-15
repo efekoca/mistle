@@ -49,6 +49,24 @@ public struct Snowballs: Codable, Equatable, Sendable {
 }
 
 /// The recipe of the moment two balls first became a snowman; Home draws the card.
+/// A tree, scene and weather decoded from a recipe code.
+public struct Recipe: Codable, Equatable, Sendable {
+    public var tree: TreeDesign
+    public var scene: String
+    public var density: String
+    /// The preset that blows, or the breeze's ceiling while it rests.
+    public var wind: String
+    public var windResting: Bool
+    public var snowmanStyle: SnowmanStyle
+    public var flakeMode: FlakeMode
+    public var flakeSize: FlakeSize
+}
+
+public struct RecipeTrial: Codable, Equatable, Sendable {
+    public var code: String
+    public var recipe: Recipe
+}
+
 public struct Memory: Codable, Equatable, Sendable {
     public enum Light: String, Codable, Sendable {
         case morning, day, evening, night
@@ -148,9 +166,13 @@ public enum Command: Codable, Equatable, Sendable {
     /// Shows presets on screen without saving them, until `endPreview` or Home leaves.
     case preview(density: String?, wind: String?)
     case endPreview
+    /// Shows a recipe's weather on screen and its tree and scene in `recipeTrial`.
+    case previewRecipe(String)
+    /// Applies all of a recipe or none of it. It never turns the wallpaper on.
+    case applyRecipe(String)
 
     private enum Key: String, CodingKey {
-        case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level, tree, percent, layer, style, all
+        case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level, tree, percent, layer, style, all, code
     }
 
     public init(from decoder: Decoder) throws {
@@ -200,6 +222,8 @@ public enum Command: Codable, Equatable, Sendable {
                 density: try c.decodeIfPresent(String.self, forKey: .density),
                 wind: try c.decodeIfPresent(String.self, forKey: .wind))
         case "end_preview": self = .endPreview
+        case "preview_recipe": self = .previewRecipe(try c.decode(String.self, forKey: .code))
+        case "apply_recipe": self = .applyRecipe(try c.decode(String.self, forKey: .code))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(other)")
         }
@@ -310,6 +334,12 @@ public enum Command: Codable, Equatable, Sendable {
             try c.encodeIfPresent(wind, forKey: .wind)
         case .endPreview:
             try c.encode("end_preview", forKey: .type)
+        case .previewRecipe(let code):
+            try c.encode("preview_recipe", forKey: .type)
+            try c.encode(code, forKey: .code)
+        case .applyRecipe(let code):
+            try c.encode("apply_recipe", forKey: .type)
+            try c.encode(code, forKey: .code)
         }
     }
 }
@@ -385,6 +415,9 @@ public struct AgentState: Codable, Equatable, Sendable {
     /// Ball radii in points, bottom first, of the tallest snowman on the current screens.
     public var snowman: [Double]?
     public var memory: Memory?
+    /// The code for the tree, scene and weather in use. Older agents have no recipes.
+    public var recipe: String?
+    public var recipeTrial: RecipeTrial?
     /// Saving the desktop objects failed, so they may not survive a restart.
     public var objectsError: String?
 

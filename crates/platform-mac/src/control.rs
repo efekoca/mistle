@@ -18,6 +18,7 @@ use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
 use effects_core::memory::Memories;
 use effects_core::objects::SnowballScope;
+use effects_core::recipe::Recipe;
 use effects_core::wallpaper::MotionScene;
 use effects_core::{
     DEFAULT_DENSITY, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS,
@@ -44,6 +45,22 @@ pub(crate) static HELD_WIND: AtomicU32 = AtomicU32::new(FULL_WIND);
 const TRUST_CHECK: Duration = Duration::from_secs(2);
 const TRUST_CHECKS: u32 = 300;
 
+/// Weather a client shows without saving it. A memory and a recipe share this one slot.
+#[derive(Clone, Debug, PartialEq)]
+struct Preview {
+    client: Client,
+    density: Option<usize>,
+    wind: PreviewWind,
+    recipe: Option<ipc::RecipeTrial>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PreviewWind {
+    Keep,
+    Rest,
+    Preset(usize),
+}
+
 struct Control {
     /// As the agent runs them: command-line choices may differ from the saved file.
     settings: Settings,
@@ -62,8 +79,7 @@ struct Control {
     wallpaper_changing: bool,
     deferred_desktop: Option<bool>,
     server: Option<Server>,
-    /// Presets a client shows without saving them.
-    preview: Option<(Client, Option<usize>, Option<usize>)>,
+    preview: Option<Preview>,
     status: &'static str,
     power_saving: bool,
     snowballs: Option<ipc::Snowballs>,
@@ -294,6 +310,14 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         }
         return Ok(());
     }
+    // The scene goes first, through the wallpaper; if it can't change, nothing else does.
+    if let Command::ApplyRecipe { code } = &command {
+        let scene = Recipe::decode(code)?.scene;
+        if settings().scene() != scene {
+            change_wallpaper(mtm, &Command::SetWallpaperScene { scene })?;
+            refresh_wallpaper(mtm);
+        }
+    }
     let now = break_clock();
     let settings = with(|c| -> Result<Settings, String> {
         let previous_break = c.settings.effects_break;
@@ -301,37 +325,16 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         if previous_break != c.settings.effects_break {
             c.arm_break();
         }
-        match &command {
-            Command::Preview { density, wind } => {
-                let index = |name: &Option<String>, names: Vec<String>| {
-                    name.as_ref()
-                        .and_then(|n| names.iter().position(|p| p == n))
-                };
-                c.preview = from.map(|from| {
-                    (
-                        from,
-                        index(density, ipc::names(&DENSITIES)),
-                        index(wind, ipc::names(&WINDS)),
-                    )
-                });
-            }
-            Command::EndPreview => {
-                c.preview.take_if(|p| Some(p.0) == from);
-            }
-            // The latest weather choice wins over any preview.
-            Command::SetDensity { .. }
-            | Command::SetWind { .. }
-            | Command::RestWind
-            | Command::HoldWind { .. } => c.preview = None,
-            _ => {}
-        }
+        c.preview = next_preview(c.preview.take(), &command, from);
         Ok(c.settings.clone())
     })
     .ok_or_else(|| "not running".to_owned())??;
     let mut result = Ok(());
     match &command {
         Command::ResetTreePositions => result = crate::hit::reset_tree_positions(),
-        Command::SetFlakeMode { .. } | Command::SetFlakeSize { .. } => {
+        Command::SetFlakeMode { .. }
+        | Command::SetFlakeSize { .. }
+        | Command::ApplyRecipe { .. } => {
             crate::render::set_flakes(settings.flake_mode(), settings.flake_size());
         }
         Command::SetFps { fps } => {
@@ -357,6 +360,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         command,
         Command::Preview { .. }
             | Command::EndPreview
+            | Command::PreviewRecipe { .. }
             | Command::SetLaunchAtLogin { .. }
             | Command::ResetTreePositions
             | Command::Refresh
@@ -589,15 +593,79 @@ fn save(edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
     .unwrap_or(Ok(()))
 }
 
-/// Only a saved profile that never picked a wind rests it; a measurement or a preview keeps the
-/// wind it was given.
-fn rests(saving: bool, settings: &Settings, preview: Option<usize>) -> bool {
-    saving && settings.wind.is_none() && preview.is_none()
+/// The latest weather choice wins over any preview, and a new preview replaces the old one.
+fn next_preview(
+    current: Option<Preview>,
+    command: &Command,
+    from: Option<Client>,
+) -> Option<Preview> {
+    let index = |name: &str, presets: Vec<String>| presets.iter().position(|p| p == name);
+    let density = |name: &str| index(name, ipc::names(&DENSITIES));
+    let wind =
+        |name: &str| index(name, ipc::names(&WINDS)).map_or(PreviewWind::Keep, PreviewWind::Preset);
+    match command {
+        Command::Preview {
+            density: d,
+            wind: w,
+        } => from.map(|client| Preview {
+            client,
+            density: d.as_deref().and_then(density),
+            wind: w.as_deref().map_or(PreviewWind::Keep, wind),
+            recipe: None,
+        }),
+        Command::PreviewRecipe { code } => {
+            let recipe = Recipe::decode(code).ok()?;
+            from.map(|client| Preview {
+                client,
+                density: density(&recipe.density),
+                wind: if recipe.wind_resting {
+                    PreviewWind::Rest
+                } else {
+                    wind(&recipe.wind)
+                },
+                recipe: Some(ipc::RecipeTrial {
+                    code: recipe.code(),
+                    recipe,
+                }),
+            })
+        }
+        Command::EndPreview => current.filter(|p| Some(p.client) != from),
+        Command::SetDensity { .. }
+        | Command::SetWind { .. }
+        | Command::RestWind
+        | Command::HoldWind { .. }
+        | Command::ApplyRecipe { .. } => None,
+        _ => current,
+    }
+}
+
+fn preview_wind(preview: Option<&Preview>) -> PreviewWind {
+    preview.map_or(PreviewWind::Keep, |p| p.wind)
+}
+
+/// Only a saved profile rests the wind: one that never picked a wind, or a preview of a recipe
+/// that lets it rest. A measurement keeps the wind it was given.
+fn rests(saving: bool, settings: &Settings, preview: Option<&Preview>) -> bool {
+    saving
+        && match preview_wind(preview) {
+            PreviewWind::Keep => settings.wind.is_none(),
+            PreviewWind::Rest => true,
+            PreviewWind::Preset(_) => false,
+        }
+}
+
+fn shown_wind(settings: &Settings, preview: Option<&Preview>) -> usize {
+    match preview_wind(preview) {
+        PreviewWind::Keep => settings.wind(),
+        PreviewWind::Rest => DEFAULT_WIND,
+        PreviewWind::Preset(wind) => wind,
+    }
 }
 
 /// The share of a wind that doesn't rest: what Keep Steady froze, unless a preview shows a wind.
-fn held_share(settings: &Settings, preview: Option<usize>) -> u32 {
-    let held = settings.held_share().filter(|_| preview.is_none());
+fn held_share(settings: &Settings, preview: Option<&Preview>) -> u32 {
+    let keep = preview_wind(preview) == PreviewWind::Keep;
+    let held = settings.held_share().filter(|_| keep);
     held.map_or(FULL_WIND, f32::to_bits)
 }
 
@@ -611,15 +679,16 @@ pub(crate) fn remember_displays(keys: effects_core::screens::DisplayKeys) {
 /// Puts the settings, or a preview, on screen and in the menu.
 fn show() {
     let Some((settings, preview, saving)) =
-        with(|c| (c.settings.clone(), c.preview, c.path.is_some()))
+        with(|c| (c.settings.clone(), c.preview.clone(), c.path.is_some()))
     else {
         return;
     };
-    let (_, density, wind) = preview.unwrap_or_default();
+    let preview = preview.as_ref();
+    let density = preview.and_then(|p| p.density);
     DENSITY.store(density.unwrap_or(settings.density()), Relaxed);
-    WIND.store(wind.unwrap_or(settings.wind()), Relaxed);
-    RESTING_WIND.store(rests(saving, &settings, wind), Relaxed);
-    HELD_WIND.store(held_share(&settings, wind), Relaxed);
+    WIND.store(shown_wind(&settings, preview), Relaxed);
+    RESTING_WIND.store(rests(saving, &settings, preview), Relaxed);
+    HELD_WIND.store(held_share(&settings, preview), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     crate::hit::set_objects(
@@ -801,6 +870,8 @@ fn state(c: &mut Control) -> State {
             })
             .collect(),
         previewing: c.preview.is_some(),
+        recipe: Some(Recipe::of(s).code()),
+        recipe_trial: c.preview.as_ref().and_then(|p| p.recipe.clone()),
         wallpaper: s.wallpaper,
         wallpaper_available: !c.library.scenes.is_empty(),
         wallpaper_scenes: c.library.scenes.clone(),
@@ -848,7 +919,7 @@ fn heard(event: Event) {
             }
         }
         Event::Left(client) => {
-            let ended = with(|c| c.preview.take_if(|p| p.0 == client).is_some());
+            let ended = with(|c| c.preview.take_if(|p| p.client == client).is_some());
             if ended == Some(true) {
                 show();
                 publish();
@@ -996,14 +1067,26 @@ mod tests {
         }
     }
 
+    fn preview(wind: PreviewWind) -> Preview {
+        Preview {
+            client: 1,
+            density: None,
+            wind,
+            recipe: None,
+        }
+    }
+
     #[test]
     fn only_an_untouched_saved_wind_rests() {
         let mut s = Settings::default();
+        let calm = preview(PreviewWind::Preset(0));
         assert!(rests(true, &s, None));
         assert!(!rests(false, &s, None));
-        assert!(!rests(true, &s, Some(1)));
+        assert!(!rests(true, &s, Some(&calm)));
         s.set_wind(1);
         assert!(!rests(true, &s, None));
+        assert!(rests(true, &s, Some(&preview(PreviewWind::Rest))));
+        assert_eq!(shown_wind(&s, Some(&calm)), 0);
     }
 
     #[test]
@@ -1013,9 +1096,76 @@ mod tests {
         s.apply(&Command::HoldWind { share: Some(0.4) }).unwrap();
         assert!(!rests(true, &s, None));
         assert_eq!(held_share(&s, None), 0.4_f32.to_bits());
-        assert_eq!(held_share(&s, Some(3)), FULL_WIND);
+        assert_eq!(
+            held_share(&s, Some(&preview(PreviewWind::Keep))),
+            0.4_f32.to_bits()
+        );
+        for wind in [PreviewWind::Preset(3), PreviewWind::Rest] {
+            assert_eq!(held_share(&s, Some(&preview(wind))), FULL_WIND);
+        }
         s.wind = None;
         assert_eq!(held_share(&s, None), FULL_WIND);
+    }
+
+    #[test]
+    fn weather_choices_end_a_preview_and_a_recipe_takes_the_memory_slot() {
+        let memory = Command::Preview {
+            density: Some("Heavy".into()),
+            wind: Some("Calm".into()),
+        };
+        let tried = next_preview(None, &memory, Some(1)).unwrap();
+        assert_eq!(
+            (tried.density, tried.wind),
+            (Some(3), PreviewWind::Preset(0))
+        );
+        assert_eq!(next_preview(None, &memory, None), None);
+        for choice in [
+            Command::SetDensity {
+                name: "Light".into(),
+            },
+            Command::SetWind {
+                name: "Windy".into(),
+            },
+            Command::RestWind,
+            Command::HoldWind { share: Some(0.5) },
+        ] {
+            assert_eq!(
+                next_preview(Some(tried.clone()), &choice, None),
+                None,
+                "{choice:?}"
+            );
+        }
+        let unrelated = Command::SetFps { fps: 60 };
+        assert_eq!(
+            next_preview(Some(tried.clone()), &unrelated, None),
+            Some(tried.clone())
+        );
+        assert_eq!(
+            next_preview(Some(tried.clone()), &Command::EndPreview, Some(2)),
+            Some(tried.clone())
+        );
+        assert_eq!(
+            next_preview(Some(tried.clone()), &Command::EndPreview, Some(1)),
+            None
+        );
+
+        let mut resting = Recipe::of(&Settings::default());
+        resting.density = "Very heavy".into();
+        let code = resting.code();
+        let trial = Command::PreviewRecipe {
+            code: code.to_lowercase(),
+        };
+        let recipe = next_preview(Some(tried), &trial, Some(2)).unwrap();
+        assert_eq!(
+            (recipe.client, recipe.density, recipe.wind),
+            (2, Some(4), PreviewWind::Rest)
+        );
+        assert_eq!(
+            recipe.recipe.as_ref().map(|t| t.code.as_str()),
+            Some(code.as_str())
+        );
+        let apply = Command::ApplyRecipe { code };
+        assert_eq!(next_preview(Some(recipe), &apply, Some(2)), None);
     }
 
     #[test]

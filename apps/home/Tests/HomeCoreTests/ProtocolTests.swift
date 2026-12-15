@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 40, "one example of each kind")
+        XCTAssertEqual(kinds.count, 42, "one example of each kind")
     }
 
     func testBreakCommandsAndOptionalV3Fields() throws {
@@ -81,6 +81,13 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.powerSaving, false)
         XCTAssertEqual(state.launchAtLoginRequiresApproval, true)
         XCTAssertEqual(state.windHeld, false)
+        XCTAssertEqual(state.recipe, "MIST-5J42-FP43-GRN1-22HN")
+        let trial = try XCTUnwrap(state.recipeTrial)
+        XCTAssertEqual(trial.recipe.scene, "lantern-bridge")
+        XCTAssertEqual(trial.recipe.tree.ornaments.first, 12)
+        XCTAssertEqual(trial.recipe.snowmanStyle, .beanie)
+        XCTAssertFalse(trial.recipe.windResting)
+        XCTAssertEqual(state.snowman, [18.5, 12.25, 8.0])
 
         var legacy = try JSONSerialization.jsonObject(with: line) as! [String: Any]
         XCTAssertNotNil(state.tree)
