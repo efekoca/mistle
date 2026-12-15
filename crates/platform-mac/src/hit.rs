@@ -67,12 +67,14 @@ pub(crate) fn holding() -> bool {
     DESKTOP.lock().unwrap().desks.holding()
 }
 
-pub(crate) fn snowballs(keys: &[String]) -> effects_core::ipc::Snowballs {
-    DESKTOP
-        .lock()
-        .unwrap()
-        .desks
-        .snowballs_on(keys.iter().map(String::as_str))
+pub(crate) fn snowballs(keys: Vec<String>) -> Vec<(String, Snowballs)> {
+    let desktop = DESKTOP.lock().unwrap();
+    keys.into_iter()
+        .map(|key| {
+            let counts = SnowballScope::Screen(&key).counts(&desktop.desks);
+            (key, counts)
+        })
+        .collect()
 }
 
 pub(crate) fn snowman(keys: &[String]) -> Option<Vec<f32>> {
@@ -186,46 +188,20 @@ pub(crate) fn reset_tree_positions() -> Result<(), String> {
 }
 
 pub(crate) fn pointer_screen(mtm: MainThreadMarker) -> Option<(String, f64)> {
+    snowball_screen(mtm, None, &[]).ok()
+}
+
+pub(crate) fn snowball_screen(
+    mtm: MainThreadMarker,
+    screen: Option<&str>,
+    off: &[String],
+) -> Result<(String, f64), &'static str> {
     let at = NSEvent::mouseLocation();
-    NSScreen::screens(mtm)
+    let screens = NSScreen::screens(mtm);
+    let frames = screens
         .iter()
-        .find(|s| contains(s.frame(), at))
-        .map(|s| (crate::screen_key(&s), at.x - s.frame().origin.x))
-}
-
-/// A new snowball on the floor of the screen under the pointer.
-pub(crate) fn add_snowball(
-    mtm: MainThreadMarker,
-    from: Option<effects_core::ipc::server::Client>,
-) -> Result<(), String> {
-    let (key, x) = match pointer_screen(mtm).ok_or("Try again on a connected display.") {
-        Ok(target) => target,
-        Err(reason) if from.is_some() => return Err(reason.into()),
-        Err(reason) => {
-            placement_failed(reason);
-            return Ok(());
-        }
-    };
-    crate::render::add_snowball(key, x, from);
-    Ok(())
-}
-
-pub(crate) fn stack_snowballs(
-    mtm: MainThreadMarker,
-    from: Option<effects_core::ipc::server::Client>,
-) -> Result<(), String> {
-    let (key, _) = pointer_screen(mtm).ok_or("Try again on a connected display.")?;
-    crate::render::stack_snowballs(key, from);
-    Ok(())
-}
-
-pub(crate) fn separate_snowman(
-    mtm: MainThreadMarker,
-    from: Option<effects_core::ipc::server::Client>,
-) -> Result<(), String> {
-    let (key, _) = pointer_screen(mtm).ok_or("Try again on a connected display.")?;
-    crate::render::separate_snowman(key, from);
-    Ok(())
+        .map(|s| (crate::screen_key(&s), screen_frame(s.frame())));
+    effects_core::objects::snowball_screen(screen, off, [at.x, at.y], frames)
 }
 
 pub(crate) fn placement_failed(reason: &str) {
@@ -235,14 +211,13 @@ pub(crate) fn placement_failed(reason: &str) {
     alert.runModal();
 }
 
-fn contains(frame: CGRect, at: CGPoint) -> bool {
+fn screen_frame(frame: CGRect) -> Rect {
     Rect::new(
         frame.origin.x,
         frame.origin.y,
         frame.size.width,
         frame.size.height,
     )
-    .contains([at.x, at.y])
 }
 
 /// Read both counts from the same frame. An empty screen never offers a global removal.
@@ -610,12 +585,16 @@ mod tests {
 
     #[test]
     fn the_pointer_selects_one_of_two_vertically_stacked_displays() {
-        let frame = |y| CGRect::new(CGPoint::new(-300.0, y), CGSize::new(1280.0, 800.0));
+        let frame = |y| {
+            screen_frame(CGRect::new(
+                CGPoint::new(-300.0, y),
+                CGSize::new(1280.0, 800.0),
+            ))
+        };
         for (y, upper) in [(-800.0, false), (-0.1, false), (0.0, true), (799.0, true)] {
-            let at = CGPoint::new(105.0, y);
-            assert_eq!(contains(frame(-800.0), at), !upper);
-            assert_eq!(contains(frame(0.0), at), upper);
+            assert_eq!(frame(-800.0).contains([105.0, y]), !upper);
+            assert_eq!(frame(0.0).contains([105.0, y]), upper);
         }
-        assert!(!contains(frame(0.0), CGPoint::new(980.0, 100.0)));
+        assert!(!frame(0.0).contains([980.0, 100.0]));
     }
 }

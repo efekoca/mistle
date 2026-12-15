@@ -37,7 +37,33 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 42, "one example of each kind")
+        XCTAssertEqual(kinds.count, 42, "one or more examples of each kind")
+    }
+
+    func testOptionalSnowballScreenKeys() throws {
+        for key in [nil, "610-a050-0"] {
+            let actions: [(String, Command)] = [
+                ("make_snowball", .makeSnowball(screen: key)),
+                ("stack_snowballs", .stackSnowballs(screen: key)),
+                ("separate_snowman", .separateSnowman(screen: key)),
+                ("remove_snowballs", .removeSnowballs(all: false, screen: key)),
+            ]
+            for (type, command) in actions {
+                var expected = ["type": type]
+                expected["screen"] = key
+                let line = Wire.line(command)
+                XCTAssertEqual(try json(line), expected as NSDictionary)
+                XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), command)
+            }
+        }
+        let state = try Wire.decoder().decode(AgentState.self, from: stateExample())
+        XCTAssertEqual(state.screens.map(\.snowballs), [
+            Snowballs(loose: 1, snowmen: 0), Snowballs(loose: 0, snowmen: 1),
+        ])
+        let old = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
+        XCTAssertNil(try Wire.decoder().decode(AgentState.self, from: old).screens.first?.snowballs)
+        let bad = Data(#"{"key":"a","name":"Display","on":true,"snowballs":{"loose":1,"snowmen":9223372036854775807}}"#.utf8)
+        XCTAssertNil(try Wire.decoder().decode(Screen.self, from: bad).snowballs)
     }
 
     func testBreakCommandsAndOptionalV3Fields() throws {

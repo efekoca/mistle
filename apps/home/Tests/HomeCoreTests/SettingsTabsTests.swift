@@ -177,6 +177,114 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertFalse(allOff.canSeparate)
     }
 
+    private var twinDisplays: AgentState {
+        var state = PictureTests.state
+        let one = Snowballs(loose: 1, snowmen: 0)
+        state.screens = [
+            Screen(key: "left", name: "Studio Display", on: true, snowballs: one),
+            Screen(key: "right", name: "Studio Display", on: true, snowballs: one),
+        ]
+        state.snowballs = Snowballs(loose: 2, snowmen: 0)
+        return state
+    }
+
+    func testOneLooseBallPerScreenNeverEnablesStack() throws {
+        var state = twinDisplays
+        for display in state.screens {
+            let controls = try XCTUnwrap(SnowballControls(state, selected: display.key))
+            XCTAssertEqual(controls.screen?.key, display.key)
+            XCTAssertTrue(controls.canMake)
+            XCTAssertFalse(controls.canStack)
+            XCTAssertFalse(controls.canSeparate)
+            XCTAssertEqual(controls.hint, SnowballControls.hint(for: display.snowballs))
+            XCTAssertFalse(controls.stackHint.contains("pointer"))
+            let removal = try XCTUnwrap(SnowballRemoval(state, screen: controls.screen))
+            XCTAssertEqual(removal.buttonTitle, "Remove 1 Snowball…")
+            XCTAssertTrue(removal.offerAll)
+            XCTAssertFalse(removal.message.contains("pointer"))
+        }
+        for i in state.screens.indices { state.screens[i].snowballs = nil }
+        let legacy = try XCTUnwrap(SnowballControls(state, selected: "right"))
+        XCTAssertTrue(legacy.screens.isEmpty)
+        XCTAssertNil(legacy.screen)
+        XCTAssertTrue(legacy.canStack)
+        XCTAssertTrue(legacy.stackHint.contains("screen under the pointer"))
+    }
+
+    func testSnowballSelectionUsesTheSameScreenForActionsAndRemoval() throws {
+        var state = twinDisplays
+        state.screens[0].snowballs = Snowballs(loose: 0, snowmen: 0)
+        state.screens[1].snowballs = Snowballs(loose: 1, snowmen: 1)
+        state.snowballs = state.screens[1].snowballs
+        let left = try XCTUnwrap(SnowballControls(state))
+        XCTAssertEqual(left.screen?.key, "left")
+        XCTAssertFalse(left.canStack)
+        XCTAssertFalse(left.canSeparate)
+        XCTAssertTrue(try XCTUnwrap(SnowballRemoval(state, screen: left.screen)).empty)
+
+        let right = try XCTUnwrap(SnowballControls(state, selected: "right"))
+        XCTAssertTrue(right.canStack)
+        XCTAssertTrue(right.canSeparate)
+        XCTAssertEqual(right.screen?.name, "Studio Display (2)")
+        let removal = try XCTUnwrap(SnowballRemoval(state, screen: right.screen))
+        XCTAssertFalse(removal.offerAll)
+        XCTAssertEqual(removal.buttonTitle, "Remove 1 Snowball and 1 Snowman…")
+        XCTAssertTrue(removal.message.contains("Studio Display (2)"))
+
+        state.screens.reverse()
+        state.screens[0].pausedReason = "Paused during Mission Control."
+        let paused = try XCTUnwrap(SnowballControls(state, selected: "right"))
+        XCTAssertEqual(paused.screen?.key, "right")
+        XCTAssertEqual(paused.screen?.name, right.screen?.name)
+        XCTAssertEqual(paused.hint, state.screens[0].pausedReason)
+        XCTAssertFalse(paused.canMake)
+        XCTAssertFalse(paused.canStack)
+        XCTAssertFalse(paused.canSeparate)
+        XCTAssertFalse(try XCTUnwrap(SnowballRemoval(state, screen: paused.screen)).empty)
+        state.screens[0].on = false
+        let single = try XCTUnwrap(SnowballControls(state, selected: "right"))
+        XCTAssertEqual(single.screens.map(\.key), ["left"])
+        XCTAssertEqual(single.screen?.key, "left")
+        state.screens[1].on = false
+        let off = try XCTUnwrap(SnowballControls(state))
+        XCTAssertNil(off.screen)
+        XCTAssertFalse(off.canMake)
+        XCTAssertTrue(try XCTUnwrap(SnowballRemoval(state, screen: off.screen)).empty)
+    }
+
+    func testMakeChecksTheLimitOnTheSelectedScreen() throws {
+        var state = twinDisplays
+        state.screens[0].snowballs = Snowballs(loose: 24, snowmen: 0)
+        state.snowballs = Snowballs(loose: 25, snowmen: 0)
+        let left = try XCTUnwrap(SnowballControls(state, selected: "left"))
+        XCTAssertFalse(left.canMake)
+        XCTAssertTrue(left.canStack)
+        let right = try XCTUnwrap(SnowballControls(state, selected: "right"))
+        XCTAssertTrue(right.canMake)
+        XCTAssertFalse(right.canStack)
+    }
+
+    func testSnowballScreenPicker() throws {
+        _ = NSApplication.shared
+        var state = twinDisplays
+        state.objectLayer = .behind
+        state.snowmanStyle = .topHat
+        try render(.objects, state: state, height: 490, name: "objects_screens")
+        state.screens.reverse()
+        state.screens[0].snowballs = Snowballs(loose: 1, snowmen: 1)
+        state.snowballs = Snowballs(loose: 2, snowmen: 1)
+        try render(.objects, state: state, width: 340, height: 580, name: "objects_screens_narrow")
+        var paused = state
+        paused.screens[0].pausedReason = "Paused while an app is in full screen."
+        try render(.objects, state: paused, height: 490, name: "objects_screens_paused")
+        let picker = try snapshot(.objects, state: state, width: 340, height: 320)
+        state.screens[1].on = false
+        let single = try snapshot(.objects, state: state, width: 340, height: 320)
+        XCTAssertNotEqual(picker, single)
+        state.screens.removeLast()
+        XCTAssertEqual(single, try snapshot(.objects, state: state, width: 340, height: 320))
+    }
+
     func testRestingWindPausedReasonAndSnowballHintRenderVisibly() throws {
         _ = NSApplication.shared
         var snow = PictureTests.state

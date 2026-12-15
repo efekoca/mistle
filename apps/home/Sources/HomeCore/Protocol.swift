@@ -29,7 +29,10 @@ private extension KeyedDecodingContainer {
     }
 
     func decodeIfPresent(_ type: Snowballs.Type, forKey key: Key) -> Snowballs? {
-        try? decode(type, forKey: key)
+        guard let counts = try? decode(type, forKey: key),
+              UInt32(exactly: counts.loose) != nil, UInt32(exactly: counts.snowmen) != nil
+        else { return nil }
+        return counts
     }
 
     func decodeIfPresent(_ type: Memory.Type, forKey key: Key) -> Memory? {
@@ -37,7 +40,7 @@ private extension KeyedDecodingContainer {
     }
 }
 
-/// Counts on every screen, for the next-move hint.
+/// Loose balls and whole snowmen on one or more displays.
 public struct Snowballs: Codable, Equatable, Sendable {
     public var loose: Int
     public var snowmen: Int
@@ -150,12 +153,12 @@ public enum Command: Codable, Equatable, Sendable {
     case endHesperVisit
     case setHesperAuto(Bool)
     case setSnowplowAuto(Bool)
-    /// Desktop actions on the screen under the pointer.
-    case makeSnowball
-    case stackSnowballs
-    case separateSnowman
+    /// Desktop actions without a screen key follow the pointer.
+    case makeSnowball(screen: String?)
+    case stackSnowballs(screen: String?)
+    case separateSnowman(screen: String?)
     /// Send only after the user confirms.
-    case removeSnowballs(all: Bool)
+    case removeSnowballs(all: Bool, screen: String? = nil)
     case keepMemory
     case forgetMemory
     case setWallpaperMotion(Bool)
@@ -172,7 +175,8 @@ public enum Command: Codable, Equatable, Sendable {
     case applyRecipe(String)
 
     private enum Key: String, CodingKey {
-        case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level, tree, percent, layer, style, all, code
+        case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level
+        case tree, percent, layer, style, all, screen, code
     }
 
     public init(from decoder: Decoder) throws {
@@ -203,10 +207,13 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_hesper_auto": self = .setHesperAuto(try c.decode(Bool.self, forKey: .enabled))
         case "run_snowplow": self = .runSnowplow
         case "set_snowplow_auto": self = .setSnowplowAuto(try c.decode(Bool.self, forKey: .on))
-        case "make_snowball": self = .makeSnowball
-        case "stack_snowballs": self = .stackSnowballs
-        case "separate_snowman": self = .separateSnowman
-        case "remove_snowballs": self = .removeSnowballs(all: try c.decodeIfPresent(Bool.self, forKey: .all) ?? false)
+        case "make_snowball": self = .makeSnowball(screen: try c.decodeIfPresent(String.self, forKey: .screen))
+        case "stack_snowballs": self = .stackSnowballs(screen: try c.decodeIfPresent(String.self, forKey: .screen))
+        case "separate_snowman": self = .separateSnowman(screen: try c.decodeIfPresent(String.self, forKey: .screen))
+        case "remove_snowballs":
+            self = .removeSnowballs(
+                all: try c.decodeIfPresent(Bool.self, forKey: .all) ?? false,
+                screen: try c.decodeIfPresent(String.self, forKey: .screen))
         case "keep_memory": self = .keepMemory
         case "forget_memory": self = .forgetMemory
         case "set_wallpaper": self = .setWallpaper(try c.decode(Bool.self, forKey: .on))
@@ -297,15 +304,19 @@ public enum Command: Codable, Equatable, Sendable {
         case .setSnowplowAuto(let on):
             try c.encode("set_snowplow_auto", forKey: .type)
             try c.encode(on, forKey: .on)
-        case .makeSnowball:
+        case .makeSnowball(let screen):
             try c.encode("make_snowball", forKey: .type)
-        case .stackSnowballs:
+            try c.encodeIfPresent(screen, forKey: .screen)
+        case .stackSnowballs(let screen):
             try c.encode("stack_snowballs", forKey: .type)
-        case .separateSnowman:
+            try c.encodeIfPresent(screen, forKey: .screen)
+        case .separateSnowman(let screen):
             try c.encode("separate_snowman", forKey: .type)
-        case .removeSnowballs(let all):
+            try c.encodeIfPresent(screen, forKey: .screen)
+        case .removeSnowballs(let all, let screen):
             try c.encode("remove_snowballs", forKey: .type)
             if all { try c.encode(all, forKey: .all) }
+            try c.encodeIfPresent(screen, forKey: .screen)
         case .keepMemory:
             try c.encode("keep_memory", forKey: .type)
         case .forgetMemory:
@@ -463,13 +474,16 @@ public struct Screen: Codable, Equatable, Identifiable, Sendable {
     public var on: Bool
     /// Why this screen shows no effects right now, when it is on.
     public var pausedReason: String?
+    /// Present when desktop actions accept this screen's key.
+    public var snowballs: Snowballs?
     public var id: String { key }
 
-    public init(key: String, name: String, on: Bool, pausedReason: String? = nil) {
+    public init(key: String, name: String, on: Bool, pausedReason: String? = nil, snowballs: Snowballs? = nil) {
         self.key = key
         self.name = name
         self.on = on
         self.pausedReason = pausedReason
+        self.snowballs = snowballs
     }
 }
 

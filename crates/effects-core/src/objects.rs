@@ -1341,6 +1341,35 @@ pub struct Desks {
     desks: Vec<(String, Desk)>,
 }
 
+/// Resolve one display and a preferred local x before queuing a desktop action.
+pub fn snowball_screen(
+    requested: Option<&str>,
+    off: &[String],
+    pointer: [f64; 2],
+    screens: impl IntoIterator<Item = (String, Rect)>,
+) -> Result<(String, f64), &'static str> {
+    let mut screens = screens.into_iter();
+    let Some(key) = requested else {
+        return screens
+            .find(|(_, frame)| frame.contains(pointer))
+            .map(|(key, frame)| (key, pointer[0] - frame.x))
+            .ok_or("Try again on a connected display.");
+    };
+    let (key, frame) = screens
+        .find(|(k, _)| k == key)
+        .ok_or("The selected display is no longer connected.")?;
+    if off.contains(&key) {
+        return Err("Turn on the selected display in Snow first.");
+    }
+    // A pointer on another display gives no useful position. Search near the centre instead.
+    let x = if frame.contains(pointer) {
+        pointer[0] - frame.x
+    } else {
+        frame.width / 2.0
+    };
+    Ok((key, x))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnowballScope<'a> {
     Screen(&'a str),
@@ -2450,6 +2479,93 @@ mod tests {
         assert_eq!(saved.screens["A"][0].radii, [30., 20.]);
         assert_eq!(saved.screens["A"][1].x, 420.);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_unkeyed_actions_follow_the_pointer_even_on_a_disabled_display() {
+        let screens = || [("A".into(), Rect::new(0., 0., 800., 500.))];
+        let off = ["A".into()];
+        let at = [240., 10.];
+        assert_eq!(
+            snowball_screen(None, &off, at, screens()),
+            Ok(("A".into(), 240.))
+        );
+        assert!(snowball_screen(Some("A"), &off, at, screens()).is_err());
+        let outside = [240., 510.];
+        assert!(snowball_screen(None, &[], outside, screens()).is_err());
+        assert_eq!(
+            snowball_screen(Some("A"), &[], outside, screens()),
+            Ok(("A".into(), 400.))
+        );
+    }
+
+    #[test]
+    fn keyed_snowball_actions_only_change_the_selected_desk() {
+        use crate::ipc::Command;
+
+        let mut desks = Desks {
+            path: Some("objects.json".into()),
+            ..Desks::default()
+        };
+        let size = [800., 500.];
+        let screens = || {
+            [
+                ("A".into(), Rect::new(-800., 0., 800., 500.)),
+                ("B".into(), Rect::new(0., 0., 800., 500.)),
+                ("off".into(), Rect::new(800., 0., 800., 500.)),
+            ]
+        };
+        let target = |screen: Option<String>| {
+            snowball_screen(screen.as_deref(), &["off".into()], [-700., 20.], screens())
+        };
+        for key in ["A", "B", "off", "unplugged"] {
+            desks.desk(key, size, |d| d.add(400.));
+        }
+        let before = desks.to_save().unwrap().1;
+        let make = |desks: &mut Desks, screen| -> Result<(), &'static str> {
+            let (key, x) = target(screen)?;
+            desks
+                .desk(&key, size, |d| d.make_snowball(x, None, &[], true))
+                .unwrap();
+            Ok(())
+        };
+        for key in ["unknown", "unplugged", "off", ""] {
+            assert!(make(&mut desks, Some(key.into())).is_err());
+            assert_eq!(desks.to_save().unwrap().1, before);
+        }
+
+        assert_eq!(target(None), Ok(("A".into(), 100.)));
+        assert_eq!(target(Some("A".into())), target(None));
+        assert_eq!(target(Some("B".into())), Ok(("B".into(), 400.)));
+        make(&mut desks, Some("B".into())).unwrap();
+        let placed = desks.to_save().unwrap().1;
+        assert_eq!(placed.screens["B"].len(), 2);
+        assert_ne!(placed.screens["B"][1].x, 400.);
+        let Command::StackSnowballs { screen } =
+            Command::parse(r#"{"type":"stack_snowballs","screen":"B"}"#).unwrap()
+        else {
+            unreachable!()
+        };
+        let (key, _) = target(screen).unwrap();
+        desks
+            .desk(&key, size, |d| d.stack_snowballs(None, &[]))
+            .unwrap();
+        assert_eq!(
+            SnowballScope::Screen("B").counts(&desks),
+            Snowballs {
+                loose: 0,
+                snowmen: 1
+            }
+        );
+        let (key, _) = target(Some("B".into())).unwrap();
+        desks
+            .desk(&key, size, |d| d.separate_snowman(None, &[]))
+            .unwrap();
+        let after = desks.to_save().unwrap().1;
+        assert_eq!(after.screens["B"].len(), 2);
+        for key in ["A", "off", "unplugged"] {
+            assert_eq!(after.screens[key], before.screens[key]);
+        }
     }
 
     #[test]

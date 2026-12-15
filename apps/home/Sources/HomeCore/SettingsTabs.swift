@@ -31,6 +31,7 @@ struct SettingsTabs: View {
     var finishTour: () -> Void = {}
     let openTour: () -> Void
 
+    @State private var snowballScreen: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -93,6 +94,7 @@ struct SettingsTabs: View {
             WindowsSection(state: state, send: send)
             DockSection(state: state, send: send)
         case .objects:
+            let controls = SnowballControls(state, selected: snowballScreen)
             if let warning = state.objectsError {
                 Section {
                     Label(warning, systemImage: "exclamationmark.triangle")
@@ -101,8 +103,8 @@ struct SettingsTabs: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let controls = SnowballControls(state) {
-                SnowballsSection(controls: controls, send: send)
+            if let controls {
+                SnowballsSection(controls: controls, selection: $snowballScreen, send: send)
             }
             if let memory = state.memory {
                 MemorySection(memory: memory, previewing: state.previewing && state.recipeTrial == nil, send: send)
@@ -111,9 +113,9 @@ struct SettingsTabs: View {
                 ObjectLayerSection(layer: layer, send: send)
             }
             if let style = state.snowmanStyle {
-                SnowmanSection(style: style, hasSnowballControls: state.snowballs != nil, send: send)
+                SnowmanSection(style: style, hasSnowballControls: controls != nil, send: send)
             }
-            if let removal = SnowballRemoval(state) {
+            if let removal = SnowballRemoval(state, screen: controls?.screen) {
                 RemoveSnowballsSection(removal: removal, send: send)
             }
             if let tree = state.tree {
@@ -142,20 +144,44 @@ struct SettingsTabs: View {
     }
 }
 
-struct SnowballRemoval {
+private extension AgentState {
+    var hasScreenCounts: Bool { screens.contains { $0.snowballs != nil } }
+}
+
+struct SnowballRemoval: Equatable {
+    let screen: Screen?
     let empty: Bool
     let offerAll: Bool
 
-    init?(_ state: AgentState) {
+    init?(_ state: AgentState, screen: Screen? = nil) {
+        self.screen = screen
+        let none = Snowballs(loose: 0, snowmen: 0)
+        if state.hasScreenCounts {
+            empty = (screen?.snowballs ?? none) == none
+            offerAll = !empty && state.screens.contains {
+                $0.key != screen?.key && ($0.snowballs ?? none) != none
+            }
+            return
+        }
         // v3 added windResting and removeSnowballs together. Counts can still be missing.
         guard state.snowballs != nil || state.windResting != nil else { return nil }
-        empty = state.snowballs == Snowballs(loose: 0, snowmen: 0)
+        empty = state.snowballs == none
         let multiple = state.snowballs.map { $0.loose > 1 || $0.snowmen > 1 || ($0.loose > 0 && $0.snowmen > 0) }
         offerAll = state.screens.count > 1 && (multiple ?? true)
     }
 
+    var buttonTitle: String {
+        guard let counts = screen?.snowballs, !empty else { return "Remove Snowballs…" }
+        let balls = counts.loose == 1 ? "1 Snowball" : "\(counts.loose) Snowballs"
+        let stacks = counts.snowmen == 1 ? "1 Snowman" : "\(counts.snowmen) Snowmen"
+        if counts.loose == 0 { return "Remove \(stacks)…" }
+        if counts.snowmen == 0 { return "Remove \(balls)…" }
+        return "Remove \(balls) and \(stacks)…"
+    }
+
     var message: String {
-        let target = "“This Screen” means the screen under your pointer when Mistle receives the request."
+        let target = screen.map { "“This Screen” is \($0.name)." }
+            ?? "“This Screen” means the screen under your pointer when Mistle receives the request."
         let scope = offerAll ? " “All Screens” includes disconnected screens." : ""
         return "\(target)\(scope) Your trees stay in place."
     }
@@ -168,12 +194,15 @@ private struct RemoveSnowballsSection: View {
 
     var body: some View {
         Section {
-            Button("Remove Snowballs…", role: .destructive) { confirming = true }
+            Button(removal.buttonTitle, role: .destructive) { confirming = true }
                 .disabled(removal.empty)
+                .onChange(of: removal) { confirming = false }
                 .confirmationDialog(
                     "Remove snowballs and snowmen?", isPresented: $confirming, titleVisibility: .visible
                 ) {
-                    Button("Remove from This Screen", role: .destructive) { send(.removeSnowballs(all: false)) }
+                    Button("Remove from This Screen", role: .destructive) {
+                        send(.removeSnowballs(all: false, screen: removal.screen?.key))
+                    }
                     if removal.offerAll {
                         Button("Remove from All Screens", role: .destructive) { send(.removeSnowballs(all: true)) }
                     }
@@ -186,6 +215,8 @@ private struct RemoveSnowballsSection: View {
 }
 
 struct SnowballControls: Equatable {
+    let screens: [Screen]
+    let screen: Screen?
     let hint: String?
     let canMake: Bool
     let canStack: Bool
@@ -209,36 +240,65 @@ struct SnowballControls: Equatable {
         }
     }
 
-    init?(_ state: AgentState) {
-        guard let snowballs = state.snowballs else { return nil }
-        let active = !state.paused && (state.screens.isEmpty || state.screens.contains { $0.on })
-        hint = Self.hint(for: snowballs)
-        canMake = active
-        canStack = active && (snowballs.loose >= 2 || (snowballs.loose >= 1 && snowballs.snowmen > 0))
-        canSeparate = active && snowballs.snowmen > 0
-        if !active {
-            let reason = state.paused ? "Resume effects first." : "Turn on a display in Snow first."
-            makeHint = "\(reason) Acts on the screen under the pointer."
-            stackHint = "\(reason) Acts on the screen under the pointer."
-            separateHint = "\(reason) Acts on the screen under the pointer."
-        } else {
-            makeHint = "Drops a new snowball on the screen under the pointer."
-            stackHint = canStack
-                ? "Drops a loose snowball onto another on the screen under the pointer to build a snowman."
-                : "Make two snowballs first. Acts on the screen under the pointer."
-            separateHint = canSeparate
-                ? "Lifts the top ball off a snowman on the screen under the pointer and sets it down beside it."
-                : "Build a snowman first. Acts on the screen under the pointer."
+    private static func choices(_ screens: [Screen]) -> [Screen] {
+        screens.filter(\.on).map { display in
+            // Number twins by key so changing the main display doesn't swap their names.
+            let earlier = screens.count { $0.name == display.name && $0.key < display.key }
+            var named = display
+            if earlier > 0 { named.name += " (\(earlier + 1))" }
+            return named
         }
+    }
+
+    init?(_ state: AgentState, selected: String? = nil) {
+        let scoped = state.hasScreenCounts
+        guard scoped || state.snowballs != nil else { return nil }
+        screens = scoped ? Self.choices(state.screens) : []
+        screen = screens.first { $0.key == selected } ?? screens.first
+        let counts = scoped ? screen?.snowballs : state.snowballs
+        let reason: String?
+        if state.paused {
+            reason = "Resume effects first."
+        } else if !state.screens.isEmpty && !state.screens.contains(where: \.on) {
+            reason = "Turn on a display in Snow first."
+        } else if let paused = screen?.pausedReason, !paused.isEmpty {
+            reason = paused
+        } else if counts == nil {
+            reason = "Waiting for snowball counts."
+        } else {
+            reason = nil
+        }
+        let loose = counts?.loose ?? 0
+        let snowmen = counts?.snowmen ?? 0
+        // A snowman holds two or three balls. The agent checks the exact 24-ball limit.
+        let full = scoped && loose + 2 * snowmen >= 24
+        canMake = reason == nil && !full
+        canStack = reason == nil && (loose >= 2 || (loose >= 1 && snowmen > 0))
+        canSeparate = reason == nil && snowmen > 0
+        hint = reason ?? Self.hint(for: counts)
+        let target = screen?.name ?? "the screen under the pointer"
+        makeHint = reason ?? (full ? "This display is full." : "Drops a snowball on \(target).")
+        stackHint = reason ?? (canStack ? "Stacks snowballs on \(target)." : "Make two snowballs on \(target) first.")
+        separateHint = reason ?? (canSeparate ? "Lifts the top ball on \(target)." : "Build a snowman on \(target) first.")
     }
 }
 
 private struct SnowballsSection: View {
     let controls: SnowballControls
+    @Binding var selection: String?
     let send: (Command) -> Void
 
     var body: some View {
         Section {
+            if controls.screens.count > 1, let screen = controls.screen {
+                Picker("Screen", selection: Binding(get: { screen.key }, set: { selection = $0 })) {
+                    ForEach(controls.screens) { display in
+                        Text(display.name).tag(display.key)
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityHint("Chooses a screen for snowball actions.")
+            }
             VStack(alignment: .leading, spacing: 8) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
@@ -261,22 +321,23 @@ private struct SnowballsSection: View {
         } header: {
             Text("Snowballs")
         }
+        .onChange(of: controls.screen?.key, initial: true) { _, key in selection = key }
     }
 
     private var makeButton: some View {
-        Button("Make a Snowball") { send(.makeSnowball) }
+        Button("Make a Snowball") { send(.makeSnowball(screen: controls.screen?.key)) }
             .disabled(!controls.canMake)
             .accessibilityHint(controls.makeHint)
     }
 
     private var stackButton: some View {
-        Button("Stack Snowballs") { send(.stackSnowballs) }
+        Button("Stack Snowballs") { send(.stackSnowballs(screen: controls.screen?.key)) }
             .disabled(!controls.canStack)
             .accessibilityHint(controls.stackHint)
     }
 
     private var separateButton: some View {
-        Button("Take Apart") { send(.separateSnowman) }
+        Button("Take Apart") { send(.separateSnowman(screen: controls.screen?.key)) }
             .disabled(!controls.canSeparate)
             .accessibilityHint(controls.separateHint)
     }

@@ -85,16 +85,27 @@ pub enum Command {
     SetSnowplowAuto {
         on: bool,
     },
-    /// Desktop actions on the screen under the pointer, like the menu's.
-    MakeSnowball,
+    /// Desktop actions without a screen key follow the pointer, like the menu.
+    MakeSnowball {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
+    },
     /// Drops a loose snowball onto another to build a snowman.
-    StackSnowballs,
+    StackSnowballs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
+    },
     /// Lifts the top ball off a snowman.
-    SeparateSnowman,
-    /// Asked only after the user confirms. Without `all`, only the screen under the pointer.
+    SeparateSnowman {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
+    },
+    /// Asked only after the user confirms. `all` includes disconnected displays.
     RemoveSnowballs {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         all: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
     },
     /// Saves the offered memory card, replacing the kept one.
     KeepMemory,
@@ -262,7 +273,7 @@ pub struct State {
     pub objects_error: Option<String>,
 }
 
-/// Counts on every screen, for the next-move hint.
+/// Loose balls and whole snowmen on one or more displays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snowballs {
     pub loose: u32,
@@ -316,6 +327,9 @@ pub struct Screen {
     /// Why this screen shows no effects right now, when it is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_reason: Option<String>,
+    /// Present when desktop actions accept this screen's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snowballs: Option<Snowballs>,
 }
 
 impl Command {
@@ -421,9 +435,9 @@ impl Settings {
             | Command::RunSnowplow
             | Command::InviteHesper
             | Command::EndHesperVisit
-            | Command::MakeSnowball
-            | Command::StackSnowballs
-            | Command::SeparateSnowman
+            | Command::MakeSnowball { .. }
+            | Command::StackSnowballs { .. }
+            | Command::SeparateSnowman { .. }
             | Command::RemoveSnowballs { .. }
             | Command::KeepMemory
             | Command::ForgetMemory => {}

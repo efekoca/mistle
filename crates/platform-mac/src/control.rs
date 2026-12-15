@@ -82,7 +82,7 @@ struct Control {
     preview: Option<Preview>,
     status: &'static str,
     power_saving: bool,
-    snowballs: Option<ipc::Snowballs>,
+    snowballs: Vec<(String, ipc::Snowballs)>,
 }
 
 impl Control {
@@ -175,7 +175,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             preview: None,
             status: "Starting",
             power_saving: false,
-            snowballs: None,
+            snowballs: Vec::new(),
         })
     });
     show();
@@ -260,22 +260,34 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         return Ok(());
     }
     // Desktop actions never edit settings.json.
+    let target = |screen: Option<String>| {
+        with(|c| crate::hit::snowball_screen(mtm, screen.as_deref(), &c.settings.screens_off))
+            .ok_or("Mistle isn't running.")?
+    };
     match command {
-        Command::MakeSnowball => {
-            return crate::hit::add_snowball(mtm, from);
+        Command::MakeSnowball { screen } => {
+            let (key, x) = target(screen)?;
+            crate::render::add_snowball(key, x, from);
+            return Ok(());
         }
-        Command::StackSnowballs => {
-            return crate::hit::stack_snowballs(mtm, from);
+        Command::StackSnowballs { screen } => {
+            let (key, _) = target(screen)?;
+            crate::render::stack_snowballs(key, from);
+            return Ok(());
         }
-        Command::SeparateSnowman => {
-            return crate::hit::separate_snowman(mtm, from);
+        Command::SeparateSnowman { screen } => {
+            let (key, _) = target(screen)?;
+            crate::render::separate_snowman(key, from);
+            return Ok(());
         }
-        Command::RemoveSnowballs { all } => {
+        Command::RemoveSnowballs { all, screen } => {
             if all {
+                if screen.is_some() {
+                    return Err("Choose one display or all screens.".into());
+                }
                 return crate::hit::clear(SnowballScope::All, None);
             }
-            let (key, _) =
-                crate::hit::pointer_screen(mtm).ok_or("Try again on a connected display.")?;
+            let (key, _) = target(screen)?;
             return crate::hit::clear(SnowballScope::Screen(&key), None);
         }
         Command::KeepMemory | Command::ForgetMemory => {
@@ -780,8 +792,8 @@ pub(crate) fn snowballs_changed() {
         .iter()
         .map(|screen| crate::screen_key(&screen))
         .collect();
-    let now = crate::hit::snowballs(&keys);
-    if with(|c| c.snowballs.replace(now) != Some(now)) == Some(true) {
+    let now = crate::hit::snowballs(keys);
+    if with(|c| c.snowballs != now) == Some(true) {
         publish();
     }
 }
@@ -817,9 +829,12 @@ fn state(c: &mut Control) -> State {
     let mtm = MainThreadMarker::new().expect("main thread");
     let screens = NSScreen::screens(mtm);
     let keys: Vec<String> = screens.iter().map(|s| crate::screen_key(&s)).collect();
-    let snowballs = crate::hit::snowballs(&keys);
     let snowman = crate::hit::snowman(&keys);
-    c.snowballs = Some(snowballs);
+    c.snowballs = crate::hit::snowballs(keys);
+    let snowballs = ipc::Snowballs {
+        loose: c.snowballs.iter().map(|(_, counts)| counts.loose).sum(),
+        snowmen: c.snowballs.iter().map(|(_, counts)| counts.snowmen).sum(),
+    };
     let s = &c.settings;
     let login = crate::login::current();
     let event = crate::render::event();
@@ -863,18 +878,19 @@ fn state(c: &mut Control) -> State {
         hesper_available: Some(available && event != DesktopEvent::Plow),
         screens: screens
             .iter()
-            .zip(keys)
-            .map(|(screen, key)| {
-                let on = !s.screens_off.contains(&key);
+            .zip(&c.snowballs)
+            .map(|(screen, (key, counts))| {
+                let on = !s.screens_off.contains(key);
                 let paused_reason = on
-                    .then(|| crate::pause::paused_reason(&key))
+                    .then(|| crate::pause::paused_reason(key))
                     .flatten()
                     .map(str::to_owned);
                 ipc::Screen {
                     on,
                     name: screen.localizedName().to_string(),
-                    key,
+                    key: key.clone(),
                     paused_reason,
+                    snowballs: Some(*counts),
                 }
             })
             .collect(),

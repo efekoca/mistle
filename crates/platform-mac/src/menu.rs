@@ -95,7 +95,9 @@ define_class!(
 
         #[unsafe(method(makeSnowball:))]
         fn make_snowball(&self, _item: &NSMenuItem) {
-            let _ = crate::hit::add_snowball(self.mtm(), None);
+            if let Err(reason) = control::apply(Command::MakeSnowball { screen: None }, None) {
+                hit::placement_failed(&reason);
+            }
         }
 
         #[unsafe(method(runSnowplow:))]
