@@ -1,8 +1,77 @@
 //! Screen geometry, arrangement changes, window snapshots and pause signals.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::{Rect, Window};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Display {
+    pub vendor: u32,
+    pub model: u32,
+    pub serial: u32,
+    pub unit: u32,
+    pub id: u32,
+}
+
+/// Only collisions need a record. Remember which connection owns the old key
+/// so unplugging it never gives that key to its twin.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DisplayKeys(BTreeMap<String, u32>);
+
+impl DisplayKeys {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn resolve(&mut self, before: &[Display], now: &[Display]) -> Vec<String> {
+        let mut keys = Vec::with_capacity(now.len());
+        for (i, &d) in now.iter().enumerate() {
+            let family = |s: &Display| (s.vendor, s.model, s.serial);
+            let peers = now.iter().filter(|s| family(s) == family(&d));
+            let mut key = format!("{:x}-{:x}-{:x}", d.vendor, d.model, d.serial);
+            let units = peers.clone().map(|s| {
+                let connected = before
+                    .iter()
+                    .any(|old| family(old) == family(s) && old.unit == s.unit);
+                (!connected, s.unit)
+            });
+            if self.secondary(&key, d.unit, units) {
+                key.push_str(&format!("-u{:x}", d.unit));
+            }
+            let ids = peers
+                .filter(|s| s.unit == d.unit)
+                .map(|s| (!before.contains(s), s.id));
+            if self.secondary(&format!("{key}/unit-{:x}", d.unit), d.id, ids) {
+                key.push_str(&format!("-d{:x}", d.id));
+            }
+            // Even a missing connection ID must not alias two live desks.
+            let duplicate = now[..i].iter().filter(|&&other| other == d).count();
+            if duplicate != 0 {
+                key.push_str(&format!("-n{duplicate}"));
+            }
+            keys.push(key);
+        }
+        keys
+    }
+
+    fn secondary(
+        &mut self,
+        key: &str,
+        value: u32,
+        peers: impl Iterator<Item = (bool, u32)> + Clone,
+    ) -> bool {
+        if let Some(&primary) = self.0.get(key) {
+            return primary != value;
+        }
+        if !peers.clone().any(|(_, other)| other != value) {
+            return false;
+        }
+        // Prefer an already connected screen, then the lowest unit, independent of list order.
+        let primary = peers.min().map_or(value, |(_, number)| number);
+        self.0.insert(key.to_owned(), primary);
+        primary != value
+    }
+}
 
 /// The latest poll's app windows (layer 0).
 #[derive(Default)]
@@ -103,15 +172,100 @@ impl<T> Slot<T> {
 pub type Placement = (u32, [f64; 4], f64);
 
 /// For each screen of `now`, the screen of `before` it is unchanged from, if any.
-pub fn unchanged(before: &[Placement], now: &[Placement]) -> Vec<Option<usize>> {
+pub fn unchanged<T: PartialEq>(before: &[T], now: &[T]) -> Vec<Option<usize>> {
     now.iter()
-        .map(|screen| before.iter().position(|b| b == screen))
+        .map(|screen| {
+            let index = before.iter().position(|b| b == screen)?;
+            let ambiguous = before[index + 1..].contains(screen)
+                || now.iter().filter(|s| *s == screen).nth(1).is_some();
+            (!ambiguous).then_some(index)
+        })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_display_keys_keep_the_legacy_format_across_connection_changes() {
+        let mut keys = DisplayKeys::default();
+        let a = Display {
+            vendor: 0xab,
+            model: 0x11,
+            serial: 0,
+            unit: 2,
+            id: 4,
+        };
+        let b = Display { serial: 0xc0, ..a };
+        assert_eq!(keys.resolve(&[], &[a, b]), ["ab-11-0", "ab-11-c0"]);
+        assert_eq!(
+            keys.resolve(
+                &[a],
+                &[Display {
+                    unit: 5,
+                    id: 8,
+                    ..a
+                }]
+            ),
+            ["ab-11-0"]
+        );
+        assert!(keys.is_empty());
+    }
+
+    #[test]
+    fn twins_keep_separate_desks_across_reordering_restart_and_unplugging() {
+        let a = Display {
+            vendor: 1,
+            model: 2,
+            serial: 0,
+            unit: 7,
+            id: 90,
+        };
+        let b = Display {
+            unit: 3,
+            id: 91,
+            ..a
+        };
+        let mut keys = DisplayKeys::default();
+        assert_eq!(keys.resolve(&[a], &[b, a]), ["1-2-0-u3", "1-2-0"]);
+        let reconnected = Display { id: 42, ..a };
+        assert_eq!(
+            DisplayKeys::default().resolve(&[a], &[b, reconnected]),
+            ["1-2-0-u3", "1-2-0"]
+        );
+        let saved = serde_json::to_vec(&keys).unwrap();
+        let mut keys: DisplayKeys = serde_json::from_slice(&saved).unwrap();
+        let b = Display { id: 100, ..b };
+        assert_eq!(keys.resolve(&[], &[b]), ["1-2-0-u3"]);
+        assert_eq!(keys.resolve(&[b], &[a, b]), ["1-2-0", "1-2-0-u3"]);
+        assert_eq!(
+            DisplayKeys::default().resolve(&[], &[a, b]),
+            ["1-2-0-u7", "1-2-0"]
+        );
+        assert_eq!(
+            DisplayKeys::default().resolve(&[], &[b, a]),
+            ["1-2-0", "1-2-0-u7"]
+        );
+    }
+
+    #[test]
+    fn identical_units_use_the_connection_id_then_an_ordinal_as_a_last_resort() {
+        let mut keys = DisplayKeys::default();
+        let a = Display {
+            vendor: 1,
+            model: 2,
+            serial: 0,
+            unit: 0,
+            id: 0,
+        };
+        let b = Display { id: 10, ..a };
+        assert_eq!(
+            keys.resolve(&[], &[a, b, a]),
+            ["1-2-0", "1-2-0-da", "1-2-0-n1"]
+        );
+        assert_eq!(keys.resolve(&[], &[b]), ["1-2-0-da"]);
+    }
 
     #[test]
     fn windows_off_a_screen_wait_there_rather_than_close() {
@@ -178,6 +332,17 @@ mod tests {
         ] {
             assert_eq!(unchanged(&both, &[built_in, other]), [Some(0), None]);
         }
+    }
+
+    #[test]
+    fn ambiguous_placements_never_reuse_an_overlay_twice() {
+        let one = (7, [-800., 0., 800., 600.], 2.);
+        let other = (8, [0., 0., 800., 600.], 1.);
+        assert_eq!(
+            unchanged(&[one, other], &[one, other, one]),
+            [None, Some(1), None]
+        );
+        assert_eq!(unchanged(&[one, one], &[one]), [None]);
     }
 
     #[test]

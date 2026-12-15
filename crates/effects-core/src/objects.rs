@@ -297,13 +297,13 @@ pub struct Objects {
 }
 
 impl Objects {
-    /// Missing or unreadable, there are none.
+    /// Return an empty desktop only when neither copy is usable.
     pub fn load(path: &Path) -> Self {
-        crate::load_json(path).unwrap_or_default()
+        crate::persistence::load(path, false).unwrap_or_default()
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        crate::save_json(path, self)
+        crate::persistence::save(path, self)
     }
 
     pub fn reset_tree_positions(&mut self) {
@@ -1034,7 +1034,7 @@ impl Desks {
         let Some(path) = path.map(|p| p.with_file_name("objects.json")) else {
             return Self::default();
         };
-        match crate::load_json(&path) {
+        match crate::persistence::load(&path, true) {
             Ok(kept) => Self {
                 path: Some(path),
                 kept,
@@ -1042,6 +1042,7 @@ impl Desks {
             },
             // A recovered file needs a fresh load before this desk can safely save.
             Err(error) => Self {
+                kept: Objects::load(&path),
                 load_error: Some(error),
                 ..Self::default()
             },
@@ -1834,7 +1835,8 @@ mod tests {
         let ball = desk.balls().next().unwrap();
         assert_eq!((ball.x, ball.y), (400.0 - NEW_RADIUS, 300.0 - NEW_RADIUS));
         std::fs::write(&path, "not json").unwrap();
-        assert_eq!(Objects::load(&path), Objects::default());
+        assert_eq!(Objects::load(&path), objects);
+        std::fs::remove_file(path.with_extension("bak")).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 

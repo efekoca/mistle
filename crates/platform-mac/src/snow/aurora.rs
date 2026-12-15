@@ -13,8 +13,12 @@ impl Scene {
         detail_mix: f32,
         active: impl FnOnce() -> bool,
     ) -> bool {
-        let commands = queue.commandBuffer().expect("command buffer");
-        let enc = transparent_pass(&commands, target);
+        let Some(commands) = queue.commandBuffer() else {
+            return false;
+        };
+        let Some(enc) = transparent_pass(&commands, target) else {
+            return false;
+        };
         let (pipeline, vertices, strips) = if params[10] == 0.0 {
             // At dawn only the lighthouse remains.
             (

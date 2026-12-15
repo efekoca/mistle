@@ -332,6 +332,30 @@ mod tests {
     static PROFILE: Mutex<()> = Mutex::new(());
 
     #[test]
+    fn restoring_objects_keeps_offline_screens_through_the_next_save() {
+        let _profile = PROFILE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("mistle-desks-{}", std::process::id()));
+        let path = dir.join("objects.json");
+        let original = r#"{"tree_x":{"B":450},"screens":{"B":[{"x":260,"radii":[22,17]}]}}"#;
+        let objects: Objects = serde_json::from_str(original).unwrap();
+        objects.save(&path).unwrap();
+        std::fs::write(&path, b"broken").unwrap();
+        load(Some(dir.join("settings.json")));
+        desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
+        save();
+        let saved = Objects::load(&path);
+        assert_eq!(saved.screens["B"], objects.screens["B"]);
+        assert_eq!(saved.tree_x, objects.tree_x);
+        assert_eq!(saved.screens["A"][0].x, 300.);
+        assert_eq!(
+            std::fs::read(dir.join("objects.corrupt-0")).unwrap(),
+            b"broken"
+        );
+        load(None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_desktop_loaded_without_its_objects_cannot_overwrite_a_recovered_file() {
         let _profile = PROFILE.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("mistle-recovered-{}", std::process::id()));

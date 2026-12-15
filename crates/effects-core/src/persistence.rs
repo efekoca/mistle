@@ -1,0 +1,324 @@
+//! Settings and desktop objects share the same single-writer recovery rules.
+
+use std::fs::{self, File};
+use std::io::{self, Error, ErrorKind, Read, Write};
+use std::path::Path;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+const LIMIT: u64 = 1024 * 1024;
+const SCHEMA: u32 = 1;
+
+pub(super) trait Profile: Serialize + DeserializeOwned + Default {
+    const REQUIRED: &'static str;
+}
+
+impl Profile for crate::Settings {
+    const REQUIRED: &'static str = "wallpaper_before";
+}
+
+impl Profile for crate::objects::Objects {
+    const REQUIRED: &'static str = "screens";
+}
+
+impl Profile for crate::hesper_schedule::Visits {
+    const REQUIRED: &'static str = "day";
+}
+
+fn decode<T: Profile>(bytes: &[u8]) -> io::Result<T> {
+    if bytes.len() as u64 > LIMIT {
+        return Err(Error::new(ErrorKind::InvalidData, "Profile is too large."));
+    }
+    let mut json: serde_json::Value = serde_json::from_slice(bytes)?;
+    let Some(fields) = json.as_object_mut() else {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Expected a JSON object.",
+        ));
+    };
+    if let Some(schema) = fields.remove("schema") {
+        if schema != SCHEMA {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Unknown profile version.",
+            ));
+        }
+        if !fields.contains_key(T::REQUIRED) {
+            return Err(Error::new(ErrorKind::InvalidData, "Incomplete profile."));
+        }
+    }
+    if fields.is_empty() {
+        return Err(Error::new(ErrorKind::InvalidData, "Empty profile."));
+    }
+    // Decode the original bytes so duplicate fields are still rejected.
+    Ok(serde_json::from_slice(bytes)?)
+}
+
+fn read<T: Profile>(path: &Path) -> io::Result<Option<(T, Vec<u8>)>> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Expected a regular file.",
+            ));
+        }
+        Err(e) => return Err(e),
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    Ok(Some((decode(&bytes)?, bytes)))
+}
+
+/// The initial settings read precedes the single-writer lock. Only its owner may repair files.
+pub(super) fn load<T: Profile>(path: &Path, repair: bool) -> io::Result<T> {
+    let backup = path.with_extension("bak");
+    let error = match read(path) {
+        Ok(Some((value, bytes))) => {
+            // A legacy profile may go many launches without another edit.
+            if repair && !backup.try_exists()? {
+                replace(&backup, &bytes)?;
+            }
+            return Ok(value);
+        }
+        Ok(None) => None,
+        Err(e) if e.kind() == ErrorKind::Unsupported => return Err(e),
+        Err(e) if repair && e.kind() == ErrorKind::InvalidInput => return Err(e),
+        Err(e) => Some(e),
+    };
+    let Some((value, bytes)) = read(&backup)? else {
+        return error.map_or_else(|| Ok(T::default()), Err);
+    };
+    if repair {
+        if error.is_some() {
+            // Keep the original name valid until the replacement is ready, even after a crash.
+            for n in 0.. {
+                let bad = path.with_extension(format!("corrupt-{n}"));
+                match fs::hard_link(path, bad) {
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                    result => result?,
+                }
+                break;
+            }
+        }
+        replace(path, &bytes)?;
+    }
+    Ok(value)
+}
+
+pub(super) fn save<T: Profile>(path: &Path, value: &T) -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Record<'a, T> {
+        schema: u32,
+        #[serde(flatten)]
+        fields: &'a T,
+    }
+    let bytes = serde_json::to_vec_pretty(&Record {
+        schema: SCHEMA,
+        fields: value,
+    })?;
+    decode::<T>(&bytes)?;
+    let current = read::<T>(path)?;
+    let backup = path.with_extension("bak");
+    if current.is_none() && backup.try_exists()? {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Recover the profile before saving.",
+        ));
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    // Seed the first snapshot too. Never rotate an unreadable primary into the backup.
+    replace(&backup, current.as_ref().map_or(&bytes, |(_, old)| old))?;
+    replace(path, &bytes)
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut temp = path.with_extension("partial");
+    let mut n = 0;
+    let mut file = loop {
+        match File::create_new(&temp) {
+            Ok(file) => break file,
+            Err(e)
+                if e.kind() == ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(&temp)?.is_file() =>
+            {
+                // Leave an interrupted writer's bytes alone.
+                temp = path.with_extension(format!("partial-{n}"));
+                n += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        File::open(parent)?.sync_all()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Settings;
+
+    fn profile(case: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("mistle-{case}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("settings.json")
+    }
+
+    #[test]
+    fn the_first_locked_load_protects_an_unedited_legacy_profile() {
+        let path = profile("legacy");
+        let legacy = br#"{"density":"Heavy","fps":20}"#;
+        fs::write(&path, legacy).unwrap();
+        let settings = Settings::load(&path);
+        let backup = path.with_extension("bak");
+        assert!(!backup.exists());
+        assert_eq!(Settings::recover(&path).unwrap(), settings);
+        assert_eq!(fs::read(&backup).unwrap(), legacy);
+        assert_eq!(fs::read(&path).unwrap(), legacy);
+        fs::write(&path, b"{").unwrap();
+        assert_eq!(Settings::recover(&path).unwrap(), settings);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_the_writer_recovers_and_multiple_bad_originals_survive() {
+        let path = profile("quarantine");
+        let older = br#"{"fps":20,"wallpaper_before":[["offline","file:///before.jpg"]]}"#;
+        fs::write(&path, older).unwrap();
+        let expected = Settings::load(&path);
+        let mut edited = expected.clone();
+        edited.set_wind(2);
+        edited.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), edited);
+        assert_eq!(fs::read(path.with_extension("bak")).unwrap(), older);
+        for (n, bad) in [
+            b"{".as_slice(),
+            b"{}",
+            b"[]",
+            b"\xff",
+            br#"{"schema":1,"fps":20}"#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fs::write(&path, bad).unwrap();
+            assert_eq!(Settings::load(&path), expected);
+            assert_eq!(fs::read(&path).unwrap(), bad);
+            assert!(edited.save(&path).is_err());
+            assert_eq!(Settings::recover(&path).unwrap(), expected);
+            assert_eq!(
+                fs::read(path.with_extension(format!("corrupt-{n}"))).unwrap(),
+                bad
+            );
+            assert_eq!(fs::read(&path).unwrap(), older);
+            assert_eq!(fs::read(path.with_extension("bak")).unwrap(), older);
+        }
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_unreadable_file_is_archived_without_needing_to_copy_its_contents() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = profile("unreadable");
+        let mut settings = Settings::default();
+        settings.set_fps(20);
+        settings.save(&path).unwrap();
+        fs::write(&path, b"unreadable").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(Settings::load(&path), settings);
+        assert_eq!(Settings::recover(&path).unwrap(), settings);
+        let archived = path.with_extension("corrupt-0");
+        fs::set_permissions(&archived, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read(archived).unwrap(), b"unreadable");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_blocked_repair_still_reads_the_backup_without_replacing_the_bad_path() {
+        let path = profile("read-only");
+        let mut saved = Settings::default();
+        saved.set_fps(15);
+        saved.save(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(Settings::load(&path), saved);
+        assert!(Settings::recover(&path).is_err());
+        assert!(Settings::default().save(&path).is_err());
+        assert!(path.is_dir());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_write_cannot_be_mistaken_for_a_backup() {
+        let path = profile("interrupted");
+        let partial = path.with_extension("partial");
+        fs::write(&partial, r#"{"fps":60}"#).unwrap();
+        assert_eq!(Settings::recover(&path).unwrap(), Settings::default());
+        let mut original = Settings::default();
+        original.set_fps(20);
+        original.save(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(Settings::recover(&path).unwrap(), original);
+        assert_eq!(fs::read_to_string(&partial).unwrap(), r#"{"fps":60}"#);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn unsupported_profiles_and_two_damaged_copies_are_never_overwritten() {
+        let path = profile("unrecoverable");
+        let backup = path.with_extension("bak");
+        Settings::default().save(&path).unwrap();
+        let future = br#"{"schema":50,"fps":20,"future":42}"#;
+        fs::write(&path, future).unwrap();
+        assert_eq!(
+            Settings::recover(&path).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        assert!(Settings::default().save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), future);
+        fs::write(&backup, b"{").unwrap();
+        fs::write(&path, b"[]").unwrap();
+        assert!(Settings::recover(&path).is_err());
+        assert!(Settings::default().save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"[]");
+        assert_eq!(fs::read(&backup).unwrap(), b"{");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_oversized_save_or_failed_backup_preserves_the_primary() {
+        let path = profile("backup-failure");
+        let old = br#"{"fps":15}"#;
+        fs::write(&path, old).unwrap();
+        let large = Settings {
+            screens_off: vec!["x".repeat(LIMIT as usize)],
+            ..Settings::default()
+        };
+        assert!(large.save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), old);
+        fs::create_dir(path.with_extension("bak")).unwrap();
+        assert!(Settings::default().save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), old);
+        assert!(!path.with_extension("partial").exists());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+}

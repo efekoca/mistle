@@ -14,10 +14,10 @@ use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
     MTLBlendFactor, MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer,
-    MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder, MTLComputePipelineState,
-    MTLDevice, MTLFunction, MTLLibrary, MTLLoadAction, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-    MTLResourceOptions, MTLSize, MTLStoreAction,
+    MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder,
+    MTLComputePipelineState, MTLDevice, MTLFunction, MTLLibrary, MTLLoadAction, MTLPrimitiveType,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderPipelineState, MTLResourceOptions, MTLSize, MTLStoreAction,
 };
 
 use crate::overlay::{FORMAT, Texture};
@@ -74,6 +74,7 @@ pub(crate) struct Scene {
     /// last read.
     scooped: Buffer,
     scooped_read: Cell<u32>,
+    scoop_writer: Cell<Option<Commands>>,
     /// Heights before and after the relaxation pass, swapped every frame.
     heights: [Buffer; 2],
     /// A compressed-snow impression and its cover, once per floor and Dock column.
@@ -131,6 +132,7 @@ impl Scene {
                 .newBufferWithLength_options(4, MTLResourceOptions::StorageModeShared)
                 .expect("buffer"),
             scooped_read: Cell::new(0),
+            scoop_writer: Cell::default(),
             heights: [buffer(HEIGHT_BYTES), buffer(HEIGHT_BYTES)],
             tracks: buffer(2 * COLS * size_of::<u32>()),
             current: Cell::new(0),
@@ -142,8 +144,34 @@ impl Scene {
     /// Pile height rolling balls picked up since the last call, in the shader's fixed point. A
     /// running total, so a frame still on the GPU is counted at a later call.
     pub fn scooped(&self) -> u32 {
-        let total = unsafe { self.scooped.contents().cast::<u32>().read_volatile() };
+        let Some(writer) = self.scoop_writer.take() else {
+            return 0;
+        };
+        match writer.status() {
+            MTLCommandBufferStatus::Completed => {}
+            MTLCommandBufferStatus::Error => return 0,
+            _ => {
+                self.scoop_writer.set(Some(writer));
+                return 0;
+            }
+        }
+        // Only the render thread submits work. The last submission on this queue
+        // has completed, so no GPU writer can overlap this four-byte read.
+        let total = unsafe { self.scooped.contents().cast::<u32>().read() };
         total.wrapping_sub(self.scooped_read.replace(total))
+    }
+
+    fn commit(&self, commands: &Commands, current: usize, params: &Params) {
+        commands.commit();
+        self.current.set(current);
+        // Only a nonempty floor or Dock path can add to the counter. While a
+        // read is outstanding, follow the newest submission on the same queue.
+        if params.scoop[0] < params.scoop[1]
+            || params.dock_scoop[0] < params.dock_scoop[1]
+            || self.scoop_writer.take().is_some()
+        {
+            self.scoop_writer.set(Some(commands.clone()));
+        }
     }
 
     /// The piles as the last frame left them.
@@ -171,7 +199,6 @@ impl Scene {
         retry: impl FnOnce() -> Vec<(Buffer, usize, usize)>,
     ) -> bool {
         if let Some(params) = self.pending.take() {
-            let commands = queue.commandBuffer().expect("command buffer");
             let current = 1 - self.current.get();
             let copies = retry();
             // Keep the interrupted window and object work, but respect the settings at wake.
@@ -185,14 +212,21 @@ impl Scene {
             for (_, _, slot) in &copies {
                 step.clear_mask &= !(1 << slot);
             }
-            let init = self.simulate(&commands, &step, current, &copies);
-            if !active() {
+            let init = self.init.take();
+            if let Some(commands) = self.simulate(
+                queue.commandBuffer(),
+                init.as_ref(),
+                &step,
+                current,
+                &copies,
+            ) && active()
+            {
+                self.commit(&commands, current, &step);
+            } else {
                 self.init.set(init);
                 self.pending.set(Some(params));
                 return false;
             }
-            commands.commit();
-            self.current.set(current);
         }
         true
     }
@@ -214,13 +248,28 @@ impl Scene {
                 COUNTERS.gpu_frames.fetch_add(1, Relaxed);
             }
         }
+        self.submit(queue.commandBuffer(), target, params, copies, active)
+    }
+
+    fn submit(
+        &self,
+        commands: Option<Commands>,
+        target: &Texture,
+        params: &Params,
+        copies: &[(Buffer, usize, usize)],
+        active: impl FnOnce() -> bool,
+    ) -> bool {
         let current = 1 - self.current.get();
-        let commands = queue.commandBuffer().expect("command buffer");
-        let init = self.simulate(&commands, params, current, copies);
+        let init = self.init.take();
+        let Some(commands) = self.simulate(commands, init.as_ref(), params, current, copies) else {
+            return self.defer(init, params, copies);
+        };
         let particles = (params.count + params.debris) as usize;
         let snowmen = self.prepare_snowmen(&commands, params.ball_count);
 
-        let enc = transparent_pass(&commands, target);
+        let Some(enc) = transparent_pass(&commands, target) else {
+            return self.defer(init, params, copies);
+        };
         let bytes = NonNull::from(params).cast::<c_void>();
         unsafe {
             enc.setVertexBytes_length_atIndex(bytes, size_of::<Params>(), 0);
@@ -280,24 +329,12 @@ impl Scene {
         }
         enc.endEncoding();
         if !active() {
-            self.init.set(init);
-            let mut step = Box::new(*params);
-            // Pausing cancels both events. Keep track_mask so existing marks still age.
-            step.plow_slot = SLOTS as u32;
-            step.tire_slot = SLOTS as u32;
-            step.foot_load = 0.;
-            // Another display can reuse a source slot before we resume.
-            for (_, _, slot) in copies {
-                step.clear_mask |= 1 << slot;
-            }
-            self.pending.set(Some(step));
-            return false;
+            return self.defer(init, params, copies);
         }
-        commands.commit();
+        self.commit(&commands, current, params);
         if let Some(gpu) = snowmen {
             gpu.ready.set(true);
         }
-        self.current.set(current);
         commands.waitUntilScheduled();
         if crate::stats::measuring() {
             *self.last.borrow_mut() = Some(commands);
@@ -305,21 +342,42 @@ impl Scene {
         true
     }
 
+    fn defer(
+        &self,
+        init: Option<Compute>,
+        params: &Params,
+        copies: &[(Buffer, usize, usize)],
+    ) -> bool {
+        self.init.set(init);
+        let mut step = Box::new(*params);
+        // Don't replay a cancelled event. Keep track_mask so existing marks still age.
+        step.plow_slot = SLOTS as u32;
+        step.tire_slot = SLOTS as u32;
+        step.foot_load = 0.;
+        // Another display can reuse a source slot before we resume.
+        for (_, _, slot) in copies {
+            step.clear_mask |= 1 << slot;
+        }
+        self.pending.set(Some(step));
+        false
+    }
+
     /// Seed on the first active step, before incoming copies, using the current power
-    /// and motion settings. Return the pipeline for retry if this submission is cancelled.
+    /// and motion settings.
     fn simulate(
         &self,
-        commands: &Commands,
+        commands: Option<Commands>,
+        init: Option<&Compute>,
         params: &Params,
         current: usize,
         copies: &[(Buffer, usize, usize)],
-    ) -> Option<Compute> {
-        let init = self.init.take();
-        if let Some(pipeline) = &init {
-            let blit = commands.blitCommandEncoder().expect("crystal mipmaps");
+    ) -> Option<Commands> {
+        let commands = commands?;
+        if let Some(pipeline) = init {
+            let blit = commands.blitCommandEncoder()?;
             blit.generateMipmapsForTexture(&self.crystals);
             blit.endEncoding();
-            let enc = commands.computeCommandEncoder().expect("compute encoder");
+            let enc = commands.computeCommandEncoder()?;
             self.bind_compute(&enc, params, current);
             dispatch(&enc, pipeline, (MAX_PARTICLES + DEBRIS).max(SLOTS * COLS));
             enc.endEncoding();
@@ -327,7 +385,7 @@ impl Scene {
         if !copies.is_empty() {
             // One queue runs every screen's work in order, so the other screen's last frame is
             // done with its buffer before this copy reads it.
-            let blit = commands.blitCommandEncoder().expect("blit encoder");
+            let blit = commands.blitCommandEncoder()?;
             let slot = COLS * 4;
             for (from, there, here) in copies {
                 unsafe {
@@ -342,7 +400,7 @@ impl Scene {
             }
             blit.endEncoding();
         }
-        let enc = commands.computeCommandEncoder().expect("compute encoder");
+        let enc = commands.computeCommandEncoder()?;
         self.bind_compute(&enc, params, current);
         let particles = (params.count + params.debris) as usize;
         if particles > 0 {
@@ -371,7 +429,7 @@ impl Scene {
             self.granular().advance(&enc);
         }
         enc.endEncoding();
-        init
+        Some(commands)
     }
 
     fn bind_compute(
@@ -544,7 +602,7 @@ fn render_pipeline_with_source(
 fn transparent_pass(
     commands: &Commands,
     target: &Texture,
-) -> Retained<ProtocolObject<dyn MTLRenderCommandEncoder>> {
+) -> Option<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
     let pass = MTLRenderPassDescriptor::renderPassDescriptor();
     let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
     color.setTexture(Some(target));
@@ -556,9 +614,7 @@ fn transparent_pass(
         blue: 0.0,
         alpha: 0.0,
     });
-    commands
-        .renderCommandEncoderWithDescriptor(&pass)
-        .expect("render encoder")
+    commands.renderCommandEncoderWithDescriptor(&pass)
 }
 
 fn dispatch(
@@ -586,6 +642,62 @@ mod tests {
     use effects_render::Snow;
     use objc2_core_foundation::CGSize;
     use objc2_metal::MTLCreateSystemDefaultDevice;
+
+    #[test]
+    fn a_missing_command_buffer_defers_the_first_step_without_presenting_or_losing_the_seed() {
+        let device = MTLCreateSystemDefaultDevice().unwrap();
+        let queue = device.newCommandQueue().unwrap();
+        let target = Target::new(&device, CGSize::new(256., 128.), 1.);
+        let scene = Scene::new(&device);
+        let mut snow = Snow::new(256., 128., DENSITIES[0].1, 30.);
+        let first = snow.step(&[], &[]);
+        assert!(!target.present_if(|tex| scene.submit(None, tex, first, &[], || true)));
+        assert_eq!(scene.current.get(), 0);
+        assert!(!scene.resume(&queue, first, || false, Vec::new));
+        assert!(scene.resume(&queue, first, || true, Vec::new));
+        assert_eq!(scene.current.get(), 1);
+        let next = snow.step(&[], &[]);
+        assert!(target.present(|tex| scene.render(&queue, tex, next, &[])));
+        let fence = queue.commandBuffer().unwrap();
+        fence.commit();
+        fence.waitUntilCompleted();
+        assert!(target.front_pixels().1.iter().any(|&byte| byte != 0));
+    }
+
+    #[test]
+    fn scoop_readback_requires_a_completed_writer() {
+        let device = MTLCreateSystemDefaultDevice().unwrap();
+        let queue = device.newCommandQueue().unwrap();
+        let scene = Scene::new(&device);
+        // Simulate a visible counter change before any completion was observed.
+        unsafe { scene.scooped.contents().cast::<u32>().write(17) };
+        assert_eq!(scene.scooped(), 0);
+        let commands = queue.commandBuffer().unwrap();
+        scene.scoop_writer.set(Some(commands.clone()));
+        assert_eq!(scene.scooped(), 0);
+        commands.commit();
+        commands.waitUntilCompleted();
+        assert_eq!(scene.scooped(), 17);
+        assert_eq!(scene.scooped(), 0);
+    }
+
+    #[test]
+    fn only_submitted_scoops_need_readback_and_totals_can_wrap() {
+        let device = MTLCreateSystemDefaultDevice().unwrap();
+        let queue = device.newCommandQueue().unwrap();
+        let scene = Scene::new(&device);
+        let mut snow = Snow::new(256., 128., DENSITIES[0].1, 30.);
+        let mut step = *snow.step(&[], &[]);
+        scene.commit(&queue.commandBuffer().unwrap(), 1, &step);
+        assert!(scene.scoop_writer.take().is_none());
+        scene.scooped_read.set(u32::MAX - 5);
+        step.dock_scoop = [1., 10.];
+        let commands = queue.commandBuffer().unwrap();
+        scene.commit(&commands, 0, &step);
+        commands.waitUntilCompleted();
+        assert_eq!(scene.scooped(), 6);
+        assert_eq!(scene.scooped(), 0);
+    }
 
     #[test]
     fn clumps_land_at_the_draped_snow_line() {

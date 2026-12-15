@@ -58,11 +58,14 @@ fn resuming_keeps_old_tracks_and_replays_only_the_scoop_and_window_copy() {
     snow.set_plow(None, false);
     snow.set_visit(None);
     snow.set_objects(std::iter::empty(), None);
+    assert!(scene.scoop_writer.take().is_none());
     assert!(!scene.resume(&queue, snow.params(), || false, || copies.clone()));
+    assert!(scene.scoop_writer.take().is_none());
     assert!(scene.resume(&queue, snow.params(), || true, || copies));
     let after = draw(snow.step(&windows, &[]), &[]);
 
     assert!(scene.scooped() > 0);
+    assert_eq!(scene.scooped(), 0);
     assert!(after[(50 * 256 + 128) * 4 + 3] > 0, "missing window pile");
     let changed = |x: std::ops::Range<usize>| {
         (148..160).any(|y| {

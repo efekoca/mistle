@@ -30,12 +30,13 @@ pub struct Visits {
 }
 
 impl Visits {
+    /// Only the agent that owns the profile loads this, so it may repair the file.
     pub fn load(path: &std::path::Path) -> std::io::Result<Self> {
-        crate::load_json(path)
+        crate::persistence::load(path, true)
     }
 
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
-        crate::save_json(path, self)
+        crate::persistence::save(path, self)
     }
 }
 

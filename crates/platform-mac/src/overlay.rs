@@ -20,6 +20,7 @@ use objc2_metal::{MTLDevice, MTLPixelFormat, MTLTexture, MTLTextureDescriptor, M
 use objc2_quartz_core::{CALayer, CATransaction};
 
 pub(crate) type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+type Surface = (CFRetained<IOSurfaceRef>, Texture);
 
 /// No sRGB encoding on write: shaders output encoded, premultiplied colour, because the compositor
 /// blends the bytes in encoded space.
@@ -78,13 +79,32 @@ pub(crate) fn bare(
 /// A plain layer whose contents swap between IOSurfaces.
 pub(crate) struct Target {
     pub layer: Retained<CALayer>,
-    surfaces: Vec<(CFRetained<IOSurfaceRef>, Texture)>,
+    surfaces: Vec<Surface>,
     front: Cell<usize>,
 }
 
 impl Target {
     /// `size` in pixels.
     pub fn new(device: &ProtocolObject<dyn MTLDevice>, size: CGSize, scale: f64) -> Self {
+        let surfaces = Self::allocate(device, size).unwrap_or_else(|| {
+            eprintln!("Could not allocate overlay surfaces. Skipping this layer.");
+            Vec::new()
+        });
+        let layer = CALayer::new();
+        layer.setOpaque(false);
+        layer.setContentsScale(scale);
+        Self {
+            layer,
+            surfaces,
+            front: Cell::new(0),
+        }
+    }
+
+    fn allocate(device: &ProtocolObject<dyn MTLDevice>, size: CGSize) -> Option<Vec<Surface>> {
+        let dimension = 1.0..=f64::from(i32::MAX);
+        if !dimension.contains(&size.width) || !dimension.contains(&size.height) {
+            return None;
+        }
         let desc = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
                 FORMAT,
@@ -94,23 +114,14 @@ impl Target {
             )
         };
         desc.setUsage(MTLTextureUsage::RenderTarget);
-        let surfaces = (0..SURFACES)
+        (0..SURFACES)
             .map(|_| {
-                let surface = surface(size);
-                let texture = device
-                    .newTextureWithDescriptor_iosurface_plane(&desc, &surface, 0)
-                    .expect("surface texture");
-                (surface, texture)
+                let surface = surface(size)?;
+                let texture =
+                    device.newTextureWithDescriptor_iosurface_plane(&desc, &surface, 0)?;
+                Some((surface, texture))
             })
-            .collect();
-        let layer = CALayer::new();
-        layer.setOpaque(false);
-        layer.setContentsScale(scale);
-        Self {
-            layer,
-            surfaces,
-            front: Cell::new(0),
-        }
+            .collect()
     }
 
     #[cfg(test)]
@@ -124,7 +135,8 @@ impl Target {
     /// A cancelled frame must leave the compositor on the previous surface.
     pub fn present_if(&self, draw: impl FnOnce(&Texture) -> bool) -> bool {
         let front = self.front.get();
-        let Some(back) = (0..SURFACES).find(|&i| i != front && !self.surfaces[i].0.is_in_use())
+        let Some(back) =
+            (0..self.surfaces.len()).find(|&i| i != front && !self.surfaces[i].0.is_in_use())
         else {
             return false;
         };
@@ -165,21 +177,61 @@ impl Target {
         (width, pixels)
     }
 
-    fn read_front(&self, mut row: impl FnMut(&[u8])) {
-        let surface = &self.surfaces[self.front.get()].0;
-        unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
-        let (width, stride) = (surface.width(), surface.bytes_per_row());
-        let base = surface.base_address().as_ptr() as *const u8;
-        for y in 0..surface.height() {
-            row(unsafe { std::slice::from_raw_parts(base.add(y * stride), width * 4) });
+    fn read_front(&self, row: impl FnMut(&[u8])) {
+        let Some((surface, _)) = self.surfaces.get(self.front.get()) else {
+            return;
+        };
+        unsafe {
+            let status = surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut());
+            read_locked(surface, status, row);
         }
-        unsafe { surface.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+    }
+}
+
+struct ReadLock<'a>(&'a IOSurfaceRef);
+
+impl Drop for ReadLock<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            self.0
+                .unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut())
+        };
+    }
+}
+
+fn row_bytes(width: usize, height: usize, stride: usize, allocation: usize) -> Option<usize> {
+    let bytes = width.checked_mul(4)?;
+    let end = height
+        .checked_sub(1)?
+        .checked_mul(stride)?
+        .checked_add(bytes)?;
+    (bytes != 0 && bytes <= stride && end <= allocation.min(isize::MAX as usize)).then_some(bytes)
+}
+
+/// `KERN_SUCCESS` requires a held read lock on this surface.
+unsafe fn read_locked(
+    surface: &IOSurfaceRef,
+    status: libc::kern_return_t,
+    mut row: impl FnMut(&[u8]),
+) {
+    if status != libc::KERN_SUCCESS {
+        return;
+    }
+    let _lock = ReadLock(surface);
+    let (height, stride) = (surface.height(), surface.bytes_per_row());
+    let Some(bytes) = row_bytes(surface.width(), height, stride, surface.alloc_size()) else {
+        return;
+    };
+    let base = surface.base_address().cast::<u8>().as_ptr();
+    for y in 0..height {
+        // The last row fits in the locked allocation. Skip any uninitialised row padding.
+        row(unsafe { std::slice::from_raw_parts(base.add(y * stride), bytes) });
     }
 }
 
 /// A BGRA IOSurface of `size` pixels, tagged Display P3. Untagged, the compositor would read it in
 /// the display's own colour space.
-fn surface(size: CGSize) -> CFRetained<IOSurfaceRef> {
+fn surface(size: CGSize) -> Option<CFRetained<IOSurfaceRef>> {
     let keys = unsafe {
         [
             kIOSurfaceWidth,
@@ -197,9 +249,44 @@ fn surface(size: CGSize) -> CFRetained<IOSurfaceRef> {
     .map(CFNumber::new_i32);
     let values: Vec<&CFNumber> = values.iter().map(|v| &**v).collect();
     let properties = CFDictionary::from_slices(&keys, &values);
-    let surface = unsafe { IOSurfaceRef::new(properties.as_opaque()) }.expect("IOSurface");
-    let p3 = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceDisplayP3 })).expect("Display P3");
-    let tag = p3.property_list().expect("colour space property list");
+    let surface = unsafe { IOSurfaceRef::new(properties.as_opaque()) }?;
+    let p3 = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceDisplayP3 }))?;
+    let tag = p3.property_list()?;
     unsafe { surface.set_value(kIOSurfaceColorSpace, &tag) };
-    surface
+    Some(surface)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_surfaces_never_invoke_the_renderer_or_reader() {
+        let device = objc2_metal::MTLCreateSystemDefaultDevice().unwrap();
+        let target = Target::new(&device, CGSize::new(0., 32.), 1.);
+        assert!(!target.present(|_| panic!("drew an invalid surface")));
+        target.read_front(|_| panic!("read an invalid surface"));
+    }
+
+    #[test]
+    fn a_failed_lock_never_exposes_a_row() {
+        let surface = surface(CGSize::new(16., 8.)).unwrap();
+        unsafe {
+            read_locked(&surface, libc::KERN_FAILURE, |_| {
+                panic!("read without a lock")
+            })
+        };
+    }
+
+    #[test]
+    fn bgra_rows_must_fit_the_stride_and_the_locked_allocation() {
+        assert_eq!(row_bytes(3, 2, 16, 28), Some(12));
+        assert_eq!(row_bytes(3, 2, 16, 27), None);
+        assert_eq!(row_bytes(3, 2, 11, 32), None);
+        assert_eq!(row_bytes(0, 1, 16, 16), None);
+        assert_eq!(row_bytes(1, 0, 16, 16), None);
+        assert_eq!(row_bytes(usize::MAX, 1, 16, 16), None);
+        assert_eq!(row_bytes(1, usize::MAX, 16, usize::MAX), None);
+        assert_eq!(row_bytes(1, 2, isize::MAX as usize, usize::MAX), None);
+    }
 }

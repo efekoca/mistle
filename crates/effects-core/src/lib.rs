@@ -3,6 +3,7 @@
 pub mod hesper_schedule;
 pub mod ipc;
 pub mod objects;
+mod persistence;
 pub mod plow;
 pub mod power;
 pub mod screens;
@@ -257,6 +258,8 @@ pub struct Settings {
     pub keep_windows_clean: bool,
     /// Keys of the screens without snow.
     pub screens_off: Vec<String>,
+    #[serde(skip_serializing_if = "screens::DisplayKeys::is_empty")]
+    pub display_keys: screens::DisplayKeys,
     /// The first-run tour was shown.
     #[serde(deserialize_with = "saved_preference")]
     pub toured: bool,
@@ -336,16 +339,21 @@ fn preset<T>(name: Option<&str>, presets: &[(&str, T)], default: usize) -> usize
 impl Settings {
     /// A writer needs to distinguish a new profile from an unreadable one.
     pub fn try_load(path: &std::path::Path) -> std::io::Result<Self> {
-        load_json(path)
+        persistence::load(path, false)
     }
 
-    /// Missing or unreadable settings fall back to the defaults.
+    /// Once the agent owns the profile, restore a verified backup and archive a bad original.
+    pub fn recover(path: &std::path::Path) -> std::io::Result<Self> {
+        persistence::load(path, true)
+    }
+
+    /// Use defaults only if neither copy is usable.
     pub fn load(path: &std::path::Path) -> Self {
         Self::try_load(path).unwrap_or_default()
     }
 
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
-        save_json(path, self)
+        persistence::save(path, self)
     }
 
     pub fn tree(&self) -> tree::Tree {
@@ -426,40 +434,6 @@ impl Settings {
     }
 }
 
-fn load_json<T: serde::de::DeserializeOwned + Default>(
-    path: &std::path::Path,
-) -> std::io::Result<T> {
-    use std::io::{Error, ErrorKind};
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(T::default()),
-        Err(e) => return Err(e),
-    };
-    // Serde can also decode structs from positional arrays, which are not profile files.
-    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "Expected a JSON object.",
-        ));
-    }
-    serde_json::from_slice(&bytes).map_err(|e| Error::new(ErrorKind::InvalidData, e))
-}
-
-/// Writes beside the file and renames over it, so a crash never leaves it half written.
-fn save_json<T>(path: &std::path::Path, value: &T) -> std::io::Result<()>
-where
-    T: serde::Serialize + serde::de::DeserializeOwned + Default,
-{
-    // Runtime defaults are safe to use, but must never replace an unreadable record.
-    load_json::<T>(path)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let partial = path.with_extension("partial");
-    std::fs::write(&partial, serde_json::to_vec_pretty(value)?)?;
-    std::fs::rename(partial, path)
-}
-
 /// An app window as the platform reports it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
@@ -503,7 +477,8 @@ mod tests {
         std::fs::write(&path, "{\"density\": \"Gone\"}").unwrap();
         assert_eq!(Settings::load(&path).density(), DEFAULT_DENSITY);
         std::fs::write(&path, "not json").unwrap();
-        assert_eq!(Settings::load(&path), Settings::default());
+        assert_eq!(Settings::load(&path), settings);
+        std::fs::remove_file(path.with_extension("bak")).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 
@@ -541,6 +516,7 @@ mod tests {
             loaded.save(&path).unwrap();
             assert_eq!(Settings::load(&path), expected, "{key}");
         }
+        std::fs::remove_file(path.with_extension("bak")).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 

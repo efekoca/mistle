@@ -29,12 +29,12 @@ use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
-use effects_core::screens::{Area, Placement, Slot, unchanged};
+use effects_core::screens::{Area, Display, DisplayKeys, Placement, Slot, unchanged};
 use effects_core::{DENSITIES, Settings, WINDS};
 use effects_render::Snow;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{MainThreadMarker, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy,
     NSApplicationDidChangeScreenParametersNotification, NSScreen, NSWorkspace,
@@ -42,9 +42,12 @@ use objc2_app_kit::{
     NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_core_foundation::CGSize;
-use objc2_core_graphics::{CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayVendorNumber};
+use objc2_core_graphics::{
+    CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayUnitNumber, CGDisplayVendorNumber,
+};
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSNotificationName, NSNumber, NSObjectProtocol, ns_string,
+    NSHomeDirectory, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber,
+    NSObjectProtocol, ns_string,
 };
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
 use windows::Windows;
@@ -59,8 +62,13 @@ pub struct Options {
 
 /// The settings file in the user's Application Support folder.
 pub fn settings_path() -> PathBuf {
-    let home = std::env::var_os("HOME").expect("HOME");
-    PathBuf::from(home).join("Library/Application Support/Mistle/settings.json")
+    settings_in(std::env::var_os("HOME").map(PathBuf::from))
+}
+
+fn settings_in(home: Option<PathBuf>) -> PathBuf {
+    home.filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(NSHomeDirectory().to_string()))
+        .join("Library/Application Support/Mistle/settings.json")
 }
 
 struct Observers {
@@ -120,7 +128,10 @@ fn follow_reduce_motion() -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
 
 /// Runs the agent until it quits: a status item, and snow over every screen.
 pub fn run(options: Options) {
-    let mtm = MainThreadMarker::new().expect("run on the main thread");
+    let Some(mtm) = MainThreadMarker::new() else {
+        eprintln!("Cannot start Mistle off the main thread.");
+        return;
+    };
     stats::name_thread(c"main");
     stats::since_start();
     let app = NSApplication::sharedApplication(mtm);
@@ -130,15 +141,17 @@ pub fn run(options: Options) {
         eprintln!("Cannot start Mistle: {error}");
         return;
     }
+    let Some(rig) = Rig::new(MTLCreateSystemDefaultDevice()) else {
+        eprintln!("Cannot start Mistle: Metal device or command queue unavailable.");
+        return;
+    };
     dock::support(mtm, settings.dock_support, false);
     hit::load(options.path.clone());
     hit::install(mtm);
     let _menu = menu::install(mtm);
     let _reduce_motion = follow_reduce_motion();
 
-    let device = MTLCreateSystemDefaultDevice().expect("Metal device");
-    let queue = device.newCommandQueue().expect("command queue");
-    let windows = Windows::default();
+    let windows = rig.windows.clone();
     let (name, density) = DENSITIES[settings.density()];
     stats::setup(format!(
         "snow: {name} ({} flakes) · wind {} · {} fps · dock support {}",
@@ -153,11 +166,7 @@ pub fn run(options: Options) {
             "estimated (no Accessibility)"
         }
     ));
-    let rig = Rig {
-        device,
-        queue,
-        windows: windows.clone(),
-    };
+    let initial = arrangement(mtm);
     let overlays = build(mtm, &rig, &[]);
     let _docks = dock::follow(mtm, overlays.docks);
     render::spawn(
@@ -178,7 +187,7 @@ pub fn run(options: Options) {
         windows::poll(windows, pause::report());
     });
     let _presses = windows::follow_presses(mtm);
-    let _screens = follow_screens(mtm, rig);
+    let _screens = follow_screens(mtm, rig, initial);
     let _spaces = observe(
         NSWorkspace::sharedWorkspace().notificationCenter(),
         &[unsafe { NSWorkspaceActiveSpaceDidChangeNotification }],
@@ -194,6 +203,17 @@ struct Rig {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     windows: Windows,
+}
+
+impl Rig {
+    fn new(device: Option<Retained<ProtocolObject<dyn MTLDevice>>>) -> Option<Self> {
+        let device = device?;
+        Some(Self {
+            queue: device.newCommandQueue()?,
+            device,
+            windows: Windows::default(),
+        })
+    }
 }
 
 /// Every screen's overlay, in the order of `NSScreen::screens`.
@@ -212,28 +232,82 @@ pub(crate) fn display(screen: &NSScreen) -> u32 {
         .map_or(0, |n| n.unsignedIntValue())
 }
 
-/// Names a screen's display across replugging and launches: its vendor, model and serial number.
-/// Two alike displays without a serial number share one.
-pub(crate) fn screen_key(screen: &NSScreen) -> String {
-    let id = display(screen);
-    format!(
-        "{:x}-{:x}-{:x}",
-        CGDisplayVendorNumber(id),
-        CGDisplayModelNumber(id),
-        CGDisplaySerialNumber(id)
-    )
+#[derive(Default)]
+struct Displays {
+    active: Vec<(Retained<NSScreen>, Display, String)>,
+    keys: DisplayKeys,
 }
 
-/// Each screen's display, frame and scale: what tells one arrangement of the screens from another.
-fn arrangement(mtm: MainThreadMarker) -> Vec<Placement> {
-    NSScreen::screens(mtm)
+thread_local! {
+    static DISPLAYS: RefCell<Displays> = RefCell::default();
+}
+
+fn identity(screen: &NSScreen) -> Display {
+    let id = display(screen);
+    Display {
+        vendor: CGDisplayVendorNumber(id),
+        model: CGDisplayModelNumber(id),
+        serial: CGDisplaySerialNumber(id),
+        unit: CGDisplayUnitNumber(id),
+        id,
+    }
+}
+
+pub(crate) fn screen_key(screen: &NSScreen) -> String {
+    DISPLAYS.with_borrow(|displays| {
+        let active = &displays.active;
+        if let Some((_, _, key)) = active.iter().find(|(s, _, _)| std::ptr::eq(&**s, screen)) {
+            return key.clone();
+        }
+        let d = identity(screen);
+        if let Some((_, _, key)) = active.iter().find(|(_, other, _)| *other == d) {
+            return key.clone();
+        }
+        // A wallpaper query can precede the screen-change notification.
+        let before: Vec<_> = active.iter().map(|(_, d, _)| *d).collect();
+        let mut now = vec![d];
+        now.extend(
+            NSScreen::screens(screen.mtm())
+                .iter()
+                .map(|s| identity(&s))
+                .filter(|&other| other != d),
+        );
+        displays.keys.clone().resolve(&before, &now).swap_remove(0)
+    })
+}
+
+type Arrangement = Vec<(Placement, String)>;
+
+fn arrangement(mtm: MainThreadMarker) -> Arrangement {
+    let screens = NSScreen::screens(mtm);
+    let now: Vec<_> = screens.iter().map(|s| identity(&s)).collect();
+    let before: Vec<_> =
+        DISPLAYS.with_borrow(|old| old.active.iter().map(|(_, d, _)| *d).collect());
+    let mut saved = control::settings().display_keys;
+    let previous = saved.clone();
+    let keys = saved.resolve(&before, &now);
+    let displays: Vec<_> = screens
         .iter()
-        .map(|s| {
+        .zip(now)
+        .zip(keys)
+        .map(|((s, d), key)| (s, d, key))
+        .collect();
+    let arrangement = displays
+        .iter()
+        .map(|(s, d, key)| {
             let f = s.frame();
             let frame = [f.origin.x, f.origin.y, f.size.width, f.size.height];
-            (display(&s), frame, s.backingScaleFactor())
+            ((d.id, frame, s.backingScaleFactor()), key.clone())
         })
-        .collect()
+        .collect();
+    DISPLAYS.set(Displays {
+        active: displays,
+        keys: saved.clone(),
+    });
+    if saved != previous {
+        control::remember_displays(saved);
+    }
+    arrangement
 }
 
 /// Each screen in window list coordinates, with its menu bar. Keep trees below
@@ -359,8 +433,9 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
 fn follow_screens(
     mtm: MainThreadMarker,
     rig: Rig,
+    initial: Arrangement,
 ) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
-    let current = RefCell::new(arrangement(mtm));
+    let current = RefCell::new(initial);
     let number = Cell::new(0);
     let block = RcBlock::new(move |_: NonNull<NSNotification>| {
         let now = arrangement(mtm);
@@ -386,5 +461,26 @@ fn follow_screens(
             None,
             &block,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_or_relative_home_uses_the_system_home_directory() {
+        let fallback = settings_in(None);
+        assert!(fallback.is_absolute());
+        assert_eq!(settings_in(Some("relative".into())), fallback);
+        assert_eq!(
+            settings_in(Some("/tmp/profile".into())),
+            PathBuf::from("/tmp/profile/Library/Application Support/Mistle/settings.json")
+        );
+    }
+
+    #[test]
+    fn no_metal_device_prevents_overlay_startup() {
+        assert!(Rig::new(None).is_none());
     }
 }

@@ -168,7 +168,8 @@ mod tests {
     fn an_overlong_line_is_refused_and_ends_the_connection() {
         let (path, _server, heard) = serve("long");
         let (mut s, mut input, id) = connect(&path, &heard);
-        s.write_all(&vec![b' '; MAX_LINE + 10]).unwrap();
+        // The agent may hang up before the rest of the line is written.
+        let _ = s.write_all(&vec![b' '; MAX_LINE + 10]);
         assert_eq!(answer(&mut input), error("line too long"));
         assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(id));
     }

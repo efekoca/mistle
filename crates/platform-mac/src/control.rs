@@ -84,7 +84,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
     // Never write a fallback over a file recovered while this session was running.
     let saved = path
         .as_deref()
-        .map_or_else(|| Ok(Settings::default()), Settings::try_load)
+        .map_or_else(|| Ok(Settings::default()), Settings::recover)
         .map_err(|e| {
             format!("Couldn't read your settings. Check the file and restart Mistle to save changes. {e}")
         });
@@ -400,6 +400,13 @@ fn rests(saving: bool, settings: &Settings, preview: Option<usize>) -> bool {
     saving && settings.wind.is_none() && preview.is_none()
 }
 
+pub(crate) fn remember_displays(keys: effects_core::screens::DisplayKeys) {
+    with(|c| c.settings.display_keys = keys.clone());
+    if let Err(error) = save(|saved| saved.display_keys = keys) {
+        eprintln!("{error}");
+    }
+}
+
 /// Puts the settings, or a preview, on screen and in the menu.
 fn show() {
     let Some((settings, preview, saving)) =
@@ -698,6 +705,72 @@ mod tests {
         s.wallpaper = true;
         assert_eq!(wallpaper_request(&s, false), None);
         assert_eq!(wallpaper_request(&s, true), Some(true));
+    }
+
+    #[test]
+    fn remembering_twins_preserves_single_display_choices_and_excludes_cli_overrides() {
+        use effects_core::screens::Display;
+
+        let dir = std::env::temp_dir().join(format!("dw-twins-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let mut disk = Settings::default();
+        disk.set_fps(20);
+        disk.screens_off.push("1-2-0".into());
+        disk.wallpaper_before
+            .remember("1-2-0", "file:///original.jpg", false);
+        disk.save(&path).unwrap();
+        let mut live = disk.clone();
+        live.set_fps(60);
+        install(live, Some(path.clone())).unwrap();
+        let a = Display {
+            vendor: 1,
+            model: 2,
+            serial: 0,
+            unit: 7,
+            id: 93,
+        };
+        let b = Display {
+            unit: 3,
+            id: 55,
+            ..a
+        };
+        disk.display_keys.resolve(&[a], &[b, a]);
+        remember_displays(disk.display_keys.clone());
+        assert_eq!(settings().display_keys, disk.display_keys);
+        let mut restored = Settings::load(&path);
+        assert_eq!(restored, disk);
+        let keys = restored.display_keys.resolve(&[], &[a, b]);
+        assert_eq!(restored.screens_off, [keys[0].clone()]);
+        assert_eq!(
+            restored.wallpaper_before.get(&keys[0]),
+            Some("file:///original.jpg")
+        );
+        assert_eq!(restored.wallpaper_before.get(&keys[1]), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_recovered_profile_is_writable_without_losing_restore_records_or_saving_overrides() {
+        let dir = std::env::temp_dir().join(format!("dw-backup-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let mut disk = Settings::default();
+        disk.set_fps(20);
+        disk.wallpaper_before
+            .remember("B", "file:///before.jpg", false);
+        disk.save(&path).unwrap();
+        std::fs::write(&path, b"broken").unwrap();
+        let mut live = Settings::load(&path);
+        live.set_fps(60);
+        install(live, Some(path.clone())).unwrap();
+        assert_eq!(settings().wallpaper_before, disk.wallpaper_before);
+        save(|s| s.set_wind(3)).unwrap();
+        disk.set_wind(3);
+        assert_eq!(Settings::load(&path), disk);
+        assert_eq!(
+            std::fs::read(dir.join("settings.corrupt-0")).unwrap(),
+            b"broken"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

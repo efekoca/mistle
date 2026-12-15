@@ -34,7 +34,7 @@ impl Scene {
         });
         // A paused frame may never commit. Retry until the first draw is submitted.
         if !gpu.ready.get() {
-            let blit = commands.blitCommandEncoder().expect("snowman mipmaps");
+            let blit = commands.blitCommandEncoder()?;
             blit.generateMipmapsForTexture(&gpu.atlas);
             blit.endEncoding();
         }
