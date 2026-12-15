@@ -53,19 +53,21 @@ impl EffectsBreak {
     }
 
     fn checked(mut self, now: Clock) -> Option<Self> {
-        let elapsed = now.unix_ms.checked_sub(self.observed.unix_ms)?;
+        let elapsed = i128::from(now.unix_ms) - i128::from(self.observed.unix_ms);
         let continuous = now
             .uptime_ms
             .zip(self.observed.uptime_ms)
-            .map_or(0, |(new, old)| new.saturating_sub(old));
+            .map_or(0, |(new, old)| i128::from(new.saturating_sub(old)));
+        let span = self.until_ms.checked_sub(self.observed.unix_ms);
+        let skew = i128::from(CLOCK_SKEW_MS);
         if now.unix_ms >= self.until_ms
-            || self.until_ms - self.observed.unix_ms > u64::from(MAX_MINUTES) * MINUTE_MS
-            || continuous.saturating_sub(elapsed) > CLOCK_SKEW_MS
+            || span.is_none_or(|span| span > u64::from(MAX_MINUTES) * MINUTE_MS)
+            || continuous - elapsed > skew
         {
             return None;
         }
         // Remember a forward jump or reboot so a later rollback cannot undo it.
-        if elapsed.saturating_sub(continuous) > CLOCK_SKEW_MS {
+        if elapsed - continuous > skew {
             self.observed = now;
         }
         Some(self)
@@ -178,8 +180,14 @@ mod tests {
     fn rollback_ends_a_break_even_if_the_clock_still_reads_after_its_start() {
         let mut s = Settings::default();
         s.apply_at(&StartBreak { minutes: 30 }, clock(100)).unwrap();
+        let mut synced = s.clone();
+        synced.check_break(Clock {
+            uptime_ms: clock(100).uptime_ms,
+            ..clock(99)
+        });
+        assert!(synced.effects_paused(), "a small step back keeps the break");
         let mut before = s.clone();
-        before.check_break(clock(99));
+        before.check_break(clock(30));
         assert!(!before.effects_paused());
         let mut rebooted = s.clone();
         rebooted.check_break(Clock {

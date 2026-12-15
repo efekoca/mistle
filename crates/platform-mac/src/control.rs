@@ -595,6 +595,12 @@ fn rests(saving: bool, settings: &Settings, preview: Option<usize>) -> bool {
     saving && settings.wind.is_none() && preview.is_none()
 }
 
+/// The share of a wind that doesn't rest: what Keep Steady froze, unless a preview shows a wind.
+fn held_share(settings: &Settings, preview: Option<usize>) -> u32 {
+    let held = settings.held_share().filter(|_| preview.is_none());
+    held.map_or(FULL_WIND, f32::to_bits)
+}
+
 pub(crate) fn remember_displays(keys: effects_core::screens::DisplayKeys) {
     with(|c| c.settings.display_keys = keys.clone());
     if let Err(error) = save(|saved| saved.display_keys = keys) {
@@ -613,8 +619,7 @@ fn show() {
     DENSITY.store(density.unwrap_or(settings.density()), Relaxed);
     WIND.store(wind.unwrap_or(settings.wind()), Relaxed);
     RESTING_WIND.store(rests(saving, &settings, wind), Relaxed);
-    let held = settings.held_share().filter(|_| wind.is_none());
-    HELD_WIND.store(held.map_or(FULL_WIND, f32::to_bits), Relaxed);
+    HELD_WIND.store(held_share(&settings, wind), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     crate::hit::set_objects(
@@ -997,6 +1002,18 @@ mod tests {
         assert!(!rests(true, &s, Some(1)));
         s.set_wind(1);
         assert!(!rests(true, &s, None));
+    }
+
+    #[test]
+    fn a_held_breeze_keeps_its_share_until_a_preview_shows_a_wind() {
+        let mut s = Settings::default();
+        assert_eq!(held_share(&s, None), FULL_WIND);
+        s.apply(&Command::HoldWind { share: Some(0.4) }).unwrap();
+        assert!(!rests(true, &s, None));
+        assert_eq!(held_share(&s, None), 0.4_f32.to_bits());
+        assert_eq!(held_share(&s, Some(3)), FULL_WIND);
+        s.wind = None;
+        assert_eq!(held_share(&s, None), FULL_WIND);
     }
 
     #[test]

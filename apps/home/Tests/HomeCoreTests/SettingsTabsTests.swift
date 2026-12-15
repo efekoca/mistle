@@ -402,6 +402,17 @@ final class SettingsTabsTests: XCTestCase {
         try render(.snow, state: resting, height: 640, name: "snow_resting")
         try render(.snow, state: resting, width: 340, height: 640, name: "snow_resting_narrow")
 
+        // Break choices, then a break under way.
+        var rest = resting
+        rest.breakMaxMinutes = 1440
+        try render(.snow, state: rest, height: 640, name: "snow_break")
+        try render(.snow, state: rest, width: 340, height: 640, name: "snow_break_narrow")
+        rest.paused = true
+        rest.status = "Paused for a break"
+        rest.breakUntilMs = 1_797_345_000_000
+        rest.pausedManually = false
+        try render(.snow, state: rest, height: 640, name: "snow_break_active")
+
         // Objects tab snowball controls and contextual hints across states.
         var snowballs = state
         snowballs.paused = false
