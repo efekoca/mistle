@@ -33,8 +33,9 @@ enum TreeArtwork {
     }
 
     static let base = crop(1, 1, 130, 200)
-    static let snow = crop(133, 1, 130, 200)
-    static let wire = crop(265, 1, 130, 200)
+    static let snowyBase = crop(133, 1, 130, 200)
+    static let gifts = crop(265, 163, 130, 40)
+    static let wire = crop(265, 1, 130, 160)
     static let star = crop(200, 204, 22, 22)
     static let ornaments = (0..<12).map { crop(1 + 16 * $0, 204, 14, 17) }
     static let smallOrnaments = (0..<12).map { crop(193 + 16 * $0, 225, 14, 17) }
@@ -62,8 +63,9 @@ struct TreePicture: View {
                 guard let image else { return }
                 context.draw(Image(decorative: image, scale: 3), at: CGPoint(x: x, y: y), anchor: .topLeading)
             }
-            draw(TreeArtwork.base)
-            if tree.snow { draw(TreeArtwork.snow) }
+            draw(tree.snow ? TreeArtwork.snowyBase : TreeArtwork.base)
+            guard !tree.plain else { return }
+            draw(TreeArtwork.gifts, 0, 160)
             if tree.lights != .off {
                 draw(TreeArtwork.wire)
                 for (x, y, color) in TreeArtwork.bulbs {

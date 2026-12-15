@@ -25,7 +25,11 @@ func validate(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
     }
     precondition(n > w * h / 16 && n < w * h * 9, "Missing or opaque tree sprite at \(x), \(y)")
 }
-for x in [1, 133, 265] { validate(x, 1, 130, 200) }
+for x in [1, 133] { validate(x, 1, 130, 200) }
+validate(265, 1, 130, 160)
+validate(267, 163, 12, 40)
+validate(295, 173, 24, 30)
+validate(360, 169, 34, 34)
 for i in 0..<12 {
     validate(1 + i * 16, 204, 14, 17)
     validate(193 + i * 16, 225, 14, 17)

@@ -13,9 +13,16 @@ chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
     sed '1d;$d' ornaments.svg
     sed '1d;$d' ornament-branches.svg
     sed '1d;$d' bulbs.svg
+    sed '1d;$d' gifts.svg
     echo '</defs>'
-    echo '<use href="#tree" x="1" y="1"/><use href="#snow" x="133" y="1"/>'
+    echo '<use href="#tree" x="1" y="1"/><use href="#tree" x="133" y="1"/><use href="#snow" x="133" y="1"/>'
     echo '<use href="#light-path" x="265" y="1" stroke="#073749" stroke-opacity=".42" stroke-width="1" stroke-linecap="round"/>'
+    # The wire ends at y=161. Pack the closed gifts below it, sharing one baseline.
+    echo '<g transform="translate(265 163)">
+        <use href="#gift-2" x="2" width="28" height="40"/>
+        <use href="#gift-3" x="14" y="10" width="40" height="30"/>
+        <use href="#gift-1" x="95" y="6" width="34" height="34"/>
+    </g>'
     sed '1s/<svg /<svg x="200" y="204" /' topper.svg
     x=1
     for shape in round drop gem; do

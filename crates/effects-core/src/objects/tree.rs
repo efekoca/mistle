@@ -385,6 +385,11 @@ mod tests {
                 assert!(hit.contains(at));
                 assert!((hit.height - 4.0 * scale).abs() < 1e-9);
             }
+            for dx in [-56.0, -26.0, 48.0] {
+                let gift = [x + dx * scale, y - 12.0 * scale];
+                assert!(desk.tree_hit(gift).is_none());
+                assert!(!desk.grab(gift, 0.0));
+            }
             assert!(desk.tree_hit([x + 20.0 * scale, y - 6.0 * scale]).is_none());
             assert!(desk.tree_hit([x, y - 202.0 * scale]).is_none());
         }

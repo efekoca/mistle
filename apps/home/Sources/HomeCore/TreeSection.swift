@@ -57,6 +57,13 @@ struct TreeSection: View {
                         }
                     }
             }
+            Toggle("Plain Tree", isOn: Binding(get: { tree.plain }, set: { plain in
+                var updated = tree
+                updated.plain = plain
+                send(.setTree(updated))
+            }))
+            .toggleStyle(.switch)
+            .help("Hide the ornaments, star, lights and gifts. Snow stays as you set it.")
             if let treeSize {
                 HStack {
                     Text("Size")
@@ -94,6 +101,7 @@ struct TreeSection: View {
             Text("Christmas Tree")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
+                Note("Your decorations return just as you left them when you turn off Plain Tree.")
                 if paused { Note("Resume effects to see the tree on your desktop.") }
                 if treeSize != nil {
                     Note("Drag the trunk or branches in any direction on your desktop. Each screen remembers its own position.")
@@ -120,8 +128,11 @@ struct TreeEditor: View {
                 preview
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Decorate Your Tree").font(.title2.bold())
-                    Note("Select a spot on the tree, then choose an ornament.")
-                    palette
+                    Toggle("Plain Tree", isOn: $draft.plain).toggleStyle(.switch)
+                    Note(draft.plain
+                         ? "Turn off Plain Tree to bring back your decorations."
+                         : "Select a spot on the tree, then choose an ornament.")
+                    palette.disabled(draft.plain)
                     HStack {
                         Button("Remove") {
                             showSpots = true
@@ -137,9 +148,10 @@ struct TreeEditor: View {
                             .disabled(!draft.ornaments.contains { $0 != 0 })
                             .help("Remove all ornaments from the tree.")
                     }
+                    .disabled(draft.plain)
                     Divider()
                     HStack {
-                        Toggle("Star", isOn: $draft.star).help("Top the tree with a star.")
+                        Toggle("Star", isOn: $draft.star).disabled(draft.plain).help("Top the tree with a star.")
                         Spacer()
                         Toggle("Snow", isOn: $draft.snow).help("Cover the branches with snow.")
                     }
@@ -154,6 +166,7 @@ struct TreeEditor: View {
                         .labelsHidden().pickerStyle(.segmented)
                         .help("Choose warm or colorful lights, or turn them off.")
                     }
+                    .disabled(draft.plain)
                 }
                 .frame(width: 226)
             }
@@ -167,6 +180,7 @@ struct TreeEditor: View {
                     }
                 }
                 .labelsHidden().pickerStyle(.segmented).frame(width: 278)
+                .disabled(draft.plain)
                 .help("Preview a layout. Mine restores the ornaments you had before trying a layout.")
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -187,55 +201,59 @@ struct TreeEditor: View {
     private var preview: some View {
         TreePicture(tree: draft, scale: scale)
             .overlay(alignment: .topLeading) {
-                ForEach(TreeArtwork.slots.indices, id: \.self) { index in
-                    let (x, y) = TreeArtwork.slots[index]
-                    let id = draft.ornaments[index]
-                    Button {
-                        selected = index
-                        showSpots = true
-                    } label: {
-                        ZStack {
-                            // Occupied spots display their ornament in the canvas underneath.
-                            Circle().fill(.clear)
-                            if id == 0 && showSpots {
-                                Circle().fill(.black.opacity(0.36))
-                                    .stroke(.white.opacity(0.55), lineWidth: 1)
-                                    .frame(width: 22, height: 22)
-                                Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                if !draft.plain {
+                    ForEach(TreeArtwork.slots.indices, id: \.self) { index in
+                        let (x, y) = TreeArtwork.slots[index]
+                        let id = draft.ornaments[index]
+                        Button {
+                            selected = index
+                            showSpots = true
+                        } label: {
+                            ZStack {
+                                // Occupied spots display their ornament in the canvas underneath.
+                                Circle().fill(.clear)
+                                if id == 0 && showSpots {
+                                    Circle().fill(.black.opacity(0.36))
+                                        .stroke(.white.opacity(0.55), lineWidth: 1)
+                                        .frame(width: 22, height: 22)
+                                    Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                                }
+                                if selected == index && showSpots {
+                                    Circle().stroke(.white, lineWidth: 2)
+                                        .shadow(color: .black.opacity(0.7), radius: 2)
+                                }
                             }
-                            if selected == index && showSpots {
-                                Circle().stroke(.white, lineWidth: 2)
-                                    .shadow(color: .black.opacity(0.7), radius: 2)
-                            }
+                            .foregroundStyle(.white)
+                            .frame(width: 33, height: 33).contentShape(Circle())
                         }
-                        .foregroundStyle(.white)
-                        .frame(width: 33, height: 33).contentShape(Circle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Spot \(index + 1) of \(TreeArtwork.slots.count)")
+                        .accessibilityValue(name(id))
+                        .accessibilityHint("Select this spot, then choose an ornament.")
+                        .accessibilityAddTraits(selected == index ? .isSelected : [])
+                        .help("Spot \(index + 1) · \(name(id))")
+                        .position(x: x * scale, y: (y + 19) * scale)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Spot \(index + 1) of \(TreeArtwork.slots.count)")
-                    .accessibilityValue(name(id))
-                    .accessibilityHint("Select this spot, then choose an ornament.")
-                    .accessibilityAddTraits(selected == index ? .isSelected : [])
-                    .help("Spot \(index + 1) · \(name(id))")
-                    .position(x: x * scale, y: (y + 19) * scale)
                 }
             }
             .frame(width: 278, height: 434)
             .background { WinterSky() }
             .overlay(alignment: .topTrailing) {
-                let label = showSpots ? "Hide Ornament Guides" : "Show Ornament Guides"
-                Button { showSpots.toggle() } label: {
-                    Image(systemName: showSpots ? "eye.slash" : "eye")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(.black.opacity(0.32), in: Circle())
-                        .contentShape(Circle())
+                if !draft.plain {
+                    let label = showSpots ? "Hide Ornament Guides" : "Show Ornament Guides"
+                    Button { showSpots.toggle() } label: {
+                        Image(systemName: showSpots ? "eye.slash" : "eye")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(.black.opacity(0.32), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(label))
+                    .help(label)
+                    .padding(10)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(label))
-                .help(label)
-                .padding(10)
             }
             .clipShape(.rect(cornerRadius: 14))
     }

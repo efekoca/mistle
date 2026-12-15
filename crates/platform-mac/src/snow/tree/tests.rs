@@ -23,7 +23,7 @@ const FULL: Tree = Tree {
     ornaments: [1, 7, 11, 2, 5, 6, 9, 4, 1, 8, 3, 12, 10],
     plain: false,
 };
-const BARE: Tree = Tree {
+const UNTRIMMED: Tree = Tree {
     snow: false,
     star: false,
     lights: Lights::Off,
@@ -31,17 +31,24 @@ const BARE: Tree = Tree {
     ..FULL
 };
 
+const BARE: Tree = Tree {
+    plain: true,
+    ..UNTRIMMED
+};
+const PLAIN: Tree = Tree {
+    plain: true,
+    ..FULL
+};
+
 #[test]
 fn only_occupied_slots_draw_their_foreground_branch_after_the_ornament() {
-    let mut frame = Frame {
-        tree: BARE,
+    let mut layout = Layout {
+        tree: UNTRIMMED,
         origin: [31., 32.],
         scale: 1.,
-        now: 0.,
         reduced: true,
     };
-    let mut sprites = [Sprite::default(); CAPACITY];
-    assert_eq!(frame.fill(&mut sprites), 1);
+    assert_eq!(layout.build().count, 2);
 
     // Check both ends of each atlas row with all other slots empty.
     for (i, id, ornament_tile, tile) in [
@@ -50,11 +57,12 @@ fn only_occupied_slots_draw_their_foreground_branch_after_the_ornament() {
         (7, 12, [369., 225.], [230., 214.]),
         (12, 1, [1., 204.], [310., 214.]),
     ] {
-        frame.tree.ornaments[i] = id;
-        assert_eq!(frame.fill(&mut sprites), 3);
+        layout.tree.ornaments[i] = id;
+        let batch = layout.build();
+        assert_eq!(batch.count, 4);
         let [x, y] = SLOTS[i];
-        let ornament = sprites[1];
-        let branch = sprites[2];
+        let ornament = batch.sprites[2];
+        let branch = batch.sprites[3];
         assert_eq!(ornament.origin, [31. + x - 7., 32. + y - 10.]);
         assert_eq!(ornament.tile, ornament_tile);
         assert_eq!(ornament.size, [14., 17.]);
@@ -62,11 +70,11 @@ fn only_occupied_slots_draw_their_foreground_branch_after_the_ornament() {
         assert_eq!(branch.tile, tile);
         assert_eq!(branch.size, [14., 8.]);
         assert_eq!(branch.glow, 0.);
-        frame.tree.ornaments[i] = 0;
+        layout.tree.ornaments[i] = 0;
     }
 
-    frame.tree = FULL;
-    assert_eq!(frame.fill(&mut sprites), 47);
+    layout.tree = FULL;
+    assert_eq!(layout.build().count, CAPACITY);
     assert_eq!(size_of::<Sprite>(), 32);
 }
 
@@ -205,6 +213,58 @@ fn pixel(frame: &[u8], x: f32, y: f32) -> [u8; 4] {
 }
 
 #[test]
+fn plain_switch_hides_all_decorations_without_affecting_branch_snow() {
+    let canvas = Canvas::new(2);
+    let decorated = canvas.draw(FULL, 0., false);
+    for snow in [false, true] {
+        let plain = canvas.draw(Tree { snow, ..PLAIN }, 0., false);
+        assert!(plain == canvas.draw(Tree { snow, ..BARE }, 2., false));
+        assert_eq!(pixel(&plain, 96., 24.), [0; 4]);
+        for x in [40., 70., 144.] {
+            assert_eq!(pixel(&plain, x, 220.), [0; 4]);
+            assert_eq!(pixel(&decorated, x, 220.)[3], 255);
+        }
+        assert_eq!(
+            pixel(&plain, 54., 182.) == pixel(&decorated, 54., 182.),
+            snow
+        );
+    }
+    assert!(decorated == canvas.draw(FULL, 0., false));
+}
+
+#[test]
+fn still_gifts_and_plain_tree_follow_window_layers() {
+    let mut canvas = Canvas::new(2);
+    let mut snow = Snow::new(W as f32, H as f32, DENSITIES[0].1, 30.);
+    let window = Window {
+        id: 1,
+        frame: Rect::new(0., 110., 120., 130.),
+        seen: 0.,
+    };
+    for (layer, foreground, offset) in [
+        ("behind", false, 0.),
+        ("moving", true, -12.),
+        ("front", true, 0.),
+    ] {
+        snow.set_foreground(0, foreground);
+        canvas.params = *snow.step(&[window], &[]);
+        canvas.params.count = 0;
+        for (name, tree) in [("gifts", FULL), ("plain", PLAIN)] {
+            canvas
+                .scene
+                .set_tree(tree, Some([BASE[0] + offset, BASE[1]]), 1., 0., true);
+            let pixels = canvas.pixels();
+            save(&format!("tree-{name}-{layer}"), W * 2, H * 2, &pixels);
+            let opaque = |x| pixel(&pixels, x + offset as f32, 220.)[3] == 255;
+            assert_eq!(opaque(96.), foreground);
+            assert_eq!(opaque(40.), foreground && !tree.plain);
+            assert_eq!(opaque(70.), foreground && !tree.plain);
+            assert_eq!(opaque(144.), !tree.plain);
+        }
+    }
+}
+
+#[test]
 fn bare_tree_at_one_x_averages_the_source_without_wire_or_decorations() {
     let canvas = Canvas::new(1);
     let pixels = canvas.draw(BARE, 1., false);
@@ -320,6 +380,9 @@ fn still_warm_trees_scale_about_their_base_with_every_decoration() {
             }
             assert_eq!(full[at(65., -8.)][3], 255);
             assert_eq!(full[at(65., 194.)][3], 255);
+            for u in [9., 39., 113.] {
+                assert_eq!(full[at(u, 188.)][3], 255);
+            }
             let mut top = HEIGHT_PT * density;
             let mut bottom = 0;
             for (i, px) in full.chunks_exact(4).enumerate() {
@@ -347,7 +410,7 @@ fn each_ornament_is_distinct_and_stays_on_its_branch() {
     let [x, y] = SLOTS[0];
     for scale in [1, 2] {
         let canvas = Canvas::new(scale);
-        let bare = canvas.draw(BARE, 0., true);
+        let bare = canvas.draw(UNTRIMMED, 0., true);
         let mut seen = std::collections::HashSet::new();
         // The 14 × 17 pt cell includes the hanger. Allow one pixel for filtering.
         let s = scale as f32;
@@ -356,7 +419,7 @@ fn each_ornament_is_distinct_and_stays_on_its_branch() {
         let cols = left - 1. ..left + 14. * s + 1.;
         let rows = top - 1. ..top + 17. * s + 1.;
         for id in 1..=12 {
-            let mut tree = BARE;
+            let mut tree = UNTRIMMED;
             tree.ornaments[0] = id;
             let frame = canvas.draw(tree, 0., true);
             let mut changes = Vec::new();
@@ -422,6 +485,13 @@ fn decorations_land_on_their_hooks_and_sockets_and_move_with_the_trunk() {
     check(pixel(&full, 96., 24.), 211, 215);
     check(pixel(&full, 96., 226.), 66, 195);
     check(pixel(&full, 54., 182.), 156, 151);
+    for (x, y) in [(9, 184), (39, 190), (113, 186)] {
+        check(
+            pixel(&full, 31. + x as f32, 32. + y as f32),
+            265 + x,
+            163 + y - 160,
+        );
+    }
     for (i, ([x, y], id)) in SLOTS.into_iter().zip(FULL.ornaments).enumerate() {
         let small = [0, 1, 4, 5, 7, 11].contains(&i);
         check_over(
@@ -439,7 +509,15 @@ fn decorations_land_on_their_hooks_and_sockets_and_move_with_the_trunk() {
         .scene
         .set_tree(FULL, Some([106.5, 228.]), 1., 0., true);
     let moved = canvas.pixels();
-    for (x, y) in [(96., 24.), (84., 84.), (88., 61.), (96., 226.)] {
+    for (x, y) in [
+        (96., 24.),
+        (84., 84.),
+        (88., 61.),
+        (96., 226.),
+        (40., 216.),
+        (70., 222.),
+        (144., 218.),
+    ] {
         assert_eq!(pixel(&moved, x + 10.5, y - 4.), pixel(&full, x, y));
     }
 }
@@ -493,6 +571,8 @@ fn windows_dock_and_balls_cover_the_tree_and_drags_fade_it() {
     canvas.params.fade_rect = [0., 0., 96., 240.];
     let faded = canvas.draw(FULL, 0., true);
     assert_eq!(pixel(&faded, 84., 84.), [0; 4]);
+    assert_eq!(pixel(&faded, 70., 220.), [0; 4]);
+    assert_eq!(pixel(&faded, 144., 220.), pixel(&full, 144., 220.));
     assert!((130..=137).contains(&pixel(&faded, 104., 160.)[3]));
     assert_eq!(pixel(&faded, 118., 111.), pixel(&full, 118., 111.));
 }

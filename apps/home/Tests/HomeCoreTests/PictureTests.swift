@@ -161,6 +161,7 @@ final class PictureTests: XCTestCase {
         XCTAssertNotNil(TreeArtwork.atlas)
         XCTAssertEqual(TreeArtwork.slots.count, 13)
         XCTAssertEqual(TreeArtwork.base?.width, 390)
+        XCTAssertEqual(TreeArtwork.gifts?.height, 120)
         XCTAssertTrue(TreeArtwork.ornaments.allSatisfy { $0?.height == 51 })
         var tree = TreeDesign()
         try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }, "tree_empty")
@@ -171,15 +172,22 @@ final class PictureTests: XCTestCase {
         let section = Form {
             TreeSection(tree: tree, treeSize: nil, paused: true) { _ in XCTFail("Preview sent a command") }
         }
-        .formStyle(.grouped).frame(width: 460, height: 210)
+        .formStyle(.grouped).frame(width: 460, height: 290)
         try draw(section, "tree_settings")
         for (width, size) in [(340, 150), (460, 100), (340, 60)] {
             let settings = Form {
                 TreeSection(tree: tree, treeSize: size, paused: true) { _ in XCTFail("Preview sent a command") }
             }
-            .formStyle(.grouped).frame(width: CGFloat(width), height: 345)
+            .formStyle(.grouped).frame(width: CGFloat(width), height: 420)
             try draw(settings, "tree_settings_\(width)_\(size)")
         }
+        let decorated = tree
+        tree.plain = true
+        tree = try JSONDecoder().decode(TreeDesign.self, from: JSONEncoder().encode(tree))
+        XCTAssertTrue(tree.plain)
+        try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }, "tree_plain")
+        tree.plain = false
+        XCTAssertEqual(tree, decorated)
         tree.snow = false
         tree.star = false
         tree.lights = .off

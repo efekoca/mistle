@@ -30,6 +30,12 @@ pub struct Tree {
     pub plain: bool,
 }
 
+impl Tree {
+    pub fn visible_star(&self) -> bool {
+        self.star && !self.plain
+    }
+}
+
 fn ornaments<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 13], D::Error> {
     let slots = <[u8; 13]>::deserialize(d)?;
     if slots.iter().any(|&id| id > 12) {
@@ -137,6 +143,30 @@ mod tests {
             assert!(settings.paused);
             assert_eq!(settings.fps(), 15);
         }
+    }
+
+    #[test]
+    fn plain_tree_preserves_the_saved_design() {
+        let mut settings = Settings::default();
+        let original = Tree {
+            enabled: true,
+            lights: Lights::Color,
+            ornaments: [12, 0, 3, 1, 7, 5, 9, 8, 2, 6, 0, 4, 10],
+            ..Tree::default()
+        };
+        let plain = Tree {
+            plain: true,
+            ..original
+        };
+        settings.apply(&Command::SetTree { tree: plain }).unwrap();
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        let mut tree = restored.tree();
+        assert!(tree.plain);
+        assert!(!tree.visible_star());
+        tree.plain = false;
+        assert!(tree.visible_star());
+        assert_eq!(tree, original);
     }
 
     #[test]

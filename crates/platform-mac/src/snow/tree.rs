@@ -51,6 +51,7 @@ const BULBS: [([f32; 2], u8); 17] = [
 pub(super) struct Resources {
     pipeline: Render,
     atlas: Texture,
+    batch: RefCell<Option<Batch>>,
 }
 
 impl Resources {
@@ -58,20 +59,33 @@ impl Resources {
         Self {
             pipeline: render_pipeline(library, "tree_vs", "tree_fs"),
             atlas: atlas_texture(library, WIDTH, HEIGHT, PIXELS),
+            batch: RefCell::default(),
         }
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
+    layout: Layout,
+    now: f64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Layout {
     tree: Tree,
     origin: [f32; 2],
     scale: f32,
-    now: f64,
     reduced: bool,
 }
 
-// Base, snow, wire, star, bulbs and an ornament/foreground branch pair per slot.
+struct Batch {
+    layout: Layout,
+    sprites: [Sprite; CAPACITY],
+    count: usize,
+    bulbs: std::ops::Range<usize>,
+}
+
+// Base, gifts, wire, star, bulbs and an ornament/foreground branch pair per slot.
 const CAPACITY: usize = 4 + BULBS.len() + 2 * SLOTS.len();
 // Mirrors TreeSprite in tree.wgsl.
 #[repr(C)]
@@ -84,42 +98,46 @@ struct Sprite {
     scale: f32,
 }
 
-impl Frame {
-    fn fill(self, sprites: &mut [Sprite; CAPACITY]) -> usize {
-        let mut count = 0;
-        let mut push = |[x, y]: [f32; 2], [u, v, w, h]: [f32; 4], glow| {
-            sprites[count] = Sprite {
+impl Layout {
+    fn build(self) -> Batch {
+        let mut batch = Batch {
+            layout: self,
+            sprites: [Sprite::default(); CAPACITY],
+            count: 0,
+            bulbs: 0..0,
+        };
+        let mut push = |[x, y]: [f32; 2], [u, v, w, h]: [f32; 4]| {
+            batch.sprites[batch.count] = Sprite {
                 origin: [
                     self.origin[0] + x * self.scale,
                     self.origin[1] + y * self.scale,
                 ],
                 size: [w, h],
                 tile: [u, v],
-                glow,
+                glow: 0.,
                 scale: self.scale,
             };
-            count += 1;
+            batch.count += 1;
+            batch.count
         };
-        push([0., 0.], [1., 1., 130., 200.], 0.);
-        if self.tree.snow {
-            push([0., 0.], [133., 1., 130., 200.], 0.);
+        let base = if self.tree.snow { 133. } else { 1. };
+        push([0., 0.], [base, 1., 130., 200.]);
+        if self.tree.plain {
+            return batch;
         }
+        push([0., 160.], [265., 163., 130., 40.]);
         if self.tree.lights != Lights::Off {
-            push([0., 0.], [265., 1., 130., 200.], 0.);
-            for (i, (at, color)) in BULBS.into_iter().enumerate() {
+            let start = push([0., 0.], [265., 1., 130., 160.]);
+            if !self.reduced {
+                batch.bulbs = start..start + BULBS.len();
+            }
+            for (at, color) in BULBS {
                 let j = if self.tree.lights == Lights::Warm {
                     0
                 } else {
                     color
                 };
-                let glow = if self.reduced {
-                    0.
-                } else {
-                    // Stagger both phase and period. Keep the uptime clock in double precision.
-                    let speed = 0.95 + 0.09 * ((i * 3) % 7) as f64;
-                    0.62 + 0.32 * (self.now * speed + i as f64 * 2.4).sin() as f32
-                };
-                push(at, [1. + 18. * f32::from(j), 225., 16., 16.], glow);
+                push(at, [1. + 18. * f32::from(j), 225., 16., 16.]);
             }
         }
         for (i, ([x, y], id)) in SLOTS.into_iter().zip(self.tree.ornaments).enumerate() {
@@ -130,17 +148,17 @@ impl Frame {
                     0 | 1 | 4 | 5 | 7 | 11 => (193., 225.),
                     _ => (1., 204.),
                 };
-                push(at, [u + 16. * f32::from(id - 1), v, 14., 17.], 0.);
+                push(at, [u + 16. * f32::from(id - 1), v, 14., 17.]);
                 // The foreground needles cover the hanger and vary by slot.
                 let col = (i % 7) as f32;
                 let row = (i / 7) as f32;
-                push(at, [230. + 16. * col, 204. + 10. * row, 14., 8.], 0.);
+                push(at, [230. + 16. * col, 204. + 10. * row, 14., 8.]);
             }
         }
         if self.tree.star {
-            push([54., -19.], [200., 204., 22., 22.], 0.);
+            push([54., -19.], [200., 204., 22., 22.]);
         }
-        count
+        batch
     }
 }
 
@@ -157,11 +175,13 @@ impl Scene {
         let scale = scale.clamp(0.6, 1.5);
         self.tree
             .set(base.filter(|_| tree.enabled).map(|[x, y]| Frame {
-                tree,
-                origin: [(x - 65. * scale) as f32, (y - 200. * scale) as f32],
-                scale: scale as f32,
+                layout: Layout {
+                    tree,
+                    origin: [(x - 65. * scale) as f32, (y - 200. * scale) as f32],
+                    scale: scale as f32,
+                    reduced,
+                },
                 now,
-                reduced,
             }));
     }
 
@@ -170,13 +190,21 @@ impl Scene {
             return;
         };
         let gpu = self.tree_gpu.get_or_init(|| Resources::new(&self.library));
-        let mut sprites = [Sprite::default(); CAPACITY];
-        let count = frame.fill(&mut sprites);
+        let mut cached = gpu.batch.borrow_mut();
+        let batch = match &mut *cached {
+            Some(batch) if batch.layout == frame.layout => batch,
+            slot => slot.insert(frame.layout.build()),
+        };
+        // Stagger both phase and period. Keep the uptime clock in double precision.
+        for (i, bulb) in batch.sprites[batch.bulbs.clone()].iter_mut().enumerate() {
+            let speed = 0.95 + 0.09 * ((i * 3) % 7) as f64;
+            bulb.glow = 0.62 + 0.32 * (frame.now * speed + i as f64 * 2.4).sin() as f32;
+        }
         enc.setRenderPipelineState(&gpu.pipeline);
         unsafe {
             enc.setVertexBytes_length_atIndex(
-                NonNull::from(&sprites).cast(),
-                size_of_val(&sprites),
+                NonNull::from(&batch.sprites).cast(),
+                size_of_val(&batch.sprites),
                 8,
             );
             enc.setFragmentTexture_atIndex(Some(&gpu.atlas), 0);
@@ -184,7 +212,7 @@ impl Scene {
                 MTLPrimitiveType::TriangleStrip,
                 0,
                 4,
-                count,
+                batch.count,
             );
         }
     }

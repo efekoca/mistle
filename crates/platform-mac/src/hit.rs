@@ -34,7 +34,10 @@ static DESKTOP: LazyLock<Mutex<Desktop>> = LazyLock::new(Mutex::default);
 
 pub(crate) fn set_objects(tree: Tree, percent: u16, layer: ObjectLayer, style: SnowmanStyle) {
     let mut desktop = DESKTOP.lock().unwrap();
-    desktop.tree = tree;
+    desktop.tree = Tree {
+        star: tree.visible_star(),
+        ..tree
+    };
     desktop.layer = layer;
     desktop.style = style;
     desktop.tree_scale = f64::from(percent) / 100.0;
