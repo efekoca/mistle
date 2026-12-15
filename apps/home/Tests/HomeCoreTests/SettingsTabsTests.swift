@@ -439,6 +439,8 @@ final class SettingsTabsTests: XCTestCase {
         state.memory = example.memory
         state.recipe = example.recipe
         try render(.objects, state: state, height: 700, name: "objects_recipe")
+        try render(.objects, state: state, width: 340, height: 700, name: "objects_recipe_mistyped",
+                   problem: "That isn’t a Mistle recipe code. Check it and try again.")
         state.previewing = true
         state.recipeTrial = example.recipeTrial
         try render(.objects, state: state, height: 700, name: "objects_recipe_trial")
@@ -533,9 +535,10 @@ final class SettingsTabsTests: XCTestCase {
     }
 
     private func host(_ tab: SettingsTab, state: AgentState, width: CGFloat, height: CGFloat, scheme: ColorScheme,
+                      problem: String? = nil,
                       send: @escaping (Command) -> Void = { _ in XCTFail("Rendering sent a command") }) -> NSView {
         let view = SettingsTabs(
-            state: state, problem: tab == .general ? "Could not save settings." : nil,
+            state: state, problem: problem ?? (tab == .general ? "Could not save settings." : nil),
             selection: .constant(tab), send: send, openTour: { XCTFail("Rendering opened the tour") }
         )
         .frame(width: width, height: height)
@@ -549,10 +552,11 @@ final class SettingsTabsTests: XCTestCase {
         return host
     }
 
-    private func render(_ tab: SettingsTab, state: AgentState, width: CGFloat = 460, height: CGFloat, name: String) throws {
+    private func render(_ tab: SettingsTab, state: AgentState, width: CGFloat = 460, height: CGFloat, name: String,
+                        problem: String? = nil) throws {
         try FileManager.default.createDirectory(at: PictureTests.stills, withIntermediateDirectories: true)
         for scheme in [ColorScheme.light, .dark] {
-            let host = host(tab, state: state, width: width, height: height, scheme: scheme)
+            let host = host(tab, state: state, width: width, height: height, scheme: scheme, problem: problem)
             let expected = tab == .objects ? state.objectLayer : nil
             let layer = picker(ObjectLayer.allCases.map(\.title), in: host)
             XCTAssertEqual(layer?.selectedSegment, expected.flatMap { ObjectLayer.allCases.firstIndex(of: $0) })

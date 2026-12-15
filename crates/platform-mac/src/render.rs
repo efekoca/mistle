@@ -247,14 +247,16 @@ impl Ticker {
                     desk.set_reduce_motion(reduce);
                     desk.gain(effects_render::scooped_area(s.scene.scooped()));
                     if desk.step_on_desktop(dt, dock, object_windows(layer, windows)) {
-                        let formed = desk.take_new_snowman().then(SystemTime::now);
+                        let formed = desk
+                            .take_new_snowman()
+                            .map(|balls| (SystemTime::now(), balls));
                         DispatchQueue::main().exec_async(move || {
                             crate::hit::save();
                             crate::control::snowballs_changed();
-                            if let Some(at) = formed {
+                            if let Some((at, balls)) = formed {
                                 let drift =
                                     weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1)).drift;
-                                crate::control::offer_memory(at, style, density, drift);
+                                crate::control::offer_memory(at, balls, style, density, drift);
                             }
                         });
                     }
@@ -814,9 +816,9 @@ fn snowball_action(
                         desk.take_saved();
                     }
                     // A snowman built from the keyboard is as much the user's as a dropped one.
-                    let formed = desk.take_new_snowman().then(|| {
+                    let formed = desk.take_new_snowman().map(|balls| {
                         let drift = weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1)).drift;
-                        (SystemTime::now(), style, density, drift)
+                        (SystemTime::now(), balls, style, density, drift)
                     });
                     Ok(formed)
                 },
@@ -830,8 +832,8 @@ fn snowball_action(
                         crate::hit::save();
                     }
                     crate::control::snowballs_changed();
-                    if let Some((at, style, density, drift)) = formed {
-                        crate::control::offer_memory(at, style, density, drift);
+                    if let Some((at, balls, style, density, drift)) = formed {
+                        crate::control::offer_memory(at, balls, style, density, drift);
                     }
                 });
             }

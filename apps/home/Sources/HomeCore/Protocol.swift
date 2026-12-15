@@ -48,7 +48,7 @@ public struct Snowballs: Codable, Equatable, Sendable {
     }
 }
 
-/// The recipe of the moment two balls first became a snowman; Home draws the card.
+/// The recipe of the moment two balls first became a snowman; a third ball grows it while offered.
 /// A tree, scene and weather decoded from a recipe code.
 public struct Recipe: Codable, Equatable, Sendable {
     public var tree: TreeDesign

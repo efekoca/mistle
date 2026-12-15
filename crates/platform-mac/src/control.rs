@@ -376,12 +376,13 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
 
 pub(crate) fn offer_memory(
     now: SystemTime,
+    balls: usize,
     style: effects_core::SnowmanStyle,
     density: usize,
     drift: f32,
 ) {
     let minutes = crate::render::local_minutes(now).floor() as i64;
-    let _ = edit_memory(move |cards| cards.offer(minutes, style, density, drift));
+    let _ = edit_memory(move |cards| cards.offer(minutes, balls, style, density, drift));
 }
 
 /// Only the serial writer touches the full profile. AppKit shows its last committed card.
@@ -446,7 +447,10 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
     .unwrap_or_else(|| Err("Mistle isn't running.".into()))
 }
 
-fn change_wallpaper(mtm: MainThreadMarker, command: &Command) -> Result<(), String> {
+type WallpaperChange = (Rc<crate::wallpaper::Library>, Settings, Settings);
+
+/// The refusals that come before anything changes.
+fn plan_wallpaper(command: &Command) -> Result<WallpaperChange, String> {
     if with(|c| c.wallpaper_changing) == Some(true) {
         return Err("Please wait for the current wallpaper change to finish.".into());
     }
@@ -458,6 +462,11 @@ fn change_wallpaper(mtm: MainThreadMarker, command: &Command) -> Result<(), Stri
     {
         return Err("The selected scene is missing from this build.".into());
     }
+    Ok((library, old, next))
+}
+
+fn change_wallpaper(mtm: MainThreadMarker, command: &Command) -> Result<(), String> {
+    let (library, old, next) = plan_wallpaper(command)?;
     if matches!(command, Command::SetWallpaperScene { .. }) && !next.wallpaper {
         return persist_wallpaper(&next);
     }
@@ -1065,6 +1074,30 @@ mod tests {
             });
             assert!(animated_wallpaper().is_none());
         }
+    }
+
+    #[test]
+    fn a_recipe_whose_scene_cannot_change_is_refused_before_anything_changes() {
+        install(Settings::default(), None).unwrap();
+        let before = settings();
+        let mut recipe = Recipe::of(&before);
+        recipe.scene = effects_core::wallpaper::SCENES[1].into();
+        assert_ne!(recipe.scene, before.scene());
+        let code = recipe.code();
+        let scene = Command::SetWallpaperScene {
+            scene: Recipe::decode(&code).unwrap().scene,
+        };
+        // The test binary bundles no wallpapers.
+        assert_eq!(
+            plan_wallpaper(&scene).err().as_deref(),
+            Some("The selected scene is missing from this build.")
+        );
+        with(|c| c.wallpaper_changing = true);
+        assert_eq!(
+            plan_wallpaper(&scene).err().as_deref(),
+            Some("Please wait for the current wallpaper change to finish.")
+        );
+        assert_eq!(settings(), before);
     }
 
     fn preview(wind: PreviewWind) -> Preview {

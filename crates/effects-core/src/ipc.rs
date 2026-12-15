@@ -275,8 +275,8 @@ pub struct RecipeTrial {
     pub recipe: Recipe,
 }
 
-/// The recipe of the moment two balls first became a snowman. Home draws the card from it; no
-/// window, picture or screen identity is part of it.
+/// The recipe of the moment two balls first became a snowman; a third ball grows it while it is
+/// only offered. Home draws the card from it; no window, picture or screen identity is part of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     pub style: SnowmanStyle,

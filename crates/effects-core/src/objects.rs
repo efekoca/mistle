@@ -369,7 +369,8 @@ pub struct Desk {
     roller: Option<u64>,
     /// Something changed that is kept and has come to rest since `saved` was last taken.
     unsaved: bool,
-    new_snowman: bool,
+    /// Balls in a snowman the user has just built or grown, or zero.
+    new_snowman: usize,
     /// Recheck resting objects when the Dock moves, including the first frame after loading.
     last_dock: Option<Rect>,
     reduced_motion: bool,
@@ -390,7 +391,7 @@ impl Desk {
             dock_scoop: None,
             roller: None,
             unsaved: false,
-            new_snowman: false,
+            new_snowman: 0,
             last_dock: None,
             reduced_motion: false,
         };
@@ -778,7 +779,7 @@ impl Desk {
             .impact(speed * transfer);
         self.transfer_scoops(upper.id, 0, lower.id, lower.balls.len());
         lower.balls.extend(upper.balls);
-        self.new_snowman |= lower.balls.len() == 2;
+        self.new_snowman = self.new_snowman.max(lower.balls.len());
         lower.flight = None;
         lower.stack();
         lower.pack(0.0, self.width, true, self.reduced_motion);
@@ -883,7 +884,7 @@ impl Desk {
     pub fn clear(&mut self) {
         self.unsaved |= !self.objects.is_empty();
         self.objects.clear();
-        self.new_snowman = false;
+        self.new_snowman = 0;
         self.before_drag = None;
         if matches!(self.hold, Some(Hold::Balls { .. })) {
             self.hold = None;
@@ -1118,9 +1119,10 @@ impl Desk {
         }
     }
 
-    /// Consume only when the desktop reports a settled change.
-    pub fn take_new_snowman(&mut self) -> bool {
-        std::mem::take(&mut self.new_snowman)
+    /// The balls of a snowman the user has just built or grown. Consume only when the desktop
+    /// reports a settled change.
+    pub fn take_new_snowman(&mut self) -> Option<usize> {
+        Some(std::mem::take(&mut self.new_snowman)).filter(|&balls| balls > 0)
     }
 
     /// The ball may already have been released or landed by the time the GPU sees its path.
@@ -1284,8 +1286,8 @@ impl Desk {
                     .impact(normal_speed * transfer);
                 self.transfer_scoops(object.id, 0, lower.id, lower.balls.len());
                 lower.balls.extend(object.balls);
-                if lower.balls.len() == 2 && flight.dragged_from.is_some_and(|id| id != lower.id) {
-                    self.new_snowman = true;
+                if flight.dragged_from.is_some_and(|id| id != lower.id) {
+                    self.new_snowman = self.new_snowman.max(lower.balls.len());
                 }
                 lower.stack();
                 self.objects.push(lower);
@@ -1993,7 +1995,7 @@ mod tests {
                 "{fps} fps"
             );
             assert_eq!(desk.balls().next().unwrap().y, 412.0);
-            assert!(desk.take_new_snowman());
+            assert_eq!(desk.take_new_snowman(), Some(2));
         }
     }
 
@@ -2152,20 +2154,20 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_pair_after_a_user_drop_reports_a_memory() {
+    fn only_a_user_drop_that_builds_or_grows_a_snowman_reports_a_memory() {
         let mut desk = dropped_on_big(20.0);
-        assert!(desk.take_new_snowman());
-        assert!(!desk.take_new_snowman());
+        assert_eq!(desk.take_new_snowman(), Some(2));
+        assert_eq!(desk.take_new_snowman(), None);
         let mut desk = Desk::new(800., 500., &desk.saved());
         desk.step(DT);
-        assert!(!desk.take_new_snowman());
+        assert_eq!(desk.take_new_snowman(), None);
         for y in [470., 422.] {
             assert!(desk.grab([200., y], 0.));
             desk.drag([200., 300.], 0.1);
             desk.release(0.5);
             assert!(settle(&mut desk));
             assert_eq!(desk.snowman_heads(), 0b10);
-            assert!(!desk.take_new_snowman());
+            assert_eq!(desk.take_new_snowman(), None);
         }
         desk.add(500.);
         assert!(desk.grab([500., 492.], 0.));
@@ -2173,7 +2175,7 @@ mod tests {
         desk.release(0.5);
         assert!(settle(&mut desk));
         assert_eq!(desk.snowman_heads(), 0b100);
-        assert!(!desk.take_new_snowman());
+        assert_eq!(desk.take_new_snowman(), Some(3));
         desk.clear();
         desk.add(200.);
         desk.add(500.);
@@ -2182,7 +2184,7 @@ mod tests {
         desk.cancel_drag(0.5);
         assert!(settle(&mut desk));
         assert_eq!(desk.snowman_heads(), 0b10);
-        assert!(!desk.take_new_snowman());
+        assert_eq!(desk.take_new_snowman(), None);
     }
 
     #[test]
@@ -2591,14 +2593,14 @@ mod tests {
             ]
         );
         assert_eq!(desk.snowman_heads(), 0b100);
-        assert!(desk.take_new_snowman());
+        assert_eq!(desk.take_new_snowman(), Some(2));
         let balls: Vec<Ball> = desk.balls().collect();
         assert!(balls[2].seam_below(balls[1]).is_some());
         assert!(desk.step(DT));
 
         // Second stack adds the remaining smaller ball on top to form a three-ball snowman.
         desk.stack_snowballs(None, &[]).unwrap();
-        assert!(!desk.take_new_snowman());
+        assert_eq!(desk.take_new_snowman(), Some(3));
         assert_eq!(
             desk.snowballs(),
             crate::ipc::Snowballs {

@@ -29,12 +29,28 @@ impl Memories {
         self.offered.as_ref().or(self.kept.as_ref())
     }
 
-    /// Called only when two individual snowballs have just settled together, with local
-    /// wall-clock minutes since the epoch. A clock set back waits for a later day.
-    pub fn offer(&mut self, minutes: i64, style: SnowmanStyle, density: usize, drift: f32) -> bool {
+    /// Called when the user has just built a snowman of `balls` balls, with local wall-clock
+    /// minutes since the epoch. Today's card grows with a third ball while it is only offered;
+    /// it keeps its first light and weather. A clock set back waits for a later day.
+    pub fn offer(
+        &mut self,
+        minutes: i64,
+        balls: usize,
+        style: SnowmanStyle,
+        density: usize,
+        drift: f32,
+    ) -> bool {
         let day = minutes.div_euclid(1440);
+        let balls = balls as u8;
         if self.offered_on.is_some_and(|last| last >= day) {
-            return false;
+            let today = self.offered_on == Some(day);
+            return match &mut self.offered {
+                Some(card) if today && card.balls < balls => {
+                    card.balls = balls;
+                    true
+                }
+                _ => false,
+            };
         }
         let wind = WINDS
             .iter()
@@ -42,7 +58,7 @@ impl Memories {
             .unwrap();
         self.offered = Some(Memory {
             style,
-            balls: 2,
+            balls,
             wind: wind.0.into(),
             density: DENSITIES[density].0.into(),
             light: match minutes.rem_euclid(1440) / 60 {
@@ -77,7 +93,7 @@ mod tests {
     use crate::weather;
 
     fn offer(cards: &mut Memories, hour: i64) -> bool {
-        cards.offer(hour * 60, SnowmanStyle::Beanie, 2, WINDS[1].1.drift)
+        cards.offer(hour * 60, 2, SnowmanStyle::Beanie, 2, WINDS[1].1.drift)
     }
 
     #[test]
@@ -105,7 +121,7 @@ mod tests {
         }
         let mut cards = Memories::default();
         let drift = weather::rested(WINDS[1].1, weather::share(0.) as f32).drift;
-        assert!(cards.offer(0, SnowmanStyle::Plain, 0, drift));
+        assert!(cards.offer(0, 2, SnowmanStyle::Plain, 0, drift));
         assert_eq!(cards.visible().unwrap().wind, "Calm");
     }
 
@@ -135,9 +151,38 @@ mod tests {
     }
 
     #[test]
+    fn only_todays_offered_card_grows_with_a_third_ball() {
+        let mut cards = Memories::default();
+        let mut at = |hour: i64, balls| {
+            let style = SnowmanStyle::Plain;
+            cards.offer(hour * 60, balls, style, 0, WINDS[0].1.drift)
+        };
+        assert!(at(8, 2));
+        assert!(!at(9, 2));
+        assert!(at(18, 3));
+        assert!(!at(19, 3));
+        assert!(!at(20, 2));
+        let card = cards.visible().unwrap();
+        assert_eq!((card.balls, card.light), (3, Light::Morning));
+
+        let mut cards = Memories::default();
+        assert!(cards.offer(8 * 60, 2, SnowmanStyle::Plain, 0, 0.));
+        assert!(cards.keep());
+        assert!(!cards.offer(9 * 60, 3, SnowmanStyle::Plain, 0, 0.));
+        assert_eq!(cards.visible().unwrap().balls, 2);
+        assert!(cards.offer(32 * 60, 2, SnowmanStyle::Plain, 0, 0.));
+        assert!(cards.forget());
+        assert!(!cards.offer(33 * 60, 3, SnowmanStyle::Plain, 0, 0.));
+        assert_eq!(cards.visible().unwrap().balls, 2);
+        assert!(cards.offer(56 * 60, 3, SnowmanStyle::Plain, 0, 0.));
+        assert_eq!(cards.visible().unwrap().balls, 3);
+        assert!(!cards.offer(40 * 60, 3, SnowmanStyle::Plain, 0, 0.));
+    }
+
+    #[test]
     fn local_midnight_reopens_the_offer_even_within_one_utc_day() {
         let mut cards = Memories::default();
-        let mut at = |utc: i64| cards.offer(utc + 180, SnowmanStyle::Plain, 0, WINDS[2].1.drift);
+        let mut at = |utc: i64| cards.offer(utc + 180, 2, SnowmanStyle::Plain, 0, WINDS[2].1.drift);
         assert!(at(20 * 60 + 59));
         assert!(at(21 * 60));
         assert!(!at(24 * 60));
