@@ -14,6 +14,7 @@ use dispatch2::{DispatchQueue, DispatchTime};
 use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
 use effects_core::memory::Memories;
+use effects_core::objects::SnowballScope;
 use effects_core::wallpaper::MotionScene;
 use effects_core::{
     DEFAULT_DENSITY, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS,
@@ -47,6 +48,7 @@ struct Control {
     memories: Option<Arc<Mutex<Memories>>>,
     memory: Option<ipc::Memory>,
     memory_error: Option<String>,
+    objects_error: Option<String>,
     library: Rc<crate::wallpaper::Library>,
     wallpaper_blocker: Option<String>,
     wallpaper_changing: bool,
@@ -60,10 +62,11 @@ struct Control {
 
 impl Control {
     fn status_line(&self) -> String {
-        if self.settings_error.is_some() {
-            format!("{} · Settings not saved", self.status)
-        } else {
-            self.status.into()
+        match (self.settings_error.is_some(), self.objects_error.is_some()) {
+            (true, true) => format!("{} · Settings and objects not saved", self.status),
+            (true, false) => format!("{} · Settings not saved", self.status),
+            (false, true) => format!("{} · Objects not saved", self.status),
+            (false, false) => self.status.into(),
         }
     }
 }
@@ -112,6 +115,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             memory: memories.as_ref().and_then(Memories::visible).cloned(),
             memories: memories.map(|cards| Arc::new(Mutex::new(cards))),
             memory_error,
+            objects_error: None,
             saved,
             library: Rc::new(crate::wallpaper::Library::bundled()),
             wallpaper_blocker: None,
@@ -130,6 +134,10 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
 /// The settings as the agent runs them.
 pub(crate) fn settings() -> Settings {
     with(|c| c.settings.clone()).unwrap_or_default()
+}
+
+pub(crate) fn status_line() -> String {
+    with(|c| c.status_line()).unwrap_or_else(|| "Starting".into())
 }
 
 pub(crate) fn animated_wallpaper() -> Option<(Rc<crate::wallpaper::Library>, Settings)> {
@@ -166,7 +174,15 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             crate::hit::add_snowball(mtm);
             return Ok(());
         }
-        Command::StackSnowballs | Command::SeparateSnowman | Command::RemoveSnowballs { .. } => {
+        Command::RemoveSnowballs { all } => {
+            if all {
+                return crate::hit::clear(SnowballScope::All, None);
+            }
+            let (key, _) =
+                crate::hit::pointer_screen(mtm).ok_or("Try again on a connected display.")?;
+            return crate::hit::clear(SnowballScope::Screen(&key), None);
+        }
+        Command::StackSnowballs | Command::SeparateSnowman => {
             return Err("This version of Mistle can’t do that yet.".into());
         }
         Command::KeepMemory | Command::ForgetMemory => {
@@ -545,6 +561,22 @@ pub(crate) fn event_changed() {
     publish();
 }
 
+pub(crate) fn set_objects_error(error: Option<String>) -> bool {
+    if let Some(line) = with(|c| {
+        if c.objects_error == error {
+            return None;
+        }
+        c.objects_error = error;
+        Some(c.status_line())
+    })
+    .flatten()
+    {
+        crate::menu::show_status(&line);
+        return true;
+    }
+    false
+}
+
 /// The menu's status line changed.
 pub(crate) fn show_status(status: &'static str) {
     if let Some(line) =
@@ -660,7 +692,7 @@ fn state(c: &Control) -> State {
         wind_resting: Some(RESTING_WIND.load(Relaxed)),
         snowballs: None,
         memory: c.memory.clone(),
-        objects_error: None,
+        objects_error: c.objects_error.clone(),
     }
 }
 
@@ -751,6 +783,30 @@ pub(crate) fn tour_once() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_warnings_are_independent_of_settings_and_pause() {
+        install(Settings::default(), None).unwrap();
+        with(|c| c.status = "Paused");
+        assert!(set_objects_error(Some("Couldn’t save".into())));
+        assert!(!set_objects_error(Some("Couldn’t save".into())));
+        assert_eq!(
+            with(|c| c.status_line()).unwrap(),
+            "Paused · Objects not saved"
+        );
+        with(|c| c.settings_error = Some("Settings".into()));
+        set_objects_error(Some("Disk full".into()));
+        with(|c| {
+            assert_eq!(c.objects_error.as_deref(), Some("Disk full"));
+            assert_eq!(c.status_line(), "Paused · Settings and objects not saved");
+        })
+        .unwrap();
+        set_objects_error(None);
+        assert_eq!(
+            with(|c| c.status_line()).unwrap(),
+            "Paused · Settings not saved"
+        );
+    }
 
     #[test]
     fn motion_requires_an_enabled_scene_and_a_finished_desktop_change() {

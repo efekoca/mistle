@@ -9,7 +9,8 @@ enum SettingsTab: String, CaseIterable {
     static func available(in state: AgentState) -> [Self] {
         allCases.filter {
             $0 != .objects || state.objectLayer != nil || state.snowmanStyle != nil || state.tree != nil
-                || state.memory != nil || SnowplowControls(state) != nil || VisitorControls(state) != nil
+                || state.memory != nil || SnowballRemoval(state) != nil || state.objectsError != nil
+                || SnowplowControls(state) != nil || VisitorControls(state) != nil
         }
     }
 
@@ -90,6 +91,14 @@ struct SettingsTabs: View {
             WindowsSection(state: state, send: send)
             DockSection(state: state, send: send)
         case .objects:
+            if let warning = state.objectsError {
+                Section {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let memory = state.memory {
                 MemorySection(memory: memory, send: send)
             }
@@ -98,6 +107,9 @@ struct SettingsTabs: View {
             }
             if let style = state.snowmanStyle {
                 SnowmanSection(style: style, send: send)
+            }
+            if let removal = SnowballRemoval(state) {
+                RemoveSnowballsSection(removal: removal, send: send)
             }
             if let tree = state.tree {
                 TreeSection(tree: tree, treeSize: state.treeSize, paused: state.paused, send: send)
@@ -117,6 +129,49 @@ struct SettingsTabs: View {
             }
             PrivacySection()
             AboutSection(version: version)
+        }
+    }
+}
+
+struct SnowballRemoval {
+    let empty: Bool
+    let offerAll: Bool
+
+    init?(_ state: AgentState) {
+        // v3 added windResting and removeSnowballs together. Counts can still be missing.
+        guard state.snowballs != nil || state.windResting != nil else { return nil }
+        empty = state.snowballs == Snowballs(loose: 0, snowmen: 0)
+        let multiple = state.snowballs.map { $0.loose > 1 || $0.snowmen > 1 || ($0.loose > 0 && $0.snowmen > 0) }
+        offerAll = state.screens.count > 1 && (multiple ?? true)
+    }
+
+    var message: String {
+        let target = "“This Screen” means the screen under your pointer when Mistle receives the request."
+        let scope = offerAll ? " “All Screens” includes disconnected screens." : ""
+        return "\(target)\(scope) Your trees stay in place."
+    }
+}
+
+private struct RemoveSnowballsSection: View {
+    let removal: SnowballRemoval
+    let send: (Command) -> Void
+    @State private var confirming = false
+
+    var body: some View {
+        Section {
+            Button("Remove Snowballs…", role: .destructive) { confirming = true }
+                .disabled(removal.empty)
+                .confirmationDialog(
+                    "Remove snowballs and snowmen?", isPresented: $confirming, titleVisibility: .visible
+                ) {
+                    Button("Remove from This Screen", role: .destructive) { send(.removeSnowballs(all: false)) }
+                    if removal.offerAll {
+                        Button("Remove from All Screens", role: .destructive) { send(.removeSnowballs(all: true)) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(removal.message)
+                }
         }
     }
 }

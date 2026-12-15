@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
 use dispatch2::{DispatchQueue, DispatchRetained};
-use effects_core::objects::{Desk, Desks, Objects};
+use effects_core::ipc::Snowballs;
+use effects_core::objects::{Desk, Desks, Objects, SnowballScope};
 use effects_core::tree::Tree;
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
@@ -22,6 +23,7 @@ use crate::overlay;
 #[derive(Default)]
 struct Desktop {
     desks: Desks,
+    error: Option<String>,
     tree: Tree,
     layer: ObjectLayer,
     style: SnowmanStyle,
@@ -50,7 +52,15 @@ pub(crate) fn set_top_insets(insets: Vec<(String, f64)>) {
 
 pub(crate) fn load(path: Option<PathBuf>) {
     let desks = Desks::load(path);
-    DESKTOP.lock().unwrap().desks = desks;
+    let mut desktop = DESKTOP.lock().unwrap();
+    desktop.error = desks.load_error().map(read_error);
+    desktop.desks = desks;
+    drop(desktop);
+    report_error();
+}
+
+fn read_error(error: &std::io::Error) -> String {
+    format!("Couldn’t read desktop positions. Check objects.json and restart Mistle. {error}")
 }
 
 pub(crate) fn holding() -> bool {
@@ -83,57 +93,94 @@ pub(crate) fn desk<T>(
 pub(crate) static WRITES: LazyLock<DispatchRetained<DispatchQueue>> =
     LazyLock::new(|| DispatchQueue::new("app.getmistle.mistle.objects", None));
 
+// A synchronous edit may have overtaken an earlier write's main-queue callback.
+fn sync_error() -> bool {
+    let error = DESKTOP.lock().unwrap().error.clone();
+    crate::control::set_objects_error(error)
+}
+
+fn report_error() {
+    if sync_error() {
+        crate::control::publish();
+    }
+}
+
 /// Writes every screen's objects.
 pub(crate) fn save() {
     WRITES.exec_async(|| {
-        if let Err(message) = write_objects(|_| {}) {
+        let pending = DESKTOP.lock().unwrap().desks.to_save();
+        let Some(snapshot) = pending else { return };
+        if let Err(message) = write_objects(snapshot) {
             eprintln!("{message}");
         }
     });
 }
 
 /// Waits for earlier writes, so an edit the caller depends on lands last.
-fn save_objects(edit: impl FnOnce(&mut Objects) + Send) -> Result<(), String> {
+fn save_objects(
+    prepare: impl FnOnce(&Desks) -> Result<(PathBuf, Objects), &'static str> + Send,
+    apply: impl FnOnce(&mut Desks) + Send,
+) -> Result<(), String> {
     let mut result = Ok(());
-    WRITES.exec_sync(|| result = write_objects(edit));
+    WRITES.exec_sync(|| {
+        let pending = {
+            let desktop = DESKTOP.lock().unwrap();
+            match desktop.desks.load_error() {
+                Some(error) => Err(read_error(error)),
+                None => prepare(&desktop.desks).map_err(str::to_owned),
+            }
+        };
+        result = pending.and_then(write_objects);
+        if result.is_ok() {
+            apply(&mut DESKTOP.lock().unwrap().desks);
+        }
+    });
     result
 }
 
-fn write_objects(edit: impl FnOnce(&mut Objects)) -> Result<(), String> {
-    let pending = {
-        let desktop = DESKTOP.lock().unwrap();
-        if let Some(error) = desktop.desks.load_error() {
-            return Err(format!(
-                "Couldn’t read desktop positions. Check objects.json and restart Mistle to save changes. {error}"
-            ));
-        }
-        desktop.desks.to_save()
-    };
-    let Some((path, mut objects)) = pending else {
-        return Ok(());
-    };
-    edit(&mut objects);
-    objects
+fn write_objects((path, objects): (PathBuf, Objects)) -> Result<(), String> {
+    let result = objects
         .save(&path)
-        .map_err(|e| format!("Couldn’t save desktop positions. {e}"))
+        .map_err(|e| format!("Couldn’t save desktop positions. {e}"));
+    let mut desktop = DESKTOP.lock().unwrap();
+    if desktop.error.as_ref() != result.as_ref().err() {
+        desktop.error = result.as_ref().err().cloned();
+        DispatchQueue::main().exec_async(report_error);
+    }
+    result
 }
 
 pub(crate) fn reset_tree_positions() -> Result<(), String> {
     // A rejected reset must not be retried by a later snowball save.
-    save_objects(Objects::reset_tree_positions)?;
-    DESKTOP.lock().unwrap().desks.reset_tree_positions();
-    Ok(())
+    let result = save_objects(
+        |desks| {
+            let (path, mut objects) = desks
+                .to_save()
+                .ok_or("Desktop positions can’t be saved right now.")?;
+            objects.reset_tree_positions();
+            Ok((path, objects))
+        },
+        Desks::reset_tree_positions,
+    );
+    sync_error();
+    result
+}
+
+pub(crate) fn pointer_screen(mtm: MainThreadMarker) -> Option<(String, f64)> {
+    let at = NSEvent::mouseLocation();
+    NSScreen::screens(mtm)
+        .iter()
+        .find(|s| contains(s.frame(), at))
+        .map(|s| (crate::screen_key(&s), at.x - s.frame().origin.x))
 }
 
 /// A new snowball on the floor of the screen under the pointer.
 pub(crate) fn add_snowball(mtm: MainThreadMarker) {
-    let at = NSEvent::mouseLocation();
-    let screens = NSScreen::screens(mtm);
-    let Some(screen) = screens.iter().find(|s| contains(s.frame(), at)) else {
+    let Some((key, x)) = pointer_screen(mtm) else {
         placement_failed("Try again on a connected display.");
         return;
     };
-    crate::render::add_snowball(crate::screen_key(&screen), at.x - screen.frame().origin.x);
+    crate::render::add_snowball(key, x);
 }
 
 pub(crate) fn placement_failed(reason: &str) {
@@ -153,10 +200,22 @@ fn contains(frame: CGRect, at: CGPoint) -> bool {
     .contains([at.x, at.y])
 }
 
-/// Remove snowballs without changing tree positions or decorations.
-pub(crate) fn clear() {
-    DESKTOP.lock().unwrap().desks.clear();
-    save();
+/// Read both counts from the same frame. An empty screen never offers a global removal.
+pub(crate) fn removal_counts(key: &str) -> Option<(Snowballs, Snowballs)> {
+    let desktop = DESKTOP.lock().unwrap();
+    let here = SnowballScope::Screen(key).counts(&desktop.desks);
+    (here != Snowballs::default()).then(|| (here, SnowballScope::All.counts(&desktop.desks)))
+}
+
+pub(crate) fn clear(scope: SnowballScope<'_>, confirmed: Option<Snowballs>) -> Result<(), String> {
+    let result = save_objects(
+        |desks| scope.prepare_removal(desks, confirmed),
+        |desks| desks.clear(scope),
+    );
+    if sync_error() || result.is_ok() {
+        crate::control::publish();
+    }
+    result
 }
 
 define_class!(
@@ -386,20 +445,84 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&path, r#"{"screens":{"#).unwrap();
         load(Some(settings.clone()));
+        let error = DESKTOP.lock().unwrap().error.clone().unwrap();
+        assert!(error.contains("Couldn’t read"));
         let recovered = r#"{"tree_x":{"B":450},"screens":{"B":[{"x":260,"radii":[22,17]}]}}"#;
         std::fs::write(&path, recovered).unwrap();
         desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
         saved();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), recovered);
-        assert!(reset_tree_positions().is_err());
+        assert_eq!(reset_tree_positions(), Err(error.clone()));
+        assert_eq!(clear(SnowballScope::All, None), Err(error));
+        assert_eq!(removal_counts("A").unwrap().0.loose, 1);
 
         load(Some(settings));
+        assert!(DESKTOP.lock().unwrap().error.is_none());
         desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
         saved();
         let after = Objects::load(&path);
         assert_eq!(after.tree_x["B"], 450.);
         assert_eq!(after.screens["B"][0].radii, [22., 17.]);
         assert_eq!(after.screens["A"][0].x, 300.);
+        load(None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn removal_waits_for_a_successful_save_and_never_retries_a_rejected_edit() {
+        let _profile = PROFILE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("mistle-remove-{}", std::process::id()));
+        let path = dir.join("objects.json");
+        let original: Objects = serde_json::from_str(
+            r#"{
+            "screens":{"A":[{"x":123,"radii":[24,16]}],"B":[{"x":400,"radii":[10]}]},
+            "tree_x":{"A":200,"B":450},"tree_y":{"B":240}
+        }"#,
+        )
+        .unwrap();
+        original.save(&path).unwrap();
+        load(Some(dir.join("settings.json")));
+        desk("A", [800., 500.], |_, _, _, _| {});
+        let here = SnowballScope::Screen("A");
+        let all = SnowballScope::All;
+        let (local, total) = removal_counts("A").unwrap();
+        assert_ne!(local, total);
+        assert!(removal_counts("empty").is_none());
+        let partial = path.with_extension("partial");
+        std::fs::create_dir(&partial).unwrap();
+        assert!(clear(SnowballScope::Screen("empty"), None).is_err());
+        assert!(clear(here, Some(total)).is_err());
+        assert!(DESKTOP.lock().unwrap().error.is_none());
+
+        let error = clear(here, None).unwrap_err();
+        assert_eq!(DESKTOP.lock().unwrap().error.as_ref(), Some(&error));
+        assert_eq!(removal_counts("A"), Some((local, total)));
+        assert_eq!(Objects::load(&path), original);
+        std::fs::remove_dir(&partial).unwrap();
+        saved();
+        assert!(DESKTOP.lock().unwrap().error.is_none());
+        assert_eq!(Objects::load(&path), original);
+
+        std::fs::create_dir(&partial).unwrap();
+        saved();
+        assert!(DESKTOP.lock().unwrap().error.is_some());
+        std::fs::remove_dir(&partial).unwrap();
+        save();
+        clear(here, Some(local)).unwrap();
+        assert!(DESKTOP.lock().unwrap().error.is_none());
+        let mut expected = original;
+        expected.screens.remove("A");
+        assert_eq!(Objects::load(&path), expected);
+        assert!(removal_counts("A").is_none());
+        let (remaining, total) = removal_counts("B").unwrap();
+        assert_eq!(remaining, total);
+        assert_eq!(remaining.loose, 1);
+        clear(all, None).unwrap();
+        expected.screens.clear();
+        assert_eq!(Objects::load(&path), expected);
+        assert!(clear(all, None).is_err());
+        saved();
+        assert_eq!(Objects::load(&path), expected);
         load(None);
         std::fs::remove_dir_all(dir).unwrap();
     }

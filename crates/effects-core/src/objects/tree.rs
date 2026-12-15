@@ -307,7 +307,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::objects::{Desks, Objects, Saved};
+    use crate::objects::{Desks, Objects, Saved, SnowballScope};
 
     const DT: f64 = 1.0 / 30.0;
     const SIZE: [f64; 2] = [800.0, 500.0];
@@ -638,7 +638,7 @@ mod tests {
 
         let mut desks = Desks::load(settings);
         assert_eq!(desks.desk("a", SIZE, show), [370.5, 315.25]);
-        desks.clear();
+        desks.clear(SnowballScope::All);
         let cleared = desks.to_save().unwrap().1;
         assert!(cleared.screens.is_empty());
         assert_eq!(cleared.tree_x, saved.tree_x);

@@ -2,19 +2,21 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 
-use effects_core::ipc::Command;
+use effects_core::ipc::{Command, Snowballs};
+use effects_core::objects::SnowballScope;
 use effects_core::{DENSITIES, Settings, WINDS};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, Sel};
+use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAlert, NSBitmapImageRep, NSControlStateValueOff, NSControlStateValueOn,
-    NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton, NSStatusItem,
+    NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn,
+    NSBitmapImageRep, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu,
+    NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusBarButton, NSStatusItem,
     NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSData, NSSize, NSString, ns_string};
+use objc2_foundation::{NSData, NSObjectProtocol, NSSize, NSString, ns_string};
 
-use crate::control;
+use crate::{control, hit};
 
 const GLYPH_SIZE: NSSize = NSSize::new(18.0, 18.0);
 
@@ -35,6 +37,23 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[name = "DWMenuTarget"]
     struct MenuTarget;
+
+    unsafe impl NSObjectProtocol for MenuTarget {}
+
+    unsafe impl NSMenuDelegate for MenuTarget {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _menu: &NSMenu) {
+            // The pointer can move to another screen before the user confirms.
+            let key = hit::pointer_screen(self.mtm())
+                .map(|(key, _)| key)
+                .filter(|key| hit::removal_counts(key).is_some());
+            ITEMS.with(|items| {
+                let Some(items) = items.get() else { return };
+                items.remove.setEnabled(key.is_some());
+                items.removal_screen.replace(key);
+            });
+        }
+    }
 
     impl MenuTarget {
         #[unsafe(method(chooseDensity:))]
@@ -94,7 +113,10 @@ define_class!(
 
         #[unsafe(method(removeObjects:))]
         fn remove_objects(&self, _item: &NSMenuItem) {
-            crate::hit::clear();
+            let key = ITEMS.with(|items| items.get()?.removal_screen.take());
+            if let Some(key) = key {
+                confirm_removal(self.mtm(), &key);
+            }
         }
 
         #[unsafe(method(openHome:))]
@@ -114,6 +136,8 @@ struct Items {
     state: Retained<NSMenuItem>,
     toggle: Retained<NSMenuItem>,
     tree: Retained<NSMenuItem>,
+    remove: Retained<NSMenuItem>,
+    removal_screen: RefCell<Option<String>>,
     plow: Retained<NSMenuItem>,
     hesper: Retained<NSMenuItem>,
     densities: Retained<NSMenu>,
@@ -202,6 +226,66 @@ pub(crate) fn event_failed(request: crate::render::Event, reason: &str) {
     });
     alert.setInformativeText(&NSString::from_str(reason));
     alert.runModal();
+}
+
+fn removal_description(Snowballs { loose, snowmen }: Snowballs) -> String {
+    let balls = if loose == 1 {
+        "1 snowball".into()
+    } else {
+        format!("{loose} snowballs")
+    };
+    let stacks = if snowmen == 1 {
+        "1 snowman".into()
+    } else {
+        format!("{snowmen} snowmen")
+    };
+    match (loose, snowmen) {
+        (_, 0) => balls,
+        (0, _) => stacks,
+        _ => format!("{balls} and {stacks}"),
+    }
+}
+
+fn confirm_removal(mtm: MainThreadMarker, key: &str) {
+    let Some((here, total)) = hit::removal_counts(key) else {
+        return;
+    };
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&format!(
+        "Remove {} from this screen?",
+        removal_description(here)
+    )));
+    alert
+        .addButtonWithTitle(ns_string!("Cancel"))
+        .setKeyEquivalent(ns_string!("\x1b"));
+    alert
+        .addButtonWithTitle(ns_string!("Remove from This Screen"))
+        .setHasDestructiveAction(true);
+    if total != here {
+        alert.setInformativeText(&NSString::from_str(&format!(
+            "All Screens removes {} in total, including any on disconnected screens. Trees stay in place.",
+            removal_description(total)
+        )));
+        alert
+            .addButtonWithTitle(ns_string!("Remove from All Screens"))
+            .setHasDestructiveAction(true);
+    } else {
+        alert.setInformativeText(ns_string!("Your tree stays in place."));
+    }
+    let response = alert.runModal();
+    let (scope, expected) = if response == NSAlertSecondButtonReturn {
+        (SnowballScope::Screen(key), here)
+    } else if response == NSAlertThirdButtonReturn && total != here {
+        (SnowballScope::All, total)
+    } else {
+        return;
+    };
+    if let Err(reason) = hit::clear(scope, Some(expected)) {
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(ns_string!("No Snowballs Were Removed"));
+        alert.setInformativeText(&NSString::from_str(&reason));
+        alert.runModal();
+    }
 }
 
 pub(crate) fn refresh_events() {
@@ -303,7 +387,14 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
         sel!(chooseWind:),
     );
 
-    let state = item(mtm, ns_string!("Starting"), None, ns_string!(""), None);
+    let status_line = control::status_line();
+    let state = item(
+        mtm,
+        &NSString::from_str(&status_line),
+        None,
+        ns_string!(""),
+        None,
+    );
     state.setEnabled(false);
     let toggle = item(
         mtm,
@@ -315,6 +406,7 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     let menu = NSMenu::new(mtm);
     // Otherwise the menu re-enables the status line.
     menu.setAutoenablesItems(false);
+    menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
     menu.addItem(&state);
     menu.addItem(&toggle);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -344,18 +436,22 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
         "Resize and decorate in Settings. Resume Effects to see the tree."
     )));
     menu.addItem(&tree);
-    for (title, action) in [
-        (ns_string!("Make a Snowball"), sel!(makeSnowball:)),
-        (ns_string!("Remove Snowballs"), sel!(removeObjects:)),
-    ] {
-        menu.addItem(&item(
-            mtm,
-            title,
-            Some(action),
-            ns_string!(""),
-            Some(&target),
-        ));
-    }
+    menu.addItem(&item(
+        mtm,
+        ns_string!("Make a Snowball"),
+        Some(sel!(makeSnowball:)),
+        ns_string!(""),
+        Some(&target),
+    ));
+    let remove = item(
+        mtm,
+        ns_string!("Remove Snowballs…"),
+        Some(sel!(removeObjects:)),
+        ns_string!(""),
+        Some(&target),
+    );
+    remove.setEnabled(false);
+    menu.addItem(&remove);
     let plow = item(
         mtm,
         ns_string!("Run Snowplow"),
@@ -399,10 +495,12 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
             awake,
             sleeping,
             paused: Cell::new(false),
-            status: RefCell::new("Starting".into()),
+            status: RefCell::new(status_line),
             state,
             toggle,
             tree,
+            remove,
+            removal_screen: RefCell::default(),
             plow,
             hesper,
             densities,
@@ -418,6 +516,14 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_confirmation_counts_loose_balls_and_whole_snowmen() {
+        let describe = |loose, snowmen| removal_description(Snowballs { loose, snowmen });
+        assert_eq!(describe(3, 1), "3 snowballs and 1 snowman");
+        assert_eq!(describe(1, 0), "1 snowball");
+        assert_eq!(describe(0, 2), "2 snowmen");
+    }
 
     #[test]
     fn eolin_glyphs_load_as_multi_scale_templates_with_accessibility() {

@@ -171,9 +171,11 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(temp);
     }
     result?;
+    // The new file is already in place, so callers must see success. A failed directory
+    // flush only weakens durability across a power loss.
     #[cfg(unix)]
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        File::open(parent)?.sync_all()?;
+        let _ = File::open(parent).and_then(|dir| dir.sync_all());
     }
     Ok(())
 }

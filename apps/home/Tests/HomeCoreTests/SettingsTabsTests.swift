@@ -52,6 +52,33 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertEqual(SettingsTab.objects.resolved(in: SettingsTab.available(in: state)), .snow)
     }
 
+    func testSnowballRemovalAndObjectWarning() throws {
+        _ = NSApplication.shared
+        var state = PictureTests.state
+        XCTAssertNil(SnowballRemoval(state))
+        state.windResting = false
+        XCTAssertTrue(try XCTUnwrap(SnowballRemoval(state)).offerAll)
+        state.windResting = nil
+        state.objectsError = "Couldn’t save desktop positions. There’s no space left on this Mac."
+        XCTAssertTrue(SettingsTab.available(in: state).contains(.objects))
+        state.snowballs = Snowballs(loose: 0, snowmen: 0)
+        XCTAssertTrue(try XCTUnwrap(SnowballRemoval(state)).empty)
+        state.snowballs = Snowballs(loose: 0, snowmen: 1)
+        let single = try XCTUnwrap(SnowballRemoval(state))
+        XCTAssertFalse(single.empty)
+        XCTAssertFalse(single.offerAll)
+        XCTAssertTrue(single.message.contains("under your pointer"))
+        state.snowballs = Snowballs(loose: 1, snowmen: 1)
+        let multiple = try XCTUnwrap(SnowballRemoval(state))
+        XCTAssertTrue(multiple.offerAll)
+        XCTAssertTrue(multiple.message.contains("disconnected screens"))
+        state.objectLayer = .behind
+        state.snowmanStyle = .topHat
+        try render(.objects, state: state, width: 340, height: 560, name: "objects_warning")
+        state.screens.removeLast()
+        XCTAssertFalse(try XCTUnwrap(SnowballRemoval(state)).offerAll)
+    }
+
     func testVisitorAndSnowplowTransitions() throws {
         var state = PictureTests.state
         state.snowplowAuto = true

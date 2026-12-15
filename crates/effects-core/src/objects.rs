@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Rect, Window};
+use crate::{Rect, Window, ipc::Snowballs};
 
 /// Balls on one screen at most; mirrors `BALLS` in snow.wgsl.
 pub const BALLS: usize = 24;
@@ -1056,6 +1056,72 @@ pub struct Desks {
     desks: Vec<(String, Desk)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnowballScope<'a> {
+    Screen(&'a str),
+    /// Includes saved layouts on disconnected screens.
+    All,
+}
+
+impl SnowballScope<'_> {
+    fn includes(self, key: &str) -> bool {
+        match self {
+            Self::Screen(screen) => screen == key,
+            Self::All => true,
+        }
+    }
+
+    pub fn counts(self, desks: &Desks) -> Snowballs {
+        let mut counts = Snowballs::default();
+        let mut count = |balls| match balls {
+            0 => {}
+            1 => counts.loose += 1,
+            _ => counts.snowmen += 1,
+        };
+        for (key, saved) in &desks.kept.screens {
+            if self.includes(key) {
+                for object in saved {
+                    count(object.radii.len());
+                }
+            }
+        }
+        for (key, desk) in &desks.desks {
+            if self.includes(key) {
+                for object in &desk.objects {
+                    count(object.balls.len());
+                }
+            }
+        }
+        counts
+    }
+
+    pub fn prepare_removal(
+        self,
+        desks: &Desks,
+        confirmed: Option<Snowballs>,
+    ) -> Result<(PathBuf, Objects), &'static str> {
+        let counts = self.counts(desks);
+        if counts == Snowballs::default() {
+            return Err(match self {
+                Self::Screen(_) => "There are no snowballs or snowmen on this screen.",
+                Self::All => "There are no snowballs or snowmen to remove.",
+            });
+        }
+        if confirmed.is_some_and(|expected| expected != counts) {
+            return Err("The snowballs changed. Please try again.");
+        }
+        let (path, mut objects) = desks
+            .to_save()
+            .ok_or("Desktop positions can’t be saved right now.")?;
+        self.remove_from(&mut objects);
+        Ok((path, objects))
+    }
+
+    fn remove_from(self, objects: &mut Objects) {
+        objects.screens.retain(|key, _| !self.includes(key));
+    }
+}
+
 impl Desks {
     /// Loads the objects kept in `objects.json` beside the settings at `path`; without a path there
     /// are none and nothing is saved.
@@ -1130,11 +1196,14 @@ impl Desks {
         }
     }
 
-    /// Clears snowballs and snowmen on every screen, even disconnected ones.
-    pub fn clear(&mut self) {
-        self.kept.screens.clear();
-        for (_, desk) in &mut self.desks {
-            desk.clear();
+    /// Apply a removal that has already been saved, without queuing a second write.
+    pub fn clear(&mut self, scope: SnowballScope<'_>) {
+        scope.remove_from(&mut self.kept);
+        for (key, desk) in &mut self.desks {
+            if scope.includes(key) {
+                desk.clear();
+                desk.unsaved = false;
+            }
         }
     }
 }
@@ -2020,6 +2089,64 @@ mod tests {
     }
 
     #[test]
+    fn removal_counts_and_edits_the_same_live_and_saved_screens() {
+        let mut desks = Desks {
+            path: Some("objects.json".into()),
+            kept: serde_json::from_str(
+                r#"{
+                "screens":{
+                    "A":[{"x":100,"radii":[20,15,10]},{"x":200,"radii":[8]}],
+                    "B":[{"x":400,"radii":[18,10]}],
+                    "offline":[{"x":210,"radii":[15]},{"x":330,"radii":[]}]
+                },
+                "tree_x":{"A":300,"offline":400},"tree_y":{"A":240}
+            }"#,
+            )
+            .unwrap(),
+            ..Desks::default()
+        };
+        let size = [800., 500.];
+        desks.desk("A", size, |d| d.add(320.));
+        desks.desk("B", size, |_| {});
+        let here = SnowballScope::Screen("A");
+        let offline = SnowballScope::Screen("offline");
+        let all = SnowballScope::All;
+        let counts = |loose, snowmen| Snowballs { loose, snowmen };
+        assert_eq!(SnowballScope::Screen("empty").counts(&desks), counts(0, 0));
+        assert_eq!(here.counts(&desks), counts(2, 1));
+        assert_eq!(offline.counts(&desks), counts(1, 0));
+        assert_eq!(all.counts(&desks), counts(3, 2));
+
+        let initial = desks.to_save().unwrap().1;
+        assert!(
+            here.prepare_removal(&desks, Some(all.counts(&desks)))
+                .is_err()
+        );
+        assert!(
+            SnowballScope::Screen("empty")
+                .prepare_removal(&desks, None)
+                .is_err()
+        );
+        for scope in [here, offline, all] {
+            let before = desks.to_save().unwrap().1;
+            let (_, edited) = scope
+                .prepare_removal(&desks, Some(scope.counts(&desks)))
+                .unwrap();
+            assert_eq!(desks.to_save().unwrap().1, before);
+            assert_ne!(edited.screens, before.screens);
+            desks.clear(scope);
+            assert_eq!(scope.counts(&desks), Snowballs::default());
+            assert_eq!(desks.to_save().unwrap().1, edited);
+            assert_eq!(edited.tree_x, initial.tree_x);
+            assert_eq!(edited.tree_y, initial.tree_y);
+            if scope != all {
+                assert_eq!(edited.screens["B"], initial.screens["B"]);
+            }
+        }
+        assert!(!desks.desk("A", size, |d| d.step(DT)));
+    }
+
+    #[test]
     fn clear_empties_kept_and_live_desks() {
         let dir = std::env::temp_dir().join(format!("dw-desks-clear-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2039,7 +2166,7 @@ mod tests {
             assert!(d.grab([100., 500. - NEW_RADIUS], 0.));
             d.drag([350., 300.], 0.1);
         });
-        desks.clear();
+        desks.clear(SnowballScope::All);
 
         assert!(desks.to_save().unwrap().1.screens.is_empty());
         assert!(desks.desk("live", [800.0, 500.0], |d| d.saved()).is_empty());

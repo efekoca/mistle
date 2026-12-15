@@ -142,6 +142,29 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(agent.state?.version, protocolVersion)
     }
 
+    func testObjectWarningIsShownOnceAndClearsAfterRecovery() async throws {
+        let fake = try FakeAgent()
+        let agent = Agent(path: fake.path)
+        func say(_ message: Message) throws {
+            fake.say(String(decoding: try Wire.encoder().encode(message), as: UTF8.self))
+        }
+        var state = PictureTests.state
+        let warning = "Couldn’t save desktop positions."
+        state.objectsError = warning
+        agent.connect()
+        await Task.detached { fake.accept() }.value
+        try say(.state(state))
+        await until { agent.state?.objectsError == warning }
+        XCTAssertEqual(agent.state?.objectsError, warning)
+        try say(.error(warning))
+        state.objectsError = nil
+        try say(.state(state))
+        await until { agent.state?.objectsError == nil }
+        XCTAssertEqual(agent.state, state)
+        XCTAssertNil(agent.problem)
+        fake.leave()
+    }
+
     func testRefreshOnlyWithAgentSupport() async throws {
         let fake = try FakeAgent()
         let agent = Agent(path: fake.path)

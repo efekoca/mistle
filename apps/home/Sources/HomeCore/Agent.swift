@@ -122,7 +122,7 @@ public final class Agent {
                     connectionState = .connected
                 case .error(let message):
                     // The agent echoes save failures to the sender for older Home builds.
-                    commandError = message == state?.settingsError ? nil : message
+                    commandError = message == state?.settingsError || message == state?.objectsError ? nil : message
                 }
             } catch let mismatch as IncompatibleVersion {
                 // A peer cannot change versions mid-connection.
