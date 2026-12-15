@@ -75,6 +75,12 @@ pub(crate) fn snowballs(keys: &[String]) -> effects_core::ipc::Snowballs {
         .snowballs_on(keys.iter().map(String::as_str))
 }
 
+pub(crate) fn snowman(keys: &[String]) -> Option<Vec<f32>> {
+    let desktop = DESKTOP.lock().unwrap();
+    let radii = desktop.desks.snowman_on(keys.iter().map(String::as_str))?;
+    Some(radii.into_iter().map(|r| r as f32).collect())
+}
+
 pub(crate) fn desk<T>(
     key: &str,
     size: [f64; 2],

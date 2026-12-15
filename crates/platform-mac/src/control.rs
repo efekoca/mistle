@@ -740,6 +740,7 @@ fn state(c: &mut Control) -> State {
     let screens = NSScreen::screens(mtm);
     let keys: Vec<String> = screens.iter().map(|s| crate::screen_key(&s)).collect();
     let snowballs = crate::hit::snowballs(&keys);
+    let snowman = crate::hit::snowman(&keys);
     c.snowballs = Some(snowballs);
     let s = &c.settings;
     let login = crate::login::current();
@@ -824,6 +825,7 @@ fn state(c: &mut Control) -> State {
         wind_resting: Some(RESTING_WIND.load(Relaxed)),
         wind_held: Some(s.held_share().is_some()),
         snowballs: Some(snowballs),
+        snowman,
         memory: c.memory.clone(),
         objects_error: c.objects_error.clone(),
     }

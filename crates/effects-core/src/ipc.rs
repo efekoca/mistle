@@ -236,6 +236,10 @@ pub struct State {
     pub wind_held: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowballs: Option<Snowballs>,
+    /// Ball radii in points, bottom first, of the tallest snowman on the current screens, for
+    /// Home's postcards. No position or screen identity is part of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snowman: Option<Vec<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<Memory>,
     /// Saving the desktop objects failed, so they may not survive a restart.

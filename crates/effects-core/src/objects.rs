@@ -1513,6 +1513,38 @@ impl Desks {
         counts
     }
 
+    /// Ball radii, bottom first, of the tallest snowman on the given screens.
+    pub fn snowman_on<'a>(&self, keys: impl IntoIterator<Item = &'a str>) -> Option<Vec<f64>> {
+        let mut tallest: Option<Vec<f64>> = None;
+        let mut consider = |radii: Vec<f64>| {
+            let height = |r: &[f64]| (r.len(), r.iter().sum::<f64>());
+            if radii.len() >= 2
+                && tallest
+                    .as_deref()
+                    .is_none_or(|t| height(&radii) > height(t))
+            {
+                tallest = Some(radii);
+            }
+        };
+        let mut seen = Vec::new();
+        for key in keys {
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            if let Some((_, desk)) = self.desks.iter().find(|(k, _)| k == key) {
+                for o in &desk.objects {
+                    consider(o.balls.iter().map(|b| b.r).collect());
+                }
+            } else if let Some(saved) = self.kept.screens.get(key) {
+                for s in saved {
+                    consider(s.radii.clone());
+                }
+            }
+        }
+        tallest
+    }
+
     /// Loose snowballs and snowmen across every known screen, live and offline.
     pub fn snowballs(&self) -> crate::ipc::Snowballs {
         let mut counts = crate::ipc::Snowballs::default();
@@ -2820,6 +2852,8 @@ mod tests {
         objects.save(&dir.join("objects.json")).unwrap();
 
         let mut desks = Desks::load(Some(dir.join("settings.json")));
+        assert_eq!(desks.snowman_on(["A"]), Some(vec![20.0, 12.0]));
+        assert_eq!(desks.snowman_on(["missing"]), None);
         // Before any frame renders, connected screen A is counted from `kept`.
         assert_eq!(
             desks.snowballs_on(["A"]),
@@ -2851,6 +2885,13 @@ mod tests {
                 snowmen: 2
             }
         );
+        // A three-ball snowman outranks a wider two-ball one, live or kept.
+        desks.desk("B", [800.0, 500.0], |d| {
+            d.add(300.0);
+            d.stack_snowballs(None, &[]).unwrap();
+        });
+        let tallest = desks.snowman_on(["A", "B", "offline"]).unwrap();
+        assert_eq!(tallest.len(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

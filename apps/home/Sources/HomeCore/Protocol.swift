@@ -382,6 +382,8 @@ public struct AgentState: Codable, Equatable, Sendable {
     /// at full strength.
     public var windHeld: Bool?
     public var snowballs: Snowballs?
+    /// Ball radii in points, bottom first, of the tallest snowman on the current screens.
+    public var snowman: [Double]?
     public var memory: Memory?
     /// Saving the desktop objects failed, so they may not survive a restart.
     public var objectsError: String?
