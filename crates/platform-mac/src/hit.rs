@@ -124,6 +124,11 @@ pub(crate) fn save() {
     });
 }
 
+/// Waits for every queued write.
+pub(crate) fn flush() {
+    WRITES.exec_sync(|| {});
+}
+
 /// Waits for earlier writes, so an edit the caller depends on lands last.
 fn save_objects(
     prepare: impl FnOnce(&Desks) -> Result<(PathBuf, Objects), &'static str> + Send,
@@ -443,7 +448,7 @@ mod tests {
 
     fn saved() {
         save();
-        WRITES.exec_sync(|| {});
+        flush();
     }
 
     #[test]

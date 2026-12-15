@@ -37,8 +37,8 @@ use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy,
-    NSApplicationDidChangeScreenParametersNotification, NSScreen, NSWorkspace,
-    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSApplicationDidChangeScreenParametersNotification, NSApplicationWillTerminateNotification,
+    NSScreen, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
     NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_core_foundation::CGSize;
@@ -195,6 +195,16 @@ pub fn run(options: Options) {
     );
     control::desktop_changed();
     control::tour_once();
+    // Queued object and memory writes must reach the disk before the process exits.
+    let flush = RcBlock::new(|_: NonNull<NSNotification>| hit::flush());
+    let _flush = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSApplicationWillTerminateNotification),
+            None,
+            None,
+            &flush,
+        )
+    };
     app.run();
 }
 
