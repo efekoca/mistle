@@ -1,5 +1,6 @@
 //! Platform-independent state, object logic, IPC protocol and licensing.
 
+pub mod effects_break;
 pub mod hesper_schedule;
 pub mod ipc;
 pub mod memory;
@@ -254,9 +255,14 @@ pub struct Settings {
     pub wind_share: Option<f32>,
     #[serde(deserialize_with = "saved_preference")]
     pub fps: Option<u32>,
-    /// Paused from the menu.
+    /// An indefinite manual pause, independent of any break.
     #[serde(deserialize_with = "saved_preference")]
     pub paused: bool,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub effects_break: Option<effects_break::EffectsBreak>,
     /// Dock support through Accessibility.
     #[serde(deserialize_with = "saved_preference")]
     pub dock_support: bool,

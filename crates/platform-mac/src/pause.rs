@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchQueue, DispatchTime};
+use effects_core::Settings;
 use effects_core::screens::{Signals, Slot};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -47,15 +48,23 @@ mod reason {
     /// The compositor covered the foreground panel before the destination Space was known.
     pub const OCCLUDED: u16 = 1 << 10;
     pub const LOCKED: u16 = 1 << 11;
+    pub const BREAK: u16 = 1 << 12;
     /// Reasons under which nothing needs the window list.
     pub const IDLE: u16 =
-        USER | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | OFF | GAME | THERMAL | LOCKED;
+        USER | BREAK | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | OFF | GAME | THERMAL | LOCKED;
     /// Reasons whose end only the window list shows.
     pub const WATCHED: u16 = STARTING | OVERVIEW;
     /// Snow must not follow a Space transition into a full-screen app.
-    pub const AT_ONCE: u16 =
-        FULL_SCREEN | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | GAME | THERMAL | OCCLUDED | LOCKED;
-    pub const NAMES: [&str; 12] = [
+    pub const AT_ONCE: u16 = FULL_SCREEN
+        | SYSTEM_SLEEP
+        | DISPLAY_SLEEP
+        | SESSION
+        | GAME
+        | THERMAL
+        | OCCLUDED
+        | LOCKED
+        | BREAK;
+    pub const NAMES: [&str; 13] = [
         "starting",
         "user",
         "full screen",
@@ -68,6 +77,7 @@ mod reason {
         "thermal limit",
         "overlay occluded",
         "screen locked",
+        "break",
     ];
 }
 use reason::*;
@@ -472,15 +482,19 @@ fn watch_panels(screens: &[Screen]) -> Vec<Observer> {
         .collect()
 }
 
-/// Takes over the screens' pausing, on the main thread.
-/// `by_user` keeps the snow paused from the menu, as it was when the agent last ran; `off` are the
-/// keys of the screens the user turned it off on.
-pub(crate) fn install(screens: Vec<Screen>, by_user: bool, off: &[String]) {
-    OFF_KEYS.with(|k| *k.borrow_mut() = off.to_vec());
-    if by_user {
-        EVERY.set(USER);
+fn user_reasons(settings: &Settings) -> u16 {
+    let mut reasons = if settings.paused { USER } else { 0 };
+    if settings.effects_break.is_some() {
+        reasons |= BREAK;
     }
-    let every = EVERY.get();
+    reasons
+}
+
+/// Takes over the screens' pausing, on the main thread.
+pub(crate) fn install(screens: Vec<Screen>, settings: &Settings) {
+    OFF_KEYS.with(|k| k.borrow_mut().clone_from(&settings.screens_off));
+    let every = user_reasons(settings);
+    EVERY.set(every);
     for s in &screens {
         s.reasons.set(s.reasons.get() | every | self::off(&s.key));
     }
@@ -525,6 +539,9 @@ pub(crate) fn install(screens: Vec<Screen>, by_user: bool, off: &[String]) {
     ];
     for (name, reason, on) in toggles {
         observers.push(observe(&workspace, name, None, move || {
+            if reason == SYSTEM_SLEEP && !on {
+                crate::control::check_break();
+            }
             with(|screens| set_all(screens, reason, on))
         }));
     }
@@ -637,8 +654,8 @@ pub(crate) fn report() -> impl FnMut(u64, Polling, Vec<Signals>) + Send {
 }
 
 /// Pauses or resumes every screen for the user.
-pub(crate) fn set_by_user(paused: bool) {
-    with(|screens| set_all(screens, USER, paused));
+pub(crate) fn set_by_user(settings: &Settings) {
+    with(|screens| replace_reasons(screens, USER | BREAK, user_reasons(settings)));
 }
 
 pub(crate) fn set_game(paused: bool) {
@@ -665,11 +682,15 @@ pub(crate) fn set_off(keys: &[String]) {
 }
 
 fn set_all(screens: &[Screen], reason: u16, on: bool) {
+    replace_reasons(screens, reason, if on { reason } else { 0 });
+}
+
+fn replace_reasons(screens: &[Screen], mask: u16, reasons: u16) {
     let every = EVERY.get();
-    if (every & reason != 0) == on {
+    if every & mask == reasons {
         return;
     }
-    let update = |r| if on { r | reason } else { r & !reason };
+    let update = |r: u16| r & !mask | reasons;
     EVERY.set(update(every));
     for (i, s) in screens.iter().enumerate() {
         set(screens, i, update(s.reasons.get()));
@@ -763,6 +784,8 @@ fn screen_reason(reasons: u16) -> Option<&'static str> {
     }
     if reasons & USER != 0 {
         Some("Effects are paused on every display.")
+    } else if reasons & BREAK != 0 {
+        Some("Paused for a break.")
     } else if reasons & GAME != 0 {
         Some("Paused while a game is active.")
     } else if reasons & THERMAL != 0 {
@@ -812,6 +835,8 @@ fn state(screens: impl IntoIterator<Item = u16>) -> &'static str {
         "Off on every screen"
     } else if r & USER != 0 {
         "Paused"
+    } else if r & BREAK != 0 {
+        "Paused for a break"
     } else if r & GAME != 0 {
         "Paused for game"
     } else if r & THERMAL != 0 {
@@ -860,6 +885,40 @@ fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_break_stops_all_displays_and_its_end_preserves_other_reasons() {
+        use effects_core::ipc::Command;
+
+        let mut settings = Settings::default();
+        settings
+            .apply(&Command::StartBreak { minutes: 10 })
+            .unwrap();
+        assert_eq!(user_reasons(&settings), BREAK);
+        assert_eq!(BREAK & IDLE, BREAK);
+        assert_eq!(BREAK & AT_ONCE, BREAK);
+        assert_eq!(state([BREAK, BREAK | OFF]), "Paused for a break");
+        assert_eq!(screen_reason(BREAK), Some("Paused for a break."));
+        assert_eq!(screen_reason(BREAK | OFF), None);
+        settings
+            .apply(&Command::SetPaused { paused: true })
+            .unwrap();
+        assert_eq!(user_reasons(&settings), USER | BREAK);
+        let system = GAME | LOCKED | THERMAL | SYSTEM_SLEEP;
+        let before = EVERY.replace(system | user_reasons(&settings));
+        settings.apply(&Command::EndBreak).unwrap();
+        replace_reasons(&[], USER | BREAK, user_reasons(&settings));
+        assert_eq!(EVERY.get(), system | USER);
+        settings
+            .apply(&Command::SetPaused { paused: false })
+            .unwrap();
+        replace_reasons(&[], USER | BREAK, user_reasons(&settings));
+        assert_eq!(EVERY.replace(before), system);
+        assert_eq!(
+            window_reasons(FULL_SCREEN, None, None, true),
+            FULL_SCREEN | STARTING
+        );
+    }
 
     #[test]
     fn delayed_callbacks_follow_kept_screens_and_ignore_replacements() {

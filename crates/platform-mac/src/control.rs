@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
@@ -10,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::render::{Event as DesktopEvent, FULL_WIND};
+use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
+use effects_core::effects_break::{Clock, MAX_MINUTES};
 use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
 use effects_core::memory::Memories;
@@ -19,10 +22,12 @@ use effects_core::wallpaper::MotionScene;
 use effects_core::{
     DEFAULT_DENSITY, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS,
 };
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSScreen, NSWorkspace, NSWorkspaceOpenConfiguration};
-use objc2_foundation::{NSArray, NSBundle, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSBundle, NSDate, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, NSURL,
+};
 
 /// Live choices, including previews, shared with the renderer and newly attached screens.
 pub(crate) static DENSITY: AtomicUsize = AtomicUsize::new(DEFAULT_DENSITY);
@@ -42,6 +47,7 @@ const TRUST_CHECKS: u32 = 300;
 struct Control {
     /// As the agent runs them: command-line choices may differ from the saved file.
     settings: Settings,
+    break_timer: Option<Retained<NSTimer>>,
     /// Where changes are saved; `None` while measuring.
     path: Option<PathBuf>,
     /// Excludes command-line overrides and retains unsaved changes for the next write.
@@ -64,6 +70,30 @@ struct Control {
 }
 
 impl Control {
+    fn arm_break(&mut self) {
+        if let Some(timer) = self.break_timer.take() {
+            timer.invalidate();
+        }
+        let Some(current) = self.settings.effects_break else {
+            return;
+        };
+        let date = NSDate::dateWithTimeIntervalSince1970(current.until_ms as f64 / 1000.);
+        let fire = RcBlock::new(|_: NonNull<NSTimer>| check_break());
+        // Common modes keep the deadline live while the status menu is open.
+        let timer = unsafe {
+            let timer = NSTimer::initWithFireDate_interval_repeats_block(
+                NSTimer::alloc(),
+                &date,
+                0.,
+                false,
+                &fire,
+            );
+            NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            timer
+        };
+        self.break_timer = Some(timer);
+    }
+
     fn status_line(&self) -> String {
         match (self.settings_error.is_some(), self.objects_error.is_some()) {
             (true, true) => format!("{} · Settings and objects not saved", self.status),
@@ -113,6 +143,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
     CONTROL.with(|c| {
         *c.borrow_mut() = Some(Control {
             settings,
+            break_timer: None,
             path,
             settings_error: saved.as_ref().err().cloned(),
             memory: memories.as_ref().and_then(Memories::visible).cloned(),
@@ -142,6 +173,40 @@ pub(crate) fn settings() -> Settings {
 
 pub(crate) fn status_line() -> String {
     with(|c| c.status_line()).unwrap_or_else(|| "Starting".into())
+}
+
+fn break_clock() -> Clock {
+    // Darwin's monotonic clock includes sleep and survives agent restarts.
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let uptime = (unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } == 0)
+        .then(|| Duration::new(time.tv_sec as u64, time.tv_nsec as u32));
+    Clock::new(SystemTime::now(), uptime)
+}
+
+pub(crate) fn check_break() {
+    let Some((settings, changed)) = with(|c| {
+        let previous = c.settings.effects_break?;
+        c.settings.check_break(break_clock());
+        c.arm_break();
+        Some((
+            c.settings.clone(),
+            c.settings.effects_break != Some(previous),
+        ))
+    })
+    .flatten() else {
+        return;
+    };
+    if settings.effects_break.is_none() {
+        crate::pause::set_by_user(&settings);
+    }
+    if changed {
+        let _ = save(|saved| saved.effects_break = settings.effects_break);
+        publish();
+    }
+    crate::menu::refresh(&settings);
 }
 
 pub(crate) fn animated_wallpaper() -> Option<(Rc<crate::wallpaper::Library>, Settings)> {
@@ -229,8 +294,13 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         }
         return Ok(());
     }
+    let now = break_clock();
     let settings = with(|c| -> Result<Settings, String> {
-        c.settings.apply(&command)?;
+        let previous_break = c.settings.effects_break;
+        c.settings.apply_at(&command, now)?;
+        if previous_break != c.settings.effects_break {
+            c.arm_break();
+        }
         match &command {
             Command::Preview { density, wind } => {
                 let index = |name: &Option<String>, names: Vec<String>| {
@@ -269,7 +339,9 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             crate::render::set_fps(*fps as f32);
         }
         Command::SetLaunchAtLogin { on } => crate::login::set(*on)?,
-        Command::SetPaused { paused } => crate::pause::set_by_user(*paused),
+        Command::SetPaused { .. } | Command::StartBreak { .. } | Command::EndBreak => {
+            crate::pause::set_by_user(&settings);
+        }
         Command::SetHesperAuto { enabled } => crate::render::hesper::enable(*enabled),
         Command::SetWallpaperMotion { .. } => crate::pause::refresh_motion(),
         Command::SetDockSupport { on } => {
@@ -290,7 +362,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             | Command::Refresh
     ) {
         result = save(|saved| {
-            saved.apply(&command).expect("validated command");
+            saved.apply_at(&command, now).expect("validated command");
         });
     }
     show();
@@ -678,7 +750,10 @@ fn state(c: &mut Control) -> State {
         flake_mode: Some(s.flake_mode()),
         flake_size: Some(s.flake_size()),
         fps: s.fps(),
-        paused: s.paused,
+        paused: s.effects_paused(),
+        break_max_minutes: Some(MAX_MINUTES),
+        break_until_ms: s.effects_break.map(|b| b.until_ms),
+        paused_manually: s.effects_break.map(|_| s.paused),
         status: c.status_line(),
         settings_error: match (&c.settings_error, &c.memory_error) {
             (Some(settings), Some(memory)) => Some(format!("{settings}\n{memory}")),
@@ -836,6 +911,30 @@ pub(crate) fn tour_once() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_expired_break_is_removed_from_the_profile_without_saving_overrides() {
+        let dir = std::env::temp_dir().join(format!("mistle-expired-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let mut disk = Settings::default();
+        disk.set_fps(20);
+        disk.paused = true;
+        disk.apply_at(
+            &Command::StartBreak { minutes: 10 },
+            Clock::new(SystemTime::UNIX_EPOCH, None),
+        )
+        .unwrap();
+        disk.save(&path).unwrap();
+        let mut live = Settings::load(&path);
+        live.set_fps(60);
+        install(live, Some(path.clone())).unwrap();
+        check_break();
+        assert_eq!(settings().fps(), 60);
+        assert!(settings().paused && settings().effects_break.is_none());
+        disk.effects_break = None;
+        assert_eq!(Settings::load(&path), disk);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn object_warnings_are_independent_of_settings_and_pause() {

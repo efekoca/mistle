@@ -115,6 +115,8 @@ public enum Command: Codable, Equatable, Sendable {
     case holdWind
     case setFps(Int)
     case setPaused(Bool)
+    case startBreak(minutes: Int)
+    case endBreak
     case setDockSupport(Bool)
     case setKeepWindowsClean(Bool)
     case setScreen(key: String, on: Bool)
@@ -148,7 +150,7 @@ public enum Command: Codable, Equatable, Sendable {
     case endPreview
 
     private enum Key: String, CodingKey {
-        case type, name, fps, paused, on, enabled, key, density, mode, size, wind, scene, level, tree, percent, layer, style, all
+        case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level, tree, percent, layer, style, all
     }
 
     public init(from decoder: Decoder) throws {
@@ -163,6 +165,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "hold_wind": self = .holdWind
         case "set_fps": self = .setFps(try c.decode(Int.self, forKey: .fps))
         case "set_paused": self = .setPaused(try c.decode(Bool.self, forKey: .paused))
+        case "start_break": self = .startBreak(minutes: try c.decode(Int.self, forKey: .minutes))
+        case "end_break": self = .endBreak
         case "set_dock_support": self = .setDockSupport(try c.decode(Bool.self, forKey: .on))
         case "set_keep_windows_clean": self = .setKeepWindowsClean(try c.decode(Bool.self, forKey: .on))
         case "set_screen":
@@ -228,6 +232,11 @@ public enum Command: Codable, Equatable, Sendable {
         case .setPaused(let paused):
             try c.encode("set_paused", forKey: .type)
             try c.encode(paused, forKey: .paused)
+        case .startBreak(let minutes):
+            try c.encode("start_break", forKey: .type)
+            try c.encode(minutes, forKey: .minutes)
+        case .endBreak:
+            try c.encode("end_break", forKey: .type)
         case .setDockSupport(let on):
             try c.encode("set_dock_support", forKey: .type)
             try c.encode(on, forKey: .on)
@@ -320,6 +329,11 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var wind: String
     public var fps: Int
     public var paused: Bool
+    /// Older agents omit the limit and do not accept break commands.
+    public var breakMaxMinutes: Int?
+    /// Unix milliseconds, present only during a break.
+    public var breakUntilMs: Int64?
+    public var pausedManually: Bool?
     /// The menu's status line.
     public var status: String
     public var settingsError: String?

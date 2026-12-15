@@ -6,6 +6,39 @@ import XCTest
 
 @MainActor
 final class SettingsTabsTests: XCTestCase {
+    func testBreakPresetsAndCustomMinutesRespectTheAgentLimit() throws {
+        var state = PictureTests.state
+        XCTAssertNil(BreakControls(state))
+        state.breakMaxMinutes = 1440
+        let controls = try XCTUnwrap(BreakControls(state))
+        XCTAssertEqual(controls.presets, [10, 30, 60])
+        XCTAssertNil(controls.status(in: .gmt))
+        for minutes in [1, 17, 60, 1440] {
+            XCTAssertEqual(controls.start(" \(minutes) "), .startBreak(minutes: minutes))
+        }
+        for invalid in ["", " ", "0", "-1", "+1", "1.5", "1e2", "1441", "10 min", String(repeating: "9", count: 40)] {
+            XCTAssertNil(controls.start(invalid), invalid)
+        }
+        state.breakMaxMinutes = 30
+        XCTAssertEqual(BreakControls(state)?.presets, [10, 30])
+        XCTAssertNil(BreakControls(state)?.start("31"))
+    }
+
+    func testBreakShowsLocalEndTimeAndPreservesAnOverlappingPause() throws {
+        var state = PictureTests.state
+        state.breakMaxMinutes = 1440
+        state.breakUntilMs = 1_797_345_000_000
+        state.paused = true
+        state.pausedManually = false
+        state.hesperRunning = false
+        state.hesperAvailable = false
+        XCTAssertEqual(VisitorControls(state)?.status, "Resume effects to invite Hesper.")
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 10 * 3600))
+        XCTAssertEqual(BreakControls(state)?.status(in: zone), "Resumes at 00:30")
+        state.pausedManually = true
+        XCTAssertEqual(BreakControls(state)?.status(in: zone), "Break ends at 00:30")
+    }
+
     func testObjectCapabilities() throws {
         var state = PictureTests.state
         state.wallpaperAvailable = false

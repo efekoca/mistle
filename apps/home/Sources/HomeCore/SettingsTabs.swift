@@ -87,6 +87,7 @@ struct SettingsTabs: View {
     private func sections(for tab: SettingsTab) -> some View {
         switch tab {
         case .snow:
+            EffectsSection(state: state, send: send)
             SnowSection(state: state, send: send)
             ScreensSection(state: state, send: send)
             WindowsSection(state: state, send: send)

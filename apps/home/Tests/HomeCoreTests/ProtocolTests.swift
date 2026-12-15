@@ -37,7 +37,31 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 38, "one example of each kind")
+        XCTAssertEqual(kinds.count, 40, "one example of each kind")
+    }
+
+    func testBreakCommandsAndOptionalV3Fields() throws {
+        XCTAssertEqual(try json(Wire.line(.startBreak(minutes: 17))), ["type": "start_break", "minutes": 17])
+        XCTAssertEqual(try json(Wire.line(.endBreak)), ["type": "end_break"])
+        let missing = Data(#"{"type":"start_break"}"#.utf8)
+        XCTAssertThrowsError(try Wire.decoder().decode(Command.self, from: missing))
+
+        let active = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
+        let state = try Wire.decoder().decode(AgentState.self, from: active)
+        XCTAssertTrue(state.paused)
+        XCTAssertEqual(state.pausedManually, false)
+        XCTAssertEqual(state.breakUntilMs, 1_797_345_000_000)
+        XCTAssertEqual(state.breakMaxMinutes, 1440)
+        let controls = try XCTUnwrap(BreakControls(state))
+        XCTAssertEqual(controls.status(in: .gmt), "Resumes at 14:30")
+        XCTAssertNil(controls.start("10"))
+
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields.removeValue(forKey: "break_max_minutes")
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        let legacy = try Wire.decoder().decode(AgentState.self, from: data)
+        XCTAssertNil(BreakControls(legacy))
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
     }
 
     func testTheExampleStateIsThisVersion() throws {

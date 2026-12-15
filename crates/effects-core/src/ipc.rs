@@ -5,6 +5,7 @@ pub mod server;
 
 use serde::{Deserialize, Serialize};
 
+use crate::effects_break::{Clock, EffectsBreak};
 use crate::tree::Tree;
 use crate::{
     DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings, SnowmanStyle,
@@ -43,6 +44,10 @@ pub enum Command {
     SetPaused {
         paused: bool,
     },
+    StartBreak {
+        minutes: u32,
+    },
+    EndBreak,
     /// Turning it on asks for Accessibility, unless already granted.
     SetDockSupport {
         on: bool,
@@ -148,7 +153,16 @@ pub struct State {
     pub density: String,
     pub wind: String,
     pub fps: u32,
+    /// Includes a break so older clients can still resume effects.
     pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub break_max_minutes: Option<u32>,
+    /// Unix milliseconds, present only during a break.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub break_until_ms: Option<u64>,
+    /// Whether an indefinite pause will outlast this break.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_manually: Option<bool>,
     /// The menu's status line.
     pub status: String,
     /// A write failed and the live settings still differ from the saved file.
@@ -334,6 +348,10 @@ impl Message {
 impl Settings {
     /// Applies a command to the saved settings; a preview changes nothing here.
     pub fn apply(&mut self, command: &Command) -> Result<(), String> {
+        self.apply_at(command, Clock::new(std::time::SystemTime::now(), None))
+    }
+
+    pub fn apply_at(&mut self, command: &Command, now: Clock) -> Result<(), String> {
         command.check()?;
         match command {
             Command::SetDensity { name } => self.density = Some(name.clone()),
@@ -350,7 +368,16 @@ impl Settings {
                 self.wind_share = *share;
             }
             Command::SetFps { fps } => self.set_fps(*fps),
-            Command::SetPaused { paused } => self.paused = *paused,
+            Command::SetPaused { paused } => {
+                self.paused = *paused;
+                if !paused {
+                    self.effects_break = None;
+                }
+            }
+            Command::StartBreak { minutes } => {
+                self.effects_break = Some(EffectsBreak::start(*minutes, now)?);
+            }
+            Command::EndBreak => self.effects_break = None,
             Command::SetDockSupport { on } => self.dock_support = *on,
             Command::SetKeepWindowsClean { on } => self.keep_windows_clean = *on,
             Command::SetTree { tree } => self.tree = Some(*tree),
@@ -433,6 +460,8 @@ mod tests {
             "hold_wind",
             "set_fps",
             "set_paused",
+            "start_break",
+            "end_break",
             "set_dock_support",
             "set_keep_windows_clean",
             "set_screen",
@@ -476,6 +505,11 @@ mod tests {
             unreachable!()
         };
         assert_eq!(state.version, VERSION);
+        assert_eq!(
+            state.break_max_minutes,
+            Some(crate::effects_break::MAX_MINUTES)
+        );
+        assert_eq!(state.break_until_ms, None);
         assert_eq!(state.tree, Some(Tree::default()));
         assert_eq!(state.tree_size, Some(100));
         assert_eq!(state.object_layer, Some(ObjectLayer::Behind));
@@ -514,6 +548,7 @@ mod tests {
     fn legacy_state_omits_motion_on_round_trip() {
         let (_, mut old) = examples().find(|(_, v)| v["type"] == "state").unwrap();
         for field in [
+            "break_max_minutes",
             "object_layer",
             "snowman_style",
             "flake_mode",

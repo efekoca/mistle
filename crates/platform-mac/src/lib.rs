@@ -47,7 +47,8 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{
     NSHomeDirectory, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber,
-    NSObjectProtocol, ns_string,
+    NSObjectProtocol, NSSystemClockDidChangeNotification, NSSystemTimeZoneDidChangeNotification,
+    ns_string,
 };
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
 use windows::Windows;
@@ -141,6 +142,14 @@ pub fn run(options: Options) {
         eprintln!("Cannot start Mistle: {error}");
         return;
     }
+    let _clock = observe(
+        NSNotificationCenter::defaultCenter(),
+        &[unsafe { NSSystemClockDidChangeNotification }, unsafe {
+            NSSystemTimeZoneDidChangeNotification
+        }],
+        control::check_break,
+    );
+    control::check_break();
     let Some(rig) = Rig::new(MTLCreateSystemDefaultDevice()) else {
         eprintln!("Cannot start Mistle: Metal device or command queue unavailable.");
         return;
@@ -175,8 +184,7 @@ pub fn run(options: Options) {
     );
     pause::install(
         Slot::assemble(Vec::new(), overlays.paused).0,
-        settings.paused,
-        &settings.screens_off,
+        &control::settings(),
     );
     let _power = power::follow();
     let _games = games::follow();

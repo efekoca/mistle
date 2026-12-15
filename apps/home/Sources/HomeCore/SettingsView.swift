@@ -133,6 +133,32 @@ struct Note: View {
     }
 }
 
+struct EffectsSection: View {
+    let state: AgentState
+    let send: (Command) -> Void
+
+    var body: some View {
+        Section {
+            LabeledContent("Status", value: state.status)
+            Toggle(
+                "Enable Effects",
+                isOn: Binding(get: { !state.paused }, set: { send(.setPaused(!$0)) }))
+            .accessibilityHint(state.breakUntilMs == nil
+                ? "Pauses or resumes effects on every display without changing your wallpaper."
+                : "Turning effects on ends this break and clears any manual pause.")
+            if let controls = BreakControls(state) {
+                BreakRow(controls: controls, send: send)
+            }
+        } footer: {
+            if state.pausedManually == true {
+                Note("Effects stay paused after the break. Use Enable Effects to resume now.")
+            } else if state.paused {
+                Note("Effects are hidden on every display. Your wallpaper stays as set.")
+            }
+        }
+    }
+}
+
 struct SnowSection: View {
     static let restingWindNote = "The breeze rises and settles through the day and stays steady on battery, in Low Power Mode or with Reduce Motion. Choose a wind, or keep this one steady."
     static let steadyWindNote = "Your wind stays the same all day."
@@ -142,9 +168,6 @@ struct SnowSection: View {
 
     private var note: String? {
         var parts: [String] = []
-        if state.paused {
-            parts.append("Snow and desktop objects are hidden while paused. Your wallpaper stays as set.")
-        }
         if state.fps == 60 {
             parts.append("60 fps uses more battery.")
         }
@@ -156,11 +179,6 @@ struct SnowSection: View {
 
     var body: some View {
         Section {
-            LabeledContent("Status", value: state.status)
-            Toggle(
-                "Enable Effects",
-                isOn: Binding(get: { !state.paused }, set: { send(.setPaused(!$0)) }))
-            .accessibilityHint("Pauses or resumes snow and desktop objects on every screen without changing your wallpaper.")
             Picker(
                 "Density",
                 selection: Binding(get: { state.density }, set: { send(.setDensity($0)) })

@@ -1,6 +1,7 @@
 //! The status item and its menu. Choices go through `control`, which ticks them here.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::time::{Duration, UNIX_EPOCH};
 
 use effects_core::ipc::{Command, Snowballs};
 use effects_core::objects::SnowballScope;
@@ -19,6 +20,7 @@ use objc2_foundation::{NSData, NSObjectProtocol, NSSize, NSString, ns_string};
 use crate::{control, hit};
 
 const GLYPH_SIZE: NSSize = NSSize::new(18.0, 18.0);
+const BREAKS: [(&str, u32); 3] = [("10 Minutes", 10), ("30 Minutes", 30), ("1 Hour", 60)];
 
 const GLYPH_AWAKE: [&[u8]; 3] = [
     include_bytes!("../../../assets/art/brand/menubar/glyph@1x.png"),
@@ -76,8 +78,19 @@ define_class!(
 
         #[unsafe(method(togglePause:))]
         fn toggle_pause(&self, _item: &NSMenuItem) {
-            let paused = !control::settings().paused;
+            let paused = !control::settings().effects_paused();
             let _ = control::apply(Command::SetPaused { paused }, None);
+        }
+
+        #[unsafe(method(startBreak:))]
+        fn start_break(&self, item: &NSMenuItem) {
+            let minutes = BREAKS[item.tag() as usize].1;
+            let _ = control::apply(Command::StartBreak { minutes }, None);
+        }
+
+        #[unsafe(method(endBreak:))]
+        fn end_break(&self, _item: &NSMenuItem) {
+            let _ = control::apply(Command::EndBreak, None);
         }
 
         #[unsafe(method(makeSnowball:))]
@@ -135,6 +148,9 @@ struct Items {
     status: RefCell<String>,
     state: Retained<NSMenuItem>,
     toggle: Retained<NSMenuItem>,
+    take_break: Retained<NSMenuItem>,
+    break_time: Retained<NSMenuItem>,
+    end_break: Retained<NSMenuItem>,
     tree: Retained<NSMenuItem>,
     remove: Retained<NSMenuItem>,
     removal_screen: RefCell<Option<String>>,
@@ -207,7 +223,30 @@ pub(crate) fn refresh(settings: &Settings) {
         check(&items.winds, settings.wind() as isize);
         items.dock.setState(state(settings.dock_support));
         items.tree.setState(state(settings.tree().enabled));
-        items.paused.set(settings.paused);
+        items.paused.set(settings.effects_paused());
+        let on_break = settings.effects_break.is_some();
+        items.take_break.setHidden(on_break);
+        items.break_time.setHidden(!on_break);
+        if let Some(current) = settings.effects_break {
+            let end = UNIX_EPOCH + Duration::from_millis(current.until_ms);
+            let minute = crate::render::local_minutes(end).floor() as u64 % 1440;
+            let time = format!("{:02}:{:02}", minute / 60, minute % 60);
+            let label = if settings.paused {
+                format!("Break ends at {time} · Effects stay paused")
+            } else {
+                format!("Effects resume at {time}")
+            };
+            items.break_time.setTitle(&NSString::from_str(&label));
+        }
+        // Only offer both actions when ending the break would leave a manual pause.
+        let break_only = on_break && !settings.paused;
+        items.end_break.setHidden(!on_break);
+        items.end_break.setKeyEquivalent(if break_only {
+            ns_string!("p")
+        } else {
+            ns_string!("")
+        });
+        items.toggle.setHidden(break_only);
         items.toggle.setTitle(if settings.paused {
             ns_string!("Resume Effects")
         } else {
@@ -386,6 +425,20 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
         &mut WINDS.iter().map(|p| p.0),
         sel!(chooseWind:),
     );
+    let (take_break, _) = presets(
+        ns_string!("Take a Break"),
+        &mut BREAKS.iter().map(|p| p.0),
+        sel!(startBreak:),
+    );
+    let break_time = item(mtm, ns_string!(""), None, ns_string!(""), None);
+    break_time.setEnabled(false);
+    let end_break = item(
+        mtm,
+        ns_string!("End Break"),
+        Some(sel!(endBreak:)),
+        ns_string!(""),
+        Some(&target),
+    );
 
     let status_line = control::status_line();
     let state = item(
@@ -408,7 +461,10 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
     menu.setAutoenablesItems(false);
     menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
     menu.addItem(&state);
+    menu.addItem(&break_time);
     menu.addItem(&toggle);
+    menu.addItem(&take_break);
+    menu.addItem(&end_break);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&density);
     menu.addItem(&wind);
@@ -498,6 +554,9 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
             status: RefCell::new(status_line),
             state,
             toggle,
+            take_break,
+            break_time,
+            end_break,
             tree,
             remove,
             removal_screen: RefCell::default(),
