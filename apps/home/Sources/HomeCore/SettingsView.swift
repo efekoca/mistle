@@ -134,7 +134,7 @@ struct Note: View {
 }
 
 struct SnowSection: View {
-    static let restingWindNote = "The breeze rises and settles through the day. Choose a wind, or keep this one steady."
+    static let restingWindNote = "The breeze rises and settles through the day and stays steady on battery, in Low Power Mode or with Reduce Motion. Choose a wind, or keep this one steady."
     static let steadyWindNote = "Your wind stays the same all day."
 
     let state: AgentState

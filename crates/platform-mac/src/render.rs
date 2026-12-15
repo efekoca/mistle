@@ -59,10 +59,11 @@ fn wind_share(now: f64) -> u32 {
             .compare_exchange(due, (now + 30.0).to_bits(), Relaxed, Relaxed)
             .is_ok()
     {
+        let held = REDUCE_MOTION.load(Relaxed) || f32::from_bits(POWER_SCALE.load(Relaxed)) < 1.0;
         let share = RESTING
             .lock()
             .unwrap()
-            .update(now, local_minutes(SystemTime::now()));
+            .update(now, local_minutes(SystemTime::now()), held);
         SHARE.store((share as f32).to_bits(), Relaxed);
     }
     SHARE.load(Relaxed)

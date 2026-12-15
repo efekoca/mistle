@@ -64,10 +64,12 @@ impl RestingWind {
         Self(None)
     }
 
-    /// `now` is monotonic seconds, `minutes` local wall-clock minutes since the epoch.
-    pub fn update(&mut self, now: f64, minutes: f64) -> f64 {
+    /// `now` is monotonic seconds, `minutes` local wall-clock minutes since the epoch. While
+    /// `held` (battery, Low Power Mode, Reduce Motion) the share stays put and later eases on.
+    pub fn update(&mut self, now: f64, minutes: f64, held: bool) -> f64 {
         let target = share(minutes);
         let value = match self.0 {
+            Some((_, old)) if held => old,
             Some((at, old)) => {
                 let step = MAX_RATE * ((now - at) / 60.0).max(0.0);
                 old + (target - old).clamp(-step, step)
@@ -146,12 +148,27 @@ mod tests {
     #[test]
     fn a_clock_jump_eases_and_a_long_gap_starts_from_the_curve() {
         let mut wind = RestingWind::new();
-        let first = wind.update(0.0, START + 720.0);
+        let first = wind.update(0.0, START + 720.0, false);
         assert_eq!(first, share(START + 720.0));
         // The wall clock jumps ten hours (a new time zone) within 30 s.
-        let eased = wind.update(30.0, START + 120.0);
+        let eased = wind.update(30.0, START + 120.0, false);
         assert!((eased - first).abs() <= MAX_RATE * 0.5 + 1e-12);
-        let woke = wind.update(8.0 * 3600.0, START + 1200.0);
+        let woke = wind.update(8.0 * 3600.0, START + 1200.0, false);
         assert_eq!(woke, share(START + 1200.0));
+    }
+
+    #[test]
+    fn a_held_breeze_stays_put_and_eases_on_afterwards() {
+        let mut wind = RestingWind::new();
+        let first = wind.update(0.0, START + 120.0, false);
+        let mut now = 0.0;
+        for m in (150..840).step_by(30) {
+            now += 1800.0;
+            assert_eq!(wind.update(now, START + f64::from(m), true), first);
+        }
+        let target = share(START + 840.0);
+        assert!((target - first).abs() > MAX_RATE);
+        let resumed = wind.update(now + 60.0, START + 841.0, false);
+        assert!((resumed - first).abs() <= MAX_RATE + 1e-12);
     }
 }
