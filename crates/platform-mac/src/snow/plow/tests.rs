@@ -357,7 +357,7 @@ fn only_the_beacon_pulses_and_both_lamps_have_steady_art() {
 }
 
 #[test]
-fn lane_clipping_window_dock_and_drag_fade_use_screen_points() {
+fn only_the_lane_and_dock_clip_the_plow_during_a_window_drag() {
     let window = Window {
         id: 1,
         frame: Rect::new(0., 0., 120., 60.),
@@ -389,19 +389,20 @@ fn lane_clipping_window_dock_and_drag_fade_use_screen_points() {
         {
             let point = |i: usize| (i as f64 + 0.5) / s as f64;
             let p = [point(i % (W * s)), point(i / (W * s))];
-            if !(42.6..149.4).contains(&p[0]) || window.frame.contains(p) || dock.contains(p) {
+            if !(42.6..149.4).contains(&p[0]) || dock.contains(p) {
                 assert_eq!(b, [0; 4], "{p:?}");
             } else {
                 assert_eq!(b, a, "{p:?}");
             }
         }
-        canvas.params.rects = 0;
         canvas.params.fade = 1.;
-        canvas.params.fade_rect = [0., 0., 32., H as f32];
-        let faded = canvas.draw(Some(pose));
-        assert_eq!(pixel(&faded, s, 30, 54), [0; 4]);
-        assert!((130..=141).contains(&pixel(&faded, s, 40, 54)[3]));
-        assert_eq!(pixel(&faded, s, 86, 26), pixel(&full, s, 86, 26));
+        canvas.params.fade_rect = [0., 0., W as f32, H as f32];
+        assert!(
+            canvas.draw(Some(Pose {
+                clip: [42.6, 149.4],
+                ..pose
+            })) == clipped
+        );
     }
 }
 

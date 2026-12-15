@@ -68,7 +68,8 @@ fn tree_sample(at: vec2f, width: f32) -> vec4f {
 @fragment
 fn tree_fs(in: TreeOut) -> @location(0) vec4f {
     let pixel = fwidth(in.atlas.y) * 3.0;
-    if hidden(in.world, params.rects) {
+    let shown = object_visibility(in.world, params.foreground_tree != 0u);
+    if shown <= 0.0 {
         return vec4f(0.0);
     }
     var color = tree_sample(in.atlas, pixel);
@@ -76,8 +77,5 @@ fn tree_fs(in: TreeOut) -> @location(0) vec4f {
         let bright = tree_sample(in.atlas + vec2f(100.0, 0.0), pixel);
         color = mix(color, bright, in.glow);
     }
-    let r = params.fade_rect;
-    let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
-    let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
     return color * shown;
 }

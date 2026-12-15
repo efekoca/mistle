@@ -1,20 +1,18 @@
-//! Desktop objects take the pointer through one shared panel just above the desktop icons. It sits
-//! below every app window, so the window server itself gives a window's clicks to the window even
-//! when the snapshot is stale. It covers the object under the pointer, and is out of the way
-//! otherwise; the render thread says when that changes.
+//! One small non-activating panel follows the object under the pointer. It stays
+//! below apps unless the user explicitly brings desktop objects to the front.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
-use effects_core::Rect;
 use effects_core::objects::{Desk, Desks, Objects};
 use effects_core::tree::Tree;
+use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSAlert, NSColor, NSEvent, NSPanel, NSScreen, NSView};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::CGWindowLevelKey;
+use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{NSString, ns_string};
 use objc2_quartz_core::CACurrentMediaTime;
 
@@ -24,6 +22,8 @@ use crate::overlay;
 struct Desktop {
     desks: Desks,
     tree: Tree,
+    layer: ObjectLayer,
+    style: SnowmanStyle,
     tree_scale: f64,
     top_insets: Vec<(String, f64)>,
 }
@@ -31,9 +31,11 @@ struct Desktop {
 // Copy the design under the existing lock so the hit shape matches the frame.
 static DESKTOP: LazyLock<Mutex<Desktop>> = LazyLock::new(Mutex::default);
 
-pub(crate) fn set_tree(tree: Tree, percent: u16) {
+pub(crate) fn set_objects(tree: Tree, percent: u16, layer: ObjectLayer, style: SnowmanStyle) {
     let mut desktop = DESKTOP.lock().unwrap();
     desktop.tree = tree;
+    desktop.layer = layer;
+    desktop.style = style;
     desktop.tree_scale = f64::from(percent) / 100.0;
 }
 
@@ -47,9 +49,15 @@ pub(crate) fn load(path: Option<PathBuf>) {
     DESKTOP.lock().unwrap().desks = desks;
 }
 
-pub(crate) fn desk<T>(key: &str, size: [f64; 2], f: impl FnOnce(&mut Desk, Tree) -> T) -> T {
+pub(crate) fn desk<T>(
+    key: &str,
+    size: [f64; 2],
+    f: impl FnOnce(&mut Desk, Tree, ObjectLayer, SnowmanStyle) -> T,
+) -> T {
     let mut desktop = DESKTOP.lock().unwrap();
     let tree = desktop.tree;
+    let layer = desktop.layer;
+    let style = desktop.style;
     let scale = desktop.tree_scale;
     let top = desktop
         .top_insets
@@ -59,7 +67,7 @@ pub(crate) fn desk<T>(key: &str, size: [f64; 2], f: impl FnOnce(&mut Desk, Tree)
     desktop.desks.desk(key, size, |desk| {
         desk.set_tree(tree.enabled, tree.star);
         desk.set_tree_layout(scale, top);
-        f(desk, tree)
+        f(desk, tree, layer, style)
     })
 }
 
@@ -194,9 +202,15 @@ pub(crate) fn install(mtm: MainThreadMarker) {
     });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Area {
+    pub rect: Rect,
+    pub front: bool,
+}
+
 /// Only cover the interactive part of the object under the pointer. During a
 /// drag the original panel keeps the gesture until mouse-up.
-pub(crate) fn hover(key: String, screen: Rect, area: Option<Rect>) {
+pub(crate) fn hover(key: String, screen: Rect, area: Option<Area>) {
     HIT.with(|h| {
         let mut h = h.borrow_mut();
         let Some(hit) = h.as_mut() else { return };
@@ -204,7 +218,17 @@ pub(crate) fn hover(key: String, screen: Rect, area: Option<Rect>) {
             return;
         }
         match area {
-            Some(area) => {
+            Some(Area { rect: area, front }) => {
+                // A queued hover may arrive after the user changed the layer.
+                if front != (DESKTOP.lock().unwrap().layer == ObjectLayer::Front) {
+                    return;
+                }
+                let level = if front {
+                    CGWindowLevelForKey(CGWindowLevelKey::NormalWindowLevelKey) + 1
+                } else {
+                    CGWindowLevelForKey(CGWindowLevelKey::DesktopIconWindowLevelKey) + 2
+                };
+                hit.panel.setLevel(level as isize);
                 let main_height = main_height(hit.panel.mtm());
                 let frame = CGRect::new(
                     CGPoint::new(
@@ -235,9 +259,11 @@ pub(crate) fn stopped(key: &str) {
             return;
         };
         if hit.pressed {
-            desk(key, [target.screen.width, target.screen.height], |d, _| {
-                d.release(CACurrentMediaTime())
-            });
+            desk(
+                key,
+                [target.screen.width, target.screen.height],
+                |d, _, _, _| d.release(CACurrentMediaTime()),
+            );
             hit.pressed = false;
         }
         hide(hit);
@@ -275,7 +301,7 @@ fn pointer(phase: Phase) {
         // AppKit's y is up from the main screen's bottom; the window list's is down from its top.
         let local = [at.x - s.x, main_height(hit.panel.mtm()) - at.y - s.y];
         let now = CACurrentMediaTime();
-        desk(&target.key, [s.width, s.height], |d, _| match phase {
+        desk(&target.key, [s.width, s.height], |d, _, _, _| match phase {
             Phase::Down => hit.pressed = d.grab(local, now),
             Phase::Drag if hit.pressed => d.drag(local, now),
             Phase::Up if hit.pressed => {
@@ -307,13 +333,13 @@ mod tests {
         load(Some(settings.clone()));
         let recovered = r#"{"tree_x":{"B":450},"screens":{"B":[{"x":260,"radii":[22,17]}]}}"#;
         std::fs::write(&path, recovered).unwrap();
-        desk("A", [800., 500.], |desk, _| desk.add(300.));
+        desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
         save();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), recovered);
         assert!(reset_tree_positions().is_err());
 
         load(Some(settings));
-        desk("A", [800., 500.], |desk, _| desk.add(300.));
+        desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
         save();
         let after = Objects::load(&path);
         assert_eq!(after.tree_x["B"], 450.);
@@ -334,14 +360,14 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         let initial = Objects::load(&path);
         load(Some(dir.join("settings.json")));
-        desk("A", [800., 500.], |_, _| {});
+        desk("A", [800., 500.], |_, _, _, _| {});
 
         let partial = path.with_extension("partial");
         std::fs::create_dir(&partial).unwrap();
         assert!(reset_tree_positions().is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         std::fs::remove_dir(&partial).unwrap();
-        desk("A", [800., 500.], |desk, _| desk.add(300.));
+        desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
         save();
         let after = Objects::load(&path);
         assert_eq!(after.tree_x, initial.tree_x);

@@ -12,7 +12,11 @@ use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLCreateSystemDefaultDevic
 use crate::overlay::Target;
 use crate::snow::Scene;
 
+mod dock_edge;
+mod object_window;
 mod plow;
+mod soft_ball;
+mod window_edge;
 
 const WIDTH: f32 = 800.0;
 const HEIGHT: f32 = 500.0;
@@ -1471,13 +1475,15 @@ fn balls_are_lit_from_the_upper_left_and_stay_behind_windows() {
     assert!(a > 0.94 && b > 0.94, "opaque: {a} {b}");
     assert!(lit > shaded + 0.03, "lit {lit}, shaded {shaded}");
     // Past the edge only the faint dark rim, then nothing.
-    let (rim, rim_alpha) = image.at(250.0, 460.0 - 40.0 - 0.6);
+    let top = image.opaque_from(250., 415., 430.).unwrap();
+    let (rim, rim_alpha) = image.at(250., top - 2. / SCALE);
     assert!(
         rim_alpha > 0.02 && rim_alpha < 0.3 && rim < 0.3,
         "{rim} {rim_alpha}"
     );
+    assert_eq!(image.at(250., top - 4. / SCALE).1, 0.);
     assert_eq!(image.at(288.0, 422.0).1, 0.0);
-    // The snowman's middle ball, centred at 600, 384.5, is hidden where the window covers it.
+    // The snowman's middle ball is hidden where the window covers it.
     assert_eq!(image.at(625.0, 384.0).1, 0.0);
     assert!(image.at(590.0, 384.0).1 > 0.94);
     assert!(image.at(605.0, 337.0).1 > 0.94, "the head");

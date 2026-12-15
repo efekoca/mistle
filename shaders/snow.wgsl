@@ -62,7 +62,7 @@ struct Surface {
     // falls at `vel`.
     shift: i32,
     had: u32,
-    // Points per column and columns per point. A wide floor stretches its columns to fit.
+    // Points per column and columns per point. Wide floors and windows stretch their columns to fit.
     col_w: f32,
     inv_col_w: f32,
 }
@@ -116,8 +116,22 @@ struct Params {
     foot_x: f32,
     foot_load: f32,
     boots: vec4f,
+    // Radius, inset at 45 degrees, inverse taper width and radius squared.
+    window_corner: vec4f,
+    dock_corner: vec4f,
     // Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     balls: array<vec4f, 24>,
+    foreground_balls: u32,
+    foreground_tree: u32,
+    scoop_radii: vec2f,
+    // Horizontal and vertical radii in points, ground contact and a seed fixed to the snow.
+    ball_shape: array<vec4f, 24>,
+    // Centre distance and half-width of the top and bottom contact chords, in points.
+    ball_seams: array<vec4f, 24>,
+    crystal_mode: u32,
+    crystal_scale: f32,
+    crystal_time: f32,
+    crystal_accents: u32,
 }
 
 struct Particle {
@@ -206,14 +220,65 @@ fn inside(pt: vec2f, r: vec4f) -> bool {
     return pt.x >= r.x && pt.x < r.x + r.z && pt.y >= r.y && pt.y < r.y + r.w;
 }
 
-// True if one of the first `order` windows covers the point.
-fn hidden(pt: vec2f, order: u32) -> bool {
+// Snow can peek through an upper corner, but never through the Dock.
+// Only the drawn pile needs partial pixel coverage. Physics samples points.
+fn uncovered(pt: vec2f, order: u32, radius: f32, px: f32) -> f32 {
+    var visible = 1.0;
     for (var r = 0u; r < min(order, params.rects); r++) {
-        if inside(pt, params.rect[r]) {
-            return true;
+        let rect = params.rect[r];
+        if !inside(pt, rect) {
+            continue;
         }
+        let dy = pt.y - rect.y;
+        if dy < radius && (r != 0u || params.surface[DOCK].width == 0.0) {
+            let d = min(pt.x - rect.x, rect.x + rect.z - pt.x);
+            if d < radius {
+                let delta = vec2f(radius - d, radius - dy);
+                let outside = dot(delta, delta) - radius * radius;
+                if px > 0.0 {
+                    // Linearise the signed distance over the single pixel at the rim.
+                    visible = min(visible, saturate(0.5 + outside / (2.0 * radius * px)));
+                    continue;
+                }
+                if outside > 0.0 {
+                    continue;
+                }
+            }
+        }
+        return 0.0;
     }
-    return false;
+    return visible;
+}
+
+// The Dock, when present, is always the first rectangle. Without it the first
+// rectangle can be an app, so don't clip foreground art against it.
+fn object_visibility(pt: vec2f, foreground: bool) -> f32 {
+    if foreground {
+        let dock = params.surface[DOCK].width > 0.0 && inside(pt, params.rect[0]);
+        return select(1.0, 0.0, dock);
+    }
+    if uncovered(pt, params.rects, 0.0, 0.0) == 0.0 { return 0.0; }
+    let r = params.fade_rect;
+    let outside = length(max(max(r.xy - pt, pt - r.xy - r.zw), vec2f(0.0)));
+    return 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
+}
+
+fn snow_hidden(pt: vec2f, order: u32) -> bool {
+    return uncovered(pt, order, params.window_corner.x, 0.0) == 0.0;
+}
+
+fn surface_corner(slot: u32) -> vec4f {
+    return select(params.window_corner, params.dock_corner, slot == DOCK);
+}
+
+// Contact and shading share the same taper to zero at the 45-degree tangent.
+fn corner_profile(d: f32, curve: vec4f) -> vec4f {
+    let dx = curve.x - d;
+    let dy = sqrt(max(curve.w - dx * dx, 0.0));
+    let t = saturate((d - curve.y) * curve.z);
+    // Downward offset, thickness fraction and their inward slopes (up positive).
+    return vec4f(curve.x - dy, t * t * (3.0 - 2.0 * t),
+                 dx / max(dy, 1e-3), 6.0 * t * (1.0 - t) * curve.z);
 }
 
 // Linear light to the sRGB transfer curve, which Display P3 shares. The compositor blends the stored
@@ -297,8 +362,19 @@ fn land_on(s: u32, prev: vec2f, p: Particle, area: f32) -> bool {
     let idx = u32(at);
     let units = atomicLoad(&heights[idx]);
     let h = f32(units) / FIXED;
-    let top = surf.y - h;
-    if prev.y > top || p.pos.y < top || hidden(vec2f(p.pos.x, surf.y - 0.5), surf.order)
+    var base = surf.y;
+    var top = base - h;
+    let d = min(u, surf.width - u);
+    let curve = surface_corner(s);
+    if s != 0u && d < curve.x {
+        if d <= curve.y {
+            return false;
+        }
+        let profile = corner_profile(d, curve);
+        base += profile.x;
+        top = base - h * profile.y;
+    }
+    if prev.y > top || p.pos.y < top || snow_hidden(vec2f(p.pos.x, base - 0.5), surf.order)
         || p.z >= depth(s, p.pos.x) || (params.clean_mask & (1u << s)) != 0u {
         return false;
     }
@@ -392,7 +468,7 @@ fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: ve
     var s = pcg(slot * COLS + clump) ^ pcg(bitcast<u32>(params.time));
     var p: Particle;
     p.pos = vec2f(surf.x0 + (f32(c) + rand(&s)) * surf.col_w, surf.y - base - h * rand(&s));
-    if hidden(p.pos, surf.order) {
+    if snow_hidden(p.pos, surf.order) {
         return;
     }
     let scale = mix(0.8, 1.2, rand(&s));
@@ -463,7 +539,7 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32) -> i32 {
     if (params.sweep_mask & (1u << s)) != 0u {
         let keep = i32(swept(x, surf.y) * FIXED);
         let mid = surf.y - 0.5 * f32(h + keep) / FIXED;
-        if keep >= 0 && h > keep && !hidden(vec2f(x, mid), surf.order) {
+        if keep >= 0 && h > keep && !snow_hidden(vec2f(x, mid), surf.order) {
             if h - keep >= i32(FIXED / 4.0) {
                 toss(s, i32(c), c, f32(keep) / FIXED, f32(h - keep) / FIXED, params.sweep_vel, SWEPT);
             }
@@ -481,6 +557,11 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32) -> i32 {
     var out = max(h - slide(h, left, repose) - slide(h, right, repose) + inflow, 0);
     let scoop = select(params.scoop, params.dock_scoop, s == DOCK);
     if (wall || s == DOCK) && x >= scoop.x && x < scoop.y {
+        // The Dock pile can be in front of the window hiding the roller.
+        let radius = select(params.scoop_radii.x, params.scoop_radii.y, s == DOCK);
+        if radius > 0.0 && object_visibility(vec2f(x, surf.y - radius), false) == 0.0 {
+            return out;
+        }
         let keep = i32(f32(out) * SCOOP_KEEP);
         atomicAdd(&scooped, u32(round(f32(out - keep) * (surf.col_w / COL_W))));
         out = keep;
@@ -563,10 +644,6 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
     atomicStore(&relaxed[idx], height);
 }
 
-// Window corners are rounded: a pile drapes down a corner's curve and ends where it turns steeper
-// than 45 degrees.
-const CORNER: f32 = 10.0;
-const STEEP: f32 = CORNER * (1.0 - sqrt(0.5));
 // Cool sky light in hollows and toward the base of a pile.
 const SKY: vec3f = vec3f(0.74, 0.82, 0.95);
 // The slope at which a pile is fully lit or fully in shade.
@@ -589,7 +666,8 @@ fn snow_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) slot: u32) ->
     let surf = params.surface[slot];
     let corner = vec2f(f32(v & 1u), f32(v >> 1u));
     let top = surf.y - max_height(slot) - 2.0;
-    let bottom = surf.y + select(0.0, STEEP + SHADOW, slot != 0u);
+    let drop = surface_corner(slot).y;
+    let bottom = surf.y + select(0.0, drop + SHADOW, slot != 0u);
     let world = vec2f(surf.x0 + corner.x * surf.width, mix(top, bottom, corner.y));
     return SnowOut(ndc(world), world, slot);
 }
@@ -622,21 +700,26 @@ fn pile_height(slot: u32, x: f32) -> vec2f {
 fn snow_fs(in: SnowOut) -> @location(0) vec4f {
     let surf = params.surface[in.slot];
     let px = max(fwidth(in.world.y), 1e-3);
-    if hidden(in.world, surf.order) {
+    let visible = uncovered(in.world, surf.order, params.window_corner.x, px);
+    if visible == 0.0 {
         return vec4f(0.0);
     }
     let x = in.world.x;
     var pile = pile_height(in.slot, x);
     var base = surf.y;
     if in.slot != 0u {
-        let left = x - surf.x0 < surf.x0 + surf.width - x;
-        let d = min(x - surf.x0, surf.x0 + surf.width - x);
-        let s = clamp((d - STEEP) / (CORNER - STEEP), 0.0, 1.0);
-        let thin = s * s * (3.0 - 2.0 * s);
-        let grow = 6.0 * s * (1.0 - s) / (CORNER - STEEP) * select(-1.0, 1.0, left);
-        pile = vec2f(pile.x * thin, pile.y * thin + pile.x * grow);
-        let r = CORNER - min(d, CORNER);
-        base += CORNER - sqrt(max(CORNER * CORNER - r * r, 0.0));
+        let u = x - surf.x0;
+        let d = min(u, surf.width - u);
+        let curve = surface_corner(in.slot);
+        if d <= curve.y {
+            return vec4f(0.0);
+        }
+        if d < curve.x {
+            let profile = corner_profile(d, curve);
+            base += profile.x;
+            let slope = profile.z + pile.x * profile.w;
+            pile = pile * profile.y + vec2f(0.0, select(-slope, slope, u < surf.width - u));
+        }
     }
     var trace = vec3f(0.0);
     if (params.track_mask & (1u << in.slot)) != 0u && pile.x > 0.0 {
@@ -670,7 +753,7 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
     let shadow = SHADOW_ALPHA * fade * fade * clamp(below / px + 0.5, 0.0, 1.0)
         * smoothstep(0.15, 3.0, h);
     let under = (rim + shadow) * (1.0 - a);
-    return vec4f(encode(color) * a + encode(SHADE) * under, a + under);
+    return vec4f(encode(color) * a + encode(SHADE) * under, a + under) * visible;
 }
 
 // Light falls on a ball from the upper left and in front.
@@ -680,14 +763,36 @@ struct BallOut {
     @builtin(position) pos: vec4f,
     @location(0) world: vec2f,
     @location(1) @interpolate(flat) ball: vec4f,
+    @location(2) @interpolate(flat) foreground: u32,
+    @location(3) @interpolate(flat) shape: vec4f,
+    @location(4) @interpolate(flat) seams: vec4f,
 }
 
 @vertex
 fn ball_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> BallOut {
+    return ball_quad(v, i);
+}
+
+fn ball_axes(i: u32) -> vec2f {
+    let axes = params.ball_shape[i].xy;
+    return select(vec2f(params.balls[i].z), axes, all(axes > vec2f(0.0)));
+}
+
+fn ball_quad(v: u32, i: u32) -> BallOut {
     let b = params.balls[i];
+    let shape = vec4f(ball_axes(i), params.ball_shape[i].zw);
+    let seams = params.ball_seams[i];
     let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
-    let world = b.xy + corner * (b.z + RIM + 1.0);
-    return BallOut(ndc(world), world, b);
+    // Allow for the largest swell in the packed surface, the rim and a pixel of coverage.
+    var world = b.xy + corner * (shape.xy * 1.05 + RIM + 1.0);
+    // Both quads use the upper ball's exact edge. Each sample belongs to just
+    // one ball, even during a window fade or at fractional screen coordinates.
+    if corner.y < 0.0 && seams.y > 0.0 {
+        world.y = params.balls[i + 1u].y + params.ball_seams[i + 1u].z;
+    } else if corner.y > 0.0 && seams.w > 0.0 {
+        world.y = b.y + seams.z;
+    }
+    return BallOut(ndc(world), world, b, params.foreground_balls & (1u << i), shape, seams);
 }
 
 fn hash2(p: vec2f) -> f32 {
@@ -702,31 +807,96 @@ fn noise(p: vec2f) -> f32 {
         mix(hash2(i + vec2f(0.0, 1.0)), hash2(i + vec2f(1.0, 1.0)), u.x), u.y);
 }
 
-// A ball of packed snow, behind every window and the Dock: lit like a pile, with a faint grain that
-// turns as it rolls and the same faint rim.
+// At the foot, cancel x² in the ellipse over a short flat patch. A smooth minimum
+// rounds its shoulders back into the ball without letting snow below y = 1.
+fn ball_foot(x2: f32, contact: f32) -> f32 {
+    let cap = 0.08 * contact;
+    let blend = max(0.5 * cap - abs(x2 - cap), 0.0);
+    return min(x2, cap) - blend * blend / max(2.0 * cap, 1e-5);
+}
+
 @fragment
 fn ball_fs(in: BallOut) -> @location(0) vec4f {
-    let b = in.ball;
-    let d = in.world - b.xy;
-    let edge = length(d) - b.z;
-    let px = max(fwidth(edge), 1e-3);
-    if hidden(in.world, params.rects) {
+    return shade_ball(in.world, in.ball, in.foreground, in.shape, in.seams);
+}
+
+fn shade_ball(world: vec2f, b: vec4f, foreground: u32, shape: vec4f, seams: vec4f) -> vec4f {
+    let d = world - b.xy;
+    let q = d / shape.xy;
+    // Undo the roll after the squeeze. Both scales of relief follow the same snow as the grain.
+    let c = cos(b.w);
+    let s = sin(b.w);
+    let turn = mat2x2f(c, -s, s, c) * q;
+    let seed = vec2f(53.1, 97.7) * shape.w + 7.0;
+    let pack = noise(turn * 1.85 + seed) - 0.5;
+    let clump = noise(turn * 5.0 + seed.yx) - 0.5;
+    var relief = 0.14 * pack + 0.035 * clump;
+    if shape.z > 0.0 {
+        relief = mix(relief, ball_foot(q.x * q.x, shape.z), smoothstep(0.55, 1.0, q.y));
+    }
+
+    let px = max(fwidth(world.y), 1e-3);
+    var field = dot(q, q) - 1.0;
+    var gradient = q;
+    let top = d.y < 0.0;
+    let seam = select(seams.zw, seams.xy, top);
+    var waist_edge = RIM;
+    var shadow = 0.0;
+    if seam.y > 0.0 {
+        let h = seam.x - abs(d.y);
+        let band = max(1.75 * px, max(0.14 * shape.y, 0.48 * seam.y));
+        if h < band {
+            relief *= smoothstep(px, band, h);
+            // Round the squared cross-section into a common waist. The slope
+            // vanishes at the join and the displaced snow swells slightly there.
+            let swell = 1.08;
+            let w = seam.y / shape.x;
+            let shoulder = 2.0 * (swell * swell - 1.0) * w * w;
+            let t = saturate(1.0 - (1.0 - q.y * q.y - w * w) / shoulder);
+            field -= 0.5 * shoulder * t * t;
+            gradient.y *= 1.0 - t;
+            // On a shallow cap the ellipse's AA would fade inside the shared chord.
+            waist_edge = abs(d.x) - swell * seam.y;
+
+            // The upper ball beds into the lower one, casting a wider shadow below.
+            let x = d.x / seam.y;
+            let sag = 0.065 * seam.y * max(1.0 - x * x, 0.0);
+            let depth = select(-h, h, top) - sag;
+            let reach = max(1.3 * px, select(0.22, 0.36, depth > 0.0) * seam.y);
+            shadow = (1.0 - smoothstep(0.0, reach, abs(depth)))
+                * (1.0 - smoothstep(0.65, 1.35, abs(x)));
+        }
+    }
+
+    // The front surface satisfies field + (z / radius)² = 0. Its gradient
+    // gives both the edge distance in points and the normal, including the flattened base.
+    field -= relief;
+    let slope = b.z * (gradient / shape.xy - 0.5 * vec2f(dpdx(relief), dpdy(relief)) / px);
+    let edge = min(waist_edge, 0.5 * b.z * field / max(length(slope), 1e-3));
+    if edge >= RIM || (shape.z > 0.0 && d.y >= shape.y) {
         return vec4f(0.0);
     }
-    let r = params.fade_rect;
-    let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
-    let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
+    let shown = object_visibility(world, foreground != 0u);
+    if shown <= 0.0 {
+        return vec4f(0.0);
+    }
     let a = clamp(0.5 - edge / px, 0.0, 1.0) * shown;
-    let q = d / b.z;
-    let n = vec3f(q, sqrt(max(1.0 - dot(q, q), 0.0)));
+    let n = normalize(vec3f(slope, sqrt(max(-field, 0.0))));
     let lit = clamp(dot(n, normalize(BALL_LIGHT)), 0.0, 1.0);
-    let turn = vec2f(cos(b.w) * q.x + sin(b.w) * q.y, cos(b.w) * q.y - sin(b.w) * q.x);
-    let grain = noise(turn * 9.0 + 7.0);
-    let color = mix(SKY, vec3f(1.0), smoothstep(0.05, 0.85, lit)) * (0.97 + 0.03 * grain);
+    let grain = noise(turn * max(8.0, 0.75 * b.z) + seed) - 0.5;
+    let shade = 0.05 * shape.z * smoothstep(0.72, 1.0, q.y);
+    let albedo = min(1.0, 0.98 + 0.05 * clump + 0.065 * grain - shade);
+    var color = mix(SKY, vec3f(1.0), smoothstep(0.05, 0.85, lit)) * albedo;
+    if shadow > 0.0 {
+        color = mix(color, vec3f(0.55, 0.67, 0.84) * albedo, shadow);
+    }
     let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, edge)) * clamp(edge / px + 0.5, 0.0, 1.0) * shown;
     let under = rim * (1.0 - a);
     return vec4f(encode(color) * a + encode(SHADE) * under, a + under);
 }
+
+@group(1) @binding(2) var crystal_atlas: texture_2d_array<f32>;
+@group(1) @binding(3) var crystal_linear: sampler;
 
 struct FlakeOut {
     @builtin(position) pos: vec4f,
@@ -734,37 +904,91 @@ struct FlakeOut {
     @location(1) radius: f32,
     @location(2) alpha: f32,
     @location(3) soft: f32,
+    @location(4) @interpolate(flat) crystal: u32,
 }
 
 @vertex
 fn flake_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> FlakeOut {
     let p = particles_ro[particle(i)];
     let front = p.z >= FRONT;
+    let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
     var alpha = select(mix(0.30, 0.92, p.z), params.front_alpha, front);
     if i >= params.count {
         alpha = select(0.0, 0.95, alive(p));
+    } else if !front && params.crystal_mode != 0u {
+        let rich = params.crystal_mode == 2u;
+        // A particle keeps its own shape, orientation and spin until it lands.
+        // Draw from a private stream so changing style cannot change the next spawn.
+        var seed = p.seed ^ i;
+        let roll = rand(&seed);
+        if p.z > select(0.45, 0.32, rich) && roll < select(0.095, 0.24, rich) {
+            let accent = params.crystal_accents != 0u && p.z > 0.86 && roll < select(0.035, 0.05, rich);
+            var size = select(7.5 + 5.4 * p.z, 10.5 + 9.0 * p.z, rich);
+            alpha = select(0.38 + 0.24 * p.z, 0.50 + 0.30 * p.z, rich);
+            if accent {
+                size = select(13.8 + 16.0 * (p.z - 0.86), 19.5 + 30.0 * (p.z - 0.86), rich);
+                alpha = select(0.48 + 0.14 * p.z, 0.62 + 0.20 * p.z, rich);
+            }
+            size *= params.crystal_scale;
+            let small = array<u32, 5>(0u, 1u, 2u, 3u, 6u);
+            seed = pcg(seed);
+            let layer = select(small[seed % 5u], seed % 10u, accent || (rich && size >= 15.5));
+            let angle = p.phase + (rand(&seed) - 0.5) * 0.42 * params.crystal_time;
+            let axis = vec2f(cos(angle), sin(angle));
+            let offset = (corner.x * axis + corner.y * vec2f(-axis.y, axis.x)) * (0.5 * size);
+            // Only a large crystal can still reach the screen when its centre wraps.
+            if size > 2.0 * WRAP {
+                let edge = min(min(p.pos.x, params.screen.x - p.pos.x), min(p.pos.y, params.screen.y - p.pos.y));
+                alpha *= smoothstep(-WRAP, 0.0, edge);
+            }
+            if p.z <= BACK {
+                alpha *= far_visibility(p.pos);
+            }
+            return FlakeOut(ndc(p.pos + offset), 0.5 + 0.5 * corner, 0.0, alpha, 0.0, layer + 1u);
+        }
     }
     // Far flakes fall behind windows.
     if p.z <= BACK {
-        let r = params.fade_rect;
-        let outside = length(max(max(r.xy - p.pos, p.pos - r.xy - r.zw), vec2f(0.0)));
-        alpha *= 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
-        if hidden(p.pos, params.rects) {
-            alpha = 0.0;
-        }
+        alpha *= far_visibility(p.pos);
     }
     let soft = select(0.0, 0.8, front);
     // Room for the soft edge, which reaches half its width past the radius, plus a pixel of AA.
     let extent = p.size * (1.0 + 0.5 * soft) + 1.0;
-    let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
     let local = corner * extent * select(0.0, 1.0, alpha > 0.0);
-    return FlakeOut(ndc(p.pos + local), local, p.size, alpha, soft);
+    return FlakeOut(ndc(p.pos + local), local, p.size, alpha, soft, 0u);
+}
+
+fn far_visibility(pos: vec2f) -> f32 {
+    let r = params.fade_rect;
+    let outside = length(max(max(r.xy - pos, pos - r.xy - r.zw), vec2f(0.0)));
+    return select(1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside)),
+                  0.0, snow_hidden(pos, params.rects));
+}
+
+// Microflakes need area coverage to retain thin arms. At larger sizes use the
+// median of the three signed distances to resolve corners at native resolution.
+fn crystal_coverage(uv: vec2f, layer: u32, step_uv: vec2f) -> f32 {
+    let texels = 128.0 * length(step_uv);
+    let lod = max(log2(texels) - 0.5, 0.0);
+    let area = textureSampleLevel(crystal_atlas, crystal_linear, uv, layer, lod).a;
+    if texels >= 6.0 {
+        return area;
+    }
+    let s = textureSampleLevel(crystal_atlas, crystal_linear, uv, layer, 0.0).rgb;
+    let median = max(min(s.x, s.y), min(max(s.x, s.y), s.z));
+    let edge = saturate(0.5 + (median - 0.5) * 8.0 / texels);
+    return mix(edge, area, smoothstep(3.0, 6.0, texels));
 }
 
 @fragment
 fn flake_fs(in: FlakeOut) -> @location(0) vec4f {
     let d = length(in.local) - in.radius;
     let width = max(in.soft * in.radius, max(fwidth(d), 1e-3));
+    let step_uv = dpdx(in.local);
+    if in.crystal != 0u {
+        let a = crystal_coverage(in.local, in.crystal - 1u, step_uv) * in.alpha;
+        return vec4f(vec3f(0.941, 0.973, 1.0) * a, a);
+    }
     let a = clamp(0.5 - d / width, 0.0, 1.0) * in.alpha;
     // White encodes to itself.
     return vec4f(vec3f(a), a);

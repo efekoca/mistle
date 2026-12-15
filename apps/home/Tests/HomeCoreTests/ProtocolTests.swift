@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 24, "one example of each kind")
+        XCTAssertEqual(kinds.count, 28, "one example of each kind")
     }
 
     func testTheExampleStateIsThisVersion() throws {
@@ -47,6 +47,8 @@ final class ProtocolTests: XCTestCase {
         }
         XCTAssertEqual(state.version, protocolVersion)
         XCTAssertEqual(state.frameRates, [15, 20, 30, 60])
+        XCTAssertEqual(state.flakeMode, .subtle)
+        XCTAssertEqual(state.flakeSize, .small)
         XCTAssertEqual(state.fps, 30)
         XCTAssertEqual(state.dockSupport, .estimated)
         XCTAssertEqual(state.screens.map(\.on), [true, false])
@@ -60,6 +62,8 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.hesperRunning, false)
         XCTAssertEqual(state.hesperAvailable, true)
         XCTAssertEqual(state.treeSize, 100)
+        XCTAssertEqual(state.objectLayer, .behind)
+        XCTAssertEqual(state.snowmanStyle, .topHat)
         legacy.removeValue(forKey: "tree_size")
         let older = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: legacy))
         XCTAssertNil(older.treeSize)
@@ -72,6 +76,94 @@ final class ProtocolTests: XCTestCase {
         }
         XCTAssertNil(old.launchAtLoginRequiresApproval)
         XCTAssertNil(old.tree)
+    }
+
+    func testFlakeCommands() throws {
+        for (mode, token) in [(FlakeMode.natural, "natural"), (.subtle, "subtle"), (.rich, "rich")] {
+            let line = Wire.line(.setFlakeMode(mode))
+            XCTAssertEqual(try json(line), ["type": "set_flake_mode", "mode": token])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setFlakeMode(mode))
+        }
+        for (size, token) in [(FlakeSize.small, "small"), (.medium, "medium")] {
+            let line = Wire.line(.setFlakeSize(size))
+            XCTAssertEqual(try json(line), ["type": "set_flake_size", "size": token])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setFlakeSize(size))
+        }
+        for bad in [#"{"type":"set_flake_mode","mode":"Rich"}"#, #"{"type":"set_flake_size","size":1}"#] {
+            XCTAssertThrowsError(try Wire.decoder().decode(Command.self, from: Data(bad.utf8)))
+        }
+    }
+
+    func testLegacyAndMalformedFlakeSettingsDoNotDiscardOtherState() throws {
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields.removeValue(forKey: "flake_mode")
+        fields.removeValue(forKey: "flake_size")
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        let legacy = try Wire.decoder().decode(AgentState.self, from: data)
+        XCTAssertNil(legacy.flakeMode)
+        XCTAssertNil(legacy.flakeSize)
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
+
+        func check(_ mode: Any, _ size: Any, expectedMode: FlakeMode?, expectedSize: FlakeSize?) throws {
+            fields["flake_mode"] = mode
+            fields["flake_size"] = size
+            var expected = legacy
+            expected.flakeMode = expectedMode
+            expected.flakeSize = expectedSize
+            let line = try JSONSerialization.data(withJSONObject: fields)
+            XCTAssertEqual(try Wire.decoder().decode(Message.self, from: line), .state(expected))
+        }
+        try check("natural", "medium", expectedMode: .natural, expectedSize: .medium)
+        for invalid: Any in ["future", NSNull(), 42, ["bad"]] {
+            try check(invalid, "small", expectedMode: nil, expectedSize: .small)
+            try check("rich", invalid, expectedMode: .rich, expectedSize: nil)
+        }
+    }
+
+    func testObjectLayerCommandsAndLegacyState() throws {
+        XCTAssertEqual(ObjectLayer.allCases.map(\.title), ["Behind", "While Moving", "In Front"])
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        for (choice, token) in [(ObjectLayer.behind, "behind"), (.moving, "moving"), (.front, "front")] {
+            let line = Wire.line(.setObjectLayer(choice))
+            XCTAssertEqual(try json(line), ["type": "set_object_layer", "layer": token])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setObjectLayer(choice))
+            fields["object_layer"] = token
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            let state = try Wire.decoder().decode(AgentState.self, from: data)
+            XCTAssertEqual(state.objectLayer, choice)
+            XCTAssertEqual(try json(Wire.encoder().encode(Message.state(state))), try json(data))
+        }
+        fields.removeValue(forKey: "object_layer")
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        guard case .state(let legacy) = try Wire.decoder().decode(Message.self, from: data) else {
+            return XCTFail("expected a legacy v3 state")
+        }
+        XCTAssertNil(legacy.objectLayer)
+        XCTAssertNotNil(legacy.tree)
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
+    }
+
+    func testSnowmanStylesAndLegacyState() throws {
+        XCTAssertEqual(SnowmanStyle.allCases.map(\.title), ["Plain", "Top Hat", "Beanie"])
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        for (style, token) in [(SnowmanStyle.plain, "plain"), (.topHat, "top_hat"), (.beanie, "beanie")] {
+            let line = Wire.line(.setSnowmanStyle(style))
+            XCTAssertEqual(try json(line), ["type": "set_snowman_style", "style": token])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setSnowmanStyle(style))
+            fields["snowman_style"] = token
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            let state = try Wire.decoder().decode(AgentState.self, from: data)
+            XCTAssertEqual(state.snowmanStyle, style)
+            XCTAssertEqual(try json(Wire.encoder().encode(Message.state(state))), try json(data))
+        }
+        fields.removeValue(forKey: "snowman_style")
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        guard case .state(let legacy) = try Wire.decoder().decode(Message.self, from: data) else {
+            return XCTFail("expected a legacy v3 state")
+        }
+        XCTAssertNil(legacy.snowmanStyle)
+        XCTAssertEqual(legacy.objectLayer, .behind)
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
     }
 
     func testHesperCommandAndLegacyState() throws {

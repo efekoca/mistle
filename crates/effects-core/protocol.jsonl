@@ -9,6 +9,10 @@
 {"type":"set_keep_windows_clean","on":false}
 {"type":"set_tree","tree":{"enabled":true,"snow":true,"star":true,"lights":"warm","ornaments":[1,0,7,0,0,0,0,0,0,0,0,0,3]}}
 {"type":"set_tree_size","percent":120}
+{"type":"set_object_layer","layer":"moving"}
+{"type":"set_snowman_style","style":"beanie"}
+{"type":"set_flake_mode","mode":"rich"}
+{"type":"set_flake_size","size":"medium"}
 {"type":"reset_tree_positions"}
 {"type":"run_snowplow"}
 {"type":"invite_hesper"}
@@ -23,5 +27,5 @@
 {"type":"preview","density":"Very heavy","wind":"Blizzard"}
 {"type":"preview","wind":"Calm"}
 {"type":"end_preview"}
-{"type":"state","version":3,"densities":["Very light","Light","Moderate","Heavy","Very heavy"],"winds":["Calm","Breeze","Windy","Blizzard"],"frame_rates":[15,20,30,60],"density":"Light","wind":"Breeze","fps":30,"paused":false,"status":"Snowing","dock_support":"estimated","keep_windows_clean":false,"tree":{"enabled":false,"snow":true,"star":true,"lights":"warm","ornaments":[1,7,0,2,5,6,9,4,1,0,3,12,10]},"tree_size":100,"snowplow_auto":false,"snowplow_running":false,"snowplow_available":true,"hesper_running":false,"hesper_available":true,"screens":[{"key":"610-a050-0","name":"Built-in Retina Display","on":true},{"key":"4c2d-7193-4b0e1a2f","name":"LG UltraFine","on":false}],"previewing":false,"wallpaper":false,"wallpaper_available":true,"wallpaper_scenes":["alpine-village","pine-valley","aurora-fjord","lantern-bridge"],"wallpaper_scene":"aurora-fjord","wallpaper_motion":true,"wallpaper_motion_level":"natural","wallpaper_motion_details":false,"wallpaper_motion_scenes":["alpine-village","pine-valley","aurora-fjord","lantern-bridge"],"launch_at_login":false,"launch_at_login_available":true,"launch_at_login_requires_approval":true,"power_saving":false}
+{"type":"state","version":3,"densities":["Very light","Light","Moderate","Heavy","Very heavy"],"winds":["Calm","Breeze","Windy","Blizzard"],"frame_rates":[15,20,30,60],"density":"Light","wind":"Breeze","fps":30,"paused":false,"status":"Snowing","dock_support":"estimated","keep_windows_clean":false,"tree":{"enabled":false,"snow":true,"star":true,"lights":"warm","ornaments":[1,7,0,2,5,6,9,4,1,0,3,12,10]},"tree_size":100,"object_layer":"behind","snowman_style":"top_hat","flake_mode":"subtle","flake_size":"small","snowplow_auto":false,"snowplow_running":false,"snowplow_available":true,"hesper_running":false,"hesper_available":true,"screens":[{"key":"610-a050-0","name":"Built-in Retina Display","on":true},{"key":"4c2d-7193-4b0e1a2f","name":"LG UltraFine","on":false}],"previewing":false,"wallpaper":false,"wallpaper_available":true,"wallpaper_scenes":["alpine-village","pine-valley","aurora-fjord","lantern-bridge"],"wallpaper_scene":"aurora-fjord","wallpaper_motion":true,"wallpaper_motion_level":"natural","wallpaper_motion_details":false,"wallpaper_motion_scenes":["alpine-village","pine-valley","aurora-fjord","lantern-bridge"],"launch_at_login":false,"launch_at_login_available":true,"launch_at_login_requires_approval":true,"power_saving":false}
 {"type":"error","message":"unknown density 'Torrential'"}

@@ -33,6 +33,25 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertEqual(SettingsTab.objects.resolved(in: SettingsTab.available(in: state)), .snow)
     }
 
+    func testWindowLayerAloneMakesObjectsAvailable() {
+        var state = PictureTests.state
+        state.paused = true
+        for layer in ObjectLayer.allCases {
+            state.objectLayer = layer
+            XCTAssertEqual(SettingsTab.available(in: state), SettingsTab.allCases)
+        }
+        state.objectLayer = nil
+        XCTAssertEqual(SettingsTab.objects.resolved(in: SettingsTab.available(in: state)), .snow)
+    }
+
+    func testSnowmanStyleAloneMakesObjectsAvailable() {
+        var state = PictureTests.state
+        state.snowmanStyle = .plain
+        XCTAssertEqual(SettingsTab.available(in: state), SettingsTab.allCases)
+        state.snowmanStyle = nil
+        XCTAssertEqual(SettingsTab.objects.resolved(in: SettingsTab.available(in: state)), .snow)
+    }
+
     func testVisitorAndSnowplowTransitions() throws {
         var state = PictureTests.state
         state.snowplowAuto = true
@@ -96,35 +115,160 @@ final class SettingsTabsTests: XCTestCase {
         state.snowplowAvailable = true
         state.hesperRunning = false
         state.hesperAvailable = true
+        try render(.objects, state: state, height: 640, name: "objects_legacy")
+        state.objectLayer = .behind
+        state.snowmanStyle = .topHat
+        state.flakeMode = .subtle
+        state.flakeSize = .small
         for tab in SettingsTab.allCases {
             try render(tab, state: state, height: 420, name: tab.rawValue.lowercased())
         }
+        try render(.snow, state: state, width: 340, height: 420, name: "snow_narrow")
+        state.flakeMode = .natural
+        state.flakeSize = .medium
+        try render(.snow, state: state, width: 340, height: 420, name: "snow_natural")
         try render(.objects, state: state, height: 640, name: "objects_ready")
+        state.objectLayer = .moving
+        try render(.objects, state: state, height: 640, name: "objects_moving")
+        state.objectLayer = .front
         state.hesperRunning = true
-        try render(.objects, state: state, height: 640, name: "objects_visiting")
+        try render(.objects, state: state, height: 800, name: "objects_visiting")
+        state.flakeMode = .rich
+        state.paused = true
+        state.status = "Paused"
+        try render(.snow, state: state, height: 420, name: "snow_paused")
     }
 
-    private func render(_ tab: SettingsTab, state: AgentState, height: CGFloat, name: String) throws {
+    func testFlakePickersWhilePaused() throws {
+        _ = NSApplication.shared
+        var state = PictureTests.state
+        state.paused = true
+        state.status = "Paused"
+        let modes = ["Natural", "Subtle", "Rich"]
+        let sizes = ["Small", "Medium"]
+        var sent: [Command] = []
+        func snow(_ width: CGFloat = 460) -> NSView {
+            host(.snow, state: state, width: width, height: 420, scheme: .light) { sent.append($0) }
+        }
+
+        let legacy = snow()
+        XCTAssertNil(picker(modes, in: legacy))
+        XCTAssertNil(picker(sizes, in: legacy))
+        state.flakeMode = .subtle
+        let modeOnly = snow()
+        XCTAssertNotNil(picker(modes, in: modeOnly))
+        XCTAssertNil(picker(sizes, in: modeOnly))
+
+        state.flakeSize = .medium
+        state.flakeMode = nil
+        XCTAssertNil(picker(sizes, in: snow()))
+        for (index, mode) in FlakeMode.allCases.enumerated() {
+            state.flakeMode = mode
+            let view = snow(340)
+            let style = try XCTUnwrap(picker(modes, in: view))
+            let size = try XCTUnwrap(picker(sizes, in: view))
+            for (control, titles) in [(style, modes), (size, sizes)] {
+                let frame = control.convert(control.bounds, to: view)
+                XCTAssertTrue(view.bounds.contains(frame))
+                XCTAssertGreaterThanOrEqual(frame.width, floor(control.intrinsicContentSize.width))
+                let segments = try XCTUnwrap(control.cell?.accessibilityChildren() as? [any NSAccessibilityProtocol])
+                XCTAssertEqual(segments.compactMap { $0.accessibilityLabel() }, titles)
+            }
+            XCTAssertTrue(style.isEnabled)
+            XCTAssertEqual(style.selectedSegment, index)
+            XCTAssertEqual(size.isEnabled, mode != .natural)
+            XCTAssertEqual(size.selectedSegment, 1)
+            XCTAssertTrue(style.sendAction(style.action, to: style.target))
+            size.sendAction(size.action, to: size.target)
+            XCTAssertTrue(sent.isEmpty)
+            let next = (index + 1) % modes.count
+            style.selectedSegment = next
+            XCTAssertTrue(style.sendAction(style.action, to: style.target))
+            XCTAssertEqual(sent, [.setFlakeMode(FlakeMode.allCases[next])])
+            sent.removeAll()
+            size.selectedSegment = 0
+            size.sendAction(size.action, to: size.target)
+            XCTAssertEqual(sent, mode == .natural ? [] : [.setFlakeSize(.small)])
+            sent.removeAll()
+        }
+    }
+
+    func testSnowmanPickerAtCompactWidths() throws {
+        _ = NSApplication.shared
+        var state = PictureTests.state
+        state.objectLayer = .moving
+        state.tree = TreeDesign()
+        let titles = SnowmanStyle.allCases.map(\.title)
+        for (width, scheme) in [(CGFloat(340), ColorScheme.dark), (460, .light)] {
+            state.snowmanStyle = nil
+            let legacy = host(.objects, state: state, width: width, height: 420, scheme: scheme)
+            XCTAssertNil(picker(titles, in: legacy))
+            XCTAssertNotNil(picker(ObjectLayer.allCases.map(\.title), in: legacy))
+            for (index, style) in SnowmanStyle.allCases.enumerated() {
+                state.snowmanStyle = style
+                var sent: [Command] = []
+                let view = host(.objects, state: state, width: width, height: 420, scheme: scheme) { sent.append($0) }
+                let layer = try XCTUnwrap(picker(ObjectLayer.allCases.map(\.title), in: view))
+                let snowman = try XCTUnwrap(picker(titles, in: view))
+                XCTAssertEqual(snowman.selectedSegment, index)
+                XCTAssertEqual(snowman.controlSize, .small)
+                let frame = snowman.convert(snowman.bounds, to: view)
+                XCTAssertTrue(view.bounds.contains(frame))
+                XCTAssertGreaterThanOrEqual(frame.width, snowman.intrinsicContentSize.width)
+                XCTAssertGreaterThan(frame.minY, layer.convert(layer.bounds, to: view).maxY)
+                XCTAssertTrue(snowman.sendAction(snowman.action, to: snowman.target))
+                XCTAssertTrue(sent.isEmpty)
+                let next = (index + 1) % titles.count
+                snowman.selectedSegment = next
+                XCTAssertTrue(snowman.sendAction(snowman.action, to: snowman.target))
+                XCTAssertEqual(sent, [.setSnowmanStyle(SnowmanStyle.allCases[next])])
+            }
+        }
+    }
+
+    private func host(_ tab: SettingsTab, state: AgentState, width: CGFloat, height: CGFloat, scheme: ColorScheme,
+                      send: @escaping (Command) -> Void = { _ in XCTFail("Rendering sent a command") }) -> NSView {
+        let view = SettingsTabs(
+            state: state, problem: tab == .general ? "Could not save settings." : nil,
+            selection: .constant(tab), send: send, openTour: { XCTFail("Rendering opened the tour") }
+        )
+        .frame(width: width, height: height)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.colorScheme, scheme)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(host.bounds.size, CGSize(width: width, height: height))
+        return host
+    }
+
+    private func render(_ tab: SettingsTab, state: AgentState, width: CGFloat = 460, height: CGFloat, name: String) throws {
         try FileManager.default.createDirectory(at: PictureTests.stills, withIntermediateDirectories: true)
         for scheme in [ColorScheme.light, .dark] {
-            let view = SettingsTabs(
-                state: state, problem: tab == .general ? "Could not save settings." : nil,
-                selection: .constant(tab), send: { _ in XCTFail("Rendering sent a command") },
-                openTour: { XCTFail("Rendering opened the tour") }
-            )
-            .frame(width: 460, height: height)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .environment(\.colorScheme, scheme)
-            let host = NSHostingView(rootView: view)
-            host.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-            host.frame = CGRect(origin: .zero, size: host.fittingSize)
-            host.layoutSubtreeIfNeeded()
-            XCTAssertEqual(host.bounds.size, CGSize(width: 460, height: height))
+            let host = host(tab, state: state, width: width, height: height, scheme: scheme)
+            let expected = tab == .objects ? state.objectLayer : nil
+            let layer = picker(ObjectLayer.allCases.map(\.title), in: host)
+            XCTAssertEqual(layer?.selectedSegment, expected.flatMap { ObjectLayer.allCases.firstIndex(of: $0) })
+            let style = tab == .objects ? state.snowmanStyle : nil
+            let snowman = picker(SnowmanStyle.allCases.map(\.title), in: host)
+            XCTAssertEqual(snowman?.selectedSegment, style.flatMap { SnowmanStyle.allCases.firstIndex(of: $0) })
             let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: rep)
             let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
             let file = "home_tabs_\(name)_\(scheme == .light ? "light" : "dark").png"
             try png.write(to: PictureTests.stills.appendingPathComponent(file))
         }
+    }
+
+    private func picker(_ titles: [String], in view: NSView) -> NSSegmentedControl? {
+        if let picker = view as? NSSegmentedControl,
+           (0..<picker.segmentCount).compactMap({ picker.label(forSegment: $0) }) == titles {
+            return picker
+        }
+        for child in view.subviews {
+            if let picker = picker(titles, in: child) { return picker }
+        }
+        return nil
     }
 }

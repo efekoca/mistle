@@ -38,16 +38,13 @@ pub(crate) fn panel(mtm: MainThreadMarker, frame: CGRect, layer: &CALayer) -> Re
     // Layer-hosting view: assign the layer before enabling wantsLayer.
     view.setLayer(Some(layer));
     view.setWantsLayer(true);
-    panel.orderFrontRegardless();
     panel
 }
 
-/// An empty panel just above the desktop icons. A full-screen Space occludes it; a maximised window
-/// does not, because the menu bar and Dock leave parts of it visible.
+/// Keep a transparent marker ordered on desktop Spaces even when snow is stopped. Unlike
+/// occlusion, Space membership stays false in the gap between two full-screen windows.
 pub(crate) fn sentinel(mtm: MainThreadMarker, frame: CGRect) -> Retained<NSPanel> {
     let panel = bare(mtm, frame, CGWindowLevelKey::DesktopIconWindowLevelKey, 1);
-    // Only this empty probe needs to follow the full-screen window to observe its occlusion.
-    panel.setCollectionBehavior(SPACES | NSWindowCollectionBehavior::FullScreenAuxiliary);
     panel.orderFrontRegardless();
     panel
 }
@@ -72,8 +69,8 @@ pub(crate) fn bare(
     panel.setHasShadow(false);
     panel.setBackgroundColor(Some(&NSColor::clearColor()));
     panel.setLevel((CGWindowLevelForKey(level) + offset) as isize);
-    // Let the compositor exclude the overlay and hit targets during the Space transition,
-    // before the window list and the occlusion notification have caught up.
+    // The marker must have the same Space eligibility as the content it represents.
+    // A FullScreenAuxiliary marker would remain on the active Space during both apps.
     panel.setCollectionBehavior(SPACES | NSWindowCollectionBehavior::FullScreenNone);
     panel
 }

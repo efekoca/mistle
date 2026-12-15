@@ -56,10 +56,11 @@ fn plow_snow_fs(in: PlowSnowOut) -> @location(0) vec4f {
     let density = mix(d, max(d, above), contact);
     let width = clamp(1.1 * fwidth(density), 0.025, 0.40);
     let coverage = saturate(0.5 + (density - 0.245) / width);
-    if coverage <= 0.0 || in.world.x < surf.x0 || in.world.x >= surf.x0 + surf.width
-        || up < 0.0 || hidden(in.world, params.rects) {
+    if coverage <= 0.0 || in.world.x < surf.x0 || in.world.x >= surf.x0 + surf.width || up < 0.0 {
         return vec4f(0.0);
     }
+    let shown = object_visibility(in.world, true);
+    if shown <= 0.0 { return vec4f(0.0); }
 
     // Orient a softly rounded face from the outward density gradient.
     // A wider pair of skylight samples cools folds under the crest.
@@ -83,13 +84,10 @@ fn plow_snow_fs(in: PlowSnowOut) -> @location(0) vec4f {
         + 0.06 * foot + 0.22 * steel - 0.14 * frost);
     let color = mix(vec3f(1.0), vec3f(0.60, 0.75, 0.93), cool * (1.0 - 0.36 * foot));
 
-    let r = params.fade_rect;
-    let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
-    let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
     // A newly gathered bank should never appear ahead of a still invisible blade.
-    let entering = smoothstep(0.0, BLADE_FADE, params.plow.y - surf.x0);
+    let entering = select(smoothstep(0.0, BLADE_FADE, params.plow.y - surf.x0), 1.0, (params.plow_flags & 8u) != 0u);
     let clip = vec2f(surf.x0, surf.x0 + surf.width);
-    let edge = select(1.0, dock_edge(in.world.x, clip, 12.0), slot == DOCK);
+    let edge = plow_edge(in.world.x, clip, 12.0);
     let a = 0.97 * coverage * shown * entering * edge;
     return vec4f(encode(color) * a, a);
 }

@@ -38,14 +38,15 @@ fn sole_height(slot: u32, x: f32) -> f32 {
     let h = sum / weight;
     if slot == DOCK {
         // The visible bed in snow_fs thins and curves down at both ends.
-        let d = min(x - surf.x0, surf.x0 + surf.width - x);
-        if d <= STEEP {
+        let u = x - surf.x0;
+        let d = min(u, surf.width - u);
+        let curve = params.dock_corner;
+        if d <= curve.y {
             return 0.0;
         }
-        if d < CORNER {
-            let r = CORNER - d;
-            let drop = CORNER - sqrt(CORNER * CORNER - r * r);
-            return max(0.0, h * smoothstep(STEEP, CORNER, d) - drop);
+        if d < curve.x {
+            let profile = corner_profile(d, curve);
+            return max(0.0, h * profile.y - profile.x);
         }
     }
     return h;
@@ -74,15 +75,16 @@ fn visitor_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) ->
 fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
     // One screen pixel in atlas texels, independent of joint rotation.
     let pixel = 3.0 * length(dpdx(in.atlas));
-    if in.opacity <= 0.0 || in.world.x < in.clip.x || in.world.x >= in.clip.y || hidden(in.world, params.rects) {
+    if in.opacity <= 0.0 || in.world.x < in.clip.x || in.world.x >= in.clip.y || object_visibility(in.world, true) == 0.0 {
         return vec4f(0.0);
     }
-    let r = params.fade_rect;
-    let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
-    let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
     var edge = 1.0;
-    if in.feather > 0.0 {
+    if in.feather < 0.0 {
+        let cut = gate_cut(in.world.y - params.surface[DOCK].y);
+        let d = min(in.world.x - in.clip.x, in.clip.y - in.world.x);
+        edge = saturate(0.5 + (d - cut) * (3.0 / VISITOR_SCALE) / pixel);
+    } else if in.feather > 0.0 {
         edge = dock_edge(in.world.x, in.clip, in.feather);
     }
-    return tree_sample(in.atlas, pixel) * (shown * in.opacity * edge);
+    return tree_sample(in.atlas, pixel) * (in.opacity * edge);
 }

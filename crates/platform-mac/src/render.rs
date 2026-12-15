@@ -13,8 +13,8 @@ use dispatch2::DispatchQueue;
 
 use effects_core::objects::{Desk, PlacementError};
 use effects_core::screens::{Slot, Snapshot};
-use effects_core::visit::Visit;
-use effects_core::{DENSITIES, Rect, WINDS};
+use effects_core::visit::{Greeting, Visit};
+use effects_core::{DENSITIES, FlakeMode, FlakeSize, ObjectLayer, Rect, WINDS, Window};
 use effects_render::Snow;
 use effects_render::piles::Ledger;
 use objc2::rc::Retained;
@@ -27,6 +27,7 @@ use objc2_metal::MTLCommandQueue;
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange};
 
 use crate::control::{CLEAN, DENSITY, WIND};
+use crate::hit::Area;
 use crate::overlay::Target;
 use crate::snow::{Buffer, Scene};
 use crate::stats::{CHECK_SURFACE, COUNTERS, SURFACE_CHECK, name_thread};
@@ -47,7 +48,7 @@ pub(crate) struct ScreenRender {
     pub screen: Cell<usize>,
     pub key: String,
     /// The hit region under the pointer as last told to the main thread, and when.
-    pub hover: Cell<Option<(Rect, f64)>>,
+    pub hover: Cell<Option<(Area, f64)>>,
     /// Indices into `DENSITIES` and `WINDS` that `snow` uses.
     pub density: Cell<usize>,
     pub wind: Cell<usize>,
@@ -156,7 +157,7 @@ impl Ticker {
             for &id in minimised.iter() {
                 snow.spill(id);
             }
-            snow.set_dock(dock);
+            crate::dock::set_snow_dock(&mut snow, dock);
             let now = CACurrentMediaTime();
             let size = snow.params().screen.map(f64::from);
             let dt = f64::from(snow.params().dt);
@@ -167,8 +168,9 @@ impl Ticker {
                 // clock on every display until the visit has finished.
                 s.plow.borrow_mut().hold(automatic, reduce);
                 let mut visit = s.visit.borrow_mut();
-                if visit.running() && !advance_visit(&s.scene, &mut snow, &mut visit, dock, reduce)
-                {
+                if !visit.running() {
+                    s.scene.transition(&snow, None);
+                } else if !advance_visit(&s.scene, &mut snow, &mut visit, dock, reduce) {
                     drop(visit);
                     update_event_status();
                 }
@@ -183,13 +185,13 @@ impl Ticker {
                 apply_plow(&s.scene, &mut snow, pass);
             }
             let (holding, under, settled, tree, base, tree_scale) =
-                crate::hit::desk(&s.key, size, |desk, tree| {
+                crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
+                    desk.set_reduce_motion(reduce);
                     desk.gain(effects_render::scooped_area(s.scene.scooped()));
-                    let settled = desk.step_on_desktop(dt, dock, windows);
-                    let scoop = desk.take_scoop();
-                    snow.set_objects(desk.balls(), scoop);
-                    snow.set_dock_scoop(desk.take_dock_scoop());
-                    let under = pointer.and_then(|at| hit_region(desk, at, windows, dock));
+                    let settled = desk.step_on_desktop(dt, dock, object_windows(layer, windows));
+                    submit_objects(&mut snow, desk, layer);
+                    s.scene.set_snowmen(desk.snowman_heads(), style);
+                    let under = pointer.and_then(|at| object_area(desk, at, windows, dock, layer));
                     (
                         desk.holding(),
                         under,
@@ -206,12 +208,15 @@ impl Ticker {
                 Some(at) => snow.set_pointer(now, at),
                 None => {}
             }
-            tell_hover(s, under, frame, now);
             if settled {
                 DispatchQueue::main().exec_async(crate::hit::save);
             }
             snow.track(trail.make_contiguous());
             snow.step(windows, held);
+            let under = under.filter(|area| {
+                area.front || !pointer.is_some_and(|at| faded_at(snow.params(), at))
+            });
+            tell_hover(s, under, frame, now);
             let copies = Ledger::copies(&incoming, &snow);
             if !s
                 .scene
@@ -268,34 +273,75 @@ pub(crate) fn set_ambient(gate: Arc<AtomicBool>, frame: Option<crate::ambient::F
     });
 }
 
-fn hit_region(
+fn object_windows(layer: ObjectLayer, windows: &[Window]) -> &[Window] {
+    if layer == ObjectLayer::Front {
+        &[]
+    } else {
+        windows
+    }
+}
+
+fn submit_objects(snow: &mut Snow, desk: &mut Desk, layer: ObjectLayer) {
+    let (balls, tree) = match layer {
+        ObjectLayer::Behind => (0, false),
+        ObjectLayer::Moving => (desk.foreground_balls(), desk.dragging_tree()),
+        ObjectLayer::Front => (u32::MAX, true),
+    };
+    let radii = desk.scoop_radii();
+    let floor = desk.take_scoop();
+    let dock = desk.take_dock_scoop();
+    snow.set_objects(desk.balls(), floor);
+    snow.set_dock_scoop(dock);
+    snow.set_foreground(balls, tree);
+    if layer == ObjectLayer::Behind {
+        snow.set_scoop_radii(radii);
+    }
+}
+
+fn faded_at(p: &effects_render::Params, [x, y]: [f64; 2]) -> bool {
+    let [left, top, w, h] = p.fade_rect;
+    p.fade >= 1. && (left..=left + w).contains(&(x as f32)) && (top..=top + h).contains(&(y as f32))
+}
+
+fn object_area(
     desk: &Desk,
     at: [f64; 2],
-    windows: &[effects_core::Window],
+    windows: &[Window],
     dock: Option<Rect>,
-) -> Option<Rect> {
-    if desk.holding() {
+    layer: ObjectLayer,
+) -> Option<Area> {
+    let front = layer == ObjectLayer::Front;
+    if desk.holding() || dock.is_some_and(|r| r.contains(at)) {
         return None;
     }
     // Keep this in front-to-back order, the reverse of the drawing pass.
-    let area = desk
-        .ball_at(at)
-        .map(|b| {
-            Rect::new(
-                b.x - b.r - 2.0,
-                b.y - b.r - 2.0,
-                2.0 * b.r + 4.0,
-                2.0 * b.r + 4.0,
-            )
-        })
-        .or_else(|| desk.tree_hit(at))?;
-    if windows.iter().any(|w| w.frame.contains(at)) || dock.is_some_and(|r| r.contains(at)) {
+    let rect = if let Some(b) = desk.ball_at(at) {
+        let [rx, ry] = b.axes();
+        let y = b.center_y();
+        let (w, h) = if front {
+            // Inscribe the hit panel in the ellipse with room for the uneven rim.
+            let (rx, ry) = (rx * 0.955, ry * 0.955);
+            let dx = (at[0] - b.x) / rx;
+            let dy = (at[1] - y) / ry;
+            let spare = (1. - dx * dx - dy * dy) * 0.5;
+            if spare <= 0. {
+                return None;
+            }
+            (rx * (dx * dx + spare).sqrt(), ry * (dy * dy + spare).sqrt())
+        } else {
+            (rx + 2., ry + 2.)
+        };
+        Rect::new(b.x - w, y - h, 2. * w, 2. * h)
+    } else {
+        desk.tree_hit(at)?
+    };
+    if !front && windows.iter().any(|w| w.frame.contains(at)) {
         return None;
     }
-    Some(area)
+    Some(Area { rect, front })
 }
 
-fn tell_hover(s: &ScreenRender, area: Option<Rect>, screen: Rect, now: f64) {
+fn tell_hover(s: &ScreenRender, area: Option<Area>, screen: Rect, now: f64) {
     if hover_due(s.hover.get(), area, now) {
         s.hover.set(area.map(|b| (b, now)));
         let key = s.key.clone();
@@ -310,7 +356,7 @@ fn tell_hover(s: &ScreenRender, area: Option<Rect>, screen: Rect, now: f64) {
 
 /// When the object under the pointer changes, and again every second while there is one: a screen
 /// stopped in between hid the panel.
-fn hover_due(last: Option<(Rect, f64)>, area: Option<Rect>, now: f64) -> bool {
+fn hover_due(last: Option<(Area, f64)>, area: Option<Area>, now: f64) -> bool {
     match (last, area) {
         (None, None) => false,
         (Some((was, at)), Some(area)) => was != area || now - at > 1.0,
@@ -342,6 +388,16 @@ pub(crate) fn frame_rate(fps: f32) -> CAFrameRateRange {
     }
 }
 
+pub(crate) fn set_flakes(mode: FlakeMode, size: FlakeSize) {
+    on_render_thread(move || {
+        LINKS.with_borrow(|links| {
+            for (_, ticker) in links {
+                ticker.ivars().snow.borrow_mut().set_flakes(mode, size);
+            }
+        });
+    });
+}
+
 pub(crate) fn set_fps(fps: f32) {
     on_render_thread(move || {
         LINKS.with_borrow(|links| {
@@ -357,10 +413,9 @@ pub(crate) fn set_fps(fps: f32) {
 
 /// Always clear both paths on the first frame without a vehicle.
 fn apply_plow(scene: &Scene, snow: &mut Snow, pass: Option<effects_core::plow::Frame>) {
+    scene.transition(snow, pass.and_then(|f| f.stage));
     scene.set_plow(pass.map(|f| f.pose));
-    let on_dock = pass.is_some_and(|f| f.on_dock);
-    snow.set_plow(pass.and_then(|f| f.sweep), on_dock);
-    snow.set_tire(pass.and_then(|f| f.tire), on_dock);
+    snow.set_plow_frame(pass.as_ref());
 }
 
 fn advance_visit(
@@ -373,20 +428,24 @@ fn advance_visit(
     let p = snow.params();
     let frame = visit.step(p.dt.into(), p.screen.map(f64::from), dock, reduced);
     snow.set_visit(frame.as_ref());
+    scene.transition(snow, visit.stage());
     if let Some(frame) = frame {
         scene.set_visitor(Some(frame.pose), frame.anchor, frame.clip);
-        scene.set_visitor_opacity(frame.opacity());
-        true
+        if visit.stage().is_none() {
+            scene.set_visitor_opacity(frame.opacity());
+        }
     } else {
         scene.set_visitor(None, [0.; 2], [0.; 2]);
-        false
     }
+    visit.running()
 }
 
 #[cfg(test)]
 mod plow_exit;
 #[cfg(test)]
 mod plow_pass;
+#[cfg(test)]
+mod snowman_pass;
 #[cfg(test)]
 mod tire_tests;
 #[cfg(test)]
@@ -440,6 +499,7 @@ impl ScreenRender {
         self.visit.borrow_mut().cancel();
         let mut snow = self.snow.borrow_mut();
         apply_plow(&self.scene, &mut snow, None);
+        self.scene.clear_transition();
         snow.set_visit(None);
         self.scene.set_visitor(None, [0.; 2], [0.; 2]);
     }
@@ -482,6 +542,7 @@ fn try_start_event<'a>(
     }
     let mut eligible = false;
     let mut started = false;
+    let mut fallback = None;
     for s in screens {
         if !crate::pause::can_start_event(&s.paused, &s.pausing) {
             continue;
@@ -491,11 +552,15 @@ fn try_start_event<'a>(
         let dock = *s.dock.lock().unwrap();
         match request {
             Event::Hesper => {
-                let mut visit = s.visit.borrow_mut();
+                let mut visit = Visit::default();
                 let (windows, _) = s.windows.lock().unwrap().on(&s.frame.get());
-                visit.start(size, dock, &windows);
-                if visit.running() {
-                    return Ok(());
+                match visit.start(size, dock, &windows) {
+                    Greeting::Clear => {
+                        s.visit.replace(visit);
+                        return Ok(());
+                    }
+                    Greeting::OverWindow if fallback.is_none() => fallback = Some((s, visit)),
+                    _ => {}
                 }
             }
             Event::Plow => {
@@ -506,14 +571,18 @@ fn try_start_event<'a>(
             Event::Idle => return Ok(()),
         }
     }
+    if let Some((s, visit)) = fallback
+        && crate::pause::can_start_event(&s.paused, &s.pausing)
+    {
+        s.visit.replace(visit);
+        return Ok(());
+    }
     if started {
         Ok(())
     } else if !eligible {
         Err("Wait for snow to resume on a display, then try again.")
     } else if request == Event::Hesper {
-        Err(
-            "Make a little room above the Dock or along the bottom of the screen, then invite Hesper again.",
-        )
+        Err("Hesper needs a little more space on the Dock or along the bottom of the screen.")
     } else {
         Err("The snowplow needs a wider stretch of snow.")
     }
@@ -548,8 +617,13 @@ pub(crate) fn add_snowball(key: String, x: f64) {
             let frame = s.frame.get();
             let (windows, _) = s.windows.lock().unwrap().on(&frame);
             let dock = *s.dock.lock().unwrap();
-            crate::hit::desk(&key, [frame.width, frame.height], |desk, _| {
-                desk.make_snowball(x, dock, &windows, REDUCE_MOTION.load(Relaxed))
+            crate::hit::desk(&key, [frame.width, frame.height], |desk, _, layer, _| {
+                desk.make_snowball(
+                    x,
+                    dock,
+                    object_windows(layer, &windows),
+                    REDUCE_MOTION.load(Relaxed),
+                )
             })
             .map_err(|error| match error {
                 PlacementError::Full => "This display has reached its snowball limit.",
@@ -628,6 +702,74 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>) {
 mod tests {
     use super::*;
 
+    fn hit_region(
+        desk: &Desk,
+        at: [f64; 2],
+        windows: &[Window],
+        dock: Option<Rect>,
+    ) -> Option<Rect> {
+        object_area(desk, at, windows, dock, ObjectLayer::default()).map(|a| a.rect)
+    }
+
+    #[test]
+    fn only_front_objects_can_take_a_click_over_an_app_and_never_over_the_dock() {
+        let mut desk = Desk::new(800., 500., &[]);
+        let cover = Rect::new(0., 0., 800., 500.);
+        let windows = [Window {
+            id: 1,
+            frame: cover,
+            seen: 0.,
+        }];
+        let mut snow = Snow::new(800., 500., DENSITIES[0].1, 30.);
+        desk.set_tree(true, true);
+        desk.step_on_desktop(1. / 30., None, &[]);
+        let [x, y] = desk.tree_base().unwrap();
+        let trunk = [x, y - 9.];
+        for layer in [ObjectLayer::Behind, ObjectLayer::Moving, ObjectLayer::Front] {
+            let area = object_area(&desk, trunk, &windows, None, layer);
+            assert_eq!(area.is_some_and(|a| a.front), layer == ObjectLayer::Front);
+            assert!(object_area(&desk, trunk, &[], Some(cover), layer).is_none());
+            assert!(desk.grab(trunk, 0.));
+            submit_objects(&mut snow, &mut desk, layer);
+            assert_eq!(
+                snow.params().foreground_tree != 0,
+                layer != ObjectLayer::Behind
+            );
+            desk.release(0.1);
+            submit_objects(&mut snow, &mut desk, layer);
+            assert_eq!(
+                snow.params().foreground_tree != 0,
+                layer == ObjectLayer::Front
+            );
+        }
+
+        for layer in [ObjectLayer::Behind, ObjectLayer::Moving, ObjectLayer::Front] {
+            let result = desk.make_snowball(400., None, object_windows(layer, &windows), true);
+            assert_eq!(result.is_ok(), layer == ObjectLayer::Front);
+        }
+        let ball = desk.balls().next().unwrap();
+        for at in [[400., 492.], [407., 490.], [399., 485.]] {
+            assert!(hit_region(&desk, at, &windows, None).is_none());
+            let area = object_area(&desk, at, &windows, None, ObjectLayer::Front).unwrap();
+            assert!(area.front && area.rect.contains(at));
+            assert!(area.rect.width.hypot(area.rect.height) <= 2. * ball.r + 1e-8);
+            assert!(object_area(&desk, at, &[], Some(cover), ObjectLayer::Front).is_none());
+        }
+        assert!(object_area(&desk, [406., 498.], &windows, None, ObjectLayer::Front).is_none());
+    }
+
+    #[test]
+    fn a_fully_faded_patch_cannot_be_grabbed_behind_a_moving_window() {
+        let mut snow = Snow::new(800., 500., DENSITIES[0].1, 30.);
+        let mut p = *snow.step(&[], &[]);
+        p.fade_rect = [100., 300., 200., 100.];
+        p.fade = 1.;
+        assert!(faded_at(&p, [150., 345.]));
+        assert!(!faded_at(&p, [90., 345.]));
+        p.fade = 0.5;
+        assert!(!faded_at(&p, [150., 345.]));
+    }
+
     #[test]
     fn a_resized_tree_can_be_picked_up_after_a_free_drop_and_clears_the_menu_bar() {
         let mut desk = Desk::new(1512., 982., &[]);
@@ -696,8 +838,22 @@ mod tests {
 
     #[test]
     fn hover_is_told_on_change_and_every_second_while_on_a_ball() {
-        let ball = Rect::new(10.0, 10.0, 20.0, 20.0);
-        let moved = Rect::new(11.0, 10.0, 20.0, 20.0);
+        let ball = Area {
+            rect: Rect::new(10.0, 10.0, 20.0, 20.0),
+            front: false,
+        };
+        let moved = Area {
+            rect: Rect::new(11.0, 10.0, 20.0, 20.0),
+            front: false,
+        };
+        assert!(hover_due(
+            Some((ball, 5.0)),
+            Some(Area {
+                front: true,
+                ..ball
+            }),
+            5.1
+        ));
         assert!(!hover_due(None, None, 5.0));
         assert!(hover_due(None, Some(ball), 5.0));
         assert!(!hover_due(Some((ball, 5.0)), Some(ball), 5.9));

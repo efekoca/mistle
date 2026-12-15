@@ -5,6 +5,7 @@ pub mod objects;
 pub mod plow;
 pub mod power;
 pub mod screens;
+pub mod star_path;
 pub mod tree;
 pub mod visit;
 pub mod visitor;
@@ -62,7 +63,7 @@ pub struct Density {
 
 /// Presets offered in the menu, lightest first.
 pub const DENSITIES: [(&str, Density); 5] = [
-    ("Very light", Density::new(700, 0.005, 0.12)),
+    ("Very light", Density::new(140, 0.0, 0.0)),
     ("Light", Density::new(1500, 0.007, 0.14)),
     ("Moderate", Density::new(3000, 0.010, 0.18)),
     ("Heavy", Density::new(6000, 0.012, 0.20)),
@@ -130,6 +131,94 @@ impl TryFrom<String> for MotionLevel {
             "natural" => Ok(Self::Natural),
             "vivid" => Ok(Self::Vivid),
             _ => Err("unknown wallpaper motion level"),
+        }
+    }
+}
+
+/// When the tree, snowballs and snowmen appear in front of application windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum ObjectLayer {
+    #[default]
+    Behind,
+    Moving,
+    Front,
+}
+
+impl TryFrom<String> for ObjectLayer {
+    type Error = &'static str;
+
+    fn try_from(token: String) -> Result<Self, Self::Error> {
+        match token.as_str() {
+            "behind" => Ok(Self::Behind),
+            "moving" => Ok(Self::Moving),
+            "front" => Ok(Self::Front),
+            _ => Err("unknown object layer"),
+        }
+    }
+}
+
+/// Applied to all two- and three-ball stacks without changing the saved balls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", try_from = "String")]
+pub enum SnowmanStyle {
+    Plain,
+    #[default]
+    TopHat,
+    Beanie,
+}
+
+impl TryFrom<String> for SnowmanStyle {
+    type Error = &'static str;
+
+    fn try_from(token: String) -> Result<Self, Self::Error> {
+        match token.as_str() {
+            "plain" => Ok(Self::Plain),
+            "top_hat" => Ok(Self::TopHat),
+            "beanie" => Ok(Self::Beanie),
+            _ => Err("unknown snowman style"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum FlakeMode {
+    Natural,
+    #[default]
+    Subtle,
+    Rich,
+}
+
+impl TryFrom<String> for FlakeMode {
+    type Error = &'static str;
+
+    fn try_from(token: String) -> Result<Self, Self::Error> {
+        match token.as_str() {
+            "natural" => Ok(Self::Natural),
+            "subtle" => Ok(Self::Subtle),
+            "rich" => Ok(Self::Rich),
+            _ => Err("unknown flake mode"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum FlakeSize {
+    #[default]
+    Small,
+    Medium,
+}
+
+impl TryFrom<String> for FlakeSize {
+    type Error = &'static str;
+
+    fn try_from(token: String) -> Result<Self, Self::Error> {
+        match token.as_str() {
+            "small" => Ok(Self::Small),
+            "medium" => Ok(Self::Medium),
+            _ => Err("unknown flake size"),
         }
     }
 }
@@ -204,6 +293,26 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub tree_size: Option<u16>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub object_layer: Option<ObjectLayer>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub snowman_style: Option<SnowmanStyle>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub flake_mode: Option<FlakeMode>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub flake_size: Option<FlakeSize>,
     /// Only scheduled passes are a preference. A manual pass never survives a restart.
     #[serde(
         deserialize_with = "saved_preference",
@@ -240,6 +349,22 @@ impl Settings {
         self.tree_size
             .filter(|&p| tree::valid_size(p))
             .unwrap_or(100)
+    }
+
+    pub fn object_layer(&self) -> ObjectLayer {
+        self.object_layer.unwrap_or_default()
+    }
+
+    pub fn snowman_style(&self) -> SnowmanStyle {
+        self.snowman_style.unwrap_or_default()
+    }
+
+    pub fn flake_mode(&self) -> FlakeMode {
+        self.flake_mode.unwrap_or_default()
+    }
+
+    pub fn flake_size(&self) -> FlakeSize {
+        self.flake_size.unwrap_or_default()
     }
 
     pub fn wallpaper_motion(&self) -> bool {
@@ -389,6 +514,10 @@ mod tests {
             "paused",
             "dock_support",
             "keep_windows_clean",
+            "object_layer",
+            "snowman_style",
+            "flake_mode",
+            "flake_size",
             "toured",
             "wallpaper_scene",
             "wallpaper_motion",
@@ -435,6 +564,60 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&objects).unwrap(), original);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_or_unknown_object_layer_keeps_other_settings_and_wallpaper_backups() {
+        let mut file = serde_json::json!({
+            "tree_size": 125,
+            "wallpaper_before": [["display", "file:///original.heic"]]
+        });
+        let old: Settings = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(old.object_layer(), ObjectLayer::Behind);
+        let saved = serde_json::to_value(&old).unwrap();
+        assert!(saved.get("object_layer").is_none());
+        for bad in [serde_json::json!("future"), serde_json::json!(42)] {
+            file["object_layer"] = bad;
+            let loaded: Settings = serde_json::from_value(file.clone()).unwrap();
+            assert_eq!(loaded, old);
+        }
+    }
+
+    #[test]
+    fn flake_preferences_fall_back_independently_in_saved_settings() {
+        let mut file = serde_json::json!({
+            "density": "Heavy",
+            "wallpaper": true,
+            "wallpaper_before": [["display", "file:///original.heic"]]
+        });
+        let old: Settings = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(old.flake_mode(), FlakeMode::Subtle);
+        assert_eq!(old.flake_size(), FlakeSize::Small);
+        let saved = serde_json::to_value(&old).unwrap();
+        assert!(saved.get("flake_mode").is_none());
+        assert!(saved.get("flake_size").is_none());
+
+        file["flake_mode"] = "future".into();
+        file["flake_size"] = "medium".into();
+        let loaded: Settings = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(
+            loaded,
+            Settings {
+                flake_size: Some(FlakeSize::Medium),
+                ..old.clone()
+            }
+        );
+
+        file["flake_mode"] = "rich".into();
+        file["flake_size"] = "future".into();
+        let loaded: Settings = serde_json::from_value(file).unwrap();
+        assert_eq!(
+            loaded,
+            Settings {
+                flake_mode: Some(FlakeMode::Rich),
+                ..old
+            }
+        );
     }
 
     #[test]

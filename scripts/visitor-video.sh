@@ -1,8 +1,8 @@
 #!/bin/bash
-# Record the Metal visit offscreen. Use --dock for the full 1512 pt display width.
+# Record the Metal visit offscreen. Use --window to cover the Dock approach with a browser.
 set -euo pipefail
-if [[ $# -gt 1 || ($# -eq 1 && "$1" != --dock) ]]; then
-    echo "Usage: scripts/visitor-video.sh [--dock]" >&2
+if [[ $# -gt 1 || ($# -eq 1 && "$1" != --dock && "$1" != --window) ]]; then
+    echo "Usage: scripts/visitor-video.sh [--dock | --window]" >&2
     exit 1
 fi
 for tool in cargo ffmpeg ffprobe sips; do
@@ -23,10 +23,13 @@ verify() {
 }
 # Stream only the raw pixels through descriptor 3. Keep cargo and the test
 # harness on stderr, avoiding a multi-gigabyte intermediate file on disk.
-if [[ ${1-} == --dock ]]; then
+if [[ $# -eq 1 ]]; then
+    if [[ $1 == --window ]]; then
+        export MISTLE_DOCK_WINDOW=1
+    fi
     swift scripts/visitor-dock.swift assets/art/wallpapers/winter/pine-valley/16x10.heic "$bg"
     MISTLE_DOCK_FRAMES=/dev/fd/3 cargo test --locked -p platform-mac --lib \
-        render::visitor_pass::physics::a_clear_dock_accepts_a_previously_blocked_visit \
+        render::visitor_pass::physics::dock_footprints_and_the_visit_survive_a_window_over_the_lane \
         -- --exact 3>&1 1>&2 |
         ffmpeg -v error -nostdin -loop 1 -framerate 60 -i "$bg" \
             -f rawvideo -pix_fmt bgra -s 3024x432 -r 60 -i pipe:0 -filter_complex "
@@ -35,12 +38,12 @@ if [[ ${1-} == --dock ]]; then
             [all]scale=$convert[wide];
             [source]trim=start_frame=960:end_frame=1800,setpts=PTS-STARTPTS,
                 crop=512:288:1260:52,scale=1024:576:flags=lanczos:$convert[close];
-            [ends]select='lt(n,360)+gte(n,2460)',crop=512:288:'if(lt(n,360),0,iw-ow)':52,
+            [ends]select='lt(n,360)+between(n,2520,2879)',crop=512:288:'if(lt(n,360),0,iw-ow)':0,
                 setpts=N/(60*TB),scale=1024:576:flags=lanczos:$convert[edges]" \
             -map '[wide]' "${encode[@]}" "$out/hesper-dock.mp4" \
             -map '[close]' "${encode[@]}" "$out/hesper-dock-close.mp4" \
             -map '[edges]' "${encode[@]}" "$out/hesper-dock-edges.mp4"
-    verify "$out/hesper-dock.mp4" 2820
+    verify "$out/hesper-dock.mp4" 3120
     verify "$out/hesper-dock-close.mp4" 840
     verify "$out/hesper-dock-edges.mp4" 720
     exit 0

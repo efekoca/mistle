@@ -260,6 +260,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
     let power_scale = f32::from_bits(render::POWER_SCALE.load(Relaxed));
     let density = control::DENSITY.load(Relaxed);
     let wind = control::WIND.load(Relaxed);
+    let settings = control::settings();
     let areas = areas(mtm);
     let mut docks = Vec::new();
     let mut paused = Vec::new();
@@ -282,7 +283,13 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             DENSITIES[density].1,
             fps,
         );
+        // CGWindowBounds gives us a rectangle. Use the standard titled window
+        // radius for this generation of AppKit, once per screen.
+        if objc2::available!(macos = 26.0) {
+            snow.set_window_corner_radius(16.0);
+        }
         snow.set_wind(WINDS[wind].1);
+        snow.set_flakes(settings.flake_mode(), settings.flake_size());
         snow.set_power_scale(power_scale);
         let scene = snow::Scene::new(&rig.device);
         // Measured: about the middle of the refresh interval, clear of the compositor's start.

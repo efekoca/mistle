@@ -11,7 +11,10 @@ use naga::back::msl::sampler::{Filter, InlineSampler};
 fn main() {
     println!("cargo::rerun-if-changed=../../shaders");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    for name in ["Tree", "Plow", "Visitor"] {
+    println!("cargo::rerun-if-changed=../../assets/art/flakes.svg");
+    fs::write(out.join("flakes.rgba"), effects_render::flake_atlas::bake())
+        .expect("write crystal atlas");
+    for name in ["Tree", "Plow", "Visitor", "Snowman"] {
         let stem = name.to_ascii_lowercase();
         let converter = format!("../../scripts/{stem}-pixels.swift");
         let atlas = format!("../../assets/art/{name}.png");
@@ -25,9 +28,21 @@ fn main() {
         assert!(status.success(), "{name} pixel conversion failed");
     }
 
+    let fir = "../../scripts/star-fir.swift";
+    println!("cargo::rerun-if-changed={fir}");
+    let status = Command::new("swift")
+        .arg(fir)
+        .arg(out.join("star-fir.bgra"))
+        .status()
+        .expect("run fir atlas generator");
+    assert!(status.success(), "fir atlas generation failed");
+
     let wgsl = [
         effects_render::SNOW_WGSL,
         include_str!("../../shaders/tree.wgsl"),
+        include_str!("../../shaders/snowman.wgsl"),
+        include_str!("../../shaders/star-gate.wgsl"),
+        include_str!("../../shaders/star-path.wgsl"),
         include_str!("../../shaders/plow.wgsl"),
         include_str!("../../shaders/visitor.wgsl"),
         include_str!("../../shaders/granular.wgsl"),
@@ -112,6 +127,7 @@ fn translate(wgsl: &str) -> (String, Vec<(String, String)>, u32) {
         inline_samplers: vec![InlineSampler {
             min_filter: Filter::Linear,
             mag_filter: Filter::Linear,
+            mip_filter: Some(Filter::Linear),
             ..Default::default()
         }],
         per_entry_point_map: module

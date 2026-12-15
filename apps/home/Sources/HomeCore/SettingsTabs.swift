@@ -8,7 +8,8 @@ enum SettingsTab: String, CaseIterable {
 
     static func available(in state: AgentState) -> [Self] {
         allCases.filter {
-            $0 != .objects || state.tree != nil || SnowplowControls(state) != nil || VisitorControls(state) != nil
+            $0 != .objects || state.objectLayer != nil || state.snowmanStyle != nil || state.tree != nil
+                || SnowplowControls(state) != nil || VisitorControls(state) != nil
         }
     }
 
@@ -67,6 +68,12 @@ struct SettingsTabs: View {
             WindowsSection(state: state, send: send)
             DockSection(state: state, send: send)
         case .objects:
+            if let layer = state.objectLayer {
+                ObjectLayerSection(layer: layer, send: send)
+            }
+            if let style = state.snowmanStyle {
+                SnowmanSection(style: style, send: send)
+            }
             if let tree = state.tree {
                 TreeSection(tree: tree, treeSize: state.treeSize, paused: state.paused, send: send)
             }
@@ -79,6 +86,70 @@ struct SettingsTabs: View {
             Section {
                 Button("Take the Tour Again", action: openTour)
             }
+        }
+    }
+}
+
+private struct ObjectLayerSection: View {
+    let layer: ObjectLayer
+    let send: (Command) -> Void
+
+    private var note: String {
+        switch layer {
+        case .behind:
+            "The tree, snowballs and snowmen stay behind app windows."
+        case .moving:
+            "Dragging the tree, a snowball or a snowman brings it in front of windows. Thrown snowballs stay there until they land."
+        case .front:
+            "The tree, snowballs and snowmen stay in front of app windows. Click one to grab it."
+        }
+    }
+
+    var body: some View {
+        Section {
+            Picker("Window Layer", selection: Binding(
+                get: { layer }, set: { if $0 != layer { send(.setObjectLayer($0)) } }
+            )) {
+                ForEach(ObjectLayer.allCases, id: \.self) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .accessibilityHint("Sets when the tree, snowballs and snowmen appear in front of windows on every screen.")
+        } footer: {
+            Note("\(note) Dock icons stay on top. Hesper and the snowplow always pass over windows without blocking clicks.")
+        }
+    }
+}
+
+private struct SnowmanSection: View {
+    let style: SnowmanStyle
+    let send: (Command) -> Void
+
+    private var hint: String {
+        switch style {
+        case .plain: "All snowmen are plain stacks of snowballs."
+        case .topHat: "All snowmen wear a snow-dusted top hat and a red scarf."
+        case .beanie: "All snowmen wear a blue beanie and a blue scarf."
+        }
+    }
+
+    var body: some View {
+        Section {
+            Picker("Snowman", selection: Binding(
+                get: { style }, set: { if $0 != style { send(.setSnowmanStyle($0)) } }
+            )) {
+                ForEach(SnowmanStyle.allCases, id: \.self) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .accessibilityHint(hint)
+            .help(hint)
+        } footer: {
+            Note("Choose Make a Snowball in the menu bar. Roll it through snow to grow it. Stack two or three, smallest on top. This style applies to all snowmen.")
         }
     }
 }

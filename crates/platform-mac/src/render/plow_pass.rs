@@ -7,6 +7,8 @@ use objc2_metal::{MTLCommandBuffer, MTLCreateSystemDefaultDevice, MTLDevice, MTL
 use std::io::Write;
 use std::ptr::NonNull;
 
+mod window;
+
 struct Stage {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     target: Target,
@@ -28,7 +30,7 @@ impl Stage {
         let scale = scale as f64;
         let mut snow = Snow::new(w as f32, h as f32, DENSITIES[0].1, fps as f32);
         if dock.is_some() {
-            snow.set_dock(dock);
+            crate::dock::set_snow_dock(&mut snow, dock);
             snow.step(&[], &[]); // Assign the Dock before copying its pile.
         }
         let seed = unsafe {
@@ -49,17 +51,23 @@ impl Stage {
         }
     }
 
-    fn step(&mut self, plow: &mut Plow) -> Option<Frame> {
+    fn step(
+        &mut self,
+        plow: &mut Plow,
+        automatic: bool,
+        reduced: bool,
+        windows: &[effects_core::Window],
+    ) -> Option<Frame> {
         let params = self.snow.params();
         let pass = plow.step(
             params.dt.into(),
             params.screen.map(f64::from),
             self.dock,
-            false,
-            false,
+            automatic,
+            reduced,
         );
         apply_plow(&self.scene, &mut self.snow, pass);
-        let mut params = *self.snow.step(&[], &[]);
+        let mut params = *self.snow.step(windows, &[]);
         params.count = 0;
         let initial = self.initial.take();
         assert!(self.target.present(|texture| self.scene.render(
@@ -91,7 +99,7 @@ fn blade_carries_a_visible_bank_then_leaves_the_screen_and_the_snow_settles() {
     let mut plow = Plow::default();
     plow.start(size, None);
     for i in 1..=frames {
-        let pass = stage.step(&mut plow);
+        let pass = stage.step(&mut plow, false, false, &[]);
         if i != midpoint && i != frames && capture.is_none() {
             continue;
         }
@@ -125,6 +133,13 @@ fn blade_carries_a_visible_bank_then_leaves_the_screen_and_the_snow_settles() {
 fn dock_pass_clears_the_snow_at_both_ends() {
     let mut capture =
         std::env::var_os("MISTLE_PLOW_DOCK_FRAMES").map(|p| std::fs::File::create(p).unwrap());
+    if capture.is_none() {
+        dock_pass(None, true);
+    }
+    dock_pass(capture.as_mut(), false);
+}
+
+fn dock_pass(mut capture: Option<&mut std::fs::File>, reduced: bool) {
     let (scale, fps) = if capture.is_some() { (2, 60) } else { (1, 15) };
     let size = [1512., 216.];
     let shelf = Rect::new(62., 131., 1388., 85.);
@@ -135,19 +150,30 @@ fn dock_pass_clears_the_snow_at_both_ends() {
     }
     let mut stage = Stage::new(size, scale, fps, Some(shelf), pile);
     let mut plow = Plow::default();
-    let frames = 11 * fps;
+    // Match the two-point gap above the Dock in the window capture.
+    let window = (capture.is_some() && std::env::var_os("MISTLE_DOCK_WINDOW").is_some()).then_some(
+        effects_core::Window {
+            id: 1,
+            frame: Rect::new(0., -600., size[0], 600. + shelf.y - 2.),
+            seen: 0.,
+        },
+    );
+    stage.snow.set_reduce_motion(reduced);
+    let frames = if reduced { 11 } else { 13 } * fps;
     for i in 0..frames {
         // Leave half a second of undisturbed snow before the pass.
         if i == fps / 2 {
             plow.start(size, Some(shelf));
         }
-        let pass = stage.step(&mut plow);
+        let pass = stage.step(&mut plow, false, reduced, window.as_slice());
         if i == frames / 2 {
             assert!(pass.unwrap().on_dock);
             assert_eq!(stage.snow.params().plow_slot, DOCK as u32);
         }
         let sample = i == 0 || i == frames - 1;
-        let entering = i + 1 == fps / 2 + fps / 5;
+        // Sample 0.2 seconds into actual blade contact after the fir grows.
+        let contact = if reduced { 0.2 } else { 0.92 };
+        let entering = i + 1 == fps / 2 + (contact * fps as f64).round() as usize;
         if !sample && !entering && capture.is_none() {
             continue;
         }
@@ -166,8 +192,12 @@ fn dock_pass_clears_the_snow_at_both_ends() {
                 .map(|p| p[3])
                 .max()
                 .unwrap();
-            let blade = (frame.pose.opacity * 255.).round() as u8;
-            assert!(peak > 0 && peak <= blade + 1, "bank {peak}, blade {blade}");
+            assert_eq!(frame.stage.is_none(), reduced);
+            let blade = (frame.pose.opacity * 255.).round() as u16;
+            assert!(
+                peak > 0 && u16::from(peak) <= blade + 1,
+                "bank {peak}, blade {blade}"
+            );
         }
         if sample {
             for x in [96, 1416] {

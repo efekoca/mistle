@@ -1,7 +1,12 @@
 //! Desktop objects: snowballs, snowmen and a movable tree.
 //! Coordinates are a screen's points, origin top-left, y down; the floor is the screen's bottom edge.
 
+mod packing;
+#[cfg(test)]
+mod soft_tests;
 mod tree;
+
+use packing::{Joint, Packing};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -29,10 +34,6 @@ const GRAVITY: f64 = 1800.0;
 const THROW_SPAN: f64 = 0.06;
 const THROW_STILL: f64 = 0.05;
 const THROW_MAX: f64 = 1500.0;
-/// Share of its speed a ball keeps bouncing off a screen edge.
-const BOUNCE: f64 = 0.3;
-/// How far the balls of a snowman sink into each other, as a share of the smaller radius.
-const NESTLE: f64 = 0.15;
 /// The pointer takes hold of a ball within this many points of its edge; held no higher than
 /// `LIFT` above the floor, it stays on it.
 const GRIP: f64 = 2.0;
@@ -48,18 +49,92 @@ pub enum PlacementError {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ball {
     pub x: f64,
+    /// Centre of the uncompressed ball. Its lower support stays fixed under load.
     pub y: f64,
     pub r: f64,
     /// Radians rolled, so that the snow's texture turns with it.
     pub spin: f64,
+    packing: Packing,
+    joint: Joint,
+    /// Total height lost by the balls underneath this one.
+    settlement: f64,
+    spread: f64,
+    grounded: bool,
+    seed: f64,
+}
+
+impl Ball {
+    fn new(x: f64, r: f64) -> Self {
+        Self {
+            x,
+            y: 0.,
+            r,
+            spin: 0.,
+            packing: Packing::default(),
+            joint: Joint::default(),
+            settlement: 0.,
+            spread: 0.,
+            grounded: false,
+            seed: 0.,
+        }
+    }
+
+    pub fn center_y(self) -> f64 {
+        self.y + self.settlement + self.r * self.packing.strain()
+    }
+
+    /// Half extents under load. The nominal radius still measures packed snow.
+    pub fn axes(self) -> [f64; 2] {
+        [self.r + self.spread, self.r * (1. - self.packing.strain())]
+    }
+
+    pub fn contact(self) -> f64 {
+        if self.grounded {
+            (self.packing.strain() * 18.).min(1.)
+        } else {
+            0.
+        }
+    }
+
+    pub fn seed(self) -> f64 {
+        self.seed
+    }
+
+    /// Distance from each centre to the joint, then the common half-width.
+    pub fn seam_below(self, lower: Self) -> Option<[f64; 3]> {
+        if self.joint.depth == 0. {
+            return None;
+        }
+        // Equate the squared widths of the two deformed ellipses. The near
+        // root in this form stays well-conditioned for equal aspect ratios.
+        let [rx, ry] = self.axes();
+        let [bx, by] = lower.axes();
+        let d = lower.center_y() - self.center_y();
+        let k = (rx * by / (ry * bx)).powi(2);
+        let c = (d - by) * (d + by) + k * ry * ry;
+        let y = c / (d + (d * d + (k - 1.) * c).max(0.).sqrt());
+        let width = rx * (1. - (y / ry).powi(2)).max(0.).sqrt();
+        Some([y, d - y, width])
+    }
+
+    fn contains(self, at: [f64; 2]) -> bool {
+        let [rx, ry] = self.axes();
+        let dx = (at[0] - self.x) / (rx + GRIP);
+        let dy = (at[1] - self.center_y()) / (ry + GRIP);
+        dx * dx + dy * dy <= 1.
+    }
 }
 
 /// First contact along a falling ball's path with the upper half of a resting ball.
 /// A single frame can span several ball diameters at low frame rates.
 fn landing(start: Ball, end: Ball, top: Ball) -> Option<f64> {
-    let (dx, dy) = (end.x - start.x, end.y - start.y);
-    let (x, y) = (start.x - top.x, start.y - top.y);
-    let reach = start.r + top.r;
+    // Sweep against the combined semi-axes in circular coordinates.
+    let [sx, sy] = start.axes();
+    let [tx, ty] = top.axes();
+    let reach = sy + ty;
+    let scale = reach / (sx + tx);
+    let (dx, dy) = ((end.x - start.x) * scale, end.y - start.y);
+    let (x, y) = ((start.x - top.x) * scale, start.center_y() - top.center_y());
     if dy <= 0.0 || y >= 0.0 || y + dy < -reach {
         return None;
     }
@@ -94,24 +169,65 @@ fn surface_at(ledge: Option<Rect>, floor: f64, x: f64) -> f64 {
         .map_or(floor, |d| d.y)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct Flight {
+    vel: [f64; 2],
+    /// Set on pointer release, even for a drop from rest.
+    released: bool,
+}
+
+impl Flight {
+    // Stop accelerating at contact. A release already touching the support has no drop energy.
+    fn down_speed(self, drop: f64) -> f64 {
+        (self.vel[1].max(0.).powi(2) + 2. * GRAVITY * drop.max(0.)).sqrt()
+    }
+}
+
+/// A roller can join a stack before the frame consumes its path.
+struct Scoop {
+    path: [f64; 2],
+    radius: f64,
+    id: u64,
+    ball: usize,
+}
+
 /// Balls, bottom first; more than one make a snowman.
 #[derive(Clone, Debug)]
 struct Object {
     id: u64,
     balls: Vec<Ball>,
-    /// Some while it flies.
-    vel: Option<[f64; 2]>,
+    flight: Option<Flight>,
 }
 
 impl Object {
     /// Stacks the balls above the bottom one onto it.
     fn stack(&mut self) {
+        self.balls[0].settlement = 0.;
         for i in 1..self.balls.len() {
             let below = self.balls[i - 1];
             let ball = &mut self.balls[i];
             ball.x = below.x;
-            ball.y = below.y - below.r - ball.r + NESTLE * ball.r.min(below.r);
+            ball.y = below.y - below.r - ball.r + ball.joint.depth;
+            ball.settlement = below.settlement + 2. * below.r * below.packing.strain();
         }
+    }
+
+    fn pack(&mut self, dt: f64, width: f64, supported: bool, reduced: bool) {
+        let mut above = 0.;
+        for i in (0..self.balls.len()).rev() {
+            let (below, from_here) = self.balls.split_at_mut(i);
+            let b = &mut from_here[0];
+            if supported && let Some(lower) = below.last() {
+                b.joint.press(b.r.min(lower.r), above, dt, reduced);
+            }
+            b.packing.step(dt, b.r, above, supported, reduced);
+            // Compacted snow densifies. Only part of the lost height spreads sideways.
+            let room = (b.x.min(width - b.x) - b.r).max(0.);
+            b.spread = (0.42 * b.r * b.packing.strain()).min(room);
+            b.grounded = i == 0 && supported;
+            above += b.r * b.r;
+        }
+        self.stack();
     }
 
     fn widest(&self) -> f64 {
@@ -124,6 +240,23 @@ impl Object {
 
     fn top(&self) -> Ball {
         self.balls[self.balls.len() - 1]
+    }
+
+    fn covered(&self, windows: &[Window]) -> bool {
+        let base = self.bottom();
+        windows.iter().any(|w| {
+            let r = w.frame;
+            r.contains([base.x, base.y])
+                || self.balls[1..].iter().any(|b| {
+                    let dx = b.x - b.x.clamp(r.x, r.x + r.width);
+                    // Leave room for the head to rise again as the impact subsides.
+                    let free = b.y - b.y.clamp(r.y, r.y + r.height);
+                    let y = b.center_y();
+                    let dy = y - y.clamp(r.y, r.y + r.height);
+                    let [rx, ry] = b.axes();
+                    dx * dx + free * free < b.r * b.r || (dx / rx).powi(2) + (dy / ry).powi(2) < 1.
+                })
+        })
     }
 }
 
@@ -190,13 +323,14 @@ pub struct Desk {
     /// Another display can save while a stack is split or still in flight.
     before_drag: Option<Vec<Saved>>,
     /// A drag can cross from one surface to the other between frames.
-    scoop: Option<[f64; 2]>,
-    dock_scoop: Option<[f64; 2]>,
+    scoop: Option<Scoop>,
+    dock_scoop: Option<Scoop>,
     roller: Option<u64>,
     /// Something changed that is kept and has come to rest since `saved` was last taken.
     unsaved: bool,
     /// Recheck resting objects when the Dock moves, including the first frame after loading.
     last_dock: Option<Rect>,
+    reduced_motion: bool,
 }
 
 impl Desk {
@@ -215,14 +349,14 @@ impl Desk {
             roller: None,
             unsaved: false,
             last_dock: None,
+            reduced_motion: false,
         };
         for s in saved.iter().filter(|s| !s.radii.is_empty()) {
-            let balls = s.radii.iter().take(STACK).map(|&r| Ball {
-                x: s.x,
-                y: 0.0,
-                r: r.clamp(1.0, MAX_RADIUS),
-                spin: 0.0,
-            });
+            let balls = s
+                .radii
+                .iter()
+                .take(STACK)
+                .map(|&r| Ball::new(s.x, r.clamp(1., MAX_RADIUS)));
             if desk.count() + s.radii.len().min(STACK) > BALLS {
                 break;
             }
@@ -238,8 +372,15 @@ impl Desk {
         let mut object = Object {
             id,
             balls,
-            vel: None,
+            flight: None,
         };
+        for (i, ball) in object.balls.iter_mut().enumerate() {
+            // Attached to the material through reordering, splitting and joining.
+            let key = (id as u32)
+                .wrapping_mul(STACK as u32)
+                .wrapping_add(i as u32 + 1);
+            ball.seed = f64::from(key.wrapping_mul(0x9e3779b9)) / 4294967296.;
+        }
         self.rest(&mut object);
         self.objects.push(object);
         self.unsaved = true;
@@ -251,8 +392,12 @@ impl Desk {
         let b = &mut object.balls[0];
         b.x = b.x.clamp(r, (self.width - r).max(r));
         b.y = self.floor - b.r;
-        object.vel = None;
-        object.stack();
+        object.flight = None;
+        object.pack(0., self.width, true, true);
+    }
+
+    pub fn set_reduce_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
     }
 
     /// The screen changed size: objects move inside it and onto its floor.
@@ -282,12 +427,7 @@ impl Desk {
         if self.count() >= BALLS {
             return false;
         }
-        self.place(vec![Ball {
-            x,
-            y: 0.0,
-            r: NEW_RADIUS,
-            spin: 0.0,
-        }]);
+        self.place(vec![Ball::new(x, NEW_RADIUS)]);
         true
     }
 
@@ -380,7 +520,8 @@ impl Desk {
         o.balls[0].y = y - NEW_RADIUS;
         if drop {
             o.balls[0].y -= approach.height;
-            o.vel = Some([0.0; 2]);
+            o.flight = Some(Flight::default());
+            o.pack(0., self.width, false, true);
         }
         Ok(())
     }
@@ -392,14 +533,14 @@ impl Desk {
             self.last_dock = dock;
             for i in 0..self.objects.len() {
                 let o = &self.objects[i];
-                if o.vel.is_some() || self.holding_balls(o.id) {
+                if o.flight.is_some() || self.holding_balls(o.id) {
                     continue;
                 }
                 let b = o.bottom();
                 let y = surface_at(shelf(dock, self.floor), self.floor, b.x);
                 let gap = y - (b.y + b.r);
                 if gap > 0.01 && y == self.floor {
-                    self.objects[i].vel = Some([0.0; 2]);
+                    self.objects[i].flight = Some(Flight::default());
                 } else if gap.abs() > 0.01 || dock.is_some_and(|d| d.contains([b.x, b.y])) {
                     // A window covering a saved spot must not move the stack sideways
                     // when the Dock moves up or down.
@@ -414,7 +555,7 @@ impl Desk {
                         o.balls[0].y = y - b.r;
                         o.stack();
                     } else {
-                        self.reposition(i, windows);
+                        self.reposition(i, windows, true);
                     }
                 }
             }
@@ -422,17 +563,21 @@ impl Desk {
         self.advance(dt, windows)
     }
 
-    /// Keep the entire stack together when a new support or an occupied landing requires a move.
-    fn reposition(&mut self, i: usize, windows: &[Window]) {
+    /// A window alone is no reason to move a stack if there is no clear spot for it.
+    fn reposition(&mut self, i: usize, windows: &[Window], required: bool) {
         let o = &self.objects[i];
         let b = o.bottom();
         let dock = self.last_dock;
         let height = b.y + b.r - (o.top().y - o.top().r);
         let spot =
             |windows: &[Window]| self.spot(b.x, o.widest(), height, Some(o.id), dock, windows);
-        let [x, base] = spot(windows)
-            .or_else(|| spot(&[]))
-            .unwrap_or([b.x, surface_at(shelf(dock, self.floor), self.floor, b.x)]);
+        let [x, base] = match spot(windows) {
+            Some(at) => at,
+            None if !required => return,
+            None => {
+                spot(&[]).unwrap_or([b.x, surface_at(shelf(dock, self.floor), self.floor, b.x)])
+            }
+        };
         let o = &mut self.objects[i];
         o.balls[0].x = x;
         o.balls[0].y = base - b.r;
@@ -458,14 +603,46 @@ impl Desk {
         self.objects.iter().flat_map(|o| o.balls.iter().copied())
     }
 
+    /// Head indices follow `balls()`. Nearby unconnected balls must stay bare.
+    pub fn snowman_heads(&self) -> u32 {
+        const { assert!(BALLS <= u32::BITS as usize) };
+        let mut end = 0;
+        let mut heads = 0;
+        for object in &self.objects {
+            end += object.balls.len();
+            if object.balls.len() >= 2 {
+                heads |= 1 << (end - 1);
+            }
+        }
+        heads
+    }
+
+    /// Bit i selects ball i in `balls()`. Read before taking either scoop for this frame.
+    pub fn foreground_balls(&self) -> u32 {
+        let mut mask = 0;
+        let mut first = 0;
+        for o in &self.objects {
+            let count = o.balls.len();
+            if self.holding_balls(o.id) || o.flight.is_some_and(|f| f.released) {
+                mask |= ((1 << count) - 1) << first;
+            }
+            for scoop in self.scoop.iter().chain(&self.dock_scoop) {
+                if scoop.id == o.id {
+                    mask |= 1 << (first + scoop.ball);
+                }
+            }
+            first += count;
+        }
+        mask
+    }
+
     /// The object and ball under `at`, the one drawn last first.
     fn under(&self, at: [f64; 2]) -> Option<(usize, usize)> {
-        self.objects.iter().enumerate().rev().find_map(|(i, o)| {
-            o.balls
-                .iter()
-                .rposition(|b| (at[0] - b.x).hypot(at[1] - b.y) <= b.r + GRIP)
-                .map(|j| (i, j))
-        })
+        self.objects
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, o)| o.balls.iter().rposition(|b| b.contains(at)).map(|j| (i, j)))
     }
 
     /// The ball under `at`.
@@ -477,8 +654,21 @@ impl Desk {
         self.hold.is_some()
     }
 
+    pub fn dragging_tree(&self) -> bool {
+        matches!(self.hold, Some(Hold::Tree(_)))
+    }
+
     fn holding_balls(&self, id: u64) -> bool {
         matches!(self.hold, Some(Hold::Balls { id: held, .. }) if held == id)
+    }
+
+    fn transfer_scoops(&mut self, from: u64, start: usize, to: u64, offset: usize) {
+        for scoop in self.scoop.iter_mut().chain(&mut self.dock_scoop) {
+            if scoop.id == from && scoop.ball >= start {
+                scoop.id = to;
+                scoop.ball = scoop.ball - start + offset;
+            }
+        }
     }
 
     /// Balls and anything stacked on them take priority over the tree behind them.
@@ -493,14 +683,18 @@ impl Desk {
         let rest = Object {
             id: object.id,
             balls: object.balls.drain(..j).collect(),
-            vel: object.vel,
+            flight: object.flight.take(),
         };
         if !rest.balls.is_empty() {
             object.id = self.next_id;
             self.next_id += 1;
+            self.transfer_scoops(rest.id, j, object.id, 0);
+            // Preserve the picked-up part's world position as its support changes.
+            object.balls[0].y += object.balls[0].settlement;
+            object.balls[0].joint = Joint::default();
+            object.stack();
             self.objects.push(rest);
         }
-        object.vel = None;
         let b = object.bottom();
         self.hold = Some(Hold::Balls {
             id: object.id,
@@ -549,9 +743,15 @@ impl Desk {
             } else {
                 &mut self.scoop
             };
-            *scoop = Some(match *scoop {
-                Some(s) => [s[0].min(path[0]), s[1].max(path[1])],
+            let path = match scoop {
+                Some(Scoop { path: s, .. }) => [s[0].min(path[0]), s[1].max(path[1])],
                 None => path,
+            };
+            *scoop = Some(Scoop {
+                path,
+                radius: b.r,
+                id,
+                ball: 0,
             });
             self.roller = Some(id);
         }
@@ -584,18 +784,26 @@ impl Desk {
             let b = object.bottom();
             let base = surface_at(shelf(self.last_dock, floor), floor, b.x);
             let grounded = b.y >= base - b.r && vel[1] >= 0.0;
-            object.vel = Some(if grounded { [0.0; 2] } else { vel });
+            object.flight = Some(Flight {
+                vel: if grounded { [0.0; 2] } else { vel },
+                released: true,
+            });
         }
+    }
+
+    /// The ball may already have been released or landed by the time the GPU sees its path.
+    pub fn scoop_radii(&self) -> [f64; 2] {
+        [&self.scoop, &self.dock_scoop].map(|s| s.as_ref().map_or(0., |s| s.radius))
     }
 
     /// Where a ball rolled along the floor since the last call: from x to x.
     pub fn take_scoop(&mut self) -> Option<[f64; 2]> {
-        self.scoop.take()
+        self.scoop.take().map(|s| s.path)
     }
 
     /// The corresponding path on the Dock, in screen coordinates.
     pub fn take_dock_scoop(&mut self) -> Option<[f64; 2]> {
-        self.dock_scoop.take()
+        self.dock_scoop.take().map(|s| s.path)
     }
 
     /// The rolling ball grows by the snow it scooped, `area` square points.
@@ -627,15 +835,18 @@ impl Desk {
         let flying: Vec<u64> = self
             .objects
             .iter()
-            .filter(|o| o.vel.is_some())
+            .filter(|o| o.flight.is_some())
             .map(|o| o.id)
             .collect();
         for id in flying {
             let Some(i) = self.objects.iter().position(|o| o.id == id) else {
                 continue;
             };
+            let Some(flight) = self.objects[i].flight else {
+                continue;
+            };
             let count = self.objects.len();
-            if self.fly(i, dt) {
+            if self.fly(i, dt, flight) {
                 self.unsaved = true;
                 // Joining a snowman moves the combined object to the end of the drawing order.
                 let landed = if count == self.objects.len() {
@@ -643,22 +854,29 @@ impl Desk {
                 } else {
                     self.objects.len() - 1
                 };
-                let b = self.objects[landed].bottom();
-                let blocked = self.last_dock.is_some_and(|d| d.contains([b.x, b.y]))
-                    || windows.iter().any(|w| w.frame.contains([b.x, b.y]));
+                let stack = &self.objects[landed];
+                let b = stack.bottom();
                 let occupied = self.objects.iter().enumerate().any(|(k, o)| {
                     let other = o.bottom();
                     k != landed
-                        && o.vel.is_none()
+                        && o.flight.is_none()
                         && (other.x - b.x).hypot(other.y - b.y) + 0.01 < other.r + b.r
                 });
-                if blocked || occupied {
-                    self.reposition(landed, windows);
+                let required = occupied || self.last_dock.is_some_and(|d| d.contains([b.x, b.y]));
+                if required || (flight.released && stack.covered(windows)) {
+                    self.reposition(landed, windows, required);
                 }
             }
         }
+        let ledge = shelf(self.last_dock, self.floor);
+        for o in &mut self.objects {
+            let b = o.bottom();
+            let base = surface_at(ledge, self.floor, b.x);
+            let supported = o.flight.is_none() && (b.y + b.r - base).abs() < 0.01;
+            o.pack(dt, self.width, supported, self.reduced_motion);
+        }
         self.place_tree(windows);
-        let settled = self.hold.is_none() && self.objects.iter().all(|o| o.vel.is_none());
+        let settled = self.hold.is_none() && self.objects.iter().all(|o| o.flight.is_none());
         let save = self.unsaved && settled;
         if save {
             self.unsaved = false;
@@ -669,24 +887,22 @@ impl Desk {
 
     /// Moves object `i` if it flies; returns whether it landed. Landing on a ball at least as large,
     /// with room in the stack, it joins that snowman; otherwise it falls past.
-    fn fly(&mut self, i: usize, dt: f64) -> bool {
-        let Some(mut vel) = self.objects[i].vel else {
-            return false;
-        };
+    fn fly(&mut self, i: usize, dt: f64, flight: Flight) -> bool {
         let (width, floor) = (self.width, self.floor);
         let ledge = shelf(self.last_dock, floor);
         let object = &mut self.objects[i];
         let r = object.widest();
         let start = object.bottom();
+        let mut vel = flight.vel;
         vel[1] += GRAVITY * dt;
         let b = &mut object.balls[0];
         b.x += vel[0] * dt;
-        b.y += vel[1] * dt;
+        b.y += (flight.vel[1] + vel[1]) * 0.5 * dt;
         if b.x < r || b.x > width - r {
             b.x = b.x.clamp(r, (width - r).max(r));
-            vel[0] = -vel[0] * BOUNCE;
+            vel[0] = 0.;
         }
-        object.vel = Some(vel);
+        object.flight = Some(Flight { vel, ..flight });
         object.stack();
         let falling = object.bottom();
         let size = object.balls.len();
@@ -707,7 +923,7 @@ impl Desk {
             .objects
             .iter()
             .enumerate()
-            .filter(|(_, o)| o.vel.is_none() && !self.holding_balls(o.id))
+            .filter(|(_, o)| o.flight.is_none() && !self.holding_balls(o.id))
             .filter_map(|(k, o)| {
                 let top = o.top();
                 let t = landing(start, falling, top)?;
@@ -718,9 +934,29 @@ impl Desk {
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((t, k, top)) = hit {
             if self.objects[k].balls.len() + size <= STACK && falling.r <= top.r {
-                let object = self.objects.remove(i);
+                let mut object = self.objects.remove(i);
                 let k = if k > i { k - 1 } else { k };
                 let mut lower = self.objects.remove(k);
+                // Use the same ellipse normal as the swept landing test.
+                let drop = t * (falling.y - start.y);
+                let [sx, sy] = start.axes();
+                let [tx, ty] = top.axes();
+                let nx = (top.x - start.x - t * (falling.x - start.x)) / (sx + tx).powi(2);
+                let ny = (top.center_y() - start.center_y() - drop) / (sy + ty).powi(2);
+                let closing = nx * flight.vel[0] + ny * flight.down_speed(drop);
+                let normal_speed = (closing / nx.hypot(ny).max(f64::EPSILON)).max(0.);
+                let load: f64 = object.balls.iter().map(|b| b.r * b.r).sum();
+                let overlap = start.y + start.r - (top.center_y() - ty);
+                object.balls[0].joint = Joint::touch(start.r, overlap, normal_speed);
+                object.balls[0].packing.impact(normal_speed);
+                let transfer = (2. * load / (load + top.r * top.r)).min(1.);
+                lower
+                    .balls
+                    .last_mut()
+                    .unwrap()
+                    .packing
+                    .impact(normal_speed * transfer);
+                self.transfer_scoops(object.id, 0, lower.id, lower.balls.len());
                 lower.balls.extend(object.balls);
                 lower.stack();
                 self.objects.push(lower);
@@ -745,8 +981,10 @@ impl Desk {
         if falling.y < base - falling.r {
             return false;
         }
+        let speed = flight.down_speed(base - falling.r - start.y);
+        object.balls[0].packing.impact(speed);
         object.balls[0].y = base - falling.r;
-        object.vel = None;
+        object.flight = None;
         object.stack();
         true
     }
@@ -860,6 +1098,17 @@ mod tests {
         Desk::new(800.0, 500.0, &[])
     }
 
+    fn with_snowman() -> Desk {
+        Desk::new(
+            800.0,
+            500.0,
+            &[Saved {
+                x: 100.0,
+                radii: vec![18.0, 12.0, 8.0],
+            }],
+        )
+    }
+
     fn settle(desk: &mut Desk) -> bool {
         (0..300).any(|_| desk.step(DT))
     }
@@ -895,6 +1144,94 @@ mod tests {
             desk.make_snowball(300.0, None, &[], false),
             Err(PlacementError::Full)
         );
+    }
+
+    #[test]
+    fn foreground_follows_split_stacks_and_throws_in_drawing_order() {
+        let mut desk = with_snowman();
+        desk.add(390.0);
+        let dock = Some(Rect::new(200.0, 420.0, 400.0, 80.0));
+        desk.step_on_desktop(DT, dock, &[]);
+        assert_eq!(desk.foreground_balls(), 0);
+        let middle = desk.balls().nth(1).unwrap();
+        assert!(desk.grab([middle.x, middle.y], 0.0));
+        assert!(!desk.dragging_tree());
+        desk.drag([550.0, 200.0], 0.1);
+        desk.step_on_desktop(DT, None, &[]);
+        assert_eq!(desk.foreground_balls(), 0b1100);
+        desk.release(0.5);
+        desk.make_snowball(700.0, None, &[], false).unwrap();
+        desk.step(DT);
+        // Neither the falling Dock ball nor the newly created one is a user drop.
+        assert_eq!(desk.foreground_balls(), 0b01100);
+        assert!(desk.grab([100.0, 482.0], 0.6));
+        assert_eq!(desk.foreground_balls(), 0b10110);
+        desk.drag([120.0, 350.0], 0.8);
+        desk.release(0.8);
+        desk.step(DT);
+        assert_eq!(desk.foreground_balls(), 0b10110);
+        assert!(settle(&mut desk));
+        assert_eq!(desk.foreground_balls(), 0);
+    }
+
+    #[test]
+    fn a_released_roller_stays_in_front_only_until_its_scoop_is_taken() {
+        let dock = Some(Rect::new(200.0, 420.0, 400.0, 80.0));
+        for (x, y) in [(100.0, 492.0), (300.0, 412.0)] {
+            let mut desk = desk();
+            desk.add(x);
+            desk.add(700.0);
+            desk.step_on_desktop(DT, dock, &[]);
+            drag(&mut desk, [x, y], [x + 60.0, y], 0.2);
+            assert!(desk.step_on_desktop(DT, dock, &[]));
+            assert_eq!(desk.foreground_balls(), 0b10);
+            assert_eq!(desk.take_scoop().is_some(), y == 492.0);
+            assert_eq!(desk.take_dock_scoop().is_some(), y == 412.0);
+            assert_eq!(desk.foreground_balls(), 0);
+            desk.gain(100.0);
+            assert!(desk.balls().last().unwrap().r > NEW_RADIUS);
+        }
+    }
+
+    #[test]
+    fn simultaneous_scoops_follow_their_own_ball_even_after_stacking() {
+        let mut desk = desk();
+        for x in [100.0, 150.0, 300.0] {
+            desk.add(x);
+        }
+        let dock = Some(Rect::new(200.0, 420.0, 400.0, 80.0));
+        desk.step_on_desktop(DT, dock, &[]);
+        assert!(desk.grab([100.0, 492.0], 0.0));
+        desk.drag([130.0, 492.0], 0.1);
+        desk.drag([150.0, 476.0], 0.2);
+        desk.release(0.5);
+        drag(&mut desk, [300.0, 412.0], [360.0, 412.0], 0.2);
+        assert!(desk.step_on_desktop(DT, dock, &[]));
+        assert_eq!(desk.saved()[1].radii, [NEW_RADIUS; 2]);
+        assert_eq!(desk.foreground_balls(), 0b101);
+        assert!(desk.take_dock_scoop().is_some());
+        assert_eq!(desk.foreground_balls(), 0b100);
+        assert!(desk.take_scoop().is_some());
+        assert_eq!(desk.foreground_balls(), 0);
+    }
+
+    #[test]
+    fn only_a_held_tree_is_in_front() {
+        let mut desk = desk();
+        desk.set_tree(true, true);
+        desk.step(DT);
+        let [x, y] = desk.tree_base().unwrap();
+        assert!(!desk.dragging_tree());
+        assert!(desk.grab([x, y - 10.0], 0.0));
+        assert!(desk.dragging_tree());
+        desk.drag([400.0, 400.0], 0.1);
+        assert!(desk.dragging_tree());
+        assert_eq!(desk.foreground_balls(), 0);
+        desk.release(0.2);
+        assert!(!desk.dragging_tree());
+        assert!(desk.grab([400.0, 400.0], 0.3));
+        desk.set_tree(false, false);
+        assert!(!desk.dragging_tree());
     }
 
     #[test]
@@ -1016,14 +1353,7 @@ mod tests {
 
     #[test]
     fn a_snowman_dragged_to_the_middle_stays_together_on_the_dock() {
-        let mut desk = Desk::new(
-            800.0,
-            500.0,
-            &[Saved {
-                x: 100.0,
-                radii: vec![18.0, 12.0, 8.0],
-            }],
-        );
+        let mut desk = with_snowman();
         let dock = Some(Rect::new(200.0, 415.0, 400.0, 85.0));
         assert!(!desk.step_on_desktop(DT, dock, &[]));
         assert!(desk.grab([100.0, 482.0], 0.0));
@@ -1035,6 +1365,66 @@ mod tests {
         assert!(desk.balls().all(|b| b.x == 400.0));
         assert_eq!(desk.balls().next().unwrap().y, 415.0 - 18.0);
         assert_eq!(desk.saved()[0].radii, [18.0, 12.0, 8.0]);
+    }
+
+    #[test]
+    fn a_drop_clears_even_a_partly_covered_head_but_dock_changes_keep_the_stack_in_place() {
+        let mut desk = with_snowman();
+        let dock = Some(Rect::new(200.0, 420.0, 400.0, 80.0));
+        let mut window = Window {
+            id: 1,
+            frame: Rect::new(300.0, 0.0, 170.0, 350.0),
+            seen: 0.0,
+        };
+        desk.step_on_desktop(DT, dock, &[window]);
+        assert!(desk.grab([100.0, 482.0], 0.0));
+        desk.drag([400.0, 402.0], 0.1);
+        desk.step_on_desktop(DT, dock, &[window]);
+        let head = desk.balls().last().unwrap();
+        assert_eq!(head.x, 400.0);
+        assert!(head.y - head.r < 350.0 && head.y > 350.0);
+        desk.release(0.5);
+        assert!(desk.step_on_desktop(DT, dock, &[window]));
+        let base = desk.balls().next().unwrap();
+        assert!(base.x - base.r >= 470.0 && base.x + base.r <= 600.0);
+        assert_eq!(base.y + base.r, 420.0);
+        assert!(desk.balls().all(|b| b.x == base.x));
+        assert_eq!(desk.foreground_balls(), 0);
+        let saved = desk.saved();
+        window.frame = Rect::new(300.0, 0.0, 350.0, 500.0);
+        assert!(!desk.step_on_desktop(DT, dock, &[window]));
+        assert!(!desk.step_on_desktop(DT, None, &[window]));
+        assert_eq!(desk.foreground_balls(), 0);
+        assert!((0..30).any(|_| desk.step_on_desktop(DT, None, &[window])));
+        assert_eq!(desk.saved(), saved);
+    }
+
+    #[test]
+    fn a_newly_joined_stack_moves_only_if_the_whole_stack_can_fit() {
+        for width in [80.0, 800.0] {
+            let mut desk = desk();
+            desk.add(NEW_RADIUS);
+            desk.add(200.0);
+            let windows = [Window {
+                id: 1,
+                frame: Rect::new(0.0, 0.0, width, 475.0),
+                seen: 0.0,
+            }];
+            assert!(desk.grab([200.0, 492.0], 0.0));
+            desk.drag([NEW_RADIUS, 300.0], 0.1);
+            desk.release(0.5);
+            assert!(!desk.step_on_desktop(DT, None, &windows));
+            assert_eq!(desk.foreground_balls(), 0b10);
+            assert!((0..30).any(|_| desk.step_on_desktop(DT, None, &windows)));
+            assert_eq!(desk.foreground_balls(), 0);
+            let stack = &desk.saved()[0];
+            assert_eq!(stack.radii, [NEW_RADIUS; 2]);
+            if width == 800.0 {
+                assert_eq!(stack.x, NEW_RADIUS);
+            } else {
+                assert!(stack.x - NEW_RADIUS >= width);
+            }
+        }
     }
 
     #[test]
@@ -1226,14 +1616,16 @@ mod tests {
     }
 
     #[test]
-    fn a_thrown_ball_bounces_off_the_screen_edge() {
-        let mut desk = desk();
-        desk.add(700.0);
-        drag(&mut desk, [700.0, 492.0], [780.0, 300.0], 0.05);
-        settle(&mut desk);
-        // Thrown right, it comes back off the edge.
-        let ball = desk.balls().next().unwrap();
-        assert!(ball.x < 780.0 && ball.x > NEW_RADIUS, "{}", ball.x);
+    fn a_thrown_ball_stays_at_the_edge_instead_of_rebounding() {
+        for (from, to, edge) in [(700., 780., 800. - NEW_RADIUS), (100., 20., NEW_RADIUS)] {
+            let mut desk = desk();
+            desk.add(from);
+            drag(&mut desk, [from, 492.], [to, 300.], 0.05);
+            assert!(settle(&mut desk));
+            let ball = desk.balls().next().unwrap();
+            assert_eq!(ball.x, edge);
+            assert_eq!(ball.y + ball.r, 500.);
+        }
     }
 
     /// A big ball at 200, and a smaller one dropped onto it from above.
@@ -1262,6 +1654,7 @@ mod tests {
     #[test]
     fn a_smaller_ball_dropped_on_a_larger_one_makes_a_snowman() {
         let desk = dropped_on_big(20.0);
+        assert_eq!(desk.snowman_heads(), 0b10);
         assert_eq!(
             desk.saved(),
             [Saved {
@@ -1271,7 +1664,8 @@ mod tests {
         );
         let balls: Vec<Ball> = desk.balls().collect();
         assert_eq!(balls[1].x, 200.0);
-        assert_eq!(balls[1].y, 470.0 - 30.0 - 20.0 + NESTLE * 20.0);
+        assert!(balls[1].seam_below(balls[0]).is_some());
+        assert!((420.0..426.0).contains(&balls[1].y));
     }
 
     #[test]
@@ -1316,6 +1710,41 @@ mod tests {
         let saved = desk.saved();
         assert_eq!(saved.len(), 2);
         assert!(saved[1].x >= 200.0 + 30.0 + 40.0 - 1e-9, "{saved:?}");
+    }
+
+    #[test]
+    fn only_joined_heads_keep_their_accessories_when_balls_are_picked_up() {
+        let mut desk = Desk::new(
+            800.,
+            500.,
+            &[
+                Saved {
+                    x: 100.,
+                    radii: vec![30., 20.],
+                },
+                Saved {
+                    x: 300.,
+                    radii: vec![16.],
+                },
+                Saved {
+                    x: 500.,
+                    radii: vec![24., 16., 8.],
+                },
+            ],
+        );
+        assert_eq!(desk.snowman_heads(), 0b100010);
+        let top = desk.balls().last().unwrap();
+        assert!(desk.grab([top.x, top.y], 0.));
+        // With no pointer movement the balls still look stacked, but are now independent.
+        assert_eq!(desk.snowman_heads(), 0b010010);
+        desk.drag([top.x, top.y - 30.], 0.1);
+        desk.release(0.5);
+        assert!(settle(&mut desk));
+        assert_eq!(desk.snowman_heads(), 0b100010);
+        assert_eq!(
+            Desk::new(800., 500., &desk.saved()).snowman_heads(),
+            0b100010
+        );
     }
 
     #[test]

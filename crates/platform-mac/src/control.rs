@@ -177,6 +177,9 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     let mut result = Ok(());
     match &command {
         Command::ResetTreePositions => result = crate::hit::reset_tree_positions(),
+        Command::SetFlakeMode { .. } | Command::SetFlakeSize { .. } => {
+            crate::render::set_flakes(settings.flake_mode(), settings.flake_size());
+        }
         Command::SetFps { fps } => {
             FPS.store(*fps, Relaxed);
             crate::render::set_fps(*fps as f32);
@@ -393,7 +396,12 @@ fn show() {
     WIND.store(wind.unwrap_or(settings.wind()), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
-    crate::hit::set_tree(settings.tree(), settings.tree_size());
+    crate::hit::set_objects(
+        settings.tree(),
+        settings.tree_size(),
+        settings.object_layer(),
+        settings.snowman_style(),
+    );
     crate::ambient::set_motion(
         settings.wallpaper_motion_level(),
         settings.wallpaper_motion_details(),
@@ -474,6 +482,8 @@ fn state(c: &Control) -> State {
         frame_rates: FRAME_RATES.to_vec(),
         density: DENSITIES[s.density()].0.into(),
         wind: WINDS[s.wind()].0.into(),
+        flake_mode: Some(s.flake_mode()),
+        flake_size: Some(s.flake_size()),
         fps: s.fps(),
         paused: s.paused,
         status: c.status_line(),
@@ -488,6 +498,8 @@ fn state(c: &Control) -> State {
         keep_windows_clean: s.keep_windows_clean,
         tree: Some(s.tree()),
         tree_size: Some(s.tree_size()),
+        object_layer: Some(s.object_layer()),
+        snowman_style: Some(s.snowman_style()),
         snowplow_auto: Some(s.snowplow_auto.unwrap_or(false)),
         snowplow_running: Some(event == DesktopEvent::Plow),
         snowplow_available: Some(available && event != DesktopEvent::Hesper),

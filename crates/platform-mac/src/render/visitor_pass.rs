@@ -9,6 +9,8 @@ use std::io::{BufWriter, Write};
 use std::ptr::NonNull;
 
 mod physics;
+mod star_path;
+mod window;
 
 struct Stage {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -27,7 +29,7 @@ impl Stage {
         let target = Target::new(&device, size, scale as f64);
         let mut snow = Snow::new(w as f32, h as f32, DENSITIES[0].1, fps as f32);
         snow.set_power_scale(0.);
-        snow.set_dock(dock);
+        crate::dock::set_snow_dock(&mut snow, dock);
         snow.step(&[], &[]);
         let scene = Scene::new(&device);
         Self {
@@ -82,7 +84,15 @@ impl Stage {
     }
 
     fn draw(&mut self, piles: &[(Buffer, usize, usize)]) {
-        let params = self.snow.step(&[], &[]);
+        self.draw_with_windows(piles, &[]);
+    }
+
+    fn draw_with_windows(
+        &mut self,
+        piles: &[(Buffer, usize, usize)],
+        windows: &[effects_core::Window],
+    ) {
+        let params = self.snow.step(windows, &[]);
         assert!(self.target.present(|texture| self.scene.render(
             &self.queue,
             texture,
@@ -167,8 +177,12 @@ fn queued_requests_share_one_visit_and_never_choose_a_fading_display() {
         seen: 0.,
     });
     second.paused.store(true, Relaxed);
-    assert!(request(Event::Hesper).unwrap_err().contains("room"));
+    request(Event::Hesper).unwrap();
+    assert_eq!(first.running(), Some(Event::Hesper));
+    assert_eq!(second.running(), None);
+    first.cancel_events();
     first.pausing.store(true, Relaxed);
+    assert!(request(Event::Hesper).unwrap_err().contains("resume"));
     assert!(request(Event::Plow).unwrap_err().contains("resume"));
     first.pausing.store(false, Relaxed);
     second.paused.store(false, Relaxed);
@@ -300,8 +314,30 @@ fn dock_snow_does_not_lift_a_boot_past_the_visible_bed() {
     for (width, dock, x, expected) in [
         (192, Rect::new(24., 96., 142., 48.), 25.9, 0.),
         (192, Rect::new(24., 96., 142., 48.), 163.9, 0.),
-        // Six points in, the 12 pt bed rises about 4 pt before sole overlap.
-        (192, Rect::new(19.9, 96., 150.2, 48.), 25.9, 3.65),
+        // Six points into a 10 pt radius, the 12 pt bed rises about 4 pt
+        // before sole overlap. At a 16 pt radius that snow is still below the lip.
+        (192, Rect::new(19.9, 114., 150.2, 30.), 25.9, 3.65),
+        (
+            192,
+            Rect::new(19.9, 96., 150.2, 48.),
+            25.9,
+            if objc2::available!(macos = 26.0) {
+                0.
+            } else {
+                3.65
+            },
+        ),
+        // The wider arc lifts the sole further in, at ten points from its edge.
+        (
+            192,
+            Rect::new(15.9, 96., 158.2, 48.),
+            25.9,
+            if objc2::available!(macos = 26.0) {
+                3.94
+            } else {
+                11.65
+            },
+        ),
         // The Dock continues beyond its last stored column.
         (2220, Rect::new(8., 96., 2200., 48.), 2101.5, 0.),
     ] {

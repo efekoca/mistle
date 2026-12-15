@@ -3,12 +3,14 @@
 
 use std::collections::VecDeque;
 
+pub mod flake_atlas;
 pub mod piles;
 
 use bytemuck::{Pod, Zeroable};
 use effects_core::objects::{BALLS, Ball};
 use effects_core::plow::BLADE_RUNOUT;
-use effects_core::{DEFAULT_WIND, Density, Rect, WINDS, Wind, Window};
+use effects_core::star_path::Stage;
+use effects_core::{DEFAULT_WIND, Density, FlakeMode, FlakeSize, Rect, WINDS, Wind, Window};
 
 pub const SNOW_WGSL: &str = concat!(
     include_str!("../../../shaders/snow.wgsl"),
@@ -24,6 +26,7 @@ pub const SLOTS: usize = 16;
 pub const DOCK: usize = SLOTS - 1;
 /// The window slots, as a mask.
 const WINDOW_SLOTS: u32 = (1 << DOCK) - 2;
+const PLOW_FIRS: u32 = 1 << 3;
 pub const COLS: usize = 1024;
 const COL_W: f32 = 2.0;
 pub const MAX_PARTICLES: usize = 20_000;
@@ -117,7 +120,7 @@ pub struct Surface {
     /// width or slides along it, and the columns it had before; none if it stayed.
     pub shift: i32,
     pub had: u32,
-    /// Only the floor can be wider than `COLS` ordinary columns. Keep both scales in the
+    /// Wide floors and windows stretch their columns to fit. Keep both scales in the
     /// uniform so landing and drawing can map points to columns without a division.
     col_w: f32,
     inv_col_w: f32,
@@ -125,15 +128,21 @@ pub struct Surface {
 
 impl Default for Surface {
     fn default() -> Self {
-        Self {
-            col_w: COL_W,
-            inv_col_w: COL_W.recip(),
-            ..Self::zeroed()
-        }
+        Self::with_width(0.0)
     }
 }
 
 impl Surface {
+    fn with_width(width: f32) -> Self {
+        let col_w = COL_W.max(width / COLS as f32);
+        Self {
+            width,
+            col_w,
+            inv_col_w: col_w.recip(),
+            ..Self::zeroed()
+        }
+    }
+
     /// Throws `shed` of the pile's bands at `vel`, as clumps from `cursor` on; returns the next
     /// free clump.
     fn throw(&mut self, shed: f32, vel: [f32; 2], cursor: u32) -> u32 {
@@ -158,29 +167,40 @@ impl Surface {
 /// changes.
 #[derive(Clone, Copy, Default)]
 struct Placement {
-    at: Option<(f64, f64)>,
+    at: Option<(f64, f32)>,
     carry: f64,
 }
 
 impl Placement {
-    /// Places the surface at `x`, `width` wide. If its width changed, returns the columns its pile
+    /// Places the surface at `x`. If its width changed, returns the columns its pile
     /// moves by to stay put on screen, and the columns it had. A surface that moves as it changes
     /// width, both edges the same way, carries its pile.
-    fn place(&mut self, x: f64, width: f64) -> Option<(i32, i32)> {
-        let (was, had) = self.at.replace((x, width))?;
-        if width == had {
+    fn place(&mut self, x: f64, surface: &Surface) -> Option<(i32, i32)> {
+        let (was, width) = self.at.replace((x, surface.width))?;
+        if surface.width == width {
             return None;
         }
-        let (left, right) = (x - was, x + width - was - had);
-        let shift = if left * right > 0.0 {
+        let old = Surface::with_width(width);
+        let had = old.columns();
+        let left = x - was;
+        let shrink = f64::from(width) - f64::from(surface.width);
+        let right = left - shrink;
+        let moved = left * right > 0.0;
+        let shift = if old.col_w != surface.col_w {
+            // The shader can shift but not resample. Anchor the fixed edge by assigning
+            // only the columns gained or lost to each edge in proportion to its travel.
+            self.carry = 0.0;
+            let share = if moved { 0.0 } else { left / shrink };
+            (f64::from(had - surface.columns()) * share).round() as i32
+        } else if moved {
             0
         } else {
-            self.carry += left / f64::from(COL_W);
+            self.carry += left / f64::from(surface.col_w);
             let shift = self.carry.round();
             self.carry -= shift;
             shift as i32
         };
-        Some((shift, (had / f64::from(COL_W)).ceil() as i32))
+        Some((shift, had))
     }
 }
 
@@ -231,6 +251,7 @@ pub struct Params {
     pub plow_slot: u32,
     /// Bit 0 starts a fresh granular bed. Bit 1 damps airborne motion.
     /// Bit 2 keeps the Dock edge fade active even after the blade lifts.
+    /// Bit 3 replaces that fade with the occluding firs.
     pub plow_flags: u32,
     /// Rear axle path. Unlike the blade, it keeps touching snow on the way out.
     pub tire: [f32; 2],
@@ -241,8 +262,26 @@ pub struct Params {
     pub foot_load: f32,
     /// Left and right support points, load transfer and surface index plus one.
     pub boots: [f32; 4],
+    /// Window radius, inset at 45 degrees, inverse taper width and squared radius.
+    pub window_corner: [f32; 4],
+    /// The Dock's glass has a different curvature from a window's title bar.
+    pub dock_corner: [f32; 4],
     /// Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     pub balls: [[f32; 4]; BALLS],
+    /// Bit i follows the same drawing order as balls. Only active objects cross app windows.
+    pub foreground_balls: u32,
+    pub foreground_tree: u32,
+    /// Check the roller's centre against the same window mask as its pixels.
+    pub scoop_radii: [f32; 2],
+    /// Under-load half extents, contact strength and a stable surface seed.
+    pub ball_shape: [[f32; 4]; BALLS],
+    /// Top and bottom contacts, each a centre distance and half-width in points.
+    pub ball_seams: [[f32; 4]; BALLS],
+    /// Appearance only. Never feed the drawn diameter back into the simulation.
+    pub crystal_mode: u32,
+    pub crystal_scale: f32,
+    pub crystal_time: f32,
+    pub crystal_accents: u32,
 }
 
 /// The shader reports scooped height in units of a standard-width column.
@@ -313,6 +352,7 @@ pub struct Snow {
     foot_progress: f32,
     frame: u64,
     elapsed: f64,
+    crystal_time: f64,
     owners: [Option<Owner>; SLOTS],
     density: Density,
     power_scale: f32,
@@ -348,6 +388,14 @@ pub struct Snow {
     piled: u32,
 }
 
+fn corner_profile(radius: f32) -> [f32; 4] {
+    if !radius.is_finite() || radius <= 0.0 {
+        return [0.0; 4];
+    }
+    let taper = radius * std::f32::consts::FRAC_1_SQRT_2;
+    [radius, radius - taper, taper.recip(), radius * radius]
+}
+
 impl Snow {
     pub fn new(width: f32, height: f32, density: Density, fps: f32) -> Self {
         let mut params = Params::zeroed();
@@ -358,19 +406,16 @@ impl Snow {
         params.reach = REACH;
         params.plow_slot = SLOTS as u32;
         params.tire_slot = SLOTS as u32;
-        let col_w = COL_W.max(width / COLS as f32);
         params.surface[0] = Surface {
             y: height,
-            width,
-            col_w,
-            inv_col_w: col_w.recip(),
-            ..Surface::default()
+            ..Surface::with_width(width)
         };
         let mut snow = Self {
             params,
             foot_progress: 1.,
             frame: 0,
             elapsed: 0.0,
+            crystal_time: 0.0,
             owners: [None; SLOTS],
             density,
             power_scale: 1.0,
@@ -394,6 +439,9 @@ impl Snow {
             clean: false,
             piled: 0,
         };
+        snow.set_window_corner_radius(10.0);
+        snow.set_dock_corner_radius(10.0);
+        snow.set_flakes(FlakeMode::default(), FlakeSize::default());
         snow.apply();
         snow
     }
@@ -409,8 +457,29 @@ impl Snow {
         self.apply();
     }
 
+    pub fn set_flakes(&mut self, mode: FlakeMode, size: FlakeSize) {
+        self.params.crystal_mode = match mode {
+            FlakeMode::Natural => 0,
+            FlakeMode::Subtle => 1,
+            FlakeMode::Rich => 2,
+        };
+        self.params.crystal_scale = match size {
+            FlakeSize::Small => 1.0,
+            FlakeSize::Medium => 1.28,
+        };
+    }
+
     pub fn set_fps(&mut self, fps: f32) {
         self.params.dt = 1.0 / fps;
+    }
+
+    /// A platform estimate shared by snow contact, occlusion and the visible pile.
+    pub fn set_window_corner_radius(&mut self, radius: f32) {
+        self.params.window_corner = corner_profile(radius);
+    }
+
+    pub fn set_dock_corner_radius(&mut self, radius: f32) {
+        self.params.dock_corner = corner_profile(radius);
     }
 
     pub fn set_power_scale(&mut self, scale: f32) {
@@ -443,6 +512,7 @@ impl Snow {
         };
         p.front_share = self.density.front_share * front * self.power_scale;
         p.front_alpha = self.density.front_alpha;
+        p.crystal_accents = u32::from(p.front_share > 0. && !self.reduce_motion);
         (p.wind, p.drift) = (wind.swirl, wind.drift);
     }
 
@@ -454,6 +524,10 @@ impl Snow {
     /// window and catches snow that falls past them.
     pub fn set_dock(&mut self, dock: Option<Rect>) {
         self.dock = dock;
+    }
+
+    pub fn dock(&self) -> Option<Rect> {
+        self.dock
     }
 
     /// Keeps windows clean: their piles fall once, and they catch no snow until it is turned off.
@@ -507,12 +581,34 @@ impl Snow {
     pub fn set_objects(&mut self, balls: impl Iterator<Item = Ball>, scoop: Option<[f64; 2]>) {
         let p = &mut self.params;
         p.ball_count = 0;
-        for (slot, b) in p.balls.iter_mut().zip(balls) {
-            *slot = [b.x as f32, b.y as f32, b.r as f32, b.spin as f32];
+        let mut lower = None;
+        for (i, b) in balls.take(BALLS).enumerate() {
+            p.balls[i] = [b.x as f32, b.center_y() as f32, b.r as f32, b.spin as f32];
+            let [rx, ry] = b.axes();
+            p.ball_shape[i] = [rx, ry, b.contact(), b.seed()].map(|v| v as f32);
+            p.ball_seams[i] = [0.; 4];
+            if let Some([down, up, width]) = lower.and_then(|prev| b.seam_below(prev)) {
+                p.ball_seams[i - 1][..2].copy_from_slice(&[up as f32, width as f32]);
+                p.ball_seams[i][2..].copy_from_slice(&[down as f32, width as f32]);
+            }
+            lower = Some(b);
             p.ball_count += 1;
         }
         p.scoop = scoop.unwrap_or_default().map(|x| x as f32);
         p.dock_scoop = [0.0; 2];
+        p.scoop_radii = [0.; 2];
+        self.set_foreground(0, false);
+    }
+
+    /// Set after the ball list, since splitting a stack changes its draw indices.
+    pub fn set_foreground(&mut self, balls: u32, tree: bool) {
+        const { assert!(BALLS <= u32::BITS as usize) };
+        self.params.foreground_balls = balls;
+        self.params.foreground_tree = u32::from(tree);
+    }
+
+    pub fn set_scoop_radii(&mut self, radii: [f64; 2]) {
+        self.params.scoop_radii = radii.map(|r| r as f32);
     }
 
     /// Set after `set_objects` if a ball also rolled on the Dock this frame.
@@ -527,6 +623,26 @@ impl Snow {
             DOCK as u32
         } else {
             0
+        }
+    }
+
+    pub fn transition(&self, previous: Option<Stage>, next: Option<Stage>) -> Option<Stage> {
+        if self.reduce_motion {
+            return None;
+        }
+        match previous {
+            Some(stage) => stage.follow(next, self.params.dt, self.dock, self.params.screen),
+            None => next,
+        }
+    }
+
+    /// The blade, loose snow and vehicle must use the same entrance mask.
+    pub fn set_plow_frame(&mut self, frame: Option<&effects_core::plow::Frame>) {
+        let on_dock = frame.is_some_and(|f| f.on_dock);
+        self.set_plow(frame.and_then(|f| f.sweep), on_dock);
+        self.set_tire(frame.and_then(|f| f.tire), on_dock);
+        if frame.is_some_and(|f| f.stage.is_some()) {
+            self.params.plow_flags |= PLOW_FIRS;
         }
     }
 
@@ -585,6 +701,11 @@ impl Snow {
         let p = &mut self.params;
         p.time = self.elapsed as f32;
         self.elapsed += f64::from(p.dt);
+        // Freeze the last angle, including when Reduce Motion arrives during a cancelled frame.
+        if frame != 0 && !self.reduce_motion {
+            self.crystal_time += f64::from(p.dt);
+        }
+        p.crystal_time = self.crystal_time as f32;
         p.foot_load = 0.;
         if self.foot_progress < 1. {
             // Integrate the same 100 ms contact pulse even across a frame-rate change.
@@ -642,7 +763,7 @@ impl Snow {
                 width,
                 ..Surface::default()
             };
-            if let Some((shift, had)) = self.placement[DOCK].place(d.x, f64::from(width)) {
+            if let Some((shift, had)) = self.placement[DOCK].place(d.x, &p.surface[DOCK]) {
                 let cursor = p.surface[DOCK].resize(shift, had, self.cursor);
                 fell |= cursor != self.cursor;
                 self.cursor = cursor;
@@ -689,13 +810,11 @@ impl Snow {
                 id: w.id,
                 live_at: frame,
             });
-            let width = (f.width as f32).min(COLS as f32 * COL_W);
             p.surface[slot] = Surface {
                 x0: f.x as f32,
                 y: f.y as f32,
-                width,
                 order: window_order,
-                ..Surface::default()
+                ..Surface::with_width(f.width as f32)
             };
             let empty = self.piled & 1 << slot == 0;
             if self.clean && empty {
@@ -709,7 +828,7 @@ impl Snow {
             }
             let now = self.motion[slot].sample(w.seen, f);
             let mut dropped = false;
-            if let Some((shift, had)) = self.placement[slot].place(f.x, f64::from(width)) {
+            if let Some((shift, had)) = self.placement[slot].place(f.x, &p.surface[slot]) {
                 let cursor = p.surface[slot].resize(shift, had, self.cursor);
                 dropped = cursor != self.cursor;
                 self.cursor = cursor;
@@ -728,7 +847,7 @@ impl Snow {
             }
             let surf = &mut p.surface[slot];
             if surf.had == 0 && surf.shed == 0.0 {
-                let (columns, speed) = self.motion[slot].slid();
+                let (columns, speed) = self.motion[slot].slid(surf.col_w);
                 if columns != 0 {
                     // What slides off an end falls at the snow's speed.
                     surf.vel = [speed as f32, 0.0];
@@ -754,7 +873,12 @@ impl Snow {
         if let Some(s) = p.surface.get(p.plow_slot as usize) {
             if s.width == 0.0 || p.plow[1] <= s.x0 || p.plow[0] >= s.x0 + s.width + BLADE_RUNOUT {
                 p.plow_slot = SLOTS as u32;
-                p.plow_flags = 0;
+                // Reject the cut without changing the edge treatment of the pass.
+                p.plow_flags = if p.plow_flags & PLOW_FIRS != 0 {
+                    p.plow_flags & !1
+                } else {
+                    0
+                };
             }
         }
         self.sweep(&last);
@@ -887,8 +1011,7 @@ struct Motion {
     stopped: bool,
     /// One jolt throws once: nothing throws before this.
     calm_until: f64,
-    /// The snow's speed across the screen, and the columns it has slid along the window that the
-    /// pile has not yet moved by.
+    /// The snow's speed across the screen and unapplied slide in points.
     snow: f64,
     slid: f64,
 }
@@ -950,7 +1073,7 @@ impl Motion {
         let over = gap.abs() - STICK;
         if over > 0.0 {
             let t = (over / GRIP).min(dt);
-            self.slid -= gap.signum() * (over - 0.5 * GRIP * t) * t / f64::from(COL_W);
+            self.slid -= gap.signum() * (over - 0.5 * GRIP * t) * t;
         }
     }
 
@@ -979,9 +1102,10 @@ impl Motion {
 
     /// The whole columns the snow has slid since the last call, toward the window's right, and its
     /// speed.
-    fn slid(&mut self) -> (i32, f64) {
-        let columns = self.slid.trunc();
-        self.slid -= columns;
+    fn slid(&mut self, col_w: f32) -> (i32, f64) {
+        let col_w = f64::from(col_w);
+        let columns = (self.slid / col_w).trunc();
+        self.slid -= columns * col_w;
         (columns as i32, self.snow)
     }
 
@@ -1068,6 +1192,12 @@ mod tests {
             frame: Rect::new(x, 100.0, 400.0, 300.0),
             seen: 0.0,
         }
+    }
+
+    fn sized_window(x: f64, width: f64) -> Window {
+        let mut w = window(7, x);
+        w.frame.width = width;
+        w
     }
 
     /// The window's top-left follows `path`, which the window server updates at 60 Hz and reports
@@ -1510,6 +1640,61 @@ mod tests {
     }
 
     #[test]
+    fn crystal_changes_keep_the_snowfall_and_freeze_only_the_spin() {
+        let mut snow = Snow::new(1440., 900., DENSITIES[1].1, 30.);
+        let first = *snow.step(&[], &[]);
+        assert_eq!(
+            (
+                first.crystal_mode,
+                first.crystal_scale,
+                first.crystal_accents
+            ),
+            (1, 1., 1)
+        );
+        snow.set_flakes(FlakeMode::Rich, FlakeSize::Medium);
+        let rich = *snow.step(&[], &[]);
+        assert_eq!((rich.crystal_mode, rich.crystal_scale), (2, 1.28));
+        assert_eq!(
+            (rich.count, rich.seed, rich.deposit),
+            (first.count, first.seed, first.deposit)
+        );
+        assert!(rich.crystal_time > first.crystal_time);
+        snow.set_reduce_motion(true);
+        let still = *snow.step(&[], &[]);
+        assert_eq!(still.crystal_time, rich.crystal_time);
+        assert_eq!(still.crystal_accents, 0);
+        snow.set_fps(60.);
+        for _ in 0..60 {
+            assert_eq!(snow.step(&[], &[]).crystal_time, still.crystal_time);
+        }
+        assert!(snow.params().time > still.time + 0.9);
+        snow.set_reduce_motion(false);
+        assert!((snow.step(&[], &[]).crystal_time - still.crystal_time - 1. / 60.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn very_light_is_sparse_and_hides_existing_foreground_flakes_immediately() {
+        let mut snow = snow();
+        let light = DENSITIES[1].1;
+        snow.set_density(DENSITIES[0].1);
+        let p = snow.params();
+        assert_eq!(p.count, 140);
+        assert_eq!(p.crystal_accents, 0);
+        // Share controls new spawns, alpha also affects flakes still in flight.
+        assert_eq!((p.front_share, p.front_alpha), (0., 0.));
+        snow.set_power_scale(0.5);
+        assert_eq!(snow.params().count, 70);
+        snow.set_density(light);
+        snow.set_power_scale(1.);
+        let p = snow.params();
+        assert_eq!(p.count, light.flakes);
+        assert_eq!(
+            (p.front_share, p.front_alpha),
+            (light.front_share, light.front_alpha)
+        );
+    }
+
+    #[test]
     fn power_saving_scales_the_current_density_and_foreground() {
         let mut snow = snow();
         assert_eq!(snow.params().count, 1500);
@@ -1711,6 +1896,41 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_window_keeps_its_full_span_even_when_partly_off_screen() {
+        let mut snow = snow();
+        let w = sized_window(-1152.0, 2560.0);
+        snow.set_pointer(0.0, [1352.0, 98.0]);
+        let p = snow.step(&[w], &[]);
+        let s = p.surface[1];
+        assert_eq!((s.x0, s.width), (-1152.0, 2560.0));
+        assert_eq!((s.col_w, s.inv_col_w, s.columns()), (2.5, 0.4, 1024));
+        snow.set_pointer(0.1, [1408.0, 98.0]);
+        let p = snow.step(&[w], &[]);
+        assert_eq!(p.sweep_mask, 0b10);
+        assert_eq!((p.surface[1].debris + 999) % DEBRIS as u32, 0);
+        assert_eq!(snow.cursor, 25);
+    }
+
+    #[test]
+    fn a_wide_window_slides_the_same_distance_in_points() {
+        let slide = |width| {
+            let mut snow = snow();
+            let mut moved = 0;
+            for i in 0..=6 {
+                let mut w = sized_window(-600.0 + 80.0 * f64::from(i), width);
+                w.seen = f64::from(i) / 16.0;
+                let s = snow.step(&[w], &[]).surface[1];
+                moved += s.shift;
+                assert_eq!(snow.cursor, moved as u32);
+            }
+            moved
+        };
+        let ordinary = slide(2048.0);
+        assert!(ordinary > 0);
+        assert_eq!(slide(4096.0), ordinary / 2);
+    }
+
+    #[test]
     fn the_pointer_sweeps_still_piles_it_passes_from_above() {
         let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
         let t = std::cell::Cell::new(0.0);
@@ -1785,18 +2005,69 @@ mod tests {
     }
 
     #[test]
+    fn a_seam_belongs_only_to_the_two_joined_balls_even_after_a_split() {
+        use effects_core::objects::{Desk, Saved};
+        let mut snow = snow();
+        for radii in [[8., 8., 8.], [53., 39., 26.], [60., 8., 8.]] {
+            let [x, y] = [213.25, 472.75];
+            let mut desk = Desk::new(
+                640.,
+                y,
+                &[Saved {
+                    x,
+                    radii: radii.to_vec(),
+                }],
+            );
+            snow.set_objects(desk.balls(), None);
+            let p = snow.step(&[], &[]);
+            let before = p.ball_seams;
+            assert_eq!(&before[0][2..], &[0., 0.]);
+            assert_eq!(&before[2][..2], &[0., 0.]);
+            for i in 0..2 {
+                let [up, width, _, _] = before[i];
+                let [_, _, down, other] = before[i + 1];
+                assert!(width > 0. && width == other);
+                assert!(((p.balls[i][1] - up) - (p.balls[i + 1][1] + down)).abs() < 0.0001);
+                for (ball, distance) in [(i, up), (i + 1, down)] {
+                    let [rx, ry, ..] = p.ball_shape[ball];
+                    assert!(distance > 0. && distance < ry);
+                    assert!(((width / rx).powi(2) + (distance / ry).powi(2) - 1.).abs() < 1e-5);
+                }
+            }
+            let head = desk.balls().last().unwrap();
+            assert!(desk.grab([x, head.center_y()], 0.));
+            snow.set_objects(desk.balls(), None);
+            let p = snow.step(&[], &[]);
+            assert_eq!(&p.ball_seams[0], &before[0]);
+            assert_eq!(&p.ball_seams[1][2..], &before[1][2..]);
+            assert_eq!(&p.ball_seams[1][..2], &[0., 0.]);
+            assert_eq!(p.ball_seams[2], [0.; 4]);
+            desk.release(0.25);
+            assert!(desk.step(1. / 60.));
+            snow.set_objects(desk.balls(), None);
+            assert_eq!(&snow.step(&[], &[]).ball_seams[..3], &before[..3]);
+        }
+    }
+
+    #[test]
     fn set_objects_starts_a_new_frame_of_floor_and_dock_paths() {
         let mut snow = snow();
         snow.set_objects(std::iter::empty(), Some([20.0, 90.0]));
         snow.set_dock_scoop(Some([180.5, 240.0]));
+        snow.set_foreground(5, true);
+        snow.set_scoop_radii([10., 12.]);
         let p = snow.step(&[], &[]);
         assert_eq!(p.scoop, [20.0, 90.0]);
         assert_eq!(p.dock_scoop, [180.5, 240.0]);
+        assert_eq!((p.foreground_balls, p.foreground_tree), (5, 1));
+        assert_eq!(p.scoop_radii, [10., 12.]);
 
         snow.set_objects(std::iter::empty(), None);
         let p = snow.step(&[], &[]);
         assert_eq!(p.scoop, [0.0; 2]);
         assert_eq!(p.dock_scoop, [0.0; 2]);
+        assert_eq!((p.foreground_balls, p.foreground_tree), (0, 0));
+        assert_eq!(p.scoop_radii, [0.; 2]);
     }
 
     #[test]
@@ -1832,6 +2103,55 @@ mod tests {
             snow.set_visit(None);
             assert_eq!(snow.step(&[], &[]).foot_load, 0.);
         }
+    }
+
+    #[test]
+    fn plow_flags_follow_entry_through_fir_closure() {
+        let mut snow = snow();
+        let mut plow = effects_core::plow::Plow::default();
+        let size = [1512., 982.];
+        let dock = Some(Rect::new(126., 897., 1260., 85.));
+        snow.set_dock(dock);
+        plow.start(size, dock);
+        let (mut entry, mut cutting, mut lifted, mut closing) = (false, false, false, false);
+        while let Some(frame) = plow.step(0.05, size, dock, true, false) {
+            snow.set_plow_frame(Some(&frame));
+            let p = snow.step(&[], &[]);
+            assert_eq!(p.plow_flags & 8 != 0, frame.stage.is_some());
+            assert_eq!(p.plow_slot == DOCK as u32, frame.sweep.is_some());
+            entry |= frame.stage.is_some() && !cutting && frame.sweep.is_none();
+            cutting |= frame.sweep.is_some();
+            lifted |= frame.sweep.is_none() && frame.tire.is_some() && frame.pose.lift > 0.;
+            closing |= lifted && frame.stage.is_some() && frame.pose.opacity == 0.;
+        }
+        assert!(entry && cutting && lifted && closing);
+        snow.set_plow_frame(None);
+        assert_eq!(snow.step(&[], &[]).plow_flags, 0);
+    }
+
+    #[test]
+    fn plow_visual_flags_follow_the_current_frame_even_when_the_cut_is_rejected() {
+        let mut snow = snow();
+        let mut plow = effects_core::plow::Plow::default();
+        let size = [1512., 982.];
+        let dock = Some(Rect::new(126., 897., 1260., 85.));
+        snow.set_dock(dock);
+        plow.start(size, dock);
+        let mut frame = plow.step(0.8, size, dock, false, false).unwrap();
+        for (sweep, slot, reset) in [(frame.sweep, DOCK, 1), (Some([120., 125.]), SLOTS, 0)] {
+            frame.sweep = sweep;
+            snow.set_plow_frame(Some(&frame));
+            let p = snow.step(&[], &[]);
+            assert_eq!(p.plow_slot, slot as u32);
+            assert_eq!(p.plow_flags, 8 | 4 | reset);
+        }
+        frame.stage = None;
+        frame.sweep = None;
+        snow.set_reduce_motion(true);
+        snow.set_plow_frame(Some(&frame));
+        assert_eq!(snow.step(&[], &[]).plow_flags, 4 | 2);
+        snow.set_plow_frame(None);
+        assert_eq!(snow.step(&[], &[]).plow_flags, 2);
     }
 
     #[test]
@@ -1893,6 +2213,24 @@ mod tests {
             (p.rects, p.surface[DOCK], p.surface[1].order),
             (2, Surface::default(), 0)
         );
+    }
+
+    #[test]
+    fn a_wide_window_resizing_from_the_left_keeps_the_right_edge_anchored() {
+        let mut snow = snow();
+        let mut resize = |width| {
+            let s = snow
+                .step(&[sized_window(1400.0 - width, width)], &[])
+                .surface[1];
+            (s.col_w, s.had, s.shift, snow.cursor)
+        };
+        assert_eq!(resize(2046.0), (2.0, 0, 0, 0));
+        assert_eq!(resize(4096.0), (4.0, 1023, -1, 0));
+        assert_eq!(resize(2560.0), (2.5, 1024, 0, 0));
+        assert_eq!(resize(2048.0), (2.0, 1024, 0, 0));
+        assert_eq!(resize(2044.0), (2.0, 1024, 2, 2));
+        assert_eq!(resize(2049.0), (2049.0 / 1024.0, 1022, -2, 2));
+        assert_eq!(resize(2046.0), (2.0, 1024, 1, 3));
     }
 
     #[test]
@@ -2119,7 +2457,18 @@ mod tests {
             foot_x,
             foot_load,
             boots,
-            balls
+            window_corner,
+            dock_corner,
+            balls,
+            foreground_balls,
+            foreground_tree,
+            scoop_radii,
+            ball_shape,
+            ball_seams,
+            crystal_mode,
+            crystal_scale,
+            crystal_time,
+            crystal_accents
         );
         assert_eq!(members, rust);
         let (members, span) = wgsl_layout("Surface");

@@ -36,7 +36,8 @@ fn plow_fs(in: PlowOut) -> @location(0) vec4f {
     // Rigid rotation leaves pixel width unchanged. Use the tree's 3× filter
     // with the plow sheet bound at the same texture slot for this draw.
     let pixel = fwidth(in.world.y) * 3.0;
-    if in.world.x < in.clip.x || in.world.x >= in.clip.y || hidden(in.world, params.rects) {
+    let shown = object_visibility(in.world, true);
+    if in.world.x < in.clip.x || in.world.x >= in.clip.y || shown <= 0.0 {
         return vec4f(0.0);
     }
     var color = tree_sample(in.atlas, pixel);
@@ -44,9 +45,6 @@ fn plow_fs(in: PlowOut) -> @location(0) vec4f {
         let on = tree_sample(in.atlas + vec2f(30.0, 0.0), pixel);
         color = mix(color, on, in.glow);
     }
-    let r = params.fade_rect;
-    let outside = length(max(max(r.xy - in.world, in.world - r.xy - r.zw), vec2f(0.0)));
-    let shown = 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
-    let edge = select(1.0, dock_edge(in.world.x, in.clip, 32.0), (params.plow_flags & 4u) != 0u);
+    let edge = plow_edge(in.world.x, in.clip, 32.0);
     return color * (shown * edge);
 }

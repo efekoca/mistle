@@ -16,9 +16,15 @@ context.scaleBy(x: 2, y: 2)
 context.interpolationQuality = .high
 let width = CGFloat(night.width) * 982 / CGFloat(night.height)
 context.draw(night, in: CGRect(x: (1512 - width) / 2, y: 0, width: width, height: 982))
+if ProcessInfo.processInfo.environment["MISTLE_DOCK_WINDOW"] != nil {
+    // The matching window in the Metal pass ends 2 pt above the glass.
+    context.setFillColor(CGColor(gray: 0.21, alpha: 1))
+    context.fill(CGRect(x: 0, y: 87, width: 1512, height: 129))
+}
+let radius: CGFloat = if #available(macOS 26, *) { 28 } else { 10 }
 let shelf = CGPath(
     roundedRect: CGRect(x: 62, y: 3, width: 1388, height: 82),
-    cornerWidth: 20, cornerHeight: 20, transform: nil)
+    cornerWidth: radius, cornerHeight: radius, transform: nil)
 context.saveGState()
 context.addPath(shelf)
 context.clip()

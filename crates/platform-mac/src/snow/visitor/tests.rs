@@ -304,34 +304,25 @@ fn fully_hidden_visitors_do_not_load_the_atlas() {
         // This covers the scaled sweep but leaves both ends of the original exposed.
         canvas.params.rect[0] = [26., 0., 80., H as f32];
         canvas.params.rects = 1;
+        canvas.params.surface[effects_render::DOCK].width = 80.;
         assert!(canvas.draw(pose) == blank);
-        assert!(
-            canvas.scene.visitor_gpu.get().is_none(),
-            "covered by window"
-        );
+        assert!(canvas.scene.visitor_gpu.get().is_none(), "covered by Dock");
 
-        canvas.params.rects = 0;
-        canvas.clip = [32., 96.];
+        canvas.params.surface[effects_render::DOCK].width = 0.;
         canvas.params.fade = 1.;
-        canvas.params.fade_rect = [32., 0., 64., H as f32];
-        assert!(canvas.draw(pose) == blank);
-        assert!(canvas.scene.visitor_gpu.get().is_none(), "faded out");
-
-        canvas.params.fade = 0.;
+        canvas.params.fade_rect = canvas.params.rect[0];
         canvas.anchor[1] = -4.;
         assert!(canvas.draw(pose) == blank);
         assert!(canvas.scene.visitor_gpu.get().is_none(), "above screen");
 
         canvas.anchor = GROUND;
-        canvas.params.rects = 1;
-        canvas.params.rect[0][2] = 32.;
-        assert!(canvas.draw(pose) != blank);
+        assert!(canvas.draw(pose) != blank, "a window cannot hide the visit");
         assert!(canvas.scene.visitor_gpu.get().is_some());
     });
 }
 
 #[test]
-fn lane_window_dock_and_drag_fade_use_screen_points() {
+fn the_lane_and_dock_clip_the_visit_even_in_front_of_a_dragged_window() {
     each_canvas(|canvas, s| {
         let pose = sample(Motion::Walk { distance: 12.25 }, false);
         let full = canvas.draw(Some(pose));
@@ -348,16 +339,11 @@ fn lane_window_dock_and_drag_fade_use_screen_points() {
         assert_eq!(canvas.params.rects, 2);
         canvas.clip = [40.1, 96.9];
         let masked = canvas.draw(Some(pose));
-        let mut covered = [0; 4];
+        let mut covered = [0; 3];
         for (i, (a, b)) in full.chunks_exact(4).zip(masked.chunks_exact(4)).enumerate() {
             let point = |n: usize| (n as f64 + 0.5) / s as f64;
             let p = [point(i % (W * s)), point(i / (W * s))];
-            let masks = [
-                p[0] < 40.1,
-                p[0] >= 96.9,
-                window.frame.contains(p),
-                dock.contains(p),
-            ];
+            let masks = [p[0] < 40.1, p[0] >= 96.9, dock.contains(p)];
             if let Some(mask) = masks.iter().position(|&hidden| hidden) {
                 covered[mask] += usize::from(a[3] > 0);
                 assert_eq!(b, [0; 4], "{p:?}");
@@ -367,30 +353,9 @@ fn lane_window_dock_and_drag_fade_use_screen_points() {
         }
         assert!(covered.iter().all(|&n| n > 0), "{covered:?}");
 
-        canvas.params.rects = 0;
-        canvas.clip = SCREEN;
-        let stand = sample(STAND, false);
-        let full = canvas.draw(Some(stand));
-        let lens_row = ((GROUND[1] - 16. * SCALE as f32) * s as f32) as usize;
-        let edge = 82.;
         canvas.params.fade = 1.;
-        canvas.params.fade_rect = [0., 0., edge, H as f32];
-        let faded = canvas.draw(Some(stand));
-        for (i, (a, b)) in full.chunks_exact(4).zip(faded.chunks_exact(4)).enumerate() {
-            let x = ((i % (W * s)) as f32 + 0.5) / s as f32;
-            if x <= edge {
-                assert_eq!(b, [0; 4]);
-            } else if x >= edge + 16. {
-                assert_eq!(a, b);
-            } else if i / (W * s) == lens_row {
-                // Only the lens and its halo cross this row of the fade.
-                let t = (x - edge) / 16.;
-                let gain = t * t * (3. - 2. * t);
-                for c in 0..4 {
-                    assert!(b[c].abs_diff((f32::from(a[c]) * gain).round() as u8) <= 1);
-                }
-            }
-        }
+        canvas.params.fade_rect = [0., 0., W as f32, H as f32];
+        assert!(canvas.draw(Some(pose)) == masked);
     });
 }
 

@@ -24,10 +24,14 @@ use crate::overlay::{FORMAT, Texture};
 use crate::stats::COUNTERS;
 
 mod aurora;
+#[cfg(test)]
+mod crystals;
 mod granular;
 #[cfg(test)]
 mod interrupted;
 mod plow;
+mod snowman;
+mod star_path;
 mod tree;
 mod visitor;
 
@@ -46,7 +50,10 @@ pub(crate) struct Scene {
     relax: Compute,
     accumulation: Render,
     flakes: Render,
+    crystals: Texture,
     balls: Render,
+    stage: Cell<Option<effects_core::star_path::Stage>>,
+    stage_gpu: OnceCell<star_path::Resources>,
     plow: Cell<Option<effects_core::plow::Pose>>,
     plow_gpu: OnceCell<plow::Resources>,
     visitor: Cell<Option<visitor::Frame>>,
@@ -54,6 +61,8 @@ pub(crate) struct Scene {
     visitor_gpu: OnceCell<visitor::Resources>,
     press_boot: OnceCell<Compute>,
     granular: OnceCell<granular::Solver>,
+    snowmen: Cell<[u32; 2]>,
+    snowman_gpu: OnceCell<snowman::Resources>,
     tree: Cell<Option<tree::Frame>>,
     tree_gpu: OnceCell<tree::Resources>,
     aurora: Render,
@@ -97,7 +106,10 @@ impl Scene {
             relax: compute("relax"),
             accumulation: render("snow_vs", "snow_fs"),
             flakes: render("flake_vs", "flake_fs"),
+            crystals: crystal_atlas(&library),
             balls: render("ball_vs", "ball_fs"),
+            stage: Cell::default(),
+            stage_gpu: OnceCell::new(),
             plow: Cell::default(),
             plow_gpu: OnceCell::new(),
             visitor: Cell::default(),
@@ -105,6 +117,8 @@ impl Scene {
             visitor_gpu: OnceCell::new(),
             press_boot: OnceCell::new(),
             granular: OnceCell::new(),
+            snowmen: Cell::default(),
+            snowman_gpu: OnceCell::new(),
             tree: Cell::default(),
             tree_gpu: OnceCell::new(),
             aurora: render("aurora_vs", "aurora_fs"),
@@ -204,6 +218,7 @@ impl Scene {
         let commands = queue.commandBuffer().expect("command buffer");
         let init = self.simulate(&commands, params, current, copies);
         let particles = (params.count + params.debris) as usize;
+        let snowmen = self.prepare_snowmen(&commands, params.ball_count);
 
         let enc = transparent_pass(&commands, target);
         let bytes = NonNull::from(params).cast::<c_void>();
@@ -213,6 +228,10 @@ impl Scene {
             enc.setVertexBuffer_offset_atIndex(Some(&self.particles), 0, 4);
             enc.setFragmentBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
             enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
+        }
+        let stage = self.stage.get();
+        if let Some(path) = stage {
+            self.draw_star_path(&enc, path, false);
         }
         self.draw_plow(&enc);
         self.draw_visitor(&enc, &self.heights[1 - current], params);
@@ -229,9 +248,14 @@ impl Scene {
         if params.plow_slot < SLOTS as u32 {
             self.granular().draw(&enc);
         }
+        if let Some(path) = stage {
+            self.draw_star_path(&enc, path, true);
+        }
         self.draw_tree(&enc);
-        // A fresh ball is shorter than a full floor pile. The shader still masks windows and the Dock.
-        if params.ball_count > 0 {
+        // Draw above the pile so a fresh ball is visible even in deep snow.
+        if let Some(gpu) = snowmen {
+            gpu.draw(&enc, self.snowmen.get(), params.ball_count);
+        } else if params.ball_count > 0 {
             enc.setRenderPipelineState(&self.balls);
             unsafe {
                 enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
@@ -245,6 +269,7 @@ impl Scene {
         if particles > 0 {
             enc.setRenderPipelineState(&self.flakes);
             unsafe {
+                enc.setFragmentTexture_atIndex(Some(&self.crystals), 2);
                 enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
                     MTLPrimitiveType::TriangleStrip,
                     0,
@@ -269,6 +294,9 @@ impl Scene {
             return false;
         }
         commands.commit();
+        if let Some(gpu) = snowmen {
+            gpu.ready.set(true);
+        }
         self.current.set(current);
         commands.waitUntilScheduled();
         if crate::stats::measuring() {
@@ -288,6 +316,9 @@ impl Scene {
     ) -> Option<Compute> {
         let init = self.init.take();
         if let Some(pipeline) = &init {
+            let blit = commands.blitCommandEncoder().expect("crystal mipmaps");
+            blit.generateMipmapsForTexture(&self.crystals);
+            blit.endEncoding();
             let enc = commands.computeCommandEncoder().expect("compute encoder");
             self.bind_compute(&enc, params, current);
             dispatch(&enc, pipeline, (MAX_PARTICLES + DEBRIS).max(SLOTS * COLS));
@@ -378,6 +409,108 @@ fn function(
         .expect(name)
 }
 
+fn atlas_texture(
+    library: &ProtocolObject<dyn MTLLibrary>,
+    width: usize,
+    height: usize,
+    pixels: &[u8],
+) -> Texture {
+    atlas_levels(library, width, height, pixels, 1)
+}
+
+fn atlas_levels(
+    library: &ProtocolObject<dyn MTLLibrary>,
+    width: usize,
+    height: usize,
+    pixels: &[u8],
+    levels: usize,
+) -> Texture {
+    use objc2_metal::{MTLOrigin, MTLRegion, MTLTexture, MTLTextureDescriptor};
+    assert_eq!(pixels.len(), width * height * 4);
+    let desc = unsafe {
+        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+            FORMAT, width, height, false,
+        )
+    };
+    unsafe { desc.setMipmapLevelCount(levels) };
+    let atlas = allocate_atlas(library, &desc);
+    let region = MTLRegion {
+        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+        size: MTLSize {
+            width,
+            height,
+            depth: 1,
+        },
+    };
+    unsafe {
+        atlas.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+            region,
+            0,
+            NonNull::from(pixels).cast(),
+            width * 4,
+        );
+    }
+    atlas
+}
+
+fn allocate_atlas(
+    library: &ProtocolObject<dyn MTLLibrary>,
+    desc: &objc2_metal::MTLTextureDescriptor,
+) -> Texture {
+    use objc2_metal::{MTLGPUFamily, MTLStorageMode, MTLTextureUsage};
+    let device = library.device();
+    desc.setUsage(MTLTextureUsage::ShaderRead);
+    desc.setStorageMode(if device.supportsFamily(MTLGPUFamily::Apple1) {
+        MTLStorageMode::Shared
+    } else {
+        MTLStorageMode::Managed
+    });
+    device.newTextureWithDescriptor(desc).expect("sprite atlas")
+}
+
+fn crystal_atlas(library: &ProtocolObject<dyn MTLLibrary>) -> Texture {
+    use effects_render::flake_atlas::{COUNT, SIDE};
+    use objc2_metal::{
+        MTLOrigin, MTLPixelFormat, MTLRegion, MTLTexture, MTLTextureDescriptor, MTLTextureType,
+    };
+
+    const SLICE: usize = SIDE * SIDE * 4;
+    static PIXELS: &[u8; COUNT * SLICE] = include_bytes!(concat!(env!("OUT_DIR"), "/flakes.rgba"));
+    // Independent mip chains keep neighbouring crystals out of the smallest flakes.
+    let desc = unsafe {
+        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+            MTLPixelFormat::RGBA8Unorm,
+            SIDE,
+            SIDE,
+            true,
+        )
+    };
+    desc.setTextureType(MTLTextureType::Type2DArray);
+    unsafe { desc.setArrayLength(COUNT) };
+    let atlas = allocate_atlas(library, &desc);
+    let region = MTLRegion {
+        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+        size: MTLSize {
+            width: SIDE,
+            height: SIDE,
+            depth: 1,
+        },
+    };
+    for (slice, pixels) in PIXELS.chunks_exact(SLICE).enumerate() {
+        unsafe {
+            atlas.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
+                region,
+                0,
+                slice,
+                NonNull::from(pixels).cast(),
+                SIDE * 4,
+                SLICE,
+            );
+        }
+    }
+    atlas
+}
+
 fn render_pipeline(
     library: &ProtocolObject<dyn MTLLibrary>,
     vertex: &str,
@@ -453,6 +586,75 @@ mod tests {
     use effects_render::Snow;
     use objc2_core_foundation::CGSize;
     use objc2_metal::MTLCreateSystemDefaultDevice;
+
+    #[test]
+    fn clumps_land_at_the_draped_snow_line() {
+        let device = MTLCreateSystemDefaultDevice().unwrap();
+        let queue = device.newCommandQueue().unwrap();
+        let target = Target::new(&device, CGSize::new(256., 128.), 1.);
+        let scene = Scene::new(&device);
+        let mut snow = Snow::new(256., 128., DENSITIES[0].1, 60.);
+        snow.set_window_corner_radius(16.);
+        snow.set_power_scale(0.);
+        let windows = [effects_core::Window {
+            id: 7,
+            frame: effects_core::Rect::new(24., 32., 208., 80.),
+            seen: 0.,
+        }];
+        snow.adopt(7);
+        let mut step = *snow.step(&windows, &[]);
+        let slot = snow.adopted()[0].1;
+        step.hold_mask |= 1 << slot;
+        let shared = |data: &[u32]| unsafe {
+            device
+                .newBufferWithBytes_length_options(
+                    NonNull::from(data).cast(),
+                    size_of_val(data),
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap()
+        };
+        let bed = shared(&[6 * 256u32; COLS]);
+        assert!(target.present(|tex| scene.render(&queue, tex, &step, &[(bed, 0, slot)])));
+
+        // At 8 pt inset the 6 pt pile tapers to 1.24 pt, on an arc 2.14 pt
+        // below the flat edge. Each clump falls 2 pt in this step.
+        let clump = |x: f32, y: f32| [x, y, 0., 90., 0.45, 1., 0., 0.];
+        let probes = [
+            clump(32., 25.),   // crosses only the old, flat snow line
+            clump(224., 31.5), // crosses the tapered surface, short of the bare arc
+            clump(26., 25.),   // too steep to catch snow
+            clump(128., 25.),  // flat centre
+        ];
+        let bytes = size_of_val(&probes);
+        assert_eq!(bytes, probes.len() * PARTICLE_BYTES);
+        let buffer = shared(probes.map(|p| p.map(f32::to_bits)).as_flattened());
+        let transfer = |read: bool| {
+            let commands = queue.commandBuffer().unwrap();
+            let blit = commands.blitCommandEncoder().unwrap();
+            let offset = MAX_PARTICLES * PARTICLE_BYTES;
+            let (src, from, dst, to) = if read {
+                (&scene.particles, offset, &buffer, 0)
+            } else {
+                (&buffer, 0, &scene.particles, offset)
+            };
+            unsafe {
+                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                    src, from, dst, to, bytes,
+                )
+            };
+            blit.endEncoding();
+            commands.commit();
+            commands.waitUntilCompleted();
+        };
+        transfer(false);
+        step.debris = probes.len() as u32;
+        assert!(target.present(|tex| scene.render(&queue, tex, &step, &[])));
+        transfer(true);
+        // fly sets size to zero on contact.
+        let result = unsafe { buffer.contents().cast::<[[f32; 8]; 4]>().read() };
+        assert_eq!(result.map(|p| p[5]), [1., 0., 1., 0.]);
+    }
 
     #[test]
     fn cancelling_the_first_frame_and_its_retry_seeds_the_scene_once() {

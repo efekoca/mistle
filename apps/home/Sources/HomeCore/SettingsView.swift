@@ -77,6 +77,9 @@ struct SnowSection: View {
             ) {
                 ForEach(state.densities, id: \.self) { Text($0) }
             }
+            if let mode = state.flakeMode {
+                SnowflakeControls(mode: mode, size: state.flakeSize, send: send)
+            }
             Picker(
                 "Wind",
                 selection: Binding(get: { state.wind }, set: { send(.setWind($0)) })
@@ -96,6 +99,54 @@ struct SnowSection: View {
             Text("Snow")
         } footer: {
             if let note { Note(note) }
+        }
+    }
+}
+
+private struct SnowflakeControls: View {
+    let mode: FlakeMode
+    let size: FlakeSize?
+    let send: (Command) -> Void
+
+    private let styleHint = "Natural uses only soft flakes. Subtle adds a few crystals. Rich makes the crystals stand out."
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Snowflake Style", selection: Binding(
+                get: { mode }, set: { if $0 != mode { send(.setFlakeMode($0)) } }
+            )) {
+                ForEach(FlakeMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .accessibilityHint(styleHint)
+            .help(styleHint)
+
+            if let size {
+                let sizeHint = mode == .natural
+                    ? "Choose Subtle or Rich to adjust crystal size."
+                    : "Changes the size of crystals only."
+                Picker("Crystal Size", selection: Binding(
+                    get: { size }, set: { if mode != .natural && $0 != size { send(.setFlakeSize($0)) } }
+                )) {
+                    ForEach(FlakeSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(mode == .natural)
+                .accessibilityHint(sizeHint)
+                .help(sizeHint)
+            }
+            Note(styleHint)
+        }
+        .pickerStyle(.segmented)
+        .controlSize(.small)
+        .labeledContentStyle(CompactRow())
+    }
+
+    private struct CompactRow: LabeledContentStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 0) {
+                configuration.label.font(.body)
+                Spacer(minLength: 6)
+                configuration.content.fixedSize()
+            }
         }
     }
 }

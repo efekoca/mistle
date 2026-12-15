@@ -2,6 +2,7 @@
 //! reaches the stop pose, so the same foot starts the next stride.
 
 use crate::objects::{shelf, support_moved};
+use crate::star_path::{self, Stage};
 use crate::visitor::{Motion, Pose, sample};
 use crate::{Rect, Window};
 
@@ -142,6 +143,10 @@ struct Trip {
     /// Greeting and blink progress in authored seconds.
     pause: f64,
     blink: Option<f64>,
+    elapsed: f64,
+    staged: bool,
+    departure: Option<f64>,
+    stage: Option<Stage>,
 }
 
 impl Trip {
@@ -175,20 +180,34 @@ impl Trip {
 #[derive(Debug, Default)]
 pub struct Visit(Option<Trip>);
 
+/// Prefer open space on another active display to greeting over a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Greeting {
+    Clear,
+    OverWindow,
+    Unavailable,
+}
+
 impl Visit {
     pub fn running(&self) -> bool {
         self.0.is_some()
     }
 
-    pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>, windows: &[Window]) {
+    pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>, windows: &[Window]) -> Greeting {
         if self.running() {
-            return;
+            return Greeting::Unavailable;
         }
         let Some(lane) = Lane::new(size, dock) else {
-            return;
+            return Greeting::Unavailable;
         };
-        let Some(stop) = lane.greeting(windows, dock) else {
-            return;
+        let (stop, greeting) = if let Some(x) = lane.greeting(windows, dock) {
+            (x, Greeting::Clear)
+        } else if !windows.is_empty()
+            && let Some(x) = lane.greeting(&[], dock)
+        {
+            (x, Greeting::OverWindow)
+        } else {
+            return Greeting::Unavailable;
         };
         // Include the furthest reach of the lantern before the first visible step.
         let distance = ((stop - lane.left + FRONT) / CYCLE).ceil() * CYCLE;
@@ -198,13 +217,27 @@ impl Visit {
             distance: -distance,
             pause: 0.,
             blink: None,
+            elapsed: 0.,
+            staged: lane.dock
+                && star_path::fits(lane.right - lane.left, lane.ground)
+                && stop - lane.left >= BACK + SPEED
+                && lane.right - stop >= FRONT + SPEED,
+            departure: None,
+            stage: None,
         });
+        greeting
     }
 
     pub fn cancel(&mut self) {
         self.0 = None;
     }
 
+    /// The farewell continues briefly after the last visible pose.
+    pub fn stage(&self) -> Option<Stage> {
+        self.0.as_ref()?.stage
+    }
+
+    /// A missing pose during the farewell still has a stage. Use running() for the event lock.
     pub fn step(
         &mut self,
         dt: f64,
@@ -233,19 +266,52 @@ impl Visit {
         } else {
             (SPEED, 1.)
         };
+        trip.staged &= !reduced && star_path::fits(lane.right - lane.left, lane.ground);
+        // Add only whole strides outside the Dock so the first planted sole
+        // and the phase at the greeting remain identical.
+        if trip.staged && trip.elapsed == 0. && trip.stop + trip.distance + FRONT > lane.left - 23.
+        {
+            trip.distance -= CYCLE;
+        }
+        trip.elapsed += dt;
         let previous = trip.distance;
-        trip.advance(dt, speed, stretch);
+        if trip.departure.is_none() {
+            trip.advance(dt, speed, stretch);
+        }
         let distance = trip.distance;
         let x = trip.stop + distance;
-        if x - BACK >= lane.right {
-            self.cancel();
+        let clip = [lane.left as f32, lane.right as f32];
+        let past = (x - BACK - lane.right) / speed;
+        if past >= 0. {
+            trip.departure.get_or_insert(trip.elapsed - past);
+        }
+        let departed = trip.departure.map_or(past, |start| trip.elapsed - start);
+        trip.stage = if trip.staged {
+            Stage::visit(
+                clip,
+                lane.ground as f32,
+                trip.lane.ground as f32,
+                trip.elapsed,
+                [
+                    (x - BACK - lane.left) / speed,
+                    (lane.right - x - FRONT) / speed,
+                ],
+                departed,
+                star_path::flight_duration(trip.lane.right - trip.lane.left),
+            )
+        } else {
+            None
+        };
+        if trip.departure.is_some() {
+            if !trip.staged || departed >= star_path::farewell(trip.lane.right - trip.lane.left) {
+                self.cancel();
+            }
             return None;
         }
 
         let step = (distance / STEP + 1e-8).floor();
         let contact = (trip.stop + (step + 0.5) * STEP) as f32;
         let landed = step > (previous / STEP + 1e-8).floor();
-        let clip = [lane.left as f32, lane.right as f32];
         let footprint = (landed && (clip[0]..clip[1]).contains(&contact)).then_some(contact);
         let mut pose = sample(motion(trip.pause, distance, stretch), reduced);
         if trip.blink.is_some_and(|phase| phase < BLINK_DURATION) {
@@ -404,9 +470,13 @@ mod tests {
         assert_eq!(stop(&[middle]), Some(234.));
         assert_eq!(stop(&[middle, right]), Some(99.));
         assert_eq!(stop(&[right, middle]), Some(99.));
-        assert_eq!(stop(&[left, middle, right]), None);
-        // Only the top of the hat on deep snow would be hidden.
-        assert_eq!(stop(&[obstacle(0., 0., 384., 59.45)]), None);
+        assert_eq!(stop(&[left, middle, right]), Some(185.));
+        // Only the top of the hat overlaps the window on deep snow.
+        let mut visit = Visit::default();
+        assert_eq!(
+            visit.start(SCREEN, None, &[obstacle(0., 0., 384., 59.45)]),
+            Greeting::OverWindow
+        );
     }
 
     #[test]
@@ -416,12 +486,16 @@ mod tests {
         visit.start(SCREEN, DOCK, &[obstacle(32.5, 0., 231.88, 94.)]);
         assert_eq!(visit.0.as_ref().unwrap().stop, 302.1);
         visit.cancel();
-        visit.start(SCREEN, DOCK, &[obstacle(32.5, 0., 231.89, 94.)]);
-        assert!(!visit.running());
-        visit.start(SCREEN, DOCK, &[obstacle(0., 0., 384., 19.45)]);
-        assert!(!visit.running());
+        for window in [
+            obstacle(32.5, 0., 231.89, 94.),
+            obstacle(0., 0., 384., 19.45),
+        ] {
+            assert_eq!(visit.start(SCREEN, DOCK, &[window]), Greeting::OverWindow);
+            assert_eq!(visit.0.as_ref().unwrap().stop, 181.);
+            visit.cancel();
+        }
         let edges = [obstacle(0., 0., 384., 19.44), obstacle(0., 94., 384., 50.)];
-        visit.start(SCREEN, DOCK, &edges);
+        assert_eq!(visit.start(SCREEN, DOCK, &edges), Greeting::Clear);
         assert_eq!(visit.0.as_ref().unwrap().stop, 181.);
     }
 
@@ -437,12 +511,19 @@ mod tests {
 
         // Only the gap occupied by the Dock would fit.
         let windows = [obstacle(0., 64., 148., 80.), obstacle(236., 64., 148., 80.)];
-        visit.start(SCREEN, dock, &windows);
-        assert!(!visit.running());
+        assert_eq!(visit.start(SCREEN, dock, &windows), Greeting::OverWindow);
+        assert_eq!(visit.0.as_ref().unwrap().stop, 106.);
+        visit.cancel();
 
         let side = Some(Rect::new(0., 0., 64., 144.));
         visit.start([160., 144.], side, &[]);
         assert_eq!(visit.0.as_ref().unwrap().stop, 102.);
+        visit.cancel();
+        assert_eq!(
+            visit.start([140., 144.], side, &windows),
+            Greeting::Unavailable
+        );
+        assert!(!visit.running());
     }
 
     #[test]
@@ -613,7 +694,7 @@ mod tests {
             let frame = visit.step(0.25, size, dock(left, y), false).unwrap();
             assert!(frame.on_dock);
             assert_eq!(frame.anchor[1], y as f32);
-            let expected = 3.8 + (i + 1) as f32 * 8.8;
+            let expected = 3.8 - CYCLE as f32 + (i + 1) as f32 * 8.8;
             assert!((frame.anchor[0] - expected).abs() < 0.001);
         }
         assert!(visit.step(0.25, size, dock(62., 925.), false).is_none());

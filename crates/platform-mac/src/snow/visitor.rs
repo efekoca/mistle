@@ -3,10 +3,6 @@
 use super::*;
 use effects_core::visit::{BACK, FRONT, HEIGHT as VISITOR_HEIGHT, SCALE};
 use effects_core::visitor::{PARTS, Pose};
-use objc2_metal::{
-    MTLGPUFamily, MTLOrigin, MTLRegion, MTLStorageMode, MTLTexture, MTLTextureDescriptor,
-    MTLTextureUsage,
-};
 
 #[cfg(test)]
 mod tests;
@@ -49,37 +45,6 @@ pub(super) struct Resources {
 
 impl Resources {
     fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Self {
-        let device = library.device();
-        let desc = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                FORMAT, WIDTH, HEIGHT, false,
-            )
-        };
-        desc.setUsage(MTLTextureUsage::ShaderRead);
-        desc.setStorageMode(if device.supportsFamily(MTLGPUFamily::Apple1) {
-            MTLStorageMode::Shared
-        } else {
-            MTLStorageMode::Managed
-        });
-        let atlas = device
-            .newTextureWithDescriptor(&desc)
-            .expect("visitor atlas");
-        let region = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width: WIDTH,
-                height: HEIGHT,
-                depth: 1,
-            },
-        };
-        unsafe {
-            atlas.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                NonNull::from(PIXELS).cast(),
-                WIDTH * 4,
-            );
-        }
         Self {
             pipeline: render_pipeline_with_source(
                 library,
@@ -87,7 +52,7 @@ impl Resources {
                 "visitor_fs",
                 MTLBlendFactor::BlendAlpha,
             ),
-            atlas,
+            atlas: atlas_texture(library, WIDTH, HEIGHT, PIXELS),
         }
     }
 }
@@ -124,8 +89,7 @@ impl Frame {
             |[x, y, w, h]: [f32; 4]| x <= left && x + w >= right && y <= top && y + h >= bottom;
         left >= right
             || top >= bottom
-            || (p.fade == 1. && covers(p.fade_rect))
-            || p.rect[..p.rects as usize].iter().copied().any(covers)
+            || (p.surface[effects_render::DOCK].width > 0. && covers(p.rect[0]))
     }
 }
 
@@ -160,7 +124,10 @@ impl Scene {
         let scale = SCALE as f32;
         // Taper only where the moving silhouette can cross a Dock end. Even
         // on a narrow shelf the scarf and lantern stay solid during the stop.
-        let feather = if params.boots[3] == (effects_render::DOCK + 1) as f32 {
+        // A negative feather requests the curved near rim of the gate.
+        let feather = if self.stage.get().is_some() {
+            -1.
+        } else if params.boots[3] == (effects_render::DOCK + 1) as f32 {
             let left = BACK as f32 - (anchor[0] - clip[0]);
             let right = FRONT as f32 - (clip[1] - anchor[0]);
             left.max(right).clamp(0., 16.)

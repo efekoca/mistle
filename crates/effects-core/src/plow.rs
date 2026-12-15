@@ -2,6 +2,7 @@
 
 use crate::Rect;
 use crate::objects::{shelf, support_moved};
+use crate::star_path::{self, Stage};
 
 /// Rigid parts use point coordinates relative to the centre of the two ground contacts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,6 +37,7 @@ pub struct Frame {
     /// Back wheel contact across this step, independent of the blade lift.
     pub tire: Option<[f32; 2]>,
     pub on_dock: bool,
+    pub stage: Option<Stage>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +78,8 @@ struct Trip {
     lane: Lane,
     travelled: f64,
     elapsed: f64,
+    staged: bool,
+    exit_right: Option<f64>,
 }
 
 /// Per-display clock. Only active simulation frames advance it; sleep never builds up a queue.
@@ -104,6 +108,8 @@ impl Plow {
             lane,
             travelled: 0.0,
             elapsed: 0.0,
+            staged: lane.dock && star_path::fits(lane.length(), lane.y),
+            exit_right: None,
         });
     }
 
@@ -151,18 +157,30 @@ impl Plow {
         }
 
         let speed = ((trip.lane.length() + TIP + REAR) / 10.0).clamp(120.0, 175.0);
+        trip.staged &= !reduced && star_path::fits(lane.length(), lane.y);
+        // After launch even negative travel can be on the snow if the Dock widens.
+        if trip.elapsed == 0. {
+            let delay = if trip.staged { star_path::GROW } else { 0. };
+            trip.travelled = lane.left - trip.lane.left - speed * delay;
+        }
         let previous = trip.lane.left + trip.travelled;
         trip.travelled += speed * dt;
         trip.elapsed += dt;
         let tip = trip.lane.left + trip.travelled;
-        if tip >= lane.right + TIP + REAR {
-            self.cancel();
-            return None;
+        let rear = tip - TIP - REAR;
+        // Only the closing fir follows the Dock once the vehicle has left.
+        let right = trip.exit_right.unwrap_or(lane.right);
+        if rear >= right {
+            if !trip.staged || rear >= right + speed * star_path::GROW {
+                self.cancel();
+                return None;
+            }
+            trip.exit_right = Some(right);
         }
 
         // The bucket still holds snow when the tip crosses the edge. The tire,
         // however, can only leave a track on the lane itself.
-        let blade_end = lane.right + f64::from(BLADE_RUNOUT);
+        let blade_end = right + f64::from(BLADE_RUNOUT);
         let contact = |behind: f64, end: f64| {
             let from = (previous - behind).max(lane.left) as f32;
             let to = (tip - behind).min(end) as f32;
@@ -179,21 +197,39 @@ impl Plow {
                 0.5 - 0.5 * (phase / 2.4).cos(),
             )
         };
+        let clip = [lane.left as f32, lane.right as f32];
+        let stage = if trip.staged {
+            let shift = lane.right - right;
+            Stage::plow(
+                clip,
+                lane.y as f32,
+                trip.elapsed,
+                tip + shift,
+                rear + shift,
+                speed,
+            )
+        } else {
+            None
+        };
         Some(Frame {
+            stage,
             pose: Pose {
                 anchor: [(tip - TIP) as f32, lane.y as f32],
-                clip: [lane.left as f32, lane.right as f32],
+                clip,
                 wheel: wheel as f32,
                 lift,
                 bob: bob as f32,
                 beacon: beacon as f32,
-                // About half a second at any speed. Keep the whole vehicle
-                // solid whenever both axles are supported.
-                opacity: smooth((tip - lane.left).min(lane.right + TIP + REAR - tip) / BLADE_FADE),
+                // Only the firs remain after the rear clears the original exit.
+                opacity: if stage.is_some() {
+                    f32::from(tip > lane.left && rear < right)
+                } else {
+                    smooth((tip - lane.left).min(right - rear) / BLADE_FADE)
+                },
                 reduced,
             },
             sweep: contact(0.0, blade_end),
-            tire: contact(TIP + REAR_AXLE, lane.right),
+            tire: contact(TIP + REAR_AXLE, right),
             on_dock: lane.dock,
         })
     }
@@ -210,6 +246,7 @@ mod tests {
 
     const SIZE: [f64; 2] = [1512., 982.];
     const DOCK: Option<Rect> = Some(Rect::new(126., 897., 1260., 85.));
+    const WIDE_DOCK: Option<Rect> = Some(Rect::new(46., 897., 1420., 85.));
 
     #[test]
     fn every_frame_rate_clears_the_same_dock_section_exactly_once() {
@@ -219,7 +256,9 @@ mod tests {
             let mut end = 126.0;
             let mut tire_end = 126.0;
             let mut samples = 0;
-            let mut previous = 26.0;
+            let mut previous = (26. - 142. * star_path::GROW) as f32;
+            let mut on_lane = 0;
+            let duration = (10. + 2. * star_path::GROW) * f64::from(fps);
             while let Some(f) = plow.step(1. / f64::from(fps), SIZE, DOCK, false, false) {
                 let p = f.pose;
                 assert_eq!(p.clip, [126., 1386.]);
@@ -246,11 +285,13 @@ mod tests {
                 }
                 previous = p.anchor[0];
                 samples += 1;
-                assert!(samples <= 10 * fps);
+                on_lane += usize::from((26.0..1446.0).contains(&p.anchor[0]));
+                assert!(samples <= duration.ceil() as usize);
             }
             assert_eq!(end, 1386. + BLADE_RUNOUT);
             assert_eq!(tire_end, 1386.);
-            assert!(samples >= 10 * fps - 1);
+            assert!((samples as f64 - duration).abs() <= 1.001);
+            assert_eq!(on_lane, 10 * fps as usize);
             assert!(!plow.running());
         }
     }
@@ -321,6 +362,61 @@ mod tests {
     }
 
     #[test]
+    fn dock_reflow_before_the_first_frame_starts_at_the_new_edge() {
+        for reduced in [false, true] {
+            let mut plow = Plow::default();
+            plow.start(SIZE, DOCK);
+            if !reduced {
+                let entry = plow
+                    .step(star_path::GROW, SIZE, WIDE_DOCK, false, false)
+                    .unwrap();
+                assert_eq!(entry.sweep, None);
+                assert_eq!(entry.pose.opacity, 0.);
+            }
+            let first = plow.step(0.05, SIZE, WIDE_DOCK, false, reduced).unwrap();
+            assert_eq!(first.sweep, Some([46., 53.1]));
+        }
+    }
+
+    #[test]
+    fn reduce_motion_preserves_blade_and_wheel_travel_after_early_contact() {
+        let mut plow = Plow::default();
+        plow.start(SIZE, DOCK);
+        let entry = plow.step(0.1, SIZE, DOCK, false, false).unwrap();
+        assert_eq!(entry.sweep, None);
+        let before = plow.step(0.4, SIZE, WIDE_DOCK, false, false).unwrap();
+        let after = plow.step(0.05, SIZE, WIDE_DOCK, false, true).unwrap();
+        assert_eq!(before.sweep.unwrap()[0], 46.);
+        assert_eq!(after.sweep.unwrap()[0], before.sweep.unwrap()[1]);
+        assert!((after.pose.anchor[0] - before.pose.anchor[0] - 7.1).abs() < 0.001);
+        assert!(((after.pose.wheel - before.pose.wheel) * 17. - 7.1).abs() < 0.001);
+        assert!(after.stage.is_none());
+    }
+
+    #[test]
+    fn widening_the_dock_during_fir_closure_cannot_restart_contact() {
+        let narrow = Some(Rect::new(326., 897., 860., 85.));
+        let mut plow = Plow::default();
+        plow.start(SIZE, narrow);
+        let exit_time = star_path::GROW + (860. + TIP + REAR) / 120.;
+        let exited = plow
+            .step(exit_time + 0.01, SIZE, narrow, false, false)
+            .unwrap();
+        assert_eq!(exited.pose.opacity, 0.);
+        let mut fir = exited.stage.unwrap().firs[1];
+        for _ in 0..14 {
+            let frame = plow.step(0.05, SIZE, DOCK, false, false).unwrap();
+            assert_eq!((frame.sweep, frame.tire), (None, None));
+            assert_eq!(frame.pose.opacity, 0.);
+            let stage = frame.stage.unwrap();
+            assert_eq!(stage.clip, [126., 1386.]);
+            assert!(stage.firs[1] < fir);
+            fir = stage.firs[1];
+        }
+        assert!(plow.step(0.02, SIZE, DOCK, false, false).is_none());
+    }
+
+    #[test]
     fn losing_a_surface_cancels_the_pass_without_sweeping_below() {
         for changed in [None, Some(Rect::new(126., 925., 1260., 57.))] {
             let mut plow = Plow::default();
@@ -348,6 +444,27 @@ mod tests {
                 automatic && !reduced
             );
         }
+    }
+
+    #[test]
+    fn the_launch_decides_whether_a_pass_is_manual() {
+        let mut plow = Plow::default();
+        plow.start(SIZE, DOCK);
+        for automatic in [true, false, true] {
+            assert!(plow.step(0.5, SIZE, DOCK, automatic, false).is_some());
+            assert!(!plow.trip.as_ref().unwrap().automatic);
+        }
+        while plow.step(0.5, SIZE, DOCK, true, false).is_some() {
+            assert!(!plow.trip.as_ref().unwrap().automatic);
+        }
+
+        assert!(plow.step(INTERVAL - 0.5, SIZE, DOCK, true, false).is_none());
+        assert!(plow.step(0.5, SIZE, DOCK, true, false).is_some());
+        assert!(plow.trip.as_ref().unwrap().automatic);
+        plow.start(SIZE, DOCK);
+        assert!(plow.step(0.5, SIZE, DOCK, true, false).is_some());
+        assert!(plow.trip.as_ref().unwrap().automatic);
+        assert!(plow.step(0.5, SIZE, DOCK, false, false).is_none());
     }
 
     #[test]

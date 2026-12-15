@@ -5,6 +5,56 @@ import Foundation
 
 public let protocolVersion = 3
 
+public enum FlakeMode: String, Codable, CaseIterable, Sendable {
+    case natural, subtle, rich
+
+    public var title: String { rawValue.capitalized }
+}
+
+public enum FlakeSize: String, Codable, CaseIterable, Sendable {
+    case small, medium
+
+    public var title: String { rawValue.capitalized }
+}
+
+// An unknown or malformed optional setting must not discard the rest of a v3 state.
+// Commands still require a valid value.
+private extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: FlakeMode.Type, forKey key: Key) -> FlakeMode? {
+        try? decode(type, forKey: key)
+    }
+
+    func decodeIfPresent(_ type: FlakeSize.Type, forKey key: Key) -> FlakeSize? {
+        try? decode(type, forKey: key)
+    }
+}
+
+public enum ObjectLayer: String, Codable, CaseIterable, Sendable {
+    case behind, moving, front
+
+    public var title: String {
+        switch self {
+        case .behind: "Behind"
+        case .moving: "While Moving"
+        case .front: "In Front"
+        }
+    }
+}
+
+public enum SnowmanStyle: String, Codable, CaseIterable, Sendable {
+    case plain
+    case topHat = "top_hat"
+    case beanie
+
+    public var title: String {
+        switch self {
+        case .plain: "Plain"
+        case .topHat: "Top Hat"
+        case .beanie: "Beanie"
+        }
+    }
+}
+
 public enum MotionLevel: String, Codable, CaseIterable, Sendable {
     case gentle, natural, vivid
 
@@ -21,6 +71,8 @@ public enum MotionLevel: String, Codable, CaseIterable, Sendable {
 public enum Command: Codable, Equatable, Sendable {
     case refresh
     case setDensity(String)
+    case setFlakeMode(FlakeMode)
+    case setFlakeSize(FlakeSize)
     case setWind(String)
     case setFps(Int)
     case setPaused(Bool)
@@ -31,6 +83,8 @@ public enum Command: Codable, Equatable, Sendable {
     case setWallpaper(Bool)
     case setTree(TreeDesign)
     case setTreeSize(Int)
+    case setObjectLayer(ObjectLayer)
+    case setSnowmanStyle(SnowmanStyle)
     case resetTreePositions
     case runSnowplow
     case inviteHesper
@@ -45,7 +99,7 @@ public enum Command: Codable, Equatable, Sendable {
     case endPreview
 
     private enum Key: String, CodingKey {
-        case type, name, fps, paused, on, key, density, wind, scene, level, tree, percent
+        case type, name, fps, paused, on, key, density, mode, size, wind, scene, level, tree, percent, layer, style
     }
 
     public init(from decoder: Decoder) throws {
@@ -53,6 +107,8 @@ public enum Command: Codable, Equatable, Sendable {
         switch try c.decode(String.self, forKey: .type) {
         case "refresh": self = .refresh
         case "set_density": self = .setDensity(try c.decode(String.self, forKey: .name))
+        case "set_flake_mode": self = .setFlakeMode(try c.decode(FlakeMode.self, forKey: .mode))
+        case "set_flake_size": self = .setFlakeSize(try c.decode(FlakeSize.self, forKey: .size))
         case "set_wind": self = .setWind(try c.decode(String.self, forKey: .name))
         case "set_fps": self = .setFps(try c.decode(Int.self, forKey: .fps))
         case "set_paused": self = .setPaused(try c.decode(Bool.self, forKey: .paused))
@@ -62,6 +118,8 @@ public enum Command: Codable, Equatable, Sendable {
             self = .setScreen(key: try c.decode(String.self, forKey: .key), on: try c.decode(Bool.self, forKey: .on))
         case "set_tree": self = .setTree(try c.decode(TreeDesign.self, forKey: .tree))
         case "set_tree_size": self = .setTreeSize(try c.decode(Int.self, forKey: .percent))
+        case "set_object_layer": self = .setObjectLayer(try c.decode(ObjectLayer.self, forKey: .layer))
+        case "set_snowman_style": self = .setSnowmanStyle(try c.decode(SnowmanStyle.self, forKey: .style))
         case "reset_tree_positions": self = .resetTreePositions
         case "invite_hesper": self = .inviteHesper
         case "run_snowplow": self = .runSnowplow
@@ -92,6 +150,12 @@ public enum Command: Codable, Equatable, Sendable {
         case .setDensity(let name):
             try c.encode("set_density", forKey: .type)
             try c.encode(name, forKey: .name)
+        case .setFlakeMode(let mode):
+            try c.encode("set_flake_mode", forKey: .type)
+            try c.encode(mode, forKey: .mode)
+        case .setFlakeSize(let size):
+            try c.encode("set_flake_size", forKey: .type)
+            try c.encode(size, forKey: .size)
         case .setWind(let name):
             try c.encode("set_wind", forKey: .type)
             try c.encode(name, forKey: .name)
@@ -117,6 +181,12 @@ public enum Command: Codable, Equatable, Sendable {
         case .setTreeSize(let percent):
             try c.encode("set_tree_size", forKey: .type)
             try c.encode(percent, forKey: .percent)
+        case .setObjectLayer(let layer):
+            try c.encode("set_object_layer", forKey: .type)
+            try c.encode(layer, forKey: .layer)
+        case .setSnowmanStyle(let style):
+            try c.encode("set_snowman_style", forKey: .type)
+            try c.encode(style, forKey: .style)
         case .resetTreePositions:
             try c.encode("reset_tree_positions", forKey: .type)
         case .inviteHesper:
@@ -163,6 +233,9 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var frameRates: [Int]
     /// The saved choices, whatever a preview shows.
     public var density: String
+    /// Older v3 agents only draw soft flakes.
+    public var flakeMode: FlakeMode?
+    public var flakeSize: FlakeSize?
     public var wind: String
     public var fps: Int
     public var paused: Bool
@@ -176,6 +249,10 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var tree: TreeDesign?
     /// Older v3 agents only support horizontal dragging.
     public var treeSize: Int?
+    /// Older v3 agents do not offer a choice of window layer.
+    public var objectLayer: ObjectLayer?
+    /// Older v3 agents only stack plain snowballs.
+    public var snowmanStyle: SnowmanStyle?
     /// Older v3 agents omit the snowplow fields.
     public var snowplowAuto: Bool?
     public var snowplowRunning: Bool?

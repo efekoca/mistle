@@ -182,6 +182,27 @@ pub(crate) fn tiles() -> Tiles {
 
 pub(crate) type Dock = Arc<Mutex<Option<Rect>>>;
 
+/// A side Dock keeps its short top edge. On newer systems the horizontal
+/// glass curves over roughly 28 pt on an 85 pt strip, less on smaller Docks.
+fn snow_radius(dock: Rect, glass: bool) -> f32 {
+    let radius = if glass && dock.width > dock.height {
+        (dock.height / 3.).clamp(10., 28.)
+    } else {
+        10.
+    };
+    radius.min(0.5 * dock.width) as f32
+}
+
+pub(crate) fn set_snow_dock(snow: &mut effects_render::Snow, dock: Option<Rect>) {
+    if snow.dock() == dock {
+        return;
+    }
+    snow.set_dock(dock);
+    if let Some(d) = dock {
+        snow.set_dock_corner_radius(snow_radius(d, objc2::available!(macos = 26.0)));
+    }
+}
+
 /// Each screen's Dock, in the order of `NSScreen::screens` and the poller's areas.
 static DOCKS: Mutex<Vec<Dock>> = Mutex::new(Vec::new());
 /// What the exact path needs from the main thread: the Dock's process and settings, and whether
@@ -493,6 +514,25 @@ pub(crate) fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_scales_with_the_bottom_strip_and_never_overlaps_its_other_corner() {
+        let bottom = Rect::new(158., 897., 1196., 85.);
+        assert_eq!(snow_radius(bottom, true), 28.);
+        assert_eq!(snow_radius(bottom, false), 10.);
+        assert_eq!(
+            snow_radius(
+                Rect {
+                    height: 54.,
+                    ..bottom
+                },
+                true
+            ),
+            18.
+        );
+        assert_eq!(snow_radius(Rect::new(0., 160., 85., 662.), true), 10.);
+        assert_eq!(snow_radius(Rect::new(0., 160., 16., 662.), true), 8.);
+    }
 
     #[test]
     fn a_burst_of_minimisings_needs_just_one_read_after_the_last_change() {

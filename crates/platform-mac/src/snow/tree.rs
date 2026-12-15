@@ -2,10 +2,6 @@
 
 use super::*;
 use effects_core::tree::{Lights, Tree};
-use objc2_metal::{
-    MTLGPUFamily, MTLOrigin, MTLRegion, MTLStorageMode, MTLTexture, MTLTextureDescriptor,
-    MTLTextureUsage,
-};
 
 #[cfg(test)]
 mod tests;
@@ -59,38 +55,9 @@ pub(super) struct Resources {
 
 impl Resources {
     fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Self {
-        let device = library.device();
-        let desc = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                FORMAT, WIDTH, HEIGHT, false,
-            )
-        };
-        desc.setUsage(MTLTextureUsage::ShaderRead);
-        desc.setStorageMode(if device.supportsFamily(MTLGPUFamily::Apple1) {
-            MTLStorageMode::Shared
-        } else {
-            MTLStorageMode::Managed
-        });
-        let atlas = device.newTextureWithDescriptor(&desc).expect("tree atlas");
-        let region = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width: WIDTH,
-                height: HEIGHT,
-                depth: 1,
-            },
-        };
-        unsafe {
-            atlas.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                NonNull::from(PIXELS).cast(),
-                WIDTH * 4,
-            );
-        }
         Self {
             pipeline: render_pipeline(library, "tree_vs", "tree_fs"),
-            atlas,
+            atlas: atlas_texture(library, WIDTH, HEIGHT, PIXELS),
         }
     }
 }

@@ -2,10 +2,6 @@
 
 use super::*;
 use effects_core::plow::Pose;
-use objc2_metal::{
-    MTLGPUFamily, MTLOrigin, MTLRegion, MTLStorageMode, MTLTexture, MTLTextureDescriptor,
-    MTLTextureUsage,
-};
 
 #[cfg(test)]
 mod tests;
@@ -21,35 +17,6 @@ pub(super) struct Resources {
 
 impl Resources {
     fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Self {
-        let device = library.device();
-        let desc = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                FORMAT, WIDTH, HEIGHT, false,
-            )
-        };
-        desc.setUsage(MTLTextureUsage::ShaderRead);
-        desc.setStorageMode(if device.supportsFamily(MTLGPUFamily::Apple1) {
-            MTLStorageMode::Shared
-        } else {
-            MTLStorageMode::Managed
-        });
-        let atlas = device.newTextureWithDescriptor(&desc).expect("plow atlas");
-        let region = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width: WIDTH,
-                height: HEIGHT,
-                depth: 1,
-            },
-        };
-        unsafe {
-            atlas.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                NonNull::from(PIXELS).cast(),
-                WIDTH * 4,
-            );
-        }
         Self {
             pipeline: render_pipeline_with_source(
                 library,
@@ -57,7 +24,7 @@ impl Resources {
                 "plow_fs",
                 MTLBlendFactor::BlendAlpha,
             ),
-            atlas,
+            atlas: atlas_texture(library, WIDTH, HEIGHT, PIXELS),
         }
     }
 }
@@ -127,7 +94,7 @@ impl Scene {
         let gpu = self.plow_gpu.get_or_init(|| Resources::new(&self.library));
         let parts = sprites(pose);
         enc.setRenderPipelineState(&gpu.pipeline);
-        // First on a cleared target. Scale the source but retain its full occlusion
+        // Scale the source but retain its full occlusion
         // of earlier parts so overlapping wheels and body fade as one vehicle.
         enc.setBlendColorRed_green_blue_alpha(0., 0., 0., pose.opacity.clamp(0., 1.));
         unsafe {

@@ -6,7 +6,10 @@ pub mod server;
 use serde::{Deserialize, Serialize};
 
 use crate::tree::Tree;
-use crate::{DENSITIES, FRAME_RATES, MotionLevel, Settings, WINDS};
+use crate::{
+    DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings, SnowmanStyle,
+    WINDS,
+};
 
 /// Raised whenever a change would break the other side.
 pub const VERSION: u32 = 3;
@@ -44,6 +47,18 @@ pub enum Command {
     },
     SetTreeSize {
         percent: u16,
+    },
+    SetObjectLayer {
+        layer: ObjectLayer,
+    },
+    SetSnowmanStyle {
+        style: SnowmanStyle,
+    },
+    SetFlakeMode {
+        mode: FlakeMode,
+    },
+    SetFlakeSize {
+        size: FlakeSize,
     },
     /// Returns each tree to automatic placement without changing its design or size.
     ResetTreePositions,
@@ -119,6 +134,14 @@ pub struct State {
     /// Present on agents supporting adjustable size and free placement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree_size: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_layer: Option<ObjectLayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snowman_style: Option<SnowmanStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flake_mode: Option<FlakeMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flake_size: Option<FlakeSize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowplow_auto: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +265,10 @@ impl Settings {
             Command::SetKeepWindowsClean { on } => self.keep_windows_clean = *on,
             Command::SetTree { tree } => self.tree = Some(*tree),
             Command::SetTreeSize { percent } => self.tree_size = Some(*percent),
+            Command::SetObjectLayer { layer } => self.object_layer = Some(*layer),
+            Command::SetSnowmanStyle { style } => self.snowman_style = Some(*style),
+            Command::SetFlakeMode { mode } => self.flake_mode = Some(*mode),
+            Command::SetFlakeSize { size } => self.flake_size = Some(*size),
             Command::SetSnowplowAuto { on } => self.snowplow_auto = Some(*on),
             // Desktop actions never edit settings.json.
             Command::ResetTreePositions | Command::RunSnowplow | Command::InviteHesper => {}
@@ -309,6 +336,10 @@ mod tests {
             "set_screen",
             "set_tree",
             "set_tree_size",
+            "set_object_layer",
+            "set_snowman_style",
+            "set_flake_mode",
+            "set_flake_size",
             "reset_tree_positions",
             "set_snowplow_auto",
             "run_snowplow",
@@ -337,6 +368,10 @@ mod tests {
         assert_eq!(state.version, VERSION);
         assert_eq!(state.tree, Some(Tree::default()));
         assert_eq!(state.tree_size, Some(100));
+        assert_eq!(state.object_layer, Some(ObjectLayer::Behind));
+        assert_eq!(state.snowman_style, Some(SnowmanStyle::TopHat));
+        assert_eq!(state.flake_mode, Some(FlakeMode::Subtle));
+        assert_eq!(state.flake_size, Some(FlakeSize::Small));
         assert_eq!(state.snowplow_auto, Some(false));
         assert_eq!(state.snowplow_running, Some(false));
         assert_eq!(state.snowplow_available, Some(true));
@@ -368,6 +403,10 @@ mod tests {
     fn legacy_state_omits_motion_on_round_trip() {
         let (_, mut old) = examples().find(|(_, v)| v["type"] == "state").unwrap();
         for field in [
+            "object_layer",
+            "snowman_style",
+            "flake_mode",
+            "flake_size",
             "snowplow_auto",
             "snowplow_running",
             "snowplow_available",
@@ -383,6 +422,80 @@ mod tests {
             old.as_object_mut().unwrap().remove(field);
             let message: Message = serde_json::from_value(old.clone()).unwrap();
             assert_eq!(serde_json::to_value(message).unwrap(), old);
+        }
+    }
+
+    #[test]
+    fn object_layer_commands_persist_the_exact_wire_tokens() {
+        let mut settings = Settings::default();
+        for (token, layer) in [
+            ("moving", ObjectLayer::Moving),
+            ("front", ObjectLayer::Front),
+            ("behind", ObjectLayer::Behind),
+        ] {
+            let line = format!(r#"{{"type":"set_object_layer","layer":"{token}"}}"#);
+            let command = Command::parse(&line).unwrap();
+            assert_eq!(command, Command::SetObjectLayer { layer });
+            settings.apply(&command).unwrap();
+            let saved = serde_json::to_value(&settings).unwrap();
+            assert_eq!(saved["object_layer"], token);
+            settings = serde_json::from_value(saved).unwrap();
+            assert_eq!(settings.object_layer(), layer);
+        }
+    }
+
+    #[test]
+    fn snowman_style_is_optional_on_disk_and_strict_on_the_wire() {
+        let mut settings: Settings = serde_json::from_str(r#"{"object_layer":"front"}"#).unwrap();
+        assert_eq!(settings.snowman_style(), SnowmanStyle::TopHat);
+        assert!(
+            serde_json::to_value(&settings)
+                .unwrap()
+                .get("snowman_style")
+                .is_none()
+        );
+        for (token, style) in [
+            ("plain", SnowmanStyle::Plain),
+            ("beanie", SnowmanStyle::Beanie),
+            ("top_hat", SnowmanStyle::TopHat),
+        ] {
+            let line = format!(r#"{{"type":"set_snowman_style","style":"{token}"}}"#);
+            settings.apply(&Command::parse(&line).unwrap()).unwrap();
+            let saved = serde_json::to_value(&settings).unwrap();
+            assert_eq!(saved["snowman_style"], token);
+            settings = serde_json::from_value(saved).unwrap();
+            assert_eq!(settings.snowman_style(), style);
+            assert_eq!(settings.object_layer(), ObjectLayer::Front);
+        }
+        let unknown: Settings =
+            serde_json::from_str(r#"{"snowman_style":"unknown","tree_size":120}"#).unwrap();
+        assert_eq!(unknown.snowman_style(), SnowmanStyle::TopHat);
+        assert_eq!(unknown.tree_size(), 120);
+    }
+
+    #[test]
+    fn flake_commands_persist_independently_of_each_other_and_density() {
+        let mut settings: Settings = serde_json::from_str(r#"{"density":"Heavy"}"#).unwrap();
+        for (mode_token, mode) in [
+            ("natural", FlakeMode::Natural),
+            ("subtle", FlakeMode::Subtle),
+            ("rich", FlakeMode::Rich),
+        ] {
+            let previous_size = settings.flake_size;
+            let line = format!(r#"{{"type":"set_flake_mode","mode":"{mode_token}"}}"#);
+            settings.apply(&Command::parse(&line).unwrap()).unwrap();
+            assert_eq!(settings.flake_size, previous_size);
+            for (size_token, size) in [("small", FlakeSize::Small), ("medium", FlakeSize::Medium)] {
+                let line = format!(r#"{{"type":"set_flake_size","size":"{size_token}"}}"#);
+                settings.apply(&Command::parse(&line).unwrap()).unwrap();
+                let saved = serde_json::to_value(&settings).unwrap();
+                assert_eq!(saved["flake_mode"], mode_token);
+                assert_eq!(saved["flake_size"], size_token);
+                assert_eq!(saved["density"], "Heavy");
+                settings = serde_json::from_value(saved).unwrap();
+                assert_eq!(settings.flake_mode(), mode);
+                assert_eq!(settings.flake_size(), size);
+            }
         }
     }
 
@@ -551,6 +664,28 @@ mod tests {
         let before = s.clone();
         for bad in [
             r#"{"type":"set_density","name":"Torrential"}"#,
+            r#"{"type":"set_object_layer","layer":"future"}"#,
+            r#"{"type":"set_object_layer","layer":"Front"}"#,
+            r#"{"type":"set_object_layer","layer":1}"#,
+            r#"{"type":"set_object_layer","layer":{"front":null}}"#,
+            r#"{"type":"set_object_layer","layer":null}"#,
+            r#"{"type":"set_object_layer"}"#,
+            r#"{"type":"set_snowman_style","style":"future"}"#,
+            r#"{"type":"set_snowman_style","style":{"plain":null}}"#,
+            r#"{"type":"set_snowman_style","style":false}"#,
+            r#"{"type":"set_snowman_style"}"#,
+            r#"{"type":"set_flake_mode","mode":"future"}"#,
+            r#"{"type":"set_flake_mode","mode":"Rich"}"#,
+            r#"{"type":"set_flake_mode","mode":{"rich":null}}"#,
+            r#"{"type":"set_flake_mode","mode":1}"#,
+            r#"{"type":"set_flake_mode","mode":null}"#,
+            r#"{"type":"set_flake_mode"}"#,
+            r#"{"type":"set_flake_size","size":"large"}"#,
+            r#"{"type":"set_flake_size","size":"Medium"}"#,
+            r#"{"type":"set_flake_size","size":{"medium":null}}"#,
+            r#"{"type":"set_flake_size","size":1}"#,
+            r#"{"type":"set_flake_size","size":null}"#,
+            r#"{"type":"set_flake_size"}"#,
             r#"{"type":"set_wallpaper_motion_level","level":"future"}"#,
             r#"{"type":"set_wallpaper_motion_level","level":"Vivid"}"#,
             r#"{"type":"set_wallpaper_motion_level","level":1}"#,

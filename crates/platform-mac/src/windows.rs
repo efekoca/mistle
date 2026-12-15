@@ -105,6 +105,7 @@ impl Departures {
         &mut self,
         held: &[u32],
         now: Instant,
+        current: impl Fn() -> bool,
         mut ask: impl FnMut(i32) -> Option<Vec<(bool, Rect)>>,
     ) -> Vec<u32> {
         self.0.retain(|d| {
@@ -123,11 +124,18 @@ impl Departures {
         pids.dedup();
         let mut found = Vec::new();
         for pid in pids {
+            if !current() {
+                break;
+            }
             let Some(answer) = ask(pid) else {
                 crate::stats::event(format!("app {pid} did not answer; its windows stay held"));
                 self.0.retain(|d| d.pid != pid);
                 continue;
             };
+            // Leave pending departures for the new Space to check against its own list.
+            if !current() {
+                break;
+            }
             let frames: Vec<Rect> = answer.iter().filter(|a| a.0).map(|a| a.1).collect();
             self.0.retain_mut(|d| {
                 if d.pid != pid {
@@ -208,6 +216,20 @@ impl Polling {
         self.epoch += 1;
         old == Rate::Off || rate == Rate::Fast
     }
+
+    fn space_changed(&mut self) -> bool {
+        self.epoch += 1;
+        self.rate != Rate::Off
+    }
+
+    fn publish(self, current: &Mutex<Self>, shared: &Windows, write: impl FnOnce(&mut Snapshot)) {
+        // Never hold the main thread's polling lock while waiting for the renderer.
+        let mut snapshot = shared.lock().unwrap();
+        let current = current.lock().unwrap();
+        if self == *current {
+            write(&mut snapshot);
+        }
+    }
 }
 
 static POLLING: Mutex<Polling> = Mutex::new(Polling {
@@ -246,9 +268,10 @@ const TAIL_MAX: u32 = 30;
 /// full list at once. A window moved without a change of order is then seen up to 200 ms late.
 const QUIET: u32 = 10;
 
-/// Which polls of a calm list may ask for the window numbers alone.
+/// Polling restarts and when a calm list may be checked by window number alone.
 #[derive(Default)]
 struct Cadence {
+    previous: Option<Polling>,
     /// Full reads in a row that found the list unchanged.
     quiet: u32,
     /// The last poll asked for the numbers alone.
@@ -256,6 +279,12 @@ struct Cadence {
 }
 
 impl Cadence {
+    /// A new epoch forces a full read even if the previous poll consumed the wakeup.
+    fn begin(&mut self, poll: Polling, requested: bool) -> (bool, bool) {
+        let fresh = self.previous.replace(poll) != Some(poll);
+        (fresh, fresh || requested)
+    }
+
     /// Whether this poll may ask for the window numbers alone; `busy` when something may be moving.
     fn numbers_only(&mut self, busy: bool) -> bool {
         self.checked = !busy && !self.checked && self.quiet >= QUIET;
@@ -367,6 +396,13 @@ pub(crate) fn set_rate(rate: Rate) {
     }
 }
 
+/// Identical signals on a different Space must pass the report filter again.
+pub(crate) fn poll_space() {
+    if POLLING.lock().unwrap().space_changed() {
+        poll_now();
+    }
+}
+
 /// Reads the full list without waiting out the interval.
 pub(crate) fn poll_now() {
     URGENT.store(true, Relaxed);
@@ -407,7 +443,6 @@ pub(crate) fn poll(
         let mut last_ids: Vec<(u32, i32, Rect)> = Vec::new();
         let mut still: Vec<(u32, Rect)> = Vec::new();
         let mut cadence = Cadence::default();
-        let mut previous = None;
         loop {
             let poll = polling();
             if poll.rate == Rate::Off {
@@ -415,8 +450,7 @@ pub(crate) fn poll(
                 continue;
             }
             let fast = poll.rate == Rate::Fast;
-            let fresh = previous.replace(poll) != Some(poll);
-            let urgent = URGENT.swap(false, Relaxed) || fresh;
+            let (fresh, urgent) = cadence.begin(poll, URGENT.swap(false, Relaxed));
             if fresh {
                 press = Press::default();
                 exact.stop();
@@ -424,7 +458,7 @@ pub(crate) fn poll(
             let at = PRESSED.lock().unwrap().filter(|_| fast);
             // After a release, this full poll picks up the new order at once.
             if let Some(id) = press.target_for_poll(at, &list, urgent) {
-                match follow(id, &shared) {
+                match follow(id, poll, &shared) {
                     Some(frame) => press.saw(frame),
                     None => press.lost(),
                 }
@@ -441,6 +475,10 @@ pub(crate) fn poll(
             COUNTERS.full_polls.fetch_add(1, Relaxed);
             let (number, areas) = AREAS.lock().unwrap().clone();
             let read = on_screen();
+            let current = || poll == polling();
+            if !current() {
+                continue;
+            }
             cadence.saw(!same_list(&list, &read));
             list = read;
             let followed = list
@@ -451,8 +489,11 @@ pub(crate) fn poll(
                 press.saw(w.frame);
             }
             let signals: Vec<Signals> = areas.iter().map(|a| signals(a, &list)).collect();
+            let overview = signals.iter().any(|s| s.overview);
+            // Pausing needs only the list, not the potentially slow AX replies.
+            report(number, poll, signals);
             // Overviews list windows at thumbnail and off-screen positions: keep the real ones.
-            if !signals.iter().any(|s| s.overview) {
+            if !overview {
                 let windows: Vec<Window> = list
                     .iter()
                     .filter(|w| w.layer == 0)
@@ -477,11 +518,11 @@ pub(crate) fn poll(
                         }),
                         now,
                     );
-                    for id in departures.settle(&presence.held, now, crate::ax::windows) {
+                    for id in departures.settle(&presence.held, now, current, crate::ax::windows) {
                         presence.release(id);
                         minimised.push((id, now));
                     }
-                    if fast {
+                    if fast && current() {
                         let changed = !ids.iter().copied().eq(last_ids.iter().map(|w| w.0));
                         if exact.follow(&areas, pointer(), changed) {
                             cadence.saw(true);
@@ -506,14 +547,17 @@ pub(crate) fn poll(
                     })
                     .collect();
                 last_ids = catching;
-                let mut snapshot = shared.lock().unwrap();
-                (snapshot.windows, snapshot.held) = (windows, presence.held.clone());
-                snapshot.minimised = minimised.iter().map(|m| m.0).collect();
-                if let Some(w) = followed {
-                    snapshot.note(w);
-                }
+                let held = presence.held.clone();
+                let minimised = minimised.iter().map(|m| m.0).collect();
+                poll.publish(&POLLING, &shared, |snapshot| {
+                    snapshot.windows = windows;
+                    snapshot.held = held;
+                    snapshot.minimised = minimised;
+                    if let Some(w) = followed {
+                        snapshot.note(w);
+                    }
+                });
             }
-            report(number, poll, signals);
             std::thread::park_timeout(if press.fast() {
                 PRESS_INTERVAL
             } else if polling().rate == Rate::Slow {
@@ -563,13 +607,14 @@ fn under(at: (f64, f64), list: &[Listed]) -> Option<u32> {
 }
 
 /// Updates one window's frame in the snapshot with a query for it alone.
-fn follow(id: u32, shared: &Windows) -> Option<Rect> {
+fn follow(id: u32, poll: Polling, shared: &Windows) -> Option<Rect> {
     let read = describe(&[id])?.first()?.window;
-    let mut snapshot = shared.lock().unwrap();
-    if let Some(w) = snapshot.windows.iter_mut().find(|w| w.id == id) {
-        *w = read;
-    }
-    snapshot.note(read);
+    poll.publish(&POLLING, shared, |snapshot| {
+        if let Some(w) = snapshot.windows.iter_mut().find(|w| w.id == id) {
+            *w = read;
+        }
+        snapshot.note(read);
+    });
     Some(read.frame)
 }
 
@@ -742,14 +787,20 @@ mod tests {
         let mut asked = Vec::new();
         let mut settle = |held: &[u32], after: f64, minimised: bool| {
             asked.clear();
-            let found = departures.settle(held, t + Duration::from_secs_f64(after), |pid| {
-                asked.push(pid);
-                match pid {
-                    10 => Some(vec![(minimised, at(0.0)), (false, at(500.0))]),
-                    20 => Some(vec![(true, Rect { x: 1.5, ..at(0.0) })]),
-                    _ => None,
-                }
-            });
+            let now = t + Duration::from_secs_f64(after);
+            let found = departures.settle(
+                held,
+                now,
+                || true,
+                |pid| {
+                    asked.push(pid);
+                    match pid {
+                        10 => Some(vec![(minimised, at(0.0)), (false, at(500.0))]),
+                        20 => Some(vec![(true, Rect { x: 1.5, ..at(0.0) })]),
+                        _ => None,
+                    }
+                },
+            );
             (found, asked.clone())
         };
         // 5 closed; 3 minimised already; 30 hung; 1 not minimised yet.
@@ -763,6 +814,23 @@ mod tests {
         // Hidden rather than minimised: given up after a while.
         assert_eq!(settle(&[2, 4], 2.5, true), (vec![], vec![]));
         assert!(departures.0.is_empty());
+    }
+
+    #[test]
+    fn a_late_ax_reply_leaves_minimisation_for_the_next_poll() {
+        let now = Instant::now();
+        let mut departures = Departures::default();
+        departures.add((1..=2).map(|id| (id, id as i32, [AREA.frame; 2])), now);
+        let current = std::cell::Cell::new(true);
+        let late = |pid| {
+            assert_eq!(pid, 1);
+            current.set(false);
+            Some(vec![(true, AREA.frame)])
+        };
+        let found = departures.settle(&[1, 2], now, || current.get(), late);
+        assert!(found.is_empty());
+        let fresh = |_| Some(vec![(true, AREA.frame)]);
+        assert_eq!(departures.settle(&[1], now, || true, fresh), [1]);
     }
 
     const AREA: Area = Area {
@@ -823,9 +891,13 @@ mod tests {
         assert_eq!(press.target_for_poll(at, &list, true), None);
     }
 
+    fn poll_at(rate: Rate) -> Polling {
+        Polling { rate, epoch: 0 }
+    }
+
     #[test]
     fn returning_to_fast_wakes_the_poller_even_if_it_missed_slow() {
-        let mut poll = polling();
+        let mut poll = poll_at(Rate::Fast);
         let old = poll;
         assert!(!poll.change(Rate::Slow));
         assert!(poll.change(Rate::Fast));
@@ -833,6 +905,69 @@ mod tests {
         let current = poll;
         assert!(!poll.change(Rate::Fast));
         assert!(poll == current);
+    }
+
+    #[test]
+    fn a_space_change_forces_a_full_poll_at_the_same_rate() {
+        for rate in [Rate::Fast, Rate::Slow] {
+            let mut poll = poll_at(rate);
+            let mut cadence = Cadence {
+                previous: Some(poll),
+                quiet: QUIET,
+                ..Cadence::default()
+            };
+            assert!(poll.space_changed());
+            assert!(poll.rate == rate);
+            assert_eq!(poll.epoch, 1);
+            let (fresh, urgent) = cadence.begin(poll, false);
+            assert!(fresh && urgent);
+            assert!(!cadence.numbers_only(urgent));
+            assert_eq!(cadence.begin(poll, false), (false, false));
+            assert!(cadence.numbers_only(false));
+        }
+    }
+
+    #[test]
+    fn a_space_change_during_a_press_reads_all_windows_then_resumes_tracking() {
+        let mut poll = poll_at(Rate::Fast);
+        let mut cadence = Cadence::default();
+        cadence.begin(poll, false);
+        let list = [app_window(2, 0.0)];
+        let mut press = Press::default();
+        let at = Some((50.0, 200.0));
+        assert_eq!(press.target_for_poll(at, &list, false), Some(2));
+        assert!(poll.space_changed());
+        let (_, urgent) = cadence.begin(poll, false);
+        assert_eq!(press.target_for_poll(at, &list, urgent), None);
+        let (_, urgent) = cadence.begin(poll, false);
+        assert_eq!(press.target_for_poll(at, &list, urgent), Some(2));
+    }
+
+    #[test]
+    fn a_space_change_does_not_wake_an_idle_poller() {
+        let mut poll = poll_at(Rate::Off);
+        assert!(!poll.space_changed());
+        assert!(poll.rate == Rate::Off);
+        assert_eq!(poll.epoch, 1);
+        assert!(poll.change(Rate::Fast));
+    }
+
+    #[test]
+    fn a_read_that_outlives_its_space_cannot_overwrite_the_snapshot() {
+        let old = poll_at(Rate::Fast);
+        let current = Mutex::new(old);
+        let shared = Windows::default();
+        current.lock().unwrap().space_changed();
+        let new = *current.lock().unwrap();
+        let window = app_window(2, 50.0).window;
+        new.publish(&current, &shared, |snapshot| snapshot.windows.push(window));
+        old.publish(&current, &shared, |snapshot| {
+            snapshot.windows.clear();
+            snapshot.note(app_window(2, 0.0).window);
+        });
+        let snapshot = shared.lock().unwrap();
+        assert_eq!(snapshot.windows, [window]);
+        assert!(snapshot.trail.is_empty());
     }
 
     #[test]
@@ -938,8 +1073,8 @@ mod tests {
             return;
         };
         let shared = Windows::default();
-        follow(w.window.id, &shared);
-        follow(w.window.id, &shared);
+        follow(w.window.id, polling(), &shared);
+        follow(w.window.id, polling(), &shared);
         let seen: Vec<f64> = shared
             .lock()
             .unwrap()
