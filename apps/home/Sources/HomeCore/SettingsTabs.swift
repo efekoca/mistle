@@ -104,7 +104,7 @@ struct SettingsTabs: View {
                 SnowballsSection(controls: controls, send: send)
             }
             if let memory = state.memory {
-                MemorySection(memory: memory, send: send)
+                MemorySection(memory: memory, previewing: state.previewing, send: send)
             }
             if let layer = state.objectLayer {
                 ObjectLayerSection(layer: layer, send: send)

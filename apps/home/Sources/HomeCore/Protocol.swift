@@ -111,6 +111,8 @@ public enum Command: Codable, Equatable, Sendable {
     case setWind(String)
     /// Forgets the chosen wind, so the default breeze rests over the day again.
     case restWind
+    /// Keeps the wind as strong as it is on screen now.
+    case holdWind
     case setFps(Int)
     case setPaused(Bool)
     case setDockSupport(Bool)
@@ -158,6 +160,7 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_flake_size": self = .setFlakeSize(try c.decode(FlakeSize.self, forKey: .size))
         case "set_wind": self = .setWind(try c.decode(String.self, forKey: .name))
         case "rest_wind": self = .restWind
+        case "hold_wind": self = .holdWind
         case "set_fps": self = .setFps(try c.decode(Int.self, forKey: .fps))
         case "set_paused": self = .setPaused(try c.decode(Bool.self, forKey: .paused))
         case "set_dock_support": self = .setDockSupport(try c.decode(Bool.self, forKey: .on))
@@ -217,6 +220,8 @@ public enum Command: Codable, Equatable, Sendable {
             try c.encode(name, forKey: .name)
         case .restWind:
             try c.encode("rest_wind", forKey: .type)
+        case .holdWind:
+            try c.encode("hold_wind", forKey: .type)
         case .setFps(let fps):
             try c.encode("set_fps", forKey: .type)
             try c.encode(fps, forKey: .fps)
@@ -359,6 +364,9 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var powerSaving: Bool
     /// The untouched default wind rests over the day; choosing a wind keeps it steady.
     public var windResting: Bool?
+    /// Keep Steady froze the wind below full strength. Older v3 agents only keep a chosen wind
+    /// at full strength.
+    public var windHeld: Bool?
     public var snowballs: Snowballs?
     public var memory: Memory?
     /// Saving the desktop objects failed, so they may not survive a restart.

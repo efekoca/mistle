@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use crate::render::Event as DesktopEvent;
+use crate::render::{Event as DesktopEvent, FULL_WIND};
 use dispatch2::{DispatchQueue, DispatchTime};
 use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
@@ -32,6 +32,8 @@ pub(crate) static CLEAN: AtomicBool = AtomicBool::new(false);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
 /// The saved profile never picked a wind, so the default breeze rests over the day.
 pub(crate) static RESTING_WIND: AtomicBool = AtomicBool::new(false);
+/// The share of a wind that doesn't rest, as `f32` bits.
+pub(crate) static HELD_WIND: AtomicU32 = AtomicU32::new(FULL_WIND);
 
 /// How often, and how many times, to look whether Accessibility was granted after asking.
 const TRUST_CHECK: Duration = Duration::from_secs(2);
@@ -157,6 +159,12 @@ pub(crate) fn animated_wallpaper() -> Option<(Rc<crate::wallpaper::Library>, Set
 /// Carries out `command`, from the menu or from Home's client `from`.
 pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String> {
     let mtm = MainThreadMarker::new().expect("main thread");
+    let command = match command {
+        Command::HoldWind { share: None } => Command::HoldWind {
+            share: Some(crate::render::shown_share()),
+        },
+        command => command,
+    };
     if matches!(
         command,
         Command::SetWallpaper { .. } | Command::SetWallpaperScene { .. }
@@ -240,6 +248,11 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             Command::EndPreview => {
                 c.preview.take_if(|p| Some(p.0) == from);
             }
+            // The latest weather choice wins over any preview.
+            Command::SetDensity { .. }
+            | Command::SetWind { .. }
+            | Command::RestWind
+            | Command::HoldWind { .. } => c.preview = None,
             _ => {}
         }
         Ok(c.settings.clone())
@@ -528,6 +541,8 @@ fn show() {
     DENSITY.store(density.unwrap_or(settings.density()), Relaxed);
     WIND.store(wind.unwrap_or(settings.wind()), Relaxed);
     RESTING_WIND.store(rests(saving, &settings, wind), Relaxed);
+    let held = settings.held_share().filter(|_| wind.is_none());
+    HELD_WIND.store(held.map_or(FULL_WIND, f32::to_bits), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     crate::hit::set_objects(
@@ -727,6 +742,7 @@ fn state(c: &mut Control) -> State {
         launch_at_login_requires_approval: login.map(|item| item.requires_approval),
         power_saving: c.power_saving,
         wind_resting: Some(RESTING_WIND.load(Relaxed)),
+        wind_held: Some(s.held_share().is_some()),
         snowballs: Some(snowballs),
         memory: c.memory.clone(),
         objects_error: c.objects_error.clone(),

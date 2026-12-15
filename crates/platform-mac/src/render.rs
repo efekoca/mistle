@@ -27,7 +27,7 @@ use objc2_foundation::{NSObject, NSRunLoop, NSRunLoopCommonModes};
 use objc2_metal::MTLCommandQueue;
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange};
 
-use crate::control::{CLEAN, DENSITY, RESTING_WIND, WIND};
+use crate::control::{CLEAN, DENSITY, HELD_WIND, RESTING_WIND, WIND};
 use crate::hit::Area;
 use crate::overlay::Target;
 use crate::snow::{Buffer, Scene};
@@ -51,7 +51,7 @@ static SHARE_DUE: AtomicU64 = AtomicU64::new(0);
 /// twice a minute; the curve is far slower than that.
 fn wind_share(now: f64) -> u32 {
     if !RESTING_WIND.load(Relaxed) {
-        return FULL_WIND;
+        return HELD_WIND.load(Relaxed);
     }
     let due = SHARE_DUE.load(Relaxed);
     if now >= f64::from_bits(due)
@@ -67,6 +67,11 @@ fn wind_share(now: f64) -> u32 {
         SHARE.store((share as f32).to_bits(), Relaxed);
     }
     SHARE.load(Relaxed)
+}
+
+/// The share of the wind on screen now, for Keep Steady.
+pub(crate) fn shown_share() -> f32 {
+    f32::from_bits(wind_share(CACurrentMediaTime()))
 }
 
 /// Local wall-clock minutes since the epoch.

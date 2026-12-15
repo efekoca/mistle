@@ -246,6 +246,12 @@ pub struct Settings {
     pub density: Option<String>,
     #[serde(deserialize_with = "saved_preference")]
     pub wind: Option<String>,
+    /// How much of `wind` blows after Keep Steady froze the breeze; `None` is full strength.
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wind_share: Option<f32>,
     #[serde(deserialize_with = "saved_preference")]
     pub fps: Option<u32>,
     /// Paused from the menu.
@@ -422,6 +428,13 @@ impl Settings {
 
     pub fn set_wind(&mut self, index: usize) {
         self.wind = Some(WINDS[index].0.to_owned());
+        self.wind_share = None;
+    }
+
+    /// The share Keep Steady froze, while a wind is chosen.
+    pub fn held_share(&self) -> Option<f32> {
+        self.wind.as_ref()?;
+        self.wind_share.filter(|s| (0.0..=1.0).contains(s))
     }
 
     pub fn fps(&self) -> u32 {

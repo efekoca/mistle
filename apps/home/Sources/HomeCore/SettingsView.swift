@@ -181,10 +181,10 @@ struct SnowSection: View {
                     HStack(alignment: .firstTextBaseline) {
                         Note(Self.restingWindNote)
                         Spacer(minLength: 8)
-                        // Picking the wind already shown doesn't change the selection.
-                        Button("Keep Steady") { send(.setWind(state.wind)) }
+                        // Older agents can only keep a chosen wind, at full strength.
+                        Button("Keep Steady") { send(state.windHeld == nil ? .setWind(state.wind) : .holdWind) }
                             .controlSize(.small)
-                            .accessibilityHint("Keeps the \(state.wind) wind at full strength all day.")
+                            .accessibilityHint("Keeps the breeze as it is now, all day.")
                     }
                 } else if state.windResting == false && !state.previewing {
                     HStack(alignment: .firstTextBaseline) {

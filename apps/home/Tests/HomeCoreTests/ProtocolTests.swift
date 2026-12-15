@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 37, "one example of each kind")
+        XCTAssertEqual(kinds.count, 38, "one example of each kind")
     }
 
     func testTheExampleStateIsThisVersion() throws {
@@ -56,6 +56,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.launchAtLoginAvailable, true)
         XCTAssertEqual(state.powerSaving, false)
         XCTAssertEqual(state.launchAtLoginRequiresApproval, true)
+        XCTAssertEqual(state.windHeld, false)
 
         var legacy = try JSONSerialization.jsonObject(with: line) as! [String: Any]
         XCTAssertNotNil(state.tree)
@@ -71,11 +72,13 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(older.tree, state.tree)
         legacy.removeValue(forKey: "tree")
         legacy.removeValue(forKey: "launch_at_login_requires_approval")
+        legacy.removeValue(forKey: "wind_held")
         let data = try JSONSerialization.data(withJSONObject: legacy)
         guard case .state(let old) = try Wire.decoder().decode(Message.self, from: data) else {
             return XCTFail("expected a legacy v3 state")
         }
         XCTAssertNil(old.launchAtLoginRequiresApproval)
+        XCTAssertNil(old.windHeld)
         XCTAssertNil(old.tree)
     }
 

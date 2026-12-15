@@ -31,6 +31,12 @@ pub enum Command {
     },
     /// Forgets the chosen wind, so the default breeze rests over the day again.
     RestWind,
+    /// Keeps the wind as strong as it is now, resting or not. The agent fills in `share` from
+    /// the screen; without one the wind blows at full strength.
+    HoldWind {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        share: Option<f32>,
+    },
     SetFps {
         fps: u32,
     },
@@ -210,6 +216,10 @@ pub struct State {
     /// The untouched default wind rests over the day; choosing a wind keeps it steady.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wind_resting: Option<bool>,
+    /// Keep Steady froze the wind below full strength. Absent on agents that only keep a chosen
+    /// wind at full strength.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_held: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowballs: Option<Snowballs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -280,6 +290,9 @@ impl Command {
         match self {
             Command::SetDensity { name } => known(Some(name), &DENSITIES, "density"),
             Command::SetWind { name } => known(Some(name), &WINDS, "wind"),
+            Command::HoldWind { share: Some(s) } if !(0.0..=1.0).contains(s) => {
+                Err("The wind's share must be from 0 to 1.".into())
+            }
             Command::SetWallpaperScene { scene }
                 if !crate::wallpaper::SCENES.contains(&scene.as_str()) =>
             {
@@ -324,8 +337,18 @@ impl Settings {
         command.check()?;
         match command {
             Command::SetDensity { name } => self.density = Some(name.clone()),
-            Command::SetWind { name } => self.wind = Some(name.clone()),
-            Command::RestWind => self.wind = None,
+            Command::SetWind { name } => {
+                self.wind = Some(name.clone());
+                self.wind_share = None;
+            }
+            Command::RestWind => {
+                self.wind = None;
+                self.wind_share = None;
+            }
+            Command::HoldWind { share } => {
+                self.set_wind(self.wind());
+                self.wind_share = *share;
+            }
             Command::SetFps { fps } => self.set_fps(*fps),
             Command::SetPaused { paused } => self.paused = *paused,
             Command::SetDockSupport { on } => self.dock_support = *on,
@@ -407,6 +430,7 @@ mod tests {
             "set_density",
             "set_wind",
             "rest_wind",
+            "hold_wind",
             "set_fps",
             "set_paused",
             "set_dock_support",
@@ -754,6 +778,44 @@ mod tests {
         settings.apply(&Command::RestWind).unwrap();
         assert_eq!(settings.wind, None);
         assert_eq!(WINDS[settings.wind()].0, "Breeze");
+    }
+
+    #[test]
+    fn keeping_the_breeze_steady_keeps_its_strength_across_launches() {
+        let mut settings = Settings::default();
+        settings
+            .apply(&Command::HoldWind { share: Some(0.4) })
+            .unwrap();
+        let line = serde_json::to_vec(&settings).unwrap();
+        let loaded: Settings = serde_json::from_slice(&line).unwrap();
+        assert_eq!(loaded.wind.as_deref(), Some("Breeze"));
+        assert_eq!(loaded.held_share(), Some(0.4));
+
+        let before = settings.clone();
+        for share in [-0.1, 1.5, f32::NAN] {
+            let hold = Command::HoldWind { share: Some(share) };
+            assert!(settings.apply(&hold).is_err());
+            assert_eq!(settings, before);
+        }
+
+        let mut chosen = settings.clone();
+        chosen
+            .apply(&Command::SetWind {
+                name: "Windy".into(),
+            })
+            .unwrap();
+        assert_eq!(chosen.held_share(), None);
+        settings.apply(&Command::RestWind).unwrap();
+        assert_eq!(
+            (settings.wind.as_deref(), settings.wind_share),
+            (None, None)
+        );
+
+        // A share left without a chosen wind, or out of range, never holds the resting breeze.
+        for file in [r#"{"wind_share":0.4}"#, r#"{"wind":"Calm","wind_share":3}"#] {
+            let edited: Settings = serde_json::from_str(file).unwrap();
+            assert_eq!(edited.held_share(), None, "{file}");
+        }
     }
 
     #[test]

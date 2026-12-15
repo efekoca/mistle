@@ -22,6 +22,8 @@ extension Memory {
 
 struct MemorySection: View {
     let memory: Memory
+    /// The agent drops a preview when a weather choice is made elsewhere.
+    var previewing = false
     let send: (Command) -> Void
 
     @State private var trying = false
@@ -43,6 +45,9 @@ struct MemorySection: View {
             }
             .padding(.vertical, 4)
             .onDisappear(perform: endPreview)
+            .onChange(of: previewing) { _, now in
+                if !now { trying = false }
+            }
             .onChange(of: memory) { _, _ in
                 confirming = false
                 endPreview()
