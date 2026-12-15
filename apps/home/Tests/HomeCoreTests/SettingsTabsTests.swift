@@ -220,7 +220,12 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertEqual(left.screen?.key, "left")
         XCTAssertFalse(left.canStack)
         XCTAssertFalse(left.canSeparate)
-        XCTAssertTrue(try XCTUnwrap(SnowballRemoval(state, screen: left.screen)).empty)
+        let elsewhere = try XCTUnwrap(SnowballRemoval(state, screen: left.screen))
+        XCTAssertFalse(elsewhere.empty)
+        XCTAssertFalse(elsewhere.offerHere)
+        XCTAssertTrue(elsewhere.offerAll)
+        XCTAssertEqual(elsewhere.buttonTitle, "Remove Snowballs…")
+        XCTAssertFalse(elsewhere.message.contains("This Screen"))
 
         let right = try XCTUnwrap(SnowballControls(state, selected: "right"))
         XCTAssertTrue(right.canStack)
@@ -249,6 +254,12 @@ final class SettingsTabsTests: XCTestCase {
         let off = try XCTUnwrap(SnowballControls(state))
         XCTAssertNil(off.screen)
         XCTAssertFalse(off.canMake)
+        // Snowballs on a screen turned off in Snow stay removable from All Screens.
+        let offRemoval = try XCTUnwrap(SnowballRemoval(state, screen: off.screen))
+        XCTAssertFalse(offRemoval.empty)
+        XCTAssertFalse(offRemoval.offerHere)
+        XCTAssertTrue(offRemoval.offerAll)
+        for i in state.screens.indices { state.screens[i].snowballs = Snowballs(loose: 0, snowmen: 0) }
         XCTAssertTrue(try XCTUnwrap(SnowballRemoval(state, screen: off.screen)).empty)
     }
 

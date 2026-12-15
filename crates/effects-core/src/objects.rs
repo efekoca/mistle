@@ -1521,29 +1521,6 @@ impl Desks {
         }
     }
 
-    /// Loose snowballs and snowmen across the given screens, including screens not rendered yet.
-    pub fn snowballs_on<'a>(
-        &self,
-        keys: impl IntoIterator<Item = &'a str>,
-    ) -> crate::ipc::Snowballs {
-        let mut counts = crate::ipc::Snowballs::default();
-        let mut seen = Vec::new();
-        for key in keys {
-            if seen.contains(&key) {
-                continue;
-            }
-            seen.push(key);
-            if let Some((_, desk)) = self.desks.iter().find(|(k, _)| k == key) {
-                let c = desk.snowballs();
-                counts.loose += c.loose;
-                counts.snowmen += c.snowmen;
-            } else if let Some(saved) = self.kept.screens.get(key) {
-                count_saved(saved, &mut counts);
-            }
-        }
-        counts
-    }
-
     /// Ball radii, bottom first, of the tallest snowman on the given screens.
     pub fn snowman_on<'a>(&self, keys: impl IntoIterator<Item = &'a str>) -> Option<Vec<f64>> {
         let mut tallest: Option<Vec<f64>> = None;
@@ -2974,7 +2951,7 @@ mod tests {
         assert_eq!(desks.snowman_on(["missing"]), None);
         // Before any frame renders, connected screen A is counted from `kept`.
         assert_eq!(
-            desks.snowballs_on(["A"]),
+            SnowballScope::Screen("A").counts(&desks),
             crate::ipc::Snowballs {
                 loose: 1,
                 snowmen: 1
@@ -2987,7 +2964,7 @@ mod tests {
                 snowmen: 2
             }
         );
-        // Once live, mutations update counts immediately; duplicate keys are not double-counted.
+        // Once live, mutations update counts immediately.
         desks.desk("A", [800.0, 500.0], |d| {
             d.add(500.0);
         });
@@ -2997,10 +2974,17 @@ mod tests {
             d.stack_snowballs(None, &[]).unwrap();
         });
         assert_eq!(
-            desks.snowballs_on(["A", "B", "A"]),
+            SnowballScope::Screen("A").counts(&desks),
             crate::ipc::Snowballs {
                 loose: 2,
-                snowmen: 2
+                snowmen: 1
+            }
+        );
+        assert_eq!(
+            SnowballScope::Screen("B").counts(&desks),
+            crate::ipc::Snowballs {
+                loose: 0,
+                snowmen: 1
             }
         );
         // A three-ball snowman outranks a wider two-ball one, live or kept.

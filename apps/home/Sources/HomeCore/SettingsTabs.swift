@@ -151,18 +151,20 @@ private extension AgentState {
 struct SnowballRemoval: Equatable {
     let screen: Screen?
     let empty: Bool
+    let offerHere: Bool
     let offerAll: Bool
 
     init?(_ state: AgentState, screen: Screen? = nil) {
         self.screen = screen
         let none = Snowballs(loose: 0, snowmen: 0)
         if state.hasScreenCounts {
-            empty = (screen?.snowballs ?? none) == none
-            offerAll = !empty && state.screens.contains {
-                $0.key != screen?.key && ($0.snowballs ?? none) != none
-            }
+            // Screens turned off in Snow can't be chosen, so only All Screens reaches them.
+            offerHere = (screen?.snowballs ?? none) != none
+            offerAll = state.screens.contains { $0.key != screen?.key && ($0.snowballs ?? none) != none }
+            empty = !offerHere && !offerAll
             return
         }
+        offerHere = true
         // v3 added windResting and removeSnowballs together. Counts can still be missing.
         guard state.snowballs != nil || state.windResting != nil else { return nil }
         empty = state.snowballs == none
@@ -171,7 +173,7 @@ struct SnowballRemoval: Equatable {
     }
 
     var buttonTitle: String {
-        guard let counts = screen?.snowballs, !empty else { return "Remove Snowballs…" }
+        guard let counts = screen?.snowballs, offerHere else { return "Remove Snowballs…" }
         let balls = counts.loose == 1 ? "1 Snowball" : "\(counts.loose) Snowballs"
         let stacks = counts.snowmen == 1 ? "1 Snowman" : "\(counts.snowmen) Snowmen"
         if counts.loose == 0 { return "Remove \(stacks)…" }
@@ -180,10 +182,10 @@ struct SnowballRemoval: Equatable {
     }
 
     var message: String {
-        let target = screen.map { "“This Screen” is \($0.name)." }
+        let target = !offerHere ? nil : screen.map { "“This Screen” is \($0.name)." }
             ?? "“This Screen” means the screen under your pointer when Mistle receives the request."
-        let scope = offerAll ? " “All Screens” includes disconnected screens." : ""
-        return "\(target)\(scope) Your trees stay in place."
+        let scope = offerAll ? "“All Screens” includes disconnected screens." : nil
+        return [target, scope, "Your trees stay in place."].compactMap { $0 }.joined(separator: " ")
     }
 }
 
@@ -200,8 +202,10 @@ private struct RemoveSnowballsSection: View {
                 .confirmationDialog(
                     "Remove snowballs and snowmen?", isPresented: $confirming, titleVisibility: .visible
                 ) {
-                    Button("Remove from This Screen", role: .destructive) {
-                        send(.removeSnowballs(all: false, screen: removal.screen?.key))
+                    if removal.offerHere {
+                        Button("Remove from This Screen", role: .destructive) {
+                            send(.removeSnowballs(all: false, screen: removal.screen?.key))
+                        }
                     }
                     if removal.offerAll {
                         Button("Remove from All Screens", role: .destructive) { send(.removeSnowballs(all: true)) }
