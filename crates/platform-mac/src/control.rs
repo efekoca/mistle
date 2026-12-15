@@ -58,6 +58,7 @@ struct Control {
     preview: Option<(Client, Option<usize>, Option<usize>)>,
     status: &'static str,
     power_saving: bool,
+    snowballs: Option<ipc::Snowballs>,
 }
 
 impl Control {
@@ -125,6 +126,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             preview: None,
             status: "Starting",
             power_saving: false,
+            snowballs: None,
         })
     });
     show();
@@ -171,8 +173,13 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     // Desktop actions never edit settings.json.
     match command {
         Command::MakeSnowball => {
-            crate::hit::add_snowball(mtm);
-            return Ok(());
+            return crate::hit::add_snowball(mtm, from);
+        }
+        Command::StackSnowballs => {
+            return crate::hit::stack_snowballs(mtm, from);
+        }
+        Command::SeparateSnowman => {
+            return crate::hit::separate_snowman(mtm, from);
         }
         Command::RemoveSnowballs { all } => {
             if all {
@@ -181,9 +188,6 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             let (key, _) =
                 crate::hit::pointer_screen(mtm).ok_or("Try again on a connected display.")?;
             return crate::hit::clear(SnowballScope::Screen(&key), None);
-        }
-        Command::StackSnowballs | Command::SeparateSnowman => {
-            return Err("This version of Mistle can’t do that yet.".into());
         }
         Command::KeepMemory | Command::ForgetMemory => {
             let shown = with(|c| c.memory.clone())
@@ -539,18 +543,24 @@ fn show() {
     crate::menu::refresh(&settings);
 }
 
+pub(crate) fn send_error(from: Option<Client>, reason: &'static str) {
+    if let Some(client) = from
+        && let Some(server) = with(|c| c.server.clone()).flatten()
+    {
+        server.send(
+            client,
+            &Message::Error {
+                message: reason.into(),
+            },
+        );
+    }
+}
+
 /// The render queue can reject a request after the menu or IPC handler
 /// has returned. Only the client that made the request should see the error.
 pub(crate) fn event_failed(from: Option<Client>, request: DesktopEvent, reason: &'static str) {
-    if let Some(client) = from {
-        if let Some(server) = with(|c| c.server.clone()).flatten() {
-            server.send(
-                client,
-                &Message::Error {
-                    message: reason.into(),
-                },
-            );
-        }
+    if from.is_some() {
+        send_error(from, reason);
     } else {
         crate::menu::event_failed(request, reason);
     }
@@ -577,14 +587,32 @@ pub(crate) fn set_objects_error(error: Option<String>) -> bool {
     false
 }
 
-/// The menu's status line changed.
-pub(crate) fn show_status(status: &'static str) {
+/// The menu's status line or a screen's pause reason changed.
+pub(crate) fn show_status(status: &'static str, reasons_changed: bool) {
     if let Some(line) =
         with(|c| (std::mem::replace(&mut c.status, status) != status).then(|| c.status_line()))
             .flatten()
     {
         crate::menu::show_status(&line);
         event_changed();
+    } else if reasons_changed {
+        publish();
+    }
+}
+
+/// Publishes updated snowball counts when an object action or settle changes them.
+pub(crate) fn snowballs_changed() {
+    if with(|c| c.server.as_ref().is_some_and(Server::has_clients)) != Some(true) {
+        return;
+    }
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let keys: Vec<String> = NSScreen::screens(mtm)
+        .iter()
+        .map(|screen| crate::screen_key(&screen))
+        .collect();
+    let now = crate::hit::snowballs(&keys);
+    if with(|c| c.snowballs.replace(now) != Some(now)) == Some(true) {
+        publish();
     }
 }
 
@@ -615,8 +643,12 @@ pub(crate) fn publish() {
     }
 }
 
-fn state(c: &Control) -> State {
+fn state(c: &mut Control) -> State {
     let mtm = MainThreadMarker::new().expect("main thread");
+    let screens = NSScreen::screens(mtm);
+    let keys: Vec<String> = screens.iter().map(|s| crate::screen_key(&s)).collect();
+    let snowballs = crate::hit::snowballs(&keys);
+    c.snowballs = Some(snowballs);
     let s = &c.settings;
     let login = crate::login::current();
     let event = crate::render::event();
@@ -655,15 +687,20 @@ fn state(c: &Control) -> State {
         hesper_auto: Some(s.hesper_auto()),
         hesper_running: Some(event == DesktopEvent::Hesper),
         hesper_available: Some(available && event != DesktopEvent::Plow),
-        screens: NSScreen::screens(mtm)
+        screens: screens
             .iter()
-            .map(|screen| {
-                let key = crate::screen_key(&screen);
+            .zip(keys)
+            .map(|(screen, key)| {
+                let on = !s.screens_off.contains(&key);
+                let paused_reason = on
+                    .then(|| crate::pause::paused_reason(&key))
+                    .flatten()
+                    .map(str::to_owned);
                 ipc::Screen {
-                    on: !s.screens_off.contains(&key),
+                    on,
                     name: screen.localizedName().to_string(),
                     key,
-                    paused_reason: None,
+                    paused_reason,
                 }
             })
             .collect(),
@@ -690,7 +727,7 @@ fn state(c: &Control) -> State {
         launch_at_login_requires_approval: login.map(|item| item.requires_approval),
         power_saving: c.power_saving,
         wind_resting: Some(RESTING_WIND.load(Relaxed)),
-        snowballs: None,
+        snowballs: Some(snowballs),
         memory: c.memory.clone(),
         objects_error: c.objects_error.clone(),
     }
@@ -703,7 +740,7 @@ fn heard(event: Event) {
     match event {
         Event::Joined(client) | Event::Said(client, Command::Refresh) => {
             refresh_wallpaper(MainThreadMarker::new().expect("main thread"));
-            if let Some(state) = with(|c| state(c)) {
+            if let Some(state) = with(state) {
                 server.send(client, &Message::State(Box::new(state)));
             }
         }

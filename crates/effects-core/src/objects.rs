@@ -46,6 +46,44 @@ pub enum PlacementError {
     NoRoom,
 }
 
+/// Why a keyboard stack request could not build onto a snowball.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StackError {
+    NeedSnowballs,
+    NeedLoose,
+    NeedSecond,
+    TooBig,
+    Full,
+}
+
+impl StackError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NeedSnowballs => "Make two snowballs on this display first.",
+            Self::NeedLoose => "Make a snowball on this display first.",
+            Self::NeedSecond => "Make a second snowball on this display first.",
+            Self::TooBig => "Only a smaller snowball can go on top.",
+            Self::Full => "Snowmen can hold three snowballs at most.",
+        }
+    }
+}
+
+/// Why a keyboard separate request could not take a snowman apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeparateError {
+    NoSnowman,
+    NoRoom,
+}
+
+impl SeparateError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NoSnowman => "There isn’t a snowman on this display.",
+            Self::NoRoom => "Make some space along the bottom of the screen and try again.",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ball {
     pub x: f64,
@@ -570,9 +608,12 @@ impl Desk {
 
     /// A window alone is no reason to move a stack if there is no clear spot for it.
     fn reposition(&mut self, i: usize, windows: &[Window], required: bool) {
+        self.reposition_on(i, self.last_dock, windows, required);
+    }
+
+    fn reposition_on(&mut self, i: usize, dock: Option<Rect>, windows: &[Window], required: bool) {
         let o = &self.objects[i];
         let b = o.bottom();
-        let dock = self.last_dock;
         let height = b.y + b.r - (o.top().y - o.top().r);
         let spot =
             |windows: &[Window]| self.spot(b.x, o.widest(), height, Some(o.id), dock, windows);
@@ -588,6 +629,254 @@ impl Desk {
         o.balls[0].y = base - b.r;
         o.stack();
         self.unsaved |= x != b.x;
+    }
+
+    /// Drops a loose snowball onto another (or onto a two-ball snowman), putting the smaller ball
+    /// on top under the same size, layer and window rules as a drag-and-drop stack.
+    pub fn stack_snowballs(
+        &mut self,
+        dock: Option<Rect>,
+        windows: &[Window],
+    ) -> Result<(), StackError> {
+        let eligible = |o: &Object| {
+            !self.holding_balls(o.id) && !o.flight.is_some_and(|flight| flight.released)
+        };
+        let loose: Vec<usize> = self
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.balls.len() == 1 && eligible(o))
+            .map(|(i, _)| i)
+            .collect();
+        let snowmen: Vec<usize> = self
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.balls.len() >= 2 && eligible(o))
+            .map(|(i, _)| i)
+            .collect();
+
+        let (base_idx, top_idx) = if loose.len() >= 2 {
+            // Prefer an uncovered base, then the two largest balls (so a third smaller ball can
+            // still stack on top next), breaking ties by horizontal proximity.
+            let mut best: Option<(usize, usize, bool, f64, f64, f64)> = None;
+            for (pos, &a) in loose.iter().enumerate() {
+                for &b in &loose[pos + 1..] {
+                    let ba = self.objects[a].bottom();
+                    let bb = self.objects[b].bottom();
+                    let (base, top) = if bb.r > ba.r
+                        || (bb.r == ba.r
+                            && self.objects[a].covered(windows)
+                            && !self.objects[b].covered(windows))
+                    {
+                        (b, a)
+                    } else {
+                        (a, b)
+                    };
+                    let base_ball = self.objects[base].bottom();
+                    let top_ball = self.objects[top].bottom();
+                    let clear = !self.objects[base].covered(windows);
+                    let dist = (base_ball.x - top_ball.x).abs();
+                    let better = match best {
+                        None => true,
+                        Some((_, _, b_clear, b_base_r, b_top_r, b_dist)) => {
+                            (clear && !b_clear)
+                                || (clear == b_clear
+                                    && (base_ball.r > b_base_r
+                                        || (base_ball.r == b_base_r
+                                            && (top_ball.r > b_top_r
+                                                || (top_ball.r == b_top_r && dist < b_dist)))))
+                        }
+                    };
+                    if better {
+                        best = Some((base, top, clear, base_ball.r, top_ball.r, dist));
+                    }
+                }
+            }
+            let (base, top, ..) = best.unwrap();
+            (base, top)
+        } else if let Some(&top) = loose.first() {
+            if snowmen.is_empty() {
+                return Err(StackError::NeedSecond);
+            }
+            let loose_ball = self.objects[top].bottom();
+            let mut has_room = false;
+            let mut best: Option<(usize, bool, f64, f64)> = None;
+            for &s in &snowmen {
+                let obj = &self.objects[s];
+                if obj.balls.len() >= STACK {
+                    continue;
+                }
+                has_room = true;
+                let head = obj.top();
+                if loose_ball.r > head.r {
+                    continue;
+                }
+                let clear = !obj.covered(windows);
+                let dist = (obj.bottom().x - loose_ball.x).abs();
+                let better = match best {
+                    None => true,
+                    Some((_, b_clear, b_dist, b_head_r)) => {
+                        (clear && !b_clear)
+                            || (clear == b_clear
+                                && (dist < b_dist || (dist == b_dist && head.r >= b_head_r)))
+                    }
+                };
+                if better {
+                    best = Some((s, clear, dist, head.r));
+                }
+            }
+            let Some((base, ..)) = best else {
+                return Err(if has_room {
+                    StackError::TooBig
+                } else {
+                    StackError::Full
+                });
+            };
+            (base, top)
+        } else {
+            return Err(
+                if snowmen.iter().any(|&i| self.objects[i].balls.len() < STACK) {
+                    StackError::NeedLoose
+                } else {
+                    StackError::NeedSnowballs
+                },
+            );
+        };
+
+        let mut upper = self.objects.remove(top_idx);
+        let base_idx = if base_idx > top_idx {
+            base_idx - 1
+        } else {
+            base_idx
+        };
+        let mut lower = self.objects.remove(base_idx);
+        let ledge = shelf(dock, self.floor);
+        if lower.flight.is_some() {
+            let x = lower.bottom().x;
+            let base = surface_at(ledge, self.floor, x);
+            lower.balls[0].y = base - lower.balls[0].r;
+            lower.flight = None;
+            lower.stack();
+        }
+        let upper_r = upper.balls[0].r;
+        let top_r = lower.top().r;
+        let speed = if self.reduced_motion {
+            0.0
+        } else {
+            (2.0 * GRAVITY * 16.0).sqrt()
+        };
+        upper.balls[0].joint = Joint::touch(upper_r, 0.0, speed);
+        upper.balls[0].packing.impact(speed);
+        let load = upper_r * upper_r;
+        let transfer = (2.0 * load / (load + top_r * top_r)).min(1.0);
+        lower
+            .balls
+            .last_mut()
+            .unwrap()
+            .packing
+            .impact(speed * transfer);
+        self.transfer_scoops(upper.id, 0, lower.id, lower.balls.len());
+        lower.balls.extend(upper.balls);
+        self.new_snowman |= lower.balls.len() == 2;
+        lower.flight = None;
+        lower.stack();
+        lower.pack(0.0, self.width, true, self.reduced_motion);
+        self.objects.push(lower);
+
+        let landed = self.objects.len() - 1;
+        let stack = &self.objects[landed];
+        let b = stack.bottom();
+        let occupied = self.objects.iter().enumerate().any(|(k, o)| {
+            let other = o.bottom();
+            k != landed
+                && o.flight.is_none()
+                && (other.x - b.x).hypot(other.y - b.y) + 0.01 < other.r + b.r
+        });
+        let required = occupied || dock.is_some_and(|d| d.contains([b.x, b.y]));
+        if required || stack.covered(windows) {
+            self.reposition_on(landed, dock, windows, required);
+            self.objects[landed].pack(0.0, self.width, true, self.reduced_motion);
+        }
+        self.unsaved = true;
+        Ok(())
+    }
+
+    /// Lifts the top ball off a snowman and sets it down beside it on a free spot.
+    pub fn separate_snowman(
+        &mut self,
+        dock: Option<Rect>,
+        windows: &[Window],
+    ) -> Result<(), SeparateError> {
+        let candidates: Vec<usize> = self
+            .objects
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, o)| o.balls.len() >= 2 && o.flight.is_none() && !self.holding_balls(o.id))
+            .map(|(i, _)| i)
+            .collect();
+        if candidates.is_empty() {
+            return Err(SeparateError::NoSnowman);
+        }
+        let chosen = candidates.into_iter().find_map(|i| {
+            let o = &self.objects[i];
+            let bx = o.bottom().x;
+            let r = o.top().r;
+            let spot = self
+                .spot(bx, r, 2.0 * r, None, dock, windows)
+                .or_else(|| self.spot(bx, r, 2.0 * r, None, dock, &[]))?;
+            Some((i, spot))
+        });
+        let Some((i, [x, base])) = chosen else {
+            return Err(SeparateError::NoRoom);
+        };
+        let snowman_id = self.objects[i].id;
+        let popped_idx = self.objects[i].balls.len() - 1;
+        let mut head = self.objects[i].balls.pop().unwrap();
+        let id = self.next_id;
+        self.next_id += 1;
+        self.transfer_scoops(snowman_id, popped_idx, id, 0);
+        self.objects[i].stack();
+        self.objects[i].pack(0.0, self.width, true, self.reduced_motion);
+
+        head.x = x;
+        head.y = base - head.r;
+        head.joint = Joint::default();
+        head.settlement = 0.0;
+        let mut separated = Object {
+            id,
+            balls: vec![head],
+            flight: None,
+        };
+        separated.pack(0.0, self.width, true, self.reduced_motion);
+        self.objects.push(separated);
+        self.unsaved = true;
+        Ok(())
+    }
+
+    /// Loose snowballs and snowmen currently on this screen.
+    pub fn snowballs(&self) -> crate::ipc::Snowballs {
+        let mut counts = crate::ipc::Snowballs::default();
+        for o in &self.objects {
+            if o.balls.len() >= 2 {
+                counts.snowmen += 1;
+            } else if !o.balls.is_empty() {
+                counts.loose += 1;
+            }
+        }
+        counts
+    }
+
+    /// Clears the pending save flag when everything is at rest.
+    pub fn take_saved(&mut self) -> bool {
+        let settled = self.hold.is_none() && self.objects.iter().all(|o| o.flight.is_none());
+        let save = self.unsaved && settled;
+        if save {
+            self.unsaved = false;
+            self.before_drag = None;
+        }
+        save
     }
 
     /// Clears snowballs and snowmen, leaving the tree alone.
@@ -919,13 +1208,7 @@ impl Desk {
             o.pack(dt, self.width, supported, self.reduced_motion);
         }
         self.place_tree(windows);
-        let settled = self.hold.is_none() && self.objects.iter().all(|o| o.flight.is_none());
-        let save = self.unsaved && settled;
-        if save {
-            self.unsaved = false;
-            self.before_drag = None;
-        }
-        save
+        self.take_saved()
     }
 
     /// Moves object `i` if it flies; returns whether it landed. Landing on a ball at least as large,
@@ -1204,6 +1487,53 @@ impl Desks {
                 desk.clear();
                 desk.unsaved = false;
             }
+        }
+    }
+
+    /// Loose snowballs and snowmen across the given screens, including screens not rendered yet.
+    pub fn snowballs_on<'a>(
+        &self,
+        keys: impl IntoIterator<Item = &'a str>,
+    ) -> crate::ipc::Snowballs {
+        let mut counts = crate::ipc::Snowballs::default();
+        let mut seen = Vec::new();
+        for key in keys {
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            if let Some((_, desk)) = self.desks.iter().find(|(k, _)| k == key) {
+                let c = desk.snowballs();
+                counts.loose += c.loose;
+                counts.snowmen += c.snowmen;
+            } else if let Some(saved) = self.kept.screens.get(key) {
+                count_saved(saved, &mut counts);
+            }
+        }
+        counts
+    }
+
+    /// Loose snowballs and snowmen across every known screen, live and offline.
+    pub fn snowballs(&self) -> crate::ipc::Snowballs {
+        let mut counts = crate::ipc::Snowballs::default();
+        for saved in self.kept.screens.values() {
+            count_saved(saved, &mut counts);
+        }
+        for (_, desk) in &self.desks {
+            let c = desk.snowballs();
+            counts.loose += c.loose;
+            counts.snowmen += c.snowmen;
+        }
+        counts
+    }
+}
+
+fn count_saved(saved: &[Saved], counts: &mut crate::ipc::Snowballs) {
+    for s in saved {
+        if s.radii.len() >= 2 {
+            counts.snowmen += 1;
+        } else if !s.radii.is_empty() {
+            counts.loose += 1;
         }
     }
 }
@@ -2174,6 +2504,352 @@ mod tests {
             desks
                 .desk("unseen", [800.0, 500.0], |d| d.saved())
                 .is_empty()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stack_snowballs_puts_smaller_on_top_and_builds_up_to_three() {
+        let mut desk = Desk::new(
+            800.0,
+            500.0,
+            &[
+                Saved {
+                    x: 100.0,
+                    radii: vec![12.0],
+                },
+                Saved {
+                    x: 300.0,
+                    radii: vec![28.0],
+                },
+                Saved {
+                    x: 500.0,
+                    radii: vec![18.0],
+                },
+            ],
+        );
+        let seeds: Vec<(f64, f64)> = desk.balls().map(|b| (b.r, b.seed())).collect();
+        assert_eq!(
+            desk.snowballs(),
+            crate::ipc::Snowballs {
+                loose: 3,
+                snowmen: 0
+            }
+        );
+
+        desk.stack_snowballs(None, &[]).unwrap();
+        assert_eq!(
+            desk.snowballs(),
+            crate::ipc::Snowballs {
+                loose: 1,
+                snowmen: 1
+            }
+        );
+        assert_eq!(
+            desk.saved(),
+            [
+                Saved {
+                    x: 100.0,
+                    radii: vec![12.0]
+                },
+                Saved {
+                    x: 300.0,
+                    radii: vec![28.0, 18.0]
+                },
+            ]
+        );
+        assert_eq!(desk.snowman_heads(), 0b100);
+        assert!(desk.take_new_snowman());
+        let balls: Vec<Ball> = desk.balls().collect();
+        assert!(balls[2].seam_below(balls[1]).is_some());
+        assert!(desk.step(DT));
+
+        // Second stack adds the remaining smaller ball on top to form a three-ball snowman.
+        desk.stack_snowballs(None, &[]).unwrap();
+        assert!(!desk.take_new_snowman());
+        assert_eq!(
+            desk.snowballs(),
+            crate::ipc::Snowballs {
+                loose: 0,
+                snowmen: 1
+            }
+        );
+        assert_eq!(
+            desk.saved(),
+            [Saved {
+                x: 300.0,
+                radii: vec![28.0, 18.0, 12.0]
+            }]
+        );
+        assert_eq!(desk.snowman_heads(), 0b100);
+        for b in desk.balls() {
+            let expected = seeds.iter().find(|(r, _)| *r == b.r).unwrap().1;
+            assert_eq!(b.seed(), expected);
+        }
+        assert_eq!(
+            desk.stack_snowballs(None, &[]),
+            Err(StackError::NeedSnowballs)
+        );
+    }
+
+    #[test]
+    fn stack_snowballs_enforces_size_limit_and_reports_short_errors() {
+        let mut empty = desk();
+        assert_eq!(
+            empty.stack_snowballs(None, &[]),
+            Err(StackError::NeedSnowballs)
+        );
+        empty.add(200.0);
+        assert_eq!(
+            empty.stack_snowballs(None, &[]),
+            Err(StackError::NeedSecond)
+        );
+
+        let mut two_ball = Desk::new(
+            800.0,
+            500.0,
+            &[Saved {
+                x: 200.0,
+                radii: vec![20.0, 14.0],
+            }],
+        );
+        assert_eq!(
+            two_ball.stack_snowballs(None, &[]),
+            Err(StackError::NeedLoose)
+        );
+
+        let mut too_big = Desk::new(
+            800.0,
+            500.0,
+            &[
+                Saved {
+                    x: 200.0,
+                    radii: vec![20.0, 14.0],
+                },
+                Saved {
+                    x: 400.0,
+                    radii: vec![24.0],
+                },
+            ],
+        );
+        assert_eq!(too_big.stack_snowballs(None, &[]), Err(StackError::TooBig));
+        assert_eq!(too_big.saved().len(), 2);
+
+        let mut full = Desk::new(
+            800.0,
+            500.0,
+            &[
+                Saved {
+                    x: 200.0,
+                    radii: vec![30.0, 20.0, 12.0],
+                },
+                Saved {
+                    x: 400.0,
+                    radii: vec![8.0],
+                },
+            ],
+        );
+        assert_eq!(full.stack_snowballs(None, &[]), Err(StackError::Full));
+        assert_eq!(full.saved().len(), 2);
+    }
+
+    #[test]
+    fn stack_snowballs_respects_window_layer_and_works_mid_drop() {
+        let window = Window {
+            id: 1,
+            frame: Rect::new(0.0, 0.0, 120.0, 475.0),
+            seen: 0.0,
+        };
+        // Behind/Moving passes windows: newly stacked head covered by window moves clear.
+        let mut behind = Desk::new(
+            800.0,
+            500.0,
+            &[
+                Saved {
+                    x: 50.0,
+                    radii: vec![16.0],
+                },
+                Saved {
+                    x: 400.0,
+                    radii: vec![10.0],
+                },
+            ],
+        );
+        behind.stack_snowballs(None, &[window]).unwrap();
+        assert!(behind.saved()[0].x - 16.0 >= 120.0);
+
+        // Front passes no windows: snowman stays where the base stood.
+        let mut front = Desk::new(
+            800.0,
+            500.0,
+            &[
+                Saved {
+                    x: 50.0,
+                    radii: vec![16.0],
+                },
+                Saved {
+                    x: 400.0,
+                    radii: vec![10.0],
+                },
+            ],
+        );
+        front.stack_snowballs(None, &[]).unwrap();
+        assert_eq!(front.saved()[0].x, 50.0);
+
+        // Stacking right after make_snowball (while balls are still dropping) still stacks cleanly.
+        let mut fresh = desk();
+        fresh.make_snowball(200.0, None, &[], false).unwrap();
+        fresh.make_snowball(240.0, None, &[], false).unwrap();
+        fresh.stack_snowballs(None, &[]).unwrap();
+        assert_eq!(
+            fresh.snowballs(),
+            crate::ipc::Snowballs {
+                loose: 0,
+                snowmen: 1
+            }
+        );
+        assert_eq!(fresh.balls().next().unwrap().y, 500.0 - NEW_RADIUS);
+    }
+
+    #[test]
+    fn separate_snowman_lifts_top_ball_beside_it_and_handles_dock_and_windows() {
+        let mut empty = desk();
+        empty.add(200.0);
+        assert_eq!(
+            empty.separate_snowman(None, &[]),
+            Err(SeparateError::NoSnowman)
+        );
+
+        let mut desk = with_snowman();
+        let original_seeds: Vec<f64> = desk.balls().map(|b| b.seed()).collect();
+        desk.separate_snowman(None, &[]).unwrap();
+        assert_eq!(
+            desk.snowballs(),
+            crate::ipc::Snowballs {
+                loose: 1,
+                snowmen: 1
+            }
+        );
+        assert_eq!(desk.snowman_heads(), 0b010);
+        let saved = desk.saved();
+        assert_eq!(saved[0].radii, [18.0, 12.0]);
+        assert_eq!(saved[1].radii, [8.0]);
+        assert!((saved[1].x - saved[0].x).abs() >= 18.0 + 8.0);
+        let balls: Vec<Ball> = desk.balls().collect();
+        assert_eq!(balls[2].seed(), original_seeds[2]);
+        assert_eq!(balls[2].y, 500.0 - 8.0);
+        assert!(balls[2].seam_below(balls[1]).is_none());
+
+        // Separate again: remaining 2-ball snowman becomes two loose balls.
+        desk.separate_snowman(None, &[]).unwrap();
+        assert_eq!(
+            desk.snowballs(),
+            crate::ipc::Snowballs {
+                loose: 3,
+                snowmen: 0
+            }
+        );
+        assert_eq!(desk.snowman_heads(), 0);
+        assert_eq!(
+            desk.separate_snowman(None, &[]),
+            Err(SeparateError::NoSnowman)
+        );
+
+        // On the Dock, the lifted ball lands beside the snowman on the Dock, avoiding windows.
+        let dock = Some(Rect::new(200.0, 420.0, 400.0, 80.0));
+        let window = Window {
+            id: 1,
+            frame: Rect::new(200.0, 0.0, 180.0, 420.0),
+            seen: 0.0,
+        };
+        let mut on_dock = Desk::new(
+            800.0,
+            500.0,
+            &[Saved {
+                x: 400.0,
+                radii: vec![20.0, 12.0],
+            }],
+        );
+        on_dock.step_on_desktop(DT, dock, &[]);
+        on_dock.separate_snowman(dock, &[window]).unwrap();
+        let lifted = on_dock.balls().last().unwrap();
+        assert!(lifted.x > 400.0 + 20.0 + 12.0 - 1e-6);
+        assert_eq!(lifted.y, 420.0 - 12.0);
+
+        // No physical room left on a narrow desk leaves the snowman untouched.
+        let mut tight = Desk::new(
+            40.0,
+            500.0,
+            &[Saved {
+                x: 20.0,
+                radii: vec![20.0, 12.0],
+            }],
+        );
+        assert_eq!(
+            tight.separate_snowman(None, &[]),
+            Err(SeparateError::NoRoom)
+        );
+        assert_eq!(tight.saved()[0].radii, [20.0, 12.0]);
+    }
+
+    #[test]
+    fn desks_count_snowballs_across_live_and_kept_screens() {
+        let dir = std::env::temp_dir().join(format!("dw-desks-counts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut objects = Objects::default();
+        objects.screens.insert(
+            "A".into(),
+            vec![
+                Saved {
+                    x: 100.0,
+                    radii: vec![20.0, 12.0],
+                },
+                Saved {
+                    x: 300.0,
+                    radii: vec![10.0],
+                },
+            ],
+        );
+        objects.screens.insert(
+            "offline".into(),
+            vec![Saved {
+                x: 200.0,
+                radii: vec![16.0, 10.0],
+            }],
+        );
+        objects.save(&dir.join("objects.json")).unwrap();
+
+        let mut desks = Desks::load(Some(dir.join("settings.json")));
+        // Before any frame renders, connected screen A is counted from `kept`.
+        assert_eq!(
+            desks.snowballs_on(["A"]),
+            crate::ipc::Snowballs {
+                loose: 1,
+                snowmen: 1
+            }
+        );
+        assert_eq!(
+            desks.snowballs(),
+            crate::ipc::Snowballs {
+                loose: 1,
+                snowmen: 2
+            }
+        );
+        // Once live, mutations update counts immediately; duplicate keys are not double-counted.
+        desks.desk("A", [800.0, 500.0], |d| {
+            d.add(500.0);
+        });
+        desks.desk("B", [800.0, 500.0], |d| {
+            d.add(100.0);
+            d.add(200.0);
+            d.stack_snowballs(None, &[]).unwrap();
+        });
+        assert_eq!(
+            desks.snowballs_on(["A", "B", "A"]),
+            crate::ipc::Snowballs {
+                loose: 2,
+                snowmen: 2
+            }
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

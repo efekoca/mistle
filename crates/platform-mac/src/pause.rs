@@ -409,6 +409,9 @@ thread_local! {
     static POWER_SAVING: Cell<bool> = const { Cell::new(false) };
     /// Keys of the screens the user turned snow off on.
     static OFF_KEYS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Last per-screen pause reasons reported to `control`, so a single-screen change publishes
+    /// even when another display keeps the global status on "Snowing".
+    static LAST_REASONS: RefCell<Vec<(String, Option<&'static str>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// `OFF` if the user turned snow off on the screen with `key`.
@@ -737,7 +740,57 @@ fn settle(screens: &[Screen]) {
     } else {
         Rate::Fast
     });
-    crate::control::show_status(state(reasons()));
+    let per_screen: Vec<(String, Option<&'static str>)> = screens
+        .iter()
+        .map(|s| (s.key.clone(), screen_reason(s.reasons.get())))
+        .collect();
+    let reasons_changed = LAST_REASONS.with(|last| {
+        let mut last = last.borrow_mut();
+        if *last != per_screen {
+            *last = per_screen;
+            true
+        } else {
+            false
+        }
+    });
+    crate::control::show_status(state(reasons()), reasons_changed);
+}
+
+/// Why one enabled screen shows no effects right now, reusing Home's reason strings.
+fn screen_reason(reasons: u16) -> Option<&'static str> {
+    if reasons == 0 || reasons & OFF != 0 {
+        return None;
+    }
+    if reasons & USER != 0 {
+        Some("Effects are paused on every display.")
+    } else if reasons & GAME != 0 {
+        Some("Paused while a game is active.")
+    } else if reasons & THERMAL != 0 {
+        Some("Paused while this Mac cools down.")
+    } else if reasons & FULL_SCREEN != 0 {
+        Some("Paused while an app is in full screen.")
+    } else if reasons & OVERVIEW != 0 {
+        Some("Paused during Mission Control.")
+    } else if reasons & (SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | LOCKED) != 0 {
+        Some("Paused.")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn paused_reason(key: &str) -> Option<&'static str> {
+    CONTROLLER.with(|c| {
+        let c = c.borrow();
+        let reasons = match c.as_ref() {
+            Some(c) => c
+                .screens
+                .iter()
+                .find(|s| s.key == key)
+                .map_or(EVERY.get() | off(key), |s| s.reasons.get()),
+            None => EVERY.get() | off(key),
+        };
+        screen_reason(reasons)
+    })
 }
 
 /// The menu's status line.
@@ -972,5 +1025,57 @@ mod tests {
         assert!(full_screen(true, s(9), true));
         assert!(!full_screen(true, Some(HOLD), true));
         assert!(!full_screen(false, None, true));
+    }
+
+    #[test]
+    fn per_screen_paused_reason_matches_home_copy_and_excludes_off_screens() {
+        assert_eq!(screen_reason(0), None);
+        assert_eq!(screen_reason(STARTING), None);
+        assert_eq!(screen_reason(OCCLUDED), None);
+        for off_state in [
+            OFF,
+            OFF | USER,
+            OFF | GAME,
+            OFF | FULL_SCREEN,
+            OFF | THERMAL,
+        ] {
+            assert_eq!(screen_reason(off_state), None);
+        }
+        assert_eq!(
+            screen_reason(FULL_SCREEN),
+            Some("Paused while an app is in full screen.")
+        );
+        assert_eq!(screen_reason(GAME), Some("Paused while a game is active."));
+        assert_eq!(
+            screen_reason(OVERVIEW),
+            Some("Paused during Mission Control.")
+        );
+        assert_eq!(
+            screen_reason(THERMAL),
+            Some("Paused while this Mac cools down.")
+        );
+        assert_eq!(
+            screen_reason(USER),
+            Some("Effects are paused on every display.")
+        );
+        assert_eq!(
+            screen_reason(USER | FULL_SCREEN),
+            Some("Effects are paused on every display.")
+        );
+        assert_eq!(
+            screen_reason(GAME | THERMAL | FULL_SCREEN),
+            Some("Paused while a game is active.")
+        );
+        assert_eq!(
+            screen_reason(THERMAL | FULL_SCREEN),
+            Some("Paused while this Mac cools down.")
+        );
+        assert_eq!(
+            screen_reason(FULL_SCREEN | OVERVIEW),
+            Some("Paused while an app is in full screen.")
+        );
+        for idle in [SYSTEM_SLEEP, DISPLAY_SLEEP, SESSION, LOCKED] {
+            assert_eq!(screen_reason(idle), Some("Paused."));
+        }
     }
 }

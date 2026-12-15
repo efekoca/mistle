@@ -42,7 +42,7 @@ public struct TourView: View {
         ),
         Step(
             title: "Make and Stack Snowballs",
-            text: "Choose Make a Snowball from Eolin in the menu bar to drop one along the bottom of your screen. Roll it through snow to grow it, then drop one snowball onto another to build a snowman. Lift the top ball to take them apart."
+            text: "Choose Make a Snowball in the Objects tab—or from Eolin in the menu bar—to drop one along the bottom of your screen. Roll it through snow to grow it, then drop one snowball onto another to build a snowman. Lift the top ball to take them apart."
         ),
         Step(
             title: "Hesper and the Snowplow",

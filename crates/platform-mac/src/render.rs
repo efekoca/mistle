@@ -241,6 +241,7 @@ impl Ticker {
                         let formed = desk.take_new_snowman().then(SystemTime::now);
                         DispatchQueue::main().exec_async(move || {
                             crate::hit::save();
+                            crate::control::snowballs_changed();
                             if let Some(at) = formed {
                                 let drift =
                                     weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1)).drift;
@@ -742,10 +743,19 @@ pub(crate) fn stop_events(gate: &Arc<AtomicBool>, concealed: bool) {
     update_event_status();
 }
 
-/// Use the same screen-local obstacles as rendering and hit testing. The frame that sees the
-/// new ball settle saves it, just as it would after a throw.
-pub(crate) fn add_snowball(key: String, x: f64) {
+fn snowball_action(
+    key: String,
+    from: Option<effects_core::ipc::server::Client>,
+    save_now: bool,
+    action: impl FnOnce(&mut Desk, Option<Rect>, &[Window], bool) -> Result<(), &'static str>
+    + Send
+    + 'static,
+) {
+    let action = Cell::new(Some(action));
     on_render_thread(move || {
+        let Some(action) = action.take() else {
+            return;
+        };
         let result = LINKS.with_borrow(|links| {
             let s = links
                 .iter()
@@ -758,26 +768,75 @@ pub(crate) fn add_snowball(key: String, x: f64) {
             let frame = s.frame.get();
             let (windows, _) = s.windows.lock().unwrap().snapshot.on(&frame);
             let dock = *s.dock.lock().unwrap();
-            crate::hit::desk(&key, [frame.width, frame.height], |desk, _, layer, _| {
-                desk.make_snowball(
-                    x,
-                    dock,
-                    object_windows(layer, &windows),
-                    REDUCE_MOTION.load(Relaxed),
-                )
-            })
+            let reduce = REDUCE_MOTION.load(Relaxed);
+            let (density, wind) = (s.density.get(), s.wind.get());
+            crate::hit::desk(
+                &key,
+                [frame.width, frame.height],
+                |desk, _, layer, style| {
+                    desk.set_reduce_motion(reduce);
+                    action(desk, dock, object_windows(layer, &windows), reduce)?;
+                    if save_now {
+                        desk.take_saved();
+                    }
+                    // A snowman built from the keyboard is as much the user's as a dropped one.
+                    let formed = desk.take_new_snowman().then(|| {
+                        let drift = weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1)).drift;
+                        (SystemTime::now(), style, density, drift)
+                    });
+                    Ok(formed)
+                },
+            )
+        });
+        match result {
+            Ok(formed) => {
+                hesper::toy(&key);
+                DispatchQueue::main().exec_async(move || {
+                    if save_now {
+                        crate::hit::save();
+                    }
+                    crate::control::snowballs_changed();
+                    if let Some((at, style, density, drift)) = formed {
+                        crate::control::offer_memory(at, style, density, drift);
+                    }
+                });
+            }
+            Err(reason) => DispatchQueue::main().exec_async(move || {
+                if from.is_some() {
+                    crate::control::send_error(from, reason);
+                } else {
+                    crate::hit::placement_failed(reason);
+                }
+            }),
+        }
+    });
+}
+
+/// Use the same screen-local obstacles as rendering and hit testing. The frame that sees the
+/// new ball settle saves it, just as it would after a throw.
+pub(crate) fn add_snowball(key: String, x: f64, from: Option<effects_core::ipc::server::Client>) {
+    snowball_action(key, from, false, move |desk, dock, windows, reduce| {
+        desk.make_snowball(x, dock, windows, reduce)
             .map_err(|error| match error {
                 PlacementError::Full => "This display has reached its snowball limit.",
                 PlacementError::NoRoom => {
                     "Make some space along the bottom of the screen and try again."
                 }
             })
-        });
-        if let Err(reason) = result {
-            DispatchQueue::main().exec_async(move || crate::hit::placement_failed(reason));
-        } else {
-            hesper::toy(&key);
-        }
+    });
+}
+
+pub(crate) fn stack_snowballs(key: String, from: Option<effects_core::ipc::server::Client>) {
+    snowball_action(key, from, true, |desk, dock, windows, _| {
+        desk.stack_snowballs(dock, windows)
+            .map_err(|error| error.message())
+    });
+}
+
+pub(crate) fn separate_snowman(key: String, from: Option<effects_core::ipc::server::Client>) {
+    snowball_action(key, from, true, |desk, dock, windows, _| {
+        desk.separate_snowman(dock, windows)
+            .map_err(|error| error.message())
     });
 }
 

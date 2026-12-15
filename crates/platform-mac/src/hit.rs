@@ -67,6 +67,14 @@ pub(crate) fn holding() -> bool {
     DESKTOP.lock().unwrap().desks.holding()
 }
 
+pub(crate) fn snowballs(keys: &[String]) -> effects_core::ipc::Snowballs {
+    DESKTOP
+        .lock()
+        .unwrap()
+        .desks
+        .snowballs_on(keys.iter().map(String::as_str))
+}
+
 pub(crate) fn desk<T>(
     key: &str,
     size: [f64; 2],
@@ -175,12 +183,38 @@ pub(crate) fn pointer_screen(mtm: MainThreadMarker) -> Option<(String, f64)> {
 }
 
 /// A new snowball on the floor of the screen under the pointer.
-pub(crate) fn add_snowball(mtm: MainThreadMarker) {
-    let Some((key, x)) = pointer_screen(mtm) else {
-        placement_failed("Try again on a connected display.");
-        return;
+pub(crate) fn add_snowball(
+    mtm: MainThreadMarker,
+    from: Option<effects_core::ipc::server::Client>,
+) -> Result<(), String> {
+    let (key, x) = match pointer_screen(mtm).ok_or("Try again on a connected display.") {
+        Ok(target) => target,
+        Err(reason) if from.is_some() => return Err(reason.into()),
+        Err(reason) => {
+            placement_failed(reason);
+            return Ok(());
+        }
     };
-    crate::render::add_snowball(key, x);
+    crate::render::add_snowball(key, x, from);
+    Ok(())
+}
+
+pub(crate) fn stack_snowballs(
+    mtm: MainThreadMarker,
+    from: Option<effects_core::ipc::server::Client>,
+) -> Result<(), String> {
+    let (key, _) = pointer_screen(mtm).ok_or("Try again on a connected display.")?;
+    crate::render::stack_snowballs(key, from);
+    Ok(())
+}
+
+pub(crate) fn separate_snowman(
+    mtm: MainThreadMarker,
+    from: Option<effects_core::ipc::server::Client>,
+) -> Result<(), String> {
+    let (key, _) = pointer_screen(mtm).ok_or("Try again on a connected display.")?;
+    crate::render::separate_snowman(key, from);
+    Ok(())
 }
 
 pub(crate) fn placement_failed(reason: &str) {

@@ -82,7 +82,7 @@ define_class!(
 
         #[unsafe(method(makeSnowball:))]
         fn make_snowball(&self, _item: &NSMenuItem) {
-            crate::hit::add_snowball(self.mtm());
+            let _ = crate::hit::add_snowball(self.mtm(), None);
         }
 
         #[unsafe(method(runSnowplow:))]

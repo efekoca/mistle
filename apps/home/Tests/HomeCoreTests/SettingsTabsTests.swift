@@ -79,6 +79,120 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(SnowballRemoval(state)).offerAll)
     }
 
+    func testSnowballHintsAndButtonAvailability() throws {
+        var state = PictureTests.state
+        XCTAssertNil(SnowballControls.hint(for: nil))
+        XCTAssertNil(SnowballControls(state))
+
+        state.snowballs = Snowballs(loose: 0, snowmen: 0)
+        XCTAssertEqual(SettingsTab.available(in: state), SettingsTab.allCases)
+        let none = try XCTUnwrap(SnowballControls(state))
+        XCTAssertEqual(none.hint, "Press Make a Snowball to drop one on your desktop.")
+        XCTAssertTrue(none.canMake)
+        XCTAssertFalse(none.canStack)
+        XCTAssertFalse(none.canSeparate)
+        XCTAssertTrue(none.makeHint.contains("screen under the pointer"))
+        XCTAssertTrue(none.stackHint.contains("screen under the pointer"))
+        XCTAssertTrue(none.separateHint.contains("screen under the pointer"))
+
+        state.snowballs = Snowballs(loose: 1, snowmen: 0)
+        let one = try XCTUnwrap(SnowballControls(state))
+        XCTAssertEqual(one.hint, "Roll it through snow to grow it, then make a second snowball.")
+        XCTAssertTrue(one.canMake)
+        XCTAssertFalse(one.canStack)
+        XCTAssertFalse(one.canSeparate)
+
+        for loose in [2, 5] {
+            state.snowballs = Snowballs(loose: loose, snowmen: 0)
+            let ready = try XCTUnwrap(SnowballControls(state))
+            XCTAssertEqual(ready.hint, "Drop one snowball onto another, or press Stack Snowballs.")
+            XCTAssertTrue(ready.canMake)
+            XCTAssertTrue(ready.canStack)
+            XCTAssertFalse(ready.canSeparate)
+            XCTAssertTrue(ready.stackHint.contains("screen under the pointer"))
+        }
+
+        state.snowballs = Snowballs(loose: 0, snowmen: 1)
+        let snowman = try XCTUnwrap(SnowballControls(state))
+        XCTAssertEqual(snowman.hint, "Lift the top ball off a snowman to take it apart.")
+        XCTAssertTrue(snowman.canMake)
+        XCTAssertFalse(snowman.canStack)
+        XCTAssertTrue(snowman.canSeparate)
+        XCTAssertTrue(snowman.separateHint.contains("screen under the pointer"))
+
+        state.snowballs = Snowballs(loose: 1, snowmen: 1)
+        let both = try XCTUnwrap(SnowballControls(state))
+        XCTAssertEqual(both.hint, "Lift the top ball off a snowman to take it apart.")
+        XCTAssertTrue(both.canMake)
+        XCTAssertTrue(both.canStack)
+        XCTAssertTrue(both.canSeparate)
+
+        state.paused = true
+        let paused = try XCTUnwrap(SnowballControls(state))
+        XCTAssertFalse(paused.canMake)
+        XCTAssertFalse(paused.canStack)
+        XCTAssertFalse(paused.canSeparate)
+
+        state.paused = false
+        state.screens = [
+            Screen(key: "a", name: "Built-in", on: false),
+            Screen(key: "b", name: "External", on: false),
+        ]
+        let allOff = try XCTUnwrap(SnowballControls(state))
+        XCTAssertFalse(allOff.canMake)
+        XCTAssertFalse(allOff.canStack)
+        XCTAssertFalse(allOff.canSeparate)
+    }
+
+    func testRestingWindPausedReasonAndSnowballHintRenderVisibly() throws {
+        _ = NSApplication.shared
+        var snow = PictureTests.state
+        snow.windResting = false
+        let steady = try snapshot(.snow, state: snow, height: 640)
+        snow.windResting = true
+        let resting = try snapshot(.snow, state: snow, height: 640)
+        XCTAssertNotEqual(steady, resting, "Resting wind footnote should appear when windResting is true")
+
+        snow.windResting = false
+        snow.screens = [
+            Screen(
+                key: "610-a050-0", name: "Built-in Retina Display", on: true,
+                pausedReason: "Paused while an app is in full screen."
+            ),
+            Screen(key: "4c2d-7193-4b0e1a2f", name: "LG UltraFine", on: false),
+        ]
+        let withReason = try snapshot(.snow, state: snow, height: 640)
+        XCTAssertNotEqual(steady, withReason, "Per-screen pausedReason should appear next to an enabled display")
+
+        // A screen turned off must not display a pause reason.
+        snow.screens = [
+            Screen(key: "610-a050-0", name: "Built-in Retina Display", on: true),
+            Screen(
+                key: "4c2d-7193-4b0e1a2f", name: "LG UltraFine", on: false,
+                pausedReason: "Paused while an app is in full screen."
+            ),
+        ]
+        XCTAssertEqual(steady, try snapshot(.snow, state: snow, height: 640))
+
+        // Objects tab changes across omitted, none, one, two loose, and snowman states.
+        var objects = PictureTests.state
+        objects.objectLayer = .behind
+        objects.snowmanStyle = .topHat
+        let states: [Snowballs?] = [
+            nil,
+            Snowballs(loose: 0, snowmen: 0),
+            Snowballs(loose: 1, snowmen: 0),
+            Snowballs(loose: 2, snowmen: 0),
+            Snowballs(loose: 0, snowmen: 1),
+        ]
+        var rendered: [Data] = []
+        for counts in states {
+            objects.snowballs = counts
+            rendered.append(try snapshot(.objects, state: objects, height: 640))
+        }
+        XCTAssertEqual(Set(rendered).count, states.count, "Each snowball state should render distinctly")
+    }
+
     func testVisitorAndSnowplowTransitions() throws {
         var state = PictureTests.state
         state.snowplowAuto = true
@@ -239,6 +353,34 @@ final class SettingsTabsTests: XCTestCase {
         state.paused = true
         state.status = "Paused"
         try render(.snow, state: state, height: 420, name: "snow_paused")
+
+        // Resting wind footnote and per-screen pause reason in the Snow tab.
+        var resting = state
+        resting.paused = false
+        resting.status = "Snowing"
+        resting.windResting = true
+        resting.screens = [
+            Screen(
+                key: "610-a050-0", name: "Built-in Retina Display", on: true,
+                pausedReason: "Paused while an app is in full screen."
+            ),
+            Screen(key: "4c2d-7193-4b0e1a2f", name: "LG UltraFine", on: false),
+        ]
+        try render(.snow, state: resting, height: 640, name: "snow_resting")
+        try render(.snow, state: resting, width: 340, height: 640, name: "snow_resting_narrow")
+
+        // Objects tab snowball controls and contextual hints across states.
+        var snowballs = state
+        snowballs.paused = false
+        snowballs.status = "Snowing"
+        snowballs.hesperRunning = false
+        snowballs.snowballs = Snowballs(loose: 0, snowmen: 0)
+        try render(.objects, state: snowballs, height: 640, name: "objects_snowballs_none")
+        snowballs.snowballs = Snowballs(loose: 2, snowmen: 0)
+        try render(.objects, state: snowballs, height: 640, name: "objects_snowballs_two")
+        try render(.objects, state: snowballs, width: 340, height: 640, name: "objects_snowballs_narrow")
+        snowballs.snowballs = Snowballs(loose: 0, snowmen: 1)
+        try render(.objects, state: snowballs, height: 640, name: "objects_snowballs_snowman")
     }
 
     func testFlakePickersWhilePaused() throws {
@@ -372,5 +514,14 @@ final class SettingsTabsTests: XCTestCase {
             if let picker = picker(titles, in: child) { return picker }
         }
         return nil
+    }
+
+    private func snapshot(
+        _ tab: SettingsTab, state: AgentState, width: CGFloat = 460, height: CGFloat, scheme: ColorScheme = .light
+    ) throws -> Data {
+        let view = host(tab, state: state, width: width, height: height, scheme: scheme)
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
     }
 }

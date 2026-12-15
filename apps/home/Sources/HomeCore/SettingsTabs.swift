@@ -8,7 +8,8 @@ enum SettingsTab: String, CaseIterable {
 
     static func available(in state: AgentState) -> [Self] {
         allCases.filter {
-            $0 != .objects || state.objectLayer != nil || state.snowmanStyle != nil || state.tree != nil
+            $0 != .objects || SnowballControls(state) != nil || state.objectLayer != nil
+                || state.snowmanStyle != nil || state.tree != nil
                 || state.memory != nil || SnowballRemoval(state) != nil || state.objectsError != nil
                 || SnowplowControls(state) != nil || VisitorControls(state) != nil
         }
@@ -99,6 +100,9 @@ struct SettingsTabs: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if let controls = SnowballControls(state) {
+                SnowballsSection(controls: controls, send: send)
+            }
             if let memory = state.memory {
                 MemorySection(memory: memory, send: send)
             }
@@ -106,7 +110,7 @@ struct SettingsTabs: View {
                 ObjectLayerSection(layer: layer, send: send)
             }
             if let style = state.snowmanStyle {
-                SnowmanSection(style: style, send: send)
+                SnowmanSection(style: style, hasSnowballControls: state.snowballs != nil, send: send)
             }
             if let removal = SnowballRemoval(state) {
                 RemoveSnowballsSection(removal: removal, send: send)
@@ -176,6 +180,103 @@ private struct RemoveSnowballsSection: View {
     }
 }
 
+struct SnowballControls: Equatable {
+    let hint: String?
+    let canMake: Bool
+    let canStack: Bool
+    let canSeparate: Bool
+    let makeHint: String
+    let stackHint: String
+    let separateHint: String
+
+    static func hint(for snowballs: Snowballs?) -> String? {
+        guard let snowballs else { return nil }
+        if snowballs.snowmen > 0 {
+            return "Lift the top ball off a snowman to take it apart."
+        }
+        switch snowballs.loose {
+        case ...0:
+            return "Press Make a Snowball to drop one on your desktop."
+        case 1:
+            return "Roll it through snow to grow it, then make a second snowball."
+        default:
+            return "Drop one snowball onto another, or press Stack Snowballs."
+        }
+    }
+
+    init?(_ state: AgentState) {
+        guard let snowballs = state.snowballs else { return nil }
+        let active = !state.paused && (state.screens.isEmpty || state.screens.contains { $0.on })
+        hint = Self.hint(for: snowballs)
+        canMake = active
+        canStack = active && (snowballs.loose >= 2 || (snowballs.loose >= 1 && snowballs.snowmen > 0))
+        canSeparate = active && snowballs.snowmen > 0
+        if !active {
+            let reason = state.paused ? "Resume effects first." : "Turn on a display in Snow first."
+            makeHint = "\(reason) Acts on the screen under the pointer."
+            stackHint = "\(reason) Acts on the screen under the pointer."
+            separateHint = "\(reason) Acts on the screen under the pointer."
+        } else {
+            makeHint = "Drops a new snowball on the screen under the pointer."
+            stackHint = canStack
+                ? "Drops a loose snowball onto another on the screen under the pointer to build a snowman."
+                : "Make two snowballs first. Acts on the screen under the pointer."
+            separateHint = canSeparate
+                ? "Lifts the top ball off a snowman on the screen under the pointer and sets it down beside it."
+                : "Build a snowman first. Acts on the screen under the pointer."
+        }
+    }
+}
+
+private struct SnowballsSection: View {
+    let controls: SnowballControls
+    let send: (Command) -> Void
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        makeButton
+                        stackButton
+                        separateButton
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        makeButton
+                        HStack(spacing: 8) {
+                            stackButton
+                            separateButton
+                        }
+                    }
+                }
+                if let hint = controls.hint {
+                    Note(hint)
+                }
+            }
+        } header: {
+            Text("Snowballs")
+        }
+    }
+
+    private var makeButton: some View {
+        Button("Make a Snowball") { send(.makeSnowball) }
+            .disabled(!controls.canMake)
+            .accessibilityHint(controls.makeHint)
+    }
+
+    private var stackButton: some View {
+        Button("Stack Snowballs") { send(.stackSnowballs) }
+            .disabled(!controls.canStack)
+            .accessibilityHint(controls.stackHint)
+    }
+
+    private var separateButton: some View {
+        Button("Take Apart") { send(.separateSnowman) }
+            .disabled(!controls.canSeparate)
+            .accessibilityHint(controls.separateHint)
+    }
+}
+
 private struct ObjectLayerSection: View {
     let layer: ObjectLayer
     let send: (Command) -> Void
@@ -211,6 +312,7 @@ private struct ObjectLayerSection: View {
 
 private struct SnowmanSection: View {
     let style: SnowmanStyle
+    let hasSnowballControls: Bool
     let send: (Command) -> Void
 
     private var hint: String {
@@ -235,7 +337,11 @@ private struct SnowmanSection: View {
             .accessibilityHint(hint)
             .help(hint)
         } footer: {
-            Note("Choose Make a Snowball in the menu bar. Roll it through snow to grow it, and drop one snowball onto another to stack up to three. Lift the top ball to take them apart. This style applies to all snowmen.")
+            Note(
+                hasSnowballControls
+                    ? "Stack up to three snowballs. This style applies to all snowmen."
+                    : "Choose Make a Snowball in the menu bar. Roll it through snow to grow it, and drop one snowball onto another to stack up to three. Lift the top ball to take them apart. This style applies to all snowmen."
+            )
         }
     }
 }

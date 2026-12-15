@@ -134,6 +134,8 @@ struct Note: View {
 }
 
 struct SnowSection: View {
+    static let restingWindNote = "The breeze rises and settles through the day. Choose a wind to keep it steady."
+
     let state: AgentState
     let send: (Command) -> Void
 
@@ -167,11 +169,16 @@ struct SnowSection: View {
             if let mode = state.flakeMode {
                 SnowflakeControls(mode: mode, size: state.flakeSize, send: send)
             }
-            Picker(
-                "Wind",
-                selection: Binding(get: { state.wind }, set: { send(.setWind($0)) })
-            ) {
-                ForEach(state.winds, id: \.self) { Text($0) }
+            VStack(alignment: .leading, spacing: 6) {
+                Picker(
+                    "Wind",
+                    selection: Binding(get: { state.wind }, set: { send(.setWind($0)) })
+                ) {
+                    ForEach(state.winds, id: \.self) { Text($0) }
+                }
+                if state.windResting == true {
+                    Note(Self.restingWindNote)
+                }
             }
             Picker(
                 "Frame Rate",
@@ -295,8 +302,18 @@ struct ScreensSection: View {
         Section {
             ForEach(state.screens) { screen in
                 Toggle(
-                    screen.name,
-                    isOn: Binding(get: { screen.on }, set: { send(.setScreen(key: screen.key, on: $0)) }))
+                    isOn: Binding(get: { screen.on }, set: { send(.setScreen(key: screen.key, on: $0)) })
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(screen.name)
+                        if screen.on, let reason = screen.pausedReason, !reason.isEmpty {
+                            Text(reason)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
                 .accessibilityHint("Shows snow on this screen.")
             }
         } header: {
