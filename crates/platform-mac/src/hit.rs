@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
+use dispatch2::{DispatchQueue, DispatchRetained};
 use effects_core::objects::{Desk, Desks, Objects};
 use effects_core::tree::Tree;
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
@@ -75,14 +76,27 @@ pub(crate) fn desk<T>(
     })
 }
 
+/// Each write flushes the disk, so keep it off the main thread and in order.
+static WRITES: LazyLock<DispatchRetained<DispatchQueue>> =
+    LazyLock::new(|| DispatchQueue::new("app.getmistle.mistle.objects", None));
+
 /// Writes every screen's objects.
 pub(crate) fn save() {
-    if let Err(message) = save_objects(|_| {}) {
-        eprintln!("{message}");
-    }
+    WRITES.exec_async(|| {
+        if let Err(message) = write_objects(|_| {}) {
+            eprintln!("{message}");
+        }
+    });
 }
 
-fn save_objects(edit: impl FnOnce(&mut Objects)) -> Result<(), String> {
+/// Waits for earlier writes, so an edit the caller depends on lands last.
+fn save_objects(edit: impl FnOnce(&mut Objects) + Send) -> Result<(), String> {
+    let mut result = Ok(());
+    WRITES.exec_sync(|| result = write_objects(edit));
+    result
+}
+
+fn write_objects(edit: impl FnOnce(&mut Objects)) -> Result<(), String> {
     let pending = {
         let desktop = DESKTOP.lock().unwrap();
         if let Some(error) = desktop.desks.load_error() {
@@ -331,6 +345,11 @@ mod tests {
 
     static PROFILE: Mutex<()> = Mutex::new(());
 
+    fn saved() {
+        save();
+        WRITES.exec_sync(|| {});
+    }
+
     #[test]
     fn restoring_objects_keeps_offline_screens_through_the_next_save() {
         let _profile = PROFILE.lock().unwrap();
@@ -342,7 +361,7 @@ mod tests {
         std::fs::write(&path, b"broken").unwrap();
         load(Some(dir.join("settings.json")));
         desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
-        save();
+        saved();
         let saved = Objects::load(&path);
         assert_eq!(saved.screens["B"], objects.screens["B"]);
         assert_eq!(saved.tree_x, objects.tree_x);
@@ -367,13 +386,13 @@ mod tests {
         let recovered = r#"{"tree_x":{"B":450},"screens":{"B":[{"x":260,"radii":[22,17]}]}}"#;
         std::fs::write(&path, recovered).unwrap();
         desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
-        save();
+        saved();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), recovered);
         assert!(reset_tree_positions().is_err());
 
         load(Some(settings));
         desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
-        save();
+        saved();
         let after = Objects::load(&path);
         assert_eq!(after.tree_x["B"], 450.);
         assert_eq!(after.screens["B"][0].radii, [22., 17.]);
@@ -401,7 +420,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         std::fs::remove_dir(&partial).unwrap();
         desk("A", [800., 500.], |desk, _, _, _| desk.add(300.));
-        save();
+        saved();
         let after = Objects::load(&path);
         assert_eq!(after.tree_x, initial.tree_x);
         assert_eq!(after.tree_y, initial.tree_y);
@@ -412,7 +431,7 @@ mod tests {
         let reset = Objects::load(&path);
         assert!(reset.tree_x.is_empty() && reset.tree_y.is_empty());
         assert_eq!(reset.screens, after.screens);
-        save();
+        saved();
         assert_eq!(Objects::load(&path), reset);
         load(None);
         std::fs::remove_dir_all(dir).unwrap();
