@@ -15,6 +15,11 @@ const IDLE: Duration = Duration::from_secs(MINUTE);
 const AWAY: Duration = Duration::from_secs(5 * MINUTE);
 const RETURN: Duration = Duration::from_secs(2 * MINUTE);
 
+/// A surprise starts only after `IDLE` without input, so less means the user is back.
+pub fn returned(idle: Duration) -> bool {
+    idle < IDLE
+}
+
 #[derive(Clone, Copy)]
 pub struct Calendar {
     pub day: i32,

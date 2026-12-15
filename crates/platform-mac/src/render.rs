@@ -218,6 +218,9 @@ impl Ticker {
                 // clock on every display until the visit has finished.
                 s.plow.borrow_mut().hold(automatic, reduce);
                 let mut visit = s.visit.borrow_mut();
+                if let Some(at) = pointer {
+                    visit.watch(at);
+                }
                 if !visit.running() {
                     s.scene.transition(&snow, None);
                 } else if !advance_visit(&s.scene, &mut snow, &mut visit, dock, reduce) {
@@ -567,6 +570,9 @@ fn update_event_status() {
             .find_map(|(_, t)| t.ivars().running())
             .unwrap_or(Event::Idle)
     });
+    if now == Event::Idle {
+        COVERED.store(false, Relaxed);
+    }
     if EVENT.swap(now as u8, Relaxed) != now as u8 {
         DispatchQueue::main().exec_async(crate::control::event_changed);
     }
@@ -675,9 +681,10 @@ fn try_start_event<'a>(
     }
     if let Some((s, plan)) = best
         && s.can_start()
-        && surprise.is_none_or(|offer| offer.current() && s.clear_path())
+        && surprise.is_none_or(|offer| offer.current() && s.visit_windows(true).is_some())
     {
         s.visit.replace(plan.start());
+        COVERED.store(s.visit.borrow().covered(), Relaxed);
         return Ok(true);
     }
     if started {
@@ -718,7 +725,7 @@ pub(crate) fn check_visit_path() {
         LINKS.with_borrow(|links| {
             for (_, t) in links {
                 let s = t.ivars();
-                if s.visit.borrow().automatic() && !s.clear_path() {
+                if s.visit.borrow().guarded() && !s.clear_path() {
                     if s.can_start() {
                         s.visit.borrow_mut().end();
                     } else {
@@ -728,6 +735,27 @@ pub(crate) fn check_visit_path() {
             }
         });
         update_event_status();
+    });
+}
+
+static COVERED: AtomicBool = AtomicBool::new(false);
+
+/// A surprise is walking in front of windows.
+pub(crate) fn covered_visit() -> bool {
+    COVERED.load(Relaxed)
+}
+
+/// A surprise in front of windows leaves when the user types, clicks or scrolls.
+pub(crate) fn notice_return() {
+    on_render_thread(|| {
+        LINKS.with_borrow(|links| {
+            for (_, t) in links {
+                let mut visit = t.ivars().visit.borrow_mut();
+                if visit.covered() {
+                    visit.end();
+                }
+            }
+        });
     });
 }
 

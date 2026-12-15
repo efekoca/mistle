@@ -26,6 +26,8 @@ const PAUSE: f64 = BLEND + SETTLE + LIFT + REST + BLEND;
 const BLINK_PERIOD: f64 = 4.28;
 const BLINK_DURATION: f64 = 0.12;
 const FADE: f64 = 0.45;
+// A surprise in front of windows leaves once the pointer moves this far.
+const NOTICED: f64 = 3.;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
@@ -202,6 +204,9 @@ impl Lane {
 struct Trip {
     lane: Lane,
     automatic: bool,
+    /// An unprompted visit in front of windows, watching for the user's return.
+    covered: bool,
+    pointer: Option<[f64; 2]>,
     ending: Option<f64>,
     stop: f64,
     /// Signed screen points from the greeting, independent of animation time.
@@ -274,6 +279,7 @@ pub struct Plan {
     stop: f64,
     destination: Destination,
     arrival: Arrival,
+    covered: bool,
 }
 
 impl Plan {
@@ -285,17 +291,14 @@ impl Plan {
         arrival: Arrival,
     ) -> Option<Self> {
         let lane = Lane::new(size, dock)?;
-        let invited = matches!(arrival, Arrival::Invited);
-        if !invited && !lane.clear(windows) {
-            return None;
-        }
+        let covered = matches!(arrival, Arrival::Surprise { .. }) && !lane.clear(windows);
         let (stop, destination) = if let Some(address) =
             objects.and_then(|(desk, layer)| lane.address(desk, layer, windows, dock))
         {
             address
         } else if let Some(x) = lane.greeting(windows, dock) {
             (x, Destination::Open)
-        } else if invited && !windows.is_empty() {
+        } else if !windows.is_empty() {
             (lane.greeting(&[], dock)?, Destination::OverWindow)
         } else {
             return None;
@@ -305,11 +308,13 @@ impl Plan {
             stop,
             destination,
             arrival,
+            covered,
         })
     }
 
     pub fn priority(&self) -> impl Ord + use<> {
         (
+            !self.covered,
             matches!(self.arrival, Arrival::Surprise { preferred: true }),
             self.destination,
         )
@@ -320,6 +325,7 @@ impl Plan {
             lane,
             stop,
             arrival,
+            covered,
             ..
         } = self;
         let automatic = matches!(arrival, Arrival::Surprise { .. });
@@ -327,6 +333,8 @@ impl Plan {
         let distance = ((stop - lane.left + FRONT) / CYCLE).ceil() * CYCLE;
         Visit(Some(Trip {
             automatic,
+            covered,
+            pointer: None,
             ending: None,
             lane,
             stop,
@@ -369,6 +377,26 @@ impl Visit {
 
     pub fn automatic(&self) -> bool {
         self.0.as_ref().is_some_and(|t| t.automatic)
+    }
+
+    /// A surprise that began on a clear path and must leave if a window covers it.
+    pub fn guarded(&self) -> bool {
+        self.0.as_ref().is_some_and(|t| t.automatic && !t.covered)
+    }
+
+    pub fn covered(&self) -> bool {
+        self.0.as_ref().is_some_and(|t| t.covered)
+    }
+
+    /// Ends a surprise in front of windows as soon as the pointer moves.
+    pub fn watch(&mut self, pointer: [f64; 2]) {
+        let Some(t) = self.0.as_mut().filter(|t| t.covered) else {
+            return;
+        };
+        let [x, y] = *t.pointer.get_or_insert(pointer);
+        if (pointer[0] - x).hypot(pointer[1] - y) > NOTICED {
+            self.end();
+        }
     }
 
     pub fn clear_path(size: [f64; 2], dock: Option<Rect>, windows: &[Window]) -> bool {
@@ -629,16 +657,18 @@ mod tests {
     const SURPRISE: Arrival = Arrival::Surprise { preferred: false };
 
     #[test]
-    fn a_clear_greeting_is_not_enough_for_a_surprise() {
+    fn a_surprise_on_a_partly_covered_path_watches_for_the_user() {
         for dock in [None, DOCK] {
             let lane = Lane::new(SCREEN, dock).unwrap();
             for edge in [lane.left, lane.right - 1.] {
                 let w = obstacle(edge, lane.band().y, 1., 0.1);
                 assert_eq!(Visit::default().start(SCREEN, dock, &[w]), Greeting::Clear);
-                assert!(Plan::new(SCREEN, dock, &[w], None, SURPRISE).is_none());
+                let plan = Plan::new(SCREEN, dock, &[w], None, SURPRISE).unwrap();
+                assert!(plan.start().covered());
             }
             let full = obstacle(0., 0., 384., 144.);
-            assert!(Plan::new(SCREEN, dock, &[full], None, SURPRISE).is_none());
+            let plan = Plan::new(SCREEN, dock, &[full], None, SURPRISE).unwrap();
+            assert!(plan.start().covered());
             let mut visit = Plan::new(SCREEN, dock, &[], None, SURPRISE)
                 .unwrap()
                 .start();
@@ -1049,5 +1079,33 @@ mod tests {
         assert!(Visit::clear_path(size, dock, &[above]));
         assert!(Visit::clear_path(size, dock, &[beside]));
         assert!(!Visit::clear_path(size, None, &[above, zoomed]));
+    }
+
+    #[test]
+    fn a_covered_surprise_walks_in_front_and_leaves_when_the_pointer_moves() {
+        let surprise = Arrival::Surprise { preferred: false };
+        let window = Window {
+            id: 1,
+            frame: Rect::new(0., 0., 384., 94.),
+            seen: 0.,
+        };
+        let covered = Plan::new(SCREEN, DOCK, &[window], None, surprise).unwrap();
+        let open = Plan::new(SCREEN, DOCK, &[], None, surprise).unwrap();
+        assert!(open.priority() > covered.priority());
+        assert!(open.start().guarded());
+        let mut visit = covered.start();
+        assert!(visit.covered() && !visit.guarded());
+        visit.watch([10., 10.]);
+        visit.watch([12., 11.]);
+        for _ in 0..20 {
+            assert!(visit.step(0.1, SCREEN, DOCK, false).is_some());
+        }
+        visit.watch([20., 10.]);
+        let mut steps = 0;
+        while visit.step(0.1, SCREEN, DOCK, false).is_some() {
+            steps += 1;
+            assert!(steps < 5);
+        }
+        assert!(!visit.running());
     }
 }

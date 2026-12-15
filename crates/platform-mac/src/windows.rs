@@ -609,6 +609,9 @@ pub(crate) fn poll(
                 if changed || fresh {
                     crate::render::check_visit_path();
                 }
+                if fast && crate::render::covered_visit() {
+                    crate::render::hesper::watch_return();
+                }
                 if fast && read_at >= next_visit_check && current() {
                     next_visit_check = read_at + Duration::from_secs(5);
                     if read_at.elapsed() <= MAX_AGE && !press.fast() && at.is_none() {

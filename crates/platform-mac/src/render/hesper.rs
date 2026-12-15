@@ -7,7 +7,7 @@ use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dispatch2::{DispatchQueue, DispatchRetained};
-use effects_core::hesper_schedule::{Activity, Calendar, Schedule, Visits};
+use effects_core::hesper_schedule::{self, Activity, Calendar, Schedule, Visits};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions as Presentation};
 use objc2_core_foundation::{CFNumber, CFRetained, CFString, CFType};
@@ -142,6 +142,14 @@ impl Opportunity {
         self.read_at.elapsed() <= windows::MAX_AGE
             && available()
             && runtime.schedule.lock().unwrap().due(now(), calendar.day)
+    }
+}
+
+/// Typing, clicking or scrolling ends a surprise in front of windows. Read on each
+/// window poll, only while such a visit runs.
+pub(crate) fn watch_return() {
+    if idle_time().is_some_and(hesper_schedule::returned) {
+        super::notice_return();
     }
 }
 

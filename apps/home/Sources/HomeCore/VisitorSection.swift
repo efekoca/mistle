@@ -4,7 +4,7 @@ struct VisitorControls {
     let status: String?
     let automatic: Bool?
     let canEnd: Bool
-    static let footnote = "Hesper may stop by when you’re idle and the path is clear."
+    static let footnote = "Hesper may stop by while you’re idle and slips away as soon as you’re back."
 
     init?(_ state: AgentState) {
         guard let running = state.hesperRunning, let available = state.hesperAvailable else { return nil }

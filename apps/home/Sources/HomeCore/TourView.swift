@@ -46,7 +46,7 @@ public struct TourView: View {
         ),
         Step(
             title: "Hesper and the Snowplow",
-            text: "Hesper stops by now and then while you’re idle and the path is clear. Invite Hesper any time, run the Snowplow, or decorate your Christmas Tree in the Objects tab below—or from Eolin in the menu bar. Neither one catches your clicks."
+            text: "Hesper stops by now and then while you’re idle and slips away as soon as you’re back. Invite Hesper any time, run the Snowplow, or decorate your Christmas Tree in the Objects tab below—or from Eolin in the menu bar. Neither one catches your clicks."
         ),
     ]
 
