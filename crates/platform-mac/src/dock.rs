@@ -245,6 +245,7 @@ fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
         if *previous != rect {
             crate::stats::event(format!("dock (bottom): strip {rect:?}"));
             *previous = rect;
+            crate::render::check_visit_path();
         }
     }
 }
@@ -455,7 +456,11 @@ impl Exact {
         }
         let placed = place(areas, strip);
         for (dock, at) in DOCKS.lock().unwrap().iter().zip(placed) {
-            *dock.lock().unwrap() = at;
+            let mut previous = dock.lock().unwrap();
+            if *previous != at {
+                *previous = at;
+                crate::render::check_visit_path();
+            }
         }
         true
     }

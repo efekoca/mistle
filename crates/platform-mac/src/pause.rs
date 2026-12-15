@@ -22,7 +22,8 @@ use objc2_app_kit::{
     NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol,
+    NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSNotificationName,
+    NSObjectProtocol, ns_string,
 };
 use objc2_quartz_core::CADisplayLink;
 
@@ -45,14 +46,16 @@ mod reason {
     pub const THERMAL: u16 = 1 << 9;
     /// The compositor covered the foreground panel before the destination Space was known.
     pub const OCCLUDED: u16 = 1 << 10;
+    pub const LOCKED: u16 = 1 << 11;
     /// Reasons under which nothing needs the window list.
-    pub const IDLE: u16 = USER | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | OFF | GAME | THERMAL;
+    pub const IDLE: u16 =
+        USER | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | OFF | GAME | THERMAL | LOCKED;
     /// Reasons whose end only the window list shows.
     pub const WATCHED: u16 = STARTING | OVERVIEW;
     /// Snow must not follow a Space transition into a full-screen app.
     pub const AT_ONCE: u16 =
-        FULL_SCREEN | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | GAME | THERMAL | OCCLUDED;
-    pub const NAMES: [&str; 11] = [
+        FULL_SCREEN | SYSTEM_SLEEP | DISPLAY_SLEEP | SESSION | GAME | THERMAL | OCCLUDED | LOCKED;
+    pub const NAMES: [&str; 12] = [
         "starting",
         "user",
         "full screen",
@@ -64,6 +67,7 @@ mod reason {
         "game",
         "thermal limit",
         "overlay occluded",
+        "screen locked",
     ];
 }
 use reason::*;
@@ -186,9 +190,7 @@ impl Screen {
         let gate = self.paused.clone();
         on_render_thread(move || {
             link.setPaused(true);
-            if !conceal {
-                crate::render::stop_events(&gate);
-            }
+            crate::render::stop_events(&gate, conceal);
         });
         if conceal {
             self.panel
@@ -235,6 +237,7 @@ impl Screen {
             on_render_thread(move || link.setPaused(false));
         }
         set_alpha(&self.panel, 1.0, FADE, None);
+        crate::render::hesper::active(true);
         crate::control::event_changed();
         refresh_motion();
         log(format!(
@@ -522,6 +525,16 @@ pub(crate) fn install(screens: Vec<Screen>, by_user: bool, off: &[String]) {
             with(|screens| set_all(screens, reason, on))
         }));
     }
+    // Locking without sleeping or switching users need not deactivate the session.
+    let distributed = NSDistributedNotificationCenter::defaultCenter();
+    for (name, locked) in [
+        (ns_string!("com.apple.screenIsLocked"), true),
+        (ns_string!("com.apple.screenIsUnlocked"), false),
+    ] {
+        observers.push(observe(&distributed, name, None, move || {
+            with(|screens| set_all(screens, LOCKED, locked))
+        }));
+    }
     let controller = Controller {
         panels: watch_panels(&screens),
         screens,
@@ -706,6 +719,11 @@ fn set(screens: &[Screen], i: usize, reasons: u16) {
 
 /// Polls and shows the menu's state as the screens' reasons call for.
 fn settle(screens: &[Screen]) {
+    crate::render::hesper::active(
+        screens
+            .iter()
+            .any(|s| can_start_event(&s.paused, &s.pausing)),
+    );
     let reasons = || screens.iter().map(|s| s.reasons.get());
     windows::set_rate(if reasons().all(|r| r & IDLE != 0) {
         // Each screen must wait for a new list, including those enabled later in the same turn.

@@ -88,6 +88,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
         .map_err(|e| {
             format!("Couldn't read your settings. Check the file and restart Mistle to save changes. {e}")
         });
+    crate::render::hesper::install(path.as_deref(), settings.hesper_auto());
     FPS.store(settings.fps(), Relaxed);
     CONTROL.with(|c| {
         *c.borrow_mut() = Some(Control {
@@ -137,6 +138,10 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         refresh_wallpaper(mtm);
         publish();
         return result;
+    }
+    if command == Command::EndHesperVisit {
+        crate::render::end_visit();
+        return Ok(());
     }
     if matches!(command, Command::RunSnowplow | Command::InviteHesper) {
         if !crate::pause::event_available() {
@@ -188,6 +193,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         }
         Command::SetLaunchAtLogin { on } => crate::login::set(*on)?,
         Command::SetPaused { paused } => crate::pause::set_by_user(*paused),
+        Command::SetHesperAuto { enabled } => crate::render::hesper::enable(*enabled),
         Command::SetWallpaperMotion { .. } => crate::pause::refresh_motion(),
         Command::SetDockSupport { on } => {
             crate::dock::support(mtm, *on, *on);
@@ -514,6 +520,7 @@ fn state(c: &Control) -> State {
         snowplow_auto: Some(s.snowplow_auto.unwrap_or(false)),
         snowplow_running: Some(event == DesktopEvent::Plow),
         snowplow_available: Some(available && event != DesktopEvent::Hesper),
+        hesper_auto: Some(s.hesper_auto()),
         hesper_running: Some(event == DesktopEvent::Hesper),
         hesper_available: Some(available && event != DesktopEvent::Plow),
         screens: NSScreen::screens(mtm)

@@ -116,6 +116,7 @@ final class SettingsTabsTests: XCTestCase {
         state.hesperRunning = false
         state.hesperAvailable = true
         try render(.objects, state: state, height: 640, name: "objects_legacy")
+        state.hesperAuto = true
         state.objectLayer = .behind
         state.snowmanStyle = .topHat
         state.flakeMode = .subtle
@@ -132,7 +133,7 @@ final class SettingsTabsTests: XCTestCase {
         try render(.objects, state: state, height: 640, name: "objects_moving")
         state.objectLayer = .front
         state.hesperRunning = true
-        try render(.objects, state: state, height: 800, name: "objects_visiting")
+        try render(.objects, state: state, height: 900, name: "objects_visiting")
         state.flakeMode = .rich
         state.paused = true
         state.status = "Paused"

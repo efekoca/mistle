@@ -64,6 +64,10 @@ pub enum Command {
     ResetTreePositions,
     RunSnowplow,
     InviteHesper,
+    EndHesperVisit,
+    SetHesperAuto {
+        enabled: bool,
+    },
     SetSnowplowAuto {
         on: bool,
     },
@@ -148,6 +152,8 @@ pub struct State {
     pub snowplow_running: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowplow_available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hesper_auto: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hesper_running: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,9 +275,13 @@ impl Settings {
             Command::SetSnowmanStyle { style } => self.snowman_style = Some(*style),
             Command::SetFlakeMode { mode } => self.flake_mode = Some(*mode),
             Command::SetFlakeSize { size } => self.flake_size = Some(*size),
+            Command::SetHesperAuto { enabled } => self.hesper_auto = Some(*enabled),
             Command::SetSnowplowAuto { on } => self.snowplow_auto = Some(*on),
             // Desktop actions never edit settings.json.
-            Command::ResetTreePositions | Command::RunSnowplow | Command::InviteHesper => {}
+            Command::ResetTreePositions
+            | Command::RunSnowplow
+            | Command::InviteHesper
+            | Command::EndHesperVisit => {}
             Command::SetWallpaper { on } => self.wallpaper = *on,
             Command::SetWallpaperMotion { on } => self.wallpaper_motion = Some(*on),
             Command::SetWallpaperMotionDetails { on } => self.wallpaper_motion_details = Some(*on),
@@ -344,6 +354,8 @@ mod tests {
             "set_snowplow_auto",
             "run_snowplow",
             "invite_hesper",
+            "end_hesper_visit",
+            "set_hesper_auto",
             "set_wallpaper",
             "set_wallpaper_scene",
             "set_wallpaper_motion",
@@ -375,6 +387,7 @@ mod tests {
         assert_eq!(state.snowplow_auto, Some(false));
         assert_eq!(state.snowplow_running, Some(false));
         assert_eq!(state.snowplow_available, Some(true));
+        assert_eq!(state.hesper_auto, Some(true));
         assert_eq!(state.hesper_available, Some(true));
         assert_eq!(state.hesper_running, Some(false));
         assert_eq!(state.wallpaper_motion, Some(true));
@@ -410,6 +423,7 @@ mod tests {
             "snowplow_auto",
             "snowplow_running",
             "snowplow_available",
+            "hesper_auto",
             "hesper_running",
             "hesper_available",
             "tree_size",
@@ -496,6 +510,30 @@ mod tests {
                 assert_eq!(settings.flake_mode(), mode);
                 assert_eq!(settings.flake_size(), size);
             }
+        }
+    }
+
+    #[test]
+    fn visits_are_on_by_default_and_only_the_preference_is_saved() {
+        let mut s: Settings = serde_json::from_str(r#"{"hesper_auto":"old","fps":20}"#).unwrap();
+        s.apply(&Command::InviteHesper).unwrap();
+        s.apply(&Command::EndHesperVisit).unwrap();
+        assert!(s.hesper_auto());
+        assert!(
+            serde_json::to_value(&s)
+                .unwrap()
+                .get("hesper_auto")
+                .is_none()
+        );
+        assert!(Command::parse(r#"{"type":"set_hesper_auto","enabled":1}"#).is_err());
+        for enabled in [false, true] {
+            s.apply(&Command::SetHesperAuto { enabled }).unwrap();
+            let saved = serde_json::to_value(&s).unwrap();
+            assert_eq!(saved["hesper_auto"], enabled);
+            assert!(saved.get("hesper_running").is_none());
+            let loaded: Settings = serde_json::from_value(saved).unwrap();
+            assert_eq!(loaded.hesper_auto(), enabled);
+            assert_eq!(loaded.fps(), 20);
         }
     }
 

@@ -152,7 +152,7 @@ impl Stage {
 fn queued_requests_share_one_visit_and_never_choose_a_fading_display() {
     let windows = Windows::default();
     let screens = [0, 1].map(|i| Stage::new([256, 128], 1, 30, None).display(i, windows.clone()));
-    let request = |event| try_start_event(event, screens.iter());
+    let request = |event| try_start_event(event, screens.iter(), None);
     let [first, second] = &screens;
     first.pausing.store(true, Relaxed);
     request(Event::Hesper).unwrap();
@@ -171,11 +171,16 @@ fn queued_requests_share_one_visit_and_never_choose_a_fading_display() {
     second.cancel_events();
 
     // A window covers the full width of the first display only.
-    windows.lock().unwrap().windows.push(effects_core::Window {
-        id: 1,
-        frame: Rect::new(0., 0., 256., 128.),
-        seen: 0.,
-    });
+    windows
+        .lock()
+        .unwrap()
+        .snapshot
+        .windows
+        .push(effects_core::Window {
+            id: 1,
+            frame: Rect::new(0., 0., 256., 128.),
+            seen: 0.,
+        });
     second.paused.store(true, Relaxed);
     request(Event::Hesper).unwrap();
     assert_eq!(first.running(), Some(Event::Hesper));

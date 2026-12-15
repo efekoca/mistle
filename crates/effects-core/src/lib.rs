@@ -1,5 +1,6 @@
 //! Platform-independent state, object logic, IPC protocol and licensing.
 
+pub mod hesper_schedule;
 pub mod ipc;
 pub mod objects;
 pub mod plow;
@@ -320,6 +321,11 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub snowplow_auto: Option<bool>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub hesper_auto: Option<bool>,
 }
 
 fn preset<T>(name: Option<&str>, presets: &[(&str, T)], default: usize) -> usize {
@@ -366,6 +372,10 @@ impl Settings {
 
     pub fn flake_size(&self) -> FlakeSize {
         self.flake_size.unwrap_or_default()
+    }
+
+    pub fn hesper_auto(&self) -> bool {
+        self.hesper_auto.unwrap_or(true)
     }
 
     pub fn wallpaper_motion(&self) -> bool {

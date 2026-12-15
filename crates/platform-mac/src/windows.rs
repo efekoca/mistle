@@ -25,7 +25,34 @@ use objc2_core_graphics::{
     kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
 
-pub(crate) type Windows = Arc<Mutex<Snapshot>>;
+pub(crate) type Windows = Arc<Mutex<WindowList>>;
+
+#[derive(Default)]
+pub(crate) struct WindowList {
+    pub snapshot: Snapshot,
+    last_success: Option<(Polling, Instant)>,
+    failed: bool,
+}
+
+// Quiet desktops get a full poll every 200 ms. Allow one missed interval.
+pub(crate) const MAX_AGE: Duration = Duration::from_millis(500);
+
+impl WindowList {
+    fn record(&mut self, poll: Polling, at: Instant, windows: Option<Vec<Window>>) {
+        self.failed = windows.is_none();
+        if let Some(windows) = windows {
+            self.snapshot.windows = windows;
+            self.last_success = Some((poll, at));
+        }
+    }
+
+    pub(crate) fn fresh(&self, current: Polling, now: Instant) -> bool {
+        !self.failed
+            && self.last_success.is_some_and(|(poll, at)| {
+                poll == current && poll.rate == Rate::Fast && now.duration_since(at) <= MAX_AGE
+            })
+    }
+}
 
 /// Polls between rechecks that held windows still exist.
 const RECHECK_POLLS: u32 = 20;
@@ -222,7 +249,7 @@ impl Polling {
         self.rate != Rate::Off
     }
 
-    fn publish(self, current: &Mutex<Self>, shared: &Windows, write: impl FnOnce(&mut Snapshot)) {
+    fn publish(self, current: &Mutex<Self>, shared: &Windows, write: impl FnOnce(&mut WindowList)) {
         // Never hold the main thread's polling lock while waiting for the renderer.
         let mut snapshot = shared.lock().unwrap();
         let current = current.lock().unwrap();
@@ -390,6 +417,10 @@ pub(crate) fn follow_presses(mtm: MainThreadMarker) -> Option<Retained<AnyObject
     )
 }
 
+pub(crate) fn pressed() -> bool {
+    PRESSED.lock().unwrap().is_some()
+}
+
 pub(crate) fn set_rate(rate: Rate) {
     if POLLING.lock().unwrap().change(rate) {
         poll_now();
@@ -422,7 +453,7 @@ fn pointer() -> Option<(f64, f64)> {
 /// Makes `areas` the screens to poll for, as arrangement `number`.
 pub(crate) fn set_areas(number: u64, areas: Vec<Area>) {
     *AREAS.lock().unwrap() = (number, areas);
-    poll_now();
+    poll_space();
 }
 
 /// Polls the window list into `shared`, passing each poll's signals per screen to `report`, with
@@ -443,6 +474,7 @@ pub(crate) fn poll(
         let mut last_ids: Vec<(u32, i32, Rect)> = Vec::new();
         let mut still: Vec<(u32, Rect)> = Vec::new();
         let mut cadence = Cadence::default();
+        let mut next_visit_check = Instant::now();
         loop {
             let poll = polling();
             if poll.rate == Rate::Off {
@@ -474,12 +506,25 @@ pub(crate) fn poll(
             }
             COUNTERS.full_polls.fetch_add(1, Relaxed);
             let (number, areas) = AREAS.lock().unwrap().clone();
-            let read = on_screen();
+            let read_at = Instant::now();
+            let read = list_windows(shown());
             let current = || poll == polling();
             if !current() {
                 continue;
             }
-            cadence.saw(!same_list(&list, &read));
+            let Some(read) = read else {
+                poll.publish(&POLLING, &shared, |state| state.record(poll, read_at, None));
+                crate::render::check_visit_path();
+                cadence.saw(true);
+                std::thread::park_timeout(if fast {
+                    INTERVAL
+                } else {
+                    Duration::from_millis(500)
+                });
+                continue;
+            };
+            let changed = !same_list(&list, &read);
+            cadence.saw(changed);
             list = read;
             let followed = list
                 .iter()
@@ -493,7 +538,10 @@ pub(crate) fn poll(
             // Pausing needs only the list, not the potentially slow AX replies.
             report(number, poll, signals);
             // Overviews list windows at thumbnail and off-screen positions: keep the real ones.
-            if !overview {
+            if overview {
+                poll.publish(&POLLING, &shared, |state| state.record(poll, read_at, None));
+                crate::render::check_visit_path();
+            } else {
                 let windows: Vec<Window> = list
                     .iter()
                     .filter(|w| w.layer == 0)
@@ -549,14 +597,24 @@ pub(crate) fn poll(
                 last_ids = catching;
                 let held = presence.held.clone();
                 let minimised = minimised.iter().map(|m| m.0).collect();
-                poll.publish(&POLLING, &shared, |snapshot| {
-                    snapshot.windows = windows;
+                poll.publish(&POLLING, &shared, |state| {
+                    state.record(poll, read_at, Some(windows));
+                    let snapshot = &mut state.snapshot;
                     snapshot.held = held;
                     snapshot.minimised = minimised;
                     if let Some(w) = followed {
                         snapshot.note(w);
                     }
                 });
+                if changed || fresh {
+                    crate::render::check_visit_path();
+                }
+                if fast && read_at >= next_visit_check && current() {
+                    next_visit_check = read_at + Duration::from_secs(5);
+                    if read_at.elapsed() <= MAX_AGE && !press.fast() && at.is_none() {
+                        crate::render::hesper::poll(read_at);
+                    }
+                }
             }
             std::thread::park_timeout(if press.fast() {
                 PRESS_INTERVAL
@@ -609,12 +667,14 @@ fn under(at: (f64, f64), list: &[Listed]) -> Option<u32> {
 /// Updates one window's frame in the snapshot with a query for it alone.
 fn follow(id: u32, poll: Polling, shared: &Windows) -> Option<Rect> {
     let read = describe(&[id])?.first()?.window;
-    poll.publish(&POLLING, shared, |snapshot| {
+    poll.publish(&POLLING, shared, |state| {
+        let snapshot = &mut state.snapshot;
         if let Some(w) = snapshot.windows.iter_mut().find(|w| w.id == id) {
             *w = read;
         }
         snapshot.note(read);
     });
+    crate::render::check_visit_path();
     Some(read.frame)
 }
 
@@ -659,8 +719,9 @@ fn shown() -> CGWindowListOption {
     CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements
 }
 
+#[cfg(test)]
 fn on_screen() -> Vec<Listed> {
-    list(shown())
+    list_windows(shown()).expect("on-screen windows")
 }
 
 /// Whether the windows on screen are still those of `list`, in its order.
@@ -687,8 +748,8 @@ fn overview_layer(layer: i64) -> bool {
     matches!(layer, 18 | 19)
 }
 
-fn list(option: CGWindowListOption) -> Vec<Listed> {
-    CGWindowListCopyWindowInfo(option, 0).map_or_else(Vec::new, |list| parse_all(&list))
+fn list_windows(option: CGWindowListOption) -> Option<Vec<Listed>> {
+    CGWindowListCopyWindowInfo(option, 0).map(|list| parse_all(&list))
 }
 
 fn parse_all(list: &CFArray) -> Vec<Listed> {
@@ -960,14 +1021,35 @@ mod tests {
         current.lock().unwrap().space_changed();
         let new = *current.lock().unwrap();
         let window = app_window(2, 50.0).window;
-        new.publish(&current, &shared, |snapshot| snapshot.windows.push(window));
-        old.publish(&current, &shared, |snapshot| {
-            snapshot.windows.clear();
-            snapshot.note(app_window(2, 0.0).window);
+        new.publish(&current, &shared, |s| s.snapshot.windows.push(window));
+        old.publish(&current, &shared, |s| {
+            s.snapshot.windows.clear();
+            s.snapshot.note(app_window(2, 0.0).window);
         });
-        let snapshot = shared.lock().unwrap();
+        let snapshot = &shared.lock().unwrap().snapshot;
         assert_eq!(snapshot.windows, [window]);
         assert!(snapshot.trail.is_empty());
+    }
+
+    #[test]
+    fn failure_keeps_the_last_piles_but_only_a_recent_success_can_admit_a_visit() {
+        let now = Instant::now();
+        let mut poll = poll_at(Rate::Fast);
+        let mut state = WindowList::default();
+        assert!(!state.fresh(poll, now));
+        let w = app_window(2, 50.).window;
+        state.record(poll, now, Some(vec![w]));
+        assert!(state.fresh(poll, now));
+        assert!(!state.fresh(poll, now + MAX_AGE + INTERVAL));
+        state.record(poll, now + INTERVAL, None);
+        assert_eq!(state.snapshot.windows, [w]);
+        assert_eq!(state.last_success.unwrap().1, now);
+        assert!(!state.fresh(poll, now + INTERVAL));
+        state.record(poll, now + INTERVAL, Some(Vec::new()));
+        assert!(state.snapshot.windows.is_empty());
+        assert!(state.fresh(poll, now + INTERVAL));
+        poll.space_changed();
+        assert!(!state.fresh(poll, now + INTERVAL));
     }
 
     #[test]
@@ -1078,6 +1160,7 @@ mod tests {
         let seen: Vec<f64> = shared
             .lock()
             .unwrap()
+            .snapshot
             .trail
             .iter()
             .map(|r| r.seen)
@@ -1220,7 +1303,8 @@ mod tests {
     #[test]
     fn off_screen_windows_exist() {
         let shown: Vec<u32> = on_screen().iter().map(|w| w.window.id).collect();
-        let mut off: Vec<u32> = list(CGWindowListOption::OptionAll)
+        let mut off: Vec<u32> = list_windows(CGWindowListOption::OptionAll)
+            .expect("all windows")
             .iter()
             .filter(|w| w.layer == 0 && !shown.contains(&w.window.id))
             .map(|w| w.window.id)

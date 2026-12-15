@@ -1,10 +1,10 @@
 //! A single visit, timed in active simulation seconds. Only a whole stride
 //! reaches the stop pose, so the same foot starts the next stride.
 
-use crate::objects::{shelf, support_moved};
+use crate::objects::{Desk, shelf, support_moved};
 use crate::star_path::{self, Stage};
 use crate::visitor::{Motion, Pose, sample};
-use crate::{Rect, Window};
+use crate::{ObjectLayer, Rect, Window};
 
 // Art units to screen points, including the sweeping scarf and raised lantern.
 pub const SCALE: f64 = 0.92;
@@ -25,6 +25,7 @@ const REST: f64 = 0.72;
 const PAUSE: f64 = BLEND + SETTLE + LIFT + REST + BLEND;
 const BLINK_PERIOD: f64 = 4.28;
 const BLINK_DURATION: f64 = 0.12;
+const FADE: f64 = 0.45;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
@@ -44,9 +45,13 @@ impl Frame {
     pub fn opacity(&self) -> f32 {
         let x = self.anchor[0];
         let margin = (x - self.clip[0]).min(self.clip[1] - x);
-        let t = ((margin + 12.) / 34.).clamp(0., 1.);
-        t * t * (3. - 2. * t)
+        smooth((margin + 12.) / 34.)
     }
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,18 +91,77 @@ impl Lane {
         })
     }
 
-    /// Choose once, at the invitation. Moving a window later must never
-    /// teleport the character or change the length of a stride.
-    fn greeting(&self, windows: &[Window], dock: Option<Rect>) -> Option<f64> {
-        let preferred = ((self.left + self.right) * 0.5 - 8. * SCALE).round();
+    fn band(&self) -> Rect {
         // Leave room for the hat even on a full bed of snow.
         let height = HEIGHT + if self.dock { 12. } else { 22. };
-        let band = Rect::new(
+        Rect::new(
             self.left,
             self.ground - height + FIT_EPSILON,
             self.right - self.left,
             height - 2. * FIT_EPSILON,
-        );
+        )
+    }
+
+    fn clear(&self, windows: &[Window]) -> bool {
+        let band = self.band();
+        !windows.iter().any(|w| w.frame.intersects(&band))
+    }
+
+    fn address(
+        &self,
+        desk: &Desk,
+        layer: ObjectLayer,
+        windows: &[Window],
+        dock: Option<Rect>,
+    ) -> Option<(f64, Destination)> {
+        let visible = if layer == ObjectLayer::Front {
+            &[]
+        } else {
+            windows
+        };
+        let center = (self.left + self.right) * 0.5;
+        desk.settled_stacks(visible)
+            .filter_map(|(base, radius, snowman)| {
+                if (base.y + base.r - self.ground).abs() > 0.01
+                    || !(self.left..self.right).contains(&base.x)
+                    || dock.is_some_and(|r| r.contains([base.x, base.y]))
+                {
+                    return None;
+                }
+                let x = base.x - radius - FRONT - 6.;
+                let space = Rect {
+                    x: x - BACK,
+                    width: BACK + FRONT,
+                    ..self.band()
+                };
+                if space.x < self.left
+                    || windows
+                        .iter()
+                        .map(|w| w.frame)
+                        .chain(dock)
+                        .any(|r| r.intersects(&space))
+                {
+                    return None;
+                }
+                let distance = (base.x - center).abs();
+                let (kind, score) = if snowman {
+                    (Destination::Snowman, -distance)
+                } else {
+                    (Destination::Ball, radius)
+                };
+                Some((x, kind, score, distance))
+            })
+            .max_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then(a.2.total_cmp(&b.2))
+                    .then(b.3.total_cmp(&a.3))
+            })
+            .map(|(x, kind, ..)| (x, kind))
+    }
+
+    fn greeting(&self, windows: &[Window], dock: Option<Rect>) -> Option<f64> {
+        let preferred = ((self.left + self.right) * 0.5 - 8. * SCALE).round();
+        let band = self.band();
         let mut occupied: Vec<_> = windows
             .iter()
             .map(|w| w.frame)
@@ -137,6 +201,8 @@ impl Lane {
 #[derive(Debug)]
 struct Trip {
     lane: Lane,
+    automatic: bool,
+    ending: Option<f64>,
     stop: f64,
     /// Signed screen points from the greeting, independent of animation time.
     distance: f64,
@@ -188,6 +254,98 @@ pub enum Greeting {
     Unavailable,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Destination {
+    OverWindow,
+    Open,
+    Ball,
+    Snowman,
+}
+
+#[derive(Clone, Copy)]
+pub enum Arrival {
+    Invited,
+    Surprise { preferred: bool },
+}
+
+/// Freeze the stop before the first step, even if the object later moves.
+pub struct Plan {
+    lane: Lane,
+    stop: f64,
+    destination: Destination,
+    arrival: Arrival,
+}
+
+impl Plan {
+    pub fn new(
+        size: [f64; 2],
+        dock: Option<Rect>,
+        windows: &[Window],
+        objects: Option<(&Desk, ObjectLayer)>,
+        arrival: Arrival,
+    ) -> Option<Self> {
+        let lane = Lane::new(size, dock)?;
+        let invited = matches!(arrival, Arrival::Invited);
+        if !invited && !lane.clear(windows) {
+            return None;
+        }
+        let (stop, destination) = if let Some(address) =
+            objects.and_then(|(desk, layer)| lane.address(desk, layer, windows, dock))
+        {
+            address
+        } else if let Some(x) = lane.greeting(windows, dock) {
+            (x, Destination::Open)
+        } else if invited && !windows.is_empty() {
+            (lane.greeting(&[], dock)?, Destination::OverWindow)
+        } else {
+            return None;
+        };
+        Some(Self {
+            lane,
+            stop,
+            destination,
+            arrival,
+        })
+    }
+
+    pub fn priority(&self) -> impl Ord + use<> {
+        (
+            matches!(self.arrival, Arrival::Surprise { preferred: true }),
+            self.destination,
+        )
+    }
+
+    pub fn start(self) -> Visit {
+        let Self {
+            lane,
+            stop,
+            arrival,
+            ..
+        } = self;
+        let automatic = matches!(arrival, Arrival::Surprise { .. });
+        // Include the furthest reach of the lantern before the first visible step.
+        let distance = ((stop - lane.left + FRONT) / CYCLE).ceil() * CYCLE;
+        Visit(Some(Trip {
+            automatic,
+            ending: None,
+            lane,
+            stop,
+            distance: -distance,
+            pause: 0.,
+            blink: None,
+            elapsed: 0.,
+            // The star and gates extend beyond the band checked for windows.
+            staged: !automatic
+                && lane.dock
+                && star_path::fits(lane.right - lane.left, lane.ground)
+                && stop - lane.left >= BACK + SPEED
+                && lane.right - stop >= FRONT + SPEED,
+            departure: None,
+            stage: None,
+        }))
+    }
+}
+
 impl Visit {
     pub fn running(&self) -> bool {
         self.0.is_some()
@@ -197,35 +355,46 @@ impl Visit {
         if self.running() {
             return Greeting::Unavailable;
         }
-        let Some(lane) = Lane::new(size, dock) else {
+        let Some(plan) = Plan::new(size, dock, windows, None, Arrival::Invited) else {
             return Greeting::Unavailable;
         };
-        let (stop, greeting) = if let Some(x) = lane.greeting(windows, dock) {
-            (x, Greeting::Clear)
-        } else if !windows.is_empty()
-            && let Some(x) = lane.greeting(&[], dock)
-        {
-            (x, Greeting::OverWindow)
+        let covered = plan.destination == Destination::OverWindow;
+        *self = plan.start();
+        if covered {
+            Greeting::OverWindow
         } else {
-            return Greeting::Unavailable;
+            Greeting::Clear
+        }
+    }
+
+    pub fn automatic(&self) -> bool {
+        self.0.as_ref().is_some_and(|t| t.automatic)
+    }
+
+    pub fn clear_path(size: [f64; 2], dock: Option<Rect>, windows: &[Window]) -> bool {
+        Lane::new(size, dock).is_some_and(|lane| lane.clear(windows))
+    }
+
+    pub fn end(&mut self) {
+        if let Some(t) = &mut self.0
+            && t.departure.is_none()
+        {
+            t.ending.get_or_insert(t.elapsed + FADE);
+        }
+    }
+
+    pub fn opacity(&self, frame: &Frame) -> f32 {
+        let edge = if self.stage().is_some() {
+            1.
+        } else {
+            frame.opacity()
         };
-        // Include the furthest reach of the lantern before the first visible step.
-        let distance = ((stop - lane.left + FRONT) / CYCLE).ceil() * CYCLE;
-        self.0 = Some(Trip {
-            lane,
-            stop,
-            distance: -distance,
-            pause: 0.,
-            blink: None,
-            elapsed: 0.,
-            staged: lane.dock
-                && star_path::fits(lane.right - lane.left, lane.ground)
-                && stop - lane.left >= BACK + SPEED
-                && lane.right - stop >= FRONT + SPEED,
-            departure: None,
-            stage: None,
-        });
-        greeting
+        if let Some(t) = &self.0
+            && let Some(end) = t.ending
+        {
+            return edge * smooth(((end - t.elapsed) / FADE) as f32);
+        }
+        edge
     }
 
     pub fn cancel(&mut self) {
@@ -255,6 +424,7 @@ impl Visit {
             || support_moved(lane.dock, lane.ground - trip.lane.ground)
             || trip.stop - BACK < lane.left - 1.
             || trip.stop + FRONT > lane.right + 1.
+            || trip.ending.is_some_and(|end| trip.elapsed + dt >= end)
             || !dt.is_finite()
             || dt < 0.
         {
@@ -453,6 +623,129 @@ mod tests {
             frame: Rect::new(x, y, width, height),
             id: 1,
             seen: 0.,
+        }
+    }
+
+    const SURPRISE: Arrival = Arrival::Surprise { preferred: false };
+
+    #[test]
+    fn a_clear_greeting_is_not_enough_for_a_surprise() {
+        for dock in [None, DOCK] {
+            let lane = Lane::new(SCREEN, dock).unwrap();
+            for edge in [lane.left, lane.right - 1.] {
+                let w = obstacle(edge, lane.band().y, 1., 0.1);
+                assert_eq!(Visit::default().start(SCREEN, dock, &[w]), Greeting::Clear);
+                assert!(Plan::new(SCREEN, dock, &[w], None, SURPRISE).is_none());
+            }
+            let full = obstacle(0., 0., 384., 144.);
+            assert!(Plan::new(SCREEN, dock, &[full], None, SURPRISE).is_none());
+            let mut visit = Plan::new(SCREEN, dock, &[], None, SURPRISE)
+                .unwrap()
+                .start();
+            assert!(visit.automatic());
+            let frame = visit.step(2., SCREEN, dock, true).unwrap();
+            assert_eq!(frame.on_dock, dock.is_some());
+            assert!(visit.stage().is_none());
+        }
+    }
+
+    #[test]
+    fn greetings_face_the_nearest_visible_snowman_and_never_chase_it() {
+        use crate::objects::Saved;
+        let mut desk = Desk::new(
+            384.,
+            144.,
+            &[
+                Saved {
+                    x: 340.,
+                    radii: vec![15., 10.],
+                },
+                Saved {
+                    x: 210.,
+                    radii: vec![16., 12., 8.],
+                },
+                Saved {
+                    x: 110.,
+                    radii: vec![24.],
+                },
+            ],
+        );
+        let plan = |desk: &Desk, windows: &[Window], arrival| {
+            Plan::new(
+                SCREEN,
+                None,
+                windows,
+                Some((desk, ObjectLayer::Behind)),
+                arrival,
+            )
+            .unwrap()
+        };
+        let mut visit = plan(&desk, &[], SURPRISE).start();
+        let stop = visit.0.as_ref().unwrap().stop;
+        assert!((stop - (210. - 16. - FRONT - 6.)).abs() < 1.);
+        assert_eq!(plan(&desk, &[], Arrival::Invited).stop, stop);
+        let head = obstacle(200., 78., 20., 22.);
+        assert!(plan(&desk, &[head], Arrival::Invited).stop > 230.);
+        assert!(desk.grab([210., 128.], 0.));
+        assert!(plan(&desk, &[], SURPRISE).stop > 230.);
+        desk.drag([270., 50.], 0.5);
+        desk.release(0.6);
+        assert!(plan(&desk, &[], SURPRISE).stop > 230.);
+        visit.step(1., SCREEN, None, false).unwrap();
+        assert_eq!(visit.0.as_ref().unwrap().stop, stop);
+    }
+
+    #[test]
+    fn the_largest_settled_ball_must_share_the_lane_and_leave_room_to_its_left() {
+        use crate::objects::Saved;
+        let mut desk = Desk::new(
+            384.,
+            144.,
+            &[
+                Saved {
+                    x: 16.,
+                    radii: vec![14., 9.],
+                },
+                Saved {
+                    x: 138.,
+                    radii: vec![8.],
+                },
+                Saved {
+                    x: 260.,
+                    radii: vec![18.],
+                },
+            ],
+        );
+        let plan = |desk: &Desk, dock| {
+            Plan::new(
+                SCREEN,
+                dock,
+                &[],
+                Some((desk, ObjectLayer::Behind)),
+                SURPRISE,
+            )
+            .unwrap()
+        };
+        let target = |desk: &Desk| 260. - desk.balls().last().unwrap().axes()[0] - FRONT - 6.;
+        assert_eq!(plan(&desk, None).stop, target(&desk));
+        assert_eq!(plan(&desk, DOCK).stop, 181.);
+        desk.step_on_desktop(0.1, DOCK, &[]);
+        assert_eq!(plan(&desk, DOCK).stop, target(&desk));
+    }
+
+    #[test]
+    fn ending_a_walk_or_greeting_fades_once_without_restarting() {
+        for seconds in [4., 8.] {
+            let mut visit = Visit::default();
+            visit.start(SCREEN, None, &[]);
+            visit.step(seconds, SCREEN, None, false).unwrap();
+            visit.end();
+            let frame = visit.step(FADE / 2., SCREEN, None, false).unwrap();
+            assert!((visit.opacity(&frame) - 0.5).abs() < 1e-6);
+            visit.end();
+            assert!(visit.step(FADE / 2. + 0.01, SCREEN, None, false).is_none());
+            assert!(!visit.running());
+            assert!(visit.stage().is_none());
         }
     }
 

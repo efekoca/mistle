@@ -65,6 +65,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(endHesperVisit:))]
+        fn end_hesper_visit(&self, _item: &NSMenuItem) {
+            let _ = control::apply(Command::EndHesperVisit, None);
+        }
+
         #[unsafe(method(toggleTree:))]
         fn toggle_tree(&self, _item: &NSMenuItem) {
             let mut tree = control::settings().tree();
@@ -146,14 +151,28 @@ pub(crate) fn refresh_events() {
         } else {
             ns_string!("Run Snowplow")
         });
-        items.hesper.setTitle(if event == Event::Hesper {
-            ns_string!("Hesper Is Visiting…")
+        let visiting = event == Event::Hesper;
+        let (title, action, hint) = if visiting {
+            (
+                ns_string!("End Visit"),
+                sel!(endHesperVisit:),
+                ns_string!("End Hesper’s visit and leave the snow in place."),
+            )
         } else {
-            ns_string!("Invite Hesper")
-        });
+            (
+                ns_string!("Invite Hesper"),
+                sel!(inviteHesper:),
+                ns_string!(
+                    "Watch Hesper walk across the snow and raise a lantern on one active display."
+                ),
+            )
+        };
+        items.hesper.setTitle(title);
+        unsafe { items.hesper.setAction(Some(action)) };
+        items.hesper.setToolTip(Some(hint));
         let enabled = event == Event::Idle && crate::pause::event_available();
         items.plow.setEnabled(enabled);
-        items.hesper.setEnabled(enabled);
+        items.hesper.setEnabled(enabled || visiting);
     });
 }
 
@@ -292,9 +311,6 @@ pub(crate) fn install(mtm: MainThreadMarker) -> (Retained<NSStatusItem>, Retaine
         ns_string!(""),
         Some(&target),
     );
-    hesper.setToolTip(Some(ns_string!(
-        "Watch Hesper walk across the snow and raise a lantern on one active display."
-    )));
     menu.addItem(&hesper);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     let settings = item(

@@ -598,6 +598,19 @@ impl Desk {
         self.roller = None;
     }
 
+    pub(crate) fn settled_stacks(
+        &self,
+        windows: &[Window],
+    ) -> impl Iterator<Item = (Ball, f64, bool)> {
+        self.objects.iter().filter_map(|o| {
+            if o.flight.is_some() || self.holding_balls(o.id) || o.covered(windows) {
+                return None;
+            }
+            let radius = o.balls.iter().map(|b| b.axes()[0]).fold(0., f64::max);
+            Some((o.bottom(), radius, o.balls.len() >= 2))
+        })
+    }
+
     /// Every ball, in drawing order.
     pub fn balls(&self) -> impl Iterator<Item = Ball> + '_ {
         self.objects.iter().flat_map(|o| o.balls.iter().copied())
@@ -656,6 +669,10 @@ impl Desk {
 
     pub fn dragging_tree(&self) -> bool {
         matches!(self.hold, Some(Hold::Tree(_)))
+    }
+
+    pub fn moved_balls(&self) -> bool {
+        matches!(&self.hold, Some(Hold::Balls { trail, .. }) if trail.len() > 1)
     }
 
     fn holding_balls(&self, id: u64) -> bool {
@@ -1029,6 +1046,10 @@ impl Desks {
                 ..Self::default()
             },
         }
+    }
+
+    pub fn holding(&self) -> bool {
+        self.desks.iter().any(|(_, desk)| desk.holding())
     }
 
     pub fn load_error(&self) -> Option<&std::io::Error> {

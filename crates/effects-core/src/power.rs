@@ -28,6 +28,11 @@ impl PowerState {
         }
     }
 
+    /// Battery alone still welcomes a visitor; Low Power Mode and heat do not.
+    pub fn allows_surprises(self) -> bool {
+        !self.low_power && matches!(self.thermal, Thermal::Nominal | Thermal::Fair)
+    }
+
     pub fn saving(self) -> bool {
         !self.pause_for_thermal() && self.flake_scale() < 1.0
     }
@@ -92,6 +97,25 @@ pub fn is_game(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battery_still_welcomes_hesper_but_low_power_and_heat_do_not() {
+        let battery = PowerState {
+            on_battery: true,
+            ..PowerState::default()
+        };
+        assert!(battery.allows_surprises());
+        assert!(
+            !PowerState {
+                low_power: true,
+                ..battery
+            }
+            .allows_surprises()
+        );
+        for thermal in [Thermal::Serious, Thermal::Critical] {
+            assert!(!PowerState { thermal, ..battery }.allows_surprises());
+        }
+    }
 
     #[test]
     fn battery_and_low_power_combine_with_heat_but_not_each_other() {

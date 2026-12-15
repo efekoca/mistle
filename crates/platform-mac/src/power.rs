@@ -72,6 +72,7 @@ fn apply(state: PowerState) {
     if !thermal {
         crate::render::POWER_SCALE.store(state.flake_scale().to_bits(), Relaxed);
     }
+    crate::render::SURPRISES.store(state.allows_surprises(), Relaxed);
     crate::control::set_power_saving(state.saving());
 }
 

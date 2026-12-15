@@ -13,7 +13,7 @@ use dispatch2::DispatchQueue;
 
 use effects_core::objects::{Desk, PlacementError};
 use effects_core::screens::{Slot, Snapshot};
-use effects_core::visit::{Greeting, Visit};
+use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::{self, RestingWind};
 use effects_core::{DENSITIES, FlakeMode, FlakeSize, ObjectLayer, Rect, WINDS, Window};
 use effects_render::Snow;
@@ -34,8 +34,12 @@ use crate::snow::{Buffer, Scene};
 use crate::stats::{CHECK_SURFACE, COUNTERS, SURFACE_CHECK, name_thread};
 use crate::windows::Windows;
 
+pub(crate) mod hesper;
+
 pub(crate) static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 pub(crate) static POWER_SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+/// Whether the power state lets Hesper come unasked.
+pub(crate) static SURPRISES: AtomicBool = AtomicBool::new(true);
 pub(crate) const FULL_WIND: u32 = 1.0_f32.to_bits();
 
 static RESTING: Mutex<RestingWind> = Mutex::new(RestingWind::new());
@@ -163,7 +167,11 @@ impl Ticker {
         let (screen, frame) = (s.screen.get(), s.frame.get());
         let drawn = s.target.present_if(|texture| {
             let mut local = s.local.borrow_mut();
-            s.windows.lock().unwrap().project(&frame, &mut local);
+            s.windows
+                .lock()
+                .unwrap()
+                .snapshot
+                .project(&frame, &mut local);
             let Snapshot {
                 windows,
                 held,
@@ -199,7 +207,7 @@ impl Ticker {
             let automatic =
                 crate::control::PLOW_AUTO.load(Relaxed) && scale >= 1.0 && !s.pausing.load(Relaxed);
             if event() == Event::Hesper {
-                // Only the invited display walks. Hold the automatic plow
+                // Only the chosen display walks. Hold the automatic plow
                 // clock on every display until the visit has finished.
                 s.plow.borrow_mut().hold(automatic, reduce);
                 let mut visit = s.visit.borrow_mut();
@@ -466,9 +474,7 @@ fn advance_visit(
     scene.transition(snow, visit.stage());
     if let Some(frame) = frame {
         scene.set_visitor(Some(frame.pose), frame.anchor, frame.clip);
-        if visit.stage().is_none() {
-            scene.set_visitor_opacity(frame.opacity());
-        }
+        scene.set_visitor_opacity(visit.opacity(&frame));
     } else {
         scene.set_visitor(None, [0.; 2], [0.; 2]);
     }
@@ -553,49 +559,96 @@ fn update_event_status() {
 }
 
 pub(crate) fn start_event(request: Event, from: Option<effects_core::ipc::server::Client>) {
+    request_event(request, from, None);
+}
+
+fn request_event(
+    request: Event,
+    from: Option<effects_core::ipc::server::Client>,
+    surprise: Option<hesper::Opportunity>,
+) {
     on_render_thread(move || {
-        let result = LINKS
-            .with_borrow(|links| try_start_event(request, links.iter().map(|(_, t)| t.ivars())));
+        if surprise.as_ref().is_some_and(|offer| !offer.current()) {
+            return;
+        }
+        let result = LINKS.with_borrow(|links| {
+            try_start_event(
+                request,
+                links.iter().map(|(_, t)| t.ivars()),
+                surprise.as_ref(),
+            )
+        });
         match result {
-            Ok(()) => update_event_status(),
-            Err(reason) => DispatchQueue::main()
+            Ok(true) => {
+                if request == Event::Hesper {
+                    hesper::started();
+                }
+                update_event_status();
+            }
+            Err(reason) if surprise.is_none() => DispatchQueue::main()
                 .exec_async(move || crate::control::event_failed(from, request, reason)),
+            _ => {}
         }
     });
+}
+
+impl ScreenRender {
+    fn can_start(&self) -> bool {
+        crate::pause::can_start_event(&self.paused, &self.pausing)
+    }
+
+    fn visit_windows(&self, automatic: bool) -> Option<Vec<Window>> {
+        let state = self.windows.lock().unwrap();
+        if automatic && !state.fresh(crate::windows::polling(), std::time::Instant::now()) {
+            return None;
+        }
+        Some(state.snapshot.on(&self.frame.get()).0)
+    }
+
+    fn clear_path(&self) -> bool {
+        let size = self.snow.borrow().params().screen.map(f64::from);
+        let dock = *self.dock.lock().unwrap();
+        self.visit_windows(true)
+            .is_some_and(|windows| Visit::clear_path(size, dock, &windows))
+    }
 }
 
 fn try_start_event<'a>(
     request: Event,
     screens: impl Iterator<Item = &'a ScreenRender> + Clone,
-) -> Result<(), &'static str> {
+    surprise: Option<&hesper::Opportunity>,
+) -> Result<bool, &'static str> {
     let current = screens
         .clone()
         .find_map(ScreenRender::running)
         .unwrap_or(Event::Idle);
     if !current.admits(request)? {
-        return Ok(());
+        return Ok(false);
     }
     let mut eligible = false;
     let mut started = false;
-    let mut fallback = None;
-    for s in screens {
-        if !crate::pause::can_start_event(&s.paused, &s.pausing) {
-            continue;
-        }
+    let mut best: Option<(&ScreenRender, Plan)> = None;
+    for s in screens.filter(|s| s.can_start()) {
         eligible = true;
         let size = s.snow.borrow().params().screen.map(f64::from);
         let dock = *s.dock.lock().unwrap();
         match request {
             Event::Hesper => {
-                let mut visit = Visit::default();
-                let (windows, _) = s.windows.lock().unwrap().on(&s.frame.get());
-                match visit.start(size, dock, &windows) {
-                    Greeting::Clear => {
-                        s.visit.replace(visit);
-                        return Ok(());
-                    }
-                    Greeting::OverWindow if fallback.is_none() => fallback = Some((s, visit)),
-                    _ => {}
+                let Some(windows) = s.visit_windows(surprise.is_some()) else {
+                    continue;
+                };
+                let arrival = surprise.map_or(Arrival::Invited, |offer| Arrival::Surprise {
+                    preferred: offer.preferred.as_ref() == Some(&s.key),
+                });
+                let plan = crate::hit::desk(&s.key, size, |desk, _, layer, _| {
+                    Plan::new(size, dock, &windows, Some((desk, layer)), arrival)
+                });
+                if let Some(plan) = plan
+                    && best
+                        .as_ref()
+                        .is_none_or(|(_, other)| plan.priority() > other.priority())
+                {
+                    best = Some((s, plan));
                 }
             }
             Event::Plow => {
@@ -603,17 +656,18 @@ fn try_start_event<'a>(
                 plow.start(size, dock);
                 started |= plow.running();
             }
-            Event::Idle => return Ok(()),
+            Event::Idle => return Ok(false),
         }
     }
-    if let Some((s, visit)) = fallback
-        && crate::pause::can_start_event(&s.paused, &s.pausing)
+    if let Some((s, plan)) = best
+        && s.can_start()
+        && surprise.is_none_or(|offer| offer.current() && s.clear_path())
     {
-        s.visit.replace(visit);
-        return Ok(());
+        s.visit.replace(plan.start());
+        return Ok(true);
     }
     if started {
-        Ok(())
+        Ok(true)
     } else if !eligible {
         Err("Wait for snow to resume on a display, then try again.")
     } else if request == Event::Hesper {
@@ -623,12 +677,52 @@ fn try_start_event<'a>(
     }
 }
 
+pub(crate) fn end_visit() {
+    on_render_thread(|| {
+        LINKS.with_borrow(|links| {
+            for (_, t) in links {
+                let s = t.ivars();
+                if s.visit.borrow().running() {
+                    if s.can_start() {
+                        s.visit.borrow_mut().end();
+                    } else {
+                        s.cancel_events();
+                    }
+                }
+            }
+        });
+        update_event_status();
+    });
+}
+
+/// A newly obstructed surprise must not cross in front of an application.
+pub(crate) fn check_visit_path() {
+    if event() != Event::Hesper {
+        return;
+    }
+    on_render_thread(|| {
+        LINKS.with_borrow(|links| {
+            for (_, t) in links {
+                let s = t.ivars();
+                if s.visit.borrow().automatic() && !s.clear_path() {
+                    if s.can_start() {
+                        s.visit.borrow_mut().end();
+                    } else {
+                        s.cancel_events();
+                    }
+                }
+            }
+        });
+        update_event_status();
+    });
+}
+
 /// Called on the render thread when this display's link stops.
-pub(crate) fn stop_events(gate: &Arc<AtomicBool>) {
+pub(crate) fn stop_events(gate: &Arc<AtomicBool>, concealed: bool) {
     LINKS.with_borrow(|links| {
         for (_, ticker) in links {
             let s = ticker.ivars();
-            if Arc::ptr_eq(gate, &s.paused) {
+            if Arc::ptr_eq(gate, &s.paused) && (!concealed || s.visit.borrow().automatic()) {
                 s.cancel_events();
             }
         }
@@ -650,7 +744,7 @@ pub(crate) fn add_snowball(key: String, x: f64) {
                 return Err("Wait for snow to resume on this display, then try again.");
             }
             let frame = s.frame.get();
-            let (windows, _) = s.windows.lock().unwrap().on(&frame);
+            let (windows, _) = s.windows.lock().unwrap().snapshot.on(&frame);
             let dock = *s.dock.lock().unwrap();
             crate::hit::desk(&key, [frame.width, frame.height], |desk, _, layer, _| {
                 desk.make_snowball(
@@ -669,6 +763,8 @@ pub(crate) fn add_snowball(key: String, x: f64) {
         });
         if let Err(reason) = result {
             DispatchQueue::main().exec_async(move || crate::hit::placement_failed(reason));
+        } else {
+            hesper::toy(&key);
         }
     });
 }

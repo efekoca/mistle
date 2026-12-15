@@ -49,6 +49,10 @@ pub(crate) fn load(path: Option<PathBuf>) {
     DESKTOP.lock().unwrap().desks = desks;
 }
 
+pub(crate) fn holding() -> bool {
+    DESKTOP.lock().unwrap().desks.holding()
+}
+
 pub(crate) fn desk<T>(
     key: &str,
     size: [f64; 2],
@@ -301,15 +305,20 @@ fn pointer(phase: Phase) {
         // AppKit's y is up from the main screen's bottom; the window list's is down from its top.
         let local = [at.x - s.x, main_height(hit.panel.mtm()) - at.y - s.y];
         let now = CACurrentMediaTime();
+        let mut toy = false;
         desk(&target.key, [s.width, s.height], |d, _, _, _| match phase {
             Phase::Down => hit.pressed = d.grab(local, now),
             Phase::Drag if hit.pressed => d.drag(local, now),
             Phase::Up if hit.pressed => {
+                toy = d.moved_balls();
                 d.release(now);
                 hit.pressed = false;
             }
             _ => {}
         });
+        if toy {
+            crate::render::hesper::toy(&target.key);
+        }
         if !hit.pressed {
             hide(hit);
         }

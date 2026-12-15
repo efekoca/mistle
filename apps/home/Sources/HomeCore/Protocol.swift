@@ -88,6 +88,8 @@ public enum Command: Codable, Equatable, Sendable {
     case resetTreePositions
     case runSnowplow
     case inviteHesper
+    case endHesperVisit
+    case setHesperAuto(Bool)
     case setSnowplowAuto(Bool)
     case setWallpaperMotion(Bool)
     case setWallpaperMotionLevel(MotionLevel)
@@ -99,7 +101,7 @@ public enum Command: Codable, Equatable, Sendable {
     case endPreview
 
     private enum Key: String, CodingKey {
-        case type, name, fps, paused, on, key, density, mode, size, wind, scene, level, tree, percent, layer, style
+        case type, name, fps, paused, on, enabled, key, density, mode, size, wind, scene, level, tree, percent, layer, style
     }
 
     public init(from decoder: Decoder) throws {
@@ -122,6 +124,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_snowman_style": self = .setSnowmanStyle(try c.decode(SnowmanStyle.self, forKey: .style))
         case "reset_tree_positions": self = .resetTreePositions
         case "invite_hesper": self = .inviteHesper
+        case "end_hesper_visit": self = .endHesperVisit
+        case "set_hesper_auto": self = .setHesperAuto(try c.decode(Bool.self, forKey: .enabled))
         case "run_snowplow": self = .runSnowplow
         case "set_snowplow_auto": self = .setSnowplowAuto(try c.decode(Bool.self, forKey: .on))
         case "set_wallpaper": self = .setWallpaper(try c.decode(Bool.self, forKey: .on))
@@ -191,6 +195,11 @@ public enum Command: Codable, Equatable, Sendable {
             try c.encode("reset_tree_positions", forKey: .type)
         case .inviteHesper:
             try c.encode("invite_hesper", forKey: .type)
+        case .endHesperVisit:
+            try c.encode("end_hesper_visit", forKey: .type)
+        case .setHesperAuto(let enabled):
+            try c.encode("set_hesper_auto", forKey: .type)
+            try c.encode(enabled, forKey: .enabled)
         case .runSnowplow:
             try c.encode("run_snowplow", forKey: .type)
         case .setSnowplowAuto(let on):
@@ -258,6 +267,7 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var snowplowRunning: Bool?
     public var snowplowAvailable: Bool?
     /// Preview agents report both fields when visits are supported.
+    public var hesperAuto: Bool?
     public var hesperRunning: Bool?
     public var hesperAvailable: Bool?
     public var wallpaper: Bool

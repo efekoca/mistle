@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 28, "one example of each kind")
+        XCTAssertEqual(kinds.count, 30, "one example of each kind")
     }
 
     func testTheExampleStateIsThisVersion() throws {
@@ -59,6 +59,7 @@ final class ProtocolTests: XCTestCase {
 
         var legacy = try JSONSerialization.jsonObject(with: line) as! [String: Any]
         XCTAssertNotNil(state.tree)
+        XCTAssertEqual(state.hesperAuto, true)
         XCTAssertEqual(state.hesperRunning, false)
         XCTAssertEqual(state.hesperAvailable, true)
         XCTAssertEqual(state.treeSize, 100)
@@ -171,11 +172,23 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try json(line), ["type": "invite_hesper"])
         XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .inviteHesper)
         var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        XCTAssertEqual(try json(Wire.line(.endHesperVisit)), ["type": "end_hesper_visit"])
+        for enabled in [false, true] {
+            let line = Wire.line(.setHesperAuto(enabled))
+            XCTAssertEqual(try json(line), ["type": "set_hesper_auto", "enabled": enabled])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setHesperAuto(enabled))
+        }
         fields["hesper_running"] = true
         fields["hesper_available"] = false
         let state = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: fields))
         XCTAssertEqual(state.hesperRunning, true)
         XCTAssertEqual(state.hesperAvailable, false)
+        XCTAssertTrue(try XCTUnwrap(VisitorControls(state)).canEnd)
+        fields.removeValue(forKey: "hesper_auto")
+        let invitedOnly = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: fields))
+        let controls = try XCTUnwrap(VisitorControls(invitedOnly))
+        XCTAssertNil(controls.automatic)
+        XCTAssertFalse(controls.canEnd)
         fields.removeValue(forKey: "hesper_running")
         fields.removeValue(forKey: "hesper_available")
         let data = try JSONSerialization.data(withJSONObject: fields)
