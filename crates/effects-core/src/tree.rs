@@ -25,6 +25,9 @@ pub struct Tree {
     /// follow the atlas rows: baubles, cones and bells, bows and stars.
     #[serde(deserialize_with = "ornaments")]
     pub ornaments: [u8; 13],
+    /// Hides ornaments, star, lights and gifts while keeping their layout.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain: bool,
 }
 
 fn ornaments<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 13], D::Error> {
@@ -43,6 +46,7 @@ impl Default for Tree {
             snow: true,
             lights: Lights::Warm,
             ornaments: [1, 7, 0, 2, 5, 6, 9, 4, 1, 0, 3, 12, 10],
+            plain: false,
         }
     }
 }

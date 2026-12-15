@@ -10,6 +10,12 @@ public struct TreeDesign: Codable, Equatable, Sendable {
     public var star = true
     public var lights = Lights.warm
     public private(set) var ornaments = Array(repeating: 0, count: 13)
+    /// Hides ornaments, star, lights and gifts while keeping their layout.
+    public var plain = false
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, snow, star, lights, ornaments, plain
+    }
 
     public init() {}
 
@@ -25,6 +31,17 @@ public struct TreeDesign: Codable, Equatable, Sendable {
                 forKey: .ornaments, in: c, debugDescription: "Expected 13 ornament IDs from 0 through 12")
         }
         ornaments = ids
+        plain = try c.decodeIfPresent(Bool.self, forKey: .plain) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(snow, forKey: .snow)
+        try c.encode(star, forKey: .star)
+        try c.encode(lights, forKey: .lights)
+        try c.encode(ornaments, forKey: .ornaments)
+        if plain { try c.encode(plain, forKey: .plain) }
     }
 
     mutating func place(_ id: Int, at slot: Int) {

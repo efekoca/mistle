@@ -27,6 +27,41 @@ private extension KeyedDecodingContainer {
     func decodeIfPresent(_ type: FlakeSize.Type, forKey key: Key) -> FlakeSize? {
         try? decode(type, forKey: key)
     }
+
+    func decodeIfPresent(_ type: Snowballs.Type, forKey key: Key) -> Snowballs? {
+        try? decode(type, forKey: key)
+    }
+
+    func decodeIfPresent(_ type: Memory.Type, forKey key: Key) -> Memory? {
+        try? decode(type, forKey: key)
+    }
+}
+
+/// Counts on every screen, for the next-move hint.
+public struct Snowballs: Codable, Equatable, Sendable {
+    public var loose: Int
+    public var snowmen: Int
+
+    public init(loose: Int, snowmen: Int) {
+        self.loose = loose
+        self.snowmen = snowmen
+    }
+}
+
+/// The recipe of the moment two balls first became a snowman; Home draws the card.
+public struct Memory: Codable, Equatable, Sendable {
+    public enum Light: String, Codable, Sendable {
+        case morning, day, evening, night
+    }
+
+    public var style: SnowmanStyle
+    public var balls: Int
+    /// Presets to preview when trying that weather again.
+    public var wind: String
+    public var density: String
+    public var light: Light
+    /// False while the card is only offered.
+    public var kept: Bool
 }
 
 public enum ObjectLayer: String, Codable, CaseIterable, Sendable {
@@ -91,6 +126,14 @@ public enum Command: Codable, Equatable, Sendable {
     case endHesperVisit
     case setHesperAuto(Bool)
     case setSnowplowAuto(Bool)
+    /// Desktop actions on the screen under the pointer.
+    case makeSnowball
+    case stackSnowballs
+    case separateSnowman
+    /// Send only after the user confirms.
+    case removeSnowballs(all: Bool)
+    case keepMemory
+    case forgetMemory
     case setWallpaperMotion(Bool)
     case setWallpaperMotionLevel(MotionLevel)
     case setWallpaperMotionDetails(Bool)
@@ -101,7 +144,7 @@ public enum Command: Codable, Equatable, Sendable {
     case endPreview
 
     private enum Key: String, CodingKey {
-        case type, name, fps, paused, on, enabled, key, density, mode, size, wind, scene, level, tree, percent, layer, style
+        case type, name, fps, paused, on, enabled, key, density, mode, size, wind, scene, level, tree, percent, layer, style, all
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,6 +171,12 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_hesper_auto": self = .setHesperAuto(try c.decode(Bool.self, forKey: .enabled))
         case "run_snowplow": self = .runSnowplow
         case "set_snowplow_auto": self = .setSnowplowAuto(try c.decode(Bool.self, forKey: .on))
+        case "make_snowball": self = .makeSnowball
+        case "stack_snowballs": self = .stackSnowballs
+        case "separate_snowman": self = .separateSnowman
+        case "remove_snowballs": self = .removeSnowballs(all: try c.decodeIfPresent(Bool.self, forKey: .all) ?? false)
+        case "keep_memory": self = .keepMemory
+        case "forget_memory": self = .forgetMemory
         case "set_wallpaper": self = .setWallpaper(try c.decode(Bool.self, forKey: .on))
         case "set_wallpaper_motion": self = .setWallpaperMotion(try c.decode(Bool.self, forKey: .on))
         case "set_wallpaper_motion_level":
@@ -205,6 +254,19 @@ public enum Command: Codable, Equatable, Sendable {
         case .setSnowplowAuto(let on):
             try c.encode("set_snowplow_auto", forKey: .type)
             try c.encode(on, forKey: .on)
+        case .makeSnowball:
+            try c.encode("make_snowball", forKey: .type)
+        case .stackSnowballs:
+            try c.encode("stack_snowballs", forKey: .type)
+        case .separateSnowman:
+            try c.encode("separate_snowman", forKey: .type)
+        case .removeSnowballs(let all):
+            try c.encode("remove_snowballs", forKey: .type)
+            if all { try c.encode(all, forKey: .all) }
+        case .keepMemory:
+            try c.encode("keep_memory", forKey: .type)
+        case .forgetMemory:
+            try c.encode("forget_memory", forKey: .type)
         case .setWallpaper(let on):
             try c.encode("set_wallpaper", forKey: .type)
             try c.encode(on, forKey: .on)
@@ -290,6 +352,12 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var launchAtLoginAvailable: Bool
     public var launchAtLoginRequiresApproval: Bool?
     public var powerSaving: Bool
+    /// The untouched default wind rests over the day; choosing a wind keeps it steady.
+    public var windResting: Bool?
+    public var snowballs: Snowballs?
+    public var memory: Memory?
+    /// Saving the desktop objects failed, so they may not survive a restart.
+    public var objectsError: String?
 
     public init(
         version: Int = protocolVersion, densities: [String], winds: [String], frameRates: [Int],
@@ -331,12 +399,15 @@ public struct Screen: Codable, Equatable, Identifiable, Sendable {
     public var key: String
     public var name: String
     public var on: Bool
+    /// Why this screen shows no effects right now, when it is on.
+    public var pausedReason: String?
     public var id: String { key }
 
-    public init(key: String, name: String, on: Bool) {
+    public init(key: String, name: String, on: Bool, pausedReason: String? = nil) {
         self.key = key
         self.name = name
         self.on = on
+        self.pausedReason = pausedReason
     }
 }
 

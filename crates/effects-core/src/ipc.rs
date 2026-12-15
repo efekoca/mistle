@@ -71,6 +71,21 @@ pub enum Command {
     SetSnowplowAuto {
         on: bool,
     },
+    /// Desktop actions on the screen under the pointer, like the menu's.
+    MakeSnowball,
+    /// Drops a loose snowball onto another to build a snowman.
+    StackSnowballs,
+    /// Lifts the top ball off a snowman.
+    SeparateSnowman,
+    /// Asked only after the user confirms. Without `all`, only the screen under the pointer.
+    RemoveSnowballs {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
+    },
+    /// Saves the offered memory card, replacing the kept one.
+    KeepMemory,
+    /// Discards the offered card, or the kept one when none is offered.
+    ForgetMemory,
     SetScreen {
         key: String,
         on: bool,
@@ -190,6 +205,46 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_at_login_requires_approval: Option<bool>,
     pub power_saving: bool,
+    /// The untouched default wind rests over the day; choosing a wind keeps it steady.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_resting: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snowballs: Option<Snowballs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<Memory>,
+    /// Saving the desktop objects failed, so they may not survive a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects_error: Option<String>,
+}
+
+/// Counts on every screen, for the next-move hint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snowballs {
+    pub loose: u32,
+    pub snowmen: u32,
+}
+
+/// The recipe of the moment two balls first became a snowman. Home draws the card from it; no
+/// window, picture or screen identity is part of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    pub style: SnowmanStyle,
+    pub balls: u8,
+    /// Presets Home can preview to try that weather again.
+    pub wind: String,
+    pub density: String,
+    pub light: Light,
+    /// False while the card is only offered.
+    pub kept: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Light {
+    Morning,
+    Day,
+    Evening,
+    Night,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +262,9 @@ pub struct Screen {
     pub key: String,
     pub name: String,
     pub on: bool,
+    /// Why this screen shows no effects right now, when it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_reason: Option<String>,
 }
 
 impl Command {
@@ -281,7 +339,13 @@ impl Settings {
             Command::ResetTreePositions
             | Command::RunSnowplow
             | Command::InviteHesper
-            | Command::EndHesperVisit => {}
+            | Command::EndHesperVisit
+            | Command::MakeSnowball
+            | Command::StackSnowballs
+            | Command::SeparateSnowman
+            | Command::RemoveSnowballs { .. }
+            | Command::KeepMemory
+            | Command::ForgetMemory => {}
             Command::SetWallpaper { on } => self.wallpaper = *on,
             Command::SetWallpaperMotion { on } => self.wallpaper_motion = Some(*on),
             Command::SetWallpaperMotionDetails { on } => self.wallpaper_motion_details = Some(*on),
@@ -356,6 +420,12 @@ mod tests {
             "invite_hesper",
             "end_hesper_visit",
             "set_hesper_auto",
+            "make_snowball",
+            "stack_snowballs",
+            "separate_snowman",
+            "remove_snowballs",
+            "keep_memory",
+            "forget_memory",
             "set_wallpaper",
             "set_wallpaper_scene",
             "set_wallpaper_motion",

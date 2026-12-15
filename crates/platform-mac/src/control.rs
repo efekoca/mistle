@@ -143,6 +143,19 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         crate::render::end_visit();
         return Ok(());
     }
+    // Desktop actions never edit settings.json.
+    match command {
+        Command::MakeSnowball => {
+            crate::hit::add_snowball(mtm);
+            return Ok(());
+        }
+        Command::StackSnowballs
+        | Command::SeparateSnowman
+        | Command::RemoveSnowballs { .. }
+        | Command::KeepMemory
+        | Command::ForgetMemory => return Err("This version of Mistle can’t do that yet.".into()),
+        _ => {}
+    }
     if matches!(command, Command::RunSnowplow | Command::InviteHesper) {
         if !crate::pause::event_available() {
             return Err("Wait for snow to resume on a display, then try again.".into());
@@ -538,6 +551,7 @@ fn state(c: &Control) -> State {
                     on: !s.screens_off.contains(&key),
                     name: screen.localizedName().to_string(),
                     key,
+                    paused_reason: None,
                 }
             })
             .collect(),
@@ -563,6 +577,10 @@ fn state(c: &Control) -> State {
         launch_at_login_available: login.is_some(),
         launch_at_login_requires_approval: login.map(|item| item.requires_approval),
         power_saving: c.power_saving,
+        wind_resting: Some(RESTING_WIND.load(Relaxed)),
+        snowballs: None,
+        memory: None,
+        objects_error: None,
     }
 }
 

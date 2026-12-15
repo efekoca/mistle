@@ -1027,4 +1027,27 @@ mod tests {
             assert_eq!(Lane::new(SCREEN, dock).unwrap().dock, supported);
         }
     }
+
+    #[test]
+    fn a_surprise_needs_the_band_above_the_dock_free_of_windows() {
+        // A 14-inch laptop: menu bar under the notch, Dock along the bottom.
+        let size = [1512., 982.];
+        let dock = Some(Rect::new(456., 912., 600., 70.));
+        let window = |x, y, width, height| Window {
+            id: 1,
+            frame: Rect::new(x, y, width, height),
+            seen: 0.,
+        };
+        let zoomed = window(0., 33., 1512., 879.);
+        let left_half = window(0., 33., 756., 879.);
+        let near_dock = window(300., 120., 900., 742.);
+        let above = window(200., 100., 800., 500.);
+        let beside = window(0., 33., 450., 879.);
+        assert!(!Visit::clear_path(size, dock, &[zoomed]));
+        assert!(!Visit::clear_path(size, dock, &[left_half]));
+        assert!(!Visit::clear_path(size, dock, &[near_dock]));
+        assert!(Visit::clear_path(size, dock, &[above]));
+        assert!(Visit::clear_path(size, dock, &[beside]));
+        assert!(!Visit::clear_path(size, None, &[above, zoomed]));
+    }
 }

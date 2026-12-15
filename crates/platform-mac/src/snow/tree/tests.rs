@@ -21,6 +21,7 @@ const FULL: Tree = Tree {
     star: true,
     lights: Lights::Color,
     ornaments: [1, 7, 11, 2, 5, 6, 9, 4, 1, 8, 3, 12, 10],
+    plain: false,
 };
 const BARE: Tree = Tree {
     snow: false,
