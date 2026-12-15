@@ -134,7 +134,7 @@ struct Note: View {
 }
 
 struct SnowSection: View {
-    static let restingWindNote = "The breeze rises and settles through the day. Choose a wind to keep it steady."
+    static let restingWindNote = "The breeze rises and settles through the day. Choose a wind, or keep this one steady."
 
     let state: AgentState
     let send: (Command) -> Void
@@ -177,7 +177,14 @@ struct SnowSection: View {
                     ForEach(state.winds, id: \.self) { Text($0) }
                 }
                 if state.windResting == true {
-                    Note(Self.restingWindNote)
+                    HStack(alignment: .firstTextBaseline) {
+                        Note(Self.restingWindNote)
+                        Spacer(minLength: 8)
+                        // Picking the wind already shown doesn't change the selection.
+                        Button("Keep Steady") { send(.setWind(state.wind)) }
+                            .controlSize(.small)
+                            .accessibilityHint("Keeps the \(state.wind) wind at full strength all day.")
+                    }
                 }
             }
             Picker(
