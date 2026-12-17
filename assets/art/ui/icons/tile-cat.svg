@@ -1,0 +1,245 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="48" viewBox="0 0 72 48"><defs>
+<radialGradient id="t-contact">
+  <stop stop-color="#081F38" stop-opacity=".42"/>
+  <stop offset=".38" stop-color="#0F3658" stop-opacity=".28"/>
+  <stop offset=".72" stop-color="#234970" stop-opacity=".13"/>
+  <stop offset="1" stop-color="#365F88" stop-opacity="0"/>
+</radialGradient>
+<ellipse id="t-ground" cx="37" cy="42.5" rx="28" ry="4.5" fill="url(#t-contact)"/>
+<style>
+use.cat-far {
+  --cat-paw-sock:var(--cat-far-sock,url(#cat-ginger-far-sock));
+  --cat-paw-tuft:var(--cat-far-light,url(#cat-ginger-far-light));
+  --cat-paw-fold:var(--cat-far-sole,url(#cat-ginger-far-sole))
+}
+</style>
+<linearGradient id="cat-ginger-side" x1=".13" y1=".1" x2=".9" y2="1">
+    <stop stop-color="#FF893E"/><stop offset=".57" stop-color="#C64A32"/>
+    <stop offset="1" stop-color="#925038"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-plane" x1=".27" y1=".14" x2=".7" y2="1">
+    <stop stop-color="#FFE49A"/><stop offset="1" stop-color="#FF893E"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-ear" x1=".23" y1="0" x2=".7" y2=".87">
+    <stop stop-color="#FFF1D6"/><stop offset=".46" stop-color="#FF8B91"/>
+    <stop offset="1" stop-color="#C64A32"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-shade" x1=".27" y1=".12" x2=".62" y2="1">
+    <stop stop-color="#C64A32"/><stop offset=".7" stop-color="#925038"/>
+    <stop offset="1" stop-color="#462A32"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-ear-lit" x1=".1" y1=".13" x2=".83" y2=".92">
+    <stop stop-color="#FFE49A"/><stop offset=".34" stop-color="#E49A5A"/>
+    <stop offset=".56" stop-color="#FF893E"/><stop offset="1" stop-color="#C64A32"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-fur" href="#cat-ginger-ear-lit"/>
+<linearGradient id="cat-ginger-light" x1=".1" y1=".14" x2=".75" y2=".95">
+    <stop stop-color="#FFE49A"/><stop offset=".48" stop-color="#FFE49A" stop-opacity=".62"/>
+    <stop offset="1" stop-color="#FF893E" stop-opacity=".1"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-rings" x1=".15" y1=".15" x2=".8" y2=".94">
+    <stop stop-color="#C64A32"/><stop offset=".92" stop-color="#925038"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-bands" href="#cat-ginger-side"/>
+<linearGradient id="cat-ginger-bib" x1=".23" y1=".15" x2=".74" y2=".96">
+    <stop stop-color="#F3F9FF"/><stop offset=".62" stop-color="#FFF1D6"/>
+    <stop offset="1" stop-color="#ADCADF"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-sock" x1=".16" y1=".08" x2=".66" y2="1">
+    <stop stop-color="#FFF1D6"/><stop offset=".45" stop-color="#F3F9FF"/>
+    <stop offset=".94" stop-color="#ADCADF"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-fold" x1=".14" y1=".1" x2=".91" y2="1">
+    <stop stop-color="#FFF1D6"/><stop offset=".48" stop-color="#ADCADF"/>
+    <stop offset="1" stop-color="#507392"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-iris" x1=".05" y1=".03" x2=".89" y2=".94">
+    <stop stop-color="#ADCADF"/><stop offset=".3" stop-color="#081F38"/><stop offset=".72" stop-color="#081F38"/>
+    <stop offset="1" stop-color="#073749"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-gem" x1=".14" y1=".1" x2=".85" y2=".95">
+    <stop stop-color="#ADCADF"/><stop offset=".8" stop-color="#507392"/>
+    <stop offset="1" stop-color="#073749"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-tail" href="#cat-ginger-ear-lit"/>
+<linearGradient id="cat-ginger-tail-plane" href="#cat-ginger-plane"/>
+<linearGradient id="cat-ginger-under" x1=".27" y1=".03" x2=".61" y2="1">
+    <stop stop-color="#C64A32"/><stop offset=".62" stop-color="#925038"/>
+    <stop offset="1" stop-color="#507392"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-tip" href="#cat-ginger-sock"/>
+<linearGradient id="cat-ginger-breast" x1=".3" y1=".04" x2=".6" y2="1">
+    <stop stop-color="#F3F9FF"/><stop offset=".48" stop-color="#F3F9FF"/>
+    <stop offset="1" stop-color="#ADCADF"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-leg" href="#cat-ginger-rings"/>
+<linearGradient id="cat-ginger-far-coat" x1=".15" y1=".08" x2=".85" y2="1.14">
+    <stop stop-color="#C64A32"/><stop offset=".43" stop-color="#925038"/>
+    <stop offset="1" stop-color="#462A32"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-far-sock" x1="-.16" y1="-.24" x2=".84" y2="1">
+    <stop stop-color="#F3F9FF"/><stop offset="1" stop-color="#ADCADF"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-far-light" x1="-.32" y1="-.35" x2="1.23" y2="1.47">
+    <stop stop-color="#FFF1D6"/><stop offset="1" stop-color="#ADCADF"/>
+  </linearGradient>
+<linearGradient id="cat-ginger-far-sole" x1=".14" y1="-.14" x2=".81" y2="1.04">
+    <stop stop-color="#F3F9FF"/><stop offset=".5" stop-color="#ADCADF"/>
+    <stop offset="1" stop-color="#507392"/>
+  </linearGradient>
+<linearGradient id="cat-umber" x1=".12" y1=".14" x2=".83" y2=".95">
+    <stop stop-color="#925038"/><stop offset=".57" stop-color="#462A32"/>
+    <stop offset="1" stop-color="#507392"/>
+  </linearGradient>
+<linearGradient id="cat-silk" x1=".07" y1=".13" x2=".88" y2=".94">
+    <stop stop-color="#F3F9FF" stop-opacity=".54"/><stop offset=".42" stop-color="#F3F9FF" stop-opacity="0"/>
+    <stop offset="1" stop-color="#081F38" stop-opacity=".46"/>
+  </linearGradient>
+<linearGradient id="cat-sheen" x1=".19" y1=".12" x2=".74" y2=".98">
+    <stop stop-color="#F3F9FF" stop-opacity=".89"/><stop offset=".55" stop-color="#F3F9FF" stop-opacity=".34"/>
+    <stop offset="1" stop-color="#B9F0F4" stop-opacity=".08"/>
+  </linearGradient>
+<linearGradient id="cat-bounce" x1=".2" y1=".04" x2=".63" y2=".92">
+    <stop stop-color="#081F38" stop-opacity="0"/><stop offset=".74" stop-color="#081F38" stop-opacity=".52"/>
+    <stop offset="1" stop-color="#507392" stop-opacity=".6"/>
+  </linearGradient>
+<symbol id="cat-ear-near" overflow="visible">
+  <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M2 12L1.5 4L2 1L3.5 0L7 1.5L13 6L10 11Z"/>
+  <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M1.5 4L2 1L3.5 0L7 1.5L13 6L9 7L3.5 2.5Z"/>
+  <path style="fill:var(--cat-crest,#FFF1D6)" d="M1.5 4L2 1L3.5 0L7 1.5L3.5 1.5Z"/>
+  <path style="fill:var(--cat-ear,url(#cat-ginger-ear))" d="M3.5 2.5L9 7L4 11Z"/>
+  <path fill="#925038" d="M3.5 2.5L5 7.5L9 7L4 11Z"/>
+</symbol>
+<symbol id="cat-ear-far" overflow="visible">
+  <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M18 6.5L24 1L26 .5L27.5 2L27.5 7L26.5 12L21 10Z"/>
+  <path style="fill:var(--cat-ear-lit,url(#cat-ginger-ear-lit))" d="M18 6.5L24 1L26 .5L27.5 2L25 2.5L21 8Z"/>
+  <path style="fill:var(--cat-ear,url(#cat-ginger-ear))" d="M21 8L25 2.5L25 10Z"/>
+  <path fill="#462A32" opacity=".52" d="M25 2.5L25 10L21 8L24 6Z"/>
+</symbol>
+<symbol id="cat-head" overflow="visible">
+  <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M0 15.5L2 10L6 6.5L12 4.5L18.5 4L23.5 5.5L27 9.5L28.5 14.5L28 18L25.5 20.5L21 22.5L16 23L9 22.5L4 20.5L1 18L2.5 17Z"/>
+  <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M0 15.5L2 10L6 6.5L12 4.5L18.5 4L13 8L6 10Z"/>
+  <path style="fill:var(--cat-crest,#FFF1D6)" d="M2 10L6 6.5L12 4.5L7 8Z"/>
+  <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M18.5 4L23.5 5.5L27 9.5L28.5 14.5L28 18L25.5 20.5L22 8Z"/>
+  <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M6 10L13 8L18.5 4L22 8L19 14L11 16.5Z"/>
+  <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M9 5.5L12 4.5L13.5 9L10.5 8ZM14 4.4L17.5 4.1L16.5 10L14.5 7.5ZM19.5 4.3L22.5 5.2L22 7.5L19.5 9Z"/>
+  <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M0 15.5L1.1 12.5L4 12.5L6.5 13.5ZM1 18L2.5 17L1.5 16.4L6.5 16L9 18L4 20.5Z"/>
+  <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M1 18L6.5 16L9 22.5L4 20.5Z"/>
+  <path style="fill:var(--cat-bib,url(#cat-ginger-bib))" d="M4.5 18L10 16L13 16.5L17 13.5H19L22 16L25.5 16.5L27 18L25.5 20.5L21 22.5L16 23L9 22.5Z"/>
+  <path style="fill:var(--cat-tuft,#F3F9FF)" d="M4.5 18L10 16L13 16.5L17 13.5L18 16L13 20Z"/>
+  <path style="fill:var(--cat-milk,#FFF1D6)" d="M17 13.5H19L22 16L23 18L21 20L18 16Z"/>
+  <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M22 16L25.5 16.5L27 18L25.5 20.5L21 22.5L21 20L23 18Z"/>
+  <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M4.5 18L13 20L16 23L9 22.5Z"/>
+  <path style="fill:var(--cat-fold,url(#cat-ginger-fold))" d="M16 23L21 20L25.5 20.5L21 22.5Z"/>
+  <path fill="#FF8B91" style="opacity:var(--cat-blush,.76)" d="M6.2 17.4L8.8 16.1L10.3 17.4L8 18.3ZM23.9 16.9L26 16L26.6 17.4L24.7 18.2Z"/>
+</symbol>
+<symbol id="cat-gem" overflow="visible">
+  <path style="fill:var(--cat-iris,url(#cat-ginger-iris))" d="M-2.6 0L-2.3-1.5Q-1.9-2.6-.9-2.8H.7Q1.8-2.7 2.3-1.6L2.6 0L2.4 1.4Q1.9 2.8.8 2.8H-.9Q-2 2.6-2.4 1.3Z"/>
+  <path style="fill:var(--cat-gem,url(#cat-ginger-gem))" d="M-2.2 .9L-.4 1.7L1.3 1.3L2.2 0L2 1.6L.9 2.3H-.9Z"/>
+  <path fill="#F3F9FF" d="M-1.8-1.5L-.8-2.2L.4-1.3L-.3-.1L-1.6-.3Z"/>
+</symbol>
+<symbol id="cat-open" overflow="visible">
+  <use href="#cat-gem" x="11.4" y="13.7"/>
+  <use href="#cat-gem" transform="translate(23.6 13.2) scale(.865385 .93)"/>
+</symbol>
+<symbol id="cat-nose" overflow="visible">
+  <path style="fill:var(--cat-mouth,#462A32)" d="M-1.6-.2L-.9-.9H.9L1.6-.2L.4 1H-.4Z"/>
+  <path fill="#FF8B91" d="M-1.6-.2L-.9-.9H.9L1.6-.2L0 .2Z"/>
+</symbol>
+<symbol id="cat-mouth" overflow="visible">
+  <path style="fill:var(--cat-mouth,#462A32)" d="M-.5 .5H.5V1.5Q1.5 2.6 2.6 1.4Q2.4 3.8 0 2.5Q-2.4 3.8-2.6 1.4Q-1.5 2.6-.5 1.5Z"/>
+  <use href="#cat-nose"/>
+</symbol>
+<symbol id="cat-skull" overflow="visible">
+  <use href="#cat-ear-near"/><use href="#cat-ear-far"/><use href="#cat-head"/>
+</symbol>
+<symbol id="cat-face" overflow="visible">
+  <use href="#cat-skull"/><use href="#cat-open"/><use href="#cat-mouth" x="18" y="16"/>
+</symbol>
+<symbol id="cat-tail" overflow="visible">
+  <path style="fill:var(--cat-tail,url(#cat-ginger-tail))" d="M35 39L29 41L24 42L20.5 41L18.5 38.5L19 35.5L22.5 31L23.5 28L23 25.5L21 24L18.5 24.5L17.5 26.5L17 28L14 31L11.5 35L11 39L12.5 43.5L16 47L21 49.5L27 50L32 49L36 46Z"/>
+  <path style="fill:var(--cat-tail-plane,url(#cat-ginger-tail-plane))" d="M11 39L11.5 35L14 31L17 28L17.5 26.5L23 25.5L19 31L15.5 36L15 41L12.5 43.5Z"/>
+  <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M15.5 36L19 31L23.5 28L22.5 31L19 35.5L18.5 38.5L20.5 41L24 42L20 45L15 41Z"/>
+  <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M16 47L18 44.5L20.5 41L24 42L29 41L35 39L36 46L32 49L27 50L21 49.5Z"/>
+  <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M16 47L18 44.5L20.5 41L24 42L29 41L24 45Z"/>
+  <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M11.5 35L13.4 32L17 32.5L20.6 33.5L19 35.5L15.5 36ZM12.5 43.5L15 41L18.5 38.5L20.5 41L18 44.5L16 47Z"/>
+  <path style="fill:var(--cat-tip,url(#cat-ginger-tip))" d="M17 28L17.5 26.5L18.5 24.5L21 24L23 25.5L23.5 28L21 29L19.5 29Z"/>
+  <path style="fill:var(--cat-tip-lit,#F3F9FF)" d="M17 28L17.5 26.5L18.5 24.5L21 24L23 25.5L19.5 26.5Z"/>
+</symbol>
+<symbol id="cat-thigh" overflow="visible">
+  <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M28.5 43L29.5 38L33 34L38 32L43 33L46 37L46.5 42L44 46L39 49.5L34 50.5L30 48Z"/>
+  <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M28.5 43L29.5 38L33 34L38 32L43 33L36 37Z"/>
+  <path style="fill:var(--cat-sun,#FFE49A)" d="M29.5 38L33 34L38 32L35 35Z"/>
+  <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M28.5 43L36 37L43 33L46 37L39 41L33 45Z"/>
+  <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M30 48L39 41L46 37L46.5 42L44 46L39 49.5L34 50.5Z"/>
+  <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M30 48L38 46L46.5 42L44 46L39 49.5L34 50.5Z"/>
+  <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M28.9 41L29.5 38L35 37L37 38L32.5 40ZM28.8 44L33 42L37 42L33.5 45L29.5 46.5Z"/>
+</symbol>
+<symbol id="cat-haunch" overflow="visible">
+  <use href="#cat-thigh"/>
+  <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M30 48L38 47L44 44L47 48L44 51H35L32 50Z"/>
+  <use href="#cat-paw" x="36" y="45.5"/>
+</symbol>
+<symbol id="cat-seat" overflow="visible">
+  <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M31 37L33 32L42 26L46 24L57 28L60 35L57 43L53 48L47.5 49.5L38 48Z"/>
+  <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M31 37L33 32L42 26L46 24L43 33Z"/>
+  <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M33 32L35.5 30.3L39 33L39 36L36 33.5ZM38 28.7L40.5 27L43.5 30.5L43 34L40 31Z"/>
+  <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M43 33L57 28L60 35L57 43L53 48L47.5 49.5L38 48Z"/>
+  <path style="fill:var(--cat-bib,url(#cat-ginger-bib))" d="M43 32L51 29L59 31L61 35.5L60 39L58 41L59 41.5L56 45L52 47L48 44L46 40L44 37Z"/>
+  <path style="fill:var(--cat-tuft,#F3F9FF)" d="M43 32L51 29L53 37L50.5 41.5L46 40L44 37Z"/>
+  <path style="fill:var(--cat-breast,url(#cat-ginger-breast))" d="M50.5 41.5L53 37L60 35L58 41L56 45L52 47L48 44Z"/>
+  <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M59 31L61 35.5L60 39L58 41L54 42L57 36Z"/>
+  <path style="fill:var(--cat-cuff,#ADCADF)" d="M54 42L58 41L59 41.5L56 45L52 47Z"/>
+</symbol>
+<symbol id="cat-paw" overflow="visible">
+  <path style="fill:var(--cat-paw-sock,var(--cat-sock,url(#cat-ginger-sock)))" d="M0 3L1 .8L3 0H5.5L7.5 1L8.5 3Q8.5 5 6.5 5.5H2Q0 5 0 3Z"/>
+  <path style="fill:var(--cat-paw-tuft,var(--cat-tuft,#F3F9FF))" d="M0 3L1 .8L3 0H5.5L3.5 2.5Z"/>
+  <path style="fill:var(--cat-paw-fold,var(--cat-fold,url(#cat-ginger-fold)))" d="M0 3L3 3.5L5 2.5L6 3.5L8.5 3Q8.5 5 6.5 5.5H2Q0 5 0 3Z"/>
+</symbol>
+<symbol id="cat-still-near" overflow="visible">
+  <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M41.5 38L42.5 34L46 33L49 35L50.5 40L50.4 42L46 45L42 43Z"/>
+  <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M41.5 38L42.5 34L46 33L49 35L46 40L42 43Z"/>
+  <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M46 40L49 35L50.5 40L50.4 42L48 44Z"/>
+  <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M42 43L46 41L50.4 42L50 48L44 49Z"/>
+  <path style="fill:var(--cat-milk,#FFF1D6)" d="M42 43L46 41L47 46L44 49Z"/>
+  <use href="#cat-paw" x="43" y="46.5"/>
+</symbol>
+<symbol id="cat-still-far" overflow="visible">
+  <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M55 35L59 32L62 36L62.5 40L62.1 42L58 45L54.5 42Z"/>
+  <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M59 32L62 36L62.5 40L62.1 42L58 45Z"/>
+  <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M54.5 42L59 41L62.1 42L61 48L55 49Z"/>
+  <path style="fill:var(--cat-cuff,#ADCADF)" d="M59 41L62.1 42L61 48L58 46Z"/>
+  <use href="#cat-far-paw" x="54" y="45.5"/>
+</symbol>
+<symbol id="cat-bell" overflow="visible">
+  <path fill="#462A32" opacity=".58" d="M.5-2L3.5.5V3L1 4.5L-2 3L-3 0Z"/>
+  <path d="M-3 0L-2-2L0-3L2.5-2L3 .5L2 2.5L-.5 3L-2.5 2Z"/>
+  <path fill="url(#cat-silk)" d="M-3 0L-2-2L0-3L2.5-2L3 .5L2 2.5L-.5 3L-2.5 2Z"/>
+  <path fill="url(#cat-sheen)" d="M-3 0L-2-2L0-3L.5-.5L-1.5 1Z"/>
+  <path fill="#FFF1D6" d="M-2-1L0-3L.5-1.5L-1.5 0Z"/>
+  <path fill="#462A32" d="M-1 1L0 .5L1 1L.5 2.8L-.5 3Z"/>
+</symbol>
+<symbol id="cat-collar" overflow="visible">
+  <path fill="url(#cat-umber)" d="M40 25L58 27L61 32L58 35L51 36L43 34Z"/>
+  <path fill="currentColor" d="M40 25L43 26L55 28L59 27L61 31.5L56 34L50 34.5L42 32.5Z"/>
+  <path fill="url(#cat-silk)" d="M40 25L43 26L55 28L59 27L61 31.5L56 34L50 34.5L42 32.5Z"/>
+  <path fill="url(#cat-sheen)" d="M40 25L45 29L50 34.5L42 32.5Z"/>
+  <path fill="url(#cat-bounce)" d="M55 28L59 27L61 31.5L56 34Z"/>
+  <use href="#cat-bell" x="54" y="35.5"/>
+</symbol>
+<symbol id="cat-sitting" overflow="visible">
+  <use href="#cat-still-far"/>
+  <use href="#cat-seat"/>
+  <use href="#cat-haunch"/>
+  <use href="#cat-still-near"/>
+  <use href="#cat-collar"/>
+</symbol>
+<symbol id="cat-sit" viewBox="0 0 96 56">
+  <use href="#cat-tail"/>
+  <use href="#cat-sitting"/>
+  <use href="#cat-face" x="38" y="9"/>
+</symbol>
+<symbol id="cat-far-paw" overflow="visible">
+  <use href="#cat-paw" class="cat-far"/>
+</symbol>
+</defs><use href="#t-ground"/><use href="#cat-sit" x="0" y="-5" width="88.32" height="51.52" color="#20C69F" fill="#FFD064"/></svg>

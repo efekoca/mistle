@@ -233,6 +233,30 @@ impl TryFrom<String> for FlakeSize {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum CatCoat {
+    #[default]
+    Ginger,
+    Grey,
+    Black,
+    White,
+}
+
+impl TryFrom<String> for CatCoat {
+    type Error = &'static str;
+
+    fn try_from(token: String) -> Result<Self, Self::Error> {
+        match token.as_str() {
+            "ginger" => Ok(Self::Ginger),
+            "grey" => Ok(Self::Grey),
+            "black" => Ok(Self::Black),
+            "white" => Ok(Self::White),
+            _ => Err("unknown cat coat"),
+        }
+    }
+}
+
 // An unknown preference on disk must not discard wallpaper backups. IPC stays strict.
 fn saved_preference<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -347,6 +371,16 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub hesper_auto: Option<bool>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cat_enabled: Option<bool>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cat_coat: Option<CatCoat>,
 }
 
 fn preset<T>(name: Option<&str>, presets: &[(&str, T)], default: usize) -> usize {
@@ -398,6 +432,14 @@ impl Settings {
 
     pub fn flake_size(&self) -> FlakeSize {
         self.flake_size.unwrap_or_default()
+    }
+
+    pub fn cat_enabled(&self) -> bool {
+        self.cat_enabled.unwrap_or(false)
+    }
+
+    pub fn cat_coat(&self) -> CatCoat {
+        self.cat_coat.unwrap_or_default()
     }
 
     pub fn hesper_auto(&self) -> bool {

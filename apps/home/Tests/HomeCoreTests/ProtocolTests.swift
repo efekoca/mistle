@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 46, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 48, "one or more examples of each kind")
     }
 
     func testMaintenanceCommandsAndRestoreRecords() throws {
@@ -251,6 +251,36 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(legacy.snowmanStyle)
         XCTAssertEqual(legacy.objectLayer, .behind)
         XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
+    }
+
+    func testCatCommandsAndOptionalState() throws {
+        let state = try Wire.decoder().decode(AgentState.self, from: stateExample())
+        XCTAssertEqual(state.catEnabled, false)
+        XCTAssertEqual(state.catCoat, .ginger)
+        let old = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
+        let legacy = try Wire.decoder().decode(AgentState.self, from: old)
+        XCTAssertNil(legacy.catEnabled)
+        XCTAssertNil(legacy.catCoat)
+        for enabled in [true, false] {
+            let line = Wire.line(.setCatEnabled(enabled))
+            XCTAssertEqual(try json(line), ["type": "set_cat_enabled", "enabled": enabled])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setCatEnabled(enabled))
+        }
+        XCTAssertEqual(CatCoat.allCases.map(\.title), ["Ginger", "Grey", "Black", "White"])
+        for coat in CatCoat.allCases {
+            let line = Wire.line(.setCatCoat(coat))
+            XCTAssertEqual(try json(line), ["type": "set_cat_coat", "coat": coat.rawValue])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setCatCoat(coat))
+        }
+        for bad in [#"{"type":"set_cat_enabled","enabled":1}"#, #"{"type":"set_cat_coat","coat":"gray"}"#] {
+            XCTAssertThrowsError(try Wire.decoder().decode(Command.self, from: Data(bad.utf8)))
+        }
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields["cat_coat"] = "unknown"
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        let future = try Wire.decoder().decode(AgentState.self, from: data)
+        XCTAssertNil(future.catCoat)
+        XCTAssertEqual(future.tree, state.tree)
     }
 
     func testHesperCommandAndLegacyState() throws {

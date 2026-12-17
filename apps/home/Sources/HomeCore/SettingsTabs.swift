@@ -20,7 +20,7 @@ enum SettingsTab: String, CaseIterable {
             $0 != .objects || SnowballControls(state) != nil || state.objectLayer != nil
                 || state.snowmanStyle != nil || state.tree != nil
                 || state.memory != nil || SnowballRemoval(state) != nil || state.objectsError != nil
-                || SnowplowControls(state) != nil || VisitorControls(state) != nil
+                || CatControls(state) != nil || VisitorControls(state) != nil || SnowplowControls(state) != nil
         }
     }
 
@@ -143,6 +143,7 @@ struct SettingsTabs: View {
             if let code = state.recipe {
                 RecipeSection(code: code, trial: state.recipeTrial, send: send)
             }
+            CatSection(state: state, send: send)
             VisitorSection(state: state, send: send)
             SnowplowSection(state: state, send: send)
         case .wallpaper:

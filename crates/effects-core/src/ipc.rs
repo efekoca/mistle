@@ -9,8 +9,8 @@ use crate::effects_break::{Clock, EffectsBreak};
 use crate::recipe::Recipe;
 use crate::tree::Tree;
 use crate::{
-    DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings, SnowmanStyle,
-    WINDS,
+    CatCoat, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings,
+    SnowmanStyle, WINDS,
 };
 
 /// Raised whenever a change would break the other side.
@@ -79,6 +79,12 @@ pub enum Command {
     RunSnowplow,
     InviteHesper,
     EndHesperVisit,
+    SetCatEnabled {
+        enabled: bool,
+    },
+    SetCatCoat {
+        coat: CatCoat,
+    },
     SetHesperAuto {
         enabled: bool,
     },
@@ -215,6 +221,10 @@ pub struct State {
     pub snowplow_running: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowplow_available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_coat: Option<CatCoat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hesper_auto: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -457,6 +467,8 @@ impl Settings {
             Command::SetSnowmanStyle { style } => self.snowman_style = Some(*style),
             Command::SetFlakeMode { mode } => self.flake_mode = Some(*mode),
             Command::SetFlakeSize { size } => self.flake_size = Some(*size),
+            Command::SetCatEnabled { enabled } => self.cat_enabled = Some(*enabled),
+            Command::SetCatCoat { coat } => self.cat_coat = Some(*coat),
             Command::SetHesperAuto { enabled } => self.hesper_auto = Some(*enabled),
             Command::SetSnowplowAuto { on } => self.snowplow_auto = Some(*on),
             // Desktop actions never edit settings.json.
@@ -563,6 +575,8 @@ mod tests {
             "run_snowplow",
             "invite_hesper",
             "end_hesper_visit",
+            "set_cat_enabled",
+            "set_cat_coat",
             "set_hesper_auto",
             "make_snowball",
             "stack_snowballs",
@@ -638,6 +652,8 @@ mod tests {
             tree_size: Some(135),
             snowman_style: Some(SnowmanStyle::Beanie),
             snowplow_auto: Some(true),
+            cat_enabled: Some(true),
+            cat_coat: Some(CatCoat::Black),
             hesper_auto: Some(false),
             ..Settings::default()
         };
@@ -686,6 +702,8 @@ mod tests {
         assert_eq!(state.snowplow_auto, Some(false));
         assert_eq!(state.snowplow_running, Some(false));
         assert_eq!(state.snowplow_available, Some(true));
+        assert_eq!(state.cat_enabled, Some(false));
+        assert_eq!(state.cat_coat, Some(CatCoat::Ginger));
         assert_eq!(state.hesper_auto, Some(true));
         assert_eq!(state.hesper_available, Some(true));
         assert_eq!(state.hesper_running, Some(false));
@@ -723,6 +741,8 @@ mod tests {
             "snowplow_auto",
             "snowplow_running",
             "snowplow_available",
+            "cat_enabled",
+            "cat_coat",
             "hesper_auto",
             "hesper_running",
             "hesper_available",
@@ -809,6 +829,57 @@ mod tests {
                 settings = serde_json::from_value(saved).unwrap();
                 assert_eq!(settings.flake_mode(), mode);
                 assert_eq!(settings.flake_size(), size);
+            }
+        }
+    }
+
+    #[test]
+    fn cat_preferences_fall_back_independently_but_commands_are_strict() {
+        for profile in [
+            r#"{"fps":20}"#,
+            r#"{"fps":20,"cat_enabled":1,"cat_coat":"blue"}"#,
+        ] {
+            let s: Settings = serde_json::from_str(profile).unwrap();
+            assert!(!s.cat_enabled());
+            assert_eq!(s.cat_coat(), CatCoat::Ginger);
+            assert_eq!(s.fps(), 20);
+        }
+        let s: Settings = serde_json::from_str(r#"{"cat_enabled":true,"cat_coat":0}"#).unwrap();
+        assert!(s.cat_enabled());
+        assert_eq!(s.cat_coat(), CatCoat::Ginger);
+        for line in [
+            r#"{"type":"set_cat_enabled","enabled":1}"#,
+            r#"{"type":"set_cat_coat","coat":"gray"}"#,
+            r#"{"type":"set_cat_coat","coat":{"grey":null}}"#,
+            r#"{"type":"set_cat_coat","coat":0}"#,
+        ] {
+            assert!(Command::parse(line).is_err());
+        }
+    }
+
+    #[test]
+    fn cat_preferences_persist_even_while_disabled() {
+        let mut s = Settings::default();
+        for (token, coat) in [
+            ("grey", CatCoat::Grey),
+            ("black", CatCoat::Black),
+            ("white", CatCoat::White),
+            ("ginger", CatCoat::Ginger),
+        ] {
+            let command = Command::SetCatCoat { coat };
+            s.apply(&command).unwrap();
+            for enabled in [true, false] {
+                let toggle = Command::SetCatEnabled { enabled };
+                s.apply(&toggle).unwrap();
+                let saved = serde_json::to_value(&s).unwrap();
+                assert_eq!(saved["cat_enabled"], enabled);
+                assert_eq!(saved["cat_coat"], token);
+                let loaded: Settings = serde_json::from_value(saved).unwrap();
+                assert_eq!(loaded.cat_enabled(), enabled);
+                assert_eq!(loaded.cat_coat(), coat);
+                s.apply(&toggle).unwrap();
+                s.apply(&command).unwrap();
+                assert_eq!(s, loaded);
             }
         }
     }

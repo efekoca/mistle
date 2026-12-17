@@ -4,12 +4,13 @@ struct ChoiceRow<Choice: Hashable>: View {
     let label: String
     let choices: [Choice]
     let title: (Choice) -> String
+    var swatch: ((Choice) -> Color)?
     @Binding var selection: Choice
     @Environment(\.homeTextScale) private var scale
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        let picker = Segments(label: label, choices: choices, title: title, selection: $selection)
+        let picker = Segments(label: label, choices: choices, title: title, swatch: swatch, selection: $selection)
         let caption = Text(label).accessibilityHidden(true)
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
@@ -51,6 +52,7 @@ struct Segments<Choice: Hashable>: View {
     let label: String
     let choices: [Choice]
     let title: (Choice) -> String
+    var swatch: ((Choice) -> Color)?
     var kind = SegmentKind.text
     var icon: ((Choice) -> String)?
     var spokenTitle: ((Choice) -> String)?
@@ -107,7 +109,11 @@ struct Segments<Choice: Hashable>: View {
                     }
                 } else {
                     VStack(spacing: 4) {
-                        if kind == .density || kind == .wind {
+                        if let swatch {
+                            Circle().fill(swatch(choice))
+                                .overlay(Circle().strokeBorder(active ? Color.onAccent : Color.soft.opacity(0.55)))
+                                .frame(width: 14, height: 14)
+                        } else if kind == .density || kind == .wind {
                             HomeIcon("\(kind == .density ? "d" : "w")\(index)", 28, 16)
                                 .foregroundStyle(active ? Color.onAccent : .soft)
                         }

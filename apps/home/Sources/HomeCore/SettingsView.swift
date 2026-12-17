@@ -420,7 +420,7 @@ struct PrivacySection: View {
         ("window", "Frontmost app", "Used to pause automatically for games and full-screen apps."),
         ("battery", "Power and thermal state", "Used to reduce snowfall on battery, Low Power Mode, or high temperature."),
         ("timer", "Local time", "Used for time-of-day winter scenes."),
-        ("idle", "Idle time", "Used to time Hesper’s visits."),
+        ("idle", "Idle time", "Used to time Hesper’s visits and keep the cat calm while you work."),
     ]
 
     var body: some View {

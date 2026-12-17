@@ -64,7 +64,7 @@ final class PictureTests: XCTestCase {
         let names = ["fall", "objects", "picture", "settings", "dock", "window", "layout", "pointer",
                      "mouse", "battery", "timer", "idle", "privacy", "copy", "expand", "link", "revert",
                      "d0", "d1", "d2", "d3", "d4", "w0", "w1", "w2", "w3", "retina", "studio",
-                     "tile-ball", "tile-clear", "tile-plow", "tile-hesper", "eolin-on-light", "eolin-on-dark"]
+                     "tile-ball", "tile-clear", "tile-plow", "tile-hesper", "tile-cat", "eolin-on-light", "eolin-on-dark"]
         for name in names {
             for scale in 1...3 {
                 let image = try XCTUnwrap(HomeIcon.image(name, scale: scale), "\(name)@\(scale)x")
@@ -106,6 +106,8 @@ final class PictureTests: XCTestCase {
             }
             state.memory = Memory(style: .topHat, balls: 2, wind: "Breeze", density: "Moderate",
                                   light: .evening, kept: dark)
+            state.catEnabled = true
+            state.catCoat = dark ? .grey : .ginger
             state.hesperRunning = dark
             state.hesperAvailable = true
             state.hesperAuto = true

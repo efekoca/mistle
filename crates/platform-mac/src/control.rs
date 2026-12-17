@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -24,7 +24,7 @@ use effects_core::panel::{State as PanelState, Status};
 use effects_core::recipe::Recipe;
 use effects_core::wallpaper::MotionScene;
 use effects_core::{
-    DEFAULT_DENSITY, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS,
+    CatCoat, DEFAULT_DENSITY, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS,
 };
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
@@ -39,10 +39,22 @@ pub(crate) static WIND: AtomicUsize = AtomicUsize::new(DEFAULT_WIND);
 pub(crate) static FPS: AtomicU32 = AtomicU32::new(DEFAULT_FPS);
 pub(crate) static CLEAN: AtomicBool = AtomicBool::new(false);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
+static CAT_ENABLED: AtomicBool = AtomicBool::new(false);
+static CAT_COAT: AtomicU8 = AtomicU8::new(CatCoat::Ginger as u8);
 /// The saved profile never picked a wind, so the default breeze rests over the day.
 pub(crate) static RESTING_WIND: AtomicBool = AtomicBool::new(false);
 /// The share of a wind that doesn't rest, as `f32` bits.
 pub(crate) static HELD_WIND: AtomicU32 = AtomicU32::new(FULL_WIND);
+
+pub(crate) fn cat_settings() -> (bool, CatCoat) {
+    let coat = match CAT_COAT.load(Relaxed) {
+        n if n == CatCoat::Grey as u8 => CatCoat::Grey,
+        n if n == CatCoat::Black as u8 => CatCoat::Black,
+        n if n == CatCoat::White as u8 => CatCoat::White,
+        _ => CatCoat::Ginger,
+    };
+    (CAT_ENABLED.load(Relaxed), coat)
+}
 
 /// How often, and how many times, to look whether Accessibility was granted after asking.
 const TRUST_CHECK: Duration = Duration::from_secs(2);
@@ -285,6 +297,8 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             .ok_or("Mistle isn't running.")?
     };
     match command {
+        Command::SetCatEnabled { enabled } if enabled == cat_settings().0 => return Ok(()),
+        Command::SetCatCoat { coat } if coat == cat_settings().1 => return Ok(()),
         Command::MakeSnowball { screen } => {
             let (key, x) = target(screen)?;
             crate::render::add_snowball(key, x, from);
@@ -754,6 +768,8 @@ fn show() {
     HELD_WIND.store(held_share(&settings, preview), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
+    CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
+    CAT_ENABLED.store(settings.cat_enabled(), Relaxed);
     crate::hit::set_objects(
         settings.tree(),
         settings.tree_size(),
@@ -922,6 +938,8 @@ fn state(c: &mut Control) -> State {
         snowplow_auto: Some(s.snowplow_auto.unwrap_or(false)),
         snowplow_running: Some(event == DesktopEvent::Plow),
         snowplow_available: Some(available && event != DesktopEvent::Hesper),
+        cat_enabled: Some(s.cat_enabled()),
+        cat_coat: Some(s.cat_coat()),
         hesper_auto: Some(s.hesper_auto()),
         hesper_running: Some(event == DesktopEvent::Hesper),
         hesper_available: Some(available && event != DesktopEvent::Plow),

@@ -56,6 +56,19 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertEqual(SettingsTab.available(in: state), SettingsTab.allCases)
     }
 
+    func testCatNeedsBothPreferencesToShowObjects() throws {
+        var state = PictureTests.state
+        state.catEnabled = false
+        XCTAssertFalse(SettingsTab.available(in: state).contains(.objects))
+        state.catCoat = .white
+        XCTAssertEqual(SettingsTab.available(in: state), SettingsTab.allCases)
+        let controls = try XCTUnwrap(CatControls(state))
+        XCTAssertFalse(controls.enabled)
+        XCTAssertEqual(controls.coat, .white)
+        state.catEnabled = nil
+        XCTAssertFalse(SettingsTab.available(in: state).contains(.objects))
+    }
+
     func testVisitorCapabilityAppearsAndDisappears() {
         var state = PictureTests.state
         state.hesperRunning = false
@@ -652,6 +665,37 @@ final class SettingsTabsTests: XCTestCase {
             size.sendAction(size.action, to: size.target)
             XCTAssertEqual(sent, mode == .natural ? [] : [.setFlakeSize(.small)])
             sent.removeAll()
+        }
+    }
+
+    func testCatCoatPickerAtCompactWidth() throws {
+        _ = NSApplication.shared
+        var state = PictureTests.state
+        state.catCoat = .ginger
+        state.hesperRunning = false
+        state.hesperAvailable = true
+        let titles = CatCoat.allCases.map(\.title)
+        var sent: [Command] = []
+        func objects() -> NSView {
+            host(.objects, state: state, width: 340, height: 900, scheme: .light) { sent.append($0) }
+        }
+        XCTAssertNil(picker(titles, in: objects()))
+        for enabled in [false, true] {
+            state.catEnabled = enabled
+            let view = objects()
+            let coat = try XCTUnwrap(picker(titles, in: view))
+            XCTAssertTrue(view.bounds.contains(coat.convert(coat.bounds, to: view)))
+            XCTAssertEqual(coat.isEnabled, enabled)
+            XCTAssertEqual(coat.selectedSegment, 0)
+            let segments = try XCTUnwrap(coat.cell?.accessibilityChildren() as? [any NSAccessibilityProtocol])
+            XCTAssertEqual(coat.cell?.accessibilityRole(), .radioGroup)
+            XCTAssertEqual(segments.compactMap { $0.accessibilityLabel() }, titles)
+            coat.sendAction(coat.action, to: coat.target)
+            XCTAssertTrue(sent.isEmpty)
+            coat.selectedSegment = 2
+            coat.sendAction(coat.action, to: coat.target)
+            XCTAssertEqual(sent, enabled ? [.setCatCoat(.black)] : [])
+            try render(.objects, state: state, width: 340, height: 900, name: enabled ? "cat_on" : "cat_off")
         }
     }
 

@@ -17,9 +17,19 @@ public enum FlakeSize: String, Codable, CaseIterable, Sendable {
     public var title: String { rawValue.capitalized }
 }
 
+public enum CatCoat: String, Codable, CaseIterable, Sendable {
+    case ginger, grey, black, white
+
+    public var title: String { rawValue.capitalized }
+}
+
 // An unknown or malformed optional setting must not discard the rest of a v3 state.
 // Commands still require a valid value.
 private extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: CatCoat.Type, forKey key: Key) -> CatCoat? {
+        try? decode(type, forKey: key)
+    }
+
     func decodeIfPresent(_ type: FlakeMode.Type, forKey key: Key) -> FlakeMode? {
         try? decode(type, forKey: key)
     }
@@ -153,6 +163,8 @@ public enum Command: Codable, Equatable, Sendable {
     case setSnowmanStyle(SnowmanStyle)
     case resetTreePositions
     case runSnowplow
+    case setCatEnabled(Bool)
+    case setCatCoat(CatCoat)
     case inviteHesper
     case endHesperVisit
     case setHesperAuto(Bool)
@@ -184,7 +196,7 @@ public enum Command: Codable, Equatable, Sendable {
 
     private enum Key: String, CodingKey {
         case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level
-        case tree, percent, layer, style, all, screen, code, reportMs
+        case tree, percent, layer, style, coat, all, screen, code, reportMs
     }
 
     public init(from decoder: Decoder) throws {
@@ -210,6 +222,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_object_layer": self = .setObjectLayer(try c.decode(ObjectLayer.self, forKey: .layer))
         case "set_snowman_style": self = .setSnowmanStyle(try c.decode(SnowmanStyle.self, forKey: .style))
         case "reset_tree_positions": self = .resetTreePositions
+        case "set_cat_enabled": self = .setCatEnabled(try c.decode(Bool.self, forKey: .enabled))
+        case "set_cat_coat": self = .setCatCoat(try c.decode(CatCoat.self, forKey: .coat))
         case "invite_hesper": self = .inviteHesper
         case "end_hesper_visit": self = .endHesperVisit
         case "set_hesper_auto": self = .setHesperAuto(try c.decode(Bool.self, forKey: .enabled))
@@ -304,6 +318,12 @@ public enum Command: Codable, Equatable, Sendable {
             try c.encode(style, forKey: .style)
         case .resetTreePositions:
             try c.encode("reset_tree_positions", forKey: .type)
+        case .setCatEnabled(let enabled):
+            try c.encode("set_cat_enabled", forKey: .type)
+            try c.encode(enabled, forKey: .enabled)
+        case .setCatCoat(let coat):
+            try c.encode("set_cat_coat", forKey: .type)
+            try c.encode(coat, forKey: .coat)
         case .inviteHesper:
             try c.encode("invite_hesper", forKey: .type)
         case .endHesperVisit:
@@ -414,6 +434,8 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var snowplowAuto: Bool?
     public var snowplowRunning: Bool?
     public var snowplowAvailable: Bool?
+    public var catEnabled: Bool?
+    public var catCoat: CatCoat?
     /// Preview agents report both fields when visits are supported.
     public var hesperAuto: Bool?
     public var hesperRunning: Bool?
