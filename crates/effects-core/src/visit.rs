@@ -7,7 +7,7 @@ use crate::visitor::{Motion, Pose, sample};
 use crate::{ObjectLayer, Rect, Window};
 
 // Art units to screen points, including the sweeping scarf and raised lantern.
-pub const SCALE: f64 = 0.92;
+pub const SCALE: f64 = crate::visitor::RIG.scale;
 pub const BACK: f64 = 41. * SCALE;
 pub const FRONT: f64 = 45. * SCALE;
 pub const HEIGHT: f64 = 68. * SCALE;

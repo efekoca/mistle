@@ -1,6 +1,16 @@
 //! Rest coordinates and local angles from visitor-parts.json, checked against the art in tests.
 
 use super::PARTS;
+use crate::rig::{Joint, Rig};
+
+pub(crate) const RIG: Rig<PARTS> = Rig {
+    joints: JOINTS,
+    order: ORDER,
+    anchor: ANCHOR,
+    scale: 0.92,
+    cycle_distance: CYCLE,
+    walk_root: [[0.; 8], BOB],
+};
 
 pub(super) const ANCHOR: [f32; 2] = [40., 64.];
 pub(super) const CYCLE: f32 = 30.;
@@ -34,15 +44,6 @@ pub(super) const ORDER: [usize; PARTS] = [
     TORSO, CLOAK, ARM_NEAR, ARM_FAR, LANTERN, LIGHT, HAND, THIGH_FAR, SHIN_FAR, BOOT_FAR,
     THIGH_NEAR, SHIN_NEAR, BOOT_NEAR, HEAD, HAT, SNOW, GLINT, SCARF, SCARF_TAIL,
 ];
-
-#[derive(Clone, Copy)]
-pub(super) struct Joint {
-    pub parent: usize,
-    pub pivot: [f32; 2],
-    pub origin: [f32; 2],
-    pub stand: f32,
-    pub walk: [f32; 8],
-}
 
 const fn joint(
     parent: usize,

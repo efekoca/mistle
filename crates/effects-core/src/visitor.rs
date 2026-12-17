@@ -2,6 +2,9 @@
 
 mod rig;
 
+pub use crate::rig::Part;
+use crate::rig::lerp;
+pub(crate) use rig::RIG;
 use rig::*;
 use std::f32::consts::TAU;
 
@@ -36,68 +39,42 @@ impl Pose {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Part {
-    /// Posed top left of the tile's viewBox, relative to the ground anchor.
-    pub origin: [f32; 2],
-    /// World [cos, sin], clockwise in screen coordinates (+y down).
-    pub rotation: [f32; 2],
-    pub tile: usize,
-    pub opacity: f32,
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    (1. - t) * a + t * b
-}
-
-fn catmull_rom(keys: &[f32; 8], phase: f32) -> f32 {
-    let i = phase as usize;
-    let t = phase.fract();
-    let [a, b, c, d] = [7, 0, 1, 2].map(|offset| keys[(i + offset) % 8]);
-    b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)))
-}
-
 /// Sample local channels first so interpolation never separates a child from its socket.
 pub fn sample(motion: Motion, reduced: bool) -> Pose {
-    let mut angles = JOINTS.map(|j| j.stand);
-    let mut bob = 0.;
     let mut face = HEAD;
     let mut glint = 0.;
-    match motion {
-        Motion::Walk { distance } => {
-            let phase = distance.rem_euclid(CYCLE) * 8. / CYCLE;
-            bob = catmull_rom(&BOB, phase);
-            angles = JOINTS.map(|j| catmull_rom(&j.walk, phase));
-        }
+    let channels = match motion {
+        Motion::Walk { distance } => RIG.walk(distance),
+        Motion::Blend { walk } => RIG.blend(walk),
         Motion::Stand { seconds, blink } => {
-            angles[TORSO] += BREATH_DEG * (TAU * (seconds % BREATH_PERIOD) / BREATH_PERIOD).sin();
+            let mut stand = RIG.stand();
+            stand.angles[TORSO] +=
+                BREATH_DEG * (TAU * (seconds % BREATH_PERIOD) / BREATH_PERIOD).sin();
             if blink {
                 face = BLINK;
             }
+            stand
         }
         Motion::Lift { seconds } => {
+            let mut lift = RIG.stand();
             let ms = seconds.max(0.) * 1000. / if reduced { 1.5 } else { 1. };
             let next = LIFT.partition_point(|key| key.ms <= ms);
             if let Some(b) = LIFT.get(next) {
                 let a = &LIFT[next - 1];
                 let t = (ms - a.ms) / (b.ms - a.ms);
-                angles[ARM_FAR] += lerp(a.arm, b.arm, t);
-                angles[LANTERN] += lerp(a.lantern, b.lantern, t);
-                angles[HAT] += lerp(a.hat, b.hat, t);
+                lift.angles[ARM_FAR] += lerp(a.arm, b.arm, t);
+                lift.angles[LANTERN] += lerp(a.lantern, b.lantern, t);
+                lift.angles[HAT] += lerp(a.hat, b.hat, t);
                 glint = lerp(a.glint, b.glint, t);
                 if a.happy {
                     face = HAPPY;
                 }
             }
+            lift
         }
-        Motion::Blend { walk } => {
-            let t = walk.clamp(0., 1.);
-            bob = t * BOB[0];
-            angles = JOINTS.map(|j| lerp(j.stand, j.walk[0], t));
-        }
-    }
+    };
 
-    let mut parts = solve(angles, bob, reduced);
+    let mut parts = RIG.solve(channels, reduced.then_some(LANTERN));
     parts[HEAD].tile = face;
     parts[GLINT].opacity = if reduced { 0. } else { glint };
     if reduced {
@@ -106,46 +83,8 @@ pub fn sample(motion: Motion, reduced: bool) -> Pose {
     Pose { parts }
 }
 
-fn delta([x, y]: [f32; 2], [u, v]: [f32; 2]) -> [f32; 2] {
-    [x - u, y - v]
-}
-
-fn transform([x, y]: [f32; 2], [c, s]: [f32; 2], [dx, dy]: [f32; 2]) -> [f32; 2] {
-    [x + c * dx - s * dy, y + s * dx + c * dy]
-}
-
-fn solve(mut angles: [f32; PARTS], bob: f32, reduced: bool) -> [Part; PARTS] {
-    let root = Part {
-        origin: [-ANCHOR[0], bob - ANCHOR[1]],
-        rotation: [1., 0.],
-        tile: ROOT,
-        opacity: 1.,
-    };
-    let mut parts = [root; PARTS];
-    for i in ORDER {
-        let j = &JOINTS[i];
-        let pivot = if j.parent == ROOT {
-            transform(root.origin, root.rotation, j.pivot)
-        } else {
-            let parent = parts[j.parent];
-            angles[i] += angles[j.parent];
-            let offset = delta(j.pivot, JOINTS[j.parent].origin);
-            transform(parent.origin, parent.rotation, offset)
-        };
-        // Cancel the whole chain, including the breathing torso, at the bail.
-        if reduced && i == LANTERN {
-            angles[i] = 0.;
-        }
-        let (sin, cos) = angles[i].to_radians().sin_cos();
-        parts[i] = Part {
-            origin: transform(pivot, [cos, sin], delta(j.origin, j.pivot)),
-            rotation: [cos, sin],
-            tile: i,
-            opacity: 1.,
-        };
-    }
-    parts
-}
+#[cfg(test)]
+mod regression;
 
 #[cfg(test)]
 mod tests {

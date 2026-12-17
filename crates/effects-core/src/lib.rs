@@ -1,5 +1,6 @@
 //! Platform-independent state, object logic, IPC protocol and licensing.
 
+pub mod cat;
 pub mod crash;
 pub mod effects_break;
 pub mod hesper_schedule;
@@ -11,6 +12,7 @@ mod persistence;
 pub mod plow;
 pub mod power;
 pub mod recipe;
+pub mod rig;
 pub mod screens;
 pub mod star_path;
 pub mod tree;
