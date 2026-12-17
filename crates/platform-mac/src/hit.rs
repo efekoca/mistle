@@ -4,11 +4,12 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use dispatch2::{DispatchQueue, DispatchRetained};
 use effects_core::ipc::Snowballs;
 use effects_core::objects::{Desk, Desks, Objects, SnowballScope};
+pub(crate) use effects_core::objects::{HitArea as Area, HitKind};
 use effects_core::tree::Tree;
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
@@ -298,8 +299,9 @@ define_class!(
 /// The screen of the object under the pointer: its key, and where it is in window list coordinates.
 #[derive(Clone)]
 struct Target {
-    key: String,
+    key: Arc<str>,
     screen: Rect,
+    kind: HitKind,
 }
 
 struct Hit {
@@ -330,15 +332,9 @@ pub(crate) fn install(mtm: MainThreadMarker) {
     });
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Area {
-    pub rect: Rect,
-    pub front: bool,
-}
-
 /// Only cover the interactive part of the object under the pointer. During a
 /// drag the original panel keeps the gesture until mouse-up.
-pub(crate) fn hover(key: String, screen: Rect, area: Option<Area>) {
+pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
     HIT.with(|h| {
         let mut h = h.borrow_mut();
         let Some(hit) = h.as_mut() else { return };
@@ -346,12 +342,14 @@ pub(crate) fn hover(key: String, screen: Rect, area: Option<Area>) {
             return;
         }
         match area {
-            Some(Area { rect: area, front }) => {
+            Some(Area { rect: area, kind }) => {
                 // A queued hover may arrive after the user changed the layer.
-                if front != (DESKTOP.lock().unwrap().layer == ObjectLayer::Front) {
+                if let HitKind::Object { front } = kind
+                    && front != (DESKTOP.lock().unwrap().layer == ObjectLayer::Front)
+                {
                     return;
                 }
-                let level = if front {
+                let level = if kind == (HitKind::Object { front: true }) {
                     CGWindowLevelForKey(CGWindowLevelKey::NormalWindowLevelKey) + 1
                 } else {
                     CGWindowLevelForKey(CGWindowLevelKey::DesktopIconWindowLevelKey) + 2
@@ -370,7 +368,7 @@ pub(crate) fn hover(key: String, screen: Rect, area: Option<Area>) {
                     hit.panel.setIgnoresMouseEvents(false);
                     hit.panel.orderFrontRegardless();
                 }
-                hit.target = Some(Target { key, screen });
+                hit.target = Some(Target { key, screen, kind });
             }
             None if hit.target.as_ref().is_some_and(|t| t.key == key) => hide(hit),
             None => {}
@@ -378,19 +376,39 @@ pub(crate) fn hover(key: String, screen: Rect, area: Option<Area>) {
     });
 }
 
-/// Screen `key` stopped drawing: its objects can't be seen, so they can't be held either.
-pub(crate) fn stopped(key: &str) {
+/// Cancels any active cat hold or hover on `key` (or every display when `None`).
+pub(crate) fn cancel_cat(key: Option<&str>) {
+    DESKTOP.lock().unwrap().desks.cancel_cat(key);
     HIT.with(|h| {
         let mut h = h.borrow_mut();
         let Some(hit) = h.as_mut() else { return };
-        let Some(target) = hit.target.clone().filter(|t| t.key == key) else {
+        if hit
+            .target
+            .as_ref()
+            .is_some_and(|t| t.kind == HitKind::Cat && key.is_none_or(|k| t.key.as_ref() == k))
+        {
+            hit.pressed = false;
+            hide(hit);
+        }
+    });
+}
+
+/// Screen `key` stopped drawing: its objects can't be seen, so they can't be held either.
+pub(crate) fn stopped(key: &str) {
+    cancel_cat(Some(key));
+    HIT.with(|h| {
+        let mut h = h.borrow_mut();
+        let Some(hit) = h.as_mut() else { return };
+        let Some(target) = hit.target.as_ref().filter(|t| t.key.as_ref() == key) else {
             return;
         };
         if hit.pressed {
             desk(
                 key,
                 [target.screen.width, target.screen.height],
-                |d, _, _, _| d.cancel_drag(CACurrentMediaTime()),
+                |d, _, _, _| {
+                    d.cancel_drag(CACurrentMediaTime());
+                },
             );
             hit.pressed = false;
         }
@@ -431,22 +449,32 @@ fn pointer(phase: Phase) {
         let now = CACurrentMediaTime();
         let mut toy = false;
         let mut check_undo = false;
-        desk(&target.key, [s.width, s.height], |d, _, _, _| match phase {
-            Phase::Down => {
-                hit.pressed = d.grab(local, now);
-                check_undo = hit.pressed && !d.dragging_tree();
-            }
-            Phase::Drag if hit.pressed => {
-                check_undo = !d.dragging_tree() && !d.moved_balls();
-                d.drag(local, now);
-            }
-            Phase::Up if hit.pressed => {
-                toy = d.moved_balls();
-                d.release(now);
-                hit.pressed = false;
-            }
-            _ => {}
-        });
+        desk(
+            &target.key,
+            [s.width, s.height],
+            |d, _, layer, _| match phase {
+                Phase::Down => {
+                    hit.pressed = d
+                        .hit_area(local, &[], None, layer, false)
+                        .is_some_and(|area| area.kind == target.kind)
+                        && d.grab(local, now);
+                    check_undo = hit.pressed && d.holding_ball();
+                }
+                Phase::Drag if hit.pressed => {
+                    check_undo = d.holding_ball() && !d.moved_balls();
+                    d.drag(local, now);
+                }
+                Phase::Up if hit.pressed => {
+                    toy = d.moved_balls();
+                    if d.holding_cat() {
+                        d.drag(local, now);
+                    }
+                    d.release(now);
+                    hit.pressed = false;
+                }
+                _ => {}
+            },
+        );
         if check_undo && DESKTOP.lock().unwrap().desks.discard_edited_removal() {
             crate::control::event_changed();
         }

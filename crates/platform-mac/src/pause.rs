@@ -180,6 +180,7 @@ impl Screen {
         let at_once = at_once || self.concealed.get();
         if !self.pausing.swap(true, Relaxed) {
             self.paused_at.set(since_start());
+            crate::hit::cancel_cat(Some(&self.key));
         } else if !at_once {
             return;
         }

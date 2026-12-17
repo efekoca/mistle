@@ -1,5 +1,5 @@
 //! A resident advances only on the selected screen's snow frames.
-use crate::{COL_W, COLS, DOCK, Snow, character::Sprite};
+use crate::{COL_W, COLS, DOCK, SLOTS, Snow, character::Sprite};
 use effects_core::{
     Rect,
     cat::{
@@ -11,8 +11,11 @@ use effects_core::{
 };
 
 pub mod atlas;
+mod bed;
+mod carry;
 mod play;
-use play::Bed;
+use bed::Bed;
+pub use bed::BedFrame;
 pub use play::Play;
 
 /// A display that may host the resident.
@@ -113,6 +116,7 @@ pub struct Drawing {
     player: art::Player,
     contact: play::Contact,
     held: Option<(State, Facing, bool)>,
+    parts: [Option<effects_core::objects::CatPart>; 3],
 }
 
 impl Drawing {
@@ -121,20 +125,30 @@ impl Drawing {
     }
 
     pub fn update(&mut self, frame: &Frame<'_>, y: f32) {
-        self.update_with(frame, y, None);
+        self.update_with(frame, [frame.x as f32, y], None, 0.);
     }
 
-    fn update_with(&mut self, frame: &Frame<'_>, y: f32, landing: Option<(u32, f32, [f32; 2])>) {
+    fn update_with(
+        &mut self,
+        frame: &Frame<'_>,
+        anchor: [f32; 2],
+        landing: Option<Landing>,
+        swing: f32,
+    ) {
         let u = &mut self.uniforms;
-        let slot = if frame.on_dock { DOCK as u32 } else { 0 };
-        u.anchor = [frame.x as f32, y];
-        u.slot = slot;
-        let (from_slot, land_t, from_dock) = landing.unwrap_or((slot, 1., [0.; 2]));
-        u.from_slot = from_slot;
-        u.land_t = land_t;
-        u.from_dock_x0 = from_dock[0];
-        u.from_dock_width = from_dock[1];
+        u.anchor = anchor;
+        u.slot = if matches!(frame.state, State::Carried | State::Dangle) {
+            SLOTS as u32
+        } else if frame.on_dock {
+            DOCK as u32
+        } else {
+            0
+        };
+        u.from_slot = landing.map_or(u.slot, |l| l.from_slot);
+        u.land_t = landing.map_or(1., |l| l.progress);
+        [u.from_dock_x0, u.from_dock_width] = landing.map_or([0.; 2], |l| l.from_dock);
         let held = (frame.stage == Stage::Hold
+            && swing == 0.
             && frame.beat.is_none()
             && !matches!(frame.state, State::Petted | State::Stand))
         .then_some((frame.state, frame.facing, frame.reduced));
@@ -148,9 +162,11 @@ impl Drawing {
             return;
         };
         self.contact = play::Contact::new(&pose, frame.state);
+        self.parts = carry::parts(&pose);
+        let rotate = carry::swing(&pose, swing);
         self.count = pose.parts().len();
         for (sprite, &part) in u.sprites.iter_mut().zip(pose.parts()) {
-            *sprite = Sprite::new(part, art::TEXTURE_TILES, [0.; 2], 1., [0.; 2], 0.);
+            *sprite = Sprite::new(rotate(part), art::TEXTURE_TILES, [0.; 2], 1., [0.; 2], 0.);
         }
         if frame.state == State::Shake && !frame.reduced {
             for part in art::puff(frame.facing, frame.local_ms as f32 - art::PUFF as f32, 1.) {
@@ -213,7 +229,8 @@ impl Passing {
 
 #[derive(Clone, Copy)]
 struct Landing {
-    from_y: f32,
+    from: [f32; 2],
+    duration: f32,
     from_slot: u32,
     from_dock: [f32; 2],
     progress: f32,
@@ -232,11 +249,12 @@ pub struct Cat {
     dock_span: [f32; 2],
     landing: Option<Landing>,
     state: State,
-    landing_ms: [f32; 2],
     hidden: bool,
     pub drawing: Drawing,
     bed: Bed,
-    playing: bool,
+    needs_bed: bool,
+    pendulum: carry::Pendulum,
+    petting: bool,
 }
 
 impl Cat {
@@ -245,14 +263,11 @@ impl Cat {
         let d = ledge(snow);
         let (left, span) = d.map_or((0., f64::from(width)), |d| (d.x, d.width));
         let x = left + timing.edge_margin + (span - 2. * timing.edge_margin) * 0.25;
-        let land = timing.clip(State::Land);
-        let landing_ms = [land.markers[0].0[0] as f32, land.duration[1] as f32];
         let mut drawing = Drawing::default();
         drawing.uniforms.anchor = [x as f32, d.map_or(height, |d| d.y as f32)];
         drawing.uniforms.slot = if d.is_some() { DOCK as u32 } else { 0 };
         drawing.uniforms.from_slot = drawing.uniforms.slot;
         Self {
-            landing_ms,
             schedule: CatSchedule::new(seed, x, timing),
             elapsed_ms: 0.,
             passing: Passing::default(),
@@ -262,7 +277,9 @@ impl Cat {
             state: State::Sit,
             hidden: false,
             bed: Bed::default(),
-            playing: false,
+            needs_bed: false,
+            pendulum: carry::Pendulum::default(),
+            petting: false,
             drawing,
         }
     }
@@ -282,6 +299,7 @@ impl Cat {
         Rect::new(x - reach, y - 52., 2. * reach, 52.)
     }
 
+    /// Samples an isolated clip for offscreen fixtures. Live scenes advance through Play.
     pub fn step(
         &mut self,
         snow: &Snow,
@@ -330,14 +348,24 @@ impl Cat {
         }
         events[n..n + signals.len()].copy_from_slice(signals);
         n += signals.len();
-        let prev_y = self.drawing.uniforms.anchor[1];
+        let from = self.drawing.uniforms.anchor;
         let prev_slot = self.drawing.uniforms.slot;
         let prev_dock = self.dock_span;
+        let clip = *self.schedule.timing().clip(State::Land);
         let frame = self.schedule.update(now, input, &events[..n]);
+        let mut pose = frame;
         let target_y = d.filter(|_| frame.on_dock).map_or(floor, |d| d.y) as f32;
+        let carried = matches!(frame.state, State::Carried | State::Dangle);
         if frame.state == State::Land {
-            let land = self.landing.get_or_insert(Landing {
-                from_y: prev_y,
+            let contact = clip.markers[0].0[0] as f32;
+            let land = self.landing.get_or_insert_with(|| Landing {
+                from,
+                duration: if prev_slot == SLOTS as u32 {
+                    let dy = (target_y - from[1]).max(0.);
+                    ((2. * dy / 2400.).sqrt() * 1000.).clamp(80., 280.)
+                } else {
+                    contact
+                },
                 from_slot: prev_slot,
                 from_dock: prev_dock,
                 progress: 0.,
@@ -345,28 +373,11 @@ impl Cat {
                 local_start: frame.local_ms as f32,
                 reduced: frame.reduced,
             });
-            // Re-anchor when Reduce Motion toggles mid-landing so progress never steps backward.
-            if land.reduced != frame.reduced {
-                land.curve_start = land.progress;
-                land.local_start = frame.local_ms as f32;
-                land.reduced = frame.reduced;
-            }
-            let span = self.landing_ms[frame.reduced as usize] - land.local_start;
-            let s = if span <= 0. {
-                1.
-            } else {
-                ((frame.local_ms as f32 - land.local_start) / span).clamp(0., 1.)
-            };
-            let ease = if frame.reduced {
-                s * s * (3. - 2. * s)
-            } else {
-                s * s
-            };
-            land.progress = (land.curve_start + (1. - land.curve_start) * ease).max(land.progress);
+            land.advance(&mut pose, contact, clip.duration);
         } else {
             self.landing = None;
         }
-        if let Some(d) = d.filter(|_| frame.on_dock) {
+        if let Some(d) = d.filter(|_| frame.on_dock && !carried) {
             self.dock_span = dock_surface(snow);
             if frame.state == State::Land || self.dock_y.is_none_or(|y| d.y < y) {
                 self.dock_y = Some(d.y);
@@ -374,21 +385,30 @@ impl Cat {
         } else {
             self.dock_y = None;
         }
-        let (y, blend) = if let Some(land) = self.landing {
-            (
-                land.from_y + (target_y - land.from_y) * land.progress,
-                Some((land.from_slot, land.progress, land.from_dock)),
-            )
+        let target = [frame.x as f32, target_y];
+        let anchor = if carried {
+            from
+        } else if let Some(land) = self.landing {
+            std::array::from_fn(|i| land.from[i] + (target[i] - land.from[i]) * land.progress)
         } else {
-            (target_y, None)
+            target
         };
         let reach = art::reach(frame.facing);
-        self.hidden = self.passing.visit
+        self.hidden = !carried
+            && self.passing.visit
             && visit
                 .greeting_span()
                 .is_some_and(|[a, b]| frame.x + reach > a && frame.x - reach < b);
         self.state = frame.state;
-        self.drawing.update_with(&frame, y, blend);
+        self.petting = frame.state == State::Petted
+            || (self.petting || signals.iter().any(|e| matches!(e, Event::Petted)))
+                && matches!(frame.beat, Some((effects_core::cat::Beat::SleepSigh, _)));
+        let swing = if frame.state == State::Dangle {
+            self.pendulum.angle_deg() as f32
+        } else {
+            0.
+        };
+        self.drawing.update_with(&pose, anchor, self.landing, swing);
         frame
     }
 }

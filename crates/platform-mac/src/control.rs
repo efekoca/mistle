@@ -770,6 +770,7 @@ fn show() {
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
     if CAT_ENABLED.swap(settings.cat_enabled(), Relaxed) && !settings.cat_enabled() {
+        crate::hit::cancel_cat(None);
         crate::render::remove_cat();
     }
     crate::hit::set_objects(

@@ -1,6 +1,10 @@
 use super::*;
 use effects_core::{CatCoat, Rect, cat::art::TEXTURE_SIZE};
-use effects_render::cat::Cat;
+use effects_core::{Window, objects::CatTarget, plow::Plow, visit::Visit};
+use effects_render::{
+    Snow,
+    cat::{BedFrame, Cat},
+};
 
 fn pixels(coat: CatCoat) -> &'static [u8] {
     match coat {
@@ -17,7 +21,7 @@ pub(super) struct Resident {
     atlas: Texture,
     pub(super) reader: Option<Commands>,
     bed: Buffer,
-    writer: Option<Commands>,
+    writer: Option<(Commands, BedFrame)>,
 }
 
 impl Scene {
@@ -31,6 +35,29 @@ impl Scene {
 
     pub(crate) fn cat_space(&self) -> Option<Rect> {
         self.cat.borrow().as_ref().map(|r| r.cat.space())
+    }
+
+    pub(crate) fn cat_hit_target(
+        &self,
+        snow: &Snow,
+        windows: &[Window],
+        visit: &Visit,
+        plow: &Plow,
+    ) -> Option<CatTarget> {
+        let resident = self.cat.borrow();
+        let cat = &resident.as_ref()?.cat;
+        if !cat.pointer_near(snow) {
+            return None;
+        }
+        cat.hit_target(snow, windows, visit, plow, self.stage.get())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn copying_cat_bed(&self) -> bool {
+        self.cat
+            .borrow()
+            .as_ref()
+            .is_some_and(|r| r.writer.is_some())
     }
 
     pub(crate) fn update_cat(
@@ -79,12 +106,14 @@ impl Scene {
         let Some(r) = resident.as_mut() else {
             return f(None);
         };
-        if let Some(writer) = &r.writer {
+        if let Some((writer, frame)) = &r.writer {
             match writer.status() {
                 MTLCommandBufferStatus::Completed => {
                     // The only GPU writer has finished. No new blit is queued until submit.
-                    r.cat
-                        .set_bed(unsafe { r.bed.contents().cast::<[[u32; COLS]; 2]>().as_ref() });
+                    r.cat.set_bed(
+                        unsafe { r.bed.contents().cast::<[[u32; COLS]; 2]>().as_ref() },
+                        *frame,
+                    );
                     r.writer = None;
                 }
                 MTLCommandBufferStatus::Error => r.writer = None,
@@ -94,7 +123,7 @@ impl Scene {
         f(Some(&mut r.cat))
     }
 
-    pub(super) fn copy_cat_bed(&self, commands: &Commands, bed: &Buffer) {
+    pub(super) fn copy_cat_bed(&self, commands: &Commands, bed: &Buffer, params: &Params) {
         let mut resident = self.cat.borrow_mut();
         let Some(r) = resident.as_mut() else { return };
         if r.writer.is_some() || !r.cat.wants_bed() {
@@ -116,7 +145,7 @@ impl Scene {
             }
         }
         blit.endEncoding();
-        r.writer = Some(commands.clone());
+        r.writer = Some((commands.clone(), params.into()));
     }
 
     pub(super) fn draw_cat(

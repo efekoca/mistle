@@ -394,7 +394,7 @@ impl Scene {
             return self.defer(init, params, copies);
         }
         if drew_cat {
-            self.copy_cat_bed(&commands, &self.heights[1 - current]);
+            self.copy_cat_bed(&commands, &self.heights[1 - current], params);
         }
         self.commit(&commands, current, params);
         if drew_cat {

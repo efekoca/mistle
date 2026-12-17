@@ -1,6 +1,5 @@
 use super::*;
 use effects_core::cat::Stage as Phase;
-use effects_render::cat::Play;
 
 fn throw(desk: &mut Desk, origin: f64, shot: &str) {
     let (dx, height, vx, vy) = match shot {
@@ -132,6 +131,8 @@ fn record() {
         "bat" => Some(State::Bat),
         "pounce-hug" => Some(State::Hug),
         "startled" => Some(State::Startled),
+        "pet" => Some(State::Petted),
+        "carry" => Some(State::Dangle),
         _ => None,
     };
     let mut desk = Desk::new(576., 324., &[]);
@@ -161,6 +162,8 @@ fn record() {
     let mut sat = false;
     let mut turned = false;
     let mut landed = false;
+    let mut lifted = false;
+    let mut head = [0.; 2];
     for i in 0..count {
         if dock.is_some() && i == 336 {
             stage.dock = None;
@@ -184,27 +187,41 @@ fn record() {
                     |_| {},
                 );
             }
-            stage.scene.with_cat(|resident| {
-                let cat = resident.unwrap();
-                if i == 60 {
-                    throw(&mut desk, f64::from(cat.drawing.uniforms.anchor[0]), &shot);
+            let now = i as f64 / 60.;
+            if matches!(expected, State::Petted | State::Dangle) {
+                stage.snow.set_pointer(now, [168., 292.]);
+                if i == 60 || expected == State::Petted && matches!(i, 78 | 96 | 252) {
+                    let target = stage.cat_target();
+                    head = target.parts()[0].center;
+                    desk.set_cat(Some(target));
+                    assert!(desk.grab(head, now));
+                    if expected == State::Petted {
+                        desk.release(now);
+                    }
                 }
-                stage.snow.step_objects_with_cat(
-                    &mut desk,
-                    ObjectLayer::Moving,
-                    &[],
-                    i as f64 / 60.,
-                    Some(0),
-                    Some(Play {
-                        cat,
-                        idle: None,
-                        visit: &stage.visit,
-                        plow: &Plow::default(),
-                    }),
-                );
-                seen |= cat.state() == expected
-                    && (expected != State::Hug || desk.grasp_id().is_some());
-            });
+                if expected == State::Dangle {
+                    if (61..=340).contains(&i) {
+                        let lift = ((i - 60) as f64 / 48.).min(1.);
+                        let lift = lift * lift * (3. - 2. * lift);
+                        let phase = ((i as f64 - 108.) / 168.).clamp(0., 1.);
+                        let dx = 72. * lift - 72. * (phase * 4. * std::f64::consts::PI).sin();
+                        desk.drag([head[0] + dx, head[1] - 86. * lift], now);
+                    }
+                    if i == 340 {
+                        desk.release(now);
+                    }
+                }
+            } else if i == 60 {
+                stage.scene.with_cat(|resident| {
+                    let x = resident.unwrap().drawing.uniforms.anchor[0];
+                    throw(&mut desk, f64::from(x), &shot);
+                });
+            }
+            let state = stage.step_cat(&mut desk, now);
+            seen |= state == expected && (expected != State::Hug || desk.grasp_id().is_some());
+            lifted |= state == State::Carried;
+            landed |= state == State::Land;
+            sat |= landed && state == State::Sit;
         } else {
             stage.scene.update_cat(
                 coat,
@@ -239,6 +256,9 @@ fn record() {
     out.flush().unwrap();
     if let Some(expected) = play {
         assert!(seen && desk.grasp_id().is_none(), "{expected:?}");
+        if expected == State::Dangle {
+            assert!(lifted && landed && sat && !desk.holding());
+        }
         if expected == State::Bat {
             assert!(desk.balls().next().unwrap().x > 216.);
         }

@@ -338,3 +338,132 @@ fn cat_uniforms_match_wgsl_layout() {
     ];
     assert_eq!(wgsl, rust);
 }
+
+fn snow_on(dock: Option<Rect>) -> Snow {
+    let mut s = snow();
+    s.set_dock(dock);
+    let _ = s.step(&[], &[]);
+    s
+}
+
+#[test]
+fn hit_target_occluded_by_window_dock_snow_hesper_plow_and_drag_fade() {
+    let mut snow = snow_on(None);
+    let mut visit = Visit::default();
+    let mut plow = Plow::default();
+    let mut cat = Cat::new(13, &snow, CatTiming::default());
+    let rows = |h| [[h * crate::FIXED as u32; COLS], [0; COLS]];
+    cat.set_bed(&rows(0), snow.params().into());
+
+    cat.step(&snow, IDLE, &visit, &plow);
+    let clear = cat
+        .hit_target(&snow, &[], &visit, &plow, None)
+        .expect("visible cat has target");
+    let head = clear.parts()[0].center;
+    assert!(clear.hit_rect(head).is_some());
+
+    // Window covering the cat blocks clicks.
+    let cover = Rect::new(head[0] - 40.0, head[1] - 40.0, 80.0, 80.0);
+    let win = [effects_core::Window {
+        id: 1,
+        frame: cover,
+        seen: 0.0,
+    }];
+    assert!(
+        cat.hit_target(&snow, &win, &visit, &plow, None)
+            .unwrap()
+            .hit_rect(head)
+            .is_none()
+    );
+
+    // Dock covering the cat blocks clicks.
+    let with_dock = snow_on(Some(cover));
+    cat.set_bed(&rows(0), with_dock.params().into());
+    assert!(
+        cat.hit_target(&with_dock, &[], &visit, &plow, None)
+            .unwrap()
+            .hit_rect(head)
+            .is_none()
+    );
+
+    // Deep snow covers the cat and masks clicks; moderate snow lifts the hit box up.
+    cat.set_bed(&rows(80), snow.params().into());
+    assert!(
+        cat.hit_target(&snow, &[], &visit, &plow, None)
+            .unwrap()
+            .hit_rect(head)
+            .is_none()
+    );
+    cat.set_bed(&rows(12), snow.params().into());
+    let lifted = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
+    assert!(lifted.parts()[0].center[1] < clear.parts()[0].center[1] - 5.0);
+
+    // Unreliable snow sample shrinks hit parts and trims the bottom 6 pt.
+    for _ in 0..3 {
+        snow.step(&[], &[]);
+    }
+    let cautious = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
+    assert!(cautious.parts()[0].axes[0] < clear.parts()[0].axes[0]);
+    assert!(
+        cautious
+            .hit_rect([clear.anchor[0], clear.anchor[1] - 2.0])
+            .is_none()
+    );
+
+    // Window-drag fade >= 1.0 over the cat blocks clicks.
+    cat.set_bed(&rows(0), snow.params().into());
+    snow.params.fade = 1.0;
+    snow.params.fade_rect = [
+        cover.x as f32,
+        cover.y as f32,
+        cover.width as f32,
+        cover.height as f32,
+    ];
+    assert!(
+        cat.hit_target(&snow, &[], &visit, &plow, None)
+            .unwrap()
+            .hit_rect(head)
+            .is_none()
+    );
+    snow.params.fade = 0.0;
+
+    // Passing Hesper masks the cat when their bounds overlap.
+    visit.start(SIZE, None, &[]);
+    let mut hesper_masked = false;
+    for _ in 0..400 {
+        visit.step(1.0 / 30.0, SIZE, None, false);
+        if let Some(b) = visit.bounds()
+            && b.contains(head)
+        {
+            assert!(
+                cat.hit_target(&snow, &[], &visit, &plow, None)
+                    .unwrap()
+                    .hit_rect(head)
+                    .is_none()
+            );
+            hesper_masked = true;
+            break;
+        }
+    }
+    assert!(hesper_masked, "Hesper should pass over the cat");
+
+    // Passing snowplow masks the cat when their bounds overlap.
+    plow.start(SIZE, None);
+    let mut plow_masked = false;
+    for _ in 0..300 {
+        plow.step(1.0 / 30.0, SIZE, None, false, false);
+        if let Some(b) = plow.bounds()
+            && b.contains(head)
+        {
+            assert!(
+                cat.hit_target(&snow, &[], &Visit::default(), &plow, None)
+                    .unwrap()
+                    .hit_rect(head)
+                    .is_none()
+            );
+            plow_masked = true;
+            break;
+        }
+    }
+    assert!(plow_masked, "snowplow should pass over the cat");
+}

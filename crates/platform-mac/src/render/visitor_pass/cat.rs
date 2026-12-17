@@ -397,3 +397,97 @@ fn secondary_auto_hide_dock_does_not_move_or_recreate_the_cat() {
     assert!(!screens[0].scene.has_cat() && screens[1].scene.has_cat());
     assert!(screens[1].scene.cat_space().unwrap().y > on_dock_y);
 }
+
+impl Stage {
+    fn step_cat(&mut self, desk: &mut Desk, now: f64) -> State {
+        self.scene.with_cat(|resident| {
+            let cat = resident.unwrap();
+            self.snow.step_objects_with_cat(
+                desk,
+                ObjectLayer::Moving,
+                &[],
+                now,
+                Some(0),
+                Some(effects_render::cat::Play {
+                    cat,
+                    idle: None,
+                    visit: &self.visit,
+                    plow: &Plow::default(),
+                }),
+            );
+            cat.state()
+        })
+    }
+
+    fn cat_target(&self) -> effects_core::objects::CatTarget {
+        self.scene
+            .cat_hit_target(&self.snow, &[], &self.visit, &Plow::default())
+            .unwrap()
+    }
+}
+
+#[test]
+fn cat_hit_target_matches_drawn_pixels_and_respects_snow_readback() {
+    use effects_core::objects::HitKind;
+
+    let mut stage = Stage::new([256, 144], 1, 30, None);
+    let mut desk = Desk::new(256., 144., &[]);
+    sit(&stage, CatCoat::Ginger);
+    stage.step_cat(&mut desk, 0.);
+    stage.draw(&[]);
+    assert!(!stage.scene.copying_cat_bed());
+    stage.snow.set_pointer(0.1, [88., 112.]);
+    stage.step_cat(&mut desk, 0.1);
+    stage.draw(&[]);
+    assert!(stage.scene.copying_cat_bed());
+    let rgba = stage.target.front_pixels().1;
+    let bare = stage.top();
+    stage.step_cat(&mut desk, 0.2);
+    assert!(!stage.scene.copying_cat_bed());
+    let target = stage.cat_target();
+    assert!(!target.parts().is_empty());
+    desk.set_cat(Some(target));
+    for part in target.parts() {
+        let px = part.center[0].round() as usize;
+        let py = part.center[1].round() as usize;
+        let alpha = rgba[(py * 256 + px) * 4 + 3];
+        assert!(alpha > 128, "part at ({px}, {py}) has alpha {alpha}");
+        let area = desk
+            .hit_area(part.center, &[], None, ObjectLayer::Behind, false)
+            .unwrap();
+        assert_eq!(area.kind, HitKind::Cat);
+    }
+
+    let seed = stage.pile([18 * 256; COLS]);
+    stage.draw(&[seed]);
+    assert!(stage.scene.copying_cat_bed());
+    stage.step_cat(&mut desk, 0.3);
+    let lifted = stage.cat_target();
+    let rise = target.parts()[0].center[1] - lifted.parts()[0].center[1];
+    assert!(rise > 5. && (rise - (bare - stage.top()) as f64).abs() < 1.);
+    assert!(lifted.hit_rect([lifted.anchor[0], 143.]).is_none());
+
+    let head = lifted.parts()[0].center;
+    desk.set_cat(Some(lifted));
+    assert!(desk.grab(head, 0.3));
+    desk.drag(
+        [
+            head[0] + 128. - lifted.anchor[0],
+            head[1] + 72. - lifted.anchor[1],
+        ],
+        0.4,
+    );
+    assert_eq!(stage.step_cat(&mut desk, 0.4), State::Carried);
+    stage.draw(&[]);
+    assert!(stage.scene.copying_cat_bed());
+    assert!(
+        stage.top().abs_diff(bare - 72) <= 1,
+        "carried top {}",
+        stage.top()
+    );
+    desk.release(0.5);
+    assert_eq!(stage.step_cat(&mut desk, 0.5), State::Land);
+    let carried = stage.top();
+    stage.draw(&[]);
+    assert!(stage.top().abs_diff(carried) <= 1, "lift starts at zero");
+}

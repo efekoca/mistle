@@ -81,7 +81,7 @@ impl Snow {
         };
         self.collect(desk, visible, now, scooped);
         let changed = match play {
-            Some(play) => play.step(self, desk, windows, visible),
+            Some(play) => play.step(self, desk, windows, visible, now),
             None => desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
         };
         self.set_desktop(desk, layer);

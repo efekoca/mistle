@@ -98,6 +98,21 @@ impl Plow {
         self.trip.as_ref().map(|t| t.lane.dock)
     }
 
+    /// Screen-space bounding box of the visible plow vehicle, if it is on screen.
+    pub fn bounds(&self) -> Option<Rect> {
+        let trip = self.trip.as_ref()?;
+        let tip = trip.lane.left + trip.travelled;
+        let rear = tip - TIP - REAR;
+        let right = trip.exit_right.unwrap_or(trip.lane.right);
+        if tip <= trip.lane.left || rear >= right {
+            return None;
+        }
+        let x0 = rear.max(trip.lane.left);
+        let x1 = (tip + f64::from(BLADE_RUNOUT)).min(trip.lane.right);
+        let height = 90.0;
+        (x1 > x0).then(|| Rect::new(x0, trip.lane.y - height, x1 - x0, height))
+    }
+
     pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
         self.begin(Lane::new(size, dock), false);
     }

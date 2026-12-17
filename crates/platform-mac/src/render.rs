@@ -97,7 +97,7 @@ pub(crate) struct ScreenRender {
     pub visit: RefCell<Visit>,
     /// This screen's place in `NSScreen::screens`; it changes when the screens do.
     pub screen: Cell<usize>,
-    pub key: String,
+    pub key: Arc<str>,
     /// The hit region under the pointer as last told to the main thread, and when.
     pub hover: Cell<Option<(Area, f64)>>,
     /// Index into `DENSITIES` that `snow` uses.
@@ -259,19 +259,23 @@ impl Ticker {
             } else {
                 snow.hide_pointer();
             }
-            let (under, tree, base, tree_scale) =
+            let (tree, base, tree_scale) =
                 crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
                     let changed = s.scene.with_cat(|resident| {
                         let visit = s.visit.borrow();
                         let plow = s.plow.borrow();
-                        let play = resident
-                            .filter(|_| cat_enabled && !s.pausing.load(Relaxed))
-                            .map(|cat| cat::Play {
+                        let play = resident.and_then(|cat| {
+                            if !cat_enabled || s.pausing.load(Relaxed) {
+                                cat.freeze(desk);
+                                return None;
+                            }
+                            Some(cat::Play {
                                 cat,
                                 idle,
                                 visit: &visit,
                                 plow: &plow,
-                            });
+                            })
+                        });
                         snow.step_objects_with_cat(
                             desk,
                             layer,
@@ -296,17 +300,12 @@ impl Ticker {
                         });
                     }
                     s.scene.set_snowmen(desk.snowman_heads(), style);
-                    let under = pointer.and_then(|at| object_area(desk, at, windows, dock, layer));
-                    (under, tree, desk.tree_base(), desk.tree_scale())
+                    (tree, desk.tree_base(), desk.tree_scale())
                 });
             s.scene
                 .set_tree(tree, base, tree_scale, now, reduce || scale < 1.0);
             snow.track(trail.make_contiguous());
             snow.step(windows, held);
-            let under = under.filter(|area| {
-                area.front || !pointer.is_some_and(|at| faded_at(snow.params(), at))
-            });
-            tell_hover(s, under, frame, now);
             let copies = Ledger::copies(&incoming, &snow);
             if !s
                 .scene
@@ -314,6 +313,19 @@ impl Ticker {
             {
                 return false;
             }
+            let cat_target = if cat_enabled && !s.pausing.load(Relaxed) {
+                s.scene
+                    .cat_hit_target(&snow, windows, &s.visit.borrow(), &s.plow.borrow())
+            } else {
+                None
+            };
+            let under = crate::hit::desk(&s.key, size, |desk, _, layer, _| {
+                desk.set_cat(cat_target);
+                pointer.and_then(|at| {
+                    desk.hit_area(at, windows, dock, layer, faded_at(snow.params(), at))
+                })
+            });
+            tell_hover(s, under, frame, now);
             if shared {
                 let now = CACurrentMediaTime();
                 LEDGER.with(|l| l.borrow_mut().after(screen, &snow, s.scene.piles(), now));
@@ -376,51 +388,18 @@ fn faded_at(p: &effects_render::Params, [x, y]: [f64; 2]) -> bool {
     p.fade >= 1. && (left..=left + w).contains(&(x as f32)) && (top..=top + h).contains(&(y as f32))
 }
 
-fn object_area(
-    desk: &Desk,
-    at: [f64; 2],
-    windows: &[Window],
-    dock: Option<Rect>,
-    layer: ObjectLayer,
-) -> Option<Area> {
-    let front = layer == ObjectLayer::Front;
-    if desk.holding() || dock.is_some_and(|r| r.contains(at)) {
-        return None;
-    }
-    // Keep this in front-to-back order, the reverse of the drawing pass.
-    let rect = if let Some(b) = desk.ball_at(at) {
-        let [rx, ry] = b.axes();
-        let y = b.center_y();
-        let (w, h) = if front {
-            // Inscribe the hit panel in the ellipse with room for the uneven rim.
-            let (rx, ry) = (rx * 0.955, ry * 0.955);
-            let dx = (at[0] - b.x) / rx;
-            let dy = (at[1] - y) / ry;
-            let spare = (1. - dx * dx - dy * dy) * 0.5;
-            if spare <= 0. {
-                return None;
-            }
-            (rx * (dx * dx + spare).sqrt(), ry * (dy * dy + spare).sqrt())
-        } else {
-            (rx + 2., ry + 2.)
-        };
-        Rect::new(b.x - w, y - h, 2. * w, 2. * h)
-    } else {
-        desk.tree_hit(at)?
-    };
-    if !front && windows.iter().any(|w| w.frame.contains(at)) {
-        return None;
-    }
-    Some(Area { rect, front })
-}
-
 fn tell_hover(s: &ScreenRender, area: Option<Area>, screen: Rect, now: f64) {
     if hover_due(s.hover.get(), area, now) {
         s.hover.set(area.map(|b| (b, now)));
         let key = s.key.clone();
         let paused = s.paused.clone();
+        let pausing = s.pausing.clone();
         DispatchQueue::main().exec_async(move || {
             if !paused.load(Relaxed) {
+                let area = area.filter(|a| {
+                    a.kind != crate::hit::HitKind::Cat
+                        || !pausing.load(Relaxed) && crate::control::cat_settings().0
+                });
                 crate::hit::hover(key, screen, area);
             }
         });
@@ -723,7 +702,7 @@ fn try_start_event<'a>(
                     continue;
                 };
                 let arrival = surprise.map_or(Arrival::Invited, |offer| Arrival::Surprise {
-                    preferred: offer.preferred.as_ref() == Some(&s.key),
+                    preferred: offer.preferred.as_deref() == Some(&s.key),
                 });
                 let plan = crate::hit::desk(&s.key, size, |desk, _, layer, _| {
                     let plan = Plan::new(size, dock, &windows, Some((desk, layer)), arrival)?;
@@ -862,7 +841,7 @@ fn snowball_action(
             let s = links
                 .iter()
                 .map(|(_, t)| t.ivars())
-                .find(|s| s.key == key)
+                .find(|s| s.key.as_ref() == key)
                 .ok_or("Try again on a connected display.")?;
             if s.paused.load(Relaxed) {
                 return Err("Wait for snow to resume on this display, then try again.");
@@ -1005,6 +984,7 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use effects_core::objects::HitKind;
 
     fn hit_region(
         desk: &Desk,
@@ -1012,7 +992,8 @@ mod tests {
         windows: &[Window],
         dock: Option<Rect>,
     ) -> Option<Rect> {
-        object_area(desk, at, windows, dock, ObjectLayer::default()).map(|a| a.rect)
+        desk.hit_area(at, windows, dock, ObjectLayer::default(), false)
+            .map(|a| a.rect)
     }
 
     #[test]
@@ -1030,9 +1011,15 @@ mod tests {
         let [x, y] = desk.tree_base().unwrap();
         let trunk = [x, y - 9.];
         for layer in [ObjectLayer::Behind, ObjectLayer::Moving, ObjectLayer::Front] {
-            let area = object_area(&desk, trunk, &windows, None, layer);
-            assert_eq!(area.is_some_and(|a| a.front), layer == ObjectLayer::Front);
-            assert!(object_area(&desk, trunk, &[], Some(cover), layer).is_none());
+            let area = desk.hit_area(trunk, &windows, None, layer, false);
+            assert_eq!(
+                area.is_some_and(|a| a.kind == HitKind::Object { front: true }),
+                layer == ObjectLayer::Front
+            );
+            assert!(
+                desk.hit_area(trunk, &[], Some(cover), layer, false)
+                    .is_none()
+            );
             assert!(desk.grab(trunk, 0.));
             snow.set_desktop(&mut desk, layer);
             assert_eq!(
@@ -1054,12 +1041,21 @@ mod tests {
         let ball = desk.balls().next().unwrap();
         for at in [[400., 492.], [407., 490.], [399., 485.]] {
             assert!(hit_region(&desk, at, &windows, None).is_none());
-            let area = object_area(&desk, at, &windows, None, ObjectLayer::Front).unwrap();
-            assert!(area.front && area.rect.contains(at));
+            let area = desk
+                .hit_area(at, &windows, None, ObjectLayer::Front, false)
+                .unwrap();
+            assert_eq!(area.kind, HitKind::Object { front: true });
+            assert!(area.rect.contains(at));
             assert!(area.rect.width.hypot(area.rect.height) <= 2. * ball.r + 1e-8);
-            assert!(object_area(&desk, at, &[], Some(cover), ObjectLayer::Front).is_none());
+            assert!(
+                desk.hit_area(at, &[], Some(cover), ObjectLayer::Front, false)
+                    .is_none()
+            );
         }
-        assert!(object_area(&desk, [406., 498.], &windows, None, ObjectLayer::Front).is_none());
+        assert!(
+            desk.hit_area([406., 498.], &windows, None, ObjectLayer::Front, false)
+                .is_none()
+        );
     }
 
     #[test]
@@ -1144,16 +1140,24 @@ mod tests {
     fn hover_is_told_on_change_and_every_second_while_on_a_ball() {
         let ball = Area {
             rect: Rect::new(10.0, 10.0, 20.0, 20.0),
-            front: false,
+            kind: HitKind::Object { front: false },
         };
         let moved = Area {
             rect: Rect::new(11.0, 10.0, 20.0, 20.0),
-            front: false,
+            kind: HitKind::Object { front: false },
         };
         assert!(hover_due(
             Some((ball, 5.0)),
             Some(Area {
-                front: true,
+                kind: HitKind::Object { front: true },
+                ..ball
+            }),
+            5.1
+        ));
+        assert!(hover_due(
+            Some((ball, 5.0)),
+            Some(Area {
+                kind: HitKind::Cat,
                 ..ball
             }),
             5.1

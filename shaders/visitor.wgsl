@@ -147,6 +147,9 @@ fn cat_sole_height(slot: u32, x: f32) -> f32 {
 }
 
 fn cat_lift(slot: u32) -> f32 {
+    if slot >= SLOTS {
+        return 0.0;
+    }
     var height = 0.0;
     for (var j = 0u; j < 4u; j++) {
         if cat.weights[j] > 0.0 {

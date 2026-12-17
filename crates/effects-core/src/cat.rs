@@ -104,6 +104,7 @@ pub struct Ball {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
+    Pressed,
     Petted,
     PickedUp,
     Dropped {
@@ -452,7 +453,7 @@ impl CatSchedule {
     fn enter(&mut self, state: State) {
         let clip = *self.timing.clip(state);
         debug_assert!(
-            clip.from.contains(&self.state),
+            clip.from.contains(&self.state) || state == Petted && GROUNDED.contains(&self.state),
             "{:?} -> {state:?}",
             self.state
         );

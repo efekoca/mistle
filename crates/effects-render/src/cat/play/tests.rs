@@ -72,7 +72,7 @@ impl Game {
             &mut self.desk,
             ObjectLayer::Moving,
             &[],
-            0.,
+            self.cat.elapsed_ms / 1000.,
             Some(0),
             Some(Play {
                 cat: &mut self.cat,
@@ -310,7 +310,7 @@ fn left_paws_and_spine_use_the_same_snow_columns_as_the_pose() {
     }
     assert!(load > 0.);
     let start = ((u.anchor[0] + 20.) / COL_W) as usize;
-    bed.0[0][start..].fill(16 * crate::FIXED as u32);
+    bed.rows[0][start..].fill(16 * crate::FIXED as u32);
     drawing.ground(&bed, &g.snow);
     let lift = 16. * 0.7 * load;
     assert!(
@@ -323,4 +323,318 @@ fn left_paws_and_spine_use_the_same_snow_columns_as_the_pose() {
         assert!((u - f.x - f64::from(x)).abs() < 0.001);
         assert!((v - f64::from(324. + y - lift)).abs() < 0.001);
     }
+}
+
+impl Game {
+    fn press(&mut self) -> [f64; 2] {
+        let target = self
+            .cat
+            .hit_target(&self.snow, &[], &Visit::default(), &Plow::default(), None)
+            .unwrap();
+        let head = target.parts()[0].center;
+        self.desk.set_cat(Some(target));
+        assert!(self.desk.grab(head, self.cat.elapsed_ms / 1000.));
+        assert!(self.desk.holding_cat());
+        [head[0] - target.anchor[0], head[1] - target.anchor[1]]
+    }
+
+    fn drag(&mut self, offset: [f64; 2], x: f64, y: f64) {
+        self.desk
+            .drag([x + offset[0], y + offset[1]], self.cat.elapsed_ms / 1000.);
+    }
+
+    fn settle(&mut self) {
+        assert_eq!(self.cat.state, State::Land);
+        assert_eq!(self.cat.drawing.uniforms.from_slot, crate::SLOTS as u32);
+        for _ in 0..40 {
+            if self.step() == State::Sit {
+                return;
+            }
+        }
+        panic!("never settled");
+    }
+}
+
+#[test]
+fn petting_awake_and_asleep_cat() {
+    let mut awake = Game::new(
+        30,
+        CatTiming {
+            loaf_percent: 0,
+            ..CatTiming::default()
+        },
+    );
+    awake.step();
+    awake.press();
+    awake.desk.release(0.1);
+    assert_eq!(awake.step(), State::Petted);
+    for _ in 0..80 {
+        awake.step();
+    }
+    assert_eq!(awake.cat.state, State::Sit);
+
+    let mut sleepy = Game::new(
+        30,
+        CatTiming {
+            sit_to_loaf: [1; 2],
+            loaf_to_lie_down: [1; 2],
+            sleep_to_wake: [60_000; 2],
+            rise_percent: 0,
+            stroll_percent: 0,
+            ..CatTiming::default()
+        },
+    );
+    for _ in 0..200 {
+        if sleepy.step() == State::Sleep {
+            break;
+        }
+    }
+    assert_eq!(sleepy.cat.state, State::Sleep);
+    sleepy.press();
+    sleepy.desk.release(2.);
+    assert_eq!(sleepy.step(), State::Sleep);
+    assert!(sleepy.cat.petting, "sleep-sigh");
+}
+
+#[test]
+fn carry_pendulum_swing_reduce_motion_and_damping() {
+    for reduced in [false, true] {
+        let mut g = Game::new(30, CatTiming::default());
+        g.snow.set_reduce_motion(reduced);
+        g.step();
+        let offset = g.press();
+        let mut peak = 0_f64;
+        for i in 0..30 {
+            g.drag(offset, 110. + 40. * i as f64, 90.);
+            let state = g.step();
+            if i == 0 {
+                assert_eq!(state, State::Carried);
+                assert_eq!(g.cat.drawing.uniforms.slot, crate::SLOTS as u32);
+            }
+            if state == State::Dangle {
+                peak = peak.max(g.cat.pendulum.angle_deg().abs());
+            }
+        }
+        let limit = if reduced { 4. } else { 12. };
+        assert!(peak > limit * 0.5 && peak <= limit);
+        for _ in 0..120 {
+            g.step();
+            if reduced {
+                assert!(g.cat.pendulum.angle_deg() >= -0.02);
+            }
+        }
+        assert!(g.cat.pendulum.angle_deg().abs() < 0.05);
+    }
+}
+
+#[test]
+fn early_release_during_carried_and_same_frame_drop() {
+    for instant in [false, true] {
+        let mut g = Game::new(30, CatTiming::default());
+        g.step();
+        let offset = g.press();
+        g.drag(offset, 130., 90.);
+        if !instant {
+            assert_eq!(g.step(), State::Carried);
+        }
+        g.desk.release(0.1);
+        assert_eq!(g.step(), State::Land);
+        assert_eq!(g.cat.drawing.uniforms.anchor, [130., 90.]);
+        assert_eq!(g.cat.landing.unwrap().duration, 280.);
+        g.settle();
+        assert_eq!(g.cat.drawing.uniforms.slot, 0);
+    }
+}
+
+#[test]
+fn drop_lands_on_hostable_dock_or_floor_and_clamps_off_screen() {
+    for (x, base, slot) in [(144., [188., 260.], DOCK), (-200., [48., 324.], 0)] {
+        let mut g = Game::new(30, CatTiming::default());
+        g.snow.set_dock(Some(Rect::new(140., 260., 160., 64.)));
+        g.step();
+        let offset = g.press();
+        g.drag(offset, x, 60.);
+        assert_eq!(g.step(), State::Carried);
+        assert!(g.cat.drawing.uniforms.anchor[0] >= 48.);
+        g.desk.release(0.1);
+        g.step();
+        g.settle();
+        assert_eq!(g.cat.drawing.uniforms.slot, slot as u32);
+        assert_eq!(g.cat.drawing.uniforms.anchor, base);
+    }
+}
+
+#[test]
+fn cancel_carry_drops_to_nearest_support() {
+    let mut g = Game::new(30, CatTiming::default());
+    g.snow.set_dock(Some(Rect::new(48., 260., 160., 64.)));
+    g.step();
+    let offset = g.press();
+    g.drag(offset, 130., 200.);
+    assert_eq!(g.step(), State::Carried);
+    assert!(g.desk.cancel_cat());
+    assert!(!g.desk.holding());
+    g.step();
+    assert!((g.cat.landing.unwrap().duration - 223.607).abs() < 0.01);
+    g.settle();
+    assert_eq!(g.cat.drawing.uniforms.slot, DOCK as u32);
+    assert_eq!(g.cat.drawing.uniforms.anchor, [130., 260.]);
+}
+
+#[test]
+fn left_and_right_hits_follow_the_pose_and_swing_about_its_own_grip() {
+    for facing in [Facing::Left, Facing::Right] {
+        let mut g = Game::new(30, CatTiming::default());
+        g.face(facing);
+        g.step();
+        let offset = g.press();
+        assert!(offset[0] * facing.sign() > 0., "{facing:?} {offset:?}");
+        for i in 0..56 {
+            g.drag(offset, 120. + 6. * i as f64, 96.);
+            g.step();
+        }
+        assert_eq!(g.cat.state, State::Dangle);
+        assert_eq!(g.cat.drawing.uniforms.anchor, [450., 96.]);
+        let angle = g.cat.pendulum.angle_deg() as f32;
+        assert!(angle > 1.);
+        let time = g.cat.elapsed_ms as u64;
+        let frame = g.cat.schedule.update(
+            time,
+            Input {
+                idle: None,
+                reduced: false,
+                surface: Surface {
+                    floor: [0., 576.],
+                    dock: None,
+                    turn_margin: art::REACH,
+                },
+            },
+            &[],
+        );
+        assert_eq!(frame.facing, facing);
+        let pose = art::sample(&frame, 0.).unwrap();
+        let grip = pose.sockets("carry").next().unwrap();
+        let rotate = carry::swing(&pose, angle);
+        let mut probe = pose.parts()[0];
+        probe.origin = grip;
+        assert_eq!(rotate(probe).origin, grip);
+        let chest = *pose.part("chest").unwrap();
+        assert_ne!(rotate(chest).rotation, chest.rotation);
+    }
+}
+
+#[test]
+fn pet_press_and_carry_release_a_hug_and_block_play_and_impacts() {
+    for (fps, facing) in cases() {
+        for gesture in 0..3 {
+            let mut g = Game::hug(fps, facing);
+            g.throw(55. * facing.sign(), 10., -1400. * facing.sign(), 0.);
+            let offset = g.press();
+            match gesture {
+                0 => g.desk.release(2.),
+                1 => g.drag(offset, 240., 140.),
+                _ => {}
+            }
+            for _ in 0..fps / 2 {
+                let state = g.step();
+                assert!(
+                    match gesture {
+                        0 => state == State::Petted,
+                        1 => matches!(state, State::Carried | State::Dangle),
+                        _ => state == State::Sit,
+                    },
+                    "{fps} {facing:?} {gesture} {state:?}"
+                );
+                assert!(g.cat.schedule.target().is_none());
+                assert!(g.cat.schedule.impact().is_none());
+                assert!(g.desk.grasp_id().is_none());
+                assert!(g.cat.drawing.ball_layer().is_none());
+                assert_eq!(g.desk.count(), 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn bed_is_only_requested_for_play_hover_holds_and_landing() {
+    let mut g = Game::new(30, CatTiming::default());
+    g.step();
+    assert!(!g.cat.wants_bed());
+    g.snow.set_pointer(0., [500., 90.]);
+    g.step();
+    assert!(!g.cat.wants_bed());
+    let [x, y] = g.cat.drawing.uniforms.anchor.map(f64::from);
+    g.snow.set_pointer(0.1, [x, y - 35.]);
+    g.step();
+    assert!(g.cat.wants_bed());
+    let offset = g.press();
+    g.step();
+    assert!(g.cat.wants_bed());
+    g.drag(offset, 160., 130.);
+    g.step();
+    assert!(g.cat.wants_bed());
+    g.desk.release(0.3);
+    g.step();
+    assert!(g.cat.wants_bed());
+    g.settle();
+    assert!(!g.cat.wants_bed());
+    g.throw(42., 8., -150., 0.);
+    g.step();
+    assert!(g.cat.wants_bed());
+    for _ in 0..120 {
+        g.step();
+    }
+    assert!(!g.cat.wants_bed(), "settled balls");
+}
+
+#[test]
+fn cancelled_drag_lands_on_resume_but_does_not_move_a_new_resident() {
+    for replace in [false, true] {
+        let mut g = Game::new(30, CatTiming::default());
+        g.step();
+        let original = g.cat.drawing.uniforms.anchor;
+        let offset = g.press();
+        g.drag(offset, 350., 120.);
+        assert_eq!(g.step(), State::Carried);
+        assert!(g.desk.cancel_cat());
+        let now = g.cat.elapsed_ms;
+        g.cat.freeze(&mut g.desk);
+        assert_eq!(g.cat.elapsed_ms, now);
+        assert!(!g.cat.wants_bed());
+        if replace {
+            g.cat = Cat::new(17, &g.snow, CatTiming::default());
+            assert_eq!(g.step(), State::Sit);
+            assert_eq!(g.cat.drawing.uniforms.anchor, original);
+        } else {
+            assert_eq!(g.step(), State::Land);
+            g.settle();
+            assert_eq!(g.cat.drawing.uniforms.anchor, [350., 324.]);
+        }
+        assert!(g.desk.take_cat_command().is_none());
+    }
+}
+
+#[test]
+fn snow_lift_is_shared_by_hits_contacts_and_the_blend_from_air() {
+    let mut g = Game::new(30, CatTiming::default());
+    g.face(Facing::Left);
+    g.step();
+    let rows = [[18 * crate::FIXED as u32; COLS], [0; COLS]];
+    g.cat.set_bed(&rows, g.snow.params().into());
+    g.cat.drawing.ground(&g.cat.bed, &g.snow);
+    let target = g
+        .cat
+        .hit_target(&g.snow, &[], &Visit::default(), &Plow::default(), None)
+        .unwrap();
+    assert_eq!(target.anchor, g.cat.drawing.world([0.; 2]));
+    let lift = g.cat.drawing.contact.lift;
+    assert!((lift - 12.6).abs() < 0.01);
+    let u = &mut g.cat.drawing.uniforms;
+    u.from_slot = crate::SLOTS as u32;
+    for t in [0., 0.25, 0.5, 1.] {
+        u.land_t = t;
+        assert_eq!(g.cat.bed.cat_lift(u, &g.snow), t * lift);
+    }
+    u.slot = u.from_slot;
+    assert_eq!(g.cat.bed.cat_lift(u, &g.snow), 0.);
 }

@@ -104,6 +104,10 @@ impl CatBody<'_> {
 }
 
 impl Desk {
+    pub fn has_flights(&self) -> bool {
+        self.objects.iter().any(|o| o.flight.is_some())
+    }
+
     pub fn grasp_id(&self) -> Option<u64> {
         self.grasp.map(|g| g.id)
     }

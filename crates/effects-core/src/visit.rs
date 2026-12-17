@@ -401,6 +401,19 @@ impl Visit {
         self.0.as_ref().map(|t| t.lane.dock)
     }
 
+    /// Screen-space bounding box of Hesper while visible on the lane.
+    pub fn bounds(&self) -> Option<Rect> {
+        let trip = self.0.as_ref()?;
+        if trip.departure.is_some() {
+            return None;
+        }
+        let x = trip.stop + trip.distance;
+        let x0 = (x - BACK).max(trip.lane.left);
+        let x1 = (x + FRONT).min(trip.lane.right);
+        let height = HEIGHT + if trip.lane.dock { 12. } else { 22. };
+        (x1 > x0).then(|| Rect::new(x0, trip.lane.ground - height, x1 - x0, height))
+    }
+
     pub fn lantern_raised(&self) -> bool {
         self.0
             .as_ref()

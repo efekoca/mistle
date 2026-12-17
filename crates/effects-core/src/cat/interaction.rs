@@ -56,6 +56,7 @@ impl CatSchedule {
         let mut near = None;
         for &event in events {
             match event {
+                Event::Pressed => self.cancel_play(),
                 Event::PickedUp => pickup = true,
                 Event::Dropped { x } => drop = Some(x),
                 Event::SupportLowered => lowered = true,
@@ -113,24 +114,21 @@ impl CatSchedule {
     }
 
     fn pet(&mut self) {
-        if self.timing.clip(Petted).from.contains(&self.state) {
-            self.ball = None;
-            self.enter(Petted);
-        } else if self.state == Petted && self.stage != Stage::Exit {
+        if self.state == Petted && self.stage != Stage::Exit {
             self.pet_until = self.now + self.timing.pet_sway;
             if self.stage == Stage::Hold {
                 self.clock.duration = self.clock.elapsed as Ms + self.timing.pet_sway;
             }
         } else if matches!(self.state, Sleep | LieDown) {
-            if self.state == LieDown && self.clock.until(self.clock.duration) == 0 {
+            if self.state == LieDown {
                 self.enter(Sleep);
             }
-            if self.state == Sleep {
-                self.beats.request(Beat::SleepSigh, self.now);
-                let sigh =
-                    self.timing.beats[Beat::SleepSigh as usize].duration[self.reduced as usize];
-                self.clock.duration = self.clock.duration.max(self.clock.elapsed as Ms + sigh);
-            }
+            self.beats.request(Beat::SleepSigh, self.now);
+            let sigh = self.timing.beats[Beat::SleepSigh as usize].duration[self.reduced as usize];
+            self.clock.duration = self.clock.duration.max(self.clock.elapsed as Ms + sigh);
+        } else if GROUNDED.contains(&self.state) {
+            self.enter(Petted);
+            self.ball = None;
         }
     }
 
@@ -139,8 +137,14 @@ impl CatSchedule {
             self.enter(Dangle);
         }
         if self.state == Dangle {
+            let x = if x.is_finite() { x } else { self.x };
             self.x = surface.anchor(x, self.timing.edge_margin);
             (self.span, self.dock) = surface.span(self.x, self.timing.edge_margin);
+            let [a, b] = self.span;
+            let margin = self.timing.edge_margin;
+            if b - a >= 2. * margin {
+                self.x = self.x.clamp(a + margin, b - margin);
+            }
             self.enter(Land);
         }
     }

@@ -15,63 +15,6 @@ pub struct Play<'a> {
     pub plow: &'a Plow,
 }
 
-/// Last completed floor and Dock rows, in the same fixed-point units as the shader.
-pub(super) struct Bed([[u32; COLS]; 2]);
-
-impl Default for Bed {
-    fn default() -> Self {
-        Self([[0; COLS]; 2])
-    }
-}
-
-impl Bed {
-    fn lift(&self, u: &Uniforms, snow: &Snow, slot: u32) -> f32 {
-        let dock = slot == DOCK as u32;
-        let [x0, width] = if dock {
-            if snow.dock().is_some() {
-                dock_surface(snow)
-            } else {
-                [u.from_dock_x0, u.from_dock_width]
-            }
-        } else {
-            [0., snow.params().screen[0]]
-        };
-        let inv = 1. / COL_W.max(width / COLS as f32);
-        let last = ((width * inv).ceil() as i32 - 1).clamp(0, COLS as i32 - 1);
-        let radius = (4.5 * effects_core::visit::SCALE as f32 * inv).max(1.);
-        let mut height = 0.;
-        for (paw, load) in u.paws.into_iter().zip(u.weights) {
-            if load == 0. {
-                continue;
-            }
-            let x = u.anchor[0] + paw - x0;
-            let c = x * inv;
-            let mut sum = 0.;
-            let mut weight = 0.;
-            for i in -2..=2 {
-                let index = c.floor() as i32 + i;
-                let t = ((index as f32 + 0.5 - c).abs() / radius).min(1.);
-                let w = 1. - t * t * (3. - 2. * t);
-                sum += w * self.0[dock as usize][index.clamp(0, last) as usize] as f32;
-                weight += w;
-            }
-            let mut h = sum / (weight * crate::FIXED as f32);
-            let [r, end, slope, square] = snow.params().dock_corner;
-            let d = x.min(width - x);
-            if dock && d <= end {
-                continue;
-            }
-            if dock && d < r {
-                let t = (d - end) * slope;
-                h = (h * t * t * (3. - 2. * t) - r + (square - (r - d).powi(2)).max(0.).sqrt())
-                    .max(0.);
-            }
-            height += h * load;
-        }
-        height - (0.3 * height).clamp(0., 6.)
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Contact {
     spine: [[f32; 2]; 2],
@@ -112,31 +55,17 @@ impl Drawing {
     /// The shader lifts the drawing from the live pile; contacts use the last
     /// completed copy, which trails it by a frame or two of slow accumulation.
     fn ground(&mut self, bed: &Bed, snow: &Snow) {
-        let u = &self.uniforms;
-        let mut lift = bed.lift(u, snow, u.slot);
-        if u.from_slot != u.slot && u.land_t < 1. {
-            let from = bed.lift(u, snow, u.from_slot);
-            lift = from + (lift - from) * u.land_t;
-        }
-        self.contact.lift = lift;
+        self.contact.lift = bed.cat_lift(&self.uniforms, snow);
     }
 }
 
 impl Cat {
-    pub fn set_bed(&mut self, rows: &[[u32; COLS]; 2]) {
-        self.bed.0.copy_from_slice(rows);
-    }
-
-    /// Only play reads the rows back, so a cat alone adds no copy to the frame.
-    pub fn wants_bed(&self) -> bool {
-        self.playing
-    }
-
     pub fn state(&self) -> State {
         self.state
     }
 
-    pub fn interrupt_grasp(&mut self, desk: &mut Desk) {
+    pub fn freeze(&mut self, desk: &mut Desk) {
+        self.needs_bed = false;
         self.drawing.contact.ball = None;
         desk.release_grasp();
     }
@@ -182,6 +111,7 @@ impl Play<'_> {
         desk: &mut Desk,
         windows: &[Window],
         obstacles: &[Window],
+        now: f64,
     ) -> bool {
         let Self {
             cat,
@@ -198,11 +128,25 @@ impl Play<'_> {
         };
         let mut cursor = cat.elapsed_ms;
         let end = cursor + f64::from(p.dt) * 1000.;
-        cat.playing =
-            desk.count() != 0 || cat.schedule.target().is_some() || cat.schedule.impact().is_some();
-        if !cat.playing {
-            cat.step_at(snow, idle, visit, plow, end.floor() as u64, &[]);
+        let input = cat.pointer_input(desk, snow, now);
+        let playing = input.is_none()
+            && !cat.petting
+            && (desk.has_flights()
+                || cat.schedule.target().is_some()
+                || cat.schedule.impact().is_some());
+        if !playing {
+            // A complete drag may fit between two frames. Preserve its final position.
+            let drop;
+            let signals = match input {
+                Some(e @ Event::Dropped { .. }) => {
+                    drop = [Event::PickedUp, e];
+                    &drop[..]
+                }
+                _ => input.as_slice(),
+            };
+            cat.step_at(snow, idle, visit, plow, end.floor() as u64, signals);
             cat.elapsed_ms = end;
+            cat.finish_frame(snow, desk.holding_cat());
             return desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
         }
         let mut hit = None;
@@ -295,6 +239,7 @@ impl Play<'_> {
             cursor = until;
         }
         cat.elapsed_ms = end;
+        cat.finish_frame(snow, true);
         desk.take_saved()
     }
 }

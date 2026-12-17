@@ -410,7 +410,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         let ticker = render::Ticker::new(render::ScreenRender {
             queue: rig.queue.clone(),
             screen: Cell::new(index),
-            key: key.clone(),
+            key: Arc::from(key.as_str()),
             hover: Cell::new(None),
             target,
             ambient: RefCell::default(),

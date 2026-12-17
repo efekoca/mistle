@@ -41,6 +41,19 @@ pub(crate) fn farewell(width: f64) -> f64 {
 }
 
 impl Stage {
+    /// Bounding boxes of the visible entrance/exit firs and gates on this lane.
+    pub fn bounds(&self) -> [Option<Rect>; 2] {
+        let width = 34.0;
+        let height = 114.0;
+        let y = f64::from(self.ground) - height;
+        [
+            (self.firs[0] > 0. || self.gates[0] > 0.)
+                .then(|| Rect::new(f64::from(self.clip[0]), y, width, height)),
+            (self.firs[1] > 0. || self.gates[1] > 0.)
+                .then(|| Rect::new(f64::from(self.clip[1]) - width, y, width, height)),
+        ]
+    }
+
     pub(crate) fn visit(
         clip: [f32; 2],
         ground: f32,

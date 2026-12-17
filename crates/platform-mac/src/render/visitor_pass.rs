@@ -55,7 +55,7 @@ impl Stage {
             frame: Cell::new(Rect::new(index as f64 * w, 0., w, h)),
             windows,
             screen: Cell::new(index),
-            key: index.to_string(),
+            key: index.to_string().into(),
             local: RefCell::default(),
             plow: RefCell::default(),
             ambient: RefCell::default(),

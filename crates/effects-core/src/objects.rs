@@ -1,6 +1,7 @@
 //! Desktop objects: snowballs, snowmen and a movable tree.
 //! Coordinates are a screen's points, origin top-left, y down; the floor is the screen's bottom edge.
 
+mod cat;
 mod packing;
 pub mod play;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod soft_tests;
 mod tree;
 mod undo;
 
+pub use cat::{CAT_DRAG_THRESHOLD, CatCarry, CatCommand, CatPart, CatTarget, SNOW_BINS};
 use packing::{Joint, Packing};
 use play::CatBody;
 
@@ -16,7 +18,19 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Rect, Window, ipc::Snowballs};
+use crate::{ObjectLayer, Rect, Window, ipc::Snowballs};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitKind {
+    Object { front: bool },
+    Cat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HitArea {
+    pub rect: Rect,
+    pub kind: HitKind,
+}
 
 /// Balls on one screen at most; mirrors `BALLS` in snow.wgsl.
 pub const BALLS: usize = 24;
@@ -334,6 +348,7 @@ enum Hold {
         trail: VecDeque<(f64, [f64; 2])>,
     },
     Tree(tree::Drag),
+    Cat(cat::Drag),
 }
 
 /// The support height is derived from the current screen and Dock each time we load.
@@ -381,6 +396,7 @@ impl Objects {
 pub struct Desk {
     objects: Vec<Object>,
     tree: tree::Placement,
+    cat: cat::Placement,
     width: f64,
     floor: f64,
     next_id: u64,
@@ -408,6 +424,7 @@ impl Desk {
         let mut desk = Self {
             objects: Vec::new(),
             tree: tree::Placement::default(),
+            cat: cat::Placement::default(),
             width,
             floor: height,
             next_id: 0,
@@ -482,6 +499,7 @@ impl Desk {
             self.rest(o);
         }
         self.objects = objects;
+        self.cancel_cat();
         self.hold = None;
         self.scoop = None;
         self.dock_scoop = None;
@@ -1038,8 +1056,65 @@ impl Desk {
         self.hold.is_some()
     }
 
+    pub fn holding_ball(&self) -> bool {
+        matches!(self.hold, Some(Hold::Balls { .. }))
+    }
+
     pub fn dragging_tree(&self) -> bool {
         matches!(self.hold, Some(Hold::Tree(_)))
+    }
+
+    /// Small interactive hit panel region under `at` in priority order: ball, tree, cat.
+    pub fn hit_area(
+        &self,
+        at: [f64; 2],
+        windows: &[Window],
+        dock: Option<Rect>,
+        layer: ObjectLayer,
+        faded: bool,
+    ) -> Option<HitArea> {
+        let front = layer == ObjectLayer::Front;
+        if self.holding() || dock.is_some_and(|r| r.contains(at)) {
+            return None;
+        }
+        // Keep this in front-to-back order, the reverse of the drawing pass.
+        let area = if let Some(b) = self.ball_at(at) {
+            let [rx, ry] = b.axes();
+            let y = b.center_y();
+            let (w, h) = if front {
+                // Inscribe the hit panel in the ellipse with room for the uneven rim.
+                let (rx, ry) = (rx * 0.955, ry * 0.955);
+                let dx = (at[0] - b.x) / rx;
+                let dy = (at[1] - y) / ry;
+                let spare = (1. - dx * dx - dy * dy) * 0.5;
+                if spare <= 0. {
+                    return None;
+                }
+                (rx * (dx * dx + spare).sqrt(), ry * (dy * dy + spare).sqrt())
+            } else {
+                (rx + 2., ry + 2.)
+            };
+            HitArea {
+                rect: Rect::new(b.x - w, y - h, 2. * w, 2. * h),
+                kind: HitKind::Object { front },
+            }
+        } else if let Some(rect) = self.tree_hit(at) {
+            HitArea {
+                rect,
+                kind: HitKind::Object { front },
+            }
+        } else {
+            HitArea {
+                rect: self.cat_hit(at)?,
+                kind: HitKind::Cat,
+            }
+        };
+        if area.kind != (HitKind::Object { front: true })
+            && (faded || windows.iter().any(|w| w.frame.contains(at)))
+        {
+            return None;
+        }
+        Some(area)
     }
 
     pub fn moved_balls(&self) -> bool {
@@ -1060,10 +1135,10 @@ impl Desk {
         }
     }
 
-    /// Balls and anything stacked on them take priority over the tree behind them.
+    /// Balls take priority over the tree, and both take priority over the cat behind them.
     pub fn grab(&mut self, at: [f64; 2], seen: f64) -> bool {
         let Some((i, j)) = self.under(at) else {
-            return self.grab_tree(at);
+            return self.grab_tree(at) || self.grab_cat(at, seen);
         };
         if self.before_drag.is_none() {
             self.before_drag = Some(self.saved());
@@ -1105,6 +1180,7 @@ impl Desk {
                 id, offset, trail, ..
             }) => (*id, *offset, trail),
             Some(Hold::Tree(drag)) => return drag.move_to(at),
+            Some(Hold::Cat(_)) => return self.drag_cat(at, seen),
             None => return,
         };
         self.snowballs_edited = true;
@@ -1168,6 +1244,7 @@ impl Desk {
                 id, trail, source, ..
             }) => (id, trail, source),
             Some(Hold::Tree(drag)) => return self.release_tree(drag),
+            Some(Hold::Cat(drag)) => return self.finish_cat(drag, user),
             None => return,
         };
         let (t0, a) = trail[0];
@@ -1579,6 +1656,16 @@ impl Desks {
 
     pub fn holding(&self) -> bool {
         self.desks.iter().any(|(_, desk)| desk.holding())
+    }
+
+    pub fn cancel_cat(&mut self, key: Option<&str>) -> bool {
+        let mut cancelled = false;
+        for (k, desk) in &mut self.desks {
+            if key.is_none_or(|wanted| wanted == k) {
+                cancelled |= desk.cancel_cat();
+            }
+        }
+        cancelled
     }
 
     pub fn load_error(&self) -> Option<&std::io::Error> {
