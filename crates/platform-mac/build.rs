@@ -28,6 +28,19 @@ fn main() {
         assert!(status.success(), "{name} pixel conversion failed");
     }
 
+    let cat = "../../scripts/cat-pixels.swift";
+    println!("cargo::rerun-if-changed={cat}");
+    println!("cargo::rerun-if-changed=../../assets/art/cat-parts.json");
+    for coat in ["ginger", "grey", "black", "white"] {
+        println!("cargo::rerun-if-changed=../../assets/art/Cat-{coat}.png");
+    }
+    let status = Command::new("swift")
+        .args([cat, "../../assets/art"])
+        .arg(&out)
+        .status()
+        .expect("run cat atlas pixel converter");
+    assert!(status.success(), "cat pixel conversion failed");
+
     let fir = "../../scripts/star-fir.swift";
     println!("cargo::rerun-if-changed={fir}");
     let status = Command::new("swift")

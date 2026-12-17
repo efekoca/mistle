@@ -25,6 +25,8 @@ use crate::stats::COUNTERS;
 
 mod aurora;
 #[cfg(test)]
+mod cat;
+#[cfg(test)]
 mod crystals;
 mod granular;
 #[cfg(test)]

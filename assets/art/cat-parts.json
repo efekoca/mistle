@@ -1,0 +1,7922 @@
+{
+  "file": "cat.svg",
+  "units": "pt",
+  "nominalSize": [
+    96,
+    56
+  ],
+  "viewBox": [
+    0,
+    0,
+    96,
+    56
+  ],
+  "anchor": [
+    48,
+    52
+  ],
+  "direction": "right",
+  "mirror": false,
+  "coordinates": {
+    "viewBox": "[x, y, width, height] in rest coordinates. Place each use at (x, y) with the given dimensions.",
+    "pivot": "Pivots, sole endpoints and contact points are local to the unposed SVG frame. Subtract the tile origin only for raster coordinates.",
+    "transform": "Column vectors. Root = translate(dx,dy). Each part M = M_parent * translate(pivot) * rotate(angle) * translate(-pivot). Angles in degrees, clockwise positive, relative to parent.",
+    "paintOrder": "Zero-based, back to front, independent of hierarchy. Composite ground snow last.",
+    "origin": "Rest frame, +x right, +y down. Coordinates in points.",
+    "anchor": "Ground at (48,52). Subtract once after posing.",
+    "socket": "Each socket is the pivot of each child it lists.",
+    "registration": "Apply the base registration, replaced by the active body tile or drawing key if supplied. Offset only the artwork before applying the rigid transform. Pivots, soles and contact points already include this offset.",
+    "channels": "Pose rotations are absolute local angles. Add beat offsets to the held pose. Interpolate numeric values with the destination easing, hold missing channels, switch discrete values at step-end."
+  },
+  "assembly": {
+    "viewBox": [
+      0,
+      0,
+      96,
+      56
+    ],
+    "offset": [
+      -48,
+      -52
+    ],
+    "stand": "cat-pose-stand",
+    "sit": "cat-pose-sit",
+    "walk": [
+      "cat-pose-1",
+      "cat-pose-2",
+      "cat-pose-3",
+      "cat-pose-4",
+      "cat-pose-5",
+      "cat-pose-6",
+      "cat-pose-7",
+      "cat-pose-8"
+    ],
+    "snowStand": "cat-snow-stand",
+    "snowSit": "cat-snow-sit",
+    "snowWalk": [
+      "cat-snow-1",
+      "cat-snow-2",
+      "cat-snow-3",
+      "cat-snow-4",
+      "cat-snow-5",
+      "cat-snow-6",
+      "cat-snow-7",
+      "cat-snow-8"
+    ],
+    "drawingKeys": {
+      "walk-1": "cat-key-walk-1",
+      "walk-2": "cat-key-walk-2",
+      "walk-3": "cat-key-walk-3",
+      "walk-4": "cat-key-walk-4"
+    },
+    "sweptBounds": [
+      -48,
+      -52,
+      96,
+      56
+    ],
+    "boundsNote": "Relative to the anchor, excluding travel. Drawing keys preserve the original stance references. Only walk drives the cycle.",
+    "pose": "Index walk by phase 0..7. Apply an optional snow overlay separately. Drawing checks use the original leg registrations and omit the five additional walking links.",
+    "partResolution": "Apply parts, then bodyTiles[bodyTile].parts, then drawing key overrides. Solve active parts in solveOrder and paint in the active paintOrder minus hidden links. Origin = viewBox.xy + registration (default zero) before M. Subtract anchor once.",
+    "solveOrder": [
+      "chest",
+      "hips",
+      "neck",
+      "head",
+      "ear-near",
+      "ear-far",
+      "collar",
+      "bell",
+      "fore-near-shoulder",
+      "fore-near-upper",
+      "fore-near-fore",
+      "fore-near-paw",
+      "fore-far-shoulder",
+      "fore-far-upper",
+      "fore-far-fore",
+      "fore-far-paw",
+      "hind-near-hip",
+      "hind-near-thigh",
+      "haunch",
+      "hind-near-shin",
+      "hind-near-paw",
+      "hind-far-hip",
+      "hind-far-thigh",
+      "hind-far-shin",
+      "hind-far-paw",
+      "tail-1",
+      "tail-2",
+      "tail-3",
+      "face",
+      "snow-back",
+      "snow"
+    ],
+    "solveNote": "Hips and shoulders first move the joint under the coat. The near haunch rides on the pelvis independently of the hock. Use periodic angles only, with no tile swap or scaling in walk or blends."
+  },
+  "paint": {
+    "applyTo": [
+      "cat-ear-far",
+      "cat-head",
+      "cat-ear-near",
+      "cat-profile-face-open",
+      "cat-profile-face-blink",
+      "cat-sit-head",
+      "cat-face-open",
+      "cat-face-blink",
+      "cat-face-half-closed",
+      "cat-face-happy",
+      "cat-face-startled",
+      "cat-face-yawn",
+      "cat-face-loaf-eye",
+      "cat-hips",
+      "cat-chest",
+      "cat-sit-hips",
+      "cat-sit-chest",
+      "cat-neck",
+      "cat-collar",
+      "cat-bell",
+      "cat-sit-neck",
+      "cat-sit-collar",
+      "cat-tail-1",
+      "cat-tail-2",
+      "cat-tail-3",
+      "cat-sit-tail-1",
+      "cat-sit-tail-2",
+      "cat-sit-tail-3",
+      "cat-hind-near-thigh",
+      "cat-hind-near-shin",
+      "cat-hind-near-paw",
+      "cat-hind-far-thigh",
+      "cat-hind-far-shin",
+      "cat-hind-far-paw",
+      "cat-fore-near-upper",
+      "cat-fore-near-fore",
+      "cat-fore-near-paw",
+      "cat-fore-far-upper",
+      "cat-fore-far-fore",
+      "cat-fore-far-paw",
+      "cat-sit-hind-near-thigh",
+      "cat-sit-hind-near-shin",
+      "cat-sit-fore-near-upper",
+      "cat-sit-fore-near-fore",
+      "cat-sit-fore-far-upper",
+      "cat-sit-fore-far-fore",
+      "cat-snow",
+      "cat-snow-back",
+      "cat-pose-stand",
+      "cat-pose-sit",
+      "cat-pose-1",
+      "cat-pose-2",
+      "cat-pose-3",
+      "cat-pose-4",
+      "cat-pose-5",
+      "cat-pose-6",
+      "cat-pose-7",
+      "cat-pose-8"
+    ],
+    "requiredOnEachUse": [
+      "color",
+      "fill"
+    ],
+    "color": "Collar via currentColor.",
+    "fill": "Bell via inherited fill.",
+    "winter": {
+      "color": "themes.winter.jade",
+      "fill": "themes.winter.gold"
+    },
+    "resolved": {
+      "winter": {
+        "color": "#20C69F",
+        "fill": "#FFD064"
+      }
+    },
+    "note": "Use coats[name].style on the outer use or class cat-{name}. Missing overrides keep the ginger fallbacks. Paw slots are locally remapped by cat-far. Keep stop colours literal. The slots dictionary documents effective paints. Use style, including its deliberate omissions, for rendering.",
+    "farPaw": {
+      "--cat-paw-sock": "--cat-far-sock",
+      "--cat-paw-tuft": "--cat-far-light",
+      "--cat-paw-fold": "--cat-far-sole"
+    }
+  },
+  "coats": {
+    "ginger": {
+      "gradientSet": "cat-ginger-",
+      "stripes": "tabby",
+      "eyes": "navy",
+      "tokens": {
+        "apricotFur": "#FF893E",
+        "cinnamonFur": "#C64A32",
+        "milkFur": "#FFF1D6",
+        "rosePad": "#FF8B91"
+      },
+      "slots": {
+        "--cat-bands": "url(#cat-ginger-bands)",
+        "--cat-bib": "url(#cat-ginger-bib)",
+        "--cat-blush": ".76",
+        "--cat-breast": "url(#cat-ginger-breast)",
+        "--cat-crest": "#FFF1D6",
+        "--cat-cuff": "#ADCADF",
+        "--cat-curl-arch": "none",
+        "--cat-curl-flank": "var(--cat-rest-base)",
+        "--cat-ear": "url(#cat-ginger-ear)",
+        "--cat-ear-lit": "url(#cat-ginger-ear-lit)",
+        "--cat-far-coat": "url(#cat-ginger-far-coat)",
+        "--cat-far-light": "url(#cat-ginger-far-light)",
+        "--cat-far-sock": "url(#cat-ginger-far-sock)",
+        "--cat-far-sole": "url(#cat-ginger-far-sole)",
+        "--cat-fold": "url(#cat-ginger-fold)",
+        "--cat-fur": "url(#cat-ginger-fur)",
+        "--cat-gem": "url(#cat-ginger-gem)",
+        "--cat-iris": "url(#cat-ginger-iris)",
+        "--cat-leg": "url(#cat-ginger-leg)",
+        "--cat-lid": "#081F38",
+        "--cat-lid-sheen": "none",
+        "--cat-light": "url(#cat-ginger-light)",
+        "--cat-milk": "#FFF1D6",
+        "--cat-mouth": "#462A32",
+        "--cat-nap-blush": ".58",
+        "--cat-plane": "url(#cat-ginger-plane)",
+        "--cat-profile-chin": "url(#cat-profile-fold)",
+        "--cat-profile-iris": "#073749",
+        "--cat-rest-arch": "url(#cat-ginger-plane)",
+        "--cat-rest-backlight": "var(--cat-rest-rim)",
+        "--cat-rest-base": "url(#cat-ginger-fur)",
+        "--cat-rest-brow": "url(#cat-ginger-plane)",
+        "--cat-rest-chest": "url(#cat-ginger-fold)",
+        "--cat-rest-face": "url(#cat-ginger-fur)",
+        "--cat-rest-fold": "url(#cat-ginger-shade)",
+        "--cat-rest-haunch": "var(--cat-rest-lit)",
+        "--cat-rest-lit": "url(#cat-ginger-plane)",
+        "--cat-rest-paw": "initial",
+        "--cat-rest-return": "var(--cat-rest-under)",
+        "--cat-rest-rim": "#FFE49A",
+        "--cat-rest-saddle": "var(--cat-rest-base)",
+        "--cat-rest-side": "url(#cat-ginger-side)",
+        "--cat-rest-stripe": "url(#cat-ginger-rings)",
+        "--cat-rest-tail": "url(#cat-ginger-plane)",
+        "--cat-rest-thigh": "var(--cat-rest-base)",
+        "--cat-rest-tip": "url(#cat-ginger-tip)",
+        "--cat-rest-tip-lit": "#F3F9FF",
+        "--cat-rest-tuft": "#F3F9FF",
+        "--cat-rest-turn": "var(--cat-rest-lit)",
+        "--cat-rest-under": "url(#cat-ginger-under)",
+        "--cat-rest-wrap": "var(--cat-rest-tail)",
+        "--cat-rings": "url(#cat-ginger-rings)",
+        "--cat-roll-thigh": "var(--cat-rest-base)",
+        "--cat-roll-under": "var(--cat-rest-under)",
+        "--cat-shade": "url(#cat-ginger-shade)",
+        "--cat-side": "url(#cat-ginger-side)",
+        "--cat-sock": "url(#cat-ginger-sock)",
+        "--cat-stretch-ear": "var(--cat-shade)",
+        "--cat-sun": "#FFE49A",
+        "--cat-tail": "url(#cat-ginger-tail)",
+        "--cat-tail-plane": "url(#cat-ginger-tail-plane)",
+        "--cat-tip": "url(#cat-ginger-tip)",
+        "--cat-tip-lit": "#F3F9FF",
+        "--cat-tuft": "#F3F9FF",
+        "--cat-under": "url(#cat-ginger-under)"
+      },
+      "style": "",
+      "contextualFallbacks": {
+        "--cat-rest-paw": {
+          "--cat-far-light": "url(#cat-ginger-far-light)",
+          "--cat-far-sock": "url(#cat-ginger-far-sock)"
+        }
+      }
+    },
+    "grey": {
+      "gradientSet": "cat-grey-",
+      "stripes": "tabby",
+      "eyes": "navy",
+      "tokens": {
+        "doveFur": "#CAC9CE",
+        "ashFur": "#9496A2",
+        "slateFur": "#595B6E",
+        "shaleFur": "#34364A"
+      },
+      "slots": {
+        "--cat-bands": "url(#cat-grey-bands)",
+        "--cat-bib": "url(#cat-grey-bib)",
+        "--cat-blush": ".76",
+        "--cat-breast": "url(#cat-grey-breast)",
+        "--cat-crest": "url(#cat-grey-crest)",
+        "--cat-cuff": "#ADCADF",
+        "--cat-curl-arch": "none",
+        "--cat-curl-flank": "var(--cat-rest-base)",
+        "--cat-ear": "url(#cat-grey-ear)",
+        "--cat-ear-lit": "url(#cat-grey-ear-lit)",
+        "--cat-far-coat": "url(#cat-grey-far-coat)",
+        "--cat-far-light": "url(#cat-grey-far-light)",
+        "--cat-far-sock": "url(#cat-grey-far-sock)",
+        "--cat-far-sole": "url(#cat-grey-far-sole)",
+        "--cat-fold": "url(#cat-grey-fold)",
+        "--cat-fur": "url(#cat-grey-fur)",
+        "--cat-gem": "url(#cat-grey-gem)",
+        "--cat-iris": "url(#cat-grey-iris)",
+        "--cat-leg": "url(#cat-grey-leg)",
+        "--cat-lid": "#081F38",
+        "--cat-lid-sheen": "none",
+        "--cat-light": "url(#cat-grey-light)",
+        "--cat-milk": "url(#cat-grey-milk)",
+        "--cat-mouth": "#462A32",
+        "--cat-nap-blush": ".58",
+        "--cat-plane": "url(#cat-grey-plane)",
+        "--cat-profile-chin": "url(#cat-profile-fold)",
+        "--cat-profile-iris": "#073749",
+        "--cat-rest-arch": "#CAC9CE",
+        "--cat-rest-backlight": "var(--cat-rest-rim)",
+        "--cat-rest-base": "url(#cat-grey-fur)",
+        "--cat-rest-brow": "url(#cat-grey-plane)",
+        "--cat-rest-chest": "url(#cat-ginger-fold)",
+        "--cat-rest-face": "url(#cat-grey-fur)",
+        "--cat-rest-fold": "url(#cat-grey-shade)",
+        "--cat-rest-haunch": "var(--cat-rest-lit)",
+        "--cat-rest-lit": "url(#cat-grey-plane)",
+        "--cat-rest-paw": "url(#cat-grey-far-sock)",
+        "--cat-rest-return": "var(--cat-rest-under)",
+        "--cat-rest-rim": "#CAC9CE",
+        "--cat-rest-saddle": "var(--cat-rest-base)",
+        "--cat-rest-side": "url(#cat-grey-side)",
+        "--cat-rest-stripe": "url(#cat-grey-rest-stripe)",
+        "--cat-rest-tail": "url(#cat-grey-plane)",
+        "--cat-rest-thigh": "var(--cat-rest-base)",
+        "--cat-rest-tip": "url(#cat-ginger-tip)",
+        "--cat-rest-tip-lit": "#F3F9FF",
+        "--cat-rest-tuft": "#F3F9FF",
+        "--cat-rest-turn": "var(--cat-rest-lit)",
+        "--cat-rest-under": "url(#cat-grey-under)",
+        "--cat-rest-wrap": "var(--cat-rest-tail)",
+        "--cat-rings": "url(#cat-grey-rings)",
+        "--cat-roll-thigh": "var(--cat-rest-base)",
+        "--cat-roll-under": "var(--cat-rest-under)",
+        "--cat-shade": "url(#cat-grey-shade)",
+        "--cat-side": "url(#cat-grey-side)",
+        "--cat-sock": "url(#cat-grey-sock)",
+        "--cat-stretch-ear": "var(--cat-shade)",
+        "--cat-sun": "url(#cat-grey-sun)",
+        "--cat-tail": "url(#cat-grey-tail)",
+        "--cat-tail-plane": "url(#cat-grey-tail-plane)",
+        "--cat-tip": "url(#cat-grey-tip)",
+        "--cat-tip-lit": "url(#cat-grey-tip-lit)",
+        "--cat-tuft": "#F3F9FF",
+        "--cat-under": "url(#cat-grey-under)"
+      },
+      "style": "--cat-side:url(#cat-grey-side);--cat-plane:url(#cat-grey-plane);--cat-crest:url(#cat-grey-crest);--cat-ear:url(#cat-grey-ear);--cat-shade:url(#cat-grey-shade);--cat-ear-lit:url(#cat-grey-ear-lit);--cat-fur:url(#cat-grey-fur);--cat-light:url(#cat-grey-light);--cat-rings:url(#cat-grey-rings);--cat-bands:url(#cat-grey-bands);--cat-bib:url(#cat-grey-bib);--cat-milk:url(#cat-grey-milk);--cat-sock:url(#cat-grey-sock);--cat-fold:url(#cat-grey-fold);--cat-iris:url(#cat-grey-iris);--cat-gem:url(#cat-grey-gem);--cat-tail:url(#cat-grey-tail);--cat-tail-plane:url(#cat-grey-tail-plane);--cat-under:url(#cat-grey-under);--cat-tip:url(#cat-grey-tip);--cat-tip-lit:url(#cat-grey-tip-lit);--cat-sun:url(#cat-grey-sun);--cat-breast:url(#cat-grey-breast);--cat-leg:url(#cat-grey-leg);--cat-far-coat:url(#cat-grey-far-coat);--cat-far-sock:url(#cat-grey-far-sock);--cat-far-light:url(#cat-grey-far-light);--cat-far-sole:url(#cat-grey-far-sole);--cat-rest-paw:url(#cat-grey-far-sock);--cat-rest-side:url(#cat-grey-side);--cat-rest-base:url(#cat-grey-fur);--cat-rest-lit:url(#cat-grey-plane);--cat-rest-rim:#CAC9CE;--cat-rest-fold:url(#cat-grey-shade);--cat-rest-under:url(#cat-grey-under);--cat-rest-stripe:url(#cat-grey-rest-stripe);--cat-rest-tail:url(#cat-grey-plane);--cat-rest-face:url(#cat-grey-fur);--cat-rest-brow:url(#cat-grey-plane);--cat-rest-arch:#CAC9CE"
+    },
+    "black": {
+      "gradientSet": "cat-black-",
+      "stripes": "ghost",
+      "eyes": "amber",
+      "tokens": {
+        "coalFur": "#2A2C3B",
+        "jetFur": "#0B0C18",
+        "graphiteFur": "#48526A",
+        "blueSheen": "#91A4C2"
+      },
+      "slots": {
+        "--cat-bands": "url(#cat-black-bands)",
+        "--cat-bib": "url(#cat-black-bib)",
+        "--cat-blush": ".29",
+        "--cat-breast": "url(#cat-black-breast)",
+        "--cat-crest": "url(#cat-black-crest)",
+        "--cat-cuff": "url(#cat-black-cuff)",
+        "--cat-curl-arch": "none",
+        "--cat-curl-flank": "var(--cat-rest-base)",
+        "--cat-ear": "url(#cat-black-ear)",
+        "--cat-ear-lit": "url(#cat-black-ear-lit)",
+        "--cat-far-coat": "url(#cat-black-far-coat)",
+        "--cat-far-light": "url(#cat-black-far-light)",
+        "--cat-far-sock": "url(#cat-black-far-sock)",
+        "--cat-far-sole": "url(#cat-black-far-sole)",
+        "--cat-fold": "url(#cat-black-fold)",
+        "--cat-fur": "url(#cat-black-fur)",
+        "--cat-gem": "url(#cat-black-gem)",
+        "--cat-iris": "url(#cat-black-iris)",
+        "--cat-leg": "url(#cat-black-leg)",
+        "--cat-lid": "#0B0C18",
+        "--cat-lid-sheen": "url(#cat-black-lid-sheen)",
+        "--cat-light": "url(#cat-black-light)",
+        "--cat-milk": "url(#cat-black-milk)",
+        "--cat-mouth": "url(#cat-black-mouth)",
+        "--cat-nap-blush": "0",
+        "--cat-plane": "url(#cat-black-plane)",
+        "--cat-profile-chin": "var(--cat-fold)",
+        "--cat-profile-iris": "url(#cat-black-profile-iris)",
+        "--cat-rest-arch": "url(#cat-black-rest-arch)",
+        "--cat-rest-backlight": "url(#cat-black-rest-backlight)",
+        "--cat-rest-base": "url(#cat-black-rest-base)",
+        "--cat-rest-brow": "#48526A",
+        "--cat-rest-chest": "url(#cat-black-rest-under)",
+        "--cat-rest-face": "url(#cat-black-rest-face)",
+        "--cat-rest-fold": "#0B0C18",
+        "--cat-rest-haunch": "var(--cat-rest-lit)",
+        "--cat-rest-lit": "url(#cat-black-rest-lit)",
+        "--cat-rest-paw": "url(#cat-black-rest-paw)",
+        "--cat-rest-return": "url(#cat-black-rest-return)",
+        "--cat-rest-rim": "url(#cat-black-rest-rim)",
+        "--cat-rest-saddle": "var(--cat-rest-base)",
+        "--cat-rest-side": "url(#cat-black-rest-side)",
+        "--cat-rest-stripe": "transparent",
+        "--cat-rest-tail": "url(#cat-black-rest-lit)",
+        "--cat-rest-thigh": "url(#cat-black-rest-thigh)",
+        "--cat-rest-tip": "url(#cat-black-rest-tip)",
+        "--cat-rest-tip-lit": "#48526A",
+        "--cat-rest-tuft": "#48526A",
+        "--cat-rest-turn": "var(--cat-rest-lit)",
+        "--cat-rest-under": "url(#cat-black-rest-under)",
+        "--cat-rest-wrap": "var(--cat-rest-tail)",
+        "--cat-rings": "url(#cat-black-rings)",
+        "--cat-roll-thigh": "var(--cat-rest-base)",
+        "--cat-roll-under": "url(#cat-black-roll-under)",
+        "--cat-shade": "url(#cat-black-shade)",
+        "--cat-side": "url(#cat-black-side)",
+        "--cat-sock": "url(#cat-black-sock)",
+        "--cat-stretch-ear": "var(--cat-side)",
+        "--cat-sun": "url(#cat-black-sun)",
+        "--cat-tail": "url(#cat-black-tail)",
+        "--cat-tail-plane": "url(#cat-black-tail-plane)",
+        "--cat-tip": "url(#cat-black-tip)",
+        "--cat-tip-lit": "url(#cat-black-tip-lit)",
+        "--cat-tuft": "url(#cat-black-tuft)",
+        "--cat-under": "url(#cat-black-under)"
+      },
+      "style": "--cat-side:url(#cat-black-side);--cat-plane:url(#cat-black-plane);--cat-crest:url(#cat-black-crest);--cat-ear:url(#cat-black-ear);--cat-shade:url(#cat-black-shade);--cat-ear-lit:url(#cat-black-ear-lit);--cat-fur:url(#cat-black-fur);--cat-light:url(#cat-black-light);--cat-rings:url(#cat-black-rings);--cat-bands:url(#cat-black-bands);--cat-bib:url(#cat-black-bib);--cat-tuft:url(#cat-black-tuft);--cat-milk:url(#cat-black-milk);--cat-sock:url(#cat-black-sock);--cat-fold:url(#cat-black-fold);--cat-iris:url(#cat-black-iris);--cat-profile-iris:url(#cat-black-profile-iris);--cat-profile-chin:var(--cat-fold);--cat-gem:url(#cat-black-gem);--cat-lid:#0B0C18;--cat-lid-sheen:url(#cat-black-lid-sheen);--cat-stretch-ear:var(--cat-side);--cat-mouth:url(#cat-black-mouth);--cat-tail:url(#cat-black-tail);--cat-tail-plane:url(#cat-black-tail-plane);--cat-under:url(#cat-black-under);--cat-tip:url(#cat-black-tip);--cat-tip-lit:url(#cat-black-tip-lit);--cat-sun:url(#cat-black-sun);--cat-breast:url(#cat-black-breast);--cat-cuff:url(#cat-black-cuff);--cat-leg:url(#cat-black-leg);--cat-far-coat:url(#cat-black-far-coat);--cat-far-sock:url(#cat-black-far-sock);--cat-far-light:url(#cat-black-far-light);--cat-far-sole:url(#cat-black-far-sole);--cat-roll-under:url(#cat-black-roll-under);--cat-rest-paw:url(#cat-black-rest-paw);--cat-rest-side:url(#cat-black-rest-side);--cat-blush:.29;--cat-rest-base:url(#cat-black-rest-base);--cat-rest-lit:url(#cat-black-rest-lit);--cat-rest-rim:url(#cat-black-rest-rim);--cat-rest-fold:#0B0C18;--cat-rest-under:url(#cat-black-rest-under);--cat-rest-stripe:transparent;--cat-rest-tail:url(#cat-black-rest-lit);--cat-rest-face:url(#cat-black-rest-face);--cat-rest-brow:#48526A;--cat-rest-tuft:#48526A;--cat-rest-tip:url(#cat-black-rest-tip);--cat-rest-tip-lit:#48526A;--cat-nap-blush:0;--cat-rest-arch:url(#cat-black-rest-arch);--cat-rest-thigh:url(#cat-black-rest-thigh);--cat-rest-backlight:url(#cat-black-rest-backlight);--cat-rest-chest:url(#cat-black-rest-under);--cat-rest-return:url(#cat-black-rest-return)"
+    },
+    "white": {
+      "gradientSet": "cat-white-",
+      "stripes": "none",
+      "eyes": "navy",
+      "tokens": {
+        "snowFur": "#FFFEF9",
+        "fleeceFur": "#DDEAFB",
+        "mistFur": "#B2C5DF",
+        "iceFur": "#859DC0"
+      },
+      "slots": {
+        "--cat-bands": "url(#cat-white-bands)",
+        "--cat-bib": "url(#cat-white-bib)",
+        "--cat-blush": ".76",
+        "--cat-breast": "url(#cat-white-breast)",
+        "--cat-crest": "url(#cat-white-crest)",
+        "--cat-cuff": "url(#cat-white-cuff)",
+        "--cat-curl-arch": "var(--cat-rest-arch)",
+        "--cat-curl-flank": "url(#cat-white-curl-flank)",
+        "--cat-ear": "url(#cat-white-ear)",
+        "--cat-ear-lit": "url(#cat-white-ear-lit)",
+        "--cat-far-coat": "url(#cat-white-far-coat)",
+        "--cat-far-light": "url(#cat-white-far-light)",
+        "--cat-far-sock": "url(#cat-white-far-sock)",
+        "--cat-far-sole": "url(#cat-white-far-sole)",
+        "--cat-fold": "url(#cat-white-fold)",
+        "--cat-fur": "url(#cat-white-fur)",
+        "--cat-gem": "url(#cat-white-gem)",
+        "--cat-iris": "url(#cat-white-iris)",
+        "--cat-leg": "url(#cat-white-leg)",
+        "--cat-lid": "#081F38",
+        "--cat-lid-sheen": "none",
+        "--cat-light": "url(#cat-white-light)",
+        "--cat-milk": "url(#cat-white-milk)",
+        "--cat-mouth": "#462A32",
+        "--cat-nap-blush": ".46",
+        "--cat-plane": "url(#cat-white-plane)",
+        "--cat-profile-chin": "var(--cat-fold)",
+        "--cat-profile-iris": "#073749",
+        "--cat-rest-arch": "url(#cat-white-rest-arch)",
+        "--cat-rest-backlight": "#DDEAFB",
+        "--cat-rest-base": "url(#cat-white-rest-base)",
+        "--cat-rest-brow": "url(#cat-white-rest-base)",
+        "--cat-rest-chest": "url(#cat-white-rest-under)",
+        "--cat-rest-face": "url(#cat-white-rest-base)",
+        "--cat-rest-fold": "url(#cat-white-rest-fold)",
+        "--cat-rest-haunch": "url(#cat-white-rest-haunch)",
+        "--cat-rest-lit": "#FFFEF9",
+        "--cat-rest-paw": "url(#cat-white-rest-paw)",
+        "--cat-rest-return": "var(--cat-rest-under)",
+        "--cat-rest-rim": "url(#cat-white-rest-rim)",
+        "--cat-rest-saddle": "url(#cat-white-rest-arch)",
+        "--cat-rest-side": "url(#cat-white-side)",
+        "--cat-rest-stripe": "transparent",
+        "--cat-rest-tail": "url(#cat-white-rest-tail)",
+        "--cat-rest-thigh": "url(#cat-white-rest-thigh)",
+        "--cat-rest-tip": "url(#cat-white-rest-tip)",
+        "--cat-rest-tip-lit": "#DDEAFB",
+        "--cat-rest-tuft": "#FFFEF9",
+        "--cat-rest-turn": "var(--cat-rest-haunch)",
+        "--cat-rest-under": "url(#cat-white-rest-under)",
+        "--cat-rest-wrap": "url(#cat-white-rest-wrap)",
+        "--cat-rings": "url(#cat-white-rings)",
+        "--cat-roll-thigh": "var(--cat-rest-thigh)",
+        "--cat-roll-under": "var(--cat-rest-under)",
+        "--cat-shade": "url(#cat-white-shade)",
+        "--cat-side": "url(#cat-white-side)",
+        "--cat-sock": "url(#cat-white-sock)",
+        "--cat-stretch-ear": "var(--cat-shade)",
+        "--cat-sun": "url(#cat-white-sun)",
+        "--cat-tail": "url(#cat-white-tail)",
+        "--cat-tail-plane": "url(#cat-white-tail-plane)",
+        "--cat-tip": "url(#cat-white-tip)",
+        "--cat-tip-lit": "url(#cat-white-tip-lit)",
+        "--cat-tuft": "url(#cat-white-tuft)",
+        "--cat-under": "url(#cat-white-under)"
+      },
+      "style": "--cat-side:url(#cat-white-side);--cat-plane:url(#cat-white-plane);--cat-crest:url(#cat-white-crest);--cat-ear:url(#cat-white-ear);--cat-shade:url(#cat-white-shade);--cat-ear-lit:url(#cat-white-ear-lit);--cat-fur:url(#cat-white-fur);--cat-light:url(#cat-white-light);--cat-rings:url(#cat-white-rings);--cat-bands:url(#cat-white-bands);--cat-bib:url(#cat-white-bib);--cat-tuft:url(#cat-white-tuft);--cat-milk:url(#cat-white-milk);--cat-sock:url(#cat-white-sock);--cat-fold:url(#cat-white-fold);--cat-iris:url(#cat-white-iris);--cat-profile-chin:var(--cat-fold);--cat-gem:url(#cat-white-gem);--cat-tail:url(#cat-white-tail);--cat-tail-plane:url(#cat-white-tail-plane);--cat-under:url(#cat-white-under);--cat-tip:url(#cat-white-tip);--cat-tip-lit:url(#cat-white-tip-lit);--cat-sun:url(#cat-white-sun);--cat-breast:url(#cat-white-breast);--cat-cuff:url(#cat-white-cuff);--cat-leg:url(#cat-white-leg);--cat-far-coat:url(#cat-white-far-coat);--cat-far-sock:url(#cat-white-far-sock);--cat-far-light:url(#cat-white-far-light);--cat-far-sole:url(#cat-white-far-sole);--cat-rest-paw:url(#cat-white-rest-paw);--cat-rest-side:url(#cat-white-side);--cat-rest-base:url(#cat-white-rest-base);--cat-rest-lit:#FFFEF9;--cat-rest-rim:url(#cat-white-rest-rim);--cat-rest-fold:url(#cat-white-rest-fold);--cat-rest-under:url(#cat-white-rest-under);--cat-rest-stripe:transparent;--cat-rest-tail:url(#cat-white-rest-tail);--cat-rest-face:url(#cat-white-rest-base);--cat-rest-brow:url(#cat-white-rest-base);--cat-rest-tuft:#FFFEF9;--cat-rest-tip:url(#cat-white-rest-tip);--cat-rest-tip-lit:#DDEAFB;--cat-nap-blush:.46;--cat-rest-saddle:url(#cat-white-rest-arch);--cat-rest-chest:url(#cat-white-rest-under);--cat-rest-haunch:url(#cat-white-rest-haunch);--cat-rest-arch:url(#cat-white-rest-arch);--cat-rest-thigh:url(#cat-white-rest-thigh);--cat-rest-backlight:#DDEAFB;--cat-rest-wrap:url(#cat-white-rest-wrap);--cat-curl-flank:url(#cat-white-curl-flank);--cat-curl-arch:var(--cat-rest-arch);--cat-rest-turn:var(--cat-rest-haunch);--cat-roll-thigh:var(--cat-rest-thigh)"
+    }
+  },
+  "sockets": {
+    "hip": [
+      "hind-near-hip",
+      "hind-far-hip"
+    ],
+    "shoulderNear": [
+      "fore-near-shoulder"
+    ],
+    "shoulderFar": [
+      "fore-far-shoulder"
+    ],
+    "neck": [
+      "head"
+    ],
+    "bail": [
+      "bell"
+    ],
+    "tail": [
+      "tail-1"
+    ],
+    "spine": [
+      "chest",
+      "hips"
+    ]
+  },
+  "paintOrder": [
+    "tail-1",
+    "tail-2",
+    "tail-3",
+    "hind-far-hip",
+    "hind-far-thigh",
+    "hind-far-shin",
+    "hind-far-paw",
+    "fore-far-shoulder",
+    "fore-far-upper",
+    "fore-far-fore",
+    "fore-far-paw",
+    "hind-near-hip",
+    "fore-near-shoulder",
+    "hips",
+    "chest",
+    "hind-near-thigh",
+    "haunch",
+    "hind-near-shin",
+    "hind-near-paw",
+    "fore-near-upper",
+    "fore-near-fore",
+    "fore-near-paw",
+    "neck",
+    "collar",
+    "bell",
+    "ear-far",
+    "head",
+    "ear-near",
+    "face",
+    "snow-back",
+    "snow"
+  ],
+  "parts": {
+    "tail-1": {
+      "symbol": "cat-tail-1",
+      "parent": "hips",
+      "pivot": [
+        25,
+        28
+      ],
+      "viewBox": [
+        11,
+        21,
+        18,
+        13
+      ],
+      "paintOrder": 0,
+      "socket": "tail"
+    },
+    "tail-2": {
+      "symbol": "cat-tail-2",
+      "parent": "tail-1",
+      "pivot": [
+        16.5,
+        23.0
+      ],
+      "viewBox": [
+        11,
+        13,
+        11,
+        11
+      ],
+      "paintOrder": 1
+    },
+    "tail-3": {
+      "symbol": "cat-tail-3",
+      "parent": "tail-2",
+      "pivot": [
+        14.5,
+        14.0
+      ],
+      "viewBox": [
+        4,
+        4,
+        15,
+        11
+      ],
+      "paintOrder": 2
+    },
+    "hind-far-hip": {
+      "symbol": "cat-hind-far-hip",
+      "parent": "hips",
+      "pivot": [
+        34.191411751,
+        29.625610942
+      ],
+      "viewBox": [
+        26,
+        27,
+        7,
+        6
+      ],
+      "paintOrder": 3,
+      "socket": "hip",
+      "role": "Undercoat link, painted behind the torso."
+    },
+    "hind-far-thigh": {
+      "symbol": "cat-hind-far-thigh",
+      "parent": "hind-far-hip",
+      "pivot": [
+        28.502921663,
+        29.625610942
+      ],
+      "viewBox": [
+        25,
+        28,
+        12,
+        17
+      ],
+      "paintOrder": 4
+    },
+    "hind-far-shin": {
+      "symbol": "cat-hind-far-shin",
+      "parent": "hind-far-thigh",
+      "pivot": [
+        28.502921663,
+        42.725860624
+      ],
+      "viewBox": [
+        24,
+        40,
+        8,
+        11
+      ],
+      "paintOrder": 5
+    },
+    "hind-far-paw": {
+      "symbol": "cat-hind-far-paw",
+      "parent": "hind-far-shin",
+      "pivot": [
+        28.502921663,
+        49.795495614
+      ],
+      "viewBox": [
+        24,
+        49,
+        11,
+        8
+      ],
+      "paintOrder": 6,
+      "contactPoint": [
+        30.013297711,
+        53.519300788
+      ],
+      "sole": [
+        [
+          27.763297711,
+          53.519300788
+        ],
+        [
+          32.263297711,
+          53.519300788
+        ]
+      ],
+      "registration": [
+        0.513297711,
+        -1.980699212
+      ]
+    },
+    "fore-far-shoulder": {
+      "symbol": "cat-fore-far-shoulder",
+      "parent": "chest",
+      "pivot": [
+        40.924105934,
+        29.092963049
+      ],
+      "viewBox": [
+        47,
+        26,
+        7,
+        7
+      ],
+      "paintOrder": 7,
+      "socket": "shoulderFar",
+      "role": "Undercoat link, painted behind the torso."
+    },
+    "fore-far-upper": {
+      "symbol": "cat-fore-far-upper",
+      "parent": "fore-far-shoulder",
+      "pivot": [
+        51.092028819,
+        29.092963049
+      ],
+      "viewBox": [
+        48,
+        23,
+        10,
+        22
+      ],
+      "paintOrder": 8
+    },
+    "fore-far-fore": {
+      "symbol": "cat-fore-far-fore",
+      "parent": "fore-far-upper",
+      "pivot": [
+        51.092028819,
+        41.996356664
+      ],
+      "viewBox": [
+        48,
+        41,
+        7,
+        9
+      ],
+      "paintOrder": 9
+    },
+    "fore-far-paw": {
+      "symbol": "cat-fore-far-paw",
+      "parent": "fore-far-fore",
+      "pivot": [
+        51.092028819,
+        48.315379275
+      ],
+      "viewBox": [
+        49,
+        49,
+        11,
+        8
+      ],
+      "paintOrder": 10,
+      "contactPoint": [
+        53.281755557,
+        51.845690431
+      ],
+      "sole": [
+        [
+          51.031755557,
+          51.845690431
+        ],
+        [
+          55.531755557,
+          51.845690431
+        ]
+      ],
+      "registration": [
+        -1.218244443,
+        -3.654309569
+      ]
+    },
+    "hind-near-hip": {
+      "symbol": "cat-hind-near-hip",
+      "parent": "hips",
+      "pivot": [
+        31.94771809,
+        29.842566304
+      ],
+      "viewBox": [
+        23,
+        27,
+        8,
+        6
+      ],
+      "paintOrder": 11,
+      "socket": "hip",
+      "role": "Undercoat link, painted behind the torso."
+    },
+    "fore-near-shoulder": {
+      "symbol": "cat-fore-near-shoulder",
+      "parent": "chest",
+      "pivot": [
+        44.520327791,
+        29.441235019
+      ],
+      "viewBox": [
+        50,
+        27,
+        8,
+        6
+      ],
+      "paintOrder": 12,
+      "socket": "shoulderNear",
+      "role": "Undercoat link, painted behind the torso."
+    },
+    "hips": {
+      "symbol": "cat-hips",
+      "parent": "root",
+      "pivot": [
+        28.25,
+        30.0
+      ],
+      "viewBox": [
+        22,
+        21,
+        20,
+        20
+      ],
+      "paintOrder": 13,
+      "socket": "spine"
+    },
+    "chest": {
+      "symbol": "cat-chest",
+      "parent": "root",
+      "pivot": [
+        54,
+        29
+      ],
+      "viewBox": [
+        40,
+        20,
+        25,
+        23
+      ],
+      "paintOrder": 14,
+      "socket": "spine"
+    },
+    "hind-near-thigh": {
+      "symbol": "cat-hind-near-thigh",
+      "parent": "hind-near-hip",
+      "pivot": [
+        26.259228002,
+        29.842566304
+      ],
+      "viewBox": [
+        23,
+        30,
+        11,
+        16
+      ],
+      "paintOrder": 15
+    },
+    "haunch": {
+      "symbol": "cat-haunch",
+      "parent": "hips",
+      "pivot": [
+        36,
+        24
+      ],
+      "viewBox": [
+        22,
+        26,
+        18,
+        17
+      ],
+      "paintOrder": 16
+    },
+    "hind-near-shin": {
+      "symbol": "cat-hind-near-shin",
+      "parent": "hind-near-thigh",
+      "pivot": [
+        26.259228002,
+        42.942815986
+      ],
+      "viewBox": [
+        23,
+        41,
+        7,
+        10
+      ],
+      "paintOrder": 17
+    },
+    "hind-near-paw": {
+      "symbol": "cat-hind-near-paw",
+      "parent": "hind-near-shin",
+      "pivot": [
+        26.259228002,
+        50.012450976
+      ],
+      "viewBox": [
+        24,
+        49,
+        11,
+        8
+      ],
+      "paintOrder": 18,
+      "contactPoint": [
+        27.76960405,
+        53.73625615
+      ],
+      "sole": [
+        [
+          25.51960405,
+          53.73625615
+        ],
+        [
+          30.01960405,
+          53.73625615
+        ]
+      ],
+      "registration": [
+        -1.73039595,
+        -1.76374385
+      ]
+    },
+    "fore-near-upper": {
+      "symbol": "cat-fore-near-upper",
+      "parent": "fore-near-shoulder",
+      "pivot": [
+        54.688250676,
+        29.441235019
+      ],
+      "viewBox": [
+        48,
+        24,
+        12,
+        19
+      ],
+      "paintOrder": 19
+    },
+    "fore-near-fore": {
+      "symbol": "cat-fore-near-fore",
+      "parent": "fore-near-upper",
+      "pivot": [
+        54.688250676,
+        42.344628634
+      ],
+      "viewBox": [
+        51,
+        39,
+        8,
+        11
+      ],
+      "paintOrder": 20
+    },
+    "fore-near-paw": {
+      "symbol": "cat-fore-near-paw",
+      "parent": "fore-near-fore",
+      "pivot": [
+        54.688250676,
+        48.663651245
+      ],
+      "viewBox": [
+        49,
+        49,
+        11,
+        8
+      ],
+      "paintOrder": 21,
+      "contactPoint": [
+        56.877977414,
+        52.193962401
+      ],
+      "sole": [
+        [
+          54.627977414,
+          52.193962401
+        ],
+        [
+          59.127977414,
+          52.193962401
+        ]
+      ],
+      "registration": [
+        2.377977414,
+        -3.306037599
+      ]
+    },
+    "neck": {
+      "symbol": "cat-neck",
+      "parent": "chest",
+      "pivot": [
+        57,
+        28
+      ],
+      "viewBox": [
+        51,
+        22,
+        14,
+        15
+      ],
+      "paintOrder": 22
+    },
+    "collar": {
+      "symbol": "cat-collar",
+      "parent": "neck",
+      "pivot": [
+        57,
+        28
+      ],
+      "viewBox": [
+        51,
+        21,
+        14,
+        14
+      ],
+      "paintOrder": 23,
+      "paintClass": "theme"
+    },
+    "bell": {
+      "symbol": "cat-bell",
+      "parent": "collar",
+      "pivot": [
+        64,
+        34
+      ],
+      "viewBox": [
+        61,
+        33,
+        7,
+        8
+      ],
+      "paintOrder": 24,
+      "paintClass": "theme",
+      "socket": "bail"
+    },
+    "ear-far": {
+      "symbol": "cat-ear-far",
+      "parent": "head",
+      "pivot": [
+        74.0,
+        19.5
+      ],
+      "viewBox": [
+        67,
+        10,
+        12,
+        14
+      ],
+      "paintOrder": 25
+    },
+    "head": {
+      "symbol": "cat-head",
+      "parent": "neck",
+      "pivot": [
+        67,
+        28
+      ],
+      "viewBox": [
+        53,
+        14,
+        28,
+        19
+      ],
+      "paintOrder": 26,
+      "socket": "neck"
+    },
+    "ear-near": {
+      "symbol": "cat-ear-near",
+      "parent": "head",
+      "pivot": [
+        62,
+        19
+      ],
+      "viewBox": [
+        56,
+        10,
+        12,
+        12
+      ],
+      "paintOrder": 27
+    },
+    "face": {
+      "symbol": "cat-profile-face-open",
+      "parent": "head",
+      "pivot": [
+        67,
+        28
+      ],
+      "viewBox": [
+        57,
+        16,
+        24,
+        14
+      ],
+      "paintOrder": 28,
+      "states": {
+        "open": "cat-profile-face-open",
+        "blink": "cat-profile-face-blink"
+      }
+    },
+    "snow-back": {
+      "symbol": "cat-snow-back",
+      "parent": "hips",
+      "pivot": [
+        31,
+        22
+      ],
+      "viewBox": [
+        26,
+        20,
+        9,
+        6
+      ],
+      "paintOrder": 29,
+      "optional": true,
+      "paintClass": "winter"
+    },
+    "snow": {
+      "symbol": "cat-snow",
+      "parent": "head",
+      "pivot": [
+        67,
+        28
+      ],
+      "viewBox": [
+        59,
+        12,
+        17,
+        5
+      ],
+      "paintOrder": 30,
+      "optional": true,
+      "paintClass": "winter"
+    }
+  },
+  "bodyTiles": {
+    "rig": {
+      "paintOrder": [
+        "tail-1",
+        "tail-2",
+        "tail-3",
+        "hind-far-hip",
+        "hind-far-thigh",
+        "hind-far-shin",
+        "hind-far-paw",
+        "fore-far-shoulder",
+        "fore-far-upper",
+        "fore-far-fore",
+        "fore-far-paw",
+        "hind-near-hip",
+        "fore-near-shoulder",
+        "hips",
+        "chest",
+        "hind-near-thigh",
+        "haunch",
+        "hind-near-shin",
+        "hind-near-paw",
+        "fore-near-upper",
+        "fore-near-fore",
+        "fore-near-paw",
+        "neck",
+        "collar",
+        "bell",
+        "ear-far",
+        "head",
+        "ear-near",
+        "face",
+        "snow-back",
+        "snow"
+      ],
+      "sockets": {
+        "hip": [
+          "hind-near-hip",
+          "hind-far-hip"
+        ],
+        "shoulderNear": [
+          "fore-near-shoulder"
+        ],
+        "shoulderFar": [
+          "fore-far-shoulder"
+        ],
+        "neck": [
+          "head"
+        ],
+        "bail": [
+          "bell"
+        ],
+        "tail": [
+          "tail-1"
+        ],
+        "spine": [
+          "chest",
+          "hips"
+        ]
+      }
+    },
+    "seated": {
+      "paintOrder": [
+        "tail-1",
+        "tail-2",
+        "tail-3",
+        "fore-far-upper",
+        "fore-far-fore",
+        "fore-far-paw",
+        "hips",
+        "chest",
+        "hind-near-thigh",
+        "hind-near-shin",
+        "hind-near-paw",
+        "fore-near-upper",
+        "fore-near-fore",
+        "fore-near-paw",
+        "neck",
+        "collar",
+        "bell",
+        "ear-near",
+        "ear-far",
+        "head",
+        "face",
+        "snow-back",
+        "snow"
+      ],
+      "sockets": {
+        "hip": [
+          "hind-near-thigh"
+        ],
+        "shoulderNear": [
+          "fore-near-upper"
+        ],
+        "shoulderFar": [
+          "fore-far-upper"
+        ],
+        "neck": [
+          "head"
+        ],
+        "bail": [
+          "bell"
+        ],
+        "tail": [
+          "tail-1"
+        ],
+        "spine": [
+          "chest",
+          "hips"
+        ]
+      },
+      "parts": {
+        "head": {
+          "symbol": "cat-sit-head",
+          "pivot": [
+            53,
+            28
+          ],
+          "viewBox": [
+            38,
+            13,
+            29,
+            19
+          ]
+        },
+        "ear-near": {
+          "pivot": [
+            45,
+            18
+          ],
+          "registration": [
+            -17,
+            -1
+          ]
+        },
+        "ear-far": {
+          "pivot": [
+            62,
+            18
+          ],
+          "registration": [
+            -12,
+            -1.5
+          ]
+        },
+        "face": {
+          "symbol": "cat-face-open",
+          "pivot": [
+            53,
+            28
+          ],
+          "viewBox": [
+            46,
+            18,
+            19,
+            13
+          ],
+          "states": {
+            "open": "cat-face-open",
+            "blink": "cat-face-blink",
+            "half-closed": "cat-face-half-closed",
+            "happy": "cat-face-happy",
+            "startled": "cat-face-startled",
+            "yawn": "cat-face-yawn",
+            "loaf-eye": "cat-face-loaf-eye"
+          }
+        },
+        "hips": {
+          "symbol": "cat-sit-hips",
+          "pivot": [
+            38,
+            40
+          ],
+          "viewBox": [
+            31,
+            24,
+            29,
+            26
+          ]
+        },
+        "chest": {
+          "symbol": "cat-sit-chest",
+          "pivot": [
+            49,
+            42
+          ],
+          "viewBox": [
+            43,
+            29,
+            18,
+            18
+          ]
+        },
+        "neck": {
+          "symbol": "cat-sit-neck",
+          "pivot": [
+            51,
+            30
+          ],
+          "viewBox": [
+            40,
+            25,
+            21,
+            11
+          ]
+        },
+        "collar": {
+          "symbol": "cat-sit-collar",
+          "pivot": [
+            51,
+            30
+          ],
+          "viewBox": [
+            40,
+            25,
+            21,
+            10
+          ],
+          "paintClass": "theme"
+        },
+        "bell": {
+          "pivot": [
+            54,
+            33
+          ],
+          "registration": [
+            -10,
+            -1
+          ]
+        },
+        "tail-1": {
+          "symbol": "cat-sit-tail-1",
+          "pivot": [
+            32,
+            45
+          ],
+          "viewBox": [
+            17,
+            39,
+            19,
+            11
+          ]
+        },
+        "tail-2": {
+          "symbol": "cat-sit-tail-2",
+          "pivot": [
+            17,
+            43
+          ],
+          "viewBox": [
+            11,
+            33,
+            11,
+            15
+          ]
+        },
+        "tail-3": {
+          "symbol": "cat-sit-tail-3",
+          "pivot": [
+            16,
+            34
+          ],
+          "viewBox": [
+            11,
+            24,
+            13,
+            10
+          ]
+        },
+        "hind-near-thigh": {
+          "symbol": "cat-sit-hind-near-thigh",
+          "pivot": [
+            38,
+            39
+          ],
+          "viewBox": [
+            28,
+            32,
+            19,
+            19
+          ],
+          "parent": "hips"
+        },
+        "hind-near-shin": {
+          "symbol": "cat-sit-hind-near-shin",
+          "pivot": [
+            39,
+            47
+          ],
+          "viewBox": [
+            30,
+            44,
+            17,
+            7
+          ]
+        },
+        "fore-near-upper": {
+          "symbol": "cat-sit-fore-near-upper",
+          "pivot": [
+            46,
+            36
+          ],
+          "viewBox": [
+            41,
+            33,
+            10,
+            12
+          ],
+          "parent": "chest"
+        },
+        "fore-near-fore": {
+          "symbol": "cat-sit-fore-near-fore",
+          "pivot": [
+            46,
+            42
+          ],
+          "viewBox": [
+            42,
+            41,
+            9,
+            8
+          ]
+        },
+        "fore-far-upper": {
+          "symbol": "cat-sit-fore-far-upper",
+          "pivot": [
+            59,
+            36
+          ],
+          "viewBox": [
+            54,
+            32,
+            9,
+            13
+          ],
+          "parent": "chest"
+        },
+        "fore-far-fore": {
+          "symbol": "cat-sit-fore-far-fore",
+          "pivot": [
+            59,
+            42
+          ],
+          "viewBox": [
+            54,
+            41,
+            9,
+            8
+          ]
+        },
+        "hind-near-paw": {
+          "pivot": [
+            39.0,
+            47.5
+          ],
+          "registration": [
+            10.75,
+            -4.5
+          ],
+          "contactPoint": [
+            40.25,
+            51.0
+          ],
+          "sole": [
+            [
+              38.0,
+              51.0
+            ],
+            [
+              42.5,
+              51.0
+            ]
+          ]
+        },
+        "fore-near-paw": {
+          "pivot": [
+            46.75,
+            49.25
+          ],
+          "registration": [
+            -7.25,
+            -3.5
+          ],
+          "contactPoint": [
+            47.25,
+            52.0
+          ],
+          "sole": [
+            [
+              45.0,
+              52.0
+            ],
+            [
+              49.5,
+              52.0
+            ]
+          ]
+        },
+        "fore-far-paw": {
+          "pivot": [
+            57.75,
+            48.25
+          ],
+          "registration": [
+            3.75,
+            -4.5
+          ],
+          "contactPoint": [
+            58.25,
+            51.0
+          ],
+          "sole": [
+            [
+              56.0,
+              51.0
+            ],
+            [
+              60.5,
+              51.0
+            ]
+          ]
+        },
+        "snow": {
+          "pivot": [
+            53,
+            28
+          ],
+          "registration": [
+            -15,
+            -1
+          ]
+        },
+        "snow-back": {
+          "pivot": [
+            36,
+            34
+          ],
+          "registration": [
+            4,
+            11
+          ]
+        }
+      }
+    }
+  },
+  "faceStates": {
+    "profile": {
+      "open": "cat-profile-face-open",
+      "blink": "cat-profile-face-blink"
+    },
+    "threeQuarter": {
+      "open": "cat-face-open",
+      "blink": "cat-face-blink",
+      "half-closed": "cat-face-half-closed",
+      "happy": "cat-face-happy",
+      "startled": "cat-face-startled",
+      "yawn": "cat-face-yawn",
+      "loaf-eye": "cat-face-loaf-eye"
+    }
+  },
+  "easings": {
+    "linear": {
+      "type": "linear"
+    },
+    "ease-in-out-sine": {
+      "type": "sine-in-out",
+      "formula": "0.5 * (1 - cos(pi * t))"
+    },
+    "ease-out-cubic": {
+      "type": "cubic-bezier",
+      "p": [
+        0.22,
+        1.0,
+        0.36,
+        1.0
+      ]
+    },
+    "ease-in-cubic": {
+      "type": "cubic-bezier",
+      "p": [
+        0.55,
+        0.06,
+        0.68,
+        0.19
+      ]
+    },
+    "ease-in-out-cubic": {
+      "type": "cubic-bezier",
+      "p": [
+        0.65,
+        0.0,
+        0.35,
+        1.0
+      ]
+    },
+    "ease-out-back": {
+      "type": "cubic-bezier",
+      "p": [
+        0.34,
+        1.45,
+        0.64,
+        1.0
+      ]
+    },
+    "ease-out-expo": {
+      "type": "expo-out",
+      "formula": "1 - 2^(-10 * t)"
+    },
+    "step-end": {
+      "type": "step-end"
+    },
+    "catmull-rom-periodic": {
+      "type": "periodic uniform Catmull-Rom",
+      "keys": "For every scalar take i = floor(phi), t = phi - i. Use indices (i-1,i,i+1,i+2) modulo 8 for p0,p1,p2,p3. Do not wrap angles.",
+      "formula": "0.5 * (2*p1 + (p2-p0)*t + (2*p0-5*p1+4*p2-p3)*t^2 + (3*p1-p0-3*p2+p3)*t^3)"
+    }
+  },
+  "stand": {
+    "root": {
+      "dx": 0,
+      "dy": 0
+    },
+    "rotationDeg": {
+      "tail-1": 0,
+      "tail-2": 0,
+      "tail-3": 0,
+      "hind-far-hip": -0.821920339,
+      "hind-far-thigh": 26.689733314,
+      "hind-far-shin": -9.448884109,
+      "hind-far-paw": -16.418928517,
+      "fore-far-shoulder": 4.168621208,
+      "fore-far-upper": 9.844162043,
+      "fore-far-fore": 0.471221357,
+      "fore-far-paw": -14.484004423,
+      "hind-near-hip": 7.70800157,
+      "fore-near-shoulder": 0.59581211,
+      "hips": 0,
+      "chest": 0,
+      "hind-near-thigh": -16.332255371,
+      "haunch": -4,
+      "hind-near-shin": -19.335106025,
+      "hind-near-paw": 27.959359597,
+      "fore-near-upper": -5.828952207,
+      "fore-near-fore": -10.803776288,
+      "fore-near-paw": 16.036916301,
+      "neck": 0,
+      "collar": 0,
+      "bell": 0,
+      "ear-far": 0,
+      "head": 0,
+      "ear-near": 0,
+      "face": 0,
+      "snow-back": 0,
+      "snow": 0
+    },
+    "face": "open",
+    "bodyTile": "rig",
+    "breath": {
+      "channel": "chest",
+      "periodMs": 3200,
+      "amplitudeDeg": 1,
+      "wave": "One sinusoidal breath on active frames only. Cancel chest rotation at both shoulder links, with the resulting small arc at the feet. Fade to zero before blending.",
+      "counterChannels": [
+        "fore-near-shoulder",
+        "fore-far-shoulder"
+      ],
+      "reduceMotion": {
+        "periodMs": 4800,
+        "amplitudeDeg": 0.5,
+        "bellWorldRotationDeg": 0
+      }
+    }
+  },
+  "walk": {
+    "from": [
+      "start"
+    ],
+    "gait": "lateral-sequence-singlefoot",
+    "phaseCount": 8,
+    "stepLength": 16,
+    "cycleDistance": 32,
+    "calmSpeedPtPerSecond": 33.33,
+    "speedRangePtPerSecond": [
+      28.0,
+      42.0
+    ],
+    "cycleTimeMs": 960,
+    "phaseDurationMs": 120,
+    "strideFrequencyHz": 1.042,
+    "dutyFactor": 0.5078125,
+    "cycleTimeSeconds": "2 * stepLength / speedPtPerSecond",
+    "phase": "phi = (4 * distanceTravelledPt / stepLength) mod 8 at constant ground speed.",
+    "interpolation": {
+      "type": "periodic uniform Catmull-Rom",
+      "keys": "For every scalar take i = floor(phi), t = phi - i. Use indices (i-1,i,i+1,i+2) modulo 8 for p0,p1,p2,p3. Do not wrap angles.",
+      "formula": "0.5 * (2*p1 + (p2-p0)*t + (2*p0-5*p1+4*p2-p3)*t^2 + (3*p1-p0-3*p2+p3)*t^3)"
+    },
+    "footfallOrder": [
+      {
+        "paw": "hind-near-paw",
+        "touchdownPhase": 0,
+        "liftoffPhase": 4.125
+      },
+      {
+        "paw": "fore-near-paw",
+        "touchdownPhase": 2,
+        "liftoffPhase": 6
+      },
+      {
+        "paw": "hind-far-paw",
+        "touchdownPhase": 4,
+        "liftoffPhase": 0.125
+      },
+      {
+        "paw": "fore-far-paw",
+        "touchdownPhase": 6,
+        "liftoffPhase": 2
+      }
+    ],
+    "stance": {
+      "hind-near-paw": [
+        0,
+        4.125
+      ],
+      "fore-near-paw": [
+        2,
+        6
+      ],
+      "hind-far-paw": [
+        4,
+        8.125
+      ],
+      "fore-far-paw": [
+        6,
+        10
+      ]
+    },
+    "symmetry": "For every paired channel including ears, hip links and shoulders, far[i] = near[(i + 4) % 8]. Use fixed socket offsets for depth. The independent near haunch follows the pelvis. Never reflect.",
+    "lateralSequenceResolution": "Mean duty factor across four paws. Keep the phase 0, 2, 4, 6 touchdowns. The trailing hind paw rolls up after 4.125 phases. The front paw lifts after 4 phases to tuck before the passing pose. Stance includes both endpoints for measurement. Support excludes liftoff.",
+    "phases": [
+      "near-hind contact",
+      "down (diagonal)",
+      "near-fore contact, far fore lifts",
+      "up (lateral)",
+      "far-hind contact",
+      "down (diagonal)",
+      "far-fore contact, near fore lifts",
+      "up (lateral)"
+    ],
+    "root": {
+      "dx": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "dy": [
+        0.0,
+        1.0,
+        0.0,
+        -1.0,
+        0.0,
+        1.0,
+        0.0,
+        -1.0
+      ]
+    },
+    "clearanceTargetsPt": {
+      "maxSlip": 0.75,
+      "stanceYTolerance": 0.5,
+      "swingClearance": [
+        1.5,
+        3.0
+      ]
+    },
+    "reduceMotion": {
+      "timeScale": 1.5,
+      "cycleTimeMs": 1440,
+      "phaseDurationMs": 180,
+      "calmSpeedPtPerSecond": 22.22,
+      "rootDyScale": 0.5,
+      "root": {
+        "dx": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "dy": [
+          0.0,
+          0.5,
+          0.0,
+          -0.5,
+          0.0,
+          0.5,
+          0.0,
+          -0.5
+        ]
+      },
+      "bellWorldRotationDeg": 0,
+      "bellNote": "In Reduce Motion the bell must hang vertically at world angle 0 deg (canceling parent chain chest + neck + collar, as in visitor.rs). Setting local bell = 0 alone would still inherit parent tilt; the solver zeroes world angle directly (equivalently local bell = -(chest + neck + collar)).",
+      "legRefitNote": "Independent right-facing fit at half bob. Keep normalized phase, full cycle distance and the same support intervals.",
+      "interpolation": {
+        "type": "periodic uniform Catmull-Rom",
+        "keys": "For every scalar take i = floor(phi), t = phi - i. Use indices (i-1,i,i+1,i+2) modulo 8 for p0,p1,p2,p3. Do not wrap angles.",
+        "formula": "0.5 * (2*p1 + (p2-p0)*t + (2*p0-5*p1+4*p2-p3)*t^2 + (3*p1-p0-3*p2+p3)*t^3)"
+      },
+      "rotationDeg": {
+        "tail-1": [
+          1,
+          -4,
+          -3,
+          0,
+          3,
+          5,
+          3,
+          2
+        ],
+        "tail-2": [
+          4,
+          1,
+          -3,
+          -4,
+          -1,
+          1,
+          3,
+          4
+        ],
+        "tail-3": [
+          1,
+          4,
+          3,
+          -3,
+          -5,
+          -3,
+          -2,
+          2
+        ],
+        "hind-far-hip": [
+          -2.321810352,
+          13.605780224,
+          31.953203038,
+          -33.683009009,
+          2.336141202,
+          13.885354943,
+          15.734067626,
+          4.178670817
+        ],
+        "hind-far-thigh": [
+          31.644350271,
+          26.079252958,
+          -26.431852244,
+          28.275468413,
+          -27.345138425,
+          -17.488449502,
+          -9.701778952,
+          16.308168837
+        ],
+        "hind-far-shin": [
+          -13.523408159,
+          -21.369482146,
+          -56.478926142,
+          -76.439759701,
+          3.146101667,
+          -23.516834376,
+          -16.28340958,
+          -20.552502129
+        ],
+        "hind-far-paw": [
+          -16.788323435,
+          5.836487299,
+          73.313188466,
+          74.504662844,
+          22.41964762,
+          26.634985365,
+          10.212317724,
+          -0.027932291
+        ],
+        "fore-far-shoulder": [
+          0.667259186,
+          5.406558475,
+          16.501254831,
+          -0.320508656,
+          -17.625185816,
+          -1.361714406,
+          3.800947562,
+          3.106633176
+        ],
+        "fore-far-upper": [
+          8.296223406,
+          9.361003318,
+          21.583951413,
+          40.242437132,
+          20.296196146,
+          -19.224093944,
+          -18.43709519,
+          0.046172701
+        ],
+        "fore-far-fore": [
+          0.651249604,
+          21.090614257,
+          -23.307324555,
+          -81.927572356,
+          -62.642162062,
+          -27.61638369,
+          -6.322517223,
+          -17.340104128
+        ],
+        "fore-far-paw": [
+          -10.310435297,
+          -34.295316602,
+          -17.790017905,
+          97.879778733,
+          122.376414957,
+          39.387985858,
+          21.085463998,
+          14.492250126
+        ],
+        "hind-near-hip": [
+          2.336141202,
+          13.885354943,
+          15.734067626,
+          4.178670817,
+          -2.321810352,
+          13.605780224,
+          31.953203038,
+          -33.683009009
+        ],
+        "fore-near-shoulder": [
+          -17.625185816,
+          -1.361714406,
+          3.800947562,
+          3.106633176,
+          0.667259186,
+          5.406558475,
+          16.501254831,
+          -0.320508656
+        ],
+        "hips": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "chest": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "hind-near-thigh": [
+          -27.345138425,
+          -17.488449502,
+          -9.701778952,
+          16.308168837,
+          31.644350271,
+          26.079252958,
+          -26.431852244,
+          28.275468413
+        ],
+        "haunch": [
+          -4,
+          1,
+          4,
+          8,
+          10,
+          11,
+          4,
+          -3
+        ],
+        "hind-near-shin": [
+          3.146101667,
+          -23.516834376,
+          -16.28340958,
+          -20.552502129,
+          -13.523408159,
+          -21.369482146,
+          -56.478926142,
+          -76.439759701
+        ],
+        "hind-near-paw": [
+          22.41964762,
+          26.634985365,
+          10.212317724,
+          -0.027932291,
+          -16.788323435,
+          5.836487299,
+          73.313188466,
+          74.504662844
+        ],
+        "fore-near-upper": [
+          20.296196146,
+          -19.224093944,
+          -18.43709519,
+          0.046172701,
+          8.296223406,
+          9.361003318,
+          21.583951413,
+          40.242437132
+        ],
+        "fore-near-fore": [
+          -62.642162062,
+          -27.61638369,
+          -6.322517223,
+          -17.340104128,
+          0.651249604,
+          21.090614257,
+          -23.307324555,
+          -81.927572356
+        ],
+        "fore-near-paw": [
+          122.376414957,
+          39.387985858,
+          21.085463998,
+          14.492250126,
+          -10.310435297,
+          -34.295316602,
+          -17.790017905,
+          97.879778733
+        ],
+        "neck": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "collar": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "bell": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "ear-far": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "head": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "ear-near": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "face": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "snow-back": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "snow": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "phaseCount": 8,
+      "stepLength": 16,
+      "cycleDistance": 32,
+      "stance": {
+        "hind-near-paw": [
+          0,
+          4.125
+        ],
+        "fore-near-paw": [
+          2,
+          6
+        ],
+        "hind-far-paw": [
+          4,
+          8.125
+        ],
+        "fore-far-paw": [
+          6,
+          10
+        ]
+      },
+      "symmetry": "For every paired channel including ears, hip links and shoulders, far[i] = near[(i + 4) % 8]. Use fixed socket offsets for depth. The independent near haunch follows the pelvis. Never reflect.",
+      "dutyFactor": 0.5078125,
+      "dutyFactorByPair": {
+        "hind": 0.515625,
+        "fore": 0.5
+      },
+      "footfallOrder": [
+        {
+          "paw": "hind-near-paw",
+          "touchdownPhase": 0,
+          "liftoffPhase": 4.125
+        },
+        {
+          "paw": "fore-near-paw",
+          "touchdownPhase": 2,
+          "liftoffPhase": 6
+        },
+        {
+          "paw": "hind-far-paw",
+          "touchdownPhase": 4,
+          "liftoffPhase": 0.125
+        },
+        {
+          "paw": "fore-far-paw",
+          "touchdownPhase": 6,
+          "liftoffPhase": 2
+        }
+      ]
+    },
+    "support": [
+      {
+        "phase": 0,
+        "ms": 0,
+        "label": "near-hind contact",
+        "inStance": [
+          "hind-near-paw",
+          "hind-far-paw",
+          "fore-far-paw"
+        ],
+        "inSwing": [
+          "fore-near-paw"
+        ],
+        "supportCount": 3,
+        "supportType": "tripod"
+      },
+      {
+        "phase": 1,
+        "ms": 120,
+        "label": "down (diagonal)",
+        "inStance": [
+          "hind-near-paw",
+          "fore-far-paw"
+        ],
+        "inSwing": [
+          "fore-near-paw",
+          "hind-far-paw"
+        ],
+        "supportCount": 2,
+        "supportType": "diagonal-bipod"
+      },
+      {
+        "phase": 2,
+        "ms": 240,
+        "label": "near-fore contact, far fore lifts",
+        "inStance": [
+          "hind-near-paw",
+          "fore-near-paw"
+        ],
+        "inSwing": [
+          "hind-far-paw",
+          "fore-far-paw"
+        ],
+        "supportCount": 2,
+        "supportType": "lateral-bipod"
+      },
+      {
+        "phase": 3,
+        "ms": 360,
+        "label": "up (lateral)",
+        "inStance": [
+          "hind-near-paw",
+          "fore-near-paw"
+        ],
+        "inSwing": [
+          "hind-far-paw",
+          "fore-far-paw"
+        ],
+        "supportCount": 2,
+        "supportType": "lateral-bipod"
+      },
+      {
+        "phase": 4,
+        "ms": 480,
+        "label": "far-hind contact",
+        "inStance": [
+          "hind-near-paw",
+          "fore-near-paw",
+          "hind-far-paw"
+        ],
+        "inSwing": [
+          "fore-far-paw"
+        ],
+        "supportCount": 3,
+        "supportType": "tripod"
+      },
+      {
+        "phase": 5,
+        "ms": 600,
+        "label": "down (diagonal)",
+        "inStance": [
+          "fore-near-paw",
+          "hind-far-paw"
+        ],
+        "inSwing": [
+          "hind-near-paw",
+          "fore-far-paw"
+        ],
+        "supportCount": 2,
+        "supportType": "diagonal-bipod"
+      },
+      {
+        "phase": 6,
+        "ms": 720,
+        "label": "far-fore contact, near fore lifts",
+        "inStance": [
+          "hind-far-paw",
+          "fore-far-paw"
+        ],
+        "inSwing": [
+          "hind-near-paw",
+          "fore-near-paw"
+        ],
+        "supportCount": 2,
+        "supportType": "lateral-bipod"
+      },
+      {
+        "phase": 7,
+        "ms": 840,
+        "label": "up (lateral)",
+        "inStance": [
+          "hind-far-paw",
+          "fore-far-paw"
+        ],
+        "inSwing": [
+          "hind-near-paw",
+          "fore-near-paw"
+        ],
+        "supportCount": 2,
+        "supportType": "lateral-bipod"
+      }
+    ],
+    "rotationDeg": {
+      "tail-1": [
+        1,
+        -4,
+        -3,
+        0,
+        3,
+        5,
+        3,
+        2
+      ],
+      "tail-2": [
+        4,
+        1,
+        -3,
+        -4,
+        -1,
+        1,
+        3,
+        4
+      ],
+      "tail-3": [
+        1,
+        4,
+        3,
+        -3,
+        -5,
+        -3,
+        -2,
+        2
+      ],
+      "hind-far-hip": [
+        -0.880430241,
+        14.913498792,
+        32.301032224,
+        -34.477026618,
+        2.273790161,
+        19.483080613,
+        14.311703778,
+        0.442461195
+      ],
+      "hind-far-thigh": [
+        26.784861268,
+        27.663787387,
+        -26.934619248,
+        29.070085494,
+        -27.4585943,
+        -22.668646935,
+        -6.728025383,
+        18.060932087
+      ],
+      "hind-far-shin": [
+        -4.041237304,
+        -28.256677118,
+        -55.874607973,
+        -73.295268349,
+        4.215572285,
+        -23.65340471,
+        -20.924708922,
+        -14.859896158
+      ],
+      "hind-far-paw": [
+        -22.750412465,
+        9.930323752,
+        73.126276553,
+        71.004796749,
+        21.004857786,
+        26.631997511,
+        13.245731472,
+        -3.891386763
+      ],
+      "fore-far-shoulder": [
+        0.743474147,
+        2.919129317,
+        16.560382555,
+        3.436240496,
+        -18.402970403,
+        -4.021857601,
+        3.808312277,
+        5.871377364
+      ],
+      "fore-far-upper": [
+        7.866282131,
+        11.485347139,
+        21.758117727,
+        36.966283519,
+        20.596561293,
+        -16.580286724,
+        -18.472244762,
+        -2.992068444
+      ],
+      "fore-far-fore": [
+        1.508765985,
+        22.627836392,
+        -24.024327882,
+        -83.640147359,
+        -60.957133182,
+        -27.839535236,
+        -6.291289408,
+        -16.861745683
+      ],
+      "fore-far-paw": [
+        -10.947685296,
+        -35.550242582,
+        -17.274864697,
+        99.095887585,
+        121.118753739,
+        39.606357822,
+        21.084848167,
+        14.299383501
+      ],
+      "hind-near-hip": [
+        2.273790161,
+        19.483080613,
+        14.311703778,
+        0.442461195,
+        -0.880430241,
+        14.913498792,
+        32.301032224,
+        -34.477026618
+      ],
+      "fore-near-shoulder": [
+        -18.402970403,
+        -4.021857601,
+        3.808312277,
+        5.871377364,
+        0.743474147,
+        2.919129317,
+        16.560382555,
+        3.436240496
+      ],
+      "hips": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chest": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "hind-near-thigh": [
+        -27.4585943,
+        -22.668646935,
+        -6.728025383,
+        18.060932087,
+        26.784861268,
+        27.663787387,
+        -26.934619248,
+        29.070085494
+      ],
+      "haunch": [
+        -4,
+        1,
+        4,
+        8,
+        10,
+        11,
+        4,
+        -3
+      ],
+      "hind-near-shin": [
+        4.215572285,
+        -23.65340471,
+        -20.924708922,
+        -14.859896158,
+        -4.041237304,
+        -28.256677118,
+        -55.874607973,
+        -73.295268349
+      ],
+      "hind-near-paw": [
+        21.004857786,
+        26.631997511,
+        13.245731472,
+        -3.891386763,
+        -22.750412465,
+        9.930323752,
+        73.126276553,
+        71.004796749
+      ],
+      "fore-near-upper": [
+        20.596561293,
+        -16.580286724,
+        -18.472244762,
+        -2.992068444,
+        7.866282131,
+        11.485347139,
+        21.758117727,
+        36.966283519
+      ],
+      "fore-near-fore": [
+        -60.957133182,
+        -27.839535236,
+        -6.291289408,
+        -16.861745683,
+        1.508765985,
+        22.627836392,
+        -24.024327882,
+        -83.640147359
+      ],
+      "fore-near-paw": [
+        121.118753739,
+        39.606357822,
+        21.084848167,
+        14.299383501,
+        -10.947685296,
+        -35.550242582,
+        -17.274864697,
+        99.095887585
+      ],
+      "neck": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "collar": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bell": [
+        -6.0,
+        -2.0,
+        6.0,
+        3.0,
+        -6.0,
+        -2.0,
+        6.0,
+        3.0
+      ],
+      "ear-far": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "head": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ear-near": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "face": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "snow-back": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "snow": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "secondary": "The head cancels chest and neck pitch. Tail travels once per stride, bell twice. In reduced motion cancel all bell parent rotations.",
+    "bodyTile": "rig",
+    "face": "open",
+    "dutyFactorByPair": {
+      "hind": 0.515625,
+      "fore": 0.5
+    }
+  },
+  "start": {
+    "from": [
+      "stand"
+    ],
+    "to": "walk[0]",
+    "durationMs": 250,
+    "interpolation": "linear per channel",
+    "progressEasing": "ease-in-out-sine",
+    "note": "Ease progress first, then linearly interpolate all local rotations and root channels. Begin at stand, finish at phase 0.",
+    "reduceMotion": {
+      "durationMs": 375,
+      "bellWorldRotationDeg": 0
+    }
+  },
+  "stop": {
+    "from": [
+      "walk"
+    ],
+    "fromPhase": "walk[0]",
+    "to": "stand",
+    "durationMs": 250,
+    "interpolation": "linear per channel",
+    "progressEasing": "ease-out-cubic",
+    "bellSettleLagMs": 120,
+    "note": "Ease progress first, then linearly interpolate all local rotations and root channels. Enter at the next phase 0 and finish at stand. Cancel world bell angle in reduced motion.",
+    "reduceMotion": {
+      "durationMs": 375,
+      "bellWorldRotationDeg": 0
+    }
+  },
+  "states": {
+    "stand": {
+      "from": [
+        "stop"
+      ],
+      "bodyTile": "rig",
+      "loop": false,
+      "idleHoldDefault": false,
+      "note": "Four planted paws. Apply stand.rotationDeg at rest.",
+      "reduceMotion": {
+        "summary": "Same neutral stance with vertical bell.",
+        "bellWorldRotationDeg": 0
+      },
+      "basePose": "stand",
+      "durationMs": 0,
+      "events": [],
+      "keyframes": [
+        {
+          "ms": 0,
+          "easing": "step-end",
+          "face": "open",
+          "bodyTile": "rig"
+        }
+      ],
+      "breath": "stand.breath"
+    },
+    "sit": {
+      "from": [],
+      "initialState": true,
+      "bodyTile": "seated",
+      "loop": false,
+      "idleHoldDefault": true,
+      "note": "Initial hold. The seated tile has its own rest geometry. Overlay sparse finite beats. No forced frames between beats.",
+      "subBeats": {
+        "sit-sigh": {
+          "durationMs": 3200,
+          "keyframes": [
+            {
+              "ms": 0,
+              "easing": "ease-in-out-sine",
+              "root": {
+                "dy": 0.0
+              },
+              "channels": {
+                "chest": 0,
+                "head": 0
+              }
+            },
+            {
+              "ms": 1350,
+              "easing": "ease-in-out-sine",
+              "root": {
+                "dy": -0.4
+              },
+              "channels": {
+                "chest": -2,
+                "head": 1.5
+              }
+            },
+            {
+              "ms": 3200,
+              "easing": "ease-in-out-sine",
+              "root": {
+                "dy": 0.0
+              },
+              "channels": {
+                "chest": 0,
+                "head": 0
+              }
+            }
+          ],
+          "reduceMotion": {
+            "durationMs": 4800,
+            "peakChannels": {
+              "chest": -1,
+              "head": 0.75
+            },
+            "peakRootDy": 0.0,
+            "keyframes": [
+              {
+                "ms": 0,
+                "easing": "ease-in-out-sine",
+                "root": {
+                  "dy": 0
+                },
+                "channels": {
+                  "chest": 0,
+                  "head": 0
+                }
+              },
+              {
+                "ms": 2025,
+                "easing": "ease-in-out-sine",
+                "root": {
+                  "dy": 0
+                },
+                "channels": {
+                  "chest": -1,
+                  "head": 0.75
+                }
+              },
+              {
+                "ms": 4800,
+                "easing": "ease-in-out-sine",
+                "root": {
+                  "dy": 0
+                },
+                "channels": {
+                  "chest": 0,
+                  "head": 0
+                }
+              }
+            ]
+          }
+        },
+        "blink": {
+          "durationMs": 150,
+          "keyframes": [
+            {
+              "ms": 0,
+              "easing": "step-end",
+              "face": "blink"
+            },
+            {
+              "ms": 150,
+              "easing": "step-end",
+              "face": "open"
+            }
+          ],
+          "reduceMotion": {
+            "durationMs": 180,
+            "minIntervalMs": 8000
+          }
+        },
+        "slow-blink": {
+          "durationMs": 1050,
+          "keyframes": [
+            {
+              "ms": 0,
+              "easing": "ease-in-out-sine",
+              "discreteEasing": "step-end",
+              "face": "half-closed",
+              "channels": {
+                "head": 1,
+                "ear-near": -4,
+                "ear-far": 4
+              }
+            },
+            {
+              "ms": 260,
+              "easing": "ease-in-out-sine",
+              "discreteEasing": "step-end",
+              "face": "blink",
+              "channels": {
+                "head": 2,
+                "ear-near": -6,
+                "ear-far": 6
+              }
+            },
+            {
+              "ms": 760,
+              "easing": "ease-in-out-sine",
+              "discreteEasing": "step-end",
+              "face": "half-closed",
+              "channels": {
+                "head": 1,
+                "ear-near": -3,
+                "ear-far": 3
+              }
+            },
+            {
+              "ms": 1050,
+              "easing": "ease-out-cubic",
+              "discreteEasing": "step-end",
+              "face": "open",
+              "channels": {
+                "head": 0,
+                "ear-near": 0,
+                "ear-far": 0
+              }
+            }
+          ],
+          "reduceMotion": {
+            "durationMs": 1400,
+            "channelsScale": 0.0
+          }
+        },
+        "ear-twitch": {
+          "durationMs": 300,
+          "anticipationMs": null,
+          "overshootMs": 150,
+          "settleMs": [
+            150,
+            300
+          ],
+          "keyframes": [
+            {
+              "ms": 0,
+              "easing": "ease-out-expo",
+              "channels": {
+                "ear-near": 0
+              }
+            },
+            {
+              "ms": 75,
+              "easing": "ease-out-back",
+              "channels": {
+                "ear-near": -13
+              }
+            },
+            {
+              "ms": 150,
+              "easing": "ease-in-out-sine",
+              "channels": {
+                "ear-near": 4
+              }
+            },
+            {
+              "ms": 225,
+              "easing": "ease-in-out-sine",
+              "channels": {
+                "ear-near": -5
+              }
+            },
+            {
+              "ms": 300,
+              "easing": "ease-out-cubic",
+              "channels": {
+                "ear-near": 0
+              }
+            }
+          ],
+          "reduceMotion": {
+            "durationMs": 450,
+            "singlePulse": true,
+            "peakDeg": -7,
+            "keyframes": [
+              {
+                "ms": 0,
+                "easing": "ease-in-out-sine",
+                "channels": {
+                  "ear-near": 0
+                }
+              },
+              {
+                "ms": 155,
+                "easing": "ease-in-out-sine",
+                "channels": {
+                  "ear-near": -7
+                }
+              },
+              {
+                "ms": 450,
+                "easing": "ease-in-out-sine",
+                "channels": {
+                  "ear-near": 0
+                }
+              }
+            ]
+          }
+        },
+        "tail-swish": {
+          "durationMs": 2400,
+          "overshootMs": 1020,
+          "settleMs": [
+            1750,
+            2400
+          ],
+          "keyframes": [
+            {
+              "ms": 0,
+              "easing": "ease-in-out-sine",
+              "channels": {
+                "tail-1": 0,
+                "tail-2": 0,
+                "tail-3": 0
+              }
+            },
+            {
+              "ms": 780,
+              "easing": "ease-in-out-sine",
+              "channels": {
+                "tail-1": 8,
+                "tail-2": 5,
+                "tail-3": 2
+              }
+            },
+            {
+              "ms": 1020,
+              "easing": "ease-in-out-sine",
+              "channels": {
+                "tail-1": 6,
+                "tail-2": 10,
+                "tail-3": 12
+              }
+            },
+            {
+              "ms": 1750,
+              "easing": "ease-in-out-sine",
+              "channels": {
+                "tail-1": -3,
+                "tail-2": -5,
+                "tail-3": -6
+              }
+            },
+            {
+              "ms": 2400,
+              "easing": "ease-out-cubic",
+              "channels": {
+                "tail-1": 0,
+                "tail-2": 0,
+                "tail-3": 0
+              }
+            }
+          ],
+          "reduceMotion": {
+            "durationMs": 3600,
+            "amplitudeScale": 0.5
+          }
+        },
+        "head-glance": {
+          "durationMs": 1200,
+          "headTargetRangeDeg": [
+            -6,
+            6
+          ],
+          "note": "Canonical keyframes show +6 deg glance; runtime picks a single scalar target in headTargetRangeDeg ([-6, 6] normal, [-3, 3] Reduce Motion).",
+          "keyframes": [
+            {
+              "ms": 0,
+              "easing": "ease-in-out-sine",
+              "channels": {
+                "head": 0,
+                "ear-near": 0,
+                "ear-far": 0
+              }
+            },
+            {
+              "ms": 360,
+              "easing": "ease-out-cubic",
+              "channels": {
+                "head": 6,
+                "ear-near": 5,
+                "ear-far": -5
+              }
+            },
+            {
+              "ms": 840,
+              "easing": "linear",
+              "channels": {
+                "head": 6,
+                "ear-near": 5,
+                "ear-far": -5
+              }
+            },
+            {
+              "ms": 1200,
+              "easing": "ease-out-cubic",
+              "channels": {
+                "head": 0,
+                "ear-near": 0,
+                "ear-far": 0
+              }
+            }
+          ],
+          "reduceMotion": {
+            "durationMs": 1600,
+            "headTargetRangeDeg": [
+              -3,
+              3
+            ],
+            "peakHeadDeg": 3
+          }
+        }
+      },
+      "reduceMotion": {
+        "summary": "Slow breath to 4800 ms, halve tail swish amplitude, single soft ear movement, minimum 8 s blink interval, vertical bell.",
+        "bellWorldRotationDeg": 0
+      },
+      "basePose": "seated",
+      "durationMs": 0,
+      "root": {
+        "dx": 0,
+        "dy": 0
+      },
+      "rotationDeg": {
+        "tail-1": 0,
+        "tail-2": 0,
+        "tail-3": 0,
+        "fore-far-upper": 0,
+        "fore-far-fore": 0,
+        "fore-far-paw": 0,
+        "hips": 0,
+        "chest": 0,
+        "hind-near-thigh": 0,
+        "hind-near-shin": 0,
+        "hind-near-paw": 0,
+        "fore-near-upper": 0,
+        "fore-near-fore": 0,
+        "fore-near-paw": 0,
+        "neck": 0,
+        "collar": 0,
+        "bell": 0,
+        "ear-near": 0,
+        "ear-far": 0,
+        "head": 0,
+        "face": 0,
+        "snow-back": 0,
+        "snow": 0
+      },
+      "face": "open",
+      "events": [],
+      "keyframes": [
+        {
+          "ms": 0,
+          "easing": "step-end",
+          "bodyTile": "seated",
+          "face": "open",
+          "root": {
+            "dx": 0,
+            "dy": 0
+          },
+          "channels": {
+            "tail-1": 0,
+            "tail-2": 0,
+            "tail-3": 0,
+            "fore-far-upper": 0,
+            "fore-far-fore": 0,
+            "fore-far-paw": 0,
+            "hips": 0,
+            "chest": 0,
+            "hind-near-thigh": 0,
+            "hind-near-shin": 0,
+            "hind-near-paw": 0,
+            "fore-near-upper": 0,
+            "fore-near-fore": 0,
+            "fore-near-paw": 0,
+            "neck": 0,
+            "collar": 0,
+            "bell": 0,
+            "ear-near": 0,
+            "ear-far": 0,
+            "head": 0,
+            "face": 0,
+            "snow-back": 0,
+            "snow": 0
+          }
+        }
+      ],
+      "beatRule": "Rescale key times to reduced duration. Explicit reduced keys take priority. Otherwise multiply angles by amplitudeScale or channelsScale where supplied. The reduced bell cancels parent pitch.",
+      "breath": "subBeats.sit-sigh"
+    }
+  },
+  "idleSchedule": {
+    "policy": "sparse-beats-no-continuous-render",
+    "minGapBetweenBeatsMs": 450,
+    "piggybackContinuousBreathWhenSnowActive": true,
+    "randomization": "uniform-with-refractory-floor",
+    "modeSwitchContinuity": "When toggling Reduce Motion mid-clip or mid-walk, preserve normalized phase/progress and already-fired one-shot events.",
+    "beats": {
+      "blink": {
+        "states": [
+          "sit"
+        ],
+        "workingStates": [
+          "sit"
+        ],
+        "intervalMs": [
+          4500,
+          8500
+        ],
+        "workingIntervalMs": [
+          6000,
+          11000
+        ],
+        "durationMs": 150,
+        "allowedWhenUserWorking": true,
+        "reduceMotionIntervalMs": [
+          8000,
+          14000
+        ],
+        "reduceMotionDurationMs": 180
+      },
+      "slow-blink": {
+        "states": [
+          "sit"
+        ],
+        "workingStates": [
+          "sit"
+        ],
+        "intervalMs": [
+          18000,
+          36000
+        ],
+        "workingIntervalMs": [
+          28000,
+          50000
+        ],
+        "durationMs": 1050,
+        "allowedWhenUserWorking": true,
+        "reduceMotionDurationMs": 1400
+      },
+      "ear-twitch": {
+        "states": [
+          "sit"
+        ],
+        "workingStates": [
+          "sit"
+        ],
+        "intervalMs": [
+          7000,
+          16000
+        ],
+        "workingIntervalMs": [
+          12000,
+          24000
+        ],
+        "durationMs": 300,
+        "allowedWhenUserWorking": true,
+        "reduceMotionIntervalMs": [
+          16000,
+          30000
+        ],
+        "reduceMotionDurationMs": 450
+      },
+      "tail-swish": {
+        "states": [
+          "sit"
+        ],
+        "workingStates": [],
+        "intervalMs": [
+          12000,
+          24000
+        ],
+        "durationMs": 2400,
+        "allowedWhenUserWorking": false,
+        "reduceMotionIntervalMs": [
+          22000,
+          40000
+        ],
+        "reduceMotionDurationMs": 3600
+      },
+      "head-glance": {
+        "states": [
+          "sit"
+        ],
+        "workingStates": [],
+        "intervalMs": [
+          16000,
+          32000
+        ],
+        "durationMs": 1200,
+        "allowedWhenUserWorking": false,
+        "reduceMotionIntervalMs": [
+          26000,
+          48000
+        ],
+        "reduceMotionDurationMs": 1600
+      },
+      "sit-sigh": {
+        "states": [
+          "sit"
+        ],
+        "workingStates": [],
+        "intervalMs": [
+          14000,
+          24000
+        ],
+        "durationMs": 3200,
+        "allowedWhenUserWorking": false,
+        "reduceMotionDurationMs": 4800
+      }
+    },
+    "neverOverlap": [
+      [
+        "blink",
+        "slow-blink"
+      ],
+      [
+        "ear-twitch",
+        "head-glance"
+      ],
+      [
+        "ear-twitch",
+        "slow-blink"
+      ],
+      [
+        "tail-swish",
+        "sit-sigh"
+      ],
+      [
+        "tail-swish",
+        "head-glance"
+      ]
+    ]
+  },
+  "drawingKeys": {
+    "walk-1": {
+      "bodyTile": "rig",
+      "root": {
+        "dx": 0,
+        "dy": 0
+      },
+      "rotationDeg": {
+        "tail-1": 0,
+        "tail-2": 0,
+        "tail-3": 0,
+        "hind-far-thigh": 0,
+        "hind-far-shin": 0,
+        "hind-far-paw": 0,
+        "fore-far-upper": 0,
+        "fore-far-fore": 0,
+        "fore-far-paw": 0,
+        "hips": 0,
+        "chest": 0,
+        "hind-near-thigh": 0,
+        "hind-near-shin": 0,
+        "hind-near-paw": 0,
+        "fore-near-upper": 0,
+        "fore-near-fore": 0,
+        "fore-near-paw": 62.0,
+        "neck": 0,
+        "collar": 0,
+        "bell": 0,
+        "ear-far": 0,
+        "head": 0,
+        "ear-near": 0,
+        "face": 0,
+        "snow-back": 0,
+        "snow": 0,
+        "hind-near-hip": 0,
+        "fore-near-shoulder": 0,
+        "hind-far-hip": 0,
+        "fore-far-shoulder": 0,
+        "haunch": 0
+      },
+      "parts": {
+        "ear-far": {
+          "registration": [
+            0,
+            0
+          ],
+          "pivot": [
+            74.0,
+            19.5
+          ]
+        },
+        "ear-near": {
+          "registration": [
+            0,
+            0
+          ],
+          "pivot": [
+            62.0,
+            19.0
+          ]
+        },
+        "head": {
+          "registration": [
+            0,
+            0
+          ],
+          "pivot": [
+            67.0,
+            28.0
+          ]
+        },
+        "face": {
+          "registration": [
+            0,
+            0
+          ],
+          "pivot": [
+            67.0,
+            28.0
+          ]
+        },
+        "hind-near-thigh": {
+          "symbol": "cat-key-1-hind-near-thigh",
+          "viewBox": [
+            22,
+            26,
+            19,
+            19
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            28.25,
+            30.0
+          ],
+          "parent": "hips"
+        },
+        "hind-near-shin": {
+          "symbol": "cat-key-1-hind-near-shin",
+          "viewBox": [
+            28,
+            41,
+            11,
+            8
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            31.0,
+            42.5
+          ]
+        },
+        "hind-near-paw": {
+          "pivot": [
+            35.5,
+            48.5
+          ],
+          "registration": [
+            7.25,
+            -3.5
+          ],
+          "contactPoint": [
+            36.75,
+            52.0
+          ],
+          "sole": [
+            [
+              34.5,
+              52.0
+            ],
+            [
+              39.0,
+              52.0
+            ]
+          ]
+        },
+        "hind-far-thigh": {
+          "symbol": "cat-key-1-hind-far-thigh",
+          "viewBox": [
+            18,
+            29,
+            19,
+            16
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            28.25,
+            30.0
+          ],
+          "parent": "hips"
+        },
+        "hind-far-shin": {
+          "symbol": "cat-key-1-hind-far-shin",
+          "viewBox": [
+            17,
+            41,
+            7,
+            8
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            21.5,
+            42.333333333
+          ]
+        },
+        "hind-far-paw": {
+          "pivot": [
+            20.0,
+            47.5
+          ],
+          "registration": [
+            -8.25,
+            -4.5
+          ],
+          "contactPoint": [
+            21.25,
+            51.0
+          ],
+          "sole": [
+            [
+              19.0,
+              51.0
+            ],
+            [
+              23.5,
+              51.0
+            ]
+          ]
+        },
+        "fore-near-upper": {
+          "symbol": "cat-key-1-fore-near-upper",
+          "viewBox": [
+            47,
+            27,
+            12,
+            15
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            54.0,
+            29.0
+          ],
+          "parent": "chest"
+        },
+        "fore-near-fore": {
+          "symbol": "cat-key-1-fore-near-fore",
+          "viewBox": [
+            51,
+            37,
+            10,
+            8
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            53.333333333,
+            39.0
+          ]
+        },
+        "fore-near-paw": {
+          "pivot": [
+            59.0,
+            41.5
+          ],
+          "registration": [
+            6.75,
+            -10.5
+          ],
+          "contactPoint": [
+            61.25,
+            45.0
+          ],
+          "sole": [
+            [
+              59.0,
+              45.0
+            ],
+            [
+              63.5,
+              45.0
+            ]
+          ]
+        },
+        "fore-far-upper": {
+          "symbol": "cat-key-1-fore-far-upper",
+          "viewBox": [
+            45,
+            29,
+            15,
+            17
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            54.0,
+            29.0
+          ],
+          "parent": "chest"
+        },
+        "fore-far-fore": {
+          "symbol": "cat-key-1-fore-far-fore",
+          "viewBox": [
+            44,
+            44,
+            8,
+            5
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            48.5,
+            44.666666667
+          ]
+        },
+        "fore-far-paw": {
+          "pivot": [
+            47.0,
+            47.5
+          ],
+          "registration": [
+            -6.25,
+            -4.5
+          ],
+          "contactPoint": [
+            48.25,
+            51.0
+          ],
+          "sole": [
+            [
+              46.0,
+              51.0
+            ],
+            [
+              50.5,
+              51.0
+            ]
+          ]
+        }
+      },
+      "face": "open",
+      "hidden": [
+        "hind-near-hip",
+        "fore-near-shoulder",
+        "hind-far-hip",
+        "fore-far-shoulder",
+        "haunch"
+      ]
+    },
+    "walk-2": {
+      "bodyTile": "rig",
+      "root": {
+        "dx": 0,
+        "dy": 1
+      },
+      "rotationDeg": {
+        "tail-1": -6,
+        "tail-2": 0,
+        "tail-3": 0,
+        "hind-far-thigh": 0,
+        "hind-far-shin": 0,
+        "hind-far-paw": 28.0,
+        "fore-far-upper": 0,
+        "fore-far-fore": 0,
+        "fore-far-paw": 0,
+        "hips": 0,
+        "chest": 0,
+        "hind-near-thigh": 0,
+        "hind-near-shin": 0,
+        "hind-near-paw": 0,
+        "fore-near-upper": 0,
+        "fore-near-fore": 0,
+        "fore-near-paw": -9.0,
+        "neck": 0,
+        "collar": 0,
+        "bell": 0,
+        "ear-far": 0,
+        "head": 5,
+        "ear-near": 0,
+        "face": 0,
+        "snow-back": 0,
+        "snow": 0,
+        "hind-near-hip": 0,
+        "fore-near-shoulder": 0,
+        "hind-far-hip": 0,
+        "fore-far-shoulder": 0,
+        "haunch": 0
+      },
+      "parts": {
+        "ear-far": {
+          "registration": [
+            0.5,
+            0.5
+          ],
+          "pivot": [
+            74.5,
+            20.0
+          ]
+        },
+        "ear-near": {
+          "registration": [
+            0.5,
+            0.5
+          ],
+          "pivot": [
+            62.5,
+            19.5
+          ]
+        },
+        "head": {
+          "registration": [
+            0.5,
+            0.5
+          ],
+          "pivot": [
+            67.5,
+            28.5
+          ]
+        },
+        "face": {
+          "registration": [
+            0.5,
+            0.5
+          ],
+          "pivot": [
+            67.5,
+            28.5
+          ]
+        },
+        "hind-near-thigh": {
+          "symbol": "cat-key-2-hind-near-thigh",
+          "viewBox": [
+            22,
+            28,
+            17,
+            17
+          ],
+          "registration": [
+            0.0,
+            -1.0
+          ],
+          "pivot": [
+            28.25,
+            30.0
+          ],
+          "parent": "hips"
+        },
+        "hind-near-shin": {
+          "symbol": "cat-key-2-hind-near-shin",
+          "viewBox": [
+            25,
+            42,
+            9,
+            7
+          ],
+          "registration": [
+            0.0,
+            -1.0
+          ],
+          "pivot": [
+            28.0,
+            42.0
+          ]
+        },
+        "hind-near-paw": {
+          "pivot": [
+            31.0,
+            47.5
+          ],
+          "registration": [
+            2.75,
+            -4.5
+          ],
+          "contactPoint": [
+            32.25,
+            51.0
+          ],
+          "sole": [
+            [
+              30.0,
+              51.0
+            ],
+            [
+              34.5,
+              51.0
+            ]
+          ]
+        },
+        "hind-far-thigh": {
+          "symbol": "cat-key-2-hind-far-thigh",
+          "viewBox": [
+            14,
+            31,
+            21,
+            13
+          ],
+          "registration": [
+            0.0,
+            -1.0
+          ],
+          "pivot": [
+            28.25,
+            30.0
+          ],
+          "parent": "hips"
+        },
+        "hind-far-shin": {
+          "symbol": "cat-key-2-hind-far-shin",
+          "viewBox": [
+            14,
+            41,
+            7,
+            7
+          ],
+          "registration": [
+            0.0,
+            -1.0
+          ],
+          "pivot": [
+            17.5,
+            41.0
+          ]
+        },
+        "hind-far-paw": {
+          "pivot": [
+            18.0,
+            46.0
+          ],
+          "registration": [
+            -10.25,
+            -7.0
+          ],
+          "contactPoint": [
+            19.25,
+            48.5
+          ],
+          "sole": [
+            [
+              17.0,
+              48.5
+            ],
+            [
+              21.5,
+              48.5
+            ]
+          ]
+        },
+        "fore-near-upper": {
+          "symbol": "cat-key-2-fore-near-upper",
+          "viewBox": [
+            48,
+            28,
+            13,
+            15
+          ],
+          "registration": [
+            0.0,
+            -1.0
+          ],
+          "pivot": [
+            54.0,
+            29.0
+          ],
+          "parent": "chest"
+        },
+        "fore-near-fore": {
+          "symbol": "cat-key-2-fore-near-fore",
+          "viewBox": [
+            55,
+            37,
+            13,
+            11
+          ],
+          "registration": [
+            0.0,
+            -1.0
+          ],
+          "pivot": [
+            57.5,
+            38.666666667
+          ]
+        },
+        "fore-near-paw": {
+          "pivot": [
+            66.0,
+            45.5
+          ],
+          "registration": [
+            11.75,
+            -7.5
+          ],
+          "contactPoint": [
+            66.25,
+            48.0
+          ],
+          "sole": [
+            [
+              64.0,
+              48.0
+            ],
+            [
+              68.5,
+              48.0
+            ]
+          ]
+        },
+        "fore-far-upper": {
+          "symbol": "cat-key-2-fore-far-upper",
+          "viewBox": [
+            42,
+            31,
+            17,
+            15
+          ],
+          "registration": [
+            0.0,
+            -1.0
+          ],
+          "pivot": [
+            54.0,
+            29.0
+          ],
+          "parent": "chest"
+        },
+        "fore-far-fore": {
+          "symbol": "cat-key-2-fore-far-fore",
+          "viewBox": [
+            40,
+            44,
+            8,
+            5
+          ],
+          "registration": [
+            0.0,
+            -1.0
+          ],
+          "pivot": [
+            45.333333333,
+            43.5
+          ]
+        },
+        "fore-far-paw": {
+          "pivot": [
+            42.5,
+            46.5
+          ],
+          "registration": [
+            -10.75,
+            -5.5
+          ],
+          "contactPoint": [
+            43.75,
+            50.0
+          ],
+          "sole": [
+            [
+              41.5,
+              50.0
+            ],
+            [
+              46.0,
+              50.0
+            ]
+          ]
+        }
+      },
+      "face": "open",
+      "hidden": [
+        "hind-near-hip",
+        "fore-near-shoulder",
+        "hind-far-hip",
+        "fore-far-shoulder",
+        "haunch"
+      ]
+    },
+    "walk-3": {
+      "bodyTile": "rig",
+      "root": {
+        "dx": 0,
+        "dy": 0
+      },
+      "rotationDeg": {
+        "tail-1": -2,
+        "tail-2": 0,
+        "tail-3": 0,
+        "hind-far-thigh": 0,
+        "hind-far-shin": 0,
+        "hind-far-paw": 25.0,
+        "fore-far-upper": 0,
+        "fore-far-fore": 0,
+        "fore-far-paw": 0,
+        "hips": 0,
+        "chest": 0,
+        "hind-near-thigh": 0,
+        "hind-near-shin": 0,
+        "hind-near-paw": 0,
+        "fore-near-upper": 0,
+        "fore-near-fore": 0,
+        "fore-near-paw": 0,
+        "neck": 0,
+        "collar": 0,
+        "bell": 0,
+        "ear-far": 0,
+        "head": 1,
+        "ear-near": 0,
+        "face": 0,
+        "snow-back": 0,
+        "snow": 0,
+        "hind-near-hip": 0,
+        "fore-near-shoulder": 0,
+        "hind-far-hip": 0,
+        "fore-far-shoulder": 0,
+        "haunch": 0
+      },
+      "parts": {
+        "ear-far": {
+          "registration": [
+            1,
+            0
+          ],
+          "pivot": [
+            75.0,
+            19.5
+          ]
+        },
+        "ear-near": {
+          "registration": [
+            1,
+            0
+          ],
+          "pivot": [
+            63.0,
+            19.0
+          ]
+        },
+        "head": {
+          "registration": [
+            1,
+            0
+          ],
+          "pivot": [
+            68.0,
+            28.0
+          ]
+        },
+        "face": {
+          "registration": [
+            1,
+            0
+          ],
+          "pivot": [
+            68.0,
+            28.0
+          ]
+        },
+        "hind-near-thigh": {
+          "symbol": "cat-key-3-hind-near-thigh",
+          "viewBox": [
+            22,
+            26,
+            16,
+            19
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            28.25,
+            30.0
+          ],
+          "parent": "hips"
+        },
+        "hind-near-shin": {
+          "symbol": "cat-key-3-hind-near-shin",
+          "viewBox": [
+            22,
+            41,
+            8,
+            8
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            25.833333333,
+            42.333333333
+          ]
+        },
+        "hind-near-paw": {
+          "pivot": [
+            26.5,
+            48.5
+          ],
+          "registration": [
+            -1.75,
+            -3.5
+          ],
+          "contactPoint": [
+            27.75,
+            52.0
+          ],
+          "sole": [
+            [
+              25.5,
+              52.0
+            ],
+            [
+              30.0,
+              52.0
+            ]
+          ]
+        },
+        "hind-far-thigh": {
+          "symbol": "cat-key-3-hind-far-thigh",
+          "viewBox": [
+            24,
+            29,
+            16,
+            16
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            28.25,
+            30.0
+          ],
+          "parent": "hips"
+        },
+        "hind-far-shin": {
+          "symbol": "cat-key-3-hind-far-shin",
+          "viewBox": [
+            28,
+            42,
+            7,
+            4
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            31.5,
+            43.166666667
+          ]
+        },
+        "hind-far-paw": {
+          "pivot": [
+            33.5,
+            44.5
+          ],
+          "registration": [
+            5.25,
+            -8.5
+          ],
+          "contactPoint": [
+            34.75,
+            47.0
+          ],
+          "sole": [
+            [
+              32.5,
+              47.0
+            ],
+            [
+              37.0,
+              47.0
+            ]
+          ]
+        },
+        "fore-near-upper": {
+          "symbol": "cat-key-3-fore-near-upper",
+          "viewBox": [
+            49,
+            26,
+            13,
+            18
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            54.0,
+            29.0
+          ],
+          "parent": "chest"
+        },
+        "fore-near-fore": {
+          "symbol": "cat-key-3-fore-near-fore",
+          "viewBox": [
+            53,
+            39,
+            13,
+            11
+          ],
+          "registration": [
+            0.0,
+            0.0
+          ],
+          "pivot": [
+            57.333333333,
+            40.0
+          ]
+        },
+        "fore-near-paw": {
+          "pivot": [
+            62.5,
+            48.5
+          ],
+          "registration": [
+            9.25,
+            -3.5
+          ],
+          "contactPoint": [
+            63.75,
+            52.0
+          ],
+          "sole": [
+            [
+              61.5,
+              52.0
+            ],
+            [
+              66.0,
+              52.0
+            ]
+          ]
+        },
+        "fore-far-upper": {
+          "symbol": "cat-key-3-fore-far-upper",
+          "viewBox": [
+            40,
+            29,
+            17,
+            17
+          ],
+          "registration": [
+            2.0,
+            0.0
+          ],
+          "pivot": [
+            54.0,
+            29.0
+          ],
+          "parent": "chest"
+        },
+        "fore-far-fore": {
+          "symbol": "cat-key-3-fore-far-fore",
+          "viewBox": [
+            38,
+            43,
+            8,
+            6
+          ],
+          "registration": [
+            2.0,
+            0.0
+          ],
+          "pivot": [
+            45.0,
+            44.166666667
+          ]
+        },
+        "fore-far-paw": {
+          "pivot": [
+            42.5,
+            47.5
+          ],
+          "registration": [
+            -10.75,
+            -4.5
+          ],
+          "contactPoint": [
+            43.75,
+            51.0
+          ],
+          "sole": [
+            [
+              41.5,
+              51.0
+            ],
+            [
+              46.0,
+              51.0
+            ]
+          ]
+        }
+      },
+      "face": "open",
+      "hidden": [
+        "hind-near-hip",
+        "fore-near-shoulder",
+        "hind-far-hip",
+        "fore-far-shoulder",
+        "haunch"
+      ]
+    },
+    "walk-4": {
+      "bodyTile": "rig",
+      "root": {
+        "dx": 0,
+        "dy": -1
+      },
+      "rotationDeg": {
+        "tail-1": 5,
+        "tail-2": 0,
+        "tail-3": 0,
+        "hind-far-thigh": 0,
+        "hind-far-shin": 0,
+        "hind-far-paw": -10.0,
+        "fore-far-upper": 0,
+        "fore-far-fore": 0,
+        "fore-far-paw": 51.0,
+        "hips": 0,
+        "chest": 0,
+        "hind-near-thigh": 0,
+        "hind-near-shin": 0,
+        "hind-near-paw": 0,
+        "fore-near-upper": 0,
+        "fore-near-fore": 0,
+        "fore-near-paw": 0,
+        "neck": 0,
+        "collar": 0,
+        "bell": 0,
+        "ear-far": 0,
+        "head": -4,
+        "ear-near": 0,
+        "face": 0,
+        "snow-back": 0,
+        "snow": 0,
+        "hind-near-hip": 0,
+        "fore-near-shoulder": 0,
+        "hind-far-hip": 0,
+        "fore-far-shoulder": 0,
+        "haunch": 0
+      },
+      "parts": {
+        "ear-far": {
+          "registration": [
+            0,
+            0
+          ],
+          "pivot": [
+            74.0,
+            19.5
+          ]
+        },
+        "ear-near": {
+          "registration": [
+            0,
+            0
+          ],
+          "pivot": [
+            62.0,
+            19.0
+          ]
+        },
+        "head": {
+          "registration": [
+            0,
+            0
+          ],
+          "pivot": [
+            67.0,
+            28.0
+          ]
+        },
+        "face": {
+          "registration": [
+            0,
+            0
+          ],
+          "pivot": [
+            67.0,
+            28.0
+          ]
+        },
+        "hind-near-thigh": {
+          "symbol": "cat-key-4-hind-near-thigh",
+          "viewBox": [
+            18,
+            25,
+            19,
+            19
+          ],
+          "registration": [
+            0.0,
+            1.0
+          ],
+          "pivot": [
+            28.25,
+            30.0
+          ],
+          "parent": "hips"
+        },
+        "hind-near-shin": {
+          "symbol": "cat-key-4-hind-near-shin",
+          "viewBox": [
+            18,
+            40,
+            7,
+            9
+          ],
+          "registration": [
+            0.0,
+            1.0
+          ],
+          "pivot": [
+            22.0,
+            42.333333333
+          ]
+        },
+        "hind-near-paw": {
+          "pivot": [
+            20.5,
+            49.5
+          ],
+          "registration": [
+            -7.75,
+            -2.5
+          ],
+          "contactPoint": [
+            21.75,
+            53.0
+          ],
+          "sole": [
+            [
+              19.5,
+              53.0
+            ],
+            [
+              24.0,
+              53.0
+            ]
+          ]
+        },
+        "hind-far-thigh": {
+          "symbol": "cat-key-4-hind-far-thigh",
+          "viewBox": [
+            27,
+            28,
+            14,
+            17
+          ],
+          "registration": [
+            0.0,
+            1.0
+          ],
+          "pivot": [
+            28.25,
+            30.0
+          ],
+          "parent": "hips"
+        },
+        "hind-far-shin": {
+          "symbol": "cat-key-4-hind-far-shin",
+          "viewBox": [
+            29,
+            41,
+            12,
+            8
+          ],
+          "registration": [
+            0.0,
+            1.0
+          ],
+          "pivot": [
+            32.166666667,
+            43.5
+          ]
+        },
+        "hind-far-paw": {
+          "pivot": [
+            38.0,
+            48.0
+          ],
+          "registration": [
+            9.75,
+            -5.0
+          ],
+          "contactPoint": [
+            39.25,
+            50.5
+          ],
+          "sole": [
+            [
+              37.0,
+              50.5
+            ],
+            [
+              41.5,
+              50.5
+            ]
+          ]
+        },
+        "fore-near-upper": {
+          "symbol": "cat-key-4-fore-near-upper",
+          "viewBox": [
+            48,
+            25,
+            11,
+            18
+          ],
+          "registration": [
+            0.0,
+            1.0
+          ],
+          "pivot": [
+            54.0,
+            29.0
+          ],
+          "parent": "chest"
+        },
+        "fore-near-fore": {
+          "symbol": "cat-key-4-fore-near-fore",
+          "viewBox": [
+            49,
+            38,
+            10,
+            11
+          ],
+          "registration": [
+            0.0,
+            1.0
+          ],
+          "pivot": [
+            53.166666667,
+            40.0
+          ]
+        },
+        "fore-near-paw": {
+          "pivot": [
+            55.0,
+            49.5
+          ],
+          "registration": [
+            1.75,
+            -2.5
+          ],
+          "contactPoint": [
+            56.25,
+            53.0
+          ],
+          "sole": [
+            [
+              54.0,
+              53.0
+            ],
+            [
+              58.5,
+              53.0
+            ]
+          ]
+        },
+        "fore-far-upper": {
+          "symbol": "cat-key-4-fore-far-upper",
+          "viewBox": [
+            41,
+            29,
+            15,
+            15
+          ],
+          "registration": [
+            -1.5,
+            0.5
+          ],
+          "pivot": [
+            54.0,
+            29.0
+          ],
+          "parent": "chest"
+        },
+        "fore-far-fore": {
+          "symbol": "cat-key-4-fore-far-fore",
+          "viewBox": [
+            41,
+            42,
+            8,
+            4
+          ],
+          "registration": [
+            -1.5,
+            0.5
+          ],
+          "pivot": [
+            43.333333333,
+            43.0
+          ]
+        },
+        "fore-far-paw": {
+          "pivot": [
+            46.5,
+            45.0
+          ],
+          "registration": [
+            -6.75,
+            -8.0
+          ],
+          "contactPoint": [
+            47.75,
+            47.5
+          ],
+          "sole": [
+            [
+              45.5,
+              47.5
+            ],
+            [
+              50.0,
+              47.5
+            ]
+          ]
+        }
+      },
+      "face": "open",
+      "hidden": [
+        "hind-near-hip",
+        "fore-near-shoulder",
+        "hind-far-hip",
+        "fore-far-shoulder",
+        "haunch"
+      ]
+    }
+  },
+  "snow": {
+    "parts": [
+      "snow",
+      "snow-back"
+    ],
+    "optional": true,
+    "opacityChannel": "snowOpacity",
+    "note": "Overlay only in winter. The ground bank belongs to the app."
+  },
+  "atlas": {
+    "scale": 3,
+    "format": "BGRA8",
+    "gutterPt": 1,
+    "sizePt": [
+      128,
+      128
+    ],
+    "sizePx": [
+      384,
+      384
+    ],
+    "bytesPerCoat": 589824,
+    "tileCount": 53,
+    "tileOrder": [
+      "cat-tail-1",
+      "cat-tail-2",
+      "cat-tail-3",
+      "cat-hind-far-hip",
+      "cat-hind-far-thigh",
+      "cat-hind-far-shin",
+      "cat-hind-far-paw",
+      "cat-fore-far-shoulder",
+      "cat-fore-far-upper",
+      "cat-fore-far-fore",
+      "cat-fore-far-paw",
+      "cat-hind-near-hip",
+      "cat-fore-near-shoulder",
+      "cat-hips",
+      "cat-chest",
+      "cat-hind-near-thigh",
+      "cat-haunch",
+      "cat-hind-near-shin",
+      "cat-hind-near-paw",
+      "cat-fore-near-upper",
+      "cat-fore-near-fore",
+      "cat-fore-near-paw",
+      "cat-neck",
+      "cat-collar",
+      "cat-bell",
+      "cat-ear-far",
+      "cat-head",
+      "cat-ear-near",
+      "cat-profile-face-open",
+      "cat-snow-back",
+      "cat-snow",
+      "cat-profile-face-blink",
+      "cat-sit-head",
+      "cat-face-open",
+      "cat-face-blink",
+      "cat-face-half-closed",
+      "cat-face-happy",
+      "cat-face-startled",
+      "cat-face-yawn",
+      "cat-face-loaf-eye",
+      "cat-sit-hips",
+      "cat-sit-chest",
+      "cat-sit-neck",
+      "cat-sit-collar",
+      "cat-sit-tail-1",
+      "cat-sit-tail-2",
+      "cat-sit-tail-3",
+      "cat-sit-hind-near-thigh",
+      "cat-sit-hind-near-shin",
+      "cat-sit-fore-near-upper",
+      "cat-sit-fore-near-fore",
+      "cat-sit-fore-far-upper",
+      "cat-sit-fore-far-fore"
+    ],
+    "boxes": {
+      "cat-tail-1": [
+        67,
+        62,
+        18,
+        13
+      ],
+      "cat-tail-2": [
+        1,
+        79,
+        11,
+        11
+      ],
+      "cat-tail-3": [
+        109,
+        91,
+        15,
+        11
+      ],
+      "cat-hind-far-hip": [
+        93,
+        105,
+        7,
+        6
+      ],
+      "cat-hind-far-thigh": [
+        1,
+        29,
+        12,
+        17
+      ],
+      "cat-hind-far-shin": [
+        1,
+        92,
+        8,
+        11
+      ],
+      "cat-hind-far-paw": [
+        1,
+        105,
+        11,
+        8
+      ],
+      "cat-fore-far-shoulder": [
+        84,
+        105,
+        7,
+        7
+      ],
+      "cat-fore-far-upper": [
+        59,
+        1,
+        10,
+        22
+      ],
+      "cat-fore-far-fore": [
+        53,
+        93,
+        7,
+        9
+      ],
+      "cat-fore-far-paw": [
+        14,
+        105,
+        11,
+        8
+      ],
+      "cat-hind-near-hip": [
+        1,
+        115,
+        8,
+        6
+      ],
+      "cat-fore-near-shoulder": [
+        11,
+        115,
+        8,
+        6
+      ],
+      "cat-hips": [
+        71,
+        1,
+        20,
+        20
+      ],
+      "cat-chest": [
+        32,
+        1,
+        25,
+        23
+      ],
+      "cat-hind-near-thigh": [
+        15,
+        29,
+        11,
+        16
+      ],
+      "cat-haunch": [
+        90,
+        43,
+        18,
+        17
+      ],
+      "cat-hind-near-shin": [
+        21,
+        93,
+        7,
+        10
+      ],
+      "cat-hind-near-paw": [
+        27,
+        105,
+        11,
+        8
+      ],
+      "cat-fore-near-upper": [
+        93,
+        1,
+        12,
+        19
+      ],
+      "cat-fore-near-fore": [
+        11,
+        92,
+        8,
+        11
+      ],
+      "cat-fore-near-paw": [
+        40,
+        105,
+        11,
+        8
+      ],
+      "cat-neck": [
+        110,
+        43,
+        14,
+        15
+      ],
+      "cat-collar": [
+        41,
+        46,
+        14,
+        14
+      ],
+      "cat-bell": [
+        53,
+        104,
+        7,
+        8
+      ],
+      "cat-ear-far": [
+        57,
+        46,
+        12,
+        14
+      ],
+      "cat-head": [
+        93,
+        22,
+        28,
+        19
+      ],
+      "cat-ear-near": [
+        27,
+        63,
+        12,
+        12
+      ],
+      "cat-profile-face-open": [
+        1,
+        48,
+        24,
+        14
+      ],
+      "cat-snow-back": [
+        21,
+        115,
+        9,
+        6
+      ],
+      "cat-snow": [
+        32,
+        115,
+        17,
+        5
+      ],
+      "cat-profile-face-blink": [
+        41,
+        62,
+        24,
+        14
+      ],
+      "cat-sit-head": [
+        59,
+        25,
+        29,
+        19
+      ],
+      "cat-face-open": [
+        87,
+        62,
+        19,
+        13
+      ],
+      "cat-face-blink": [
+        108,
+        62,
+        19,
+        13
+      ],
+      "cat-face-half-closed": [
+        1,
+        64,
+        19,
+        13
+      ],
+      "cat-face-happy": [
+        67,
+        77,
+        19,
+        13
+      ],
+      "cat-face-startled": [
+        88,
+        77,
+        19,
+        13
+      ],
+      "cat-face-yawn": [
+        22,
+        78,
+        19,
+        13
+      ],
+      "cat-face-loaf-eye": [
+        43,
+        78,
+        19,
+        13
+      ],
+      "cat-sit-hips": [
+        1,
+        1,
+        29,
+        26
+      ],
+      "cat-sit-chest": [
+        32,
+        26,
+        18,
+        18
+      ],
+      "cat-sit-neck": [
+        64,
+        92,
+        21,
+        11
+      ],
+      "cat-sit-collar": [
+        30,
+        93,
+        21,
+        10
+      ],
+      "cat-sit-tail-1": [
+        87,
+        92,
+        19,
+        11
+      ],
+      "cat-sit-tail-2": [
+        28,
+        46,
+        11,
+        15
+      ],
+      "cat-sit-tail-3": [
+        108,
+        104,
+        13,
+        10
+      ],
+      "cat-sit-hind-near-thigh": [
+        107,
+        1,
+        19,
+        19
+      ],
+      "cat-sit-hind-near-shin": [
+        84,
+        114,
+        17,
+        7
+      ],
+      "cat-sit-fore-near-upper": [
+        109,
+        77,
+        10,
+        12
+      ],
+      "cat-sit-fore-near-fore": [
+        62,
+        105,
+        9,
+        8
+      ],
+      "cat-sit-fore-far-upper": [
+        71,
+        46,
+        9,
+        13
+      ],
+      "cat-sit-fore-far-fore": [
+        73,
+        105,
+        9,
+        8
+      ]
+    },
+    "note": "Provisional right-facing layout, shared by every coat. Rectangles in points, excluding independent gutters. Base tiles first. Do not pack checks or drawing keys.",
+    "gutterCheck": {
+      "coats": 4,
+      "alphaThreshold": 0,
+      "violations": 0,
+      "minimumCoverageAboveAlpha32": 0.11471
+    }
+  },
+  "verification": {
+    "samplesPerCycle": 64,
+    "method": "Uniform phi = n/8 from each touchdown. Periodic local angles and root, rigid parent transforms. Inclusive stance n = 0..33 hind or 0..32 fore. Report the prior five-phase window separately. Sole midpoint, before anchor subtraction.",
+    "slip": "max(abs(4*n/8 + x(phi0+n/8) - x(phi0))) with unwrapped travel. Clearance = max(52 - y) after liftoff through n=63.",
+    "hind-near-paw": {
+      "maxSlip": 0.699275,
+      "stanceY": [
+        51.795598,
+        52.112064
+      ],
+      "swingClearance": 3.917248,
+      "stanceEdgeY": [
+        51.767989,
+        52.20917
+      ],
+      "swingClearanceAtLowestSoleEdge": 3.290868,
+      "clearanceExcessPt": 0.917248
+    },
+    "fore-near-paw": {
+      "maxSlip": 0.702193,
+      "stanceY": [
+        51.998111,
+        52.273467
+      ],
+      "swingClearance": 6.141185,
+      "stanceEdgeY": [
+        51.864309,
+        52.453259
+      ],
+      "swingClearanceAtLowestSoleEdge": 4.091572,
+      "clearanceExcessPt": 3.141185
+    },
+    "hind-far-paw": {
+      "maxSlip": 0.699275,
+      "stanceY": [
+        51.578643,
+        51.895108
+      ],
+      "swingClearance": 4.134203,
+      "stanceEdgeY": [
+        51.551034,
+        51.992214
+      ],
+      "swingClearanceAtLowestSoleEdge": 3.507824,
+      "clearanceExcessPt": 1.134203
+    },
+    "fore-far-paw": {
+      "maxSlip": 0.702193,
+      "stanceY": [
+        51.649839,
+        51.925195
+      ],
+      "swingClearance": 6.489457,
+      "stanceEdgeY": [
+        51.516037,
+        52.104987
+      ],
+      "swingClearanceAtLowestSoleEdge": 4.439844,
+      "clearanceExcessPt": 3.489457
+    },
+    "jointRangesDeg": {
+      "tail-1": [
+        -4.21875,
+        5.0
+      ],
+      "tail-2": [
+        -4.101562,
+        4.263672
+      ],
+      "tail-3": [
+        -5.0,
+        4.148438
+      ],
+      "hind-far-hip": [
+        -34.703608,
+        34.144152
+      ],
+      "hind-far-thigh": [
+        -30.833917,
+        31.742222
+      ],
+      "hind-far-shin": [
+        -75.853973,
+        5.565375
+      ],
+      "hind-far-paw": [
+        -22.847522,
+        79.218747
+      ],
+      "fore-far-shoulder": [
+        -18.40297,
+        16.560383
+      ],
+      "fore-far-upper": [
+        -20.81733,
+        36.966284
+      ],
+      "fore-far-fore": [
+        -84.814229,
+        23.212123
+      ],
+      "fore-far-paw": [
+        -36.295363,
+        125.104139
+      ],
+      "hind-near-hip": [
+        -34.703608,
+        34.144152
+      ],
+      "fore-near-shoulder": [
+        -18.40297,
+        16.560383
+      ],
+      "hips": [
+        0.0,
+        0.0
+      ],
+      "chest": [
+        0.0,
+        0.0
+      ],
+      "hind-near-thigh": [
+        -30.833917,
+        31.742222
+      ],
+      "haunch": [
+        -4.328125,
+        11.335938
+      ],
+      "hind-near-shin": [
+        -75.853973,
+        5.565375
+      ],
+      "hind-near-paw": [
+        -22.847522,
+        79.218747
+      ],
+      "fore-near-upper": [
+        -20.81733,
+        36.966284
+      ],
+      "fore-near-fore": [
+        -84.814229,
+        23.212123
+      ],
+      "fore-near-paw": [
+        -36.295363,
+        125.104139
+      ],
+      "neck": [
+        0.0,
+        0.0
+      ],
+      "collar": [
+        0.0,
+        0.0
+      ],
+      "bell": [
+        -6.149414,
+        6.192383
+      ],
+      "ear-far": [
+        0.0,
+        0.0
+      ],
+      "head": [
+        0.0,
+        0.0
+      ],
+      "ear-near": [
+        0.0,
+        0.0
+      ],
+      "face": [
+        0.0,
+        0.0
+      ],
+      "snow-back": [
+        0.0,
+        0.0
+      ],
+      "snow": [
+        0.0,
+        0.0
+      ]
+    },
+    "rootRange": {
+      "dx": [
+        0.0,
+        0.0
+      ],
+      "dy": [
+        -1.0,
+        1.0
+      ]
+    },
+    "headWorldDeg": [
+      0.0,
+      0.0
+    ],
+    "bellWorldDeg": [
+      -6.149414,
+      6.192383
+    ],
+    "jointGaps": 0,
+    "minimumJointOverlapPt2": 1.518985,
+    "maxSocketErrorPt": 0.0,
+    "wrongPaintOrder": 0,
+    "boxOverruns": 0,
+    "exposedUpperCaps": 0,
+    "selfIntersections": 0,
+    "projectedPasses": 28,
+    "walkExtents": {
+      "minXminYmaxXmaxY": [
+        2.376083,
+        1.73934,
+        81.0,
+        52.453259
+      ]
+    },
+    "supportCountRange": [
+      2,
+      3
+    ],
+    "geometryMethod": "Union of filled polygons with clips, quadratic curves sampled at 48 chords. Check positive overlap at every joint and spine, 2 pt upper caps, hip and shoulder links, tail tip against base and head, bell against head and paws, all fore/hind pairs, paint order and nominal bounds including snow. Count projected passes between depth planes separately.",
+    "blend": {
+      "jointGaps": 0,
+      "minimumJointOverlapPt2": 1.532297,
+      "maxSocketErrorPt": 0.0,
+      "wrongPaintOrder": 0,
+      "boxOverruns": 0,
+      "sampledExtents": {
+        "minXminYmaxXmaxY": [
+          4.001307,
+          3.143029,
+          81.0,
+          52.057
+        ]
+      },
+      "exposedUpperCaps": 0,
+      "selfIntersections": 0,
+      "projectedPasses": 0,
+      "oppositeFootIntersections": 0,
+      "minimumPawSeparation": 2.302883,
+      "intermediateSamplesEachWay": 5,
+      "method": "t = 1/6 through 5/6, apply the specified ease before blending each local channel. soleY includes all sole endpoints including the lifting near forepaw.",
+      "soleY": [
+        44.696866,
+        52.057
+      ],
+      "supportSoleY": [
+        51.696176,
+        52.057
+      ],
+      "startSoleY": [
+        44.696866,
+        52.057
+      ],
+      "stopSoleY": [
+        49.54365,
+        52.056242
+      ]
+    },
+    "stand": {
+      "jointGaps": 0,
+      "minimumJointOverlapPt2": 1.6875,
+      "maxSocketErrorPt": 0.0,
+      "wrongPaintOrder": 0,
+      "boxOverruns": 0,
+      "sampledExtents": {
+        "minXminYmaxXmaxY": [
+          4.0,
+          4.0,
+          81.04999,
+          52.228192
+        ]
+      },
+      "exposedUpperCaps": 0,
+      "selfIntersections": 0,
+      "projectedPasses": 0,
+      "soleY": [
+        51.77178,
+        52.228192
+      ]
+    },
+    "sit": {
+      "jointGaps": 0,
+      "minimumJointOverlapPt2": 5.291008,
+      "maxSocketErrorPt": 0.0,
+      "wrongPaintOrder": 0,
+      "boxOverruns": 0,
+      "sampledExtents": {
+        "minXminYmaxXmaxY": [
+          10.356026,
+          7.716077,
+          66.896424,
+          52.0
+        ]
+      },
+      "samples": 180
+    },
+    "sampledExtents": {
+      "minXminYmaxXmaxY": [
+        2.376083,
+        1.73934,
+        81.04999,
+        52.453259
+      ],
+      "note": "Before anchor subtraction, including snow. Cycle, eased blends, 41 standing breath samples and 9 samples per sitting beat interval including both glance directions."
+    },
+    "reduceMotion": {
+      "samplesPerCycle": 64,
+      "method": "Uniform phi = n/8 from each touchdown. Periodic local angles and root, rigid parent transforms. Inclusive stance n = 0..33 hind or 0..32 fore. Report the prior five-phase window separately. Sole midpoint, before anchor subtraction.",
+      "slip": "max(abs(4*n/8 + x(phi0+n/8) - x(phi0))) with unwrapped travel. Clearance = max(52 - y) after liftoff through n=63.",
+      "hind-near-paw": {
+        "maxSlip": 0.699301,
+        "stanceY": [
+          51.769772,
+          52.147857
+        ],
+        "swingClearance": 3.918107,
+        "stanceEdgeY": [
+          51.736621,
+          52.246919
+        ],
+        "swingClearanceAtLowestSoleEdge": 3.297482,
+        "clearanceExcessPt": 0.918107
+      },
+      "fore-near-paw": {
+        "maxSlip": 0.702137,
+        "stanceY": [
+          52.005853,
+          52.280042
+        ],
+        "swingClearance": 6.145416,
+        "stanceEdgeY": [
+          51.864115,
+          52.439506
+        ],
+        "swingClearanceAtLowestSoleEdge": 4.087399,
+        "clearanceExcessPt": 3.145416
+      },
+      "hind-far-paw": {
+        "maxSlip": 0.699301,
+        "stanceY": [
+          51.552817,
+          51.930902
+        ],
+        "swingClearance": 4.135063,
+        "stanceEdgeY": [
+          51.519666,
+          52.029963
+        ],
+        "swingClearanceAtLowestSoleEdge": 3.514437,
+        "clearanceExcessPt": 1.135063
+      },
+      "fore-far-paw": {
+        "maxSlip": 0.702137,
+        "stanceY": [
+          51.657581,
+          51.93177
+        ],
+        "swingClearance": 6.493688,
+        "stanceEdgeY": [
+          51.515843,
+          52.091234
+        ],
+        "swingClearanceAtLowestSoleEdge": 4.435671,
+        "clearanceExcessPt": 3.493688
+      },
+      "jointRangesDeg": {
+        "tail-1": [
+          -4.21875,
+          5.0
+        ],
+        "tail-2": [
+          -4.101562,
+          4.263672
+        ],
+        "tail-3": [
+          -5.0,
+          4.148438
+        ],
+        "hind-far-hip": [
+          -33.877708,
+          33.661982
+        ],
+        "hind-far-thigh": [
+          -29.436322,
+          33.151351
+        ],
+        "hind-far-shin": [
+          -78.811675,
+          4.665692
+        ],
+        "hind-far-paw": [
+          -16.788323,
+          81.381533
+        ],
+        "fore-far-shoulder": [
+          -17.625186,
+          16.501255
+        ],
+        "fore-far-upper": [
+          -22.658831,
+          40.242437
+        ],
+        "fore-far-fore": [
+          -83.352404,
+          21.621526
+        ],
+        "fore-far-paw": [
+          -35.429234,
+          125.946671
+        ],
+        "hind-near-hip": [
+          -33.877708,
+          33.661982
+        ],
+        "fore-near-shoulder": [
+          -17.625186,
+          16.501255
+        ],
+        "hips": [
+          0.0,
+          0.0
+        ],
+        "chest": [
+          0.0,
+          0.0
+        ],
+        "hind-near-thigh": [
+          -29.436322,
+          33.151351
+        ],
+        "haunch": [
+          -4.328125,
+          11.335938
+        ],
+        "hind-near-shin": [
+          -78.811675,
+          4.665692
+        ],
+        "hind-near-paw": [
+          -16.788323,
+          81.381533
+        ],
+        "fore-near-upper": [
+          -22.658831,
+          40.242437
+        ],
+        "fore-near-fore": [
+          -83.352404,
+          21.621526
+        ],
+        "fore-near-paw": [
+          -35.429234,
+          125.946671
+        ],
+        "neck": [
+          0.0,
+          0.0
+        ],
+        "collar": [
+          0.0,
+          0.0
+        ],
+        "bell": [
+          0.0,
+          0.0
+        ],
+        "ear-far": [
+          0.0,
+          0.0
+        ],
+        "head": [
+          0.0,
+          0.0
+        ],
+        "ear-near": [
+          0.0,
+          0.0
+        ],
+        "face": [
+          0.0,
+          0.0
+        ],
+        "snow-back": [
+          0.0,
+          0.0
+        ],
+        "snow": [
+          0.0,
+          0.0
+        ]
+      },
+      "rootRange": {
+        "dx": [
+          0.0,
+          0.0
+        ],
+        "dy": [
+          -0.5,
+          0.5
+        ]
+      },
+      "headWorldDeg": [
+        0.0,
+        0.0
+      ],
+      "bellWorldDeg": [
+        0.0,
+        0.0
+      ],
+      "jointGaps": 0,
+      "minimumJointOverlapPt2": 1.6875,
+      "maxSocketErrorPt": 0.0,
+      "wrongPaintOrder": 0,
+      "boxOverruns": 0,
+      "exposedUpperCaps": 0,
+      "selfIntersections": 0,
+      "projectedPasses": 28,
+      "walkExtents": {
+        "minXminYmaxXmaxY": [
+          2.376083,
+          2.23934,
+          81.0,
+          52.439506
+        ]
+      },
+      "supportCountRange": [
+        2,
+        3
+      ],
+      "geometryMethod": "Union of filled polygons with clips, quadratic curves sampled at 48 chords. Check positive overlap at every joint and spine, 2 pt upper caps, hip and shoulder links, tail tip against base and head, bell against head and paws, all fore/hind pairs, paint order and nominal bounds including snow. Count projected passes between depth planes separately.",
+      "blend": {
+        "jointGaps": 0,
+        "minimumJointOverlapPt2": 1.6875,
+        "maxSocketErrorPt": 0.0,
+        "wrongPaintOrder": 0,
+        "boxOverruns": 0,
+        "sampledExtents": {
+          "minXminYmaxXmaxY": [
+            4.001307,
+            3.143029,
+            81.0,
+            52.053994
+          ]
+        },
+        "exposedUpperCaps": 0,
+        "selfIntersections": 0,
+        "projectedPasses": 0,
+        "oppositeFootIntersections": 0,
+        "minimumPawSeparation": 2.302906,
+        "intermediateSamplesEachWay": 5,
+        "method": "t = 1/6 through 5/6, apply the specified ease before blending each local channel. soleY includes all sole endpoints including the lifting near forepaw.",
+        "soleY": [
+          44.710765,
+          52.053994
+        ],
+        "supportSoleY": [
+          51.690658,
+          52.053994
+        ],
+        "startSoleY": [
+          44.710765,
+          52.053994
+        ],
+        "stopSoleY": [
+          49.570311,
+          52.052772
+        ]
+      },
+      "stand": {
+        "jointGaps": 0,
+        "minimumJointOverlapPt2": 1.671965,
+        "maxSocketErrorPt": 0.0,
+        "wrongPaintOrder": 0,
+        "boxOverruns": 0,
+        "sampledExtents": {
+          "minXminYmaxXmaxY": [
+            4.0,
+            4.0,
+            81.026024,
+            52.114104
+          ]
+        },
+        "exposedUpperCaps": 0,
+        "selfIntersections": 0,
+        "projectedPasses": 0,
+        "soleY": [
+          51.885889,
+          52.114104
+        ]
+      },
+      "sit": {
+        "jointGaps": 0,
+        "minimumJointOverlapPt2": 5.291008,
+        "maxSocketErrorPt": 0.0,
+        "wrongPaintOrder": 0,
+        "boxOverruns": 0,
+        "sampledExtents": {
+          "minXminYmaxXmaxY": [
+            10.688376,
+            8.195499,
+            66.717011,
+            52.068287
+          ]
+        },
+        "samples": 162
+      },
+      "sampledExtents": {
+        "minXminYmaxXmaxY": [
+          2.376083,
+          2.23934,
+          81.026024,
+          52.439506
+        ],
+        "note": "Before anchor subtraction, including snow. Cycle, eased blends, 41 standing breath samples and 9 samples per sitting beat interval including both glance directions."
+      },
+      "priorStance": {
+        "hind-near-paw": {
+          "maxSlip": 1.686851,
+          "stanceY": [
+            49.763782,
+            52.147857
+          ],
+          "swingClearance": 3.918107,
+          "stanceEdgeY": [
+            48.892616,
+            52.246919
+          ],
+          "swingClearanceAtLowestSoleEdge": 3.297482
+        },
+        "fore-near-paw": {
+          "maxSlip": 6.573689,
+          "stanceY": [
+            47.268976,
+            52.280042
+          ],
+          "swingClearance": 6.145416,
+          "stanceEdgeY": [
+            45.406409,
+            52.439506
+          ],
+          "swingClearanceAtLowestSoleEdge": 4.087399
+        },
+        "hind-far-paw": {
+          "maxSlip": 1.686851,
+          "stanceY": [
+            49.546827,
+            51.930902
+          ],
+          "swingClearance": 4.135063,
+          "stanceEdgeY": [
+            48.67566,
+            52.029963
+          ],
+          "swingClearanceAtLowestSoleEdge": 3.514437
+        },
+        "fore-far-paw": {
+          "maxSlip": 6.573689,
+          "stanceY": [
+            46.920704,
+            51.93177
+          ],
+          "swingClearance": 6.493688,
+          "stanceEdgeY": [
+            45.058137,
+            52.091234
+          ],
+          "swingClearanceAtLowestSoleEdge": 4.435671
+        }
+      }
+    },
+    "match": {
+      "scale": 4,
+      "headScale": 12,
+      "method": "Independent transparent renders at identical pixel origins, 8-bit premultiplied RGBA. Each array is [max channel difference, pixels changed, mean absolute channel difference]. drawing = rest-registered parts, cycle = actual driven sample. Head crops remove world head transform, retaining local ear motion. Face is the max in the eye and muzzle crop.",
+      "runtimeWalkMatchesStaticArt": false,
+      "reason": "The contact art has different ground heights and inconsistent horizontal spacing. The level head, delayed tail and moving limbs differ in world space. The local profile and ears match at 12x. See silhouette for each geometric delta.",
+      "poses": {
+        "sit": {
+          "ginger": {
+            "drawing": [
+              63,
+              117,
+              0.005
+            ],
+            "cycle": [
+              63,
+              117,
+              0.005
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "grey": {
+            "drawing": [
+              63,
+              115,
+              0.00566
+            ],
+            "cycle": [
+              63,
+              115,
+              0.00566
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "black": {
+            "drawing": [
+              63,
+              119,
+              0.0042
+            ],
+            "cycle": [
+              63,
+              119,
+              0.0042
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "white": {
+            "drawing": [
+              63,
+              126,
+              0.00601
+            ],
+            "cycle": [
+              63,
+              126,
+              0.00601
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          }
+        },
+        "walk-1": {
+          "ginger": {
+            "drawing": [
+              62,
+              440,
+              0.01556
+            ],
+            "cycle": [
+              255,
+              14633,
+              7.05207
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "grey": {
+            "drawing": [
+              62,
+              463,
+              0.01773
+            ],
+            "cycle": [
+              255,
+              14922,
+              7.5973
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "black": {
+            "drawing": [
+              62,
+              375,
+              0.01099
+            ],
+            "cycle": [
+              255,
+              15336,
+              6.05523
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "white": {
+            "drawing": [
+              62,
+              362,
+              0.01699
+            ],
+            "cycle": [
+              255,
+              15204,
+              6.4332
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          }
+        },
+        "walk-2": {
+          "ginger": {
+            "drawing": [
+              69,
+              542,
+              0.01936
+            ],
+            "cycle": [
+              255,
+              21857,
+              10.79215
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "grey": {
+            "drawing": [
+              69,
+              573,
+              0.02275
+            ],
+            "cycle": [
+              255,
+              22256,
+              11.20029
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "black": {
+            "drawing": [
+              66,
+              463,
+              0.01326
+            ],
+            "cycle": [
+              255,
+              22723,
+              8.93316
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "white": {
+            "drawing": [
+              66,
+              426,
+              0.01875
+            ],
+            "cycle": [
+              255,
+              22370,
+              10.59551
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          }
+        },
+        "walk-3": {
+          "ginger": {
+            "drawing": [
+              60,
+              577,
+              0.01935
+            ],
+            "cycle": [
+              255,
+              21125,
+              9.37071
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "grey": {
+            "drawing": [
+              60,
+              616,
+              0.02283
+            ],
+            "cycle": [
+              255,
+              21832,
+              9.87553
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "black": {
+            "drawing": [
+              60,
+              407,
+              0.01273
+            ],
+            "cycle": [
+              255,
+              22342,
+              7.46444
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "white": {
+            "drawing": [
+              60,
+              402,
+              0.01737
+            ],
+            "cycle": [
+              255,
+              21758,
+              9.37936
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          }
+        },
+        "walk-4": {
+          "ginger": {
+            "drawing": [
+              59,
+              547,
+              0.01757
+            ],
+            "cycle": [
+              255,
+              22469,
+              11.56899
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "grey": {
+            "drawing": [
+              59,
+              622,
+              0.02214
+            ],
+            "cycle": [
+              255,
+              23193,
+              12.27805
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "black": {
+            "drawing": [
+              59,
+              486,
+              0.01215
+            ],
+            "cycle": [
+              255,
+              23576,
+              9.20945
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          },
+          "white": {
+            "drawing": [
+              59,
+              481,
+              0.01711
+            ],
+            "cycle": [
+              255,
+              22787,
+              11.43652
+            ],
+            "drawingHead": [
+              0,
+              0,
+              0.0
+            ],
+            "drawingFace": 0,
+            "cycleHead": [
+              0,
+              0,
+              0.0
+            ],
+            "cycleFace": 0
+          }
+        }
+      },
+      "blink": {
+        "scale": 12,
+        "method": "Maximum absolute premultiplied RGBA channel difference against the approved blink on the same neutral head.",
+        "profile": {
+          "ginger": 0,
+          "grey": 0,
+          "black": 0,
+          "white": 0
+        },
+        "threeQuarter": {
+          "ginger": 0,
+          "grey": 0,
+          "black": 0,
+          "white": 0
+        }
+      }
+    },
+    "legibility": {
+      "scale": 1,
+      "threshold": 1.5,
+      "referencePercent": 51.3,
+      "method": "Each triple is [percent, passing pixels, edge pixels]. Alpha >=128 with at least one four-connected outside neighbour. Compare composited luminance to the mean of outside neighbours on a bare background. Values rounded to one decimal.",
+      "poses": {
+        "sit": {
+          "ginger": {
+            "night": [
+              85.9,
+              171,
+              199
+            ],
+            "snow0": [
+              76.9,
+              153,
+              199
+            ],
+            "snow3": [
+              68.2,
+              133,
+              195
+            ],
+            "snow6": [
+              72.8,
+              139,
+              191
+            ],
+            "window": [
+              80.4,
+              160,
+              199
+            ],
+            "photo": [
+              51.3,
+              102,
+              199
+            ],
+            "dark": [
+              100.0,
+              199,
+              199
+            ]
+          },
+          "grey": {
+            "night": [
+              72.4,
+              144,
+              199
+            ],
+            "snow0": [
+              79.4,
+              158,
+              199
+            ],
+            "snow3": [
+              70.8,
+              138,
+              195
+            ],
+            "snow6": [
+              75.4,
+              144,
+              191
+            ],
+            "window": [
+              80.4,
+              160,
+              199
+            ],
+            "photo": [
+              51.8,
+              103,
+              199
+            ],
+            "dark": [
+              92.5,
+              184,
+              199
+            ]
+          },
+          "black": {
+            "night": [
+              61.3,
+              122,
+              199
+            ],
+            "snow0": [
+              99.5,
+              198,
+              199
+            ],
+            "snow3": [
+              99.5,
+              194,
+              195
+            ],
+            "snow6": [
+              99.5,
+              190,
+              191
+            ],
+            "window": [
+              100.0,
+              199,
+              199
+            ],
+            "photo": [
+              54.8,
+              109,
+              199
+            ],
+            "dark": [
+              71.4,
+              142,
+              199
+            ]
+          },
+          "white": {
+            "night": [
+              99.5,
+              198,
+              199
+            ],
+            "snow0": [
+              70.4,
+              140,
+              199
+            ],
+            "snow3": [
+              65.6,
+              128,
+              195
+            ],
+            "snow6": [
+              63.9,
+              122,
+              191
+            ],
+            "window": [
+              75.4,
+              150,
+              199
+            ],
+            "photo": [
+              72.9,
+              145,
+              199
+            ],
+            "dark": [
+              100.0,
+              199,
+              199
+            ]
+          }
+        },
+        "walk-1": {
+          "ginger": {
+            "night": [
+              92.5,
+              260,
+              281
+            ],
+            "snow0": [
+              59.1,
+              166,
+              281
+            ],
+            "snow3": [
+              53.0,
+              143,
+              270
+            ],
+            "snow6": [
+              60.9,
+              148,
+              243
+            ],
+            "window": [
+              61.2,
+              172,
+              281
+            ],
+            "photo": [
+              75.8,
+              213,
+              281
+            ],
+            "dark": [
+              98.6,
+              277,
+              281
+            ]
+          },
+          "grey": {
+            "night": [
+              85.4,
+              240,
+              281
+            ],
+            "snow0": [
+              60.1,
+              169,
+              281
+            ],
+            "snow3": [
+              54.1,
+              146,
+              270
+            ],
+            "snow6": [
+              62.1,
+              151,
+              243
+            ],
+            "window": [
+              64.1,
+              180,
+              281
+            ],
+            "photo": [
+              83.3,
+              234,
+              281
+            ],
+            "dark": [
+              94.7,
+              266,
+              281
+            ]
+          },
+          "black": {
+            "night": [
+              57.3,
+              161,
+              281
+            ],
+            "snow0": [
+              98.6,
+              277,
+              281
+            ],
+            "snow3": [
+              98.5,
+              266,
+              270
+            ],
+            "snow6": [
+              98.4,
+              239,
+              243
+            ],
+            "window": [
+              98.6,
+              277,
+              281
+            ],
+            "photo": [
+              61.9,
+              174,
+              281
+            ],
+            "dark": [
+              65.5,
+              184,
+              281
+            ]
+          },
+          "white": {
+            "night": [
+              97.9,
+              275,
+              281
+            ],
+            "snow0": [
+              61.2,
+              172,
+              281
+            ],
+            "snow3": [
+              58.5,
+              158,
+              270
+            ],
+            "snow6": [
+              59.7,
+              145,
+              243
+            ],
+            "window": [
+              65.1,
+              183,
+              281
+            ],
+            "photo": [
+              72.2,
+              203,
+              281
+            ],
+            "dark": [
+              98.6,
+              277,
+              281
+            ]
+          }
+        },
+        "walk-2": {
+          "ginger": {
+            "night": [
+              92.5,
+              259,
+              280
+            ],
+            "snow0": [
+              57.5,
+              161,
+              280
+            ],
+            "snow3": [
+              54.6,
+              148,
+              271
+            ],
+            "snow6": [
+              55.6,
+              138,
+              248
+            ],
+            "window": [
+              61.8,
+              173,
+              280
+            ],
+            "photo": [
+              74.6,
+              209,
+              280
+            ],
+            "dark": [
+              99.6,
+              279,
+              280
+            ]
+          },
+          "grey": {
+            "night": [
+              87.1,
+              244,
+              280
+            ],
+            "snow0": [
+              58.9,
+              165,
+              280
+            ],
+            "snow3": [
+              55.7,
+              151,
+              271
+            ],
+            "snow6": [
+              56.9,
+              141,
+              248
+            ],
+            "window": [
+              62.9,
+              176,
+              280
+            ],
+            "photo": [
+              78.9,
+              221,
+              280
+            ],
+            "dark": [
+              95.0,
+              266,
+              280
+            ]
+          },
+          "black": {
+            "night": [
+              57.5,
+              161,
+              280
+            ],
+            "snow0": [
+              98.6,
+              276,
+              280
+            ],
+            "snow3": [
+              98.5,
+              267,
+              271
+            ],
+            "snow6": [
+              98.4,
+              244,
+              248
+            ],
+            "window": [
+              98.6,
+              276,
+              280
+            ],
+            "photo": [
+              63.9,
+              179,
+              280
+            ],
+            "dark": [
+              64.6,
+              181,
+              280
+            ]
+          },
+          "white": {
+            "night": [
+              98.6,
+              276,
+              280
+            ],
+            "snow0": [
+              60.4,
+              169,
+              280
+            ],
+            "snow3": [
+              57.6,
+              156,
+              271
+            ],
+            "snow6": [
+              54.8,
+              136,
+              248
+            ],
+            "window": [
+              62.5,
+              175,
+              280
+            ],
+            "photo": [
+              71.1,
+              199,
+              280
+            ],
+            "dark": [
+              99.6,
+              279,
+              280
+            ]
+          }
+        },
+        "walk-3": {
+          "ginger": {
+            "night": [
+              95.3,
+              262,
+              275
+            ],
+            "snow0": [
+              58.9,
+              162,
+              275
+            ],
+            "snow3": [
+              53.4,
+              141,
+              264
+            ],
+            "snow6": [
+              59.0,
+              141,
+              239
+            ],
+            "window": [
+              62.2,
+              171,
+              275
+            ],
+            "photo": [
+              76.4,
+              210,
+              275
+            ],
+            "dark": [
+              99.6,
+              274,
+              275
+            ]
+          },
+          "grey": {
+            "night": [
+              89.1,
+              245,
+              275
+            ],
+            "snow0": [
+              59.3,
+              163,
+              275
+            ],
+            "snow3": [
+              53.8,
+              142,
+              264
+            ],
+            "snow6": [
+              59.4,
+              142,
+              239
+            ],
+            "window": [
+              62.9,
+              173,
+              275
+            ],
+            "photo": [
+              81.1,
+              223,
+              275
+            ],
+            "dark": [
+              96.7,
+              266,
+              275
+            ]
+          },
+          "black": {
+            "night": [
+              57.1,
+              157,
+              275
+            ],
+            "snow0": [
+              98.5,
+              271,
+              275
+            ],
+            "snow3": [
+              98.5,
+              260,
+              264
+            ],
+            "snow6": [
+              98.3,
+              235,
+              239
+            ],
+            "window": [
+              98.5,
+              271,
+              275
+            ],
+            "photo": [
+              61.5,
+              169,
+              275
+            ],
+            "dark": [
+              66.9,
+              184,
+              275
+            ]
+          },
+          "white": {
+            "night": [
+              98.9,
+              272,
+              275
+            ],
+            "snow0": [
+              57.8,
+              159,
+              275
+            ],
+            "snow3": [
+              52.7,
+              139,
+              264
+            ],
+            "snow6": [
+              56.1,
+              134,
+              239
+            ],
+            "window": [
+              60.0,
+              165,
+              275
+            ],
+            "photo": [
+              74.2,
+              204,
+              275
+            ],
+            "dark": [
+              99.6,
+              274,
+              275
+            ]
+          }
+        },
+        "walk-4": {
+          "ginger": {
+            "night": [
+              91.6,
+              262,
+              286
+            ],
+            "snow0": [
+              60.1,
+              172,
+              286
+            ],
+            "snow3": [
+              58.1,
+              161,
+              277
+            ],
+            "snow6": [
+              58.3,
+              147,
+              252
+            ],
+            "window": [
+              64.3,
+              184,
+              286
+            ],
+            "photo": [
+              72.0,
+              206,
+              286
+            ],
+            "dark": [
+              97.2,
+              278,
+              286
+            ]
+          },
+          "grey": {
+            "night": [
+              82.9,
+              237,
+              286
+            ],
+            "snow0": [
+              61.5,
+              176,
+              286
+            ],
+            "snow3": [
+              59.2,
+              164,
+              277
+            ],
+            "snow6": [
+              59.5,
+              150,
+              252
+            ],
+            "window": [
+              64.7,
+              185,
+              286
+            ],
+            "photo": [
+              81.1,
+              232,
+              286
+            ],
+            "dark": [
+              93.4,
+              267,
+              286
+            ]
+          },
+          "black": {
+            "night": [
+              59.4,
+              170,
+              286
+            ],
+            "snow0": [
+              99.0,
+              283,
+              286
+            ],
+            "snow3": [
+              98.9,
+              274,
+              277
+            ],
+            "snow6": [
+              98.8,
+              249,
+              252
+            ],
+            "window": [
+              99.0,
+              283,
+              286
+            ],
+            "photo": [
+              64.7,
+              185,
+              286
+            ],
+            "dark": [
+              61.9,
+              177,
+              286
+            ]
+          },
+          "white": {
+            "night": [
+              97.6,
+              279,
+              286
+            ],
+            "snow0": [
+              59.1,
+              169,
+              286
+            ],
+            "snow3": [
+              55.2,
+              153,
+              277
+            ],
+            "snow6": [
+              57.5,
+              145,
+              252
+            ],
+            "window": [
+              62.9,
+              180,
+              286
+            ],
+            "photo": [
+              73.4,
+              210,
+              286
+            ],
+            "dark": [
+              98.3,
+              281,
+              286
+            ]
+          }
+        },
+        "walk-5": {
+          "ginger": {
+            "night": [
+              92.3,
+              253,
+              274
+            ],
+            "snow0": [
+              58.4,
+              160,
+              274
+            ],
+            "snow3": [
+              53.1,
+              139,
+              262
+            ],
+            "snow6": [
+              59.9,
+              145,
+              242
+            ],
+            "window": [
+              61.3,
+              168,
+              274
+            ],
+            "photo": [
+              71.2,
+              195,
+              274
+            ],
+            "dark": [
+              98.5,
+              270,
+              274
+            ]
+          },
+          "grey": {
+            "night": [
+              84.3,
+              231,
+              274
+            ],
+            "snow0": [
+              59.5,
+              163,
+              274
+            ],
+            "snow3": [
+              54.2,
+              142,
+              262
+            ],
+            "snow6": [
+              62.0,
+              150,
+              242
+            ],
+            "window": [
+              63.5,
+              174,
+              274
+            ],
+            "photo": [
+              81.4,
+              223,
+              274
+            ],
+            "dark": [
+              94.2,
+              258,
+              274
+            ]
+          },
+          "black": {
+            "night": [
+              57.7,
+              158,
+              274
+            ],
+            "snow0": [
+              98.9,
+              271,
+              274
+            ],
+            "snow3": [
+              98.9,
+              259,
+              262
+            ],
+            "snow6": [
+              98.8,
+              239,
+              242
+            ],
+            "window": [
+              98.9,
+              271,
+              274
+            ],
+            "photo": [
+              61.7,
+              169,
+              274
+            ],
+            "dark": [
+              63.1,
+              173,
+              274
+            ]
+          },
+          "white": {
+            "night": [
+              97.4,
+              267,
+              274
+            ],
+            "snow0": [
+              60.9,
+              167,
+              274
+            ],
+            "snow3": [
+              57.3,
+              150,
+              262
+            ],
+            "snow6": [
+              59.9,
+              145,
+              242
+            ],
+            "window": [
+              63.5,
+              174,
+              274
+            ],
+            "photo": [
+              75.2,
+              206,
+              274
+            ],
+            "dark": [
+              98.5,
+              270,
+              274
+            ]
+          }
+        },
+        "walk-6": {
+          "ginger": {
+            "night": [
+              93.0,
+              264,
+              284
+            ],
+            "snow0": [
+              57.0,
+              162,
+              284
+            ],
+            "snow3": [
+              54.6,
+              149,
+              273
+            ],
+            "snow6": [
+              55.6,
+              139,
+              250
+            ],
+            "window": [
+              60.6,
+              172,
+              284
+            ],
+            "photo": [
+              74.6,
+              212,
+              284
+            ],
+            "dark": [
+              99.6,
+              283,
+              284
+            ]
+          },
+          "grey": {
+            "night": [
+              85.9,
+              244,
+              284
+            ],
+            "snow0": [
+              57.4,
+              163,
+              284
+            ],
+            "snow3": [
+              54.2,
+              148,
+              273
+            ],
+            "snow6": [
+              56.0,
+              140,
+              250
+            ],
+            "window": [
+              60.9,
+              173,
+              284
+            ],
+            "photo": [
+              80.6,
+              229,
+              284
+            ],
+            "dark": [
+              95.8,
+              272,
+              284
+            ]
+          },
+          "black": {
+            "night": [
+              57.7,
+              164,
+              284
+            ],
+            "snow0": [
+              98.9,
+              281,
+              284
+            ],
+            "snow3": [
+              98.9,
+              270,
+              273
+            ],
+            "snow6": [
+              98.8,
+              247,
+              250
+            ],
+            "window": [
+              98.9,
+              281,
+              284
+            ],
+            "photo": [
+              64.8,
+              184,
+              284
+            ],
+            "dark": [
+              63.4,
+              180,
+              284
+            ]
+          },
+          "white": {
+            "night": [
+              98.6,
+              280,
+              284
+            ],
+            "snow0": [
+              58.8,
+              167,
+              284
+            ],
+            "snow3": [
+              55.7,
+              152,
+              273
+            ],
+            "snow6": [
+              54.4,
+              136,
+              250
+            ],
+            "window": [
+              62.0,
+              176,
+              284
+            ],
+            "photo": [
+              69.7,
+              198,
+              284
+            ],
+            "dark": [
+              99.6,
+              283,
+              284
+            ]
+          }
+        },
+        "walk-7": {
+          "ginger": {
+            "night": [
+              95.9,
+              255,
+              266
+            ],
+            "snow0": [
+              59.0,
+              157,
+              266
+            ],
+            "snow3": [
+              52.9,
+              136,
+              257
+            ],
+            "snow6": [
+              57.9,
+              136,
+              235
+            ],
+            "window": [
+              63.9,
+              170,
+              266
+            ],
+            "photo": [
+              73.7,
+              196,
+              266
+            ],
+            "dark": [
+              99.6,
+              265,
+              266
+            ]
+          },
+          "grey": {
+            "night": [
+              88.7,
+              236,
+              266
+            ],
+            "snow0": [
+              60.5,
+              161,
+              266
+            ],
+            "snow3": [
+              54.5,
+              140,
+              257
+            ],
+            "snow6": [
+              59.6,
+              140,
+              235
+            ],
+            "window": [
+              64.7,
+              172,
+              266
+            ],
+            "photo": [
+              80.1,
+              213,
+              266
+            ],
+            "dark": [
+              97.4,
+              259,
+              266
+            ]
+          },
+          "black": {
+            "night": [
+              58.6,
+              156,
+              266
+            ],
+            "snow0": [
+              98.9,
+              263,
+              266
+            ],
+            "snow3": [
+              98.8,
+              254,
+              257
+            ],
+            "snow6": [
+              98.7,
+              232,
+              235
+            ],
+            "window": [
+              98.9,
+              263,
+              266
+            ],
+            "photo": [
+              60.9,
+              162,
+              266
+            ],
+            "dark": [
+              64.3,
+              171,
+              266
+            ]
+          },
+          "white": {
+            "night": [
+              98.9,
+              263,
+              266
+            ],
+            "snow0": [
+              58.6,
+              156,
+              266
+            ],
+            "snow3": [
+              55.3,
+              142,
+              257
+            ],
+            "snow6": [
+              53.2,
+              125,
+              235
+            ],
+            "window": [
+              60.9,
+              162,
+              266
+            ],
+            "photo": [
+              74.4,
+              198,
+              266
+            ],
+            "dark": [
+              99.6,
+              265,
+              266
+            ]
+          }
+        },
+        "walk-8": {
+          "ginger": {
+            "night": [
+              93.4,
+              241,
+              258
+            ],
+            "snow0": [
+              61.2,
+              158,
+              258
+            ],
+            "snow3": [
+              57.9,
+              146,
+              252
+            ],
+            "snow6": [
+              58.4,
+              139,
+              238
+            ],
+            "window": [
+              65.9,
+              170,
+              258
+            ],
+            "photo": [
+              71.3,
+              184,
+              258
+            ],
+            "dark": [
+              98.1,
+              253,
+              258
+            ]
+          },
+          "grey": {
+            "night": [
+              83.7,
+              216,
+              258
+            ],
+            "snow0": [
+              62.4,
+              161,
+              258
+            ],
+            "snow3": [
+              59.1,
+              149,
+              252
+            ],
+            "snow6": [
+              59.2,
+              141,
+              238
+            ],
+            "window": [
+              65.9,
+              170,
+              258
+            ],
+            "photo": [
+              79.8,
+              206,
+              258
+            ],
+            "dark": [
+              93.8,
+              242,
+              258
+            ]
+          },
+          "black": {
+            "night": [
+              56.6,
+              146,
+              258
+            ],
+            "snow0": [
+              98.8,
+              255,
+              258
+            ],
+            "snow3": [
+              98.8,
+              249,
+              252
+            ],
+            "snow6": [
+              98.7,
+              235,
+              238
+            ],
+            "window": [
+              98.8,
+              255,
+              258
+            ],
+            "photo": [
+              58.9,
+              152,
+              258
+            ],
+            "dark": [
+              65.9,
+              170,
+              258
+            ]
+          },
+          "white": {
+            "night": [
+              96.9,
+              250,
+              258
+            ],
+            "snow0": [
+              62.4,
+              161,
+              258
+            ],
+            "snow3": [
+              59.9,
+              151,
+              252
+            ],
+            "snow6": [
+              55.9,
+              133,
+              238
+            ],
+            "window": [
+              64.0,
+              165,
+              258
+            ],
+            "photo": [
+              70.5,
+              182,
+              258
+            ],
+            "dark": [
+              98.1,
+              253,
+              258
+            ]
+          }
+        }
+      }
+    },
+    "acceptanceNote": "Shortened support windows preserve rolled paws. Slip and stance height pass on these windows. Midsole swing clearance exceeds 3 pt on all paws. priorStance reports the original five-phase test including the curl.",
+    "priorStance": {
+      "hind-near-paw": {
+        "maxSlip": 1.710092,
+        "stanceY": [
+          49.872994,
+          52.112064
+        ],
+        "swingClearance": 3.917248,
+        "stanceEdgeY": [
+          48.966514,
+          52.20917
+        ],
+        "swingClearanceAtLowestSoleEdge": 3.290868
+      },
+      "fore-near-paw": {
+        "maxSlip": 6.568444,
+        "stanceY": [
+          47.273956,
+          52.273467
+        ],
+        "swingClearance": 6.141185,
+        "stanceEdgeY": [
+          45.411739,
+          52.453259
+        ],
+        "swingClearanceAtLowestSoleEdge": 4.091572
+      },
+      "hind-far-paw": {
+        "maxSlip": 1.710092,
+        "stanceY": [
+          49.656039,
+          51.895108
+        ],
+        "swingClearance": 4.134203,
+        "stanceEdgeY": [
+          48.749558,
+          51.992214
+        ],
+        "swingClearanceAtLowestSoleEdge": 3.507824
+      },
+      "fore-far-paw": {
+        "maxSlip": 6.568444,
+        "stanceY": [
+          46.925684,
+          51.925195
+        ],
+        "swingClearance": 6.489457,
+        "stanceEdgeY": [
+          45.063467,
+          52.104987
+        ],
+        "swingClearanceAtLowestSoleEdge": 4.439844
+      }
+    },
+    "silhouette": {
+      "method": "Original drawing keys vs walking FK. Leg order follows footfallOrder. Width is the filled horizontal section at half of the exposed vertical drop, isolated per limb before occlusion. Drop from trunk underside at x=29 hind, x=46 fore to lowest outline including foot. Head at profile pivot. Thigh area in pt^2: approved, initial solve, current thigh plus independent haunch union. Paw deltas at sole centre.",
+      "phases": [
+        {
+          "phase": 0,
+          "approvedWidth": [
+            6.8,
+            5.529253,
+            5.425,
+            6.590909
+          ],
+          "approvedLength": [
+            12.0,
+            6.06548,
+            11.0,
+            9.0
+          ],
+          "stage1Width": [
+            10.475957,
+            6.305638,
+            5.521752,
+            7.879407
+          ],
+          "stage1Length": [
+            11.923774,
+            9.879239,
+            12.011773,
+            9.909557
+          ],
+          "maxBackBellyDelta": [
+            0.0,
+            0.0
+          ],
+          "headDelta": [
+            0.0,
+            0.0
+          ],
+          "widthDelta": [
+            -0.17334,
+            0.209118,
+            0.365097,
+            -0.000626
+          ],
+          "lengthDelta": [
+            -0.200609,
+            0.868156,
+            0.792976,
+            0.734436
+          ],
+          "pawDeltaX": [
+            -0.873576,
+            0.00007,
+            0.465652,
+            2.039915
+          ],
+          "pawDeltaY": [
+            -0.202008,
+            0.850033,
+            0.758136,
+            0.701876
+          ],
+          "nearThighArea": [
+            232.594865,
+            202.509178,
+            210.041326
+          ],
+          "nearThighBelowBody": [
+            42.095317,
+            32.437147,
+            38.687525
+          ],
+          "stage1MaxBackBellyDelta": [
+            0.312,
+            0.289
+          ],
+          "stage1HeadDelta": [
+            -0.031,
+            -0.34
+          ]
+        },
+        {
+          "phase": 1,
+          "approvedWidth": [
+            6.75,
+            10.457076,
+            6.766549,
+            7.068182
+          ],
+          "approvedLength": [
+            11.0,
+            6.28209,
+            9.95966,
+            8.0
+          ],
+          "stage1Width": [
+            11.052834,
+            11.238809,
+            5.75676,
+            7.656819
+          ],
+          "stage1Length": [
+            11.054564,
+            7.143316,
+            11.071746,
+            9.147468
+          ],
+          "maxBackBellyDelta": [
+            0.0,
+            0.0
+          ],
+          "headDelta": [
+            -0.5,
+            -0.5
+          ],
+          "widthDelta": [
+            0.179647,
+            0.401826,
+            0.091552,
+            0.275548
+          ],
+          "lengthDelta": [
+            0.059839,
+            0.213776,
+            -0.300745,
+            0.796948
+          ],
+          "pawDeltaX": [
+            -0.22142,
+            -0.000009,
+            0.000054,
+            2.410873
+          ],
+          "pawDeltaY": [
+            0.051711,
+            0.220165,
+            -0.120499,
+            0.738753
+          ],
+          "nearThighArea": [
+            202.509178,
+            202.509178,
+            210.969901
+          ],
+          "nearThighBelowBody": [
+            35.596343,
+            48.536048,
+            38.037146
+          ],
+          "stage1MaxBackBellyDelta": [
+            0.369,
+            0.264
+          ],
+          "stage1HeadDelta": [
+            -0.475,
+            -0.334
+          ]
+        },
+        {
+          "phase": 2,
+          "approvedWidth": [
+            6.25,
+            8.333333,
+            9.871205,
+            6.733766
+          ],
+          "approvedLength": [
+            12.0,
+            10.0,
+            8.314455,
+            9.0
+          ],
+          "stage1Width": [
+            7.534905,
+            9.120182,
+            6.775781,
+            5.820207
+          ],
+          "stage1Length": [
+            12.073462,
+            10.019936,
+            10.354591,
+            10.045159
+          ],
+          "maxBackBellyDelta": [
+            0.0,
+            0.0
+          ],
+          "headDelta": [
+            -1.0,
+            0.0
+          ],
+          "widthDelta": [
+            0.105458,
+            -0.14356,
+            0.336606,
+            0.09591
+          ],
+          "lengthDelta": [
+            0.025936,
+            0.0411,
+            0.737815,
+            0.766838
+          ],
+          "pawDeltaX": [
+            0.104738,
+            -1.376062,
+            -0.0005,
+            -0.270091
+          ],
+          "pawDeltaY": [
+            0.022194,
+            0.03601,
+            0.848989,
+            0.649839
+          ],
+          "nearThighArea": [
+            203.791813,
+            202.509178,
+            220.506558
+          ],
+          "nearThighBelowBody": [
+            46.411111,
+            56.372161,
+            47.025224
+          ],
+          "stage1MaxBackBellyDelta": [
+            0.122,
+            0.133
+          ],
+          "stage1HeadDelta": [
+            -0.992,
+            0.113
+          ]
+        },
+        {
+          "phase": 3,
+          "approvedWidth": [
+            5.947917,
+            6.097222,
+            12.711639,
+            6.664117
+          ],
+          "approvedLength": [
+            13.0,
+            11.0,
+            10.635668,
+            7.908375
+          ],
+          "stage1Width": [
+            5.871145,
+            7.523717,
+            11.964182,
+            5.810437
+          ],
+          "stage1Length": [
+            13.005544,
+            10.866375,
+            11.205148,
+            10.61475
+          ],
+          "maxBackBellyDelta": [
+            0.0,
+            0.0
+          ],
+          "headDelta": [
+            0.0,
+            0.0
+          ],
+          "widthDelta": [
+            0.251226,
+            0.331332,
+            0.134067,
+            -0.236204
+          ],
+          "lengthDelta": [
+            0.003984,
+            0.055078,
+            0.426338,
+            0.636088
+          ],
+          "pawDeltaX": [
+            1.429102,
+            1.433738,
+            -0.000442,
+            0.002374
+          ],
+          "pawDeltaY": [
+            -0.00575,
+            0.042632,
+            0.515678,
+            0.38095
+          ],
+          "nearThighArea": [
+            215.384398,
+            202.509178,
+            236.635205
+          ],
+          "nearThighBelowBody": [
+            63.584398,
+            59.357738,
+            63.938704
+          ],
+          "stage1MaxBackBellyDelta": [
+            0.312,
+            0.289
+          ],
+          "stage1HeadDelta": [
+            -0.029,
+            -0.253
+          ]
+        }
+      ],
+      "restPawSize": [
+        8.5,
+        5.5
+      ]
+    }
+  }
+}

@@ -1,5 +1,6 @@
 //! One cat on a monotonic active clock. Positions and spans are in screen points.
 
+pub mod art;
 mod beats;
 mod interaction;
 #[cfg(test)]

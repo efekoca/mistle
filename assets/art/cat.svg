@@ -1,0 +1,1507 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 56" color="#20C69F" fill="#FFD064">
+  <!-- Right facing. Rest coordinates in points. Ground at (48,52). -->
+  <style>
+  symbol[id^="cat-"] { overflow:visible }
+  use.cat-grey {
+    --cat-side:url(#cat-grey-side);
+    --cat-plane:url(#cat-grey-plane);
+    --cat-crest:url(#cat-grey-crest);
+    --cat-ear:url(#cat-grey-ear);
+    --cat-shade:url(#cat-grey-shade);
+    --cat-ear-lit:url(#cat-grey-ear-lit);
+    --cat-fur:url(#cat-grey-fur);
+    --cat-light:url(#cat-grey-light);
+    --cat-rings:url(#cat-grey-rings);
+    --cat-bands:url(#cat-grey-bands);
+    --cat-bib:url(#cat-grey-bib);
+    --cat-milk:url(#cat-grey-milk);
+    --cat-sock:url(#cat-grey-sock);
+    --cat-fold:url(#cat-grey-fold);
+    --cat-iris:url(#cat-grey-iris);
+    --cat-gem:url(#cat-grey-gem);
+    --cat-tail:url(#cat-grey-tail);
+    --cat-tail-plane:url(#cat-grey-tail-plane);
+    --cat-under:url(#cat-grey-under);
+    --cat-tip:url(#cat-grey-tip);
+    --cat-tip-lit:url(#cat-grey-tip-lit);
+    --cat-sun:url(#cat-grey-sun);
+    --cat-breast:url(#cat-grey-breast);
+    --cat-leg:url(#cat-grey-leg);
+    --cat-far-coat:url(#cat-grey-far-coat);
+    --cat-far-sock:url(#cat-grey-far-sock);
+    --cat-far-light:url(#cat-grey-far-light);
+    --cat-far-sole:url(#cat-grey-far-sole);
+  }
+  use.cat-black {
+    --cat-side:url(#cat-black-side);
+    --cat-plane:url(#cat-black-plane);
+    --cat-crest:url(#cat-black-crest);
+    --cat-ear:url(#cat-black-ear);
+    --cat-shade:url(#cat-black-shade);
+    --cat-ear-lit:url(#cat-black-ear-lit);
+    --cat-fur:url(#cat-black-fur);
+    --cat-light:url(#cat-black-light);
+    --cat-rings:url(#cat-black-rings);
+    --cat-bands:url(#cat-black-bands);
+    --cat-bib:url(#cat-black-bib);
+    --cat-tuft:url(#cat-black-tuft);
+    --cat-milk:url(#cat-black-milk);
+    --cat-sock:url(#cat-black-sock);
+    --cat-fold:url(#cat-black-fold);
+    --cat-iris:url(#cat-black-iris);
+    --cat-profile-iris:url(#cat-black-profile-iris);
+    --cat-profile-chin:var(--cat-fold);
+    --cat-gem:url(#cat-black-gem);
+    --cat-lid:#0B0C18;
+    --cat-lid-sheen:url(#cat-black-lid-sheen);
+    --cat-stretch-ear:var(--cat-side);
+    --cat-mouth:url(#cat-black-mouth);
+    --cat-tail:url(#cat-black-tail);
+    --cat-tail-plane:url(#cat-black-tail-plane);
+    --cat-under:url(#cat-black-under);
+    --cat-tip:url(#cat-black-tip);
+    --cat-tip-lit:url(#cat-black-tip-lit);
+    --cat-sun:url(#cat-black-sun);
+    --cat-breast:url(#cat-black-breast);
+    --cat-cuff:url(#cat-black-cuff);
+    --cat-leg:url(#cat-black-leg);
+    --cat-far-coat:url(#cat-black-far-coat);
+    --cat-far-sock:url(#cat-black-far-sock);
+    --cat-far-light:url(#cat-black-far-light);
+    --cat-far-sole:url(#cat-black-far-sole);
+  }
+  use.cat-white {
+    --cat-side:url(#cat-white-side);
+    --cat-plane:url(#cat-white-plane);
+    --cat-crest:url(#cat-white-crest);
+    --cat-ear:url(#cat-white-ear);
+    --cat-shade:url(#cat-white-shade);
+    --cat-ear-lit:url(#cat-white-ear-lit);
+    --cat-fur:url(#cat-white-fur);
+    --cat-light:url(#cat-white-light);
+    --cat-rings:url(#cat-white-rings);
+    --cat-bands:url(#cat-white-bands);
+    --cat-bib:url(#cat-white-bib);
+    --cat-tuft:url(#cat-white-tuft);
+    --cat-milk:url(#cat-white-milk);
+    --cat-sock:url(#cat-white-sock);
+    --cat-fold:url(#cat-white-fold);
+    --cat-iris:url(#cat-white-iris);
+    --cat-profile-chin:var(--cat-fold);
+    --cat-gem:url(#cat-white-gem);
+    --cat-tail:url(#cat-white-tail);
+    --cat-tail-plane:url(#cat-white-tail-plane);
+    --cat-under:url(#cat-white-under);
+    --cat-tip:url(#cat-white-tip);
+    --cat-tip-lit:url(#cat-white-tip-lit);
+    --cat-sun:url(#cat-white-sun);
+    --cat-breast:url(#cat-white-breast);
+    --cat-cuff:url(#cat-white-cuff);
+    --cat-leg:url(#cat-white-leg);
+    --cat-far-coat:url(#cat-white-far-coat);
+    --cat-far-sock:url(#cat-white-far-sock);
+    --cat-far-light:url(#cat-white-far-light);
+    --cat-far-sole:url(#cat-white-far-sole);
+  }
+  use.cat-far {
+    --cat-paw-sock:var(--cat-far-sock,url(#cat-ginger-far-sock));
+    --cat-paw-tuft:var(--cat-far-light,url(#cat-ginger-far-light));
+    --cat-paw-fold:var(--cat-far-sole,url(#cat-ginger-far-sole))
+  }
+  use.cat-grey {
+    --cat-rest-paw:url(#cat-grey-far-sock);
+    --cat-rest-side:url(#cat-grey-side);
+    --cat-rest-base:url(#cat-grey-fur);
+    --cat-rest-lit:url(#cat-grey-plane);
+    --cat-rest-rim:#CAC9CE;
+    --cat-rest-fold:url(#cat-grey-shade);
+    --cat-rest-under:url(#cat-grey-under);
+    --cat-rest-stripe:url(#cat-grey-rest-stripe);
+    --cat-rest-tail:url(#cat-grey-plane);
+    --cat-rest-face:url(#cat-grey-fur);
+    --cat-rest-brow:url(#cat-grey-plane);
+    --cat-rest-arch:#CAC9CE;
+  }
+  use.cat-black {
+    --cat-roll-under:url(#cat-black-roll-under);
+    --cat-rest-paw:url(#cat-black-rest-paw);
+    --cat-rest-side:url(#cat-black-rest-side);
+    --cat-blush:.29;
+    --cat-rest-base:url(#cat-black-rest-base);
+    --cat-rest-lit:url(#cat-black-rest-lit);
+    --cat-rest-rim:url(#cat-black-rest-rim);
+    --cat-rest-fold:#0B0C18;
+    --cat-rest-under:url(#cat-black-rest-under);
+    --cat-rest-stripe:transparent;
+    --cat-rest-tail:url(#cat-black-rest-lit);
+    --cat-rest-face:url(#cat-black-rest-face);
+    --cat-rest-brow:#48526A;
+    --cat-rest-tuft:#48526A;
+    --cat-rest-tip:url(#cat-black-rest-tip);
+    --cat-rest-tip-lit:#48526A;
+    --cat-nap-blush:0;
+    --cat-rest-arch:url(#cat-black-rest-arch);
+    --cat-rest-thigh:url(#cat-black-rest-thigh);
+    --cat-rest-backlight:url(#cat-black-rest-backlight);
+    --cat-rest-chest:url(#cat-black-rest-under);
+    --cat-rest-return:url(#cat-black-rest-return);
+  }
+  use.cat-white {
+    --cat-rest-paw:url(#cat-white-rest-paw);
+    --cat-rest-side:url(#cat-white-side);
+    --cat-rest-base:url(#cat-white-rest-base);
+    --cat-rest-lit:#FFFEF9;
+    --cat-rest-rim:url(#cat-white-rest-rim);
+    --cat-rest-fold:url(#cat-white-rest-fold);
+    --cat-rest-under:url(#cat-white-rest-under);
+    --cat-rest-stripe:transparent;
+    --cat-rest-tail:url(#cat-white-rest-tail);
+    --cat-rest-face:url(#cat-white-rest-base);
+    --cat-rest-brow:url(#cat-white-rest-base);
+    --cat-rest-tuft:#FFFEF9;
+    --cat-rest-tip:url(#cat-white-rest-tip);
+    --cat-rest-tip-lit:#DDEAFB;
+    --cat-nap-blush:.46;
+    --cat-rest-saddle:url(#cat-white-rest-arch);
+    --cat-rest-chest:url(#cat-white-rest-under);
+    --cat-rest-haunch:url(#cat-white-rest-haunch);
+    --cat-rest-arch:url(#cat-white-rest-arch);
+    --cat-rest-thigh:url(#cat-white-rest-thigh);
+    --cat-rest-backlight:#DDEAFB;
+    --cat-rest-wrap:url(#cat-white-rest-wrap);
+    --cat-curl-flank:url(#cat-white-curl-flank);
+    --cat-curl-arch:var(--cat-rest-arch);
+    --cat-rest-turn:var(--cat-rest-haunch);
+    --cat-roll-thigh:var(--cat-rest-thigh);
+  }
+  .cat-rest {
+    --cat-side:var(--cat-rest-side,url(#cat-ginger-side));
+    --cat-fur:var(--cat-rest-face,url(#cat-ginger-fur));
+    --cat-plane:var(--cat-rest-brow,url(#cat-ginger-plane));
+    --cat-tuft:var(--cat-rest-tuft,#F3F9FF);
+  }
+  .cat-nap { --cat-blush:var(--cat-nap-blush,.58) }
+  .cat-raised {
+    --cat-far-light:var(--cat-rest-paw,url(#cat-ginger-far-light));
+    --cat-far-sock:var(--cat-rest-paw,url(#cat-ginger-far-sock));
+  }
+  </style>
+  <defs>
+    <linearGradient id="cat-ginger-side" x1=".13" y1=".1" x2=".9" y2="1">
+        <stop stop-color="#FF893E"/><stop offset=".57" stop-color="#C64A32"/>
+        <stop offset="1" stop-color="#925038"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-plane" x1=".27" y1=".14" x2=".7" y2="1">
+        <stop stop-color="#FFE49A"/><stop offset="1" stop-color="#FF893E"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-ear" x1=".23" y1="0" x2=".7" y2=".87">
+        <stop stop-color="#FFF1D6"/><stop offset=".46" stop-color="#FF8B91"/>
+        <stop offset="1" stop-color="#C64A32"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-shade" x1=".27" y1=".12" x2=".62" y2="1">
+        <stop stop-color="#C64A32"/><stop offset=".7" stop-color="#925038"/>
+        <stop offset="1" stop-color="#462A32"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-ear-lit" x1=".1" y1=".13" x2=".83" y2=".92">
+        <stop stop-color="#FFE49A"/><stop offset=".34" stop-color="#E49A5A"/>
+        <stop offset=".56" stop-color="#FF893E"/><stop offset="1" stop-color="#C64A32"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-fur" href="#cat-ginger-ear-lit"/>
+    <linearGradient id="cat-ginger-light" x1=".1" y1=".14" x2=".75" y2=".95">
+        <stop stop-color="#FFE49A"/><stop offset=".48" stop-color="#FFE49A" stop-opacity=".62"/>
+        <stop offset="1" stop-color="#FF893E" stop-opacity=".1"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-rings" x1=".15" y1=".15" x2=".8" y2=".94">
+        <stop stop-color="#C64A32"/><stop offset=".92" stop-color="#925038"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-bands" href="#cat-ginger-side"/>
+    <linearGradient id="cat-ginger-bib" x1=".23" y1=".15" x2=".74" y2=".96">
+        <stop stop-color="#F3F9FF"/><stop offset=".62" stop-color="#FFF1D6"/>
+        <stop offset="1" stop-color="#ADCADF"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-sock" x1=".16" y1=".08" x2=".66" y2="1">
+        <stop stop-color="#FFF1D6"/><stop offset=".45" stop-color="#F3F9FF"/>
+        <stop offset=".94" stop-color="#ADCADF"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-fold" x1=".14" y1=".1" x2=".91" y2="1">
+        <stop stop-color="#FFF1D6"/><stop offset=".48" stop-color="#ADCADF"/>
+        <stop offset="1" stop-color="#507392"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-iris" x1=".05" y1=".03" x2=".89" y2=".94">
+        <stop stop-color="#ADCADF"/><stop offset=".3" stop-color="#081F38"/><stop offset=".72" stop-color="#081F38"/>
+        <stop offset="1" stop-color="#073749"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-gem" x1=".14" y1=".1" x2=".85" y2=".95">
+        <stop stop-color="#ADCADF"/><stop offset=".8" stop-color="#507392"/>
+        <stop offset="1" stop-color="#073749"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-tail" href="#cat-ginger-ear-lit"/>
+    <linearGradient id="cat-ginger-tail-plane" href="#cat-ginger-plane"/>
+    <linearGradient id="cat-ginger-under" x1=".27" y1=".03" x2=".61" y2="1">
+        <stop stop-color="#C64A32"/><stop offset=".62" stop-color="#925038"/>
+        <stop offset="1" stop-color="#507392"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-tip" href="#cat-ginger-sock"/>
+    <linearGradient id="cat-ginger-breast" x1=".3" y1=".04" x2=".6" y2="1">
+        <stop stop-color="#F3F9FF"/><stop offset=".48" stop-color="#F3F9FF"/>
+        <stop offset="1" stop-color="#ADCADF"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-leg" href="#cat-ginger-rings"/>
+    <linearGradient id="cat-ginger-far-coat" x1=".15" y1=".08" x2=".85" y2="1.14">
+        <stop stop-color="#C64A32"/><stop offset=".43" stop-color="#925038"/>
+        <stop offset="1" stop-color="#462A32"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-far-sock" x1="-.16" y1="-.24" x2=".84" y2="1">
+        <stop stop-color="#F3F9FF"/><stop offset="1" stop-color="#ADCADF"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-far-light" x1="-.32" y1="-.35" x2="1.23" y2="1.47">
+        <stop stop-color="#FFF1D6"/><stop offset="1" stop-color="#ADCADF"/>
+      </linearGradient>
+    <linearGradient id="cat-ginger-far-sole" x1=".14" y1="-.14" x2=".81" y2="1.04">
+        <stop stop-color="#F3F9FF"/><stop offset=".5" stop-color="#ADCADF"/>
+        <stop offset="1" stop-color="#507392"/>
+      </linearGradient>
+    <linearGradient id="cat-grey-fur" x1=".1" y1=".13" x2=".83" y2=".92"><stop stop-color="#F3F9FF"/><stop offset=".25" stop-color="#CAC9CE"/><stop offset=".56" stop-color="#9496A2"/><stop offset="1" stop-color="#595B6E"/></linearGradient>
+    <linearGradient id="cat-grey-tail" href="#cat-grey-fur"/>
+    <linearGradient id="cat-grey-tail-plane" href="#cat-grey-plane"/>
+    <linearGradient id="cat-grey-plane" x1=".27" y1=".14" x2=".7" y2="1"><stop stop-color="#F3F9FF"/><stop offset=".36" stop-color="#CAC9CE"/><stop offset="1" stop-color="#9496A2"/></linearGradient>
+    <linearGradient id="cat-grey-light" x1=".1" y1=".14" x2=".75" y2=".95"><stop stop-color="#F3F9FF" stop-opacity=".75"/><stop offset=".52" stop-color="#CAC9CE" stop-opacity=".43"/><stop offset="1" stop-color="#CAC9CE" stop-opacity=".08"/></linearGradient>
+    <linearGradient id="cat-grey-side" x1=".13" y1=".1" x2=".9" y2="1"><stop stop-color="#9496A2"/><stop offset=".62" stop-color="#595B6E"/><stop offset="1" stop-color="#34364A"/></linearGradient>
+    <linearGradient id="cat-grey-leg" x1=".15" y1=".15" x2=".8" y2=".94"><stop stop-color="#595B6E"/><stop offset=".76" stop-color="#34364A"/><stop offset="1" stop-color="#081F38"/></linearGradient>
+    <linearGradient id="cat-grey-bands" x1=".13" y1=".1" x2=".9" y2="1"><stop stop-color="#595B6E"/><stop offset=".66" stop-color="#34364A"/><stop offset="1" stop-color="#081F38"/></linearGradient>
+    <linearGradient id="cat-grey-rings" x1=".15" y1=".15" x2=".8" y2=".94"><stop stop-color="#595B6E"/><stop offset=".76" stop-color="#34364A"/><stop offset="1" stop-color="#081F38"/></linearGradient>
+    <linearGradient id="cat-grey-under" x1=".27" y1=".03" x2=".61" y2="1"><stop stop-color="#595B6E"/><stop offset=".62" stop-color="#34364A"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-grey-shade" x1=".27" y1=".12" x2=".62" y2="1"><stop stop-color="#595B6E"/><stop offset=".7" stop-color="#34364A"/><stop offset="1" stop-color="#081F38"/></linearGradient>
+    <linearGradient id="cat-grey-far-coat" x1=".15" y1=".08" x2=".85" y2="1.14"><stop stop-color="#595B6E"/><stop offset=".5" stop-color="#34364A"/><stop offset="1" stop-color="#081F38"/></linearGradient>
+    <linearGradient id="cat-grey-ear-lit" href="#cat-grey-fur"/>
+    <linearGradient id="cat-grey-crest" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#F3F9FF"/><stop offset="1" stop-color="#CAC9CE"/></linearGradient>
+    <linearGradient id="cat-grey-sun" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#F3F9FF"/><stop offset="1" stop-color="#F3F9FF"/></linearGradient>
+    <linearGradient id="cat-grey-tip-lit" x1=".06" y1=".1" x2=".45" y2=".89"><stop stop-color="#F3F9FF"/><stop offset="1" stop-color="#ADCADF"/></linearGradient>
+    <linearGradient id="cat-grey-sock" x1=".16" y1=".08" x2=".66" y2="1"><stop stop-color="#FFF1D6"/><stop offset=".35" stop-color="#F3F9FF"/><stop offset=".88" stop-color="#ADCADF"/></linearGradient>
+    <linearGradient id="cat-grey-milk" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#FFF1D6"/><stop offset=".45" stop-color="#F3F9FF"/><stop offset="1" stop-color="#ADCADF"/></linearGradient>
+    <linearGradient id="cat-grey-far-sock" x1="-.21" y1="-.18" x2=".93" y2="1.45"><stop stop-color="#F3F9FF"/><stop offset=".75" stop-color="#ADCADF"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-grey-ear" href="#cat-ginger-ear"/>
+    <linearGradient id="cat-grey-bib" href="#cat-ginger-bib"/>
+    <linearGradient id="cat-grey-fold" href="#cat-ginger-fold"/>
+    <linearGradient id="cat-grey-iris" href="#cat-ginger-iris"/>
+    <linearGradient id="cat-grey-gem" href="#cat-ginger-gem"/>
+    <linearGradient id="cat-grey-tip" href="#cat-ginger-tip"/>
+    <linearGradient id="cat-grey-breast" href="#cat-ginger-breast"/>
+    <linearGradient id="cat-grey-far-light" href="#cat-ginger-far-light"/>
+    <linearGradient id="cat-grey-far-sole" href="#cat-ginger-far-sole"/>
+    <linearGradient id="cat-black-ear-lit" x1=".3" y1="0" x2=".54" y2="1"><stop stop-color="#ADCADF"/><stop offset=".46" stop-color="#91A4C2"/><stop offset=".76" stop-color="#48526A"/><stop offset="1" stop-color="#0B0C18"/></linearGradient>
+    <linearGradient id="cat-black-fur" x1=".1" y1=".13" x2=".83" y2=".92"><stop stop-color="#91A4C2"/><stop offset=".33" stop-color="#2A2C3B"/><stop offset=".65" stop-color="#0B0C18"/><stop offset=".94" stop-color="#48526A"/><stop offset="1" stop-color="#91A4C2"/></linearGradient>
+    <linearGradient id="cat-black-plane" x1=".27" y1=".14" x2=".7" y2="1"><stop stop-color="#ADCADF"/><stop offset=".25" stop-color="#91A4C2"/><stop offset=".54" stop-color="#48526A"/><stop offset="1" stop-color="#2A2C3B"/></linearGradient>
+    <linearGradient id="cat-black-tail" x1="-.02" y1=".27" x2=".36" y2=".95"><stop stop-color="#91A4C2"/><stop offset=".44" stop-color="#48526A"/><stop offset=".65" stop-color="#2A2C3B"/><stop offset="1" stop-color="#91A4C2"/></linearGradient>
+    <linearGradient id="cat-black-tail-plane" href="#cat-black-plane"/>
+    <linearGradient id="cat-black-crest" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#ADCADF"/><stop offset="1" stop-color="#91A4C2"/></linearGradient>
+    <linearGradient id="cat-black-sun" href="#cat-black-crest"/>
+    <linearGradient id="cat-black-light" x1=".1" y1=".14" x2=".75" y2=".95"><stop stop-color="#91A4C2" stop-opacity=".66"/><stop offset=".56" stop-color="#48526A" stop-opacity=".48"/><stop offset="1" stop-color="#0B0C18" stop-opacity=".15"/></linearGradient>
+    <linearGradient id="cat-black-side" x1=".15" y1=".15" x2=".92" y2=".72"><stop stop-color="#48526A"/><stop offset=".54" stop-color="#0B0C18"/><stop offset="1" stop-color="#91A4C2"/></linearGradient>
+    <linearGradient id="cat-black-shade" x1=".27" y1=".12" x2=".62" y2="1"><stop stop-color="#91A4C2"/><stop offset=".45" stop-color="#0B0C18"/><stop offset="1" stop-color="#48526A"/></linearGradient>
+    <linearGradient id="cat-black-under" x1=".16" y1=".05" x2=".65" y2="1"><stop stop-color="#2A2C3B"/><stop offset=".51" stop-color="#0B0C18"/><stop offset=".74" stop-color="#48526A"/><stop offset="1" stop-color="#91A4C2"/></linearGradient>
+    <linearGradient id="cat-black-leg" x1=".15" y1=".15" x2=".8" y2=".94"><stop stop-color="#2A2C3B"/><stop offset=".7" stop-color="#0B0C18"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-black-rings" x1=".15" y1=".15" x2=".8" y2=".94"><stop stop-color="#0B0C18" stop-opacity=".17"/><stop offset="1" stop-color="#0B0C18" stop-opacity=".12"/></linearGradient>
+    <linearGradient id="cat-black-bands" href="#cat-black-rings"/>
+    <linearGradient id="cat-black-tip" x1=".16" y1=".08" x2=".66" y2="1"><stop stop-color="#91A4C2"/><stop offset=".52" stop-color="#2A2C3B"/><stop offset="1" stop-color="#0B0C18"/></linearGradient>
+    <linearGradient id="cat-black-tip-lit" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#ADCADF"/><stop offset=".5" stop-color="#91A4C2"/><stop offset="1" stop-color="#48526A"/></linearGradient>
+    <linearGradient id="cat-black-far-coat" x1=".2" y1=".14" x2=".92" y2=".62"><stop stop-color="#0B0C18"/><stop offset=".56" stop-color="#2A2C3B"/><stop offset="1" stop-color="#91A4C2"/></linearGradient>
+    <linearGradient id="cat-black-far-light" x1="-.32" y1="-.35" x2="1.23" y2="1.47"><stop stop-color="#48526A"/><stop offset="1" stop-color="#2A2C3B"/></linearGradient>
+    <linearGradient id="cat-black-far-sock" x1="-.16" y1="-.24" x2=".84" y2="1"><stop stop-color="#0B0C18"/><stop offset="1" stop-color="#48526A"/></linearGradient>
+    <linearGradient id="cat-black-far-sole" x1=".46" y1=".1" x2=".58" y2=".9"><stop stop-color="#0B0C18"/><stop offset=".47" stop-color="#2A2C3B"/><stop offset="1" stop-color="#91A4C2"/></linearGradient>
+    <linearGradient id="cat-black-cuff" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#2A2C3B"/><stop offset="1" stop-color="#48526A"/></linearGradient>
+    <linearGradient id="cat-black-sock" x1=".16" y1=".08" x2=".66" y2="1"><stop stop-color="#48526A"/><stop offset=".49" stop-color="#0B0C18"/><stop offset="1" stop-color="#48526A"/></linearGradient>
+    <linearGradient id="cat-black-fold" x1=".34" y1=".18" x2=".57" y2=".96"><stop stop-color="#0B0C18"/><stop offset=".38" stop-color="#2A2C3B"/><stop offset="1" stop-color="#91A4C2"/></linearGradient>
+    <linearGradient id="cat-black-bib" x1=".23" y1=".15" x2=".74" y2=".96"><stop stop-color="#91A4C2"/><stop offset=".66" stop-color="#48526A"/><stop offset="1" stop-color="#2A2C3B"/></linearGradient>
+    <linearGradient id="cat-black-breast" x1=".3" y1=".04" x2=".6" y2="1"><stop stop-color="#48526A"/><stop offset=".5" stop-color="#2A2C3B"/><stop offset="1" stop-color="#0B0C18"/></linearGradient>
+    <linearGradient id="cat-black-milk" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#91A4C2"/><stop offset=".46" stop-color="#48526A"/><stop offset="1" stop-color="#2A2C3B"/></linearGradient>
+    <linearGradient id="cat-black-tuft" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#91A4C2"/><stop offset=".32" stop-color="#91A4C2"/><stop offset="1" stop-color="#48526A"/></linearGradient>
+    <radialGradient id="cat-black-iris" cx=".49" cy=".46" r=".55">
+      <stop stop-color="#0B0C18"/><stop offset=".59" stop-color="#0B0C18"/>
+      <stop offset=".65" stop-color="#925038"/><stop offset=".78" stop-color="#E49A5A"/>
+      <stop offset=".91" stop-color="#925038"/><stop offset="1" stop-color="#2A2C3B"/>
+    </radialGradient>
+    <linearGradient id="cat-black-gem" x1=".14" y1=".1" x2=".85" y2=".95"><stop stop-color="#FFE49A"/><stop offset=".84" stop-color="#E49A5A"/><stop offset="1" stop-color="#925038"/></linearGradient>
+    <linearGradient id="cat-black-lid-sheen" x1="-.12" y1="0" x2="1.12" y2=".18">
+      <stop stop-color="#48526A"/><stop offset=".32" stop-color="#91A4C2"/>
+      <stop offset=".62" stop-color="#91A4C2"/><stop offset="1" stop-color="#48526A"/>
+    </linearGradient>
+    <linearGradient id="cat-black-mouth" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#0B0C18"/><stop offset="1" stop-color="#0B0C18"/></linearGradient>
+    <linearGradient id="cat-black-ear" href="#cat-ginger-ear"/>
+    <linearGradient id="cat-white-ear-lit" x1=".7" y1="0" x2=".52" y2="1"><stop stop-color="#859DC0"/><stop offset=".48" stop-color="#B2C5DF"/><stop offset="1" stop-color="#DDEAFB"/></linearGradient>
+    <linearGradient id="cat-white-fur" x1=".08" y1=".31" x2=".92" y2=".7"><stop stop-color="#859DC0"/><stop offset=".32" stop-color="#F3F9FF"/><stop offset=".58" stop-color="#FFFEF9"/><stop offset=".85" stop-color="#B2C5DF"/><stop offset="1" stop-color="#859DC0"/></linearGradient>
+    <linearGradient id="cat-white-tail" x1=".16" y1=".3" x2=".6" y2=".89"><stop stop-color="#B2C5DF"/><stop offset=".41" stop-color="#859DC0"/><stop offset=".86" stop-color="#DDEAFB"/><stop offset="1" stop-color="#B2C5DF"/></linearGradient>
+    <linearGradient id="cat-white-tail-plane" x1="0" y1=".06" x2=".94" y2=".22"><stop stop-color="#859DC0"/><stop offset=".34" stop-color="#B2C5DF"/><stop offset=".62" stop-color="#F3F9FF"/><stop offset="1" stop-color="#B2C5DF"/></linearGradient>
+    <linearGradient id="cat-white-plane" x1=".04" y1=".14" x2=".86" y2=".52"><stop stop-color="#859DC0"/><stop offset=".32" stop-color="#B2C5DF"/><stop offset=".62" stop-color="#F3F9FF"/><stop offset="1" stop-color="#DDEAFB"/></linearGradient>
+    <linearGradient id="cat-white-crest" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#859DC0"/><stop offset=".68" stop-color="#B2C5DF"/><stop offset="1" stop-color="#DDEAFB"/></linearGradient>
+    <linearGradient id="cat-white-sun" href="#cat-white-crest"/>
+    <linearGradient id="cat-white-light" x1=".1" y1=".14" x2=".75" y2=".95"><stop stop-color="#B2C5DF" stop-opacity=".67"/><stop offset=".38" stop-color="#FFFEF9" stop-opacity=".94"/><stop offset=".69" stop-color="#FFFEF9" stop-opacity=".91"/><stop offset="1" stop-color="#F3F9FF" stop-opacity=".12"/></linearGradient>
+    <linearGradient id="cat-white-side" x1=".13" y1=".1" x2=".9" y2="1"><stop stop-color="#B2C5DF"/><stop offset=".28" stop-color="#DDEAFB"/><stop offset=".81" stop-color="#859DC0"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-white-shade" x1=".27" y1=".12" x2=".62" y2="1"><stop stop-color="#DDEAFB"/><stop offset=".69" stop-color="#859DC0"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-white-under" x1=".27" y1=".03" x2=".61" y2="1"><stop stop-color="#B2C5DF"/><stop offset=".58" stop-color="#859DC0"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-white-leg" x1=".15" y1=".15" x2=".8" y2=".94"><stop stop-color="#DDEAFB"/><stop offset=".56" stop-color="#B2C5DF"/><stop offset="1" stop-color="#859DC0"/></linearGradient>
+    <linearGradient id="cat-white-rings" x1=".15" y1=".15" x2=".8" y2=".94"><stop stop-color="#F3F9FF" stop-opacity="0"/><stop offset="1" stop-color="#F3F9FF" stop-opacity="0"/></linearGradient>
+    <linearGradient id="cat-white-bands" href="#cat-white-rings"/>
+    <linearGradient id="cat-white-tip" x1=".16" y1=".08" x2=".66" y2="1"><stop stop-color="#F3F9FF"/><stop offset=".47" stop-color="#B2C5DF"/><stop offset="1" stop-color="#859DC0"/></linearGradient>
+    <linearGradient id="cat-white-tip-lit" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#859DC0"/><stop offset=".55" stop-color="#B2C5DF"/><stop offset="1" stop-color="#DDEAFB"/></linearGradient>
+    <linearGradient id="cat-white-far-coat" x1=".15" y1=".08" x2=".85" y2="1.14"><stop stop-color="#B2C5DF"/><stop offset=".53" stop-color="#859DC0"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-white-far-light" x1="-.32" y1="-.35" x2="1.23" y2="1.47"><stop stop-color="#DDEAFB"/><stop offset="1" stop-color="#B2C5DF"/></linearGradient>
+    <linearGradient id="cat-white-far-sock" x1="-.16" y1="-.24" x2=".84" y2="1"><stop stop-color="#B2C5DF"/><stop offset=".83" stop-color="#859DC0"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-white-far-sole" x1=".14" y1="-.14" x2=".81" y2="1.04"><stop stop-color="#B2C5DF"/><stop offset=".55" stop-color="#859DC0"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-white-cuff" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#B2C5DF"/><stop offset=".72" stop-color="#859DC0"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-white-sock" x1=".16" y1=".08" x2=".66" y2="1"><stop stop-color="#F3F9FF"/><stop offset=".36" stop-color="#DDEAFB"/><stop offset=".61" stop-color="#B2C5DF"/><stop offset="1" stop-color="#859DC0"/></linearGradient>
+    <linearGradient id="cat-white-fold" x1=".14" y1=".1" x2=".91" y2="1"><stop stop-color="#DDEAFB"/><stop offset=".44" stop-color="#B2C5DF"/><stop offset="1" stop-color="#507392"/></linearGradient>
+    <linearGradient id="cat-white-bib" x1=".23" y1=".15" x2=".74" y2=".96"><stop stop-color="#FFFEF9"/><stop offset=".61" stop-color="#FFFEF9"/><stop offset="1" stop-color="#B2C5DF"/></linearGradient>
+    <linearGradient id="cat-white-breast" x1=".3" y1=".04" x2=".6" y2="1"><stop stop-color="#FFFEF9"/><stop offset=".46" stop-color="#F3F9FF"/><stop offset="1" stop-color="#B2C5DF"/></linearGradient>
+    <linearGradient id="cat-white-milk" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#FFFEF9"/><stop offset=".36" stop-color="#F3F9FF"/><stop offset="1" stop-color="#B2C5DF"/></linearGradient>
+    <linearGradient id="cat-white-tuft" x1=".1" y1=".1" x2=".8" y2=".96"><stop stop-color="#FFFEF9"/><stop offset="1" stop-color="#F3F9FF"/></linearGradient>
+    <linearGradient id="cat-white-ear" href="#cat-ginger-ear"/>
+    <linearGradient id="cat-white-iris" href="#cat-ginger-iris"/>
+    <linearGradient id="cat-white-gem" href="#cat-ginger-gem"/>
+    <linearGradient id="cat-umber" x1=".12" y1=".14" x2=".83" y2=".95">
+        <stop stop-color="#925038"/><stop offset=".57" stop-color="#462A32"/>
+        <stop offset="1" stop-color="#507392"/>
+      </linearGradient>
+    <linearGradient id="cat-silk" x1=".07" y1=".13" x2=".88" y2=".94">
+        <stop stop-color="#F3F9FF" stop-opacity=".54"/><stop offset=".42" stop-color="#F3F9FF" stop-opacity="0"/>
+        <stop offset="1" stop-color="#081F38" stop-opacity=".46"/>
+      </linearGradient>
+    <linearGradient id="cat-sheen" x1=".19" y1=".12" x2=".74" y2=".98">
+        <stop stop-color="#F3F9FF" stop-opacity=".89"/><stop offset=".55" stop-color="#F3F9FF" stop-opacity=".34"/>
+        <stop offset="1" stop-color="#B9F0F4" stop-opacity=".08"/>
+      </linearGradient>
+    <linearGradient id="cat-bounce" x1=".2" y1=".04" x2=".63" y2=".92">
+        <stop stop-color="#081F38" stop-opacity="0"/><stop offset=".74" stop-color="#081F38" stop-opacity=".52"/>
+        <stop offset="1" stop-color="#507392" stop-opacity=".6"/>
+      </linearGradient>
+      <linearGradient id="cat-ice" x1="0" y1="0" x2=".45" y2="1">
+        <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#DDEAFB"/>
+      </linearGradient>
+      <radialGradient id="cat-powder" cx=".34" cy=".23" r=".78">
+        <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#DDEAFB"/>
+      </radialGradient>
+    <linearGradient id="cat-grey-rest-stripe" x1=".2" y1="0" x2=".7" y2="1">
+      <stop stop-color="#595B6E"/><stop offset="1" stop-color="#34364A"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-base" x1=".16" y1=".32" x2=".8" y2=".82">
+      <stop stop-color="#2A2C3B"/><stop offset="1" stop-color="#0B0C18"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-lit" x1=".07" y1=".15" x2=".61" y2=".91">
+      <stop stop-color="#48526A"/><stop offset=".75" stop-color="#2A2C3B"/><stop offset="1" stop-color="#2A2C3B"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-rim" x1=".09" y1=".21" x2=".41" y2="1">
+      <stop stop-color="#91A4C2"/><stop offset=".76" stop-color="#48526A"/><stop offset="1" stop-color="#2A2C3B"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-under" x1=".27" y1=".54" x2=".13" y2="1.01">
+      <stop stop-color="#0B0C18"/><stop offset=".38" stop-color="#0B0C18"/><stop offset=".86" stop-color="#48526A"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-face" x1=".51" y1=".0" x2=".48" y2=".9">
+      <stop stop-color="#91A4C2"/><stop offset=".15" stop-color="#48526A"/><stop offset=".57" stop-color="#2A2C3B"/><stop offset="1" stop-color="#0B0C18"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-base" x1=".43" y1=".01" x2=".48" y2=".97">
+      <stop stop-color="#B2C5DF"/><stop offset=".2" stop-color="#FFFEF9"/>
+      <stop offset=".48" stop-color="#FFFEF9"/><stop offset="1" stop-color="#DDEAFB"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-rim" x1=".14" y1=".2" x2=".25" y2=".87">
+      <stop stop-color="#B2C5DF"/><stop offset=".24" stop-color="#DDEAFB"/><stop offset=".8" stop-color="#B2C5DF"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-fold" x1=".11" y1=".32" x2=".58" y2=".6">
+      <stop stop-color="#DDEAFB"/><stop offset=".68" stop-color="#B2C5DF"/><stop offset="1" stop-color="#859DC0"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-under" x1=".3" y1=".26" x2=".45" y2=".96">
+      <stop stop-color="#B2C5DF"/><stop offset=".5" stop-color="#B2C5DF"/><stop offset="1" stop-color="#859DC0"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-tail" x1=".46" y1=".43" x2=".42" y2=".85">
+      <stop stop-color="#B2C5DF"/><stop offset=".39" stop-color="#DDEAFB"/><stop offset=".9" stop-color="#FFFEF9"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-tip" x1=".2" y1=".14" x2=".78" y2=".67">
+      <stop stop-color="#DDEAFB"/><stop offset=".65" stop-color="#B2C5DF"/><stop offset="1" stop-color="#859DC0"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-tip" x1=".23" y1=".21" x2=".53" y2=".82">
+      <stop stop-color="#2A2C3B"/><stop offset="1" stop-color="#48526A"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-side" x1=".33" y1=".03" x2=".75" y2=".77">
+      <stop stop-color="#48526A"/><stop offset=".57" stop-color="#0B0C18"/><stop offset="1" stop-color="#48526A"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-paw" x1=".34" y1=".08" x2=".46" y2=".72">
+      <stop stop-color="#91A4C2"/><stop offset=".38" stop-color="#48526A"/><stop offset=".86" stop-color="#2A2C3B"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-paw" x1=".37" y1=".02" x2=".47" y2=".77">
+      <stop stop-color="#B2C5DF"/><stop offset=".52" stop-color="#DDEAFB"/><stop offset="1" stop-color="#859DC0"/>
+    </linearGradient>
+    <linearGradient id="cat-black-roll-under" x1=".12" y1=".63" x2=".23" y2="1.03">
+      <stop stop-color="#0B0C18"/><stop offset=".46" stop-color="#0B0C18"/><stop offset=".9" stop-color="#48526A"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-thigh" x1=".09" y1=".15" x2=".73" y2=".89">
+      <stop stop-color="#48526A"/><stop offset=".55" stop-color="#2A2C3B"/><stop offset="1" stop-color="#0B0C18"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-haunch" x1=".24" y1=".12" x2=".5" y2=".73">
+      <stop stop-color="#FFFEF9"/><stop offset=".28" stop-color="#FFFEF9"/><stop offset="1" stop-color="#DDEAFB"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-arch" x1="0" y1="0" x2=".7" y2=".68">
+      <stop stop-color="#FFFEF9"/><stop offset="1" stop-color="#DDEAFB"/>
+    </linearGradient>
+    <linearGradient id="cat-white-rest-thigh" x1=".15" y1="-.1" x2=".5" y2=".8">
+      <stop stop-color="#FFFEF9"/><stop offset=".77" stop-color="#DDEAFB"/><stop offset="1" stop-color="#B2C5DF"/>
+    </linearGradient>
+    <linearGradient id="cat-white-curl-flank" href="#cat-white-rest-thigh" gradientUnits="userSpaceOnUse" x1="30" y1="25" x2="34" y2="39.5"/>
+    <linearGradient id="cat-white-rest-wrap" x1=".36" y1=".56" x2=".33" y2=".99">
+      <stop stop-color="#B2C5DF"/><stop offset=".52" stop-color="#DDEAFB"/><stop offset=".91" stop-color="#B2C5DF"/><stop offset="1" stop-color="#859DC0"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-backlight" x1=".3" y1=".6" x2=".66" y2="1.1">
+      <stop stop-color="#91A4C2"/><stop offset="1" stop-color="#48526A"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-return" x1=".4" y1=".68" x2=".37" y2="1">
+      <stop stop-color="#0B0C18"/><stop offset=".54" stop-color="#0B0C18"/><stop offset="1" stop-color="#48526A"/>
+    </linearGradient>
+    <linearGradient id="cat-black-rest-arch" x1=".15" y1="-.3" x2=".45" y2=".79">
+      <stop stop-color="#48526A"/><stop offset="1" stop-color="#2A2C3B"/>
+    </linearGradient>
+    <linearGradient id="cat-profile-lens" x1=".6" y1=".1" x2=".3" y2=".92">
+      <stop stop-color="#F3F9FF" stop-opacity=".12"/><stop offset=".68" stop-color="#ADCADF" stop-opacity=".68"/><stop offset="1" stop-color="#507392" stop-opacity=".58"/>
+    </linearGradient>
+    <linearGradient id="cat-profile-fold" x1=".3" y1=".06" x2=".52" y2=".9">
+      <stop stop-color="#F3F9FF"/><stop offset=".45" stop-color="#ADCADF"/><stop offset="1" stop-color="#507392"/>
+    </linearGradient>
+    <linearGradient id="cat-black-profile-iris" x1=".32" y1=".12" x2=".58" y2="1">
+      <stop stop-color="#925038"/><stop offset=".6" stop-color="#E49A5A"/><stop offset="1" stop-color="#FFE49A"/>
+    </linearGradient>
+    <g id="cat-gem">
+      <path style="fill:var(--cat-iris,url(#cat-ginger-iris))" d="M-2.6 0L-2.3-1.5Q-1.9-2.6-.9-2.8H.7Q1.8-2.7 2.3-1.6L2.6 0L2.4 1.4Q1.9 2.8.8 2.8H-.9Q-2 2.6-2.4 1.3Z"/>
+        <path style="fill:var(--cat-gem,url(#cat-ginger-gem))" d="M-2.2 .9L-.4 1.7L1.3 1.3L2.2 0L2 1.6L.9 2.3H-.9Z"/>
+        <path fill="#F3F9FF" d="M-1.8-1.5L-.8-2.2L.4-1.3L-.3-.1L-1.6-.3Z"/>
+    </g>
+    <g id="cat-open">
+      <use href="#cat-gem" x="11.4" y="13.7"/>
+        <use href="#cat-gem" transform="translate(23.6 13.2) scale(.865385 .93)"/>
+    </g>
+    <g id="cat-blink">
+      <path style="fill:var(--cat-lid,#081F38)" d="M8.8 13.2Q11.4 15.2 14 13.2Q13.4 15.9 11.4 15.9Q9.4 15.9 8.8 13.2ZM21.35 12.7Q23.6 14.5 25.85 12.5Q25.3 15.2 23.6 15.2Q21.9 15.2 21.35 12.7Z"/>
+        <path style="fill:var(--cat-lid-sheen,none)" d="M8.8 13.2Q11.4 15.2 14 13.2Q13.2 15.2 11.4 15.2Q9.6 15.2 8.8 13.2Z"/>
+        <path style="fill:var(--cat-lid-sheen,none)" d="M21.35 12.7Q23.6 14.5 25.85 12.5Q25.2 14.5 23.6 14.5Q22 14.5 21.35 12.7Z"/>
+    </g>
+    <g id="cat-smile">
+      <path style="fill:var(--cat-lid,#081F38)" d="M-2.6 1.3Q-2.2-1.8 0-1.8Q2.2-1.8 2.6 1.3Q0-1.7-2.6 1.3Z"/>
+        <path style="fill:var(--cat-lid-sheen,none)" d="M-2.6 1.3Q-2.2-1.8 0-1.8Q2.2-1.8 2.6 1.3Q1.7-.8 0-.8Q-1.7-.8-2.6 1.3Z"/>
+    </g>
+    <g id="cat-happy">
+      <use href="#cat-smile" x="11.4" y="13.7"/>
+        <use href="#cat-smile" transform="translate(23.6 13.2) scale(.865385 .93)"/>
+    </g>
+    <g id="cat-heavy-lid">
+      <path style="fill:var(--cat-iris,url(#cat-ginger-iris))" d="M-2.6-1Q0 .3 2.6-1L2.4 .8Q2 2.6 0 2.6Q-2 2.6-2.4 .8Z"/>
+        <path fill="#F3F9FF" d="M-1.7-.5L0-.3L-.4 1.2L-1.7 .8Z"/>
+    </g>
+    <g id="cat-sleepy">
+      <use href="#cat-heavy-lid" x="11.4" y="13.7"/>
+        <use href="#cat-heavy-lid" transform="translate(23.6 13.2) scale(.865385 .93)"/>
+    </g>
+    <g id="cat-startled">
+      <use href="#cat-gem" transform="translate(11.4 13.2) scale(1.2)"/>
+        <use href="#cat-gem" transform="translate(23.6 12.7) scale(1 1.1)"/>
+    </g>
+    <g id="cat-nose">
+      <path style="fill:var(--cat-mouth,#462A32)" d="M-1.6-.2L-.9-.9H.9L1.6-.2L.4 1H-.4Z"/>
+        <path fill="#FF8B91" d="M-1.6-.2L-.9-.9H.9L1.6-.2L0 .2Z"/>
+    </g>
+    <g id="cat-mouth">
+      <path style="fill:var(--cat-mouth,#462A32)" d="M-.5 .5H.5V1.5Q1.5 2.6 2.6 1.4Q2.4 3.8 0 2.5Q-2.4 3.8-2.6 1.4Q-1.5 2.6-.5 1.5Z"/>
+        <use href="#cat-nose"/>
+    </g>
+    <g id="cat-yawn-mouth">
+      <path style="fill:var(--cat-mouth,#462A32)" d="M-3 2Q0 .8 3 2L2.5 5L1.5 6.5H-1.5L-2.5 5Z"/>
+        <path fill="url(#cat-ginger-ear)" d="M-2.5 5Q0 3 2.5 5L1.5 6.5H-1.5Z"/>
+        <use href="#cat-nose"/>
+    </g>
+    <g id="cat-loaf-eye">
+      <path style="fill:var(--cat-iris,url(#cat-ginger-iris))" d="M-2.6 1.3Q-2.1-1.6 0-1.6Q2.1-1.6 2.6 1.3Q0 .1-2.6 1.3Z"/>
+        <path fill="#F3F9FF" d="M-1.6-.2L-.8-1L0-.4L-.4 .4L-1.5 .6Z"/>
+    </g>
+    <g id="cat-paw">
+      <path style="fill:var(--cat-paw-sock,var(--cat-sock,url(#cat-ginger-sock)))" d="M0 3L1 .8L3 0H5.5L7.5 1L8.5 3Q8.5 5 6.5 5.5H2Q0 5 0 3Z"/>
+        <path style="fill:var(--cat-paw-tuft,var(--cat-tuft,#F3F9FF))" d="M0 3L1 .8L3 0H5.5L3.5 2.5Z"/>
+        <path style="fill:var(--cat-paw-fold,var(--cat-fold,url(#cat-ginger-fold)))" d="M0 3L3 3.5L5 2.5L6 3.5L8.5 3Q8.5 5 6.5 5.5H2Q0 5 0 3Z"/>
+    </g>
+    <g id="cat-shape-bell">
+      <path fill="#462A32" opacity=".58" d="M.5-2L3.5.5V3L1 4.5L-2 3L-3 0Z"/>
+        <path d="M-3 0L-2-2L0-3L2.5-2L3 .5L2 2.5L-.5 3L-2.5 2Z"/>
+        <path fill="url(#cat-silk)" d="M-3 0L-2-2L0-3L2.5-2L3 .5L2 2.5L-.5 3L-2.5 2Z"/>
+        <path fill="url(#cat-sheen)" d="M-3 0L-2-2L0-3L.5-.5L-1.5 1Z"/>
+        <path fill="#FFF1D6" d="M-2-1L0-3L.5-1.5L-1.5 0Z"/>
+        <path fill="#462A32" d="M-1 1L0 .5L1 1L.5 2.8L-.5 3Z"/>
+    </g>
+    <g id="cat-shape-ear-near">
+      <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M2 12L1.5 4L2 1L3.5 0L7 1.5L13 6L10 11Z"/>
+        <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M1.5 4L2 1L3.5 0L7 1.5L13 6L9 7L3.5 2.5Z"/>
+        <path style="fill:var(--cat-crest,#FFF1D6)" d="M1.5 4L2 1L3.5 0L7 1.5L3.5 1.5Z"/>
+        <path style="fill:var(--cat-ear,url(#cat-ginger-ear))" d="M3.5 2.5L9 7L4 11Z"/>
+        <path fill="#925038" d="M3.5 2.5L5 7.5L9 7L4 11Z"/>
+    </g>
+    <g id="cat-shape-ear-far">
+      <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M18 6.5L24 1L26 .5L27.5 2L27.5 7L26.5 12L21 10Z"/>
+        <path style="fill:var(--cat-ear-lit,url(#cat-ginger-ear-lit))" d="M18 6.5L24 1L26 .5L27.5 2L25 2.5L21 8Z"/>
+        <path style="fill:var(--cat-ear,url(#cat-ginger-ear))" d="M21 8L25 2.5L25 10Z"/>
+        <path fill="#462A32" opacity=".52" d="M25 2.5L25 10L21 8L24 6Z"/>
+    </g>
+    <g id="cat-profile-eye">
+      <path style="fill:var(--cat-lid,#081F38)" d="M-2.6 .3Q-1.7-2.3 .4-2.3Q2.4-2.3 2.6 .1Q2.6 1.3 1.9 2.1L.4 2.2Q-1.8 2.2-2.6 .3Z"/>
+        <path style="fill:var(--cat-profile-iris,#073749)" d="M-2.3 .3Q-1.5-1.8 .6-1.8L.9 1.9H.4Q-1.6 1.9-2.3 .3Z"/>
+        <path style="fill:var(--cat-gem,url(#cat-ginger-gem))" d="M-2.3 .3L-1 .9L.5 1.2L.9 1.9H.4Q-1.6 1.9-2.3 .3Z"/>
+        <path style="fill:var(--cat-lid,#081F38)" d="M.7-2Q1.9-2 2 .2Q2 1.8 1.1 1.9Q-.2 1.8-.3 .1Q-.5-1.6.7-2Z"/>
+        <path fill="url(#cat-profile-lens)" d="M1.5-1.6Q2.3-1.1 2.4 .1Q2.4 1.2 1.8 1.8L1.1 1.6L1.8 .2Z"/>
+        <path fill="#F3F9FF" d="M-1.2-.7L-.3-1.5L.9-.8L.3 .3L-1 .2Z"/>
+    </g>
+    <g id="cat-profile-blink">
+      <path style="fill:var(--cat-lid,#081F38)" d="M-2.6 .1Q-.4 1.5 2.6 .5Q1.9 2.1.1 2.1Q-2 2.1-2.6 .1Z"/>
+        <path style="fill:var(--cat-lid-sheen,none)" d="M-2.6 .1Q-.4 1.5 2.6 .5Q1.3 1.6.1 1.6Q-1.6 1.6-2.6 .1Z"/>
+    </g>
+    <g id="cat-trunk">
+      <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M22 32L23 27L26 24L31 22L37 21.5L44 22.5L50.5 21L55 20.5L61 23L64.5 28L65 34L62 39L58 42L52 43L46 42L39 39.5L35 39L29 40L24 37Z"/>
+        <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M22 32L23 27L26 24L31 22L37 21.5L44 22.5L50.5 21L55 20.5L48 26L36 27L29 26Z"/>
+        <path style="fill:var(--cat-crest,#FFF1D6)" d="M23 27L26 24L31 22L37 21.5L29 24Z"/>
+        <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M29 26L36 27L48 26L55 20.5L51 31L44 34L37 33Z"/>
+        <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M33 21.9L37 21.5L38 26.8L37 32L34.5 28ZM42 22.2L45.5 22.2L46.5 26L45 33L42.5 29Z"/>
+        <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M24 37L29 33L37 33L44 34L51 31L59 26L62 39L58 42L52 43L46 42L39 39.5L35 39L29 40Z"/>
+        <path style="fill:var(--cat-bib,url(#cat-ginger-bib))" d="M32 37L39 36L46 37L54 33L59 26L64.5 28L65 34L62 39L58 42L52 43L46 42L39 39.5L35 39Z"/>
+        <path style="fill:var(--cat-tuft,#F3F9FF)" d="M39 36L46 37L54 33L52 39L46 40Z"/>
+        <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M35 39L39 36L46 40L52 39L58 42L52 43L46 42L39 39.5Z"/>
+        <path style="fill:var(--cat-breast,url(#cat-ginger-breast))" d="M54 33L59 26L64.5 28L65 34L62 39L58 42Z"/>
+    </g>
+    <g id="cat-tail">
+      <path style="fill:var(--cat-tail,url(#cat-ginger-tail))" d="M35 39L29 41L24 42L20.5 41L18.5 38.5L19 35.5L22.5 31L23.5 28L23 25.5L21 24L18.5 24.5L17.5 26.5L17 28L14 31L11.5 35L11 39L12.5 43.5L16 47L21 49.5L27 50L32 49L36 46Z"/>
+        <path style="fill:var(--cat-tail-plane,url(#cat-ginger-tail-plane))" d="M11 39L11.5 35L14 31L17 28L17.5 26.5L23 25.5L19 31L15.5 36L15 41L12.5 43.5Z"/>
+        <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M15.5 36L19 31L23.5 28L22.5 31L19 35.5L18.5 38.5L20.5 41L24 42L20 45L15 41Z"/>
+        <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M16 47L18 44.5L20.5 41L24 42L29 41L35 39L36 46L32 49L27 50L21 49.5Z"/>
+        <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M16 47L18 44.5L20.5 41L24 42L29 41L24 45Z"/>
+        <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M11.5 35L13.4 32L17 32.5L20.6 33.5L19 35.5L15.5 36ZM12.5 43.5L15 41L18.5 38.5L20.5 41L18 44.5L16 47Z"/>
+        <path style="fill:var(--cat-tip,url(#cat-ginger-tip))" d="M17 28L17.5 26.5L18.5 24.5L21 24L23 25.5L23.5 28L21 29L19.5 29Z"/>
+        <path style="fill:var(--cat-tip-lit,#F3F9FF)" d="M17 28L17.5 26.5L18.5 24.5L21 24L23 25.5L19.5 26.5Z"/>
+    </g>
+    <g id="cat-up-tail">
+      <path style="fill:var(--cat-tail,url(#cat-ginger-tail))" d="M28 26L23 25L20 22L18.5 18L18 13L16 8L12.5 5L8 4L5 5L4 7L5.5 9.5L9 10L11 12L11.5 16.5L12 22L14.5 27L18 31L23 33.5L29 34Z"/>
+        <path style="fill:var(--cat-tail-plane,url(#cat-ginger-tail-plane))" d="M12 22L11.5 16.5L11 12L9 10L8 4L12.5 5L16 8L14 13L15 19Z"/>
+        <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M16 8L18 13L18.5 18L20 22L23 25L19 26L15 19L14 13Z"/>
+        <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M14.5 27L17.5 24L20 22L23 25L28 26L29 34L23 33.5L18 31Z"/>
+        <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M14.5 27L17.5 24L20 22L23 25L28 26L21 28L18 31Z"/>
+        <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M11.3 14.5L14 12L17.1 10.8L18 14L14.5 15L11.6 17.5ZM12.8 23.5L16 20.5L19 19.5L20 22L17.5 24L14.5 27Z"/>
+        <path style="fill:var(--cat-tip,url(#cat-ginger-tip))" d="M9 10L5.5 9.5L4 7L5 5L8 4L9.5 4.3L10.5 7Z"/>
+        <path style="fill:var(--cat-tip-lit,#F3F9FF)" d="M4 7L5 5L8 4L9.5 4.3L7.5 7.5Z"/>
+    </g>
+    <g id="cat-profile-brow">
+      <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M4 12L7 9L11 8L15 6L12 11Z"/>
+      <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M15.2 10.9L17.6 8.8L21.8 9.3L22 11.4L19.5 9.7Z"/>
+    </g>
+    <g id="cat-profile-muzzle">
+      <path style="fill:var(--cat-mouth,#462A32)" d="M23.4 18Q24.5 18.7 26.7 18.4L26.2 18.9Q23.9 19.3 23.4 18Z"/>
+      <path style="fill:var(--cat-mouth,#462A32)" d="M25.2 15.6L26.2 14.6L27.5 15.1L28 15.9L27.6 16.9L26.8 16.8Z"/>
+      <path fill="#FF8B91" d="M25.2 15.6L26.2 14.6L27.5 15.1L28 15.9L27.6 16.3L26.5 16Z"/>
+    </g>
+    <clipPath id="cat-hips-cut"><path d="M20 20H41.5V23L42 24V38L41.5 39V45H20Z"/></clipPath>
+    <clipPath id="cat-chest-cut"><path d="M40.5 19H67V45H40.5V39L40 38V24L40.5 23Z"/></clipPath>
+    <clipPath id="cat-tail-1-cut"><path d="M3 21.6H13L14 21H18L19 21.6H30V36H3Z"/></clipPath>
+    <clipPath id="cat-tail-2-cut"><path d="M5 13.6H12L13 13H16L17 13.6H30V22.45H19L18 24H14L13 22.45H5Z"/></clipPath>
+    <clipPath id="cat-tail-3-cut"><path d="M3 2H30V14.5H17L16 15H13L12 14.5H3Z"/></clipPath>
+    <clipPath id="cat-sit-tail-1-cut"><path d="M17 39H37V51H17Z"/></clipPath>
+    <clipPath id="cat-sit-tail-2-cut"><path d="M10 33H22V39H18V42L19 43V45L18 46V48H10Z"/></clipPath>
+    <clipPath id="cat-sit-tail-3-cut"><path d="M10 23H25V34H10Z"/></clipPath>
+    <g id="cat-foot-far">
+      <use href="#cat-paw" x="0" y="0" class="cat-far"/>
+    </g>
+    <g id="cat-cut-hind-near">
+      <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M22 34L24 30L28 28L34 28L38.5 32L39 37L36 40L31 43L28.5 45L25 44L25 40L23 38Z"/>
+      <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M22 34L24 30L28 28L34 28L38.5 32L31 32L24 37Z"/>
+      <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M23 32L29 30L27 32.5L22 34.5ZM23 38L22.5 36L30 34L27.5 36.5Z"/>
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M25 40L33 37L38.5 32L39 37L36 40L31 43L28.5 45L25 44Z"/>
+    </g>
+    <g id="cat-cut-hind-far">
+      <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M26 29L37 31L36 38L31 41L24 44L21 45L18.5 42L19 40L24 36Z"/>
+      <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M19 40L24 36L29 36L24 44L21 45L18.5 42Z"/>
+    </g>
+    <g id="cat-cut-fore-near">
+      <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M48 32L50 27L55 25L59 28L58 34L57 39L54 43L49.5 40Z"/>
+      <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M48 32L50 27L55 25L59 28L53 34L49.5 40Z"/>
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M53 34L59 28L58 34L57 39L54 43L49.5 40Z"/>
+    </g>
+    <g id="cat-cut-fore-far">
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M50 29L56 32L52 37L48 43L45 44L41.5 42.5L43 38Z"/>
+      <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M41.5 42.5L46 38L52 37L48 43L45 44Z"/>
+    </g>
+  </defs>
+  <!-- Side view. The far ear sits behind the head. -->
+  <symbol id="cat-ear-far" viewBox="67 10 12 14">
+    <use href="#cat-shape-ear-far" x="50" y="10.5"/>
+  </symbol>
+  <symbol id="cat-head" viewBox="53 14 28 19">
+    <g transform="translate(53 10)">
+      <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M0 14L3 9L10 5L17 4.5L22 6L24.8 8.8L25.9 10.7L25.5 12.2L27.5 15.1L27.7 16.5Q27.9 18 26.2 18.8L26 20L24.2 21.2L19 23L14 22.5L7 21L1 17.5L3 16Z"/>
+        <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M0 14L3 9L10 5L17 4.5L22 6L12 10L6 11Z"/>
+        <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M6 11L12 10L22 6L21.8 9.3L18.7 16.7L11 16.5Z"/>
+        <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M22 6L24.8 8.8L25.9 10.7L25.5 12.2L27.5 15.1L26.2 14.6H24L22.4 15.4L21.8 9.3Z"/>
+        <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M13 4.8L16 4.6L18 8.5L15 7.5ZM17.5 4.7L20.5 5.6L21.8 9.3L19.5 8.5ZM22 6L24.1 8.1L24.9 10.4L22.6 9.1Z"/>
+        <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M0 14L1.8 11L7 11L11 13L5 13.5Z"/>
+        <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M1 17.5L3 16L8 15.5L11 16.5L7 19L3.5 19Z"/>
+        <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M3.5 19L9 18L16 20L14 22.5L7 21Z"/>
+        <path style="fill:var(--cat-bib,url(#cat-ginger-bib))" d="M11 19.5L15 18.1L18.4 18.4L20.8 17.2L22.4 15.4L24 14.6H26.2L27.5 15.1L27.7 16.5Q27.9 18 26.2 18.8L26 20L24.2 21.2L19 23L14 22.5Z"/>
+        <path style="fill:var(--cat-tuft,#F3F9FF)" d="M11 19.5L15 18.1L18.4 18.4L20.8 17.2L22.4 15.4L24 14.6H26.2L25.1 16L22.4 18.3L18.2 20.1Z"/>
+        <path style="fill:var(--cat-milk,#FFF1D6)" d="M20.8 17.2L22.4 15.4L24 14.6H26.2L27.5 15.1L27.7 16.5L25.1 16L22.4 18.3Z"/>
+        <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M18.2 20.1L22.4 18.3L24.2 19L26.2 18.8L26 20L24.2 21.2L19 23Z"/>
+        <path style="fill:var(--cat-profile-chin,url(#cat-profile-fold))" d="M11 19.5L18.2 20.1L23.2 20.5L26 20L24.2 21.2L19 23L14 22.5Z"/>
+        <path fill="#FF8B91" style="opacity:var(--cat-blush,.76)" d="M15.1 16.6L17 15.7L18.7 16.7L16.6 17.5Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-ear-near" viewBox="56 10 12 12">
+    <use href="#cat-shape-ear-near" x="55" y="10"/>
+  </symbol>
+  <symbol id="cat-profile-face-open" viewBox="57 16 24 14">
+    <g transform="translate(53 10)">
+      <use href="#cat-profile-brow" x="0" y="0"/>
+      <use href="#cat-profile-eye" x="18.9" y="12.8"/>
+      <use href="#cat-profile-muzzle" x="0" y="0"/>
+    </g>
+  </symbol>
+  <symbol id="cat-profile-face-blink" viewBox="57 16 24 14">
+    <g transform="translate(53 10)">
+      <use href="#cat-profile-brow" x="0" y="0"/>
+      <use href="#cat-profile-blink" x="18.9" y="12.8"/>
+      <use href="#cat-profile-muzzle" x="0" y="0"/>
+    </g>
+  </symbol>
+  <!-- Three-quarter view. Both ears sit behind the crown. -->
+  <symbol id="cat-sit-head" viewBox="38 13 29 19">
+    <g transform="translate(38 9)">
+      <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M0 15.5L2 10L6 6.5L12 4.5L18.5 4L23.5 5.5L27 9.5L28.5 14.5L28 18L25.5 20.5L21 22.5L16 23L9 22.5L4 20.5L1 18L2.5 17Z"/>
+        <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M0 15.5L2 10L6 6.5L12 4.5L18.5 4L13 8L6 10Z"/>
+        <path style="fill:var(--cat-crest,#FFF1D6)" d="M2 10L6 6.5L12 4.5L7 8Z"/>
+        <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M18.5 4L23.5 5.5L27 9.5L28.5 14.5L28 18L25.5 20.5L22 8Z"/>
+        <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M6 10L13 8L18.5 4L22 8L19 14L11 16.5Z"/>
+        <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M9 5.5L12 4.5L13.5 9L10.5 8ZM14 4.4L17.5 4.1L16.5 10L14.5 7.5ZM19.5 4.3L22.5 5.2L22 7.5L19.5 9Z"/>
+        <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M0 15.5L1.1 12.5L4 12.5L6.5 13.5ZM1 18L2.5 17L1.5 16.4L6.5 16L9 18L4 20.5Z"/>
+        <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M1 18L6.5 16L9 22.5L4 20.5Z"/>
+        <path style="fill:var(--cat-bib,url(#cat-ginger-bib))" d="M4.5 18L10 16L13 16.5L17 13.5H19L22 16L25.5 16.5L27 18L25.5 20.5L21 22.5L16 23L9 22.5Z"/>
+        <path style="fill:var(--cat-tuft,#F3F9FF)" d="M4.5 18L10 16L13 16.5L17 13.5L18 16L13 20Z"/>
+        <path style="fill:var(--cat-milk,#FFF1D6)" d="M17 13.5H19L22 16L23 18L21 20L18 16Z"/>
+        <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M22 16L25.5 16.5L27 18L25.5 20.5L21 22.5L21 20L23 18Z"/>
+        <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M4.5 18L13 20L16 23L9 22.5Z"/>
+        <path style="fill:var(--cat-fold,url(#cat-ginger-fold))" d="M16 23L21 20L25.5 20.5L21 22.5Z"/>
+        <path fill="#FF8B91" style="opacity:var(--cat-blush,.76)" d="M6.2 17.4L8.8 16.1L10.3 17.4L8 18.3ZM23.9 16.9L26 16L26.6 17.4L24.7 18.2Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-face-open" viewBox="46 18 19 13">
+    <g transform="translate(38 9)">
+      <use href="#cat-open" x="0" y="0"/>
+      <use href="#cat-mouth" x="18" y="16"/>
+    </g>
+  </symbol>
+  <symbol id="cat-face-blink" viewBox="46 18 19 13">
+    <g transform="translate(38 9)">
+      <use href="#cat-blink" x="0" y="0"/>
+      <use href="#cat-mouth" x="18" y="16"/>
+    </g>
+  </symbol>
+  <symbol id="cat-face-half-closed" viewBox="46 18 19 13">
+    <g transform="translate(38 9)">
+      <use href="#cat-sleepy" x="0" y="0"/>
+      <use href="#cat-mouth" x="18" y="16"/>
+    </g>
+  </symbol>
+  <symbol id="cat-face-happy" viewBox="46 18 19 13">
+    <g transform="translate(38 9)">
+      <use href="#cat-happy" x="0" y="0"/>
+      <use href="#cat-mouth" x="18" y="16"/>
+    </g>
+  </symbol>
+  <symbol id="cat-face-startled" viewBox="46 18 19 13">
+    <g transform="translate(38 9)">
+      <use href="#cat-startled" x="0" y="0"/>
+      <use href="#cat-mouth" x="18" y="16"/>
+    </g>
+  </symbol>
+  <symbol id="cat-face-yawn" viewBox="46 18 19 13">
+    <g transform="translate(38 9)">
+      <use href="#cat-happy" x="0" y="-1"/>
+      <use href="#cat-yawn-mouth" x="18" y="15"/>
+    </g>
+  </symbol>
+  <symbol id="cat-face-loaf-eye" viewBox="46 18 19 13">
+    <g transform="translate(38 9)">
+      <use href="#cat-loaf-eye" x="11.4" y="13.7"/>
+        <use href="#cat-loaf-eye" transform="translate(23.6 13.2) scale(.865385 .93)"/>
+      <use href="#cat-mouth" x="18" y="16"/>
+    </g>
+  </symbol>
+  <!-- Spine. Shared gradient frames extend through the overlap. -->
+  <symbol id="cat-hips" viewBox="22 21 20 20">
+    <g clip-path="url(#cat-hips-cut)"><use href="#cat-trunk" x="0" y="0"/></g>
+  </symbol>
+  <symbol id="cat-chest" viewBox="40 20 25 23">
+    <g clip-path="url(#cat-chest-cut)"><use href="#cat-trunk" x="0" y="0"/></g>
+  </symbol>
+  <symbol id="cat-sit-hips" viewBox="31 24 29 26">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M31 37L33 32L42 26L46 24L57 28L60 35L57 43L53 48L47.5 49.5L38 48Z"/>
+    <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M31 37L33 32L42 26L46 24L43 33Z"/>
+    <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M33 32L35.5 30.3L39 33L39 36L36 33.5ZM38 28.7L40.5 27L43.5 30.5L43 34L40 31Z"/>
+    <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M43 33L57 28L60 35L57 43L53 48L47.5 49.5L38 48Z"/>
+  </symbol>
+  <symbol id="cat-sit-chest" viewBox="43 29 18 18">
+    <path style="fill:var(--cat-bib,url(#cat-ginger-bib))" d="M43 32L51 29L59 31L61 35.5L60 39L58 41L59 41.5L56 45L52 47L48 44L46 40L44 37Z"/>
+    <path style="fill:var(--cat-tuft,#F3F9FF)" d="M43 32L51 29L53 37L50.5 41.5L46 40L44 37Z"/>
+    <path style="fill:var(--cat-breast,url(#cat-ginger-breast))" d="M50.5 41.5L53 37L60 35L58 41L56 45L52 47L48 44Z"/>
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M59 31L61 35.5L60 39L58 41L54 42L57 36Z"/>
+    <path style="fill:var(--cat-cuff,#ADCADF)" d="M54 42L58 41L59 41.5L56 45L52 47Z"/>
+  </symbol>
+  <symbol id="cat-neck" viewBox="51 22 14 15">
+    <path fill="#462A32" d="M51 23L55 22L65 32L63.5 36.5L57 35L52.5 30Z"/>
+  </symbol>
+  <symbol id="cat-collar" viewBox="51 21 14 14">
+    <path fill="currentColor" d="M51.5 22.5L56 21L65 31L64 35L57 33L53 29Z"/>
+    <path fill="url(#cat-silk)" d="M51.5 22.5L56 21L65 31L64 35L57 33L53 29Z"/>
+    <path fill="url(#cat-sheen)" d="M51.5 22.5L56 26L57 33L53 29Z"/>
+  </symbol>
+  <symbol id="cat-bell" viewBox="61 33 7 8">
+    <use href="#cat-shape-bell" x="64" y="36.5"/>
+  </symbol>
+  <symbol id="cat-sit-neck" viewBox="40 25 21 11">
+    <path fill="url(#cat-umber)" d="M40 25L58 27L61 32L58 35L51 36L43 34Z"/>
+  </symbol>
+  <symbol id="cat-sit-collar" viewBox="40 25 21 10">
+    <path fill="currentColor" d="M40 25L43 26L55 28L59 27L61 31.5L56 34L50 34.5L42 32.5Z"/>
+    <path fill="url(#cat-silk)" d="M40 25L43 26L55 28L59 27L61 31.5L56 34L50 34.5L42 32.5Z"/>
+    <path fill="url(#cat-sheen)" d="M40 25L45 29L50 34.5L42 32.5Z"/>
+    <path fill="url(#cat-bounce)" d="M55 28L59 27L61 31.5L56 34Z"/>
+  </symbol>
+  <!-- Tail cuts overlap inside the rings. The tip belongs to the last link. -->
+  <symbol id="cat-tail-1" viewBox="11 21 18 13">
+    <g clip-path="url(#cat-tail-1-cut)"><use href="#cat-up-tail" x="0" y="0"/></g>
+  </symbol>
+  <symbol id="cat-tail-2" viewBox="11 13 11 11">
+    <g clip-path="url(#cat-tail-2-cut)"><use href="#cat-up-tail" x="0" y="0"/></g>
+  </symbol>
+  <symbol id="cat-tail-3" viewBox="4 4 15 11">
+    <g clip-path="url(#cat-tail-3-cut)"><use href="#cat-up-tail" x="0" y="0"/></g>
+  </symbol>
+  <symbol id="cat-sit-tail-1" viewBox="17 39 19 11">
+    <g clip-path="url(#cat-sit-tail-1-cut)"><use href="#cat-tail" x="0" y="0"/></g>
+  </symbol>
+  <symbol id="cat-sit-tail-2" viewBox="11 33 11 15">
+    <g clip-path="url(#cat-sit-tail-2-cut)"><use href="#cat-tail" x="0" y="0"/></g>
+  </symbol>
+  <symbol id="cat-sit-tail-3" viewBox="11 24 13 10">
+    <g clip-path="url(#cat-sit-tail-3-cut)"><use href="#cat-tail" x="0" y="0"/></g>
+  </symbol>
+  <!-- Legs. A single foot drawing carries near and far paint. -->
+  <symbol id="cat-hind-near-paw" viewBox="24 49 11 8">
+    <use href="#cat-paw" x="25.25" y="50.0"/>
+  </symbol>
+  <symbol id="cat-hind-far-paw" viewBox="24 49 11 8">
+    <use href="#cat-foot-far" x="25.25" y="50.0"/>
+  </symbol>
+  <symbol id="cat-fore-near-paw" viewBox="49 49 11 8">
+    <use href="#cat-paw" x="50.25" y="50.0"/>
+  </symbol>
+  <symbol id="cat-fore-far-paw" viewBox="49 49 11 8">
+    <use href="#cat-foot-far" x="50.25" y="50.0"/>
+  </symbol>
+  <symbol id="cat-hind-near-hip" viewBox="23 27 8 6">
+    <g transform="translate(26.259228 29.8425663) rotate(0)">
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M4 -1.7L0 -2.35L-2.4 0L0 3L4 2Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-hind-near-thigh" viewBox="23 30 11 16">
+    <g transform="translate(26.259228 42.94281599) rotate(0)">
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M-2.95 .63L-1.8 -6L-1 -12.2L1 -12.2L7 -7L6.5 -3.2L3.2 .85L.8 2.65Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-hind-near-shin" viewBox="23 41 7 10">
+    <g transform="translate(26.259228 42.94281599) rotate(0)">
+      <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M-3.1 .18L.2 -1.3L3.2 .3L3.14 7.35L-2.96 7.6Z"/>
+      <path style="fill:var(--cat-fold,url(#cat-ginger-fold))" d="M3.2 .3L3.14 7.35L.1 4Z"/>
+      <path style="fill:var(--cat-milk,#FFF1D6)" d="M-3.1 .18L.2 -1.3L.1 4L-2.96 7.6Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-fore-near-shoulder" viewBox="50 27 8 6">
+    <g transform="translate(54.68825068 29.44123502) rotate(0)">
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M-4 -1.7L0 -2.35L2.4 0L0 3L-4 2Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-fore-near-upper" viewBox="48 24 12 19">
+    <g transform="translate(54.68825068 29.44123502) rotate(-3) translate(-54 -30)">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M48 32L50 27L55 25L59 28L58 34L57 39L54 43L49.5 40Z"/>
+      <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M48 32L50 27L55 25L59 28L53 34L49.5 40Z"/>
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M53 34L59 28L58 34L57 39L54 43L49.5 40Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-fore-near-fore" viewBox="51 39 8 11">
+    <g transform="translate(54.68825068 42.34462863) rotate(0)">
+      <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M-3.55 -1L-.4 -3L3.9 -2L3 7.45L-2.55 7.45Z"/>
+      <path style="fill:var(--cat-fold,url(#cat-ginger-fold))" d="M3.9 -2L3 7.45L.4 4Z"/>
+      <path style="fill:var(--cat-milk,#FFF1D6)" d="M-3.55 -1L-.4 -3L.4 4L-2.55 7.45Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-hind-far-hip" viewBox="26 27 7 6">
+    <g transform="translate(28.50292166 29.62561094) rotate(0)">
+      <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M4 -1.7L0 -2.35L-2.4 0L0 3L4 2Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-hind-far-thigh" viewBox="25 28 12 17">
+    <g transform="translate(28.50292166 42.72586062) rotate(0)">
+      <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M-2.8 -1.1L-2.5 -6L-1.8 -12L3 -14L7.5 -9L7.3 -4L2 1L.5 2Z"/>
+      <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M-2.8 -1.1L-2.5 -6L2 -8L4 -4L.5 2Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-hind-far-shin" viewBox="24 40 8 11">
+    <g transform="translate(28.50292166 42.72586062) rotate(0)">
+      <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M-2.8 -1L-.25 -2.1L3 0L3 3.5L-3.31 3.96L-4.27 2.75Z"/>
+      <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M-4.27 2.75L.2 1.3L3 2.75L2.42 7.4L-2.42 7.35L-2.5 5.08L-3.31 3.96Z"/>
+      <path style="fill:var(--cat-far-sole,url(#cat-ginger-far-sole))" d="M-4.27 2.75L.2 1.3L-2.42 7.35L-2.5 5.08L-3.31 3.96Z"/>
+      <path style="fill:var(--cat-cuff,#ADCADF)" d="M.2 1.3L3 2.75L2.42 7.4L.5 4.5Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-fore-far-shoulder" viewBox="47 26 7 7">
+    <g transform="translate(51.09202882 29.09296305) rotate(0)">
+      <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M-4 -1.7L0 -2.35L2.4 0L0 3L-4 2Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-fore-far-upper" viewBox="48 23 10 22">
+    <g transform="translate(51.09202882 29.09296305) rotate(-22) translate(-53 -32)">
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M51 31L60 29L58 36L54 42L51.5 46L47 46L45.5 44L48 39Z"/>
+    <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M48.5 44L54 37L58 36L54 42L51.5 46Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-fore-far-fore" viewBox="48 41 7 9">
+    <g transform="translate(51.09202882 41.99635666) rotate(0)">
+      <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M-2.9 .4L-.5 0L3.8 1.1L3.24 7.35L-1.92 7.12L-2.04 2.8Z"/>
+      <path style="fill:var(--cat-far-sole,url(#cat-ginger-far-sole))" d="M-2.9 .4L-.5 0L-1.92 7.12L-2.04 2.8Z"/>
+      <path style="fill:var(--cat-cuff,#ADCADF)" d="M-.5 0L3.8 1.1L3.24 7.35L1.5 5Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-haunch" viewBox="22 26 18 17">
+    <g transform="translate(0 0) rotate(0)">
+      <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M22.1 33.2L24 29L28.6 26.3L34.25 27L38.8 31.25L39.3 35.7L36.9 38.5L30.5 43L24.5 41.25L23.5 38Z"/>
+      <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M22.1 33.2L24 29L28.6 26.3L34.25 27L38.8 31.25L31.5 31L24.5 36Z"/>
+      <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M22 33L23.2 30.5L29 29L27 31.5ZM23.5 37L23 35L31 33L28.5 35.5Z"/>
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M24.5 41.25L33.75 36L38.8 31.25L39.3 35.7L36.9 38.5L30.5 43Z"/>
+    </g>
+  </symbol>
+  <!-- Folded haunch and resting forelegs. -->
+  <symbol id="cat-sit-hind-near-thigh" viewBox="28 32 19 19">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M28.5 43L29.5 38L33 34L38 32L43 33L46 37L46.5 42L44 46L39 49.5L34 50.5L30 48Z"/>
+      <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M28.5 43L29.5 38L33 34L38 32L43 33L36 37Z"/>
+      <path style="fill:var(--cat-sun,#FFE49A)" d="M29.5 38L33 34L38 32L35 35Z"/>
+      <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M28.5 43L36 37L43 33L46 37L39 41L33 45Z"/>
+      <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M30 48L39 41L46 37L46.5 42L44 46L39 49.5L34 50.5Z"/>
+      <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M30 48L38 46L46.5 42L44 46L39 49.5L34 50.5Z"/>
+      <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M28.9 41L29.5 38L35 37L37 38L32.5 40ZM28.8 44L33 42L37 42L33.5 45L29.5 46.5Z"/>
+  </symbol>
+  <symbol id="cat-sit-hind-near-shin" viewBox="30 44 17 7">
+    <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M30 48L38 47L44 44L47 48L44 51H35L32 50Z"/>
+  </symbol>
+  <symbol id="cat-sit-fore-near-upper" viewBox="41 33 10 12">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M41.5 38L42.5 34L46 33L49 35L50.5 40L50.4 42L46 45L42 43Z"/>
+    <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M41.5 38L42.5 34L46 33L49 35L46 40L42 43Z"/>
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M46 40L49 35L50.5 40L50.4 42L48 44Z"/>
+  </symbol>
+  <symbol id="cat-sit-fore-near-fore" viewBox="42 41 9 8">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M42 43L46 41L50.4 42L50 48L44 49Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M42 43L46 41L47 46L44 49Z"/>
+  </symbol>
+  <symbol id="cat-sit-fore-far-upper" viewBox="54 32 9 13">
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M55 35L59 32L62 36L62.5 40L62.1 42L58 45L54.5 42Z"/>
+    <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M59 32L62 36L62.5 40L62.1 42L58 45Z"/>
+  </symbol>
+  <symbol id="cat-sit-fore-far-fore" viewBox="54 41 9 8">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M54.5 42L59 41L62.1 42L61 48L55 49Z"/>
+    <path style="fill:var(--cat-cuff,#ADCADF)" d="M59 41L62.1 42L61 48L58 46Z"/>
+  </symbol>
+  <!-- Optional snow. The crown and the back follow separate links. -->
+  <symbol id="cat-snow" viewBox="59 12 17 5">
+    <g transform="translate(15 1)">
+      <path fill="#DDEAFB" d="M44 16L46 13.5L49.5 12L52 12.5L55.5 11.5L59 12.5L61 15L56 14.5L52 16L49 15Z"/>
+      <path fill="#FFFFFF" d="M44 16L46 13.5L49.5 12L52 12.5L55.5 11.5L59 12.5L55 13L52 14.5L49 14Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-snow-back" viewBox="26 20 9 6">
+    <g transform="translate(-4 -11)">
+      <path fill="#DDEAFB" d="M30.5 36.5L32 32.5L35.5 31L39 31.5L37 33.5L34 34Z"/>
+      <path fill="#FFFFFF" d="M30.5 36.5L32 32.5L35.5 31L39 31.5L34 33Z"/>
+    </g>
+  </symbol>
+  <!-- Drawing keys only. Non-rigid leg cuts are excluded from the walk atlas. -->
+  <symbol id="cat-key-1-hind-near-thigh" viewBox="22 26 19 19">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M22 33L24 29L29 26L35 27L40 32L41 36L39 39L34 42L32 45L28 44L27 40L24 38Z"/>
+    <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M22 33L24 29L29 26L35 27L40 32L32 31L25 36Z"/>
+    <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M22 33L23.2 30.5L29 29L27 31.5ZM23.5 37L23 35L31 33L28.5 35.5Z"/>
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M27 40L36 36L40 32L41 36L39 39L34 42L32 45L28 44Z"/>
+  </symbol>
+  <symbol id="cat-key-1-hind-near-shin" viewBox="28 41 11 8">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M28 44L31 41.5L34 42L38.5 48L33.5 49Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M28 44L31 41.5L35 47L33.5 49Z"/>
+  </symbol>
+  <symbol id="cat-key-1-hind-far-thigh" viewBox="18 29 19 16">
+    <use href="#cat-cut-hind-far" x="0" y="0"/>
+  </symbol>
+  <symbol id="cat-key-1-hind-far-shin" viewBox="17 41 7 8">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M18.5 42L22 41L24 44L22 49L17.6 48Z"/>
+    <path style="fill:var(--cat-cuff,#ADCADF)" d="M22 41L24 44L22 49L20 46Z"/>
+  </symbol>
+  <symbol id="cat-key-1-fore-near-upper" viewBox="47 27 12 15">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M47 36L48 30L52 27L57 28L59 32L56 37L55 41L51 42L49 41Z"/>
+    <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M47 36L48 30L52 27L57 28L53.5 34L49 41Z"/>
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M49 41L53.5 34L57 28L59 32L56 37L53 40Z"/>
+  </symbol>
+  <symbol id="cat-key-1-fore-near-fore" viewBox="51 37 10 8">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M51 42L53 38L56 37L61 40L60 44L57 44.5Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M53 38L56 37L61 40L58 42Z"/>
+  </symbol>
+  <symbol id="cat-key-1-fore-far-upper" viewBox="45 29 15 17">
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M51 31L60 29L58 36L54 42L51.5 46L47 46L45.5 44L48 39Z"/>
+    <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M48.5 44L54 37L58 36L54 42L51.5 46Z"/>
+  </symbol>
+  <symbol id="cat-key-1-fore-far-fore" viewBox="44 44 8 5">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M45.5 44L48.5 44L51.5 46L50 49L44.6 48Z"/>
+    <path style="fill:var(--cat-cuff,#ADCADF)" d="M48.5 44L51.5 46L50 49L47 48Z"/>
+  </symbol>
+  <symbol id="cat-key-2-hind-near-thigh" viewBox="22 28 17 17">
+    <use href="#cat-cut-hind-near" x="0" y="0"/>
+  </symbol>
+  <symbol id="cat-key-2-hind-near-shin" viewBox="25 42 9 7">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M25 44L28 42L31 43L34 48L28.5 49Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M25 44L28 42L30 47L28.5 49Z"/>
+  </symbol>
+  <symbol id="cat-key-2-hind-far-thigh" viewBox="14 31 21 13">
+    <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M26 31L35 32L32 39L25 41L20 43L17.5 44L14.5 42L16.5 39L22 37Z"/>
+    <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M14.5 42L16.5 39L22 37L29 36L20 43Z"/>
+  </symbol>
+  <symbol id="cat-key-2-hind-far-shin" viewBox="14 41 7 7">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M14.5 42L18 41L20 43L21 47L16 48Z"/>
+  </symbol>
+  <symbol id="cat-key-2-fore-near-upper" viewBox="48 28 13 15">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M48 35L50 30L54 28L59 30L59 35L60.5 37L59 42L55 43L50 40Z"/>
+    <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M48 35L50 30L54 28L59 30L54 36L55 43L50 40Z"/>
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M54 36L59 30V35L60.5 37L59 42L55 43Z"/>
+  </symbol>
+  <symbol id="cat-key-2-fore-near-fore" viewBox="55 37 13 11">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M55 43L57 39L60.5 37L68 45L63 48Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M57 39L60.5 37L68 45L63 44Z"/>
+  </symbol>
+  <symbol id="cat-key-2-fore-far-upper" viewBox="42 31 17 15">
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M51 32L59 31L56 39L51 42L48 45.5L44 46L42.5 44L45 40Z"/>
+    <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M45.5 44L50 39L56 39L51 42L48 45.5Z"/>
+  </symbol>
+  <symbol id="cat-key-2-fore-far-fore" viewBox="40 44 8 5">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M42.5 44H45.5L48 45.5L45 49L40 48Z"/>
+    <path style="fill:var(--cat-cuff,#ADCADF)" d="M45.5 44L48 45.5L45 49L43 48Z"/>
+  </symbol>
+  <symbol id="cat-key-3-hind-near-thigh" viewBox="22 26 16 19">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M22 33L23.5 28.5L28 26L33 27L37 31L37.5 35L35 39L29 43L26 45L22.5 43L23.5 39Z"/>
+    <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M22 33L23.5 28.5L28 26L33 27L37 31L29 31L23.5 36Z"/>
+    <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M22 33L22.8 30.5L29 29L27 31.5ZM22.5 35L30 33L27 36L23 37Z"/>
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M23.5 39L32 36L37 31L37.5 35L35 39L29 43L26 45L22.5 43Z"/>
+  </symbol>
+  <symbol id="cat-key-3-hind-near-shin" viewBox="22 41 8 8">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M22.5 43L26 41L29 43L30 49H24Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M22.5 43L26 41L26 47L24 49Z"/>
+  </symbol>
+  <symbol id="cat-key-3-hind-far-thigh" viewBox="24 29 16 16">
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M26 31L35 29L40 35L39.5 39.5L35 43.5L31 45L28 44L24 39Z"/>
+    <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M28 44L32 38L39.5 39.5L35 43.5L31 45Z"/>
+  </symbol>
+  <symbol id="cat-key-3-hind-far-shin" viewBox="28 42 7 4">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M28 44L31.5 42L35 43.5L35 46L30 45.5Z"/>
+  </symbol>
+  <symbol id="cat-key-3-fore-near-upper" viewBox="49 26 13 18">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M49 34L51 29L55 26L59 28L60 34L62 40L59 44L53 41L50 39Z"/>
+    <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M49 34L51 29L55 26L59 28L55 35L53 41L50 39Z"/>
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M55 35L59 28L60 34L62 40L59 44L53 41Z"/>
+  </symbol>
+  <symbol id="cat-key-3-fore-near-fore" viewBox="53 39 13 11">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M53 41L57 39L62 40L66 48L60 50Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M53 41L57 39L62 47L60 50Z"/>
+  </symbol>
+  <symbol id="cat-key-3-fore-far-upper" viewBox="40 29 17 17">
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M49 29L57 33L52 41L46 45.5L42 46L40 44L42 40Z"/>
+    <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M43 43L49 37L52 41L46 45.5L42 46Z"/>
+  </symbol>
+  <symbol id="cat-key-3-fore-far-fore" viewBox="38 43 8 6">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M40 44L43 43L46 45.5L43 49L38 48Z"/>
+    <path style="fill:var(--cat-cuff,#ADCADF)" d="M43 43L46 45.5L43 49L40 48Z"/>
+  </symbol>
+  <symbol id="cat-key-4-hind-near-thigh" viewBox="18 25 19 19">
+    <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M21.5 32L23 27L28 25L33.5 26L36.5 30L36 35L32 39L25 43L21.5 44L18.5 41L22 36Z"/>
+    <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M21.5 32L23 27L28 25L33.5 26L36.5 30L29 29L22 36Z"/>
+    <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M21.5 32L22.3 29.5L28.5 28L26 30.5ZM21.8 34.5L30 32L26.5 35L21.3 37Z"/>
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M18.5 41L29 35L36.5 30L36 35L32 39L25 43L21.5 44Z"/>
+  </symbol>
+  <symbol id="cat-key-4-hind-near-shin" viewBox="18 40 7 9">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M18.5 41L22.5 40L25 43L23 49H18Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M18.5 41L22.5 40L20.5 47L18 49Z"/>
+  </symbol>
+  <symbol id="cat-key-4-hind-far-thigh" viewBox="27 28 14 17">
+    <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M28 29L37 28L41 34L40 38L35.5 42L34 45L29 44L27 39Z"/>
+    <path style="fill:var(--cat-far-coat,url(#cat-ginger-far-coat))" d="M29 44L32 38L40 38L35.5 42L34 45Z"/>
+  </symbol>
+  <symbol id="cat-key-4-hind-far-shin" viewBox="29 41 12 8">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M29 44L32 41.5L35.5 42L41 46L37 48.5L33 47Z"/>
+    <path style="fill:var(--cat-cuff,#ADCADF)" d="M29 44L34 45L37 48.5L33 47Z"/>
+  </symbol>
+  <symbol id="cat-key-4-fore-near-upper" viewBox="48 25 11 18">
+    <use href="#cat-cut-fore-near" x="0" y="0"/>
+  </symbol>
+  <symbol id="cat-key-4-fore-near-fore" viewBox="49 38 10 11">
+    <path style="fill:var(--cat-sock,url(#cat-ginger-sock))" d="M49.5 40L53 38L57 39L58.5 49H53Z"/>
+    <path style="fill:var(--cat-milk,#FFF1D6)" d="M49.5 40L53 38L54.5 47L53 49Z"/>
+  </symbol>
+  <symbol id="cat-key-4-fore-far-upper" viewBox="41 29 15 15">
+    <use href="#cat-cut-fore-far" x="0" y="0"/>
+  </symbol>
+  <symbol id="cat-key-4-fore-far-fore" viewBox="41 42 8 4">
+    <path style="fill:var(--cat-far-sock,url(#cat-ginger-far-sock))" d="M41.5 42.5L45 42L48 43L49 45L45.5 45.5Z"/>
+  </symbol>
+  <!-- Rigid phase checks and separate snow overlays. Do not pack these poses. -->
+  <symbol id="cat-pose-stand" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(-0.42145323 0.49351457) rotate(-0.82192034)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(15.78203867 -9.38572481) rotate(25.86781297)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(7.52414677 -7.545262) rotate(16.41892887)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(-7.19999964 -3.50000019) rotate(3.5e-07)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(2.22309277 -2.8978876) rotate(4.16862121)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(8.53803338 -10.76645776) rotate(14.01278325)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(8.97622248 -11.08871973) rotate(14.48400461)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(-5.94999981 -3.50000019) rotate(1.9e-07)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(4.29128593 -4.01533107) rotate(7.70800157)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(0.30855756 -0.46136151) rotate(0.59581211)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(-4.12669683 3.51213688) rotate(-8.6242538)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(-1.58646118 2.56969585) rotate(-4.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(-15.05273255 16.41269078) rotate(-27.95935983)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(3.59999977 -3.49999988) rotate(-2.3e-07)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(-2.45789221 5.21648794) rotate(-5.2331401)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(-8.39338131 16.80783015) rotate(-16.03691638)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(5.29999992 -3.4999999) rotate(-8e-08)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14"/>
+  </symbol>
+  <symbol id="cat-snow-stand" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5"/>
+  </symbol>
+  <symbol id="cat-pose-sit" viewBox="0 0 96 56">
+    <use href="#cat-sit-tail-1" x="17" y="39" width="19" height="11"/>
+    <use href="#cat-sit-tail-2" x="11" y="33" width="11" height="15"/>
+    <use href="#cat-sit-tail-3" x="11" y="24" width="13" height="10"/>
+    <use href="#cat-sit-fore-far-upper" x="54" y="32" width="9" height="13"/>
+    <use href="#cat-sit-fore-far-fore" x="54" y="41" width="9" height="8"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(3.75 -4.5)"/>
+    <use href="#cat-sit-hips" x="31" y="24" width="29" height="26"/>
+    <use href="#cat-sit-chest" x="43" y="29" width="18" height="18"/>
+    <use href="#cat-sit-hind-near-thigh" x="28" y="32" width="19" height="19"/>
+    <use href="#cat-sit-hind-near-shin" x="30" y="44" width="17" height="7"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(10.75 -4.5)"/>
+    <use href="#cat-sit-fore-near-upper" x="41" y="33" width="10" height="12"/>
+    <use href="#cat-sit-fore-near-fore" x="42" y="41" width="9" height="8"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(-7.25 -3.5)"/>
+    <use href="#cat-sit-neck" x="40" y="25" width="21" height="11"/>
+    <use href="#cat-sit-collar" x="40" y="25" width="21" height="10" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(-10 -1)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12" transform="translate(-17 -1)"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14" transform="translate(-12 -1.5)"/>
+    <use href="#cat-sit-head" x="38" y="13" width="29" height="19"/>
+    <use href="#cat-face-open" x="46" y="18" width="19" height="13"/>
+  </symbol>
+  <symbol id="cat-snow-sit" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6" transform="translate(4 11)"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5" transform="translate(-15 -1)"/>
+  </symbol>
+  <symbol id="cat-pose-1" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(0.492475 -0.43204563) rotate(1.0)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(2.15592619 -1.49813174) rotate(5.0)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(2.42339991 -1.72661695) rotate(6.0)"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(-0.4511846 0.52887608) rotate(-0.88043024)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(15.80711207 -9.38803879) rotate(25.90443103)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(12.23835609 -8.77007414) rotate(21.86319372)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(-8.64018865 -3.27842428) rotate(-0.88721874)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(0.3809471 -0.52856995) rotate(0.74347415)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(4.93022935 -7.18887867) rotate(8.60975628)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(6.24025038 -8.33638275) rotate(10.11852226)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(-5.00752575 -3.00363638) rotate(-0.82916303)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(1.20914921 -1.24401983) rotate(2.27379016)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(-7.01776045 15.56062383) rotate(-18.4029704)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(-10.19850228 13.78548032) rotate(-25.18480414)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(-1.58646118 2.56969585) rotate(-4.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(-8.04957113 10.7702851) rotate(-20.96923185)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(6.41093925 -3.72033972) rotate(0.03562593)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(0.64697778 -5.28167003) rotate(2.19359089)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(-10.89149861 63.92681288) rotate(-58.76354229)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(80.84286681 -28.04989714) rotate(62.35521145)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(-3.20336905 6.87607721) rotate(-6.0)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14"/>
+  </symbol>
+  <symbol id="cat-snow-1" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5"/>
+  </symbol>
+  <symbol id="cat-pose-2" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(-1.89228252 2.81211844) rotate(-4.0)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(-1.50919111 2.50017375) rotate(-3.0)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(-0.54981736 1.47118825) rotate(1.0)"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(8.77618249 -6.80159284) rotate(14.91349879)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(27.75018894 -11.93827902) rotate(42.57728618)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(2.78200655 -9.6401716) rotate(14.32060906)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(13.82899651 -13.04535709) rotate(24.25093281)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(1.53470198 -1.0463658) rotate(2.91912932)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(8.83027637 -10.27754741) rotate(14.40447646)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(32.37530348 -21.18794275) rotate(37.03231285)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(-6.88543661 -5.15227464) rotate(1.48207027)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(11.78267149 -7.9466893) rotate(19.48308061)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(-1.95528343 4.19502638) rotate(-4.0218576)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(-1.29205213 0.60806421) rotate(-3.18556632)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(0.42434073 0.37536868) rotate(1.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(-15.50564253 15.56396543) rotate(-26.83897103)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(2.32828674 -3.34136203) rotate(-0.20697352)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(-6.88721162 21.41324618) rotate(-20.60214433)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(-8.76126522 54.63776651) rotate(-48.44167956)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(4.26017853 2.67977577) rotate(-8.83532174)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" transform="translate(0 1.0) rotate(0)" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(-1.14759582 3.25427967) rotate(-2.0)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14" transform="translate(0 1.0) rotate(0)"/>
+  </symbol>
+  <symbol id="cat-snow-2" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5" transform="translate(0 1.0) rotate(0)"/>
+  </symbol>
+  <symbol id="cat-pose-3" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(-1.43114514 1.34677193) rotate(-3.0)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(-2.56379676 2.302424) rotate(-6.0)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(-1.89266243 1.4881257) rotate(-3.0)"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(21.12201148 -13.68628393) rotate(32.30103222)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(3.77593695 -5.57562148) rotate(5.36641298)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(-22.94114685 34.45257135) rotate(-50.508195)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(27.68927582 -14.43370862) rotate(22.61808156)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(9.98977764 -10.45764098) rotate(16.56038256)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(28.62325156 -22.51327772) rotate(38.31850028)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(3.52839662 -11.19605248) rotate(14.2941724)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(-13.83232714 -0.94110662) rotate(-2.9806923)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(8.36848053 -6.97122202) rotate(14.31170378)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(2.05375517 -2.89196953) rotate(3.80831228)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(4.34466918 -4.61068562) rotate(7.5836784)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(1.76184956 -2.45277026) rotate(4.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(-10.75262545 5.69732427) rotate(-13.34103053)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(-1.73753327 -3.4286626) rotate(-0.09529905)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(-5.69412771 15.47859637) rotate(-14.66393248)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(-8.28295976 22.61431487) rotate(-20.95522189)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(7.99964056 -3.5871489) rotate(0.12962627)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(3.90456645 -6.50356609) rotate(6.0)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14"/>
+  </symbol>
+  <symbol id="cat-snow-3" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5"/>
+  </symbol>
+  <symbol id="cat-pose-4" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(-1.56420573 0.20700866) rotate(-4.0)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(-2.22102637 1.03289585) rotate(-7.0)"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(-10.76472884 23.5585719) rotate(-34.47702662)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(-1.66560228 5.03773331) rotate(-5.40694112)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(-16.74537883 64.46793427) rotate(-78.70220947)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(2.99675577 -1.28799354) rotate(-7.69741272)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(1.81734396 -3.40059364) rotate(3.4362405)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(31.02337401 -26.56764421) rotate(40.40252402)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(-23.27972372 42.93267314) rotate(-43.23762334)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(60.69314063 -29.33026818) rotate(55.85826424)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(0.23140669 -1.24582092) rotate(0.4424612)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(3.24526081 -5.39978671) rotate(5.87137736)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(10.82850534 -7.8348629) rotate(18.50339328)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(3.69050395 -5.77666528) rotate(8.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(-1.37532305 -3.30307632) rotate(3.64349712)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(-6.56074123 -3.37759975) rotate(-0.24788964)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(1.49460014 -2.66981347) rotate(2.87930892)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(-9.3125833 14.49254102) rotate(-13.98243676)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(3.4915835 -3.75799857) rotate(0.31694674)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" transform="translate(0 -1.0) rotate(0)" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(1.86713229 -4.30290538) rotate(3.0)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14" transform="translate(0 -1.0) rotate(0)"/>
+  </symbol>
+  <symbol id="cat-snow-4" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5" transform="translate(0 -1.0) rotate(0)"/>
+  </symbol>
+  <symbol id="cat-pose-5" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(1.49966841 -1.27002588) rotate(3.0)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(1.08606851 -0.99983402) rotate(2.0)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(-0.12418909 0.27573814) rotate(-3.0)"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(1.20230814 -1.33320855) rotate(2.27379016)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(-9.89289361 14.71963636) rotate(-25.18480414)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(-7.82333637 11.55885967) rotate(-20.96923185)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(8.65463291 -3.93729508) rotate(0.03562593)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(-7.09172366 14.40749221) rotate(-18.4029704)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(0.63101201 -5.14427614) rotate(2.19359089)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(-12.32503892 60.68425109) rotate(-58.76354229)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(77.24664495 -28.39816911) rotate(62.35521145)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(-0.45478318 0.49442554) rotate(-0.88043024)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(0.38576894 -0.57520416) rotate(0.74347415)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(15.67645628 -8.3860345) rotate(25.90443103)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(4.71447716 -5.88672047) rotate(10.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(12.15777229 -7.91893693) rotate(21.86319372)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(-10.88388231 -3.06146892) rotate(-0.88721874)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(5.02289312 -7.7233217) rotate(8.60975628)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(6.3573706 -8.96276805) rotate(10.11852226)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(-1.41130389 -2.65536441) rotate(-0.82916303)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(-3.20336905 6.87607721) rotate(-6.0)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14"/>
+  </symbol>
+  <symbol id="cat-snow-5" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5"/>
+  </symbol>
+  <symbol id="cat-pose-6" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(2.53549334 -1.07234512) rotate(5.0)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(2.96266716 -1.32052054) rotate(6.0)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(2.17241129 -0.62123614) rotate(3.0)"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(11.83878455 -8.70744791) rotate(19.48308061)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(-1.27652896 0.73241099) rotate(-3.18556632)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(-15.16599747 16.55358779) rotate(-26.83897103)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(4.5719804 -3.55831739) rotate(-0.20697352)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(-1.93971284 3.94194041) rotate(-4.0218576)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(-6.99465429 20.12554631) rotate(-20.60214433)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(-9.71121278 51.82954793) rotate(-48.44167956)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(0.66395667 2.3315038) rotate(-8.83532174)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(8.75644046 -6.21684676) rotate(14.91349879)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(1.55710463 -1.22905645) rotate(2.91912932)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(27.30546213 -10.3630346) rotate(42.57728618)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(5.24083728 -5.42817624) rotate(11.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(2.76595124 -9.07845798) rotate(14.32060906)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(11.58530285 -12.82840173) rotate(24.25093281)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(9.02996625 -11.16121519) rotate(14.40447646)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(33.31042801 -23.28357463) rotate(37.03231285)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(-3.28921475 -4.80400267) rotate(1.48207027)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" transform="translate(0 1.0) rotate(0)" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(-1.14759582 3.25427967) rotate(-2.0)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14" transform="translate(0 1.0) rotate(0)"/>
+  </symbol>
+  <symbol id="cat-snow-6" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6" transform="translate(0 1.0) rotate(0)"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5" transform="translate(0 1.0) rotate(0)"/>
+  </symbol>
+  <symbol id="cat-pose-7" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(1.49966841 -1.27002588) rotate(3.0)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(2.76787212 -2.03672654) rotate(6.0)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(2.23695302 -1.57512286) rotate(4.0)"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(8.38448229 -7.5325894) rotate(14.31170378)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(4.3356619 -4.90869256) rotate(7.5836784)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(-10.64201515 6.20919415) rotate(-13.34103053)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(0.50616039 -3.64561796) rotate(-0.09529905)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(2.0226824 -2.65388234) rotate(3.80831228)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(-5.72310166 14.55687224) rotate(-14.66393248)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(-8.39625773 21.30513384) rotate(-20.95522189)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(4.4034187 -3.93542087) rotate(0.12962627)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(20.89073874 -12.45375342) rotate(32.30103222)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(10.23821579 -11.46821013) rotate(16.56038256)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(3.78639343 -5.36482979) rotate(5.36641298)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(1.76184956 -2.45277026) rotate(4.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(-23.92535131 32.80005678) rotate(-50.508195)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(25.44558215 -14.21675325) rotate(22.61808156)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(29.61390321 -24.66802571) rotate(38.31850028)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(3.7257211 -12.07317908) rotate(14.2941724)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(-10.23610528 -0.59283465) rotate(-2.9806923)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(3.90456645 -6.50356609) rotate(6.0)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14"/>
+  </symbol>
+  <symbol id="cat-snow-7" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5"/>
+  </symbol>
+  <symbol id="cat-pose-8" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(0.99241523 -1.85543057) rotate(2.0)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(2.67421884 -2.89232309) rotate(6.0)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(3.22092425 -3.33511677) rotate(8.0)"/>
+    <use href="#cat-hind-far-hip" x="26" y="27" width="7" height="6" transform="translate(0.22979819 -1.26315393) rotate(0.4424612)"/>
+    <use href="#cat-hind-far-thigh" x="25" y="28" width="12" height="17" transform="translate(10.87564026 -8.5581389) rotate(18.50339328)"/>
+    <use href="#cat-hind-far-shin" x="24" y="40" width="8" height="11" transform="translate(-1.38457515 -3.44609746) rotate(3.64349712)"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(-4.31704757 -3.59455511) rotate(-0.24788964)"/>
+    <use href="#cat-fore-far-shoulder" x="47" y="26" width="7" height="7" transform="translate(3.19076849 -5.03373602) rotate(5.87137736)"/>
+    <use href="#cat-fore-far-upper" x="48" y="23" width="10" height="22" transform="translate(1.47256564 -2.48960675) rotate(2.87930892)"/>
+    <use href="#cat-fore-far-fore" x="48" y="41" width="7" height="9" transform="translate(-9.33498891 13.61328652) rotate(-13.98243676)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(-0.10463836 -4.10627054) rotate(0.31694674)"/>
+    <use href="#cat-hind-near-hip" x="23" y="27" width="8" height="6" transform="translate(-11.28163955 22.32657884) rotate(-34.47702662)"/>
+    <use href="#cat-fore-near-shoulder" x="50" y="27" width="8" height="6" transform="translate(1.84468419 -3.61551699) rotate(3.4362405)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-hind-near-thigh" x="23" y="30" width="11" height="16" transform="translate(-1.69602894 4.82727781) rotate(-5.40694112)"/>
+    <use href="#cat-haunch" x="22" y="26" width="18" height="17" transform="translate(-1.2067262 0.91698559) rotate(-3.0)"/>
+    <use href="#cat-hind-near-shin" x="23" y="41" width="7" height="10" transform="translate(-18.76226547 62.44217043) rotate(-78.70220947)"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(0.75306211 -1.07103818) rotate(-7.69741272)"/>
+    <use href="#cat-fore-near-upper" x="48" y="24" width="12" height="19" transform="translate(32.10677152 -28.81548834) rotate(40.40252402)"/>
+    <use href="#cat-fore-near-fore" x="51" y="39" width="8" height="11" transform="translate(-22.54199291 45.49072655) rotate(-43.23762334)"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(64.28936248 -28.98199621) rotate(55.85826424)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" transform="translate(0 -1.0) rotate(0)" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(1.86713229 -4.30290538) rotate(3.0)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14" transform="translate(0 -1.0) rotate(0)"/>
+  </symbol>
+  <symbol id="cat-snow-8" viewBox="0 0 96 56">
+    <use href="#cat-snow-back" x="26" y="20" width="9" height="6" transform="translate(0 -1.0) rotate(0)"/>
+    <use href="#cat-snow" x="59" y="12" width="17" height="5" transform="translate(0 -1.0) rotate(0)"/>
+  </symbol>
+  <!-- Static drawing checks only. Do not use for interpolated travel. -->
+  <symbol id="cat-key-walk-1" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11"/>
+    <use href="#cat-key-1-hind-far-thigh" x="18" y="29" width="19" height="16"/>
+    <use href="#cat-key-1-hind-far-shin" x="17" y="41" width="7" height="8"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(-8.25 -4.5)"/>
+    <use href="#cat-key-1-fore-far-upper" x="45" y="29" width="15" height="17"/>
+    <use href="#cat-key-1-fore-far-fore" x="44" y="44" width="8" height="5"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(-6.25 -4.5)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23"/>
+    <use href="#cat-key-1-hind-near-thigh" x="22" y="26" width="19" height="19"/>
+    <use href="#cat-key-1-hind-near-shin" x="28" y="41" width="11" height="8"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(7.25 -3.5)"/>
+    <use href="#cat-key-1-fore-near-upper" x="47" y="27" width="12" height="15"/>
+    <use href="#cat-key-1-fore-near-fore" x="51" y="37" width="10" height="8"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(80.3833856731 -29.0465329917) rotate(62)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14"/>
+  </symbol>
+  <symbol id="cat-key-walk-2" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(-2.7898443557 3.7665985114) rotate(-6)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(-2.7898443557 3.7665985114) rotate(-6)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(-2.7898443557 3.7665985114) rotate(-6)"/>
+    <use href="#cat-key-2-hind-far-thigh" x="14" y="31" width="21" height="13"/>
+    <use href="#cat-key-2-hind-far-shin" x="14" y="41" width="7" height="7"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(17.9387233294 -13.0587940702) rotate(28)"/>
+    <use href="#cat-key-2-fore-far-upper" x="42" y="31" width="17" height="15"/>
+    <use href="#cat-key-2-fore-far-fore" x="40" y="44" width="8" height="5"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(-10.75 -4.5)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20" transform="translate(0 1)"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23" transform="translate(0 1)"/>
+    <use href="#cat-key-2-hind-near-thigh" x="22" y="28" width="17" height="17"/>
+    <use href="#cat-key-2-hind-near-shin" x="25" y="42" width="9" height="7"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(2.75 -3.5)"/>
+    <use href="#cat-key-2-fore-near-upper" x="48" y="28" width="13" height="15"/>
+    <use href="#cat-key-2-fore-near-fore" x="55" y="37" width="13" height="11"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(4.1268808756 2.6390876769) rotate(-9)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15" transform="translate(0 1)"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" transform="translate(0 1)" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(0 1)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14" transform="translate(3.1953160248 -4.2328863107) rotate(5)"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19" transform="translate(3.1953160248 -4.2328863107) rotate(5)"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12" transform="translate(3.1953160248 -4.2328863107) rotate(5)"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14" transform="translate(3.1953160248 -4.2328863107) rotate(5)"/>
+  </symbol>
+  <symbol id="cat-key-walk-3" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(-0.9619565831 0.889544261) rotate(-2)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(-0.9619565831 0.889544261) rotate(-2)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(-0.9619565831 0.889544261) rotate(-2)"/>
+    <use href="#cat-key-3-hind-far-thigh" x="24" y="29" width="16" height="16"/>
+    <use href="#cat-key-3-hind-far-shin" x="28" y="42" width="7" height="4"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(30.2955728885 -15.4732786071) rotate(25)"/>
+    <use href="#cat-key-3-fore-far-upper" x="40" y="29" width="17" height="17" transform="translate(2 0)"/>
+    <use href="#cat-key-3-fore-far-fore" x="38" y="43" width="8" height="6" transform="translate(2 0)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(-10.75 -4.5)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23"/>
+    <use href="#cat-key-3-hind-near-thigh" x="22" y="26" width="16" height="19"/>
+    <use href="#cat-key-3-hind-near-shin" x="22" y="41" width="8" height="8"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(-1.75 -3.5)"/>
+    <use href="#cat-key-3-fore-near-upper" x="49" y="26" width="13" height="18"/>
+    <use href="#cat-key-3-fore-near-fore" x="53" y="39" width="13" height="11"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(9.25 -3.5)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14" transform="translate(1.4988718048 -1.1650466957) rotate(1)"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19" transform="translate(1.4988718048 -1.1650466957) rotate(1)"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12" transform="translate(1.4988718048 -1.1650466957) rotate(1)"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14" transform="translate(1.4988718048 -1.1650466957) rotate(1)"/>
+  </symbol>
+  <symbol id="cat-key-walk-4" viewBox="0 0 96 56">
+    <use href="#cat-tail-1" x="11" y="21" width="18" height="13" transform="translate(2.5354933446 -3.0723451153) rotate(5)"/>
+    <use href="#cat-tail-2" x="11" y="13" width="11" height="11" transform="translate(2.5354933446 -3.0723451153) rotate(5)"/>
+    <use href="#cat-tail-3" x="4" y="4" width="15" height="11" transform="translate(2.5354933446 -3.0723451153) rotate(5)"/>
+    <use href="#cat-key-4-hind-far-thigh" x="27" y="28" width="14" height="17"/>
+    <use href="#cat-key-4-hind-far-shin" x="29" y="41" width="12" height="8"/>
+    <use href="#cat-hind-far-paw" x="24" y="49" width="11" height="8" transform="translate(0.9758275611 -0.2892498906) rotate(-10)"/>
+    <use href="#cat-key-4-fore-far-upper" x="41" y="29" width="15" height="15" transform="translate(-1.5 -0.5)"/>
+    <use href="#cat-key-4-fore-far-fore" x="41" y="42" width="8" height="4" transform="translate(-1.5 -0.5)"/>
+    <use href="#cat-fore-far-paw" x="49" y="49" width="11" height="8" transform="translate(54.1774251338 -30.7370031732) rotate(51)"/>
+    <use href="#cat-hips" x="22" y="21" width="20" height="20" transform="translate(0 -1)"/>
+    <use href="#cat-chest" x="40" y="20" width="25" height="23" transform="translate(0 -1)"/>
+    <use href="#cat-key-4-hind-near-thigh" x="18" y="25" width="19" height="19"/>
+    <use href="#cat-key-4-hind-near-shin" x="18" y="40" width="7" height="9"/>
+    <use href="#cat-hind-near-paw" x="24" y="49" width="11" height="8" transform="translate(-7.75 -3.5)"/>
+    <use href="#cat-key-4-fore-near-upper" x="48" y="25" width="11" height="18"/>
+    <use href="#cat-key-4-fore-near-fore" x="49" y="38" width="10" height="11"/>
+    <use href="#cat-fore-near-paw" x="49" y="49" width="11" height="8" transform="translate(1.75 -3.5)"/>
+    <use href="#cat-neck" x="51" y="22" width="14" height="15" transform="translate(0 -1)"/>
+    <use href="#cat-collar" x="51" y="21" width="14" height="14" transform="translate(0 -1)" color="inherit" fill="inherit"/>
+    <use href="#cat-bell" x="61" y="33" width="7" height="8" transform="translate(0 -1)" color="inherit" fill="inherit"/>
+    <use href="#cat-ear-far" x="67" y="10" width="12" height="14" transform="translate(-1.7899726322 3.7418903336) rotate(-4)"/>
+    <use href="#cat-head" x="53" y="14" width="28" height="19" transform="translate(-1.7899726322 3.7418903336) rotate(-4)"/>
+    <use href="#cat-ear-near" x="56" y="10" width="12" height="12" transform="translate(-1.7899726322 3.7418903336) rotate(-4)"/>
+    <use href="#cat-profile-face-open" x="57" y="16" width="24" height="14" transform="translate(-1.7899726322 3.7418903336) rotate(-4)"/>
+  </symbol>
+</svg>

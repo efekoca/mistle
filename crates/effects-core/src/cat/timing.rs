@@ -1,3 +1,4 @@
+use super::art;
 use Beat::*;
 use Cue::*;
 use State::*;
@@ -145,7 +146,7 @@ const fn clip(state: State, from: &'static [State], duration: Times) -> Clip {
 }
 
 #[rustfmt::skip]
-const CLIPS: [Clip; 25] = [
+const CLIPS: [Clip; 25] = art::clips([
     clip(Sit, &[SitFront, Loaf, WakeUp, Yawn, StandToSit, Turn, Crouch, Bat, Pounce,
         Hug, Startled, Shake, Petted, Land], [0, 0]),
     Clip { exit: [360, 540], markers: &[Marker([160, 240], FrontTile)],
@@ -159,9 +160,9 @@ const CLIPS: [Clip; 25] = [
     clip(Stand, &[SitToStand, Stretch, Stop, Turn], [0, 0]),
     clip(StandToSit, &[Stand], [220, 330]),
     clip(Stretch, &[Stand], [3200, 2100]),
-    clip(Start, &[Stand], [250, 375]),
-    clip(Walk, &[Start], [960, 1440]),
-    clip(Stop, &[Walk], [250, 375]),
+    clip(Start, &[Stand], art::START),
+    clip(Walk, &[Start], art::WALK),
+    clip(Stop, &[Walk], art::STOP),
     Clip { markers: &[Marker([150, 220], SwapFacing)], ..clip(Turn, &[Sit, Stand], [320, 440]) },
     clip(Crouch, &[Sit, Stand, Turn], [980, 650]),
     Clip { markers: &[Marker([230, 330], BallContact)], ..clip(Bat, &[Sit, Crouch], [640, 820]) },
@@ -176,27 +177,37 @@ const CLIPS: [Clip; 25] = [
     Clip { markers: &[Marker([80, 80], LandFore), Marker([140, 140], LandHind)],
         ..clip(Land, LAND_FROM, [500, 620]) },
     clip(Startled, GROUNDED, [920, 760]),
-];
+]);
+
+const fn beat(
+    beat: Beat,
+    states: &'static [State],
+    working_states: &'static [State],
+) -> BeatTiming {
+    BeatTiming {
+        beat,
+        states,
+        working_states,
+        interval: [0; 2],
+        working: None,
+        reduced: None,
+        duration: [0; 2],
+    }
+}
 
 #[rustfmt::skip]
-const BEATS: [BeatTiming; 8] = [
-    BeatTiming { beat: Blink, states: &[Sit, SitFront, Loaf, Dangle], working_states: &[Sit, SitFront, Loaf, Dangle],
-        interval: [4500, 8500], working: Some([6000, 11000]), reduced: Some([8000, 14000]), duration: [150, 180] },
-    BeatTiming { beat: SlowBlink, states: &[Sit, SitFront, Loaf], working_states: &[Sit, Loaf],
-        interval: [18000, 36000], working: Some([28000, 50000]), reduced: None, duration: [1050, 1400] },
-    BeatTiming { beat: EarTwitch, states: &[Sit, SitFront, Loaf, Crouch], working_states: &[Sit, SitFront, Loaf, Crouch],
-        interval: [7000, 16000], working: Some([12000, 24000]), reduced: Some([16000, 30000]), duration: [300, 450] },
-    BeatTiming { beat: TailSwish, states: &[Sit, SitFront], working_states: &[],
-        interval: [12000, 24000], working: None, reduced: Some([22000, 40000]), duration: [2400, 3600] },
-    BeatTiming { beat: HeadGlance, states: &[Sit, SitFront], working_states: &[],
-        interval: [16000, 32000], working: None, reduced: Some([26000, 48000]), duration: [1200, 1600] },
-    BeatTiming { beat: SitSigh, states: &[Sit, Loaf], working_states: &[Loaf],
-        interval: [14000, 24000], working: None, reduced: None, duration: [3200, 4800] },
+const BEATS: [BeatTiming; 8] = art::beats([
+    beat(Blink, &[Sit, SitFront, Loaf, Dangle], &[Sit, SitFront, Loaf, Dangle]),
+    beat(SlowBlink, &[Sit, SitFront, Loaf], &[Sit, Loaf]),
+    beat(EarTwitch, &[Sit, SitFront, Loaf, Crouch], &[Sit, SitFront, Loaf, Crouch]),
+    beat(TailSwish, &[Sit, SitFront], &[]),
+    beat(HeadGlance, &[Sit, SitFront], &[]),
+    beat(SitSigh, &[Sit, Loaf], &[Loaf]),
     BeatTiming { beat: SleepSigh, states: &[Sleep], working_states: &[Sleep],
         interval: [10000, 18000], working: None, reduced: Some([16000, 26000]), duration: [3200, 4800] },
     BeatTiming { beat: DreamTwitch, states: &[Sleep], working_states: &[Sleep],
         interval: [35000, 75000], working: None, reduced: None, duration: [340, 0] },
-];
+]);
 
 impl Default for CatTiming {
     fn default() -> Self {
@@ -204,7 +215,7 @@ impl Default for CatTiming {
             clips: CLIPS,
             beats: BEATS,
             quiet_ms: 25000,
-            beat_gap: 450,
+            beat_gap: art::GAP,
             sit_to_loaf: [45000, 90000],
             loaf_to_lie_down: [60000, 120000],
             sleep_to_wake: [180000, 420000],
@@ -212,7 +223,7 @@ impl Default for CatTiming {
             front_hold: [12000, 25000],
             pet_sway: 700,
             snow_clear: 600,
-            cycle_distance: 32.,
+            cycle_distance: art::CYCLE,
             edge_margin: 48.,
             notice_radius: 160.,
             bat_range: [36., 64.],

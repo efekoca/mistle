@@ -1,5 +1,7 @@
 //! Local channels in art units. Solve parents first and emit parts in paint order.
 
+pub mod clip;
+
 #[derive(Clone, Copy)]
 pub struct Joint {
     /// Paint index, or the part count for a child of the root.
@@ -18,6 +20,13 @@ pub struct Part {
     pub rotation: [f32; 2],
     pub tile: usize,
     pub opacity: f32,
+}
+
+impl Part {
+    /// Rest-space point on this joint, relative to the posed ground anchor.
+    pub fn point(&self, joint: &Joint, point: [f32; 2]) -> [f32; 2] {
+        transform(self.origin, self.rotation, delta(point, joint.origin))
+    }
 }
 
 pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -88,10 +97,15 @@ impl<const N: usize> Rig<N> {
     }
 
     /// An upright joint cancels the entire parent rotation at its pivot.
-    pub fn solve(
+    pub fn solve(&self, channels: Channels<N>, upright: Option<usize>) -> [Part; N] {
+        self.solve_active(channels, upright, N)
+    }
+
+    pub(crate) fn solve_active(
         &self,
         Channels { root, mut angles }: Channels<N>,
         upright: Option<usize>,
+        count: usize,
     ) -> [Part; N] {
         let root = Part {
             origin: delta(root, self.anchor),
@@ -100,15 +114,14 @@ impl<const N: usize> Rig<N> {
             opacity: 1.,
         };
         let mut parts = [root; N];
-        for i in self.order {
+        for &i in &self.order[..count] {
             let j = &self.joints[i];
             let pivot = if j.parent == N {
                 transform(root.origin, root.rotation, j.pivot)
             } else {
                 let parent = parts[j.parent];
                 angles[i] += angles[j.parent];
-                let offset = delta(j.pivot, self.joints[j.parent].origin);
-                transform(parent.origin, parent.rotation, offset)
+                parent.point(&self.joints[j.parent], j.pivot)
             };
             if upright == Some(i) {
                 angles[i] = 0.;
