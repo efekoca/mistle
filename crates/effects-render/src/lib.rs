@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 pub mod flake_atlas;
+mod gather;
 pub mod piles;
 
 use bytemuck::{Pod, Zeroable};
@@ -36,6 +37,8 @@ pub const DEBRIS: usize = 4096;
 const DEBRIS_LIFE: f32 = 4.0;
 pub const PARTICLE_BYTES: usize = 32;
 pub const HEIGHT_BYTES: usize = SLOTS * COLS * 4;
+/// Heights followed by one row of packed slopes each for the floor and Dock.
+pub const BED_SIZE: usize = (SLOTS + 2) * COLS;
 /// Pile heights are stored in fixed point, this many to a point.
 const FIXED: f64 = 256.0;
 pub const WORKGROUP: usize = 64;
@@ -282,6 +285,15 @@ pub struct Params {
     pub crystal_scale: f32,
     pub crystal_time: f32,
     pub crystal_accents: u32,
+    /// One pointer stroke uses the scoop counter exclusively. SLOTS when idle.
+    pub gather_slot: u32,
+    pub gather_limit: u32,
+    pub return_x: f32,
+    pub return_units: u32,
+    pub gather_columns: [i32; 2],
+    /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
+    pub gather_edge: u32,
+    pub return_radius: f32,
 }
 
 /// The shader reports scooped height in units of a standard-width column.
@@ -383,6 +395,7 @@ pub struct Snow {
     /// The pointer's latest reading and the one its path starts from: when, and where.
     pointer: Option<(f64, [f64; 2])>,
     pointer_last: Option<(f64, [f64; 2])>,
+    gather: gather::Gather,
     clean: bool,
     /// Window slots that may hold snow, including held and adopted piles.
     piled: u32,
@@ -404,6 +417,7 @@ impl Snow {
         params.seed = 0x5eed;
         params.deposit = 0.12;
         params.reach = REACH;
+        params.gather_slot = SLOTS as u32;
         params.plow_slot = SLOTS as u32;
         params.tire_slot = SLOTS as u32;
         params.surface[0] = Surface {
@@ -436,6 +450,7 @@ impl Snow {
             adopted: Vec::new(),
             pointer: None,
             pointer_last: None,
+            gather: Default::default(),
             clean: false,
             piled: 0,
         };
@@ -574,6 +589,7 @@ impl Snow {
     /// The pointer sweeps nothing until it is set again: it is carrying an object.
     pub fn hide_pointer(&mut self) {
         (self.pointer, self.pointer_last) = (None, None);
+        self.gather.cancel();
     }
 
     /// The desktop objects' balls to draw, and where one rolled along the floor since the last
@@ -901,6 +917,9 @@ impl Snow {
     fn sweep(&mut self, last: &[Surface; SLOTS]) {
         let p = &mut self.params;
         p.sweep_mask = 0;
+        if self.gather.waiting {
+            return;
+        }
         let (Some((t0, a)), Some((t1, b))) = (self.pointer_last, self.pointer) else {
             self.pointer_last = self.pointer;
             return;
@@ -929,6 +948,11 @@ impl Snow {
         let unsettled = p.clear_mask | p.hold_mask | p.clean_mask;
         let mut mask = 0;
         for (s, (surf, was)) in p.surface.iter_mut().zip(last).enumerate() {
+            if s == p.gather_slot as usize && p.return_units == 0
+                || self.gather.quiet && (s == 0 || s == DOCK)
+            {
+                continue;
+            }
             let busy = unsettled & 1 << s != 0
                 || surf.shed > 0.0
                 || surf.had != 0
@@ -2397,6 +2421,7 @@ mod tests {
             ("SLOTS", SLOTS as f64),
             ("DOCK", DOCK as f64),
             ("COLS", COLS as f64),
+            ("BED_SIZE", BED_SIZE as f64),
             ("COL_W", COL_W.into()),
             ("MAX_PARTICLES", MAX_PARTICLES as f64),
             ("DEBRIS", DEBRIS as f64),
@@ -2468,7 +2493,14 @@ mod tests {
             crystal_mode,
             crystal_scale,
             crystal_time,
-            crystal_accents
+            crystal_accents,
+            gather_slot,
+            gather_limit,
+            return_x,
+            return_units,
+            gather_columns,
+            gather_edge,
+            return_radius
         );
         assert_eq!(members, rust);
         let (members, span) = wgsl_layout("Surface");

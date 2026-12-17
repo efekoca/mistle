@@ -169,7 +169,7 @@ fn a_rolling_ball_only_lifts_snow_where_it_is_visible() {
             let behind = layer == ObjectLayer::Behind;
             let mut roll = |x, time| {
                 desk.drag([x, y], time);
-                submit_objects(&mut stage.snow, &mut desk, layer);
+                stage.snow.set_desktop(&mut desk, layer);
                 stage.step(&mut plow, false, false, &[window]);
                 let (width, pixels) = stage.target.front_pixels();
                 // Check the top of the ball, clear of the ten-point bed.

@@ -24,6 +24,15 @@ pub const NEW_RADIUS: f64 = 8.0;
 pub const MAX_RADIUS: f64 = 60.0;
 /// Share of the scooped snow's area a rolling ball gains: loose snow packs down.
 const PACK: f64 = 0.7;
+/// Loose area needed for one hand-packed ball, in square points.
+pub const SNOWBALL_AREA: f64 = std::f64::consts::PI * NEW_RADIUS * NEW_RADIUS / PACK;
+
+fn packed_radius(radius: f64, area: f64) -> f64 {
+    (radius * radius + PACK * area / std::f64::consts::PI)
+        .sqrt()
+        .min(MAX_RADIUS)
+}
+
 /// A rolling ball picks up the snow this far either side of where it touches the floor, as a share
 /// of its radius.
 const CONTACT: f64 = 0.3;
@@ -117,6 +126,20 @@ impl Ball {
         }
     }
 
+    fn pack(&mut self, dt: f64, width: f64, above: f64, supported: bool, reduced: bool) {
+        self.packing.step(dt, self.r, above, supported, reduced);
+        // Only part of the lost height spreads sideways.
+        let room = (self.x.min(width - self.x) - self.r).max(0.);
+        self.spread = (0.42 * self.r * self.packing.strain()).min(room);
+    }
+
+    fn material(id: u64, index: usize) -> f64 {
+        let key = (id as u32)
+            .wrapping_mul(STACK as u32)
+            .wrapping_add(index as u32 + 1);
+        f64::from(key.wrapping_mul(0x9e3779b9)) / 4294967296.
+    }
+
     pub fn center_y(self) -> f64 {
         self.y + self.settlement + self.r * self.packing.strain()
     }
@@ -191,7 +214,7 @@ fn landing(start: Ball, end: Ball, top: Ball) -> Option<f64> {
 }
 
 /// Only a horizontal Dock at the bottom of this screen supports a ball.
-pub(crate) fn shelf(dock: Option<Rect>, floor: f64) -> Option<Rect> {
+pub fn shelf(dock: Option<Rect>, floor: f64) -> Option<Rect> {
     dock.filter(|d| d.width > d.height && d.y > 0.0 && d.y + d.height >= floor - 1.0)
 }
 
@@ -260,10 +283,7 @@ impl Object {
             if supported && let Some(lower) = below.last() {
                 b.joint.press(b.r.min(lower.r), above, dt, reduced);
             }
-            b.packing.step(dt, b.r, above, supported, reduced);
-            // Compacted snow densifies. Only part of the lost height spreads sideways.
-            let room = (b.x.min(width - b.x) - b.r).max(0.);
-            b.spread = (0.42 * b.r * b.packing.strain()).min(room);
+            b.pack(dt, width, above, supported, reduced);
             b.grounded = i == 0 && supported;
             above += b.r * b.r;
         }
@@ -420,10 +440,7 @@ impl Desk {
         };
         for (i, ball) in object.balls.iter_mut().enumerate() {
             // Attached to the material through reordering, splitting and joining.
-            let key = (id as u32)
-                .wrapping_mul(STACK as u32)
-                .wrapping_add(i as u32 + 1);
-            ball.seed = f64::from(key.wrapping_mul(0x9e3779b9)) / 4294967296.;
+            ball.seed = Ball::material(id, i);
         }
         self.rest(&mut object);
         self.objects.push(object);
@@ -462,7 +479,7 @@ impl Desk {
         self.roller = None;
     }
 
-    fn count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.objects.iter().map(|o| o.balls.len()).sum()
     }
 
@@ -472,6 +489,31 @@ impl Desk {
             return false;
         }
         self.place(vec![Ball::new(x, NEW_RADIUS)]);
+        true
+    }
+
+    /// A preview has no object id, hit target or saved state.
+    pub fn clump(&self, x: f64, base: f64, area: f64, seed: Option<f64>) -> Ball {
+        let r = packed_radius(0., area);
+        let mut ball = Ball::new(x, r);
+        ball.seed = seed.unwrap_or_else(|| Ball::material(self.next_id, 0));
+        ball.y = base - r;
+        ball.grounded = true;
+        ball.pack(0., self.width, 0., true, true);
+        ball
+    }
+
+    pub fn finish_clump(&mut self, ball: Ball) -> bool {
+        if self.holding() || self.count() >= BALLS || ball.r < NEW_RADIUS {
+            return false;
+        }
+        self.objects.push(Object {
+            id: self.next_id,
+            balls: vec![ball],
+            flight: None,
+        });
+        self.next_id += 1;
+        self.unsaved = true;
         true
     }
 
@@ -1149,9 +1191,7 @@ impl Desk {
             return;
         };
         let b = &mut object.balls[0];
-        let r = (b.r * b.r + PACK * area / std::f64::consts::PI)
-            .sqrt()
-            .min(MAX_RADIUS);
+        let r = packed_radius(b.r, area);
         b.y -= r - b.r;
         b.r = r;
         b.x = b.x.clamp(r, (self.width - r).max(r));
@@ -1586,6 +1626,22 @@ mod tests {
 
     fn desk() -> Desk {
         Desk::new(800.0, 500.0, &[])
+    }
+
+    #[test]
+    fn a_clump_becomes_the_same_grabbable_saved_ball_at_scoop_mass() {
+        let mut desk = desk();
+        let small = desk.clump(140., 500., SNOWBALL_AREA / 4., None);
+        assert_eq!(small.r, NEW_RADIUS / 2.);
+        assert!(!desk.finish_clump(small));
+        assert!(!desk.grab([140., 496.], 0.));
+        assert!(desk.saved().is_empty());
+        let full = desk.clump(240., 500., SNOWBALL_AREA, Some(small.seed()));
+        assert!(desk.finish_clump(full));
+        assert_eq!(desk.balls().next(), Some(full));
+        assert!(desk.take_saved());
+        assert_eq!(desk.saved()[0].radii, [NEW_RADIUS]);
+        assert!(desk.grab([240., 492.], 0.1));
     }
 
     fn with_snowman() -> Desk {

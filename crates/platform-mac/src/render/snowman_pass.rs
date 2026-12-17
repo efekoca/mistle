@@ -9,6 +9,7 @@ use objc2_metal::{MTLCommandBuffer, MTLCreateSystemDefaultDevice, MTLDevice};
 
 mod press;
 mod soft;
+mod sweep;
 
 const W: usize = 480;
 const H: usize = 270;
@@ -113,12 +114,16 @@ impl Stage {
         layer: ObjectLayer,
         windows: &[Window],
     ) -> Vec<u8> {
-        submit_objects(&mut self.snow, desk, layer);
+        self.snow.set_desktop(desk, layer);
         self.scene.set_snowmen(desk.snowman_heads(), style);
+        self.paint(windows, &[])
+    }
+
+    fn paint(&mut self, windows: &[Window], copies: &[(Buffer, usize, usize)]) -> Vec<u8> {
         let p = self.snow.step(windows, &[]);
         assert!(
             self.target
-                .present(|texture| self.scene.render(&self.queue, texture, p, &[]))
+                .present(|texture| self.scene.render(&self.queue, texture, p, copies))
         );
         let fence = self.queue.commandBuffer().unwrap();
         fence.commit();
@@ -208,7 +213,7 @@ fn hats_follow_the_window_layer_even_after_an_interrupted_first_frame() {
     let dock = Rect::new(20., 224., 440., 46.);
     stage.snow.set_dock(Some(dock));
     desk.step_on_desktop(1. / 60., Some(dock), &[]);
-    submit_objects(&mut stage.snow, &mut desk, ObjectLayer::Behind);
+    stage.snow.set_desktop(&mut desk, ObjectLayer::Behind);
     stage.scene.set_snowmen(desk.snowman_heads(), style);
     let p = stage.snow.step(&[], &[]);
     assert!(!stage.target.present_if(|texture| stage.scene.render_while(

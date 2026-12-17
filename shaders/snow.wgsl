@@ -12,6 +12,7 @@ const BLADE_FADE: f32 = 76.0;
 const FIXED: f32 = 256.0;
 // Slope beyond which snow slides to a neighbouring column.
 const REPOSE: f32 = 0.25;
+const PACKED_REPOSE: f32 = 0.72;
 const MAX_PARTICLES: u32 = 20000u;
 // Clumps of thrown snow follow the flakes in the particle buffer, used in turn.
 const DEBRIS: u32 = 4096u;
@@ -132,6 +133,13 @@ struct Params {
     crystal_scale: f32,
     crystal_time: f32,
     crystal_accents: u32,
+    gather_slot: u32,
+    gather_limit: u32,
+    return_x: f32,
+    return_units: u32,
+    gather_columns: vec2i,
+    gather_edge: u32,
+    return_radius: f32,
 }
 
 struct Particle {
@@ -145,11 +153,14 @@ struct Particle {
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle, PARTICLES>;
-@group(0) @binding(2) var<storage, read_write> heights: array<atomic<u32>, 16384>;
-@group(0) @binding(3) var<storage, read_write> relaxed: array<atomic<u32>, 16384>;
+// The last two rows hold the packed slopes of returned clumps on the floor and Dock.
+const BED_SIZE: u32 = (SLOTS + 2u) * COLS;
+@group(0) @binding(2) var<storage, read_write> heights: array<atomic<u32>, BED_SIZE>;
+@group(0) @binding(3) var<storage, read_write> relaxed: array<atomic<u32>, BED_SIZE>;
 @group(0) @binding(4) var<storage, read> particles_ro: array<Particle, PARTICLES>;
 @group(0) @binding(5) var<storage, read> heights_ro: array<u32, 16384>;
-// Pile height picked up by rolling balls, in standard-width columns.
+// Rolling deltas use standard columns. A pointer cut uses native heights
+// so an aborted stroke can restore every unit, even on wide screens.
 @group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
 // Floor and Dock heights are capped at 22 and 12 pt. Store up to 32 pt
 // in 13 bits, 3 bits of sole pressure (0 for tires), and the peak cover
@@ -301,7 +312,7 @@ fn init(@builtin(global_invocation_id) id: vec3u) {
     } else if id.x < PARTICLES {
         particles[id.x] = Particle();
     }
-    if id.x < SLOTS * COLS {
+    if id.x < BED_SIZE {
         atomicStore(&heights[id.x], 0u);
         atomicStore(&relaxed[id.x], 0u);
     }
@@ -524,8 +535,32 @@ fn slide(a: i32, b: i32, repose: i32) -> i32 {
     return max(a - b - repose, 0) / 4;
 }
 
-// The old tip blocks sliding in both directions while a bank is being pushed.
-fn relax_column(s: u32, c: u32, n: u32, blade: u32) -> i32 {
+fn slope_limits(s: u32, c: u32, n: u32, clear: bool) -> vec2i {
+    let surf = params.surface[s];
+    let loose = vec2i(i32(round(REPOSE * FIXED * surf.col_w)));
+    if s != 0u && s != DOCK {
+        return loose;
+    }
+    // Each edge belongs to the column on its right. Worn slopes can't stiffen again.
+    let j = SLOTS * COLS + track_index(s, c);
+    var slopes = vec2u(0u);
+    let stable = !clear && surf.had == 0u && c < n;
+    if stable && c > 0u {
+        slopes.x = atomicLoad(&heights[j]);
+    }
+    if stable && c + 1u < n {
+        slopes.y = atomicLoad(&heights[j + 1u]);
+    }
+    var retained = 0u;
+    if slopes.x > u32(loose.x) {
+        let drop = stored_height(s, i32(c)) - stored_height(s, i32(c) - 1);
+        retained = min(slopes.x, u32(abs(drop)));
+    }
+    atomicStore(&relaxed[j], retained);
+    return max(loose, vec2i(slopes));
+}
+
+fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     let surf = params.surface[s];
     let h = stored_height(s, i32(c));
     if surf.shed > 0.0 && torn(s, c) {
@@ -550,11 +585,11 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32) -> i32 {
     let wall = s == 0u;
     let l = stored_height(s, i32(c) - 1);
     let r = stored_height(s, i32(c) + 1);
-    let left = select(select(0, h, wall), select(l, h, c == blade), c > 0u);
-    let right = select(select(0, h, wall), select(r, h, c + 1u == blade), c + 1u < n);
-    let repose = i32(round(REPOSE * FIXED * surf.col_w));
-    let inflow = select(0, slide(left, h, repose), c > 0u) + select(0, slide(right, h, repose), c + 1u < n);
-    var out = max(h - slide(h, left, repose) - slide(h, right, repose) + inflow, 0);
+    let idx = s * COLS + c;
+    let left = select(select(0, h, wall), select(l, h, c == blade || idx == params.gather_edge), c > 0u);
+    let right = select(select(0, h, wall), select(r, h, c + 1u == blade || idx + 1u == params.gather_edge), c + 1u < n);
+    let inflow = select(0, slide(left, h, repose.x), c > 0u) + select(0, slide(right, h, repose.y), c + 1u < n);
+    var out = max(h - slide(h, left, repose.x) - slide(h, right, repose.y) + inflow, 0);
     let scoop = select(params.scoop, params.dock_scoop, s == DOCK);
     if (wall || s == DOCK) && x >= scoop.x && x < scoop.y {
         // The Dock pile can be in front of the window hiding the roller.
@@ -614,6 +649,7 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
     let n = surface_columns(s);
     let surf = params.surface[s];
     let clear = (params.clear_mask & (1u << s)) != 0u;
+    let repose = slope_limits(s, c, n, clear);
     // Stored column `c` lies at `at` now. Past the surface's new ends, its snow falls; the clumps
     // of the left end come first.
     let at = i32(c) - surf.shift;
@@ -637,11 +673,105 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
     if s == params.plow_slot {
         blade = u32(max(0.0, ceil((params.plow.x - surf.x0) * surf.inv_col_w - 0.5)));
     }
-    let height = u32(relax_column(s, c, n, blade));
+    let height = u32(relax_column(s, c, n, blade, repose));
     if (params.track_mask & (1u << s)) != 0u {
         press_track(s, c, height);
     }
     atomicStore(&relaxed[idx], height);
+}
+
+fn add_to_pile(idx: u32, amount: u32, ceiling: u32) -> u32 {
+    let h = atomicLoad(&relaxed[idx]);
+    let add = min(amount, ceiling - min(h, ceiling));
+    atomicStore(&relaxed[idx], h + add);
+    return add;
+}
+
+fn return_clump(slot: u32, surf: Surface) {
+    let n = i32(surface_columns(slot));
+    if n <= 0 {
+        return;
+    }
+    let radius = min(params.return_radius * surf.inv_col_w, 0.5 * f32(n));
+    let centre = clamp((params.return_x - surf.x0) * surf.inv_col_w, radius, f32(n) - radius);
+    let lo = max(0, i32(floor(centre - radius)));
+    let hi = min(n, i32(ceil(centre + radius)));
+    let ceiling = u32((max_height(slot) + 1.25) * FIXED);
+    var left = params.return_units;
+    var assigned = 0u;
+    var previous = 0;
+    for (var c = lo; c < hi; c++) {
+        // Integrate a raised cosine at column boundaries so rounding never accumulates.
+        let t = clamp((f32(c + 1) - centre) / radius, -1.0, 1.0);
+        let fraction = 0.5 * (1.0 + t + sin(PI * t) / PI);
+        let total = clamp(u32(round(f32(params.return_units) * fraction)), assigned, params.return_units);
+        let add = add_to_pile(slot * COLS + u32(c), total - assigned, ceiling);
+        if c > lo {
+            let j = SLOTS * COLS + track_index(slot, u32(c));
+            let slope = min(u32(abs(i32(add) - previous)), u32(PACKED_REPOSE * FIXED * surf.col_w));
+            atomicStore(&relaxed[j], slope);
+        }
+        previous = i32(add);
+        assigned = total;
+        left -= add;
+    }
+    for (var i = 0; i < 2 * n && left > 0u; i++) {
+        let d = (i + 1) / 2;
+        let c = i32(centre) + select(-d, d, i % 2 == 0);
+        if c < 0 || c >= n { continue; }
+        left -= add_to_pile(slot * COLS + u32(c), left, ceiling);
+    }
+    if left > 0u {
+        atomicAdd(&relaxed[slot * COLS + u32(centre)], left);
+    }
+}
+
+// Validate the whole short segment before cutting. Leave the tip column
+// intact until the pointer crosses out of it, even at sub-column speeds.
+@compute @workgroup_size(1)
+fn gather() {
+    let slot = params.gather_slot;
+    let surf = params.surface[slot];
+    if params.return_units > 0u {
+        return_clump(slot, surf);
+        return;
+    }
+    let n = i32(surface_columns(slot));
+    let a = params.sweep.xy;
+    let b = params.sweep.zw;
+    if n <= 0 || abs(b.x - a.x) < 1e-6 {
+        return;
+    }
+    let first = params.gather_columns.x;
+    let last = params.gather_columns.y;
+    let step = select(-1, 1, b.x > a.x);
+    let offset = slot * COLS;
+    for (var c = first; ; c += step) {
+        let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
+        let pt = mix(a, b, saturate((x - a.x) / (b.x - a.x)));
+        let h = f32(atomicLoad(&relaxed[offset + u32(c)])) / FIXED;
+        let top = surf.y - h;
+        if pt.y <= top || (c == first && a.y <= top) || (c == last && b.y <= top)
+            || snow_hidden(pt, surf.order) || object_visibility(pt, params.foreground_balls == 0xffffffffu) == 0.0 {
+            return;
+        }
+        if c == last { break; }
+    }
+    var rem = abs(last - first);
+    var left = params.gather_limit;
+    for (var c = first; c != last && left > 0u; c += step) {
+        let idx = offset + u32(c);
+        let h = atomicLoad(&relaxed[idx]);
+        let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
+        let keep = max(u32(f32(h) * SCOOP_KEEP), u32(max(swept(x, surf.y), 0.0) * FIXED));
+        let want = (left + u32(rem) - 1u) / u32(rem);
+        let cut = min(want, h - min(h, keep));
+        atomicStore(&relaxed[idx], h - cut);
+        left -= cut;
+        rem -= 1;
+    }
+    // Distinguish contact with no cut from leaving the pile.
+    atomicAdd(&scooped, 1u + params.gather_limit - left);
 }
 
 // Cool sky light in hollows and toward the base of a pile.

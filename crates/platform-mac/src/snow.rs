@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use dispatch2::DispatchData;
 use effects_render::{
-    COLS, DEBRIS, HEIGHT_BYTES, MAX_PARTICLES, PARTICLE_BYTES, Params, SLOTS, WORKGROUP,
+    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, Params, SLOTS, WORKGROUP,
 };
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -60,6 +60,7 @@ pub(crate) struct Scene {
     visitor_opacity: Cell<f32>,
     visitor_gpu: OnceCell<visitor::Resources>,
     press_boot: OnceCell<Compute>,
+    gather: OnceCell<Compute>,
     granular: OnceCell<granular::Solver>,
     snowmen: Cell<[u32; 2]>,
     snowman_gpu: OnceCell<snowman::Resources>,
@@ -101,6 +102,7 @@ impl Scene {
                 .newBufferWithLength_options(len, MTLResourceOptions::StorageModePrivate)
                 .expect("buffer")
         };
+        let bed = || buffer(BED_SIZE * size_of::<u32>());
         Self {
             init: Cell::new(Some(compute("init"))),
             update: compute("update"),
@@ -117,6 +119,7 @@ impl Scene {
             visitor_opacity: Cell::new(1.),
             visitor_gpu: OnceCell::new(),
             press_boot: OnceCell::new(),
+            gather: OnceCell::new(),
             granular: OnceCell::new(),
             snowmen: Cell::default(),
             snowman_gpu: OnceCell::new(),
@@ -133,7 +136,7 @@ impl Scene {
                 .expect("buffer"),
             scooped_read: Cell::new(0),
             scoop_writer: Cell::default(),
-            heights: [buffer(HEIGHT_BYTES), buffer(HEIGHT_BYTES)],
+            heights: [bed(), bed()],
             tracks: buffer(2 * COLS * size_of::<u32>()),
             current: Cell::new(0),
             pending: Cell::default(),
@@ -141,24 +144,28 @@ impl Scene {
         }
     }
 
-    /// Pile height rolling balls picked up since the last call, in the shader's fixed point. A
-    /// running total, so a frame still on the GPU is counted at a later call.
+    #[cfg(test)]
     pub fn scooped(&self) -> u32 {
+        self.try_scooped().unwrap_or_default()
+    }
+
+    /// A running total, so a frame still on the GPU is counted at a later call.
+    pub fn try_scooped(&self) -> Option<u32> {
         let Some(writer) = self.scoop_writer.take() else {
-            return 0;
+            return Some(0);
         };
         match writer.status() {
             MTLCommandBufferStatus::Completed => {}
-            MTLCommandBufferStatus::Error => return 0,
+            MTLCommandBufferStatus::Error => return Some(0),
             _ => {
                 self.scoop_writer.set(Some(writer));
-                return 0;
+                return None;
             }
         }
         // Only the render thread submits work. The last submission on this queue
         // has completed, so no GPU writer can overlap this four-byte read.
         let total = unsafe { self.scooped.contents().cast::<u32>().read() };
-        total.wrapping_sub(self.scooped_read.replace(total))
+        Some(total.wrapping_sub(self.scooped_read.replace(total)))
     }
 
     fn commit(&self, commands: &Commands, current: usize, params: &Params) {
@@ -168,10 +175,40 @@ impl Scene {
         // read is outstanding, follow the newest submission on the same queue.
         if params.scoop[0] < params.scoop[1]
             || params.dock_scoop[0] < params.dock_scoop[1]
+            || (params.gather_slot < SLOTS as u32 && params.return_units == 0)
             || self.scoop_writer.take().is_some()
         {
             self.scoop_writer.set(Some(commands.clone()));
         }
+    }
+
+    #[cfg(test)]
+    pub fn test_heights(
+        &self,
+        queue: &ProtocolObject<dyn MTLCommandQueue>,
+    ) -> [[u32; COLS]; SLOTS] {
+        type Piles = [[u32; COLS]; SLOTS];
+        let shared = queue
+            .device()
+            .newBufferWithLength_options(size_of::<Piles>(), MTLResourceOptions::StorageModeShared)
+            .unwrap();
+        let done = queue.commandBuffer().unwrap();
+        let blit = done.blitCommandEncoder().unwrap();
+        unsafe {
+            blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                &self.piles(),
+                0,
+                &shared,
+                0,
+                size_of::<Piles>(),
+            );
+        }
+        blit.endEncoding();
+        done.commit();
+        done.waitUntilCompleted();
+        assert_eq!(done.status(), MTLCommandBufferStatus::Completed);
+        // The completed blit filled the entire shared buffer with 32-bit heights.
+        unsafe { shared.contents().cast::<Piles>().read() }
     }
 
     /// The piles as the last frame left them.
@@ -379,7 +416,7 @@ impl Scene {
             blit.endEncoding();
             let enc = commands.computeCommandEncoder()?;
             self.bind_compute(&enc, params, current);
-            dispatch(&enc, pipeline, (MAX_PARTICLES + DEBRIS).max(SLOTS * COLS));
+            dispatch(&enc, pipeline, (MAX_PARTICLES + DEBRIS).max(BED_SIZE));
             enc.endEncoding();
         }
         if !copies.is_empty() {
@@ -407,23 +444,26 @@ impl Scene {
             dispatch(&enc, &self.update, particles);
         }
         dispatch(&enc, &self.relax, SLOTS * COLS);
-        if params.foot_load > 0. {
-            let press = self.press_boot.get_or_init(|| {
+        let contact = |pipeline: &OnceCell<Compute>, name| {
+            let pipeline = pipeline.get_or_init(|| {
                 self.library
                     .device()
-                    .newComputePipelineStateWithFunction_error(&function(
-                        &self.library,
-                        "press_boot",
-                    ))
-                    .expect("boot contact")
+                    .newComputePipelineStateWithFunction_error(&function(&self.library, name))
+                    .expect("snow contact")
             });
             let one = MTLSize {
                 width: 1,
                 height: 1,
                 depth: 1,
             };
-            enc.setComputePipelineState(press);
+            enc.setComputePipelineState(pipeline);
             enc.dispatchThreadgroups_threadsPerThreadgroup(one, one);
+        };
+        if params.gather_slot < SLOTS as u32 {
+            contact(&self.gather, "gather");
+        }
+        if params.foot_load > 0. {
+            contact(&self.press_boot, "press_boot");
         }
         if params.plow_slot < SLOTS as u32 {
             self.granular().advance(&enc);

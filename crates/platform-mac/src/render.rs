@@ -243,11 +243,14 @@ impl Ticker {
                 }
                 apply_plow(&s.scene, &mut snow, pass);
             }
-            let (holding, under, tree, base, tree_scale) =
+            if let Some(at) = pointer.filter(|_| !s.pausing.load(Relaxed)) {
+                snow.set_pointer(now, at);
+            } else {
+                snow.hide_pointer();
+            }
+            let (under, tree, base, tree_scale) =
                 crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
-                    desk.set_reduce_motion(reduce);
-                    desk.gain(effects_render::scooped_area(s.scene.scooped()));
-                    if desk.step_on_desktop(dt, dock, object_windows(layer, windows)) {
+                    if snow.step_objects(desk, layer, windows, now, s.scene.try_scooped()) {
                         let formed = desk
                             .take_new_snowman()
                             .map(|balls| (SystemTime::now(), balls));
@@ -261,24 +264,12 @@ impl Ticker {
                             }
                         });
                     }
-                    submit_objects(&mut snow, desk, layer);
                     s.scene.set_snowmen(desk.snowman_heads(), style);
                     let under = pointer.and_then(|at| object_area(desk, at, windows, dock, layer));
-                    (
-                        desk.holding(),
-                        under,
-                        tree,
-                        desk.tree_base(),
-                        desk.tree_scale(),
-                    )
+                    (under, tree, desk.tree_base(), desk.tree_scale())
                 });
             s.scene
                 .set_tree(tree, base, tree_scale, now, reduce || scale < 1.0);
-            match pointer {
-                Some(_) if holding => snow.hide_pointer(),
-                Some(at) => snow.set_pointer(now, at),
-                None => {}
-            }
             snow.track(trail.make_contiguous());
             snow.step(windows, held);
             let under = under.filter(|area| {
@@ -346,23 +337,6 @@ fn object_windows(layer: ObjectLayer, windows: &[Window]) -> &[Window] {
         &[]
     } else {
         windows
-    }
-}
-
-fn submit_objects(snow: &mut Snow, desk: &mut Desk, layer: ObjectLayer) {
-    let (balls, tree) = match layer {
-        ObjectLayer::Behind => (0, false),
-        ObjectLayer::Moving => (desk.foreground_balls(), desk.dragging_tree()),
-        ObjectLayer::Front => (u32::MAX, true),
-    };
-    let radii = desk.scoop_radii();
-    let floor = desk.take_scoop();
-    let dock = desk.take_dock_scoop();
-    snow.set_objects(desk.balls(), floor);
-    snow.set_dock_scoop(dock);
-    snow.set_foreground(balls, tree);
-    if layer == ObjectLayer::Behind {
-        snow.set_scoop_radii(radii);
     }
 }
 
@@ -751,8 +725,11 @@ pub(crate) fn stop_events(gate: &Arc<AtomicBool>, concealed: bool) {
     LINKS.with_borrow(|links| {
         for (_, ticker) in links {
             let s = ticker.ivars();
-            if Arc::ptr_eq(gate, &s.paused) && (!concealed || s.visit.borrow().automatic()) {
-                s.cancel_events();
+            if Arc::ptr_eq(gate, &s.paused) {
+                s.snow.borrow_mut().hide_pointer();
+                if !concealed || s.visit.borrow().automatic() {
+                    s.cancel_events();
+                }
             }
         }
     });
@@ -948,13 +925,13 @@ mod tests {
             assert_eq!(area.is_some_and(|a| a.front), layer == ObjectLayer::Front);
             assert!(object_area(&desk, trunk, &[], Some(cover), layer).is_none());
             assert!(desk.grab(trunk, 0.));
-            submit_objects(&mut snow, &mut desk, layer);
+            snow.set_desktop(&mut desk, layer);
             assert_eq!(
                 snow.params().foreground_tree != 0,
                 layer != ObjectLayer::Behind
             );
             desk.release(0.1);
-            submit_objects(&mut snow, &mut desk, layer);
+            snow.set_desktop(&mut desk, layer);
             assert_eq!(
                 snow.params().foreground_tree != 0,
                 layer == ObjectLayer::Front

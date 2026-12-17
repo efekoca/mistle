@@ -1,33 +1,11 @@
 use super::*;
 use effects_render::SLOTS;
-use objc2_metal::{MTLBlitCommandEncoder, MTLBuffer, MTLCommandBufferStatus, MTLCommandEncoder};
 
 type Piles = [[u32; COLS]; SLOTS];
 const BED: u32 = 6 * 256;
 
 fn heights(stage: &Stage) -> Piles {
-    let shared = stage
-        .queue
-        .device()
-        .newBufferWithLength_options(size_of::<Piles>(), MTLResourceOptions::StorageModeShared)
-        .unwrap();
-    let done = stage.queue.commandBuffer().unwrap();
-    let blit = done.blitCommandEncoder().unwrap();
-    unsafe {
-        blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-            &stage.scene.piles(),
-            0,
-            &shared,
-            0,
-            size_of::<Piles>(),
-        );
-    }
-    blit.endEncoding();
-    done.commit();
-    done.waitUntilCompleted();
-    assert_eq!(done.status(), MTLCommandBufferStatus::Completed);
-    // The completed blit filled the entire shared buffer with 32-bit heights.
-    unsafe { shared.contents().cast::<Piles>().read() }
+    stage.scene.test_heights(&stage.queue)
 }
 
 fn landing(slot: usize, fps: usize, col_width: usize, depth: u32) {

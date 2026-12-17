@@ -5,7 +5,9 @@ case "$#:${1-}" in
     0:) test=build_a_snowman_one_ball_at_a_time; name=snowman ;;
     1:--soft) test=soft::roll_lift_and_drop; name=snowball ;;
     1:--press) test=press::snow_compresses_at_both_joins; name=snow-press ;;
-    *) echo "Usage: scripts/snowman-video.sh [--soft|--press]" >&2; exit 1 ;;
+    1:--sweep) test=sweep::make_and_roll; name=sweep ;;
+    1:--abort) test=sweep::pause_and_return; name=abort ;;
+    *) echo "Usage: scripts/snowman-video.sh [--soft|--press|--sweep|--abort]" >&2; exit 1 ;;
 esac
 cd "$(dirname "$0")/.."
 mkdir -p target/review

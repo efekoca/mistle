@@ -2,7 +2,7 @@
 use super::*;
 use crate::overlay::Target;
 use effects_core::{DENSITIES, FlakeMode, FlakeSize, Rect, Window};
-use effects_render::{DOCK, Snow};
+use effects_render::{DOCK, HEIGHT_BYTES, Snow};
 use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLBuffer, MTLCreateSystemDefaultDevice};
 use std::io::Write;
