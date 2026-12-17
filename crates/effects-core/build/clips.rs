@@ -69,6 +69,9 @@ pub(super) fn timing(art: &Value, out: &mut String) {
     ] {
         writeln!(out, "pub(super) const {key}:Ms={value};").unwrap();
     }
+    let turn = &states["turn"];
+    let swaps = [turn, &turn["reduceMotion"]].map(|mode| mode["swapFacingMs"].as_u64().unwrap());
+    writeln!(out, "pub const TURN_SWAP:Times={swaps:?};").unwrap();
     let front = &states["sit-front"];
     let glance = &states["sit"]["subBeats"]["head-glance"];
     for (front, glance) in [
@@ -435,7 +438,13 @@ impl Tables<'_> {
     }
 
     pub(super) fn animations(&self, out: &mut String) {
-        for (id, clip) in self.art["states"].as_object().unwrap() {
+        let states = &self.art["states"];
+        let clips = states
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(id, clip)| (id.as_str(), clip));
+        for (id, clip) in clips.chain([("turn", &states["turn"]["seated"])]) {
             assert!(self.bodies.contains(&name(&clip["bodyTile"])));
             let base = [false, true].map(|rm| self.base(clip, rm)).join(",");
             let main = self.tracks(clip, entry(clip));

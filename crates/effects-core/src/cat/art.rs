@@ -6,7 +6,7 @@ use crate::rig::{Channels, Joint, Part, Rig, lerp};
 
 include!(concat!(env!("OUT_DIR"), "/cat.rs"));
 
-pub const SPRITES: usize = PARTS + FLAKES.len();
+pub const SPRITES: usize = PARTS + FLAKE_COUNT;
 
 type Tracks = [&'static [Key<'static>]; 2];
 
@@ -27,6 +27,9 @@ struct Animation {
 }
 
 struct Art {
+    reach: f64,
+    grip: &'static [(f32, [f32; 2], Ease)],
+    flakes: [(usize, [f32; 2], [f32; 2]); FLAKE_COUNT],
     bodies: &'static [Body],
     reduced: Rig<PARTS>,
     animations: &'static [Animation],
@@ -170,6 +173,13 @@ impl Art {
         result
     }
 
+    fn animation(&self, frame: &Frame<'_>) -> Option<&Animation> {
+        self.animations.iter().find(|clip| {
+            clip.state == frame.state
+                && (clip.state != State::Turn || clip.standing != frame.seated_turn)
+        })
+    }
+
     fn local(&self, frame: &Frame<'_>) -> Option<Local<PARTS>> {
         let mode = frame.reduced as usize;
         let rig = if frame.reduced {
@@ -196,8 +206,8 @@ impl Art {
             State::Stop => {
                 pose.channels = rig.blend((1. - ms / STOP[mode] as f32).clamp(0., 1.).powi(3))
             }
-            state => {
-                let clip = self.animations.iter().find(|c| c.state == state)?;
+            _ => {
+                let clip = self.animation(frame)?;
 
                 if !clip.standing {
                     pose.channels = Channels {
@@ -254,10 +264,20 @@ impl Art {
     }
 }
 
-fn set(facing: Facing) -> Option<&'static Art> {
-    SETS.iter()
-        .find(|(id, _)| *id == facing)
-        .map(|(_, art)| art)
+fn set(facing: Facing) -> &'static Art {
+    match facing {
+        Facing::Right => &SETS[0].1,
+        Facing::Left => &SETS[1].1,
+    }
+}
+
+pub fn reach(facing: Facing) -> f64 {
+    set(facing).reach
+}
+
+pub(super) fn grasp_offset(facing: Facing) -> f64 {
+    let art = set(facing);
+    f64::from(art.grip[0].1[0] - art.bodies[RIG].rig.anchor[0])
 }
 
 fn playback<'a>(frame: &Frame<'a>) -> Frame<'a> {
@@ -273,32 +293,31 @@ fn playback<'a>(frame: &Frame<'a>) -> Frame<'a> {
     }
 }
 
-fn grip(ms: f32, anchor: [f32; 2]) -> Option<[f32; 2]> {
-    for keys in GRIP.windows(2) {
-        let [(start, a, _), (end, b, ease)] = [keys[0], keys[1]];
-        if ms < end {
-            let t = ease.sample((ms - start) / (end - start));
-            return Some(std::array::from_fn(|i| lerp(a[i], b[i], t) - anchor[i]));
-        }
-    }
-    None
-}
-
 impl Art {
+    fn grip(&self, ms: f32, anchor: [f32; 2]) -> Option<[f32; 2]> {
+        for keys in self.grip.windows(2) {
+            let [(start, a, _), (end, b, ease)] = [keys[0], keys[1]];
+            if ms < end {
+                let t = ease.sample((ms - start) / (end - start));
+                return Some(std::array::from_fn(|i| lerp(a[i], b[i], t) - anchor[i]));
+            }
+        }
+        None
+    }
+
     fn pose(&'static self, frame: &Frame<'_>, local: Local<PARTS>, snow: f32) -> Pose {
         let mut pose = self.solve(local, frame.reduced, snow);
         if frame.state == State::Hug && !frame.reduced && frame.local_ms < (RELEASE as f64) {
-            pose.grip = grip(frame.local_ms as f32, pose.body.rig.anchor);
+            pose.grip = self.grip(frame.local_ms as f32, pose.body.rig.anchor);
             pose.attached = true;
         }
         pose
     }
 }
 
-/// Returns None when this facing or clip hasn't been drawn.
 pub fn sample(frame: &Frame<'_>, snow: f32) -> Option<Pose> {
     let frame = playback(frame);
-    let art = set(frame.facing)?;
+    let art = set(frame.facing);
     Some(art.pose(&frame, art.local(&frame)?, snow))
 }
 
@@ -312,7 +331,7 @@ pub struct Player {
 impl Player {
     pub fn sample(&mut self, frame: &Frame<'_>, snow: f32) -> Option<Pose> {
         let frame = playback(frame);
-        let art = set(frame.facing)?;
+        let art = set(frame.facing);
         let sample_local = |f: &Frame<'_>| {
             let mut local = art.local(f)?;
             for &i in SNOW {
@@ -332,15 +351,11 @@ impl Player {
         }
         if let Some(mut held) = self.source {
             let mode = frame.reduced as usize;
-            let blend = art
-                .animations
-                .iter()
-                .find(|a| a.state == frame.state)
-                .and_then(|clip| match frame.stage {
-                    Stage::Clip => clip.enter_blend[mode],
-                    Stage::Exit => clip.exit_blend[mode],
-                    _ => None,
-                });
+            let blend = art.animation(&frame).and_then(|clip| match frame.stage {
+                Stage::Clip => clip.enter_blend[mode],
+                Stage::Exit => clip.exit_blend[mode],
+                _ => None,
+            });
             if let Some((duration, ease)) =
                 blend.filter(|(duration, _)| (frame.local_ms as f32) < *duration)
             {
@@ -394,11 +409,12 @@ impl Art {
 }
 
 /// Detached powder is independent of the pose after the emission cue.
-pub fn puff(ms: f32, amount: f32) -> impl Iterator<Item = Part> {
+pub fn puff(facing: Facing, ms: f32, amount: f32) -> impl Iterator<Item = Part> {
     let t = ms / 1000.;
-    let anchor = SETS[0].1.bodies[RIG].rig.anchor;
+    let art = set(facing);
+    let anchor = art.bodies[RIG].rig.anchor;
     let opacity = amount * (1. - (ms - FADE[0]) / (FADE[1] - FADE[0])).clamp(0., 1.);
-    FLAKES
+    art.flakes
         .iter()
         .filter(move |_| ms >= 0. && opacity > 0.)
         .map(move |&(tile, [x, y], [vx, vy])| {
@@ -426,7 +442,7 @@ fn breathe(channels: &mut Channels<PARTS>, reduced: bool, ms: f32, weight: f32) 
 
 /// Optional breath on an already scheduled frame. Fade weight to zero before walking.
 pub fn stand(facing: Facing, reduced: bool, ms: f32, weight: f32, snow: f32) -> Option<Pose> {
-    let art = set(facing)?;
+    let art = set(facing);
     let mut channels = art.bodies[RIG].rig.stand();
     breathe(&mut channels, reduced, ms, weight);
     Some(art.solve(

@@ -324,7 +324,6 @@ fn cat_uniforms_match_wgsl_layout() {
         .collect();
     let rust = vec![
         ("anchor", std::mem::offset_of!(Uniforms, anchor)),
-        ("direction", std::mem::offset_of!(Uniforms, direction)),
         ("slot", std::mem::offset_of!(Uniforms, slot)),
         ("from_slot", std::mem::offset_of!(Uniforms, from_slot)),
         ("land_t", std::mem::offset_of!(Uniforms, land_t)),

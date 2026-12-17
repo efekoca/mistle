@@ -22,7 +22,7 @@ verify() {
     [[ $actual == "$2" ]] || { echo "$1 has $actual frames, expected $2" >&2; exit 1; }
     echo "$1"
 }
-for shot in ginger grey black white dock reduced states bat pounce-hug startled; do
+for shot in ginger grey black white dock reduced states states-left bat pounce-hug startled; do
     glass=''
     x=224
     if [[ $shot == dock ]]; then
@@ -31,7 +31,7 @@ for shot in ginger grey black white dock reduced states bat pounce-hug startled;
         x=336
     elif [[ $shot == bat || $shot == pounce-hug || $shot == startled ]]; then
         x=96
-    elif [[ $shot == states ]]; then
+    elif [[ $shot == states* ]]; then
         x=304
     fi
     wide="$out/$shot.mp4"
@@ -47,7 +47,7 @@ for shot in ginger grey black white dock reduced states bat pounce-hug startled;
             -map '[wide]' "${encode[@]}" "$wide" \
             -map '[close]' "${encode[@]}" "$close"
     expected=$(cat "$count")
-    [[ $shot == states || $expected == 480 ]]
+    [[ $shot == states* || $expected == 480 ]]
     verify "$wide" "$expected"
     verify "$close" "$expected"
 done

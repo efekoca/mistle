@@ -1,5 +1,5 @@
 use super::*;
-use effects_core::{CatCoat, Rect, cat::art::ATLAS_SIZE};
+use effects_core::{CatCoat, Rect, cat::art::TEXTURE_SIZE};
 use effects_render::cat::Cat;
 
 fn pixels(coat: CatCoat) -> &'static [u8] {
@@ -39,7 +39,7 @@ impl Scene {
         create: impl FnOnce() -> Cat,
         step: impl FnOnce(&mut Cat),
     ) {
-        let [w, h] = ATLAS_SIZE;
+        let [w, h] = TEXTURE_SIZE;
         let mut resident = self.cat.borrow_mut();
         let r = resident.get_or_insert_with(|| {
             Box::new(Resident {
@@ -176,7 +176,7 @@ impl Scene {
 #[test]
 fn each_cat_coat_fits_one_texture() {
     use objc2_metal::{MTLCopyAllDevices, MTLResource};
-    let [w, h] = ATLAS_SIZE;
+    let [w, h] = TEXTURE_SIZE;
     let coats = [
         CatCoat::Ginger,
         CatCoat::Grey,

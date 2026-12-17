@@ -18,11 +18,11 @@ pub enum Facing {
 }
 
 impl Facing {
-    fn sign(self) -> f64 {
+    pub fn sign(self) -> f64 {
         if self == Self::Left { -1. } else { 1. }
     }
 
-    fn reverse(self) -> Self {
+    pub fn reverse(self) -> Self {
         match self {
             Self::Left => Self::Right,
             Self::Right => Self::Left,
@@ -151,6 +151,7 @@ pub struct Frame<'a> {
     /// Clip, hold or exit time. Walk loops at one cycle.
     pub local_ms: f64,
     pub facing: Facing,
+    pub seated_turn: bool,
     /// Accumulated path length, excluding drag and clip-local root motion.
     pub travel: f64,
     /// Distance from walk[0] within this stride, for Rig::walk.
@@ -336,6 +337,7 @@ impl CatSchedule {
             stage: self.stage,
             local_ms: self.clock.elapsed,
             facing: self.facing,
+            seated_turn: self.state == Turn && self.turn_from == Sit,
             x: self.x + dx,
             travel: self.travel + dx.abs(),
             stride: dx.abs(),

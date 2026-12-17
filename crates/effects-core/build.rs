@@ -1,3 +1,5 @@
+#[path = "build/atlas.rs"]
+mod atlas;
 #[path = "build/clips.rs"]
 mod clips;
 #[path = "build/contract.rs"]
@@ -30,6 +32,28 @@ fn index(names: &[&str], key: &str) -> usize {
         .iter()
         .position(|&n| n == key)
         .unwrap_or_else(|| panic!("undefined {key}"))
+}
+
+// The catch point is given in the first hug pose. Undo its joint rotations
+// before attaching it to the paw so the pounce can pose it exactly once.
+fn unpose(parts: &Value, channels: &Value, child: &str, point: [f32; 2]) -> [f32; 2] {
+    if child == "root" {
+        return point;
+    }
+    let part = &parts[child];
+    let [x, y] = unpose(parts, channels, name(&part["parent"]), point);
+    let [u, v] = array(&part["pivot"]);
+    let (sin, cos) = (-number(&channels[child])).to_radians().sin_cos();
+    [
+        u + cos * (x - u) - sin * (y - v),
+        v + sin * (x - u) + cos * (y - v),
+    ]
+}
+
+fn reach(art: &Value) -> f32 {
+    let [x, _, width, _] = array::<4>(&art["viewBox"]);
+    let anchor = number(&art["anchor"][0]) - x;
+    anchor.max(width - anchor)
 }
 
 struct Tables<'a> {
@@ -130,7 +154,14 @@ impl Tables<'_> {
                 let point = &body["socketPoints"][socket];
                 let rest = if point.is_object() {
                     assert_eq!(point["parent"], child);
-                    array::<2>(&point["point"])
+                    let point = array::<2>(&point["point"]);
+                    if key == "coil" && socket == "chest-grasp" {
+                        let hug = &self.art["states"]["hug"];
+                        assert_eq!(point, array(&hug["ballSocket"]["path"][0]["point"]));
+                        unpose(&parts, &hug["keyframes"][0]["channels"], child, point)
+                    } else {
+                        point
+                    }
                 } else {
                     array(&parts[child]["pivot"])
                 };
@@ -184,6 +215,35 @@ impl Tables<'_> {
         }
         writeln!(out, "], animations:&[").unwrap();
         self.animations(out);
+        let reach = reach(self.art);
+        let puff = &self.art["snow"]["puff"];
+        let flakes: Vec<_> = puff["instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|flake| {
+                (
+                    index(&self.tiles, name(&flake["symbol"])),
+                    array::<2>(&flake["origin"]),
+                    array::<2>(&flake["velocity"]),
+                )
+            })
+            .collect();
+        writeln!(out, "], reach:{reach:?}, flakes:{flakes:?},").unwrap();
+        writeln!(out, "grip:&[").unwrap();
+        for key in self.art["states"]["hug"]["ballSocket"]["path"]
+            .as_array()
+            .unwrap()
+        {
+            writeln!(
+                out,
+                "({:?},{:?},{}),",
+                number(&key["ms"]),
+                array::<2>(&key["point"]),
+                self.ease(&key["easing"])
+            )
+            .unwrap();
+        }
         writeln!(out, "] }}),").unwrap();
     }
 }
@@ -192,6 +252,7 @@ fn main() {
     const FILE: &str = "../../assets/art/cat-parts.json";
     println!("cargo::rerun-if-changed={FILE}");
     let art: Value = serde_json::from_str(&fs::read_to_string(FILE).unwrap()).unwrap();
+    let left = contract::left(&art);
     let mut out = String::new();
     let atlas = &art["atlas"];
     let tiles = names(&atlas["tileOrder"]);
@@ -199,10 +260,8 @@ fn main() {
         .iter()
         .map(|id| array::<4>(&atlas["boxes"][id]))
         .collect();
-    // The swept bounds include a full jump. A stationary cat needs only its nominal frame.
-    let [_, _, width, _] = array::<4>(&art["viewBox"]);
-    let anchor = number(&art["anchor"][0]);
-    let reach = anchor.max(width - anchor);
+    // An edge turn needs the nominal frame on both sides of the swap.
+    let reach = reach(&art).max(reach(&left));
     writeln!(out, "pub const REACH:f64={reach:?};").unwrap();
     let size = &atlas["sizePx"];
     let parts = names(&art["paintOrder"]);
@@ -222,6 +281,7 @@ fn main() {
     faces.dedup();
     writeln!(out, "pub const ATLAS_SIZE:[usize;2]={size};").unwrap();
     writeln!(out, "pub const TILES:&[[f32;4]]=&{boxes:?};").unwrap();
+    atlas::layout(&mut out, &boxes);
     writeln!(out, "pub const PARTS:usize={};", parts.len()).unwrap();
     writeln!(out, "const NAMES:[&str;PARTS]={parts:?};").unwrap();
     writeln!(out, "const FACES:&[&str]=&{faces:?};").unwrap();
@@ -255,21 +315,14 @@ fn main() {
         .map(|b| (number(&b["periodMs"]), number(&b["amplitudeDeg"])));
     writeln!(out, "const BREATH_CYCLE:[(f32,f32);2]={cycle:?};").unwrap();
     let puff = &art["snow"]["puff"];
-    let flakes: Vec<_> = puff["instances"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|flake| {
-            (
-                index(&tiles, name(&flake["symbol"])),
-                array::<2>(&flake["origin"]),
-                array::<2>(&flake["velocity"]),
-            )
-        })
-        .collect();
     let fade = array::<2>(&puff["fadeMs"]);
     let gravity = number(&puff["gravityY"]);
-    writeln!(out,"const FLAKES:&[(usize,[f32;2],[f32;2])]=&{flakes:?}; const FADE:[f32;2]={fade:?}; const GRAVITY:f32={gravity:?};").unwrap();
+    writeln!(
+        out,
+        "const FLAKE_COUNT:usize={}; const FADE:[f32;2]={fade:?}; const GRAVITY:f32={gravity:?};",
+        puff["instances"].as_array().unwrap().len()
+    )
+    .unwrap();
     clips::timing(&art, &mut out);
     let sets = Tables {
         art: &art,
@@ -278,21 +331,6 @@ fn main() {
         bodies,
         faces,
     };
-    writeln!(out, "const GRIP:&[(f32,[f32;2],Ease)]=&[").unwrap();
-    for key in art["states"]["hug"]["ballSocket"]["path"]
-        .as_array()
-        .unwrap()
-    {
-        writeln!(
-            out,
-            "({:?},{:?},{}),",
-            number(&key["ms"]),
-            array::<2>(&key["point"]),
-            sets.ease(&key["easing"])
-        )
-        .unwrap();
-    }
-    writeln!(out, "];").unwrap();
     writeln!(
         out,
         "const START_EASE:Ease={};",
@@ -300,15 +338,9 @@ fn main() {
     )
     .unwrap();
     assert_eq!(art["stop"]["progressEasing"], "ease-out-cubic");
-    writeln!(out, "static SETS:&[(Facing,Art)]=&[").unwrap();
+    writeln!(out, "static SETS:&[(Facing,Art);2]=&[").unwrap();
     sets.generate(&mut out, "Right");
-    if let Some(other) = contract::left(&art) {
-        Tables {
-            art: &other,
-            ..sets
-        }
-        .generate(&mut out, "Left");
-    }
+    Tables { art: &left, ..sets }.generate(&mut out, "Left");
     writeln!(out, "];").unwrap();
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(dir.join("cat.rs"), out).unwrap();

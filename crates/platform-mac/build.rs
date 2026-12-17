@@ -31,7 +31,8 @@ fn main() {
     let cat = "../../scripts/cat-pixels.swift";
     println!("cargo::rerun-if-changed={cat}");
     println!("cargo::rerun-if-changed=../../assets/art/cat-parts.json");
-    for coat in ["ginger", "grey", "black", "white"] {
+    let coats = ["ginger", "grey", "black", "white"];
+    for coat in coats {
         println!("cargo::rerun-if-changed=../../assets/art/Cat-{coat}.png");
     }
     let status = Command::new("swift")
@@ -40,6 +41,12 @@ fn main() {
         .status()
         .expect("run cat atlas pixel converter");
     assert!(status.success(), "cat pixel conversion failed");
+
+    for coat in coats {
+        let file = out.join(format!("cat-{coat}.bgra"));
+        let sheet = fs::read(&file).expect("read cat sheet");
+        fs::write(file, effects_render::cat::atlas::pack(&sheet)).expect("pack cat texture");
+    }
 
     let fir = "../../scripts/star-fir.swift";
     println!("cargo::rerun-if-changed={fir}");

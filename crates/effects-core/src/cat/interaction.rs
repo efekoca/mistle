@@ -18,9 +18,9 @@ impl CatSchedule {
             && (self.stage == Stage::Hold
                 || self.clock.duration == art::CROUCH_HOLD[self.reduced as usize])
         {
-            // The roll-in socket starts 21 pt ahead of the landing anchor.
-            self.timing.jump_distance =
-                ((x - self.x) * self.facing.sign() - 21.).clamp(0., self.timing.max_jump);
+            self.timing.jump_distance = ((x - self.x - art::grasp_offset(self.facing))
+                * self.facing.sign())
+            .clamp(0., self.timing.max_jump);
         }
     }
 

@@ -745,3 +745,44 @@ fn cancelled_wiggle_plays_its_exit_and_does_not_jump() {
         }]
     );
 }
+
+#[test]
+fn a_turn_swaps_once_and_keeps_its_posture_when_the_target_leaves() {
+    for input in [IDLE, REDUCED] {
+        let (swap, end) = if input.reduced {
+            (220, 440)
+        } else {
+            (150, 320)
+        };
+        for (rest, next) in [(Sit, Sit), (Stand, Start)] {
+            for facing in [Facing::Right, Facing::Left] {
+                let mut c = cat();
+                c.update(0, input, &[]);
+                c.state = rest;
+                c.facing = facing;
+                let behind = Event::BallNear(ball(500. - facing.sign() * 70.));
+                let f = c.update(0, input, &[behind]);
+                assert_eq!((f.state, f.seated_turn), (Turn, rest == Sit));
+                let f = c.update(swap - 1, input, &[Event::BallGone(7)]);
+                assert_eq!((f.facing, f.seated_turn), (facing, rest == Sit));
+                assert!(f.events.is_empty());
+                let f = c.update(swap, input, &[]);
+                assert_eq!((f.facing, f.seated_turn), (facing.reverse(), rest == Sit));
+                assert_eq!(
+                    f.events,
+                    [OneShot {
+                        at_ms: swap,
+                        cue: Cue::SwapFacing,
+                        ball: None
+                    }]
+                );
+                let f = c.update(end, input, &[]);
+                assert_eq!(
+                    (f.state, f.facing, f.seated_turn),
+                    (next, facing.reverse(), false)
+                );
+                assert!(f.events.is_empty());
+            }
+        }
+    }
+}

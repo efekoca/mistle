@@ -18,6 +18,7 @@ fn frame(state: State, facing: Facing, reduced: bool) -> Frame<'static> {
         stage: Stage::Clip,
         local_ms: 0.,
         facing,
+        seated_turn: false,
         travel: 0.,
         stride: 0.,
         root_scale: 1.,
@@ -44,10 +45,10 @@ fn close(a: f32, b: f32) {
 }
 
 fn source(facing: Facing) -> &'static Value {
-    static LEFT: LazyLock<Option<Value>> = LazyLock::new(|| contract::left(&ART));
+    static LEFT: LazyLock<Value> = LazyLock::new(|| contract::left(&ART));
     match facing {
         Facing::Right => &ART,
-        Facing::Left => LEFT.as_ref().unwrap(),
+        Facing::Left => &LEFT,
     }
 }
 
@@ -97,6 +98,12 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
     assert!(ART.get("faceSources").is_none());
     let atlas = &ART["atlas"];
     assert_eq!(atlas["format"], "BGRA8");
+    assert_eq!(
+        source(Facing::Left)["verification"]["stage2b"]["variant"],
+        "A"
+    );
+    assert_eq!(TILES.len(), 158);
+    assert_eq!(ATLAS_SIZE, [606, 825]);
     assert_eq!(atlas["scale"], 3);
     assert_eq!(atlas["tileCount"], TILES.len());
     assert_eq!(atlas["bytesPerCoat"], ATLAS_SIZE[0] * ATLAS_SIZE[1] * 4);
@@ -104,6 +111,8 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
     let mut used = HashSet::new();
     for (facing, art) in SETS {
         let data = source(*facing);
+        assert!(data.get("faceSources").is_none());
+        used.extend(art.flakes.iter().map(|f| f.0));
         for field in ["stand", "sit", "snowStand", "snowSit"] {
             if let Some(id) = data["assembly"][field].as_str() {
                 symbol(id, &ART["viewBox"]);
@@ -172,7 +181,6 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
             }
         }
     }
-    used.extend(FLAKES.iter().map(|f| f.0));
     assert_eq!(used.len(), TILES.len());
 }
 
@@ -180,10 +188,9 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
 fn facings_share_channels_and_each_body_solves_before_painting() {
     assert_eq!(ART["direction"], "right");
     assert_eq!(ART["mirror"], false);
-    assert_eq!(
-        set(Facing::Left).is_some(),
-        ART["facings"].get("left").is_some()
-    );
+    assert_eq!(source(Facing::Left)["direction"], "left");
+    assert_eq!(SETS[0].0, Facing::Right);
+    assert_eq!(SETS[1].0, Facing::Left);
     let all: HashSet<_> = NAMES.into_iter().collect();
     assert_eq!(all.len(), PARTS);
     for &(facing, ref art) in SETS {
@@ -259,29 +266,29 @@ fn facings_share_channels_and_each_body_solves_before_painting() {
     }
 }
 
-fn state(name: &str) -> &Value {
+fn state<'a>(art: &'a Value, name: &str) -> &'a Value {
     match name {
-        "start" | "stop" | "walk" | "walk[0]" => &ART[name.trim_end_matches("[0]")],
-        _ => &ART["states"][name],
+        "start" | "stop" | "walk" | "walk[0]" => &art[name.trim_end_matches("[0]")],
+        _ => &art["states"][name],
     }
 }
 
-fn check_keys(clip: &Value, initial: &str) {
+fn check_keys(art: &Value, clip: &Value, initial: &str) {
     for mode in [clip, &clip["reduceMotion"]] {
         for field in ["keyframes", "entryKeyframes", "exitKeyframes"] {
             let mut body = initial;
             for key in mode[field].as_array().into_iter().flatten() {
                 let easing = key["easing"].as_str().unwrap();
-                assert!(ART["easings"][easing].is_object());
+                assert!(art["easings"][easing].is_object());
                 if let Some(b) = key["bodyTile"].as_str() {
                     body = b;
                 }
-                let tile = &ART["bodyTiles"][body];
+                let tile = &art["bodyTiles"][body];
                 assert!(tile.is_object(), "{body}");
                 if let Some(face) = key["face"].as_str() {
                     let states = tile["parts"]["face"]
                         .get("states")
-                        .unwrap_or(&ART["parts"]["face"]["states"]);
+                        .unwrap_or(&art["parts"]["face"]["states"]);
                     assert!(states[face].is_string(), "{body} {face}");
                 }
                 if let Some(facing) = key["facing"].as_str() {
@@ -299,7 +306,7 @@ fn check_keys(clip: &Value, initial: &str) {
                     .flatten()
                     .map(|(k, _)| k)
                 {
-                    assert!(ART["parts"][part].is_object(), "{part}");
+                    assert!(art["parts"][part].is_object(), "{part}");
                 }
             }
         }
@@ -308,10 +315,18 @@ fn check_keys(clip: &Value, initial: &str) {
 
 #[test]
 fn states_beats_and_schedule_match_both_motion_modes() {
+    for &(facing, _) in SETS {
+        let art = source(facing);
+        check_schedule(art);
+        check_keys(art, &art["states"]["turn"]["seated"], "seated");
+    }
+}
+
+fn check_schedule(art: &Value) {
     let timing = CatTiming::default();
-    assert_eq!(timing.beat_gap, ART["idleSchedule"]["minGapBetweenBeatsMs"]);
+    assert_eq!(timing.beat_gap, art["idleSchedule"]["minGapBetweenBeatsMs"]);
     assert_eq!(timing.cycle_distance, CYCLE);
-    let mut clips: Vec<_> = ART["states"]
+    let mut clips: Vec<_> = art["states"]
         .as_object()
         .unwrap()
         .keys()
@@ -319,19 +334,19 @@ fn states_beats_and_schedule_match_both_motion_modes() {
         .collect();
     clips.extend(["walk", "start", "stop"]);
     for name in clips {
-        let data = state(name);
+        let data = state(art, name);
         if let Some(body) = data["bodyTile"].as_str() {
-            let tile = &ART["bodyTiles"][body];
+            let tile = &art["bodyTiles"][body];
             assert!(tile.is_object());
             if let Some(face) = data["face"].as_str() {
                 let states = tile["parts"]["face"]
                     .get("states")
-                    .unwrap_or(&ART["parts"]["face"]["states"]);
+                    .unwrap_or(&art["parts"]["face"]["states"]);
                 assert!(states[face].is_string());
             }
         }
         for from in names(&data["from"]).chain(data["to"].as_str()) {
-            assert!(from == "turn" || state(from).is_object(), "{from}");
+            assert!(state(art, from).is_object(), "{from}");
         }
         let timing = timing
             .clips
@@ -350,7 +365,7 @@ fn states_beats_and_schedule_match_both_motion_modes() {
             for event in values["events"].as_array().into_iter().flatten() {
                 if let Some(socket) = event["socket"].as_str() {
                     assert!(
-                        ART["bodyTiles"]
+                        art["bodyTiles"]
                             .as_object()
                             .unwrap()
                             .values()
@@ -358,15 +373,15 @@ fn states_beats_and_schedule_match_both_motion_modes() {
                     );
                 }
                 if let Some(tile) = event["tile"].as_str() {
-                    assert!(ART["bodyTiles"][tile].is_object());
+                    assert!(art["bodyTiles"][tile].is_object());
                 }
             }
         }
         if let Some(body) = data["bodyTile"].as_str() {
-            check_keys(data, body);
+            check_keys(art, data, body);
             for (beat, sub) in data["subBeats"].as_object().into_iter().flatten() {
-                check_keys(sub, body);
-                let schedule = &ART["idleSchedule"]["beats"][beat];
+                check_keys(art, sub, body);
+                let schedule = &art["idleSchedule"]["beats"][beat];
                 if beat == "tail-tip" {
                     assert!(schedule.is_null());
                     continue;
@@ -379,7 +394,7 @@ fn states_beats_and_schedule_match_both_motion_modes() {
             }
         }
     }
-    let beats = &ART["idleSchedule"]["beats"];
+    let beats = &art["idleSchedule"]["beats"];
     for (key, b) in beats.as_object().unwrap() {
         let t = timing
             .beats
@@ -392,10 +407,10 @@ fn states_beats_and_schedule_match_both_motion_modes() {
             t.duration[1]
         );
         for name in names(&b["states"]).chain(names(&b["workingStates"])) {
-            assert!(state(name).is_object());
+            assert!(state(art, name).is_object());
         }
     }
-    for pair in ART["idleSchedule"]["neverOverlap"].as_array().unwrap() {
+    for pair in art["idleSchedule"]["neverOverlap"].as_array().unwrap() {
         for id in names(pair) {
             assert!(beats[id].is_object());
         }
@@ -404,57 +419,62 @@ fn states_beats_and_schedule_match_both_motion_modes() {
 
 #[test]
 fn seated_beats_swap_only_the_face_and_respect_reduced_keys() {
-    for reduced in [false, true] {
-        let mut f = frame(State::Sit, Facing::Right, reduced);
-        f.stage = Stage::Hold;
-        let mut sitting = sample(&f, 0.5).unwrap();
-        assert_eq!(
-            sitting.parts().len(),
-            names(&ART["bodyTiles"]["seated"]["paintOrder"]).count()
-        );
-        assert_eq!(sitting.sockets("bail").next(), Some([6., -19.]));
-        assert_eq!(sitting.sockets("hip").count(), 1);
-        assert_eq!(sitting.part("snow").unwrap().opacity, 0.5);
-        assert!(sitting.set_opacity("snow", 0.));
-        assert_eq!(sitting.part("snow-back").unwrap().opacity, 0.5);
-        let face = sitting.part("face").unwrap().tile;
-        assert!(sitting.set_face("blink"));
-        let blink = sitting.part("face").unwrap().tile;
-        assert_ne!(blink, face);
-        let end = if reduced { 180. } else { 150. };
-        for (time, tile) in [(0., blink), (end - 0.01, blink), (end, face)] {
-            f.beat = Some((Beat::Blink, time));
-            let pose = sample(&f, 0.).unwrap();
-            assert_eq!(pose.part("face").unwrap().tile, tile);
+    for &(facing, _) in SETS {
+        for reduced in [false, true] {
+            let mut f = frame(State::Sit, facing, reduced);
+            f.stage = Stage::Hold;
+            let mut sitting = sample(&f, 0.5).unwrap();
             assert_eq!(
-                pose.part("head").unwrap().origin,
-                sitting.part("head").unwrap().origin
+                sitting.parts().len(),
+                names(&ART["bodyTiles"]["seated"]["paintOrder"]).count()
+            );
+            let sign = facing.sign() as f32;
+            let [x, y] = sitting.sockets("bail").next().unwrap();
+            close(x, 6. * sign);
+            close(y, -19.);
+            assert_eq!(sitting.sockets("hip").count(), 1);
+            assert_eq!(sitting.part("snow").unwrap().opacity, 0.5);
+            assert!(sitting.set_opacity("snow", 0.));
+            assert_eq!(sitting.part("snow-back").unwrap().opacity, 0.5);
+            let face = sitting.part("face").unwrap().tile;
+            assert!(sitting.set_face("blink"));
+            let blink = sitting.part("face").unwrap().tile;
+            assert_ne!(blink, face);
+            let end = if reduced { 180. } else { 150. };
+            for (time, tile) in [(0., blink), (end - 0.01, blink), (end, face)] {
+                f.beat = Some((Beat::Blink, time));
+                let pose = sample(&f, 0.).unwrap();
+                assert_eq!(pose.part("face").unwrap().tile, tile);
+                assert_eq!(
+                    pose.part("head").unwrap().origin,
+                    sitting.part("head").unwrap().origin
+                );
+            }
+            let local = |beat, time| {
+                let mut f = f;
+                f.beat = Some((beat, time));
+                set(f.facing).local(&f).unwrap().channels
+            };
+            let ear = NAMES.iter().position(|&s| s == "ear-near").unwrap();
+            let twitch = local(Beat::EarTwitch, if reduced { 155. } else { 75. });
+            assert_eq!(sign * twitch.angles[ear], if reduced { -7. } else { -13. });
+            let tail = local(Beat::TailSwish, if reduced { 1170. } else { 780. });
+            let first = NAMES.iter().position(|&s| s == "tail-1").unwrap();
+            assert_eq!(sign * tail.angles[first], if reduced { 4. } else { 8. });
+            let sigh = local(Beat::SitSigh, if reduced { 2025. } else { 1350. });
+            assert_eq!(sign * sigh.angles[BREATH], if reduced { -1. } else { -2. });
+            assert_eq!(sigh.root[1], if reduced { 0. } else { -0.4 });
+            assert_eq!(
+                sign * local(Beat::SlowBlink, 0.).angles[ear],
+                if reduced { 0. } else { -4. }
             );
         }
-        let local = |beat, time| {
-            let mut f = f;
-            f.beat = Some((beat, time));
-            set(f.facing).unwrap().local(&f).unwrap().channels
-        };
-        let ear = NAMES.iter().position(|&s| s == "ear-near").unwrap();
-        let twitch = local(Beat::EarTwitch, if reduced { 155. } else { 75. });
-        assert_eq!(twitch.angles[ear], if reduced { -7. } else { -13. });
-        let tail = local(Beat::TailSwish, if reduced { 1170. } else { 780. });
-        let first = NAMES.iter().position(|&s| s == "tail-1").unwrap();
-        assert_eq!(tail.angles[first], if reduced { 4. } else { 8. });
-        let sigh = local(Beat::SitSigh, if reduced { 2025. } else { 1350. });
-        assert_eq!(sigh.angles[BREATH], if reduced { -1. } else { -2. });
-        assert_eq!(sigh.root[1], if reduced { 0. } else { -0.4 });
-        assert_eq!(
-            local(Beat::SlowBlink, 0.).angles[ear],
-            if reduced { 0. } else { -4. }
-        );
     }
 }
 
 #[test]
 fn sparse_keys_hold_and_swap_body_face_and_sockets_together() {
-    let art = set(Facing::Right).unwrap();
+    let art = set(Facing::Right);
     let seated = art
         .local(&frame(State::Sit, Facing::Right, false))
         .unwrap()
@@ -522,121 +542,123 @@ fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
 
 #[test]
 fn all_clips_keep_registered_heads_roots_and_joints_connected() {
-    let art = set(Facing::Right).unwrap();
-    let timing = CatTiming::default();
-    let mut swaps = 0;
-    let mut worst = 0f32;
-    for clip in &timing.clips {
-        for reduced in [false, true] {
-            let mode = reduced as usize;
-            let mut f = frame(clip.state, Facing::Right, reduced);
-            if clip.state == State::Turn {
-                assert!(sample(&f, 1.).is_none());
-                continue;
-            }
-            for (stage, duration) in [
-                (Stage::Clip, clip.duration[mode]),
-                (Stage::Exit, clip.exit[mode]),
-                (Stage::Hold, timing.pet_sway * 2),
-            ] {
-                if stage == Stage::Exit && duration == 0
-                    || stage == Stage::Hold && clip.state != State::Petted
-                {
+    for &(facing, ref art) in SETS {
+        let timing = CatTiming::default();
+        let mut swaps = 0;
+        let mut worst = 0f32;
+        for clip in &timing.clips {
+            for reduced in [false, true] {
+                let mode = reduced as usize;
+                let mut f = frame(clip.state, facing, reduced);
+                if clip.state == State::Turn {
                     continue;
                 }
-                f.stage = stage;
-                for ms in (0..duration).step_by(8).chain([duration]) {
-                    f.local_ms = ms as f64;
-                    if clip.state == State::Walk {
-                        f.stride = f.local_ms * CYCLE / duration as f64;
-                    }
-                    let pose = sample(&f, 1.).unwrap();
-                    for part in pose.parts() {
-                        assert!(part.tile < TILES.len());
-                        assert!(
-                            part.origin
-                                .into_iter()
-                                .chain(part.rotation)
-                                .chain([part.opacity])
-                                .all(f32::is_finite)
-                        );
-                    }
-                    walk::check_joints(&pose, reduced);
-                    for socket in ["carry", "bat", "chest-grasp"] {
-                        assert!(
-                            pose.sockets(socket)
-                                .next()
-                                .unwrap()
-                                .into_iter()
-                                .all(f32::is_finite)
-                        );
-                    }
-                }
-                let Some(anim) = art.animations.iter().find(|a| a.state == clip.state) else {
-                    continue;
-                };
-                let keys = match stage {
-                    Stage::Clip => anim.entry[mode],
-                    Stage::Exit => anim.exit[mode],
-                    _ => continue,
-                };
-                for pair in keys.windows(2) {
-                    let [a, b] = [0, 1].map(|i| Frame {
-                        local_ms: f64::from(pair[i].ms),
-                        ..f
-                    });
-                    let [u, v] = [a, b].map(|f| art.local(&f).unwrap());
-                    if u.body == v.body {
+                for (stage, duration) in [
+                    (Stage::Clip, clip.duration[mode]),
+                    (Stage::Exit, clip.exit[mode]),
+                    (Stage::Hold, timing.pet_sway * 2),
+                ] {
+                    if stage == Stage::Exit && duration == 0
+                        || stage == Stage::Hold && clip.state != State::Petted
+                    {
                         continue;
                     }
-                    swaps += 1;
-                    let head = distance(
-                        centre(&sample(&a, 0.).unwrap()),
-                        centre(&sample(&b, 0.).unwrap()),
-                    );
-                    worst = worst.max(head);
-                    assert!(distance(u.channels.root, v.channels.root) <= 1.);
-                    assert!(
-                        head <= 1.,
-                        "{:?} {:?} {} {reduced} {head}",
-                        f.state,
-                        stage,
-                        b.local_ms
-                    );
+                    f.stage = stage;
+                    for ms in (0..duration).step_by(8).chain([duration]) {
+                        f.local_ms = ms as f64;
+                        if clip.state == State::Walk {
+                            f.stride = f.local_ms * CYCLE / duration as f64;
+                        }
+                        let pose = sample(&f, 1.).unwrap();
+                        for part in pose.parts() {
+                            assert!(part.tile < TILES.len());
+                            assert!(
+                                part.origin
+                                    .into_iter()
+                                    .chain(part.rotation)
+                                    .chain([part.opacity])
+                                    .all(f32::is_finite)
+                            );
+                        }
+                        walk::check_joints(&pose, reduced);
+                        for socket in ["carry", "bat", "chest-grasp"] {
+                            assert!(
+                                pose.sockets(socket)
+                                    .next()
+                                    .unwrap()
+                                    .into_iter()
+                                    .all(f32::is_finite)
+                            );
+                        }
+                    }
+                    let Some(anim) = art.animations.iter().find(|a| a.state == clip.state) else {
+                        continue;
+                    };
+                    let keys = match stage {
+                        Stage::Clip => anim.entry[mode],
+                        Stage::Exit => anim.exit[mode],
+                        _ => continue,
+                    };
+                    for pair in keys.windows(2) {
+                        let [a, b] = [0, 1].map(|i| Frame {
+                            local_ms: f64::from(pair[i].ms),
+                            ..f
+                        });
+                        let [u, v] = [a, b].map(|f| art.local(&f).unwrap());
+                        if u.body == v.body {
+                            continue;
+                        }
+                        swaps += 1;
+                        let head = distance(
+                            centre(&sample(&a, 0.).unwrap()),
+                            centre(&sample(&b, 0.).unwrap()),
+                        );
+                        worst = worst.max(head);
+                        assert!(distance(u.channels.root, v.channels.root) <= 1.);
+                        assert!(
+                            head <= 1.,
+                            "{:?} {:?} {} {reduced} {head}",
+                            f.state,
+                            stage,
+                            b.local_ms
+                        );
+                    }
                 }
             }
         }
+        let geometry = &ART["verification"]["stage2a"]["geometry"];
+        assert_eq!(geometry["layoutSwitches"], swaps);
+        if facing == Facing::Right {
+            close(worst, number(&geometry["maxHeadCentreStepPt"]));
+        }
     }
-    let geometry = &ART["verification"]["stage2a"]["geometry"];
-    assert_eq!(geometry["layoutSwitches"], swaps);
-    close(worst, number(&geometry["maxHeadCentreStepPt"]));
 }
 
 #[test]
 fn references_resolve_before_the_world_handoff() {
-    let art = set(Facing::Right).unwrap();
-    for reduced in [false, true] {
-        for (state, source, ms) in [
-            (State::Pounce, State::Crouch, 980.),
-            (State::Hug, State::Pounce, 480.),
-        ] {
-            let mut f = frame(
-                if reduced { State::Crouch } else { source },
-                Facing::Right,
-                reduced,
-            );
-            f.local_ms = if reduced { 650. } else { ms };
-            let expected = art.local(&f).unwrap();
-            let anim = art.animations.iter().find(|a| a.state == state).unwrap();
-            let mut base = art
-                .local(&frame(State::Sit, Facing::Right, reduced))
-                .unwrap();
-            base.apply(anim.base[reduced as usize], 0.);
-            assert_eq!(base.body, expected.body);
-            assert_eq!(base.face, expected.face);
-            assert_eq!(base.channels.root, expected.channels.root);
-            for &(i, _) in art.bodies[base.body].paint {
-                assert_eq!(base.channels.angles[i], expected.channels.angles[i]);
+    for &(facing, _) in SETS {
+        let art = set(facing);
+        for reduced in [false, true] {
+            for (state, source, ms) in [
+                (State::Pounce, State::Crouch, 980.),
+                (State::Hug, State::Pounce, 480.),
+            ] {
+                let mut f = frame(
+                    if reduced { State::Crouch } else { source },
+                    facing,
+                    reduced,
+                );
+                f.local_ms = if reduced { 650. } else { ms };
+                let expected = art.local(&f).unwrap();
+                let anim = art.animations.iter().find(|a| a.state == state).unwrap();
+                let mut base = art.local(&frame(State::Sit, facing, reduced)).unwrap();
+                base.apply(anim.base[reduced as usize], 0.);
+                assert_eq!(base.body, expected.body);
+                assert_eq!(base.face, expected.face);
+                assert_eq!(base.channels.root, expected.channels.root);
+                for &(i, _) in art.bodies[base.body].paint {
+                    assert_eq!(base.channels.angles[i], expected.channels.angles[i]);
+                }
             }
         }
     }
@@ -644,35 +666,49 @@ fn references_resolve_before_the_world_handoff() {
 
 #[test]
 fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
-    let mut f = frame(State::Hug, Facing::Right, false);
-    for (ms, expected) in [
-        (0., [21., -8.]),
-        (150., [9., -17.]),
-        (240., [-7.4, -22.211304]),
-    ] {
-        f.local_ms = ms;
-        let pose = sample(&f, 0.).unwrap();
-        let (ball, before) = pose.ball().unwrap();
-        assert!(distance(ball, expected) < 0.00005, "{ms}: {ball:?}");
-        assert_eq!(
-            NAMES[pose.body.paint[before].0],
-            if ms < 240. {
-                "fore-near-upper"
-            } else {
-                "fore-far-paw"
-            }
-        );
+    for &(facing, _) in SETS {
+        let mut f = frame(State::Hug, facing, false);
+        let sign = facing.sign() as f32;
+        for (ms, dx) in [(420., 27.), (480., 28.)] {
+            let mut pounce = frame(State::Pounce, facing, false);
+            pounce.local_ms = ms;
+            let pose = sample(&pounce, 0.).unwrap();
+            let [x, y] = pose.sockets("chest-grasp").next().unwrap();
+            close(x, sign * (dx + 21.));
+            close(y, -8.);
+        }
+        for (ms, expected) in [
+            (0., [21., -8.]),
+            (150., [9., -17.]),
+            (240., [-7.4, -22.211304]),
+        ] {
+            f.local_ms = ms;
+            let pose = sample(&f, 0.).unwrap();
+            let (ball, before) = pose.ball().unwrap();
+            assert!(
+                distance(ball, [sign * expected[0], expected[1]]) < 0.00005,
+                "{ms}: {ball:?}"
+            );
+            assert_eq!(
+                NAMES[pose.body.paint[before].0],
+                if ms < 240. {
+                    "fore-near-upper"
+                } else {
+                    "fore-far-paw"
+                }
+            );
+        }
+        for ms in (240..RELEASE).step_by(8) {
+            f.local_ms = ms as f64;
+            let pose = sample(&f, 0.).unwrap();
+            assert_eq!(
+                pose.ball().unwrap().0,
+                pose.point("chest", [48. - 5. * sign, 29.5]).unwrap()
+            );
+        }
+        f.local_ms = RELEASE as f64;
+        assert!(sample(&f, 0.).unwrap().ball().is_none());
     }
-    for ms in (240..RELEASE).step_by(8) {
-        f.local_ms = ms as f64;
-        let pose = sample(&f, 0.).unwrap();
-        assert_eq!(
-            pose.ball().unwrap().0,
-            pose.point("chest", [43., 29.5]).unwrap()
-        );
-    }
-    f.local_ms = RELEASE as f64;
-    assert!(sample(&f, 0.).unwrap().ball().is_none());
 }
 
 #[test]
@@ -736,37 +772,148 @@ fn interruptions_keep_the_presented_pose_including_snow_and_scoped_motion() {
 
 #[test]
 fn shake_after_recoil_starts_on_the_new_anchor_and_clears_only_existing_snow() {
-    let mut player = Player::default();
-    let mut f = frame(State::Startled, Facing::Right, false);
-    f.local_ms = 920.;
-    let before = centre(&player.sample(&f, 0.6).unwrap());
-    f = frame(State::Shake, Facing::Right, false);
-    let after = centre(&player.sample(&f, 0.6).unwrap());
-    close(before[0], after[0] + STARTLE_DX as f32);
-    close(before[1], after[1]);
-    assert_eq!(puff(-1., 1.).count(), 0);
-    assert_eq!(puff(0., 1.).count(), FLAKES.len());
-    assert_eq!(puff(FADE[1], 1.).count(), 0);
-    f.state = State::Sit;
-    f.stage = Stage::ClearSnow;
-    for (ms, alpha) in [(0., 0.6), (300., 0.3), (600., 0.)] {
-        f.local_ms = ms;
-        let pose = sample(&f, 0.6).unwrap();
-        close(pose.part("snow").unwrap().opacity, alpha);
+    for &(facing, _) in SETS {
+        let mut player = Player::default();
+        let mut f = frame(State::Startled, facing, false);
+        f.local_ms = 920.;
+        let before = centre(&player.sample(&f, 0.6).unwrap());
+        f = frame(State::Shake, facing, false);
+        let after = centre(&player.sample(&f, 0.6).unwrap());
+        close(before[0], after[0] + (facing.sign() * STARTLE_DX) as f32);
+        close(before[1], after[1]);
+        assert_eq!(puff(f.facing, -1., 1.).count(), 0);
+        assert_eq!(puff(f.facing, 0., 1.).count(), FLAKE_COUNT);
+        let flake = puff(facing, 100., 1.).next().unwrap();
+        close(
+            flake.origin[0] + TILES[flake.tile][2] / 2.,
+            -18.04 * facing.sign() as f32,
+        );
+        assert_eq!(puff(f.facing, FADE[1], 1.).count(), 0);
+        f.state = State::Sit;
+        f.stage = Stage::ClearSnow;
+        for (ms, alpha) in [(0., 0.6), (300., 0.3), (600., 0.)] {
+            f.local_ms = ms;
+            let pose = sample(&f, 0.6).unwrap();
+            close(pose.part("snow").unwrap().opacity, alpha);
+        }
     }
 }
 
 #[test]
 fn face_crops_move_in_the_head_frame_without_drift() {
-    let mut f = frame(State::Petted, Facing::Right, false);
-    f.local_ms = 380.;
-    let mut pose = sample(&f, 0.).unwrap();
-    let happy = *pose.part("face").unwrap();
-    let [c, s] = happy.rotation;
-    assert!(pose.set_face("blink"));
-    let blink = pose.part("face").unwrap();
-    close(blink.origin[0], happy.origin[0] - s);
-    close(blink.origin[1], happy.origin[1] + c);
-    assert!(pose.set_face("happy"));
-    assert_eq!(pose.part("face").unwrap().origin, happy.origin);
+    for &(facing, _) in SETS {
+        let mut f = frame(State::Petted, facing, false);
+        f.local_ms = 380.;
+        let mut pose = sample(&f, 0.).unwrap();
+        let happy = *pose.part("face").unwrap();
+        let [c, s] = happy.rotation;
+        assert!(pose.set_face("blink"));
+        let blink = pose.part("face").unwrap();
+        close(blink.origin[0], happy.origin[0] - s);
+        close(blink.origin[1], happy.origin[1] + c);
+        assert!(pose.set_face("happy"));
+        assert_eq!(pose.part("face").unwrap().origin, happy.origin);
+    }
+}
+
+fn same_drawing(a: &Pose, b: &Pose) {
+    assert_eq!(a.parts().len(), b.parts().len());
+    for (u, v) in a.parts().iter().zip(b.parts()) {
+        assert_eq!(u.tile, v.tile);
+        close(u.opacity, v.opacity);
+        for i in 0..2 {
+            close(u.origin[i], v.origin[i]);
+            close(u.rotation[i], v.rotation[i]);
+        }
+    }
+}
+
+#[test]
+fn turns_keep_the_entry_posture_and_join_at_the_same_front_view() {
+    let timing = CatTiming::default();
+    let turn = timing.clip(State::Turn);
+    assert_eq!(turn.duration, [320, 440]);
+    assert_eq!(TURN_SWAP, [150, 220]);
+    for &(from, _) in SETS {
+        let data = &source(from)["states"]["turn"];
+        for (seated, rest, clip) in [
+            (false, State::Stand, data),
+            (true, State::Sit, &data["seated"]),
+        ] {
+            for reduced in [false, true] {
+                let mode = reduced as usize;
+                let keys = if reduced { &clip["reduceMotion"] } else { clip };
+                let swap = TURN_SWAP[mode];
+                assert_eq!(keys["durationMs"], turn.duration[mode]);
+                assert_eq!(keys["swapFacingMs"], swap);
+                assert_eq!(keys["facingEvent"]["ms"], swap);
+                assert_eq!(keys["facingEvent"]["event"], "swap-facing");
+                for key in keys["keyframes"].as_array().unwrap() {
+                    assert_eq!(
+                        key["facing"],
+                        if key["ms"].as_u64().unwrap() < swap {
+                            "old"
+                        } else {
+                            "new"
+                        }
+                    );
+                }
+                let mut f = frame(State::Turn, from, reduced);
+                f.seated_turn = seated;
+                let mut player = Player::default();
+                let mut prev = sample(&frame(rest, from, reduced), 1.).unwrap();
+                let mut worst = 0f32;
+                for ms in 0..=turn.duration[mode] {
+                    f.local_ms = ms as f64;
+                    if ms == swap {
+                        f.facing = from.reverse();
+                    }
+                    let pose = player.sample(&f, 1.).unwrap();
+                    walk::check_joints(&pose, reduced);
+                    if ms == 0 || ms == swap {
+                        same_drawing(&prev, &pose);
+                    }
+                    if reduced {
+                        assert_eq!(set(f.facing).local(&f).unwrap().channels.root[1], 0.);
+                    }
+                    let step = distance(centre(&prev), centre(&pose));
+                    if prev.body.paint != pose.body.paint {
+                        worst = worst.max(step);
+                        assert!(
+                            step <= 1.,
+                            "{from:?}, seated={seated}, reduced={reduced}, ms={ms}, step={step}"
+                        );
+                    }
+                    prev = pose;
+                }
+                println!(
+                    "{from:?} seated={seated} reduced={reduced} max head step on layout change={worst}"
+                );
+                same_drawing(
+                    &prev,
+                    &sample(&frame(rest, from.reverse(), reduced), 1.).unwrap(),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn left_profile_uses_its_own_tiles_and_joint_positions() {
+    let [right, left] = [Facing::Right, Facing::Left]
+        .map(|facing| sample(&frame(State::Stand, facing, false), 0.).unwrap());
+    for name in ["head", "face", "chest"] {
+        let tile = left.part(name).unwrap().tile;
+        assert_ne!(right.part(name).unwrap().tile, tile);
+        assert_eq!(
+            ART["atlas"]["tileOrder"][tile],
+            source(Facing::Left)["parts"][name]["symbol"]
+        );
+    }
+    assert!(centre(&left)[0] < 0. && centre(&right)[0] > 0.);
+    assert!(
+        left.contacts()
+            .zip(right.contacts())
+            .any(|(l, r)| (l[0] + r[0]).abs() > 0.01)
+    );
 }

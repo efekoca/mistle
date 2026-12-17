@@ -44,7 +44,7 @@ impl Bed {
             if load == 0. {
                 continue;
             }
-            let x = u.anchor[0] + u.direction * paw - x0;
+            let x = u.anchor[0] + paw - x0;
             let c = x * inv;
             let mut sum = 0.;
             let mut weight = 0.;
@@ -106,11 +106,7 @@ impl Drawing {
 
     fn world(&self, [x, y]: [f32; 2]) -> [f64; 2] {
         let u = &self.uniforms;
-        [
-            u.anchor[0] + x * u.direction,
-            u.anchor[1] + y - self.contact.lift,
-        ]
-        .map(f64::from)
+        [u.anchor[0] + x, u.anchor[1] + y - self.contact.lift].map(f64::from)
     }
 
     /// The shader lifts the drawing from the live pile; contacts use the last
@@ -240,6 +236,7 @@ impl Play<'_> {
                 cursor.floor() as u64,
                 &signals[..n],
             );
+            let facing = frame.facing;
             let next = frame.next_change_ms;
             let action = frame
                 .events
@@ -256,9 +253,7 @@ impl Play<'_> {
             {
                 let radius = cat.schedule.timing().grasp_radius;
                 match event.cue {
-                    Cue::BallContact => {
-                        desk.bat(id, point, f64::from(drawing.uniforms.direction), view)
-                    }
+                    Cue::BallContact => desk.bat(id, point, facing.sign(), view),
                     Cue::PounceCatch if desk.can_catch(id, point, radius, view) => {
                         caught = Some(Event::Caught(id))
                     }

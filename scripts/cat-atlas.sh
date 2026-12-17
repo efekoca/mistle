@@ -8,8 +8,8 @@ trap 'rm -rf "$tmp"' EXIT
 chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
 profiles=/System/Library/ColorSync/Profiles
 parts="$tmp/cat-parts.json"
-jq 'del(.faceSources)' "$src/cat-parts.json" > "$parts"
-cp "$src/cat.svg" "$tmp/cat.svg"
+jq 'del(.faceSources, .facings.left.faceSources)' "$src/cat-parts.json" > "$parts"
+sed 's/[[:blank:]]*$//' "$src/cat.svg" > "$tmp/cat.svg"
 xmllint --noout "$tmp/cat.svg"
 read -r width height < <(jq -r '.atlas.sizePt | @tsv' "$parts")
 for coat in ginger grey black white; do

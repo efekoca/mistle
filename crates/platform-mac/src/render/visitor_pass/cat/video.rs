@@ -18,12 +18,13 @@ fn throw(desk: &mut Desk, origin: f64, shot: &str) {
     desk.release(0.17);
 }
 
-fn frame(state: State) -> CatFrame<'static> {
+fn frame(state: State, facing: Facing) -> CatFrame<'static> {
     CatFrame {
         state,
         stage: Phase::Clip,
         local_ms: 0.,
-        facing: Facing::Right,
+        facing,
+        seated_turn: false,
         x: 288.,
         stride: 0.,
         root_scale: 1.,
@@ -37,12 +38,38 @@ fn frame(state: State) -> CatFrame<'static> {
     }
 }
 
-fn gallery() -> Vec<CatFrame<'static>> {
+fn turn(from: Facing, seated: bool, reduced: bool, ms: f64) -> CatFrame<'static> {
+    let facing = if ms < art::TURN_SWAP[reduced as usize] as f64 {
+        from
+    } else {
+        from.reverse()
+    };
+    CatFrame {
+        local_ms: ms,
+        reduced,
+        seated_turn: seated,
+        ..frame(State::Turn, facing)
+    }
+}
+
+fn gallery(facing: Facing) -> Vec<CatFrame<'static>> {
     let timing = CatTiming::default();
     let mut frames = Vec::new();
     for clip in timing.clips {
-        let mut f = frame(clip.state);
+        let mut f = frame(clip.state, facing);
         if clip.state == State::Turn {
+            if facing == Facing::Left {
+                for seated in [false, true] {
+                    for reduced in [false, true] {
+                        let duration = clip.duration[reduced as usize];
+                        let from = if reduced { Facing::Right } else { Facing::Left };
+                        for i in 0..((duration + 900) * 60).div_ceil(1000) {
+                            let ms = (i as f64 * 1000. / 60. - 450.).clamp(0., duration as f64);
+                            frames.push(turn(from, seated, reduced, ms));
+                        }
+                    }
+                }
+            }
             continue;
         }
         assert!(art::sample(&f, 0.).is_some(), "{:?}", f.state);
@@ -87,7 +114,7 @@ fn gallery() -> Vec<CatFrame<'static>> {
             .iter()
             .filter(|clip| frames.iter().any(|f| f.state == clip.state))
             .count(),
-        24
+        24 + usize::from(facing == Facing::Left)
     );
     frames
 }
@@ -111,14 +138,18 @@ fn record() {
     let mut seen = false;
     let coat = match shot.as_str() {
         _ if play.is_some() => CatCoat::Ginger,
-        "reduced" | "dock" | "states" => CatCoat::Ginger,
+        "reduced" | "dock" | "states" | "states-left" => CatCoat::Ginger,
         _ => CatCoat::try_from(shot.clone()).unwrap(),
     };
     let mut stage = Stage::new([576, 324], 2, 60, dock);
     stage.snow.set_reduce_motion(reduced);
     stage.snow.set_wind(WINDS[0].1);
     stage.snow.set_power_scale(0.6);
-    let states = (shot == "states").then(gallery);
+    let states = match shot.as_str() {
+        "states" => Some(gallery(Facing::Right)),
+        "states-left" => Some(gallery(Facing::Left)),
+        _ => None,
+    };
     let count = states.as_ref().map_or(480, Vec::len);
     assert!(count > 0);
     let seed = [stage.pile(std::array::from_fn(|i| {

@@ -10,6 +10,7 @@ use effects_core::{
     visit::Visit,
 };
 
+pub mod atlas;
 mod play;
 use play::Bed;
 pub use play::Play;
@@ -77,12 +78,12 @@ fn dock_surface(snow: &Snow) -> [f32; 2] {
 #[repr(C)]
 pub struct Uniforms {
     pub anchor: [f32; 2],
-    direction: f32,
     slot: u32,
     from_slot: u32,
     land_t: f32,
     from_dock_x0: f32,
     from_dock_width: f32,
+    _padding: u32,
     paws: [f32; 4],
     weights: [f32; 4],
     sprites: [Sprite; art::SPRITES],
@@ -92,12 +93,12 @@ impl Default for Uniforms {
     fn default() -> Self {
         Self {
             anchor: [0.; 2],
-            direction: 1.,
             slot: 0,
             from_slot: 0,
             land_t: 1.,
             from_dock_x0: 0.,
             from_dock_width: 0.,
+            _padding: 0,
             paws: [0.; 4],
             weights: [0.; 4],
             sprites: [Sprite::default(); art::SPRITES],
@@ -141,18 +142,20 @@ impl Drawing {
             return;
         }
         self.held = held;
-        let Some((pose, direction)) = sample(&mut self.player, frame) else {
+        let snow = frame.state == State::Shake || frame.stage == Stage::ClearSnow;
+        let Some(pose) = self.player.sample(frame, f32::from(snow)) else {
+            self.count = 0;
             return;
         };
         self.contact = play::Contact::new(&pose, frame.state);
-        u.direction = direction;
         self.count = pose.parts().len();
         for (sprite, &part) in u.sprites.iter_mut().zip(pose.parts()) {
-            *sprite = Sprite::new(part, art::TILES, [0.; 2], 1., [0.; 2], 0.);
+            *sprite = Sprite::new(part, art::TEXTURE_TILES, [0.; 2], 1., [0.; 2], 0.);
         }
         if frame.state == State::Shake && !frame.reduced {
-            for part in art::puff(frame.local_ms as f32 - art::PUFF as f32, 1.) {
-                u.sprites[self.count] = Sprite::new(part, art::TILES, [0.; 2], 1., [0.; 2], 0.);
+            for part in art::puff(frame.facing, frame.local_ms as f32 - art::PUFF as f32, 1.) {
+                u.sprites[self.count] =
+                    Sprite::new(part, art::TEXTURE_TILES, [0.; 2], 1., [0.; 2], 0.);
                 self.count += 1;
             }
         }
@@ -170,39 +173,6 @@ impl Drawing {
             u.weights[0] = 1.;
         }
     }
-}
-
-fn sample(player: &mut art::Player, frame: &Frame<'_>) -> Option<(art::Pose, f32)> {
-    let snow = if frame.state == State::Shake || frame.stage == Stage::ClearSnow {
-        1.
-    } else {
-        0.
-    };
-    if let Some(pose) = player.sample(frame, snow) {
-        return Some((pose, 1.));
-    }
-    // Temporary until the independent left-facing set and turn ship.
-    let right = Frame {
-        facing: Facing::Right,
-        ..*frame
-    };
-    let direction = if frame.facing == Facing::Left {
-        -1.
-    } else {
-        1.
-    };
-    let pose = player.sample(&right, snow).or_else(|| {
-        player.sample(
-            &Frame {
-                state: State::Sit,
-                stage: Stage::Hold,
-                beat: None,
-                ..right
-            },
-            snow,
-        )
-    })?;
-    Some((pose, direction))
 }
 
 #[derive(Default)]
@@ -412,10 +382,11 @@ impl Cat {
         } else {
             (target_y, None)
         };
+        let reach = art::reach(frame.facing);
         self.hidden = self.passing.visit
             && visit
                 .greeting_span()
-                .is_some_and(|[a, b]| frame.x + art::REACH > a && frame.x - art::REACH < b);
+                .is_some_and(|[a, b]| frame.x + reach > a && frame.x - reach < b);
         self.state = frame.state;
         self.drawing.update_with(&frame, y, blend);
         frame

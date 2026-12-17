@@ -25,7 +25,7 @@ impl Range {
 
 fn points(pose: &Pose, paw: &str, art: &Value) -> [[f32; 2]; 3] {
     let data = &art["parts"][paw];
-    let [ax, ay] = xy(&ART["anchor"]);
+    let [ax, ay] = xy(&art["anchor"]);
     [&data["contactPoint"], &data["sole"][0], &data["sole"][1]].map(|point| {
         let [x, y] = pose.point(paw, xy(point)).unwrap();
         [x + ax, y + ay]
@@ -62,7 +62,7 @@ fn walk_matches_each_paws_stance_slip_and_clearance() {
             assert_eq!(walk["cycleDistance"], CYCLE as u64);
             assert_eq!(2. * number(&walk["stepLength"]), CYCLE as f32);
             let mut support = [0; 64];
-            let ground = number(&ART["anchor"][1]);
+            let ground = number(&art["anchor"][1]);
             let mut duty = 0.;
             for paw in PAWS {
                 let [start, end] = xy(&walk["stance"][paw]);

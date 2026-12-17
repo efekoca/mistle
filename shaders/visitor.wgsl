@@ -97,7 +97,6 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
 
 struct Cat {
     anchor: vec2f,
-    direction: f32,
     slot: u32,
     from_slot: u32,
     land_t: f32,
@@ -151,7 +150,7 @@ fn cat_lift(slot: u32) -> f32 {
     var height = 0.0;
     for (var j = 0u; j < 4u; j++) {
         if cat.weights[j] > 0.0 {
-            let x = cat.anchor.x + cat.direction * cat.paws[j];
+            let x = cat.anchor.x + cat.paws[j];
             height += cat.weights[j] * cat_sole_height(slot, x);
         }
     }
@@ -161,7 +160,7 @@ fn cat_lift(slot: u32) -> f32 {
 @vertex
 fn cat_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VisitorOut {
     var out = pose_vertex(cat.sprites[i], v, 1.0);
-    out.world = cat.anchor + out.world * vec2f(cat.direction, 1.0);
+    out.world += cat.anchor;
     var lift = cat_lift(cat.slot);
     if cat.from_slot != cat.slot && cat.land_t < 1.0 {
         lift = mix(cat_lift(cat.from_slot), lift, cat.land_t);

@@ -168,7 +168,7 @@ const CLIPS: [Clip; 25] = art::clips([
     clip(Start, &[Stand], art::START),
     clip(Walk, &[Start], art::WALK),
     clip(Stop, &[Walk], art::STOP),
-    Clip { markers: &[Marker([150, 220], SwapFacing)], ..clip(Turn, &[Sit, Stand], [320, 440]) },
+    Clip { markers: &[Marker(art::TURN_SWAP, SwapFacing)], ..clip(Turn, &[Sit, Stand], [0; 2]) },
     clip(Crouch, &[Sit, Stand, Turn], [0; 2]),
     clip(Bat, &[Sit, Crouch], [0; 2]),
     clip(Pounce, &[Crouch], [0; 2]),

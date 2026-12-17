@@ -10,11 +10,12 @@ fn overlay(base: &mut Value, patch: &Value) {
     }
 }
 
-pub fn left(art: &Value) -> Option<Value> {
-    let patch = art["facings"].get("left")?;
+pub fn left(art: &Value) -> Value {
+    let patch = &art["facings"]["left"];
+    assert_eq!(patch["direction"], "left");
     let mut left = art.clone();
     overlay(&mut left, patch);
-    Some(left)
+    left
 }
 
 pub fn parts(art: &Value, body: &Value) -> Value {
