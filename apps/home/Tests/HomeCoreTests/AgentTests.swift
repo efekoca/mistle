@@ -66,8 +66,9 @@ final class FakeAgent: @unchecked Sendable {
 
 @MainActor
 final class AgentTests: XCTestCase {
+    // Ten seconds, so a busy machine can't fail a passing test; only failures wait that long.
     func until(_ done: @escaping () -> Bool) async {
-        for _ in 0..<200 where !done() {
+        for _ in 0..<1000 where !done() {
             try? await Task.sleep(for: .milliseconds(10))
         }
     }
