@@ -20,6 +20,8 @@ fn frame(state: State, facing: Facing, reduced: bool) -> Frame<'static> {
         facing,
         travel: 0.,
         stride: 0.,
+        root_scale: 1.,
+        glance: 1.,
         x: 0.,
         on_dock: false,
         reduced,
@@ -61,6 +63,13 @@ fn symbol(id: &str, view: &Value) {
     let [x, y, w, h] = [0, 1, 2, 3].map(|i| &view[i]);
     let tag = format!(r#"<symbol id="{id}" viewBox="{x} {y} {w} {h}">"#);
     assert!(SVG.contains(&tag), "{tag}");
+}
+
+fn check_crop(id: &Value, tile: usize, part: &Value) {
+    let crop = ART["atlas"]["cropPt"]
+        .get(id.as_str().unwrap())
+        .unwrap_or(&part["viewBox"]);
+    assert_eq!(TILES[tile][2..], [number(&crop[2]), number(&crop[3])]);
 }
 
 fn refs<'a>(text: &'a str, prefix: &str, end: char) -> impl Iterator<Item = &'a str> {
@@ -144,12 +153,9 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
                 let view = &parts[NAMES[i]];
                 assert_eq!(view["symbol"], *id);
                 symbol(id.as_str().unwrap(), &view["viewBox"]);
-                assert_eq!(
-                    &TILES[tile][2..],
-                    &[number(&view["viewBox"][2]), number(&view["viewBox"][3])]
-                );
+                check_crop(id, tile, view);
                 if i == FACE {
-                    for &(face, tile) in body.faces {
+                    for &(face, tile, _) in body.faces {
                         let id = &atlas["tileOrder"][tile];
                         used.insert(tile);
                         assert!(
@@ -160,15 +166,13 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
                                 .any(|set| set[FACES[face]] == *id)
                         );
                         symbol(id.as_str().unwrap(), &view["viewBox"]);
-                        assert_eq!(
-                            TILES[tile][2..],
-                            [number(&view["viewBox"][2]), number(&view["viewBox"][3])]
-                        );
+                        check_crop(id, tile, view);
                     }
                 }
             }
         }
     }
+    used.extend(FLAKES.iter().map(|f| f.0));
     assert_eq!(used.len(), TILES.len());
 }
 
@@ -231,7 +235,9 @@ fn facings_share_channels_and_each_body_solves_before_painting() {
                 assert!(names(&data["sockets"][socket]).any(|child| child == key));
             }
         }
-        assert_eq!(data["sockets"], data["bodyTiles"]["rig"]["sockets"]);
+        for (id, v) in data["bodyTiles"]["rig"]["sockets"].as_object().unwrap() {
+            assert_eq!(data["sockets"][id], *v);
+        }
         for body in art.bodies {
             let mut solved = HashSet::new();
             for &i in &body.rig.order[..body.paint.len()] {
@@ -240,7 +246,7 @@ fn facings_share_channels_and_each_body_solves_before_painting() {
                 assert!(solved.insert(i));
             }
             assert_eq!(solved, body.paint.iter().map(|&(i, _)| i).collect());
-            assert!(body.sockets.iter().all(|&(_, i)| i < body.paint.len()));
+            assert!(body.sockets.iter().all(|&(_, i, _)| i < body.paint.len()));
         }
         assert_eq!(
             art.bodies[RIG]
@@ -325,7 +331,7 @@ fn states_beats_and_schedule_match_both_motion_modes() {
             }
         }
         for from in names(&data["from"]).chain(data["to"].as_str()) {
-            assert!(state(from).is_object(), "{from}");
+            assert!(from == "turn" || state(from).is_object(), "{from}");
         }
         let timing = timing
             .clips
@@ -361,9 +367,13 @@ fn states_beats_and_schedule_match_both_motion_modes() {
             for (beat, sub) in data["subBeats"].as_object().into_iter().flatten() {
                 check_keys(sub, body);
                 let schedule = &ART["idleSchedule"]["beats"][beat];
+                if beat == "tail-tip" {
+                    assert!(schedule.is_null());
+                    continue;
+                }
                 assert_eq!(schedule["durationMs"], sub["durationMs"]);
                 assert_eq!(
-                    schedule["reduceMotionDurationMs"],
+                    schedule["reduceMotionDurationMs"].as_u64().unwrap_or(0),
                     sub["reduceMotion"]["durationMs"]
                 );
             }
@@ -446,9 +456,7 @@ fn seated_beats_swap_only_the_face_and_respect_reduced_keys() {
 fn sparse_keys_hold_and_swap_body_face_and_sockets_together() {
     let art = set(Facing::Right).unwrap();
     let seated = art
-        .animations
-        .iter()
-        .find(|a| a.state == State::Sit)
+        .local(&frame(State::Sit, Facing::Right, false))
         .unwrap()
         .body;
     let face = FACES.iter().position(|&n| n == "happy").unwrap();
@@ -498,4 +506,267 @@ fn sparse_keys_hold_and_swap_body_face_and_sockets_together() {
         ART["atlas"]["tileOrder"][pose.part("face").unwrap().tile],
         ART["faceStates"]["threeQuarter"]["happy"]
     );
+}
+
+fn centre(pose: &Pose) -> [f32; 2] {
+    let head = pose.part("head").unwrap();
+    let [_, _, w, h] = TILES[head.tile];
+    let [x, y] = head.origin;
+    let [c, s] = head.rotation;
+    [x + (c * w - s * h) * 0.5, y + (s * w + c * h) * 0.5]
+}
+
+fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+#[test]
+fn all_clips_keep_registered_heads_roots_and_joints_connected() {
+    let art = set(Facing::Right).unwrap();
+    let timing = CatTiming::default();
+    let mut swaps = 0;
+    let mut worst = 0f32;
+    for clip in &timing.clips {
+        for reduced in [false, true] {
+            let mode = reduced as usize;
+            let mut f = frame(clip.state, Facing::Right, reduced);
+            if clip.state == State::Turn {
+                assert!(sample(&f, 1.).is_none());
+                continue;
+            }
+            for (stage, duration) in [
+                (Stage::Clip, clip.duration[mode]),
+                (Stage::Exit, clip.exit[mode]),
+                (Stage::Hold, timing.pet_sway * 2),
+            ] {
+                if stage == Stage::Exit && duration == 0
+                    || stage == Stage::Hold && clip.state != State::Petted
+                {
+                    continue;
+                }
+                f.stage = stage;
+                for ms in (0..duration).step_by(8).chain([duration]) {
+                    f.local_ms = ms as f64;
+                    if clip.state == State::Walk {
+                        f.stride = f.local_ms * CYCLE / duration as f64;
+                    }
+                    let pose = sample(&f, 1.).unwrap();
+                    for part in pose.parts() {
+                        assert!(part.tile < TILES.len());
+                        assert!(
+                            part.origin
+                                .into_iter()
+                                .chain(part.rotation)
+                                .chain([part.opacity])
+                                .all(f32::is_finite)
+                        );
+                    }
+                    walk::check_joints(&pose, reduced);
+                    for socket in ["carry", "bat", "chest-grasp"] {
+                        assert!(
+                            pose.sockets(socket)
+                                .next()
+                                .unwrap()
+                                .into_iter()
+                                .all(f32::is_finite)
+                        );
+                    }
+                }
+                let Some(anim) = art.animations.iter().find(|a| a.state == clip.state) else {
+                    continue;
+                };
+                let keys = match stage {
+                    Stage::Clip => anim.entry[mode],
+                    Stage::Exit => anim.exit[mode],
+                    _ => continue,
+                };
+                for pair in keys.windows(2) {
+                    let [a, b] = [0, 1].map(|i| Frame {
+                        local_ms: f64::from(pair[i].ms),
+                        ..f
+                    });
+                    let [u, v] = [a, b].map(|f| art.local(&f).unwrap());
+                    if u.body == v.body {
+                        continue;
+                    }
+                    swaps += 1;
+                    let head = distance(
+                        centre(&sample(&a, 0.).unwrap()),
+                        centre(&sample(&b, 0.).unwrap()),
+                    );
+                    worst = worst.max(head);
+                    assert!(distance(u.channels.root, v.channels.root) <= 1.);
+                    assert!(
+                        head <= 1.,
+                        "{:?} {:?} {} {reduced} {head}",
+                        f.state,
+                        stage,
+                        b.local_ms
+                    );
+                }
+            }
+        }
+    }
+    let geometry = &ART["verification"]["stage2a"]["geometry"];
+    assert_eq!(geometry["layoutSwitches"], swaps);
+    close(worst, number(&geometry["maxHeadCentreStepPt"]));
+}
+
+#[test]
+fn references_resolve_before_the_world_handoff() {
+    let art = set(Facing::Right).unwrap();
+    for reduced in [false, true] {
+        for (state, source, ms) in [
+            (State::Pounce, State::Crouch, 980.),
+            (State::Hug, State::Pounce, 480.),
+        ] {
+            let mut f = frame(
+                if reduced { State::Crouch } else { source },
+                Facing::Right,
+                reduced,
+            );
+            f.local_ms = if reduced { 650. } else { ms };
+            let expected = art.local(&f).unwrap();
+            let anim = art.animations.iter().find(|a| a.state == state).unwrap();
+            let mut base = art
+                .local(&frame(State::Sit, Facing::Right, reduced))
+                .unwrap();
+            base.apply(anim.base[reduced as usize], 0.);
+            assert_eq!(base.body, expected.body);
+            assert_eq!(base.face, expected.face);
+            assert_eq!(base.channels.root, expected.channels.root);
+            for &(i, _) in art.bodies[base.body].paint {
+                assert_eq!(base.channels.angles[i], expected.channels.angles[i]);
+            }
+        }
+    }
+}
+
+#[test]
+fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
+    let mut f = frame(State::Hug, Facing::Right, false);
+    for (ms, expected) in [
+        (0., [21., -8.]),
+        (150., [9., -17.]),
+        (240., [-7.4, -22.211304]),
+    ] {
+        f.local_ms = ms;
+        let pose = sample(&f, 0.).unwrap();
+        let (ball, before) = pose.ball().unwrap();
+        assert!(distance(ball, expected) < 0.00005, "{ms}: {ball:?}");
+        assert_eq!(
+            NAMES[pose.body.paint[before].0],
+            if ms < 240. {
+                "fore-near-upper"
+            } else {
+                "fore-far-paw"
+            }
+        );
+    }
+    for ms in (240..RELEASE).step_by(8) {
+        f.local_ms = ms as f64;
+        let pose = sample(&f, 0.).unwrap();
+        assert_eq!(
+            pose.ball().unwrap().0,
+            pose.point("chest", [43., 29.5]).unwrap()
+        );
+    }
+    f.local_ms = RELEASE as f64;
+    assert!(sample(&f, 0.).unwrap().ball().is_none());
+}
+
+#[test]
+fn sustain_loops_and_release_starts_at_the_last_presented_pose() {
+    for reduced in [false, true] {
+        let mut player = Player::default();
+        let mut f = frame(State::Petted, Facing::Right, reduced);
+        f.stage = Stage::Hold;
+        let initial = centre(&player.sample(&f, 0.).unwrap());
+        f.local_ms = 175.;
+        let peak = centre(&player.sample(&f, 0.).unwrap());
+        assert_eq!(peak == initial, reduced);
+        f.local_ms += SWAY as f64;
+        assert_eq!(centre(&player.sample(&f, 0.).unwrap()), peak);
+        f.local_ms = 0.;
+        f.stage = Stage::Exit;
+        assert_eq!(centre(&player.sample(&f, 0.).unwrap()), peak);
+    }
+}
+
+#[test]
+fn sleeping_sigh_only_moves_the_back_and_its_snow() {
+    for reduced in [false, true] {
+        let mut f = frame(State::Sleep, Facing::Right, reduced);
+        let before = sample(&f, 1.).unwrap();
+        f.beat = Some((Beat::SleepSigh, 1400.));
+        let peak = sample(&f, 1.).unwrap();
+        for &(i, _) in before.body.paint {
+            let name = NAMES[i];
+            assert_eq!(
+                before.part(name).unwrap().origin != peak.part(name).unwrap().origin,
+                matches!(name, "chest" | "snow-back"),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn interruptions_keep_the_presented_pose_including_snow_and_scoped_motion() {
+    for reduced in [false, true] {
+        let mut player = Player::default();
+        let mut f = frame(State::Sleep, Facing::Right, reduced);
+        f.beat = Some((Beat::SleepSigh, 1400.));
+        let sleeping = player.sample(&f, 0.6).unwrap();
+        let mut lift = frame(State::Carried, Facing::Right, reduced);
+        let start = player.sample(&lift, 0.).unwrap();
+        assert_eq!(sleeping.parts().len(), start.parts().len());
+        for (a, b) in sleeping.parts().iter().zip(start.parts()) {
+            assert_eq!(
+                (a.origin, a.rotation, a.tile, a.opacity),
+                (b.origin, b.rotation, b.tile, b.opacity)
+            );
+        }
+        lift.local_ms = if reduced { 104. } else { 80. };
+        let end = player.sample(&lift, 0.).unwrap();
+        assert_eq!(centre(&end), centre(&sample(&lift, 0.).unwrap()));
+        assert_eq!(end.sockets("carry").next(), end.point("chest", [48., 25.]));
+    }
+}
+
+#[test]
+fn shake_after_recoil_starts_on_the_new_anchor_and_clears_only_existing_snow() {
+    let mut player = Player::default();
+    let mut f = frame(State::Startled, Facing::Right, false);
+    f.local_ms = 920.;
+    let before = centre(&player.sample(&f, 0.6).unwrap());
+    f = frame(State::Shake, Facing::Right, false);
+    let after = centre(&player.sample(&f, 0.6).unwrap());
+    close(before[0], after[0] + STARTLE_DX as f32);
+    close(before[1], after[1]);
+    assert_eq!(puff(-1., 1.).count(), 0);
+    assert_eq!(puff(0., 1.).count(), FLAKES.len());
+    assert_eq!(puff(FADE[1], 1.).count(), 0);
+    f.state = State::Sit;
+    f.stage = Stage::ClearSnow;
+    for (ms, alpha) in [(0., 0.6), (300., 0.3), (600., 0.)] {
+        f.local_ms = ms;
+        let pose = sample(&f, 0.6).unwrap();
+        close(pose.part("snow").unwrap().opacity, alpha);
+    }
+}
+
+#[test]
+fn face_crops_move_in_the_head_frame_without_drift() {
+    let mut f = frame(State::Petted, Facing::Right, false);
+    f.local_ms = 380.;
+    let mut pose = sample(&f, 0.).unwrap();
+    let happy = *pose.part("face").unwrap();
+    let [c, s] = happy.rotation;
+    assert!(pose.set_face("blink"));
+    let blink = pose.part("face").unwrap();
+    close(blink.origin[0], happy.origin[0] - s);
+    close(blink.origin[1], happy.origin[1] + c);
+    assert!(pose.set_face("happy"));
+    assert_eq!(pose.part("face").unwrap().origin, happy.origin);
 }

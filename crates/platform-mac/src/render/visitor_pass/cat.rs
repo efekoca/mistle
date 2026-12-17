@@ -305,11 +305,24 @@ fn landing_blends_snow_height_smoothly_without_an_initial_jump() {
         assert!(snowy_dock_tops[0].abs_diff(snowy_before) <= 4);
         assert!(snowy_floor_tops[0].abs_diff(bare_before) <= 4);
 
-        for tops in [&snowy_floor_tops, &snowy_dock_tops] {
-            for pair in tops.windows(2) {
+        // The landing pose moves the silhouette on its own, so judge the snow lift
+        // against the bare run frame by frame: floor lift only grows, Dock lift only fades.
+        for (tops, grows) in [(&snowy_floor_tops, true), (&snowy_dock_tops, false)] {
+            assert_eq!(tops.len(), bare_tops.len());
+            let lift: Vec<i64> = bare_tops
+                .iter()
+                .zip(tops)
+                .map(|(&b, &t)| b as i64 - t as i64)
+                .collect();
+            for pair in lift.windows(2) {
+                let step = if grows {
+                    pair[1] - pair[0]
+                } else {
+                    pair[0] - pair[1]
+                };
                 assert!(
-                    pair[1] + 2 >= pair[0],
-                    "reduced={reduced}: non-monotonic {} -> {}",
+                    step >= -2,
+                    "reduced={reduced}: lift steps back {} -> {}",
                     pair[0],
                     pair[1]
                 );

@@ -1,29 +1,34 @@
 use super::*;
 use effects_core::cat::Stage as Phase;
 
+fn frame(state: State) -> CatFrame<'static> {
+    CatFrame {
+        state,
+        stage: Phase::Clip,
+        local_ms: 0.,
+        facing: Facing::Right,
+        x: 288.,
+        stride: 0.,
+        root_scale: 1.,
+        glance: 1.,
+        travel: 0.,
+        on_dock: false,
+        reduced: false,
+        beat: None,
+        events: &[],
+        next_change_ms: None,
+    }
+}
+
 fn gallery() -> Vec<CatFrame<'static>> {
     let timing = CatTiming::default();
     let mut frames = Vec::new();
     for clip in timing.clips {
-        let mut f = CatFrame {
-            state: clip.state,
-            stage: Phase::Clip,
-            local_ms: 0.,
-            facing: Facing::Right,
-            x: 288.,
-            stride: 0.,
-            travel: 0.,
-            on_dock: false,
-            reduced: false,
-            beat: None,
-            events: &[],
-            next_change_ms: None,
-        };
-        if matches!(clip.state, State::Walk | State::Start | State::Stop)
-            || art::sample(&f, 0.).is_none()
-        {
+        let mut f = frame(clip.state);
+        if clip.state == State::Turn {
             continue;
         }
+        assert!(art::sample(&f, 0.).is_some(), "{:?}", f.state);
         if f.state == State::Sit {
             f.stage = Phase::Hold;
             for beat in [Beat::SlowBlink, Beat::EarTwitch, Beat::TailSwish] {
@@ -35,21 +40,38 @@ fn gallery() -> Vec<CatFrame<'static>> {
             }
             continue;
         }
+        let hold = match clip.state {
+            State::Petted => 2 * timing.pet_sway,
+            State::Sleep => timing.beats[Beat::SleepSigh as usize].duration[0],
+            State::Stand | State::SitFront | State::Loaf | State::Dangle => 650,
+            _ => 0,
+        };
         for (phase, duration) in [
             (Phase::Clip, clip.duration[0]),
-            (Phase::Hold, 600),
+            (Phase::Hold, hold),
             (Phase::Exit, clip.exit[0]),
         ] {
             f.stage = phase;
             for i in 0..(duration * 60).div_ceil(1000) {
                 f.local_ms = i as f64 * 1000. / 60.;
-                if f.state == State::Turn && f.local_ms >= 150. {
-                    f.facing = Facing::Left;
+                if f.state == State::Walk {
+                    f.stride = f.local_ms * art::CYCLE / duration as f64;
+                }
+                if f.state == State::Sleep {
+                    f.beat = Some((Beat::SleepSigh, f.local_ms));
                 }
                 frames.push(f);
             }
         }
     }
+    assert_eq!(
+        timing
+            .clips
+            .iter()
+            .filter(|clip| frames.iter().any(|f| f.state == clip.state))
+            .count(),
+        24
+    );
     frames
 }
 
@@ -93,6 +115,9 @@ fn record() {
             || stroll(&stage.snow),
             |cat| {
                 if let Some(states) = &states {
+                    if i == 0 || states[i].state != states[i - 1].state {
+                        cat.drawing = Default::default();
+                    }
                     cat.drawing.update(&states[i], 324.);
                 } else {
                     let f = cat.step(
@@ -125,3 +150,5 @@ fn record() {
     )
     .unwrap();
 }
+
+mod sheets;

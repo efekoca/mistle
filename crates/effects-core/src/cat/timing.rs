@@ -1,6 +1,5 @@
 use super::art;
-use Beat::*;
-use Cue::*;
+use Cue::SwapFacing;
 use State::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,14 +20,17 @@ pub enum Beat {
     SitSigh,
     SleepSigh,
     DreamTwitch,
+    TailTip,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
+    FoldingTile,
     FrontTile,
     CurlTile,
     HugTile,
-    RigTile,
+    SeatedTile,
+    TuckedTile,
     SwapFacing,
     BallContact,
     PounceCatch,
@@ -92,9 +94,11 @@ impl BeatTiming {
     }
 }
 
+pub(super) const BEAT_COUNT: usize = Beat::TailTip as usize + 1;
+
 pub struct CatTiming {
     pub clips: [Clip; 25],
-    pub beats: [BeatTiming; 8],
+    pub beats: [BeatTiming; BEAT_COUNT],
     pub quiet_ms: Ms,
     pub beat_gap: Ms,
     pub sit_to_loaf: Range,
@@ -151,71 +155,37 @@ const fn clip(state: State, from: &'static [State], duration: Times) -> Clip {
 const CLIPS: [Clip; 25] = art::clips([
     clip(Sit, &[SitFront, Loaf, WakeUp, Yawn, StandToSit, Turn, Crouch, Bat, Pounce,
         Hug, Startled, Shake, Petted, Land], [0, 0]),
-    Clip { exit: [360, 540], markers: &[Marker([160, 240], FrontTile)],
-        exit_markers: &[Marker([200, 300], RigTile)], ..clip(SitFront, &[Sit], [360, 540]) },
-    Clip { exit: [440, 640], ..clip(Loaf, &[Sit, Petted], [880, 1200]) },
-    Clip { markers: &[Marker([440, 620], CurlTile)], ..clip(LieDown, &[Loaf], [760, 1050]) },
-    clip(Sleep, &[LieDown], [0, 0]),
-    Clip { markers: &[Marker([320, 430], RigTile)], ..clip(WakeUp, &[Sleep], [760, 1050]) },
-    clip(Yawn, &[Sit], [2100, 2600]),
-    clip(SitToStand, &[Sit, Yawn], [220, 330]),
-    clip(Stand, &[SitToStand, Stretch, Stop, Turn], [0, 0]),
-    clip(StandToSit, &[Stand], [220, 330]),
-    clip(Stretch, &[Stand], [3200, 2100]),
+    clip(SitFront, &[Sit], [0; 2]),
+    clip(Loaf, &[Sit, Petted], [0; 2]),
+    clip(LieDown, &[Loaf], [0; 2]),
+    clip(Sleep, &[LieDown], [0; 2]),
+    clip(WakeUp, &[Sleep], [0; 2]),
+    clip(Yawn, &[Sit], [0; 2]),
+    clip(SitToStand, &[Sit, Yawn], [0; 2]),
+    clip(Stand, &[SitToStand, Stretch, Stop, Turn], [0; 2]),
+    clip(StandToSit, &[Stand], [0; 2]),
+    clip(Stretch, &[Stand], [0; 2]),
     clip(Start, &[Stand], art::START),
     clip(Walk, &[Start], art::WALK),
     clip(Stop, &[Walk], art::STOP),
     Clip { markers: &[Marker([150, 220], SwapFacing)], ..clip(Turn, &[Sit, Stand], [320, 440]) },
-    clip(Crouch, &[Sit, Stand, Turn], [980, 650]),
-    Clip { markers: &[Marker([230, 330], BallContact)], ..clip(Bat, &[Sit, Crouch], [640, 820]) },
-    Clip { markers: &[Marker([420, 0], PounceCatch), Marker([480, 0], HugBranch)],
-        ..clip(Pounce, &[Crouch], [720, 0]) },
-    Clip { markers: &[Marker([0, 0], BallAttach), Marker([240, 0], HugTile),
-        Marker([2200, 0], BallRelease), Marker([2340, 0], RigTile)], ..clip(Hug, &[Pounce], [2600, 0]) },
-    Clip { markers: &[Marker([180, 0], SnowPuff)], ..clip(Shake, &[Sit, Startled], [1020, 0]) },
-    Clip { exit: [460, 580], ..clip(Petted, &[Sit, SitFront, Loaf], [380, 520]) },
-    clip(Carried, GROUNDED, [340, 440]),
-    clip(Dangle, &[Carried], [600, 600]),
-    Clip { markers: &[Marker([80, 80], LandFore), Marker([140, 140], LandHind)],
-        ..clip(Land, LAND_FROM, [500, 620]) },
-    clip(Startled, GROUNDED, [920, 760]),
-]);
-
-const fn beat(
-    beat: Beat,
-    states: &'static [State],
-    working_states: &'static [State],
-) -> BeatTiming {
-    BeatTiming {
-        beat,
-        states,
-        working_states,
-        interval: [0; 2],
-        working: None,
-        reduced: None,
-        duration: [0; 2],
-    }
-}
-
-#[rustfmt::skip]
-const BEATS: [BeatTiming; 8] = art::beats([
-    beat(Blink, &[Sit, SitFront, Loaf, Dangle], &[Sit, SitFront, Loaf, Dangle]),
-    beat(SlowBlink, &[Sit, SitFront, Loaf], &[Sit, Loaf]),
-    beat(EarTwitch, &[Sit, SitFront, Loaf, Crouch], &[Sit, SitFront, Loaf, Crouch]),
-    beat(TailSwish, &[Sit, SitFront], &[]),
-    beat(HeadGlance, &[Sit, SitFront], &[]),
-    beat(SitSigh, &[Sit, Loaf], &[Loaf]),
-    BeatTiming { beat: SleepSigh, states: &[Sleep], working_states: &[Sleep],
-        interval: [10000, 18000], working: None, reduced: Some([16000, 26000]), duration: [3200, 4800] },
-    BeatTiming { beat: DreamTwitch, states: &[Sleep], working_states: &[Sleep],
-        interval: [35000, 75000], working: None, reduced: None, duration: [340, 0] },
+    clip(Crouch, &[Sit, Stand, Turn], [0; 2]),
+    clip(Bat, &[Sit, Crouch], [0; 2]),
+    clip(Pounce, &[Crouch], [0; 2]),
+    clip(Hug, &[Pounce], [0; 2]),
+    clip(Shake, &[Sit, Startled], [0; 2]),
+    clip(Petted, &[Sit, SitFront, Loaf], [0; 2]),
+    clip(Carried, GROUNDED, [0; 2]),
+    clip(Dangle, &[Carried], [0; 2]),
+    clip(Land, LAND_FROM, [0; 2]),
+    clip(Startled, GROUNDED, [0; 2]),
 ]);
 
 impl Default for CatTiming {
     fn default() -> Self {
         Self {
             clips: CLIPS,
-            beats: BEATS,
+            beats: art::BEATS,
             quiet_ms: 25000,
             beat_gap: art::GAP,
             sit_to_loaf: [45000, 90000],
@@ -223,22 +193,21 @@ impl Default for CatTiming {
             sleep_to_wake: [180000, 420000],
             walk_stroll: [3000, 8000],
             front_hold: [12000, 25000],
-            pet_sway: 700,
-            snow_clear: 600,
+            pet_sway: art::SWAY,
+            snow_clear: art::CLEAR,
             cycle_distance: art::CYCLE,
-            edge_margin: 48.,
+            edge_margin: art::REACH,
             notice_radius: 160.,
             notice_speed: 8.,
             crouch_hold: [1200, 2200],
             bat_range: [36., 64.],
             impact_speed: 240.,
-            grasp_radius: 10.,
-            jump_distance: 28.,
-            jump_peak: 28.5,
-            // The 480 ms branch is halfway between the 420 and 540 ms root keys.
-            branch_dx: 27. + 1.5 * f64::from(crate::rig::ease_out_cubic(0.5)),
-            max_jump: 44.,
-            startle_dx: -5.,
+            grasp_radius: art::GRASP,
+            jump_distance: art::JUMP,
+            jump_peak: art::JUMP_PEAK,
+            branch_dx: art::BRANCH_DX,
+            max_jump: art::MAX_JUMP,
+            startle_dx: art::STARTLE_DX,
             rise_percent: 70,
             stroll_percent: 75,
             pounce_percent: 35,

@@ -58,6 +58,7 @@ pub struct Rig<const N: usize> {
     pub walk_root: [[f32; 8]; 2],
 }
 
+#[derive(Clone, Copy)]
 pub struct Channels<const N: usize> {
     pub root: [f32; 2],
     pub angles: [f32; N],

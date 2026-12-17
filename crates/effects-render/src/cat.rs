@@ -81,7 +81,7 @@ pub struct Uniforms {
     from_dock_width: f32,
     paws: [f32; 4],
     weights: [f32; 4],
-    sprites: [Sprite; art::PARTS],
+    sprites: [Sprite; art::SPRITES],
 }
 
 impl Default for Uniforms {
@@ -96,7 +96,7 @@ impl Default for Uniforms {
             from_dock_width: 0.,
             paws: [0.; 4],
             weights: [0.; 4],
-            sprites: [Sprite::default(); art::PARTS],
+            sprites: [Sprite::default(); art::SPRITES],
         }
     }
 }
@@ -105,6 +105,7 @@ impl Default for Uniforms {
 pub struct Drawing {
     pub uniforms: Uniforms,
     count: usize,
+    player: art::Player,
     held: Option<(State, Facing, bool)>,
 }
 
@@ -127,22 +128,27 @@ impl Drawing {
         u.land_t = land_t;
         u.from_dock_x0 = from_dock[0];
         u.from_dock_width = from_dock[1];
-        let held = (frame.stage == Stage::Hold && frame.beat.is_none()).then_some((
-            frame.state,
-            frame.facing,
-            frame.reduced,
-        ));
+        let held = (frame.stage == Stage::Hold
+            && frame.beat.is_none()
+            && !matches!(frame.state, State::Petted | State::Stand))
+        .then_some((frame.state, frame.facing, frame.reduced));
         if held.is_some() && held == self.held {
             return;
         }
         self.held = held;
-        let Some((pose, direction)) = sample(frame) else {
+        let Some((pose, direction)) = sample(&mut self.player, frame) else {
             return;
         };
         u.direction = direction;
         self.count = pose.parts().len();
         for (sprite, &part) in u.sprites.iter_mut().zip(pose.parts()) {
             *sprite = Sprite::new(part, art::TILES, [0.; 2], 1., [0.; 2], 0.);
+        }
+        if frame.state == State::Shake && !frame.reduced {
+            for part in art::puff(frame.local_ms as f32 - art::PUFF as f32, 1.) {
+                u.sprites[self.count] = Sprite::new(part, art::TILES, [0.; 2], 1., [0.; 2], 0.);
+                self.count += 1;
+            }
         }
         // Transfer load smoothly as a paw leaves the bed. A curl may hide all paws.
         u.weights = [0.; 4];
@@ -160,31 +166,37 @@ impl Drawing {
     }
 }
 
-fn sample(frame: &Frame<'_>) -> Option<(art::Pose, f32)> {
-    let pose = |f: Frame<'_>| {
-        art::sample(&f, 0.).or_else(|| {
-            art::sample(
-                &Frame {
-                    state: State::Sit,
-                    stage: Stage::Hold,
-                    ..f
-                },
-                0.,
-            )
-        })
+fn sample(player: &mut art::Player, frame: &Frame<'_>) -> Option<(art::Pose, f32)> {
+    let snow = if frame.state == State::Shake || frame.stage == Stage::ClearSnow {
+        1.
+    } else {
+        0.
     };
-    if let Some(p) = pose(*frame) {
-        return Some((p, 1.));
+    if let Some(pose) = player.sample(frame, snow) {
+        return Some((pose, 1.));
     }
-    // Temporary until the independent left-facing set ships.
-    if frame.facing == Facing::Left {
-        return pose(Frame {
-            facing: Facing::Right,
-            ..*frame
-        })
-        .map(|p| (p, -1.));
-    }
-    None
+    // Temporary until the independent left-facing set and turn ship.
+    let right = Frame {
+        facing: Facing::Right,
+        ..*frame
+    };
+    let direction = if frame.facing == Facing::Left {
+        -1.
+    } else {
+        1.
+    };
+    let pose = player.sample(&right, snow).or_else(|| {
+        player.sample(
+            &Frame {
+                state: State::Sit,
+                stage: Stage::Hold,
+                beat: None,
+                ..right
+            },
+            snow,
+        )
+    })?;
+    Some((pose, direction))
 }
 
 #[derive(Default)]

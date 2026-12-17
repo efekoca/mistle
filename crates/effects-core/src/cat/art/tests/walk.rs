@@ -32,7 +32,7 @@ fn points(pose: &Pose, paw: &str, art: &Value) -> [[f32; 2]; 3] {
     })
 }
 
-fn check_joints(pose: &Pose, reduced: bool) {
+pub(super) fn check_joints(pose: &Pose, reduced: bool) {
     for &(i, _) in pose.body.paint {
         let j = &pose.body.rig.joints[i];
         if j.parent != PARTS {
@@ -43,7 +43,9 @@ fn check_joints(pose: &Pose, reduced: bool) {
         }
     }
     if reduced {
-        assert_eq!(pose.part("bell").unwrap().rotation, [1., 0.]);
+        if let Some(bell) = pose.part("bell") {
+            assert_eq!(bell.rotation, [1., 0.]);
+        }
     }
 }
 
@@ -61,8 +63,15 @@ fn walk_matches_each_paws_stance_slip_and_clearance() {
             assert_eq!(2. * number(&walk["stepLength"]), CYCLE as f32);
             let mut support = [0; 64];
             let ground = number(&ART["anchor"][1]);
+            let mut duty = 0.;
             for paw in PAWS {
                 let [start, end] = xy(&walk["stance"][paw]);
+                let fraction = (end - start) / number(&walk["phaseCount"]);
+                close(
+                    fraction,
+                    number(&walk["dutyFactorByPair"][paw.split_once('-').unwrap().0]),
+                );
+                duty += fraction;
                 let mut stance = Range::empty();
                 let mut edges = Range::empty();
                 let (mut slip, mut clearance, mut edge_clearance) = (0_f32, 0_f32, 0_f32);
@@ -107,6 +116,7 @@ fn walk_matches_each_paws_stance_slip_and_clearance() {
                 );
                 assert!(slip <= 0.75 && stance.0 >= ground - 0.5 && stance.1 <= ground + 0.5);
             }
+            close(duty / PAWS.len() as f32, number(&walk["dutyFactor"]));
             let counts = &verify["supportCountRange"];
             assert_eq!(counts[0], *support.iter().min().unwrap());
             assert_eq!(counts[1], *support.iter().max().unwrap());

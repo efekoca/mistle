@@ -1,23 +1,25 @@
 use super::*;
 
 pub(super) struct Beats {
-    due: [Ms; 8],
-    intervals: [Option<Range>; 8],
+    due: [Ms; BEAT_COUNT],
+    intervals: [Option<Range>; BEAT_COUNT],
     active: Option<Beat>,
     clock: Clock,
     ready: Ms,
     reduced: bool,
+    pub glance: f32,
 }
 
 impl Default for Beats {
     fn default() -> Self {
         Self {
-            due: [Ms::MAX; 8],
-            intervals: [None; 8],
+            due: [Ms::MAX; BEAT_COUNT],
+            intervals: [None; BEAT_COUNT],
             active: None,
             clock: Clock::default(),
             ready: 0,
             reduced: false,
+            glance: 1.,
         }
     }
 }
@@ -87,6 +89,9 @@ impl Beats {
         } else {
             let i = (0..self.due.len()).min_by_key(|&i| self.due[i]).unwrap();
             let b = timing.beats[i];
+            if b.beat == Beat::HeadGlance {
+                self.glance = rng.draw([0, 2000]) as f32 / 1000. - 1.;
+            }
             self.active = Some(b.beat);
             self.clock.reset(b.duration[self.reduced as usize]);
             self.due[i] = Ms::MAX;

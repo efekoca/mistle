@@ -45,7 +45,7 @@ impl Tables<'_> {
         index(&self.parts, key)
     }
 
-    fn rig(&self, parts: &Value, paint: &[&str], walk: &Value) -> String {
+    fn rig(&self, parts: &Value, paint: &[&str], walk: &Value, body: &Value) -> String {
         let mut order = Vec::new();
         let mut joints = Vec::new();
         for key in &self.parts {
@@ -55,7 +55,11 @@ impl Tables<'_> {
                 parent => self.part(parent),
             };
             let pivot = array::<2>(&part["pivot"]);
-            let [x, y, _, _] = array::<4>(&part["viewBox"]);
+            let symbol = name(&part["symbol"]);
+            let view = self.art["atlas"]["cropPt"]
+                .get(symbol)
+                .unwrap_or(&part["viewBox"]);
+            let [x, y, _, _] = array::<4>(view);
             let [u, v] = if part["registration"].is_null() {
                 [0.; 2]
             } else {
@@ -66,7 +70,10 @@ impl Tables<'_> {
             let angles = array::<8>(&walk["rotationDeg"][key]);
             joints.push(format!("Joint {{parent:{parent}, pivot:{pivot:?}, origin:{origin:?}, stand:{stand:?}, walk:{angles:?}}}"));
         }
-        for key in names(&self.art["assembly"]["solveOrder"]) {
+        for key in names(
+            body.get("solveOrder")
+                .unwrap_or(&self.art["assembly"]["solveOrder"]),
+        ) {
             if paint.contains(&key) {
                 let parent = name(&parts[key]["parent"]);
                 assert!(
@@ -90,7 +97,7 @@ impl Tables<'_> {
         let body = &self.art["bodyTiles"][key];
         let parts = contract::parts(self.art, body);
         let paint = names(&body["paintOrder"]);
-        let rig = self.rig(&parts, &paint, &self.art["walk"]);
+        let rig = self.rig(&parts, &paint, &self.art["walk"], body);
         let mut draws = Vec::new();
         for key in &paint {
             let part = &parts[key];
@@ -99,15 +106,53 @@ impl Tables<'_> {
         let mut faces = Vec::new();
         if let Some(states) = parts["face"]["states"].as_object() {
             for (id, symbol) in states {
-                faces.push((index(&self.faces, id), index(&self.tiles, name(symbol))));
+                let crop = |symbol: &Value| {
+                    let face = &parts["face"];
+                    let [x, y, _, _] = array::<4>(
+                        self.art["atlas"]["cropPt"]
+                            .get(name(symbol))
+                            .unwrap_or(&face["viewBox"]),
+                    );
+                    [x, y]
+                };
+                let [x, y] = crop(symbol);
+                let [u, v] = crop(&parts["face"]["symbol"]);
+                faces.push((
+                    index(&self.faces, id),
+                    index(&self.tiles, name(symbol)),
+                    [x - u, y - v],
+                ));
             }
         }
         let mut sockets = Vec::new();
         for (socket, children) in body["sockets"].as_object().unwrap() {
             for child in names(children) {
-                sockets.push((socket, index(&paint, child)));
+                let point = &body["socketPoints"][socket];
+                let rest = if point.is_object() {
+                    assert_eq!(point["parent"], child);
+                    array::<2>(&point["point"])
+                } else {
+                    array(&parts[child]["pivot"])
+                };
+                sockets.push((socket.as_str(), index(&paint, child), rest));
             }
         }
+        for socket in ["bat", "carry", "chest-grasp"] {
+            if !sockets.iter().any(|&(id, _, _)| id == socket) {
+                let child = name(&self.art["sockets"][socket][0]);
+                // Strike paints its torso as one seat. Keep the chest point on that spine.
+                let parent = if paint.contains(&child) {
+                    child
+                } else {
+                    name(&body["sockets"]["spine"][0])
+                };
+                sockets.push((socket, index(&paint, parent), array(&parts[child]["pivot"])));
+            }
+        }
+        let insert = body["insertBallBefore"]
+            .as_str()
+            .or_else(|| (key == "coil").then_some("fore-near-upper"))
+            .map(|k| index(&paint, k));
         let contacts: Vec<_> = paint
             .iter()
             .enumerate()
@@ -118,7 +163,7 @@ impl Tables<'_> {
             .collect();
         assert!(contacts.len() <= 4);
         format!(
-            "Body {{ rig:{rig}, paint:&{draws:?}, faces:&{faces:?}, sockets:&{sockets:?}, contacts:&{contacts:?} }}"
+            "Body {{ rig:{rig}, paint:&{draws:?}, faces:&{faces:?}, sockets:&{sockets:?}, insert:{insert:?}, contacts:&{contacts:?} }}"
         )
     }
 
@@ -127,6 +172,7 @@ impl Tables<'_> {
             &self.art["parts"],
             &self.parts,
             &self.art["walk"]["reduceMotion"],
+            &Value::Null,
         );
         writeln!(
             out,
@@ -153,8 +199,10 @@ fn main() {
         .iter()
         .map(|id| array::<4>(&atlas["boxes"][id]))
         .collect();
-    let [left, _, width, _] = array::<4>(&art["assembly"]["sweptBounds"]);
-    let reach = (-left).max(left + width);
+    // The swept bounds include a full jump. A stationary cat needs only its nominal frame.
+    let [_, _, width, _] = array::<4>(&art["viewBox"]);
+    let anchor = number(&art["anchor"][0]);
+    let reach = anchor.max(width - anchor);
     writeln!(out, "pub const REACH:f64={reach:?};").unwrap();
     let size = &atlas["sizePx"];
     let parts = names(&art["paintOrder"]);
@@ -206,6 +254,22 @@ fn main() {
     let cycle = [breath, &breath["reduceMotion"]]
         .map(|b| (number(&b["periodMs"]), number(&b["amplitudeDeg"])));
     writeln!(out, "const BREATH_CYCLE:[(f32,f32);2]={cycle:?};").unwrap();
+    let puff = &art["snow"]["puff"];
+    let flakes: Vec<_> = puff["instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|flake| {
+            (
+                index(&tiles, name(&flake["symbol"])),
+                array::<2>(&flake["origin"]),
+                array::<2>(&flake["velocity"]),
+            )
+        })
+        .collect();
+    let fade = array::<2>(&puff["fadeMs"]);
+    let gravity = number(&puff["gravityY"]);
+    writeln!(out,"const FLAKES:&[(usize,[f32;2],[f32;2])]=&{flakes:?}; const FADE:[f32;2]={fade:?}; const GRAVITY:f32={gravity:?};").unwrap();
     clips::timing(&art, &mut out);
     let sets = Tables {
         art: &art,
@@ -214,10 +278,28 @@ fn main() {
         bodies,
         faces,
     };
-    for key in ["start", "stop"] {
-        let ease = sets.ease(&art[key]["progressEasing"]);
-        writeln!(out, "const {}_EASE:Ease={ease};", key.to_ascii_uppercase()).unwrap();
+    writeln!(out, "const GRIP:&[(f32,[f32;2],Ease)]=&[").unwrap();
+    for key in art["states"]["hug"]["ballSocket"]["path"]
+        .as_array()
+        .unwrap()
+    {
+        writeln!(
+            out,
+            "({:?},{:?},{}),",
+            number(&key["ms"]),
+            array::<2>(&key["point"]),
+            sets.ease(&key["easing"])
+        )
+        .unwrap();
     }
+    writeln!(out, "];").unwrap();
+    writeln!(
+        out,
+        "const START_EASE:Ease={};",
+        sets.ease(&art["start"]["progressEasing"])
+    )
+    .unwrap();
+    assert_eq!(art["stop"]["progressEasing"], "ease-out-cubic");
     writeln!(out, "static SETS:&[(Facing,Art)]=&[").unwrap();
     sets.generate(&mut out, "Right");
     if let Some(other) = contract::left(&art) {

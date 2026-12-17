@@ -5,7 +5,7 @@ pub fn shader() -> String {
     format!(
         "const VISITOR_PARTS: u32 = {}u;\nconst CAT_PARTS: u32 = {}u;\n{}",
         visitor::PARTS,
-        art::PARTS,
+        art::SPRITES,
         include_str!("../../../shaders/visitor.wgsl")
     )
 }

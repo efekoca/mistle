@@ -123,7 +123,11 @@ impl CatSchedule {
     }
 
     pub(super) fn cancel_play(&mut self) {
-        if matches!(self.state, Crouch | Bat | Pounce | Hug) {
+        if self.state == Crouch {
+            if self.stage != Stage::Exit {
+                self.exit();
+            }
+        } else if matches!(self.state, Bat | Pounce | Hug) {
             self.enter(Sit);
         }
         self.ball = None;
@@ -176,9 +180,16 @@ impl CatSchedule {
                 let jump = !self.reduced
                     && b.speed >= self.timing.notice_speed
                     && b.radius <= self.timing.grasp_radius
-                    && self.room(self.timing.jump_peak)
+                    && self.room(self.timing.jump_peak * self.jump_scale())
                     && self.rng.chance(self.timing.pounce_percent);
-                self.enter(if jump { Pounce } else { Bat });
+                if jump {
+                    self.beats.cancel(self.now, &self.timing);
+                    self.stage = Stage::Clip;
+                    self.clock.elapsed = art::CROUCH_HOLD[0] as f64;
+                    self.clock.duration = self.timing.clip(Crouch).duration[0];
+                } else {
+                    self.enter(Bat);
+                }
             }
             _ => {}
         }

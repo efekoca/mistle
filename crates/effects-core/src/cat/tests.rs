@@ -415,7 +415,7 @@ fn only_direct_throws_override_work_and_oversized_or_reduced_balls_only_get_batt
         ..ball(550.)
     };
     assert_eq!(c.update(0, WORK, &[Event::BallNear(ambient)]).state, Sit);
-    for (input, radius, contact) in [(REDUCED, 8., 650 + 330), (WORK, 60., 980 + 230)] {
+    for (input, radius, contact) in [(REDUCED, 8., 650 + 330), (WORK, 60., 420 + 230)] {
         let mut c = play(input, radius);
         let f = c.update(contact, input, &[]);
         assert_eq!(f.state, Bat);
@@ -440,7 +440,7 @@ fn only_a_confirmed_catch_attaches_and_both_release_paths_are_one_shot() {
         assert_eq!(f.state, Hug);
         assert_eq!(f.events[1].cue, Cue::BallAttach);
         let x = f.x;
-        assert!((528.0..528.5).contains(&x));
+        assert_eq!(x, 528.);
         let (at, action) = if interrupt {
             (1600, Some(Event::PickedUp))
         } else {
@@ -589,7 +589,11 @@ fn a_ball_behind_the_cat_requires_room_to_turn_and_a_valid_target() {
         Turn
     );
     assert_eq!(c.update(321, WORK, &[]).state, Crouch);
-    assert_eq!(c.update(401, WORK, &[Event::BallGone(7)]).state, Sit);
+    assert_eq!(
+        c.update(401, WORK, &[Event::BallGone(7)]).stage,
+        Stage::Exit
+    );
+    assert_eq!(c.update(821, WORK, &[]).state, Sit);
 }
 
 #[test]
@@ -617,11 +621,12 @@ fn a_stalled_ball_cannot_renew_the_crouch_until_it_moves_again() {
         ..ball(650.)
     });
     c.update(0, IDLE, &[Event::BallNear(ball(660.))]);
-    let hold = c.update(980, IDLE, &[stopped]);
+    let hold = c.update(420, IDLE, &[stopped]);
     let end = hold.next_change_ms.unwrap();
-    assert!((1200..=2200).contains(&(end - 980)));
+    assert!((1200..=2200).contains(&(end - 420)));
     assert_eq!(c.update(end - 1, IDLE, &[stopped]).state, Crouch);
-    assert_eq!(c.update(end, IDLE, &[stopped]).state, Sit);
+    assert_eq!(c.update(end, IDLE, &[stopped]).stage, Stage::Exit);
+    assert_eq!(c.update(end + 420, IDLE, &[stopped]).state, Sit);
     assert_eq!(c.update(end + 1000, IDLE, &[stopped]).state, Sit);
     assert_eq!(
         c.update(end + 1001, IDLE, &[Event::BallNear(ball(650.))])
@@ -698,4 +703,45 @@ fn a_dock_cat_near_an_end_stays_on_a_shrinking_dock() {
     input.surface.dock = Some([480., 620.]);
     let f = c.update(50, input, &[]);
     assert_eq!((f.state, f.on_dock), (Sit, true));
+}
+
+#[test]
+fn a_scaled_jump_transfers_once_in_either_direction() {
+    for facing in [Facing::Left, Facing::Right] {
+        for catch in [false, true] {
+            let mut c = play(IDLE, 8.);
+            c.facing = facing;
+            c.ball = Some(ball(500. + facing.sign() * 50.));
+            c.timing.jump_distance = 52.;
+            let expected = c.timing.max_jump;
+            let f = c.update(980, IDLE, &[]);
+            assert_eq!((f.state, f.x), (Pounce, 500.));
+            assert_eq!(f.root_scale, (expected / art::JUMP) as f32);
+            c.update(1400, IDLE, &[]);
+            let at = if catch { 1460 } else { 1700 };
+            let event = catch.then_some(Event::Caught(7));
+            let f = c.update(at, IDLE, event.as_slice());
+            assert_eq!(f.state, if catch { Hug } else { Sit });
+            let x = 500. + facing.sign() * expected;
+            assert_eq!(f.x, x);
+            assert_eq!(c.update(4100, IDLE, &[]).x, x);
+        }
+    }
+}
+
+#[test]
+fn cancelled_wiggle_plays_its_exit_and_does_not_jump() {
+    let mut c = play(IDLE, 8.);
+    let f = c.update(700, IDLE, &[Event::BallGone(7)]);
+    assert_eq!((f.state, f.stage, f.local_ms), (Crouch, Stage::Exit, 0.));
+    let f = c.update(1120, IDLE, &[]);
+    assert_eq!((f.state, f.x), (Sit, 500.));
+    assert_eq!(
+        f.events,
+        [OneShot {
+            cue: Cue::FoldingTile,
+            at_ms: 897,
+            ball: None
+        }]
+    );
 }

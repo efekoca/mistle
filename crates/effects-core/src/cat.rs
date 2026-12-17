@@ -155,6 +155,10 @@ pub struct Frame<'a> {
     pub travel: f64,
     /// Distance from walk[0] within this stride, for Rig::walk.
     pub stride: f64,
+    /// Horizontal travel only. Registration offsets stay in artwork units.
+    pub root_scale: f32,
+    /// One signed fraction of the authored head range per glance.
+    pub glance: f32,
     pub x: f64,
     pub on_dock: bool,
     pub reduced: bool,
@@ -333,9 +337,21 @@ impl CatSchedule {
             x: self.x + dx,
             travel: self.travel + dx.abs(),
             stride: dx.abs(),
+            glance: self.beats.glance,
+            root_scale: match self.state {
+                Pounce => self.jump_scale() as f32,
+                Startled if !self.room(self.timing.startle_dx) => 0.,
+                _ => 1.,
+            },
             on_dock: self.dock,
             reduced: self.reduced,
-            beat: self.beats.current(),
+            beat: self.beats.current().or_else(|| {
+                (self.state == Crouch
+                    && self.stage == Stage::Hold
+                    && !self.reduced
+                    && self.clock.elapsed < art::TAIL_TIP as f64)
+                    .then_some((Beat::TailTip, self.clock.elapsed))
+            }),
             next_change_ms: (!self.paused && next != Ms::MAX).then(|| now_ms + (next - self.now)),
             events: &self.events,
         }
@@ -461,9 +477,14 @@ impl CatSchedule {
                 }
                 self.stopping = false;
             }
+            Crouch => self.clock.reset(art::CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
             _ => {}
         }
+    }
+
+    fn jump_scale(&self) -> f64 {
+        self.timing.jump_distance.clamp(0., self.timing.max_jump) / art::JUMP
     }
 
     fn walk_offset(&self) -> f64 {
@@ -498,12 +519,17 @@ impl CatSchedule {
     fn finish(&mut self) {
         match (self.state, self.stage) {
             (_, Stage::ClearSnow) => self.hold(),
-            (SitFront | Loaf, Stage::Exit) => self.enter(Sit),
+            (SitFront | Loaf | Crouch, Stage::Exit) => self.enter(Sit),
             (Petted, Stage::Exit) => {
                 let loaf = self.rng.chance(self.timing.loaf_percent);
                 self.enter(if loaf { Loaf } else { Sit });
             }
             (Sit, _) => self.enter(Loaf),
+            (Crouch, Stage::Clip)
+                if self.clock.duration > art::CROUCH_HOLD[self.reduced as usize] =>
+            {
+                self.enter(Pounce)
+            }
             (SitFront | Loaf | Crouch, Stage::Clip) | (Dangle, _) => self.hold(),
             (Petted, Stage::Clip) if self.pet_until > self.now => {
                 self.stage = Stage::Hold;
@@ -578,7 +604,7 @@ impl CatSchedule {
                 }
             }
             (Pounce, _) => {
-                self.move_by(self.facing.sign() * self.timing.jump_distance);
+                self.move_by(self.facing.sign() * art::JUMP * self.jump_scale());
                 self.cancel_play();
             }
             (Crouch | Bat | Hug, _) => self.cancel_play(),
@@ -633,7 +659,7 @@ impl CatSchedule {
             Cue::BallAttach => self.attached = true,
             Cue::BallRelease => self.attached = false,
             Cue::HugBranch => {
-                let dx = self.timing.branch_dx;
+                let dx = self.timing.branch_dx * self.jump_scale();
                 self.move_by(self.facing.sign() * dx);
                 self.enter(Hug);
             }
@@ -677,6 +703,17 @@ impl CatSchedule {
             Stage::Hold => {}
             Stage::Exit => self.clock.retime(clip.exit[mode]),
             Stage::ClearSnow => {}
+            Stage::Clip if self.state == Crouch => {
+                if self.clock.duration > art::CROUCH_HOLD[0]
+                    && self.clock.duration == clip.duration[0]
+                {
+                    if self.reduced {
+                        self.enter(Bat);
+                    }
+                } else {
+                    self.clock.retime(art::CROUCH_HOLD[mode]);
+                }
+            }
             Stage::Clip if self.reduced && self.state == Shake => {
                 let phase = self.clock.elapsed / self.clock.duration as f64;
                 self.enter(Sit);

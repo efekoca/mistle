@@ -42,6 +42,7 @@ impl Ease {
 pub enum Change {
     Angle(usize, f32),
     Root(usize, f32),
+    Registration(usize, f32),
     Opacity(usize, f32),
     Face(usize),
     Body(usize),
@@ -53,15 +54,18 @@ pub struct Key<'a> {
     pub changes: &'a [Change],
 }
 
+#[derive(Clone, Copy)]
 pub struct Local<const N: usize> {
     pub channels: Channels<N>,
+    pub registration: [f32; 2],
+    pub scoped_offset: (&'static [usize], [f32; 2]),
     pub opacity: [f32; N],
     pub face: usize,
     pub body: usize,
 }
 
 impl<const N: usize> Local<N> {
-    pub fn overlay(&mut self, keys: &[Key<'_>], ms: f32) {
+    pub fn overlay(&mut self, keys: &[Key<'_>], ms: f32, weight: f32) {
         let base = std::mem::replace(
             &mut self.channels,
             Channels {
@@ -71,10 +75,10 @@ impl<const N: usize> Local<N> {
         );
         self.apply(keys, ms);
         for (angle, held) in self.channels.angles.iter_mut().zip(base.angles) {
-            *angle += held;
+            *angle = held + weight * *angle;
         }
         for (offset, held) in self.channels.root.iter_mut().zip(base.root) {
-            *offset += held;
+            *offset = held + weight * *offset;
         }
     }
 
@@ -82,6 +86,14 @@ impl<const N: usize> Local<N> {
         let mut start = 0.;
         for key in keys {
             let reached = ms >= key.ms;
+            if !reached
+                && key
+                    .changes
+                    .iter()
+                    .any(|c| matches!(c, Change::Body(i) if *i != self.body))
+            {
+                break;
+            }
             let t = if reached {
                 1.
             } else {
@@ -90,6 +102,7 @@ impl<const N: usize> Local<N> {
             for &change in key.changes {
                 let (slot, value) = match change {
                     Change::Angle(i, v) => (&mut self.channels.angles[i], v),
+                    Change::Registration(i, v) => (&mut self.registration[i], v),
                     Change::Root(i, v) => (&mut self.channels.root[i], v),
                     Change::Opacity(i, v) => (&mut self.opacity[i], v),
                     Change::Face(i) => {
