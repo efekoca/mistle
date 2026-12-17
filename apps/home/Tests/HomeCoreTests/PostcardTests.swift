@@ -102,6 +102,40 @@ extension PictureTests {
         }
     }
 
+    func testPackedSnowballOutlines() throws {
+        XCTAssertEqual(PostcardBall.reliefScale(8), 3.25)
+        XCTAssertEqual(PostcardBall.reliefScale(20), 1 + 2.25 * pow(10.0 / 22, 2), accuracy: 1e-12)
+        XCTAssertEqual(PostcardBall.reliefScale(22), 1 + 1.125 * pow(8.0 / 22, 2), accuracy: 1e-12)
+        XCTAssertEqual(PostcardBall.reliefScale(24), 1)
+        XCTAssertEqual(PostcardBall.reliefScale(60), 1)
+        for radius in [8.0, 12, 20, 24, 60] {
+            let path = PostcardBall.outline(radius: radius, index: 0, top: false)
+            XCTAssertEqual(path, PostcardBall.outline(radius: radius, index: 0, top: false))
+            XCTAssertNotEqual(path, PostcardBall.outline(radius: radius, index: 1, top: false))
+            XCTAssertEqual(path.boundingBoxOfPath.maxY, 1, accuracy: 0.001)
+            XCTAssertGreaterThan(path.boundingBoxOfPath.width, 1.8)
+            XCTAssertNotEqual(path.boundingBoxOfPath.width, path.boundingBoxOfPath.height)
+        }
+
+        let outfit = try XCTUnwrap(HomeArtwork.atlas("Snowman.png", width: 960, height: 576))
+        for scale in [1, 2] {
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: 640 * scale, height: 270 * scale, bitsPerComponent: 8, bytesPerRow: 0,
+                space: PostcardRenderer.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: 0, y: CGFloat(context.height))
+            context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+            context.setFillColor(CGColor(red: 0.09, green: 0.22, blue: 0.44, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 640, height: 270))
+            let stacks: [[Double]] = [[50, 36, 24], [20, 12], [18.5, 12.25, 8], [32, 24, 18]]
+            for (i, radii) in stacks.enumerated() {
+                let style: SnowmanStyle = i == 3 ? .topHat : .plain
+                try PostcardScene.drawStack(in: context, x: CGFloat(80 + 160 * i), ground: 244, radii: radii,
+                                            style: style, outfit: style == .plain ? nil : outfit)
+            }
+            try saveFrame(XCTUnwrap(context.makeImage()), "snowmen_\(scale)x")
+        }
+    }
+
     func testPostcardLoopAndPictures() async throws {
         let scene = try await loadCard(postcardState)
         XCTAssertEqual(scene.background.width, 3840)

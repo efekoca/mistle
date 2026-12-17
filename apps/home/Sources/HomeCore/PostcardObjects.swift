@@ -46,17 +46,17 @@ extension CGContext {
         restoreGState()
     }
 
-    fileprivate func ball(x: CGFloat, y: CGFloat, radius r: CGFloat) {
+    fileprivate func ball(x: CGFloat, y: CGFloat, radius r: CGFloat, outline: CGPath) {
         saveGState()
         translateBy(x: x, y: y)
         scaleBy(x: r, y: r)
-        addEllipse(in: CGRect(x: -1, y: -1, width: 2, height: 2))
+        addPath(outline)
         clip()
         let shade = gradient(.white, CGColor(red: 0.95, green: 0.98, blue: 1, alpha: 1),
                              CGColor(red: 0.73, green: 0.84, blue: 0.96, alpha: 1),
                              CGColor(red: 0.52, green: 0.67, blue: 0.85, alpha: 1))
         drawRadialGradient(shade, startCenter: CGPoint(x: -0.38, y: -0.5), startRadius: 0.1,
-                           endCenter: .zero, endRadius: 1.07, options: [.drawsBeforeStartLocation])
+                           endCenter: .zero, endRadius: 1.07, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         restoreGState()
     }
 }
@@ -81,7 +81,8 @@ extension PostcardScene {
                 y -= lower + radius - 0.15 * min(lower, radius)
                 context.shadow(x: x, y: y + radius, radius: min(lower, radius) * 0.62)
             }
-            context.ball(x: x, y: y, radius: radius)
+            let outline = PostcardBall.outline(radius: radii[index], index: index, top: index == balls.count - 1)
+            context.ball(x: x, y: y, radius: radius, outline: outline)
         }
         guard let outfit else { return }
 
