@@ -38,6 +38,10 @@ private extension KeyedDecodingContainer {
     func decodeIfPresent(_ type: Memory.Type, forKey key: Key) -> Memory? {
         try? decode(type, forKey: key)
     }
+
+    func decodeIfPresent(_ type: Command.Type, forKey key: Key) -> Command? {
+        try? decode(type, forKey: key)
+    }
 }
 
 /// Loose balls and whole snowmen on one or more displays.
@@ -173,10 +177,14 @@ public enum Command: Codable, Equatable, Sendable {
     case previewRecipe(String)
     /// Applies all of a recipe or none of it. It never turns the wallpaper on.
     case applyRecipe(String)
+    case undoRemoveSnowballs
+    case dismissCrashReport(reportMs: UInt64)
+    case resetEffects
+    case quit
 
     private enum Key: String, CodingKey {
         case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level
-        case tree, percent, layer, style, all, screen, code
+        case tree, percent, layer, style, all, screen, code, reportMs
     }
 
     public init(from decoder: Decoder) throws {
@@ -231,6 +239,10 @@ public enum Command: Codable, Equatable, Sendable {
         case "end_preview": self = .endPreview
         case "preview_recipe": self = .previewRecipe(try c.decode(String.self, forKey: .code))
         case "apply_recipe": self = .applyRecipe(try c.decode(String.self, forKey: .code))
+        case "undo_remove_snowballs": self = .undoRemoveSnowballs
+        case "dismiss_crash_report": self = .dismissCrashReport(reportMs: try c.decode(UInt64.self, forKey: .reportMs))
+        case "reset_effects": self = .resetEffects
+        case "quit": self = .quit
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(other)")
         }
@@ -351,6 +363,15 @@ public enum Command: Codable, Equatable, Sendable {
         case .applyRecipe(let code):
             try c.encode("apply_recipe", forKey: .type)
             try c.encode(code, forKey: .code)
+        case .undoRemoveSnowballs:
+            try c.encode("undo_remove_snowballs", forKey: .type)
+        case .dismissCrashReport(let reportMs):
+            try c.encode("dismiss_crash_report", forKey: .type)
+            try c.encode(reportMs, forKey: .reportMs)
+        case .resetEffects:
+            try c.encode("reset_effects", forKey: .type)
+        case .quit:
+            try c.encode("quit", forKey: .type)
         }
     }
 }
@@ -431,6 +452,12 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var recipeTrial: RecipeTrial?
     /// Saving the desktop objects failed, so they may not survive a restart.
     public var objectsError: String?
+    public var undoSnowballs: Snowballs?
+    public var restoredSnowballs: Snowballs?
+    public var crashReportMs: UInt64?
+    /// Present on agents supporting Reset Effects and Prepare to Remove.
+    public var wallpaperRestoreKeys: [String]?
+    public var applied: Command?
 
     public init(
         version: Int = protocolVersion, densities: [String], winds: [String], frameRates: [Int],
@@ -476,6 +503,7 @@ public struct Screen: Codable, Equatable, Identifiable, Sendable {
     public var pausedReason: String?
     /// Present when desktop actions accept this screen's key.
     public var snowballs: Snowballs?
+    public var undoSnowballs: Snowballs?
     public var id: String { key }
 
     public init(key: String, name: String, on: Bool, pausedReason: String? = nil, snowballs: Snowballs? = nil) {

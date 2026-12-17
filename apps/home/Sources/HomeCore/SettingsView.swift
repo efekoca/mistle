@@ -91,6 +91,7 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
+        @Bindable var agent = agent
         Group {
             if let state = agent.state {
                 SettingsTabs(
@@ -114,6 +115,10 @@ public struct SettingsView: View {
             } else {
                 NotRunning(retry: agent.canRetry ? { agent.retry() } : nil)
             }
+        }
+        .environment(agent)
+        .sheet(item: $agent.removal) { flow in
+            RemovalSheet(flow: flow, agent: agent)
         }
         .frame(width: 460)
         .frame(minHeight: 420, idealHeight: 640)

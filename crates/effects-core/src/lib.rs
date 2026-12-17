@@ -1,5 +1,6 @@
 //! Platform-independent state, object logic, IPC protocol and licensing.
 
+pub mod crash;
 pub mod effects_break;
 pub mod hesper_schedule;
 pub mod ipc;

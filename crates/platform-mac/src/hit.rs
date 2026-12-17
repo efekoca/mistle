@@ -2,6 +2,7 @@
 //! below apps unless the user explicitly brings desktop objects to the front.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
@@ -77,6 +78,14 @@ pub(crate) fn snowballs(keys: Vec<String>) -> Vec<(String, Snowballs)> {
         .collect()
 }
 
+pub(crate) fn undo_counts() -> BTreeMap<String, Snowballs> {
+    DESKTOP.lock().unwrap().desks.undo_counts()
+}
+
+pub(crate) fn forget_removal() {
+    DESKTOP.lock().unwrap().desks.forget_removal();
+}
+
 pub(crate) fn snowman(keys: &[String]) -> Option<Vec<f32>> {
     let desktop = DESKTOP.lock().unwrap();
     let radii = desktop.desks.snowman_on(keys.iter().map(String::as_str))?;
@@ -126,7 +135,13 @@ pub(crate) fn save() {
     WRITES.exec_async(|| {
         let pending = DESKTOP.lock().unwrap().desks.to_save();
         let Some(snapshot) = pending else { return };
-        if let Err(message) = write_objects(snapshot) {
+        let result = write_objects(snapshot);
+        let mut desktop = DESKTOP.lock().unwrap();
+        if desktop.error.as_ref() != result.as_ref().err() {
+            desktop.error = result.as_ref().err().cloned();
+            DispatchQueue::main().exec_async(report_error);
+        }
+        if let Err(message) = result {
             eprintln!("{message}");
         }
     });
@@ -137,54 +152,47 @@ pub(crate) fn flush() {
     WRITES.exec_sync(|| {});
 }
 
-/// Waits for earlier writes, so an edit the caller depends on lands last.
+type Save<'a> = dyn FnMut((PathBuf, Objects)) -> Result<(), String> + 'a;
+
+// A gather or queued make must not change the desk between validation and commit.
 fn save_objects(
-    prepare: impl FnOnce(&Desks) -> Result<(PathBuf, Objects), &'static str> + Send,
-    apply: impl FnOnce(&mut Desks) + Send,
+    edit: impl FnOnce(&mut Desks, &mut Save<'_>) -> Result<(), String> + Send,
 ) -> Result<(), String> {
     let mut result = Ok(());
     WRITES.exec_sync(|| {
-        let pending = {
-            let desktop = DESKTOP.lock().unwrap();
-            match desktop.desks.load_error() {
-                Some(error) => Err(read_error(error)),
-                None => prepare(&desktop.desks).map_err(str::to_owned),
-            }
+        let mut desktop = DESKTOP.lock().unwrap();
+        let Desktop { desks, error, .. } = &mut *desktop;
+        result = match desks.load_error() {
+            Some(e) => Err(read_error(e)),
+            None => edit(desks, &mut |snapshot| {
+                let result = write_objects(snapshot);
+                *error = result.as_ref().err().cloned();
+                result
+            }),
         };
-        result = pending.and_then(write_objects);
-        if result.is_ok() {
-            apply(&mut DESKTOP.lock().unwrap().desks);
-        }
     });
-    result
-}
-
-fn write_objects((path, objects): (PathBuf, Objects)) -> Result<(), String> {
-    let result = objects
-        .save(&path)
-        .map_err(|e| format!("Couldn’t save desktop positions. {e}"));
-    let mut desktop = DESKTOP.lock().unwrap();
-    if desktop.error.as_ref() != result.as_ref().err() {
-        desktop.error = result.as_ref().err().cloned();
-        DispatchQueue::main().exec_async(report_error);
+    if sync_error() || result.is_ok() {
+        crate::menu::refresh_panel();
     }
     result
 }
 
+fn write_objects((path, objects): (PathBuf, Objects)) -> Result<(), String> {
+    objects
+        .save(&path)
+        .map_err(|e| format!("Couldn’t save desktop positions. {e}"))
+}
+
 pub(crate) fn reset_tree_positions() -> Result<(), String> {
-    // A rejected reset must not be retried by a later snowball save.
-    let result = save_objects(
-        |desks| {
-            let (path, mut objects) = desks
-                .to_save()
-                .ok_or("Desktop positions can’t be saved right now.")?;
-            objects.reset_tree_positions();
-            Ok((path, objects))
-        },
-        Desks::reset_tree_positions,
-    );
-    sync_error();
-    result
+    save_objects(|desks, save| {
+        let (path, mut objects) = desks
+            .to_save()
+            .ok_or("Desktop positions can’t be saved right now.")?;
+        objects.reset_tree_positions();
+        save((path, objects))?;
+        desks.reset_tree_positions();
+        Ok(())
+    })
 }
 
 pub(crate) fn pointer_screen(mtm: MainThreadMarker) -> Option<(String, f64)> {
@@ -228,14 +236,33 @@ pub(crate) fn removal_counts(key: &str) -> Option<(Snowballs, Snowballs)> {
 }
 
 pub(crate) fn clear(scope: SnowballScope<'_>, confirmed: Option<Snowballs>) -> Result<(), String> {
-    let result = save_objects(
-        |desks| scope.prepare_removal(desks, confirmed),
-        |desks| desks.clear(scope),
-    );
-    if sync_error() || result.is_ok() {
-        crate::menu::refresh_panel();
-        crate::control::publish();
-    }
+    let result = save_objects(|desks, save| {
+        save(scope.prepare_removal(desks, confirmed)?)?;
+        desks.clear(scope);
+        Ok(())
+    });
+    crate::control::publish();
+    result
+}
+
+pub(crate) fn enabled_screens(mtm: MainThreadMarker, off: &[String]) -> Vec<(String, [f64; 2])> {
+    NSScreen::screens(mtm)
+        .iter()
+        .filter_map(|screen| {
+            let key = crate::screen_key(&screen);
+            let size = screen.frame().size;
+            (!off.contains(&key)).then_some((key, [size.width, size.height]))
+        })
+        .collect()
+}
+
+pub(crate) fn undo_on(enabled: &[(String, [f64; 2])]) -> Result<(), String> {
+    let mut restored = None;
+    let result = save_objects(|desks, save| {
+        restored = Some(desks.undo_removal(enabled, save)?);
+        Ok(())
+    });
+    crate::control::publish_objects(restored);
     result
 }
 
@@ -403,9 +430,16 @@ fn pointer(phase: Phase) {
         let local = [at.x - s.x, main_height(hit.panel.mtm()) - at.y - s.y];
         let now = CACurrentMediaTime();
         let mut toy = false;
+        let mut check_undo = false;
         desk(&target.key, [s.width, s.height], |d, _, _, _| match phase {
-            Phase::Down => hit.pressed = d.grab(local, now),
-            Phase::Drag if hit.pressed => d.drag(local, now),
+            Phase::Down => {
+                hit.pressed = d.grab(local, now);
+                check_undo = hit.pressed && !d.dragging_tree();
+            }
+            Phase::Drag if hit.pressed => {
+                check_undo = !d.dragging_tree() && !d.moved_balls();
+                d.drag(local, now);
+            }
             Phase::Up if hit.pressed => {
                 toy = d.moved_balls();
                 d.release(now);
@@ -413,6 +447,9 @@ fn pointer(phase: Phase) {
             }
             _ => {}
         });
+        if check_undo && DESKTOP.lock().unwrap().desks.discard_edited_removal() {
+            crate::control::event_changed();
+        }
         if toy {
             crate::render::hesper::toy(&target.key);
         }
@@ -535,6 +572,19 @@ mod tests {
         expected.screens.remove("A");
         assert_eq!(Objects::load(&path), expected);
         assert!(removal_counts("A").is_none());
+        let enabled = [("A".into(), [800., 500.])];
+        std::fs::create_dir(&partial).unwrap();
+        assert!(undo_on(&enabled).is_err());
+        assert_eq!(undo_counts()["A"], local);
+        assert_eq!(Objects::load(&path), expected);
+        std::fs::remove_dir(&partial).unwrap();
+        saved();
+        assert_eq!(Objects::load(&path), expected);
+        undo_on(&enabled).unwrap();
+        assert_eq!(Objects::load(&path).screens["A"][0].radii, [24., 16.]);
+        assert_eq!(removal_counts("A").unwrap().0, local);
+        assert!(undo_counts().is_empty());
+        clear(here, Some(local)).unwrap();
         let (remaining, total) = removal_counts("B").unwrap();
         assert_eq!(remaining, total);
         assert_eq!(remaining.loose, 1);

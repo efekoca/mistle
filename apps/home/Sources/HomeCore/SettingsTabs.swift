@@ -129,7 +129,10 @@ struct SettingsTabs: View {
                             .topRule(state.objectLayer != nil)
                     }
                     if let removal {
-                        RemoveSnowballsSection(removal: removal, send: send)
+                        if !removal.empty || state.undoSnowballs == nil {
+                            RemoveSnowballsSection(removal: removal, send: send)
+                        }
+                        SnowballUndoRow(state: state, send: send)
                     }
                 }
             }
@@ -146,6 +149,7 @@ struct SettingsTabs: View {
             wallpaper(state, send)
         case .general:
             GeneralSection(state: state, send: send)
+            CrashReportRow(reportMs: state.crashReportMs, send: send)
             HStack(spacing: 8) {
                 EolinMark(size: 60)
                 Heading("Tour")
@@ -157,6 +161,7 @@ struct SettingsTabs: View {
             .headerWash().clipShape(.rect(cornerRadius: 12)).raisedCard()
             PrivacySection()
             AboutSection(version: version)
+            MaintenanceSection(state: state, send: send)
         }
     }
 }

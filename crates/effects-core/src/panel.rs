@@ -101,6 +101,7 @@ pub enum Action {
     EndVisit,
     Settings,
     Quit,
+    UndoRemove,
 }
 
 impl Action {
@@ -134,6 +135,7 @@ impl Action {
             }
             Self::Make => Command::MakeSnowball { screen: None },
             Self::Plow => Command::RunSnowplow,
+            Self::UndoRemove => Command::UndoRemoveSnowballs,
             Self::Invite => Command::InviteHesper,
             Self::EndVisit => Command::EndHesperVisit,
             // Removal needs a count-checked confirmation on the original screen.
@@ -213,6 +215,7 @@ pub struct Panel {
     pub tiles: [Button; 4],
     pub settings: Button,
     pub quit: Button,
+    pub undo_remove: Option<Button>,
 }
 
 pub const BREAK_TITLE: &str = "Take a Break";
@@ -226,6 +229,7 @@ pub struct Context {
     pub event_available: bool,
     pub can_remove: bool,
     pub has_home: bool,
+    pub can_undo_remove: bool,
 }
 
 impl Panel {
@@ -294,6 +298,9 @@ impl Panel {
             ],
             settings: Button::new(Settings, "Settings…").enabled_if(context.has_home),
             quit: Button::new(Quit, "Quit"),
+            undo_remove: context
+                .can_undo_remove
+                .then_some(Button::new(UndoRemove, "Undo Remove Snowballs")),
         }
     }
 
@@ -316,6 +323,7 @@ mod tests {
             event_available: true,
             can_remove: true,
             has_home: true,
+            can_undo_remove: false,
         }
     }
 
@@ -383,6 +391,22 @@ mod tests {
         };
         let idle = panel(Event::Idle, true);
         assert!(!idle.settings.enabled());
+        assert!(idle.undo_remove.is_none());
+        let settings = Settings::default();
+        let undo = Panel::new(
+            &settings,
+            Context {
+                can_undo_remove: true,
+                ..context()
+            },
+            |_| 0,
+        )
+        .undo_remove
+        .unwrap();
+        assert_eq!(
+            undo.action.command(&settings),
+            Some(Command::UndoRemoveSnowballs)
+        );
         assert_eq!(
             idle.tiles.map(|b| b.availability),
             [Enabled, Disabled, Enabled, Enabled]

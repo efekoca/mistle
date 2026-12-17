@@ -159,6 +159,10 @@ impl Plan {
 }
 
 impl Previous {
+    pub fn keys(&self) -> Vec<String> {
+        self.0.iter().map(|(key, _)| key.clone()).collect()
+    }
+
     pub fn get(&self, key: &str) -> Option<&str> {
         self.0
             .iter()
@@ -581,6 +585,46 @@ mod tests {
             assert_eq!(restored[1], (0, "first".into(), false));
             assert!(disk.wallpaper_before.0.is_empty());
         }
+    }
+
+    #[test]
+    fn removal_only_restores_visible_mistle_desktops_with_a_record() {
+        let mut old = enabled();
+        for key in ["visible", "changed", "disconnected", "unknown"] {
+            old.wallpaper_before
+                .remember(key, &format!("private/{key}"), false);
+        }
+        let mut next = old.clone();
+        next.wallpaper = false;
+        let mut unknown = screen("unknown", "other");
+        unknown.current = None;
+        let displays = [
+            screen("visible", "winter-a"),
+            screen("changed", "my-new-picture"),
+            screen("unrecorded", "winter-b"),
+            unknown,
+        ];
+        let plan = Plan::prepare(next, &displays, |url| url == "private/visible").unwrap();
+        let mut restored = Vec::new();
+        let mut disk = old.clone();
+        plan.execute(
+            &old,
+            |i| displays[i].current.clone(),
+            |s| {
+                disk.clone_from(s);
+                Ok(())
+            },
+            |i, url, ours| {
+                restored.push((i, url.to_owned(), ours));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(restored, [(0, "private/visible".into(), false)]);
+        assert_eq!(
+            disk.wallpaper_before.keys(),
+            ["changed", "disconnected", "unknown"]
+        );
     }
 
     #[test]

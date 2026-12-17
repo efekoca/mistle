@@ -43,6 +43,7 @@ fn model(state: State, event: Event, density: usize, wind: usize) -> Panel {
         event_available: state == State::Snowing,
         can_remove: true,
         has_home: true,
+        can_undo_remove: false,
     };
     Panel::new(&settings, context, |_| 14 * 60 + 30)
 }
@@ -293,6 +294,26 @@ fn accessibility(mtm: MainThreadMarker) {
     assert!(end.isAccessibilityElement() && end.isAccessibilityEnabled());
     assert!(end.accessibilityPerformPress());
     assert_eq!(CHOSEN.take(), Some(Action::EndBreak));
+
+    let mut undo = model(State::Break, Event::Idle, 3, 2);
+    undo.undo_remove = Some(effects_core::panel::Button {
+        action: Action::UndoRemove,
+        label: "Undo Remove Snowballs",
+        checked: false,
+        availability: effects_core::panel::Availability::Enabled,
+    });
+    assert!(view.update(undo));
+    let button = view
+        .subviews()
+        .iter()
+        .find(|c| c.accessibilityLabel().as_deref() == Some(ns_string!("Undo Remove Snowballs")))
+        .unwrap();
+    assert!(button.accessibilityPerformPress());
+    assert_eq!(CHOSEN.take(), Some(Action::UndoRemove));
+    view.focus(Action::Settings);
+    view.navigate(Move::Tab(true));
+    view.activate(None);
+    assert_eq!(CHOSEN.take(), Some(Action::UndoRemove));
 }
 
 fn main() {

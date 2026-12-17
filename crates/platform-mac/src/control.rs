@@ -2,6 +2,7 @@
 //! both interfaces together on the main thread.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -13,6 +14,7 @@ use std::time::{Duration, SystemTime};
 use crate::render::{Event as DesktopEvent, FULL_WIND};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
+use effects_core::crash::Reports;
 use effects_core::effects_break::{Clock, MAX_MINUTES};
 use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
@@ -26,7 +28,7 @@ use effects_core::{
 };
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
-use objc2_app_kit::{NSScreen, NSWorkspace, NSWorkspaceOpenConfiguration};
+use objc2_app_kit::{NSApplication, NSScreen, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{
     NSArray, NSBundle, NSDate, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, NSURL,
 };
@@ -84,6 +86,8 @@ struct Control {
     status: PanelState,
     power_saving: bool,
     snowballs: Vec<(String, ipc::Snowballs)>,
+    undo_snowballs: BTreeMap<String, ipc::Snowballs>,
+    reports: Option<Reports>,
 }
 
 impl Control {
@@ -173,10 +177,22 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             status: PanelState::Starting,
             power_saving: false,
             snowballs: Vec::new(),
+            undo_snowballs: BTreeMap::new(),
+            reports: None,
         })
     });
     show();
     Ok(())
+}
+
+pub(crate) fn start_reports() {
+    with(|c| c.reports = c.path.as_deref().and_then(crate::crash::install));
+}
+
+pub(crate) fn finish_reports() {
+    if let Some(reports) = with(|c| c.reports.take()).flatten() {
+        let _ = reports.finish();
+    }
 }
 
 /// The settings as the agent runs them.
@@ -252,6 +268,13 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         publish();
         return result;
     }
+    if command == Command::Quit {
+        if with(|c| c.wallpaper_changing) == Some(true) {
+            return Err("Wait for the wallpaper change to finish before quitting.".into());
+        }
+        NSApplication::sharedApplication(mtm).terminate(None);
+        return Ok(());
+    }
     if command == Command::EndHesperVisit {
         crate::render::end_visit();
         return Ok(());
@@ -286,6 +309,23 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             }
             let (key, _) = target(screen)?;
             return crate::hit::clear(SnowballScope::Screen(&key), None);
+        }
+        Command::UndoRemoveSnowballs => {
+            let enabled = crate::hit::enabled_screens(mtm, &settings().screens_off);
+            return crate::hit::undo_on(&enabled);
+        }
+        Command::DismissCrashReport { report_ms } => {
+            with(|c| {
+                if let Some(reports) = &mut c.reports {
+                    reports
+                        .dismiss(report_ms)
+                        .map_err(|e| format!("Couldn’t dismiss the report. {e}"))?;
+                }
+                Ok::<_, String>(())
+            })
+            .ok_or("Mistle isn’t running.")??;
+            publish();
+            return Ok(());
         }
         Command::KeepMemory | Command::ForgetMemory => {
             let shown = with(|c| c.memory.clone())
@@ -338,17 +378,21 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         Ok(c.settings.clone())
     })
     .ok_or_else(|| "not running".to_owned())??;
+    if command.invalidates_snowball_undo() {
+        crate::hit::forget_removal();
+    }
+    if matches!(command, Command::SetFps { .. } | Command::ResetEffects) {
+        FPS.store(settings.fps(), Relaxed);
+        crate::render::set_fps(settings.fps() as f32);
+    }
     let mut result = Ok(());
     match &command {
         Command::ResetTreePositions => result = crate::hit::reset_tree_positions(),
         Command::SetFlakeMode { .. }
         | Command::SetFlakeSize { .. }
-        | Command::ApplyRecipe { .. } => {
+        | Command::ApplyRecipe { .. }
+        | Command::ResetEffects => {
             crate::render::set_flakes(settings.flake_mode(), settings.flake_size());
-        }
-        Command::SetFps { fps } => {
-            FPS.store(*fps, Relaxed);
-            crate::render::set_fps(*fps as f32);
         }
         Command::SetLaunchAtLogin { on } => crate::login::set(*on)?,
         Command::SetPaused { .. } | Command::StartBreak { .. } | Command::EndBreak => {
@@ -652,7 +696,8 @@ fn next_preview(
         | Command::SetWind { .. }
         | Command::RestWind
         | Command::HoldWind { .. }
-        | Command::ApplyRecipe { .. } => None,
+        | Command::ApplyRecipe { .. }
+        | Command::ResetEffects => None,
         _ => current,
     }
 }
@@ -781,6 +826,7 @@ pub(crate) fn show_status(status: PanelState, reasons_changed: bool) {
 /// Publishes updated snowball counts when an object action or settle changes them.
 pub(crate) fn snowballs_changed() {
     crate::menu::refresh_panel();
+    let undo = crate::hit::undo_counts();
     if with(|c| c.server.as_ref().is_some_and(Server::has_clients)) != Some(true) {
         return;
     }
@@ -790,7 +836,7 @@ pub(crate) fn snowballs_changed() {
         .map(|screen| crate::screen_key(&screen))
         .collect();
     let now = crate::hit::snowballs(keys);
-    if with(|c| c.snowballs != now) == Some(true) {
+    if with(|c| c.snowballs != now || c.undo_snowballs != undo) == Some(true) {
         publish();
     }
 }
@@ -812,12 +858,17 @@ pub(crate) fn set_power_saving(saving: bool) {
 
 /// Tells every client of Home how things stand.
 pub(crate) fn publish() {
-    if let Some((server, state)) = with(|c| {
+    publish_objects(None);
+}
+
+pub(crate) fn publish_objects(restored: Option<ipc::Snowballs>) {
+    if let Some((server, mut state)) = with(|c| {
         let server = c.server.as_ref().filter(|s| s.has_clients())?;
         Some((server.clone(), state(c)))
     })
     .flatten()
     {
+        state.restored_snowballs = restored;
         server.broadcast(&Message::State(Box::new(state)));
     }
 }
@@ -828,6 +879,7 @@ fn state(c: &mut Control) -> State {
     let keys: Vec<String> = screens.iter().map(|s| crate::screen_key(&s)).collect();
     let snowman = crate::hit::snowman(&keys);
     c.snowballs = crate::hit::snowballs(keys);
+    c.undo_snowballs = crate::hit::undo_counts();
     let snowballs = ipc::Snowballs {
         loose: c.snowballs.iter().map(|(_, counts)| counts.loose).sum(),
         snowmen: c.snowballs.iter().map(|(_, counts)| counts.snowmen).sum(),
@@ -888,6 +940,7 @@ fn state(c: &mut Control) -> State {
                     key: key.clone(),
                     paused_reason,
                     snowballs: Some(*counts),
+                    undo_snowballs: c.undo_snowballs.get(key).copied(),
                 }
             })
             .collect(),
@@ -921,6 +974,14 @@ fn state(c: &mut Control) -> State {
         snowman,
         memory: c.memory.clone(),
         objects_error: c.objects_error.clone(),
+        undo_snowballs: (!c.undo_snowballs.is_empty()).then(|| ipc::Snowballs {
+            loose: c.undo_snowballs.values().map(|counts| counts.loose).sum(),
+            snowmen: c.undo_snowballs.values().map(|counts| counts.snowmen).sum(),
+        }),
+        restored_snowballs: None,
+        crash_report_ms: c.reports.as_ref().and_then(Reports::unreviewed),
+        wallpaper_restore_keys: Some(s.wallpaper_before.keys()),
+        applied: None,
     }
 }
 
@@ -936,8 +997,21 @@ fn heard(event: Event) {
             }
         }
         Event::Said(client, command) => {
+            let step = matches!(
+                command,
+                Command::SetLaunchAtLogin { on: false }
+                    | Command::SetWallpaper { on: false }
+                    | Command::SetPaused { paused: true }
+            )
+            .then(|| command.clone());
             if let Err(message) = apply(command, Some(client)) {
                 server.send(client, &Message::Error { message });
+            } else if let Some(step) = step
+                && let Some(mut reply) = with(state)
+            {
+                // A broadcast can precede a failed save. Only acknowledge after apply returns.
+                reply.applied = Some(step);
+                server.send(client, &Message::State(Box::new(reply)));
             }
         }
         Event::Left(client) => {
@@ -1174,6 +1248,7 @@ mod tests {
             },
             Command::RestWind,
             Command::HoldWind { share: Some(0.5) },
+            Command::ResetEffects,
         ] {
             assert_eq!(
                 next_preview(Some(tried.clone()), &choice, None),

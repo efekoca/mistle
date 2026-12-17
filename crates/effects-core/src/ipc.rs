@@ -150,6 +150,12 @@ pub enum Command {
     ApplyRecipe {
         code: String,
     },
+    UndoRemoveSnowballs,
+    DismissCrashReport {
+        report_ms: u64,
+    },
+    ResetEffects,
+    Quit,
 }
 
 /// The agent to Home.
@@ -271,6 +277,20 @@ pub struct State {
     /// Saving the desktop objects failed, so they may not survive a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub objects_error: Option<String>,
+    /// Includes displays waiting to be reconnected or enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_snowballs: Option<Snowballs>,
+    /// Only on the update confirming a successful undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_snowballs: Option<Snowballs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crash_report_ms: Option<u64>,
+    /// Screens with an original still on file. Never send the picture URLs to Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_restore_keys: Option<Vec<String>>,
+    /// Acknowledges a removal step to its sender, separately from unsolicited broadcasts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied: Option<Command>,
 }
 
 /// Loose balls and whole snowmen on one or more displays.
@@ -330,12 +350,21 @@ pub struct Screen {
     /// Present when desktop actions accept this screen's key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowballs: Option<Snowballs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_snowballs: Option<Snowballs>,
 }
 
 impl Command {
     /// A line from Home, or what to answer it with.
     pub fn parse(line: &str) -> Result<Self, String> {
         serde_json::from_str(line).map_err(|e| format!("bad command: {e}"))
+    }
+
+    pub fn invalidates_snowball_undo(&self) -> bool {
+        matches!(
+            self,
+            Self::ApplyRecipe { .. } | Self::SetSnowmanStyle { .. }
+        )
     }
 
     /// Checks the presets and frame rate a command carries.
@@ -440,7 +469,9 @@ impl Settings {
             | Command::SeparateSnowman { .. }
             | Command::RemoveSnowballs { .. }
             | Command::KeepMemory
-            | Command::ForgetMemory => {}
+            | Command::ForgetMemory
+            | Command::UndoRemoveSnowballs
+            | Command::DismissCrashReport { .. } => {}
             Command::SetWallpaper { on } => self.wallpaper = *on,
             Command::SetWallpaperMotion { on } => self.wallpaper_motion = Some(*on),
             Command::SetWallpaperMotionDetails { on } => self.wallpaper_motion_details = Some(*on),
@@ -458,6 +489,19 @@ impl Settings {
             }
             Command::ApplyRecipe { code } => self.apply_recipe(&Recipe::decode(code)?),
             Command::Preview { .. } | Command::EndPreview | Command::PreviewRecipe { .. } => {}
+            Command::ResetEffects => {
+                let defaults = Self::default();
+                self.density = defaults.density;
+                self.wind = defaults.wind;
+                self.wind_share = defaults.wind_share;
+                self.flake_mode = defaults.flake_mode;
+                self.flake_size = defaults.flake_size;
+                self.fps = defaults.fps;
+                self.object_layer = defaults.object_layer;
+                self.wallpaper_motion_level = defaults.wallpaper_motion_level;
+                self.wallpaper_motion_details = defaults.wallpaper_motion_details;
+            }
+            Command::Quit => {}
         }
         Ok(())
     }
@@ -536,10 +580,84 @@ mod tests {
             "end_preview",
             "preview_recipe",
             "apply_recipe",
+            "reset_effects",
+            "quit",
             "state",
             "error",
+            "undo_remove_snowballs",
+            "dismiss_crash_report",
         ] {
             assert!(kinds.iter().any(|k| k == kind), "no example of {kind}");
+        }
+    }
+
+    #[test]
+    fn a_partial_undo_and_an_unreviewed_report_are_optional_in_v3() {
+        let (line, _) = examples()
+            .find(|(_, v)| v["undo_snowballs"].is_object())
+            .unwrap();
+        let Message::State(state) = serde_json::from_str(line).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(state.version, 3);
+        assert_eq!(
+            state.undo_snowballs,
+            Some(Snowballs {
+                loose: 2,
+                snowmen: 1
+            })
+        );
+        assert_eq!(state.screens[1].undo_snowballs, state.undo_snowballs);
+        assert_eq!(
+            state.restored_snowballs,
+            Some(Snowballs {
+                loose: 1,
+                snowmen: 0
+            })
+        );
+        assert_eq!(state.crash_report_ms, Some(1_797_345_000_000));
+        assert_eq!(state.screens[0].undo_snowballs, None);
+    }
+
+    #[test]
+    fn reset_only_changes_the_look_of_effects() {
+        let mut kept = Settings {
+            paused: true,
+            dock_support: true,
+            keep_windows_clean: true,
+            screens_off: vec!["external".into()],
+            display_keys: serde_json::from_str(r#"{"external":2}"#).unwrap(),
+            toured: true,
+            wallpaper: true,
+            wallpaper_scene: Some("pine-valley".into()),
+            wallpaper_motion: Some(false),
+            tree: Some(Tree {
+                enabled: true,
+                ..Tree::default()
+            }),
+            tree_size: Some(135),
+            snowman_style: Some(SnowmanStyle::Beanie),
+            snowplow_auto: Some(true),
+            hesper_auto: Some(false),
+            ..Settings::default()
+        };
+        kept.wallpaper_before.remember("external", "lake", false);
+        kept.apply(&Command::StartBreak { minutes: 10 }).unwrap();
+        let mut changed = Settings {
+            density: Some("Heavy".into()),
+            wind: Some("Blizzard".into()),
+            wind_share: Some(0.4),
+            flake_mode: Some(FlakeMode::Rich),
+            flake_size: Some(FlakeSize::Medium),
+            fps: Some(60),
+            object_layer: Some(ObjectLayer::Front),
+            wallpaper_motion_level: Some(MotionLevel::Vivid),
+            wallpaper_motion_details: Some(true),
+            ..kept.clone()
+        };
+        for _ in 0..2 {
+            changed.apply(&Command::ResetEffects).unwrap();
+            assert_eq!(changed, kept);
         }
     }
 

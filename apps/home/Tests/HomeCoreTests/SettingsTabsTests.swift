@@ -112,6 +112,39 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(SnowballRemoval(state)).offerAll)
     }
 
+    func testSnowballUndoFollowsTheRemovedScreensAndSurvivesPartialRestore() throws {
+        _ = NSApplication.shared
+        var state = PictureTests.state
+        state.snowballs = Snowballs(loose: 0, snowmen: 0)
+        XCTAssertNil(SnowballUndo(state))
+        state.undoSnowballs = Snowballs(loose: 2, snowmen: 1)
+        XCTAssertFalse(try XCTUnwrap(SnowballUndo(state)).canRestore)
+        state.screens[1].undoSnowballs = Snowballs(loose: 0, snowmen: 1)
+        XCTAssertFalse(try XCTUnwrap(SnowballUndo(state)).canRestore)
+        state.screens[0].undoSnowballs = Snowballs(loose: 2, snowmen: 0)
+        let partial = try XCTUnwrap(SnowballUndo(state))
+        XCTAssertTrue(partial.canRestore)
+        XCTAssertTrue(partial.message.contains("2 snowballs"))
+        try render(.objects, state: state, width: 340, height: 640, name: "objects_undo")
+        state.screens[0].undoSnowballs = nil
+        state.restoredSnowballs = Snowballs(loose: 2, snowmen: 0)
+        state.undoSnowballs = state.screens[1].undoSnowballs
+        try render(.objects, state: state, width: 340, height: 640, name: "objects_restored")
+        XCTAssertFalse(try XCTUnwrap(SnowballUndo(state)).canRestore)
+        state.screens[1].on = true
+        XCTAssertEqual(SnowballUndo(state)?.message, "Restore 1 snowman.")
+        state.undoSnowballs = nil
+        XCTAssertNil(SnowballUndo(state))
+    }
+
+    func testCrashReportInGeneralAtCompactWidths() throws {
+        _ = NSApplication.shared
+        var state = PictureTests.state
+        state.crashReportMs = 1_797_345_000_000
+        try render(.general, state: state, width: 340, height: 640, name: "general_report")
+        try render(.general, state: state, height: 640, name: "general_report_wide")
+    }
+
     func testSnowballHintsAndButtonAvailability() throws {
         var state = PictureTests.state
         XCTAssertNil(SnowballControls.hint(for: nil))

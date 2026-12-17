@@ -27,6 +27,7 @@ public final class Agent {
         return "\(warning)\n\(commandError)"
     }
     private var commandError: String?
+    var removal: RemovalFlow?
 
     @ObservationIgnored private let path: String
     @ObservationIgnored private var connection: NWConnection?
@@ -103,7 +104,13 @@ public final class Agent {
             MainActor.assumeIsolated {
                 guard let self, let connection, self.connection === connection else { return }
                 if let data, !self.read(data) { return self.drop() }
-                if complete || error != nil { self.drop() } else { self.receive() }
+                if complete, error == nil, self.removal?.current == .quit, self.removal?.busy == true {
+                    NSApplication.shared.terminate(nil)
+                } else if complete || error != nil {
+                    self.drop()
+                } else {
+                    self.receive()
+                }
             }
         }
     }
@@ -120,7 +127,9 @@ public final class Agent {
                     incompatibleVersion = nil
                     self.state = state
                     connectionState = .connected
+                    removal?.receive(state)
                 case .error(let message):
+                    removal?.fail(message)
                     // The agent echoes save failures to the sender for older Home builds.
                     commandError = message == state?.settingsError || message == state?.objectsError ? nil : message
                 }
@@ -136,6 +145,7 @@ public final class Agent {
 
     /// Forgets the agent, and looks for it again in a second.
     private func drop() {
+        removal?.fail("Lost contact with Mistle. Retry after it reconnects.")
         connection?.cancel()
         connection = nil
         buffer.removeAll()

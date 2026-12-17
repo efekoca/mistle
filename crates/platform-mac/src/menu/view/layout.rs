@@ -65,7 +65,8 @@ impl Layout {
         let head = rect(12., 12., 332., height);
         let intro = rect(12., 12., 332., height + if resting { 0. } else { 80. });
         let base = intro.origin.y + intro.size.height;
-        let bounds = rect(0., 0., WIDTH, base + 544.);
+        let extra = if model.undo_remove.is_some() { 32. } else { 0. };
+        let bounds = rect(0., 0., WIDTH, base + 544. + extra);
         let gauges = [40., 132.].map(|offset| rect(12., base + offset, 332., 52.));
         let toggles = rect(12., base + 196., 332., 88.);
         let mut controls = Vec::with_capacity(21);
@@ -140,7 +141,12 @@ impl Layout {
                 Group::Tiles,
             );
         }
-        for (i, button) in [model.settings, model.quit].into_iter().enumerate() {
+        for (i, button) in model
+            .undo_remove
+            .into_iter()
+            .chain([model.settings, model.quit])
+            .enumerate()
+        {
             add(
                 button,
                 rect(24., base + 472. + 32. * i as f64, 268., 32.),

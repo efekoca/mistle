@@ -3,6 +3,7 @@
 mod ambient;
 mod ax;
 mod control;
+mod crash;
 mod dock;
 mod games;
 mod hit;
@@ -142,6 +143,8 @@ pub fn run(options: Options) {
         eprintln!("Cannot start Mistle: {error}");
         return;
     }
+    // Only the process holding the socket lock owns the crash marker.
+    control::start_reports();
     let _clock = observe(
         NSNotificationCenter::defaultCenter(),
         &[unsafe { NSSystemClockDidChangeNotification }, unsafe {
@@ -151,6 +154,7 @@ pub fn run(options: Options) {
     );
     control::check_break();
     let Some(rig) = Rig::new(MTLCreateSystemDefaultDevice()) else {
+        control::finish_reports();
         eprintln!("Cannot start Mistle: Metal device or command queue unavailable.");
         return;
     };
@@ -204,7 +208,10 @@ pub fn run(options: Options) {
     control::desktop_changed();
     control::tour_once();
     // Queued object and memory writes must reach the disk before the process exits.
-    let flush = RcBlock::new(|_: NonNull<NSNotification>| hit::flush());
+    let flush = RcBlock::new(|_: NonNull<NSNotification>| {
+        hit::flush();
+        control::finish_reports();
+    });
     let _flush = unsafe {
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
             Some(NSApplicationWillTerminateNotification),
@@ -214,6 +221,7 @@ pub fn run(options: Options) {
         )
     };
     app.run();
+    control::finish_reports();
 }
 
 /// What every screen's overlay is made from.

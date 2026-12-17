@@ -5,6 +5,7 @@ mod packing;
 #[cfg(test)]
 mod soft_tests;
 mod tree;
+mod undo;
 
 use packing::{Joint, Packing};
 
@@ -389,6 +390,7 @@ pub struct Desk {
     roller: Option<u64>,
     /// Something changed that is kept and has come to rest since `saved` was last taken.
     unsaved: bool,
+    snowballs_edited: bool,
     /// Balls in a snowman the user has just built or grown, or zero.
     new_snowman: usize,
     /// Recheck resting objects when the Dock moves, including the first frame after loading.
@@ -411,6 +413,7 @@ impl Desk {
             dock_scoop: None,
             roller: None,
             unsaved: false,
+            snowballs_edited: false,
             new_snowman: 0,
             last_dock: None,
             reduced_motion: false,
@@ -489,6 +492,7 @@ impl Desk {
             return false;
         }
         self.place(vec![Ball::new(x, NEW_RADIUS)]);
+        self.snowballs_edited = true;
         true
     }
 
@@ -513,6 +517,7 @@ impl Desk {
             flight: None,
         });
         self.next_id += 1;
+        self.snowballs_edited = true;
         self.unsaved = true;
         true
     }
@@ -841,6 +846,7 @@ impl Desk {
             self.reposition_on(landed, dock, windows, required);
             self.objects[landed].pack(0.0, self.width, true, self.reduced_motion);
         }
+        self.snowballs_edited = true;
         self.unsaved = true;
         Ok(())
     }
@@ -894,6 +900,7 @@ impl Desk {
         };
         separated.pack(0.0, self.width, true, self.reduced_motion);
         self.objects.push(separated);
+        self.snowballs_edited = true;
         self.unsaved = true;
         Ok(())
     }
@@ -924,6 +931,7 @@ impl Desk {
 
     /// Clears snowballs and snowmen, leaving the tree alone.
     pub fn clear(&mut self) {
+        self.snowballs_edited |= !self.objects.is_empty();
         self.unsaved |= !self.objects.is_empty();
         self.objects.clear();
         self.new_snowman = 0;
@@ -1042,6 +1050,7 @@ impl Desk {
             flight: object.flight.take(),
         };
         if !rest.balls.is_empty() {
+            self.snowballs_edited = true;
             object.id = self.next_id;
             self.next_id += 1;
             self.transfer_scoops(rest.id, j, object.id, 0);
@@ -1072,6 +1081,7 @@ impl Desk {
             Some(Hold::Tree(drag)) => return drag.move_to(at),
             None => return,
         };
+        self.snowballs_edited = true;
         trail.push_back((seen, at));
         while trail.len() > 2 && seen - trail[1].0 > THROW_SPAN {
             trail.pop_front();
@@ -1379,6 +1389,7 @@ pub struct Desks {
     load_error: Option<std::io::Error>,
     kept: Objects,
     desks: Vec<(String, Desk)>,
+    removed: BTreeMap<String, undo::Removed>,
 }
 
 /// Resolve one display and a preferred local x before queuing a desktop action.
@@ -1544,20 +1555,10 @@ impl Desks {
 
     /// Let each screen choose a fresh spot on its next frame, including after reconnecting.
     pub fn reset_tree_positions(&mut self) {
+        self.forget_removal();
         self.kept.reset_tree_positions();
         for (_, desk) in &mut self.desks {
             desk.reset_tree_position();
-        }
-    }
-
-    /// Apply a removal that has already been saved, without queuing a second write.
-    pub fn clear(&mut self, scope: SnowballScope<'_>) {
-        scope.remove_from(&mut self.kept);
-        for (key, desk) in &mut self.desks {
-            if scope.includes(key) {
-                desk.clear();
-                desk.unsaved = false;
-            }
         }
     }
 

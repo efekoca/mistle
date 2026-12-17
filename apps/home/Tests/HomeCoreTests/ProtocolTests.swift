@@ -37,7 +37,19 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 42, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 46, "one or more examples of each kind")
+    }
+
+    func testMaintenanceCommandsAndRestoreRecords() throws {
+        XCTAssertEqual(try json(Wire.line(.resetEffects)), ["type": "reset_effects"])
+        XCTAssertEqual(try json(Wire.line(.quit)), ["type": "quit"])
+        let state = try Wire.decoder().decode(AgentState.self, from: stateExample())
+        XCTAssertEqual(state.wallpaperRestoreKeys, ["4c2d-7193-4b0e1a2f", "offline"])
+        XCTAssertEqual(state.applied, .setWallpaper(false))
+        let old = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
+        let legacy = try Wire.decoder().decode(AgentState.self, from: old)
+        XCTAssertNil(legacy.wallpaperRestoreKeys)
+        XCTAssertNil(legacy.applied)
     }
 
     func testOptionalSnowballScreenKeys() throws {
@@ -74,6 +86,9 @@ final class ProtocolTests: XCTestCase {
 
         let active = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
         let state = try Wire.decoder().decode(AgentState.self, from: active)
+        XCTAssertNil(state.undoSnowballs)
+        XCTAssertNil(state.restoredSnowballs)
+        XCTAssertNil(state.crashReportMs)
         XCTAssertTrue(state.paused)
         XCTAssertEqual(state.pausedManually, false)
         XCTAssertEqual(state.breakUntilMs, 1_797_345_000_000)
@@ -88,6 +103,17 @@ final class ProtocolTests: XCTestCase {
         let legacy = try Wire.decoder().decode(AgentState.self, from: data)
         XCTAssertNil(BreakControls(legacy))
         XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
+    }
+
+    func testPartialUndoAndCrashReport() throws {
+        let line = try XCTUnwrap(Self.examples.first { try json($0)["undo_snowballs"] != nil })
+        let state = try Wire.decoder().decode(AgentState.self, from: line)
+        XCTAssertEqual(state.undoSnowballs, Snowballs(loose: 2, snowmen: 1))
+        XCTAssertEqual(state.screens.last?.undoSnowballs, state.undoSnowballs)
+        XCTAssertEqual(state.restoredSnowballs, Snowballs(loose: 1, snowmen: 0))
+        XCTAssertEqual(state.crashReportMs, 1_797_345_000_000)
+        XCTAssertNil(state.screens.first?.undoSnowballs)
+        XCTAssertEqual(SnowballUndo(state)?.canRestore, false)
     }
 
     func testTheExampleStateIsThisVersion() throws {

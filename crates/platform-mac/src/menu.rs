@@ -106,14 +106,23 @@ pub(crate) fn refresh(settings: &Settings) {
 }
 
 fn model(screen: Option<&str>) -> Panel {
+    let settings = control::settings();
+    let undo = hit::undo_counts();
     let context = Context {
         status: control::status(),
         event: render::event(),
         event_available: pause::event_available_on(screen),
         can_remove: screen.and_then(hit::removal_counts).is_some(),
         has_home: control::has_home(),
+        can_undo_remove: !undo.is_empty()
+            && hit::enabled_screens(
+                MainThreadMarker::new().expect("main thread"),
+                &settings.screens_off,
+            )
+            .iter()
+            .any(|(key, _)| undo.contains_key(key)),
     };
-    Panel::new(&control::settings(), context, |ms| {
+    Panel::new(&settings, context, |ms| {
         let end = UNIX_EPOCH + Duration::from_millis(ms);
         render::local_minutes(end).floor() as u64
     })
@@ -162,6 +171,12 @@ fn perform(action: Action) {
             {
                 match action {
                     Action::Make => hit::placement_failed(&reason),
+                    Action::UndoRemove => {
+                        let alert = NSAlert::new(mtm);
+                        alert.setMessageText(ns_string!("No Snowballs Were Restored"));
+                        alert.setInformativeText(&NSString::from_str(&reason));
+                        alert.runModal();
+                    }
                     Action::Plow => event_failed(Event::Plow, &reason),
                     Action::Invite => event_failed(Event::Hesper, &reason),
                     _ => {}

@@ -92,6 +92,7 @@ final class PictureTests: XCTestCase {
             state.keepWindowsClean = true
             state.launchAtLogin = !dark
             state.launchAtLoginRequiresApproval = dark
+            state.wallpaperRestoreKeys = []
             state.breakMaxMinutes = 1440
             state.pausedManually = false
             state.objectLayer = .behind
