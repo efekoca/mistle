@@ -3,7 +3,7 @@ import SwiftUI
 struct CatControls {
     let enabled: Bool
     let coat: CatCoat
-    static let note = "Wanders the bottom of the screen and the Dock. You can pet or carry it."
+    static let note = "Walks along the bottom of the screen and the Dock."
 
     init?(_ state: AgentState) {
         guard let enabled = state.catEnabled, let coat = state.catCoat else { return nil }
