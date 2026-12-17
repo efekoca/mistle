@@ -1,0 +1,177 @@
+import SwiftUI
+
+struct ChoiceRow<Choice: Hashable>: View {
+    let label: String
+    let choices: [Choice]
+    let title: (Choice) -> String
+    @Binding var selection: Choice
+    @Environment(\.homeTextScale) private var scale
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let picker = Segments(label: label, choices: choices, title: title, selection: $selection)
+        let caption = Text(label).accessibilityHidden(true)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                caption
+                Spacer(minLength: 8)
+                picker.frame(width: 248 * scale)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                caption
+                picker
+            }
+        }
+        .compositingGroup()
+        .opacity(enabled ? 1 : 0.54)
+    }
+}
+
+enum SegmentKind {
+    case text, density, wind, tabs
+
+    var height: CGFloat {
+        switch self {
+        case .text: 28
+        case .tabs: 36
+        case .density, .wind: 44
+        }
+    }
+
+    func weights(count: Int) -> [CGFloat] {
+        switch self {
+        case .density where count == 5: [72, 44, 72, 52, 84]
+        case .tabs where count == 4: [92, 104, 124, 108]
+        default: Array(repeating: 1, count: count)
+        }
+    }
+}
+
+struct Segments<Choice: Hashable>: View {
+    let label: String
+    let choices: [Choice]
+    let title: (Choice) -> String
+    var kind = SegmentKind.text
+    var icon: ((Choice) -> String)?
+    var spokenTitle: ((Choice) -> String)?
+    @Binding var selection: Choice
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let background: Color = kind == .tabs ? .canvas : .well
+        let shape = RoundedRectangle(cornerRadius: 12)
+        SegmentColumns(kind: kind) {
+            ForEach(choices.indices, id: \.self) { index in
+                segment(index)
+            }
+        }
+        .background {
+            // Keep one native radio group for keyboard navigation and VoiceOver.
+            // The buttons above it provide the larger, individually sized click targets.
+            Picker(label, selection: $selection) {
+                ForEach(choices, id: \.self) { choice in
+                    Text(title(choice)).accessibilityLabel((spokenTitle ?? title)(choice)).tag(choice)
+                }
+            }
+            .labelsHidden()
+            .accessibilityLabel(label)
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .focused($focused)
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .clipped()
+            .overlay(background.accessibilityHidden(true))
+        }
+        .padding(4)
+        .background(background, in: shape)
+        .overlay {
+            if focused { shape.stroke(Color.accent, lineWidth: 2).padding(-2).allowsHitTesting(false) }
+        }
+    }
+
+    private func segment(_ index: Int) -> some View {
+        let choice = choices[index]
+        let active = choice == selection
+        return Button { selection = choice } label: {
+            Group {
+                if kind == .tabs {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            if let icon { HomeIcon(icon(choice)) }
+                            Text(title(choice))
+                        }
+                        VStack(spacing: 4) {
+                            if let icon { HomeIcon(icon(choice)) }
+                            Text(title(choice))
+                        }
+                    }
+                } else {
+                    VStack(spacing: 4) {
+                        if kind == .density || kind == .wind {
+                            HomeIcon("\(kind == .density ? "d" : "w")\(index)", 28, 16)
+                                .foregroundStyle(active ? Color.onAccent : .soft)
+                        }
+                        Text(title(choice))
+                    }
+                }
+            }
+            .homeFont(kind == .tabs ? 12 : 11, active ? .semibold : .medium)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(active ? Color.onAccent : (kind == .tabs ? .soft : .ink))
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .segmentFill(active)
+            .overlay(alignment: .leading) {
+                if !active, kind != .tabs, index > 0, choices[index - 1] != selection {
+                    Color.edge.frame(width: 1, height: kind == .text ? 12 : 20)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .focusable(false)
+        .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    func segmentFill(_ active: Bool) -> some View {
+        background {
+            if active {
+                RoundedRectangle(cornerRadius: 8).fill(Color.accent)
+                    .shadow(color: Color.shade.opacity(0.12), radius: 1, y: 1)
+            }
+        }
+    }
+}
+
+private struct SegmentColumns: Layout {
+    let kind: SegmentKind
+
+    private func widths(_ width: CGFloat, count: Int) -> [CGFloat] {
+        let weights = kind.weights(count: count)
+        let total = weights.reduce(0, +)
+        return weights.map { width * $0 / total }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.reduce(0) {
+            $0 + $1.sizeThatFits(.unspecified).width
+        }
+        let columns = widths(width, count: subviews.count)
+        let height = zip(subviews, columns).map { view, column in
+            view.sizeThatFits(ProposedViewSize(width: column, height: nil)).height
+        }.max() ?? 0
+        return CGSize(width: width, height: max(kind.height, height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (view, width) in zip(subviews, widths(bounds.width, count: subviews.count)) {
+            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width
+        }
+    }
+}

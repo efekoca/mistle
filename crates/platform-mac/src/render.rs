@@ -12,6 +12,7 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 
 use effects_core::objects::{Desk, PlacementError};
+pub(crate) use effects_core::panel::Event;
 use effects_core::screens::{Slot, Snapshot};
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::{self, RestingWind};
@@ -515,27 +516,6 @@ mod snowman_pass;
 mod tire_tests;
 #[cfg(test)]
 mod visitor_pass;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum Event {
-    Idle,
-    Plow,
-    Hesper,
-}
-
-impl Event {
-    /// Check again on the render queue. The automatic plow or an earlier
-    /// command may have started after Home read the last snapshot.
-    pub fn admits(self, request: Event) -> Result<bool, &'static str> {
-        match self {
-            _ if self == request => Ok(false),
-            Event::Idle => Ok(true),
-            Event::Plow => Err("Wait for the snowplow to finish."),
-            Event::Hesper => Err("Wait for Hesper to finish the visit."),
-        }
-    }
-}
 
 /// One snapshot for the menu and Home. Only the render thread writes it.
 static EVENT: AtomicU8 = AtomicU8::new(Event::Idle as u8);

@@ -79,7 +79,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.breakUntilMs, 1_797_345_000_000)
         XCTAssertEqual(state.breakMaxMinutes, 1440)
         let controls = try XCTUnwrap(BreakControls(state))
-        XCTAssertEqual(controls.status(in: .gmt), "Resumes at 14:30")
+        XCTAssertEqual(controls.status(in: .gmt), "Effects resume at 14:30")
         XCTAssertNil(controls.start("10"))
 
         var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]

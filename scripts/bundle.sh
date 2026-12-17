@@ -80,6 +80,23 @@ home_bin="$("${home[@]}" --show-bin-path)/Home"
 
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/agent -output "$app/Contents/MacOS/Mistle"
 cp "$home_bin" "$helper/Contents/MacOS/Home"
+cp -R "$(dirname "$home_bin")/Home_HomeCore.bundle" "$helper/Contents/Resources/"
+swift - "$helper" assets/art/ui/png <<'SWIFT'
+import Foundation
+import ImageIO
+let args = CommandLine.arguments
+guard let home = Bundle(path: args[1]),
+      let url = home.url(forResource: "Home_HomeCore", withExtension: "bundle"),
+      let icons = Bundle(url: url) else { fatalError("Missing Home resources") }
+let names = try FileManager.default.contentsOfDirectory(atPath: args[2]).filter { $0.hasSuffix(".png") }
+guard !names.isEmpty else { fatalError("Missing UI artwork") }
+for name in names {
+    guard let file = icons.url(forResource: name, withExtension: nil),
+          let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+          CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else { fatalError("Missing or invalid \(name)") }
+}
+print("Verified \(names.count) Home PNG resources")
+SWIFT
 
 version=${VERSION:-$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\([^"]*\)"/\1/p' Cargo.toml | head -n 1)}
 version=${version:-0.0.0}

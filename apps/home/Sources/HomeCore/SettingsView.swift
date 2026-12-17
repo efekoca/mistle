@@ -117,19 +117,7 @@ public struct SettingsView: View {
         }
         .frame(width: 460)
         .frame(minHeight: 420, idealHeight: 640)
-    }
-}
-
-/// Text that explains a control, under it.
-struct Note: View {
-    let text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        .homeStyle()
     }
 }
 
@@ -138,24 +126,48 @@ struct EffectsSection: View {
     let send: (Command) -> Void
 
     var body: some View {
-        Section {
-            LabeledContent("Status", value: state.status)
-            Toggle(
-                "Enable Effects",
-                isOn: Binding(get: { !state.paused }, set: { send(.setPaused(!$0)) }))
-            .accessibilityHint(state.breakUntilMs == nil
-                ? "Pauses or resumes effects on every display without changing your wallpaper."
-                : "Turning effects on ends this break and clears any manual pause.")
-            if let controls = BreakControls(state) {
-                BreakRow(controls: controls, send: send)
+        let controls = BreakControls(state)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                EolinMark(size: 72)
+                AdaptiveRow {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Note("Status")
+                        Text(state.status).homeFont(18, .bold).kerning(-0.4)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                } actions: {
+                    Toggle("Enable Effects", isOn: Binding(
+                        get: { !state.paused }, set: { send(.setPaused(!$0)) }))
+                        .homeFont(12, .medium)
+                        .fixedSize()
+                        .accessibilityHint(state.breakUntilMs == nil
+                            ? "Pauses or resumes effects on every display without changing your wallpaper."
+                            : "Turning effects on ends this break and clears any manual pause.")
+                }
             }
-        } footer: {
-            if state.pausedManually == true {
-                Note("Effects stay paused after the break. Use Enable Effects to resume now.")
-            } else if state.paused {
-                Note("Effects are hidden on every display. Your wallpaper stays as set.")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .padding(.leading, 8)
+            .padding(.trailing, 16)
+            .headerWash()
+
+            if controls != nil || state.paused || state.pausedManually == true {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let controls { BreakRow(controls: controls, send: send) }
+                    if state.pausedManually == true {
+                        Note("Effects stay paused after the break. Use Enable Effects to resume now.")
+                    } else if state.paused {
+                        Note("Effects are hidden on every display. Your wallpaper stays as set.")
+                    }
+                }
+                .padding(.top, 12)
+                .padding([.horizontal, .bottom], 16)
             }
         }
+        .clipShape(.rect(cornerRadius: 12))
+        .raisedCard()
     }
 }
 
@@ -178,54 +190,41 @@ struct SnowSection: View {
     }
 
     var body: some View {
-        Section {
-            Picker(
-                "Density",
-                selection: Binding(get: { state.density }, set: { send(.setDensity($0)) })
-            ) {
-                ForEach(state.densities, id: \.self) { Text($0) }
+        Card(spacing: 12) {
+            Heading("Snow")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Density").fontWeight(.medium).frame(minHeight: 20).accessibilityHidden(true)
+                Segments(label: "Density", choices: state.densities, title: { $0 }, kind: .density,
+                         selection: Binding(get: { state.density }, set: { send(.setDensity($0)) }))
             }
             if let mode = state.flakeMode {
-                SnowflakeControls(mode: mode, size: state.flakeSize, send: send)
+                SnowflakeControls(mode: mode, size: state.flakeSize, send: send).padding(.top, 4)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Picker(
-                    "Wind",
-                    selection: Binding(get: { state.wind }, set: { send(.setWind($0)) })
-                ) {
-                    ForEach(state.winds, id: \.self) { Text($0) }
-                }
-                if state.windResting == true {
-                    HStack(alignment: .firstTextBaseline) {
-                        Note(Self.restingWindNote)
-                        Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Wind").fontWeight(.medium).accessibilityHidden(true)
+                    Spacer()
+                    if state.windResting == true {
                         // Older agents can only keep a chosen wind, at full strength.
                         Button("Keep Steady") { send(state.windHeld == nil ? .setWind(state.wind) : .holdWind) }
-                            .controlSize(.small)
                             .accessibilityHint("Keeps the breeze as it is now, all day.")
-                    }
-                } else if state.windResting == false && !state.previewing {
-                    HStack(alignment: .firstTextBaseline) {
-                        Note(Self.steadyWindNote)
-                        Spacer(minLength: 8)
+                    } else if state.windResting == false && !state.previewing {
                         Button("Let It Rest") { send(.restWind) }
-                            .controlSize(.small)
                             .accessibilityHint("Returns to a breeze that rises and settles through the day.")
                     }
                 }
-            }
-            Picker(
-                "Frame Rate",
-                selection: Binding(get: { state.fps }, set: { send(.setFps($0)) })
-            ) {
-                ForEach(state.frameRates, id: \.self) { rate in
-                    Text("\(rate) fps").tag(rate)
+                Segments(label: "Wind", choices: state.winds, title: { $0 }, kind: .wind,
+                         selection: Binding(get: { state.wind }, set: { send(.setWind($0)) }))
+                if state.windResting == true {
+                    Note(Self.restingWindNote)
+                } else if state.windResting == false && !state.previewing {
+                    Note(Self.steadyWindNote)
                 }
             }
-            .accessibilityHint("Sets how often snow updates each second.")
-        } header: {
-            Text("Snow")
-        } footer: {
+            ChoiceRow(label: "Frame Rate", choices: state.frameRates, title: { "\($0) fps" },
+                      selection: Binding(get: { state.fps }, set: { send(.setFps($0)) }))
+                .accessibilityHint("Sets how often snow updates each second.")
+                .padding(.top, 12).topRule()
             if let note { Note(note) }
         }
     }
@@ -240,11 +239,9 @@ private struct SnowflakeControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("Snowflake Style", selection: Binding(
+            ChoiceRow(label: "Snowflake Style", choices: FlakeMode.allCases, title: \.title, selection: Binding(
                 get: { mode }, set: { if $0 != mode { send(.setFlakeMode($0)) } }
-            )) {
-                ForEach(FlakeMode.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
+            ))
             .accessibilityHint(styleHint)
             .help(styleHint)
 
@@ -252,11 +249,9 @@ private struct SnowflakeControls: View {
                 let sizeHint = mode == .natural
                     ? "Choose Subtle or Rich to adjust crystal size."
                     : "Changes the size of crystals only."
-                Picker("Crystal Size", selection: Binding(
+                ChoiceRow(label: "Crystal Size", choices: FlakeSize.allCases, title: \.title, selection: Binding(
                     get: { size }, set: { if mode != .natural && $0 != size { send(.setFlakeSize($0)) } }
-                )) {
-                    ForEach(FlakeSize.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
+                ))
                 .disabled(mode == .natural)
                 .accessibilityHint(sizeHint)
                 .help(sizeHint)
@@ -264,19 +259,6 @@ private struct SnowflakeControls: View {
             Note(mode == .natural && size != nil
                 ? "Natural uses only soft flakes. Choose Subtle or Rich to adjust crystal size."
                 : styleHint)
-        }
-        .pickerStyle(.segmented)
-        .controlSize(.small)
-        .labeledContentStyle(CompactRow())
-    }
-
-    private struct CompactRow: LabeledContentStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            HStack(spacing: 0) {
-                configuration.label.font(.body)
-                Spacer(minLength: 6)
-                configuration.content.fixedSize()
-            }
         }
     }
 }
@@ -308,20 +290,18 @@ struct SnowplowSection: View {
 
     var body: some View {
         if let controls = SnowplowControls(state) {
-            Section {
-                HStack {
+            Card(spacing: 4) {
+                ActivityHeader(title: "Snowplow", icon: "tile-plow", note: controls.status,
+                               muted: controls.status != nil) {
                     Button("Run Snowplow") { send(.runSnowplow) }
                         .disabled(controls.status != nil)
                         .accessibilityHint(controls.runHint)
-                    if let status = controls.status { Note(status) }
                 }
                 Toggle("Run Automatically", isOn: Binding(
                     get: { controls.automatic }, set: { send(.setSnowplowAuto($0)) }))
                     .accessibilityLabel("Run Snowplow Automatically")
                     .accessibilityHint("Runs after 12 active minutes per display. Power saving and Reduce Motion stop automatic runs and restart the wait.")
-            } header: {
-                Text("Snowplow")
-            } footer: {
+                    .padding(.top, 12).topRule().padding(.top, 8)
                 Note("The plow clears the top of the Dock or the bottom of the screen. Automatic runs happen after 12 active minutes per display; power saving and Reduce Motion stop automatic runs and restart the wait.")
             }
         }
@@ -333,27 +313,23 @@ struct ScreensSection: View {
     let send: (Command) -> Void
 
     var body: some View {
-        Section {
+        Card(spacing: 0) {
+            Heading("Screens").padding(.bottom, 4)
             ForEach(state.screens) { screen in
-                Toggle(
-                    isOn: Binding(get: { screen.on }, set: { send(.setScreen(key: screen.key, on: $0)) })
-                ) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(screen.name)
-                        if screen.on, let reason = screen.pausedReason, !reason.isEmpty {
-                            Text(reason)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: Binding(get: { screen.on }, set: { send(.setScreen(key: screen.key, on: $0)) })) {
+                    HStack(spacing: 12) {
+                        HomeIcon(screen.name.hasPrefix("Built-in") ? "retina" : "studio", 40, 32, template: false)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(screen.name)
+                            if screen.on, let reason = screen.pausedReason, !reason.isEmpty { Note(reason) }
                         }
                     }
                 }
                 .accessibilityHint("Shows snow on this screen.")
+                .frame(minHeight: 48)
+                .topRule(screen.key != state.screens.first?.key)
             }
-        } header: {
-            Text("Screens")
-        } footer: {
-            Note("A screen turned off keeps its snow for when you turn it back on.")
+            Note("Each screen keeps its snow while it's off.").padding(.top, 4)
         }
     }
 }
@@ -363,17 +339,16 @@ struct WindowsSection: View {
     let send: (Command) -> Void
 
     var body: some View {
-        Section {
-            Toggle(
-                "Keep Windows Clean",
-                isOn: Binding(get: { state.keepWindowsClean }, set: { send(.setKeepWindowsClean($0)) }))
+        Card(spacing: 4) {
+            Heading("Windows").padding(.bottom, 4)
+            Toggle(isOn: Binding(get: { state.keepWindowsClean }, set: { send(.setKeepWindowsClean($0)) })) {
+                HStack(spacing: 8) {
+                    HomeIcon("window").foregroundStyle(Color.soft)
+                    Text("Keep Windows Clean")
+                }
+            }
             .accessibilityHint("Snow stops settling on windows.")
-        } header: {
-            Text("Windows")
-        } footer: {
-            Note(
-                "Snow on windows falls off, and from then on passes in front of them to settle on the Dock and the bottom of the screen."
-            )
+            Note("Snow on windows falls off, and from then on passes in front of them to settle on the Dock and the bottom of the screen.")
         }
     }
 }
@@ -383,24 +358,27 @@ struct DockSection: View {
     let send: (Command) -> Void
 
     var body: some View {
-        Section {
-            Toggle(
-                "Dock Support",
-                isOn: Binding(get: { state.dockSupport != .off }, set: { send(.setDockSupport($0)) }))
-            .accessibilityHint("Finds the Dock exactly using Accessibility.")
-            if state.dockSupport == .estimated {
-                LabeledContent("Accessibility", value: "Not allowed yet")
-                Button("Open Accessibility Settings") {
-                    let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-                    if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
+        Card(spacing: 4) {
+            Heading("Dock").padding(.bottom, 4)
+            Toggle(isOn: Binding(get: { state.dockSupport != .off }, set: { send(.setDockSupport($0)) })) {
+                HStack(spacing: 8) {
+                    HomeIcon("dock").foregroundStyle(Color.soft)
+                    Text("Dock Support")
                 }
             }
-        } header: {
-            Text("Dock")
-        } footer: {
-            Note(
-                "Without it, snow settles where the Dock usually sits at the bottom of the screen. With it, snow finds the Dock on any side and when it hides, and falls from windows you minimize. macOS asks for Accessibility only when you turn it on."
-            )
+            .accessibilityHint("Finds the Dock exactly using Accessibility.")
+            if state.dockSupport == .estimated {
+                AdaptiveRow {
+                    Text("Accessibility: Not allowed yet").homeFont(12).foregroundStyle(Color.soft).fixedSize()
+                } actions: {
+                    SettingsLink(title: "Open Accessibility Settings") {
+                        let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                        if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
+                    }
+                }
+                .frame(minHeight: 48).topRule().padding(.bottom, 4)
+            }
+            Note("Without it, snow settles where the Dock usually sits at the bottom of the screen. With it, snow finds the Dock on any side and when it hides, and falls from windows you minimize. macOS asks for Accessibility only when you turn it on.")
         }
     }
 }
@@ -410,59 +388,66 @@ struct GeneralSection: View {
     let send: (Command) -> Void
 
     var body: some View {
-        Section {
-            Toggle(
-                "Launch at Login",
-                isOn: Binding(get: { state.launchAtLogin }, set: { send(.setLaunchAtLogin($0)) }))
-            .disabled(!state.launchAtLoginAvailable || state.launchAtLoginRequiresApproval == true)
-            .accessibilityHint("Starts Mistle automatically when you sign in.")
-        } header: {
-            Text("General")
-        } footer: {
+        Card(spacing: 4) {
+            Heading("General").padding(.bottom, 4)
+            Toggle("Launch at Login", isOn: Binding(
+                get: { state.launchAtLogin }, set: { send(.setLaunchAtLogin($0)) }))
+                .disabled(!state.launchAtLoginAvailable || state.launchAtLoginRequiresApproval == true)
+                .accessibilityHint("Starts Mistle automatically when you sign in.")
             if state.launchAtLoginRequiresApproval == true {
                 Note("macOS needs your approval. Turn on Mistle in System Settings under Login Items.")
-                Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                SettingsLink(title: "Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                    .padding(.top, 8)
             } else {
-                Note(
-                    state.launchAtLoginAvailable
-                        ? "Starts Mistle automatically when you sign in to macOS."
-                        : "Available when Mistle runs from its app bundle.")
+                Note(state.launchAtLoginAvailable
+                     ? "Starts Mistle automatically when you sign in to macOS."
+                     : "Available when Mistle runs from its app bundle.")
             }
         }
     }
 }
 
 struct PrivacySection: View {
-    static let items: [(title: String, detail: String)] = [
-        ("Window layout", "Positions, sizes, and owner process names—never window titles or contents."),
-        ("Pointer position", "Used to brush snow piles and grab desktop objects."),
-        ("Mouse button timing", "Left mouse button presses in other apps are observed passively to follow dragged windows—never captured or blocked."),
-        ("Frontmost app", "Used to pause automatically for games and full-screen apps."),
-        ("Power and thermal state", "Used to reduce snowfall on battery, Low Power Mode, or high temperature."),
-        ("Local time", "Used for time-of-day winter scenes."),
-        ("Idle time", "Used to time Hesper’s visits."),
+    static let items: [(icon: String, title: String, detail: String)] = [
+        ("layout", "Window layout", "Positions, sizes, and owner process names—never window titles or contents."),
+        ("pointer", "Pointer position", "Used to brush snow piles and grab desktop objects."),
+        ("mouse", "Mouse button timing", "Left mouse button presses in other apps are observed passively to follow dragged windows—never captured or blocked."),
+        ("window", "Frontmost app", "Used to pause automatically for games and full-screen apps."),
+        ("battery", "Power and thermal state", "Used to reduce snowfall on battery, Low Power Mode, or high temperature."),
+        ("timer", "Local time", "Used for time-of-day winter scenes."),
+        ("idle", "Idle time", "Used to time Hesper’s visits."),
     ]
 
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Self.items, id: \.title) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•")
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        Text("\(Text(item.title).fontWeight(.medium)): \(item.detail)")
-                            .font(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
+        Card(spacing: 0) {
+            Heading("What Mistle Uses").padding(.bottom, 4)
+            ForEach(Self.items, id: \.title) { item in
+                HStack(alignment: .top, spacing: 8) {
+                    HomeIcon(item.icon).foregroundStyle(Color.soft).frame(width: 20, height: 20)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title).fontWeight(.medium).frame(minHeight: 20)
+                        Note(item.detail)
                     }
-                    .accessibilityElement(children: .combine)
+                }
+                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+                .topRule(item.title != Self.items.first?.title)
+            }
+            HStack(alignment: .top, spacing: 8) {
+                HomeIcon("privacy").foregroundStyle(Color.accent).frame(width: 20, height: 20)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("No screen recording and no keyboard monitoring.")
+                        .homeFont(11, .semibold).frame(minHeight: 16)
+                    Note("Optional Dock Support uses Accessibility only if you turn it on. Network access will be used only for updates and licensing (not active yet).")
                 }
             }
-            .padding(.vertical, 2)
-        } header: {
-            Text("What Mistle Uses")
-        } footer: {
-            Note("No screen recording and no keyboard monitoring. Optional Dock Support uses Accessibility only if you turn it on. Network access will be used only for updates and licensing (not active yet).")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .headerWash(from: .well)
+            .topRule()
+            .clipShape(.rect(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
+            .padding([.horizontal, .bottom], -16)
         }
     }
 }
@@ -471,12 +456,14 @@ struct AboutSection: View {
     let version: AppVersion
 
     var body: some View {
-        Section("About") {
-            LabeledContent("Version") {
-                Text(version.displayString)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+        Card {
+            Heading("About")
+            HStack {
+                Text("Version")
+                Spacer()
+                Text(version.displayString).homeFont(12).foregroundStyle(Color.soft).textSelection(.enabled)
             }
+            .frame(minHeight: 24)
         }
     }
 }
@@ -486,10 +473,10 @@ struct Connecting: View {
         ContentUnavailableView {
             VStack(spacing: 12) {
                 EolinIcon(sleeping: false, size: 36)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(Color.accent)
                 Text("Connecting to Mistle…")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.ink)
             }
         } description: {
             VStack(spacing: 10) {
@@ -513,7 +500,7 @@ struct VersionMismatch: View {
                 Text("Quit Mistle from the menu bar, then reopen the updated app.")
                 Text("Agent protocol v\(agentVersion) · Home protocol v\(protocolVersion)")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.soft)
                     .textSelection(.enabled)
             }
         }
@@ -527,10 +514,10 @@ struct NotRunning: View {
         ContentUnavailableView {
             VStack(spacing: 12) {
                 EolinIcon(sleeping: true, size: 36)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.soft)
                 Text("Mistle Isn’t Running")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.ink)
             }
         } description: {
             Text("Settings appear here while Mistle is running.")
@@ -540,7 +527,7 @@ struct NotRunning: View {
                     Agent.launch()
                     retry?()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(HomeButton(primary: true))
             }
             if let retry {
                 Button("Try Again", action: retry)

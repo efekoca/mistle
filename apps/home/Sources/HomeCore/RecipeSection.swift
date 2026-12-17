@@ -11,7 +11,8 @@ struct RecipeSection: View {
     private var pastedCode: String { pasted.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        Section {
+        Card(spacing: 4) {
+            Heading("Recipe")
             if let trial {
                 RecipeSummary(recipe: trial.recipe)
                 HStack {
@@ -22,47 +23,63 @@ struct RecipeSection: View {
                         pasted = ""
                         send(.applyRecipe(trial.code))
                     }
+                    .buttonStyle(HomeButton(primary: true))
                     .keyboardShortcut(.defaultAction)
                     .accessibilityHint("Replaces your tree, scene and weather with this recipe.")
                 }
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Your Recipe")
-                    HStack {
-                        Text(code)
-                            .monospaced()
-                            .textSelection(.enabled)
-                            .fixedSize()
-                        Spacer(minLength: 8)
-                        Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(code, forType: .string)
+                recipeRow("Your Recipe") {
+                    Text(code).fontWeight(.medium).kerning(0.2).textSelection(.enabled)
+                } action: {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(code, forType: .string)
+                    } label: {
+                        HStack(spacing: 8) {
+                            HomeIcon("copy", 16)
+                            Text("Copy")
                         }
-                        .controlSize(.small)
-                        .accessibilityLabel("Copy your recipe code")
                     }
+                    .accessibilityLabel("Copy your recipe code")
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Try a Recipe")
-                    HStack {
-                        TextField("Try a Recipe", text: $pasted, prompt: Text(verbatim: "MIST-XXXX-XXXX-XXXX-XXXX"))
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .monospaced()
-                            .onSubmit(tryPasted)
-                        Button("Try", action: tryPasted)
-                            .disabled(pastedCode.isEmpty)
-                            .accessibilityHint("Shows the recipe’s weather without saving anything.")
-                    }
+                recipeRow("Try a Recipe") {
+                    TextField("Try a Recipe", text: $pasted,
+                              prompt: Text(verbatim: "MIST-XXXX-XXXX-XXXX-XXXX").foregroundColor(.soft))
+                        .labelsHidden().textFieldStyle(.plain)
+                        .padding(.horizontal, 12).frame(minHeight: 32)
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.edge).allowsHitTesting(false))
+                        .onSubmit(tryPasted)
+                } action: {
+                    Button("Try", action: tryPasted)
+                        .disabled(pastedCode.isEmpty)
+                        .accessibilityHint("Shows the recipe’s weather without saving anything.")
                 }
+                .topRule().padding(.top, -4)
             }
-        } header: {
-            Text("Recipe")
-        } footer: {
             Note(trial == nil
                 ? "A recipe carries your tree, scene and weather. Trying one changes nothing until you apply it."
                 : "Your desktop shows this recipe’s weather. Its tree and scene change when you apply it.")
         }
+    }
+
+    private func recipeRow(_ label: String, @ViewBuilder value: () -> some View,
+                           @ViewBuilder action: () -> some View) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(label).homeFont(13).frame(minWidth: 84, alignment: .leading)
+                value().frame(minWidth: 210, maxWidth: .infinity, alignment: .leading)
+                action().frame(width: 80)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(label).homeFont(13)
+                value()
+                action()
+            }
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(HomeButton(wide: true))
+        .homeFont(12).monospacedDigit()
+        .frame(minHeight: 48)
     }
 
     private func tryPasted() {
@@ -87,7 +104,7 @@ private struct RecipeSummary: View {
                     .font(.headline)
                 Text("\(recipe.density) · \(recipe.windResting ? "Resting breeze" : recipe.wind)")
                 Text(details)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.soft)
             }
             .fixedSize(horizontal: false, vertical: true)
         }

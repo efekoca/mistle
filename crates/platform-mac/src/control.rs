@@ -1,5 +1,5 @@
-//! The one way settings change, from the menu or from Home: what runs, the saved file, the menu's
-//! ticks and what Home shows change together, on the main thread.
+//! Changes from the control panel and Home update the running effects, saved settings and
+//! both interfaces together on the main thread.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -18,6 +18,7 @@ use effects_core::ipc::server::{Client, Event, Server};
 use effects_core::ipc::{self, Command, DockSupport, Message, State};
 use effects_core::memory::Memories;
 use effects_core::objects::SnowballScope;
+use effects_core::panel::{State as PanelState, Status};
 use effects_core::recipe::Recipe;
 use effects_core::wallpaper::MotionScene;
 use effects_core::{
@@ -80,7 +81,7 @@ struct Control {
     deferred_desktop: Option<bool>,
     server: Option<Server>,
     preview: Option<Preview>,
-    status: &'static str,
+    status: PanelState,
     power_saving: bool,
     snowballs: Vec<(String, ipc::Snowballs)>,
 }
@@ -95,7 +96,7 @@ impl Control {
         };
         let date = NSDate::dateWithTimeIntervalSince1970(current.until_ms as f64 / 1000.);
         let fire = RcBlock::new(|_: NonNull<NSTimer>| check_break());
-        // Common modes keep the deadline live while the status menu is open.
+        // Common modes keep the deadline live during event tracking.
         let timer = unsafe {
             let timer = NSTimer::initWithFireDate_interval_repeats_block(
                 NSTimer::alloc(),
@@ -110,13 +111,9 @@ impl Control {
         self.break_timer = Some(timer);
     }
 
-    fn status_line(&self) -> String {
-        match (self.settings_error.is_some(), self.objects_error.is_some()) {
-            (true, true) => format!("{} · Settings and objects not saved", self.status),
-            (true, false) => format!("{} · Settings not saved", self.status),
-            (false, true) => format!("{} · Objects not saved", self.status),
-            (false, false) => self.status.into(),
-        }
+    fn status(&self) -> Status {
+        self.status
+            .status(self.settings_error.is_some(), self.objects_error.is_some())
     }
 }
 
@@ -173,7 +170,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             deferred_desktop: None,
             server,
             preview: None,
-            status: "Starting",
+            status: PanelState::Starting,
             power_saving: false,
             snowballs: Vec::new(),
         })
@@ -187,8 +184,8 @@ pub(crate) fn settings() -> Settings {
     with(|c| c.settings.clone()).unwrap_or_default()
 }
 
-pub(crate) fn status_line() -> String {
-    with(|c| c.status_line()).unwrap_or_else(|| "Starting".into())
+pub(crate) fn status() -> Status {
+    with(|c| c.status()).unwrap_or_else(|| PanelState::Starting.status(false, false))
 }
 
 fn break_clock() -> Clock {
@@ -237,7 +234,7 @@ pub(crate) fn animated_wallpaper() -> Option<(Rc<crate::wallpaper::Library>, Set
     .flatten()
 }
 
-/// Carries out `command`, from the menu or from Home's client `from`.
+/// Carries out `command`, from the panel or from Home's client `from`.
 pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String> {
     let mtm = MainThreadMarker::new().expect("main thread");
     let command = match command {
@@ -452,7 +449,7 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
         c.saved = Ok(disk);
         copy(&mut c.settings);
         if c.settings_error.take().is_some() {
-            crate::menu::show_status(&c.status_line());
+            crate::menu::show_status(c.status());
         }
         Ok(())
     })
@@ -607,7 +604,7 @@ fn save(edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let changed = c.settings_error.is_some() != result.is_err();
         c.settings_error = result.as_ref().err().cloned();
         if changed {
-            crate::menu::show_status(&c.status_line());
+            crate::menu::show_status(c.status());
         }
         result
     })
@@ -697,7 +694,7 @@ pub(crate) fn remember_displays(keys: effects_core::screens::DisplayKeys) {
     }
 }
 
-/// Puts the settings, or a preview, on screen and in the menu.
+/// Puts the settings, or a preview, on screen and in the panel.
 fn show() {
     let Some((settings, preview, saving)) =
         with(|c| (c.settings.clone(), c.preview.clone(), c.path.is_some()))
@@ -738,7 +735,7 @@ pub(crate) fn send_error(from: Option<Client>, reason: &'static str) {
     }
 }
 
-/// The render queue can reject a request after the menu or IPC handler
+/// The render queue can reject a request after the panel or IPC handler
 /// has returned. Only the client that made the request should see the error.
 pub(crate) fn event_failed(from: Option<Client>, request: DesktopEvent, reason: &'static str) {
     if from.is_some() {
@@ -749,7 +746,7 @@ pub(crate) fn event_failed(from: Option<Client>, request: DesktopEvent, reason: 
 }
 
 pub(crate) fn event_changed() {
-    crate::menu::refresh_events();
+    crate::menu::refresh_panel();
     publish();
 }
 
@@ -759,31 +756,31 @@ pub(crate) fn set_objects_error(error: Option<String>) -> bool {
             return None;
         }
         c.objects_error = error;
-        Some(c.status_line())
+        Some(c.status())
     })
     .flatten()
     {
-        crate::menu::show_status(&line);
+        crate::menu::show_status(line);
         return true;
     }
     false
 }
 
-/// The menu's status line or a screen's pause reason changed.
-pub(crate) fn show_status(status: &'static str, reasons_changed: bool) {
+/// The panel's status line or a screen's pause reason changed.
+pub(crate) fn show_status(status: PanelState, reasons_changed: bool) {
     if let Some(line) =
-        with(|c| (std::mem::replace(&mut c.status, status) != status).then(|| c.status_line()))
-            .flatten()
+        with(|c| (std::mem::replace(&mut c.status, status) != status).then(|| c.status())).flatten()
     {
-        crate::menu::show_status(&line);
+        crate::menu::show_status(line);
         event_changed();
     } else if reasons_changed {
-        publish();
+        event_changed();
     }
 }
 
 /// Publishes updated snowball counts when an object action or settle changes them.
 pub(crate) fn snowballs_changed() {
+    crate::menu::refresh_panel();
     if with(|c| c.server.as_ref().is_some_and(Server::has_clients)) != Some(true) {
         return;
     }
@@ -853,7 +850,7 @@ fn state(c: &mut Control) -> State {
         break_max_minutes: Some(MAX_MINUTES),
         break_until_ms: s.effects_break.map(|b| b.until_ms),
         paused_manually: s.effects_break.map(|_| s.paused),
-        status: c.status_line(),
+        status: c.status().line(),
         settings_error: match (&c.settings_error, &c.memory_error) {
             (Some(settings), Some(memory)) => Some(format!("{settings}\n{memory}")),
             (settings, memory) => settings.clone().or_else(|| memory.clone()),
@@ -1042,23 +1039,23 @@ mod tests {
     #[test]
     fn object_warnings_are_independent_of_settings_and_pause() {
         install(Settings::default(), None).unwrap();
-        with(|c| c.status = "Paused");
+        with(|c| c.status = PanelState::Paused);
         assert!(set_objects_error(Some("Couldn’t save".into())));
         assert!(!set_objects_error(Some("Couldn’t save".into())));
         assert_eq!(
-            with(|c| c.status_line()).unwrap(),
+            with(|c| c.status().line()).unwrap(),
             "Paused · Objects not saved"
         );
         with(|c| c.settings_error = Some("Settings".into()));
         set_objects_error(Some("Disk full".into()));
         with(|c| {
             assert_eq!(c.objects_error.as_deref(), Some("Disk full"));
-            assert_eq!(c.status_line(), "Paused · Settings and objects not saved");
+            assert_eq!(c.status().line(), "Paused · Settings and objects not saved");
         })
         .unwrap();
         set_objects_error(None);
         assert_eq!(
-            with(|c| c.status_line()).unwrap(),
+            with(|c| c.status().line()).unwrap(),
             "Paused · Settings not saved"
         );
     }
@@ -1357,15 +1354,15 @@ mod tests {
         assert!(persist_wallpaper(&attempt).is_err());
         assert_eq!(settings(), original);
         with(|c| {
-            c.status = "Paused";
+            c.status = PanelState::Paused;
             assert_eq!(c.settings_error.as_ref(), Some(&message));
-            assert_eq!(c.status_line(), "Paused · Settings not saved");
+            assert_eq!(c.status().line(), "Paused · Settings not saved");
         })
         .unwrap();
         assert_eq!(Settings::load(&path), disk);
         std::fs::remove_dir(&partial).unwrap();
         save(|s| s.set_density(3)).unwrap();
-        assert_eq!(with(|c| c.status_line()).unwrap(), "Paused");
+        assert_eq!(with(|c| c.status().line()).unwrap(), "Paused");
         assert_eq!(with(|c| c.settings_error.clone()), Some(None));
         let after = Settings::load(&path);
         assert_eq!((after.fps(), after.wind(), after.density()), (20, 2, 3));

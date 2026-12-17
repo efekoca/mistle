@@ -1,0 +1,406 @@
+pub(super) mod art;
+mod layout;
+mod paint;
+
+use std::cell::{Cell, RefCell};
+
+use effects_core::panel::{Action, BREAK_TITLE, Button, GAUGE_TITLES, Panel};
+use objc2::rc::Retained;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole,
+    NSAccessibilityRadioButtonRole, NSAccessibilityRadioGroupRole, NSAccessibilityStaticTextRole,
+    NSAccessibilitySwitchSubrole, NSAppearanceCustomization, NSAppearanceNameAqua,
+    NSAppearanceNameDarkAqua, NSButton, NSEvent, NSEventModifierFlags as Flags, NSFocusRingType,
+    NSScrollView, NSScrollerStyle, NSView,
+};
+use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString, ns_string};
+
+use art::Art;
+use layout::{Group, Layout, RADIUS, inset, rect};
+pub use layout::{Move, WIDTH};
+
+thread_local! {
+    static ART: Art = Art::new();
+}
+
+define_class!(
+    #[unsafe(super(NSButton))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MistlePanelButton"]
+    struct PanelButton;
+
+    impl PanelButton {
+        #[unsafe(method(needsPanelToBecomeKey))]
+        fn needs_panel_to_become_key(&self) -> bool { true }
+
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool { self.isEnabled() }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool { true }
+
+        #[unsafe(method(accessibilityPerformPress))]
+        fn press(&self) -> bool {
+            if self.isEnabled() && let Some(target) = self.target().and_then(|t| t.downcast::<PanelView>().ok()) {
+                target.clicked(self)
+            } else {
+                false
+            }
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            if self.isHighlighted() {
+                paint::pressed(self.bounds());
+            }
+        }
+    }
+);
+
+impl PanelButton {
+    fn sync(&self, button: Button) {
+        self.setEnabled(button.enabled());
+        self.setAccessibilityElement(true);
+        self.setAccessibilityEnabled(button.enabled());
+        self.setAccessibilityLabel(Some(&NSString::from_str(button.label)));
+        let hint = match button.action {
+            Action::Dock => Some(ns_string!(
+                "Uses Accessibility to find the Dock exactly, on any side and when it hides, and to let snow fall from minimized windows."
+            )),
+            Action::Tree => Some(ns_string!(
+                "Resize and decorate in Settings. Resume Effects to see the tree."
+            )),
+            Action::Plow => Some(ns_string!(
+                "Push settled snow to the right on each active display."
+            )),
+            Action::Invite => Some(ns_string!(
+                "Watch Hesper walk across the snow and raise a lantern on one active display."
+            )),
+            Action::EndVisit => Some(ns_string!(
+                "End Hesper’s visit and leave the snow in place."
+            )),
+            _ => None,
+        };
+        self.setToolTip(hint);
+        self.setAccessibilityHelp(hint);
+        unsafe {
+            match button.action {
+                Action::Density(_) | Action::Wind(_) => {
+                    self.setAccessibilityRole(Some(NSAccessibilityRadioButtonRole));
+                    self.setAccessibilitySelected(button.checked);
+                }
+                Action::Dock | Action::Tree => {
+                    self.setAccessibilityRole(Some(NSAccessibilityCheckBoxRole));
+                    self.setAccessibilitySubrole(Some(NSAccessibilitySwitchSubrole));
+                }
+                _ => {
+                    self.setAccessibilityRole(Some(NSAccessibilityButtonRole));
+                    return;
+                }
+            }
+            self.setState(button.checked.into());
+            self.setAccessibilityValue(Some(&NSNumber::new_bool(button.checked)));
+        }
+    }
+}
+
+pub(super) struct Contents {
+    layout: RefCell<Layout>,
+    buttons: RefCell<Vec<Retained<PanelButton>>>,
+    focus: Cell<Option<Action>>,
+    keyboard: Cell<bool>,
+    activate: fn(Action),
+}
+
+define_class!(
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MistlePanelView"]
+    #[ivars = Contents]
+    pub(super) struct PanelView;
+
+    impl PanelView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool { true }
+
+        #[unsafe(method(needsPanelToBecomeKey))]
+        fn needs_panel_to_become_key(&self) -> bool { true }
+
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool { true }
+
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            let names = unsafe { [NSAppearanceNameAqua, NSAppearanceNameDarkAqua] };
+            let best = self.effectiveAppearance().bestMatchFromAppearancesWithNames(&NSArray::from_slice(&names));
+            let dark = best.as_deref() == Some(names[1]);
+            let data = self.ivars();
+            let focus = data.focus.get().filter(|_| data.keyboard.get());
+            ART.with(|art| paint::draw(&data.layout.borrow(), art, dark, focus));
+        }
+
+        #[unsafe(method(viewDidChangeEffectiveAppearance))]
+        fn appearance_changed(&self) {
+            unsafe { let _: () = msg_send![super(self), viewDidChangeEffectiveAppearance]; }
+            self.setNeedsDisplay(true);
+        }
+
+        #[unsafe(method(choose:))]
+        fn choose(&self, sender: &PanelButton) {
+            self.clicked(sender);
+        }
+    }
+);
+
+impl PanelView {
+    fn clicked(&self, sender: &PanelButton) -> bool {
+        let i = sender.tag() as usize;
+        let data = self.ivars();
+        if !data
+            .buttons
+            .borrow()
+            .get(i)
+            .is_some_and(|b| std::ptr::eq(&**b, sender))
+        {
+            return false;
+        }
+        let button = data.layout.borrow().controls[i].button;
+        if !button.enabled() {
+            return false;
+        }
+        data.focus.set(Some(button.action));
+        if data.keyboard.replace(false) {
+            self.setNeedsDisplay(true);
+        }
+        (data.activate)(button.action);
+        true
+    }
+
+    pub fn new(mtm: MainThreadMarker, model: Panel, activate: fn(Action)) -> Retained<Self> {
+        let layout = Layout::new(model);
+        let frame = layout.bounds;
+        let this = Self::alloc(mtm).set_ivars(Contents {
+            layout: RefCell::new(layout),
+            buttons: RefCell::default(),
+            focus: Cell::new(None),
+            keyboard: Cell::new(false),
+            activate,
+        });
+        let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        view.setFocusRingType(NSFocusRingType::None);
+        view.build_controls();
+        view
+    }
+
+    pub fn scroll_view(&self, size: NSSize) -> Retained<NSScrollView> {
+        let scroll = NSScrollView::initWithFrame(
+            NSScrollView::alloc(self.mtm()),
+            NSRect::new(NSPoint::default(), size),
+        );
+        scroll.setDrawsBackground(false);
+        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
+        scroll.setAutohidesScrollers(true);
+        scroll.setHasVerticalScroller(size.height < self.bounds().size.height);
+        scroll.setHasHorizontalScroller(size.width < WIDTH);
+        scroll.setDocumentView(Some(self));
+        scroll.setWantsLayer(true);
+        if let Some(layer) = scroll.layer() {
+            layer.setCornerRadius(RADIUS);
+            layer.setMasksToBounds(true);
+        }
+        scroll.contentView().scrollToPoint(NSPoint::default());
+        scroll
+    }
+
+    fn build_controls(&self) {
+        let data = self.ivars();
+        let layout = data.layout.borrow();
+        let model = &layout.model;
+        self.setSubviews(&NSArray::new());
+        let mut buttons = Vec::with_capacity(layout.controls.len());
+        let mut gauge = None;
+
+        let text = |r, value: &str| {
+            let label = NSView::initWithFrame(NSView::alloc(self.mtm()), r);
+            label.setAccessibilityElement(true);
+            unsafe {
+                label.setAccessibilityRole(Some(NSAccessibilityStaticTextRole));
+                label.setAccessibilityValue(Some(&NSString::from_str(value)));
+            }
+            self.addSubview(&label);
+        };
+        text(rect(116., 26., 216., 24.), model.status.state.title());
+        if let Some(rest) = &model.break_line {
+            text(
+                rect(
+                    116.,
+                    52.,
+                    216.,
+                    if model.end_break.is_some() { 40. } else { 20. },
+                ),
+                &rest.text(),
+            );
+        }
+        if let Some(warning) = model.status.warning {
+            text(
+                rect(116., layout.controls[0].frame.min().y - 28., 216., 20.),
+                warning,
+            );
+        }
+
+        for (i, c) in layout.controls.iter().enumerate() {
+            let mut frame = c.frame;
+            let parent = match c.group {
+                Group::Density | Group::Wind => {
+                    let index = usize::from(c.group == Group::Wind);
+                    let bounds = layout.gauges[index];
+                    if i == 0 || layout.controls[i - 1].group != c.group {
+                        let group = NSView::initWithFrame(NSView::alloc(self.mtm()), bounds);
+                        group.setAccessibilityElement(true);
+                        group.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
+                        group.setAccessibilityLabel(Some(&NSString::from_str(GAUGE_TITLES[index])));
+                        self.addSubview(&group);
+                        gauge = Some(group);
+                    }
+                    frame.origin.x -= bounds.min().x;
+                    frame.origin.y = 4.;
+                    gauge.as_deref().unwrap()
+                }
+                _ => {
+                    if i == 1 && model.break_line.is_none() {
+                        text(rect(24., frame.min().y - 28., 308., 20.), BREAK_TITLE);
+                    }
+                    &**self
+                }
+            };
+            let button: Retained<PanelButton> =
+                unsafe { msg_send![PanelButton::alloc(self.mtm()), initWithFrame: frame] };
+            button.setBordered(false);
+            button.setTitle(ns_string!(""));
+            button.setFocusRingType(NSFocusRingType::None);
+            button.setTag(i as isize);
+            button.sync(c.button);
+            unsafe {
+                button.setTarget(Some(self));
+                button.setAction(Some(sel!(choose:)));
+            }
+            parent.addSubview(&button);
+            buttons.push(button);
+        }
+        data.buttons.replace(buttons);
+    }
+
+    pub fn update(&self, model: Panel) -> bool {
+        let data = self.ivars();
+        if data.layout.borrow().model == model {
+            return false;
+        }
+        let old = data.layout.replace(Layout::new(model));
+        let new = data.layout.borrow();
+        let resize = old.bounds != new.bounds;
+        let rebuild = resize
+            || old.model.status != new.model.status
+            || old.model.break_line != new.model.break_line;
+        if rebuild {
+            self.setFrameSize(new.bounds.size);
+            self.build_controls();
+        } else {
+            for ((old, new), button) in old
+                .controls
+                .iter()
+                .zip(&new.controls)
+                .zip(data.buttons.borrow().iter())
+            {
+                if old.button != new.button {
+                    button.sync(new.button);
+                }
+            }
+        }
+        if let Some(action) = data.focus.get() {
+            if new.index(action).is_none() {
+                data.focus.set(None);
+                data.keyboard.set(false);
+            } else if rebuild && data.keyboard.get() {
+                self.focus(action);
+            }
+        }
+        self.setNeedsDisplay(true);
+        resize
+    }
+
+    pub fn focus(&self, action: Action) {
+        let data = self.ivars();
+        let layout = data.layout.borrow();
+        if let Some(i) = layout.index(action) {
+            data.focus.set(Some(action));
+            data.keyboard.set(true);
+            if let Some(window) = self.window() {
+                window.makeFirstResponder(Some(&data.buttons.borrow()[i]));
+            }
+            self.scrollRectToVisible(inset(layout.controls[i].frame, -6.));
+            self.setNeedsDisplay(true);
+        }
+    }
+
+    pub fn navigate(&self, movement: Move) {
+        let data = self.ivars();
+        let next = data.layout.borrow().next(data.focus.get(), movement);
+        if let Some(action) = next
+            && (next != data.focus.get() || !data.keyboard.get())
+        {
+            self.focus(action);
+        }
+    }
+
+    pub fn activate(&self, action: Option<Action>) {
+        let data = self.ivars();
+        if let Some(action) = action.or(data.focus.get())
+            && data.layout.borrow().index(action).is_some()
+        {
+            (data.activate)(action);
+        }
+    }
+
+    pub fn key(&self, event: &NSEvent, dismiss: impl FnOnce()) -> bool {
+        let flags = event.modifierFlags();
+        if flags.intersects(Flags::Control | Flags::Option) {
+            return false;
+        }
+        if flags.contains(Flags::Command) {
+            if flags.contains(Flags::Shift) {
+                return false;
+            }
+            let key = event
+                .charactersIgnoringModifiers()
+                .map(|s| s.to_string().to_lowercase());
+            let action = match key.as_deref() {
+                Some("p") => self.primary(),
+                Some(",") => Action::Settings,
+                Some("q") => Action::Quit,
+                _ => return false,
+            };
+            self.activate(Some(action));
+            return true;
+        }
+        match event.keyCode() {
+            53 => dismiss(),
+            48 => self.navigate(Move::Tab(flags.contains(Flags::Shift))),
+            123 => self.navigate(Move::Left),
+            124 => self.navigate(Move::Right),
+            125 => self.navigate(Move::Down),
+            126 => self.navigate(Move::Up),
+            36 | 49 | 76 => {
+                if !event.isARepeat() {
+                    self.activate(None);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn primary(&self) -> Action {
+        self.ivars().layout.borrow().model.primary.action
+    }
+}

@@ -82,12 +82,12 @@ public struct TourView: View {
                 Text("\(page + 1) of \(Self.count)")
                     .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.soft)
                     .accessibilityLabel("Step \(page + 1) of \(Self.count)")
             }
             Text(step.text)
                 .font(.callout)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .id(page)
                 .transition(reduceMotion ? .identity : .opacity)
@@ -95,8 +95,7 @@ public struct TourView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator.opacity(0.6)))
+        .raisedCard()
         .focusSection()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Welcome tour")
@@ -136,7 +135,7 @@ public struct TourView: View {
     private var skipButton: some View {
         Button("Skip Tour", action: finish)
             .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.soft)
             .keyboardShortcut(.cancelAction)
             .accessibilityHint("Dismisses the tour and keeps settings open.")
     }
@@ -149,7 +148,7 @@ public struct TourView: View {
         }
         if page < Self.count - 1 {
             Button("Continue") { go(1) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(HomeButton(primary: true))
                 .keyboardShortcut(.defaultAction)
                 .accessibilityHint("Shows step \(page + 2) of \(Self.count).")
         } else {
@@ -158,7 +157,7 @@ public struct TourView: View {
                     .accessibilityHint("Opens the Objects tab and finishes the tour.")
             }
             Button("Done", action: finish)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(HomeButton(primary: true))
                 .keyboardShortcut(.defaultAction)
                 .accessibilityHint("Finishes the tour and keeps settings open.")
         }

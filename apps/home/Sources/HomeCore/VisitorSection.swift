@@ -32,20 +32,17 @@ struct VisitorSection: View {
 
     var body: some View {
         if let controls = VisitorControls(state) {
-            Section {
-                HStack {
+            Card(spacing: 4) {
+                ActivityHeader(title: "Visitor", icon: "tile-hesper", note: controls.status ?? controls.hint,
+                               hideNote: controls.status == nil) {
                     Button("Invite Hesper") { send(.inviteHesper) }
                         .disabled(controls.status != nil)
                         .accessibilityHint(controls.hint)
                     if controls.canEnd {
                         Button("End Visit") { send(.endHesperVisit) }
+                            .buttonStyle(HomeButton(primary: true))
                             .accessibilityLabel("End Hesper’s Visit")
                             .accessibilityHint("Leaves the snow and footprints in place.")
-                    }
-                    if let status = controls.status {
-                        Note(status)
-                    } else {
-                        Note(controls.hint).accessibilityHidden(true)
                     }
                 }
                 if let automatic = controls.automatic {
@@ -53,14 +50,48 @@ struct VisitorSection: View {
                         get: { automatic }, set: { send(.setHesperAuto($0)) }))
                         .accessibilityLabel("Surprise Visits from Hesper")
                         .accessibilityHint(VisitorControls.footnote)
-                }
-            } header: {
-                Text("Visitor")
-            } footer: {
-                if controls.automatic != nil {
+                        .padding(.top, 12).topRule().padding(.top, 8)
                     Note(VisitorControls.footnote).accessibilityHidden(true)
                 }
             }
         }
+    }
+}
+
+struct ActivityHeader<Actions: View>: View {
+    let title: String
+    let icon: String
+    let note: String?
+    var hideNote = false
+    var muted = false
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                details.frame(minWidth: 180, idealWidth: 180, maxWidth: .infinity, alignment: .leading)
+                buttons.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                details
+                buttons
+            }
+        }
+        .frame(minHeight: 52)
+    }
+
+    private var details: some View {
+        HStack(spacing: 12) {
+            HomeIcon(icon, 72, 48, template: false)
+                .opacity(muted ? 0.5 : 1).saturation(muted ? 0.55 : 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Heading(title)
+                if let note { Note(note).accessibilityHidden(hideNote) }
+            }
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) { actions }.frame(minWidth: 112, alignment: .trailing)
     }
 }

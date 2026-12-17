@@ -6,6 +6,15 @@ enum SettingsTab: String, CaseIterable {
     case wallpaper = "Wallpaper"
     case general = "General"
 
+    var icon: String {
+        switch self {
+        case .snow: "fall"
+        case .objects: "objects"
+        case .wallpaper: "picture"
+        case .general: "settings"
+        }
+    }
+
     static func available(in state: AgentState) -> [Self] {
         allCases.filter {
             $0 != .objects || SnowballControls(state) != nil || state.objectLayer != nil
@@ -31,32 +40,30 @@ struct SettingsTabs: View {
     var finishTour: () -> Void = {}
     let openTour: () -> Void
 
-    @State private var snowballScreen: String?
+    var postcard: (AgentState) -> PostcardSection = { PostcardSection(state: $0) }
+    var wallpaper: (AgentState, @escaping (Command) -> Void) -> WallpaperSection = {
+        WallpaperSection(state: $0, send: $1)
+    }
+    @State var snowballScreen: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let tabs = SettingsTab.available(in: state)
         let current = selection.resolved(in: tabs)
         VStack(spacing: 0) {
-            Picker("Settings", selection: Binding(get: { current }, set: { selection = $0 })) {
-                ForEach(tabs, id: \.self) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel("Settings")
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            Text("Mistle").homeFont(13, .semibold).frame(height: 44)
+                .accessibilityAddTraits(.isHeader)
+            Segments(label: "Settings", choices: tabs, title: \.rawValue, kind: .tabs, icon: \.icon,
+                     selection: Binding(get: { current }, set: { selection = $0 }))
+                .padding(.horizontal, 12)
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.removal)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
+                    .padding(.top, 8)
             }
-            Divider()
             if showTour {
                 TourView(
                     canExploreObjects: tabs.contains(.objects),
@@ -68,16 +75,17 @@ struct SettingsTabs: View {
                 )
                 .id(tourGeneration)
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.top, 12)
                 .transition(reduceMotion ? .identity : .opacity)
-                Divider()
             }
-            Form {
-                sections(for: current)
+            ScrollView {
+                VStack(spacing: 12) { sections(for: current) }
+                    .padding([.horizontal, .bottom], 16)
+                    .padding(.top, 12)
             }
-            .formStyle(.grouped)
             .id(current)
         }
+        .homeStyle()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showTour)
         .onChange(of: tabs, initial: true) { _, available in
             selection = selection.resolved(in: available)
@@ -96,10 +104,10 @@ struct SettingsTabs: View {
         case .objects:
             let controls = SnowballControls(state, selected: snowballScreen)
             if let warning = state.objectsError {
-                Section {
+                Card {
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.soft)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -109,35 +117,44 @@ struct SettingsTabs: View {
             if let memory = state.memory {
                 MemorySection(memory: memory, previewing: state.previewing && state.recipeTrial == nil, send: send)
             }
-            if let layer = state.objectLayer {
-                ObjectLayerSection(layer: layer, send: send)
-            }
-            if let style = state.snowmanStyle {
-                SnowmanSection(style: style, hasSnowballControls: controls != nil, send: send)
-            }
-            if let removal = SnowballRemoval(state, screen: controls?.screen) {
-                RemoveSnowballsSection(removal: removal, send: send)
+            let removal = SnowballRemoval(state, screen: controls?.screen)
+            if state.objectLayer != nil || state.snowmanStyle != nil || removal != nil {
+                Card(spacing: 12) {
+                    if let layer = state.objectLayer {
+                        ObjectLayerSection(layer: layer, send: send)
+                    }
+                    if let style = state.snowmanStyle {
+                        SnowmanSection(style: style, hasSnowballControls: controls != nil, send: send)
+                            .padding(.top, state.objectLayer == nil ? 0 : 12)
+                            .topRule(state.objectLayer != nil)
+                    }
+                    if let removal {
+                        RemoveSnowballsSection(removal: removal, send: send)
+                    }
+                }
             }
             if let tree = state.tree {
                 TreeSection(tree: tree, treeSize: state.treeSize, paused: state.paused, send: send)
             }
-            PostcardSection(state: state)
+            postcard(state)
             if let code = state.recipe {
                 RecipeSection(code: code, trial: state.recipeTrial, send: send)
             }
             VisitorSection(state: state, send: send)
             SnowplowSection(state: state, send: send)
         case .wallpaper:
-            WallpaperSection(state: state, send: send)
+            wallpaper(state, send)
         case .general:
             GeneralSection(state: state, send: send)
-            Section("Tour") {
-                HStack {
-                    Button(showTour ? "Restart Tour" : "Take the Tour Again", action: openTour)
-                        .accessibilityHint("Shows the three-step introduction at the top of Settings.")
-                    Spacer()
-                }
+            HStack(spacing: 8) {
+                EolinMark(size: 60)
+                Heading("Tour")
+                Spacer()
+                Button(showTour ? "Restart Tour" : "Take the Tour Again", action: openTour)
+                    .accessibilityHint("Shows the three-step introduction at the top of Settings.")
             }
+            .padding(8).padding(.trailing, 8)
+            .headerWash().clipShape(.rect(cornerRadius: 12)).raisedCard()
             PrivacySection()
             AboutSection(version: version)
         }
@@ -195,25 +212,29 @@ private struct RemoveSnowballsSection: View {
     @State private var confirming = false
 
     var body: some View {
-        Section {
-            Button(removal.buttonTitle, role: .destructive) { confirming = true }
-                .disabled(removal.empty)
-                .onChange(of: removal) { confirming = false }
-                .confirmationDialog(
-                    "Remove snowballs and snowmen?", isPresented: $confirming, titleVisibility: .visible
-                ) {
-                    if removal.offerHere {
-                        Button("Remove from This Screen", role: .destructive) {
-                            send(.removeSnowballs(all: false, screen: removal.screen?.key))
-                        }
-                    }
-                    if removal.offerAll {
-                        Button("Remove from All Screens", role: .destructive) { send(.removeSnowballs(all: true)) }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text(removal.message)
+        Button(role: .destructive) { confirming = true } label: {
+            HStack(spacing: 12) {
+                HomeIcon("tile-clear", 72, 48, template: false)
+                Text(removal.buttonTitle)
+            }
+        }
+        .buttonStyle(HomeButton(wide: true))
+        .disabled(removal.empty)
+        .onChange(of: removal) { confirming = false }
+        .confirmationDialog(
+            "Remove snowballs and snowmen?", isPresented: $confirming, titleVisibility: .visible
+        ) {
+            if removal.offerHere {
+                Button("Remove from This Screen", role: .destructive) {
+                    send(.removeSnowballs(all: false, screen: removal.screen?.key))
                 }
+            }
+            if removal.offerAll {
+                Button("Remove from All Screens", role: .destructive) { send(.removeSnowballs(all: true)) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(removal.message)
         }
     }
 }
@@ -293,55 +314,68 @@ private struct SnowballsSection: View {
     let send: (Command) -> Void
 
     var body: some View {
-        Section {
+        Card {
+            Heading("Snowballs")
             if controls.screens.count > 1, let screen = controls.screen {
-                Picker("Screen", selection: Binding(get: { screen.key }, set: { selection = $0 })) {
-                    ForEach(controls.screens) { display in
-                        Text(display.name).tag(display.key)
+                HStack {
+                    Text("Screen").accessibilityHidden(true)
+                    Spacer()
+                    Picker("Screen", selection: Binding(get: { screen.key }, set: { selection = $0 })) {
+                        ForEach(controls.screens) { display in
+                            Text(display.name).tag(display.key)
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .controlSize(.large)
+                    .tint(Color.ink)
+                    .labelsHidden()
+                    .frame(width: 168)
+                    .accessibilityHint("Chooses a screen for snowball actions.")
                 }
-                .pickerStyle(.menu)
-                .accessibilityHint("Chooses a screen for snowball actions.")
+                .frame(minHeight: 36)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        makeButton
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    makeButton
+                    VStack(spacing: 8) {
                         stackButton
                         separateButton
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        makeButton
-                        HStack(spacing: 8) {
-                            stackButton
-                            separateButton
-                        }
-                    }
                 }
-                if let hint = controls.hint {
-                    Note(hint)
+                VStack(spacing: 8) {
+                    makeButton
+                    stackButton
+                    separateButton
                 }
             }
-        } header: {
-            Text("Snowballs")
+            .padding(.top, 4)
+            if let hint = controls.hint { Note(hint) }
         }
         .onChange(of: controls.screen?.key, initial: true) { _, key in selection = key }
     }
 
     private var makeButton: some View {
-        Button("Make a Snowball") { send(.makeSnowball(screen: controls.screen?.key)) }
-            .disabled(!controls.canMake)
-            .accessibilityHint(controls.makeHint)
+        Button { send(.makeSnowball(screen: controls.screen?.key)) } label: {
+            VStack(spacing: 2) {
+                HomeIcon("tile-ball", 72, 48, template: false)
+                Text("Make a Snowball")
+            }
+        }
+        .buttonStyle(HomeButton(wide: true, height: 80, radius: 12))
+        .disabled(!controls.canMake)
+        .accessibilityHint(controls.makeHint)
     }
 
     private var stackButton: some View {
         Button("Stack Snowballs") { send(.stackSnowballs(screen: controls.screen?.key)) }
+            .buttonStyle(HomeButton(wide: true, height: 36))
             .disabled(!controls.canStack)
             .accessibilityHint(controls.stackHint)
     }
 
     private var separateButton: some View {
         Button("Take Apart") { send(.separateSnowman(screen: controls.screen?.key)) }
+            .buttonStyle(HomeButton(wide: true, height: 36))
             .disabled(!controls.canSeparate)
             .accessibilityHint(controls.separateHint)
     }
@@ -363,18 +397,12 @@ private struct ObjectLayerSection: View {
     }
 
     var body: some View {
-        Section {
-            Picker("Window Layer", selection: Binding(
+        VStack(alignment: .leading, spacing: 8) {
+            ChoiceRow(label: "Window Layer", choices: ObjectLayer.allCases, title: \.title, selection: Binding(
                 get: { layer }, set: { if $0 != layer { send(.setObjectLayer($0)) } }
-            )) {
-                ForEach(ObjectLayer.allCases, id: \.self) { choice in
-                    Text(choice.title).tag(choice)
-                }
-            }
-            .pickerStyle(.segmented)
-            .controlSize(.small)
+            ))
             .accessibilityHint("Sets when the tree, snowballs and snowmen appear in front of windows on every screen.")
-        } footer: {
+
             Note("\(note) Dock icons stay on top. Hesper and the snowplow pass over windows without blocking clicks.")
         }
     }
@@ -394,19 +422,13 @@ private struct SnowmanSection: View {
     }
 
     var body: some View {
-        Section {
-            Picker("Snowman", selection: Binding(
+        VStack(alignment: .leading, spacing: 8) {
+            ChoiceRow(label: "Snowman", choices: SnowmanStyle.allCases, title: \.title, selection: Binding(
                 get: { style }, set: { if $0 != style { send(.setSnowmanStyle($0)) } }
-            )) {
-                ForEach(SnowmanStyle.allCases, id: \.self) { choice in
-                    Text(choice.title).tag(choice)
-                }
-            }
-            .pickerStyle(.segmented)
-            .controlSize(.small)
+            ))
             .accessibilityHint(hint)
             .help(hint)
-        } footer: {
+
             Note(
                 hasSnowballControls
                     ? "Stack up to three snowballs. This style applies to all snowmen."

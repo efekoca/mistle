@@ -21,13 +21,18 @@ struct BreakControls {
         return .startBreak(minutes: minutes)
     }
 
+    var statusLabel: String { pausedManually ? "Break ends at" : "Effects resume at" }
+
     func status(in timeZone: TimeZone) -> String? {
+        endTime(in: timeZone).map { "\(statusLabel) \($0)" }
+    }
+
+    func endTime(in timeZone: TimeZone) -> String? {
         guard let deadline else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        let time = String(format: "%02d:%02d", calendar.component(.hour, from: deadline),
-                          calendar.component(.minute, from: deadline))
-        return pausedManually ? "Break ends at \(time)" : "Resumes at \(time)"
+        return String(format: "%02d:%02d", calendar.component(.hour, from: deadline),
+                      calendar.component(.minute, from: deadline))
     }
 }
 
@@ -39,29 +44,31 @@ struct BreakRow: View {
     @State private var input = ""
 
     var body: some View {
-        if let status = controls.status(in: timeZone) {
-            HStack {
-                Text(status).monospacedDigit()
-                Spacer()
-                Button("End Break") { send(.endBreak) }
-                    .accessibilityHint(controls.pausedManually ? "Effects will stay paused." : "Resumes effects now.")
+        if let time = controls.endTime(in: timeZone) {
+            AdaptiveRow {
+                Text("\(controls.statusLabel) \(Text(time).foregroundStyle(Color.resumeTime).bold())")
+                    .monospacedDigit()
+                    .homeFont(12, .medium)
+            } actions: {
+                Button { send(.endBreak) } label: {
+                    HStack(spacing: 8) {
+                        HomeIcon("timer", 16)
+                        Text("End Break")
+                    }
+                }
+                .buttonStyle(HomeButton(primary: true))
+                .accessibilityHint(controls.pausedManually ? "Effects will stay paused." : "Resumes effects now.")
             }
         } else {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Text("Take a Break")
-                    Spacer(minLength: 8)
-                    choices
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Take a Break")
-                    choices
-                }
+            AdaptiveRow {
+                Text("Take a Break").homeFont(12, .medium)
+            } actions: {
+                choices
             }
             .popover(isPresented: $custom) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Take a Break").font(.headline)
-                    Text("Enter 1 to \(String(controls.limit)) minutes.").foregroundStyle(.secondary)
+                    Text("Enter 1 to \(String(controls.limit)) minutes.").foregroundStyle(Color.soft)
                     HStack {
                         TextField("Minutes", text: $input)
                             .textFieldStyle(.roundedBorder)
@@ -71,28 +78,33 @@ struct BreakRow: View {
                             .disabled(controls.start(input) == nil)
                     }
                 }
-                .padding()
+                .padding().homeStyle()
             }
             .onDisappear { custom = false }
         }
     }
 
     private var choices: some View {
-        HStack(spacing: 6) {
-            ForEach(controls.presets, id: \.self) { minutes in
-                Button(minutes == 60 ? "1 hour" : "\(minutes) min") {
-                    send(.startBreak(minutes: minutes))
-                }
-                .accessibilityLabel("Take a break for \(minutes) minutes")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }.fixedSize()
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                buttons
             }
-            Button("Custom…") {
-                input = ""
-                custom = true
-            }
-            .accessibilityLabel("Choose a custom break duration")
         }
-        .controlSize(.small)
-        .fixedSize()
+    }
+
+    @ViewBuilder private var buttons: some View {
+        ForEach(controls.presets, id: \.self) { minutes in
+            Button(minutes == 60 ? "1 hour" : "\(minutes) min") {
+                send(.startBreak(minutes: minutes))
+            }
+            .accessibilityLabel("Take a break for \(minutes) minutes")
+        }
+        Button("Custom…") {
+            input = ""
+            custom = true
+        }
+        .accessibilityLabel("Choose a custom break duration")
     }
 
     private func start() {

@@ -34,7 +34,7 @@ final class SettingsTabsTests: XCTestCase {
         state.hesperAvailable = false
         XCTAssertEqual(VisitorControls(state)?.status, "Resume effects to invite Hesper.")
         let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 10 * 3600))
-        XCTAssertEqual(BreakControls(state)?.status(in: zone), "Resumes at 00:30")
+        XCTAssertEqual(BreakControls(state)?.status(in: zone), "Effects resume at 00:30")
         state.pausedManually = true
         XCTAssertEqual(BreakControls(state)?.status(in: zone), "Break ends at 00:30")
     }
@@ -575,7 +575,7 @@ final class SettingsTabsTests: XCTestCase {
         let sizes = ["Small", "Medium"]
         var sent: [Command] = []
         func snow(_ width: CGFloat = 460) -> NSView {
-            host(.snow, state: state, width: width, height: 420, scheme: .light) { sent.append($0) }
+            host(.snow, state: state, width: width, height: 560, scheme: .light) { sent.append($0) }
         }
 
         let legacy = snow()
@@ -599,6 +599,8 @@ final class SettingsTabsTests: XCTestCase {
                 XCTAssertTrue(view.bounds.contains(frame))
                 XCTAssertGreaterThanOrEqual(frame.width, floor(control.intrinsicContentSize.width))
                 let segments = try XCTUnwrap(control.cell?.accessibilityChildren() as? [any NSAccessibilityProtocol])
+                XCTAssertEqual(control.cell?.accessibilityRole(), .radioGroup)
+                XCTAssertTrue(segments.allSatisfy { $0.accessibilityRole() == .radioButton })
                 XCTAssertEqual(segments.compactMap { $0.accessibilityLabel() }, titles)
             }
             XCTAssertTrue(style.isEnabled)

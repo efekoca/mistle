@@ -63,7 +63,11 @@ extension CGContext {
 
 extension PostcardScene {
     func drawStack(in context: CGContext, x: CGFloat, ground: CGFloat) throws {
-        let radii = card.balls
+        try Self.drawStack(in: context, x: x, ground: ground, radii: card.balls, style: card.style, outfit: outfit)
+    }
+
+    static func drawStack(in context: CGContext, x: CGFloat, ground: CGFloat, radii: [Double],
+                          style: SnowmanStyle, outfit: CGImage?) throws {
         let height = radii.reduce(0, +) * 2 + (outfit == nil ? 0 : radii.last!)
         let scale = min((radii.count == 3 ? 228 : 184) / height, 68 / radii.max()!)
         let balls = radii.map { $0 * scale }
@@ -101,7 +105,7 @@ extension PostcardScene {
         try coal(36, x, bodyY - 0.35 * b, b)
         try coal(4, x, bodyY + 0.05 * b, b)
         try coal(20, x, bodyY + 0.45 * b, b)
-        let blue = card.style == .beanie
+        let blue = style == .beanie
         let d = bodyY - y
         let neck = (d * d + h * h - b * b) / (2 * d)
         let halfWidth = sqrt(max(0, h * h - neck * neck))

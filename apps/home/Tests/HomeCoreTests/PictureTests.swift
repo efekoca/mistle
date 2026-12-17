@@ -23,9 +23,10 @@ final class PictureTests: XCTestCase {
         .appendingPathComponent("../../target/stills").standardized
 
     /// The view drawn at its own size, saved as `home_<name>.png`.
-    func draw(_ view: some View, _ name: String, scheme: ColorScheme = .light) throws {
+    @discardableResult
+    func draw(_ view: some View, _ name: String, scheme: ColorScheme = .light) throws -> CGSize {
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme))
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme).environment(\.displayScale, 2))
         host.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         host.frame = CGRect(origin: .zero, size: host.fittingSize)
         host.layoutSubtreeIfNeeded()
@@ -36,6 +37,7 @@ final class PictureTests: XCTestCase {
         try png.write(to: Self.stills.appendingPathComponent("home_\(name).png"))
         XCTAssertGreaterThan(host.bounds.width, 100)
         XCTAssertGreaterThan(host.bounds.height, 100)
+        return host.bounds.size
     }
 
     private func artwork(_ scene: WinterScene) -> URL {
@@ -58,26 +60,122 @@ final class PictureTests: XCTestCase {
         return state
     }
 
+    func testHomeIcons() throws {
+        let names = ["fall", "objects", "picture", "settings", "dock", "window", "layout", "pointer",
+                     "mouse", "battery", "timer", "idle", "privacy", "copy", "expand", "link", "revert",
+                     "d0", "d1", "d2", "d3", "d4", "w0", "w1", "w2", "w3", "retina", "studio",
+                     "tile-ball", "tile-clear", "tile-plow", "tile-hesper", "eolin-on-light", "eolin-on-dark"]
+        for name in names {
+            for scale in 1...3 {
+                let image = try XCTUnwrap(HomeIcon.image(name, scale: scale), "\(name)@\(scale)x")
+                let base = try XCTUnwrap(HomeIcon.image(name, scale: 1)?.representations.first)
+                let rep = try XCTUnwrap(image.representations.first)
+                XCTAssertEqual(rep.pixelsWide, base.pixelsWide * scale)
+                XCTAssertEqual(rep.pixelsHigh, base.pixelsHigh * scale)
+            }
+        }
+    }
+
+    func testHomeCards() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let dark = scheme == .dark
+            let time: PreviewTime = dark ? .night : .day
+            var state = Self.galleryState
+            state.wallpaper = true
+            state.wallpaperMotionDetails = true
+            state.density = "Moderate"
+            state.windResting = !dark
+            state.windHeld = false
+            state.flakeMode = dark ? .natural : .subtle
+            state.flakeSize = .small
+            state.dockSupport = dark ? .estimated : .off
+            state.keepWindowsClean = true
+            state.launchAtLogin = !dark
+            state.launchAtLoginRequiresApproval = dark
+            state.breakMaxMinutes = 1440
+            state.pausedManually = false
+            state.objectLayer = .behind
+            state.snowmanStyle = .topHat
+            state.snowman = [32, 24]
+            state.snowballs = Snowballs(loose: 1, snowmen: 1)
+            state.screens = [Screen(key: "retina", name: "Built-in Retina Display", on: true,
+                                    snowballs: dark ? state.snowballs : Snowballs(loose: 0, snowmen: 0))]
+            if !dark {
+                state.screens.append(Screen(key: "studio", name: "Studio Display", on: true, snowballs: state.snowballs))
+            }
+            state.memory = Memory(style: .topHat, balls: 2, wind: "Breeze", density: "Moderate",
+                                  light: .evening, kept: dark)
+            state.hesperRunning = dark
+            state.hesperAvailable = true
+            state.hesperAuto = true
+            state.snowplowRunning = false
+            state.snowplowAuto = false
+            state.snowplowAvailable = true
+            state.recipe = dark ? "MIST-7T2N-10J3-W4YH-425S" : "MIST-7J2N-10J3-W4YH-42J5"
+            var tree = TreeDesign()
+            var layouts = TreeDesign.Layouts()
+            layouts.select(.hearth, in: &tree)
+            tree.plain = dark
+            tree.enabled = true
+            state.tree = tree
+            state.treeSize = 100
+            let job = PostcardJob()
+            job.format = dark ? .clip : .picture
+            job.aspect = dark ? .portrait : .landscape
+            let scene = try PostcardScene(Postcard(state, time: time),
+                                          background: XCTUnwrap(WallpaperThumbnails.image(at: preview(.auroraFjord, time))))
+            let image = try PostcardRenderer(scene, aspect: job.aspect, preview: true).frame()
+            for tab in SettingsTab.allCases {
+                var current = state
+                if tab == .snow && dark {
+                    current.paused = true
+                    current.status = "Paused for a break"
+                    current.breakUntilMs = 52_200_000
+                    current.screens[0].pausedReason = "Paused for a break."
+                }
+                let view = SettingsTabs(
+                    state: current, problem: nil, selection: .constant(tab), version: .fallback,
+                    send: { _ in XCTFail("Rendering sent a command") }, openTour: {},
+                    postcard: { PostcardSection(state: $0, job: job, light: { _ in time }, scene: scene, image: image) },
+                    wallpaper: { WallpaperSection(state: $0, send: $1, previewURL: self.preview, time: time) },
+                    snowballScreen: dark ? "retina" : "studio"
+                )
+                .environment(\.timeZone, .gmt)
+                .environment(\.windowVisible, false)
+                .frame(width: 460)
+                .fixedSize(horizontal: false, vertical: true)
+                let name = "cards_\(tab.rawValue.lowercased())_\(dark ? "dark" : "light")"
+                let size = try draw(view, name, scheme: scheme)
+                XCTAssertEqual(size.width, 460)
+                XCTAssertGreaterThan(size.height, 1000, "Expected the entire tab, including cards below the fold")
+                if !dark {
+                    let large = try draw(view.environment(\.homeTextScale, 1.4), name + "_large")
+                    XCTAssertEqual(large.width, 460)
+                    XCTAssertGreaterThan(large.height, size.height)
+                }
+            }
+        }
+    }
+
     func testWinterGallery() throws {
         var state = Self.galleryState
         for time in PreviewTime.allCases {
             for scene in WinterScene.allCases {
                 let url = preview(scene, time)
                 let image = try XCTUnwrap(WallpaperThumbnails.image(at: url))
-                XCTAssertEqual(image.width, 480)
-                XCTAssertEqual(image.height, 270)
+                XCTAssertEqual(image.width, 800)
+                XCTAssertEqual(image.height, 450)
                 XCTAssertTrue(image === WallpaperThumbnails.image(at: url))
             }
             if time == .night {
                 state.wallpaperScene = "lantern-bridge"
                 state.wallpaperBlocker = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this Mac in System Settings, then return here."
             }
-            let gallery = Form {
+            let gallery = VStack(spacing: 12) {
                 WallpaperSection(state: state, send: { _ in XCTFail("Preview sent a command") },
                                  previewURL: preview, time: time)
             }
-            .formStyle(.grouped)
-            .frame(width: time == .day ? 460 : 340, height: 740)
+            .padding(16).frame(width: time == .day ? 460 : 340).homeStyle()
             try draw(gallery, "wallpaper_\(time.rawValue)")
         }
     }
@@ -90,12 +188,11 @@ final class PictureTests: XCTestCase {
         func render(_ scene: WinterScene, enabled: Bool, name: String) throws {
             state.wallpaperScene = scene.id
             state.wallpaperMotion = enabled
-            let gallery = Form {
+            let gallery = VStack(spacing: 12) {
                 WallpaperSection(state: state, send: { _ in XCTFail("Rendering sent a command") },
                                  previewURL: preview, time: .night)
             }
-            .formStyle(.grouped)
-            .frame(width: 340, height: 700)
+            .padding(16).frame(width: 340).homeStyle()
             try draw(gallery, "motion_\(name)")
         }
 
@@ -169,16 +266,16 @@ final class PictureTests: XCTestCase {
         tree.enabled = true
         for slot in 0..<12 { tree.place(slot + 1, at: slot) }
         try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }, "tree_editor")
-        let section = Form {
+        let section = VStack(spacing: 12) {
             TreeSection(tree: tree, treeSize: nil, paused: true) { _ in XCTFail("Preview sent a command") }
         }
-        .formStyle(.grouped).frame(width: 460, height: 290)
+        .padding(16).frame(width: 460).homeStyle()
         try draw(section, "tree_settings")
         for (width, size) in [(340, 150), (460, 100), (340, 60)] {
-            let settings = Form {
+            let settings = VStack(spacing: 12) {
                 TreeSection(tree: tree, treeSize: size, paused: true) { _ in XCTFail("Preview sent a command") }
             }
-            .formStyle(.grouped).frame(width: CGFloat(width), height: 420)
+            .padding(16).frame(width: CGFloat(width)).homeStyle()
             try draw(settings, "tree_settings_\(width)_\(size)")
         }
         let decorated = tree
@@ -201,10 +298,10 @@ final class PictureTests: XCTestCase {
             state.snowplowAuto = mode != "idle"
             state.snowplowRunning = mode == "running"
             state.paused = mode == "paused"
-            let settings = Form {
+            let settings = VStack(spacing: 12) {
                 SnowplowSection(state: state) { _ in XCTFail("Preview sent a command") }
             }
-            .formStyle(.grouped).frame(width: mode == "idle" ? 460 : 340, height: 240)
+            .padding(16).frame(width: mode == "idle" ? 460 : 340).homeStyle()
             try draw(settings, "snowplow_\(mode)")
         }
     }
@@ -222,14 +319,12 @@ final class PictureTests: XCTestCase {
         state.snowplowAvailable = true
         try draw(
             SettingsView(agent: Agent(showing: state), showTour: true)
-                .frame(height: 640)
-                .background(Color(nsColor: .windowBackgroundColor)),
+                .frame(height: 640),
             "settings_tour"
         )
         try draw(
             SettingsView(agent: Agent(showing: state), showTour: true)
-                .frame(height: 640)
-                .background(Color(nsColor: .windowBackgroundColor)),
+                .frame(height: 640),
             "settings_tour_dark",
             scheme: .dark
         )
@@ -254,22 +349,21 @@ final class PictureTests: XCTestCase {
     }
 
     func testTheSettingsWithoutAnAgent() throws {
+        try draw(VersionMismatch(agentVersion: protocolVersion + 1)
+            .frame(width: 460, height: 420).homeStyle(), "version_mismatch")
         try draw(
             SettingsView(agent: Agent(path: ""))
-                .frame(height: 420)
-                .background(Color(nsColor: .windowBackgroundColor)),
+                .frame(height: 420),
             "not_running"
         )
         try draw(
             SettingsView(agent: Agent(path: "/tmp/mistle-connecting.sock"))
-                .frame(height: 420)
-                .background(Color(nsColor: .windowBackgroundColor)),
+                .frame(height: 420),
             "connecting"
         )
         try draw(
             SettingsView(agent: Agent(path: "/tmp/mistle-connecting.sock"))
-                .frame(height: 420)
-                .background(Color(nsColor: .windowBackgroundColor)),
+                .frame(height: 420),
             "connecting_dark",
             scheme: .dark
         )
@@ -280,13 +374,13 @@ final class PictureTests: XCTestCase {
             let card = TourView(startingAt: page, canExploreObjects: true, finish: {}, exploreObjects: {})
                 .padding(16)
                 .frame(width: 460)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .homeStyle()
             try draw(card, "tour_\(page)")
         }
         let darkFinal = TourView(startingAt: TourView.count - 1, canExploreObjects: true, finish: {}, exploreObjects: {})
             .padding(16)
             .frame(width: 460)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .homeStyle()
         try draw(darkFinal, "tour_2_dark", scheme: .dark)
     }
 }

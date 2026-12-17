@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchQueue, DispatchTime};
 use effects_core::Settings;
+use effects_core::panel::State;
 use effects_core::screens::{Signals, Slot};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -459,11 +460,15 @@ pub(crate) fn can_start_event(paused: &AtomicBool, pausing: &AtomicBool) -> bool
 /// The status may already say Snowing during the settling delay. Only offer a one-shot
 /// action when a display can actually present it.
 pub(crate) fn event_available() -> bool {
+    event_available_on(None)
+}
+
+pub(crate) fn event_available_on(key: Option<&str>) -> bool {
     let mut available = false;
     with(|screens| {
         available = screens
             .iter()
-            .any(|s| can_start_event(&s.paused, &s.pausing));
+            .any(|s| key.is_none_or(|key| key == s.key) && can_start_event(&s.paused, &s.pausing));
     });
     available
 }
@@ -741,7 +746,7 @@ fn set(screens: &[Screen], i: usize, reasons: u16) {
     settle(screens);
 }
 
-/// Polls and shows the menu's state as the screens' reasons call for.
+/// Polls and shows the panel's state as the screens' reasons call for.
 fn settle(screens: &[Screen]) {
     crate::render::hesper::active(
         screens
@@ -816,15 +821,15 @@ pub(crate) fn paused_reason(key: &str) -> Option<&'static str> {
     })
 }
 
-/// The menu's status line.
-fn state(screens: impl IntoIterator<Item = u16>) -> &'static str {
+/// The panel's status line.
+fn state(screens: impl IntoIterator<Item = u16>) -> State {
     let mut r = 0;
     for reasons in screens {
         if reasons == 0 {
             return if POWER_SAVING.get() {
-                "Snowing (power saver)"
+                State::PowerSaver
             } else {
-                "Snowing"
+                State::Snowing
             };
         }
         if reasons & OFF == 0 {
@@ -832,23 +837,23 @@ fn state(screens: impl IntoIterator<Item = u16>) -> &'static str {
         }
     }
     if r == 0 {
-        "Off on every screen"
+        State::Off
     } else if r & USER != 0 {
-        "Paused"
+        State::Paused
     } else if r & BREAK != 0 {
-        "Paused for a break"
+        State::Break
     } else if r & GAME != 0 {
-        "Paused for game"
+        State::Game
     } else if r & THERMAL != 0 {
-        "Paused for thermal limit"
+        State::Thermal
     } else if r & FULL_SCREEN != 0 {
-        "Paused for full screen"
+        State::FullScreen
     } else if r & OVERVIEW != 0 {
-        "Paused for Mission Control"
+        State::Overview
     } else if r & STARTING != 0 {
-        "Starting"
+        State::Starting
     } else {
-        "Paused"
+        State::Paused
     }
 }
 
@@ -897,7 +902,7 @@ mod tests {
         assert_eq!(user_reasons(&settings), BREAK);
         assert_eq!(BREAK & IDLE, BREAK);
         assert_eq!(BREAK & AT_ONCE, BREAK);
-        assert_eq!(state([BREAK, BREAK | OFF]), "Paused for a break");
+        assert_eq!(state([BREAK, BREAK | OFF]).title(), "Paused for a break");
         assert_eq!(screen_reason(BREAK), Some("Paused for a break."));
         assert_eq!(screen_reason(BREAK | OFF), None);
         settings
@@ -975,22 +980,28 @@ mod tests {
     fn games_and_thermal_limits_stop_polling_and_take_priority_over_full_screen() {
         assert_eq!(IDLE & (GAME | THERMAL), GAME | THERMAL);
         assert_eq!(describe(GAME | THERMAL), "game + thermal limit");
-        assert_eq!(state([GAME | FULL_SCREEN]), "Paused for game");
-        assert_eq!(state([THERMAL | FULL_SCREEN]), "Paused for thermal limit");
-        assert_eq!(state([GAME | THERMAL]), "Paused for game");
-        assert_eq!(state([USER | GAME]), "Paused");
-        assert_eq!(state([OFF | THERMAL]), "Off on every screen");
-        assert_eq!(state([OVERVIEW, FULL_SCREEN]), "Paused for full screen");
+        assert_eq!(state([GAME | FULL_SCREEN]).title(), "Paused for game");
+        assert_eq!(
+            state([THERMAL | FULL_SCREEN]).title(),
+            "Paused for thermal limit"
+        );
+        assert_eq!(state([GAME | THERMAL]).title(), "Paused for game");
+        assert_eq!(state([USER | GAME]).title(), "Paused");
+        assert_eq!(state([OFF | THERMAL]).title(), "Off on every screen");
+        assert_eq!(
+            state([OVERVIEW, FULL_SCREEN]).title(),
+            "Paused for full screen"
+        );
     }
 
     #[test]
     fn power_saving_is_shown_only_while_snowing() {
-        assert_eq!(state([OFF, 0]), "Snowing");
+        assert_eq!(state([OFF, 0]).title(), "Snowing");
         set_power_saving(true);
-        assert_eq!(state([FULL_SCREEN, 0]), "Snowing (power saver)");
-        assert_eq!(state([OFF, GAME]), "Paused for game");
+        assert_eq!(state([FULL_SCREEN, 0]).title(), "Snowing (power saver)");
+        assert_eq!(state([OFF, GAME]).title(), "Paused for game");
         set_power_saving(false);
-        assert_eq!(state([0]), "Snowing");
+        assert_eq!(state([0]).title(), "Snowing");
     }
 
     #[test]

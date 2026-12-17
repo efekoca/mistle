@@ -30,20 +30,20 @@ struct MemorySection: View {
     @State private var confirming = false
 
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    MemoryPrint(memory: memory)
-                    Text(memory.sentence)
+        Card {
+            HStack(spacing: 16) {
+                MemoryPrint(memory: memory)
+                VStack(alignment: .leading, spacing: 4) {
+                    Heading(memory.kept ? "Kept Memory" : "New Memory")
+                    Text(memory.sentence).homeFont(12).frame(minHeight: 20)
                         .fixedSize(horizontal: false, vertical: true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { actions }.fixedSize()
+                        VStack(alignment: .leading, spacing: 8) { actions }
+                    }
+                    .padding(.top, 8)
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack { actions }.fixedSize()
-                    VStack(alignment: .leading) { actions }
-                }
-                .controlSize(.small)
             }
-            .padding(.vertical, 4)
             .onDisappear(perform: endPreview)
             .onChange(of: previewing) { _, now in
                 if !now { trying = false }
@@ -58,14 +58,13 @@ struct MemorySection: View {
             } message: {
                 Text("This will permanently remove the memory you kept.")
             }
-        } header: {
-            Text(memory.kept ? "Kept Memory" : "New Memory")
         }
     }
 
     @ViewBuilder private var actions: some View {
         if !memory.kept {
             Button("Keep") { send(.keepMemory) }
+                .buttonStyle(HomeButton(primary: true))
                 .accessibilityLabel("Keep this memory")
                 .accessibilityHint("Replaces any memory you kept before.")
         }
@@ -112,55 +111,32 @@ private struct MemoryPrint: View {
         }
     }
 
+    private static let outfit = HomeArtwork.atlas("Snowman.png", width: 960, height: 576)
+
     var body: some View {
         Canvas { context, _ in
-            func oval(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: Color) {
-                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: w, height: h)), with: .color(color))
-            }
-            func strip(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: Color) {
-                context.fill(Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: 2), with: .color(color))
-            }
-            let ink = Color(red: 0.13, green: 0.19, blue: 0.27)
-            let ice = Color(red: 0.75, green: 0.86, blue: 0.96)
-            let scarf = memory.style == .beanie ? Color.blue : Color(red: 0.77, green: 0.21, blue: 0.22)
-            for (x, y) in [(9, 12), (55, 8), (49, 23), (16, 31), (57, 42), (6, 38)] {
-                oval(CGFloat(x), CGFloat(y), 2, 2, .white.opacity(0.85))
-            }
-            oval(-7, 49, 80, 20, ice)
-            oval(16, 51, 34, 5, sky.opacity(0.35))
-            func ball(_ x: CGFloat, _ y: CGFloat, _ size: CGFloat) {
-                oval(x, y, size, size, ice)
-                oval(x, y, size - 2, size - 2, .white)
-            }
-            if memory.balls == 3 {
-                ball(21, 32, 22)
-                ball(23, 22, 18)
-            } else {
-                ball(19, 28, 26)
-            }
-            let y: CGFloat = memory.balls == 3 ? 9 : 16
-            ball(23, y, 18)
-            if memory.style != .plain {
-                strip(23, y + 15, 18, 4, scarf)
-                strip(24, y + 17, 4, 9, scarf)
-                oval(29, y + 8, 2, 2, ink)
-                oval(36, y + 8, 2, 2, ink)
-                oval(33, y + 11, 6, 2, .orange)
-                if memory.style == .topHat {
-                    strip(25, y - 7, 14, 11, ink)
-                    strip(25, y - 7, 14, 2, .white)
-                    strip(25, y, 14, 3, scarf)
-                    strip(21, y + 3, 22, 3, ink)
-                } else {
-                    oval(23, y - 3, 18, 10, scarf)
-                    strip(22, y + 3, 20, 4, .cyan)
-                    oval(29, y - 8, 6, 6, .white)
-                }
+            context.fill(Path(ellipseIn: CGRect(x: -12, y: 78, width: 120, height: 36)),
+                         with: .linearGradient(Gradient(colors: [.white, Color(rgb: 0xBFDFF4)]),
+                                               startPoint: CGPoint(x: 48, y: 78), endPoint: CGPoint(x: 48, y: 88)))
+            let three = memory.balls == 3
+            let scale = CGFloat(three ? 0.35 : 0.43)
+            context.withCGContext { cg in
+                cg.translateBy(x: 48, y: 85)
+                cg.scaleBy(x: scale, y: scale)
+                try? PostcardScene.drawStack(in: cg, x: 0, ground: 0, radii: three ? [32, 24, 18] : [32, 24],
+                                             style: memory.style, outfit: memory.style == .plain ? nil : Self.outfit)
             }
         }
-        .frame(width: 64, height: 58)
-        .background(sky.gradient)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .frame(width: 96, height: 92)
+        .background {
+            if memory.light == .evening {
+                LinearGradient(colors: [Color(rgb: 0x493E6A), sky, Color(rgb: 0xEDA989)],
+                               startPoint: .top, endPoint: .bottomTrailing)
+            } else {
+                Rectangle().fill(sky.gradient)
+            }
+        }
+        .clipShape(.rect(cornerRadius: 8))
         .accessibilityElement()
         .accessibilityLabel(memory.style == .plain ? "Plain snowman" : "Snowman in a \(memory.style.title.lowercased())")
     }

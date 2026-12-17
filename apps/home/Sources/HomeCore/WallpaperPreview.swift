@@ -63,7 +63,9 @@ struct WallpaperPreview: View {
             .padding(.vertical, 14)
         }
         .frame(width: size.width)
-        .background(.background)
+        .background(Color.canvas)
+        .foregroundStyle(Color.ink)
+        .tint(Color.accent)
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
     }
@@ -86,13 +88,9 @@ struct WallpaperPreview: View {
     }
 
     private var lighting: some View {
-        Picker("Preview", selection: $time) {
-            Text("Day").tag(PreviewTime.day)
-            Text("Night").tag(PreviewTime.night)
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .frame(width: 144)
+        Segments(label: "Preview", choices: PreviewTime.allCases,
+                 title: { $0.rawValue.capitalized }, selection: $time)
+            .frame(width: 144)
     }
 
     private var magnification: some View {
@@ -136,6 +134,7 @@ struct WallpaperPreview: View {
             }
             Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
         }
+        .buttonStyle(HomeButton())
     }
 
     private func move(_ step: Int) {
@@ -207,7 +206,7 @@ struct PreviewMotion {
         scene: WinterScene, time: PreviewTime, imageSize: CGSize,
         state: AgentState, reduceMotion: Bool, available: @autoclosure () -> Bool
     ) -> Bool? {
-        // Bundled JPEG fallbacks are 1600 × 900 and thumbnails are at most 480 px.
+        // Bundled JPEG fallbacks are 1600 × 900 and thumbnails are at most 800 px.
         let framed = (imageSize.width == 3840 && (imageSize.height == 2160 || imageSize.height == 2400))
             || imageSize == CGSize(width: 5120, height: 2160)
         guard time == .night, let wallpaperMotion = state.sceneMotion(for: scene),
@@ -328,7 +327,7 @@ struct PreviewMotionControls: View {
         if let command = motion.saveLevel(for: scene, in: state) {
             let hint = "Use \(motion.level(saved: state.wallpaperMotionLevel).title) for all supported scenes."
             Button("Save Level") { send(command) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(HomeButton(primary: true))
                 .accessibilityHint(hint)
                 .help(hint)
         }
@@ -336,17 +335,9 @@ struct PreviewMotionControls: View {
 
     @ViewBuilder private var levelPicker: some View {
         if let saved = state.wallpaperMotionLevel {
-            Picker("\(scene.title) Preview Motion Level", selection: Binding(
-                get: { motion.level(saved: saved) },
-                set: { motion.tryLevel($0) }
-            )) {
-                ForEach(MotionLevel.allCases, id: \.self) { level in
-                    Text(level.title).tag(level)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
+            Segments(label: "\(scene.title) Preview Motion Level", choices: MotionLevel.allCases, title: \.title,
+                     selection: Binding(get: { motion.level(saved: saved) }, set: { motion.tryLevel($0) }))
+            .frame(width: 184)
             .accessibilityHint("Changes only this preview.")
             .help("Try a motion level without changing the desktop.")
         }

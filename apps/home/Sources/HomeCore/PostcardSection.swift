@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// The Objects form is recreated when switching tabs. Keep an active export cancellable on return.
+// The Objects tab is recreated when switching tabs. Keep an active export cancellable on return.
 @MainActor @Observable
 final class PostcardJob {
     static let shared = PostcardJob()
@@ -66,6 +66,7 @@ final class PostcardJob {
 struct PostcardSection: View {
     let state: AgentState
     @Bindable var job = PostcardJob.shared
+    var light: (Date) -> PreviewTime = { Postcard.light(at: $0) }
     @State var scene: PostcardScene?
     @State var image: CGImage?
     @State var loadError: String?
@@ -79,33 +80,26 @@ struct PostcardSection: View {
     }
 
     var body: some View {
-        Section {
+        Card(spacing: 4) {
+            Heading("Postcard")
             TimelineView(.everyMinute) { timeline in
-                let card = Postcard(state, time: Postcard.light(at: timeline.date))
+                let card = Postcard(state, time: light(timeline.date))
                 let animated = job.animatesPreview(reduceMotion: reduceMotion, visible: visible)
                 let request = Preview(card: card, aspect: job.aspect, animated: animated)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 14) {
-                        thumbnail(card)
-                        VStack(spacing: 8) {
-                            options
-                                .disabled(job.progress != nil)
-                            actions
-                                .disabled(job.progress == nil && (scene?.card != card || image == nil || loadError != nil))
-                        }
-                        .controlSize(.small)
-                        .frame(width: 154)
+                VStack(alignment: .leading, spacing: 4) {
+                    thumbnail(card).padding(.vertical, 8)
+                    options.disabled(job.progress != nil)
+                    AdaptiveRow {
+                        Note(job.format == .picture
+                             ? "PNG · \(job.aspect.width) × \(job.aspect.height)" : "MOV · 6 seconds · Silent")
+                    } actions: {
+                        actions.disabled(job.progress == nil && (scene?.card != card || image == nil || loadError != nil))
                     }
-                    if let notice = loadError ?? job.message {
-                        Note(notice)
-                    }
+                    .frame(minHeight: 40)
+                    if let notice = loadError ?? job.message { Note(notice) }
                 }
-                .padding(.vertical, 4)
                 .task(id: visible ? request : nil) { if visible { await preview(request) } }
             }
-        } header: {
-            Text("Postcard")
-        } footer: {
             Note("Made from your Mistle scene and objects. Your windows and personal wallpaper stay private.")
         }
     }
@@ -115,7 +109,7 @@ struct PostcardSection: View {
             if let image {
                 Image(decorative: image, scale: 2)
                     .resizable().interpolation(.high).scaledToFit()
-                    .clipShape(.rect(cornerRadius: 7))
+                    .clipShape(.rect(cornerRadius: job.aspect == .portrait ? 8 : 12))
             } else if loadError != nil {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
             } else {
@@ -123,35 +117,23 @@ struct PostcardSection: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 110)
+        .frame(height: 223)
+        .background(Color.well, in: .rect(cornerRadius: 12))
         .accessibilityElement()
         .accessibilityLabel("Postcard preview")
         .accessibilityValue(card.scene?.title ?? "Unavailable")
     }
 
     private var options: some View {
-        VStack(spacing: 7) {
-            Picker("Format", selection: $job.format) {
-                Text("Picture").tag(PostcardJob.Format.picture)
-                Text("Clip").tag(PostcardJob.Format.clip)
-            }
-            .accessibilityLabel("Postcard format")
-            .accessibilityHint("Choose a picture or a silent six-second loop.")
-            Picker("Aspect ratio", selection: $job.aspect) {
-                ForEach(PostcardAspect.allCases, id: \.self) { aspect in
-                    Text(aspect.rawValue)
-                        .accessibilityLabel(aspect == .landscape ? "Landscape, 16 by 9" : "Portrait, 9 by 16")
-                        .tag(aspect)
-                }
-            }
-            .accessibilityLabel("Postcard aspect ratio")
-            .accessibilityHint("Choose landscape or a centered portrait crop.")
-            Text(verbatim: job.format == .picture ? "PNG · \(job.aspect.width) × \(job.aspect.height)" : "MOV · 6 seconds · Silent")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Segments(label: "Postcard format", choices: [PostcardJob.Format.picture, .clip],
+                     title: { $0 == .picture ? "Picture" : "Clip" }, selection: $job.format)
+                .accessibilityHint("Choose a picture or a silent six-second loop.")
+            Segments(label: "Postcard aspect ratio", choices: PostcardAspect.allCases, title: \.rawValue,
+                     spokenTitle: { $0 == .landscape ? "Landscape, 16 by 9" : "Portrait, 9 by 16" },
+                     selection: $job.aspect)
+                .accessibilityHint("Choose landscape or a centered portrait crop.")
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
         .onChange(of: job.aspect) { job.message = nil }
         .onChange(of: job.format) { job.message = nil }
     }
@@ -176,6 +158,7 @@ struct PostcardSection: View {
                         .accessibilityHint("Copies the full-size PNG to the clipboard.")
                 }
                 Button("Save…") { if let scene { job.save(scene) } }
+                    .buttonStyle(HomeButton(primary: true))
                     .accessibilityLabel(job.format == .picture ? "Save picture" : "Save clip")
                     .accessibilityHint("Choose a name and location for the postcard.")
             }

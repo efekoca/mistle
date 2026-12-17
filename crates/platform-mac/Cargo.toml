@@ -33,3 +33,9 @@ serde_json = "1"
 naga = { version = "31.0.1", features = ["wgsl-in", "msl-out"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["metal", "wgsl"] }
 pollster = "1.0.3"
+
+# AppKit views must be created on the process main thread, outside libtest's workers.
+[[test]]
+name = "panel_still"
+path = "src/menu/still.rs"
+harness = false

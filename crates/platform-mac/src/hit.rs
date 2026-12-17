@@ -233,6 +233,7 @@ pub(crate) fn clear(scope: SnowballScope<'_>, confirmed: Option<Snowballs>) -> R
         |desks| desks.clear(scope),
     );
     if sync_error() || result.is_ok() {
+        crate::menu::refresh_panel();
         crate::control::publish();
     }
     result

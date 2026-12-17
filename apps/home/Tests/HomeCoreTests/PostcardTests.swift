@@ -253,11 +253,10 @@ extension PictureTests {
         func render(_ name: String, _ width: CGFloat, problem: String? = nil) throws {
             let preview = try PostcardRenderer(scene, aspect: job.aspect, preview: true)
             let image = problem == nil ? try preview.frame() : nil
-            let section = Form {
+            let section = VStack(spacing: 12) {
                 PostcardSection(state: state, job: job, scene: scene, image: image, loadError: problem)
             }
-            .formStyle(.grouped)
-            .frame(width: width, height: 270)
+            .padding(16).frame(width: width).homeStyle()
             .environment(\.windowVisible, false)
             try draw(section, "postcard_section_\(name)", scheme: width < 400 ? .dark : .light)
         }

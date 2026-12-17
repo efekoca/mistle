@@ -1,0 +1,315 @@
+mod view;
+
+use std::cell::Cell;
+use std::path::Path;
+
+use effects_core::Settings;
+use effects_core::ipc::Command;
+use effects_core::panel::{Action, Context, Event, Panel, State};
+use objc2::rc::autoreleasepool;
+use objc2::{AnyThread, MainThreadMarker};
+use objc2_app_kit::{
+    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole,
+    NSAccessibilityRadioButtonRole, NSAccessibilityRadioGroupRole, NSAccessibilityStaticTextRole,
+    NSAccessibilitySwitchSubrole, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua,
+    NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace,
+    NSEvent, NSEventModifierFlags as Flags, NSEventType, NSGraphicsContext,
+};
+use objc2_foundation::{NSDictionary, NSPoint, NSSize, NSString, ns_string};
+
+use view::{Move, PanelView, WIDTH};
+
+thread_local! {
+    static CHOSEN: Cell<Option<Action>> = const { Cell::new(None) };
+}
+
+fn model(state: State, event: Event, density: usize, wind: usize) -> Panel {
+    let mut settings = Settings::default();
+    settings.set_density(density);
+    settings.set_wind(wind);
+    settings.paused = state == State::Paused;
+    if state == State::Break {
+        settings
+            .apply(&Command::StartBreak { minutes: 30 })
+            .unwrap();
+    }
+    settings.dock_support = event == Event::Plow;
+    let mut tree = settings.tree();
+    tree.enabled = event != Event::Plow;
+    settings.tree = Some(tree);
+    let context = Context {
+        status: state.status(false, false),
+        event,
+        event_available: state == State::Snowing,
+        can_remove: true,
+        has_home: true,
+    };
+    Panel::new(&settings, context, |_| 14 * 60 + 30)
+}
+
+fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
+    let look = unsafe {
+        if dark {
+            NSAppearanceNameDarkAqua
+        } else {
+            NSAppearanceNameAqua
+        }
+    };
+    view.setAppearance(Some(&NSAppearance::appearanceNamed(look).unwrap()));
+    let bounds = view.bounds();
+    let bitmap = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(), std::ptr::null_mut(), bounds.size.width as isize * scale,
+            bounds.size.height as isize * scale, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0
+        ).unwrap()
+    };
+    bitmap.setSize(bounds.size);
+    let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap).unwrap();
+    view.displayRectIgnoringOpacity_inContext(bounds, &context);
+    let data = unsafe {
+        bitmap
+            .representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+            .unwrap()
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/stills");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("panel_{name}@{scale}x.png")),
+        data.to_vec(),
+    )
+    .unwrap();
+    let pixel = |x, y| bitmap.colorAtX_y(x * scale, y * scale).unwrap();
+    assert!(pixel(0, 0).alphaComponent() < 0.01);
+    let check = |x, y, rgb: [u8; 3]| {
+        let c = pixel(x, y);
+        assert!(c.alphaComponent() > 0.99);
+        let actual = [c.redComponent(), c.greenComponent(), c.blueComponent()]
+            .map(|v| (v * 255.).round() as u8);
+        assert!(
+            actual.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 2),
+            "{name} at {x},{y}: {actual:?}"
+        );
+    };
+    let accent = if dark {
+        [143, 168, 252]
+    } else {
+        [67, 100, 205]
+    };
+    check(5, 100, if dark { [18, 33, 53] } else { [241, 244, 249] });
+    check(126, if name == "break" { 96 } else { 74 }, accent);
+    if name == "plow" {
+        check(8, 520, accent);
+    }
+    let separator = if name == "break" { 372 } else { 428 };
+    assert!(pixel(100, separator).alphaComponent() > 0.99);
+}
+
+fn stills(mtm: MainThreadMarker) {
+    let cases = [
+        ("snowing", false, State::Snowing, Event::Idle, 2, 1),
+        ("paused", false, State::Paused, Event::Idle, 1, 0),
+        ("plow", false, State::Snowing, Event::Plow, 4, 3),
+        ("visit", true, State::Snowing, Event::Hesper, 2, 1),
+        ("break", true, State::Break, Event::Idle, 3, 2),
+        ("fullscreen", true, State::FullScreen, Event::Idle, 0, 0),
+    ];
+    for (name, dark, state, event, density, wind) in cases {
+        let view = PanelView::new(mtm, model(state, event, density, wind), |a| {
+            CHOSEN.set(Some(a))
+        });
+        assert!(view.window().is_none());
+        let height = if state == State::Break { 676. } else { 732. };
+        assert_eq!(view.bounds().size, NSSize::new(WIDTH, height));
+        if event == Event::Plow {
+            view.focus(Action::Make);
+        }
+        for scale in [1, 2] {
+            save(&view, name, dark, scale);
+        }
+    }
+}
+
+fn glyphs() {
+    let [awake, sleeping] = view::art::glyphs();
+    let size = NSSize::new(18., 18.);
+    for image in [&awake, &sleeping] {
+        assert!(image.isTemplate());
+        assert_eq!(image.size(), size);
+        assert_eq!(
+            image.accessibilityDescription().as_deref(),
+            Some(ns_string!("Mistle"))
+        );
+        let reps = image.representations();
+        assert_eq!(reps.count(), 3);
+        let pixels: Vec<(isize, isize)> = reps
+            .iter()
+            .map(|rep| {
+                assert_eq!(rep.size(), size);
+                (rep.pixelsWide(), rep.pixelsHigh())
+            })
+            .collect();
+        assert_eq!(pixels, [(18, 18), (36, 36), (54, 54)]);
+    }
+    assert_ne!(awake.TIFFRepresentation(), sleeping.TIFFRepresentation());
+}
+
+fn navigation(mtm: MainThreadMarker) {
+    let view = PanelView::new(mtm, model(State::Snowing, Event::Idle, 2, 1), |a| {
+        CHOSEN.set(Some(a))
+    });
+    assert_eq!(view.primary(), Action::Pause);
+    for (movement, expected) in [
+        (Move::Tab(false), Action::Pause),
+        (Move::Tab(true), Action::Quit),
+        (Move::Tab(true), Action::Settings),
+        (Move::Tab(true), Action::Make),
+        (Move::Down, Action::Plow),
+        (Move::Right, Action::Invite),
+        (Move::Up, Action::Remove),
+        (Move::Left, Action::Make),
+        (Move::Tab(true), Action::Tree),
+        (Move::Tab(true), Action::Dock),
+        (Move::Tab(true), Action::Wind(1)),
+        (Move::Tab(true), Action::Density(2)),
+        (Move::Right, Action::Density(3)),
+        (Move::Tab(false), Action::Wind(1)),
+    ] {
+        view.navigate(movement);
+        view.activate(None);
+        assert_eq!(CHOSEN.take(), Some(expected));
+    }
+    assert!(!view.update(model(State::Snowing, Event::Hesper, 1, 0)));
+    view.activate(Some(Action::Plow));
+    assert_eq!(CHOSEN.take(), None);
+    assert!(view.update(model(State::Break, Event::Idle, 1, 0)));
+    assert_eq!(view.primary(), Action::EndBreak);
+    assert_eq!(view.bounds().size.height, 676.);
+}
+
+fn shortcuts(mtm: MainThreadMarker) {
+    let view = PanelView::new(mtm, model(State::Break, Event::Idle, 3, 2), |a| {
+        CHOSEN.set(Some(a))
+    });
+    let dismissed = Cell::new(false);
+    let key = |code, label, flags| {
+        let text = NSString::from_str(label);
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown, NSPoint::default(), flags, 0., 0, None, &text, &text, false, code,
+        ).unwrap();
+        assert!(view.key(&event, || dismissed.set(true)));
+        CHOSEN.take()
+    };
+    assert_eq!(key(35, "p", Flags::Command), Some(Action::EndBreak));
+    assert_eq!(key(43, ",", Flags::Command), Some(Action::Settings));
+    assert_eq!(key(12, "q", Flags::Command), Some(Action::Quit));
+    assert_eq!(key(48, "\t", Flags::empty()), None);
+    assert_eq!(key(36, "\r", Flags::empty()), Some(Action::EndBreak));
+    assert_eq!(key(49, " ", Flags::empty()), Some(Action::EndBreak));
+    assert!(!dismissed.get());
+    assert_eq!(key(53, "\x1b", Flags::empty()), None);
+    assert!(dismissed.get());
+    let mut standalone = model(State::Paused, Event::Idle, 3, 2);
+    standalone.settings.availability = effects_core::panel::Availability::Disabled;
+    view.update(standalone);
+    assert_eq!(key(35, "p", Flags::Command), Some(Action::Resume));
+    assert_eq!(key(43, ",", Flags::Command), None);
+}
+
+fn scrolling(mtm: MainThreadMarker) {
+    let view = PanelView::new(mtm, model(State::Snowing, Event::Idle, 2, 1), |_| {});
+    let scroll = view.scroll_view(NSSize::new(WIDTH, 480.));
+    assert!(scroll.hasVerticalScroller());
+    assert_eq!(scroll.documentVisibleRect().min().y, 0.);
+    view.focus(Action::Quit);
+    assert!(scroll.documentVisibleRect().max().y >= 728.);
+    view.focus(Action::Pause);
+    assert!(scroll.documentVisibleRect().min().y <= 52.);
+}
+
+fn accessibility(mtm: MainThreadMarker) {
+    let view = PanelView::new(mtm, model(State::Break, Event::Idle, 3, 2), |a| {
+        CHOSEN.set(Some(a))
+    });
+    let children = view.subviews();
+    let title = children.objectAtIndex(0);
+    assert_eq!(
+        title.accessibilityRole().as_deref(),
+        Some(unsafe { NSAccessibilityStaticTextRole })
+    );
+    for (i, label) in ["Paused for a break", "Effects resume at 14:30"]
+        .iter()
+        .enumerate()
+    {
+        let value = children
+            .objectAtIndex(i)
+            .accessibilityValue()
+            .unwrap()
+            .downcast::<NSString>()
+            .unwrap();
+        assert_eq!(value.to_string(), *label);
+    }
+    let find = |label: &NSString| {
+        children
+            .iter()
+            .find(|c| c.accessibilityLabel().as_deref() == Some(label))
+            .unwrap()
+    };
+    let density = find(ns_string!("Density"));
+    assert_eq!(
+        density.accessibilityRole().as_deref(),
+        Some(unsafe { NSAccessibilityRadioGroupRole })
+    );
+    assert_eq!(density.accessibilityChildren().unwrap().count(), 5);
+    let heavy = density.subviews().objectAtIndex(3);
+    assert_eq!(
+        heavy.accessibilityRole().as_deref(),
+        Some(unsafe { NSAccessibilityRadioButtonRole })
+    );
+    assert!(heavy.isAccessibilitySelected());
+    assert!(heavy.accessibilityPerformPress());
+    assert_eq!(CHOSEN.take(), Some(Action::Density(3)));
+    view.navigate(Move::Right);
+    view.activate(None);
+    assert_eq!(CHOSEN.take(), Some(Action::Density(4)));
+    let tree = find(ns_string!("Christmas Tree"));
+    assert_eq!(
+        tree.accessibilityRole().as_deref(),
+        Some(unsafe { NSAccessibilityCheckBoxRole })
+    );
+    assert_eq!(
+        tree.accessibilitySubrole().as_deref(),
+        Some(unsafe { NSAccessibilitySwitchSubrole })
+    );
+    assert!(tree.accessibilityPerformPress());
+    assert_eq!(CHOSEN.take(), Some(Action::Tree));
+    let plow = find(ns_string!("Run Snowplow"));
+    assert_eq!(
+        plow.accessibilityRole().as_deref(),
+        Some(unsafe { NSAccessibilityButtonRole })
+    );
+    assert!(!plow.isAccessibilityEnabled());
+    assert!(!plow.accessibilityPerformPress());
+    let end = find(ns_string!("End Break"));
+    assert!(end.isAccessibilityElement() && end.isAccessibilityEnabled());
+    assert!(end.accessibilityPerformPress());
+    assert_eq!(CHOSEN.take(), Some(Action::EndBreak));
+}
+
+fn main() {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| !arg.starts_with('-') && !"panel_still".contains(&arg))
+    {
+        return;
+    }
+    autoreleasepool(|_| {
+        let mtm = MainThreadMarker::new().unwrap();
+        glyphs();
+        navigation(mtm);
+        shortcuts(mtm);
+        scrolling(mtm);
+        accessibility(mtm);
+        stills(mtm);
+        println!("test panel_still ... ok");
+    });
+}

@@ -17,11 +17,10 @@ extension PictureTests {
         for card in cards {
             state.memory = card
             XCTAssertTrue(SettingsTab.available(in: state).contains(.objects))
-            let view = Form {
+            let view = VStack(spacing: 12) {
                 MemorySection(memory: card) { _ in XCTFail("Drawing sent a command") }
             }
-            .formStyle(.grouped)
-            .frame(width: card.style == .topHat ? 460 : 340, height: 190)
+            .padding(16).frame(width: card.style == .topHat ? 460 : 340).homeStyle()
             try draw(view, "memory_\(card.style.rawValue)\(card.balls == 3 ? "_three" : "")",
                      scheme: card.kept ? .dark : .light)
         }

@@ -218,6 +218,16 @@ struct Listed {
     pid: i32,
 }
 
+impl Listed {
+    fn app_window(&self) -> bool {
+        self.layer == 0 && self.pid != std::process::id() as i32
+    }
+
+    fn overview_window(&self) -> bool {
+        matches!(self.layer, 18 | 19) && self.pid != std::process::id() as i32
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rate {
     Off,
@@ -544,13 +554,13 @@ pub(crate) fn poll(
             } else {
                 let windows: Vec<Window> = list
                     .iter()
-                    .filter(|w| w.layer == 0)
+                    .filter(|w| w.app_window())
                     .map(|w| w.window)
                     .collect();
                 // Only windows that can own a pile are worth holding.
                 let catching: Vec<(u32, i32, Rect)> = list
                     .iter()
-                    .filter(|w| w.layer == 0 && effects_render::catches_snow(&w.window.frame))
+                    .filter(|w| w.app_window() && effects_render::catches_snow(&w.window.frame))
                     .map(|w| (w.window.id, w.pid, w.window.frame))
                     .collect();
                 let ids: Vec<u32> = catching.iter().map(|w| w.0).collect();
@@ -641,11 +651,11 @@ fn signals(area: &Area, list: &[Listed]) -> Signals {
     };
     let covered = list
         .iter()
-        .any(|w| w.layer == 0 && spans(w.window.frame, area.menu_bar));
+        .any(|w| w.app_window() && spans(w.window.frame, area.menu_bar));
     // Mission Control is a WindowManager window at layer 19 over the screen, Show Desktop one at 18.
     // Before WindowManager drew them (macOS 14), both were the Dock's, at layer 18.
     let overview = list.iter().any(|w| {
-        overview_layer(w.layer)
+        w.overview_window()
             && spans(w.window.frame, 0.0)
             && matches!(
                 process_name(w.pid).as_deref(),
@@ -659,7 +669,7 @@ fn signals(area: &Area, list: &[Listed]) -> Signals {
 fn under(at: (f64, f64), list: &[Listed]) -> Option<u32> {
     let (x, y) = at;
     list.iter()
-        .filter(|w| w.layer == 0)
+        .filter(|w| w.app_window())
         .find(|w| {
             let f = w.window.frame;
             x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height
@@ -669,7 +679,7 @@ fn under(at: (f64, f64), list: &[Listed]) -> Option<u32> {
 
 /// Updates one window's frame in the snapshot with a query for it alone.
 fn follow(id: u32, poll: Polling, shared: &Windows) -> Option<Rect> {
-    let read = describe(&[id])?.first()?.window;
+    let read = describe(&[id])?.first().filter(|w| w.app_window())?.window;
     poll.publish(&POLLING, shared, |state| {
         let snapshot = &mut state.snapshot;
         if let Some(w) = snapshot.windows.iter_mut().find(|w| w.id == id) {
@@ -739,16 +749,12 @@ fn same_order(list: &[Listed]) -> bool {
 /// Whether two lists agree on the windows the poller uses: app windows and overviews. Other
 /// layers, such as menu bar items that change width, would keep a still list from calming.
 fn same_list(a: &[Listed], b: &[Listed]) -> bool {
-    let used = |w: &&Listed| w.layer == 0 || overview_layer(w.layer);
+    let used = |w: &&Listed| w.app_window() || w.overview_window();
     let key = |w: &Listed| (w.window.id, w.layer, w.window.frame);
     a.iter()
         .filter(used)
         .map(key)
         .eq(b.iter().filter(used).map(key))
-}
-
-fn overview_layer(layer: i64) -> bool {
-    matches!(layer, 18 | 19)
 }
 
 fn list_windows(option: CGWindowListOption) -> Option<Vec<Listed>> {
@@ -910,8 +916,24 @@ mod tests {
                 seen: 0.0,
             },
             layer,
-            pid: std::process::id() as i32,
+            pid: 1,
         }
+    }
+
+    #[test]
+    fn our_control_panel_never_owns_a_pile_or_covers_the_desktop() {
+        for layer in [crate::menu::panel_level() as i64, 0, 18, 19] {
+            let panel = Listed {
+                pid: std::process::id() as i32,
+                ..listed(layer, AREA.frame)
+            };
+            let list = [panel];
+            assert!(!list[0].app_window());
+            assert!(same_list(&list, &[]));
+            assert_eq!(under((100., 150.), &list), None);
+            assert_eq!(signals(&AREA, &list), Signals::default());
+        }
+        assert!(signals(&AREA, &[listed(0, AREA.frame)]).covered);
     }
 
     #[test]
@@ -1138,7 +1160,7 @@ mod tests {
     #[test]
     fn one_window_can_be_queried_alone() {
         let list = on_screen();
-        let Some(w) = list.iter().find(|w| w.layer == 0) else {
+        let Some(w) = list.iter().find(|w| w.app_window()) else {
             return;
         };
         let alone = describe(&[w.window.id]).expect("description");
@@ -1154,7 +1176,7 @@ mod tests {
     #[test]
     fn followed_readings_are_kept_newest_last_up_to_a_limit() {
         let list = on_screen();
-        let Some(w) = list.iter().find(|w| w.layer == 0) else {
+        let Some(w) = list.iter().find(|w| w.app_window()) else {
             return;
         };
         let shared = Windows::default();
@@ -1309,7 +1331,7 @@ mod tests {
         let mut off: Vec<u32> = list_windows(CGWindowListOption::OptionAll)
             .expect("all windows")
             .iter()
-            .filter(|w| w.layer == 0 && !shown.contains(&w.window.id))
+            .filter(|w| w.app_window() && !shown.contains(&w.window.id))
             .map(|w| w.window.id)
             .collect();
         let mut found = existing(&off);

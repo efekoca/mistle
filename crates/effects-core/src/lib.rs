@@ -5,6 +5,7 @@ pub mod hesper_schedule;
 pub mod ipc;
 pub mod memory;
 pub mod objects;
+pub mod panel;
 mod persistence;
 pub mod plow;
 pub mod power;

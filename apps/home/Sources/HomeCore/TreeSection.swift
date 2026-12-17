@@ -26,26 +26,61 @@ struct TreeSection: View {
     let treeSize: Int?
     let paused: Bool
     let send: (Command) -> Void
+    @Environment(\.homeTextScale) private var textScale
     @State private var editing = false
     @State private var sizeEdit = TreeSizeEdit()
 
     private var percent: Int { sizeEdit.draft ?? treeSize ?? 100 }
 
     var body: some View {
-        Section {
-            HStack(spacing: 8) {
-                TreePicture(tree: tree, scale: 0.26 * CGFloat(percent) / 100)
-                    .frame(width: 56, height: treeSize == nil ? 64 : 92)
-                    .background { WinterSky() }
-                    .clipShape(.rect(cornerRadius: 8))
-                Toggle("Show Tree", isOn: Binding(get: { tree.enabled }, set: { on in
-                    var updated = tree
-                    updated.enabled = on
-                    send(.setTree(updated))
-                }))
-                .toggleStyle(.switch)
-                .help("Show your Christmas tree on every enabled screen.")
-                Spacer(minLength: 0)
+        Card(spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    picture
+                    controls.frame(minWidth: 240, idealWidth: 260)
+                }
+                VStack(spacing: 8) {
+                    picture
+                    controls
+                }
+            }
+            AdaptiveRow {
+                VStack(alignment: .leading, spacing: 4) {
+                    Note("Your decorations return just as you left them when you turn off Plain Tree.")
+                    if paused { Note("Resume effects to see the tree on your desktop.") }
+                    if treeSize != nil {
+                        Note("Drag the trunk or branches in any direction on your desktop. Each screen remembers its own position.")
+                    } else {
+                        Note("Enabled screens share one design. Drag the tree left or right on your desktop to move it.")
+                    }
+                }
+                .frame(idealWidth: 240 * textScale, maxWidth: .infinity, alignment: .leading)
+            } actions: {
+                if treeSize != nil {
+                    Button("Reset Position") { send(.resetTreePositions) }
+                        .fixedSize()
+                        .accessibilityHint("Restores the default position on every screen without changing size or decorations.")
+                        .help("Reset the tree’s position on every screen. Size and decorations stay the same.")
+                }
+            }
+            .padding(.top, 12).topRule()
+        }
+    }
+
+    private var picture: some View {
+        // Keep the slider stationary while the tree grows inside the thumbnail.
+        TreePicture(tree: tree, scale: 0.65 + CGFloat(percent - 100) * 0.0015)
+            .frame(width: 96, height: 160)
+            .background(EllipticalGradient(colors: [Color(rgb: 0x2B6982), Color(rgb: 0x0B1730)],
+                                           center: UnitPoint(x: 0.45, y: 0.46), endRadiusFraction: 0.76))
+            .clipShape(.rect(cornerRadius: 8))
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            AdaptiveRow {
+                Heading("Christmas Tree")
+            } actions: {
                 Button("Decorate…") { editing = true }
                     .help("Decorate your tree even when it’s hidden.")
                     .sheet(isPresented: $editing) {
@@ -57,13 +92,21 @@ struct TreeSection: View {
                         }
                     }
             }
+            .padding(.bottom, 8)
+            Toggle("Show Tree", isOn: Binding(get: { tree.enabled }, set: { on in
+                var updated = tree
+                updated.enabled = on
+                send(.setTree(updated))
+            }))
+            .help("Show your Christmas tree on every enabled screen.")
+            .frame(minHeight: 40)
             Toggle("Plain Tree", isOn: Binding(get: { tree.plain }, set: { plain in
                 var updated = tree
                 updated.plain = plain
                 send(.setTree(updated))
             }))
-            .toggleStyle(.switch)
             .help("Hide the ornaments, star, lights and gifts. Snow stays as you set it.")
+            .frame(minHeight: 40).topRule()
             if let treeSize {
                 HStack {
                     Text("Size")
@@ -76,38 +119,23 @@ struct TreeSection: View {
                         if let command = sizeEdit.editingChanged(editing, saved: treeSize) { send(command) }
                     }
                     .labelsHidden()
+                    .controlSize(.small)
                     .accessibilityLabel("Tree size")
                     .accessibilityValue("\(percent) percent")
                     .help("Resize the tree on every screen from 60% to 150%.")
-                    Text("\(percent)%").monospacedDigit().frame(width: 44, alignment: .trailing)
+                    Text("\(percent)%").homeFont(12).monospacedDigit().frame(minWidth: 36, alignment: .trailing)
                         .accessibilityHidden(true)
                     Button {
                         send(.setTreeSize(100))
                     } label: {
-                        Image(systemName: "arrow.counterclockwise")
+                        HomeIcon("revert", 16).frame(width: 28, height: 28)
                     }
+                    .buttonStyle(.plain)
                     .disabled(percent == 100)
                     .accessibilityLabel("Reset tree size to 100%")
                     .help("Reset tree size to 100%.")
                 }
-                HStack {
-                    Spacer()
-                    Button("Reset Position") { send(.resetTreePositions) }
-                        .accessibilityHint("Restores the default position on every screen without changing size or decorations.")
-                        .help("Reset the tree’s position on every screen. Size and decorations stay the same.")
-                }
-            }
-        } header: {
-            Text("Christmas Tree")
-        } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                Note("Your decorations return just as you left them when you turn off Plain Tree.")
-                if paused { Note("Resume effects to see the tree on your desktop.") }
-                if treeSize != nil {
-                    Note("Drag the trunk or branches in any direction on your desktop. Each screen remembers its own position.")
-                } else {
-                    Note("Enabled screens share one design. Drag the tree left or right on your desktop to move it.")
-                }
+                .frame(minHeight: 40).topRule()
             }
         }
     }
@@ -128,7 +156,7 @@ struct TreeEditor: View {
                 preview
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Decorate Your Tree").font(.title2.bold())
-                    Toggle("Plain Tree", isOn: $draft.plain).toggleStyle(.switch)
+                    Toggle("Plain Tree", isOn: $draft.plain)
                     Note(draft.plain
                          ? "Turn off Plain Tree to bring back your decorations."
                          : "Select a spot on the tree, then choose an ornament.")
@@ -155,31 +183,23 @@ struct TreeEditor: View {
                         Spacer()
                         Toggle("Snow", isOn: $draft.snow).help("Cover the branches with snow.")
                     }
-                    .toggleStyle(.switch)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Lights").font(.headline)
-                        Picker("Lights", selection: $draft.lights) {
-                            ForEach(TreeDesign.Lights.allCases, id: \.self) { mode in
-                                Text(mode.rawValue.capitalized).tag(mode)
-                            }
-                        }
-                        .labelsHidden().pickerStyle(.segmented)
-                        .help("Choose warm or colorful lights, or turn them off.")
+                        Segments(label: "Lights", choices: TreeDesign.Lights.allCases,
+                                 title: { $0.rawValue.capitalized }, selection: $draft.lights)
+                            .help("Choose warm or colorful lights, or turn them off.")
                     }
                     .disabled(draft.plain)
                 }
                 .frame(width: 226)
             }
             HStack {
-                Picker("Ornament arrangement", selection: Binding(get: { layouts.selection }, set: { choice in
+                Segments(label: "Ornament arrangement", choices: TreeDesign.Arrangement.allCases,
+                         title: \.rawValue, selection: Binding(get: { layouts.selection }, set: { choice in
                     layouts.select(choice, in: &draft)
                     showSpots = false
-                })) {
-                    ForEach(TreeDesign.Arrangement.allCases, id: \.self) { choice in
-                        Text(choice.rawValue).tag(choice)
-                    }
-                }
-                .labelsHidden().pickerStyle(.segmented).frame(width: 278)
+                }))
+                .frame(width: 278)
                 .disabled(draft.plain)
                 .help("Preview a layout. Mine restores the ornaments you had before trying a layout.")
                 Spacer()
@@ -188,6 +208,7 @@ struct TreeEditor: View {
                     save(draft)
                     dismiss()
                 }
+                .buttonStyle(HomeButton(primary: true))
                 .keyboardShortcut(.defaultAction)
                 .help("Save this design for all enabled screens.")
             }
@@ -195,7 +216,7 @@ struct TreeEditor: View {
         }
         .padding(20)
         .fixedSize()
-        .background(.background)
+        .homeStyle()
     }
 
     private var preview: some View {
@@ -279,10 +300,10 @@ struct TreeEditor: View {
                                 Image(decorative: image, scale: 3)
                                     .resizable().frame(width: 28, height: 34)
                                     .frame(width: 50, height: 46)
-                                    .background(.primary.opacity(0.065), in: .rect(cornerRadius: 8))
+                                    .background(Color.well, in: .rect(cornerRadius: 8))
                                     .overlay {
                                         if active {
-                                            RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2)
+                                            RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accent, lineWidth: 2)
                                         }
                                     }
                                     .contentShape(Rectangle())

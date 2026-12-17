@@ -124,8 +124,8 @@ struct PostcardRenderer: Sendable {
     private let snow: PostcardSnow
 
     init(_ scene: PostcardScene, aspect: PostcardAspect, preview: Bool = false) throws {
-        width = aspect.width / (preview ? 5 : 1)
-        height = aspect.height / (preview ? 5 : 1)
+        width = preview ? (aspect == .landscape ? 800 : 288) : aspect.width
+        height = preview ? (aspect == .landscape ? 450 : 512) : aspect.height
         snow = scene.snow
         let context = try Self.bitmap(width: width, height: height)
         Self.frameScene(in: context)
