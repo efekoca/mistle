@@ -24,7 +24,7 @@ const SCALE: f64 = 2.0;
 /// Seconds of simulation at 30 fps.
 const SECONDS: usize = 40;
 
-/// BGRA, premultiplied in encoded space, at `SCALE` pixels per point.
+/// BGRA, premultiplied in encoded space. Point queries assume `SCALE` pixels per point.
 struct Image {
     width: usize,
     bgra: Vec<u8>,
@@ -1436,6 +1436,93 @@ fn a_replacement_window_masks_the_desktop_while_the_old_pile_spills() {
     );
     assert!(image.at(64., 120.).1 > 0.94);
     assert_eq!(image.at(224., 120.).1, 0.);
+}
+
+#[test]
+fn snowball_shapes_at_retina_scales() {
+    let (w, h, floor) = (716., 240., 216.);
+    let objects = [
+        (32., vec![8.]),
+        (76., vec![12.]),
+        (132., vec![20.]),
+        (206., vec![30.]),
+        (305., vec![45.]),
+        (434., vec![60.]),
+        (568., vec![50., 36., 24.]),
+        (666., vec![20., 12.]),
+    ]
+    .map(|(x, radii)| Saved { x, radii });
+    let desk = Desk::new(w, floor, &objects);
+    let mut snow = Snow::new(w as f32, h as f32, DENSITIES[0].1, 30.);
+    snow.set_power_scale(0.);
+    snow.set_objects(desk.balls(), None);
+    let params = snow.step(&[], &[]);
+    let device = MTLCreateSystemDefaultDevice().expect("Metal device");
+    let queue = device.newCommandQueue().expect("command queue");
+    let scene = Scene::new(&device);
+    for scale in [2., 3.] {
+        let target = Target::new(&device, CGSize::new(w * scale, h * scale), scale);
+        assert!(target.present(|texture| scene.render(&queue, texture, params, &[])));
+        let done = queue.commandBuffer().expect("command buffer");
+        done.commit();
+        done.waitUntilCompleted();
+        let (width, bgra) = target.front_pixels();
+        let image = Image { width, bgra };
+        image.save(&format!("snowballs-{scale}x-dark"));
+        image.save_on(&format!("snowballs-{scale}x-light"), 240.);
+        let below = (floor * scale) as usize * width * 4;
+        assert!(image.bgra[below..].iter().all(|&v| v == 0));
+
+        let pixels = |a: f64, b: f64| (a * scale) as usize..(b * scale) as usize;
+        for (ball, [_, _, down, half]) in desk.balls().zip(params.ball_seams) {
+            if half > 0. {
+                let join = ball.center_y() + f64::from(down);
+                let span = 0.8 * f64::from(half);
+                for y in pixels(join - 1., join + 1.) {
+                    for x in pixels(ball.x - span, ball.x + span) {
+                        assert_eq!(image.bgra[(y * width + x) * 4 + 3], 255, "gap at {x},{y}");
+                    }
+                }
+            }
+        }
+
+        // Quad derivatives concentrate the shading changes on alternate rows.
+        for ball in desk.balls().take(2) {
+            let mut contrast = [0; 2];
+            let span = 0.6 * ball.r;
+            for y in pixels(ball.center_y(), ball.center_y() + span) {
+                for x in pixels(ball.x - span, ball.x + span) {
+                    let i = (y * width + x) * 4 + 2;
+                    let step = image.bgra[i].abs_diff(image.bgra[i + width * 4]);
+                    contrast[y % 2] += u32::from(step).pow(2);
+                }
+            }
+            let [even, odd] = contrast;
+            assert!(odd < 2 * even && even < 2 * odd, "{scale}x {contrast:?}");
+        }
+
+        // Undo the squeeze and skip the foot so neither can pass for lumps.
+        let loose = desk.balls().next().unwrap();
+        let head = desk.balls().last().unwrap();
+        for (ball, expected) in [(loose, 0.8..1.6), (head, 1.4..2.5)] {
+            let [rx, ry] = ball.axes();
+            let (mut near, mut far) = (f64::INFINITY, 0.0_f64);
+            for y in pixels(ball.center_y() - 1.25 * ry, ball.center_y() + 0.5 * ry) {
+                for x in pixels(ball.x - 1.25 * rx, ball.x + 1.25 * rx) {
+                    let a = f64::from(image.bgra[(y * width + x) * 4 + 3]) / 255.;
+                    if (0.3..0.9).contains(&a) {
+                        let dx = ((x as f64 + 0.5) / scale - ball.x) / rx;
+                        let dy = ((y as f64 + 0.5) / scale - ball.center_y()) / ry;
+                        let r = ball.r * dx.hypot(dy) + (a - 0.5) / scale;
+                        near = near.min(r);
+                        far = far.max(r);
+                    }
+                }
+            }
+            let range = far - near;
+            assert!(expected.contains(&range), "{scale}x relief {range} pt");
+        }
+    }
 }
 
 #[test]

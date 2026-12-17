@@ -778,13 +778,24 @@ fn ball_axes(i: u32) -> vec2f {
     return select(vec2f(params.balls[i].z), axes, all(axes > vec2f(0.0)));
 }
 
+// Ease both the lumps and their fine shading back to the rolled surface.
+fn small_ball_weight(radius: f32) -> f32 {
+    return 1.0 - smoothstep(20.0, 24.0, radius);
+}
+
+fn ball_relief_scale(radius: f32) -> f32 {
+    let small = saturate((30.0 - radius) / 22.0);
+    return 1.0 + 2.25 * small * small * small_ball_weight(radius);
+}
+
 fn ball_quad(v: u32, i: u32) -> BallOut {
     let b = params.balls[i];
     let shape = vec4f(ball_axes(i), params.ball_shape[i].zw);
     let seams = params.ball_seams[i];
     let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
-    // Allow for the largest swell in the packed surface, the rim and a pixel of coverage.
-    var world = b.xy + corner * (shape.xy * 1.05 + RIM + 1.0);
+    // sqrt(1 + relief) <= 1 + relief / 2, with peak relief 0.0875 before scaling.
+    let swell = 1.0 + 0.05 * ball_relief_scale(b.z);
+    var world = b.xy + corner * (shape.xy * swell + RIM + 1.0);
     // Both quads use the upper ball's exact edge. Each sample belongs to just
     // one ball, even during a window fade or at fractional screen coordinates.
     if corner.y < 0.0 && seams.y > 0.0 {
@@ -799,20 +810,38 @@ fn hash2(p: vec2f) -> f32 {
     return f32(pcg(bitcast<u32>(i32(p.x)) ^ pcg(bitcast<u32>(i32(p.y))))) / 4294967295.0;
 }
 
-fn noise(p: vec2f) -> f32 {
+// Value and its two partials share the same four lattice samples.
+fn noise_gradient(p: vec2f) -> vec3f {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash2(i), hash2(i + vec2f(1.0, 0.0)), u.x),
-        mix(hash2(i + vec2f(0.0, 1.0)), hash2(i + vec2f(1.0, 1.0)), u.x), u.y);
+    let a = hash2(i);
+    let b = hash2(i + vec2f(1.0, 0.0));
+    let c = hash2(i + vec2f(0.0, 1.0));
+    let d = hash2(i + vec2f(1.0, 1.0));
+    let lo = mix(a, b, u.x);
+    let hi = mix(c, d, u.x);
+    let slope = 6.0 * f * (1.0 - f) * vec2f(mix(b - a, d - c, u.y), hi - lo);
+    return vec3f(mix(lo, hi, u.y), slope);
+}
+
+fn noise(p: vec2f) -> f32 {
+    return noise_gradient(p).x;
+}
+
+fn smooth_slope(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = saturate((x - lo) / (hi - lo));
+    return 6.0 * t * (1.0 - t) / (hi - lo);
 }
 
 // At the foot, cancel x² in the ellipse over a short flat patch. A smooth minimum
 // rounds its shoulders back into the ball without letting snow below y = 1.
-fn ball_foot(x2: f32, contact: f32) -> f32 {
+fn ball_foot(x: f32, contact: f32) -> vec2f {
+    let x2 = x * x;
     let cap = 0.08 * contact;
     let blend = max(0.5 * cap - abs(x2 - cap), 0.0);
-    return min(x2, cap) - blend * blend / max(2.0 * cap, 1e-5);
+    let height = min(x2, cap) - blend * blend / max(2.0 * cap, 1e-5);
+    return vec2f(height, 2.0 * x * saturate(1.5 - x2 / cap));
 }
 
 @fragment
@@ -826,13 +855,21 @@ fn shade_ball(world: vec2f, b: vec4f, foreground: u32, shape: vec4f, seams: vec4
     // Undo the roll after the squeeze. Both scales of relief follow the same snow as the grain.
     let c = cos(b.w);
     let s = sin(b.w);
-    let turn = mat2x2f(c, -s, s, c) * q;
+    let roll = mat2x2f(c, -s, s, c);
+    let turn = roll * q;
     let seed = vec2f(53.1, 97.7) * shape.w + 7.0;
-    let pack = noise(turn * 1.85 + seed) - 0.5;
-    let clump = noise(turn * 5.0 + seed.yx) - 0.5;
-    var relief = 0.14 * pack + 0.035 * clump;
+    let pack = noise_gradient(turn * 1.85 + seed);
+    let clump = noise_gradient(turn * 5.0 + seed.yx);
+    let scale = ball_relief_scale(b.z);
+    var relief = (0.14 * (pack.x - 0.5) + 0.035 * (clump.x - 0.5)) * scale;
+    // Differentiate in q, rotating the gradient back out of the snow's frame.
+    var relief_grad = (0.14 * 1.85 * pack.yz + 0.035 * 5.0 * clump.yz) * roll * scale;
     if shape.z > 0.0 {
-        relief = mix(relief, ball_foot(q.x * q.x, shape.z), smoothstep(0.55, 1.0, q.y));
+        let foot = ball_foot(q.x, shape.z);
+        let weight = smoothstep(0.55, 1.0, q.y);
+        relief_grad = mix(relief_grad, vec2f(foot.y, 0.0), weight);
+        relief_grad.y += (foot.x - relief) * smooth_slope(0.55, 1.0, q.y);
+        relief = mix(relief, foot.x, weight);
     }
 
     let px = max(fwidth(world.y), 1e-3);
@@ -846,7 +883,10 @@ fn shade_ball(world: vec2f, b: vec4f, foreground: u32, shape: vec4f, seams: vec4
         let h = seam.x - abs(d.y);
         let band = max(1.75 * px, max(0.14 * shape.y, 0.48 * seam.y));
         if h < band {
-            relief *= smoothstep(px, band, h);
+            let fade = smoothstep(px, band, h);
+            relief_grad *= fade;
+            relief_grad.y -= sign(d.y) * shape.y * relief * smooth_slope(px, band, h);
+            relief *= fade;
             // Round the squared cross-section into a common waist. The slope
             // vanishes at the join and the displaced snow swells slightly there.
             let swell = 1.08;
@@ -868,10 +908,14 @@ fn shade_ball(world: vec2f, b: vec4f, foreground: u32, shape: vec4f, seams: vec4
         }
     }
 
+    // Quad derivatives show up as 2x2 steps when the relief is magnified.
+    let coarse = vec2f(dpdx(relief), dpdy(relief)) / px;
+    let fine = relief_grad / shape.xy;
+    let surface = mix(coarse, fine, small_ball_weight(b.z));
     // The front surface satisfies field + (z / radius)² = 0. Its gradient
     // gives both the edge distance in points and the normal, including the flattened base.
     field -= relief;
-    let slope = b.z * (gradient / shape.xy - 0.5 * vec2f(dpdx(relief), dpdy(relief)) / px);
+    let slope = b.z * (gradient / shape.xy - 0.5 * surface);
     let edge = min(waist_edge, 0.5 * b.z * field / max(length(slope), 1e-3));
     if edge >= RIM || (shape.z > 0.0 && d.y >= shape.y) {
         return vec4f(0.0);
@@ -885,7 +929,7 @@ fn shade_ball(world: vec2f, b: vec4f, foreground: u32, shape: vec4f, seams: vec4
     let lit = clamp(dot(n, normalize(BALL_LIGHT)), 0.0, 1.0);
     let grain = noise(turn * max(8.0, 0.75 * b.z) + seed) - 0.5;
     let shade = 0.05 * shape.z * smoothstep(0.72, 1.0, q.y);
-    let albedo = min(1.0, 0.98 + 0.05 * clump + 0.065 * grain - shade);
+    let albedo = min(1.0, 0.98 + 0.05 * (clump.x - 0.5) + 0.065 * grain - shade);
     var color = mix(SKY, vec3f(1.0), smoothstep(0.05, 0.85, lit)) * albedo;
     if shadow > 0.0 {
         color = mix(color, vec3f(0.55, 0.67, 0.84) * albedo, shadow);
