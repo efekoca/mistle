@@ -22,13 +22,15 @@ verify() {
     [[ $actual == "$2" ]] || { echo "$1 has $actual frames, expected $2" >&2; exit 1; }
     echo "$1"
 }
-for shot in ginger grey black white dock reduced states; do
+for shot in ginger grey black white dock reduced states bat pounce-hug startled; do
     glass=''
     x=224
     if [[ $shot == dock ]]; then
         # A neutral shelf disappears on the exact frame of the support change.
         glass=",drawbox=352:536:448:106:0x263754@0.68:fill:enable='lt(n,336)',drawbox=352:536:448:106:white@0.34:1:enable='lt(n,336)'"
         x=336
+    elif [[ $shot == bat || $shot == pounce-hug || $shot == startled ]]; then
+        x=96
     elif [[ $shot == states ]]; then
         x=304
     fi

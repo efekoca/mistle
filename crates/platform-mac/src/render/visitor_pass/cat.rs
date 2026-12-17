@@ -1,5 +1,5 @@
 use super::*;
-use effects_core::cat::{Beat, CatTiming, Facing, Frame as CatFrame, State, art};
+use effects_core::cat::{Beat, CatTiming, Facing, Frame as CatFrame, IdleSample, State, art};
 use effects_core::{CatCoat, plow::Plow};
 use effects_render::cat::Cat;
 
@@ -342,7 +342,13 @@ fn secondary_auto_hide_dock_does_not_move_or_recreate_the_cat() {
         let dock = *s.dock.lock().unwrap();
         let mut snow = s.snow.borrow_mut();
         crate::dock::set_snow_dock(&mut snow, dock);
-        s.update_cat_in(screens.iter(), &snow, dock, CatCoat::Ginger, IDLE);
+        s.update_cat_in(screens.iter(), &snow, dock, CatCoat::Ginger);
+        // The ticker steps the resident with the desk, after ownership is settled.
+        s.scene.with_cat(|cat| {
+            if let Some(cat) = cat {
+                cat.step(&snow, IDLE, &s.visit.borrow(), &Plow::default());
+            }
+        });
     };
 
     // Place a walking cat on primary so any recreation (which starts in Sit) would shrink space().

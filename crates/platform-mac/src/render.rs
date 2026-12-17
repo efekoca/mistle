@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 
-use effects_core::cat::{CatTiming, IdleSample};
+use effects_core::cat::CatTiming;
 use effects_core::objects::{Desk, PlacementError};
 pub(crate) use effects_core::panel::Event;
 use effects_core::screens::{Slot, Snapshot};
@@ -252,7 +252,7 @@ impl Ticker {
                 apply_plow(&s.scene, &mut snow, pass);
             }
             if cat_enabled {
-                s.update_cat(&snow, dock, coat, idle);
+                s.update_cat(&snow, dock, coat);
             }
             if let Some(at) = pointer.filter(|_| !s.pausing.load(Relaxed)) {
                 snow.set_pointer(now, at);
@@ -261,7 +261,27 @@ impl Ticker {
             }
             let (under, tree, base, tree_scale) =
                 crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
-                    if snow.step_objects(desk, layer, windows, now, s.scene.try_scooped()) {
+                    let changed = s.scene.with_cat(|resident| {
+                        let visit = s.visit.borrow();
+                        let plow = s.plow.borrow();
+                        let play = resident
+                            .filter(|_| cat_enabled && !s.pausing.load(Relaxed))
+                            .map(|cat| cat::Play {
+                                cat,
+                                idle,
+                                visit: &visit,
+                                plow: &plow,
+                            });
+                        snow.step_objects_with_cat(
+                            desk,
+                            layer,
+                            windows,
+                            now,
+                            s.scene.try_scooped(),
+                            play,
+                        )
+                    });
+                    if changed {
                         let formed = desk
                             .take_new_snowman()
                             .map(|balls| (SystemTime::now(), balls));
@@ -537,15 +557,9 @@ pub(crate) fn prune_cat() {
 }
 
 impl ScreenRender {
-    fn update_cat(
-        &self,
-        snow: &Snow,
-        dock: Option<Rect>,
-        coat: effects_core::CatCoat,
-        idle: Option<IdleSample>,
-    ) {
+    fn update_cat(&self, snow: &Snow, dock: Option<Rect>, coat: effects_core::CatCoat) {
         LINKS.with_borrow(|links| {
-            self.update_cat_in(links.iter().map(|(_, t)| t.ivars()), snow, dock, coat, idle);
+            self.update_cat_in(links.iter().map(|(_, t)| t.ivars()), snow, dock, coat);
         });
     }
 
@@ -555,7 +569,6 @@ impl ScreenRender {
         snow: &Snow,
         dock: Option<Rect>,
         coat: effects_core::CatCoat,
-        idle: Option<IdleSample>,
     ) {
         let current = screens.clone().position(|s| s.scene.has_cat());
         let owner = cat::display(
@@ -586,9 +599,7 @@ impl ScreenRender {
                                 CatTiming::default(),
                             )
                         },
-                        |cat| {
-                            cat.step(snow, idle, &s.visit.borrow(), &s.plow.borrow());
-                        },
+                        |_| {},
                     );
                 }
                 _ => {}

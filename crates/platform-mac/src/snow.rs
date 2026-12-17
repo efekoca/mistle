@@ -326,7 +326,7 @@ impl Scene {
             enc.setFragmentBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
             enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
         }
-        let drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
+        let (drew_cat, grasp) = self.draw_cat(&enc, &self.heights[1 - current]);
         let stage = self.stage.get();
         if let Some(path) = stage {
             self.draw_star_path(&enc, path, false);
@@ -351,18 +351,31 @@ impl Scene {
         }
         self.draw_tree(&enc);
         // Draw above the pile so a fresh ball is visible even in deep snow.
-        if let Some(gpu) = snowmen {
-            gpu.draw(&enc, self.snowmen.get(), params.ball_count);
-        } else if params.ball_count > 0 {
-            enc.setRenderPipelineState(&self.balls);
-            unsafe {
-                enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                    MTLPrimitiveType::TriangleStrip,
-                    0,
-                    4,
-                    params.ball_count as usize,
-                )
-            };
+        let count = params.ball_count as usize;
+        let draw = |range: std::ops::Range<usize>| {
+            if range.is_empty() {
+                return;
+            }
+            if let Some(gpu) = snowmen {
+                gpu.draw(&enc, self.snowmen.get(), range);
+            } else {
+                enc.setRenderPipelineState(&self.balls);
+                unsafe {
+                    enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                        MTLPrimitiveType::TriangleStrip,
+                        0,
+                        4,
+                        range.len(),
+                        range.start,
+                    )
+                };
+            }
+        };
+        if let Some(i) = grasp {
+            draw(0..i);
+            draw(i + 1..count);
+        } else {
+            draw(0..count);
         }
         if particles > 0 {
             enc.setRenderPipelineState(&self.flakes);
@@ -379,6 +392,9 @@ impl Scene {
         enc.endEncoding();
         if !active() {
             return self.defer(init, params, copies);
+        }
+        if drew_cat {
+            self.copy_cat_bed(&commands, &self.heights[1 - current]);
         }
         self.commit(&commands, current, params);
         if drew_cat {

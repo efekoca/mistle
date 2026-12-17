@@ -1,6 +1,29 @@
 use super::*;
 
 impl CatSchedule {
+    pub fn target(&self) -> Option<Ball> {
+        self.ball
+    }
+
+    pub fn impact(&self) -> Option<u64> {
+        self.impact
+    }
+
+    pub fn timing(&self) -> &CatTiming {
+        &self.timing
+    }
+
+    pub fn aim(&mut self, x: f64) {
+        if self.state == Crouch
+            && (self.stage == Stage::Hold
+                || self.clock.duration == art::CROUCH_HOLD[self.reduced as usize])
+        {
+            // The roll-in socket starts 21 pt ahead of the landing anchor.
+            self.timing.jump_distance =
+                ((x - self.x) * self.facing.sign() - 21.).clamp(0., self.timing.max_jump);
+        }
+    }
+
     // Lane occupancy can change even while the active clock is frozen.
     pub(super) fn signals(&mut self, events: &[Event]) {
         for &event in events {
@@ -150,6 +173,11 @@ impl CatSchedule {
         if b.speed < self.timing.impact_speed
             && (b.x - self.x - self.walk_offset()).abs() <= self.timing.notice_radius
         {
+            // A real throw can land during the 420 ms wind-up. Only keep the
+            // pounce option if we actually saw it move into reach.
+            let [min, max] = self.timing.bat_range;
+            self.approached = (min..=max).contains(&((b.x - self.x) * self.facing.sign()))
+                && (b.speed >= self.timing.notice_speed || tracking && self.approached);
             self.ball = Some(b);
         } else if tracking {
             self.cancel_play();
@@ -178,7 +206,7 @@ impl CatSchedule {
             Sit | Stand => self.enter(Crouch),
             Crouch if self.stage == Stage::Hold && close => {
                 let jump = !self.reduced
-                    && b.speed >= self.timing.notice_speed
+                    && (b.speed >= self.timing.notice_speed || self.approached)
                     && b.radius <= self.timing.grasp_radius
                     && self.room(self.timing.jump_peak * self.jump_scale())
                     && self.rng.chance(self.timing.pounce_percent);

@@ -58,6 +58,18 @@ impl Snow {
         now: f64,
         scooped: Option<u32>,
     ) -> bool {
+        self.step_objects_with_cat(desk, layer, windows, now, scooped, None)
+    }
+
+    pub fn step_objects_with_cat(
+        &mut self,
+        desk: &mut Desk,
+        layer: ObjectLayer,
+        windows: &[Window],
+        now: f64,
+        scooped: Option<u32>,
+        play: Option<cat::Play<'_>>,
+    ) -> bool {
         if desk.holding() {
             self.hide_pointer();
         }
@@ -68,7 +80,10 @@ impl Snow {
             windows
         };
         self.collect(desk, visible, now, scooped);
-        let changed = desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible);
+        let changed = match play {
+            Some(play) => play.step(self, desk, windows, visible),
+            None => desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
+        };
         self.set_desktop(desk, layer);
         changed
     }
@@ -95,7 +110,8 @@ impl Snow {
             .and_then(|s| s.ball);
         self.set_objects(desk.balls().chain(preview), floor);
         self.set_dock_scoop(dock);
-        self.set_foreground(balls, tree);
+        let grasp = desk.grasp_index().map_or(0, |i| 1 << i);
+        self.set_foreground(balls & !grasp, tree);
         if layer == ObjectLayer::Behind {
             self.set_scoop_radii(radii);
         }

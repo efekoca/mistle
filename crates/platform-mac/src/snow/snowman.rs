@@ -47,7 +47,7 @@ impl Resources {
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         outfit: [u32; 2],
-        count: u32,
+        range: std::ops::Range<usize>,
     ) {
         enc.setRenderPipelineState(&self.pipeline);
         unsafe {
@@ -57,11 +57,12 @@ impl Resources {
                 17,
             );
             enc.setFragmentTexture_atIndex(Some(&self.atlas), 0);
-            enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
+            enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
                 MTLPrimitiveType::TriangleStrip,
                 0,
                 4,
-                count as usize * 9,
+                range.len() * 9,
+                range.start * 9,
             );
         }
     }

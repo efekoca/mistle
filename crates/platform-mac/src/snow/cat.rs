@@ -16,6 +16,8 @@ pub(super) struct Resident {
     coat: CatCoat,
     atlas: Texture,
     pub(super) reader: Option<Commands>,
+    bed: Buffer,
+    writer: Option<Commands>,
 }
 
 impl Scene {
@@ -45,6 +47,15 @@ impl Scene {
                 coat,
                 atlas: atlas_texture(&self.library, w, h, pixels(coat)),
                 reader: None,
+                bed: self
+                    .library
+                    .device()
+                    .newBufferWithLength_options(
+                        size_of::<[[u32; COLS]; 2]>(),
+                        MTLResourceOptions::StorageModeShared,
+                    )
+                    .expect("cat snow rows"),
+                writer: None,
             })
         });
         // The previous frame may still be sampling this texture. Retry only the
@@ -63,21 +74,67 @@ impl Scene {
         step(&mut r.cat);
     }
 
+    pub(crate) fn with_cat<R>(&self, f: impl FnOnce(Option<&mut Cat>) -> R) -> R {
+        let mut resident = self.cat.borrow_mut();
+        let Some(r) = resident.as_mut() else {
+            return f(None);
+        };
+        if let Some(writer) = &r.writer {
+            match writer.status() {
+                MTLCommandBufferStatus::Completed => {
+                    // The only GPU writer has finished. No new blit is queued until submit.
+                    r.cat
+                        .set_bed(unsafe { r.bed.contents().cast::<[[u32; COLS]; 2]>().as_ref() });
+                    r.writer = None;
+                }
+                MTLCommandBufferStatus::Error => r.writer = None,
+                _ => {}
+            }
+        }
+        f(Some(&mut r.cat))
+    }
+
+    pub(super) fn copy_cat_bed(&self, commands: &Commands, bed: &Buffer) {
+        let mut resident = self.cat.borrow_mut();
+        let Some(r) = resident.as_mut() else { return };
+        if r.writer.is_some() || !r.cat.wants_bed() {
+            return;
+        }
+        let Some(blit) = commands.blitCommandEncoder() else {
+            return;
+        };
+        let row = size_of::<[u32; COLS]>();
+        for (to, from) in [0, effects_render::DOCK].into_iter().enumerate() {
+            unsafe {
+                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                    bed,
+                    from * row,
+                    &r.bed,
+                    to * row,
+                    row,
+                );
+            }
+        }
+        blit.endEncoding();
+        r.writer = Some(commands.clone());
+    }
+
     pub(super) fn draw_cat(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         bed: &Buffer,
-    ) -> bool {
+    ) -> (bool, Option<usize>) {
         let resident = self.cat.borrow();
         let Some(r) = resident.as_ref() else {
-            return false;
+            return (false, None);
         };
         let Some(drawing) = r.cat.visible() else {
-            return false;
+            return (false, None);
         };
         let pipeline = self
             .cat_pipeline
             .get_or_init(|| render_pipeline(&self.library, "cat_vs", "cat_fs"));
+        let layer = drawing.ball_layer();
         enc.setRenderPipelineState(pipeline);
         unsafe {
             enc.setVertexBuffer_offset_atIndex(Some(bed), 0, 5);
@@ -91,10 +148,28 @@ impl Scene {
                 MTLPrimitiveType::TriangleStrip,
                 0,
                 4,
-                drawing.count(),
+                layer.map_or(drawing.count(), |(_, before)| before),
             );
+            if let Some((i, before)) = layer {
+                enc.setRenderPipelineState(&self.balls);
+                enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                    MTLPrimitiveType::TriangleStrip,
+                    0,
+                    4,
+                    1,
+                    i,
+                );
+                enc.setRenderPipelineState(pipeline);
+                enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                    MTLPrimitiveType::TriangleStrip,
+                    0,
+                    4,
+                    drawing.count() - before,
+                    before,
+                );
+            }
         }
-        true
+        (true, layer.map(|(i, _)| i))
     }
 }
 

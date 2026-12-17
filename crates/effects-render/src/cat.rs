@@ -10,6 +10,10 @@ use effects_core::{
     visit::Visit,
 };
 
+mod play;
+use play::Bed;
+pub use play::Play;
+
 /// A display that may host the resident.
 #[derive(Clone, Copy, Debug)]
 pub struct Display {
@@ -106,6 +110,7 @@ pub struct Drawing {
     pub uniforms: Uniforms,
     count: usize,
     player: art::Player,
+    contact: play::Contact,
     held: Option<(State, Facing, bool)>,
 }
 
@@ -139,6 +144,7 @@ impl Drawing {
         let Some((pose, direction)) = sample(&mut self.player, frame) else {
             return;
         };
+        self.contact = play::Contact::new(&pose, frame.state);
         u.direction = direction;
         self.count = pose.parts().len();
         for (sprite, &part) in u.sprites.iter_mut().zip(pose.parts()) {
@@ -259,6 +265,8 @@ pub struct Cat {
     landing_ms: [f32; 2],
     hidden: bool,
     pub drawing: Drawing,
+    bed: Bed,
+    playing: bool,
 }
 
 impl Cat {
@@ -283,6 +291,8 @@ impl Cat {
             landing: None,
             state: State::Sit,
             hidden: false,
+            bed: Bed::default(),
+            playing: false,
             drawing,
         }
     }
@@ -309,6 +319,20 @@ impl Cat {
         visit: &Visit,
         plow: &Plow,
     ) -> Frame<'_> {
+        let now = self.elapsed_ms.round() as u64;
+        self.elapsed_ms += f64::from(snow.params().dt) * 1000.;
+        self.step_at(snow, idle, visit, plow, now, &[])
+    }
+
+    fn step_at(
+        &mut self,
+        snow: &Snow,
+        idle: Option<IdleSample>,
+        visit: &Visit,
+        plow: &Plow,
+        now: u64,
+        signals: &[Event],
+    ) -> Frame<'_> {
         let p = snow.params();
         let [width, floor] = p.screen.map(f64::from);
         let d = ledge(snow);
@@ -322,7 +346,7 @@ impl Cat {
             idle,
             reduced: snow.reduce_motion,
         };
-        let mut events = [Event::HesperEnd; 4];
+        let mut events = [Event::HesperEnd; 8];
         let mut n = self
             .passing
             .events(self.dock_y.is_some(), visit, plow, &mut events);
@@ -334,13 +358,12 @@ impl Cat {
             events[n] = Event::SupportLowered;
             n += 1;
         }
+        events[n..n + signals.len()].copy_from_slice(signals);
+        n += signals.len();
         let prev_y = self.drawing.uniforms.anchor[1];
         let prev_slot = self.drawing.uniforms.slot;
         let prev_dock = self.dock_span;
-        let frame = self
-            .schedule
-            .update(self.elapsed_ms.round() as u64, input, &events[..n]);
-        self.elapsed_ms += f64::from(p.dt) * 1000.;
+        let frame = self.schedule.update(now, input, &events[..n]);
         let target_y = d.filter(|_| frame.on_dock).map_or(floor, |d| d.y) as f32;
         if frame.state == State::Land {
             let land = self.landing.get_or_insert(Landing {

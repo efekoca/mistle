@@ -2,12 +2,14 @@
 //! Coordinates are a screen's points, origin top-left, y down; the floor is the screen's bottom edge.
 
 mod packing;
+pub mod play;
 #[cfg(test)]
 mod soft_tests;
 mod tree;
 mod undo;
 
 use packing::{Joint, Packing};
+use play::CatBody;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -238,6 +240,7 @@ struct Flight {
     released: bool,
     /// A dragged head returned to its own base is still the same snowman.
     dragged_from: Option<u64>,
+    touching_cat: bool,
 }
 
 impl Flight {
@@ -384,6 +387,7 @@ pub struct Desk {
     hold: Option<Hold>,
     /// Another display can save while a stack is split or still in flight.
     before_drag: Option<Vec<Saved>>,
+    grasp: Option<play::Grasp>,
     /// A drag can cross from one surface to the other between frames.
     scoop: Option<Scoop>,
     dock_scoop: Option<Scoop>,
@@ -409,6 +413,7 @@ impl Desk {
             next_id: 0,
             hold: None,
             before_drag: None,
+            grasp: None,
             scoop: None,
             dock_scoop: None,
             roller: None,
@@ -470,6 +475,7 @@ impl Desk {
             return;
         }
         (self.width, self.floor) = (width, height);
+        self.grasp = None;
         self.last_dock = None;
         let mut objects = std::mem::take(&mut self.objects);
         for o in &mut objects {
@@ -620,6 +626,19 @@ impl Desk {
     /// Resting objects follow the Dock until they lose its support and fall. Window movement
     /// alone never moves a resting object. A held object stays under the user's control.
     pub fn step_on_desktop(&mut self, dt: f64, dock: Option<Rect>, windows: &[Window]) -> bool {
+        self.release_grasp();
+        self.step_with_cat(dt, dock, windows, None);
+        self.take_saved()
+    }
+
+    /// One part of a frame. Check for a save only after all clip markers have run.
+    pub fn step_with_cat(
+        &mut self,
+        dt: f64,
+        dock: Option<Rect>,
+        windows: &[Window],
+        cat: Option<&mut CatBody>,
+    ) {
         if self.last_dock != dock {
             self.last_dock = dock;
             for i in 0..self.objects.len() {
@@ -651,7 +670,7 @@ impl Desk {
                 }
             }
         }
-        self.advance(dt, windows)
+        self.advance(dt, windows, cat)
     }
 
     /// A window alone is no reason to move a stack if there is no clear spot for it.
@@ -920,7 +939,9 @@ impl Desk {
 
     /// Clears the pending save flag when everything is at rest.
     pub fn take_saved(&mut self) -> bool {
-        let settled = self.hold.is_none() && self.objects.iter().all(|o| o.flight.is_none());
+        let settled = self.grasp.is_none()
+            && self.hold.is_none()
+            && self.objects.iter().all(|o| o.flight.is_none());
         let save = self.unsaved && settled;
         if save {
             self.unsaved = false;
@@ -934,6 +955,7 @@ impl Desk {
         self.snowballs_edited |= !self.objects.is_empty();
         self.unsaved |= !self.objects.is_empty();
         self.objects.clear();
+        self.grasp = None;
         self.new_snowman = 0;
         self.before_drag = None;
         if matches!(self.hold, Some(Hold::Balls { .. })) {
@@ -982,7 +1004,9 @@ impl Desk {
         let mut first = 0;
         for o in &self.objects {
             let count = o.balls.len();
-            if self.holding_balls(o.id) || o.flight.is_some_and(|f| f.released) {
+            if self.grasp_id() != Some(o.id)
+                && (self.holding_balls(o.id) || o.flight.is_some_and(|f| f.released))
+            {
                 mask |= ((1 << count) - 1) << first;
             }
             for scoop in self.scoop.iter().chain(&self.dock_scoop) {
@@ -1001,6 +1025,7 @@ impl Desk {
             .iter()
             .enumerate()
             .rev()
+            .filter(|(_, o)| self.grasp_id() != Some(o.id))
             .find_map(|(i, o)| o.balls.iter().rposition(|b| b.contains(at)).map(|j| (i, j)))
     }
 
@@ -1022,7 +1047,8 @@ impl Desk {
     }
 
     fn holding_balls(&self, id: u64) -> bool {
-        matches!(self.hold, Some(Hold::Balls { id: held, .. }) if held == id)
+        self.grasp_id() == Some(id)
+            || matches!(self.hold, Some(Hold::Balls { id: held, .. }) if held == id)
     }
 
     fn transfer_scoops(&mut self, from: u64, start: usize, to: u64, offset: usize) {
@@ -1167,6 +1193,7 @@ impl Desk {
                 vel: if grounded { [0.0; 2] } else { vel },
                 released: true,
                 dragged_from: (user && trail.len() > 1).then_some(source),
+                touching_cat: false,
             });
         }
     }
@@ -1200,6 +1227,9 @@ impl Desk {
         let Some(object) = self.objects.iter_mut().find(|o| Some(o.id) == self.roller) else {
             return;
         };
+        if self.grasp.is_some_and(|g| g.id == object.id) {
+            return;
+        }
         let b = &mut object.balls[0];
         let r = packed_radius(b.r, area);
         b.y -= r - b.r;
@@ -1212,17 +1242,22 @@ impl Desk {
     /// Advances what flies by `dt` seconds. Returns whether there is a change to keep: everything
     /// that changed has come to rest.
     pub fn step(&mut self, dt: f64) -> bool {
-        self.advance(dt, &[])
+        self.release_grasp();
+        self.advance(dt, &[], None);
+        self.take_saved()
     }
 
-    fn advance(&mut self, dt: f64, windows: &[Window]) -> bool {
-        let flying: Vec<u64> = self
-            .objects
-            .iter()
-            .filter(|o| o.flight.is_some())
-            .map(|o| o.id)
-            .collect();
-        for id in flying {
+    fn advance(&mut self, dt: f64, windows: &[Window], mut cat: Option<&mut CatBody>) {
+        // Joining a stack can reorder the remaining flights.
+        let mut flying = [0; BALLS];
+        let mut len = 0;
+        for o in &self.objects {
+            if o.flight.is_some() {
+                flying[len] = o.id;
+                len += 1;
+            }
+        }
+        for &id in &flying[..len] {
             let Some(i) = self.objects.iter().position(|o| o.id == id) else {
                 continue;
             };
@@ -1230,7 +1265,7 @@ impl Desk {
                 continue;
             };
             let count = self.objects.len();
-            if self.fly(i, dt, flight) {
+            if self.fly(i, dt, flight, cat.as_deref_mut()) {
                 self.unsaved = true;
                 // Joining a snowman moves the combined object to the end of the drawing order.
                 let landed = if count == self.objects.len() {
@@ -1243,6 +1278,7 @@ impl Desk {
                 let occupied = self.objects.iter().enumerate().any(|(k, o)| {
                     let other = o.bottom();
                     k != landed
+                        && self.grasp_id() != Some(o.id)
                         && o.flight.is_none()
                         && (other.x - b.x).hypot(other.y - b.y) + 0.01 < other.r + b.r
                 });
@@ -1253,19 +1289,22 @@ impl Desk {
             }
         }
         let ledge = shelf(self.last_dock, self.floor);
+        let grasp = self.grasp_id();
         for o in &mut self.objects {
+            if Some(o.id) == grasp {
+                continue;
+            }
             let b = o.bottom();
             let base = surface_at(ledge, self.floor, b.x);
             let supported = o.flight.is_none() && (b.y + b.r - base).abs() < 0.01;
             o.pack(dt, self.width, supported, self.reduced_motion);
         }
         self.place_tree(windows);
-        self.take_saved()
     }
 
     /// Moves object `i` if it flies; returns whether it landed. Landing on a ball at least as large,
     /// with room in the stack, it joins that snowman; otherwise it falls past.
-    fn fly(&mut self, i: usize, dt: f64, flight: Flight) -> bool {
+    fn fly(&mut self, i: usize, dt: f64, flight: Flight, cat: Option<&mut CatBody>) -> bool {
         let (width, floor) = (self.width, self.floor);
         let ledge = shelf(self.last_dock, floor);
         let object = &mut self.objects[i];
@@ -1285,6 +1324,12 @@ impl Desk {
         let falling = object.bottom();
         let size = object.balls.len();
         if vel[1] <= 0.0 {
+            if size == 1
+                && let Some(cat) = cat
+            {
+                object.flight.as_mut().unwrap().touching_cat =
+                    cat.sweep(object.id, start, flight, dt, width);
+            }
             return false;
         }
         // Test the swept path at the edge of the Dock, even on a long, low-fps frame.
@@ -1310,6 +1355,26 @@ impl Desk {
                     .then_some((t, k, top))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
+        if size == 1
+            && let Some(cat) = cat
+        {
+            let stop = hit
+                .map(|h| h.0)
+                .or_else(|| contact.map(|c| c.0))
+                .unwrap_or(1.);
+            let drop = floor - start.r - start.y;
+            let floor_time = ((flight.vel[1].powi(2) + 2. * GRAVITY * drop.max(0.)).sqrt()
+                - flight.vel[1])
+                / GRAVITY;
+            let object = &mut self.objects[i];
+            object.flight.as_mut().unwrap().touching_cat = cat.sweep(
+                object.id,
+                start,
+                flight,
+                (dt * stop).min(floor_time.max(0.)),
+                width,
+            );
+        }
         if let Some((t, k, top)) = hit {
             if self.objects[k].balls.len() + size <= STACK && falling.r <= top.r {
                 let mut object = self.objects.remove(i);
@@ -1375,7 +1440,10 @@ impl Desk {
         self.objects
             .iter()
             .map(|o| Saved {
-                x: o.bottom().x,
+                x: self
+                    .grasp
+                    .filter(|g| g.id == o.id)
+                    .map_or(o.bottom().x, |g| g.saved_x),
                 radii: o.balls.iter().map(|b| b.r).collect(),
             })
             .collect()

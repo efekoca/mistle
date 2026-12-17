@@ -1,5 +1,22 @@
 use super::*;
 use effects_core::cat::Stage as Phase;
+use effects_render::cat::Play;
+
+fn throw(desk: &mut Desk, origin: f64, shot: &str) {
+    let (dx, height, vx, vy) = match shot {
+        "bat" => (42., 8., -150., 0.),
+        "pounce-hug" => (66., 10., -150., -30.),
+        "startled" => (132., 26., -820., -45.),
+        _ => unreachable!(),
+    };
+    let x = origin + dx;
+    let y = 316. - height;
+    assert!(desk.add(x));
+    assert!(desk.grab([x, 316.], 0.));
+    desk.drag([x - vx * 0.07, y - vy * 0.07], 0.1);
+    desk.drag([x, y], 0.17);
+    desk.release(0.17);
+}
 
 fn frame(state: State) -> CatFrame<'static> {
     CatFrame {
@@ -84,7 +101,16 @@ fn record() {
     let mut out = BufWriter::new(std::fs::File::create(path).unwrap());
     let reduced = shot == "reduced";
     let dock = (shot == "dock").then_some(Rect::new(176., 268., 224., 56.));
+    let play = match shot.as_str() {
+        "bat" => Some(State::Bat),
+        "pounce-hug" => Some(State::Hug),
+        "startled" => Some(State::Startled),
+        _ => None,
+    };
+    let mut desk = Desk::new(576., 324., &[]);
+    let mut seen = false;
     let coat = match shot.as_str() {
+        _ if play.is_some() => CatCoat::Ginger,
         "reduced" | "dock" | "states" => CatCoat::Ginger,
         _ => CatCoat::try_from(shot.clone()).unwrap(),
     };
@@ -110,37 +136,82 @@ fn record() {
             stage.snow.set_dock(None);
         }
         let working = i >= 360;
-        stage.scene.update_cat(
-            coat,
-            || stroll(&stage.snow),
-            |cat| {
-                if let Some(states) = &states {
-                    if i == 0 || states[i].state != states[i - 1].state {
-                        cat.drawing = Default::default();
-                    }
-                    cat.drawing.update(&states[i], 324.);
-                } else {
-                    let f = cat.step(
-                        &stage.snow,
-                        if working { None } else { IDLE },
-                        &stage.visit,
-                        &Plow::default(),
-                    );
-                    walked |= f.state == State::Walk;
-                    stopped |= f.state == State::Stop;
-                    sat |= stopped && f.state == State::Sit;
-                    turned |= f.state == State::Walk && f.facing == Facing::Left;
-                    landed |= f.state == State::Land;
+        if let Some(expected) = play {
+            if i == 0 {
+                stage.scene.update_cat(
+                    coat,
+                    || {
+                        Cat::new(
+                            17,
+                            &stage.snow,
+                            CatTiming {
+                                pounce_percent: 100,
+                                ..CatTiming::default()
+                            },
+                        )
+                    },
+                    |_| {},
+                );
+            }
+            stage.scene.with_cat(|resident| {
+                let cat = resident.unwrap();
+                if i == 60 {
+                    throw(&mut desk, f64::from(cat.drawing.uniforms.anchor[0]), &shot);
                 }
-            },
-        );
+                stage.snow.step_objects_with_cat(
+                    &mut desk,
+                    ObjectLayer::Moving,
+                    &[],
+                    i as f64 / 60.,
+                    Some(0),
+                    Some(Play {
+                        cat,
+                        idle: None,
+                        visit: &stage.visit,
+                        plow: &Plow::default(),
+                    }),
+                );
+                seen |= cat.state() == expected
+                    && (expected != State::Hug || desk.grasp_id().is_some());
+            });
+        } else {
+            stage.scene.update_cat(
+                coat,
+                || stroll(&stage.snow),
+                |cat| {
+                    if let Some(states) = &states {
+                        if i == 0 || states[i].state != states[i - 1].state {
+                            cat.drawing = Default::default();
+                        }
+                        cat.drawing.update(&states[i], 324.);
+                    } else {
+                        let f = cat.step(
+                            &stage.snow,
+                            if working { None } else { IDLE },
+                            &stage.visit,
+                            &Plow::default(),
+                        );
+                        walked |= f.state == State::Walk;
+                        stopped |= f.state == State::Stop;
+                        sat |= stopped && f.state == State::Sit;
+                        turned |= f.state == State::Walk && f.facing == Facing::Left;
+                        landed |= f.state == State::Land;
+                    }
+                },
+            );
+        }
         stage.draw(if i == 0 { &seed } else { &[] });
         let (width, pixels) = stage.target.front_pixels();
         assert_eq!((width, pixels.len()), (1152, 1152 * 648 * 4));
         out.write_all(&pixels).unwrap();
     }
     out.flush().unwrap();
-    if states.is_none() {
+    if let Some(expected) = play {
+        assert!(seen && desk.grasp_id().is_none(), "{expected:?}");
+        if expected == State::Bat {
+            assert!(desk.balls().next().unwrap().x > 216.);
+        }
+    } else if states.is_none() {
         assert!(walked && stopped && sat);
         assert_eq!((turned, landed), (dock.is_some(), dock.is_some()));
     }
