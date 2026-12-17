@@ -769,7 +769,9 @@ fn show() {
     CLEAN.store(settings.keep_windows_clean, Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
-    CAT_ENABLED.store(settings.cat_enabled(), Relaxed);
+    if CAT_ENABLED.swap(settings.cat_enabled(), Relaxed) && !settings.cat_enabled() {
+        crate::render::remove_cat();
+    }
     crate::hit::set_objects(
         settings.tree(),
         settings.tree_size(),

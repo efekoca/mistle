@@ -31,7 +31,7 @@ pub(super) fn timing(art: &Value, out: &mut String) {
     let cycle = number(&art["walk"]["cycleDistance"]);
     writeln!(
         out,
-        "pub(super) const GAP:Ms={gap}; pub(super) const CYCLE:f64={cycle:?};"
+        "pub(super) const GAP:Ms={gap}; pub const CYCLE:f64={cycle:?};"
     )
     .unwrap();
     for key in ["start", "stop", "walk"] {

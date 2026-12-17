@@ -81,6 +81,8 @@ pub(crate) struct Target {
     pub layer: Retained<CALayer>,
     surfaces: Vec<Surface>,
     front: Cell<usize>,
+    #[cfg(test)]
+    pub acquisitions: Cell<usize>,
 }
 
 impl Target {
@@ -97,6 +99,8 @@ impl Target {
             layer,
             surfaces,
             front: Cell::new(0),
+            #[cfg(test)]
+            acquisitions: Cell::default(),
         }
     }
 
@@ -141,6 +145,8 @@ impl Target {
             return false;
         };
         let (surface, texture) = &self.surfaces[back];
+        #[cfg(test)]
+        self.acquisitions.set(self.acquisitions.get() + 1);
         if !draw(texture) {
             return false;
         }

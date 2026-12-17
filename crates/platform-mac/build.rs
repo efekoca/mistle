@@ -57,7 +57,7 @@ fn main() {
         include_str!("../../shaders/star-gate.wgsl"),
         include_str!("../../shaders/star-path.wgsl"),
         include_str!("../../shaders/plow.wgsl"),
-        include_str!("../../shaders/visitor.wgsl"),
+        &effects_render::character::shader(),
         include_str!("../../shaders/granular.wgsl"),
         include_str!("../../shaders/plow-snow.wgsl"),
         include_str!("../../shaders/aurora.wgsl"),

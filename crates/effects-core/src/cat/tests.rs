@@ -591,3 +591,41 @@ fn a_ball_behind_the_cat_requires_room_to_turn_and_a_valid_target() {
     assert_eq!(c.update(321, WORK, &[]).state, Crouch);
     assert_eq!(c.update(401, WORK, &[Event::BallGone(7)]).state, Sit);
 }
+
+#[test]
+fn a_new_ball_must_move_but_a_tracked_ball_can_stop_in_reach() {
+    // One starting radius per second excludes settling jitter while admitting a slow roll.
+    let mut c = cat();
+    c.timing.pounce_percent = 100;
+    let near = |x, speed| Event::BallNear(Ball { speed, ..ball(x) });
+    for speed in [0., 7.99, 240.] {
+        assert_eq!(c.update(0, IDLE, &[near(550., speed)]).state, Sit);
+    }
+    assert_eq!(c.update(0, IDLE, &[near(570., 8.)]).state, Crouch);
+    assert_eq!(c.update(980, IDLE, &[near(550., 0.)]).state, Bat);
+    assert_eq!(c.update(1620, IDLE, &[near(550., 0.)]).state, Sit);
+    assert_eq!(c.update(1621, IDLE, &[near(550., 0.)]).state, Sit);
+}
+
+#[test]
+fn a_stalled_ball_cannot_renew_the_crouch_until_it_moves_again() {
+    // At 80 pt/s the 96 pt approach from notice to bat range takes 1.2 s.
+    // Allow up to one extra second for a slower ball, then lose interest.
+    let mut c = cat();
+    let stopped = Event::BallNear(Ball {
+        speed: 0.,
+        ..ball(650.)
+    });
+    c.update(0, IDLE, &[Event::BallNear(ball(660.))]);
+    let hold = c.update(980, IDLE, &[stopped]);
+    let end = hold.next_change_ms.unwrap();
+    assert!((1200..=2200).contains(&(end - 980)));
+    assert_eq!(c.update(end - 1, IDLE, &[stopped]).state, Crouch);
+    assert_eq!(c.update(end, IDLE, &[stopped]).state, Sit);
+    assert_eq!(c.update(end + 1000, IDLE, &[stopped]).state, Sit);
+    assert_eq!(
+        c.update(end + 1001, IDLE, &[Event::BallNear(ball(650.))])
+            .state,
+        Crouch
+    );
+}

@@ -133,11 +133,15 @@ impl CatSchedule {
         ) {
             return;
         }
+        let tracking = self.ball.is_some_and(|ball| ball.id == b.id);
+        if !tracking && b.speed < self.timing.notice_speed {
+            return;
+        }
         if b.speed < self.timing.impact_speed
             && (b.x - self.x - self.walk_offset()).abs() <= self.timing.notice_radius
         {
             self.ball = Some(b);
-        } else if self.ball.is_some_and(|ball| ball.id == b.id) {
+        } else if tracking {
             self.cancel_play();
         }
     }
@@ -164,6 +168,7 @@ impl CatSchedule {
             Sit | Stand => self.enter(Crouch),
             Crouch if self.stage == Stage::Hold && close => {
                 let jump = !self.reduced
+                    && b.speed >= self.timing.notice_speed
                     && b.radius <= self.timing.grasp_radius
                     && self.room(self.timing.jump_peak)
                     && self.rng.chance(self.timing.pounce_percent);

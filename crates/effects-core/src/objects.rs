@@ -221,7 +221,7 @@ pub fn shelf(dock: Option<Rect>, floor: f64) -> Option<Rect> {
 
 /// Adding or removing a Dock item can shift its top by four points.
 /// Compare with the original height so a retracting Dock cannot drift away.
-pub(crate) fn support_moved(on_dock: bool, delta_y: f64) -> bool {
+pub fn support_moved(on_dock: bool, delta_y: f64) -> bool {
     delta_y.abs() > if on_dock { 4.0 } else { 2.0 }
 }
 

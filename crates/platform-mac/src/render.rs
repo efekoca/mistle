@@ -11,14 +11,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 
+use effects_core::cat::{CatTiming, IdleSample};
 use effects_core::objects::{Desk, PlacementError};
 pub(crate) use effects_core::panel::Event;
 use effects_core::screens::{Slot, Snapshot};
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::{self, RestingWind};
 use effects_core::{DENSITIES, FlakeMode, FlakeSize, ObjectLayer, Rect, WINDS, Window};
-use effects_render::Snow;
 use effects_render::piles::Ledger;
+use effects_render::{Snow, cat};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
@@ -180,11 +181,16 @@ impl Ticker {
         let (screen, frame) = (s.screen.get(), s.frame.get());
         let drawn = s.target.present_if(|texture| {
             let mut local = s.local.borrow_mut();
-            s.windows
-                .lock()
-                .unwrap()
-                .snapshot
-                .project(&frame, &mut local);
+            let (cat_enabled, coat) = crate::control::cat_settings();
+            let idle = {
+                let list = s.windows.lock().unwrap();
+                list.snapshot.project(&frame, &mut local);
+                if cat_enabled {
+                    list.cat_idle(crate::windows::polling(), std::time::Instant::now())
+                } else {
+                    None
+                }
+            };
             let Snapshot {
                 windows,
                 held,
@@ -242,6 +248,9 @@ impl Ticker {
                     update_event_status();
                 }
                 apply_plow(&s.scene, &mut snow, pass);
+            }
+            if cat_enabled {
+                s.update_cat(&snow, dock, coat, idle);
             }
             if let Some(at) = pointer.filter(|_| !s.pausing.load(Relaxed)) {
                 snow.set_pointer(now, at);
@@ -502,7 +511,59 @@ pub(crate) fn event() -> Event {
     }
 }
 
+pub(crate) fn remove_cat() {
+    on_render_thread(|| {
+        LINKS.with_borrow(|links| {
+            for (_, t) in links {
+                t.ivars().scene.remove_cat();
+            }
+        });
+    });
+}
+
 impl ScreenRender {
+    fn update_cat(
+        &self,
+        snow: &Snow,
+        dock: Option<Rect>,
+        coat: effects_core::CatCoat,
+        idle: Option<IdleSample>,
+    ) {
+        LINKS.with_borrow(|links| {
+            let owner = cat::display(links.iter().map(|(_, t)| {
+                let s = t.ivars();
+                let shelf = if s.screen.get() == self.screen.get() {
+                    dock
+                } else {
+                    *s.dock.lock().unwrap()
+                };
+                (s.frame.get().height, shelf)
+            }));
+            for (_, t) in links {
+                let s = t.ivars();
+                match cat::action(owner == Some(s.screen.get()), s.pausing.load(Relaxed)) {
+                    cat::Action::Remove => s.scene.remove_cat(),
+                    cat::Action::Advance if s.screen.get() == self.screen.get() => {
+                        s.scene.update_cat(
+                            coat,
+                            || {
+                                cat::Cat::new(
+                                    CACurrentMediaTime().to_bits(),
+                                    snow,
+                                    CatTiming::default(),
+                                )
+                            },
+                            |cat| {
+                                cat.step(snow, idle, &s.visit.borrow(), &s.plow.borrow());
+                            },
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+
     fn running(&self) -> Option<Event> {
         if self.plow.borrow().running() {
             Some(Event::Plow)
@@ -622,7 +683,12 @@ fn try_start_event<'a>(
                     preferred: offer.preferred.as_ref() == Some(&s.key),
                 });
                 let plan = crate::hit::desk(&s.key, size, |desk, _, layer, _| {
-                    Plan::new(size, dock, &windows, Some((desk, layer)), arrival)
+                    let plan = Plan::new(size, dock, &windows, Some((desk, layer)), arrival)?;
+                    Some(if let Some(space) = s.scene.cat_space() {
+                        plan.avoid(space, &windows, dock)
+                    } else {
+                        plan
+                    })
                 });
                 if let Some(plan) = plan
                     && best

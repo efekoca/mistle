@@ -108,7 +108,18 @@ impl Tables<'_> {
                 sockets.push((socket, index(&paint, child)));
             }
         }
-        format!("Body {{ rig:{rig}, paint:&{draws:?}, faces:&{faces:?}, sockets:&{sockets:?} }}")
+        let contacts: Vec<_> = paint
+            .iter()
+            .enumerate()
+            .filter_map(|(i, key)| {
+                let point = &parts[key]["contactPoint"];
+                point.is_array().then(|| (i, array::<2>(point)))
+            })
+            .collect();
+        assert!(contacts.len() <= 4);
+        format!(
+            "Body {{ rig:{rig}, paint:&{draws:?}, faces:&{faces:?}, sockets:&{sockets:?}, contacts:&{contacts:?} }}"
+        )
     }
 
     fn generate(&self, out: &mut String, facing: &str) {
@@ -142,6 +153,9 @@ fn main() {
         .iter()
         .map(|id| array::<4>(&atlas["boxes"][id]))
         .collect();
+    let [left, _, width, _] = array::<4>(&art["assembly"]["sweptBounds"]);
+    let reach = (-left).max(left + width);
+    writeln!(out, "pub const REACH:f64={reach:?};").unwrap();
     let size = &atlas["sizePx"];
     let parts = names(&art["paintOrder"]);
     let bodies: Vec<_> = art["bodyTiles"]

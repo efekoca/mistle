@@ -94,6 +94,10 @@ impl Plow {
         self.trip.is_some()
     }
 
+    pub fn on_dock(&self) -> Option<bool> {
+        self.trip.as_ref().map(|t| t.lane.dock)
+    }
+
     pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
         self.begin(Lane::new(size, dock), false);
     }

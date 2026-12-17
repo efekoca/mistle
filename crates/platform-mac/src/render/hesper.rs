@@ -29,7 +29,7 @@ unsafe extern "C" {
 }
 
 // A single aggregate registry property. No device is opened or input observed.
-fn idle_time() -> Option<Duration> {
+pub(crate) fn idle_time() -> Option<Duration> {
     let matching = NonNull::new(unsafe { IOServiceMatching(c"IOHIDSystem".as_ptr()) })?;
     let service = unsafe { IOServiceGetMatchingService(0, matching.as_ptr()) };
     if service == 0 {
@@ -147,20 +147,20 @@ impl Opportunity {
 
 /// Typing, clicking or scrolling ends a surprise in front of windows. Read on each
 /// window poll, only while such a visit runs.
-pub(crate) fn watch_return() {
-    if idle_time().is_some_and(hesper_schedule::returned) {
+pub(crate) fn watch_return(idle: Option<Duration>) {
+    if idle.is_some_and(hesper_schedule::returned) {
         super::notice_return();
     }
 }
 
-pub(crate) fn poll(read_at: Instant) {
+pub(crate) fn poll(read_at: Instant, idle: impl FnOnce() -> Option<Duration>) {
     let (Some(runtime), Some(calendar)) = (RUNTIME.get(), calendar()) else {
         return;
     };
     if !runtime.schedule.lock().unwrap().due(now(), calendar.day) || !available() {
         return;
     }
-    let idle = idle_time();
+    let idle = idle();
     let mut schedule = runtime.schedule.lock().unwrap();
     if !schedule.ready(now(), calendar.day, idle) {
         return;

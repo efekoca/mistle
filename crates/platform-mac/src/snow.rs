@@ -24,7 +24,6 @@ use crate::overlay::{FORMAT, Texture};
 use crate::stats::COUNTERS;
 
 mod aurora;
-#[cfg(test)]
 mod cat;
 #[cfg(test)]
 mod crystals;
@@ -58,6 +57,8 @@ pub(crate) struct Scene {
     stage_gpu: OnceCell<star_path::Resources>,
     plow: Cell<Option<effects_core::plow::Pose>>,
     plow_gpu: OnceCell<plow::Resources>,
+    cat: RefCell<Option<Box<cat::Resident>>>,
+    cat_pipeline: OnceCell<Render>,
     visitor: Cell<Option<visitor::Frame>>,
     visitor_opacity: Cell<f32>,
     visitor_gpu: OnceCell<visitor::Resources>,
@@ -83,6 +84,8 @@ pub(crate) struct Scene {
     /// A compressed-snow impression and its cover, once per floor and Dock column.
     tracks: Buffer,
     current: Cell<usize>,
+    #[cfg(test)]
+    pub submissions: Cell<usize>,
     /// A pause can cancel a frame after the CPU has already advanced its window slots.
     pending: Cell<Option<Box<Params>>>,
     last: RefCell<Option<Commands>>,
@@ -117,6 +120,8 @@ impl Scene {
             stage_gpu: OnceCell::new(),
             plow: Cell::default(),
             plow_gpu: OnceCell::new(),
+            cat: RefCell::default(),
+            cat_pipeline: OnceCell::new(),
             visitor: Cell::default(),
             visitor_opacity: Cell::new(1.),
             visitor_gpu: OnceCell::new(),
@@ -141,6 +146,8 @@ impl Scene {
             heights: [bed(), bed()],
             tracks: buffer(2 * COLS * size_of::<u32>()),
             current: Cell::new(0),
+            #[cfg(test)]
+            submissions: Cell::default(),
             pending: Cell::default(),
             last: RefCell::default(),
         }
@@ -173,6 +180,8 @@ impl Scene {
     fn commit(&self, commands: &Commands, current: usize, params: &Params) {
         commands.commit();
         self.current.set(current);
+        #[cfg(test)]
+        self.submissions.set(self.submissions.get() + 1);
         // Only a nonempty floor or Dock path can add to the counter. While a
         // read is outstanding, follow the newest submission on the same queue.
         if params.scoop[0] < params.scoop[1]
@@ -317,6 +326,7 @@ impl Scene {
             enc.setFragmentBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
             enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
         }
+        let drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
         let stage = self.stage.get();
         if let Some(path) = stage {
             self.draw_star_path(&enc, path, false);
@@ -371,6 +381,9 @@ impl Scene {
             return self.defer(init, params, copies);
         }
         self.commit(&commands, current, params);
+        if drew_cat {
+            self.cat.borrow_mut().as_mut().unwrap().reader = Some(commands.clone());
+        }
         if let Some(gpu) = snowmen {
             gpu.ready.set(true);
         }
@@ -525,8 +538,7 @@ fn atlas_levels(
     pixels: &[u8],
     levels: usize,
 ) -> Texture {
-    use objc2_metal::{MTLOrigin, MTLRegion, MTLTexture, MTLTextureDescriptor};
-    assert_eq!(pixels.len(), width * height * 4);
+    use objc2_metal::MTLTextureDescriptor;
     let desc = unsafe {
         MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
             FORMAT, width, height, false,
@@ -534,6 +546,13 @@ fn atlas_levels(
     };
     unsafe { desc.setMipmapLevelCount(levels) };
     let atlas = allocate_atlas(library, &desc);
+    upload_atlas(&atlas, width, height, pixels);
+    atlas
+}
+
+fn upload_atlas(atlas: &Texture, width: usize, height: usize, pixels: &[u8]) {
+    use objc2_metal::{MTLOrigin, MTLRegion, MTLTexture};
+    assert_eq!(pixels.len(), width * height * 4);
     let region = MTLRegion {
         origin: MTLOrigin { x: 0, y: 0, z: 0 },
         size: MTLSize {
@@ -550,7 +569,6 @@ fn atlas_levels(
             width * 4,
         );
     }
-    atlas
 }
 
 fn allocate_atlas(

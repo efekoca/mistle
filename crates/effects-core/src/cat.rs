@@ -101,6 +101,7 @@ pub enum Event {
     Dropped {
         x: f64,
     },
+    /// Only single, free balls qualify. Never report a snowman segment.
     BallNear(Ball),
     BallContact {
         id: u64,
@@ -390,6 +391,7 @@ impl CatSchedule {
             SitFront => self.rng.draw(self.timing.front_hold),
             Loaf => self.rng.draw(self.timing.loaf_to_lie_down),
             Sleep => self.rng.draw(self.timing.sleep_to_wake),
+            Crouch => self.rng.draw(self.timing.crouch_hold),
             _ => Ms::MAX,
         };
         self.stage = Stage::Hold;
@@ -685,7 +687,8 @@ impl CatSchedule {
     }
 
     fn respond(&mut self) {
-        if self.lantern && self.state == SitFront && self.stage == Stage::Hold {
+        if self.lantern && matches!(self.state, SitFront | Sit | Loaf) && self.stage == Stage::Hold
+        {
             self.beats.request(Beat::SlowBlink, self.now);
             self.lantern = false;
         }

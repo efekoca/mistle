@@ -161,13 +161,14 @@ impl Lane {
             .map(|(x, kind, ..)| (x, kind))
     }
 
-    fn greeting(&self, windows: &[Window], dock: Option<Rect>) -> Option<f64> {
+    fn greeting(&self, windows: &[Window], dock: Option<Rect>, cat: Option<Rect>) -> Option<f64> {
         let preferred = ((self.left + self.right) * 0.5 - 8. * SCALE).round();
         let band = self.band();
         let mut occupied: Vec<_> = windows
             .iter()
             .map(|w| w.frame)
             .chain(dock)
+            .chain(cat)
             .filter(|r| r.intersects(&band))
             .collect();
         occupied.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
@@ -296,10 +297,10 @@ impl Plan {
             objects.and_then(|(desk, layer)| lane.address(desk, layer, windows, dock))
         {
             address
-        } else if let Some(x) = lane.greeting(windows, dock) {
+        } else if let Some(x) = lane.greeting(windows, dock, None) {
             (x, Destination::Open)
         } else if !windows.is_empty() {
-            (lane.greeting(&[], dock)?, Destination::OverWindow)
+            (lane.greeting(&[], dock, None)?, Destination::OverWindow)
         } else {
             return None;
         };
@@ -310,6 +311,27 @@ impl Plan {
             arrival,
             covered,
         })
+    }
+
+    /// Reserve the cat's last stride without treating it as a covering window.
+    pub fn avoid(mut self, cat: Rect, windows: &[Window], dock: Option<Rect>) -> Self {
+        let space = Rect {
+            x: self.stop - BACK,
+            width: BACK + FRONT,
+            ..self.lane.band()
+        };
+        if space.intersects(&cat) {
+            let visible = if self.destination == Destination::OverWindow {
+                &[][..]
+            } else {
+                windows
+            };
+            if let Some(x) = self.lane.greeting(visible, dock, Some(cat)) {
+                self.stop = x;
+                self.destination = self.destination.min(Destination::Open);
+            }
+        }
+        self
     }
 
     pub fn priority(&self) -> impl Ord + use<> {
@@ -373,6 +395,22 @@ impl Visit {
         } else {
             Greeting::Clear
         }
+    }
+
+    pub fn on_dock(&self) -> Option<bool> {
+        self.0.as_ref().map(|t| t.lane.dock)
+    }
+
+    pub fn lantern_raised(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|t| t.pause >= BLEND + SETTLE + 0.30)
+    }
+
+    /// Only very short lanes can leave no separate place for the cat.
+    pub fn greeting_span(&self) -> Option<[f64; 2]> {
+        let t = self.0.as_ref()?;
+        (t.distance == 0.).then_some([t.stop - BACK, t.stop + FRONT])
     }
 
     pub fn automatic(&self) -> bool {

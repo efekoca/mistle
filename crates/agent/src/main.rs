@@ -5,6 +5,7 @@
 //! without asking for Accessibility. The exact Dock position needs an existing grant.
 //! `--measure <warmup-secs> <measure-secs> [report-path]` reports CPU and frame counters for the
 //! measured window, then exits. A measurement uses only its flags and leaves saved settings alone.
+//! Add `--cat <ginger|grey|black|white>` to include a cat in the measurement.
 
 mod measure;
 
@@ -35,6 +36,13 @@ fn overrides(args: &[String], settings: &mut effects_core::Settings) {
             .position(|a| a == flag)
             .and_then(|i| args.get(i + 1))
     };
+    if args.iter().any(|s| s == "--measure") && args.iter().any(|s| s == "--cat") {
+        let coat = value("--cat")
+            .and_then(|s| effects_core::CatCoat::try_from(s.clone()).ok())
+            .expect("--cat <ginger|grey|black|white>");
+        settings.cat_enabled = Some(true);
+        settings.cat_coat = Some(coat);
+    }
     let preset = |flag: &str, presets: usize| value(flag)?.parse().ok().filter(|&p| p < presets);
     if let Some(density) = preset("--density", effects_core::DENSITIES.len()) {
         settings.set_density(density);
@@ -54,6 +62,24 @@ fn overrides(args: &[String], settings: &mut effects_core::Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measurement_cat_is_opt_in_and_uses_the_requested_coat() {
+        let mut settings = effects_core::Settings::default();
+        overrides(&["--measure".into(), "0".into(), "1".into()], &mut settings);
+        assert!(!settings.cat_enabled());
+        for name in ["ginger", "grey", "black", "white"] {
+            overrides(
+                &["--measure", "0", "1", "--cat", name].map(String::from),
+                &mut settings,
+            );
+            assert!(settings.cat_enabled());
+            assert_eq!(
+                settings.cat_coat(),
+                effects_core::CatCoat::try_from(name.to_owned()).unwrap()
+            );
+        }
+    }
 
     #[test]
     fn only_supported_frame_rates_override_the_saved_choice() {

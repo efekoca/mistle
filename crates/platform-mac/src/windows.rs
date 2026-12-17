@@ -31,6 +31,7 @@ pub(crate) type Windows = Arc<Mutex<WindowList>>;
 pub(crate) struct WindowList {
     pub snapshot: Snapshot,
     last_success: Option<(Polling, Instant)>,
+    idle: Option<Duration>,
     failed: bool,
 }
 
@@ -44,6 +45,17 @@ impl WindowList {
             self.snapshot.windows = windows;
             self.last_success = Some((poll, at));
         }
+    }
+
+    pub(crate) fn cat_idle(
+        &self,
+        poll: Polling,
+        now: Instant,
+    ) -> Option<effects_core::cat::IdleSample> {
+        Some(effects_core::cat::IdleSample {
+            idle_ms: self.idle?.as_millis() as u64,
+            stale: !self.fresh(poll, now),
+        })
     }
 
     pub(crate) fn fresh(&self, current: Polling, now: Instant) -> bool {
@@ -607,8 +619,15 @@ pub(crate) fn poll(
                 last_ids = catching;
                 let held = presence.held.clone();
                 let minimised = minimised.iter().map(|m| m.0).collect();
+                let idle = std::cell::LazyCell::new(crate::render::hesper::idle_time);
+                let cat_idle = if fast && crate::control::cat_settings().0 {
+                    *idle
+                } else {
+                    None
+                };
                 poll.publish(&POLLING, &shared, |state| {
                     state.record(poll, read_at, Some(windows));
+                    state.idle = cat_idle;
                     let snapshot = &mut state.snapshot;
                     snapshot.held = held;
                     snapshot.minimised = minimised;
@@ -620,12 +639,12 @@ pub(crate) fn poll(
                     crate::render::check_visit_path();
                 }
                 if fast && crate::render::covered_visit() {
-                    crate::render::hesper::watch_return();
+                    crate::render::hesper::watch_return(*idle);
                 }
                 if fast && read_at >= next_visit_check && current() {
                     next_visit_check = read_at + Duration::from_secs(5);
                     if read_at.elapsed() <= MAX_AGE && !press.fast() && at.is_none() {
-                        crate::render::hesper::poll(read_at);
+                        crate::render::hesper::poll(read_at, || *idle);
                     }
                 }
             }
@@ -1054,6 +1073,27 @@ mod tests {
         let snapshot = &shared.lock().unwrap().snapshot;
         assert_eq!(snapshot.windows, [window]);
         assert!(snapshot.trail.is_empty());
+    }
+
+    #[test]
+    fn cat_idle_expires_with_the_poll_and_does_not_cross_spaces() {
+        let now = Instant::now();
+        let mut poll = poll_at(Rate::Fast);
+        let mut state = WindowList::default();
+        state.record(poll, now, Some(Vec::new()));
+        assert!(state.cat_idle(poll, now).is_none());
+        state.idle = Some(Duration::from_secs(25));
+        let sample = state.cat_idle(poll, now).unwrap();
+        assert_eq!(sample.idle_ms, 25000);
+        assert!(!sample.stale);
+        assert!(
+            state
+                .cat_idle(poll, now + MAX_AGE + INTERVAL)
+                .unwrap()
+                .stale
+        );
+        poll.space_changed();
+        assert!(state.cat_idle(poll, now).unwrap().stale);
     }
 
     #[test]

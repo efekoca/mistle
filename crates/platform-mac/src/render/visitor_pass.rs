@@ -8,6 +8,7 @@ use objc2_metal::{MTLCommandBuffer, MTLCreateSystemDefaultDevice, MTLDevice, MTL
 use std::io::{BufWriter, Write};
 use std::ptr::NonNull;
 
+mod cat;
 mod physics;
 mod star_path;
 mod window;

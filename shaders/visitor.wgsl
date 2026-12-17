@@ -8,7 +8,7 @@ struct VisitorSprite {
     feather: f32,
 }
 
-@group(0) @binding(15) var<uniform> visitor_sprites: array<VisitorSprite, 19>;
+@group(0) @binding(15) var<uniform> visitor_sprites: array<VisitorSprite, VISITOR_PARTS>;
 
 struct VisitorOut {
     @builtin(position) pos: vec4f,
@@ -52,23 +52,29 @@ fn sole_height(slot: u32, x: f32) -> f32 {
     return h;
 }
 
+fn pose_vertex(sprite: VisitorSprite, v: u32, scale: f32) -> VisitorOut {
+    let corner = vec2f(f32(v & 1u), f32(v >> 1u));
+    // Keep a half screen point of clear gutter for the 1× filter.
+    let local = corner * (sprite.size * scale + 1.0) - 0.5;
+    let axis = sprite.rotation;
+    let turn = mat2x2f(axis, vec2f(-axis.y, axis.x));
+    let world = sprite.origin + turn * local;
+    let atlas = sprite.tile + local / scale;
+    return VisitorOut(ndc(world), world, atlas, sprite.clip, sprite.opacity, sprite.feather);
+}
+
 @vertex
 fn visitor_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VisitorOut {
     let sprite = visitor_sprites[i];
-    let corner = vec2f(f32(v & 1u), f32(v >> 1u));
-    // Keep a half screen point of clear gutter for the 1× filter.
-    let local = corner * (sprite.size * VISITOR_SCALE + 1.0) - 0.5;
-    let axis = sprite.rotation;
-    let turn = mat2x2f(axis, vec2f(-axis.y, axis.x));
-    var world = sprite.origin + turn * local;
+    var out = pose_vertex(sprite, v, VISITOR_SCALE);
     let stance = params.boots;
     if stance.w > 0.0 {
         let slot = u32(stance.w) - 1u;
         let h = mix(sole_height(slot, stance.x), sole_height(slot, stance.y), stance.z);
-        world.y -= max(0.0, h - 0.35);
+        out.world.y -= max(0.0, h - 0.35);
+        out.pos = ndc(out.world);
     }
-    let atlas = sprite.tile + local / VISITOR_SCALE;
-    return VisitorOut(ndc(world), world, atlas, sprite.clip, sprite.opacity, sprite.feather);
+    return out;
 }
 
 @fragment
@@ -87,4 +93,41 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
         edge = dock_edge(in.world.x, in.clip, in.feather);
     }
     return tree_sample(in.atlas, pixel) * (in.opacity * edge);
+}
+
+struct Cat {
+    anchor: vec2f,
+    direction: f32,
+    slot: u32,
+    paws: vec4f,
+    weights: vec4f,
+    sprites: array<VisitorSprite, CAT_PARTS>,
+}
+
+@group(0) @binding(18) var<uniform> cat: Cat;
+
+@vertex
+fn cat_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VisitorOut {
+    var out = pose_vertex(cat.sprites[i], v, 1.0);
+    out.world = cat.anchor + out.world * vec2f(cat.direction, 1.0);
+    var height = 0.0;
+    for (var j = 0u; j < 4u; j++) {
+        if cat.weights[j] > 0.0 {
+            let x = cat.anchor.x + cat.direction * cat.paws[j];
+            height += cat.weights[j] * sole_height(cat.slot, x);
+        }
+    }
+    out.world.y -= height - clamp(height * 0.3, 0.0, 6.0);
+    out.pos = ndc(out.world);
+    return out;
+}
+
+@fragment
+fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
+    let pixel = 3.0 * length(dpdx(in.atlas));
+    let shown = object_visibility(in.world, false);
+    if shown == 0.0 || in.opacity <= 0.0 {
+        return vec4f(0.0);
+    }
+    return tree_sample(in.atlas, pixel) * (in.opacity * shown);
 }

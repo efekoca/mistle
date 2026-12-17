@@ -3,6 +3,7 @@
 use super::*;
 use effects_core::visit::{BACK, FRONT, HEIGHT as VISITOR_HEIGHT, SCALE};
 use effects_core::visitor::{PARTS, Pose};
+use effects_render::character::Sprite;
 
 #[cfg(test)]
 mod tests;
@@ -55,18 +56,6 @@ impl Resources {
             atlas: atlas_texture(library, WIDTH, HEIGHT, PIXELS),
         }
     }
-}
-
-// Mirrors VisitorSprite. The pose already includes all parent and pivot transforms.
-#[repr(C)]
-struct Sprite {
-    origin: [f32; 2],
-    size: [f32; 2],
-    tile: [f32; 2],
-    rotation: [f32; 2],
-    clip: [f32; 2],
-    opacity: f32,
-    feather: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -134,21 +123,9 @@ impl Scene {
         } else {
             0.
         };
-        let parts = pose.parts.map(|part| {
-            let [u, v, w, h] = TILES[part.tile];
-            Sprite {
-                origin: [
-                    anchor[0] + part.origin[0] * scale,
-                    anchor[1] + part.origin[1] * scale,
-                ],
-                size: [w, h],
-                tile: [u, v],
-                rotation: part.rotation,
-                clip,
-                opacity: part.opacity.clamp(0., 1.),
-                feather,
-            }
-        });
+        let parts = pose
+            .parts
+            .map(|part| Sprite::new(part, &TILES, anchor, scale, clip, feather));
         let gpu = self
             .visitor_gpu
             .get_or_init(|| Resources::new(&self.library));

@@ -29,6 +29,7 @@ struct Body {
     // Channel index and atlas tile, back to front.
     paint: &'static [(usize, usize)],
     faces: &'static [(usize, usize)],
+    contacts: &'static [(usize, [f32; 2])],
     sockets: &'static [(&'static str, usize)],
 }
 
@@ -78,6 +79,14 @@ impl Pose {
             }
             let j = &self.body.rig.joints[self.body.paint[i].0];
             Some(self.parts[i].point(j, j.pivot))
+        })
+    }
+
+    pub fn contacts(&self) -> impl Iterator<Item = [f32; 2]> {
+        self.body.contacts.iter().filter_map(|&(i, point)| {
+            let part = self.parts[i];
+            let joint = &self.body.rig.joints[self.body.paint[i].0];
+            (part.opacity > 0.).then(|| part.point(joint, point))
         })
     }
 

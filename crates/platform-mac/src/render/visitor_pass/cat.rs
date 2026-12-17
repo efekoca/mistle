@@ -1,0 +1,245 @@
+use super::*;
+use effects_core::cat::{Beat, CatTiming, Facing, Frame as CatFrame, State, art};
+use effects_core::{CatCoat, plow::Plow};
+use effects_render::cat::Cat;
+
+mod video;
+
+const IDLE: Option<IdleSample> = Some(IdleSample {
+    idle_ms: 30_000,
+    stale: false,
+});
+
+fn stroll(snow: &Snow) -> Cat {
+    let timing = CatTiming {
+        sit_to_loaf: [4000; 2],
+        loaf_to_lie_down: [1; 2],
+        sleep_to_wake: [1; 2],
+        walk_stroll: [4700; 2],
+        rise_percent: 100,
+        stroll_percent: 100,
+        ..CatTiming::default()
+    };
+    let mut cat = Cat::new(17, snow, timing);
+    for _ in 0..1500 {
+        if cat
+            .step(snow, IDLE, &Visit::default(), &Plow::default())
+            .state
+            == State::Start
+        {
+            return cat;
+        }
+    }
+    panic!("no stroll");
+}
+
+fn sit(stage: &Stage, coat: CatCoat) {
+    stage.scene.update_cat(
+        coat,
+        || Cat::new(17, &stage.snow, CatTiming::default()),
+        |cat| {
+            let f = cat.step(&stage.snow, IDLE, &stage.visit, &Plow::default());
+            assert_eq!(f.state, State::Sit);
+        },
+    );
+}
+
+#[test]
+fn coats_are_premultiplied_at_native_size_and_always_behind_windows() {
+    for scale in [1, 2, 3] {
+        let mut stage = Stage::new([192, 144], scale, 30, None);
+        let mut previous = Vec::new();
+        for coat in [
+            CatCoat::Ginger,
+            CatCoat::Grey,
+            CatCoat::Black,
+            CatCoat::White,
+        ] {
+            sit(&stage, coat);
+            stage.draw(&[]);
+            let image = stage.target.front_pixels().1;
+            let (edges, over) = effects_render::premultiplied_check(&image);
+            assert!(edges > 100 && over == 0, "{coat:?} {edges} {over}");
+            assert!(image != previous);
+            let height = (144 * scale - stage.top()) as f32 / scale as f32;
+            assert!((41. ..=44.).contains(&height), "{height}");
+            sit(&stage, coat);
+            stage.draw(&[]);
+            assert!(image == stage.target.front_pixels().1);
+            previous = image;
+        }
+        stage.draw_with_windows(
+            &[],
+            &[Window {
+                id: 1,
+                frame: Rect::new(0., 0., 192., 144.),
+                seen: 0.,
+            }],
+        );
+        assert!(stage.target.front_pixels().1.iter().all(|&c| c == 0));
+        stage.scene.remove_cat();
+        assert!(stage.scene.cat_space().is_none());
+    }
+}
+
+#[test]
+fn snow_covers_the_paws_on_both_supports_without_a_boot_print() {
+    for scale in [1, 2, 3] {
+        for dock in [None, Some(Rect::new(8., 96., 176., 48.))] {
+            let mut stage = Stage::new([192, 144], scale, 30, dock);
+            sit(&stage, CatCoat::Ginger);
+            let bare = stage.crown(0);
+            let ground = if dock.is_some() { 96 } else { 144 };
+            for h in [4, if dock.is_some() { 12 } else { 22 }] {
+                let rise = (bare - stage.crown(h)) as f32 / scale as f32;
+                let burial = h as f32 - rise;
+                let expected = (0.3 * h as f32).min(6.);
+                assert!((burial - expected).abs() <= 1., "{scale}x: {h} - {rise}");
+                let snow = stage.snow.params();
+                assert_eq!((snow.boots, snow.foot_load), ([0.; 4], 0.));
+                let both = stage.target.front_pixels().1;
+                stage.scene.remove_cat();
+                stage.crown(h);
+                let bed = stage.target.front_pixels().1;
+                let row = (ground - h as usize + 1) * scale * 192 * scale * 4;
+                // The bed transmits 3% of the covered paw.
+                let mut covered = 0;
+                for (a, b) in bed[row..].chunks_exact(4).zip(both[row..].chunks_exact(4)) {
+                    if a[3] >= 247 {
+                        assert!(
+                            a.iter()
+                                .zip(b)
+                                .all(|(&c, &v)| (c..=c.saturating_add(8)).contains(&v))
+                        );
+                        covered += usize::from(b[3] > a[3]);
+                    }
+                }
+                if h > 4 {
+                    assert!(covered > 0);
+                }
+                sit(&stage, CatCoat::Ginger);
+            }
+        }
+    }
+}
+
+#[test]
+fn dock_turn_keeps_clearance_and_loss_starts_landing_on_the_next_frame() {
+    let dock = Rect::new(32., 96., 224., 48.);
+    for scale in [1, 2, 3] {
+        let mut stage = Stage::new([288, 144], scale, 15, Some(dock));
+        let mut turn = false;
+        let mut left = false;
+        let mut landed = false;
+        let mut top = 0;
+        for i in 0..85 {
+            if i == 70 {
+                stage.snow.set_dock(None);
+            }
+            stage.scene.update_cat(
+                CatCoat::Grey,
+                || stroll(&stage.snow),
+                |cat| {
+                    let f = cat.step(&stage.snow, IDLE, &stage.visit, &Plow::default());
+                    assert!((80. ..=208.).contains(&f.x));
+                    assert_eq!(f.on_dock, i < 70);
+                    turn |= f.state == State::Turn;
+                    left |= f.facing == Facing::Left && f.state == State::Walk;
+                    if i == 70 {
+                        assert_eq!(f.state, State::Land);
+                        assert!(f.local_ms <= 80.);
+                    }
+                    landed |= i > 70 && f.state == State::Sit;
+                },
+            );
+            stage.draw(&[]);
+            if i == 69 {
+                top = stage.top();
+            }
+            if i == 71 {
+                assert!(stage.top() > top + 12 * scale);
+            }
+        }
+        assert!(turn && left && landed);
+        assert!(stage.top() > 96 * scale);
+    }
+}
+
+#[test]
+fn hesper_and_plow_cross_in_front_of_the_cat() {
+    for scale in [1, 2, 3] {
+        for visiting in [false, true] {
+            let size = [256., 144.];
+            let mut stage = Stage::new([256, 144], scale, 30, None);
+            sit(&stage, CatCoat::Ginger);
+            stage.draw(&[]);
+            let back = stage.target.front_pixels().1;
+            let mut plow = Plow::default();
+            if visiting {
+                stage.visit.start(size, None, &[]);
+                while stage
+                    .visit
+                    .step(1. / 30., size, None, false)
+                    .unwrap()
+                    .anchor[0]
+                    < 86.
+                {}
+                advance_visit(&stage.scene, &mut stage.snow, &mut stage.visit, None, false);
+            } else {
+                plow.start(size, None);
+                let frame = plow.step(1.55, size, None, false, false).unwrap();
+                stage.scene.set_plow(Some(frame.pose));
+            }
+            stage.scene.update_cat(
+                CatCoat::Ginger,
+                || unreachable!(),
+                |cat| {
+                    let f = cat.step(&stage.snow, IDLE, &stage.visit, &plow);
+                    assert_eq!(
+                        f.state,
+                        if visiting {
+                            State::SitFront
+                        } else {
+                            State::Sit
+                        }
+                    );
+                },
+            );
+            stage.draw(&[]);
+            let both = stage.target.front_pixels().1;
+            stage.scene.remove_cat();
+            stage.draw(&[]);
+            let front = stage.target.front_pixels().1;
+            let mut overlap = 0;
+            for ((a, b), p) in front
+                .chunks_exact(4)
+                .zip(back.chunks_exact(4))
+                .zip(both.chunks_exact(4))
+            {
+                if a[3] == 255 && b[3] == 255 {
+                    overlap += 1;
+                    assert!(a.iter().zip(p).all(|(x, y)| x.abs_diff(*y) <= 3));
+                }
+            }
+            assert!(overlap > 100 * scale * scale, "{overlap} at {scale}x");
+        }
+    }
+}
+
+#[test]
+fn paused_ticker_with_a_cat_never_acquires_or_submits() {
+    for scale in [1, 2, 3] {
+        let mut stage = Stage::new([192, 144], scale, 30, None);
+        sit(&stage, CatCoat::Ginger);
+        stage.draw(&[]);
+        let ticker = Ticker::new(stage.display(0, Windows::default()));
+        let s = ticker.ivars();
+        s.paused.store(true, Relaxed);
+        for i in 0..60 {
+            ticker.frame(i as f64);
+        }
+        assert_eq!(s.target.acquisitions.get(), 1);
+        assert_eq!(s.scene.submissions.get(), 1);
+        assert_eq!(s.last_commit.get(), 0.);
+    }
+}
