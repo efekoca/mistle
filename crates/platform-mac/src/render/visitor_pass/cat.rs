@@ -243,3 +243,138 @@ fn paused_ticker_with_a_cat_never_acquires_or_submits() {
         assert_eq!(s.last_commit.get(), 0.);
     }
 }
+
+#[test]
+fn landing_blends_snow_height_smoothly_without_an_initial_jump() {
+    let dock = Rect::new(32., 96., 224., 48.);
+    let run = |dock_snow: u32, floor_snow: u32, reduced: bool| {
+        let mut stage = Stage::new([288, 144], 2, 30, Some(dock));
+        stage.snow.set_reduce_motion(reduced);
+        sit(&stage, CatCoat::Ginger);
+        let floor_pile = {
+            let buf = unsafe {
+                stage.queue.device().newBufferWithBytes_length_options(
+                    NonNull::from(&[floor_snow * 256; COLS]).cast(),
+                    size_of::<[u32; COLS]>(),
+                    MTLResourceOptions::StorageModeShared,
+                )
+            }
+            .unwrap();
+            (buf, 0, 0)
+        };
+        let dock_pile = stage.pile([dock_snow * 256; COLS]);
+        stage.draw(&[floor_pile, dock_pile]);
+        let before = stage.top();
+
+        stage.snow.set_dock(None);
+        let mut tops = Vec::new();
+        let mut landed = false;
+        for i in 0..25 {
+            let mut state = State::Sit;
+            stage.scene.update_cat(
+                CatCoat::Ginger,
+                || unreachable!(),
+                |cat| {
+                    let f = cat.step(&stage.snow, IDLE, &stage.visit, &Plow::default());
+                    state = f.state;
+                    if i == 0 {
+                        assert_eq!(f.state, State::Land);
+                    }
+                },
+            );
+            stage.draw(&[]);
+            tops.push(stage.top());
+            if state == State::Sit {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed);
+        (before, tops)
+    };
+
+    for reduced in [false, true] {
+        let (_, bare_tops) = run(0, 0, reduced);
+        let (bare_before, snowy_floor_tops) = run(0, 22, reduced);
+        let (snowy_before, snowy_dock_tops) = run(12, 0, reduced);
+
+        // At t=0 floor snow has zero weight: bare Dock -> snowy floor starts at the exact bare height.
+        assert_eq!(snowy_floor_tops[0], bare_tops[0]);
+        // At t=0 held Dock snow still lifts the cat (~8.4 pt = ~17 px at 2x above bare Dock).
+        assert!(snowy_dock_tops[0] + 12 < bare_tops[0]);
+        assert!(snowy_dock_tops[0].abs_diff(snowy_before) <= 4);
+        assert!(snowy_floor_tops[0].abs_diff(bare_before) <= 4);
+
+        for tops in [&snowy_floor_tops, &snowy_dock_tops] {
+            for pair in tops.windows(2) {
+                assert!(
+                    pair[1] + 2 >= pair[0],
+                    "reduced={reduced}: non-monotonic {} -> {}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            assert!(*tops.last().unwrap() > tops[0] + 40);
+        }
+    }
+}
+
+#[test]
+fn secondary_auto_hide_dock_does_not_move_or_recreate_the_cat() {
+    let windows = Windows::default();
+    let dock = Rect::new(32., 96., 192., 48.);
+    let screens = [0, 1].map(|i| Stage::new([256, 144], 1, 30, None).display(i, windows.clone()));
+    let tick = |i: usize| {
+        let s = &screens[i];
+        let dock = *s.dock.lock().unwrap();
+        let mut snow = s.snow.borrow_mut();
+        crate::dock::set_snow_dock(&mut snow, dock);
+        s.update_cat_in(screens.iter(), &snow, dock, CatCoat::Ginger, IDLE);
+    };
+
+    // Place a walking cat on primary so any recreation (which starts in Sit) would shrink space().
+    screens[0].scene.update_cat(
+        CatCoat::Ginger,
+        || stroll(&screens[0].snow.borrow()),
+        |cat| {
+            while cat
+                .step(
+                    &screens[0].snow.borrow(),
+                    IDLE,
+                    &screens[0].visit.borrow(),
+                    &Plow::default(),
+                )
+                .state
+                != State::Walk
+            {}
+        },
+    );
+    assert!(screens[0].scene.cat_space().unwrap().width > 120.);
+
+    // Auto-hide Dock opens on secondary, then closes: primary keeps the same walking cat.
+    *screens[1].dock.lock().unwrap() = Some(dock);
+    tick(1);
+    tick(0);
+    assert!(screens[0].scene.has_cat() && !screens[1].scene.has_cat());
+    assert!(screens[0].scene.cat_space().unwrap().width > 120.);
+    *screens[1].dock.lock().unwrap() = None;
+    tick(1);
+    tick(0);
+    assert!(screens[0].scene.has_cat() && !screens[1].scene.has_cat());
+    assert!(screens[0].scene.cat_space().unwrap().width > 120.);
+
+    // Turning primary off moves the cat to secondary; hiding secondary's Dock keeps it on secondary.
+    screens[0].enabled.store(false, Relaxed);
+    *screens[1].dock.lock().unwrap() = Some(dock);
+    tick(1);
+    assert!(!screens[0].scene.has_cat() && screens[1].scene.has_cat());
+    let on_dock_y = screens[1].scene.cat_space().unwrap().y;
+    screens[0].enabled.store(true, Relaxed);
+    *screens[1].dock.lock().unwrap() = None;
+    tick(0);
+    for _ in 0..5 {
+        tick(1);
+    }
+    assert!(!screens[0].scene.has_cat() && screens[1].scene.has_cat());
+    assert!(screens[1].scene.cat_space().unwrap().y > on_dock_y);
+}

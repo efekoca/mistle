@@ -404,6 +404,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         let key = screen_key(&screen);
         let gate = Arc::new(AtomicBool::new(true));
         let pausing = Arc::new(AtomicBool::new(true));
+        let enabled = Arc::new(AtomicBool::new(true));
         let dock = Arc::new(Mutex::new(None));
         docks.push(Slot::New(dock.clone()));
         let ticker = render::Ticker::new(render::ScreenRender {
@@ -430,6 +431,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             last_commit: Cell::new(0.0),
             paused: gate.clone(),
             pausing: pausing.clone(),
+            enabled: enabled.clone(),
         });
         let link = unsafe { screen.displayLinkWithTarget_selector(&ticker, sel!(tick:)) };
         link.setPreferredFrameRateRange(render::frame_rate(fps));
@@ -439,8 +441,11 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             overlay::sentinel(mtm, frame),
             ambient::Motion::new(rig.device.clone()),
             link.clone(),
-            gate,
-            pausing,
+            pause::Gates {
+                paused: gate,
+                pausing,
+                enabled,
+            },
         )));
         links.push(Slot::New((link, ticker)));
     }

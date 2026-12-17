@@ -629,3 +629,73 @@ fn a_stalled_ball_cannot_renew_the_crouch_until_it_moves_again() {
         Crouch
     );
 }
+
+#[test]
+fn floor_cat_turns_at_the_dock_edge_and_sits_on_a_narrow_segment() {
+    let mut input = IDLE;
+    input.surface.dock = Some([400., 800.]);
+    let mut c = stroll(320., input);
+    let mut turned = false;
+    let mut walked_left = false;
+    for t in (WALK..=WALK + 5000).step_by(50) {
+        let f = c.update(t, input, &[]);
+        assert!(!f.on_dock, "floor cat must never jump onto the Dock");
+        assert!(
+            f.x <= 352.,
+            "must keep 48 pt clearance from Dock edge: {}",
+            f.x
+        );
+        turned |= f.state == Turn;
+        walked_left |= f.state == Walk && f.facing == Facing::Left;
+    }
+    assert!(turned && walked_left);
+
+    // A right-side floor segment also stops at the Dock's right edge.
+    let mut c = stroll(880., input);
+    let mut turned_right = false;
+    for t in (WALK..=WALK + 5000).step_by(50) {
+        let f = c.update(t, input, &[]);
+        assert!(!f.on_dock);
+        assert!((848. ..=952.).contains(&f.x), "x={}", f.x);
+        turned_right |= f.state == Turn;
+    }
+    assert!(turned_right);
+
+    // Too narrow a floor segment between screen edge and Dock: sit instead of walking.
+    input.surface.dock = Some([90., 800.]);
+    let mut c = stroll(48., input);
+    for t in (WALK - 250..=WALK + 2000).step_by(50) {
+        let f = c.update(t, input, &[]);
+        assert!(!f.on_dock);
+        assert_ne!(f.state, Walk);
+        assert_ne!(f.state, Turn);
+    }
+}
+
+#[test]
+fn overhead_dock_rescues_floor_cat_once_and_support_lowered_lands_on_dock() {
+    let mut c = cat();
+    assert!(!c.update(0, IDLE, &[]).on_dock);
+
+    let mut with_dock = IDLE;
+    with_dock.surface.dock = Some([300., 700.]);
+    let f = c.update(100, with_dock, &[]);
+    assert_eq!((f.state, f.on_dock), (Sit, true));
+
+    let f = c.update(200, with_dock, &[Event::SupportLowered]);
+    assert_eq!((f.state, f.on_dock, f.local_ms), (Land, true, 0.));
+    let f = c.update(700, with_dock, &[]);
+    assert_eq!((f.state, f.on_dock), (Sit, true));
+}
+
+#[test]
+fn a_dock_cat_near_an_end_stays_on_a_shrinking_dock() {
+    let mut input = IDLE;
+    input.surface.dock = Some([300., 800.]);
+    let mut c = cat();
+    assert!(c.update(0, input, &[]).on_dock);
+    // An app quits and the Dock loses an icon on each side; the cat is now 20 pt from an end.
+    input.surface.dock = Some([480., 620.]);
+    let f = c.update(50, input, &[]);
+    assert_eq!((f.state, f.on_dock), (Sit, true));
+}

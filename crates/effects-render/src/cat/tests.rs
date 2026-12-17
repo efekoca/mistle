@@ -15,16 +15,46 @@ fn snow() -> Snow {
 
 #[test]
 fn horizontal_dock_wins_then_the_remaining_primary_takes_over() {
-    let vertical = (144., Some(Rect::new(0., 0., 36., 144.)));
-    let bottom = (144., Some(Rect::new(10., 100., 200., 44.)));
-    let empty = (144., None);
-    assert_eq!(display([vertical, bottom].into_iter()), Some(1));
-    assert_eq!(display([vertical, empty].into_iter()), Some(0));
-    assert_eq!(display([bottom].into_iter()), Some(0));
-    assert_eq!(display(std::iter::empty()), None);
+    let d = |dock, enabled| Display {
+        floor: 144.,
+        dock,
+        enabled,
+    };
+    let vertical = d(Some(Rect::new(0., 0., 36., 144.)), true);
+    let bottom = d(Some(Rect::new(10., 100., 200., 44.)), true);
+    let empty = d(None, true);
+    assert_eq!(display(None, [vertical, bottom].into_iter()), Some(1));
+    assert_eq!(display(None, [vertical, empty].into_iter()), Some(0));
+    assert_eq!(display(None, [bottom].into_iter()), Some(0));
+    assert_eq!(display(None, std::iter::empty()), None);
     assert_eq!(action(true, false), Action::Advance);
     assert_eq!(action(true, true), Action::Freeze);
     assert_eq!(action(false, true), Action::Remove);
+}
+
+#[test]
+fn display_ownership_is_sticky_while_connected_and_enabled() {
+    let d = |dock, enabled| Display {
+        floor: 144.,
+        dock,
+        enabled,
+    };
+    let bottom = Some(Rect::new(10., 100., 200., 44.));
+    let empty = d(None, true);
+    let docked = d(bottom, true);
+    let off = d(bottom, false);
+
+    // Auto-hide Dock appearing or hiding on the secondary display does not move a resident on primary.
+    assert_eq!(display(Some(0), [empty, docked].into_iter()), Some(0));
+    assert_eq!(display(Some(0), [empty, empty].into_iter()), Some(0));
+    // Auto-hide Dock hiding on a secondary owner does not move the resident back to primary.
+    assert_eq!(display(Some(1), [empty, empty].into_iter()), Some(1));
+    // Turning the owning display off re-selects among remaining enabled displays.
+    assert_eq!(display(Some(0), [off, empty].into_iter()), Some(1));
+    assert_eq!(display(Some(1), [empty, off].into_iter()), Some(0));
+    assert_eq!(display(Some(0), [off, d(None, false)].into_iter()), None);
+    // Disconnecting the owning display (out-of-range owner) re-selects.
+    assert_eq!(display(Some(1), [empty].into_iter()), Some(0));
 }
 
 #[test]
@@ -121,4 +151,191 @@ fn plow_blocks_waking_only_on_the_same_lane() {
         plow.cancel();
         assert_eq!(cat.step(&snow, IDLE, &visit, &plow).state, State::WakeUp);
     }
+}
+
+#[test]
+fn dock_height_changes_stay_on_dock_without_teleporting_and_floor_cat_turns_before_dock() {
+    let mut snow = Snow::new(600., 144., DENSITIES[0].1, 30.);
+    let dock = |y| Some(Rect::new(100., y, 400., 144. - y));
+    snow.set_dock(dock(96.));
+    let mut cat = Cat::new(17, &snow, CatTiming::default());
+    let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+    assert!(f.on_dock);
+    assert_eq!(cat.drawing.uniforms.anchor[1], 96.);
+
+    // Dock lowers 6 pt: cat lands smoothly from 96 to 102 while staying on the Dock.
+    snow.set_dock(dock(102.));
+    let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+    assert_eq!((f.state, f.on_dock), (State::Land, true));
+    assert_eq!(cat.drawing.uniforms.anchor[1], 96.);
+    let mut prev_y = cat.drawing.uniforms.anchor[1];
+    let mut settled = false;
+    for _ in 0..45 {
+        let (on_dock, state) = {
+            let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+            (f.on_dock, f.state)
+        };
+        let y = cat.drawing.uniforms.anchor[1];
+        assert!(on_dock, "must stay on Dock while lowering");
+        assert!(y >= prev_y && y <= 102., "prev={prev_y} y={y}");
+        prev_y = y;
+        settled |= state == State::Sit;
+    }
+    assert!(settled);
+    assert_eq!(cat.drawing.uniforms.anchor[1], 102.);
+
+    // Dock raises 6 pt: cat follows to 96 immediately and never teleports later.
+    snow.set_dock(dock(96.));
+    for _ in 0..30 {
+        let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+        assert_eq!((f.state, f.on_dock), (State::Sit, true));
+        assert_eq!(cat.drawing.uniforms.anchor[1], 96.);
+    }
+
+    // A floor cat walking toward an existing Dock turns at its edge and never jumps onto it.
+    let mut snow = Snow::new(600., 144., DENSITIES[0].1, 30.);
+    let timing = CatTiming {
+        sit_to_loaf: [1; 2],
+        loaf_to_lie_down: [1; 2],
+        sleep_to_wake: [1; 2],
+        walk_stroll: [8000; 2],
+        rise_percent: 100,
+        stroll_percent: 100,
+        ..CatTiming::default()
+    };
+    let mut cat = Cat::new(17, &snow, timing);
+    let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+    assert!(!f.on_dock && f.x < 250.);
+    snow.set_dock(Some(Rect::new(320., 96., 240., 48.)));
+    let mut turned = false;
+    for _ in 0..600 {
+        let (on_dock, x, state) = {
+            let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+            (f.on_dock, f.x, f.state)
+        };
+        assert!(!on_dock);
+        assert_eq!(cat.drawing.uniforms.anchor[1], 144.);
+        assert!(x <= 320. - 48., "x={x}");
+        turned |= state == State::Turn;
+    }
+    assert!(turned);
+
+    // When a Dock appears directly over a floor cat, it moves onto the Dock once.
+    let mut snow = Snow::new(600., 144., DENSITIES[0].1, 30.);
+    let mut cat = Cat::new(17, &snow, CatTiming::default());
+    let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+    assert!(!f.on_dock);
+    let x = f.x;
+    snow.set_dock(Some(Rect::new(x - 100., 96., 200., 48.)));
+    let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+    assert_eq!((f.state, f.on_dock), (State::Sit, true));
+    assert_eq!(cat.drawing.uniforms.anchor[1], 96.);
+}
+
+#[test]
+fn toggling_reduce_motion_mid_landing_never_steps_backward() {
+    let mut snow = snow();
+    snow.set_dock(Some(Rect::new(32., 96., 192., 48.)));
+    let mut cat = Cat::new(17, &snow, CatTiming::default());
+    cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+
+    snow.set_dock(None);
+    let mut prev_y = 96.0_f32;
+    let mut prev_t = 0.0_f32;
+    let mut saw_mid = false;
+    for i in 0..40 {
+        if i == 2 {
+            assert!(prev_t > 0. && prev_t < 1., "prev_t={prev_t}");
+            saw_mid = true;
+            snow.set_reduce_motion(true);
+        } else if i == 6 {
+            snow.set_reduce_motion(false);
+        } else if i == 10 {
+            snow.set_reduce_motion(true);
+        }
+        let state = cat
+            .step(&snow, IDLE, &Visit::default(), &Plow::default())
+            .state;
+        let y = cat.drawing.uniforms.anchor[1];
+        let t = cat.drawing.uniforms.land_t;
+        assert!(y >= prev_y, "frame {i}: y moved back {prev_y} -> {y}");
+        assert!(t >= prev_t, "frame {i}: t moved back {prev_t} -> {t}");
+        prev_y = y;
+        prev_t = t;
+        if state == State::Sit {
+            assert_eq!(y, 144.);
+            break;
+        }
+    }
+    assert!(saw_mid);
+    assert_eq!(prev_y, 144.);
+
+    // Toggling Reduce Motion after touchdown (during landing recovery) must not lift the cat.
+    let mut snow = self::snow();
+    snow.set_dock(Some(Rect::new(32., 96., 192., 48.)));
+    let mut cat = Cat::new(17, &snow, CatTiming::default());
+    cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+    snow.set_dock(None);
+    for _ in 0..5 {
+        cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+    }
+    assert_eq!(cat.state, State::Land);
+    assert_eq!(cat.drawing.uniforms.anchor[1], 144.);
+    snow.set_reduce_motion(true);
+    for _ in 0..25 {
+        let state = cat
+            .step(&snow, IDLE, &Visit::default(), &Plow::default())
+            .state;
+        assert_eq!(cat.drawing.uniforms.anchor[1], 144.);
+        assert_eq!(cat.drawing.uniforms.land_t, 1.);
+        if state == State::Sit {
+            break;
+        }
+    }
+}
+
+#[test]
+fn cat_uniforms_match_wgsl_layout() {
+    let source = [
+        crate::SNOW_WGSL,
+        include_str!("../../../../shaders/tree.wgsl"),
+        include_str!("../../../../shaders/star-gate.wgsl"),
+        include_str!("../../../../shaders/star-path.wgsl"),
+        include_str!("../../../../shaders/plow.wgsl"),
+        &crate::character::shader(),
+    ]
+    .join("\n");
+    let module = naga::front::wgsl::parse_str(&source).expect("WGSL");
+    let mut layouter = naga::proc::Layouter::default();
+    layouter.update(module.to_ctx()).unwrap();
+    let (handle, ty) = module
+        .types
+        .iter()
+        .find(|(_, ty)| ty.name.as_deref() == Some("Cat"))
+        .expect("Cat struct");
+    let naga::TypeInner::Struct { members, span } = &ty.inner else {
+        panic!("Cat is not a struct");
+    };
+    let _ = layouter[handle];
+    assert_eq!(*span as usize, size_of::<Uniforms>());
+    let wgsl: Vec<(&str, usize)> = members
+        .iter()
+        .map(|m| (m.name.as_deref().unwrap(), m.offset as usize))
+        .collect();
+    let rust = vec![
+        ("anchor", std::mem::offset_of!(Uniforms, anchor)),
+        ("direction", std::mem::offset_of!(Uniforms, direction)),
+        ("slot", std::mem::offset_of!(Uniforms, slot)),
+        ("from_slot", std::mem::offset_of!(Uniforms, from_slot)),
+        ("land_t", std::mem::offset_of!(Uniforms, land_t)),
+        ("from_dock_x0", std::mem::offset_of!(Uniforms, from_dock_x0)),
+        (
+            "from_dock_width",
+            std::mem::offset_of!(Uniforms, from_dock_width),
+        ),
+        ("paws", std::mem::offset_of!(Uniforms, paws)),
+        ("weights", std::mem::offset_of!(Uniforms, weights)),
+        ("sprites", std::mem::offset_of!(Uniforms, sprites)),
+    ];
+    assert_eq!(wgsl, rust);
 }

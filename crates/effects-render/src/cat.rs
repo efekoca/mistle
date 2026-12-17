@@ -1,5 +1,5 @@
 //! A resident advances only on the selected screen's snow frames.
-use crate::{DOCK, Snow, character::Sprite};
+use crate::{COL_W, COLS, DOCK, Snow, character::Sprite};
 use effects_core::{
     Rect,
     cat::{
@@ -10,16 +10,32 @@ use effects_core::{
     visit::Visit,
 };
 
-/// The primary display is first. A pause freezes the resident on its display.
-pub fn display(displays: impl Iterator<Item = (f64, Option<Rect>)>) -> Option<usize> {
+/// A display that may host the resident.
+#[derive(Clone, Copy, Debug)]
+pub struct Display {
+    pub floor: f64,
+    pub dock: Option<Rect>,
+    pub enabled: bool,
+}
+
+/// The primary display is first. Once chosen, the resident stays on its display
+/// while that display remains connected and enabled; a pause freezes it there.
+pub fn display(current: Option<usize>, displays: impl Iterator<Item = Display>) -> Option<usize> {
     let mut primary = None;
-    for (i, (floor, dock)) in displays.enumerate() {
-        primary.get_or_insert(i);
-        if shelf(dock, floor).is_some() {
+    let mut docked = None;
+    for (i, d) in displays.enumerate() {
+        if !d.enabled {
+            continue;
+        }
+        if current == Some(i) {
             return Some(i);
         }
+        primary.get_or_insert(i);
+        if docked.is_none() && shelf(d.dock, d.floor).is_some() {
+            docked = Some(i);
+        }
     }
-    primary
+    docked.or(primary)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,11 +64,21 @@ fn ledge(snow: &Snow) -> Option<Rect> {
     (d.width >= 2. * art::REACH && (52. ..=height).contains(&d.y)).then_some(d)
 }
 
+fn dock_surface(snow: &Snow) -> [f32; 2] {
+    snow.dock().map_or([0.; 2], |d| {
+        [d.x as f32, (d.width as f32).min(COLS as f32 * COL_W)]
+    })
+}
+
 #[repr(C)]
 pub struct Uniforms {
     pub anchor: [f32; 2],
     direction: f32,
     slot: u32,
+    from_slot: u32,
+    land_t: f32,
+    from_dock_x0: f32,
+    from_dock_width: f32,
     paws: [f32; 4],
     weights: [f32; 4],
     sprites: [Sprite; art::PARTS],
@@ -64,6 +90,10 @@ impl Default for Uniforms {
             anchor: [0.; 2],
             direction: 1.,
             slot: 0,
+            from_slot: 0,
+            land_t: 1.,
+            from_dock_x0: 0.,
+            from_dock_width: 0.,
             paws: [0.; 4],
             weights: [0.; 4],
             sprites: [Sprite::default(); art::PARTS],
@@ -84,9 +114,19 @@ impl Drawing {
     }
 
     pub fn update(&mut self, frame: &Frame<'_>, y: f32) {
+        self.update_with(frame, y, None);
+    }
+
+    fn update_with(&mut self, frame: &Frame<'_>, y: f32, landing: Option<(u32, f32, [f32; 2])>) {
         let u = &mut self.uniforms;
+        let slot = if frame.on_dock { DOCK as u32 } else { 0 };
         u.anchor = [frame.x as f32, y];
-        u.slot = if frame.on_dock { DOCK as u32 } else { 0 };
+        u.slot = slot;
+        let (from_slot, land_t, from_dock) = landing.unwrap_or((slot, 1., [0.; 2]));
+        u.from_slot = from_slot;
+        u.land_t = land_t;
+        u.from_dock_x0 = from_dock[0];
+        u.from_dock_width = from_dock[1];
         let held = (frame.stage == Stage::Hold && frame.beat.is_none()).then_some((
             frame.state,
             frame.facing,
@@ -155,7 +195,7 @@ struct Passing {
 }
 
 impl Passing {
-    fn events(&mut self, dock: bool, visit: &Visit, plow: &Plow, out: &mut [Event; 3]) -> usize {
+    fn events(&mut self, dock: bool, visit: &Visit, plow: &Plow, out: &mut [Event]) -> usize {
         let visiting = visit.on_dock() == Some(dock);
         let raised = visiting && visit.lantern_raised();
         let plowing = plow.on_dock() == Some(dock);
@@ -183,12 +223,26 @@ impl Passing {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Landing {
+    from_y: f32,
+    from_slot: u32,
+    from_dock: [f32; 2],
+    progress: f32,
+    curve_start: f32,
+    local_start: f32,
+    reduced: bool,
+}
+
 pub struct Cat {
     schedule: CatSchedule,
     elapsed_ms: f64,
     passing: Passing,
     dock_y: Option<f64>,
-    drop_from: f32,
+    /// Last Dock `[x0, width]` while perched on it, so a landing after Dock
+    /// disappearance can still blend from the held Dock snow pile.
+    dock_span: [f32; 2],
+    landing: Option<Landing>,
     state: State,
     landing_ms: [f32; 2],
     hidden: bool,
@@ -203,16 +257,21 @@ impl Cat {
         let x = left + timing.edge_margin + (span - 2. * timing.edge_margin) * 0.25;
         let land = timing.clip(State::Land);
         let landing_ms = [land.markers[0].0[0] as f32, land.duration[1] as f32];
+        let mut drawing = Drawing::default();
+        drawing.uniforms.anchor = [x as f32, d.map_or(height, |d| d.y as f32)];
+        drawing.uniforms.slot = if d.is_some() { DOCK as u32 } else { 0 };
+        drawing.uniforms.from_slot = drawing.uniforms.slot;
         Self {
             landing_ms,
             schedule: CatSchedule::new(seed, x, timing),
             elapsed_ms: 0.,
             passing: Passing::default(),
             dock_y: d.map(|d| d.y),
-            drop_from: height,
+            dock_span: dock_surface(snow),
+            landing: None,
             state: State::Sit,
             hidden: false,
-            drawing: Drawing::default(),
+            drawing,
         }
     }
 
@@ -240,9 +299,7 @@ impl Cat {
     ) -> Frame<'_> {
         let p = snow.params();
         let [width, floor] = p.screen.map(f64::from);
-        let d = ledge(snow).filter(|d| {
-            self.state != State::Land && self.dock_y.is_none_or(|y| !support_moved(true, d.y - y))
-        });
+        let d = ledge(snow);
         let surface = Surface {
             floor: [0., width],
             dock: d.map(|d| [d.x, d.x + d.width]),
@@ -253,36 +310,79 @@ impl Cat {
             idle,
             reduced: snow.reduce_motion,
         };
-        let mut events = [Event::HesperEnd; 3];
-        let n = self
+        let mut events = [Event::HesperEnd; 4];
+        let mut n = self
             .passing
             .events(self.dock_y.is_some(), visit, plow, &mut events);
+        if let Some(d) = d
+            && let Some(prev_y) = self.dock_y
+            && d.y > prev_y
+            && support_moved(true, d.y - prev_y)
+        {
+            events[n] = Event::SupportLowered;
+            n += 1;
+        }
+        let prev_y = self.drawing.uniforms.anchor[1];
+        let prev_slot = self.drawing.uniforms.slot;
+        let prev_dock = self.dock_span;
         let frame = self
             .schedule
             .update(self.elapsed_ms.round() as u64, input, &events[..n]);
         self.elapsed_ms += f64::from(p.dt) * 1000.;
-        let mut y = floor as f32;
-        if let Some(d) = d.filter(|_| frame.on_dock) {
-            self.dock_y.get_or_insert(d.y);
-            y = d.y as f32;
-        } else if self.dock_y.take().is_some() {
-            self.drop_from = self.drawing.uniforms.anchor[1];
-        }
+        let target_y = d.filter(|_| frame.on_dock).map_or(floor, |d| d.y) as f32;
         if frame.state == State::Land {
-            let t = (frame.local_ms as f32 / self.landing_ms[frame.reduced as usize]).min(1.);
-            let t = if frame.reduced {
-                t * t * (3. - 2. * t)
+            let land = self.landing.get_or_insert(Landing {
+                from_y: prev_y,
+                from_slot: prev_slot,
+                from_dock: prev_dock,
+                progress: 0.,
+                curve_start: 0.,
+                local_start: frame.local_ms as f32,
+                reduced: frame.reduced,
+            });
+            // Re-anchor when Reduce Motion toggles mid-landing so progress never steps backward.
+            if land.reduced != frame.reduced {
+                land.curve_start = land.progress;
+                land.local_start = frame.local_ms as f32;
+                land.reduced = frame.reduced;
+            }
+            let span = self.landing_ms[frame.reduced as usize] - land.local_start;
+            let s = if span <= 0. {
+                1.
             } else {
-                t * t
+                ((frame.local_ms as f32 - land.local_start) / span).clamp(0., 1.)
             };
-            y = self.drop_from + (y - self.drop_from) * t;
+            let ease = if frame.reduced {
+                s * s * (3. - 2. * s)
+            } else {
+                s * s
+            };
+            land.progress = (land.curve_start + (1. - land.curve_start) * ease).max(land.progress);
+        } else {
+            self.landing = None;
         }
+        if let Some(d) = d.filter(|_| frame.on_dock) {
+            self.dock_span = dock_surface(snow);
+            if frame.state == State::Land || self.dock_y.is_none_or(|y| d.y < y) {
+                self.dock_y = Some(d.y);
+            }
+        } else {
+            self.dock_y = None;
+        }
+        let (y, blend) = if let Some(land) = self.landing {
+            (
+                land.from_y + (target_y - land.from_y) * land.progress,
+                Some((land.from_slot, land.progress, land.from_dock)),
+            )
+        } else {
+            (target_y, None)
+        };
         self.hidden = self.passing.visit
             && visit
                 .greeting_span()
                 .is_some_and(|[a, b]| frame.x + art::REACH > a && frame.x - art::REACH < b);
         self.state = frame.state;
-        self.drawing.update(&frame, y);
+        self.drawing.update_with(&frame, y, blend);
         frame
     }
 }

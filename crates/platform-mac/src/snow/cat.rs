@@ -19,6 +19,10 @@ pub(super) struct Resident {
 }
 
 impl Scene {
+    pub(crate) fn has_cat(&self) -> bool {
+        self.cat.borrow().is_some()
+    }
+
     pub(crate) fn remove_cat(&self) {
         self.cat.take();
     }

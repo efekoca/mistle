@@ -121,6 +121,8 @@ pub(crate) struct ScreenRender {
     pub paused: Arc<AtomicBool>,
     /// Set as soon as a fade out starts, cleared only after settling.
     pub pausing: Arc<AtomicBool>,
+    /// False only when the user turned snow off on this display.
+    pub enabled: Arc<AtomicBool>,
 }
 
 define_class!(
@@ -521,6 +523,19 @@ pub(crate) fn remove_cat() {
     });
 }
 
+pub(crate) fn prune_cat() {
+    on_render_thread(|| {
+        LINKS.with_borrow(|links| {
+            for (_, t) in links {
+                let s = t.ivars();
+                if !s.enabled.load(Relaxed) {
+                    s.scene.remove_cat();
+                }
+            }
+        });
+    });
+}
+
 impl ScreenRender {
     fn update_cat(
         &self,
@@ -530,38 +545,55 @@ impl ScreenRender {
         idle: Option<IdleSample>,
     ) {
         LINKS.with_borrow(|links| {
-            let owner = cat::display(links.iter().map(|(_, t)| {
-                let s = t.ivars();
+            self.update_cat_in(links.iter().map(|(_, t)| t.ivars()), snow, dock, coat, idle);
+        });
+    }
+
+    fn update_cat_in<'a>(
+        &self,
+        screens: impl Iterator<Item = &'a ScreenRender> + Clone,
+        snow: &Snow,
+        dock: Option<Rect>,
+        coat: effects_core::CatCoat,
+        idle: Option<IdleSample>,
+    ) {
+        let current = screens.clone().position(|s| s.scene.has_cat());
+        let owner = cat::display(
+            current,
+            screens.clone().map(|s| {
                 let shelf = if s.screen.get() == self.screen.get() {
                     dock
                 } else {
                     *s.dock.lock().unwrap()
                 };
-                (s.frame.get().height, shelf)
-            }));
-            for (_, t) in links {
-                let s = t.ivars();
-                match cat::action(owner == Some(s.screen.get()), s.pausing.load(Relaxed)) {
-                    cat::Action::Remove => s.scene.remove_cat(),
-                    cat::Action::Advance if s.screen.get() == self.screen.get() => {
-                        s.scene.update_cat(
-                            coat,
-                            || {
-                                cat::Cat::new(
-                                    CACurrentMediaTime().to_bits(),
-                                    snow,
-                                    CatTiming::default(),
-                                )
-                            },
-                            |cat| {
-                                cat.step(snow, idle, &s.visit.borrow(), &s.plow.borrow());
-                            },
-                        );
-                    }
-                    _ => {}
+                cat::Display {
+                    floor: s.frame.get().height,
+                    dock: shelf,
+                    enabled: s.enabled.load(Relaxed),
                 }
+            }),
+        );
+        for (i, s) in screens.enumerate() {
+            match cat::action(owner == Some(i), s.pausing.load(Relaxed)) {
+                cat::Action::Remove => s.scene.remove_cat(),
+                cat::Action::Advance if s.screen.get() == self.screen.get() => {
+                    s.scene.update_cat(
+                        coat,
+                        || {
+                            cat::Cat::new(
+                                CACurrentMediaTime().to_bits(),
+                                snow,
+                                CatTiming::default(),
+                            )
+                        },
+                        |cat| {
+                            cat.step(snow, idle, &s.visit.borrow(), &s.plow.borrow());
+                        },
+                    );
+                }
+                _ => {}
             }
-        });
+        }
     }
 
     fn running(&self) -> Option<Event> {

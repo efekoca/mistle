@@ -99,6 +99,10 @@ struct Cat {
     anchor: vec2f,
     direction: f32,
     slot: u32,
+    from_slot: u32,
+    land_t: f32,
+    from_dock_x0: f32,
+    from_dock_width: f32,
     paws: vec4f,
     weights: vec4f,
     sprites: array<VisitorSprite, CAT_PARTS>,
@@ -106,18 +110,63 @@ struct Cat {
 
 @group(0) @binding(18) var<uniform> cat: Cat;
 
-@vertex
-fn cat_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VisitorOut {
-    var out = pose_vertex(cat.sprites[i], v, 1.0);
-    out.world = cat.anchor + out.world * vec2f(cat.direction, 1.0);
+fn cat_sole_height(slot: u32, x: f32) -> f32 {
+    let surf = params.surface[slot];
+    if slot != DOCK || surf.width > 0.0 {
+        return sole_height(slot, x);
+    }
+    // When the Dock vanishes, hold_mask preserves its pile buffer while surface[DOCK] resets.
+    if cat.from_dock_width <= 0.0 {
+        return 0.0;
+    }
+    let col_w = max(COL_W, cat.from_dock_width / f32(COLS));
+    let inv_col_w = 1.0 / col_w;
+    let u = (x - cat.from_dock_x0) * inv_col_w;
+    let c = i32(floor(u));
+    let offset = fract(u) - 0.5;
+    let last = max(0, i32(min(COLS, u32(ceil(cat.from_dock_width * inv_col_w)))) - 1);
+    let radius = max(1.0, SOLE_RADIUS * inv_col_w);
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var i = -2; i <= 2; i++) {
+        let w = 1.0 - smoothstep(0.0, radius, abs(f32(i) - offset));
+        sum += w * column_height(DOCK, c + i, last);
+        weight += w;
+    }
+    let h = sum / weight;
+    let edge = x - cat.from_dock_x0;
+    let d = min(edge, cat.from_dock_width - edge);
+    let curve = params.dock_corner;
+    if d <= curve.y {
+        return 0.0;
+    }
+    if d < curve.x {
+        let profile = corner_profile(d, curve);
+        return max(0.0, h * profile.y - profile.x);
+    }
+    return h;
+}
+
+fn cat_lift(slot: u32) -> f32 {
     var height = 0.0;
     for (var j = 0u; j < 4u; j++) {
         if cat.weights[j] > 0.0 {
             let x = cat.anchor.x + cat.direction * cat.paws[j];
-            height += cat.weights[j] * sole_height(cat.slot, x);
+            height += cat.weights[j] * cat_sole_height(slot, x);
         }
     }
-    out.world.y -= height - clamp(height * 0.3, 0.0, 6.0);
+    return height - clamp(height * 0.3, 0.0, 6.0);
+}
+
+@vertex
+fn cat_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VisitorOut {
+    var out = pose_vertex(cat.sprites[i], v, 1.0);
+    out.world = cat.anchor + out.world * vec2f(cat.direction, 1.0);
+    var lift = cat_lift(cat.slot);
+    if cat.from_slot != cat.slot && cat.land_t < 1.0 {
+        lift = mix(cat_lift(cat.from_slot), lift, cat.land_t);
+    }
+    out.world.y -= lift;
     out.pos = ndc(out.world);
     return out;
 }

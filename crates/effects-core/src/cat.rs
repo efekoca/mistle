@@ -49,15 +49,23 @@ impl Surface {
         }
     }
 
+    fn dock_span(self) -> Option<[f64; 2]> {
+        let [left, right] = self.floor;
+        let [a, b] = self.dock?;
+        let span = [a.max(left), b.min(right)];
+        (span[0] < span[1]).then_some(span)
+    }
+
+    /// A cat above a Dock that can host it stands on it, even near an end after the
+    /// Dock shrinks; a floor cat only walks beside it, so it can't step up onto it.
     fn span(self, x: f64, margin: f64) -> ([f64; 2], bool) {
         let [left, right] = self.floor;
-        if let Some([a, b]) = self.dock {
-            let span = [a.max(left), b.min(right)];
-            if fits(span, x, margin) {
-                return (span, true);
-            }
+        match self.dock_span().filter(|[a, b]| b - a >= 2. * margin) {
+            Some([a, b]) if (a..=b).contains(&x) => ([a, b], true),
+            Some([a, _]) if x < a => ([left, a], false),
+            Some([_, b]) => ([b, right], false),
+            None => (self.floor, false),
         }
-        (self.floor, false)
     }
 }
 
@@ -115,6 +123,8 @@ pub enum Event {
     HesperEnd,
     PlowPassing(bool),
     SnowAccumulated,
+    /// The supporting Dock dropped enough to require a landing onto its new top.
+    SupportLowered,
     Pause,
     Resume,
 }
@@ -274,6 +284,7 @@ impl CatSchedule {
         let last = self.last.replace(now_ms);
         if last.is_none() {
             self.x = input.surface.anchor(self.x, self.timing.edge_margin);
+            (self.span, self.dock) = input.surface.span(self.x, self.timing.edge_margin);
             self.working = input.working(&self.timing);
             self.reduced = input.reduced;
             self.hold();

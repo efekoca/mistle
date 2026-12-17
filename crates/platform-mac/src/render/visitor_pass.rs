@@ -61,6 +61,7 @@ impl Stage {
             ambient: RefCell::default(),
             paused: Arc::default(),
             pausing: Arc::default(),
+            enabled: Arc::new(AtomicBool::new(true)),
             hover: Cell::default(),
             density: Cell::new(0),
             wind: Cell::new((0, crate::render::FULL_WIND)),

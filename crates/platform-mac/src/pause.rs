@@ -92,6 +92,13 @@ const RECHECK: Duration = Duration::from_secs(3);
 /// How long the sentinel of a covered screen must stay visible to end a full-screen pause.
 const HOLD: Duration = Duration::from_secs(15);
 
+/// Render-thread gates shared between `pause::Screen` and `render::ScreenRender`.
+pub(crate) struct Gates {
+    pub paused: Arc<AtomicBool>,
+    pub pausing: Arc<AtomicBool>,
+    pub enabled: Arc<AtomicBool>,
+}
+
 pub(crate) struct Screen {
     /// Names the display across replugging and launches.
     key: String,
@@ -103,6 +110,8 @@ pub(crate) struct Screen {
     paused: Arc<AtomicBool>,
     /// Whether the screen is paused or fading out to be.
     pausing: Arc<AtomicBool>,
+    /// False only when the user turned snow off on this display.
+    enabled: Arc<AtomicBool>,
     /// Keep the panel ordered during a swipe so a cancelled gesture can reveal it again.
     concealed: Cell<bool>,
     /// Bumped by every fade, so that a superseded fade's end does nothing.
@@ -125,21 +134,21 @@ impl Screen {
         sentinel: Retained<NSPanel>,
         motion: crate::ambient::Motion,
         link: Retained<CADisplayLink>,
-        paused: Arc<AtomicBool>,
-        pausing: Arc<AtomicBool>,
+        gates: Gates,
     ) -> Self {
         panel.setAlphaValue(0.0);
         panel.orderOut(None);
         link.setPaused(true);
-        paused.store(true, Relaxed);
+        gates.paused.store(true, Relaxed);
         Self {
             key,
             panel,
             sentinel,
             motion,
             link,
-            paused,
-            pausing,
+            paused: gates.paused,
+            pausing: gates.pausing,
+            enabled: gates.enabled,
             concealed: Cell::new(false),
             fade: Cell::new(0),
             reasons: Cell::new(STARTING),
@@ -501,7 +510,9 @@ pub(crate) fn install(screens: Vec<Screen>, settings: &Settings) {
     let every = user_reasons(settings);
     EVERY.set(every);
     for s in &screens {
-        s.reasons.set(s.reasons.get() | every | self::off(&s.key));
+        let reasons = s.reasons.get() | every | self::off(&s.key);
+        s.reasons.set(reasons);
+        s.enabled.store(reasons & OFF == 0, Relaxed);
     }
     let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
     let mut observers = vec![observe(
@@ -592,7 +603,9 @@ pub(crate) fn replace(arrangement: u64, screens: Vec<Slot<Screen>>) {
         c.arrangement = arrangement;
         let (screens, old) = Slot::assemble(std::mem::take(&mut c.screens), screens);
         for s in &screens {
-            s.reasons.set(s.reasons.get() | every | off(&s.key));
+            let reasons = s.reasons.get() | every | off(&s.key);
+            s.reasons.set(reasons);
+            s.enabled.store(reasons & OFF == 0, Relaxed);
         }
         let panels = watch_panels(&screens);
         c.screens = screens;
@@ -680,8 +693,14 @@ pub(crate) fn set_power_saving(saving: bool) {
 pub(crate) fn set_off(keys: &[String]) {
     OFF_KEYS.with(|k| *k.borrow_mut() = keys.to_vec());
     with(|screens| {
+        let mut turned_off = false;
         for (i, s) in screens.iter().enumerate() {
-            set(screens, i, s.reasons.get() & !OFF | off(&s.key));
+            let reason = off(&s.key);
+            turned_off |= reason != 0 && s.reasons.get() & OFF == 0;
+            set(screens, i, s.reasons.get() & !OFF | reason);
+        }
+        if turned_off {
+            crate::render::prune_cat();
         }
     });
 }
@@ -710,6 +729,7 @@ fn set(screens: &[Screen], i: usize, reasons: u16) {
     if s.reasons.replace(reasons) == reasons {
         return;
     }
+    s.enabled.store(reasons & OFF == 0, Relaxed);
     let generation = s.generation.get() + 1;
     s.generation.set(generation);
     // Frames so far: a pause's count must match the next resume's, give or take the frame in flight.

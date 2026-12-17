@@ -26,6 +26,7 @@ impl CatSchedule {
 
     pub(super) fn direct(&mut self, events: &[Event], surface: Surface) {
         let mut pickup = false;
+        let mut lowered = false;
         let mut pet = false;
         let mut drop = None;
         let mut hit = None;
@@ -34,6 +35,7 @@ impl CatSchedule {
             match event {
                 Event::PickedUp => pickup = true,
                 Event::Dropped { x } => drop = Some(x),
+                Event::SupportLowered => lowered = true,
                 Event::Petted => pet = true,
                 Event::SnowAccumulated => self.snow = true,
                 Event::BallNear(b) => near = Some(b),
@@ -71,6 +73,10 @@ impl CatSchedule {
         }
         if let Some(x) = drop {
             self.drop_at(x, surface);
+        }
+        if lowered && self.dock && GROUNDED.contains(&self.state) {
+            self.enter(Land);
+            self.ball = None;
         }
         if hit.is_some() && GROUNDED.contains(&self.state) {
             self.impact = hit;
