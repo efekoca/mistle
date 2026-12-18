@@ -179,7 +179,7 @@ fn dock_height_changes_stay_on_dock_without_teleporting_and_floor_cat_turns_befo
         assert!(on_dock, "must stay on Dock while lowering");
         assert!(y >= prev_y && y <= 102., "prev={prev_y} y={y}");
         prev_y = y;
-        settled |= state == State::Sit;
+        settled |= state == State::Stand;
     }
     assert!(settled);
     assert_eq!(cat.drawing.uniforms.anchor[1], 102.);
@@ -188,7 +188,7 @@ fn dock_height_changes_stay_on_dock_without_teleporting_and_floor_cat_turns_befo
     snow.set_dock(dock(96.));
     for _ in 0..30 {
         let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
-        assert_eq!((f.state, f.on_dock), (State::Sit, true));
+        assert!(f.on_dock && f.state != State::Land);
         assert_eq!(cat.drawing.uniforms.anchor[1], 96.);
     }
 
@@ -276,7 +276,7 @@ fn toggling_reduce_motion_mid_landing_never_steps_backward() {
     let mut cat = Cat::new(17, &snow, CatTiming::default());
     cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
     snow.set_dock(None);
-    for _ in 0..5 {
+    for _ in 0..=(CatTiming::fall_ms(144. - 96.) * 30).div_ceil(1000) {
         cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
     }
     assert_eq!(cat.state, State::Land);

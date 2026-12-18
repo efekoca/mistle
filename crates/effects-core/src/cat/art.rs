@@ -461,3 +461,6 @@ pub fn stand(facing: Facing, reduced: bool, ms: f32, weight: f32, snow: f32) -> 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod motion;

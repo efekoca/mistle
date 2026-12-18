@@ -12,32 +12,37 @@ const W: usize = 240;
 const H: usize = 144;
 const WIDTH: usize = W * 10;
 
-fn moments(state: State) -> [u64; 5] {
+fn moments(timing: &CatTiming, state: State, reduced: bool) -> [u64; 5] {
     use State::*;
+    let mode = reduced as usize;
+    let clip = timing.clip(state);
+    let end = match state {
+        Stand => timing.stand_hold[1],
+        Sleep => timing.beats[Beat::SleepSigh as usize].duration[mode],
+        _ => clip.duration[mode],
+    };
     match state {
-        Sit => [0, 75, 300, 780, 1350],
-        SitFront => [0, 110, 160, 280, 360],
-        Loaf => [0, 180, 334, 680, 880],
-        LieDown => [0, 180, 380, 440, 760],
-        Sleep => [0, 700, 1400, 2300, 3200],
-        WakeUp => [0, 160, 320, 416, 760],
-        Yawn => [0, 580, 920, 1450, 1780],
-        SitToStand | StandToSit => [0, 55, 110, 165, 220],
-        Stand => [0, 500, 1000, 1500, 2000],
-        Stretch => [260, 780, 1150, 1750, 2650],
-        Start | Stop => [0, 62, 125, 188, 250],
-        Walk => [0, 120, 240, 480, 720],
-        Crouch => [0, 224, 420, 700, 980],
-        Bat => [0, 130, 230, 310, 480],
-        Pounce => [0, 110, 260, 420, 720],
-        Hug => [0, 150, 240, 1550, 2340],
-        Shake => [0, 180, 290, 400, 620],
-        Petted => [0, 110, 290, 380, 555],
-        Carried => [0, 79, 80, 220, 340],
-        Dangle => [0, 160, 340, 480, 600],
-        Land => [0, 61, 80, 140, 300],
-        Startled => [0, 40, 140, 340, 920],
-        Turn => [0, 127, 150, 210, 320],
+        Sit => [
+            Beat::SlowBlink,
+            Beat::Blink,
+            Beat::HeadGlance,
+            Beat::TailSwish,
+            Beat::SitSigh,
+        ]
+        .map(|beat| timing.beats[beat as usize].duration[mode] / 2),
+        Turn | Land | Bat | Shake => {
+            let cue = clip.markers[0].0[mode];
+            [0, cue / 2, cue, (cue + end) / 2, end]
+        }
+        Petted => [
+            0,
+            end / 2,
+            end,
+            end + timing.pet_sway / 4,
+            end + timing.pet_sway / 2,
+        ],
+        Walk => [0, end / 8, end / 4, end / 2, 3 * end / 4],
+        _ => [0, end / 4, end / 2, 3 * end / 4, end],
     }
 }
 
@@ -76,11 +81,7 @@ fn all_states_in_both_directions_at_2x() {
                 .chain(turns.map(|(seated, reduced)| (timing.clip(State::Turn), seated, reduced)));
             let mut sheet = vec![0; WIDTH * H * (timing.clips.len() - 1 + turns.len()) * 4];
             for (row, (clip, seated, reduced)) in rows.enumerate() {
-                let times = if reduced {
-                    [0, 185, 220, 305, 440]
-                } else {
-                    moments(clip.state)
-                };
+                let times = moments(&timing, clip.state, reduced);
                 for (col, ms) in times.into_iter().enumerate() {
                     let mut f = if clip.state == State::Turn {
                         turn(facing, seated, reduced, ms as f64)
@@ -203,13 +204,22 @@ fn turns_keep_one_connected_silhouette_at_2x() {
     for from in [Facing::Right, Facing::Left] {
         for seated in [false, true] {
             for reduced in [false, true] {
-                let times = if reduced {
-                    [173, 174, 199, 200, 219, 220, 274, 275, 351, 352]
-                } else {
-                    [118, 119, 135, 136, 149, 150, 191, 192, 239, 240]
-                };
                 let duration = CatTiming::default().clip(State::Turn).duration[reduced as usize];
-                for ms in (0..=duration).step_by(16).chain(times) {
+                let mut times: Vec<_> = (0..=duration).step_by(16).collect();
+                let mut last = Vec::new();
+                for ms in 0..=duration {
+                    let pose = art::sample(&turn(from, seated, reduced, ms as f64), 0.).unwrap();
+                    if ms > 0 && last.iter().copied().ne(pose.parts().iter().map(|p| p.tile)) {
+                        times.extend([ms - 1, ms]);
+                    }
+                    last.clear();
+                    last.extend(pose.parts().iter().map(|p| p.tile));
+                }
+                let swap = art::TURN_SWAP[reduced as usize];
+                times.extend([swap - 1, swap, duration]);
+                times.sort_unstable();
+                times.dedup();
+                for ms in times {
                     let mut f = turn(from, seated, reduced, ms as f64);
                     f.x = 60.;
                     stage.scene.update_cat(

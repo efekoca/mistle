@@ -132,9 +132,13 @@ fn dock_turn_keeps_clearance_and_loss_starts_landing_on_the_next_frame() {
         let mut left = false;
         let mut landed = false;
         let mut top = 0;
-        for i in 0..85 {
-            if i == 70 {
+        let mut drop = None;
+        let touchdown = (CatTiming::fall_ms(144. - dock.y) * 15).div_ceil(1000);
+        for i in 0..300 {
+            if left && drop.is_none() {
+                top = stage.top();
                 stage.snow.set_dock(None);
+                drop = Some(i);
             }
             stage.scene.update_cat(
                 CatCoat::Grey,
@@ -142,26 +146,25 @@ fn dock_turn_keeps_clearance_and_loss_starts_landing_on_the_next_frame() {
                 |cat| {
                     let f = cat.step(&stage.snow, IDLE, &stage.visit, &Plow::default());
                     assert!((80. ..=208.).contains(&f.x));
-                    assert_eq!(f.on_dock, i < 70);
+                    assert_eq!(f.on_dock, drop.is_none());
                     turn |= f.state == State::Turn;
                     left |= f.facing == Facing::Left && f.state == State::Walk;
-                    if i == 70 {
-                        assert_eq!(f.state, State::Land);
-                        assert!(f.local_ms <= 80.);
+                    if drop == Some(i) {
+                        assert_eq!((f.state, f.local_ms), (State::Land, 0.));
                     }
-                    landed |= i > 70 && f.state == State::Sit;
+                    landed |= drop.is_some() && f.state == State::Stand;
                 },
             );
             stage.draw(&[]);
-            if i == 69 {
-                top = stage.top();
-            }
-            if i == 71 {
+            if drop.is_some_and(|start| i == start + touchdown) {
                 assert!(stage.top() > top + 12 * scale);
+            }
+            if landed {
+                break;
             }
         }
         assert!(turn && left && landed);
-        assert!(stage.top() > 96 * scale);
+        assert!(stage.top() >= 96 * scale);
     }
 }
 
@@ -269,7 +272,9 @@ fn landing_blends_snow_height_smoothly_without_an_initial_jump() {
         stage.snow.set_dock(None);
         let mut tops = Vec::new();
         let mut landed = false;
-        for i in 0..25 {
+        let timeout = CatTiming::fall_ms(144. - dock.y)
+            + CatTiming::default().clip(State::Land).duration[reduced as usize];
+        for i in 0..=(timeout * 30).div_ceil(1000) {
             let mut state = State::Sit;
             stage.scene.update_cat(
                 CatCoat::Ginger,
@@ -284,7 +289,7 @@ fn landing_blends_snow_height_smoothly_without_an_initial_jump() {
             );
             stage.draw(&[]);
             tops.push(stage.top());
-            if state == State::Sit {
+            if state == State::Stand {
                 landed = true;
                 break;
             }

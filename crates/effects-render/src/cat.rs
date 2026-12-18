@@ -114,6 +114,7 @@ pub struct Drawing {
     pub uniforms: Uniforms,
     count: usize,
     player: art::Player,
+    carried_paws: [Option<[f32; 2]>; 4],
     contact: play::Contact,
     held: Option<(State, Facing, bool)>,
     parts: [Option<effects_core::objects::CatPart>; 3],
@@ -163,10 +164,17 @@ impl Drawing {
         };
         self.contact = play::Contact::new(&pose, frame.state);
         self.parts = carry::parts(&pose);
-        let rotate = carry::swing(&pose, swing);
+        let rotate = carry::Swing::new(&pose, swing);
         self.count = pose.parts().len();
         for (sprite, &part) in u.sprites.iter_mut().zip(pose.parts()) {
-            *sprite = Sprite::new(rotate(part), art::TEXTURE_TILES, [0.; 2], 1., [0.; 2], 0.);
+            *sprite = Sprite::new(
+                rotate.part(part),
+                art::TEXTURE_TILES,
+                [0.; 2],
+                1.,
+                [0.; 2],
+                0.,
+            );
         }
         if frame.state == State::Shake && !frame.reduced {
             for part in art::puff(frame.facing, frame.local_ms as f32 - art::PUFF as f32, 1.) {
@@ -177,7 +185,11 @@ impl Drawing {
         }
         // Transfer load smoothly as a paw leaves the bed. A curl may hide all paws.
         u.weights = [0.; 4];
+        self.carried_paws.fill(None);
         for (i, [x, y]) in pose.contacts().enumerate() {
+            if u.slot == SLOTS as u32 {
+                self.carried_paws[i] = Some(rotate.point([x, y]));
+            }
             u.paws[i] = x;
             u.weights[i] = (1. + y).clamp(0., 1.);
         }
@@ -230,7 +242,6 @@ impl Passing {
 #[derive(Clone, Copy)]
 struct Landing {
     from: [f32; 2],
-    duration: f32,
     from_slot: u32,
     from_dock: [f32; 2],
     progress: f32,
@@ -352,20 +363,16 @@ impl Cat {
         let prev_slot = self.drawing.uniforms.slot;
         let prev_dock = self.dock_span;
         let clip = *self.schedule.timing().clip(State::Land);
-        let frame = self.schedule.update(now, input, &events[..n]);
-        let mut pose = frame;
+        let distances = [floor, d.map_or(floor, |d| d.y)].map(|y| y - f64::from(from[1]));
+        let frame = self
+            .schedule
+            .update_with_drop(now, input, &events[..n], Some(distances));
         let target_y = d.filter(|_| frame.on_dock).map_or(floor, |d| d.y) as f32;
         let carried = matches!(frame.state, State::Carried | State::Dangle);
         if frame.state == State::Land {
             let contact = clip.markers[0].0[0] as f32;
-            let land = self.landing.get_or_insert_with(|| Landing {
+            let land = self.landing.get_or_insert(Landing {
                 from,
-                duration: if prev_slot == SLOTS as u32 {
-                    let dy = (target_y - from[1]).max(0.);
-                    ((2. * dy / 2400.).sqrt() * 1000.).clamp(80., 280.)
-                } else {
-                    contact
-                },
                 from_slot: prev_slot,
                 from_dock: prev_dock,
                 progress: 0.,
@@ -373,7 +380,7 @@ impl Cat {
                 local_start: frame.local_ms as f32,
                 reduced: frame.reduced,
             });
-            land.advance(&mut pose, contact, clip.duration);
+            land.advance(&frame, contact, clip.duration);
         } else {
             self.landing = None;
         }
@@ -408,7 +415,8 @@ impl Cat {
         } else {
             0.
         };
-        self.drawing.update_with(&pose, anchor, self.landing, swing);
+        self.drawing
+            .update_with(&frame, anchor, self.landing, swing);
         frame
     }
 }

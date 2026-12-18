@@ -45,7 +45,7 @@ fn transitions_match_every_from_list_and_reach_all_states() {
         (Start, &[Walk]), (Walk, &[Stop]), (Stop, &[Stand]), (StandToSit, &[Sit]),
         (Turn, &[Sit, Stand, Crouch]), (Crouch, &[Sit, Bat, Pounce]), (Bat, &[Sit]),
         (Pounce, &[Hug, Sit]), (Hug, &[Sit]), (Shake, &[Sit]), (Petted, &[Loaf, Sit]),
-        (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Sit]), (Startled, &[Shake, Sit]),
+        (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
     ];
     assert_eq!(GROUNDED.len(), 20);
     let mut seen = vec![Sit];
@@ -133,19 +133,46 @@ fn overlapping_beats_defer_from_end_and_resample_only_after_playing() {
     assert_eq!(c.update(5900, IDLE, &[]).next_change_ms, Some(10150));
 }
 
-const WAKE: Ms = 45000 + 880 + 60000 + 760 + 180000;
-const WALK: Ms = WAKE + 760 + 2100 + 220 + 3200 + 250;
-
-fn stroll(x: f64, input: Input) -> CatSchedule {
-    let t = CatTiming {
-        sit_to_loaf: [45000; 2],
-        loaf_to_lie_down: [60000; 2],
-        sleep_to_wake: [180000; 2],
+fn stroll_timing() -> CatTiming {
+    let mut t = CatTiming {
         rise_percent: 100,
         stroll_percent: 100,
-        walk_stroll: [3000; 2],
         ..CatTiming::default()
     };
+    for range in [
+        &mut t.sit_to_loaf,
+        &mut t.loaf_to_lie_down,
+        &mut t.sleep_to_wake,
+        &mut t.walk_stroll,
+        &mut t.stand_hold,
+        &mut t.after_stop,
+    ] {
+        range[1] = range[0];
+    }
+    t
+}
+
+fn wake_at(mode: usize) -> Ms {
+    let t = stroll_timing();
+    t.sit_to_loaf[0]
+        + t.clip(Loaf).duration[mode]
+        + t.loaf_to_lie_down[0]
+        + t.clip(LieDown).duration[mode]
+        + t.sleep_to_wake[0]
+}
+
+fn walk_at() -> Ms {
+    let t = stroll_timing();
+    wake_at(0)
+        + [WakeUp, Yawn, SitToStand, Stretch, Start]
+            .map(|s| t.clip(s).duration[0])
+            .iter()
+            .sum::<Ms>()
+        + 2 * t.stand_hold[0]
+}
+
+fn stroll(x: f64, input: Input) -> CatSchedule {
+    let t = stroll_timing();
     let mut c = CatSchedule::new(17, x, t);
     c.update(0, input, &[]);
     c
@@ -154,27 +181,8 @@ fn stroll(x: f64, input: Input) -> CatSchedule {
 #[test]
 fn idle_wakes_through_the_reverse_bridge_and_walks_whole_cycles() {
     let mut c = stroll(500., IDLE);
-    for (t, state) in [
-        (WAKE - 1, Sleep),
-        (WAKE, WakeUp),
-        (WAKE + 760, Yawn),
-        (WAKE + 2860, SitToStand),
-        (WAKE + 3080, Stretch),
-        (WALK - 250, Start),
-        (WALK, Walk),
-        (WALK + 3840, Stop),
-        (WALK + 4090, StandToSit),
-        (WALK + 4310, Sit),
-    ] {
-        let f = c.update(t, IDLE, &[]);
-        assert_eq!(f.state, state);
-        if state != Sleep {
-            assert_eq!(f.local_ms, 0.);
-        }
-        if state == Yawn {
-            assert_eq!(f.events[0].at_ms, WAKE + 320);
-        }
-    }
+    assert_eq!(c.update(wake_at(0) - 1, IDLE, &[]).state, Sleep);
+    check_stroll(&mut c, IDLE);
     assert_eq!(c.travel, 128.);
 }
 
@@ -187,23 +195,36 @@ fn work_and_lane_yields_stop_on_the_first_phase_zero_even_if_the_trigger_clears(
         (WORK, Some(Event::BallNear(ball(600.)))),
     ] {
         let mut c = stroll(500., IDLE);
-        let f = c.update(WALK + 120, input, event.as_slice());
+        let f = c.update(walk_at() + art::WALK[0] / 8, input, event.as_slice());
         assert_eq!((f.state, f.travel), (Walk, 4.));
-        assert_eq!(c.update(WALK + 959, IDLE, &[]).state, Walk);
-        let f = c.update(WALK + 960, IDLE, &[]);
+        assert_eq!(
+            c.update(walk_at() + art::WALK[0] - 1, IDLE, &[]).state,
+            Walk
+        );
+        let f = c.update(walk_at() + art::WALK[0], IDLE, &[]);
         assert_eq!((f.state, f.local_ms, f.travel), (Stop, 0., 32.));
     }
     let mut c = stroll(500., IDLE);
-    assert_eq!(c.update(WALK + 960, WORK, &[]).state, Stop);
+    assert_eq!(c.update(walk_at() + art::WALK[0], WORK, &[]).state, Stop);
 }
 
 #[test]
 fn reduced_motion_preserves_walk_and_beat_phase() {
     let mut c = stroll(500., IDLE);
-    let f = c.update(WALK + 480, REDUCED, &[]);
-    assert_eq!((f.state, f.local_ms, f.travel), (Walk, 720., 16.));
-    assert_eq!(f.next_change_ms, Some(WALK + 1200));
-    let f = c.update(WALK + 1200, REDUCED, &[]);
+    let f = c.update(walk_at() + art::WALK[0] / 2, REDUCED, &[]);
+    assert_eq!(
+        (f.state, f.local_ms, f.travel),
+        (Walk, (art::WALK[1] / 2) as f64, 16.)
+    );
+    assert_eq!(
+        f.next_change_ms,
+        Some(walk_at() + art::WALK[0] / 2 + art::WALK[1] / 2)
+    );
+    let f = c.update(
+        walk_at() + art::WALK[0] / 2 + art::WALK[1] / 2,
+        REDUCED,
+        &[],
+    );
     assert_eq!((f.local_ms, f.travel), (0., 32.));
     let mut c = cat();
     c.timing.beats[Beat::Blink as usize].interval = [5000; 2];
@@ -240,11 +261,16 @@ fn retiming_never_repeats_or_loses_a_crossed_marker() {
 #[test]
 fn returning_at_a_bridge_never_starts_a_new_big_motion() {
     for (time, state) in [
-        (WAKE, Sleep),
-        (WAKE + 760, Sit),
-        (WAKE + 2860, Sit),
-        (WALK - 250, StandToSit),
-        (WALK, Stop),
+        (wake_at(0), Sleep),
+        (wake_at(0) + stroll_timing().clip(WakeUp).duration[0], Sit),
+        (
+            wake_at(0)
+                + stroll_timing().clip(WakeUp).duration[0]
+                + stroll_timing().clip(Yawn).duration[0],
+            Sit,
+        ),
+        (walk_at() - art::START[0], StandToSit),
+        (walk_at(), Stop),
     ] {
         let mut c = stroll(500., IDLE);
         assert_eq!(c.update(time, WORK, &[]).state, state);
@@ -264,28 +290,39 @@ fn edge_turn_requires_swept_room_and_must_not_extend_the_stroll_forever() {
         }
         input.surface.turn_margin = 49.;
         let mut c = stroll(480., input);
-        let f = c.update(WALK + 960, input, &[]);
+        let f = c.update(walk_at() + art::WALK[0], input, &[]);
         assert_eq!((f.state, f.x, f.on_dock), (Stop, 512., dock));
-        let f = c.update(WALK + 1210, input, &[]);
+        let t = stroll_timing();
+        let turn = walk_at() + art::WALK[0] + art::STOP[0] + t.after_stop[0];
+        let swap = turn + art::TURN_SWAP[0];
+        let f = c.update(turn, input, &[]);
         assert_eq!((f.state, f.facing), (StandToSit, Facing::Right));
-        assert_eq!(c.update(WALK + 1430, input, &[]).state, Sit);
+        assert_eq!(
+            c.update(turn + t.clip(StandToSit).duration[0], input, &[])
+                .state,
+            Sit
+        );
 
         input.surface.turn_margin = 48.;
         let mut c = stroll(480., input);
-        assert_eq!(c.update(WALK + 1210, input, &[]).state, Turn);
-        let f = c.update(WALK + 1360, input, &[]);
+        assert_eq!(c.update(turn, input, &[]).state, Turn);
+        let f = c.update(swap, input, &[]);
         assert_eq!(f.facing, Facing::Left);
         assert_eq!(f.events.last().unwrap().cue, Cue::SwapFacing);
         let f = c.update(
-            WALK + 1360,
+            swap,
             Input {
                 reduced: true,
                 ..input
             },
             &[],
         );
-        assert_eq!(f.local_ms, 150. * 440. / 320.);
-        let f = c.update(WALK + 8500, input, &[]);
+        let duration = t.clip(Turn).duration;
+        assert_eq!(
+            f.local_ms,
+            art::TURN_SWAP[0] as f64 * duration[1] as f64 / duration[0] as f64
+        );
+        let f = c.update(walk_at() + 8500, input, &[]);
         assert_eq!((f.state, f.facing), (Sit, Facing::Left));
         assert!(f.events.is_empty());
     }
@@ -308,24 +345,21 @@ fn direct_events_preempt_autonomy_and_early_release_lands_once() {
     assert_eq!(f.state, Carried);
     let f = c.update(45020, WORK, &[Event::Dropped { x: 300. }]);
     assert_eq!((f.state, f.x), (Land, 300.));
-    let f = c.update(45520, WORK, &[]);
-    assert_eq!(
-        f.events,
-        [
-            OneShot {
-                at_ms: 45100,
-                cue: Cue::LandFore,
-                ball: None
-            },
-            OneShot {
-                at_ms: 45160,
-                cue: Cue::LandHind,
-                ball: None
-            },
-        ]
-    );
-    assert_eq!(f.state, Sit);
-    assert!(c.update(45520, WORK, &[]).events.is_empty());
+    let clip = *c.timing.clip(Land);
+    let end = 45020 + clip.duration[0];
+    let f = c.update(end, WORK, &[]);
+    let expected: Vec<_> = clip
+        .markers
+        .iter()
+        .map(|m| OneShot {
+            at_ms: 45020 + m.0[0],
+            cue: m.1,
+            ball: None,
+        })
+        .collect();
+    assert_eq!(f.events, expected);
+    assert_eq!(f.state, Stand);
+    assert!(c.update(end, WORK, &[]).events.is_empty());
 }
 
 #[test]
@@ -337,7 +371,11 @@ fn loss_of_dock_begins_landing_at_notification_and_narrow_dock_falls_back() {
     input.surface.dock = Some([453., 548.]);
     let f = c.update(50, input, &[]);
     assert_eq!((f.state, f.on_dock), (Land, false));
-    assert_eq!(c.update(670, input, &[]).state, Sit);
+    assert_eq!(
+        c.update(50 + c.timing.clip(Land).duration[1], input, &[])
+            .state,
+        Stand
+    );
     assert!(!cat().update(0, input, &[]).on_dock);
 }
 
@@ -355,18 +393,23 @@ fn lane_events_watch_once_and_never_wake_a_sleeping_cat() {
     assert_eq!(c.update(722, IDLE, &[]).state, Sit);
     let mut c = stroll(500., IDLE);
     c.update(
-        WAKE - 10000,
+        wake_at(0) - 10000,
         IDLE,
         &[Event::HesperStart, Event::BallNear(ball(550.))],
     );
-    assert_eq!(c.update(WAKE, IDLE, &[]).state, Sleep);
+    assert_eq!(c.update(wake_at(0), IDLE, &[]).state, Sleep);
     assert_eq!(
-        c.update(WAKE, IDLE, &[Event::HesperEnd, Event::PlowPassing(true)])
-            .state,
+        c.update(
+            wake_at(0),
+            IDLE,
+            &[Event::HesperEnd, Event::PlowPassing(true)]
+        )
+        .state,
         Sleep
     );
     assert_eq!(
-        c.update(WAKE, IDLE, &[Event::PlowPassing(false)]).state,
+        c.update(wake_at(0), IDLE, &[Event::PlowPassing(false)])
+            .state,
         WakeUp
     );
 }
@@ -374,7 +417,7 @@ fn lane_events_watch_once_and_never_wake_a_sleeping_cat() {
 #[test]
 fn sleeping_pet_sighs_but_a_fast_impact_startles_once_until_separation() {
     let mut c = stroll(500., WORK);
-    let asleep = WAKE - 180000;
+    let asleep = wake_at(0) - 180000;
     let f = c.update(asleep, WORK, &[Event::Petted]);
     assert_eq!((f.state, f.beat), (Sleep, Some((Beat::SleepSigh, 0.))));
     let hit = Event::BallContact { id: 2, speed: 240. };
@@ -468,16 +511,18 @@ fn only_a_confirmed_catch_attaches_and_both_release_paths_are_one_shot() {
 #[test]
 fn quiet_snow_clearing_never_emits_a_puff() {
     let mut c = cat();
+    let clear = c.timing.snow_clear;
     let f = c.update(0, REDUCED, &[Event::SnowAccumulated]);
     assert_eq!(
         (f.state, f.stage, f.next_change_ms),
-        (Sit, Stage::ClearSnow, Some(600))
+        (Sit, Stage::ClearSnow, Some(clear))
     );
-    assert!(c.update(600, REDUCED, &[]).events.is_empty());
-    c.update(900, IDLE, &[Event::SnowAccumulated]);
-    let f = c.update(1080, IDLE, &[]);
+    assert!(c.update(clear, REDUCED, &[]).events.is_empty());
+    let shake = clear + 1;
+    c.update(shake, IDLE, &[Event::SnowAccumulated]);
+    let f = c.update(shake + art::PUFF, IDLE, &[]);
     assert_eq!(f.events[0].cue, Cue::SnowPuff);
-    let f = c.update(1090, REDUCED, &[]);
+    let f = c.update(shake + 1 + art::PUFF, REDUCED, &[]);
     assert_eq!(f.stage, Stage::ClearSnow);
     assert!(c.update(2000, IDLE, &[]).events.is_empty());
 }
@@ -542,26 +587,40 @@ fn reduced_motion_routes_an_active_hug_to_a_gentle_follow_through() {
 #[test]
 fn reduced_rest_cycle_uses_the_longer_bridges_and_omits_dream_twitches() {
     let mut c = stroll(500., REDUCED);
-    let wake = 45000 + 1200 + 60000 + 1050 + 180000;
+    let wake = wake_at(1);
     let mut t = 0;
     while t < wake {
         let f = c.update(t, REDUCED, &[]);
         assert!(!matches!(f.beat, Some((Beat::DreamTwitch, _))));
         t = f.next_change_ms.unwrap();
     }
-    for (offset, state) in [
-        (0, WakeUp),
-        (1050, Yawn),
-        (3650, SitToStand),
-        (3980, Stretch),
-        (6080, Start),
-        (6455, Walk),
-        (10775, Stop),
-        (11150, StandToSit),
-        (11480, Sit),
+    check_stroll(&mut c, REDUCED);
+}
+
+fn check_stroll(c: &mut CatSchedule, input: Input) {
+    let mode = input.reduced as usize;
+    let timing = stroll_timing();
+    let mut at = wake_at(mode);
+    let cycle = timing.clip(Walk).duration[mode];
+    let mut previous = Sleep;
+    for state in [
+        WakeUp, Yawn, SitToStand, Stand, Stretch, Stand, Start, Walk, Stop, Stand, StandToSit, Sit,
     ] {
-        let f = c.update(wake + offset, REDUCED, &[]);
-        assert_eq!((f.state, f.local_ms), (state, 0.));
+        let f = c.update(at, input, &[]);
+        assert_eq!((f.state, f.local_ms), (state, 0.), "{at}");
+        if state == Yawn {
+            assert_eq!(
+                f.events[0].at_ms,
+                wake_at(mode) + timing.clip(WakeUp).markers[0].0[mode]
+            );
+        }
+        at += match state {
+            Walk => timing.walk_stroll[0].div_ceil(cycle) * cycle,
+            Stand if previous == Stop => timing.after_stop[0],
+            Stand => timing.stand_hold[0],
+            _ => timing.clip(state).duration[mode],
+        };
+        previous = state;
     }
 }
 
@@ -569,12 +628,17 @@ fn reduced_rest_cycle_uses_the_longer_bridges_and_omits_dream_twitches() {
 fn a_pause_cancels_a_drag_and_does_not_lose_lane_changes() {
     let mut c = cat();
     c.update(0, IDLE, &[Event::PickedUp]);
-    assert_eq!(c.update(340, IDLE, &[]).state, Dangle);
-    c.update(341, IDLE, &[Event::Pause, Event::HesperStart]);
+    let lift = c.timing.clip(Carried).duration[0];
+    assert_eq!(c.update(lift, IDLE, &[]).state, Dangle);
+    c.update(lift + 1, IDLE, &[Event::Pause, Event::HesperStart]);
     c.update(2000, IDLE, &[Event::HesperEnd]);
     let f = c.update(3000, IDLE, &[Event::Resume]);
     assert_eq!((f.state, f.local_ms), (Land, 0.));
-    assert_eq!(c.update(3500, IDLE, &[]).state, Sit);
+    assert_eq!(
+        c.update(3000 + c.timing.clip(Land).duration[0], IDLE, &[])
+            .state,
+        Stand
+    );
 }
 
 #[test]
@@ -588,12 +652,17 @@ fn a_ball_behind_the_cat_requires_room_to_turn_and_a_valid_target() {
         c.update(1, WORK, &[Event::BallNear(ball(900.))]).state,
         Turn
     );
-    assert_eq!(c.update(321, WORK, &[]).state, Crouch);
+    let turn = 1 + c.timing.clip(Turn).duration[0];
+    assert_eq!(c.update(turn, WORK, &[]).state, Crouch);
     assert_eq!(
-        c.update(401, WORK, &[Event::BallGone(7)]).stage,
+        c.update(turn + 1, WORK, &[Event::BallGone(7)]).stage,
         Stage::Exit
     );
-    assert_eq!(c.update(821, WORK, &[]).state, Sit);
+    assert_eq!(
+        c.update(turn + 1 + c.timing.clip(Crouch).exit[0], WORK, &[])
+            .state,
+        Sit
+    );
 }
 
 #[test]
@@ -642,7 +711,7 @@ fn floor_cat_turns_at_the_dock_edge_and_sits_on_a_narrow_segment() {
     let mut c = stroll(320., input);
     let mut turned = false;
     let mut walked_left = false;
-    for t in (WALK..=WALK + 5000).step_by(50) {
+    for t in (walk_at()..=walk_at() + 5000).step_by(50) {
         let f = c.update(t, input, &[]);
         assert!(!f.on_dock, "floor cat must never jump onto the Dock");
         assert!(
@@ -658,7 +727,7 @@ fn floor_cat_turns_at_the_dock_edge_and_sits_on_a_narrow_segment() {
     // A right-side floor segment also stops at the Dock's right edge.
     let mut c = stroll(880., input);
     let mut turned_right = false;
-    for t in (WALK..=WALK + 5000).step_by(50) {
+    for t in (walk_at()..=walk_at() + 5000).step_by(50) {
         let f = c.update(t, input, &[]);
         assert!(!f.on_dock);
         assert!((848. ..=952.).contains(&f.x), "x={}", f.x);
@@ -669,7 +738,7 @@ fn floor_cat_turns_at_the_dock_edge_and_sits_on_a_narrow_segment() {
     // Too narrow a floor segment between screen edge and Dock: sit instead of walking.
     input.surface.dock = Some([90., 800.]);
     let mut c = stroll(48., input);
-    for t in (WALK - 250..=WALK + 2000).step_by(50) {
+    for t in (walk_at() - art::START[0]..=walk_at() + 2000).step_by(50) {
         let f = c.update(t, input, &[]);
         assert!(!f.on_dock);
         assert_ne!(f.state, Walk);
@@ -689,8 +758,8 @@ fn overhead_dock_rescues_floor_cat_once_and_support_lowered_lands_on_dock() {
 
     let f = c.update(200, with_dock, &[Event::SupportLowered]);
     assert_eq!((f.state, f.on_dock, f.local_ms), (Land, true, 0.));
-    let f = c.update(700, with_dock, &[]);
-    assert_eq!((f.state, f.on_dock), (Sit, true));
+    let f = c.update(200 + c.timing.clip(Land).duration[0], with_dock, &[]);
+    assert_eq!((f.state, f.on_dock), (Stand, true));
 }
 
 #[test]
@@ -749,12 +818,10 @@ fn cancelled_wiggle_plays_its_exit_and_does_not_jump() {
 #[test]
 fn a_turn_swaps_once_and_keeps_its_posture_when_the_target_leaves() {
     for input in [IDLE, REDUCED] {
-        let (swap, end) = if input.reduced {
-            (220, 440)
-        } else {
-            (150, 320)
-        };
-        for (rest, next) in [(Sit, Sit), (Stand, Start)] {
+        let mode = input.reduced as usize;
+        let swap = art::TURN_SWAP[mode];
+        let end = CatTiming::default().clip(Turn).duration[mode];
+        for rest in [Sit, Stand] {
             for facing in [Facing::Right, Facing::Left] {
                 let mut c = cat();
                 c.update(0, input, &[]);
@@ -779,10 +846,16 @@ fn a_turn_swaps_once_and_keeps_its_posture_when_the_target_leaves() {
                 let f = c.update(end, input, &[]);
                 assert_eq!(
                     (f.state, f.facing, f.seated_turn),
-                    (next, facing.reverse(), false)
+                    (rest, facing.reverse(), false)
                 );
                 assert!(f.events.is_empty());
+                if rest == Stand {
+                    let start = f.next_change_ms.unwrap();
+                    assert_eq!(c.update(start, input, &[]).state, Start);
+                }
             }
         }
     }
 }
+
+mod motion;

@@ -104,6 +104,10 @@ impl Bed {
         }
     }
 
+    pub(super) fn snow_top(&self, p: &Params, slot: usize, x: f32) -> f32 {
+        self.row(slot, p.surface[slot], p).snow_top(x)
+    }
+
     pub(super) fn crests(&self, p: &Params, x0: f64, width: f64) -> [f64; SNOW_BINS] {
         let mut tops = [f64::INFINITY; SNOW_BINS];
         let step = width / SNOW_BINS as f64;

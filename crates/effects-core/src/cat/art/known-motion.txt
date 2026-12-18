@@ -1,0 +1,1939 @@
+Left normal Bat Clip bell deg 6=30.377 13=30.377
+Left normal Bat Clip body float 2=0.757
+Left normal Bat Clip ear-far pt 6=4.697
+Left normal Bat Clip fore-far-paw pt 6=5.618
+Left normal Bat Clip fore-far-paw slip 6=5.300 7=5.237 8=4.625 9=4.582 10=4.530 11=4.291 12=3.484
+Left normal Bat Clip fore-far-upper pt 6=8.683 13=7.852
+Left normal Bat Clip fore-near-fore deg 5=58.062 6=145.869 13=128.809 14=58.555
+Left normal Bat Clip fore-near-paw deg 5=67.635 6=77.710 13=77.710
+Left normal Bat Clip fore-near-paw pt 6=12.485 13=10.990
+Left normal Carried Clip bell pt 3=4.953
+Left normal Carried Clip ear-far pt 3=20.914
+Left normal Carried Clip ear-near pt 3=16.157
+Left normal Carried Clip face pt 3=7.329
+Left normal Carried Clip fore-far-paw deg 3=40.239
+Left normal Carried Clip fore-far-paw pt 3=20.581
+Left normal Carried Clip fore-far-upper pt 3=19.664
+Left normal Carried Clip fore-near-paw deg 3=62.761
+Left normal Carried Clip fore-near-paw pt 3=13.238
+Left normal Carried Clip fore-near-upper deg 3=45.761
+Left normal Carried Clip fore-near-upper pt 3=14.844
+Left normal Carried Clip hind-near-paw pt 3=26.381
+Left normal Carried Clip hind-near-thigh pt 3=25.243
+Left normal Carried Clip hips pt 3=8.620
+Left normal Carried Clip snow pt 3=4.483
+Left normal Carried Clip snow-back pt 3=24.991
+Left normal Carried Clip tail-1 pt 3=42.210
+Left normal Carried Clip tail-2 pt 3=57.072
+Left normal Carried Clip tail-3 deg 3=26.726
+Left normal Carried Clip tail-3 pt 2=4.844 3=69.708 4=4.335
+Left normal Crouch Clip bell deg 7=54.330
+Left normal Crouch Clip bell pt 7=4.705
+Left normal Crouch Clip body float 1=0.805 2=0.976 3=0.999 4=1.010 5=1.096
+Left normal Crouch Clip chest deg 7=35.045
+Left normal Crouch Clip chest pt 7=8.849
+Left normal Crouch Clip collar deg 7=63.330
+Left normal Crouch Clip collar pt 7=8.745
+Left normal Crouch Clip ear-far pt 6=5.917 7=8.724
+Left normal Crouch Clip ear-near pt 6=4.430 7=7.265
+Left normal Crouch Clip face pt 6=4.721 7=7.723
+Left normal Crouch Clip fore-far-paw pt 7=10.451 8=5.802
+Left normal Crouch Clip fore-far-upper deg 7=151.583
+Left normal Crouch Clip fore-near-fore burial 9=0.865
+Left normal Crouch Clip fore-near-fore deg 7=161.783
+Left normal Crouch Clip fore-near-fore pt 7=5.854
+Left normal Crouch Clip fore-near-paw pt 7=9.043
+Left normal Crouch Clip fore-near-paw slip 17=0.834 23=0.793 24=1.212 25=1.431 26=1.455 27=1.503 28=1.634 29=1.920 30=2.067
+Left normal Crouch Clip fore-near-upper deg 7=93.287
+Left normal Crouch Clip fore-near-upper pt 7=9.702
+Left normal Crouch Clip head pt 6=4.638 7=7.626
+Left normal Crouch Clip hind-near-paw pt 7=9.230
+Left normal Crouch Clip hind-near-paw slip 8=1.097 9=1.291 10=1.188 11=1.357 12=1.383 13=1.344 14=0.933 20=0.970 21=1.182 22=0.890 25=1.013 26=1.036 27=1.067 28=1.150 29=1.332 30=1.425
+Left normal Crouch Clip hind-near-shin pt 7=10.944
+Left normal Crouch Clip hind-near-thigh pt 7=11.988
+Left normal Crouch Clip hips pt 7=5.893
+Left normal Crouch Clip snow pt 6=5.344 7=8.119
+Left normal Crouch Clip snow-back pt 7=9.370
+Left normal Crouch Clip tail-1 deg 7=40.433
+Left normal Crouch Clip tail-1 pt 7=11.110
+Left normal Crouch Clip tail-2 pt 7=8.997
+Left normal Crouch Clip tail-3 deg 7=78.720
+Left normal Crouch Clip tail-3 pt 7=8.802
+Left normal Crouch Exit bell deg 6=54.330
+Left normal Crouch Exit bell pt 6=4.705
+Left normal Crouch Exit chest deg 6=35.045
+Left normal Crouch Exit chest pt 6=8.849
+Left normal Crouch Exit collar deg 6=63.330
+Left normal Crouch Exit collar pt 6=8.745
+Left normal Crouch Exit fore-far-paw pt 6=10.451
+Left normal Crouch Exit fore-far-paw slip 8=1.799 9=3.610 10=5.566
+Left normal Crouch Exit fore-far-upper deg 6=151.583
+Left normal Crouch Exit fore-near-fore deg 6=148.689
+Left normal Crouch Exit fore-near-fore pt 6=5.365
+Left normal Crouch Exit fore-near-paw deg 6=26.575
+Left normal Crouch Exit fore-near-paw pt 6=4.726
+Left normal Crouch Exit fore-near-paw slip 12=1.430 13=1.676
+Left normal Crouch Exit fore-near-upper deg 6=89.342
+Left normal Crouch Exit fore-near-upper pt 6=9.702
+Left normal Crouch Exit hind-near-paw pt 6=9.230
+Left normal Crouch Exit hind-near-paw slip 5=1.233
+Left normal Crouch Exit hind-near-shin pt 6=10.944
+Left normal Crouch Exit hind-near-thigh pt 6=11.988
+Left normal Crouch Exit hips pt 6=5.893
+Left normal Crouch Exit snow-back pt 6=9.370
+Left normal Crouch Exit tail-1 deg 6=40.433
+Left normal Crouch Exit tail-1 pt 6=11.110
+Left normal Crouch Exit tail-2 pt 6=8.537
+Left normal Crouch Exit tail-3 deg 6=78.720
+Left normal Crouch Exit tail-3 pt 6=7.271
+Left normal Dangle Clip tail-2 pt 1=5.248
+Left normal Dangle Clip tail-3 deg 1=35.932 8=26.099
+Left normal Dangle Clip tail-3 pt 1=8.534 7=4.974 8=6.093 9=5.147
+Left normal Hug Clip bell deg 8=63.670
+Left normal Hug Clip bell pt 71=6.607
+Left normal Hug Clip body float 7=0.794 70=0.908
+Left normal Hug Clip chest pt 8=14.552 71=23.459
+Left normal Hug Clip collar deg 8=57.749
+Left normal Hug Clip collar pt 8=9.241 70=4.890 71=6.916
+Left normal Hug Clip ear-far pt 7=4.403 8=17.350 70=5.107 71=17.453 72=6.521
+Left normal Hug Clip ear-near pt 7=6.438 8=17.708 70=5.036 71=22.119 72=5.610
+Left normal Hug Clip face pt 70=5.129 72=4.776
+Left normal Hug Clip fore-far-fore deg 72=27.153
+Left normal Hug Clip fore-far-paw deg 8=30.272 71=59.000 72=27.153
+Left normal Hug Clip fore-far-paw pt 8=35.888 71=29.943
+Left normal Hug Clip fore-far-paw slip 73=1.572
+Left normal Hug Clip fore-far-upper deg 8=146.272 71=40.000
+Left normal Hug Clip fore-far-upper pt 8=20.728 71=21.607
+Left normal Hug Clip fore-near-fore deg 7=75.815 72=28.446
+Left normal Hug Clip fore-near-fore pt 7=7.274
+Left normal Hug Clip fore-near-paw deg 7=60.299 8=154.272 71=56.000 72=28.446
+Left normal Hug Clip fore-near-paw pt 6=4.671 7=14.315 8=7.559 71=12.919
+Left normal Hug Clip fore-near-paw slip 73=1.993 74=2.892 75=3.268 76=3.408 77=3.448 78=3.453
+Left normal Hug Clip fore-near-upper deg 7=27.328 8=164.272 71=43.000
+Left normal Hug Clip fore-near-upper pt 71=4.816
+Left normal Hug Clip head pt 70=5.125 71=6.957 72=4.809
+Left normal Hug Clip hind-far-paw pt 70=4.782
+Left normal Hug Clip hind-near-paw deg 8=50.695
+Left normal Hug Clip hind-near-paw pt 8=15.324 71=25.315
+Left normal Hug Clip hind-near-paw slip 72=1.669
+Left normal Hug Clip hind-near-thigh deg 71=25.313
+Left normal Hug Clip hind-near-thigh pt 8=8.136 71=21.373
+Left normal Hug Clip hips pt 8=8.298 71=12.460
+Left normal Hug Clip neck pt 70=4.787 71=6.853
+Left normal Hug Clip snow pt 7=5.189 72=6.176
+Left normal Hug Clip tail-1 deg 8=29.115
+Left normal Hug Clip tail-1 pt 8=10.400 71=5.813
+Left normal Land Clip bell pt 2=9.249
+Left normal Land Clip body missing-paws 3=1.000 4=1.000 5=1.000 6=1.000 7=1.000 8=1.000 9=1.000 10=1.000 11=1.000 12=1.000 13=1.000 14=1.000 15=1.000
+Left normal Land Clip chest pt 2=7.290
+Left normal Land Clip collar pt 2=6.771
+Left normal Land Clip ear-far pt 2=26.845
+Left normal Land Clip ear-near pt 2=13.351
+Left normal Land Clip face pt 2=12.902
+Left normal Land Clip fore-far-paw deg 2=34.141
+Left normal Land Clip fore-far-paw pt 2=25.409
+Left normal Land Clip fore-far-paw sole-gap 3=0.789 4=0.929 5=1.104 6=1.604 7=1.801 8=1.743 9=1.678 10=1.272 11=1.090 12=1.026 13=1.006 14=1.001 15=1.000
+Left normal Land Clip fore-far-upper pt 2=23.833
+Left normal Land Clip fore-near-paw deg 2=25.960
+Left normal Land Clip fore-near-paw pt 2=18.764
+Left normal Land Clip fore-near-paw slip 6=1.330 7=1.699 8=1.595 9=1.475 10=1.265 11=1.171 12=1.138 13=1.127 14=1.125 15=1.124
+Left normal Land Clip fore-near-paw sole-gap 3=0.826 4=1.016
+Left normal Land Clip fore-near-upper pt 2=19.289
+Left normal Land Clip head pt 2=9.663
+Left normal Land Clip hind-near-paw deg 2=35.303
+Left normal Land Clip hind-near-paw pt 2=26.990
+Left normal Land Clip hind-near-paw sole-gap 3=0.753 5=1.044 6=1.391 7=1.507 8=1.473 9=1.435 10=1.174 11=1.057 12=1.017 13=1.004 14=1.000 15=1.000
+Left normal Land Clip hind-near-thigh pt 2=27.473
+Left normal Land Clip hips pt 2=11.756
+Left normal Land Clip neck pt 2=6.292
+Left normal Land Clip snow pt 2=11.407
+Left normal Land Clip snow-back pt 2=28.114
+Left normal Land Clip tail-1 pt 2=45.309
+Left normal Land Clip tail-2 deg 3=28.962
+Left normal Land Clip tail-2 pt 2=59.629 3=4.931
+Left normal Land Clip tail-3 deg 3=28.962
+Left normal Land Clip tail-3 pt 2=68.979 3=8.437
+Left normal Land->Stand Join bell pt 15=10.050
+Left normal Land->Stand Join chest pt 15=6.519
+Left normal Land->Stand Join chest tile 15=138.000
+Left normal Land->Stand Join collar deg 15=9.000
+Left normal Land->Stand Join collar pt 15=7.762
+Left normal Land->Stand Join collar tile 15=142.000
+Left normal Land->Stand Join ear-far pt 15=12.093
+Left normal Land->Stand Join ear-near pt 15=17.029
+Left normal Land->Stand Join face pt 15=16.621
+Left normal Land->Stand Join face tile 15=125.000
+Left normal Land->Stand Join fore-far-fore deg 15=14.484
+Left normal Land->Stand Join fore-far-fore pt 15=10.504
+Left normal Land->Stand Join fore-far-fore tile 15=9.000
+Left normal Land->Stand Join fore-far-paw pt 15=9.897
+Left normal Land->Stand Join fore-far-shoulder visibility 15=1.000
+Left normal Land->Stand Join fore-far-upper deg 15=9.013
+Left normal Land->Stand Join fore-far-upper pt 15=7.060
+Left normal Land->Stand Join fore-far-upper tile 15=8.000
+Left normal Land->Stand Join fore-near-fore deg 15=16.037
+Left normal Land->Stand Join fore-near-fore pt 15=10.361
+Left normal Land->Stand Join fore-near-fore tile 15=19.000
+Left normal Land->Stand Join fore-near-paw pt 15=12.402
+Left normal Land->Stand Join fore-near-shoulder visibility 15=1.000
+Left normal Land->Stand Join fore-near-upper deg 15=0.767
+Left normal Land->Stand Join fore-near-upper pt 15=8.859
+Left normal Land->Stand Join fore-near-upper tile 15=18.000
+Left normal Land->Stand Join haunch visibility 15=1.000
+Left normal Land->Stand Join head pt 15=14.534
+Left normal Land->Stand Join head tile 15=124.000
+Left normal Land->Stand Join hind-far-hip visibility 15=1.000
+Left normal Land->Stand Join hind-far-paw visibility 15=1.000
+Left normal Land->Stand Join hind-far-shin visibility 15=1.000
+Left normal Land->Stand Join hind-far-thigh visibility 15=1.000
+Left normal Land->Stand Join hind-near-hip visibility 15=1.000
+Left normal Land->Stand Join hind-near-paw pt 15=7.052
+Left normal Land->Stand Join hind-near-shin deg 15=27.959
+Left normal Land->Stand Join hind-near-shin pt 15=9.032
+Left normal Land->Stand Join hind-near-shin tile 15=17.000
+Left normal Land->Stand Join hind-near-thigh deg 15=8.624
+Left normal Land->Stand Join hind-near-thigh pt 15=8.923
+Left normal Land->Stand Join hind-near-thigh tile 15=140.000
+Left normal Land->Stand Join hips pt 15=14.773
+Left normal Land->Stand Join hips tile 15=137.000
+Left normal Land->Stand Join neck deg 15=10.000
+Left normal Land->Stand Join neck pt 15=7.566
+Left normal Land->Stand Join neck tile 15=158.000
+Left normal Land->Stand Join tail-1 pt 15=18.200
+Left normal Land->Stand Join tail-1 tile 15=143.000
+Left normal Land->Stand Join tail-2 pt 15=22.000
+Left normal Land->Stand Join tail-2 tile 15=144.000
+Left normal Land->Stand Join tail-3 pt 15=20.555
+Left normal Land->Stand Join tail-3 tile 15=145.000
+Left normal LieDown Clip body float 14=2.559 15=1.510 16=1.232 17=1.173 18=1.167 19=1.167 20=1.167 21=1.167 22=1.167 23=1.167
+Left normal LieDown Clip chest burial 13=1.424
+Left normal LieDown Clip chest pt 14=16.257
+Left normal LieDown Clip ear-far pt 13=4.405 14=22.595
+Left normal LieDown Clip ear-near deg 14=45.361
+Left normal LieDown Clip ear-near pt 13=4.611 14=18.379
+Left normal LieDown Clip face pt 14=11.753
+Left normal LieDown Clip fore-far-paw pt 14=33.821
+Left normal LieDown Clip fore-far-paw slip 13=0.893
+Left normal LieDown Clip fore-near-paw burial 13=1.519
+Left normal LieDown Clip fore-near-paw pt 14=21.926
+Left normal LieDown Clip fore-near-paw sole-depth 13=1.456
+Left normal LieDown Clip head pt 14=5.711
+Left normal LieDown Clip hips burial 13=1.031
+Left normal LieDown Clip hips pt 14=5.088
+Left normal LieDown Clip snow pt 13=4.580 14=4.942
+Left normal LieDown Clip snow-back pt 14=33.389
+Left normal LieDown Clip tail-1 pt 14=16.472
+Left normal Loaf Clip body float 6=0.971 7=0.902
+Left normal Loaf Clip fore-far-paw deg 5=27.253 11=122.676
+Left normal Loaf Clip fore-far-paw pt 11=12.667
+Left normal Loaf Clip fore-near-paw deg 5=30.757 10=26.730 11=135.676
+Left normal Loaf Clip fore-near-paw pt 11=20.688
+Left normal Loaf Clip fore-near-paw slip 2=0.977 3=2.389 14=0.751 15=0.757 16=0.757 17=0.757 18=0.757 19=0.757 20=0.757 21=0.757 22=0.757 23=0.757 24=0.757 25=0.757 26=0.757 27=0.757
+Left normal Loaf Clip hips pt 11=7.245
+Left normal Loaf Clip snow-back pt 11=11.154
+Left normal Loaf Clip tail-1 pt 11=13.443
+Left normal Loaf Clip tail-2 deg 10=25.141
+Left normal Loaf Clip tail-3 deg 9=31.038 10=49.789
+Left normal Loaf Clip tail-3 pt 9=5.229 10=7.675
+Left normal Loaf Exit body float 6=0.993
+Left normal Loaf Exit ear-near pt 6=4.947
+Left normal Loaf Exit fore-far-fore deg 6=39.605 7=28.762
+Left normal Loaf Exit fore-far-paw deg 5=122.881 6=49.404 7=36.607
+Left normal Loaf Exit fore-far-paw pt 5=12.656
+Left normal Loaf Exit fore-near-fore deg 6=43.524 7=30.854
+Left normal Loaf Exit fore-near-paw deg 5=135.881 6=53.323 7=41.313
+Left normal Loaf Exit fore-near-paw pt 5=20.690 6=6.091 7=4.941
+Left normal Loaf Exit fore-near-paw slip 9=1.534 10=2.150 11=2.378 12=2.445 13=2.455 14=2.455
+Left normal Loaf Exit hips pt 5=7.280
+Left normal Loaf Exit snow-back pt 5=11.333
+Left normal Loaf Exit tail-1 pt 5=13.489
+Left normal Loaf Exit tail-2 deg 6=50.481
+Left normal Loaf Exit tail-3 deg 6=99.475
+Left normal Loaf Exit tail-3 pt 6=15.260
+Left normal Pounce Clip bell deg 2=46.307 12=47.896 19=54.949
+Left normal Pounce Clip bell pt 2=11.673
+Left normal Pounce Clip collar deg 2=46.307 12=47.896 19=63.949
+Left normal Pounce Clip collar pt 2=14.138
+Left normal Pounce Clip ear-far pt 2=16.085 11=9.667
+Left normal Pounce Clip ear-near pt 2=15.775
+Left normal Pounce Clip face pt 2=16.126
+Left normal Pounce Clip fore-far-paw pt 2=11.499 12=12.614 19=11.710
+Left normal Pounce Clip fore-far-upper deg 2=114.898 12=118.004 19=153.893
+Left normal Pounce Clip fore-far-upper pt 2=14.218 12=15.434
+Left normal Pounce Clip fore-near-fore deg 2=133.911 12=135.250 19=156.538
+Left normal Pounce Clip fore-near-fore pt 2=18.940
+Left normal Pounce Clip fore-near-paw deg 2=49.113
+Left normal Pounce Clip fore-near-paw pt 2=17.625
+Left normal Pounce Clip fore-near-upper deg 2=76.628 12=78.668 19=94.146
+Left normal Pounce Clip fore-near-upper pt 2=19.211 12=9.866
+Left normal Pounce Clip head pt 2=16.034
+Left normal Pounce Clip hind-near-paw deg 2=53.218
+Left normal Pounce Clip hind-near-paw pt 2=23.065 11=10.733 12=18.647
+Left normal Pounce Clip hind-near-shin pt 2=17.840 12=14.736 19=10.525
+Left normal Pounce Clip hind-near-thigh deg 2=54.224
+Left normal Pounce Clip hind-near-thigh pt 2=10.841 19=11.701
+Left normal Pounce Clip hips pt 2=16.486 12=18.461
+Left normal Pounce Clip snow pt 2=15.922 11=9.149
+Left normal Pounce Clip snow-back pt 19=9.324
+Left normal Pounce Clip tail-1 pt 2=9.271 12=9.692 19=10.887
+Left normal Pounce Clip tail-2 pt 2=9.503 12=9.584 19=9.815
+Left normal Pounce Clip tail-3 deg 19=76.981
+Left normal Pounce Clip tail-3 pt 12=9.504
+Left normal Shake Clip tail-3 pt 4=4.335
+Left normal SitFront Clip bell pt 5=6.177
+Left normal SitFront Clip ear-far pt 5=18.573
+Left normal SitFront Clip ear-near pt 5=15.222
+Left normal SitFront Clip face pt 5=6.386
+Left normal SitFront Clip fore-far-fore pt 5=17.183
+Left normal SitFront Clip fore-far-paw pt 5=16.855
+Left normal SitFront Clip fore-far-upper pt 5=16.872
+Left normal SitFront Clip fore-near-fore pt 5=8.681
+Left normal SitFront Clip fore-near-paw pt 5=6.503
+Left normal SitFront Clip fore-near-paw slip 5=4.676 6=5.402 7=5.570 8=5.513 9=5.500 10=5.500 11=5.500
+Left normal SitFront Clip fore-near-upper pt 5=10.518
+Left normal SitFront Clip hips pt 5=4.707
+Left normal SitFront Clip snow-back pt 5=25.201
+Left normal SitFront Clip tail-1 pt 5=40.161
+Left normal SitFront Clip tail-2 pt 5=60.730
+Left normal SitFront Clip tail-3 pt 5=55.960
+Left normal SitFront Exit ear-far pt 6=17.513
+Left normal SitFront Exit ear-near pt 6=15.073
+Left normal SitFront Exit fore-far-fore pt 6=13.243
+Left normal SitFront Exit fore-far-paw pt 6=12.924
+Left normal SitFront Exit fore-far-upper pt 6=12.894
+Left normal SitFront Exit fore-near-fore pt 6=11.541
+Left normal SitFront Exit fore-near-paw pt 6=9.964
+Left normal SitFront Exit fore-near-paw slip 6=9.125 7=6.622 8=5.766 9=5.547 10=5.503 11=5.500
+Left normal SitFront Exit fore-near-upper pt 6=12.642
+Left normal SitFront Exit hips pt 6=6.970
+Left normal SitFront Exit snow-back pt 6=27.460
+Left normal SitFront Exit tail-1 pt 6=42.431
+Left normal SitFront Exit tail-2 pt 6=63.022
+Left normal SitFront Exit tail-3 pt 6=57.974
+Left normal SitToStand Clip bell deg 4=28.918
+Left normal SitToStand Clip bell pt 4=4.501
+Left normal SitToStand Clip chest deg 4=30.225
+Left normal SitToStand Clip chest pt 4=10.319
+Left normal SitToStand Clip collar deg 4=37.918
+Left normal SitToStand Clip collar pt 3=4.752 4=5.828
+Left normal SitToStand Clip ear-far pt 3=6.313
+Left normal SitToStand Clip ear-near pt 3=6.636 4=6.971
+Left normal SitToStand Clip face pt 3=5.322 4=7.776
+Left normal SitToStand Clip fore-far-fore pt 4=14.497
+Left normal SitToStand Clip fore-far-paw deg 4=31.367
+Left normal SitToStand Clip fore-far-paw pt 4=12.183
+Left normal SitToStand Clip fore-far-paw slip 4=10.399 5=10.203 6=10.179 7=10.178
+Left normal SitToStand Clip fore-far-upper pt 4=15.238
+Left normal SitToStand Clip fore-near-fore pt 4=5.480
+Left normal SitToStand Clip fore-near-paw pt 4=7.835
+Left normal SitToStand Clip fore-near-paw slip 5=1.169 6=1.313 7=1.318
+Left normal SitToStand Clip fore-near-paw sole-gap 2=1.015 3=3.091
+Left normal SitToStand Clip head pt 3=5.601 4=5.267
+Left normal SitToStand Clip hind-near-paw pt 4=9.303
+Left normal SitToStand Clip hind-near-shin deg 4=50.672
+Left normal SitToStand Clip hind-near-shin pt 4=12.069
+Left normal SitToStand Clip hind-near-thigh deg 4=31.337
+Left normal SitToStand Clip hind-near-thigh pt 4=14.101
+Left normal SitToStand Clip hips pt 4=21.881
+Left normal SitToStand Clip neck deg 4=38.918
+Left normal SitToStand Clip neck pt 3=4.653 4=5.396
+Left normal SitToStand Clip snow pt 3=6.618 4=4.689
+Left normal SitToStand Clip snow-back pt 4=15.550
+Left normal SitToStand Clip tail-1 deg 4=35.910
+Left normal SitToStand Clip tail-1 pt 4=19.197
+Left normal SitToStand Clip tail-2 deg 4=36.814
+Left normal SitToStand Clip tail-2 pt 3=5.163 4=15.821
+Left normal SitToStand Clip tail-3 deg 3=30.952 4=61.929
+Left normal SitToStand Clip tail-3 pt 4=13.956
+Left normal Sleep Clip body float 0=1.167
+Left normal StandToSit Clip bell deg 4=28.281
+Left normal StandToSit Clip bell pt 4=4.620
+Left normal StandToSit Clip chest deg 4=29.982
+Left normal StandToSit Clip chest pt 4=10.383
+Left normal StandToSit Clip collar deg 4=37.281
+Left normal StandToSit Clip collar pt 4=5.855
+Left normal StandToSit Clip ear-far pt 4=4.281 5=5.184
+Left normal StandToSit Clip ear-near pt 4=9.259 5=5.432
+Left normal StandToSit Clip face pt 4=9.357 5=4.381
+Left normal StandToSit Clip fore-far-fore pt 4=14.760
+Left normal StandToSit Clip fore-far-paw deg 4=30.275
+Left normal StandToSit Clip fore-far-paw pt 4=12.500
+Left normal StandToSit Clip fore-far-paw slip 4=10.162
+Left normal StandToSit Clip fore-far-upper pt 4=15.339
+Left normal StandToSit Clip fore-near-fore pt 4=5.259
+Left normal StandToSit Clip fore-near-paw pt 4=7.533
+Left normal StandToSit Clip fore-near-paw slip 2=0.855 3=2.737
+Left normal StandToSit Clip fore-near-paw sole-gap 4=1.947
+Left normal StandToSit Clip head pt 4=6.823 5=4.603
+Left normal StandToSit Clip hind-far-paw slip 3=1.465
+Left normal StandToSit Clip hind-near-paw pt 4=9.399
+Left normal StandToSit Clip hind-near-shin deg 4=50.486
+Left normal StandToSit Clip hind-near-shin pt 4=12.155
+Left normal StandToSit Clip hind-near-thigh deg 4=31.151
+Left normal StandToSit Clip hind-near-thigh pt 4=14.163
+Left normal StandToSit Clip hips pt 4=21.925
+Left normal StandToSit Clip neck deg 4=38.281
+Left normal StandToSit Clip neck pt 4=5.423
+Left normal StandToSit Clip snow pt 4=7.247 5=5.424
+Left normal StandToSit Clip snow-back pt 4=15.566
+Left normal StandToSit Clip tail-1 deg 4=35.285
+Left normal StandToSit Clip tail-1 pt 4=19.292
+Left normal StandToSit Clip tail-2 deg 4=36.646
+Left normal StandToSit Clip tail-2 pt 4=17.604
+Left normal StandToSit Clip tail-3 deg 4=61.714
+Left normal StandToSit Clip tail-3 pt 4=15.990
+Left normal Start Clip fore-far-paw slip 4=1.048 5=1.420 6=1.710 7=1.868 8=1.888
+Left normal Start Clip hind-near-paw slip 3=0.964 4=1.535 5=2.076 6=2.493 7=2.720 8=2.749
+Left normal Startled Clip bell pt 2=6.880
+Left normal Startled Clip chest pt 2=6.171
+Left normal Startled Clip collar pt 2=6.522
+Left normal Startled Clip ear-far pt 2=8.558
+Left normal Startled Clip ear-near pt 2=7.248
+Left normal Startled Clip face pt 2=7.221
+Left normal Startled Clip fore-far-paw pt 2=6.099
+Left normal Startled Clip fore-far-paw slip 14=1.225 15=2.339 16=3.002 17=2.955 18=2.869 19=2.768 20=2.679 21=2.625 22=2.580
+Left normal Startled Clip fore-far-upper pt 2=6.275
+Left normal Startled Clip fore-near-paw slip 1=0.914 14=1.293 15=2.480 16=3.191 17=3.143 18=3.053 19=2.945 20=2.849 21=2.790 22=2.741 23=2.677 24=2.652 25=2.644 26=2.641 27=2.640 28=2.640
+Left normal Startled Clip head pt 2=7.109
+Left normal Startled Clip hind-near-paw pt 2=7.064
+Left normal Startled Clip hind-near-paw slip 16=0.801 17=0.765
+Left normal Startled Clip hind-near-shin pt 2=7.097
+Left normal Startled Clip hind-near-thigh pt 2=6.259
+Left normal Startled Clip hips pt 2=6.727
+Left normal Startled Clip neck pt 2=6.507
+Left normal Startled Clip snow pt 2=7.980
+Left normal Startled Clip tail-3 deg 2=39.115
+Left normal Startled Clip tail-3 pt 2=11.502
+Left normal Stop Clip fore-far-paw slip 2=1.139 3=1.477 4=1.695 5=1.818 6=1.873 7=1.888 8=1.888
+Left normal Stop Clip hind-near-paw slip 1=0.943 2=1.649 3=2.145 4=2.465 5=2.646 6=2.727 7=2.749 8=2.749
+Left normal Stretch Clip bell deg 16=47.974 44=48.382
+Left normal Stretch Clip collar deg 16=47.974 44=48.382
+Left normal Stretch Clip collar pt 16=6.526 44=7.416
+Left normal Stretch Clip face pt 16=5.181 88=4.678
+Left normal Stretch Clip fore-far-paw deg 16=48.205 44=47.590
+Left normal Stretch Clip fore-far-paw pt 16=22.497 44=21.914
+Left normal Stretch Clip fore-far-paw slip 3=1.004 4=1.872 5=3.374 6=5.760 52=0.955 53=1.579 54=2.998 55=4.275 56=4.972 57=5.560 58=5.985 59=6.263 60=6.436 61=6.541 62=6.604 63=6.641 64=6.662 65=6.673 66=6.678 67=6.680 68=6.680 69=6.681 70=6.681 71=6.681 72=6.681 73=6.681 74=6.681 75=6.681 76=6.681 77=6.681 78=6.681 79=6.681 80=6.681 81=6.681 82=6.681 83=6.681 84=6.681 85=6.681 86=6.681
+Left normal Stretch Clip fore-far-paw sole-gap 7=1.169 8=2.367 9=2.413 10=2.488 11=2.618 12=2.859 13=3.297 14=4.015 15=5.007 16=8.052 17=7.877 18=7.434 19=6.447 20=5.093 21=4.352 22=4.035 23=3.924 24=3.906 25=3.844 26=3.732 27=3.577 28=3.394 29=3.195 30=2.998 31=2.818 32=2.669 33=2.562 34=2.507 35=2.537 36=2.629 37=2.764 38=2.969 39=3.296 40=3.819 41=4.631 42=5.786 43=7.245 44=5.184 45=5.070 46=4.712 47=3.934 48=2.501 49=1.148 87=1.003 88=0.796
+Left normal Stretch Clip fore-far-upper deg 16=125.679 44=126.431
+Left normal Stretch Clip fore-far-upper pt 16=14.740 44=14.105
+Left normal Stretch Clip fore-near-fore deg 16=116.047 44=114.689
+Left normal Stretch Clip fore-near-fore pt 16=4.433
+Left normal Stretch Clip fore-near-paw deg 16=26.477 44=27.002
+Left normal Stretch Clip fore-near-paw pt 16=8.187 44=7.459
+Left normal Stretch Clip fore-near-paw slip 5=1.223 52=0.872 53=1.334 54=2.380 55=3.328 56=3.850 57=4.292 58=4.613 59=4.823 60=4.954 61=5.034 62=5.082 63=5.111 64=5.127 65=5.135 66=5.139 67=5.141 68=5.141 69=5.141 70=5.141 71=5.141 72=5.141 73=5.141 74=5.141 75=5.141 76=5.141 77=5.141 78=5.141 79=5.141 80=5.141 81=5.141 82=5.141 83=5.141 84=5.141 85=5.141 86=5.141 89=1.205 90=1.776 91=2.065 92=2.187 93=2.236 94=2.253 95=2.258 96=2.258
+Left normal Stretch Clip fore-near-paw sole-gap 6=0.973 7=1.579 8=2.201 9=2.247 10=2.322 11=2.455 12=2.702 13=3.164 14=3.943 15=5.057 16=4.035 17=3.911 18=3.596 19=2.900 20=1.953 21=1.439 22=1.220 23=1.144 24=1.130 25=1.080 26=0.990 27=0.865 40=0.874 41=1.415 42=2.188 43=3.170 44=5.148 45=5.038 46=4.691 47=3.935 48=2.514 49=1.112 87=0.917
+Left normal Stretch Clip fore-near-upper deg 16=61.559 44=61.821
+Left normal Stretch Clip fore-near-upper pt 16=5.579 44=6.151
+Left normal Stretch Clip hind-far-paw pt 16=13.671 44=12.870
+Left normal Stretch Clip hind-far-paw slip 15=1.273 48=0.962 49=1.593 50=1.930 51=2.082 52=2.139 53=1.991 54=1.627 55=1.299 56=1.120 57=0.969 58=0.859 59=0.787 71=0.830 72=0.957 73=1.108 74=1.271 75=1.433 76=1.581 77=1.703
+Left normal Stretch Clip hind-far-paw sole-gap 8=0.924 9=0.907 10=0.879 11=0.831 16=1.970 17=1.932 18=1.837 19=1.624 20=1.331 21=1.170 22=1.100 23=1.076 24=1.074 25=1.070 26=1.063 27=1.054 28=1.044 29=1.033 30=1.023 31=1.014 32=1.008 33=1.003 34=1.000 35=1.006 36=1.021 37=1.044 38=1.078 39=1.132 40=1.220 41=1.357 42=1.553 43=1.805 78=0.772 79=0.786 80=0.792 81=0.803 82=0.821 83=0.851 84=0.905 85=0.996 86=1.134 87=1.312 88=1.014
+Left normal Stretch Clip hind-far-shin deg 16=38.027 44=37.856
+Left normal Stretch Clip hind-far-shin pt 16=13.685 44=12.897
+Left normal Stretch Clip hind-far-thigh deg 16=35.476 44=35.304
+Left normal Stretch Clip hind-far-thigh pt 16=8.791 44=8.132
+Left normal Stretch Clip hind-near-paw burial 53=0.760 54=0.786 88=0.783
+Left normal Stretch Clip hind-near-paw deg 89=25.426
+Left normal Stretch Clip hind-near-paw pt 44=4.403 89=5.996
+Left normal Stretch Clip hind-near-paw slip 8=0.781 9=0.832 10=0.914 11=1.053 12=1.303 13=1.737 14=2.401 15=3.245 16=6.579 17=6.623 18=6.736 19=6.989 20=7.342 21=7.538 22=7.623 23=7.653 24=7.661 25=7.699 26=7.768 27=7.863 28=7.977 29=8.099 30=8.221 31=8.333 32=8.425 33=8.491 34=8.526 35=8.519 36=8.490 37=8.449 38=8.385 39=8.285 40=8.126 41=7.880 42=7.535 43=7.104 44=3.159 45=3.119 46=2.990 47=2.696 48=2.091 49=1.388 50=1.013 51=0.844 52=0.780 53=2.385 56=2.500 57=5.130 89=7.057 90=9.588 91=10.852 92=11.381 93=11.590 94=11.665 95=11.685 96=11.688
+Left normal Stretch Clip hind-near-paw sole-depth 54=0.786
+Left normal Stretch Clip hind-near-paw sole-gap 58=1.273 59=1.797 60=2.168 61=2.411 62=2.562 63=2.653 64=2.705 65=2.733 66=2.746 67=2.751 68=2.752 69=2.738 70=2.652 71=2.500 72=2.299 73=2.072 74=1.844 75=1.632 76=1.454 77=1.317 78=1.225 79=1.179 80=1.178 81=1.190 82=1.210 83=1.243 84=1.304 85=1.411 86=1.581 87=1.813
+Left normal Stretch Clip hips pt 16=6.447 44=5.842
+Left normal Stretch Clip neck deg 16=47.974 44=48.382
+Left normal Stretch Clip neck pt 16=6.027 44=6.853
+Left normal Stretch Clip tail-1 pt 16=4.324
+Left normal Turn Clip bell pt 5=16.085 6=8.173
+Left normal Turn Clip body float 7=1.342
+Left normal Turn Clip chest pt 5=7.796 6=8.098
+Left normal Turn Clip collar pt 5=10.640 6=5.229
+Left normal Turn Clip ear-far deg 4=25.000
+Left normal Turn Clip ear-far pt 4=9.939 5=26.186 6=8.191 7=5.172 8=4.865
+Left normal Turn Clip ear-near pt 4=15.283 5=15.799 6=8.626 7=5.598 8=4.324
+Left normal Turn Clip face pt 4=13.986 5=13.601 6=9.988 8=7.109
+Left normal Turn Clip fore-far-fore pt 5=6.760 6=18.545
+Left normal Turn Clip fore-far-paw burial 3=1.017
+Left normal Turn Clip fore-far-paw pt 5=6.658 6=17.251
+Left normal Turn Clip fore-far-paw slip 5=6.515 6=4.874
+Left normal Turn Clip fore-far-paw sole-depth 3=0.854
+Left normal Turn Clip fore-far-upper pt 5=12.329 6=14.354
+Left normal Turn Clip fore-near-fore pt 4=4.954 5=7.318 6=7.210
+Left normal Turn Clip fore-near-paw burial 2=1.132 3=2.392
+Left normal Turn Clip fore-near-paw pt 4=6.026 5=4.881 6=9.071
+Left normal Turn Clip fore-near-paw slip 5=4.749 6=17.595 7=18.558 8=17.900 9=18.230 10=18.238
+Left normal Turn Clip fore-near-paw sole-depth 2=0.889 3=1.828
+Left normal Turn Clip fore-near-upper pt 5=12.245 6=8.674
+Left normal Turn Clip haunch pt 4=15.092 8=14.887
+Left normal Turn Clip head pt 4=12.031 5=10.357 6=7.305
+Left normal Turn Clip hind-far-hip pt 4=15.229 8=14.935
+Left normal Turn Clip hind-far-paw burial 3=1.261
+Left normal Turn Clip hind-far-paw pt 4=15.229 8=14.935
+Left normal Turn Clip hind-far-paw sole-depth 3=1.261
+Left normal Turn Clip hind-far-shin pt 4=15.229 8=14.935
+Left normal Turn Clip hind-far-thigh pt 4=15.229 8=14.935
+Left normal Turn Clip hind-near-hip pt 4=15.229 8=14.935
+Left normal Turn Clip hind-near-paw burial 3=1.343
+Left normal Turn Clip hind-near-paw pt 4=15.229 8=14.935
+Left normal Turn Clip hind-near-paw sole-depth 3=1.343
+Left normal Turn Clip hind-near-shin pt 4=15.229 8=14.935
+Left normal Turn Clip hind-near-thigh pt 4=15.229 8=14.935
+Left normal Turn Clip hips pt 4=15.092 5=13.073 6=13.568 8=14.887
+Left normal Turn Clip neck pt 5=10.413 6=4.760
+Left normal Turn Clip snow pt 4=13.109 5=8.921 6=8.593 7=5.524
+Left normal Turn Clip snow-back pt 4=15.092 5=25.319 6=13.851 8=14.887
+Left normal Turn Clip tail-1 pt 4=15.231 5=21.748 6=31.002 8=15.031
+Left normal Turn Clip tail-2 pt 4=15.916 5=27.451 6=29.765 8=15.411
+Left normal Turn Clip tail-3 pt 4=16.612 5=34.349 6=28.613 8=15.230
+Left normal Turn-seated Clip bell pt 5=8.273
+Left normal Turn-seated Clip chest pt 5=5.341
+Left normal Turn-seated Clip ear-far pt 5=20.924
+Left normal Turn-seated Clip ear-near pt 5=15.059
+Left normal Turn-seated Clip face pt 5=8.586 6=4.457
+Left normal Turn-seated Clip fore-far-fore pt 5=18.623
+Left normal Turn-seated Clip fore-far-paw burial 3=0.999 4=1.233
+Left normal Turn-seated Clip fore-far-paw pt 5=17.880
+Left normal Turn-seated Clip fore-far-paw sole-depth 3=0.837 4=1.070
+Left normal Turn-seated Clip fore-far-upper pt 5=19.076
+Left normal Turn-seated Clip fore-near-fore pt 5=14.419
+Left normal Turn-seated Clip fore-near-paw burial 3=1.410 4=1.644
+Left normal Turn-seated Clip fore-near-paw pt 5=14.034
+Left normal Turn-seated Clip fore-near-paw slip 2=1.495 6=1.801 7=3.022 8=2.668 9=2.623 10=2.622
+Left normal Turn-seated Clip fore-near-paw sole-depth 3=0.846 4=1.079
+Left normal Turn-seated Clip fore-near-upper pt 5=13.957
+Left normal Turn-seated Clip head pt 5=5.245
+Left normal Turn-seated Clip hind-near-paw slip 4=1.575
+Left normal Turn-seated Clip hips pt 5=7.148 6=7.229
+Left normal Turn-seated Clip neck pt 5=4.253
+Left normal Turn-seated Clip snow-back pt 5=27.646 6=8.769
+Left normal Turn-seated Clip tail-1 pt 5=26.377 6=25.369
+Left normal Turn-seated Clip tail-2 pt 5=46.286 6=23.835
+Left normal Turn-seated Clip tail-3 pt 5=39.741 6=19.766
+Left normal WakeUp Clip body float 0=1.167 1=1.167 2=1.167 3=1.167 4=1.167 5=1.187 6=1.342 7=1.689 8=2.537 9=4.217
+Left normal WakeUp Clip chest pt 10=14.478
+Left normal WakeUp Clip ear-far pt 10=16.619 12=5.789 15=4.422
+Left normal WakeUp Clip ear-near deg 10=32.044
+Left normal WakeUp Clip ear-near pt 10=18.250 12=6.168 13=4.657
+Left normal WakeUp Clip face deg 10=25.044
+Left normal WakeUp Clip face pt 10=8.812
+Left normal WakeUp Clip fore-far-fore deg 15=41.284
+Left normal WakeUp Clip fore-far-paw deg 13=122.881 15=56.151
+Left normal WakeUp Clip fore-far-paw pt 10=34.394 13=12.344 15=4.347
+Left normal WakeUp Clip fore-near-fore deg 15=46.041
+Left normal WakeUp Clip fore-near-paw deg 13=135.881 14=26.907 15=63.882
+Left normal WakeUp Clip fore-near-paw pt 10=22.463 13=20.377 15=6.775
+Left normal WakeUp Clip fore-near-paw slip 18=1.735 19=2.437 20=2.695 21=2.781 22=2.801 23=2.803
+Left normal WakeUp Clip head deg 10=25.044
+Left normal WakeUp Clip head pt 12=4.341
+Left normal WakeUp Clip hips pt 13=7.688
+Left normal WakeUp Clip snow deg 10=25.044
+Left normal WakeUp Clip snow pt 12=6.106 13=4.413
+Left normal WakeUp Clip snow-back pt 10=34.098 13=11.529
+Left normal WakeUp Clip tail-1 pt 10=16.595 13=13.416
+Left normal WakeUp Clip tail-3 deg 15=50.858
+Left normal WakeUp Clip tail-3 pt 15=8.433
+Left reduced Bat Clip body float 2=0.781 3=0.755
+Left reduced Bat Clip fore-far-paw pt 8=4.565
+Left reduced Bat Clip fore-far-paw slip 9=1.309 10=1.971 11=1.921 12=1.834 13=1.667 14=1.342 15=0.772 17=3.458
+Left reduced Bat Clip fore-far-upper pt 8=7.997 17=7.807
+Left reduced Bat Clip fore-near-fore deg 8=159.432 17=120.541 18=57.300
+Left reduced Bat Clip fore-near-paw deg 8=76.504 17=76.504
+Left reduced Bat Clip fore-near-paw pt 8=13.065 17=10.443
+Left reduced Bat Clip fore-near-paw slip 19=2.384 20=2.271 21=2.228 22=2.215 23=2.211 24=2.210 25=2.210
+Left reduced Carried Clip ear-far pt 3=4.319 4=18.694
+Left reduced Carried Clip ear-near pt 3=4.512 4=16.168
+Left reduced Carried Clip face pt 3=4.327 4=4.760
+Left reduced Carried Clip fore-far-fore pt 3=4.572
+Left reduced Carried Clip fore-far-paw deg 4=40.401
+Left reduced Carried Clip fore-far-paw pt 3=4.617 4=17.947
+Left reduced Carried Clip fore-far-upper pt 3=4.498 4=17.521
+Left reduced Carried Clip fore-near-paw deg 4=62.599
+Left reduced Carried Clip fore-near-paw pt 4=11.286
+Left reduced Carried Clip fore-near-upper deg 4=45.599
+Left reduced Carried Clip fore-near-upper pt 4=14.870
+Left reduced Carried Clip head pt 3=4.319
+Left reduced Carried Clip hind-near-paw pt 4=26.383
+Left reduced Carried Clip hind-near-thigh pt 4=25.246
+Left reduced Carried Clip hips pt 4=8.629
+Left reduced Carried Clip snow pt 3=4.374
+Left reduced Carried Clip snow-back pt 4=24.999
+Left reduced Carried Clip tail-1 pt 4=42.218
+Left reduced Carried Clip tail-2 pt 4=57.078
+Left reduced Carried Clip tail-3 deg 4=26.723
+Left reduced Carried Clip tail-3 pt 3=5.750 4=69.711
+Left reduced Crouch Clip bell pt 11=4.984
+Left reduced Crouch Clip body float 2=0.888 3=0.972 4=0.995 5=1.000 6=1.006 7=1.037 8=1.137 9=0.959
+Left reduced Crouch Clip chest deg 11=36.633
+Left reduced Crouch Clip chest pt 11=8.831
+Left reduced Crouch Clip collar deg 11=63.805
+Left reduced Crouch Clip collar pt 11=8.735
+Left reduced Crouch Clip ear-far pt 10=6.030
+Left reduced Crouch Clip ear-near pt 10=4.348
+Left reduced Crouch Clip face pt 10=4.772
+Left reduced Crouch Clip fore-far-paw pt 11=11.232
+Left reduced Crouch Clip fore-far-upper deg 11=152.893
+Left reduced Crouch Clip fore-near-fore deg 11=152.740
+Left reduced Crouch Clip fore-near-fore pt 11=4.669
+Left reduced Crouch Clip fore-near-paw pt 10=4.772 11=6.267
+Left reduced Crouch Clip fore-near-upper deg 11=93.262
+Left reduced Crouch Clip fore-near-upper pt 11=9.206
+Left reduced Crouch Clip head pt 10=4.657
+Left reduced Crouch Clip hind-near-paw pt 11=9.064
+Left reduced Crouch Clip hind-near-paw slip 13=1.034 14=1.225 15=1.318 16=1.362 17=1.381 18=1.388 19=1.389 20=1.389
+Left reduced Crouch Clip hind-near-shin pt 11=10.751
+Left reduced Crouch Clip hind-near-thigh pt 11=11.799
+Left reduced Crouch Clip hips pt 11=5.643
+Left reduced Crouch Clip snow pt 10=5.330
+Left reduced Crouch Clip snow-back pt 11=9.237
+Left reduced Crouch Clip tail-1 deg 11=40.825
+Left reduced Crouch Clip tail-1 pt 11=10.947
+Left reduced Crouch Clip tail-2 pt 11=8.461
+Left reduced Crouch Clip tail-3 deg 10=26.337 11=77.886
+Left reduced Crouch Clip tail-3 pt 11=7.433
+Left reduced Crouch Exit bell pt 10=4.975
+Left reduced Crouch Exit chest deg 10=36.644
+Left reduced Crouch Exit chest pt 10=8.824
+Left reduced Crouch Exit collar deg 10=63.923
+Left reduced Crouch Exit collar pt 10=8.729
+Left reduced Crouch Exit fore-far-paw pt 10=11.187
+Left reduced Crouch Exit fore-far-paw slip 12=1.285 13=2.339 14=3.557 15=4.828
+Left reduced Crouch Exit fore-far-upper deg 10=152.911
+Left reduced Crouch Exit fore-near-fore deg 10=150.200
+Left reduced Crouch Exit fore-near-paw pt 10=4.687
+Left reduced Crouch Exit fore-near-paw slip 18=1.084 19=1.654 20=1.726
+Left reduced Crouch Exit fore-near-upper deg 10=93.320
+Left reduced Crouch Exit fore-near-upper pt 10=9.250
+Left reduced Crouch Exit hind-near-paw pt 10=9.049
+Left reduced Crouch Exit hind-near-paw slip 7=0.896 8=1.325 9=1.821
+Left reduced Crouch Exit hind-near-shin pt 10=10.761
+Left reduced Crouch Exit hind-near-thigh pt 10=11.793
+Left reduced Crouch Exit hips pt 10=5.681
+Left reduced Crouch Exit snow-back pt 10=9.203
+Left reduced Crouch Exit tail-1 deg 10=40.723
+Left reduced Crouch Exit tail-1 pt 10=10.934
+Left reduced Crouch Exit tail-2 pt 10=8.438
+Left reduced Crouch Exit tail-3 deg 10=77.991
+Left reduced Crouch Exit tail-3 pt 10=7.207
+Left reduced Hug->Sit Join bell pt 0=7.153
+Left reduced Hug->Sit Join chest deg 0=3.000
+Left reduced Hug->Sit Join chest pt 0=2.954
+Left reduced Hug->Sit Join chest tile 0=40.000
+Left reduced Hug->Sit Join collar deg 0=12.000
+Left reduced Hug->Sit Join collar pt 0=3.805
+Left reduced Hug->Sit Join collar tile 0=42.000
+Left reduced Hug->Sit Join ear-far deg 0=16.000
+Left reduced Hug->Sit Join ear-far pt 0=17.446
+Left reduced Hug->Sit Join ear-near deg 0=5.000
+Left reduced Hug->Sit Join ear-near pt 0=15.640
+Left reduced Hug->Sit Join face deg 0=6.000
+Left reduced Hug->Sit Join face pt 0=16.218
+Left reduced Hug->Sit Join face tile 0=129.000
+Left reduced Hug->Sit Join fore-far-fore visibility 0=1.000
+Left reduced Hug->Sit Join fore-far-paw deg 0=3.000
+Left reduced Hug->Sit Join fore-far-paw pt 0=12.061
+Left reduced Hug->Sit Join fore-far-upper deg 0=144.000
+Left reduced Hug->Sit Join fore-far-upper pt 0=6.712
+Left reduced Hug->Sit Join fore-far-upper tile 0=50.000
+Left reduced Hug->Sit Join fore-near-fore deg 0=173.000
+Left reduced Hug->Sit Join fore-near-fore pt 0=8.850
+Left reduced Hug->Sit Join fore-near-fore tile 0=49.000
+Left reduced Hug->Sit Join fore-near-paw deg 0=3.000
+Left reduced Hug->Sit Join fore-near-paw pt 0=14.550
+Left reduced Hug->Sit Join fore-near-upper deg 0=97.000
+Left reduced Hug->Sit Join fore-near-upper pt 0=5.052
+Left reduced Hug->Sit Join fore-near-upper tile 0=48.000
+Left reduced Hug->Sit Join head deg 0=6.000
+Left reduced Hug->Sit Join head pt 0=16.095
+Left reduced Hug->Sit Join hind-near-paw pt 0=4.031
+Left reduced Hug->Sit Join hind-near-shin pt 0=6.325
+Left reduced Hug->Sit Join hind-near-shin tile 0=47.000
+Left reduced Hug->Sit Join hind-near-thigh deg 0=8.000
+Left reduced Hug->Sit Join hind-near-thigh pt 0=8.485
+Left reduced Hug->Sit Join hips pt 0=0.707
+Left reduced Hug->Sit Join hips tile 0=146.000
+Left reduced Hug->Sit Join neck visibility 0=1.000
+Left reduced Hug->Sit Join tail-1 deg 0=19.000
+Left reduced Hug->Sit Join tail-1 pt 0=9.429
+Left reduced Hug->Sit Join tail-1 tile 0=147.000
+Left reduced Hug->Sit Join tail-2 deg 0=24.000
+Left reduced Hug->Sit Join tail-2 pt 0=11.480
+Left reduced Hug->Sit Join tail-2 tile 0=148.000
+Left reduced Hug->Sit Join tail-3 deg 0=4.000
+Left reduced Hug->Sit Join tail-3 pt 0=13.220
+Left reduced Hug->Sit Join tail-3 tile 0=149.000
+Left reduced Land Clip bell pt 3=6.064
+Left reduced Land Clip body missing-paws 3=1.000 4=1.000 5=1.000 6=1.000 7=1.000 8=1.000 9=1.000 10=1.000 11=1.000 12=1.000 13=1.000 14=1.000 15=1.000 16=1.000 17=1.000 18=1.000 19=1.000
+Left reduced Land Clip chest pt 2=5.556 3=5.574
+Left reduced Land Clip collar pt 2=4.369 3=6.077
+Left reduced Land Clip ear-far pt 2=21.967 3=6.472
+Left reduced Land Clip ear-near pt 2=13.388 3=6.214
+Left reduced Land Clip face pt 2=7.634 3=6.254
+Left reduced Land Clip fore-far-fore pt 3=5.581
+Left reduced Land Clip fore-far-paw deg 2=29.756
+Left reduced Land Clip fore-far-paw pt 2=21.116 3=5.301
+Left reduced Land Clip fore-far-paw sole-gap 11=0.751 12=0.878 13=0.946 14=0.978 15=0.992 16=0.998 17=1.000 18=1.000 19=1.000
+Left reduced Land Clip fore-far-upper pt 2=19.160 3=5.993
+Left reduced Land Clip fore-near-fore pt 3=4.776
+Left reduced Land Clip fore-near-paw deg 2=30.345
+Left reduced Land Clip fore-near-paw pt 2=18.891 3=4.471
+Left reduced Land Clip fore-near-upper deg 2=26.345
+Left reduced Land Clip fore-near-upper pt 2=19.352 3=5.177
+Left reduced Land Clip head pt 2=4.417 3=6.257
+Left reduced Land Clip hind-near-paw deg 2=35.271
+Left reduced Land Clip hind-near-paw pt 2=26.987 3=5.419
+Left reduced Land Clip hind-near-paw sole-gap 3=1.367 7=0.779 8=0.847 9=0.930 10=0.989 11=1.000 12=1.000 13=1.000 14=1.000 15=1.000 16=1.000 17=1.000 18=1.000 19=1.000
+Left reduced Land Clip hind-near-shin pt 3=5.376
+Left reduced Land Clip hind-near-thigh pt 2=27.478 3=5.179
+Left reduced Land Clip hips pt 2=11.776 3=4.744
+Left reduced Land Clip neck pt 2=4.477 3=6.063
+Left reduced Land Clip snow pt 2=5.996 3=6.386
+Left reduced Land Clip snow-back pt 2=28.136 3=5.018
+Left reduced Land Clip tail-1 pt 2=45.326 3=5.505
+Left reduced Land Clip tail-2 pt 2=59.637 3=5.519
+Left reduced Land Clip tail-3 pt 2=68.979 3=5.732
+Left reduced Land->Stand Join bell pt 19=10.050
+Left reduced Land->Stand Join chest pt 19=6.519
+Left reduced Land->Stand Join chest tile 19=138.000
+Left reduced Land->Stand Join collar deg 19=9.000
+Left reduced Land->Stand Join collar pt 19=7.762
+Left reduced Land->Stand Join collar tile 19=142.000
+Left reduced Land->Stand Join ear-far pt 19=12.093
+Left reduced Land->Stand Join ear-near pt 19=17.029
+Left reduced Land->Stand Join face pt 19=16.621
+Left reduced Land->Stand Join face tile 19=125.000
+Left reduced Land->Stand Join fore-far-fore deg 19=14.484
+Left reduced Land->Stand Join fore-far-fore pt 19=10.504
+Left reduced Land->Stand Join fore-far-fore tile 19=9.000
+Left reduced Land->Stand Join fore-far-paw pt 19=9.897
+Left reduced Land->Stand Join fore-far-shoulder visibility 19=1.000
+Left reduced Land->Stand Join fore-far-upper deg 19=9.013
+Left reduced Land->Stand Join fore-far-upper pt 19=7.060
+Left reduced Land->Stand Join fore-far-upper tile 19=8.000
+Left reduced Land->Stand Join fore-near-fore deg 19=16.037
+Left reduced Land->Stand Join fore-near-fore pt 19=10.361
+Left reduced Land->Stand Join fore-near-fore tile 19=19.000
+Left reduced Land->Stand Join fore-near-paw pt 19=12.402
+Left reduced Land->Stand Join fore-near-shoulder visibility 19=1.000
+Left reduced Land->Stand Join fore-near-upper deg 19=0.767
+Left reduced Land->Stand Join fore-near-upper pt 19=8.859
+Left reduced Land->Stand Join fore-near-upper tile 19=18.000
+Left reduced Land->Stand Join haunch visibility 19=1.000
+Left reduced Land->Stand Join head pt 19=14.534
+Left reduced Land->Stand Join head tile 19=124.000
+Left reduced Land->Stand Join hind-far-hip visibility 19=1.000
+Left reduced Land->Stand Join hind-far-paw visibility 19=1.000
+Left reduced Land->Stand Join hind-far-shin visibility 19=1.000
+Left reduced Land->Stand Join hind-far-thigh visibility 19=1.000
+Left reduced Land->Stand Join hind-near-hip visibility 19=1.000
+Left reduced Land->Stand Join hind-near-paw pt 19=7.052
+Left reduced Land->Stand Join hind-near-shin deg 19=27.959
+Left reduced Land->Stand Join hind-near-shin pt 19=9.032
+Left reduced Land->Stand Join hind-near-shin tile 19=17.000
+Left reduced Land->Stand Join hind-near-thigh deg 19=8.624
+Left reduced Land->Stand Join hind-near-thigh pt 19=8.923
+Left reduced Land->Stand Join hind-near-thigh tile 19=140.000
+Left reduced Land->Stand Join hips pt 19=14.773
+Left reduced Land->Stand Join hips tile 19=137.000
+Left reduced Land->Stand Join neck deg 19=10.000
+Left reduced Land->Stand Join neck pt 19=7.566
+Left reduced Land->Stand Join neck tile 19=158.000
+Left reduced Land->Stand Join tail-1 pt 19=18.200
+Left reduced Land->Stand Join tail-1 tile 19=143.000
+Left reduced Land->Stand Join tail-2 pt 19=22.000
+Left reduced Land->Stand Join tail-2 tile 19=144.000
+Left reduced Land->Stand Join tail-3 pt 19=20.555
+Left reduced Land->Stand Join tail-3 tile 19=145.000
+Left reduced LieDown Clip body float 19=4.157 20=3.141 21=2.399 22=1.909 23=1.603 24=1.417 25=1.304 26=1.238 27=1.201 28=1.181 29=1.171 30=1.168 31=1.167 32=1.167
+Left reduced LieDown Clip chest pt 19=16.257
+Left reduced LieDown Clip ear-far pt 19=20.330
+Left reduced LieDown Clip ear-near deg 19=45.361
+Left reduced LieDown Clip ear-near pt 19=18.379
+Left reduced LieDown Clip face pt 19=10.388
+Left reduced LieDown Clip fore-far-paw pt 19=34.076
+Left reduced LieDown Clip fore-near-paw burial 18=1.140
+Left reduced LieDown Clip fore-near-paw pt 19=21.948
+Left reduced LieDown Clip fore-near-paw sole-depth 18=1.108
+Left reduced LieDown Clip hips pt 19=4.439
+Left reduced LieDown Clip snow-back pt 19=33.389
+Left reduced LieDown Clip tail-1 pt 19=16.472
+Left reduced Loaf Clip body float 7=0.899 8=0.976 9=0.936 10=0.861
+Left reduced Loaf Clip collar deg 14=26.819
+Left reduced Loaf Clip fore-far-paw deg 14=123.535
+Left reduced Loaf Clip fore-far-paw pt 14=12.853
+Left reduced Loaf Clip fore-near-paw deg 14=136.536
+Left reduced Loaf Clip fore-near-paw pt 14=20.932
+Left reduced Loaf Clip fore-near-paw slip 3=1.181 4=2.267 5=4.156 18=0.849 19=0.924 20=0.934 21=0.934 22=0.934 23=0.934 24=0.934 25=0.934 26=0.934 27=0.934 28=0.934 29=0.934 30=0.934 31=0.934 32=0.934 33=0.934 34=0.934 35=0.934 36=0.934
+Left reduced Loaf Clip hips pt 14=7.042
+Left reduced Loaf Clip neck deg 14=26.819
+Left reduced Loaf Clip snow-back pt 14=11.040
+Left reduced Loaf Clip tail-1 pt 14=13.623
+Left reduced Loaf Clip tail-3 deg 13=33.226
+Left reduced Loaf Clip tail-3 pt 13=5.340
+Left reduced Loaf Exit body float 9=0.928
+Left reduced Loaf Exit collar deg 8=26.656
+Left reduced Loaf Exit fore-far-paw deg 8=123.543
+Left reduced Loaf Exit fore-far-paw pt 8=12.825
+Left reduced Loaf Exit fore-near-paw deg 8=136.543 9=25.908 10=28.144
+Left reduced Loaf Exit fore-near-paw pt 8=20.903
+Left reduced Loaf Exit fore-near-paw slip 7=0.942 12=1.727 13=2.684 14=3.196 15=3.460 16=3.589 17=3.645 18=3.664 19=3.667 20=3.667
+Left reduced Loaf Exit hips pt 8=7.043
+Left reduced Loaf Exit neck deg 8=26.656
+Left reduced Loaf Exit snow-back pt 8=11.125
+Left reduced Loaf Exit tail-1 pt 8=13.682
+Left reduced Loaf Exit tail-3 deg 9=27.942
+Left reduced Loaf Exit tail-3 pt 9=4.704
+Left reduced Pounce->Sit Join bell pt 0=7.153
+Left reduced Pounce->Sit Join chest deg 0=3.000
+Left reduced Pounce->Sit Join chest pt 0=2.954
+Left reduced Pounce->Sit Join chest tile 0=40.000
+Left reduced Pounce->Sit Join collar deg 0=12.000
+Left reduced Pounce->Sit Join collar pt 0=3.805
+Left reduced Pounce->Sit Join collar tile 0=42.000
+Left reduced Pounce->Sit Join ear-far deg 0=16.000
+Left reduced Pounce->Sit Join ear-far pt 0=17.446
+Left reduced Pounce->Sit Join ear-near deg 0=5.000
+Left reduced Pounce->Sit Join ear-near pt 0=15.640
+Left reduced Pounce->Sit Join face deg 0=6.000
+Left reduced Pounce->Sit Join face pt 0=16.218
+Left reduced Pounce->Sit Join face tile 0=129.000
+Left reduced Pounce->Sit Join fore-far-fore visibility 0=1.000
+Left reduced Pounce->Sit Join fore-far-paw deg 0=3.000
+Left reduced Pounce->Sit Join fore-far-paw pt 0=12.061
+Left reduced Pounce->Sit Join fore-far-upper deg 0=144.000
+Left reduced Pounce->Sit Join fore-far-upper pt 0=6.712
+Left reduced Pounce->Sit Join fore-far-upper tile 0=50.000
+Left reduced Pounce->Sit Join fore-near-fore deg 0=173.000
+Left reduced Pounce->Sit Join fore-near-fore pt 0=8.850
+Left reduced Pounce->Sit Join fore-near-fore tile 0=49.000
+Left reduced Pounce->Sit Join fore-near-paw deg 0=3.000
+Left reduced Pounce->Sit Join fore-near-paw pt 0=14.550
+Left reduced Pounce->Sit Join fore-near-upper deg 0=97.000
+Left reduced Pounce->Sit Join fore-near-upper pt 0=5.052
+Left reduced Pounce->Sit Join fore-near-upper tile 0=48.000
+Left reduced Pounce->Sit Join head deg 0=6.000
+Left reduced Pounce->Sit Join head pt 0=16.095
+Left reduced Pounce->Sit Join hind-near-paw pt 0=4.031
+Left reduced Pounce->Sit Join hind-near-shin pt 0=6.325
+Left reduced Pounce->Sit Join hind-near-shin tile 0=47.000
+Left reduced Pounce->Sit Join hind-near-thigh deg 0=8.000
+Left reduced Pounce->Sit Join hind-near-thigh pt 0=8.485
+Left reduced Pounce->Sit Join hips pt 0=0.707
+Left reduced Pounce->Sit Join hips tile 0=146.000
+Left reduced Pounce->Sit Join neck visibility 0=1.000
+Left reduced Pounce->Sit Join tail-1 deg 0=19.000
+Left reduced Pounce->Sit Join tail-1 pt 0=9.429
+Left reduced Pounce->Sit Join tail-1 tile 0=147.000
+Left reduced Pounce->Sit Join tail-2 deg 0=24.000
+Left reduced Pounce->Sit Join tail-2 pt 0=11.480
+Left reduced Pounce->Sit Join tail-2 tile 0=148.000
+Left reduced Pounce->Sit Join tail-3 deg 0=4.000
+Left reduced Pounce->Sit Join tail-3 pt 0=13.220
+Left reduced Pounce->Sit Join tail-3 tile 0=149.000
+Left reduced SitFront Clip ear-far pt 8=16.392
+Left reduced SitFront Clip ear-near pt 8=15.224
+Left reduced SitFront Clip fore-far-fore pt 8=15.393
+Left reduced SitFront Clip fore-far-paw pt 8=15.242
+Left reduced SitFront Clip fore-far-upper pt 8=14.743
+Left reduced SitFront Clip fore-near-fore pt 8=8.693
+Left reduced SitFront Clip fore-near-paw pt 8=6.513
+Left reduced SitFront Clip fore-near-paw slip 7=1.339 8=4.834 9=5.159 10=5.337 11=5.426 12=5.469 13=5.489 14=5.497 15=5.500 16=5.500 17=5.500
+Left reduced SitFront Clip fore-near-upper pt 8=10.531
+Left reduced SitFront Clip hips pt 8=4.720
+Left reduced SitFront Clip snow-back pt 8=25.215
+Left reduced SitFront Clip tail-1 pt 8=40.175
+Left reduced SitFront Clip tail-2 pt 8=60.747
+Left reduced SitFront Clip tail-3 pt 8=55.680
+Left reduced SitFront Exit ear-far pt 9=17.509
+Left reduced SitFront Exit ear-near pt 9=14.916
+Left reduced SitFront Exit fore-far-fore pt 9=13.032
+Left reduced SitFront Exit fore-far-paw pt 9=12.670
+Left reduced SitFront Exit fore-far-upper pt 9=12.765
+Left reduced SitFront Exit fore-near-fore pt 9=11.592
+Left reduced SitFront Exit fore-near-paw pt 9=10.020
+Left reduced SitFront Exit fore-near-paw slip 9=9.133 10=7.235 11=6.210 12=5.767 13=5.589 14=5.523 15=5.503 16=5.500 17=5.500
+Left reduced SitFront Exit fore-near-upper pt 9=12.685
+Left reduced SitFront Exit hips pt 9=7.015
+Left reduced SitFront Exit snow-back pt 9=27.506
+Left reduced SitFront Exit tail-1 pt 9=42.477
+Left reduced SitFront Exit tail-2 pt 9=63.076
+Left reduced SitFront Exit tail-3 pt 9=58.049
+Left reduced SitToStand Clip chest deg 5=30.247
+Left reduced SitToStand Clip chest pt 5=10.280
+Left reduced SitToStand Clip collar deg 5=38.341
+Left reduced SitToStand Clip collar pt 5=5.807
+Left reduced SitToStand Clip ear-near pt 5=7.376
+Left reduced SitToStand Clip face pt 5=7.486
+Left reduced SitToStand Clip fore-far-fore pt 5=14.461
+Left reduced SitToStand Clip fore-far-paw deg 5=31.464
+Left reduced SitToStand Clip fore-far-paw pt 5=12.141
+Left reduced SitToStand Clip fore-far-paw slip 5=10.828 6=10.389 7=10.234 8=10.192 9=10.183 10=10.182
+Left reduced SitToStand Clip fore-far-upper pt 5=15.202
+Left reduced SitToStand Clip fore-near-paw pt 5=5.857
+Left reduced SitToStand Clip fore-near-paw slip 6=2.849 7=3.838 8=4.103 9=4.159 10=4.164
+Left reduced SitToStand Clip fore-near-paw sole-gap 3=1.018 4=2.275
+Left reduced SitToStand Clip head pt 5=4.673
+Left reduced SitToStand Clip hind-far-paw slip 6=1.424 7=1.924 8=2.059 9=2.087 10=2.090
+Left reduced SitToStand Clip hind-near-paw pt 5=9.293
+Left reduced SitToStand Clip hind-near-shin deg 5=50.657
+Left reduced SitToStand Clip hind-near-shin pt 5=12.048
+Left reduced SitToStand Clip hind-near-thigh deg 5=31.322
+Left reduced SitToStand Clip hind-near-thigh pt 5=14.074
+Left reduced SitToStand Clip hips pt 5=21.855
+Left reduced SitToStand Clip neck deg 5=39.341
+Left reduced SitToStand Clip neck pt 5=5.376
+Left reduced SitToStand Clip snow pt 5=5.409
+Left reduced SitToStand Clip snow-back pt 5=15.510
+Left reduced SitToStand Clip tail-1 deg 5=35.899
+Left reduced SitToStand Clip tail-1 pt 5=19.157
+Left reduced SitToStand Clip tail-2 deg 5=36.820
+Left reduced SitToStand Clip tail-2 pt 5=17.027
+Left reduced SitToStand Clip tail-3 deg 5=61.925
+Left reduced SitToStand Clip tail-3 pt 5=15.418
+Left reduced Sleep Clip body float 0=1.167
+Left reduced StandToSit Clip chest deg 6=29.918
+Left reduced StandToSit Clip chest pt 6=10.346
+Left reduced StandToSit Clip collar deg 6=37.806
+Left reduced StandToSit Clip collar pt 6=5.829
+Left reduced StandToSit Clip ear-far pt 7=4.418
+Left reduced StandToSit Clip ear-near pt 6=8.559 7=4.639
+Left reduced StandToSit Clip face pt 6=8.530
+Left reduced StandToSit Clip fore-far-fore pt 6=14.758
+Left reduced StandToSit Clip fore-far-paw deg 6=30.245
+Left reduced StandToSit Clip fore-far-paw pt 6=12.499
+Left reduced StandToSit Clip fore-far-paw slip 5=0.930 6=10.159
+Left reduced StandToSit Clip fore-far-upper pt 6=15.312
+Left reduced StandToSit Clip fore-near-fore pt 6=4.302
+Left reduced StandToSit Clip fore-near-paw pt 6=6.561
+Left reduced StandToSit Clip fore-near-paw slip 3=0.865 4=1.956 5=3.726
+Left reduced StandToSit Clip fore-near-paw sole-gap 6=1.966
+Left reduced StandToSit Clip head pt 6=5.871
+Left reduced StandToSit Clip hind-far-paw slip 4=1.031 5=1.954
+Left reduced StandToSit Clip hind-near-paw pt 6=9.377
+Left reduced StandToSit Clip hind-near-shin deg 6=50.500
+Left reduced StandToSit Clip hind-near-shin pt 6=12.124
+Left reduced StandToSit Clip hind-near-thigh deg 6=31.165
+Left reduced StandToSit Clip hind-near-thigh pt 6=14.131
+Left reduced StandToSit Clip hips pt 6=21.895
+Left reduced StandToSit Clip neck deg 6=38.806
+Left reduced StandToSit Clip neck pt 6=5.397
+Left reduced StandToSit Clip snow pt 6=6.589 7=4.628
+Left reduced StandToSit Clip snow-back pt 6=15.530
+Left reduced StandToSit Clip tail-1 deg 6=35.352
+Left reduced StandToSit Clip tail-1 pt 6=19.246
+Left reduced StandToSit Clip tail-2 deg 6=36.667
+Left reduced StandToSit Clip tail-2 pt 6=17.522
+Left reduced StandToSit Clip tail-3 deg 6=61.738
+Left reduced StandToSit Clip tail-3 pt 6=16.010
+Left reduced Start Clip fore-far-paw slip 5=0.776 6=1.036 7=1.287 8=1.511 9=1.690 10=1.811 11=1.864 12=1.866
+Left reduced Start Clip hind-near-paw slip 4=0.794 5=1.166 6=1.554 7=1.927 8=2.259 9=2.522 10=2.699 11=2.778 12=2.781
+Left reduced Stop Clip fore-far-paw slip 2=0.823 3=1.125 4=1.363 5=1.543 6=1.675 7=1.765 8=1.821 9=1.851 10=1.864 11=1.866 12=1.866
+Left reduced Stop Clip hind-near-paw slip 2=1.217 3=1.668 4=2.024 5=2.295 6=2.493 7=2.628 8=2.712 9=2.758 10=2.777 11=2.781 12=2.781
+Left reduced Stretch Clip collar deg 19=50.763 53=50.763
+Left reduced Stretch Clip collar pt 19=6.444 53=6.439
+Left reduced Stretch Clip face pt 19=5.176 53=4.719
+Left reduced Stretch Clip fore-far-paw deg 19=44.431 53=44.431
+Left reduced Stretch Clip fore-far-paw pt 19=23.257 53=25.274 54=4.843
+Left reduced Stretch Clip fore-far-paw slip 4=1.242 5=2.070 6=3.374 7=5.298 56=2.056 57=3.181 58=3.778 59=4.085 60=4.231 61=4.292 62=4.311 63=4.313
+Left reduced Stretch Clip fore-far-paw sole-gap 8=0.813 9=1.857 10=2.381 11=2.426 12=2.492 13=2.599 14=2.775 15=3.068 16=3.537 17=4.214 18=5.078 19=9.755 20=9.653 21=9.408 22=8.912 23=7.977 24=6.885 25=6.240 26=5.917 27=5.768 28=5.724 29=5.724 30=5.724 31=5.724 32=5.724 33=5.724 34=5.724 35=5.724 36=5.724 37=5.724 38=5.724 39=5.724 40=5.724 41=5.724 42=5.752 43=5.923 44=6.236 45=6.668 46=7.185 47=7.747 48=8.310 49=8.829 50=9.264 51=9.578 52=9.746 53=3.637 54=1.129
+Left reduced Stretch Clip fore-far-upper deg 19=129.729 53=135.539
+Left reduced Stretch Clip fore-far-upper pt 19=14.701 53=14.915
+Left reduced Stretch Clip fore-near-fore deg 19=116.555 53=120.275
+Left reduced Stretch Clip fore-near-fore pt 19=4.594 53=5.167
+Left reduced Stretch Clip fore-near-paw deg 19=26.136 53=26.136
+Left reduced Stretch Clip fore-near-paw pt 19=8.468 53=9.370
+Left reduced Stretch Clip fore-near-paw slip 5=0.753 6=1.223 58=1.095 59=1.291 60=1.386 61=1.425 62=1.437 63=1.439
+Left reduced Stretch Clip fore-near-paw sole-gap 7=0.891 8=1.355 9=1.951 10=2.216 11=2.263 12=2.333 13=2.446 14=2.636 15=2.958 16=3.485 17=4.269 18=5.300 19=4.900 20=4.823 21=4.639 22=4.267 23=3.566 24=2.749 25=2.267 26=2.026 27=1.915 28=1.882 29=1.882 30=1.882 31=1.882 32=1.882 33=1.882 34=1.882 35=1.882 36=1.882 37=1.882 38=1.882 39=1.882 40=1.882 41=1.882 42=1.903 43=2.031 44=2.264 45=2.587 46=2.973 47=3.393 48=3.815 49=4.204 50=4.530 51=4.766 52=4.893 53=4.366 54=2.188 55=1.068
+Left reduced Stretch Clip fore-near-upper deg 19=64.287 53=67.360
+Left reduced Stretch Clip fore-near-upper pt 19=5.474 53=5.450
+Left reduced Stretch Clip hind-far-paw pt 19=13.667 53=13.684
+Left reduced Stretch Clip hind-far-paw slip 18=1.107 59=0.764 60=0.772 61=0.776 62=0.777 63=0.777
+Left reduced Stretch Clip hind-far-paw sole-gap 9=0.838 10=0.920 11=0.905 12=0.883 13=0.849 14=0.795 19=1.938 20=1.916 21=1.863 22=1.756 23=1.555 24=1.322 25=1.184 26=1.116 27=1.084 28=1.075 29=1.073 30=1.070 31=1.065 32=1.058 33=1.049 34=1.040 35=1.032 36=1.023 37=1.016 38=1.010 39=1.005 40=1.002 41=1.000 42=1.006 43=1.044 44=1.114 45=1.210 46=1.328 47=1.458 48=1.590 49=1.713 50=1.818 51=1.894 52=1.935
+Left reduced Stretch Clip hind-far-shin deg 19=38.138 53=38.217
+Left reduced Stretch Clip hind-far-shin pt 19=13.672 53=13.679
+Left reduced Stretch Clip hind-far-thigh deg 19=35.587 53=35.666
+Left reduced Stretch Clip hind-far-thigh pt 19=8.739 53=8.772
+Left reduced Stretch Clip hind-near-paw slip 10=0.798 11=0.849 12=0.925 13=1.044 14=1.237 15=1.550 16=2.025 17=2.672 18=3.444 19=6.686 20=6.710 21=6.768 22=6.887 23=7.111 24=7.373 25=7.530 26=7.608 27=7.644 28=7.655 29=7.665 30=7.699 31=7.755 32=7.829 33=7.918 34=8.017 35=8.120 36=8.221 37=8.315 38=8.397 39=8.462 40=8.506 41=8.528 42=8.517 43=8.438 44=8.294 45=8.096 46=7.859 47=7.602 48=7.345 49=7.109 50=6.912 51=6.770 52=6.693 53=3.052 54=1.787 55=0.972
+Left reduced Stretch Clip hips pt 19=6.376 53=6.376
+Left reduced Stretch Clip neck deg 19=50.763 53=50.763
+Left reduced Stretch Clip neck pt 19=5.885 53=5.869
+Left reduced Stretch Clip tail-1 pt 19=4.265 53=4.279
+Left reduced Turn Clip bell pt 6=9.289 7=7.371 9=8.772
+Left reduced Turn Clip body float 6=1.300 7=1.294 8=1.300
+Left reduced Turn Clip chest pt 6=7.571 7=7.369 9=7.941
+Left reduced Turn Clip collar pt 7=7.372
+Left reduced Turn Clip ear-far pt 6=26.868 7=7.379 9=9.960
+Left reduced Turn Clip ear-near pt 6=15.854 7=7.384 9=10.039
+Left reduced Turn Clip face pt 6=17.344 7=7.377 9=11.783 11=6.992
+Left reduced Turn Clip fore-far-fore pt 7=7.364 9=19.050
+Left reduced Turn Clip fore-far-paw pt 7=7.362 9=17.747
+Left reduced Turn Clip fore-far-paw slip 4=1.609 5=4.294 11=1.947
+Left reduced Turn Clip fore-far-upper pt 6=5.330 7=7.368 9=14.629
+Left reduced Turn Clip fore-near-fore pt 6=8.368 7=7.352 9=7.523
+Left reduced Turn Clip fore-near-paw burial 4=1.120 5=1.120
+Left reduced Turn Clip fore-near-paw pt 6=6.711 7=7.342 9=9.577
+Left reduced Turn Clip fore-near-paw slip 2=0.830 3=2.547 4=5.626 5=8.312 11=1.932
+Left reduced Turn Clip fore-near-upper pt 6=12.495 7=7.364 9=7.831
+Left reduced Turn Clip haunch pt 6=16.642 11=15.950
+Left reduced Turn Clip head pt 6=12.293 7=7.377 9=8.863
+Left reduced Turn Clip hind-far-hip pt 6=16.659 11=15.968
+Left reduced Turn Clip hind-far-paw pt 6=16.659 11=15.968
+Left reduced Turn Clip hind-far-paw slip 5=2.702 11=3.149 12=1.692 13=1.590 14=1.589
+Left reduced Turn Clip hind-far-shin pt 6=16.659 11=15.968
+Left reduced Turn Clip hind-far-thigh pt 6=16.659 11=15.968
+Left reduced Turn Clip hind-near-hip pt 6=16.659 11=15.968
+Left reduced Turn Clip hind-near-paw pt 6=16.659 11=15.968
+Left reduced Turn Clip hind-near-paw slip 5=2.702 11=3.149 12=1.692 13=1.590 14=1.589
+Left reduced Turn Clip hind-near-shin pt 6=16.659 11=15.968
+Left reduced Turn Clip hind-near-thigh pt 6=16.659 11=15.968
+Left reduced Turn Clip hips pt 6=23.896 7=7.367 9=13.664 11=15.950
+Left reduced Turn Clip neck pt 7=7.372
+Left reduced Turn Clip snow pt 6=13.232 7=7.382 9=10.188
+Left reduced Turn Clip snow-back pt 6=36.051 7=7.367 9=12.655 11=15.950
+Left reduced Turn Clip tail-1 pt 6=32.057 7=7.367 9=31.199 11=16.136
+Left reduced Turn Clip tail-2 pt 6=38.818 7=7.356 9=29.931 11=17.793
+Left reduced Turn Clip tail-3 pt 6=46.641 7=7.345 9=28.742 11=19.477
+Left reduced Turn-seated Clip bell pt 6=4.986
+Left reduced Turn-seated Clip body float 6=1.300 7=1.294 8=1.300
+Left reduced Turn-seated Clip ear-far pt 6=20.246
+Left reduced Turn-seated Clip ear-near pt 6=16.099
+Left reduced Turn-seated Clip face pt 6=6.618 9=4.374
+Left reduced Turn-seated Clip fore-far-fore pt 6=15.628
+Left reduced Turn-seated Clip fore-far-paw pt 6=14.884
+Left reduced Turn-seated Clip fore-far-upper pt 6=16.081
+Left reduced Turn-seated Clip fore-near-fore pt 6=13.738
+Left reduced Turn-seated Clip fore-near-paw pt 6=13.354
+Left reduced Turn-seated Clip fore-near-paw slip 3=1.599 4=3.482 5=3.482
+Left reduced Turn-seated Clip fore-near-upper pt 6=13.277
+Left reduced Turn-seated Clip hips pt 6=6.458 9=7.226
+Left reduced Turn-seated Clip snow-back pt 6=26.957 9=8.766
+Left reduced Turn-seated Clip tail-1 pt 6=25.689 9=25.448
+Left reduced Turn-seated Clip tail-2 pt 6=45.596 9=24.382
+Left reduced Turn-seated Clip tail-3 pt 6=39.051 9=23.931
+Left reduced WakeUp Clip body float 0=1.167 1=1.167 2=1.167 3=1.167 4=1.167 5=1.167 6=1.167 7=1.197 8=1.310 9=1.517 10=1.925 11=2.720 12=4.024
+Left reduced WakeUp Clip chest pt 13=14.478
+Left reduced WakeUp Clip ear-far pt 13=16.833 17=5.681
+Left reduced WakeUp Clip ear-near deg 13=32.044
+Left reduced WakeUp Clip ear-near pt 13=18.250 17=5.995
+Left reduced WakeUp Clip face deg 13=25.044
+Left reduced WakeUp Clip face pt 13=8.984
+Left reduced WakeUp Clip fore-far-fore deg 20=30.869
+Left reduced WakeUp Clip fore-far-paw deg 18=123.543 20=41.915 21=29.817
+Left reduced WakeUp Clip fore-far-paw pt 13=34.394 18=12.401
+Left reduced WakeUp Clip fore-near-fore deg 20=34.404
+Left reduced WakeUp Clip fore-near-paw deg 18=136.543 20=47.659 21=33.903
+Left reduced WakeUp Clip fore-near-paw pt 13=22.463 18=20.474 20=5.101
+Left reduced WakeUp Clip fore-near-paw slip 24=1.779 25=2.800 26=3.321 27=3.575 28=3.694 29=3.746 30=3.764 31=3.768 32=3.768
+Left reduced WakeUp Clip head deg 13=25.044
+Left reduced WakeUp Clip hips pt 13=4.282 18=7.447
+Left reduced WakeUp Clip snow deg 13=25.044
+Left reduced WakeUp Clip snow pt 17=5.957
+Left reduced WakeUp Clip snow-back pt 13=34.098 18=11.522
+Left reduced WakeUp Clip tail-1 pt 13=16.595 18=13.503
+Left reduced WakeUp Clip tail-3 deg 20=37.780 21=26.875
+Left reduced WakeUp Clip tail-3 pt 20=6.193 21=4.563
+Right normal Bat Clip bell deg 6=30.377 13=30.377
+Right normal Bat Clip body float 2=0.762 3=0.754
+Right normal Bat Clip ear-far pt 6=4.697
+Right normal Bat Clip fore-far-paw pt 6=5.618
+Right normal Bat Clip fore-far-paw slip 6=5.300 7=5.237 8=4.625 9=4.582 10=4.530 11=4.291 12=3.484
+Right normal Bat Clip fore-far-upper pt 6=8.683 13=7.852
+Right normal Bat Clip fore-near-fore deg 5=58.062 6=73.710 13=73.710 14=58.555
+Right normal Bat Clip fore-near-paw deg 5=67.635 6=77.710 13=77.710
+Right normal Bat Clip fore-near-paw pt 6=12.485 13=10.990
+Right normal Bat Clip fore-near-upper deg 6=59.815 13=59.815
+Right normal Carried Clip bell pt 3=4.483
+Right normal Carried Clip chest pt 3=5.606
+Right normal Carried Clip face pt 3=5.963
+Right normal Carried Clip fore-far-paw deg 3=36.709
+Right normal Carried Clip fore-far-paw pt 3=11.495
+Right normal Carried Clip fore-far-upper pt 3=7.489
+Right normal Carried Clip fore-near-paw deg 3=25.451
+Right normal Carried Clip fore-near-paw pt 3=13.399
+Right normal Carried Clip fore-near-upper pt 3=8.998
+Right normal Carried Clip hind-near-paw pt 3=4.639
+Right normal Carried Clip hips pt 3=4.329
+Right normal Carried Clip snow-back pt 3=8.771
+Right normal Carried Clip tail-1 pt 3=10.370
+Right normal Carried Clip tail-2 deg 3=26.368
+Right normal Carried Clip tail-2 pt 3=15.941
+Right normal Carried Clip tail-3 deg 3=27.017
+Right normal Carried Clip tail-3 pt 3=21.398 4=4.637
+Right normal Crouch Clip bell deg 7=54.330
+Right normal Crouch Clip bell pt 7=5.155
+Right normal Crouch Clip body float 1=0.805 2=0.976 3=0.999 4=1.010 5=1.096
+Right normal Crouch Clip chest deg 7=35.045
+Right normal Crouch Clip chest pt 7=8.849
+Right normal Crouch Clip collar deg 7=54.330
+Right normal Crouch Clip collar pt 7=8.745
+Right normal Crouch Clip ear-far pt 6=5.917 7=8.724
+Right normal Crouch Clip ear-near pt 6=4.430 7=7.265
+Right normal Crouch Clip face pt 6=4.721 7=7.723
+Right normal Crouch Clip fore-far-paw pt 7=10.451 8=5.802
+Right normal Crouch Clip fore-near-fore pt 7=5.854
+Right normal Crouch Clip fore-near-paw pt 7=9.043
+Right normal Crouch Clip fore-near-paw slip 17=0.834 23=0.793 24=1.212 25=1.431 26=1.455 27=1.503 28=1.634 29=1.920 30=2.067
+Right normal Crouch Clip fore-near-upper pt 7=9.702
+Right normal Crouch Clip head pt 6=4.638 7=7.626
+Right normal Crouch Clip hind-near-paw pt 7=9.230
+Right normal Crouch Clip hind-near-paw slip 8=1.097 9=1.291 10=1.188 11=1.357 12=1.383 13=1.344 14=0.933 20=0.970 21=1.182 22=0.890 25=1.013 26=1.036 27=1.067 28=1.150 29=1.332 30=1.425
+Right normal Crouch Clip hind-near-shin pt 7=10.944
+Right normal Crouch Clip hind-near-thigh pt 7=11.988
+Right normal Crouch Clip hips pt 7=7.733
+Right normal Crouch Clip snow pt 6=5.344 7=8.119
+Right normal Crouch Clip snow-back pt 7=9.370
+Right normal Crouch Clip tail-1 pt 7=11.971
+Right normal Crouch Clip tail-2 deg 7=42.256
+Right normal Crouch Clip tail-2 pt 7=9.055
+Right normal Crouch Clip tail-3 deg 7=82.720
+Right normal Crouch Clip tail-3 pt 7=7.294
+Right normal Crouch Exit bell deg 6=54.330
+Right normal Crouch Exit bell pt 6=5.155
+Right normal Crouch Exit chest deg 6=35.045
+Right normal Crouch Exit chest pt 6=8.849
+Right normal Crouch Exit collar deg 6=54.330
+Right normal Crouch Exit collar pt 6=8.745
+Right normal Crouch Exit fore-far-paw pt 6=10.451
+Right normal Crouch Exit fore-far-paw slip 8=1.799 9=3.610 10=5.566
+Right normal Crouch Exit fore-near-fore deg 6=26.575
+Right normal Crouch Exit fore-near-fore pt 6=5.365
+Right normal Crouch Exit fore-near-paw deg 6=26.575
+Right normal Crouch Exit fore-near-paw pt 6=4.726
+Right normal Crouch Exit fore-near-paw slip 12=1.430 13=1.676
+Right normal Crouch Exit fore-near-upper pt 6=9.702
+Right normal Crouch Exit hind-near-paw pt 6=9.230
+Right normal Crouch Exit hind-near-paw slip 5=1.233
+Right normal Crouch Exit hind-near-shin pt 6=10.944
+Right normal Crouch Exit hind-near-thigh pt 6=11.988
+Right normal Crouch Exit hips pt 6=7.733
+Right normal Crouch Exit snow-back pt 6=9.370
+Right normal Crouch Exit tail-1 pt 6=11.971
+Right normal Crouch Exit tail-2 deg 6=42.256
+Right normal Crouch Exit tail-2 pt 6=8.931
+Right normal Crouch Exit tail-3 deg 6=82.720
+Right normal Crouch Exit tail-3 pt 6=5.315
+Right normal Dangle Clip tail-2 pt 1=5.248
+Right normal Dangle Clip tail-3 deg 1=35.932 8=26.099
+Right normal Dangle Clip tail-3 pt 1=8.534 7=4.974 8=6.093 9=5.147
+Right normal Hug Clip bell deg 8=63.670
+Right normal Hug Clip bell pt 71=6.668
+Right normal Hug Clip body float 4=0.805 5=0.965 6=1.117 7=0.822
+Right normal Hug Clip chest pt 8=14.552 71=23.459
+Right normal Hug Clip collar deg 8=57.749
+Right normal Hug Clip collar pt 8=9.241 70=4.890 71=6.916
+Right normal Hug Clip ear-far pt 7=4.403 70=5.036 71=7.948 72=6.521
+Right normal Hug Clip ear-near pt 7=6.438 70=5.099 71=7.333 72=5.610
+Right normal Hug Clip face pt 70=5.129 72=4.776
+Right normal Hug Clip fore-far-fore deg 72=27.153
+Right normal Hug Clip fore-far-paw deg 8=30.272 71=59.000 72=27.153
+Right normal Hug Clip fore-far-paw pt 8=35.888 71=29.943
+Right normal Hug Clip fore-far-paw slip 73=1.572
+Right normal Hug Clip fore-far-upper deg 71=35.000
+Right normal Hug Clip fore-far-upper pt 8=21.086 71=21.961
+Right normal Hug Clip fore-near-fore deg 7=75.815 72=28.446
+Right normal Hug Clip fore-near-fore pt 7=7.274
+Right normal Hug Clip fore-near-paw deg 7=60.299 8=154.272 71=56.000 72=28.446
+Right normal Hug Clip fore-near-paw pt 6=4.671 7=14.315 8=7.559 71=12.919
+Right normal Hug Clip fore-near-paw slip 73=1.993 74=2.892 75=3.268 76=3.408 77=3.448 78=3.453
+Right normal Hug Clip fore-near-upper deg 7=27.328 8=64.272 71=49.000
+Right normal Hug Clip head pt 70=5.125 71=6.957 72=4.809
+Right normal Hug Clip hind-far-paw pt 70=4.782
+Right normal Hug Clip hind-near-paw deg 8=50.695
+Right normal Hug Clip hind-near-paw pt 8=15.324 71=25.315
+Right normal Hug Clip hind-near-paw slip 72=1.669
+Right normal Hug Clip hind-near-thigh deg 71=25.313
+Right normal Hug Clip hind-near-thigh pt 8=8.136 71=21.373
+Right normal Hug Clip hips pt 8=6.550 71=12.460
+Right normal Hug Clip neck pt 70=4.787 71=6.853
+Right normal Hug Clip snow pt 7=5.189 72=6.176
+Right normal Hug Clip tail-1 pt 8=12.851 71=4.842
+Right normal Land Clip bell pt 2=8.327
+Right normal Land Clip body missing-paws 3=1.000 4=1.000 5=1.000 6=1.000 7=1.000 8=1.000 9=1.000 10=1.000 11=1.000 12=1.000 13=1.000 14=1.000 15=1.000
+Right normal Land Clip chest pt 2=8.988
+Right normal Land Clip collar pt 2=6.280
+Right normal Land Clip ear-far pt 2=7.714
+Right normal Land Clip ear-near pt 2=7.153
+Right normal Land Clip face pt 2=10.405
+Right normal Land Clip fore-far-paw deg 2=31.593
+Right normal Land Clip fore-far-paw pt 2=15.349
+Right normal Land Clip fore-far-paw sole-gap 3=0.789 4=0.929 5=1.104 6=1.604 7=1.801 8=1.743 9=1.678 10=1.272 11=1.090 12=1.026 13=1.006 14=1.001 15=1.000
+Right normal Land Clip fore-far-upper pt 2=11.404
+Right normal Land Clip fore-near-paw deg 2=38.272
+Right normal Land Clip fore-near-paw pt 2=15.941
+Right normal Land Clip fore-near-paw slip 6=1.330 7=1.699 8=1.595 9=1.475 10=1.265 11=1.171 12=1.138 13=1.127 14=1.125 15=1.124
+Right normal Land Clip fore-near-paw sole-gap 3=0.826 4=1.016
+Right normal Land Clip fore-near-upper pt 2=12.162
+Right normal Land Clip head pt 2=7.322
+Right normal Land Clip hind-near-paw pt 2=6.638
+Right normal Land Clip hind-near-paw sole-gap 3=0.753 5=1.044 6=1.391 7=1.507 8=1.473 9=1.435 10=1.174 11=1.057 12=1.017 13=1.004 14=1.000 15=1.000
+Right normal Land Clip hips pt 2=7.048
+Right normal Land Clip neck pt 2=5.807
+Right normal Land Clip snow pt 2=7.476
+Right normal Land Clip snow-back pt 2=10.870
+Right normal Land Clip tail-1 pt 2=12.507
+Right normal Land Clip tail-2 deg 3=28.962
+Right normal Land Clip tail-2 pt 2=17.228 3=4.715
+Right normal Land Clip tail-3 deg 3=28.962
+Right normal Land Clip tail-3 pt 2=22.941 3=7.986
+Right normal Land->Stand Join bell pt 15=10.050
+Right normal Land->Stand Join chest pt 15=6.519
+Right normal Land->Stand Join chest tile 15=14.000
+Right normal Land->Stand Join collar pt 15=7.762
+Right normal Land->Stand Join collar tile 15=22.000
+Right normal Land->Stand Join ear-far pt 15=12.093
+Right normal Land->Stand Join ear-near pt 15=17.029
+Right normal Land->Stand Join face pt 15=11.236
+Right normal Land->Stand Join face tile 15=27.000
+Right normal Land->Stand Join fore-far-fore deg 15=14.484
+Right normal Land->Stand Join fore-far-fore pt 15=11.245
+Right normal Land->Stand Join fore-far-fore tile 15=9.000
+Right normal Land->Stand Join fore-far-paw pt 15=9.751
+Right normal Land->Stand Join fore-far-shoulder visibility 15=1.000
+Right normal Land->Stand Join fore-far-upper deg 15=14.013
+Right normal Land->Stand Join fore-far-upper pt 15=7.598
+Right normal Land->Stand Join fore-far-upper tile 15=8.000
+Right normal Land->Stand Join fore-near-fore deg 15=16.037
+Right normal Land->Stand Join fore-near-fore pt 15=10.278
+Right normal Land->Stand Join fore-near-fore tile 15=19.000
+Right normal Land->Stand Join fore-near-paw pt 15=12.550
+Right normal Land->Stand Join fore-near-shoulder visibility 15=1.000
+Right normal Land->Stand Join fore-near-upper deg 15=5.233
+Right normal Land->Stand Join fore-near-upper pt 15=9.935
+Right normal Land->Stand Join fore-near-upper tile 15=18.000
+Right normal Land->Stand Join haunch visibility 15=1.000
+Right normal Land->Stand Join head pt 15=14.534
+Right normal Land->Stand Join head tile 15=25.000
+Right normal Land->Stand Join hind-far-hip visibility 15=1.000
+Right normal Land->Stand Join hind-far-paw visibility 15=1.000
+Right normal Land->Stand Join hind-far-shin visibility 15=1.000
+Right normal Land->Stand Join hind-far-thigh visibility 15=1.000
+Right normal Land->Stand Join hind-near-hip visibility 15=1.000
+Right normal Land->Stand Join hind-near-paw pt 15=7.220
+Right normal Land->Stand Join hind-near-shin deg 15=27.959
+Right normal Land->Stand Join hind-near-shin pt 15=9.050
+Right normal Land->Stand Join hind-near-shin tile 15=17.000
+Right normal Land->Stand Join hind-near-thigh deg 15=8.624
+Right normal Land->Stand Join hind-near-thigh pt 15=9.060
+Right normal Land->Stand Join hind-near-thigh tile 15=15.000
+Right normal Land->Stand Join hips pt 15=14.773
+Right normal Land->Stand Join hips tile 15=13.000
+Right normal Land->Stand Join neck pt 15=7.566
+Right normal Land->Stand Join neck tile 15=21.000
+Right normal Land->Stand Join tail-1 pt 15=18.200
+Right normal Land->Stand Join tail-1 tile 15=1.000
+Right normal Land->Stand Join tail-2 pt 15=22.000
+Right normal Land->Stand Join tail-2 tile 15=2.000
+Right normal Land->Stand Join tail-3 pt 15=20.555
+Right normal Land->Stand Join tail-3 tile 15=3.000
+Right normal LieDown Clip body float 14=1.827 15=1.329 16=1.198 17=1.169 18=1.167 19=1.167 20=1.167 21=1.167 22=1.167 23=1.167
+Right normal LieDown Clip chest pt 14=14.759
+Right normal LieDown Clip fore-far-paw pt 14=10.280
+Right normal LieDown Clip fore-near-paw pt 14=11.424
+Right normal LieDown Clip fore-near-paw slip 13=0.957
+Right normal LieDown Clip hips pt 14=19.116
+Right normal LieDown Clip tail-1 pt 14=4.718
+Right normal Loaf Clip body float 6=0.983 7=0.919 8=0.760
+Right normal Loaf Clip fore-far-paw deg 5=27.253 11=122.676
+Right normal Loaf Clip fore-far-paw pt 11=12.667
+Right normal Loaf Clip fore-near-paw deg 5=30.757 10=26.730 11=135.676
+Right normal Loaf Clip fore-near-paw pt 11=20.688
+Right normal Loaf Clip fore-near-paw slip 2=0.977 3=2.389 14=0.751 15=0.757 16=0.757 17=0.757 18=0.757 19=0.757 20=0.757 21=0.757 22=0.757 23=0.757 24=0.757 25=0.757 26=0.757 27=0.757
+Right normal Loaf Clip snow-back pt 11=11.154
+Right normal Loaf Clip tail-1 pt 11=13.443
+Right normal Loaf Clip tail-2 deg 10=25.141
+Right normal Loaf Clip tail-3 deg 9=31.038 10=49.789
+Right normal Loaf Clip tail-3 pt 9=5.229 10=7.675
+Right normal Loaf Exit body float 6=1.004
+Right normal Loaf Exit ear-near pt 6=4.947
+Right normal Loaf Exit fore-far-fore deg 6=39.605 7=28.762
+Right normal Loaf Exit fore-far-paw deg 5=122.881 6=49.404 7=36.607
+Right normal Loaf Exit fore-far-paw pt 5=12.656
+Right normal Loaf Exit fore-near-fore deg 6=43.524 7=30.854
+Right normal Loaf Exit fore-near-paw deg 5=135.881 6=53.323 7=41.313
+Right normal Loaf Exit fore-near-paw pt 5=20.690 6=6.091 7=4.941
+Right normal Loaf Exit fore-near-paw slip 9=1.534 10=2.150 11=2.378 12=2.445 13=2.455 14=2.455
+Right normal Loaf Exit snow-back pt 5=11.333
+Right normal Loaf Exit tail-1 pt 5=13.489
+Right normal Loaf Exit tail-2 deg 6=50.481
+Right normal Loaf Exit tail-3 deg 6=99.475
+Right normal Loaf Exit tail-3 pt 6=15.260
+Right normal Pounce Clip bell deg 2=46.307 12=47.896 19=54.949
+Right normal Pounce Clip bell pt 2=11.560
+Right normal Pounce Clip collar deg 2=46.307 12=47.896 19=54.949
+Right normal Pounce Clip collar pt 2=14.138
+Right normal Pounce Clip ear-far pt 2=16.086 11=9.667
+Right normal Pounce Clip ear-near pt 2=15.775
+Right normal Pounce Clip face pt 2=16.126
+Right normal Pounce Clip fore-far-paw pt 2=11.373 12=12.490 19=11.710
+Right normal Pounce Clip fore-far-upper pt 2=13.809 12=15.620
+Right normal Pounce Clip fore-near-fore deg 2=56.113
+Right normal Pounce Clip fore-near-fore pt 2=18.854
+Right normal Pounce Clip fore-near-paw deg 2=49.113
+Right normal Pounce Clip fore-near-paw pt 2=17.751
+Right normal Pounce Clip fore-near-upper pt 2=20.416 12=10.727
+Right normal Pounce Clip head pt 2=16.034
+Right normal Pounce Clip hind-near-paw deg 2=53.218
+Right normal Pounce Clip hind-near-paw pt 2=23.178 11=10.698 12=18.779
+Right normal Pounce Clip hind-near-shin pt 2=17.782 12=14.674 19=10.525
+Right normal Pounce Clip hind-near-thigh deg 2=54.224
+Right normal Pounce Clip hind-near-thigh pt 2=10.983 19=11.701
+Right normal Pounce Clip hips pt 2=14.512 12=16.563
+Right normal Pounce Clip snow pt 2=15.922 11=9.149
+Right normal Pounce Clip snow-back pt 19=9.324
+Right normal Pounce Clip tail-1 pt 19=11.909
+Right normal Pounce Clip tail-2 pt 2=10.174 12=9.382 19=9.770
+Right normal Pounce Clip tail-3 deg 19=80.981
+Right normal Pounce Clip tail-3 pt 2=10.346 12=11.401
+Right normal Shake Clip tail-3 pt 4=4.335
+Right normal SitFront Clip bell pt 5=4.354
+Right normal SitFront Clip face pt 5=5.564
+Right normal SitFront Clip fore-far-paw slip 6=1.120 7=1.378 8=1.290 9=1.271 10=1.271 11=1.271
+Right normal SitFront Clip fore-near-paw slip 5=2.304 6=3.799 7=4.144 8=4.026 9=4.000 10=4.000 11=4.000
+Right normal SitFront Clip hips pt 5=5.594
+Right normal SitFront Clip snow-back pt 5=7.126
+Right normal SitFront Clip tail-1 pt 5=8.017
+Right normal SitFront Clip tail-2 pt 5=7.075
+Right normal SitFront Clip tail-3 pt 5=4.484
+Right normal SitFront Exit face pt 6=5.107
+Right normal SitFront Exit fore-near-paw slip 6=2.663 7=3.585 8=3.901 9=3.983 10=3.999 11=4.000
+Right normal SitFront Exit hips pt 6=5.661
+Right normal SitFront Exit snow-back pt 6=7.206
+Right normal SitFront Exit tail-1 pt 6=8.049
+Right normal SitFront Exit tail-2 pt 6=7.145
+Right normal SitToStand Clip bell deg 4=28.918
+Right normal SitToStand Clip bell pt 4=4.475
+Right normal SitToStand Clip chest deg 4=30.225
+Right normal SitToStand Clip chest pt 4=10.319
+Right normal SitToStand Clip collar deg 4=28.918
+Right normal SitToStand Clip collar pt 3=4.752 4=5.828
+Right normal SitToStand Clip ear-far pt 3=6.313
+Right normal SitToStand Clip ear-near pt 3=6.636 4=6.971
+Right normal SitToStand Clip face pt 3=5.322 4=6.394
+Right normal SitToStand Clip fore-far-fore pt 4=15.303
+Right normal SitToStand Clip fore-far-paw deg 4=31.367
+Right normal SitToStand Clip fore-far-paw pt 4=12.045
+Right normal SitToStand Clip fore-far-paw slip 4=10.257 5=10.060 6=10.035 7=10.034
+Right normal SitToStand Clip fore-far-upper pt 4=15.772
+Right normal SitToStand Clip fore-near-fore pt 4=5.441
+Right normal SitToStand Clip fore-near-paw pt 4=7.989
+Right normal SitToStand Clip fore-near-paw slip 5=1.169 6=1.314 7=1.318
+Right normal SitToStand Clip fore-near-paw sole-gap 2=1.015 3=3.091
+Right normal SitToStand Clip head pt 3=5.601 4=5.267
+Right normal SitToStand Clip hind-near-paw pt 4=9.488
+Right normal SitToStand Clip hind-near-shin deg 4=50.672
+Right normal SitToStand Clip hind-near-shin pt 4=12.094
+Right normal SitToStand Clip hind-near-thigh deg 4=31.337
+Right normal SitToStand Clip hind-near-thigh pt 4=14.253
+Right normal SitToStand Clip hips pt 4=21.881
+Right normal SitToStand Clip neck deg 4=28.918
+Right normal SitToStand Clip neck pt 3=4.653 4=5.396
+Right normal SitToStand Clip snow pt 3=6.618 4=4.689
+Right normal SitToStand Clip snow-back pt 4=15.550
+Right normal SitToStand Clip tail-1 deg 4=35.910
+Right normal SitToStand Clip tail-1 pt 4=19.197
+Right normal SitToStand Clip tail-2 deg 4=36.814
+Right normal SitToStand Clip tail-2 pt 3=5.163 4=15.821
+Right normal SitToStand Clip tail-3 deg 3=30.952 4=61.929
+Right normal SitToStand Clip tail-3 pt 4=13.956
+Right normal Sleep Clip body float 0=1.167
+Right normal StandToSit Clip bell deg 4=28.281
+Right normal StandToSit Clip bell pt 4=4.609
+Right normal StandToSit Clip chest deg 4=29.982
+Right normal StandToSit Clip chest pt 4=10.383
+Right normal StandToSit Clip collar deg 4=28.281
+Right normal StandToSit Clip collar pt 4=5.855
+Right normal StandToSit Clip ear-far pt 4=4.281 5=5.184
+Right normal StandToSit Clip ear-near pt 4=9.259 5=5.432
+Right normal StandToSit Clip face pt 4=6.393 5=4.381
+Right normal StandToSit Clip fore-far-fore pt 4=15.564
+Right normal StandToSit Clip fore-far-paw deg 4=30.275
+Right normal StandToSit Clip fore-far-paw pt 4=12.362
+Right normal StandToSit Clip fore-far-paw slip 4=10.019
+Right normal StandToSit Clip fore-far-upper pt 4=15.875
+Right normal StandToSit Clip fore-near-fore pt 4=5.196
+Right normal StandToSit Clip fore-near-paw pt 4=7.685
+Right normal StandToSit Clip fore-near-paw slip 2=0.855 3=2.738
+Right normal StandToSit Clip fore-near-paw sole-gap 4=1.947
+Right normal StandToSit Clip fore-near-upper pt 4=4.570
+Right normal StandToSit Clip head pt 4=6.823 5=4.603
+Right normal StandToSit Clip hind-far-paw slip 3=1.464
+Right normal StandToSit Clip hind-near-paw pt 4=9.584
+Right normal StandToSit Clip hind-near-shin deg 4=50.486
+Right normal StandToSit Clip hind-near-shin pt 4=12.179
+Right normal StandToSit Clip hind-near-thigh deg 4=31.151
+Right normal StandToSit Clip hind-near-thigh pt 4=14.316
+Right normal StandToSit Clip hips pt 4=21.925
+Right normal StandToSit Clip neck deg 4=28.281
+Right normal StandToSit Clip neck pt 4=5.423
+Right normal StandToSit Clip snow pt 4=7.247 5=5.424
+Right normal StandToSit Clip snow-back pt 4=15.566
+Right normal StandToSit Clip tail-1 deg 4=35.285
+Right normal StandToSit Clip tail-1 pt 4=19.292
+Right normal StandToSit Clip tail-2 deg 4=36.646
+Right normal StandToSit Clip tail-2 pt 4=17.604
+Right normal StandToSit Clip tail-3 deg 4=61.714
+Right normal StandToSit Clip tail-3 pt 4=15.990
+Right normal Start Clip fore-far-paw slip 4=1.038 5=1.407 6=1.695 7=1.851 8=1.871
+Right normal Start Clip hind-near-paw slip 3=0.973 4=1.549 5=2.095 6=2.518 7=2.747 8=2.776
+Right normal Startled Clip bell pt 2=6.831
+Right normal Startled Clip chest pt 2=6.171
+Right normal Startled Clip collar pt 2=6.522
+Right normal Startled Clip ear-far pt 2=8.558
+Right normal Startled Clip ear-near pt 2=7.248
+Right normal Startled Clip face pt 2=7.221
+Right normal Startled Clip fore-far-paw pt 2=6.099
+Right normal Startled Clip fore-far-paw slip 14=1.225 15=2.339 16=3.002 17=2.955 18=2.869 19=2.768 20=2.679 21=2.625 22=2.580
+Right normal Startled Clip fore-far-upper pt 2=6.275
+Right normal Startled Clip fore-near-paw slip 1=0.914 14=1.293 15=2.480 16=3.191 17=3.143 18=3.053 19=2.945 20=2.849 21=2.790 22=2.741 23=2.677 24=2.652 25=2.644 26=2.641 27=2.640 28=2.640
+Right normal Startled Clip head pt 2=7.109
+Right normal Startled Clip hind-near-paw pt 2=7.064
+Right normal Startled Clip hind-near-paw slip 16=0.801 17=0.765
+Right normal Startled Clip hind-near-shin pt 2=7.097
+Right normal Startled Clip hind-near-thigh pt 2=6.259
+Right normal Startled Clip hips pt 2=6.727
+Right normal Startled Clip neck pt 2=6.507
+Right normal Startled Clip snow pt 2=7.980
+Right normal Startled Clip tail-3 deg 2=39.115
+Right normal Startled Clip tail-3 pt 2=11.502
+Right normal Stop Clip fore-far-paw slip 2=1.129 3=1.464 4=1.680 5=1.802 6=1.856 7=1.871 8=1.871
+Right normal Stop Clip hind-near-paw slip 1=0.954 2=1.667 3=2.167 4=2.489 5=2.672 6=2.754 7=2.775 8=2.776
+Right normal Stretch Clip bell deg 16=47.974 44=48.382
+Right normal Stretch Clip collar deg 16=47.974 44=48.382
+Right normal Stretch Clip collar pt 16=6.526 44=7.416
+Right normal Stretch Clip face pt 16=7.671 88=6.980
+Right normal Stretch Clip fore-far-paw deg 16=48.205 44=47.590
+Right normal Stretch Clip fore-far-paw pt 16=22.368 44=21.787
+Right normal Stretch Clip fore-far-paw slip 3=1.003 4=1.870 5=3.369 6=5.753 52=0.954 53=1.577 54=2.994 55=4.269 56=4.965 57=5.553 58=5.976 59=6.254 60=6.427 61=6.532 62=6.595 63=6.632 64=6.653 65=6.664 66=6.669 67=6.671 68=6.671 69=6.671 70=6.671 71=6.671 72=6.671 73=6.671 74=6.671 75=6.671 76=6.671 77=6.671 78=6.671 79=6.671 80=6.671 81=6.671 82=6.671 83=6.671 84=6.671 85=6.671
+Right normal Stretch Clip fore-far-paw sole-gap 7=1.203 8=2.401 9=2.446 10=2.519 11=2.647 12=2.883 13=3.314 14=4.021 15=4.998 16=8.052 17=7.877 18=7.434 19=6.447 20=5.093 21=4.352 22=4.035 23=3.924 24=3.906 25=3.844 26=3.732 27=3.577 28=3.394 29=3.195 30=2.998 31=2.818 32=2.669 33=2.562 34=2.507 35=2.537 36=2.629 37=2.764 38=2.969 39=3.296 40=3.819 41=4.631 42=5.786 43=7.245 44=5.170 45=5.057 46=4.700 47=3.925 48=2.500 49=1.157 86=0.774 87=1.041 88=0.831
+Right normal Stretch Clip fore-far-upper pt 16=14.748 44=14.098
+Right normal Stretch Clip fore-near-fore deg 16=42.514 44=43.039
+Right normal Stretch Clip fore-near-fore pt 16=4.374
+Right normal Stretch Clip fore-near-paw deg 16=26.477 44=27.002
+Right normal Stretch Clip fore-near-paw pt 16=8.005 44=7.275
+Right normal Stretch Clip fore-near-paw slip 5=1.225 52=0.874 53=1.338 54=2.386 55=3.336 56=3.859 57=4.302 58=4.623 59=4.834 60=4.966 61=5.046 62=5.094 63=5.123 64=5.139 65=5.147 66=5.151 67=5.153 68=5.153 69=5.153 70=5.153 71=5.153 72=5.153 73=5.153 74=5.153 75=5.153 76=5.153 77=5.153 78=5.153 79=5.153 80=5.153 81=5.153 82=5.153 83=5.153 84=5.153 85=5.153 86=5.153 89=1.207 90=1.781 91=2.070 92=2.192 93=2.241 94=2.258 95=2.263 96=2.264
+Right normal Stretch Clip fore-near-paw sole-gap 6=0.926 7=1.536 8=2.160 9=2.206 10=2.280 11=2.411 12=2.657 13=3.115 14=3.889 15=4.997 16=4.035 17=3.911 18=3.596 19=2.900 20=1.953 21=1.439 22=1.220 23=1.144 24=1.130 25=1.080 26=0.990 27=0.865 40=0.874 41=1.415 42=2.188 43=3.170 44=5.084 45=4.974 46=4.627 47=3.870 48=2.449 49=1.048 87=0.876
+Right normal Stretch Clip fore-near-upper deg 16=29.499 44=28.209
+Right normal Stretch Clip fore-near-upper pt 16=6.221 44=6.930
+Right normal Stretch Clip hind-far-paw pt 16=13.827 44=13.025
+Right normal Stretch Clip hind-far-paw slip 15=1.274 48=0.963 49=1.594 50=1.931 51=2.083 52=2.140 53=1.992 54=1.627 55=1.299 56=1.119 57=0.967 58=0.858 59=0.785 71=0.828 72=0.955 73=1.106 74=1.269 75=1.431 76=1.579 77=1.701 78=1.789
+Right normal Stretch Clip hind-far-paw sole-gap 8=0.918 9=0.901 10=0.873 11=0.825 16=1.970 17=1.932 18=1.837 19=1.624 20=1.331 21=1.170 22=1.100 23=1.076 24=1.074 25=1.070 26=1.063 27=1.054 28=1.044 29=1.033 30=1.023 31=1.014 32=1.008 33=1.003 34=1.000 35=1.006 36=1.021 37=1.044 38=1.078 39=1.132 40=1.220 41=1.357 42=1.553 43=1.805 79=0.761 80=0.767 81=0.778 82=0.796 83=0.827 84=0.880 85=0.971 86=1.109 87=1.287 88=0.992
+Right normal Stretch Clip hind-far-shin pt 16=12.703 44=11.919
+Right normal Stretch Clip hind-far-thigh deg 16=27.476 44=27.304
+Right normal Stretch Clip hind-far-thigh pt 16=8.929 44=8.266
+Right normal Stretch Clip hind-near-paw burial 54=0.751
+Right normal Stretch Clip hind-near-paw deg 89=25.426
+Right normal Stretch Clip hind-near-paw pt 89=5.979
+Right normal Stretch Clip hind-near-paw slip 8=0.779 9=0.830 10=0.911 11=1.050 12=1.299 13=1.733 14=2.395 15=3.238 16=6.399 17=6.443 18=6.556 19=6.809 20=7.162 21=7.358 22=7.443 23=7.473 24=7.481 25=7.519 26=7.588 27=7.683 28=7.797 29=7.919 30=8.041 31=8.153 32=8.245 33=8.311 34=8.346 35=8.339 36=8.310 37=8.269 38=8.205 39=8.105 40=7.946 41=7.700 42=7.355 43=6.924 44=3.151 45=3.111 46=2.982 47=2.689 48=2.086 49=1.384 50=1.010 51=0.841 52=0.777 53=2.376 56=2.498 57=5.122 89=7.041 90=9.564 91=10.823 92=11.349 93=11.558 94=11.632 95=11.653 96=11.655
+Right normal Stretch Clip hind-near-paw sole-depth 54=0.751
+Right normal Stretch Clip hind-near-paw sole-gap 58=1.297 59=1.824 60=2.197 61=2.441 62=2.592 63=2.683 64=2.735 65=2.763 66=2.776 67=2.781 68=2.782 69=2.768 70=2.684 71=2.533 72=2.335 73=2.112 74=1.887 75=1.679 76=1.504 77=1.369 78=1.279 79=1.234 80=1.233 81=1.245 82=1.264 83=1.296 84=1.355 85=1.459 86=1.624 87=1.851
+Right normal Stretch Clip neck deg 16=47.974 44=48.382
+Right normal Stretch Clip neck pt 16=6.027 44=6.853
+Right normal Stretch Clip tail-1 pt 16=4.324
+Right normal Turn Clip bell pt 5=15.584 6=8.672
+Right normal Turn Clip body float 7=1.400
+Right normal Turn Clip chest pt 5=7.796 6=8.098
+Right normal Turn Clip collar pt 5=10.640 6=5.229
+Right normal Turn Clip ear-far deg 4=25.000
+Right normal Turn Clip ear-far pt 4=9.939 5=9.346 6=25.183 7=5.172 8=4.865
+Right normal Turn Clip ear-near pt 4=15.283 5=9.233 6=15.490 7=5.598 8=4.324
+Right normal Turn Clip face pt 4=8.745 5=13.601 6=9.988 8=7.005
+Right normal Turn Clip fore-far-fore pt 5=17.869
+Right normal Turn Clip fore-far-paw burial 3=0.999
+Right normal Turn Clip fore-far-paw pt 5=16.579
+Right normal Turn Clip fore-far-paw slip 5=3.885
+Right normal Turn Clip fore-far-paw sole-depth 3=0.836
+Right normal Turn Clip fore-far-upper pt 5=13.763 6=6.869
+Right normal Turn Clip fore-near-fore pt 4=4.935 5=14.520 6=7.978
+Right normal Turn Clip fore-near-paw burial 2=1.187 3=2.453
+Right normal Turn Clip fore-near-paw pt 4=6.036 5=16.526 6=4.658
+Right normal Turn Clip fore-near-paw sole-depth 2=0.944 3=1.889 4=1.251
+Right normal Turn Clip fore-near-upper pt 5=14.266 6=12.794
+Right normal Turn Clip haunch pt 4=15.092 8=14.887
+Right normal Turn Clip head pt 4=12.031 5=10.357 6=7.305
+Right normal Turn Clip hind-far-hip pt 4=15.229 8=14.935
+Right normal Turn Clip hind-far-paw burial 3=1.272
+Right normal Turn Clip hind-far-paw pt 4=15.229 8=14.935
+Right normal Turn Clip hind-far-paw sole-depth 3=1.272 4=0.769
+Right normal Turn Clip hind-far-shin pt 4=15.229 8=14.935
+Right normal Turn Clip hind-far-thigh pt 4=15.229 8=14.935
+Right normal Turn Clip hind-near-hip pt 4=15.229 8=14.935
+Right normal Turn Clip hind-near-paw burial 3=1.272
+Right normal Turn Clip hind-near-paw pt 4=15.229 8=14.935
+Right normal Turn Clip hind-near-paw sole-depth 3=1.272 4=0.769
+Right normal Turn Clip hind-near-shin pt 4=15.229 8=14.935
+Right normal Turn Clip hind-near-thigh pt 4=15.229 8=14.935
+Right normal Turn Clip hips pt 4=15.092 5=13.073 6=13.568 8=14.887
+Right normal Turn Clip neck pt 5=10.413 6=4.760
+Right normal Turn Clip snow pt 4=13.109 5=8.921 6=8.593 7=5.524
+Right normal Turn Clip snow-back pt 4=15.092 5=14.021 6=25.838 8=14.887
+Right normal Turn Clip tail-1 pt 4=15.231 5=30.440 6=22.225 8=15.031
+Right normal Turn Clip tail-2 pt 4=15.916 5=29.219 6=27.982 8=15.411
+Right normal Turn Clip tail-3 pt 4=16.612 5=28.087 6=34.916 8=15.230
+Right normal Turn-seated Clip bell pt 5=7.773
+Right normal Turn-seated Clip chest pt 5=5.341
+Right normal Turn-seated Clip ear-far pt 6=18.719
+Right normal Turn-seated Clip ear-near pt 5=4.735 6=14.004
+Right normal Turn-seated Clip face pt 5=8.586 6=4.457
+Right normal Turn-seated Clip fore-far-fore pt 6=15.096
+Right normal Turn-seated Clip fore-far-paw burial 3=0.999 4=1.233
+Right normal Turn-seated Clip fore-far-paw pt 6=14.666
+Right normal Turn-seated Clip fore-far-paw sole-depth 3=0.837 4=1.070
+Right normal Turn-seated Clip fore-far-upper pt 5=4.266 6=14.968
+Right normal Turn-seated Clip fore-near-fore pt 5=4.274 6=13.316
+Right normal Turn-seated Clip fore-near-paw burial 3=1.410 4=1.644
+Right normal Turn-seated Clip fore-near-paw pt 6=12.098
+Right normal Turn-seated Clip fore-near-paw slip 2=1.495 6=9.699 7=8.478 8=8.832 9=8.877 10=8.878
+Right normal Turn-seated Clip fore-near-paw sole-depth 3=0.846 4=1.079
+Right normal Turn-seated Clip fore-near-upper pt 5=5.694 6=13.950
+Right normal Turn-seated Clip head pt 5=5.245
+Right normal Turn-seated Clip hind-near-paw slip 4=1.575
+Right normal Turn-seated Clip hips pt 5=7.148 6=7.229
+Right normal Turn-seated Clip neck pt 5=4.253
+Right normal Turn-seated Clip snow-back pt 5=8.692 6=27.731
+Right normal Turn-seated Clip tail-1 pt 5=25.377 6=26.369
+Right normal Turn-seated Clip tail-2 pt 5=24.349 6=45.731
+Right normal Turn-seated Clip tail-3 pt 5=21.774 6=37.733
+Right normal WakeUp Clip body float 0=1.167 1=1.167 2=1.167 3=1.167 4=1.167 5=1.185 6=1.325 7=1.640 8=2.409 9=3.933
+Right normal WakeUp Clip chest pt 10=16.864
+Right normal WakeUp Clip ear-far pt 15=4.319
+Right normal WakeUp Clip fore-far-fore deg 15=41.284
+Right normal WakeUp Clip fore-far-paw deg 13=122.881 15=56.151
+Right normal WakeUp Clip fore-far-paw pt 10=9.351 13=12.656 15=4.453
+Right normal WakeUp Clip fore-near-fore deg 15=46.041
+Right normal WakeUp Clip fore-near-paw deg 13=135.881 14=26.907 15=63.882
+Right normal WakeUp Clip fore-near-paw pt 10=10.444 13=20.690 15=6.880
+Right normal WakeUp Clip fore-near-paw slip 18=1.735 19=2.437 20=2.695 21=2.781 22=2.801 23=2.803
+Right normal WakeUp Clip hips pt 10=17.246
+Right normal WakeUp Clip snow-back pt 10=6.119 13=11.218
+Right normal WakeUp Clip tail-1 pt 13=13.489
+Right normal WakeUp Clip tail-3 deg 15=50.858
+Right normal WakeUp Clip tail-3 pt 15=8.335
+Right reduced Bat Clip body float 2=0.781 3=0.761 4=0.755 5=0.754
+Right reduced Bat Clip fore-far-paw pt 8=4.565
+Right reduced Bat Clip fore-far-paw slip 9=1.309 10=1.971 11=1.921 12=1.834 13=1.667 14=1.342 15=0.772 17=3.458
+Right reduced Bat Clip fore-far-upper pt 8=7.997 17=7.807
+Right reduced Bat Clip fore-near-fore deg 8=72.504 17=72.504 18=57.300
+Right reduced Bat Clip fore-near-paw deg 8=76.504 17=76.504
+Right reduced Bat Clip fore-near-paw pt 8=13.065 17=10.443
+Right reduced Bat Clip fore-near-paw slip 19=2.384 20=2.271 21=2.228 22=2.215 23=2.211 24=2.210 25=2.210
+Right reduced Bat Clip fore-near-upper deg 8=66.402 17=55.349
+Right reduced Carried Clip fore-far-paw deg 4=36.868
+Right reduced Carried Clip fore-far-paw pt 4=9.425
+Right reduced Carried Clip fore-far-upper pt 4=5.548
+Right reduced Carried Clip fore-near-paw pt 4=12.181
+Right reduced Carried Clip fore-near-upper pt 4=7.577
+Right reduced Carried Clip hind-near-paw pt 4=4.635
+Right reduced Carried Clip snow-back pt 4=7.563
+Right reduced Carried Clip tail-1 pt 4=9.250
+Right reduced Carried Clip tail-2 deg 4=25.029
+Right reduced Carried Clip tail-2 pt 4=15.902
+Right reduced Carried Clip tail-3 pt 3=4.334 4=21.370
+Right reduced Crouch Clip bell pt 11=4.984
+Right reduced Crouch Clip body float 2=0.888 3=0.972 4=0.995 5=1.000 6=1.006 7=1.037 8=1.137 9=0.959
+Right reduced Crouch Clip chest deg 11=36.633
+Right reduced Crouch Clip chest pt 11=8.831
+Right reduced Crouch Clip collar deg 11=54.805
+Right reduced Crouch Clip collar pt 11=8.735
+Right reduced Crouch Clip ear-far pt 10=6.030
+Right reduced Crouch Clip ear-near pt 10=4.348
+Right reduced Crouch Clip face pt 10=4.772
+Right reduced Crouch Clip fore-far-paw pt 11=11.232
+Right reduced Crouch Clip fore-near-fore pt 11=4.669
+Right reduced Crouch Clip fore-near-paw pt 10=4.772 11=6.267
+Right reduced Crouch Clip fore-near-upper pt 11=9.206
+Right reduced Crouch Clip head pt 10=4.657
+Right reduced Crouch Clip hind-near-paw pt 11=9.064
+Right reduced Crouch Clip hind-near-paw slip 13=1.034 14=1.225 15=1.318 16=1.362 17=1.381 18=1.388 19=1.389 20=1.389
+Right reduced Crouch Clip hind-near-shin pt 11=10.751
+Right reduced Crouch Clip hind-near-thigh pt 11=11.799
+Right reduced Crouch Clip hips pt 11=7.480
+Right reduced Crouch Clip snow pt 10=5.330
+Right reduced Crouch Clip snow-back pt 11=9.237
+Right reduced Crouch Clip tail-1 pt 11=11.877
+Right reduced Crouch Clip tail-2 deg 11=41.467
+Right reduced Crouch Clip tail-2 pt 11=8.833
+Right reduced Crouch Clip tail-3 deg 10=26.337 11=81.886
+Right reduced Crouch Clip tail-3 pt 11=5.686
+Right reduced Crouch Exit bell pt 10=4.975
+Right reduced Crouch Exit chest deg 10=36.644
+Right reduced Crouch Exit chest pt 10=8.824
+Right reduced Crouch Exit collar deg 10=54.923
+Right reduced Crouch Exit collar pt 10=8.729
+Right reduced Crouch Exit fore-far-paw pt 10=11.187
+Right reduced Crouch Exit fore-far-paw slip 12=1.285 13=2.339 14=3.557 15=4.828
+Right reduced Crouch Exit fore-near-paw pt 10=4.687
+Right reduced Crouch Exit fore-near-paw slip 18=1.084 19=1.654 20=1.726
+Right reduced Crouch Exit fore-near-upper pt 10=9.250
+Right reduced Crouch Exit hind-near-paw pt 10=9.049
+Right reduced Crouch Exit hind-near-paw slip 7=0.896 8=1.325 9=1.821
+Right reduced Crouch Exit hind-near-shin pt 10=10.761
+Right reduced Crouch Exit hind-near-thigh pt 10=11.793
+Right reduced Crouch Exit hips pt 10=7.510
+Right reduced Crouch Exit snow-back pt 10=9.203
+Right reduced Crouch Exit tail-1 pt 10=11.852
+Right reduced Crouch Exit tail-2 deg 10=41.569
+Right reduced Crouch Exit tail-2 pt 10=8.812
+Right reduced Crouch Exit tail-3 deg 10=81.991
+Right reduced Crouch Exit tail-3 pt 10=5.243
+Right reduced Hug->Sit Join bell pt 0=7.153
+Right reduced Hug->Sit Join chest deg 0=3.000
+Right reduced Hug->Sit Join chest pt 0=2.954
+Right reduced Hug->Sit Join chest tile 0=40.000
+Right reduced Hug->Sit Join collar deg 0=3.000
+Right reduced Hug->Sit Join collar pt 0=3.805
+Right reduced Hug->Sit Join collar tile 0=42.000
+Right reduced Hug->Sit Join ear-far deg 0=16.000
+Right reduced Hug->Sit Join ear-far pt 0=17.446
+Right reduced Hug->Sit Join ear-near deg 0=5.000
+Right reduced Hug->Sit Join ear-near pt 0=15.640
+Right reduced Hug->Sit Join face deg 0=6.000
+Right reduced Hug->Sit Join face pt 0=16.218
+Right reduced Hug->Sit Join face tile 0=32.000
+Right reduced Hug->Sit Join fore-far-fore visibility 0=1.000
+Right reduced Hug->Sit Join fore-far-paw deg 0=3.000
+Right reduced Hug->Sit Join fore-far-paw pt 0=12.061
+Right reduced Hug->Sit Join fore-far-upper deg 0=3.000
+Right reduced Hug->Sit Join fore-far-upper pt 0=6.712
+Right reduced Hug->Sit Join fore-far-upper tile 0=50.000
+Right reduced Hug->Sit Join fore-near-fore deg 0=3.000
+Right reduced Hug->Sit Join fore-near-fore pt 0=8.850
+Right reduced Hug->Sit Join fore-near-fore tile 0=49.000
+Right reduced Hug->Sit Join fore-near-paw deg 0=3.000
+Right reduced Hug->Sit Join fore-near-paw pt 0=14.550
+Right reduced Hug->Sit Join fore-near-upper deg 0=3.000
+Right reduced Hug->Sit Join fore-near-upper pt 0=5.052
+Right reduced Hug->Sit Join fore-near-upper tile 0=48.000
+Right reduced Hug->Sit Join head deg 0=6.000
+Right reduced Hug->Sit Join head pt 0=16.095
+Right reduced Hug->Sit Join hind-near-paw pt 0=4.031
+Right reduced Hug->Sit Join hind-near-shin pt 0=6.325
+Right reduced Hug->Sit Join hind-near-shin tile 0=47.000
+Right reduced Hug->Sit Join hind-near-thigh deg 0=8.000
+Right reduced Hug->Sit Join hind-near-thigh pt 0=8.485
+Right reduced Hug->Sit Join hips pt 0=2.550
+Right reduced Hug->Sit Join hips tile 0=39.000
+Right reduced Hug->Sit Join neck visibility 0=1.000
+Right reduced Hug->Sit Join tail-1 pt 0=11.543
+Right reduced Hug->Sit Join tail-1 tile 0=43.000
+Right reduced Hug->Sit Join tail-2 pt 0=11.180
+Right reduced Hug->Sit Join tail-2 tile 0=44.000
+Right reduced Hug->Sit Join tail-3 pt 0=10.770
+Right reduced Hug->Sit Join tail-3 tile 0=45.000
+Right reduced Land Clip bell pt 2=4.883
+Right reduced Land Clip body missing-paws 3=1.000 4=1.000 5=1.000 6=1.000 7=1.000 8=1.000 9=1.000 10=1.000 11=1.000 12=1.000 13=1.000 14=1.000 15=1.000 16=1.000 17=1.000 18=1.000 19=1.000
+Right reduced Land Clip chest pt 2=6.057
+Right reduced Land Clip ear-far pt 3=4.503
+Right reduced Land Clip face pt 2=6.854 3=4.321
+Right reduced Land Clip fore-far-fore pt 3=4.485
+Right reduced Land Clip fore-far-paw deg 2=32.014
+Right reduced Land Clip fore-far-paw pt 2=11.589 3=4.422
+Right reduced Land Clip fore-far-paw sole-gap 11=0.751 12=0.878 13=0.946 14=0.978 15=0.992 16=0.998 17=1.000 18=1.000 19=1.000
+Right reduced Land Clip fore-far-upper pt 2=7.712 3=4.578
+Right reduced Land Clip fore-near-paw deg 2=33.726
+Right reduced Land Clip fore-near-paw pt 2=13.477
+Right reduced Land Clip fore-near-upper pt 2=9.578
+Right reduced Land Clip head pt 3=4.298
+Right reduced Land Clip hind-near-paw pt 2=5.515
+Right reduced Land Clip hind-near-paw sole-gap 3=1.367 7=0.779 8=0.847 9=0.930 10=0.989 11=1.000 12=1.000 13=1.000 14=1.000 15=1.000 16=1.000 17=1.000 18=1.000 19=1.000
+Right reduced Land Clip hips pt 2=4.543
+Right reduced Land Clip snow pt 3=4.383
+Right reduced Land Clip snow-back pt 2=8.694
+Right reduced Land Clip tail-1 pt 2=10.021
+Right reduced Land Clip tail-2 pt 2=17.123
+Right reduced Land Clip tail-3 pt 2=22.873
+Right reduced Land->Stand Join bell pt 19=10.050
+Right reduced Land->Stand Join chest pt 19=6.519
+Right reduced Land->Stand Join chest tile 19=14.000
+Right reduced Land->Stand Join collar pt 19=7.762
+Right reduced Land->Stand Join collar tile 19=22.000
+Right reduced Land->Stand Join ear-far pt 19=12.093
+Right reduced Land->Stand Join ear-near pt 19=17.029
+Right reduced Land->Stand Join face pt 19=11.236
+Right reduced Land->Stand Join face tile 19=27.000
+Right reduced Land->Stand Join fore-far-fore deg 19=14.484
+Right reduced Land->Stand Join fore-far-fore pt 19=11.245
+Right reduced Land->Stand Join fore-far-fore tile 19=9.000
+Right reduced Land->Stand Join fore-far-paw pt 19=9.751
+Right reduced Land->Stand Join fore-far-shoulder visibility 19=1.000
+Right reduced Land->Stand Join fore-far-upper deg 19=14.013
+Right reduced Land->Stand Join fore-far-upper pt 19=7.598
+Right reduced Land->Stand Join fore-far-upper tile 19=8.000
+Right reduced Land->Stand Join fore-near-fore deg 19=16.037
+Right reduced Land->Stand Join fore-near-fore pt 19=10.278
+Right reduced Land->Stand Join fore-near-fore tile 19=19.000
+Right reduced Land->Stand Join fore-near-paw pt 19=12.550
+Right reduced Land->Stand Join fore-near-shoulder visibility 19=1.000
+Right reduced Land->Stand Join fore-near-upper deg 19=5.233
+Right reduced Land->Stand Join fore-near-upper pt 19=9.935
+Right reduced Land->Stand Join fore-near-upper tile 19=18.000
+Right reduced Land->Stand Join haunch visibility 19=1.000
+Right reduced Land->Stand Join head pt 19=14.534
+Right reduced Land->Stand Join head tile 19=25.000
+Right reduced Land->Stand Join hind-far-hip visibility 19=1.000
+Right reduced Land->Stand Join hind-far-paw visibility 19=1.000
+Right reduced Land->Stand Join hind-far-shin visibility 19=1.000
+Right reduced Land->Stand Join hind-far-thigh visibility 19=1.000
+Right reduced Land->Stand Join hind-near-hip visibility 19=1.000
+Right reduced Land->Stand Join hind-near-paw pt 19=7.220
+Right reduced Land->Stand Join hind-near-shin deg 19=27.959
+Right reduced Land->Stand Join hind-near-shin pt 19=9.050
+Right reduced Land->Stand Join hind-near-shin tile 19=17.000
+Right reduced Land->Stand Join hind-near-thigh deg 19=8.624
+Right reduced Land->Stand Join hind-near-thigh pt 19=9.060
+Right reduced Land->Stand Join hind-near-thigh tile 19=15.000
+Right reduced Land->Stand Join hips pt 19=14.773
+Right reduced Land->Stand Join hips tile 19=13.000
+Right reduced Land->Stand Join neck pt 19=7.566
+Right reduced Land->Stand Join neck tile 19=21.000
+Right reduced Land->Stand Join tail-1 pt 19=18.200
+Right reduced Land->Stand Join tail-1 tile 19=1.000
+Right reduced Land->Stand Join tail-2 pt 19=22.000
+Right reduced Land->Stand Join tail-2 tile 19=2.000
+Right reduced Land->Stand Join tail-3 pt 19=20.555
+Right reduced Land->Stand Join tail-3 tile 19=3.000
+Right reduced LieDown Clip body float 19=2.586 20=2.103 21=1.751 22=1.519 23=1.374 24=1.285 25=1.232 26=1.201 27=1.183 28=1.173 29=1.169 30=1.167 31=1.167 32=1.167
+Right reduced LieDown Clip chest pt 19=14.759
+Right reduced LieDown Clip fore-far-paw pt 19=10.280
+Right reduced LieDown Clip fore-near-paw pt 19=11.424
+Right reduced LieDown Clip hips pt 19=19.116
+Right reduced LieDown Clip tail-1 pt 19=4.718
+Right reduced Loaf Clip body float 7=0.899 8=0.988 9=0.950 10=0.881
+Right reduced Loaf Clip collar deg 14=26.819
+Right reduced Loaf Clip fore-far-paw deg 14=123.535
+Right reduced Loaf Clip fore-far-paw pt 14=12.853
+Right reduced Loaf Clip fore-near-paw deg 14=136.536
+Right reduced Loaf Clip fore-near-paw pt 14=20.932
+Right reduced Loaf Clip fore-near-paw slip 3=1.181 4=2.267 5=4.156 18=0.849 19=0.924 20=0.934 21=0.934 22=0.934 23=0.934 24=0.934 25=0.934 26=0.934 27=0.934 28=0.934 29=0.934 30=0.934 31=0.934 32=0.934 33=0.934 34=0.934 35=0.934 36=0.934
+Right reduced Loaf Clip neck deg 14=26.819
+Right reduced Loaf Clip snow-back pt 14=11.040
+Right reduced Loaf Clip tail-1 pt 14=13.623
+Right reduced Loaf Clip tail-3 deg 13=33.226
+Right reduced Loaf Clip tail-3 pt 13=5.340
+Right reduced Loaf Exit body float 9=0.928
+Right reduced Loaf Exit collar deg 8=26.656
+Right reduced Loaf Exit fore-far-paw deg 8=123.543
+Right reduced Loaf Exit fore-far-paw pt 8=12.825
+Right reduced Loaf Exit fore-near-paw deg 8=136.543 9=25.908 10=28.144
+Right reduced Loaf Exit fore-near-paw pt 8=20.903
+Right reduced Loaf Exit fore-near-paw slip 7=0.942 12=1.727 13=2.684 14=3.196 15=3.460 16=3.589 17=3.645 18=3.664 19=3.667 20=3.667
+Right reduced Loaf Exit neck deg 8=26.656
+Right reduced Loaf Exit snow-back pt 8=11.125
+Right reduced Loaf Exit tail-1 pt 8=13.682
+Right reduced Loaf Exit tail-3 deg 9=27.942
+Right reduced Loaf Exit tail-3 pt 9=4.704
+Right reduced Pounce->Sit Join bell pt 0=7.153
+Right reduced Pounce->Sit Join chest deg 0=3.000
+Right reduced Pounce->Sit Join chest pt 0=2.954
+Right reduced Pounce->Sit Join chest tile 0=40.000
+Right reduced Pounce->Sit Join collar deg 0=3.000
+Right reduced Pounce->Sit Join collar pt 0=3.805
+Right reduced Pounce->Sit Join collar tile 0=42.000
+Right reduced Pounce->Sit Join ear-far deg 0=16.000
+Right reduced Pounce->Sit Join ear-far pt 0=17.446
+Right reduced Pounce->Sit Join ear-near deg 0=5.000
+Right reduced Pounce->Sit Join ear-near pt 0=15.640
+Right reduced Pounce->Sit Join face deg 0=6.000
+Right reduced Pounce->Sit Join face pt 0=16.218
+Right reduced Pounce->Sit Join face tile 0=32.000
+Right reduced Pounce->Sit Join fore-far-fore visibility 0=1.000
+Right reduced Pounce->Sit Join fore-far-paw deg 0=3.000
+Right reduced Pounce->Sit Join fore-far-paw pt 0=12.061
+Right reduced Pounce->Sit Join fore-far-upper deg 0=3.000
+Right reduced Pounce->Sit Join fore-far-upper pt 0=6.712
+Right reduced Pounce->Sit Join fore-far-upper tile 0=50.000
+Right reduced Pounce->Sit Join fore-near-fore deg 0=3.000
+Right reduced Pounce->Sit Join fore-near-fore pt 0=8.850
+Right reduced Pounce->Sit Join fore-near-fore tile 0=49.000
+Right reduced Pounce->Sit Join fore-near-paw deg 0=3.000
+Right reduced Pounce->Sit Join fore-near-paw pt 0=14.550
+Right reduced Pounce->Sit Join fore-near-upper deg 0=3.000
+Right reduced Pounce->Sit Join fore-near-upper pt 0=5.052
+Right reduced Pounce->Sit Join fore-near-upper tile 0=48.000
+Right reduced Pounce->Sit Join head deg 0=6.000
+Right reduced Pounce->Sit Join head pt 0=16.095
+Right reduced Pounce->Sit Join hind-near-paw pt 0=4.031
+Right reduced Pounce->Sit Join hind-near-shin pt 0=6.325
+Right reduced Pounce->Sit Join hind-near-shin tile 0=47.000
+Right reduced Pounce->Sit Join hind-near-thigh deg 0=8.000
+Right reduced Pounce->Sit Join hind-near-thigh pt 0=8.485
+Right reduced Pounce->Sit Join hips pt 0=2.550
+Right reduced Pounce->Sit Join hips tile 0=39.000
+Right reduced Pounce->Sit Join neck visibility 0=1.000
+Right reduced Pounce->Sit Join tail-1 pt 0=11.543
+Right reduced Pounce->Sit Join tail-1 tile 0=43.000
+Right reduced Pounce->Sit Join tail-2 pt 0=11.180
+Right reduced Pounce->Sit Join tail-2 tile 0=44.000
+Right reduced Pounce->Sit Join tail-3 pt 0=10.770
+Right reduced Pounce->Sit Join tail-3 tile 0=45.000
+Right reduced SitFront Clip fore-far-paw slip 10=0.779 11=0.916 12=0.982 13=1.013 14=1.025 15=1.029 16=1.030 17=1.030
+Right reduced SitFront Clip fore-near-paw slip 8=2.616 9=3.292 10=3.662 11=3.847 12=3.936 13=3.977 14=3.994 15=3.999 16=4.000 17=4.000
+Right reduced SitFront Clip hips pt 8=5.558
+Right reduced SitFront Clip snow-back pt 8=7.089
+Right reduced SitFront Clip tail-1 pt 8=7.981
+Right reduced SitFront Clip tail-2 pt 8=7.041
+Right reduced SitFront Exit face pt 9=4.668
+Right reduced SitFront Exit fore-near-paw slip 9=2.673 10=3.365 11=3.740 12=3.902 13=3.968 14=3.992 15=3.999 16=4.000 17=4.000
+Right reduced SitFront Exit hips pt 9=5.570
+Right reduced SitFront Exit snow-back pt 9=7.114
+Right reduced SitFront Exit tail-1 pt 9=7.959
+Right reduced SitFront Exit tail-2 pt 9=7.062
+Right reduced SitToStand Clip chest deg 5=30.247
+Right reduced SitToStand Clip chest pt 5=10.280
+Right reduced SitToStand Clip collar deg 5=29.341
+Right reduced SitToStand Clip collar pt 5=5.807
+Right reduced SitToStand Clip ear-near pt 5=7.376
+Right reduced SitToStand Clip face pt 5=6.395
+Right reduced SitToStand Clip fore-far-fore pt 5=15.267
+Right reduced SitToStand Clip fore-far-paw deg 5=31.464
+Right reduced SitToStand Clip fore-far-paw pt 5=12.003
+Right reduced SitToStand Clip fore-far-paw slip 5=10.691 6=10.248 7=10.091 8=10.048 9=10.039 10=10.039
+Right reduced SitToStand Clip fore-far-upper pt 5=15.736
+Right reduced SitToStand Clip fore-near-paw pt 5=6.007
+Right reduced SitToStand Clip fore-near-paw slip 6=2.851 7=3.840 8=4.104 9=4.161 10=4.165
+Right reduced SitToStand Clip fore-near-paw sole-gap 3=1.018 4=2.275
+Right reduced SitToStand Clip head pt 5=4.673
+Right reduced SitToStand Clip hind-far-paw slip 6=1.422 7=1.922 8=2.056 9=2.085 10=2.088
+Right reduced SitToStand Clip hind-near-paw pt 5=9.477
+Right reduced SitToStand Clip hind-near-shin deg 5=50.657
+Right reduced SitToStand Clip hind-near-shin pt 5=12.072
+Right reduced SitToStand Clip hind-near-thigh deg 5=31.322
+Right reduced SitToStand Clip hind-near-thigh pt 5=14.227
+Right reduced SitToStand Clip hips pt 5=21.855
+Right reduced SitToStand Clip neck deg 5=29.341
+Right reduced SitToStand Clip neck pt 5=5.376
+Right reduced SitToStand Clip snow pt 5=5.409
+Right reduced SitToStand Clip snow-back pt 5=15.510
+Right reduced SitToStand Clip tail-1 deg 5=35.899
+Right reduced SitToStand Clip tail-1 pt 5=19.157
+Right reduced SitToStand Clip tail-2 deg 5=36.820
+Right reduced SitToStand Clip tail-2 pt 5=17.027
+Right reduced SitToStand Clip tail-3 deg 5=61.925
+Right reduced SitToStand Clip tail-3 pt 5=15.418
+Right reduced Sleep Clip body float 0=1.167
+Right reduced StandToSit Clip chest deg 6=29.918
+Right reduced StandToSit Clip chest pt 6=10.346
+Right reduced StandToSit Clip collar deg 6=28.806
+Right reduced StandToSit Clip collar pt 6=5.829
+Right reduced StandToSit Clip ear-far pt 7=4.418
+Right reduced StandToSit Clip ear-near pt 6=8.559 7=4.639
+Right reduced StandToSit Clip face pt 6=6.394
+Right reduced StandToSit Clip fore-far-fore pt 6=15.561
+Right reduced StandToSit Clip fore-far-paw deg 6=30.245
+Right reduced StandToSit Clip fore-far-paw pt 6=12.361
+Right reduced StandToSit Clip fore-far-paw slip 5=0.935 6=10.016
+Right reduced StandToSit Clip fore-far-upper pt 6=15.849
+Right reduced StandToSit Clip fore-near-paw pt 6=6.712
+Right reduced StandToSit Clip fore-near-paw slip 3=0.865 4=1.956 5=3.728
+Right reduced StandToSit Clip fore-near-paw sole-gap 6=1.966
+Right reduced StandToSit Clip head pt 6=5.871
+Right reduced StandToSit Clip hind-far-paw slip 4=1.030 5=1.952
+Right reduced StandToSit Clip hind-near-paw pt 6=9.561
+Right reduced StandToSit Clip hind-near-shin deg 6=50.500
+Right reduced StandToSit Clip hind-near-shin pt 6=12.148
+Right reduced StandToSit Clip hind-near-thigh deg 6=31.165
+Right reduced StandToSit Clip hind-near-thigh pt 6=14.284
+Right reduced StandToSit Clip hips pt 6=21.895
+Right reduced StandToSit Clip neck deg 6=28.806
+Right reduced StandToSit Clip neck pt 6=5.397
+Right reduced StandToSit Clip snow pt 6=6.589 7=4.628
+Right reduced StandToSit Clip snow-back pt 6=15.530
+Right reduced StandToSit Clip tail-1 deg 6=35.352
+Right reduced StandToSit Clip tail-1 pt 6=19.246
+Right reduced StandToSit Clip tail-2 deg 6=36.667
+Right reduced StandToSit Clip tail-2 pt 6=17.522
+Right reduced StandToSit Clip tail-3 deg 6=61.738
+Right reduced StandToSit Clip tail-3 pt 6=16.010
+Right reduced Start Clip fore-far-paw slip 5=0.769 6=1.026 7=1.275 8=1.497 9=1.674 10=1.794 11=1.847 12=1.849
+Right reduced Start Clip hind-near-paw slip 4=0.801 5=1.176 6=1.568 7=1.946 8=2.281 9=2.547 10=2.726 11=2.806 12=2.809
+Right reduced Stop Clip fore-far-paw slip 2=0.816 3=1.115 4=1.351 5=1.529 6=1.660 7=1.749 8=1.804 9=1.834 10=1.847 11=1.849 12=1.849
+Right reduced Stop Clip hind-near-paw slip 2=1.231 3=1.686 4=2.045 5=2.319 6=2.518 7=2.655 8=2.740 9=2.786 10=2.805 11=2.809 12=2.809
+Right reduced Stretch Clip collar deg 19=50.763 53=50.763
+Right reduced Stretch Clip collar pt 19=6.444 53=6.439
+Right reduced Stretch Clip face pt 19=7.667 53=7.209
+Right reduced Stretch Clip fore-far-paw deg 19=44.431 53=44.431
+Right reduced Stretch Clip fore-far-paw pt 19=23.131 53=25.149 54=4.835
+Right reduced Stretch Clip fore-far-paw slip 4=1.240 5=2.067 6=3.369 7=5.291 56=2.053 57=3.176 58=3.772 59=4.078 60=4.224 61=4.285 62=4.304 63=4.306
+Right reduced Stretch Clip fore-far-paw sole-gap 8=0.845 9=1.891 10=2.414 11=2.458 12=2.523 13=2.628 14=2.801 15=3.089 16=3.550 17=4.216 18=5.068 19=9.755 20=9.653 21=9.408 22=8.912 23=7.977 24=6.885 25=6.240 26=5.917 27=5.768 28=5.724 29=5.724 30=5.724 31=5.724 32=5.724 33=5.724 34=5.724 35=5.724 36=5.724 37=5.724 38=5.724 39=5.724 40=5.724 41=5.724 42=5.752 43=5.923 44=6.236 45=6.668 46=7.185 47=7.747 48=8.310 49=8.829 50=9.264 51=9.578 52=9.746 53=3.630 54=1.138
+Right reduced Stretch Clip fore-far-upper pt 19=14.731 53=14.994
+Right reduced Stretch Clip fore-near-fore deg 19=42.173 53=42.173
+Right reduced Stretch Clip fore-near-fore pt 19=4.553 53=5.165
+Right reduced Stretch Clip fore-near-paw deg 19=26.136 53=26.136
+Right reduced Stretch Clip fore-near-paw pt 19=8.288 53=9.201
+Right reduced Stretch Clip fore-near-paw slip 5=0.755 6=1.225 58=1.098 59=1.295 60=1.390 61=1.429 62=1.441 63=1.443
+Right reduced Stretch Clip fore-near-paw sole-gap 7=0.844 8=1.311 9=1.910 10=2.175 11=2.221 12=2.291 13=2.403 14=2.591 15=2.910 16=3.433 17=4.212 18=5.239 19=4.900 20=4.823 21=4.639 22=4.267 23=3.566 24=2.749 25=2.267 26=2.026 27=1.915 28=1.882 29=1.882 30=1.882 31=1.882 32=1.882 33=1.882 34=1.882 35=1.882 36=1.882 37=1.882 38=1.882 39=1.882 40=1.882 41=1.882 42=1.903 43=2.031 44=2.264 45=2.587 46=2.973 47=3.393 48=3.815 49=4.204 50=4.530 51=4.766 52=4.893 53=4.304 54=2.129 55=1.012
+Right reduced Stretch Clip fore-near-upper deg 19=26.824 53=26.824
+Right reduced Stretch Clip fore-near-upper pt 19=6.094 53=6.094
+Right reduced Stretch Clip hind-far-paw pt 19=13.824 53=13.841
+Right reduced Stretch Clip hind-far-paw slip 18=1.108 59=0.765 60=0.773 61=0.776 62=0.777 63=0.778
+Right reduced Stretch Clip hind-far-paw sole-gap 9=0.831 10=0.914 11=0.899 12=0.878 13=0.844 14=0.789 19=1.938 20=1.916 21=1.863 22=1.756 23=1.555 24=1.322 25=1.184 26=1.116 27=1.084 28=1.075 29=1.073 30=1.070 31=1.065 32=1.058 33=1.049 34=1.040 35=1.032 36=1.023 37=1.016 38=1.010 39=1.005 40=1.002 41=1.000 42=1.006 43=1.044 44=1.114 45=1.210 46=1.328 47=1.458 48=1.590 49=1.713 50=1.818 51=1.894 52=1.935
+Right reduced Stretch Clip hind-far-shin pt 19=12.689 53=12.698
+Right reduced Stretch Clip hind-far-thigh deg 19=27.587 53=27.666
+Right reduced Stretch Clip hind-far-thigh pt 19=8.877 53=8.910
+Right reduced Stretch Clip hind-near-paw slip 10=0.795 11=0.846 12=0.922 13=1.041 14=1.234 15=1.545 16=2.020 17=2.665 18=3.435 19=6.506 20=6.530 21=6.588 22=6.707 23=6.931 24=7.193 25=7.350 26=7.428 27=7.464 28=7.475 29=7.485 30=7.519 31=7.575 32=7.649 33=7.738 34=7.837 35=7.940 36=8.041 37=8.135 38=8.217 39=8.282 40=8.326 41=8.348 42=8.337 43=8.258 44=8.114 45=7.916 46=7.679 47=7.422 48=7.165 49=6.929 50=6.732 51=6.590 52=6.513 53=3.045 54=1.783 55=0.970
+Right reduced Stretch Clip neck deg 19=50.763 53=50.763
+Right reduced Stretch Clip neck pt 19=5.885 53=5.869
+Right reduced Stretch Clip tail-1 pt 19=4.265 53=4.279
+Right reduced Turn Clip bell pt 6=8.790 7=7.371 9=9.271
+Right reduced Turn Clip body float 6=1.300 7=1.294 8=1.300
+Right reduced Turn Clip chest pt 6=7.571 7=7.369 9=7.941
+Right reduced Turn Clip collar pt 7=7.372
+Right reduced Turn Clip ear-far pt 6=9.929 7=7.379 9=26.847
+Right reduced Turn Clip ear-near pt 6=15.470 7=7.384 9=15.599
+Right reduced Turn Clip face pt 6=11.837 7=7.377 9=11.783 11=6.631
+Right reduced Turn Clip fore-far-fore pt 6=18.518 7=7.364
+Right reduced Turn Clip fore-far-paw pt 6=17.214 7=7.362
+Right reduced Turn Clip fore-far-paw slip 4=1.607 5=4.293 12=1.457 13=1.559 14=1.560
+Right reduced Turn Clip fore-far-upper pt 6=14.118 7=7.368 9=5.906
+Right reduced Turn Clip fore-near-fore pt 6=5.611 7=7.352 9=8.448
+Right reduced Turn Clip fore-near-paw burial 4=1.181 5=1.181
+Right reduced Turn Clip fore-near-paw pt 6=7.070 7=7.342 9=5.213
+Right reduced Turn Clip fore-near-paw slip 2=0.832 3=2.553 4=5.639 5=8.325 11=2.021 12=3.478 13=3.580 14=3.580
+Right reduced Turn Clip fore-near-upper pt 6=6.805 7=7.364 9=12.990
+Right reduced Turn Clip haunch pt 6=16.642 11=15.950
+Right reduced Turn Clip head pt 6=12.293 7=7.377 9=8.863
+Right reduced Turn Clip hind-far-hip pt 6=16.659 11=15.968
+Right reduced Turn Clip hind-far-paw pt 6=16.659 11=15.968
+Right reduced Turn Clip hind-far-paw slip 5=2.702 12=1.457 13=1.559 14=1.560
+Right reduced Turn Clip hind-far-shin pt 6=16.659 11=15.968
+Right reduced Turn Clip hind-far-thigh pt 6=16.659 11=15.968
+Right reduced Turn Clip hind-near-hip pt 6=16.659 11=15.968
+Right reduced Turn Clip hind-near-paw pt 6=16.659 11=15.968
+Right reduced Turn Clip hind-near-paw slip 5=2.702 11=13.149 12=11.692 13=11.590 14=11.589
+Right reduced Turn Clip hind-near-shin pt 6=16.659 11=15.968
+Right reduced Turn Clip hind-near-thigh pt 6=16.659 11=15.968
+Right reduced Turn Clip hips pt 6=23.896 7=7.367 9=13.664 11=15.950
+Right reduced Turn Clip neck pt 7=7.372
+Right reduced Turn Clip snow pt 6=13.232 7=7.382 9=10.188
+Right reduced Turn Clip snow-back pt 6=19.205 7=7.367 9=25.959 11=15.950
+Right reduced Turn Clip tail-1 pt 6=41.544 7=7.367 9=22.276 11=16.136
+Right reduced Turn Clip tail-2 pt 6=40.726 7=7.356 9=28.123 11=17.793
+Right reduced Turn Clip tail-3 pt 6=39.932 7=7.345 9=35.121 11=19.477
+Right reduced Turn-seated Clip bell pt 6=4.491
+Right reduced Turn-seated Clip body float 6=1.300 7=1.294 8=1.300
+Right reduced Turn-seated Clip ear-far pt 9=18.119
+Right reduced Turn-seated Clip ear-near pt 9=14.460
+Right reduced Turn-seated Clip face pt 6=6.618 9=4.374
+Right reduced Turn-seated Clip fore-far-fore pt 9=14.536
+Right reduced Turn-seated Clip fore-far-paw pt 9=14.024
+Right reduced Turn-seated Clip fore-far-upper pt 9=14.558
+Right reduced Turn-seated Clip fore-near-fore pt 9=13.372
+Right reduced Turn-seated Clip fore-near-paw pt 9=12.258
+Right reduced Turn-seated Clip fore-near-paw slip 3=1.599 4=3.482 5=3.482
+Right reduced Turn-seated Clip fore-near-upper pt 9=13.868
+Right reduced Turn-seated Clip hips pt 6=6.458 9=7.226
+Right reduced Turn-seated Clip snow-back pt 6=8.001 9=27.727
+Right reduced Turn-seated Clip tail-1 pt 6=24.689 9=26.448
+Right reduced Turn-seated Clip tail-2 pt 6=23.658 9=46.318
+Right reduced Turn-seated Clip tail-3 pt 6=21.083 9=41.929
+Right reduced WakeUp Clip body float 0=1.167 1=1.167 2=1.167 3=1.167 4=1.167 5=1.167 6=1.167 7=1.194 8=1.297 9=1.484 10=1.855 11=2.576 12=3.758
+Right reduced WakeUp Clip chest pt 13=16.864
+Right reduced WakeUp Clip collar deg 18=26.656
+Right reduced WakeUp Clip fore-far-fore deg 20=30.869
+Right reduced WakeUp Clip fore-far-paw deg 18=123.543 20=41.915 21=29.817
+Right reduced WakeUp Clip fore-far-paw pt 13=9.351 18=12.825
+Right reduced WakeUp Clip fore-near-fore deg 20=34.404
+Right reduced WakeUp Clip fore-near-paw deg 18=136.543 20=47.659 21=33.903
+Right reduced WakeUp Clip fore-near-paw pt 13=10.444 18=20.903 20=5.203
+Right reduced WakeUp Clip fore-near-paw slip 24=1.779 25=2.800 26=3.321 27=3.575 28=3.694 29=3.746 30=3.764 31=3.768 32=3.768
+Right reduced WakeUp Clip hips pt 13=17.304
+Right reduced WakeUp Clip neck deg 18=26.656
+Right reduced WakeUp Clip snow-back pt 13=6.119 18=11.125
+Right reduced WakeUp Clip tail-1 pt 18=13.629
+Right reduced WakeUp Clip tail-3 deg 20=37.780 21=26.875
+Right reduced WakeUp Clip tail-3 pt 20=6.090 21=4.499

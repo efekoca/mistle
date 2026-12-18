@@ -1,0 +1,450 @@
+use super::*;
+use crate::cat::{CatTiming, State::*};
+use std::{collections::BTreeMap, io::Cursor, sync::LazyLock};
+
+const STEP: f64 = 1000. / 30.;
+const GROUND: f32 = 0.75;
+const SLIP: f32 = 0.75;
+
+// The lower silhouette matters even when the paws are tucked inside the body.
+static OUTLINES: LazyLock<Vec<Vec<[f32; 2]>>> = LazyLock::new(|| {
+    let bytes = include_bytes!("../../../../../assets/art/Cat-ginger.png");
+    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    TILES
+        .iter()
+        .map(|tile| {
+            let [x, y, w, h] = tile.map(|v| v as usize * 3);
+            let mut points = Vec::new();
+            for i in 0..w {
+                let mut column =
+                    (0..h).filter(|j| pixels[4 * ((y + j) * ATLAS_SIZE[0] + x + i) + 3] >= 128);
+                if let Some(first) = column.next() {
+                    let last = column.next_back().unwrap_or(first);
+                    for j in [first, last] {
+                        points.push([(i as f32 + 0.5) / 3., (j as f32 + 0.5) / 3.]);
+                    }
+                }
+            }
+            points
+        })
+        .collect()
+});
+
+fn bottom(p: &Part) -> f32 {
+    let [c, s] = p.rotation;
+    p.origin[1]
+        + OUTLINES[p.tile]
+            .iter()
+            .map(|[x, y]| s * x + c * y)
+            .fold(f32::NEG_INFINITY, f32::max)
+}
+
+fn center(p: &Part) -> [f32; 2] {
+    let [_, _, w, h] = TILES[p.tile];
+    let [c, s] = p.rotation;
+    [
+        p.origin[0] + (w * c - h * s) / 2.,
+        p.origin[1] + (w * s + h * c) / 2.,
+    ]
+}
+
+#[derive(Default)]
+struct Report {
+    label: String,
+    frame: usize,
+    failures: BTreeMap<String, BTreeMap<usize, f32>>,
+}
+
+impl Report {
+    fn check(&mut self, name: &str, rule: &str, value: f32, limit: f32) {
+        if !value.is_finite() || value > limit {
+            self.failures
+                .entry(format!("{} {name} {rule}", self.label))
+                .or_default()
+                .entry(self.frame)
+                .and_modify(|peak| *peak = peak.max(value))
+                .or_insert(value);
+        }
+    }
+
+    fn finish(self) {
+        let mut known = BTreeMap::new();
+        for row in include_str!("known-motion.txt").lines() {
+            let mut cols = row.splitn(7, ' ');
+            let label = cols.by_ref().take(6).collect::<Vec<_>>().join(" ");
+            for item in cols.next().unwrap().split_whitespace() {
+                let (frame, value) = item.split_once('=').unwrap();
+                known.insert(
+                    (label.clone(), frame.parse::<usize>().unwrap()),
+                    value.parse::<f32>().unwrap(),
+                );
+            }
+        }
+        let mut listing = String::new();
+        let mut new = Vec::new();
+        for (label, errors) in self.failures {
+            listing.push_str(&label);
+            for (frame, value) in errors {
+                listing.push_str(&format!(" {frame}={value:.3}"));
+                if !value.is_finite()
+                    || known
+                        .get(&(label.clone(), frame))
+                        .is_none_or(|old| value > old + 0.001)
+                {
+                    new.push(format!("{label} {frame}={value:.3}"));
+                }
+            }
+            listing.push('\n');
+        }
+        if !new.is_empty() || std::env::var_os("MISTLE_CAT_REPORT").is_some() {
+            eprint!("BEGIN MOTION\n{listing}END MOTION\n");
+        }
+        assert!(new.is_empty(), "New motion findings:\n{}", new.join("\n"));
+    }
+}
+
+fn frame(
+    clip: Clip,
+    facing: Facing,
+    reduced: bool,
+    seated: bool,
+    stage: Stage,
+    ms: f64,
+) -> Frame<'static> {
+    let mode = reduced as usize;
+    let stride = if clip.state == Walk {
+        ms * CYCLE / clip.duration[mode] as f64
+    } else {
+        0.
+    };
+    Frame {
+        state: clip.state,
+        stage,
+        local_ms: ms,
+        facing: if clip.state == Turn && ms >= TURN_SWAP[mode] as f64 {
+            facing.reverse()
+        } else {
+            facing
+        },
+        seated_turn: seated,
+        travel: stride,
+        stride,
+        root_scale: 1.,
+        glance: 1.,
+        x: stride * facing.sign(),
+        on_dock: false,
+        reduced,
+        beat: None,
+        next_change_ms: None,
+        events: &[],
+    }
+}
+
+fn airborne(f: &Frame<'_>, clip: Clip) -> bool {
+    match f.state {
+        Carried | Dangle | Pounce => true,
+        Land => f.local_ms < clip.markers[0].0[f.reduced as usize] as f64,
+        Startled if !f.reduced => set(f.facing).local(f).unwrap().channels.root[1] < 0.,
+        _ => false,
+    }
+}
+
+fn stance(f: &Frame<'_>, name: &str) -> Option<f32> {
+    static ART: LazyLock<serde_json::Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../../../assets/art/cat-parts.json")).unwrap()
+    });
+    let walk = &ART["walk"];
+    let walk = if f.reduced {
+        &walk["reduceMotion"]
+    } else {
+        walk
+    };
+    let [start, end] = [0, 1].map(|i| walk["stance"][name][i].as_f64().unwrap());
+    let phase = f.stride / CYCLE * 8.;
+    let since = (phase - start).rem_euclid(8.);
+    if since > end - start {
+        return None;
+    }
+    let stride = start * CYCLE / 8.;
+    let touchdown = sample(&Frame { stride, ..*f }, 0.).unwrap();
+    let &(_, pt) = touchdown
+        .body
+        .contacts
+        .iter()
+        .find(|(i, _)| NAMES[touchdown.body.paint[*i].0] == name)
+        .unwrap();
+    Some(
+        touchdown.point(name, pt).unwrap()[0] + (f.x - since * CYCLE / 8. * f.facing.sign()) as f32,
+    )
+}
+
+fn ground(
+    report: &mut Report,
+    f: &Frame<'_>,
+    clip: Clip,
+    pose: &Pose,
+    feet: &mut [Option<f32>; PARTS],
+) {
+    if airborne(f, clip) {
+        feet.fill(None);
+        return;
+    }
+    let mut lowest = f32::NEG_INFINITY;
+    for (&(id, _), p) in pose.body.paint.iter().zip(pose.parts()) {
+        if p.opacity < 0.5 || SNOW.contains(&id) {
+            continue;
+        }
+        let y = bottom(p);
+        report.check(NAMES[id], "burial", y, GROUND);
+        if !NAMES[id].starts_with("tail") {
+            lowest = lowest.max(y);
+        }
+    }
+    report.check("body", "float", -lowest, GROUND);
+    if matches!(f.state, Stand | Land) {
+        report.check(
+            "body",
+            "missing-paws",
+            4. - pose.contacts().count() as f32,
+            0.,
+        );
+    }
+    let previous = *feet;
+    feet.fill(None);
+    for &(i, point) in pose.body.contacts {
+        let id = pose.body.paint[i].0;
+        let name = NAMES[id];
+        if pose.parts[i].opacity < 0.5 {
+            continue;
+        }
+        let [x, y] = pose.point(name, point).unwrap();
+        report.check(name, "sole-depth", y, GROUND);
+        let touchdown = if f.state == Walk {
+            stance(f, name)
+        } else {
+            None
+        };
+        let braced = name == "fore-near-paw"
+            && matches!(
+                f.state,
+                Sit | SitToStand | StandToSit | Yawn | Petted | Shake
+            );
+        if braced || matches!(f.state, Stand | Stretch | Land) || touchdown.is_some() {
+            report.check(
+                name,
+                "sole-gap",
+                -y,
+                if f.state == Walk { 0.5 } else { GROUND },
+            );
+        }
+        if y.abs() <= GROUND && (f.state != Walk || touchdown.is_some()) {
+            let x = x + f.x as f32;
+            let anchor = touchdown.or(previous[id]).unwrap_or(x);
+            feet[id] = Some(anchor);
+            report.check(name, "slip", (x - anchor).abs(), SLIP);
+        }
+    }
+}
+
+fn speed(state: State, name: &str) -> (f32, f32) {
+    match state {
+        // Ballistic travel, recoil, the batting foreleg and the head oscillation have short impulses.
+        Pounce => (9., 45.),
+        Startled => (6., 35.),
+        Bat if name.starts_with("fore-near") => (10., 55.),
+        Shake
+            if matches!(
+                name,
+                "head" | "neck" | "face" | "bell" | "ear-near" | "ear-far" | "snow"
+            ) =>
+        {
+            (7., 45.)
+        }
+        _ => (4.25, 25.),
+    }
+}
+
+fn compare(report: &mut Report, a: &Pose, b: &Pose, dx: f32, state: Option<State>) {
+    for name in NAMES {
+        let visible = |p: &&Part| p.opacity > 0.;
+        let old = a.part(name).filter(visible);
+        let new = b.part(name).filter(visible);
+        let (Some(u), Some(v)) = (old, new) else {
+            if state.is_none() && old.is_some() != new.is_some() {
+                report.check(name, "visibility", 1., 0.);
+            }
+            continue;
+        };
+        let [x, y] = center(u);
+        let [s, t] = center(v);
+        let [c1, s1] = u.rotation;
+        let [c2, s2] = v.rotation;
+        let angle = (s1 * c2 - s2 * c1)
+            .atan2(c1 * c2 + s1 * s2)
+            .to_degrees()
+            .abs();
+        let (distance, degrees) = state.map_or((0.05, 0.1), |s| speed(s, name));
+        report.check(name, "pt", (x - s - dx).hypot(y - t), distance);
+        report.check(name, "deg", angle, degrees);
+        if state.is_none() && u.tile != v.tile {
+            report.check(name, "tile", v.tile as f32 + 1., 0.);
+        }
+    }
+}
+
+fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
+    let mut previous: Option<(Pose, f64)> = None;
+    let mut feet = [None; PARTS];
+    for i in 0..=(duration * 30).div_ceil(1000) {
+        report.frame = i as usize;
+        let ms = (i as f64 * STEP).min(duration as f64);
+        let f = frame(
+            clip,
+            start.facing,
+            start.reduced,
+            start.seated_turn,
+            start.stage,
+            ms,
+        );
+        let pose = sample(&f, 1.).unwrap();
+        ground(report, &f, clip, &pose, &mut feet);
+        if let Some((last, x)) = previous {
+            compare(report, &last, &pose, (f.x - x) as f32, Some(f.state));
+        }
+        previous = Some((pose, f.x));
+    }
+    // Two changes can fit between display samples. Bound each actual cut too.
+    let Some(animation) = set(start.facing).animation(&start) else {
+        return;
+    };
+    let mode = start.reduced as usize;
+    let keys = match start.stage {
+        Stage::Clip => animation.entry[mode],
+        Stage::Exit => animation.exit[mode],
+        _ => return,
+    };
+    let cuts = keys
+        .iter()
+        .filter(|k| k.ms > 0. && k.changes.iter().any(|c| matches!(c, Change::Body(_))))
+        .map(|k| f64::from(k.ms));
+    let swap = (clip.state == Turn).then_some(TURN_SWAP[mode] as f64);
+    for ms in cuts.chain(swap) {
+        let [a, b] = [ms - 1., ms].map(|at| {
+            let f = frame(
+                clip,
+                start.facing,
+                start.reduced,
+                start.seated_turn,
+                start.stage,
+                at,
+            );
+            sample(&f, 1.).unwrap()
+        });
+        report.frame = (ms / STEP).ceil() as usize;
+        compare(report, &a, &b, 0., Some(clip.state));
+    }
+}
+
+fn boundary(
+    report: &mut Report,
+    before: Clip,
+    after: Clip,
+    facing: Facing,
+    reduced: bool,
+    seated: bool,
+) {
+    let mode = reduced as usize;
+    let mut stage = Stage::Clip;
+    let mut end = before.duration[mode];
+    let mut dx = 0.;
+    match (before.state, after.state) {
+        (Pounce | Hug, _) if reduced => {}
+        (Pounce, Hug) => {
+            end = before
+                .markers
+                .iter()
+                .find(|m| m.1 == Cue::HugBranch)
+                .unwrap()
+                .0[mode];
+            dx = BRANCH_DX;
+        }
+        (Pounce, _) => dx = JUMP,
+        (Startled, _) if !reduced => dx = STARTLE_DX,
+        (Crouch, Bat) => end = CROUCH_HOLD[mode],
+        (SitFront | Crouch | Loaf | Petted, Sit) | (Petted, Loaf) => {
+            stage = Stage::Exit;
+            end = before.exit[mode];
+        }
+        _ => {}
+    }
+    let a = frame(before, facing, reduced, seated, stage, end as f64);
+    let b = frame(after, a.facing, reduced, seated, Stage::Clip, 0.);
+    let left = sample(&a, 0.).unwrap();
+    // An interruptible entry starts with the last presented pose, not the destination's base tile.
+    let mut player = Player::default();
+    player.sample(&a, 0.).unwrap();
+    let right = player.sample(&b, 0.).unwrap();
+    report.frame = (end * 30).div_ceil(1000) as usize;
+    compare(report, &left, &right, (dx * facing.sign()) as f32, None);
+}
+
+#[test]
+fn contact_speed_and_every_allowed_join_at_30_hz() {
+    let t = CatTiming::default();
+    let mut report = Report::default();
+    for facing in [Facing::Left, Facing::Right] {
+        for reduced in [false, true] {
+            let mode = reduced as usize;
+            let motion = if reduced { "reduced" } else { "normal" };
+            for clip in t.clips {
+                for seated in [false, true] {
+                    let suffix = if seated { "-seated" } else { "" };
+                    if !seated || clip.state == Turn {
+                        let hold = match clip.state {
+                            Stand => BREATH_CYCLE[mode].0 as Ms,
+                            Petted => t.pet_sway,
+                            _ => 0,
+                        };
+                        for (stage, duration) in [
+                            (Stage::Clip, clip.duration[mode]),
+                            (Stage::Hold, hold),
+                            (Stage::Exit, clip.exit[mode]),
+                        ] {
+                            if duration == 0 && stage != Stage::Clip {
+                                continue;
+                            }
+                            report.label =
+                                format!("{facing:?} {motion} {:?}{suffix} {stage:?}", clip.state);
+                            trace(
+                                &mut report,
+                                clip,
+                                frame(clip, facing, reduced, seated, stage, 0.),
+                                duration,
+                            );
+                        }
+                    }
+                    for &from in clip.from {
+                        let posture = match (from, clip.state) {
+                            (Turn, Sit) | (Sit, Turn) => Some(true),
+                            (Turn, Stand) | (Stand, Turn) => Some(false),
+                            (Turn, _) => None,
+                            _ => Some(false),
+                        };
+                        if posture.is_some_and(|p| p != seated) {
+                            continue;
+                        }
+                        report.label = format!(
+                            "{facing:?} {motion} {from:?}->{:?}{suffix} Join",
+                            clip.state
+                        );
+                        boundary(&mut report, *t.clip(from), clip, facing, reduced, seated);
+                    }
+                }
+            }
+        }
+    }
+    report.finish();
+}

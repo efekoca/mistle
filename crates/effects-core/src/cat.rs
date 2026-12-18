@@ -231,6 +231,8 @@ pub struct CatSchedule {
     turn_margin: f64,
     dock: bool,
     turn_from: State,
+    stand_from: State,
+    fall_ms: Ms,
     walk_until: Ms,
     pet_until: Ms,
     stopping: bool,
@@ -269,6 +271,8 @@ impl CatSchedule {
             turn_margin: 0.,
             dock: false,
             turn_from: Sit,
+            stand_from: Sit,
+            fall_ms: 0,
             walk_until: 0,
             pet_until: 0,
             stopping: false,
@@ -288,6 +292,17 @@ impl CatSchedule {
     /// The first update starts the clock. Later inputs take priority at their timestamp.
     /// Call at each event or deadline, and between deadlines to sample moving poses.
     pub fn update(&mut self, now_ms: Ms, input: Input, events: &[Event]) -> Frame<'_> {
+        self.update_with_drop(now_ms, input, events, None)
+    }
+
+    /// Distances to the floor and Dock in points, measured from the last displayed anchor.
+    pub fn update_with_drop(
+        &mut self,
+        now_ms: Ms,
+        input: Input,
+        events: &[Event],
+        drop: Option<[f64; 2]>,
+    ) -> Frame<'_> {
         self.events.clear();
         let last = self.last.replace(now_ms);
         if last.is_none() {
@@ -321,8 +336,16 @@ impl CatSchedule {
                 self.drop_at(self.x, input.surface);
             }
         } else {
+            let was_landing = self.state == Land;
             self.environment(input);
             self.direct(events, input.surface);
+            if !was_landing
+                && self.state == Land
+                && let Some(heights) = drop
+            {
+                self.fall_ms = CatTiming::fall_ms(heights[self.dock as usize]);
+                self.clock.reset(self.land_duration());
+            }
             self.respond();
             while self.next() == self.now {
                 self.step();
@@ -336,7 +359,7 @@ impl CatSchedule {
         Frame {
             state: self.state,
             stage: self.stage,
-            local_ms: self.clock.elapsed,
+            local_ms: self.local_ms(),
             facing: self.facing,
             seated_turn: self.state == Turn && self.turn_from == Sit,
             x: self.x + dx,
@@ -373,6 +396,30 @@ impl CatSchedule {
         self.working || self.visiting || self.plow
     }
 
+    fn land_duration(&self) -> Ms {
+        let clip = self.timing.clip(Land);
+        if self.reduced {
+            clip.duration[1]
+        } else {
+            self.fall_ms + (clip.duration[0] - clip.markers[0].0[0])
+        }
+    }
+
+    // Only stretch the airborne interval. Recovery and its cues keep their authored spacing.
+    fn local_ms(&self) -> f64 {
+        let elapsed = self.clock.elapsed;
+        if self.state != Land || self.reduced {
+            return elapsed;
+        }
+        let contact = self.timing.clip(Land).markers[0].0[0] as f64;
+        let fall = self.fall_ms as f64;
+        if elapsed < fall {
+            elapsed * contact / fall
+        } else {
+            contact + (elapsed - fall)
+        }
+    }
+
     fn next_marker(&self) -> Option<Marker> {
         let clip = self.timing.clip(self.state);
         let markers = match self.stage {
@@ -380,7 +427,11 @@ impl CatSchedule {
             Stage::Exit => clip.exit_markers,
             _ => return None,
         };
-        markers.get(self.marker).copied()
+        let mut marker = *markers.get(self.marker)?;
+        if self.state == Land {
+            marker.0[0] = self.fall_ms + (marker.0[0] - clip.markers[0].0[0]);
+        }
+        Some(marker)
     }
 
     fn next(&self) -> Ms {
@@ -420,6 +471,11 @@ impl CatSchedule {
     fn hold(&mut self) {
         let duration = match self.state {
             Sit => self.rng.draw(self.timing.sit_to_loaf),
+            Stand => self.rng.draw(match self.stand_from {
+                Stop => self.timing.after_stop,
+                Turn => self.timing.after_turn,
+                _ => self.timing.stand_hold,
+            }),
             SitFront => self.rng.draw(self.timing.front_hold),
             Loaf => self.rng.draw(self.timing.loaf_to_lie_down),
             Sleep => self.rng.draw(self.timing.sleep_to_wake),
@@ -466,12 +522,22 @@ impl CatSchedule {
         }
         if state == Turn {
             self.turn_from = self.state;
+        } else if state == Stand {
+            self.stand_from = self.state;
+            if self.state == Stop {
+                self.stopping |= self.now >= self.walk_until;
+            }
         }
         self.state = state;
         self.stage = Stage::Clip;
         self.marker = 0;
         self.clock.reset(clip.duration[self.reduced as usize]);
         match state {
+            Land => {
+                self.walk_until = 0;
+                self.fall_ms = clip.markers[0].0[0];
+            }
+            Stand => self.hold(),
             Sit | Sleep => {
                 self.walk_until = 0;
                 self.hold();
@@ -554,18 +620,17 @@ impl CatSchedule {
                 let rise = !self.blocked() && self.rng.chance(self.timing.rise_percent);
                 self.enter(if rise { SitToStand } else { Sit });
             }
-            (SitToStand, _) => {
-                self.enter(Stand);
-                self.enter(if self.blocked() { StandToSit } else { Stretch });
-            }
-            (Stretch, _) => {
-                self.enter(Stand);
-                if !self.blocked() && self.rng.chance(self.timing.stroll_percent) {
-                    self.stroll();
-                } else {
-                    self.enter(StandToSit);
+            (SitToStand | Stretch | Stop | Land, _) => self.enter(Stand),
+            (Stand, _) if self.blocked() => self.enter(StandToSit),
+            (Stand, _) => match self.stand_from {
+                SitToStand => self.enter(Stretch),
+                Stretch | Land if !self.snow && self.rng.chance(self.timing.stroll_percent) => {
+                    self.stroll()
                 }
-            }
+                Stop if !self.stopping && !self.room(self.timing.cycle_distance) => self.stroll(),
+                Turn if self.room(self.timing.cycle_distance) => self.enter(Start),
+                _ => self.enter(StandToSit),
+            },
             (Start, _) => self.enter(Walk),
             (Walk, _) => {
                 if self.stopping
@@ -578,36 +643,11 @@ impl CatSchedule {
                     self.clock.elapsed = 0.;
                 }
             }
-            (Stop, _) => {
-                self.enter(Stand);
-                if self.ball.is_some() {
-                    self.pursue();
-                } else if !self.blocked()
-                    && !self.stopping
-                    && self.now < self.walk_until
-                    && !self.room(self.timing.cycle_distance)
-                {
-                    self.stroll();
-                } else {
-                    self.enter(StandToSit);
-                }
-            }
-            (Turn, _) => {
-                if self.ball.is_some() {
-                    self.enter(Crouch);
-                } else {
-                    self.enter(self.turn_from);
-                    if self.state == Stand {
-                        self.enter(
-                            if !self.blocked() && self.room(self.timing.cycle_distance) {
-                                Start
-                            } else {
-                                StandToSit
-                            },
-                        );
-                    }
-                }
-            }
+            (Turn, _) => self.enter(if self.ball.is_some() {
+                Crouch
+            } else {
+                self.turn_from
+            }),
             (Pounce, _) => {
                 self.move_by(self.facing.sign() * art::JUMP * self.jump_scale());
                 self.cancel_play();
@@ -625,8 +665,7 @@ impl CatSchedule {
                     self.enter(Sit);
                 }
             }
-            (StandToSit | Land | Shake, _) => self.enter(Sit),
-            (Stand, _) => unreachable!("stand is a transition hub"),
+            (StandToSit | Shake, _) => self.enter(Sit),
         }
     }
 
@@ -708,6 +747,7 @@ impl CatSchedule {
             Stage::Hold => {}
             Stage::Exit => self.clock.retime(clip.exit[mode]),
             Stage::ClearSnow => {}
+            Stage::Clip if self.state == Land => self.clock.retime(self.land_duration()),
             Stage::Clip if self.state == Crouch => {
                 if self.clock.duration > art::CROUCH_HOLD[0]
                     && self.clock.duration == clip.duration[0]

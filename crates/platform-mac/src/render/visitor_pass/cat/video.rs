@@ -51,10 +51,13 @@ fn turn(from: Facing, seated: bool, reduced: bool, ms: f64) -> CatFrame<'static>
     }
 }
 
-fn gallery(facing: Facing) -> Vec<CatFrame<'static>> {
+fn gallery(facing: Facing, fps: u64) -> Vec<CatFrame<'static>> {
     let timing = CatTiming::default();
     let mut frames = Vec::new();
     for clip in timing.clips {
+        if matches!(clip.state, State::Carried | State::Dangle | State::Land) {
+            continue;
+        }
         let mut f = frame(clip.state, facing);
         if clip.state == State::Turn {
             if facing == Facing::Left {
@@ -62,8 +65,9 @@ fn gallery(facing: Facing) -> Vec<CatFrame<'static>> {
                     for reduced in [false, true] {
                         let duration = clip.duration[reduced as usize];
                         let from = if reduced { Facing::Right } else { Facing::Left };
-                        for i in 0..((duration + 900) * 60).div_ceil(1000) {
-                            let ms = (i as f64 * 1000. / 60. - 450.).clamp(0., duration as f64);
+                        for i in 0..((duration + 900) * fps).div_ceil(1000) {
+                            let ms =
+                                (i as f64 * 1000. / fps as f64 - 450.).clamp(0., duration as f64);
                             frames.push(turn(from, seated, reduced, ms));
                         }
                     }
@@ -75,8 +79,8 @@ fn gallery(facing: Facing) -> Vec<CatFrame<'static>> {
         if f.state == State::Sit {
             f.stage = Phase::Hold;
             for beat in [Beat::SlowBlink, Beat::EarTwitch, Beat::TailSwish] {
-                for i in 0..(timing.beats[beat as usize].duration[0] + 450) * 60 / 1000 {
-                    let ms = i as f64 * 1000. / 60.;
+                for i in 0..(timing.beats[beat as usize].duration[0] + 450) * fps / 1000 {
+                    let ms = i as f64 * 1000. / fps as f64;
                     f.beat = (ms >= 450.).then_some((beat, ms - 450.));
                     frames.push(f);
                 }
@@ -86,7 +90,7 @@ fn gallery(facing: Facing) -> Vec<CatFrame<'static>> {
         let hold = match clip.state {
             State::Petted => 2 * timing.pet_sway,
             State::Sleep => timing.beats[Beat::SleepSigh as usize].duration[0],
-            State::Stand | State::SitFront | State::Loaf | State::Dangle => 650,
+            State::Stand | State::SitFront | State::Loaf => 650,
             _ => 0,
         };
         for (phase, duration) in [
@@ -95,8 +99,8 @@ fn gallery(facing: Facing) -> Vec<CatFrame<'static>> {
             (Phase::Exit, clip.exit[0]),
         ] {
             f.stage = phase;
-            for i in 0..(duration * 60).div_ceil(1000) {
-                f.local_ms = i as f64 * 1000. / 60.;
+            for i in 0..(duration * fps).div_ceil(1000) {
+                f.local_ms = i as f64 * 1000. / fps as f64;
                 if f.state == State::Walk {
                     f.stride = f.local_ms * art::CYCLE / duration as f64;
                 }
@@ -113,7 +117,7 @@ fn gallery(facing: Facing) -> Vec<CatFrame<'static>> {
             .iter()
             .filter(|clip| frames.iter().any(|f| f.state == clip.state))
             .count(),
-        24 + usize::from(facing == Facing::Left)
+        timing.clips.len() - 3 - usize::from(facing == Facing::Right)
     );
     frames
 }
@@ -124,6 +128,10 @@ fn record() {
         return;
     };
     let shot = std::env::var("MISTLE_CAT_SHOT").unwrap();
+    let fps: usize = std::env::var("MISTLE_CAT_FPS")
+        .unwrap_or_else(|_| "30".into())
+        .parse()
+        .unwrap();
     let mut out = BufWriter::new(std::fs::File::create(path).unwrap());
     let reduced = shot == "reduced";
     let dock = (shot == "dock").then_some(Rect::new(176., 268., 224., 56.));
@@ -132,26 +140,34 @@ fn record() {
         "pounce-hug" => Some(State::Hug),
         "startled" => Some(State::Startled),
         "pet" => Some(State::Petted),
-        "carry" => Some(State::Dangle),
+        "carry" | "drop-high" | "drop-low" => Some(State::Dangle),
         _ => None,
     };
     let mut desk = Desk::new(576., 324., &[]);
     let mut seen = false;
-    let coat = match shot.as_str() {
-        _ if play.is_some() => CatCoat::Ginger,
-        "reduced" | "dock" | "states" | "states-left" => CatCoat::Ginger,
-        _ => CatCoat::try_from(shot.clone()).unwrap(),
+    let gallery_shot = shot.starts_with("states");
+    let states = match shot.as_str() {
+        "states" => Some(gallery(Facing::Right, fps as u64)),
+        "states-left" => Some(gallery(Facing::Left, fps as u64)),
+        _ => chains::sequence(&shot, fps),
     };
-    let mut stage = Stage::new([576, 324], 2, 60, dock);
+    let coat = if play.is_some() || states.is_some() || reduced || dock.is_some() {
+        CatCoat::Ginger
+    } else {
+        CatCoat::try_from(shot.clone()).unwrap()
+    };
+    let mut stage = Stage::new([576, 324], 2, fps, dock);
     stage.snow.set_reduce_motion(reduced);
     stage.snow.set_wind(WINDS[0].1);
     stage.snow.set_power_scale(0.6);
-    let states = match shot.as_str() {
-        "states" => Some(gallery(Facing::Right)),
-        "states-left" => Some(gallery(Facing::Left)),
-        _ => None,
+    let seconds = if dock.is_some() {
+        12
+    } else if play.is_some() {
+        9
+    } else {
+        11
     };
-    let count = states.as_ref().map_or(480, Vec::len);
+    let count = states.as_ref().map_or(seconds * fps, Vec::len);
     assert!(count > 0);
     let seed = [stage.pile(std::array::from_fn(|i| {
         let x = i as f32;
@@ -163,13 +179,15 @@ fn record() {
     let mut turned = false;
     let mut landed = false;
     let mut lifted = false;
-    let mut head = [0.; 2];
+    let mut pointer = pointer::Pointer::default();
+    let point = matches!(play, Some(State::Petted | State::Dangle));
+    let mut stood = false;
     for i in 0..count {
-        if dock.is_some() && i == 336 {
+        if dock.is_some() && i == 8 * fps {
             stage.dock = None;
             stage.snow.set_dock(None);
         }
-        let working = i >= 360;
+        let working = i >= if dock.is_some() { 8 * fps } else { 6 * fps };
         if let Some(expected) = play {
             if i == 0 {
                 stage.scene.update_cat(
@@ -187,31 +205,10 @@ fn record() {
                     |_| {},
                 );
             }
-            let now = i as f64 / 60.;
-            if matches!(expected, State::Petted | State::Dangle) {
-                stage.snow.set_pointer(now, [168., 292.]);
-                if i == 60 || expected == State::Petted && matches!(i, 78 | 96 | 252) {
-                    let target = stage.cat_target();
-                    head = target.parts()[0].center;
-                    desk.set_cat(Some(target));
-                    assert!(desk.grab(head, now));
-                    if expected == State::Petted {
-                        desk.release(now);
-                    }
-                }
-                if expected == State::Dangle {
-                    if (61..=340).contains(&i) {
-                        let lift = ((i - 60) as f64 / 48.).min(1.);
-                        let lift = lift * lift * (3. - 2. * lift);
-                        let phase = ((i as f64 - 108.) / 168.).clamp(0., 1.);
-                        let dx = 72. * lift - 72. * (phase * 4. * std::f64::consts::PI).sin();
-                        desk.drag([head[0] + dx, head[1] - 86. * lift], now);
-                    }
-                    if i == 340 {
-                        desk.release(now);
-                    }
-                }
-            } else if i == 60 {
+            let now = i as f64 / fps as f64;
+            if point {
+                pointer.move_to(&mut stage, &mut desk, &shot, i, fps);
+            } else if i == fps {
                 stage.scene.with_cat(|resident| {
                     let x = resident.unwrap().drawing.uniforms.anchor[0];
                     throw(&mut desk, f64::from(x), &shot);
@@ -221,14 +218,21 @@ fn record() {
             seen |= state == expected && (expected != State::Hug || desk.grasp_id().is_some());
             lifted |= state == State::Carried;
             landed |= state == State::Land;
-            sat |= landed && state == State::Sit;
+            stood |= landed && state == State::Stand;
+            sat |= stood && state == State::Sit;
         } else {
             stage.scene.update_cat(
                 coat,
-                || stroll(&stage.snow),
+                || {
+                    if states.is_some() {
+                        Cat::new(17, &stage.snow, CatTiming::default())
+                    } else {
+                        stroll(&stage.snow)
+                    }
+                },
                 |cat| {
                     if let Some(states) = &states {
-                        if i == 0 || states[i].state != states[i - 1].state {
+                        if gallery_shot && (i == 0 || states[i].state != states[i - 1].state) {
                             cat.drawing = Default::default();
                         }
                         cat.drawing.update(&states[i], 324.);
@@ -249,7 +253,10 @@ fn record() {
             );
         }
         stage.draw(if i == 0 { &seed } else { &[] });
-        let (width, pixels) = stage.target.front_pixels();
+        let (width, mut pixels) = stage.target.front_pixels();
+        if point {
+            pointer.draw(&mut pixels, width);
+        }
         assert_eq!((width, pixels.len()), (1152, 1152 * 648 * 4));
         out.write_all(&pixels).unwrap();
     }
@@ -273,4 +280,6 @@ fn record() {
     .unwrap();
 }
 
+mod chains;
+mod pointer;
 mod sheets;

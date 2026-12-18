@@ -104,6 +104,9 @@ pub struct CatTiming {
     pub sit_to_loaf: Range,
     pub loaf_to_lie_down: Range,
     pub sleep_to_wake: Range,
+    pub stand_hold: Range,
+    pub after_stop: Range,
+    pub after_turn: Range,
     pub walk_stroll: Range,
     pub front_hold: Range,
     pub pet_sway: Ms,
@@ -128,6 +131,12 @@ pub struct CatTiming {
 }
 
 impl CatTiming {
+    pub fn fall_ms(height: f64) -> Ms {
+        // Allow three frames at 30 Hz to straighten even on a very low release.
+        let seconds = (2. * height.max(0.) / crate::objects::GRAVITY).sqrt();
+        (seconds * 1000.).ceil().max(100.) as Ms
+    }
+
     pub fn clip(&self, state: State) -> &Clip {
         &self.clips[state as usize]
     }
@@ -154,7 +163,7 @@ const fn clip(state: State, from: &'static [State], duration: Times) -> Clip {
 #[rustfmt::skip]
 const CLIPS: [Clip; 25] = art::clips([
     clip(Sit, &[SitFront, Loaf, WakeUp, Yawn, StandToSit, Turn, Crouch, Bat, Pounce,
-        Hug, Startled, Shake, Petted, Land], [0, 0]),
+        Hug, Startled, Shake, Petted], [0, 0]),
     clip(SitFront, &[Sit], [0; 2]),
     clip(Loaf, &[Sit, Petted], [0; 2]),
     clip(LieDown, &[Loaf], [0; 2]),
@@ -162,7 +171,7 @@ const CLIPS: [Clip; 25] = art::clips([
     clip(WakeUp, &[Sleep], [0; 2]),
     clip(Yawn, &[Sit], [0; 2]),
     clip(SitToStand, &[Sit, Yawn], [0; 2]),
-    clip(Stand, &[SitToStand, Stretch, Stop, Turn], [0; 2]),
+    clip(Stand, &[SitToStand, Stretch, Stop, Turn, Land], [0; 2]),
     clip(StandToSit, &[Stand], [0; 2]),
     clip(Stretch, &[Stand], [0; 2]),
     clip(Start, &[Stand], art::START),
@@ -191,6 +200,9 @@ impl Default for CatTiming {
             sit_to_loaf: [45000, 90000],
             loaf_to_lie_down: [60000, 120000],
             sleep_to_wake: [180000, 420000],
+            stand_hold: [500, 1000],
+            after_stop: [900, 1500],
+            after_turn: [250, 500],
             walk_stroll: [3000, 8000],
             front_hold: [12000, 25000],
             pet_sway: art::SWAY,

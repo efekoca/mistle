@@ -73,16 +73,37 @@ impl Pendulum {
     }
 }
 
-pub(super) fn swing(pose: &art::Pose, degrees: f32) -> impl Fn(Part) -> Part {
-    let pivot = (degrees != 0.).then(|| pose.sockets("carry").next().expect("lift grip"));
-    let (sa, ca) = degrees.to_radians().sin_cos();
-    move |part| {
-        let Some([x, y]) = pivot else { return part };
-        let dx = part.origin[0] - x;
-        let dy = part.origin[1] - y;
+pub(super) struct Swing {
+    pivot: Option<[f32; 2]>,
+    rotation: (f32, f32),
+}
+
+impl Swing {
+    pub(super) fn new(pose: &art::Pose, degrees: f32) -> Self {
+        Self {
+            pivot: (degrees != 0.).then(|| pose.sockets("carry").next().expect("lift grip")),
+            rotation: degrees.to_radians().sin_cos(),
+        }
+    }
+
+    pub(super) fn point(&self, point: [f32; 2]) -> [f32; 2] {
+        let Some([x, y]) = self.pivot else {
+            return point;
+        };
+        let (s, c) = self.rotation;
+        let dx = point[0] - x;
+        let dy = point[1] - y;
+        [x + c * dx - s * dy, y + s * dx + c * dy]
+    }
+
+    pub(super) fn part(&self, part: Part) -> Part {
+        if self.pivot.is_none() {
+            return part;
+        }
+        let (sa, ca) = self.rotation;
         let [c, s] = part.rotation;
         Part {
-            origin: [x + ca * dx - sa * dy, y + sa * dx + ca * dy],
+            origin: self.point(part.origin),
             rotation: [c * ca - s * sa, s * ca + c * sa],
             ..part
         }
@@ -107,7 +128,7 @@ pub(super) fn parts(pose: &art::Pose) -> [Option<CatPart>; 3] {
 }
 
 impl Landing {
-    pub(super) fn advance(&mut self, pose: &mut Frame<'_>, contact: f32, clip_ms: [u64; 2]) {
+    pub(super) fn advance(&mut self, pose: &Frame<'_>, contact: f32, clip_ms: [u64; 2]) {
         let ms = pose.local_ms as f32;
         // A mode change retimes the clip. Resume the curve from the last visible height.
         if self.reduced != pose.reduced {
@@ -118,7 +139,7 @@ impl Landing {
         let end = if self.reduced {
             clip_ms[1] as f32
         } else {
-            self.duration
+            contact
         };
         let t = if end <= self.local_start {
             1.
@@ -131,30 +152,42 @@ impl Landing {
             t * t
         };
         self.progress = self.curve_start + (1. - self.curve_start) * ease;
-
-        // Keep the lift tile in the air and reach the forepaw key at touchdown.
-        if self.from_slot == SLOTS as u32 && !self.reduced {
-            let total = clip_ms[0] as f32;
-            pose.local_ms = f64::from(if ms <= end {
-                (ms + contact - end).max(0.)
-            } else {
-                contact + (total - contact) * (ms - end) / (total - end)
-            });
-        }
     }
 }
 
 impl Cat {
-    fn carry_to(&mut self, snow: &Snow, anchor: [f64; 2]) {
+    fn carry_to(&mut self, snow: &Snow, anchor: [f64; 2]) -> bool {
         let [width, floor] = snow.params().screen.map(f64::from);
         let margin = self.schedule.timing().edge_margin.min(width * 0.5);
         let x = anchor[0].clamp(margin, width - margin);
-        let base = ledge(snow)
-            .filter(|d| (d.x..=d.x + d.width).contains(&x))
-            .map_or(floor, |d| d.y);
+        let dock = ledge(snow).filter(|d| (d.x..=d.x + d.width).contains(&x));
+        let (slot, base) = dock.map_or((0, floor), |d| (DOCK, d.y));
+        let fresh = self.bed.fresh(snow.params(), slot);
+        let touches = |[dx, dy]: [f32; 2]| {
+            let support = if fresh {
+                base.min(f64::from(self.bed.snow_top(
+                    snow.params(),
+                    slot,
+                    x as f32 + dx,
+                )))
+            } else {
+                base
+            };
+            anchor[1] + f64::from(dy) >= support
+        };
+        // The lift tile can tuck every paw above the anchor. Never drag that anchor below support.
+        let grounded = touches([0.; 2])
+            || self
+                .drawing
+                .carried_paws
+                .iter()
+                .flatten()
+                .copied()
+                .any(touches);
         let y = anchor[1].clamp(52.0_f64.min(base), base);
         self.drawing.uniforms.anchor = [x as f32, y as f32];
         self.drawing.uniforms.slot = SLOTS as u32;
+        grounded
     }
 
     pub(super) fn pointer_input(
@@ -169,7 +202,11 @@ impl Cat {
             return None;
         }
         if let Some(carry) = desk.cat_carry(now) {
-            self.carry_to(snow, carry.anchor);
+            if self.carry_to(snow, carry.anchor) {
+                desk.ground_cat();
+                self.pendulum.reset();
+                return Some(Event::Dropped { x: carry.anchor[0] });
+            }
             self.pendulum
                 .step(f64::from(snow.params().dt), carry.vx, snow.reduce_motion);
             return Some(

@@ -364,6 +364,15 @@ impl Desk {
         }
     }
 
+    /// Consume a drag on contact so mouse-up cannot post a second drop or a pet.
+    pub fn ground_cat(&mut self) {
+        if self.dragging_cat() {
+            self.hold = None;
+            self.cat.pending = None;
+            self.cat.target = None;
+        }
+    }
+
     pub fn take_cat_command(&mut self) -> Option<CatCommand> {
         self.cat.pending.take()
     }

@@ -54,7 +54,7 @@ fn packed_radius(radius: f64, area: f64) -> f64 {
 /// of its radius.
 const CONTACT: f64 = 0.3;
 /// Points per second squared, as for thrown clumps of snow.
-const GRAVITY: f64 = 1800.0;
+pub(crate) const GRAVITY: f64 = 1800.0;
 /// A throw's speed is measured over this many seconds of the pointer's path, and is at most
 /// `THROW_MAX`; a pointer still for `THROW_STILL` throws nothing.
 const THROW_SPAN: f64 = 0.06;
