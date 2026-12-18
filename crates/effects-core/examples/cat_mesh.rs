@@ -2649,18 +2649,18 @@ fn append_play_shape_keys(
                 ("fore-near-shoulder", [-4.0 * s, -15.0], 0.0),
             ],
             "hug" => vec![
-                ("hips", [-5.0 * s, -13.0], 0.0),
-                ("chest", [-5.5 * s, -22.5], 0.0),
+                ("hips", [-6.0 * s, -7.0], 0.0),
+                ("chest", [-5.0 * s, -22.5], 0.0),
                 ("haunch", [-20.5 * s, -15.5], 0.0),
-                ("neck", [12.5 * s, -15.5], 66.0 * s),
-                ("collar", [12.5 * s, -16.0], 66.0 * s),
-                ("bell", [13.6 * s, -9.3], 66.0 * s),
+                ("neck", [12.0 * s, -13.0], 66.0 * s),
+                ("collar", [12.0 * s, -13.0], 66.0 * s),
+                ("bell", [13.626_946 * s, -9.345_818], 66.0 * s),
                 ("snow-back", [-6.0 * s, -12.0], 0.0),
-                ("fore-near-upper", [7.0 * s, -14.0], -110.0 * s),
-                ("fore-near-fore", [2.0 * s, -16.0], -110.0 * s),
+                ("fore-near-upper", [7.0 * s, -14.0], 0.0),
+                ("fore-near-fore", [2.0 * s, -16.0], 0.0),
                 ("fore-near-paw", [0.0, -17.0], 39.0 * s),
-                ("fore-far-upper", [7.0 * s, -20.0], -135.0 * s),
-                ("fore-far-fore", [2.0 * s, -26.0], -135.0 * s),
+                ("fore-far-upper", [7.0 * s, -20.0], 0.0),
+                ("fore-far-fore", [2.0 * s, -26.0], 0.0),
                 ("fore-far-paw", [-0.5 * s, -30.0], 20.0 * s),
                 ("hind-near-thigh", [-21.0 * s, -14.0], 0.0),
                 ("hind-near-shin", [-17.0 * s, -16.0], 0.0),
@@ -2689,6 +2689,7 @@ fn append_play_shape_keys(
 
     enum WarpSpec<'a> {
         Collapse([f32; 2]),
+        Exact(&'a str),
         Fit {
             targets: &'a [&'a str],
             x_clip: Option<(f32, f32)>,
@@ -2752,6 +2753,24 @@ fn append_play_shape_keys(
                     ])
                 })
                 .collect(),
+            WarpSpec::Exact(target_part) => {
+                let tgt = &legacy[target_part];
+                let rp = rest_pivot_of(side_data, part);
+                let shift = [
+                    (tgt.orig[0] - tgt.rpiv[0]) - (src_orig[0] - rp[0]),
+                    (tgt.orig[1] - tgt.rpiv[1]) - (src_orig[1] - rp[1]),
+                ];
+                verts
+                    .iter()
+                    .enumerate()
+                    .map(|(vi, &v)| {
+                        round2_pt([
+                            v[0] + shift[0] - base_at_yaw[vi][0],
+                            v[1] + shift[1] - base_at_yaw[vi][1],
+                        ])
+                    })
+                    .collect()
+            }
             WarpSpec::Fit {
                 targets,
                 x_clip,
@@ -3107,113 +3126,35 @@ fn append_play_shape_keys(
 
     let hug_spec = |id: &str, s: f32| -> Option<WarpSpec<'static>> {
         match id {
-            "puppet:hips-r" | "puppet:hips-l" => Some(WarpSpec::Fit {
-                targets: &["hips", "chest"],
-                x_clip: None,
-                y_clip: Some((-40.0, -0.35)),
-                src_align_deg: 0.0,
-                dst_align_deg: 0.0,
-                inset: 0.0,
-            }),
-            "puppet:chest-r" | "puppet:chest-l" => Some(WarpSpec::Collapse([6.0 * s, -15.0])),
-            "puppet:bib" => Some(WarpSpec::Collapse([-5.5 * s, -22.5])),
-            "puppet:haunch-r" | "puppet:haunch-l" => Some(WarpSpec::Fit {
-                targets: &["hind-near-thigh"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 0.0,
-                inset: 0.0,
-            }),
+            // Collapse standing/profile layers cleanly inside the supine cradle silhouette
+            // (dedicated `puppet:hug-*` layers carry the approved supine back, belly, cradle
+            // hollow, curled limbs, and pink paw pads). Keep `cat-bell` at its exact cradle offset.
+            "puppet:hips-r" | "puppet:hips-l" => Some(WarpSpec::Collapse([-6.0 * s, -14.0])),
+            "puppet:chest-r" | "puppet:chest-l" => Some(WarpSpec::Collapse([4.0 * s, -15.0])),
+            "puppet:bib" => Some(WarpSpec::Collapse([2.0 * s, -15.0])),
+            "puppet:haunch-r" | "puppet:haunch-l" => Some(WarpSpec::Collapse([-18.0 * s, -14.0])),
             "puppet:hind-near-thigh-r" | "puppet:hind-near-thigh-l" => {
-                Some(WarpSpec::Collapse([-20.5 * s, -15.5]))
+                Some(WarpSpec::Collapse([-18.0 * s, -15.0]))
             }
-            "puppet:hind-near-shin" => Some(WarpSpec::Collapse([-17.0 * s, -16.0])),
-            "puppet:hind-near-paw" => Some(WarpSpec::Fit {
-                targets: &["hind-near-paw"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 43.0 * s,
-                inset: 0.0,
-            }),
-            "puppet:hind-far-thigh-r" | "puppet:hind-far-thigh-l" => Some(WarpSpec::Fit {
-                targets: &["hind-far-thigh"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 35.0 * s,
-                inset: 0.0,
-            }),
+            "puppet:hind-near-shin" => Some(WarpSpec::Collapse([-16.0 * s, -16.0])),
+            "puppet:hind-near-paw" => Some(WarpSpec::Collapse([-14.0 * s, -18.0])),
+            "puppet:hind-far-thigh-r" | "puppet:hind-far-thigh-l" => {
+                Some(WarpSpec::Collapse([-20.0 * s, -19.0]))
+            }
             "puppet:hind-far-shin" => Some(WarpSpec::Collapse([-18.0 * s, -24.0])),
-            "puppet:hind-far-paw" => Some(WarpSpec::Fit {
-                targets: &["hind-far-paw"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 16.0 * s,
-                inset: 0.0,
-            }),
-            "puppet:fore-near-upper" => Some(WarpSpec::Fit {
-                targets: &["fore-near-upper"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 80.0 * s,
-                inset: 0.0,
-            }),
-            "puppet:fore-near-fore" => Some(WarpSpec::Collapse([2.0 * s, -16.0])),
-            "puppet:fore-near-paw" => Some(WarpSpec::Fit {
-                targets: &["fore-near-paw"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 39.0 * s,
-                inset: 0.0,
-            }),
-            "puppet:fore-far-upper" => Some(WarpSpec::Fit {
-                targets: &["fore-far-upper"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 135.0 * s,
-                inset: 0.0,
-            }),
-            "puppet:fore-far-fore" => Some(WarpSpec::Collapse([2.0 * s, -26.0])),
-            "puppet:fore-far-paw" => Some(WarpSpec::Fit {
-                targets: &["fore-far-paw"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 20.0 * s,
-                inset: 0.0,
-            }),
-            "puppet:neck-r" | "puppet:neck-l" => Some(WarpSpec::Fit {
-                targets: &["neck"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 66.0 * s,
-                inset: 0.0,
-            }),
-            "puppet:collar-r" | "puppet:collar-l" => Some(WarpSpec::Fit {
-                targets: &["collar"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 90.0 * s,
-                dst_align_deg: (90.0 + 66.0) * s,
-                inset: 0.0,
-            }),
-            "puppet:tail-1-r" | "puppet:tail-1-l" => Some(WarpSpec::Fit {
-                targets: &["tail-1"],
-                x_clip: None,
-                y_clip: Some((-40.0, -0.35)),
-                src_align_deg: 90.0,
-                dst_align_deg: 90.0,
-                inset: 0.0,
-            }),
-            "puppet:tail-2-r" | "puppet:tail-2-l" => Some(WarpSpec::Collapse([-18.0 * s, -7.0])),
-            "puppet:tail-3-r" | "puppet:tail-3-l" => Some(WarpSpec::Collapse([-8.0 * s, -5.0])),
+            "puppet:hind-far-paw" => Some(WarpSpec::Collapse([-15.0 * s, -29.0])),
+            "puppet:fore-near-upper" => Some(WarpSpec::Collapse([6.0 * s, -14.0])),
+            "puppet:fore-near-fore" => Some(WarpSpec::Collapse([4.0 * s, -15.0])),
+            "puppet:fore-near-paw" => Some(WarpSpec::Collapse([0.0, -17.0])),
+            "puppet:fore-far-upper" => Some(WarpSpec::Collapse([6.0 * s, -20.0])),
+            "puppet:fore-far-fore" => Some(WarpSpec::Collapse([3.0 * s, -25.0])),
+            "puppet:fore-far-paw" => Some(WarpSpec::Collapse([-0.5 * s, -30.0])),
+            "puppet:neck-r" | "puppet:neck-l" => Some(WarpSpec::Collapse([12.0 * s, -13.0])),
+            "puppet:collar-r" | "puppet:collar-l" => Some(WarpSpec::Collapse([12.0 * s, -13.0])),
+            "puppet:bell" => Some(WarpSpec::Exact("bell")),
+            "puppet:tail-1-r" | "puppet:tail-1-l" => Some(WarpSpec::Collapse([-26.0 * s, -12.0])),
+            "puppet:tail-2-r" | "puppet:tail-2-l" => Some(WarpSpec::Collapse([-24.0 * s, -10.0])),
+            "puppet:tail-3-r" | "puppet:tail-3-l" => Some(WarpSpec::Collapse([-20.0 * s, -9.0])),
             _ => None,
         }
     };
@@ -3259,7 +3200,28 @@ fn append_play_shape_keys(
                 &tfs_r_hug_bilat,
             ),
         ] {
-            if is_right {
+            let both_hug = param_name == "hug"
+                && matches!(
+                    id.as_str(),
+                    "puppet:neck-r" | "puppet:neck-l" | "puppet:collar-r" | "puppet:collar-l"
+                );
+            if both_hug {
+                let side_data = if is_left { left_art } else { art };
+                let tfs_r_left_data = build_key_tfs("hug", 1.0, left_art);
+                let (tfs_neg, tfs_pos) = if is_left {
+                    (tfs_l, &tfs_r_left_data)
+                } else {
+                    (tfs_l_bilat, tfs_r)
+                };
+                if let (Some(sp_l), Some(sp_r)) = (spec_fn(&id, -1.0), spec_fn(&id, 1.0)) {
+                    let neg = solve_pose_offsets(mesh, side_data, -45.0, tfs_neg, leg_l, sp_l);
+                    let pos = solve_pose_offsets(mesh, side_data, 45.0, tfs_pos, leg_r, sp_r);
+                    new_tracks.push(shape_track(
+                        param_name,
+                        vec![(-1.0, neg), (0.0, zero_offsets(n)), (1.0, pos)],
+                    ));
+                }
+            } else if is_right {
                 if let Some(sp) = spec_fn(&id, 1.0) {
                     let pos = solve_pose_offsets(mesh, art, 45.0, tfs_r, leg_r, sp);
                     new_tracks.push(shape_track(
@@ -4056,6 +4018,322 @@ fn append_seated_held_shape_keys(
     }
 }
 
+/// Appends the fixed supine cradle layers (`puppet:hug-*`) using existing atlas tiles.
+///
+/// Each layer collapses to exact zero area at `hug = 0.0` (every clip outside `Hug`) and
+/// unfolds smoothly from its rolling/turning edge into the exact unwarped approved `cradle`
+/// tile geometry at `hug = ±1.0` (`+1` Right, `-1` Left).
+fn append_hug_layers(
+    art: &Value,
+    left_art: &Value,
+    tile_geom: &BTreeMap<String, TileGeom>,
+    meshes: &mut Vec<Value>,
+) {
+    #[derive(Clone, Copy)]
+    enum Side {
+        Bilateral,
+        Right,
+        Left,
+    }
+
+    #[derive(Clone, Copy)]
+    enum Anchor {
+        /// Anchor at the tile's cradle joint pivot (limb/tail/neck sockets).
+        Pivot,
+        /// Fractional `(u, v)` inside the tile box on Right; mirrored `(1 - u, v)` on Left.
+        Uv(f32, f32),
+    }
+
+    struct HugLayerSpec {
+        id: &'static str,
+        tile: &'static str,
+        part: &'static str,
+        side: Side,
+        anchor: Anchor,
+        /// Unfold `(sx, sy)` at `|hug| = 0.25` and `|hug| = 0.60`.
+        mid: [(f32, f32); 2],
+    }
+
+    let box_wh = |tile: &str| -> [f32; 2] {
+        let b = art["atlas"]["boxes"][tile].as_array().unwrap();
+        [num(&b[2]), num(&b[3])]
+    };
+
+    let is_center_part = |p: &str| matches!(p, "hips" | "chest" | "haunch" | "neck" | "collar");
+
+    let rig_orig_and_rp = |data: &Value, part: &str| -> ([f32; 2], [f32; 2]) {
+        let (orig, piv) = part_origin_pivot(data, part);
+        let rp = if is_center_part(part) {
+            let sym = data["parts"][part]["symbol"].as_str().unwrap();
+            let [bw, bh] = box_wh(sym);
+            [orig[0] + bw * 0.5, orig[1] + bh * 0.5]
+        } else {
+            piv
+        };
+        (orig, rp)
+    };
+
+    let cradle_orig_and_piv = |data: &Value, part: &str| -> ([f32; 2], [f32; 2], String) {
+        let mut val = data["parts"][part].clone();
+        if let Some(ov) = data["bodyTiles"]["cradle"]["parts"].get(part) {
+            overlay(&mut val, ov);
+        }
+        let sym = val["symbol"].as_str().unwrap().to_owned();
+        let vb = data["atlas"]["cropPt"].get(&sym).unwrap_or(&val["viewBox"]);
+        let reg = if val["registration"].is_array() {
+            [num(&val["registration"][0]), num(&val["registration"][1])]
+        } else {
+            [0.0, 0.0]
+        };
+        let orig = [num(&vb[0]) + reg[0], num(&vb[1]) + reg[1]];
+        let piv = [num(&val["pivot"][0]), num(&val["pivot"][1])];
+        (orig, piv, sym)
+    };
+
+    let specs: &[HugLayerSpec] = &[
+        // Before-head supine layers (cradle paintOrder 0..5)
+        HugLayerSpec {
+            id: "puppet:hug-back",
+            tile: "cat-roll-back",
+            part: "hips",
+            side: Side::Bilateral,
+            anchor: Anchor::Uv(0.50, 0.96),
+            mid: [(0.38, 0.34), (0.74, 0.72)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-hind-far-r",
+            tile: "cat-roll-kick",
+            part: "hind-far-thigh",
+            side: Side::Right,
+            anchor: Anchor::Pivot,
+            mid: [(0.30, 0.30), (0.68, 0.68)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-hind-far-l",
+            tile: "cat-roll-catch",
+            part: "hind-far-thigh",
+            side: Side::Left,
+            anchor: Anchor::Pivot,
+            mid: [(0.30, 0.30), (0.68, 0.68)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-pad-far",
+            tile: "cat-pad-far",
+            part: "hind-far-paw",
+            side: Side::Bilateral,
+            anchor: Anchor::Uv(0.25, 0.50),
+            mid: [(0.20, 0.45), (0.60, 0.80)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-fore-far-r",
+            tile: "cat-roll-catch",
+            part: "fore-far-upper",
+            side: Side::Right,
+            anchor: Anchor::Pivot,
+            mid: [(0.30, 0.30), (0.68, 0.68)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-fore-far-l",
+            tile: "cat-roll-kick",
+            part: "fore-far-upper",
+            side: Side::Left,
+            anchor: Anchor::Pivot,
+            mid: [(0.30, 0.30), (0.68, 0.68)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-neck",
+            tile: "cat-sit-neck",
+            part: "neck",
+            side: Side::Bilateral,
+            anchor: Anchor::Pivot,
+            mid: [(0.32, 0.32), (0.68, 0.68)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-collar",
+            tile: "cat-sit-collar",
+            part: "collar",
+            side: Side::Bilateral,
+            anchor: Anchor::Pivot,
+            mid: [(0.32, 0.32), (0.68, 0.68)],
+        },
+        // After-head supine layers (cradle paintOrder 11..17; ball inserts before hug-fore-far-paw)
+        HugLayerSpec {
+            id: "puppet:hug-fold",
+            tile: "cat-roll-fold",
+            part: "chest",
+            side: Side::Bilateral,
+            anchor: Anchor::Uv(0.45, 0.88),
+            mid: [(0.32, 0.25), (0.70, 0.65)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-fore-far-paw",
+            tile: "cat-roll-raised",
+            part: "fore-far-paw",
+            side: Side::Bilateral,
+            anchor: Anchor::Pivot,
+            mid: [(0.32, 0.38), (0.68, 0.74)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-hind-near-leg",
+            tile: "cat-roll-leg",
+            part: "hind-near-thigh",
+            side: Side::Bilateral,
+            anchor: Anchor::Pivot,
+            mid: [(0.30, 0.30), (0.68, 0.68)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-pad-near",
+            tile: "cat-pad-near",
+            part: "hind-near-paw",
+            side: Side::Bilateral,
+            anchor: Anchor::Uv(0.25, 0.50),
+            mid: [(0.20, 0.45), (0.60, 0.80)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-fore-near-arm",
+            tile: "cat-roll-arm",
+            part: "fore-near-upper",
+            side: Side::Bilateral,
+            anchor: Anchor::Pivot,
+            mid: [(0.30, 0.30), (0.68, 0.68)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-fore-near-paw",
+            tile: "cat-fore-near-paw",
+            part: "fore-near-paw",
+            side: Side::Bilateral,
+            anchor: Anchor::Pivot,
+            mid: [(0.32, 0.38), (0.68, 0.74)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-tail-r",
+            tile: "cat-roll-tip",
+            part: "tail-1",
+            side: Side::Right,
+            anchor: Anchor::Pivot,
+            mid: [(0.28, 0.35), (0.66, 0.72)],
+        },
+        HugLayerSpec {
+            id: "puppet:hug-tail-l",
+            tile: "cat-left-tuck-tail",
+            part: "tail-1",
+            side: Side::Left,
+            anchor: Anchor::Pivot,
+            mid: [(0.28, 0.35), (0.66, 0.72)],
+        },
+    ];
+
+    for spec in specs {
+        let (verts, tris, _) = &tile_geom[spec.tile];
+        let [bw, bh] = box_wh(spec.tile);
+        let side_data = match spec.side {
+            Side::Right | Side::Bilateral => art,
+            Side::Left => left_art,
+        };
+        let (rig_orig, rig_rp) = rig_orig_and_rp(side_data, spec.part);
+        let rig_rel = [rig_orig[0] - rig_rp[0], rig_orig[1] - rig_rp[1]];
+
+        let compute_side = |data: &Value, is_left: bool| -> ([f32; 2], [f32; 2]) {
+            let (c_orig, c_piv, c_sym) = cradle_orig_and_piv(data, spec.part);
+            assert_eq!(
+                c_sym, spec.tile,
+                "{}: cradle tile mismatch (got {c_sym}, expected {})",
+                spec.id, spec.tile
+            );
+            let shift = [
+                (c_orig[0] - c_piv[0]) - rig_rel[0],
+                (c_orig[1] - c_piv[1]) - rig_rel[1],
+            ];
+            let local_anchor = match spec.anchor {
+                Anchor::Pivot => [c_piv[0] - c_orig[0], c_piv[1] - c_orig[1]],
+                Anchor::Uv(u, v) => [bw * if is_left { 1.0 - u } else { u }, bh * v],
+            };
+            let anchor = round2_pt([local_anchor[0] + shift[0], local_anchor[1] + shift[1]]);
+            (shift, anchor)
+        };
+
+        let make_key = |shift: [f32; 2],
+                        anchor_side: [f32; 2],
+                        anchor_cur: [f32; 2],
+                        sx: f32,
+                        sy: f32|
+         -> Vec<[f32; 2]> {
+            verts
+                .iter()
+                .map(|&v| {
+                    let full = [v[0] + shift[0], v[1] + shift[1]];
+                    let target = [
+                        anchor_cur[0] + sx * (full[0] - anchor_side[0]),
+                        anchor_cur[1] + sy * (full[1] - anchor_side[1]),
+                    ];
+                    round2_pt([target[0] - v[0], target[1] - v[1]])
+                })
+                .collect()
+        };
+
+        let make_collapse = |pt: [f32; 2]| -> Vec<[f32; 2]> {
+            let pt = round2_pt(pt);
+            verts
+                .iter()
+                .map(|&v| round2_pt([pt[0] - v[0], pt[1] - v[1]]))
+                .collect()
+        };
+
+        let [(sx1, sy1), (sx2, sy2)] = spec.mid;
+        let keys: Vec<(f32, Vec<[f32; 2]>)> = match spec.side {
+            Side::Right => {
+                let (sh, an) = compute_side(art, false);
+                vec![
+                    (0.0, make_collapse(an)),
+                    (0.25, make_key(sh, an, an, sx1, sy1)),
+                    (0.60, make_key(sh, an, an, sx2, sy2)),
+                    (1.0, make_key(sh, an, an, 1.0, 1.0)),
+                ]
+            }
+            Side::Left => {
+                let (sh, an) = compute_side(left_art, true);
+                vec![
+                    (-1.0, make_key(sh, an, an, 1.0, 1.0)),
+                    (-0.60, make_key(sh, an, an, sx2, sy2)),
+                    (-0.25, make_key(sh, an, an, sx1, sy1)),
+                    (0.0, make_collapse(an)),
+                ]
+            }
+            Side::Bilateral => {
+                let (sh_r, an_r) = compute_side(art, false);
+                let (sh_l, an_l) = compute_side(left_art, true);
+                let an_0 = round2_pt([0.5 * (an_r[0] + an_l[0]), 0.5 * (an_r[1] + an_l[1])]);
+                let mix = |a: [f32; 2], b: [f32; 2], t: f32| {
+                    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+                };
+                vec![
+                    (-1.0, make_key(sh_l, an_l, an_l, 1.0, 1.0)),
+                    (-0.60, make_key(sh_l, an_l, mix(an_0, an_l, 0.7), sx2, sy2)),
+                    (-0.25, make_key(sh_l, an_l, mix(an_0, an_l, 0.35), sx1, sy1)),
+                    (0.0, make_collapse(an_0)),
+                    (0.25, make_key(sh_r, an_r, mix(an_0, an_r, 0.35), sx1, sy1)),
+                    (0.60, make_key(sh_r, an_r, mix(an_0, an_r, 0.7), sx2, sy2)),
+                    (1.0, make_key(sh_r, an_r, an_r, 1.0, 1.0)),
+                ]
+            }
+        };
+
+        let weights: Vec<Vec<(String, f32)>> = vec![vec![(spec.part.to_owned(), 1.0)]; verts.len()];
+        let mut entry = Map::new();
+        entry.insert("id".into(), json!(spec.id));
+        entry.insert("tile".into(), json!(spec.tile));
+        entry.insert("part".into(), json!(spec.part));
+        entry.insert("vertices".into(), json!(verts));
+        entry.insert("triangles".into(), json!(tris));
+        entry.insert("weights".into(), json!(weights));
+        entry.insert(
+            "shapeKeys".into(),
+            Value::Array(vec![shape_track("hug", keys)]),
+        );
+        meshes.push(Value::Object(entry));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut out_path = PathBuf::from("assets/art/cat-puppet.json");
@@ -4196,6 +4474,7 @@ fn main() {
         emit_unified_body_puppet(&art, &left_art, &tile_geom, blend, &mut meshes);
         append_play_shape_keys(&art, &left_art, &sheets, &mut meshes);
         append_seated_held_shape_keys(&art, &left_art, &tile_geom, &mut meshes);
+        append_hug_layers(&art, &left_art, &tile_geom, &mut meshes);
     }
 
     println!(

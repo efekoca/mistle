@@ -246,30 +246,26 @@ fn canonical_hug_body(facing: Facing) -> PuppetBody {
     let mut wp = [[0.0f32; 2]; PARTS];
     let mut wa = [0.0f32; PARTS];
 
-    wp[HIPS] = [-5.0 * s, -13.0];
-    wp[CHEST] = [-5.5 * s, -22.5];
+    wp[HIPS] = [-6.0 * s, -7.0];
+    wp[CHEST] = [-5.0 * s, -22.5];
     wp[HAUNCH] = [-20.5 * s, -15.5];
-    wp[NECK] = [12.5 * s, -15.5];
+    wp[NECK] = [12.0 * s, -13.0];
     wa[NECK] = (66.0f32 * s).to_radians();
-    wp[COLLAR] = [12.5 * s, -16.0];
+    wp[COLLAR] = [12.0 * s, -13.0];
     wa[COLLAR] = (66.0f32 * s).to_radians();
-    wp[BELL] = [13.6 * s, -9.3];
+    wp[BELL] = [13.626_946 * s, -9.345_818];
     wa[BELL] = (66.0f32 * s).to_radians();
-    wp[HEAD] = [18.6 * s, -7.9];
+    wp[HEAD] = [18.613_862 * s, -7.665_941];
     wa[HEAD] = (38.0f32 * s).to_radians();
     wp[SNOW_BACK] = [-6.0 * s, -12.0];
 
     wp[FORE_NEAR_UPPER] = [7.0 * s, -14.0];
-    wa[FORE_NEAR_UPPER] = (-110.0f32 * s).to_radians();
     wp[FORE_NEAR_FORE] = [2.0 * s, -16.0];
-    wa[FORE_NEAR_FORE] = (-110.0f32 * s).to_radians();
     wp[FORE_NEAR_PAW] = [0.0, -17.0];
     wa[FORE_NEAR_PAW] = (39.0f32 * s).to_radians();
 
     wp[FORE_FAR_UPPER] = [7.0 * s, -20.0];
-    wa[FORE_FAR_UPPER] = (-135.0f32 * s).to_radians();
     wp[FORE_FAR_FORE] = [2.0 * s, -26.0];
-    wa[FORE_FAR_FORE] = (-135.0f32 * s).to_radians();
     wp[FORE_FAR_PAW] = [-0.5 * s, -30.0];
     wa[FORE_FAR_PAW] = (20.0f32 * s).to_radians();
 
@@ -620,108 +616,192 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
     let mut sit = canonical_sit_body(facing);
     sit.snow_back = snow.clamp(0.0, 1.0);
 
-    // Subtle pre-release opening pose at 2200 ms so the cat uncurls smoothly when the ball pops free.
+    // Pre-release opening pose at 2200 ms: as the ball rolls out past the tail (1940..2200 ms),
+    // the cat begins lifting its head and opening its paws so the 2200..2600 ms roll upright
+    // stays unhurried and well inside the motion-compensated speed band.
     let mut release_pose = cradle;
-    release_pose.world_angle[HEAD] = (22.0f32 * s).to_radians();
-    release_pose.world_angle[NECK] = (48.0f32 * s).to_radians();
-    release_pose.world_angle[COLLAR] = (48.0f32 * s).to_radians();
-    release_pose.world_pivot[FORE_NEAR_PAW][0] += 1.5 * s;
-    release_pose.world_pivot[FORE_FAR_PAW][0] += 1.5 * s;
+    release_pose.world_pivot[HEAD] = [15.4 * s, -11.4];
+    release_pose.world_angle[HEAD] = (20.0f32 * s).to_radians();
+    release_pose.world_pivot[NECK] = [10.4 * s, -14.8];
+    release_pose.world_angle[NECK] = (46.0f32 * s).to_radians();
+    release_pose.world_pivot[COLLAR] = [10.4 * s, -14.8];
+    release_pose.world_angle[COLLAR] = (46.0f32 * s).to_radians();
+    release_pose.world_pivot[BELL] = [12.0 * s, -11.4];
+    release_pose.world_angle[BELL] = (46.0f32 * s).to_radians();
+    release_pose.world_pivot[FORE_NEAR_PAW][0] += 1.2 * s;
+    release_pose.world_pivot[FORE_FAR_PAW][0] += 1.2 * s;
     release_pose.world_pivot[HIND_NEAR_PAW][0] -= 1.2 * s;
     release_pose.world_pivot[HIND_FAR_PAW][0] -= 1.2 * s;
+
+    let blend_joints =
+        |b: &mut PuppetBody, a: &PuppetBody, c: &PuppetBody, joints: &[usize], u: f32| {
+            for &j in joints {
+                b.world_pivot[j] = lerp2(a.world_pivot[j], c.world_pivot[j], u);
+                b.world_angle[j] = lerp_angle(a.world_angle[j], c.world_angle[j], u);
+            }
+        };
+
+    const HEAD_NECK_JOINTS: &[usize] = &[HEAD, NECK, COLLAR, BELL];
+    const CHEST_JOINTS: &[usize] = &[
+        CHEST,
+        FORE_NEAR_SHOULDER,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        FORE_FAR_SHOULDER,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+    ];
+    const HIPS_JOINTS: &[usize] = &[
+        HIPS,
+        HAUNCH,
+        SNOW_BACK,
+        HIND_NEAR_HIP,
+        HIND_NEAR_THIGH,
+        HIND_NEAR_SHIN,
+        HIND_FAR_HIP,
+        HIND_FAR_THIGH,
+        HIND_FAR_SHIN,
+        TAIL_1,
+        TAIL_2,
+        TAIL_3,
+    ];
+    const HIND_PAW_JOINTS: &[usize] = &[HIND_NEAR_PAW, HIND_FAR_PAW];
 
     let (body, head_yaw) = if ms <= 0.0 {
         (p0, 45.0 * s)
     } else if ms < 420.0 {
+        // Real-cat roll onto the back: head, shoulders & forepaws catch and tip sideways first,
+        // hips & white belly settle flush onto the snow before the hind paws lift and curl up
+        // around the ball to show their pink pads.
         let t = ms / 420.0;
-        let u = cruise_e(t, 0.08);
+        let u = cruise_e(t, 0.06);
+        let u_chest = cruise_e(ramp(t, 0.00, 0.86), 0.06);
+        let u_hips = cruise_e(ramp(t, 0.08, 0.94), 0.06);
+        let u_paws = cruise_e(ramp(t, 0.34, 1.00), 0.06);
+
         let mut b = blend_body(&p0, &cradle, u);
-        // Keep near planted paws pushing off the snow at roll-in start until the back settles onto y=0.
-        let paw_u = cruise_e(ramp(t, 0.14, 0.96), 0.10);
-        for j in [FORE_NEAR_PAW, HIND_NEAR_PAW] {
-            b.world_pivot[j] = lerp2(p0.world_pivot[j], cradle.world_pivot[j], paw_u);
-            b.world_angle[j] = lerp_angle(p0.world_angle[j], cradle.world_angle[j], paw_u);
-        }
-        // Keep the rolling back/hips flush against the snow throughout the side-to-supine roll.
-        let roll_drop = 2.3 * (PI * t).sin().powf(0.75);
-        for j in [
-            HIPS,
-            CHEST,
-            HAUNCH,
-            HIND_NEAR_THIGH,
-            TAIL_1,
-            TAIL_2,
-            TAIL_3,
-            NECK,
-            COLLAR,
-            BELL,
-        ] {
-            b.world_pivot[j][1] += roll_drop;
-        }
-        (b, lerp(45.0 * s, 0.0, u))
+        // Keep `crouch = s` so each region satisfies |crouch_eff| + |hug_region| == 1.0.
+        b.crouch = s;
+        b.sit = 0.0;
+        b.hug = s * u;
+        blend_joints(&mut b, &p0, &cradle, HEAD_NECK_JOINTS, u_chest);
+        blend_joints(&mut b, &p0, &cradle, CHEST_JOINTS, u_chest);
+        blend_joints(&mut b, &p0, &cradle, HIPS_JOINTS, u_hips);
+        blend_joints(&mut b, &p0, &cradle, HIND_PAW_JOINTS, u_paws);
+        // Let the wide-travelling far forepaw glide evenly across the full 420 ms.
+        b.world_pivot[FORE_FAR_PAW] = lerp2(
+            p0.world_pivot[FORE_FAR_PAW],
+            cradle.world_pivot[FORE_FAR_PAW],
+            u,
+        );
+        b.world_angle[FORE_FAR_PAW] = lerp_angle(
+            p0.world_angle[FORE_FAR_PAW],
+            cradle.world_angle[FORE_FAR_PAW],
+            u,
+        );
+
+        // Settle the rolling back smoothly down to y=0 as the crouched hips tuck behind hug-back,
+        // keeping continuous snow support with zero hover or burial.
+        let hip_y_u = cruise_e(ramp(t, 0.06, 0.46), 0.10);
+        b.world_pivot[HIPS][1] = lerp(
+            p0.world_pivot[HIPS][1],
+            cradle.world_pivot[HIPS][1],
+            hip_y_u,
+        ) + 0.70 * (PI * ramp(t, 0.30, 0.72)).sin();
+        let shoulder_dip = 0.9 * (PI * u_chest).sin();
+        b.world_pivot[HEAD][1] += shoulder_dip * 0.4;
+        b.world_pivot[NECK][1] += shoulder_dip * 0.5;
+        b.world_pivot[COLLAR][1] += shoulder_dip * 0.5;
+        b.world_pivot[BELL][1] += shoulder_dip * 0.5;
+        (b, lerp(45.0 * s, 0.0, u_chest))
     } else if ms < 2200.0 {
         let mut b = cradle;
-        // Playful counter-phase bunny kicks over 420..1550 ms; exact rest cradle at 1550 ms.
+        let mut hy = 0.0;
+        // Playful counter-phase bunny kicks over 420..1550 ms; exact approved cradle at 1550 ms.
         let kick_env =
             smoothstep(ramp(ms, 420.0, 540.0)) * (1.0 - smoothstep(ramp(ms, 1320.0, 1545.0)));
         if kick_env > 1e-4 {
             let phase = (ms - 420.0) / 260.0 * TAU;
             let kn = kick_env * phase.sin();
             let kf = kick_env * (phase + PI).sin();
-            b.world_pivot[HIND_NEAR_PAW] =
-                add(b.world_pivot[HIND_NEAR_PAW], [1.6 * s * kn, -1.7 * kn]);
-            b.world_angle[HIND_NEAR_PAW] += (9.0f32 * s * kn).to_radians();
-            b.world_angle[HAUNCH] += (5.0f32 * s * kn).to_radians();
-            b.world_angle[HIND_NEAR_THIGH] += (5.0f32 * s * kn).to_radians();
 
+            // Near hind thigh + pink pad kick together around the hip socket.
+            let near_hip = b.world_pivot[HIND_NEAR_THIGH];
+            let near_da = (6.5f32 * s * kn).to_radians();
+            b.world_angle[HIND_NEAR_THIGH] += near_da;
+            let near_v = sub(b.world_pivot[HIND_NEAR_PAW], near_hip);
+            b.world_pivot[HIND_NEAR_PAW] =
+                add(add(near_hip, rot(near_v, near_da)), [1.1 * s * kn, -kn]);
+            b.world_angle[HIND_NEAR_PAW] += near_da + (5.0f32 * s * kn).to_radians();
+
+            // Far hind thigh + pink pad kick in counter-phase.
+            let far_hip = b.world_pivot[HIND_FAR_THIGH];
+            let far_da = (6.0f32 * s * kf).to_radians();
+            b.world_angle[HIND_FAR_THIGH] += far_da;
+            let far_v = sub(b.world_pivot[HIND_FAR_PAW], far_hip);
             b.world_pivot[HIND_FAR_PAW] =
-                add(b.world_pivot[HIND_FAR_PAW], [1.4 * s * kf, -1.5 * kf]);
-            b.world_angle[HIND_FAR_PAW] += (7.5f32 * s * kf).to_radians();
-            b.world_angle[HIND_FAR_THIGH] += (5.0f32 * s * kf).to_radians();
+                add(add(far_hip, rot(far_v, far_da)), [0.9 * s * kf, -0.9 * kf]);
+            b.world_angle[HIND_FAR_PAW] += far_da + (4.5f32 * s * kf).to_radians();
 
             let sq = kick_env * (phase * 0.5).sin();
-            b.world_pivot[FORE_NEAR_PAW][0] -= 0.6 * s * sq;
-            b.world_pivot[FORE_FAR_PAW][0] -= 0.6 * s * sq;
+            b.world_pivot[FORE_NEAR_PAW][0] -= 0.55 * s * sq;
+            b.world_pivot[FORE_FAR_PAW][0] -= 0.55 * s * sq;
             b.world_angle[HEAD] += (-2.0f32 * s * sq.abs()).to_radians();
-            b.world_angle[BELL] += (5.0f32 * s * kn).to_radians();
-            b.world_angle[TAIL_1] += (-3.5f32 * s * sq.abs()).to_radians();
-        } else if ms > 1560.0 && ms < 2080.0 {
-            let br = ((ms - 1560.0) / 520.0 * PI).sin();
+            b.world_angle[BELL] += (4.5f32 * s * kn).to_radians();
+            b.world_angle[TAIL_1] += (-3.0f32 * s * sq.abs()).to_radians();
+        } else if ms > 1560.0 && ms < 1940.0 {
+            let br = ((ms - 1560.0) / 380.0 * PI).sin();
             b.world_pivot[CHEST][1] -= 0.35 * br;
             b.world_pivot[FORE_NEAR_PAW][1] -= 0.3 * br;
             b.world_pivot[FORE_FAR_PAW][1] -= 0.3 * br;
-        } else if ms >= 2080.0 {
-            let u = smoothstep((ms - 2080.0) / 120.0);
+        } else if ms >= 1940.0 {
+            let u = smoothstep((ms - 1940.0) / 260.0);
             b = blend_body(&cradle, &release_pose, u);
+            hy = lerp(0.0, 10.0 * s, u);
         }
-        (b, 0.0)
+        (b, hy)
     } else if ms < 2600.0 {
+        // Reverse of the roll-in: back stays resting on the snow while the hind paws release
+        // and plant on y=0, then hips & belly roll onto the seated flank as head, chest &
+        // connected forelegs push upright along the near flank (never crossing the chest).
         let t = (ms - 2200.0) / 400.0;
-        let u = cruise_e(t, 0.08);
+        let u = cruise_e(t, 0.05);
+        let u_head = cruise_e(t, 0.04);
+        let u_paws = cruise_e(ramp(t, 0.00, 0.48), 0.06);
+        let u_hips = cruise_e(ramp(t, 0.12, 0.94), 0.06);
+        let u_chest = cruise_e(ramp(t, 0.14, 1.00), 0.06);
+
         let mut b = blend_body(&release_pose, &sit, u);
-        // Plant near paws early so the cat pushes upright off the snow before its back leaves y=0.
-        let paw_u = cruise_e(ramp(t, 0.04, 0.74), 0.12);
-        for j in [FORE_NEAR_PAW, HIND_NEAR_PAW] {
-            b.world_pivot[j] = lerp2(release_pose.world_pivot[j], sit.world_pivot[j], paw_u);
-            b.world_angle[j] = lerp_angle(release_pose.world_angle[j], sit.world_angle[j], paw_u);
+        // Keep `sit = 1.0` so each region satisfies sit_eff + |hug_region| == 1.0.
+        b.sit = 1.0;
+        b.crouch = 0.0;
+        b.hug = s * (1.0 - u);
+        blend_joints(&mut b, &release_pose, &sit, HEAD_NECK_JOINTS, u_head);
+        blend_joints(&mut b, &release_pose, &sit, HIND_PAW_JOINTS, u_paws);
+        blend_joints(&mut b, &release_pose, &sit, HIPS_JOINTS, u_hips);
+        blend_joints(&mut b, &release_pose, &sit, CHEST_JOINTS, u_chest);
+
+        // Route the connected near forelimb (upper -> fore -> paw) down along the near flank
+        // while the chest rises ahead of it, so the forepaw never crosses in front of the chest.
+        let flank_arc = (PI * u_chest).sin();
+        b.world_pivot[CHEST][0] += 1.4 * s * flank_arc;
+        b.world_pivot[CHEST][1] -= 0.9 * flank_arc;
+        for j in [FORE_NEAR_UPPER, FORE_NEAR_FORE, FORE_NEAR_PAW] {
+            b.world_pivot[j][0] -= 1.8 * s * flank_arc;
+            b.world_pivot[j][1] += 2.0 * flank_arc;
         }
-        // Keep the rolling back/hips grounded until the forepaws plant upright in Sit.
-        let roll_drop = 1.9 * (PI * t).sin();
-        for j in [
-            HIPS,
-            CHEST,
-            HAUNCH,
-            HIND_NEAR_THIGH,
-            TAIL_1,
-            TAIL_2,
-            TAIL_3,
-            NECK,
-            COLLAR,
-            BELL,
-        ] {
-            b.world_pivot[j][1] += roll_drop;
-        }
-        (b, lerp(0.0, 45.0 * s, u))
+        // Keep the rolling back grounded until the hind paw reaches the snow,
+        // then lift cleanly onto the emerging seated flank with zero hover or burial.
+        let hip_lift = cruise_e(ramp(t, 0.41, 1.00), 0.10);
+        b.world_pivot[HIPS][1] = lerp(
+            release_pose.world_pivot[HIPS][1] + 0.90 * smoothstep(ramp(t, 0.00, 0.44)),
+            sit.world_pivot[HIPS][1],
+            hip_lift,
+        );
+        b.world_pivot[HIND_NEAR_PAW][1] += 1.05 * (PI * ramp(t, 0.24, 0.98)).sin();
+        (b, lerp(10.0 * s, 45.0 * s, u_head))
     } else {
         (sit, 45.0 * s)
     };
@@ -1015,12 +1095,229 @@ mod tests {
     }
 
     #[test]
+    fn hug_key_pose_matches_approved_body_interior_rgb_across_all_coats() {
+        use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+        use crate::cat::art::{ATLAS_SIZE, TILES};
+        use crate::rig::puppet::MeshBuffer;
+        use std::io::Cursor;
+
+        let coats: &[(&str, &[u8])] = &[
+            (
+                "ginger",
+                include_bytes!("../../../../../../assets/art/Cat-ginger.png"),
+            ),
+            (
+                "grey",
+                include_bytes!("../../../../../../assets/art/Cat-grey.png"),
+            ),
+            (
+                "black",
+                include_bytes!("../../../../../../assets/art/Cat-black.png"),
+            ),
+            (
+                "white",
+                include_bytes!("../../../../../../assets/art/Cat-white.png"),
+            ),
+        ];
+
+        let side = 512usize;
+        let pt_per_px = 0.25f32;
+        let half = side as f32 * 0.5;
+        let inv_scale = 1.0 / pt_per_px;
+        let atlas_w = ATLAS_SIZE[0] as f32;
+        let atlas_h = ATLAS_SIZE[1] as f32;
+
+        let edge_fn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| -> f32 {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        };
+
+        let render_rigid_coat = |pose: &Pose, pixels: &[u8]| -> Vec<[f32; 4]> {
+            let world = |i: usize| (i as f32 + 0.5 - half) * pt_per_px;
+            let mut out = vec![[0.0f32; 4]; side * side];
+            for (p, snow) in pose.layers() {
+                if snow || p.opacity <= 0.0 {
+                    continue;
+                }
+                let [left, top, w, h] = TILES[p.tile];
+                let [c, s] = p.rotation;
+                let cx = p.origin[0] + (w * c - h * s) * 0.5;
+                let cy = p.origin[1] + (w * s + h * c) * 0.5;
+                let reach = inv_scale * w.hypot(h);
+                let span = |m: f32| {
+                    let mid = inv_scale * m + half;
+                    (mid - reach).max(0.0) as usize..((mid + reach) as usize).min(side)
+                };
+                for j in span(cy) {
+                    for i in span(cx) {
+                        let dx = world(i) - p.origin[0];
+                        let dy = world(j) - p.origin[1];
+                        let u = c * dx + s * dy;
+                        let v = c * dy - s * dx;
+                        if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) {
+                            continue;
+                        }
+                        let k = 4
+                            * (((top + v) * 3.0) as usize * ATLAS_SIZE[0]
+                                + ((left + u) * 3.0) as usize);
+                        let a = f32::from(pixels[k + 3]) / 255.0 * p.opacity;
+                        let d = &mut out[j * side + i];
+                        for ch in 0..3 {
+                            d[ch] = f32::from(pixels[k + ch]) / 255.0 * a + d[ch] * (1.0 - a);
+                        }
+                        d[3] = a + d[3] * (1.0 - a);
+                    }
+                }
+            }
+            out
+        };
+
+        let render_mesh_coat = |pose: &Pose, pixels: &[u8]| -> Vec<[f32; 4]> {
+            let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+            pose.deform_with_tiles(None, TILES, &mut buf);
+            let mut out = vec![[0.0f32; 4]; side * side];
+            for tri in buf.indices.chunks_exact(3) {
+                let v0 = buf.vertices[tri[0] as usize];
+                if v0.feather > 0.5 || v0.opacity <= 0.0 {
+                    continue;
+                }
+                let mut v1 = buf.vertices[tri[1] as usize];
+                let mut v2 = buf.vertices[tri[2] as usize];
+                let mut area = edge_fn(v0.world, v1.world, v2.world);
+                if area.abs() < 1e-5 {
+                    continue;
+                }
+                if area < 0.0 {
+                    std::mem::swap(&mut v1, &mut v2);
+                    area = -area;
+                }
+                let inv_area = 1.0 / area;
+                let p0 = v0.world;
+                let p1 = v1.world;
+                let p2 = v2.world;
+                let i0 = ((p0[0].min(p1[0]).min(p2[0]) * inv_scale + half).floor() as isize)
+                    .clamp(0, side as isize) as usize;
+                let i1 = ((p0[0].max(p1[0]).max(p2[0]) * inv_scale + half).ceil() as isize)
+                    .clamp(0, side as isize) as usize;
+                let j0 = ((p0[1].min(p1[1]).min(p2[1]) * inv_scale + half).floor() as isize)
+                    .clamp(0, side as isize) as usize;
+                let j1 = ((p0[1].max(p1[1]).max(p2[1]) * inv_scale + half).ceil() as isize)
+                    .clamp(0, side as isize) as usize;
+                for j in j0..j1 {
+                    let wy = (j as f32 + 0.5 - half) * pt_per_px;
+                    for i in i0..i1 {
+                        let wx = (i as f32 + 0.5 - half) * pt_per_px;
+                        let p = [wx, wy];
+                        let w0 = edge_fn(p1, p2, p);
+                        if w0 < -1e-4 {
+                            continue;
+                        }
+                        let w1 = edge_fn(p2, p0, p);
+                        if w1 < -1e-4 {
+                            continue;
+                        }
+                        let w2 = edge_fn(p0, p1, p);
+                        if w2 < -1e-4 {
+                            continue;
+                        }
+                        let b0 = w0 * inv_area;
+                        let b1 = w1 * inv_area;
+                        let b2 = w2 * inv_area;
+                        let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
+                        let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
+                        if au < 0.0 || av < 0.0 || au >= atlas_w || av >= atlas_h {
+                            continue;
+                        }
+                        let k = 4 * (av as usize * ATLAS_SIZE[0] + au as usize);
+                        let alpha = f32::from(pixels[k + 3]) / 255.0 * v0.opacity;
+                        if alpha <= 0.0 {
+                            continue;
+                        }
+                        let d = &mut out[j * side + i];
+                        let inv_a = 1.0 - alpha;
+                        for ch in 0..3 {
+                            d[ch] = f32::from(pixels[k + ch]) / 255.0 * alpha + d[ch] * inv_a;
+                        }
+                        d[3] = alpha + d[3] * inv_a;
+                    }
+                }
+            }
+            out
+        };
+
+        let compare = |rigid: &[[f32; 4]], mesh: &[[f32; 4]]| -> (f64, f64, f64) {
+            let (mut min_a, mut max_a) = (0.0f64, 0.0f64);
+            let (mut inter_rgb, mut inter_px) = (0.0f64, 0u64);
+            let (mut union_rgb, mut union_px) = (0.0f64, 0u64);
+            for (r, m) in rigid.iter().zip(mesh) {
+                min_a += f64::from(r[3].min(m[3]));
+                max_a += f64::from(r[3].max(m[3]));
+                let rb = r[3] >= 0.5;
+                let mb = m[3] >= 0.5;
+                if rb || mb {
+                    let diff =
+                        f64::from((r[0] - m[0]).abs() + (r[1] - m[1]).abs() + (r[2] - m[2]).abs())
+                            / 3.0;
+                    union_rgb += diff;
+                    union_px += 1;
+                    if rb && mb {
+                        inter_rgb += diff;
+                        inter_px += 1;
+                    }
+                }
+            }
+            (
+                min_a / max_a,
+                255.0 * inter_rgb / inter_px.max(1) as f64,
+                255.0 * union_rgb / union_px.max(1) as f64,
+            )
+        };
+
+        for &(coat_name, bytes) in coats {
+            let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+            let mut pixels = vec![0u8; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            assert_eq!(info.color_type, png::ColorType::Rgba);
+
+            for facing in [Facing::Right, Facing::Left] {
+                let full = art::sample(
+                    &make_frame(State::Hug, facing, false, Stage::Clip, 1550.0),
+                    1.0,
+                )
+                .unwrap();
+                let mut body = full;
+                for h in ["head", "face", "ear-near", "ear-far", "snow"] {
+                    body.set_opacity(h, 0.0);
+                }
+                let (body_iou, body_inter_rgb, body_union_rgb) = compare(
+                    &render_rigid_coat(&body, &pixels),
+                    &render_mesh_coat(&body, &pixels),
+                );
+                let (full_iou, full_inter_rgb, full_union_rgb) = compare(
+                    &render_rigid_coat(&full, &pixels),
+                    &render_mesh_coat(&full, &pixels),
+                );
+                println!(
+                    "hug@1550 {coat_name:6} {facing:?}: body(iou={body_iou:.5} inter_rgb={body_inter_rgb:.3}/255 union_rgb={body_union_rgb:.3}/255) full(iou={full_iou:.5} inter_rgb={full_inter_rgb:.3}/255 union_rgb={full_union_rgb:.3}/255)"
+                );
+                assert!(
+                    body_iou >= 0.998 && body_inter_rgb <= 0.5 && body_union_rgb <= 0.5,
+                    "hug@1550 {coat_name} {facing:?} body mismatch: iou={body_iou:.5} inter_rgb={body_inter_rgb:.3}/255 union_rgb={body_union_rgb:.3}/255"
+                );
+                assert!(
+                    full_iou >= 0.985,
+                    "hug@1550 {coat_name} {facing:?} full alpha IoU {full_iou:.5} < 0.985"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn play_key_poses_match_approved_drawings() {
         let cases = [
             (State::Crouch, 420.0, "crouch@420", 0.95),
             (State::Bat, 230.0, "bat@230", 0.96),
             (State::Pounce, 210.0, "pounce@210", 0.98),
-            (State::Hug, 1550.0, "hug@1550", 0.96),
+            (State::Hug, 1550.0, "hug@1550", 0.99),
             (State::Land, 320.0, "land@320", 0.98),
             (State::Land, 660.0, "land@660", 0.99),
             (State::Startled, 140.0, "startled@140", 0.92),

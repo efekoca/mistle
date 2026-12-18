@@ -244,7 +244,6 @@ struct Tables {
     tris: Vec<[u16; 3]>,
     weights: Vec<([u8; 4], [f32; 4])>,
     offsets: Vec<[f32; 2]>,
-    max_zero_verts: usize,
     vert_map: BTreeMap<Vec<[u32; 2]>, (usize, usize)>,
     tri_map: BTreeMap<Vec<[u16; 3]>, (usize, usize)>,
     weight_map: BTreeMap<WeightKey, (usize, usize)>,
@@ -258,7 +257,6 @@ impl Tables {
             tris: Vec::new(),
             weights: Vec::new(),
             offsets: Vec::new(),
-            max_zero_verts: 0,
             vert_map: BTreeMap::new(),
             tri_map: BTreeMap::new(),
             weight_map: BTreeMap::new(),
@@ -307,7 +305,6 @@ impl Tables {
 
     fn intern_offsets(&mut self, slice: &[[f32; 2]]) -> Option<(usize, usize)> {
         if slice.iter().all(|p| p[0] == 0.0 && p[1] == 0.0) {
-            self.max_zero_verts = self.max_zero_verts.max(slice.len());
             return None;
         }
         let key: Vec<[u32; 2]> = slice
@@ -335,7 +332,7 @@ fn emit_mesh(out: &mut String, tables: &mut Tables, prefix: &str, m: &ParsedMesh
             write!(out, "static {prefix}_SK_{ti}: &[ShapeKey] = &[").unwrap();
             for (at, offsets) in keys {
                 let off_expr = match tables.intern_offsets(offsets) {
-                    None => format!("subslice(ZERO_OFFSETS, 0, {})", offsets.len()),
+                    None => "&[]".to_owned(),
                     Some((os, ol)) => format!("subslice(OFFSETS, {os}, {ol})"),
                 };
                 write!(out, "ShapeKey {{ at: {at:?}, offsets: {off_expr} }},").unwrap();
@@ -457,12 +454,6 @@ pub(super) fn generate(tiles: &[&str], parts: &[&str], dir: &Path) {
         out,
         "#[allow(dead_code, clippy::approx_constant)] static OFFSETS: &[[f32; 2]] = &{:?};",
         tables.offsets
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "#[allow(dead_code)] static ZERO_OFFSETS: &[[f32; 2]] = &[[0.0, 0.0]; {}];",
-        tables.max_zero_verts.max(1)
     )
     .unwrap();
     out.push_str(&sk_defs);

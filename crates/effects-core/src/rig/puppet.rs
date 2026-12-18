@@ -46,7 +46,15 @@ impl SkinWeights {
 #[derive(Clone, Copy, Debug)]
 pub struct ShapeKey {
     pub at: f32,
+    /// Per-vertex offsets; empty when every offset is zero.
     pub offsets: &'static [[f32; 2]],
+}
+
+impl ShapeKey {
+    #[inline]
+    fn offset(&self, vertex: usize) -> [f32; 2] {
+        self.offsets.get(vertex).copied().unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -237,12 +245,14 @@ impl ActiveTrack {
         if keys.is_empty() {
             return None;
         }
+        // A held all-zero key moves nothing, so the track is skipped.
+        let hold = |key: &ShapeKey| (!key.offsets.is_empty()).then_some(Self::Const(key.offsets));
         if keys.len() == 1 || value <= keys[0].at {
-            return Some(Self::Const(keys[0].offsets));
+            return hold(&keys[0]);
         }
         let last = keys.len() - 1;
         if value >= keys[last].at {
-            return Some(Self::Const(keys[last].offsets));
+            return hold(&keys[last]);
         }
         let mut seg = 0;
         while seg + 1 < last && value > keys[seg + 1].at {
@@ -250,7 +260,7 @@ impl ActiveTrack {
         }
         let h = keys[seg + 1].at - keys[seg].at;
         if h <= 1e-6 {
-            return Some(Self::Const(keys[seg].offsets));
+            return hold(&keys[seg]);
         }
         let t = ((value - keys[seg].at) / h).clamp(0.0, 1.0);
         let t2 = t * t;
@@ -279,8 +289,8 @@ impl ActiveTrack {
                 h01,
                 h11,
             } => {
-                let y0 = keys[seg].offsets[vertex];
-                let y1 = keys[seg + 1].offsets[vertex];
+                let y0 = keys[seg].offset(vertex);
+                let y1 = keys[seg + 1].offset(vertex);
                 let last = keys.len() - 1;
                 let mut out = [0.0f32; 2];
                 for axis in 0..2 {
@@ -288,7 +298,7 @@ impl ActiveTrack {
                     let m0 = if seg == 0 {
                         0.5 * d
                     } else {
-                        let prev = keys[seg - 1].offsets[vertex][axis];
+                        let prev = keys[seg - 1].offset(vertex)[axis];
                         let h_prev = keys[seg].at - keys[seg - 1].at;
                         let d_prev = (y0[axis] - prev) / h_prev;
                         catmull_slope(
@@ -300,7 +310,7 @@ impl ActiveTrack {
                     let m1 = if seg + 1 == last {
                         0.5 * d
                     } else {
-                        let next = keys[seg + 2].offsets[vertex][axis];
+                        let next = keys[seg + 2].offset(vertex)[axis];
                         let h_next = keys[seg + 2].at - keys[seg + 1].at;
                         let d_next = (next - y1[axis]) / h_next;
                         catmull_slope(

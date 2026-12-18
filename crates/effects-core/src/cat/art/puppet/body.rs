@@ -7,6 +7,8 @@
 //! shape keys.
 
 use super::{BOUND_MESHES, HEAD_PUPPET_JOINT, HEAD_PUPPET_LAYERS, TILE_MESHES, is_head_part};
+use std::sync::LazyLock;
+
 use crate::cat::Frame;
 use crate::cat::art::{Art, FACE, Facing, NAMES, PARTS, Pose, RIG, SETS, TILES};
 use crate::rig::Part;
@@ -116,12 +118,64 @@ enum YawRegion {
     Tail,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HugRegion {
+    Back,
+    Collar,
+    Bell,
+    StandChest,
+    StandHips,
+    Fold,
+    HugFore,
+    HugHind,
+}
+
 struct BodyLayer {
     mesh_id: &'static str,
     joint: usize,
     side: RestSide,
     yaw_region: YawRegion,
     is_snow: bool,
+}
+
+impl BodyLayer {
+    const fn is_hug_layer(&self) -> bool {
+        let b = self.mesh_id.as_bytes();
+        b.len() >= 11 && b[7] == b'h' && b[8] == b'u' && b[9] == b'g' && b[10] == b'-'
+    }
+
+    const fn hug_region(&self) -> HugRegion {
+        if self.is_hug_layer() {
+            match self.joint {
+                HIPS => HugRegion::Back,
+                NECK | COLLAR => HugRegion::Collar,
+                CHEST => HugRegion::Fold,
+                HIND_NEAR_THIGH | HIND_FAR_THIGH | HIND_NEAR_PAW | HIND_FAR_PAW => {
+                    HugRegion::HugHind
+                }
+                _ => HugRegion::HugFore,
+            }
+        } else if self.joint == BELL {
+            HugRegion::Bell
+        } else if matches!(
+            self.joint,
+            CHEST
+                | NECK
+                | COLLAR
+                | FORE_NEAR_UPPER
+                | FORE_NEAR_FORE
+                | FORE_NEAR_PAW
+                | FORE_FAR_UPPER
+                | FORE_FAR_FORE
+                | FORE_FAR_PAW
+                | FORE_NEAR_SHOULDER
+                | FORE_FAR_SHOULDER
+        ) {
+            HugRegion::StandChest
+        } else {
+            HugRegion::StandHips
+        }
+    }
 }
 
 /// Fixed back-to-front body paint order shared across all unified-puppet states.
@@ -282,6 +336,48 @@ const BODY_LAYERS_BEFORE_HEAD: &[BodyLayer] = &[
         is_snow: false,
     },
     BodyLayer {
+        mesh_id: "puppet:hug-back",
+        joint: HIPS,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-hind-far-r",
+        joint: HIND_FAR_THIGH,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-hind-far-l",
+        joint: HIND_FAR_THIGH,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-pad-far",
+        joint: HIND_FAR_PAW,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-fore-far-r",
+        joint: FORE_FAR_UPPER,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-fore-far-l",
+        joint: FORE_FAR_UPPER,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
         mesh_id: "puppet:hind-near-thigh-r",
         joint: HIND_NEAR_THIGH,
         side: RestSide::Right,
@@ -373,6 +469,20 @@ const BODY_LAYERS_BEFORE_HEAD: &[BodyLayer] = &[
         is_snow: false,
     },
     BodyLayer {
+        mesh_id: "puppet:hug-neck",
+        joint: NECK,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-collar",
+        joint: COLLAR,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
         mesh_id: "puppet:bell",
         joint: BELL,
         side: RestSide::Bilateral,
@@ -381,18 +491,75 @@ const BODY_LAYERS_BEFORE_HEAD: &[BodyLayer] = &[
     },
 ];
 
-const BODY_LAYERS_AFTER_HEAD: &[BodyLayer] = &[BodyLayer {
-    mesh_id: "puppet:snow-back",
-    joint: SNOW_BACK,
-    side: RestSide::Bilateral,
-    yaw_region: YawRegion::Hips,
-    is_snow: true,
-}];
+const BODY_LAYERS_AFTER_HEAD: &[BodyLayer] = &[
+    BodyLayer {
+        mesh_id: "puppet:hug-fold",
+        joint: CHEST,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-fore-far-paw",
+        joint: FORE_FAR_PAW,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-hind-near-leg",
+        joint: HIND_NEAR_THIGH,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-pad-near",
+        joint: HIND_NEAR_PAW,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-fore-near-arm",
+        joint: FORE_NEAR_UPPER,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-fore-near-paw",
+        joint: FORE_NEAR_PAW,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-tail-r",
+        joint: TAIL_1,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hug-tail-l",
+        joint: TAIL_1,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:snow-back",
+        joint: SNOW_BACK,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: true,
+    },
+];
 
 pub const UNIFIED_BODY_LAYER_COUNT: usize =
     BODY_LAYERS_BEFORE_HEAD.len() + BODY_LAYERS_AFTER_HEAD.len();
 
-/// Resolved compile-time pointers to the unified puppet meshes (resolved once via LazyLock-free lookup).
 fn find_mesh(id: &str) -> &'static Mesh {
     BOUND_MESHES
         .iter()
@@ -401,17 +568,20 @@ fn find_mesh(id: &str) -> &'static Mesh {
         .unwrap_or_else(|| panic!("missing unified puppet mesh {id}"))
 }
 
+/// Meshes of `BODY_LAYERS_BEFORE_HEAD` followed by `BODY_LAYERS_AFTER_HEAD`, resolved once
+/// so the per-frame deform does no string lookups.
+static LAYER_MESHES: LazyLock<[&'static Mesh; UNIFIED_BODY_LAYER_COUNT]> = LazyLock::new(|| {
+    let mut layers = BODY_LAYERS_BEFORE_HEAD.iter().chain(BODY_LAYERS_AFTER_HEAD);
+    std::array::from_fn(|_| find_mesh(layers.next().unwrap().mesh_id))
+});
+
+fn layer_meshes() -> (&'static [&'static Mesh], &'static [&'static Mesh]) {
+    LAYER_MESHES.split_at(BODY_LAYERS_BEFORE_HEAD.len())
+}
+
 /// Returns the fixed list of atlas tile indices drawn for the body by any unified-puppet pose.
 pub fn unified_body_tile_set() -> [usize; UNIFIED_BODY_LAYER_COUNT] {
-    let mut out = [0usize; UNIFIED_BODY_LAYER_COUNT];
-    for (k, l) in BODY_LAYERS_BEFORE_HEAD
-        .iter()
-        .chain(BODY_LAYERS_AFTER_HEAD)
-        .enumerate()
-    {
-        out[k] = find_mesh(l.mesh_id).tile;
-    }
-    out
+    LAYER_MESHES.map(|m| m.tile)
 }
 
 /// Compact per-pose state for the unified continuous body puppet.
@@ -607,16 +777,17 @@ impl PuppetBody {
         pose: &Pose,
         mut visit: impl FnMut(&'static str, usize),
     ) {
-        for layer in BODY_LAYERS_BEFORE_HEAD {
-            visit(layer.mesh_id, find_mesh(layer.mesh_id).tile);
+        let (before, after) = layer_meshes();
+        for (layer, mesh) in BODY_LAYERS_BEFORE_HEAD.iter().zip(before) {
+            visit(layer.mesh_id, mesh.tile);
         }
         if pose.part("head").is_none_or(|p| p.opacity > 0.0) {
             for layer in HEAD_PUPPET_LAYERS {
                 visit(layer.name, layer.mesh.tile);
             }
         }
-        for layer in BODY_LAYERS_AFTER_HEAD {
-            visit(layer.mesh_id, find_mesh(layer.mesh_id).tile);
+        for (layer, mesh) in BODY_LAYERS_AFTER_HEAD.iter().zip(after) {
+            visit(layer.mesh_id, mesh.tile);
         }
         visit("snow", head_snow_tile());
     }
@@ -670,8 +841,7 @@ impl PuppetBody {
         let [_, _, bw, bh] = TILES[bib_mesh.tile];
         let bib_origin = [chest_center_r[0] - bw * 0.5, chest_center_r[1] - bh * 0.5];
 
-        let emit_layer = |layer: &BodyLayer, out: &mut MeshBuffer| {
-            let mesh = find_mesh(layer.mesh_id);
+        let emit_layer = |layer: &BodyLayer, mesh: &Mesh, out: &mut MeshBuffer| {
             let opacity = if layer.is_snow { state.snow_back } else { 1.0 };
             if opacity <= 0.0 {
                 return;
@@ -687,43 +857,90 @@ impl PuppetBody {
             } else {
                 1.0 - state.front
             };
+            // Stagger supine roll progression so the orange back swells along the snow line
+            // before the standing torso tucks behind it, then belly hollow & paws open once
+            // supine (and close completely before the seated chest rises on release).
+            let hug_region = if state.hug == 0.0 {
+                0.0
+            } else {
+                let a = state.hug.abs();
+                let local = match layer.hug_region() {
+                    HugRegion::Back => ramp(a, 0.04, 0.74),
+                    HugRegion::Collar => ramp(a, 0.12, 0.78),
+                    HugRegion::Bell => a,
+                    HugRegion::StandChest => ramp(a, 0.14, 0.82),
+                    HugRegion::StandHips => ramp(a, 0.18, 0.88),
+                    HugRegion::Fold => ramp(a, 0.36, 0.96),
+                    HugRegion::HugFore => ramp(a, 0.34, 0.96),
+                    HugRegion::HugHind => ramp(a, 0.40, 1.00),
+                };
+                state.hug.signum() * local
+            };
             let flank_gate = |value: f32| match layer.side {
                 RestSide::Right => value.max(0.0) * (yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Left => value.min(0.0) * (-yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Bilateral | RestSide::Bib => value,
             };
-            let sit = match layer.side {
-                RestSide::Right => state.sit * flank_sit_scale * (yaw / 30.0).clamp(0.0, 1.0),
-                RestSide::Left => state.sit * flank_sit_scale * (-yaw / 30.0).clamp(0.0, 1.0),
-                RestSide::Bilateral | RestSide::Bib => state.sit,
-            };
-            let front_span = if layer.yaw_region == YawRegion::Hips {
-                18.0
+            let (sit, front, carry, crouch, bat, hug) = if layer.is_hug_layer() {
+                let h = match layer.side {
+                    RestSide::Right => hug_region.max(0.0),
+                    RestSide::Left => hug_region.min(0.0),
+                    RestSide::Bilateral | RestSide::Bib => hug_region,
+                };
+                // Hug layers rest collapsed to zero area; skip them until the roll opens them.
+                if h == 0.0 {
+                    return;
+                }
+                (0.0, 0.0, 0.0, 0.0, 0.0, h)
             } else {
-                12.0
+                let rem = 1.0 - hug_region.abs();
+                let sit_eff = state.sit.min(rem);
+                let crouch_eff = state.crouch.clamp(-rem, rem);
+                let sit = match layer.side {
+                    RestSide::Right => sit_eff * flank_sit_scale * (yaw / 30.0).clamp(0.0, 1.0),
+                    RestSide::Left => sit_eff * flank_sit_scale * (-yaw / 30.0).clamp(0.0, 1.0),
+                    RestSide::Bilateral | RestSide::Bib => sit_eff,
+                };
+                let front_span = if layer.yaw_region == YawRegion::Hips {
+                    18.0
+                } else {
+                    12.0
+                };
+                let front = match layer.side {
+                    RestSide::Right => state.front * (1.0 + yaw / front_span).clamp(0.0, 1.0),
+                    RestSide::Left => state.front * (1.0 - yaw / front_span).clamp(0.0, 1.0),
+                    RestSide::Bilateral | RestSide::Bib => state.front,
+                };
+                let carry = match (layer.side, layer.yaw_region) {
+                    (RestSide::Right, YawRegion::Chest) => {
+                        state.carry * (1.0 + yaw / 12.0).clamp(0.0, 1.0)
+                    }
+                    (RestSide::Left, YawRegion::Chest) => {
+                        state.carry * (1.0 - yaw / 12.0).clamp(0.0, 1.0)
+                    }
+                    (RestSide::Right, YawRegion::Hips) => {
+                        state.carry * ((yaw + 15.0) / 45.0).clamp(0.0, 1.0)
+                    }
+                    (RestSide::Right, YawRegion::Tail) => {
+                        state.carry * (yaw / 45.0).clamp(0.0, 1.0)
+                    }
+                    (RestSide::Left, YawRegion::Hips | YawRegion::Tail) => 0.0,
+                    (RestSide::Bilateral | RestSide::Bib, _) => state.carry,
+                };
+                let hug_val = if matches!(layer.joint, NECK | COLLAR) {
+                    hug_region
+                } else {
+                    flank_gate(hug_region)
+                };
+                (
+                    sit,
+                    front,
+                    carry,
+                    flank_gate(crouch_eff),
+                    flank_gate(state.bat),
+                    hug_val,
+                )
             };
-            let front = match layer.side {
-                RestSide::Right => state.front * (1.0 + yaw / front_span).clamp(0.0, 1.0),
-                RestSide::Left => state.front * (1.0 - yaw / front_span).clamp(0.0, 1.0),
-                RestSide::Bilateral | RestSide::Bib => state.front,
-            };
-            let carry = match (layer.side, layer.yaw_region) {
-                (RestSide::Right, YawRegion::Chest) => {
-                    state.carry * (1.0 + yaw / 12.0).clamp(0.0, 1.0)
-                }
-                (RestSide::Left, YawRegion::Chest) => {
-                    state.carry * (1.0 - yaw / 12.0).clamp(0.0, 1.0)
-                }
-                (RestSide::Right, YawRegion::Hips) => {
-                    state.carry * ((yaw + 15.0) / 45.0).clamp(0.0, 1.0)
-                }
-                (RestSide::Right, YawRegion::Tail) => state.carry * (yaw / 45.0).clamp(0.0, 1.0),
-                (RestSide::Left, YawRegion::Hips | YawRegion::Tail) => 0.0,
-                (RestSide::Bilateral | RestSide::Bib, _) => state.carry,
-            };
-            let crouch = flank_gate(state.crouch);
-            let bat = flank_gate(state.bat);
-            let hug = flank_gate(state.hug);
             let (origin, transforms) = match layer.side {
                 RestSide::Right | RestSide::Bilateral => (rig_r.joints[layer.joint].origin, &tf_r),
                 RestSide::Left => (rig_l.joints[layer.joint].origin, &tf_l),
@@ -755,11 +972,9 @@ impl PuppetBody {
 
         let want_ball = pose.ball().is_some();
         let mut split_index = None;
-        for layer in BODY_LAYERS_BEFORE_HEAD {
-            if want_ball && layer.mesh_id == "puppet:hind-near-paw" {
-                split_index = Some(out.indices.len());
-            }
-            emit_layer(layer, out);
+        let (before, after) = layer_meshes();
+        for (layer, mesh) in BODY_LAYERS_BEFORE_HEAD.iter().zip(before) {
+            emit_layer(layer, mesh, out);
         }
 
         // Render the 24 ordered layers from `cat-puppet-head.json` around the head puppet pivot.
@@ -802,8 +1017,11 @@ impl PuppetBody {
             }
         }
 
-        for layer in BODY_LAYERS_AFTER_HEAD {
-            emit_layer(layer, out);
+        for (layer, mesh) in BODY_LAYERS_AFTER_HEAD.iter().zip(after) {
+            if want_ball && layer.mesh_id == "puppet:hug-fore-far-paw" {
+                split_index = Some(out.indices.len());
+            }
+            emit_layer(layer, mesh, out);
         }
         let snow_opacity = pose.part("snow").map_or(0.0, |p| p.opacity);
         if snow_opacity > 0.0 {
