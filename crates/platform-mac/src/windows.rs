@@ -497,6 +497,7 @@ pub(crate) fn poll(
         let mut still: Vec<(u32, Rect)> = Vec::new();
         let mut cadence = Cadence::default();
         let mut next_visit_check = Instant::now();
+        let mut idle = crate::render::hesper::Idle::default();
         loop {
             let poll = polling();
             if poll.rate == Rate::Off {
@@ -619,9 +620,8 @@ pub(crate) fn poll(
                 last_ids = catching;
                 let held = presence.held.clone();
                 let minimised = minimised.iter().map(|m| m.0).collect();
-                let idle = std::cell::LazyCell::new(crate::render::hesper::idle_time);
                 let cat_idle = if fast && crate::control::cat_settings().0 {
-                    *idle
+                    idle.read(Instant::now())
                 } else {
                     None
                 };
@@ -639,12 +639,12 @@ pub(crate) fn poll(
                     crate::render::check_visit_path();
                 }
                 if fast && crate::render::covered_visit() {
-                    crate::render::hesper::watch_return(*idle);
+                    crate::render::hesper::watch_return(idle.read(Instant::now()));
                 }
                 if fast && read_at >= next_visit_check && current() {
                     next_visit_check = read_at + Duration::from_secs(5);
                     if read_at.elapsed() <= MAX_AGE && !press.fast() && at.is_none() {
-                        crate::render::hesper::poll(read_at, || *idle);
+                        crate::render::hesper::poll(read_at, || idle.read(Instant::now()));
                     }
                 }
             }

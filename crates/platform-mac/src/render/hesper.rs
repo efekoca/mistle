@@ -28,19 +28,60 @@ unsafe extern "C" {
     fn IOObjectRelease(object: u32) -> i32;
 }
 
-// A single aggregate registry property. No device is opened or input observed.
-pub(crate) fn idle_time() -> Option<Duration> {
-    let matching = NonNull::new(unsafe { IOServiceMatching(c"IOHIDSystem".as_ptr()) })?;
-    let service = unsafe { IOServiceGetMatchingService(0, matching.as_ptr()) };
-    if service == 0 {
-        return None;
+/// A registry read costs about 0.3 ms on an efficiency core, too much for every window poll.
+const RESAMPLE: Duration = Duration::from_secs(1);
+
+/// Idle time from a single aggregate registry property. No device is opened or input observed.
+#[derive(Default)]
+pub(crate) struct Idle {
+    service: u32,
+    last: Option<(Instant, Duration)>,
+}
+
+impl Idle {
+    /// Input only resets the count, so between reads this overstates idle time by under `RESAMPLE`.
+    pub(crate) fn read(&mut self, now: Instant) -> Option<Duration> {
+        if let Some((at, idle)) = self.last
+            && now.saturating_duration_since(at) < RESAMPLE
+        {
+            return Some(idle + now.saturating_duration_since(at));
+        }
+        self.last = self.query().map(|idle| (now, idle));
+        self.last.map(|(_, idle)| idle)
     }
-    let key = CFString::from_str("HIDIdleTime");
-    let value = unsafe { IORegistryEntryCreateCFProperty(service, &key, std::ptr::null(), 0) };
-    unsafe { IOObjectRelease(service) };
-    let value = unsafe { CFRetained::from_raw(NonNull::new(value)?) };
-    let ns = value.downcast_ref::<CFNumber>()?.as_i64()?;
-    Some(Duration::from_nanos(ns.try_into().ok()?))
+
+    fn query(&mut self) -> Option<Duration> {
+        if self.service == 0 {
+            let matching = NonNull::new(unsafe { IOServiceMatching(c"IOHIDSystem".as_ptr()) })?;
+            self.service = unsafe { IOServiceGetMatchingService(0, matching.as_ptr()) };
+        }
+        if self.service == 0 {
+            return None;
+        }
+        let key = CFString::from_str("HIDIdleTime");
+        let value =
+            unsafe { IORegistryEntryCreateCFProperty(self.service, &key, std::ptr::null(), 0) };
+        let Some(value) = NonNull::new(value) else {
+            self.release();
+            return None;
+        };
+        let value = unsafe { CFRetained::from_raw(value) };
+        let ns = value.downcast_ref::<CFNumber>()?.as_i64()?;
+        Some(Duration::from_nanos(ns.try_into().ok()?))
+    }
+
+    fn release(&mut self) {
+        if self.service != 0 {
+            unsafe { IOObjectRelease(self.service) };
+            self.service = 0;
+        }
+    }
+}
+
+impl Drop for Idle {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 fn calendar() -> Option<Calendar> {
@@ -184,4 +225,21 @@ pub(crate) fn poll(read_at: Instant, idle: impl FnOnce() -> Option<Duration>) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_time_is_read_once_a_second_and_counted_on_in_between() {
+        let mut idle = Idle::default();
+        let start = Instant::now();
+        let first = idle.read(start).expect("the HID system reports idle time");
+        assert_ne!(idle.service, 0);
+        let later = start + Duration::from_millis(400);
+        assert_eq!(idle.read(later), Some(first + Duration::from_millis(400)));
+        idle.read(start + RESAMPLE).unwrap();
+        assert_eq!(idle.last.unwrap().0, start + RESAMPLE);
+    }
 }
