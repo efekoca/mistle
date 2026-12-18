@@ -243,7 +243,7 @@ fn fast_horizontal_and_rising_throws_startle_a_sleeping_cat_once() {
                 },
             );
             g.face(facing);
-            for _ in 0..2 * fps {
+            for _ in 0..3 * fps {
                 g.step();
             }
             assert_eq!(g.cat.state, State::Sleep);

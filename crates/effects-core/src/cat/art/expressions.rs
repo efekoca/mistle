@@ -423,7 +423,11 @@ fn clip_expressions(state: State, stage: Stage, ms: f32, reduced: bool) -> Expre
             ..Expressions::NEUTRAL
         },
         (Loaf, Clip) => Expressions {
-            drowsy: ramp(ms, 0.0, if reduced { 360.0 } else { 260.0 }),
+            drowsy: if reduced {
+                ramp(ms, 780.0, 1420.0)
+            } else {
+                ramp(ms, 600.0, 1080.0)
+            },
             ..Expressions::NEUTRAL
         },
         (Loaf, Hold) => Expressions {
@@ -432,9 +436,9 @@ fn clip_expressions(state: State, stage: Stage, ms: f32, reduced: bool) -> Expre
         },
         (Loaf, Exit) => {
             let (a, b) = if reduced {
-                (380.0, 640.0)
+                (60.0, 440.0)
             } else {
-                (240.0, 440.0)
+                (40.0, 320.0)
             };
             Expressions {
                 drowsy: 1.0 - ramp(ms, a, b),
@@ -442,9 +446,9 @@ fn clip_expressions(state: State, stage: Stage, ms: f32, reduced: bool) -> Expre
             }
         }
         (LieDown, Clip) => {
-            let scale = if reduced { 1050.0 / 760.0 } else { 1.0 };
+            let scale = if reduced { 1420.0 / 1080.0 } else { 1.0 };
             let t = ms / scale;
-            let s = ramp(t, 160.0, 340.0);
+            let s = ramp(t, 440.0, 960.0);
             Expressions {
                 drowsy: 1.0 - s,
                 blink: s,
@@ -456,15 +460,15 @@ fn clip_expressions(state: State, stage: Stage, ms: f32, reduced: bool) -> Expre
             ..Expressions::NEUTRAL
         },
         (WakeUp, Clip) => {
-            let scale = if reduced { 1430.0 / 1030.0 } else { 1.0 };
+            let scale = if reduced { 1760.0 / 1360.0 } else { 1.0 };
             let t = ms / scale;
-            let (blink, drowsy) = if t < 240.0 {
-                let s = ramp(t, 0.0, 240.0);
+            let (blink, drowsy) = if t < 320.0 {
+                let s = ramp(t, 0.0, 320.0);
                 (1.0 - s, s)
             } else if t < 760.0 {
                 (0.0, 1.0)
             } else {
-                (0.0, 1.0 - ramp(t, 760.0, 1000.0))
+                (0.0, 1.0 - ramp(t, 760.0, 1240.0))
             };
             Expressions {
                 blink,

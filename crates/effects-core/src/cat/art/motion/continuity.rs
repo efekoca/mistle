@@ -42,14 +42,15 @@ const FACE_EXPRESSIONS: &[&[&str]] = &[
 // Clips whose parts keep fixed tiles throughout playback and across allowed
 // joins between them with zero tile swaps (including zero face expression swaps).
 const STABLE: &[State] = &[
-    Stand, Start, Walk, Stop, Stretch, Sit, Yawn, Shake, Petted, Sleep, Dangle, Turn, StandToSit,
-    SitToStand, Crouch, Bat, Pounce, Hug, Land, Startled, SitFront, Carried,
+    Stand, Start, Walk, Stop, Stretch, Sit, Yawn, Shake, Petted, Loaf, LieDown, Sleep, WakeUp,
+    Dangle, Turn, StandToSit, SitToStand, Crouch, Bat, Pounce, Hug, Land, Startled, SitFront,
+    Carried,
 ];
 
 // Clips guarded by the motion-compensated residual gate.
 const CONTINUOUS: &[State] = &[
-    Walk, Turn, StandToSit, SitToStand, Yawn, Petted, Crouch, Bat, Pounce, Hug, Land, Startled,
-    SitFront, Carried, Dangle,
+    Walk, Turn, StandToSit, SitToStand, Yawn, Petted, Loaf, LieDown, WakeUp, Crouch, Bat, Pounce,
+    Hug, Land, Startled, SitFront, Carried, Dangle,
 ];
 
 const BLOCK: usize = 8;
@@ -457,11 +458,6 @@ fn stable_clips_keep_fixed_tiles() {
                             reduced,
                             seated,
                         );
-                        // Skip joins across the legacy-to-unified migration boundary until Sleep
-                        // moves to the unified puppet body.
-                        if left.uses_unified_body() != right.uses_unified_body() {
-                            continue;
-                        }
                         report.label =
                             format!("{facing:?} {motion} {from:?}->{state:?}{suffix} Join");
                         report.frame = at;

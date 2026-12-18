@@ -79359,17 +79359,17 @@
         "sit",
         "petted"
       ],
-      "durationMs": 880,
-      "exitDurationMs": 440,
+      "durationMs": 1150,
+      "exitDurationMs": 720,
       "loop": false,
       "overshootMs": null,
       "anticipationMs": [
         0,
-        128
+        168
       ],
       "settleMs": [
-        680,
-        880
+        889,
+        1150
       ],
       "idleHoldDefault": true,
       "keyframes": [
@@ -79446,7 +79446,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 128,
+          "ms": 168,
           "bodyTile": "tuck-1",
           "channels": {
             "chest": 1.4,
@@ -79482,7 +79482,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 129,
+          "ms": 169,
           "bodyTile": "tuck-2",
           "channels": {
             "chest": 0,
@@ -79518,7 +79518,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 233,
+          "ms": 305,
           "bodyTile": "tuck-2",
           "channels": {
             "chest": 1.4,
@@ -79554,7 +79554,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 234,
+          "ms": 306,
           "bodyTile": "tuck-3",
           "channels": {
             "chest": 0,
@@ -79590,7 +79590,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 328,
+          "ms": 429,
           "bodyTile": "tuck-3",
           "channels": {
             "chest": 1.4,
@@ -79626,7 +79626,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 329,
+          "ms": 430,
           "bodyTile": "tuck-4",
           "channels": {
             "chest": 0,
@@ -79655,7 +79655,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 449,
+          "ms": 587,
           "bodyTile": "tuck-4",
           "channels": {
             "chest": 1.4,
@@ -79684,7 +79684,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 450,
+          "ms": 588,
           "bodyTile": "tuck-5",
           "channels": {
             "chest": 0,
@@ -79711,7 +79711,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 567,
+          "ms": 741,
           "bodyTile": "tuck-5",
           "channels": {
             "chest": 1.4,
@@ -79738,7 +79738,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 568,
+          "ms": 742,
           "bodyTile": "tuck-6",
           "channels": {
             "chest": 0,
@@ -79765,7 +79765,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 679,
+          "ms": 888,
           "bodyTile": "tuck-6",
           "channels": {
             "chest": 1.4,
@@ -79792,7 +79792,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 680,
+          "ms": 889,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "loaf-rest",
@@ -79819,7 +79819,7 @@
           }
         },
         {
-          "ms": 880,
+          "ms": 1150,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "loaf-rest",
@@ -79902,7 +79902,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 72,
+          "ms": 118,
           "bodyTile": "tuck-6",
           "channels": {
             "chest": 0,
@@ -79929,7 +79929,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 73,
+          "ms": 119,
           "bodyTile": "tuck-5",
           "channels": {
             "chest": 1.4,
@@ -79956,7 +79956,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 148,
+          "ms": 243,
           "bodyTile": "tuck-5",
           "channels": {
             "chest": 0,
@@ -79983,7 +79983,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 149,
+          "ms": 244,
           "bodyTile": "tuck-4",
           "channels": {
             "chest": 1.4,
@@ -80012,7 +80012,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 227,
+          "ms": 372,
           "bodyTile": "tuck-4",
           "channels": {
             "chest": 0,
@@ -80041,7 +80041,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 228,
+          "ms": 373,
           "bodyTile": "tuck-3",
           "channels": {
             "chest": 1.4,
@@ -80077,7 +80077,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 289,
+          "ms": 474,
           "bodyTile": "tuck-3",
           "channels": {
             "chest": 0,
@@ -80113,7 +80113,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 290,
+          "ms": 475,
           "bodyTile": "tuck-2",
           "channels": {
             "chest": 1.4,
@@ -80149,7 +80149,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 356,
+          "ms": 583,
           "bodyTile": "tuck-2",
           "channels": {
             "chest": 0,
@@ -80185,7 +80185,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 357,
+          "ms": 584,
           "bodyTile": "tuck-1",
           "channels": {
             "chest": 1.4,
@@ -80221,7 +80221,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 439,
+          "ms": 719,
           "bodyTile": "tuck-1",
           "channels": {
             "chest": 0,
@@ -80257,7 +80257,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 440,
+          "ms": 720,
           "easing": "linear",
           "bodyTile": "seated",
           "face": "open",
@@ -80300,32 +80300,32 @@
           "tile": "tuck-1"
         },
         {
-          "ms": 129,
+          "ms": 169,
           "event": "swap-tile",
           "tile": "tuck-2"
         },
         {
-          "ms": 234,
+          "ms": 306,
           "event": "swap-tile",
           "tile": "tuck-3"
         },
         {
-          "ms": 329,
+          "ms": 430,
           "event": "swap-tile",
           "tile": "tuck-4"
         },
         {
-          "ms": 450,
+          "ms": 588,
           "event": "swap-tile",
           "tile": "tuck-5"
         },
         {
-          "ms": 568,
+          "ms": 742,
           "event": "swap-tile",
           "tile": "tuck-6"
         },
         {
-          "ms": 680,
+          "ms": 889,
           "event": "swap-tile",
           "tile": "loaf-rest"
         }
@@ -80333,8 +80333,8 @@
       "basePose": "sit",
       "bodyTile": "seated",
       "reduceMotion": {
-        "durationMs": 1200,
-        "exitDurationMs": 640,
+        "durationMs": 1500,
+        "exitDurationMs": 960,
         "noOvershoot": true,
         "bellWorldRotationDeg": 0,
         "keyframes": [
@@ -80411,7 +80411,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 181,
+            "ms": 227,
             "bodyTile": "tuck-1",
             "channels": {
               "chest": 1.4,
@@ -80447,7 +80447,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 182,
+            "ms": 228,
             "bodyTile": "tuck-2",
             "channels": {
               "chest": 0,
@@ -80483,7 +80483,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 328,
+            "ms": 411,
             "bodyTile": "tuck-2",
             "channels": {
               "chest": 1.4,
@@ -80519,7 +80519,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 330,
+            "ms": 412,
             "bodyTile": "tuck-3",
             "channels": {
               "chest": 0,
@@ -80555,7 +80555,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 463,
+            "ms": 580,
             "bodyTile": "tuck-3",
             "channels": {
               "chest": 1.4,
@@ -80591,7 +80591,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 465,
+            "ms": 581,
             "bodyTile": "tuck-4",
             "channels": {
               "chest": 0,
@@ -80620,7 +80620,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 634,
+            "ms": 794,
             "bodyTile": "tuck-4",
             "channels": {
               "chest": 1.4,
@@ -80649,7 +80649,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 636,
+            "ms": 795,
             "bodyTile": "tuck-5",
             "channels": {
               "chest": 0,
@@ -80676,7 +80676,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 800,
+            "ms": 1000,
             "bodyTile": "tuck-5",
             "channels": {
               "chest": 1.4,
@@ -80703,7 +80703,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 801,
+            "ms": 1001,
             "bodyTile": "tuck-6",
             "channels": {
               "chest": 0,
@@ -80730,7 +80730,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 959,
+            "ms": 1199,
             "bodyTile": "tuck-6",
             "channels": {
               "chest": 1.4,
@@ -80757,7 +80757,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 960,
+            "ms": 1200,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "loaf-rest",
@@ -80784,7 +80784,7 @@
             }
           },
           {
-            "ms": 1200,
+            "ms": 1500,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "loaf-rest",
@@ -80818,32 +80818,32 @@
             "tile": "tuck-1"
           },
           {
-            "ms": 182,
+            "ms": 228,
             "event": "swap-tile",
             "tile": "tuck-2"
           },
           {
-            "ms": 330,
+            "ms": 412,
             "event": "swap-tile",
             "tile": "tuck-3"
           },
           {
-            "ms": 465,
+            "ms": 581,
             "event": "swap-tile",
             "tile": "tuck-4"
           },
           {
-            "ms": 636,
+            "ms": 795,
             "event": "swap-tile",
             "tile": "tuck-5"
           },
           {
-            "ms": 801,
+            "ms": 1001,
             "event": "swap-tile",
             "tile": "tuck-6"
           },
           {
-            "ms": 960,
+            "ms": 1200,
             "event": "swap-tile",
             "tile": "loaf-rest"
           }
@@ -80904,7 +80904,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 106,
+            "ms": 159,
             "bodyTile": "tuck-6",
             "channels": {
               "chest": 0,
@@ -80931,7 +80931,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 107,
+            "ms": 160,
             "bodyTile": "tuck-5",
             "channels": {
               "chest": 1.4,
@@ -80958,7 +80958,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 216,
+            "ms": 325,
             "bodyTile": "tuck-5",
             "channels": {
               "chest": 0,
@@ -80985,7 +80985,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 217,
+            "ms": 326,
             "bodyTile": "tuck-4",
             "channels": {
               "chest": 1.4,
@@ -81014,7 +81014,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 330,
+            "ms": 495,
             "bodyTile": "tuck-4",
             "channels": {
               "chest": 0,
@@ -81043,7 +81043,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 331,
+            "ms": 496,
             "bodyTile": "tuck-3",
             "channels": {
               "chest": 1.4,
@@ -81079,7 +81079,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 420,
+            "ms": 631,
             "bodyTile": "tuck-3",
             "channels": {
               "chest": 0,
@@ -81115,7 +81115,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 421,
+            "ms": 632,
             "bodyTile": "tuck-2",
             "channels": {
               "chest": 1.4,
@@ -81151,7 +81151,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 518,
+            "ms": 777,
             "bodyTile": "tuck-2",
             "channels": {
               "chest": 0,
@@ -81187,7 +81187,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 519,
+            "ms": 778,
             "bodyTile": "tuck-1",
             "channels": {
               "chest": 1.4,
@@ -81223,7 +81223,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 639,
+            "ms": 959,
             "bodyTile": "tuck-1",
             "channels": {
               "chest": 0,
@@ -81259,7 +81259,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 640,
+            "ms": 960,
             "easing": "linear",
             "bodyTile": "seated",
             "face": "open",
@@ -81302,32 +81302,32 @@
             "tile": "tuck-6"
           },
           {
-            "ms": 107,
+            "ms": 160,
             "event": "swap-tile",
             "tile": "tuck-5"
           },
           {
-            "ms": 217,
+            "ms": 326,
             "event": "swap-tile",
             "tile": "tuck-4"
           },
           {
-            "ms": 331,
+            "ms": 496,
             "event": "swap-tile",
             "tile": "tuck-3"
           },
           {
-            "ms": 421,
+            "ms": 632,
             "event": "swap-tile",
             "tile": "tuck-2"
           },
           {
-            "ms": 519,
+            "ms": 778,
             "event": "swap-tile",
             "tile": "tuck-1"
           },
           {
-            "ms": 640,
+            "ms": 960,
             "event": "swap-tile",
             "tile": "seated"
           }
@@ -81342,7 +81342,7 @@
           "when": "different pose or interruption",
           "releaseBall": false
         },
-        "holdMs": 1200
+        "holdMs": 1500
       },
       "exitEvents": [
         {
@@ -81351,32 +81351,32 @@
           "tile": "tuck-6"
         },
         {
-          "ms": 73,
+          "ms": 119,
           "event": "swap-tile",
           "tile": "tuck-5"
         },
         {
-          "ms": 149,
+          "ms": 244,
           "event": "swap-tile",
           "tile": "tuck-4"
         },
         {
-          "ms": 228,
+          "ms": 373,
           "event": "swap-tile",
           "tile": "tuck-3"
         },
         {
-          "ms": 290,
+          "ms": 475,
           "event": "swap-tile",
           "tile": "tuck-2"
         },
         {
-          "ms": 357,
+          "ms": 584,
           "event": "swap-tile",
           "tile": "tuck-1"
         },
         {
-          "ms": 440,
+          "ms": 720,
           "event": "swap-tile",
           "tile": "seated"
         }
@@ -81391,14 +81391,14 @@
       },
       "beatSource": "states.sit.subBeats",
       "beatRule": "Apply allowed idleSchedule beats as offsets to the held key. Restore its face at beat end. Skip absent joints. Hold without calling for frames.",
-      "holdMs": 880
+      "holdMs": 1150
     },
     "lie-down": {
       "from": [
         "loaf"
       ],
       "to": "sleep",
-      "durationMs": 760,
+      "durationMs": 1080,
       "loop": false,
       "events": [
         {
@@ -81407,37 +81407,37 @@
           "tile": "curl-1"
         },
         {
-          "ms": 136,
+          "ms": 193,
           "event": "swap-tile",
           "tile": "curl-2"
         },
         {
-          "ms": 241,
+          "ms": 342,
           "event": "swap-tile",
           "tile": "curl-3"
         },
         {
-          "ms": 341,
+          "ms": 485,
           "event": "swap-tile",
           "tile": "curl-4"
         },
         {
-          "ms": 440,
+          "ms": 625,
           "event": "swap-tile",
           "tile": "curl-5"
         },
         {
-          "ms": 546,
+          "ms": 776,
           "event": "swap-tile",
           "tile": "curl-6"
         },
         {
-          "ms": 646,
+          "ms": 918,
           "event": "swap-tile",
           "tile": "curl-7"
         },
         {
-          "ms": 760,
+          "ms": 1080,
           "event": "swap-tile",
           "tile": "sleep-curl"
         }
@@ -81445,11 +81445,11 @@
       "overshootMs": null,
       "anticipationMs": [
         0,
-        135
+        192
       ],
       "settleMs": [
-        645,
-        760
+        917,
+        1080
       ],
       "keyframes": [
         {
@@ -81507,7 +81507,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 135,
+          "ms": 192,
           "bodyTile": "curl-1",
           "channels": {
             "chest": 1.4,
@@ -81534,7 +81534,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 136,
+          "ms": 193,
           "bodyTile": "curl-2",
           "channels": {
             "chest": 0,
@@ -81561,7 +81561,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 240,
+          "ms": 341,
           "bodyTile": "curl-2",
           "channels": {
             "chest": 1.4,
@@ -81588,7 +81588,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 241,
+          "ms": 342,
           "bodyTile": "curl-3",
           "channels": {
             "chest": 0,
@@ -81615,7 +81615,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 340,
+          "ms": 484,
           "bodyTile": "curl-3",
           "channels": {
             "chest": 1.4,
@@ -81642,7 +81642,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 341,
+          "ms": 485,
           "bodyTile": "curl-4",
           "channels": {
             "chest": 0,
@@ -81669,7 +81669,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 439,
+          "ms": 624,
           "bodyTile": "curl-4",
           "channels": {
             "chest": 1.4,
@@ -81696,7 +81696,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 440,
+          "ms": 625,
           "bodyTile": "curl-5",
           "channels": {
             "chest": 0,
@@ -81720,7 +81720,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 545,
+          "ms": 775,
           "bodyTile": "curl-5",
           "channels": {
             "chest": 1.4,
@@ -81744,7 +81744,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 546,
+          "ms": 776,
           "bodyTile": "curl-6",
           "channels": {
             "chest": 0,
@@ -81768,7 +81768,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 645,
+          "ms": 917,
           "bodyTile": "curl-6",
           "channels": {
             "chest": 1.4,
@@ -81792,7 +81792,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 646,
+          "ms": 918,
           "bodyTile": "curl-7",
           "channels": {
             "chest": 0,
@@ -81816,7 +81816,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 759,
+          "ms": 1079,
           "bodyTile": "curl-7",
           "channels": {
             "chest": 1.4,
@@ -81840,7 +81840,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 760,
+          "ms": 1080,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "sleep-curl",
@@ -81867,8 +81867,8 @@
       "basePose": "loaf",
       "bodyTile": "tucked",
       "reduceMotion": {
-        "durationMs": 1050,
-        "swapTileMs": 1050,
+        "durationMs": 1420,
+        "swapTileMs": 1420,
         "noOvershoot": true,
         "bellWorldRotationDeg": 0,
         "keyframes": [
@@ -81927,7 +81927,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 187,
+            "ms": 253,
             "bodyTile": "curl-1",
             "channels": {
               "chest": 1.4,
@@ -81954,7 +81954,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 188,
+            "ms": 254,
             "bodyTile": "curl-2",
             "channels": {
               "chest": 0,
@@ -81981,7 +81981,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 332,
+            "ms": 449,
             "bodyTile": "curl-2",
             "channels": {
               "chest": 1.4,
@@ -82008,7 +82008,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 333,
+            "ms": 450,
             "bodyTile": "curl-3",
             "channels": {
               "chest": 0,
@@ -82035,7 +82035,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 470,
+            "ms": 636,
             "bodyTile": "curl-3",
             "channels": {
               "chest": 1.4,
@@ -82062,7 +82062,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 471,
+            "ms": 637,
             "bodyTile": "curl-4",
             "channels": {
               "chest": 0,
@@ -82089,7 +82089,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 607,
+            "ms": 821,
             "bodyTile": "curl-4",
             "channels": {
               "chest": 1.4,
@@ -82116,7 +82116,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 608,
+            "ms": 822,
             "bodyTile": "curl-5",
             "channels": {
               "chest": 0,
@@ -82140,7 +82140,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 753,
+            "ms": 1019,
             "bodyTile": "curl-5",
             "channels": {
               "chest": 1.4,
@@ -82164,7 +82164,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 754,
+            "ms": 1020,
             "bodyTile": "curl-6",
             "channels": {
               "chest": 0,
@@ -82188,7 +82188,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 891,
+            "ms": 1205,
             "bodyTile": "curl-6",
             "channels": {
               "chest": 1.4,
@@ -82212,7 +82212,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 892,
+            "ms": 1206,
             "bodyTile": "curl-7",
             "channels": {
               "chest": 0,
@@ -82236,7 +82236,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1049,
+            "ms": 1419,
             "bodyTile": "curl-7",
             "channels": {
               "chest": 1.4,
@@ -82260,7 +82260,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1050,
+            "ms": 1420,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "sleep-curl",
@@ -82291,37 +82291,37 @@
             "tile": "curl-1"
           },
           {
-            "ms": 188,
+            "ms": 254,
             "event": "swap-tile",
             "tile": "curl-2"
           },
           {
-            "ms": 333,
+            "ms": 450,
             "event": "swap-tile",
             "tile": "curl-3"
           },
           {
-            "ms": 471,
+            "ms": 637,
             "event": "swap-tile",
             "tile": "curl-4"
           },
           {
-            "ms": 608,
+            "ms": 822,
             "event": "swap-tile",
             "tile": "curl-5"
           },
           {
-            "ms": 754,
+            "ms": 1020,
             "event": "swap-tile",
             "tile": "curl-6"
           },
           {
-            "ms": 892,
+            "ms": 1206,
             "event": "swap-tile",
             "tile": "curl-7"
           },
           {
-            "ms": 1050,
+            "ms": 1420,
             "event": "swap-tile",
             "tile": "sleep-curl"
           }
@@ -82617,7 +82617,7 @@
         "sleep"
       ],
       "to": "sit",
-      "durationMs": 1030,
+      "durationMs": 1360,
       "loop": false,
       "events": [
         {
@@ -82626,77 +82626,77 @@
           "tile": "curl-7"
         },
         {
-          "ms": 89,
+          "ms": 118,
           "event": "swap-tile",
           "tile": "curl-6"
         },
         {
-          "ms": 165,
+          "ms": 218,
           "event": "swap-tile",
           "tile": "curl-5"
         },
         {
-          "ms": 247,
+          "ms": 326,
           "event": "swap-tile",
           "tile": "curl-4"
         },
         {
-          "ms": 323,
+          "ms": 426,
           "event": "swap-tile",
           "tile": "curl-3"
         },
         {
-          "ms": 400,
+          "ms": 528,
           "event": "swap-tile",
           "tile": "curl-2"
         },
         {
-          "ms": 481,
+          "ms": 635,
           "event": "swap-tile",
           "tile": "curl-1"
         },
         {
-          "ms": 584,
+          "ms": 772,
           "event": "swap-tile",
           "tile": "tucked"
         },
         {
-          "ms": 585,
+          "ms": 773,
           "event": "swap-tile",
           "tile": "loaf-rest"
         },
         {
-          "ms": 586,
+          "ms": 774,
           "event": "swap-tile",
           "tile": "tuck-6"
         },
         {
-          "ms": 659,
+          "ms": 870,
           "event": "swap-tile",
           "tile": "tuck-5"
         },
         {
-          "ms": 736,
+          "ms": 972,
           "event": "swap-tile",
           "tile": "tuck-4"
         },
         {
-          "ms": 815,
+          "ms": 1076,
           "event": "swap-tile",
           "tile": "tuck-3"
         },
         {
-          "ms": 878,
+          "ms": 1159,
           "event": "swap-tile",
           "tile": "tuck-2"
         },
         {
-          "ms": 946,
+          "ms": 1249,
           "event": "swap-tile",
           "tile": "tuck-1"
         },
         {
-          "ms": 1030,
+          "ms": 1360,
           "event": "swap-tile",
           "tile": "seated"
         }
@@ -82704,11 +82704,11 @@
       "overshootMs": null,
       "anticipationMs": [
         0,
-        109
+        144
       ],
       "settleMs": [
-        881,
-        1030
+        1163,
+        1360
       ],
       "keyframes": [
         {
@@ -82760,7 +82760,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 88,
+          "ms": 117,
           "bodyTile": "curl-7",
           "channels": {
             "chest": 0,
@@ -82784,7 +82784,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 89,
+          "ms": 118,
           "bodyTile": "curl-6",
           "channels": {
             "chest": 1.4,
@@ -82808,7 +82808,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 164,
+          "ms": 217,
           "bodyTile": "curl-6",
           "channels": {
             "chest": 0,
@@ -82832,7 +82832,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 165,
+          "ms": 218,
           "bodyTile": "curl-5",
           "channels": {
             "chest": 1.4,
@@ -82856,7 +82856,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 246,
+          "ms": 325,
           "bodyTile": "curl-5",
           "channels": {
             "chest": 0,
@@ -82880,7 +82880,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 247,
+          "ms": 326,
           "bodyTile": "curl-4",
           "channels": {
             "chest": 1.4,
@@ -82907,7 +82907,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 322,
+          "ms": 425,
           "bodyTile": "curl-4",
           "channels": {
             "chest": 0,
@@ -82934,7 +82934,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 323,
+          "ms": 426,
           "bodyTile": "curl-3",
           "channels": {
             "chest": 1.4,
@@ -82961,7 +82961,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 399,
+          "ms": 527,
           "bodyTile": "curl-3",
           "channels": {
             "chest": 0,
@@ -82988,7 +82988,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 400,
+          "ms": 528,
           "bodyTile": "curl-2",
           "channels": {
             "chest": 1.4,
@@ -83015,7 +83015,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 480,
+          "ms": 634,
           "bodyTile": "curl-2",
           "channels": {
             "chest": 0,
@@ -83042,7 +83042,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 481,
+          "ms": 635,
           "bodyTile": "curl-1",
           "channels": {
             "chest": 1.4,
@@ -83069,7 +83069,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 583,
+          "ms": 771,
           "bodyTile": "curl-1",
           "channels": {
             "chest": 0,
@@ -83096,7 +83096,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 584,
+          "ms": 772,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "tucked",
@@ -83123,7 +83123,7 @@
           }
         },
         {
-          "ms": 585,
+          "ms": 773,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "loaf-rest",
@@ -83150,7 +83150,7 @@
           }
         },
         {
-          "ms": 586,
+          "ms": 774,
           "bodyTile": "tuck-6",
           "channels": {
             "chest": 1.4,
@@ -83177,7 +83177,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 658,
+          "ms": 869,
           "bodyTile": "tuck-6",
           "channels": {
             "chest": 0,
@@ -83204,7 +83204,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 659,
+          "ms": 870,
           "bodyTile": "tuck-5",
           "channels": {
             "chest": 1.4,
@@ -83231,7 +83231,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 735,
+          "ms": 971,
           "bodyTile": "tuck-5",
           "channels": {
             "chest": 0,
@@ -83258,7 +83258,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 736,
+          "ms": 972,
           "bodyTile": "tuck-4",
           "channels": {
             "chest": 1.4,
@@ -83287,7 +83287,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 814,
+          "ms": 1075,
           "bodyTile": "tuck-4",
           "channels": {
             "chest": 0,
@@ -83316,7 +83316,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 815,
+          "ms": 1076,
           "bodyTile": "tuck-3",
           "channels": {
             "chest": 1.4,
@@ -83352,7 +83352,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 877,
+          "ms": 1158,
           "bodyTile": "tuck-3",
           "channels": {
             "chest": 0,
@@ -83388,7 +83388,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 878,
+          "ms": 1159,
           "bodyTile": "tuck-2",
           "channels": {
             "chest": 1.4,
@@ -83424,7 +83424,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 945,
+          "ms": 1248,
           "bodyTile": "tuck-2",
           "channels": {
             "chest": 0,
@@ -83460,7 +83460,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 946,
+          "ms": 1249,
           "bodyTile": "tuck-1",
           "channels": {
             "chest": 1.4,
@@ -83496,7 +83496,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 1029,
+          "ms": 1359,
           "bodyTile": "tuck-1",
           "channels": {
             "chest": 0,
@@ -83532,7 +83532,7 @@
           "discreteEasing": "step-end"
         },
         {
-          "ms": 1030,
+          "ms": 1360,
           "easing": "linear",
           "bodyTile": "seated",
           "face": "open",
@@ -83571,8 +83571,8 @@
       "basePose": "sleep",
       "bodyTile": "sleep-curl",
       "reduceMotion": {
-        "durationMs": 1430,
-        "swapTileMs": 789,
+        "durationMs": 1760,
+        "swapTileMs": 972,
         "noOvershoot": true,
         "bellWorldRotationDeg": 0,
         "keyframes": [
@@ -83625,7 +83625,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 119,
+            "ms": 147,
             "bodyTile": "curl-7",
             "channels": {
               "chest": 0,
@@ -83649,7 +83649,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 120,
+            "ms": 148,
             "bodyTile": "curl-6",
             "channels": {
               "chest": 1.4,
@@ -83673,7 +83673,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 222,
+            "ms": 273,
             "bodyTile": "curl-6",
             "channels": {
               "chest": 0,
@@ -83697,7 +83697,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 223,
+            "ms": 274,
             "bodyTile": "curl-5",
             "channels": {
               "chest": 1.4,
@@ -83721,7 +83721,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 333,
+            "ms": 410,
             "bodyTile": "curl-5",
             "channels": {
               "chest": 0,
@@ -83745,7 +83745,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 334,
+            "ms": 411,
             "bodyTile": "curl-4",
             "channels": {
               "chest": 1.4,
@@ -83772,7 +83772,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 436,
+            "ms": 537,
             "bodyTile": "curl-4",
             "channels": {
               "chest": 0,
@@ -83799,7 +83799,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 437,
+            "ms": 538,
             "bodyTile": "curl-3",
             "channels": {
               "chest": 1.4,
@@ -83826,7 +83826,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 539,
+            "ms": 665,
             "bodyTile": "curl-3",
             "channels": {
               "chest": 0,
@@ -83853,7 +83853,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 541,
+            "ms": 666,
             "bodyTile": "curl-2",
             "channels": {
               "chest": 1.4,
@@ -83880,7 +83880,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 649,
+            "ms": 799,
             "bodyTile": "curl-2",
             "channels": {
               "chest": 0,
@@ -83907,7 +83907,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 650,
+            "ms": 800,
             "bodyTile": "curl-1",
             "channels": {
               "chest": 1.4,
@@ -83934,7 +83934,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 788,
+            "ms": 971,
             "bodyTile": "curl-1",
             "channels": {
               "chest": 0,
@@ -83961,7 +83961,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 789,
+            "ms": 972,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "tucked",
@@ -83988,7 +83988,7 @@
             }
           },
           {
-            "ms": 790,
+            "ms": 973,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "loaf-rest",
@@ -84015,7 +84015,7 @@
             }
           },
           {
-            "ms": 791,
+            "ms": 974,
             "bodyTile": "tuck-6",
             "channels": {
               "chest": 1.4,
@@ -84042,7 +84042,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 896,
+            "ms": 1103,
             "bodyTile": "tuck-6",
             "channels": {
               "chest": 0,
@@ -84069,7 +84069,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 897,
+            "ms": 1104,
             "bodyTile": "tuck-5",
             "channels": {
               "chest": 1.4,
@@ -84096,7 +84096,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1006,
+            "ms": 1238,
             "bodyTile": "tuck-5",
             "channels": {
               "chest": 0,
@@ -84123,7 +84123,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1007,
+            "ms": 1239,
             "bodyTile": "tuck-4",
             "channels": {
               "chest": 1.4,
@@ -84152,7 +84152,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1120,
+            "ms": 1379,
             "bodyTile": "tuck-4",
             "channels": {
               "chest": 0,
@@ -84181,7 +84181,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1121,
+            "ms": 1380,
             "bodyTile": "tuck-3",
             "channels": {
               "chest": 1.4,
@@ -84217,7 +84217,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1210,
+            "ms": 1489,
             "bodyTile": "tuck-3",
             "channels": {
               "chest": 0,
@@ -84253,7 +84253,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1211,
+            "ms": 1490,
             "bodyTile": "tuck-2",
             "channels": {
               "chest": 1.4,
@@ -84289,7 +84289,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1308,
+            "ms": 1610,
             "bodyTile": "tuck-2",
             "channels": {
               "chest": 0,
@@ -84325,7 +84325,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1309,
+            "ms": 1611,
             "bodyTile": "tuck-1",
             "channels": {
               "chest": 1.4,
@@ -84361,7 +84361,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1429,
+            "ms": 1759,
             "bodyTile": "tuck-1",
             "channels": {
               "chest": 0,
@@ -84397,7 +84397,7 @@
             "discreteEasing": "step-end"
           },
           {
-            "ms": 1430,
+            "ms": 1760,
             "easing": "linear",
             "bodyTile": "seated",
             "face": "open",
@@ -84440,77 +84440,77 @@
             "tile": "curl-7"
           },
           {
-            "ms": 120,
+            "ms": 148,
             "event": "swap-tile",
             "tile": "curl-6"
           },
           {
-            "ms": 223,
+            "ms": 274,
             "event": "swap-tile",
             "tile": "curl-5"
           },
           {
-            "ms": 334,
+            "ms": 411,
             "event": "swap-tile",
             "tile": "curl-4"
           },
           {
-            "ms": 437,
+            "ms": 538,
             "event": "swap-tile",
             "tile": "curl-3"
           },
           {
-            "ms": 541,
+            "ms": 666,
             "event": "swap-tile",
             "tile": "curl-2"
           },
           {
-            "ms": 650,
+            "ms": 800,
             "event": "swap-tile",
             "tile": "curl-1"
           },
           {
-            "ms": 789,
+            "ms": 972,
             "event": "swap-tile",
             "tile": "tucked"
           },
           {
-            "ms": 790,
+            "ms": 973,
             "event": "swap-tile",
             "tile": "loaf-rest"
           },
           {
-            "ms": 791,
+            "ms": 974,
             "event": "swap-tile",
             "tile": "tuck-6"
           },
           {
-            "ms": 897,
+            "ms": 1104,
             "event": "swap-tile",
             "tile": "tuck-5"
           },
           {
-            "ms": 1007,
+            "ms": 1239,
             "event": "swap-tile",
             "tile": "tuck-4"
           },
           {
-            "ms": 1121,
+            "ms": 1380,
             "event": "swap-tile",
             "tile": "tuck-3"
           },
           {
-            "ms": 1211,
+            "ms": 1490,
             "event": "swap-tile",
             "tile": "tuck-2"
           },
           {
-            "ms": 1309,
+            "ms": 1611,
             "event": "swap-tile",
             "tile": "tuck-1"
           },
           {
-            "ms": 1430,
+            "ms": 1760,
             "event": "swap-tile",
             "tile": "seated"
           }
@@ -225901,7 +225901,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 128,
+              "ms": 168,
               "bodyTile": "tuck-1",
               "channels": {
                 "chest": -1.4,
@@ -225937,7 +225937,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 129,
+              "ms": 169,
               "bodyTile": "tuck-2",
               "channels": {
                 "chest": 0,
@@ -225973,7 +225973,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 233,
+              "ms": 305,
               "bodyTile": "tuck-2",
               "channels": {
                 "chest": -1.4,
@@ -226009,7 +226009,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 234,
+              "ms": 306,
               "bodyTile": "tuck-3",
               "channels": {
                 "chest": 0,
@@ -226045,7 +226045,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 328,
+              "ms": 429,
               "bodyTile": "tuck-3",
               "channels": {
                 "chest": -1.4,
@@ -226081,7 +226081,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 329,
+              "ms": 430,
               "bodyTile": "tuck-4",
               "channels": {
                 "chest": 0,
@@ -226110,7 +226110,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 449,
+              "ms": 587,
               "bodyTile": "tuck-4",
               "channels": {
                 "chest": -1.4,
@@ -226139,7 +226139,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 450,
+              "ms": 588,
               "bodyTile": "tuck-5",
               "channels": {
                 "chest": 0,
@@ -226166,7 +226166,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 567,
+              "ms": 741,
               "bodyTile": "tuck-5",
               "channels": {
                 "chest": -1.4,
@@ -226193,7 +226193,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 568,
+              "ms": 742,
               "bodyTile": "tuck-6",
               "channels": {
                 "chest": 0,
@@ -226220,7 +226220,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 679,
+              "ms": 888,
               "bodyTile": "tuck-6",
               "channels": {
                 "chest": -1.4,
@@ -226247,7 +226247,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 680,
+              "ms": 889,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "loaf-rest",
@@ -226274,7 +226274,7 @@
               }
             },
             {
-              "ms": 880,
+              "ms": 1150,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "loaf-rest",
@@ -226357,7 +226357,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 72,
+              "ms": 118,
               "bodyTile": "tuck-6",
               "channels": {
                 "chest": 0,
@@ -226384,7 +226384,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 73,
+              "ms": 119,
               "bodyTile": "tuck-5",
               "channels": {
                 "chest": -1.4,
@@ -226411,7 +226411,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 148,
+              "ms": 243,
               "bodyTile": "tuck-5",
               "channels": {
                 "chest": 0,
@@ -226438,7 +226438,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 149,
+              "ms": 244,
               "bodyTile": "tuck-4",
               "channels": {
                 "chest": -1.4,
@@ -226467,7 +226467,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 227,
+              "ms": 372,
               "bodyTile": "tuck-4",
               "channels": {
                 "chest": 0,
@@ -226496,7 +226496,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 228,
+              "ms": 373,
               "bodyTile": "tuck-3",
               "channels": {
                 "chest": -1.4,
@@ -226532,7 +226532,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 289,
+              "ms": 474,
               "bodyTile": "tuck-3",
               "channels": {
                 "chest": 0,
@@ -226568,7 +226568,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 290,
+              "ms": 475,
               "bodyTile": "tuck-2",
               "channels": {
                 "chest": -1.4,
@@ -226604,7 +226604,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 356,
+              "ms": 583,
               "bodyTile": "tuck-2",
               "channels": {
                 "chest": 0,
@@ -226640,7 +226640,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 357,
+              "ms": 584,
               "bodyTile": "tuck-1",
               "channels": {
                 "chest": -1.4,
@@ -226676,7 +226676,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 439,
+              "ms": 719,
               "bodyTile": "tuck-1",
               "channels": {
                 "chest": 0,
@@ -226712,7 +226712,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 440,
+              "ms": 720,
               "easing": "linear",
               "bodyTile": "seated",
               "face": "open",
@@ -226823,7 +226823,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 181,
+                "ms": 227,
                 "bodyTile": "tuck-1",
                 "channels": {
                   "chest": -1.4,
@@ -226859,7 +226859,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 182,
+                "ms": 228,
                 "bodyTile": "tuck-2",
                 "channels": {
                   "chest": 0,
@@ -226895,7 +226895,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 328,
+                "ms": 411,
                 "bodyTile": "tuck-2",
                 "channels": {
                   "chest": -1.4,
@@ -226931,7 +226931,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 330,
+                "ms": 412,
                 "bodyTile": "tuck-3",
                 "channels": {
                   "chest": 0,
@@ -226967,7 +226967,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 463,
+                "ms": 580,
                 "bodyTile": "tuck-3",
                 "channels": {
                   "chest": -1.4,
@@ -227003,7 +227003,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 465,
+                "ms": 581,
                 "bodyTile": "tuck-4",
                 "channels": {
                   "chest": 0,
@@ -227032,7 +227032,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 634,
+                "ms": 794,
                 "bodyTile": "tuck-4",
                 "channels": {
                   "chest": -1.4,
@@ -227061,7 +227061,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 636,
+                "ms": 795,
                 "bodyTile": "tuck-5",
                 "channels": {
                   "chest": 0,
@@ -227088,7 +227088,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 800,
+                "ms": 1000,
                 "bodyTile": "tuck-5",
                 "channels": {
                   "chest": -1.4,
@@ -227115,7 +227115,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 801,
+                "ms": 1001,
                 "bodyTile": "tuck-6",
                 "channels": {
                   "chest": 0,
@@ -227142,7 +227142,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 959,
+                "ms": 1199,
                 "bodyTile": "tuck-6",
                 "channels": {
                   "chest": -1.4,
@@ -227169,7 +227169,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 960,
+                "ms": 1200,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "loaf-rest",
@@ -227196,7 +227196,7 @@
                 }
               },
               {
-                "ms": 1200,
+                "ms": 1500,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "loaf-rest",
@@ -227279,7 +227279,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 106,
+                "ms": 159,
                 "bodyTile": "tuck-6",
                 "channels": {
                   "chest": 0,
@@ -227306,7 +227306,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 107,
+                "ms": 160,
                 "bodyTile": "tuck-5",
                 "channels": {
                   "chest": -1.4,
@@ -227333,7 +227333,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 216,
+                "ms": 325,
                 "bodyTile": "tuck-5",
                 "channels": {
                   "chest": 0,
@@ -227360,7 +227360,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 217,
+                "ms": 326,
                 "bodyTile": "tuck-4",
                 "channels": {
                   "chest": -1.4,
@@ -227389,7 +227389,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 330,
+                "ms": 495,
                 "bodyTile": "tuck-4",
                 "channels": {
                   "chest": 0,
@@ -227418,7 +227418,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 331,
+                "ms": 496,
                 "bodyTile": "tuck-3",
                 "channels": {
                   "chest": -1.4,
@@ -227454,7 +227454,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 420,
+                "ms": 631,
                 "bodyTile": "tuck-3",
                 "channels": {
                   "chest": 0,
@@ -227490,7 +227490,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 421,
+                "ms": 632,
                 "bodyTile": "tuck-2",
                 "channels": {
                   "chest": -1.4,
@@ -227526,7 +227526,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 518,
+                "ms": 777,
                 "bodyTile": "tuck-2",
                 "channels": {
                   "chest": 0,
@@ -227562,7 +227562,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 519,
+                "ms": 778,
                 "bodyTile": "tuck-1",
                 "channels": {
                   "chest": -1.4,
@@ -227598,7 +227598,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 639,
+                "ms": 959,
                 "bodyTile": "tuck-1",
                 "channels": {
                   "chest": 0,
@@ -227634,7 +227634,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 640,
+                "ms": 960,
                 "easing": "linear",
                 "bodyTile": "seated",
                 "face": "open",
@@ -227729,7 +227729,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 135,
+              "ms": 192,
               "bodyTile": "curl-1",
               "channels": {
                 "chest": -1.705652,
@@ -227756,7 +227756,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 136,
+              "ms": 193,
               "bodyTile": "curl-2",
               "channels": {
                 "chest": 0,
@@ -227783,7 +227783,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 240,
+              "ms": 341,
               "bodyTile": "curl-2",
               "channels": {
                 "chest": -1.705652,
@@ -227810,7 +227810,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 241,
+              "ms": 342,
               "bodyTile": "curl-3",
               "channels": {
                 "chest": 0,
@@ -227837,7 +227837,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 340,
+              "ms": 484,
               "bodyTile": "curl-3",
               "channels": {
                 "chest": -1.705652,
@@ -227864,7 +227864,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 341,
+              "ms": 485,
               "bodyTile": "curl-4",
               "channels": {
                 "chest": 0,
@@ -227891,7 +227891,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 439,
+              "ms": 624,
               "bodyTile": "curl-4",
               "channels": {
                 "chest": -1.705652,
@@ -227918,7 +227918,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 440,
+              "ms": 625,
               "bodyTile": "curl-5",
               "channels": {
                 "chest": 0,
@@ -227942,7 +227942,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 545,
+              "ms": 775,
               "bodyTile": "curl-5",
               "channels": {
                 "chest": -1.4,
@@ -227966,7 +227966,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 546,
+              "ms": 776,
               "bodyTile": "curl-6",
               "channels": {
                 "chest": 0,
@@ -227990,7 +227990,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 645,
+              "ms": 917,
               "bodyTile": "curl-6",
               "channels": {
                 "chest": -1.4,
@@ -228014,7 +228014,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 646,
+              "ms": 918,
               "bodyTile": "curl-7",
               "channels": {
                 "chest": 0,
@@ -228038,7 +228038,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 759,
+              "ms": 1079,
               "bodyTile": "curl-7",
               "channels": {
                 "chest": -1.594316,
@@ -228062,7 +228062,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 760,
+              "ms": 1080,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "sleep-curl",
@@ -228143,7 +228143,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 187,
+                "ms": 253,
                 "bodyTile": "curl-1",
                 "channels": {
                   "chest": -1.705652,
@@ -228170,7 +228170,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 188,
+                "ms": 254,
                 "bodyTile": "curl-2",
                 "channels": {
                   "chest": 0,
@@ -228197,7 +228197,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 332,
+                "ms": 449,
                 "bodyTile": "curl-2",
                 "channels": {
                   "chest": -1.705652,
@@ -228224,7 +228224,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 333,
+                "ms": 450,
                 "bodyTile": "curl-3",
                 "channels": {
                   "chest": 0,
@@ -228251,7 +228251,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 470,
+                "ms": 636,
                 "bodyTile": "curl-3",
                 "channels": {
                   "chest": -1.705652,
@@ -228278,7 +228278,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 471,
+                "ms": 637,
                 "bodyTile": "curl-4",
                 "channels": {
                   "chest": 0,
@@ -228305,7 +228305,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 607,
+                "ms": 821,
                 "bodyTile": "curl-4",
                 "channels": {
                   "chest": -1.705652,
@@ -228332,7 +228332,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 608,
+                "ms": 822,
                 "bodyTile": "curl-5",
                 "channels": {
                   "chest": 0,
@@ -228356,7 +228356,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 753,
+                "ms": 1019,
                 "bodyTile": "curl-5",
                 "channels": {
                   "chest": -1.4,
@@ -228380,7 +228380,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 754,
+                "ms": 1020,
                 "bodyTile": "curl-6",
                 "channels": {
                   "chest": 0,
@@ -228404,7 +228404,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 891,
+                "ms": 1205,
                 "bodyTile": "curl-6",
                 "channels": {
                   "chest": -1.4,
@@ -228428,7 +228428,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 892,
+                "ms": 1206,
                 "bodyTile": "curl-7",
                 "channels": {
                   "chest": 0,
@@ -228452,7 +228452,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1049,
+                "ms": 1419,
                 "bodyTile": "curl-7",
                 "channels": {
                   "chest": -1.594316,
@@ -228476,7 +228476,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1050,
+                "ms": 1420,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "sleep-curl",
@@ -228553,7 +228553,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 88,
+              "ms": 117,
               "bodyTile": "curl-7",
               "channels": {
                 "chest": 0,
@@ -228577,7 +228577,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 89,
+              "ms": 118,
               "bodyTile": "curl-6",
               "channels": {
                 "chest": -1.4,
@@ -228601,7 +228601,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 164,
+              "ms": 217,
               "bodyTile": "curl-6",
               "channels": {
                 "chest": 0,
@@ -228625,7 +228625,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 165,
+              "ms": 218,
               "bodyTile": "curl-5",
               "channels": {
                 "chest": -1.4,
@@ -228649,7 +228649,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 246,
+              "ms": 325,
               "bodyTile": "curl-5",
               "channels": {
                 "chest": 0,
@@ -228673,7 +228673,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 247,
+              "ms": 326,
               "bodyTile": "curl-4",
               "channels": {
                 "chest": -1.705652,
@@ -228700,7 +228700,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 322,
+              "ms": 425,
               "bodyTile": "curl-4",
               "channels": {
                 "chest": 0,
@@ -228727,7 +228727,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 323,
+              "ms": 426,
               "bodyTile": "curl-3",
               "channels": {
                 "chest": -1.705652,
@@ -228754,7 +228754,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 399,
+              "ms": 527,
               "bodyTile": "curl-3",
               "channels": {
                 "chest": 0,
@@ -228781,7 +228781,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 400,
+              "ms": 528,
               "bodyTile": "curl-2",
               "channels": {
                 "chest": -1.705652,
@@ -228808,7 +228808,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 480,
+              "ms": 634,
               "bodyTile": "curl-2",
               "channels": {
                 "chest": 0,
@@ -228835,7 +228835,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 481,
+              "ms": 635,
               "bodyTile": "curl-1",
               "channels": {
                 "chest": -1.705652,
@@ -228862,7 +228862,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 583,
+              "ms": 771,
               "bodyTile": "curl-1",
               "channels": {
                 "chest": 0,
@@ -228889,7 +228889,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 584,
+              "ms": 772,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "tucked",
@@ -228916,7 +228916,7 @@
               }
             },
             {
-              "ms": 585,
+              "ms": 773,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "loaf-rest",
@@ -228943,7 +228943,7 @@
               }
             },
             {
-              "ms": 586,
+              "ms": 774,
               "bodyTile": "tuck-6",
               "channels": {
                 "chest": -1.4,
@@ -228970,7 +228970,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 658,
+              "ms": 869,
               "bodyTile": "tuck-6",
               "channels": {
                 "chest": 0,
@@ -228997,7 +228997,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 659,
+              "ms": 870,
               "bodyTile": "tuck-5",
               "channels": {
                 "chest": -1.4,
@@ -229024,7 +229024,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 735,
+              "ms": 971,
               "bodyTile": "tuck-5",
               "channels": {
                 "chest": 0,
@@ -229051,7 +229051,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 736,
+              "ms": 972,
               "bodyTile": "tuck-4",
               "channels": {
                 "chest": -1.4,
@@ -229080,7 +229080,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 814,
+              "ms": 1075,
               "bodyTile": "tuck-4",
               "channels": {
                 "chest": 0,
@@ -229109,7 +229109,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 815,
+              "ms": 1076,
               "bodyTile": "tuck-3",
               "channels": {
                 "chest": -1.4,
@@ -229145,7 +229145,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 877,
+              "ms": 1158,
               "bodyTile": "tuck-3",
               "channels": {
                 "chest": 0,
@@ -229181,7 +229181,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 878,
+              "ms": 1159,
               "bodyTile": "tuck-2",
               "channels": {
                 "chest": -1.4,
@@ -229217,7 +229217,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 945,
+              "ms": 1248,
               "bodyTile": "tuck-2",
               "channels": {
                 "chest": 0,
@@ -229253,7 +229253,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 946,
+              "ms": 1249,
               "bodyTile": "tuck-1",
               "channels": {
                 "chest": -1.4,
@@ -229289,7 +229289,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 1029,
+              "ms": 1359,
               "bodyTile": "tuck-1",
               "channels": {
                 "chest": 0,
@@ -229325,7 +229325,7 @@
               "discreteEasing": "step-end"
             },
             {
-              "ms": 1030,
+              "ms": 1360,
               "easing": "linear",
               "bodyTile": "seated",
               "face": "open",
@@ -229412,7 +229412,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 119,
+                "ms": 147,
                 "bodyTile": "curl-7",
                 "channels": {
                   "chest": 0,
@@ -229436,7 +229436,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 120,
+                "ms": 148,
                 "bodyTile": "curl-6",
                 "channels": {
                   "chest": -1.4,
@@ -229460,7 +229460,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 222,
+                "ms": 273,
                 "bodyTile": "curl-6",
                 "channels": {
                   "chest": 0,
@@ -229484,7 +229484,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 223,
+                "ms": 274,
                 "bodyTile": "curl-5",
                 "channels": {
                   "chest": -1.4,
@@ -229508,7 +229508,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 333,
+                "ms": 410,
                 "bodyTile": "curl-5",
                 "channels": {
                   "chest": 0,
@@ -229532,7 +229532,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 334,
+                "ms": 411,
                 "bodyTile": "curl-4",
                 "channels": {
                   "chest": -1.705652,
@@ -229559,7 +229559,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 436,
+                "ms": 537,
                 "bodyTile": "curl-4",
                 "channels": {
                   "chest": 0,
@@ -229586,7 +229586,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 437,
+                "ms": 538,
                 "bodyTile": "curl-3",
                 "channels": {
                   "chest": -1.705652,
@@ -229613,7 +229613,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 539,
+                "ms": 665,
                 "bodyTile": "curl-3",
                 "channels": {
                   "chest": 0,
@@ -229640,7 +229640,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 541,
+                "ms": 666,
                 "bodyTile": "curl-2",
                 "channels": {
                   "chest": -1.705652,
@@ -229667,7 +229667,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 649,
+                "ms": 799,
                 "bodyTile": "curl-2",
                 "channels": {
                   "chest": 0,
@@ -229694,7 +229694,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 650,
+                "ms": 800,
                 "bodyTile": "curl-1",
                 "channels": {
                   "chest": -1.705652,
@@ -229721,7 +229721,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 788,
+                "ms": 971,
                 "bodyTile": "curl-1",
                 "channels": {
                   "chest": 0,
@@ -229748,7 +229748,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 789,
+                "ms": 972,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "tucked",
@@ -229775,7 +229775,7 @@
                 }
               },
               {
-                "ms": 790,
+                "ms": 973,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "loaf-rest",
@@ -229802,7 +229802,7 @@
                 }
               },
               {
-                "ms": 791,
+                "ms": 974,
                 "bodyTile": "tuck-6",
                 "channels": {
                   "chest": -1.4,
@@ -229829,7 +229829,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 896,
+                "ms": 1103,
                 "bodyTile": "tuck-6",
                 "channels": {
                   "chest": 0,
@@ -229856,7 +229856,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 897,
+                "ms": 1104,
                 "bodyTile": "tuck-5",
                 "channels": {
                   "chest": -1.4,
@@ -229883,7 +229883,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1006,
+                "ms": 1238,
                 "bodyTile": "tuck-5",
                 "channels": {
                   "chest": 0,
@@ -229910,7 +229910,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1007,
+                "ms": 1239,
                 "bodyTile": "tuck-4",
                 "channels": {
                   "chest": -1.4,
@@ -229939,7 +229939,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1120,
+                "ms": 1379,
                 "bodyTile": "tuck-4",
                 "channels": {
                   "chest": 0,
@@ -229968,7 +229968,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1121,
+                "ms": 1380,
                 "bodyTile": "tuck-3",
                 "channels": {
                   "chest": -1.4,
@@ -230004,7 +230004,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1210,
+                "ms": 1489,
                 "bodyTile": "tuck-3",
                 "channels": {
                   "chest": 0,
@@ -230040,7 +230040,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1211,
+                "ms": 1490,
                 "bodyTile": "tuck-2",
                 "channels": {
                   "chest": -1.4,
@@ -230076,7 +230076,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1308,
+                "ms": 1610,
                 "bodyTile": "tuck-2",
                 "channels": {
                   "chest": 0,
@@ -230112,7 +230112,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1309,
+                "ms": 1611,
                 "bodyTile": "tuck-1",
                 "channels": {
                   "chest": -1.4,
@@ -230148,7 +230148,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1429,
+                "ms": 1759,
                 "bodyTile": "tuck-1",
                 "channels": {
                   "chest": 0,
@@ -230184,7 +230184,7 @@
                 "discreteEasing": "step-end"
               },
               {
-                "ms": 1430,
+                "ms": 1760,
                 "easing": "linear",
                 "bodyTile": "seated",
                 "face": "open",

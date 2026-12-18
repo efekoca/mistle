@@ -1,80 +1,17 @@
 //! Continuous unified puppet solvers for the play family (`Crouch`, `Bat`, `Pounce`,
-//! `Hug`, `Land`, `Startled`) and unified-to-unified `Player` entry/exit blending.
+//! `Hug`, `Land`, `Startled`).
 
 use super::body::{
     BELL, CHEST, COLLAR, FORE_FAR_FORE, FORE_FAR_PAW, FORE_FAR_SHOULDER, FORE_FAR_UPPER,
     FORE_NEAR_FORE, FORE_NEAR_PAW, FORE_NEAR_SHOULDER, FORE_NEAR_UPPER, HAUNCH, HEAD, HIND_FAR_HIP,
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
-    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add,
-    canonical_sit_body, cruise, cruise_e, lerp, lerp2, paw_sole_offset, ramp, rot, smoothstep, sub,
+    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add, blend_body,
+    canonical_sit_body, cruise, cruise_e, lerp, lerp_angle, lerp2, paw_sole_offset, ramp, rot,
+    shift_body, smoothstep, sub,
 };
 use crate::cat::art::{Art, Facing, PARTS, Pose};
 use crate::cat::{Beat, Frame, Stage};
 use std::f32::consts::{PI, TAU};
-
-#[inline]
-fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
-    let diff = (b - a + PI).rem_euclid(TAU) - PI;
-    a + diff * t
-}
-
-#[inline]
-fn blend_body(a: &PuppetBody, b: &PuppetBody, t: f32) -> PuppetBody {
-    let mut world_pivot = [[0.0f32; 2]; PARTS];
-    let mut world_angle = [0.0f32; PARTS];
-    for i in 0..PARTS {
-        world_pivot[i] = lerp2(a.world_pivot[i], b.world_pivot[i], t);
-        world_angle[i] = lerp_angle(a.world_angle[i], b.world_angle[i], t);
-    }
-    PuppetBody {
-        chest_yaw: lerp(a.chest_yaw, b.chest_yaw, t),
-        hips_yaw: lerp(a.hips_yaw, b.hips_yaw, t),
-        tail_yaw: lerp(a.tail_yaw, b.tail_yaw, t),
-        sit: lerp(a.sit, b.sit, t),
-        crouch: lerp(a.crouch, b.crouch, t),
-        bat: lerp(a.bat, b.bat, t),
-        hug: lerp(a.hug, b.hug, t),
-        front: lerp(a.front, b.front, t),
-        carry: lerp(a.carry, b.carry, t),
-        world_pivot,
-        world_angle,
-        snow_back: lerp(a.snow_back, b.snow_back, t),
-        is_transition: true,
-    }
-}
-
-#[inline]
-pub(in crate::cat::art) fn shift_body(body: &mut PuppetBody, dx: f32, dy: f32) {
-    if dx == 0.0 && dy == 0.0 {
-        return;
-    }
-    for p in &mut body.world_pivot {
-        p[0] += dx;
-        p[1] += dy;
-    }
-}
-
-/// Smoothly interpolates two unified-puppet poses during `Player` `entryBlend`/`exitBlend`
-/// with zero tile swaps and zero opacity crossfades.
-pub(in crate::cat::art) fn blend_puppet_pose(src: &Pose, dst: &Pose, t: f32) -> Pose {
-    let t = t.clamp(0.0, 1.0);
-    if t <= 0.0 {
-        return *src;
-    }
-    if t >= 1.0 {
-        return *dst;
-    }
-    let (Some(sb), Some(db)) = (src.puppet.as_ref(), dst.puppet.as_ref()) else {
-        return *dst;
-    };
-    let mut out = *dst;
-    out.puppet = Some(blend_body(sb, db, t));
-    out.yaw = lerp(src.yaw, dst.yaw, t);
-    out.head_yaw = lerp(src.head_yaw, dst.head_yaw, t);
-    out.sit = lerp(src.sit, dst.sit, t);
-    out.expr = src.expr.lerp(dst.expr, t);
-    out
-}
 
 /// Rotates a 3-segment tail chain in place around `TAIL_1` -> `TAIL_2` -> `TAIL_3`
 /// while preserving exact segment lengths.
@@ -165,6 +102,7 @@ fn canonical_crouch_body(facing: Facing, snow: f32) -> PuppetBody {
         hug: 0.0,
         front: 0.0,
         carry: 0.0,
+        curl: 0.0,
         world_pivot: wp,
         world_angle: wa,
         snow_back: snow.clamp(0.0, 1.0),
@@ -232,6 +170,7 @@ fn canonical_bat_body(facing: Facing, snow: f32) -> PuppetBody {
         hug: 0.0,
         front: 0.0,
         carry: 0.0,
+        curl: 0.0,
         world_pivot: wp,
         world_angle: wa,
         snow_back: snow.clamp(0.0, 1.0),
@@ -298,6 +237,7 @@ fn canonical_hug_body(facing: Facing) -> PuppetBody {
         hug: s,
         front: 0.0,
         carry: 0.0,
+        curl: 0.0,
         world_pivot: wp,
         world_angle: wa,
         snow_back: 0.0,

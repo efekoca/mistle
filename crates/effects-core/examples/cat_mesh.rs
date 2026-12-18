@@ -4334,6 +4334,673 @@ fn append_hug_layers(
     }
 }
 
+/// Appends `"curl"` shape-key tracks to the unified body puppet meshes and adds the four
+/// approved lying back layers (`puppet:tuck-back-r/l`, `puppet:sleep-back`, `puppet:sleep-fold`)
+/// plus the two foreground wrapped-tail layers (`puppet:tail-wrap-r/l`) for `Loaf`, `LieDown`,
+/// `Sleep`, and `WakeUp`. Keeps all `curl = 0.0` offsets strictly zero so other clips are unchanged.
+fn append_lying_curl_shape_keys(
+    art: &Value,
+    _left_art: &Value,
+    sheets: &CoatSheets,
+    tile_geom: &BTreeMap<String, TileGeom>,
+    meshes: &mut Vec<Value>,
+) {
+    let box_u = |tile: &str| -> [usize; 4] {
+        let b = art["atlas"]["boxes"][tile].as_array().unwrap();
+        [
+            b[0].as_u64().unwrap() as usize,
+            b[1].as_u64().unwrap() as usize,
+            b[2].as_u64().unwrap() as usize,
+            b[3].as_u64().unwrap() as usize,
+        ]
+    };
+
+    let catmull_slope = |d_prev: f32, d_next: f32, central: f32| -> f32 {
+        if d_prev * d_next <= 0.0 {
+            return 0.0;
+        }
+        let limit = 3.0 * d_prev.abs().min(d_next.abs());
+        central.clamp(-limit, limit)
+    };
+
+    let eval_track = |mesh: &Value, param: &str, value: f32, n: usize| -> Vec<[f32; 2]> {
+        let Some(tracks) = mesh.get("shapeKeys").and_then(Value::as_array) else {
+            return zero_offsets(n);
+        };
+        let Some(track) = tracks.iter().find(|t| t["param"].as_str() == Some(param)) else {
+            return zero_offsets(n);
+        };
+        let keys: Vec<(f32, Vec<[f32; 2]>)> = track["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| {
+                let at = num(&k["at"]);
+                let offs = k["offsets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| [num(&p[0]), num(&p[1])])
+                    .collect();
+                (at, offs)
+            })
+            .collect();
+        if keys.is_empty() {
+            return zero_offsets(n);
+        }
+        if keys.len() == 1 || value <= keys[0].0 {
+            return keys[0].1.clone();
+        }
+        let last = keys.len() - 1;
+        if value >= keys[last].0 {
+            return keys[last].1.clone();
+        }
+        let mut seg = 0;
+        while seg + 1 < last && value > keys[seg + 1].0 {
+            seg += 1;
+        }
+        let h = keys[seg + 1].0 - keys[seg].0;
+        if h <= 1e-6 {
+            return keys[seg].1.clone();
+        }
+        let t = ((value - keys[seg].0) / h).clamp(0.0, 1.0);
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+        let h10 = t3 - 2.0 * t2 + t;
+        let h01 = -2.0 * t3 + 3.0 * t2;
+        let h11 = t3 - t2;
+        (0..n)
+            .map(|vi| {
+                let y0 = keys[seg].1[vi];
+                let y1 = keys[seg + 1].1[vi];
+                let mut out = [0.0f32; 2];
+                for ax in 0..2 {
+                    let d = (y1[ax] - y0[ax]) / h;
+                    let m0 = if seg == 0 {
+                        0.5 * d
+                    } else {
+                        let prev = keys[seg - 1].1[vi][ax];
+                        let d_prev = (y0[ax] - prev) / (keys[seg].0 - keys[seg - 1].0);
+                        catmull_slope(
+                            d_prev,
+                            d,
+                            (y1[ax] - prev) / (keys[seg + 1].0 - keys[seg - 1].0),
+                        )
+                    };
+                    let m1 = if seg + 1 == last {
+                        0.5 * d
+                    } else {
+                        let next = keys[seg + 2].1[vi][ax];
+                        let d_next = (next - y1[ax]) / (keys[seg + 2].0 - keys[seg + 1].0);
+                        catmull_slope(d, d_next, (next - y0[ax]) / (keys[seg + 2].0 - keys[seg].0))
+                    };
+                    out[ax] = h00 * y0[ax] + h10 * h * m0 + h01 * y1[ax] + h11 * h * m1;
+                }
+                out
+            })
+            .collect()
+    };
+
+    // Samples the max alpha >= 128 radius in `bins` angular sectors around `center` (in tile-local pt).
+    let radial_profile =
+        |tile: &str, center: [f32; 2], keep: &dyn Fn(f32, f32) -> bool| -> Vec<f32> {
+            const BINS: usize = 180;
+            let [bx, by, bw, bh] = box_u(tile);
+            let alpha = sheets.tile_alpha(bx, by, bw, bh);
+            let (tw, th) = (bw * SCALE, bh * SCALE);
+            let mut prof = vec![0.0f32; BINS];
+            for py in 0..th {
+                let y = (py as f32 + 0.5) / SCALE as f32;
+                for px in 0..tw {
+                    if alpha[py * tw + px] < 128 {
+                        continue;
+                    }
+                    let x = (px as f32 + 0.5) / SCALE as f32;
+                    if !keep(x, y) {
+                        continue;
+                    }
+                    let dx = x - center[0];
+                    let dy = y - center[1];
+                    let r = dx.hypot(dy);
+                    let ang = dy.atan2(dx) + std::f32::consts::PI;
+                    let bin = ((ang / std::f32::consts::TAU) * BINS as f32).floor() as usize % BINS;
+                    if r > prof[bin] {
+                        prof[bin] = r;
+                    }
+                }
+            }
+            // Fill any empty sector from its nearest occupied neighbors.
+            let raw = prof.clone();
+            for i in 0..BINS {
+                if raw[i] > 0.0 {
+                    continue;
+                }
+                let mut prev = (i + BINS - 1) % BINS;
+                while raw[prev] == 0.0 && prev != i {
+                    prev = (prev + BINS - 1) % BINS;
+                }
+                let mut next = (i + 1) % BINS;
+                while raw[next] == 0.0 && next != i {
+                    next = (next + 1) % BINS;
+                }
+                prof[i] = 0.5 * (raw[prev] + raw[next]);
+            }
+            // Gentle 3-tap smoothing so pixelated staircase steps don't create jagged mesh edges.
+            let filled = prof.clone();
+            for i in 0..BINS {
+                let a = filled[(i + BINS - 1) % BINS];
+                let b = filled[i];
+                let c = filled[(i + 1) % BINS];
+                prof[i] = 0.2 * a + 0.6 * b + 0.2 * c;
+            }
+            prof
+        };
+
+    let sample_radial = |prof: &[f32], theta: f32| -> f32 {
+        let bins = prof.len();
+        let u =
+            ((theta + std::f32::consts::PI) / std::f32::consts::TAU).rem_euclid(1.0) * bins as f32;
+        let i0 = (u.floor() as usize) % bins;
+        let i1 = (i0 + 1) % bins;
+        let f = u - u.floor();
+        prof[i0] * (1.0 - f) + prof[i1] * f
+    };
+
+    // Samples column [y_top, y_bot] along painted alpha >= 128 X span for curved ribbon tiles.
+    let column_profile = |tile: &str| -> (f32, f32, Vec<[f32; 2]>) {
+        const COLS: usize = 128;
+        let [bx, by, bw, bh] = box_u(tile);
+        let alpha = sheets.tile_alpha(bx, by, bw, bh);
+        let (tw, th) = (bw * SCALE, bh * SCALE);
+        let mut x_min = f32::INFINITY;
+        let mut x_max = f32::NEG_INFINITY;
+        for py in 0..th {
+            for px in 0..tw {
+                if alpha[py * tw + px] >= 128 {
+                    let x = (px as f32 + 0.5) / SCALE as f32;
+                    x_min = x_min.min(x);
+                    x_max = x_max.max(x);
+                }
+            }
+        }
+        let mut cols = vec![[f32::INFINITY, f32::NEG_INFINITY]; COLS];
+        let span = (x_max - x_min).max(1e-3);
+        for py in 0..th {
+            let y = (py as f32 + 0.5) / SCALE as f32;
+            for px in 0..tw {
+                if alpha[py * tw + px] < 128 {
+                    continue;
+                }
+                let x = (px as f32 + 0.5) / SCALE as f32;
+                let idx = (((x - x_min) / span) * (COLS - 1) as f32)
+                    .round()
+                    .clamp(0.0, (COLS - 1) as f32) as usize;
+                cols[idx][0] = cols[idx][0].min(y);
+                cols[idx][1] = cols[idx][1].max(y);
+            }
+        }
+        for i in 0..COLS {
+            if cols[i][0].is_finite() {
+                continue;
+            }
+            let left = (0..i).rev().find(|&j| cols[j][0].is_finite());
+            let right = (i + 1..COLS).find(|&j| cols[j][0].is_finite());
+            cols[i] = match (left, right) {
+                (Some(l), Some(r)) => [
+                    0.5 * (cols[l][0] + cols[r][0]),
+                    0.5 * (cols[l][1] + cols[r][1]),
+                ],
+                (Some(l), None) => cols[l],
+                (None, Some(r)) => cols[r],
+                (None, None) => [0.0, 0.0],
+            };
+        }
+        (x_min, x_max, cols)
+    };
+
+    let sample_col = |cols: &[[f32; 2]], u: f32| -> [f32; 2] {
+        let n = cols.len();
+        let f = u.clamp(0.0, 1.0) * (n - 1) as f32;
+        let i0 = (f.floor() as usize).min(n - 1);
+        let i1 = (i0 + 1).min(n - 1);
+        let t = f - i0 as f32;
+        [
+            cols[i0][0] * (1.0 - t) + cols[i1][0] * t,
+            cols[i0][1] * (1.0 - t) + cols[i1][1] * t,
+        ]
+    };
+
+    let mesh_verts = |mesh: &Value| -> Vec<[f32; 2]> {
+        mesh["vertices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| [num(&p[0]), num(&p[1])])
+            .collect()
+    };
+
+    let attach_curl = |mesh: &mut Value, keys: Vec<(f32, Vec<[f32; 2]>)>| {
+        let track = shape_track("curl", keys);
+        let obj = mesh.as_object_mut().unwrap();
+        let entry = obj
+            .entry("shapeKeys")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        entry.as_array_mut().unwrap().push(track);
+    };
+
+    // Subtract existing yaw(yaw_at) + sit(sit_at) offsets so rest + yaw + sit + curl == desired.
+    let delta_from_base = |verts: &[[f32; 2]],
+                           yaw_off: &[[f32; 2]],
+                           sit_off: &[[f32; 2]],
+                           desired: &[[f32; 2]]|
+     -> Vec<[f32; 2]> {
+        (0..verts.len())
+            .map(|i| {
+                round2_pt([
+                    desired[i][0] - (verts[i][0] + yaw_off[i][0] + sit_off[i][0]),
+                    desired[i][1] - (verts[i][1] + yaw_off[i][1] + sit_off[i][1]),
+                ])
+            })
+            .collect()
+    };
+
+    let all_pixels = |_: f32, _: f32| true;
+
+    // Axis-aligned horizontal unfold from a vertical seam `x = anchor[0]` hidden behind the
+    // head and white bib. When `s_x == 0`, every vertex lies on `x == anchor[0]` so every
+    // triangle has exact IEEE-754 zero area even after 0.01-pt JSON rounding (zero stray pixels
+    // at rest), and `s_x * s_y >= 0` guarantees zero inverted triangles. Keeping `s_y` tall
+    // avoids horizontal crease/fin artifacts while the flank rolls out from behind the shoulder.
+    let front_unfold = |verts: &[[f32; 2]],
+                        anchor: [f32; 2],
+                        s_x: f32,
+                        s_y: f32,
+                        shift: [f32; 2]|
+     -> Vec<[f32; 2]> {
+        if s_x <= 0.0 {
+            let cx = anchor[0] + shift[0];
+            return key_offsets(verts, |[_, vy]| {
+                [cx, anchor[1] + shift[1] + (vy - anchor[1]) * s_y]
+            });
+        }
+        key_offsets(verts, |[vx, vy]| {
+            [
+                anchor[0] + shift[0] + (vx - anchor[0]) * s_x,
+                anchor[1] + shift[1] + (vy - anchor[1]) * s_y,
+            ]
+        })
+    };
+
+    // Bib (`cat-sit-chest` 18x18 -> symmetric rounded `cat-tuck-bib` 22x16):
+    let bib_src = radial_profile("cat-sit-chest", [9.0, 9.0], &all_pixels);
+    let bib_dst = radial_profile("cat-tuck-bib", [11.0, 8.0], &all_pixels);
+
+    // 1. Append `"curl"` tracks to existing unified body puppet meshes.
+    // Standing/seated `hips-r/l` stay untouched here and fold inward toward `CHEST` in `body.rs`
+    // while the approved tabby back layers unfold from the spine edge.
+    for mesh in meshes.iter_mut() {
+        let Some(id) = mesh.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        if !id.starts_with("puppet:") {
+            continue;
+        }
+        let verts = mesh_verts(mesh);
+        let n = verts.len();
+        let tile = mesh["tile"].as_str().unwrap().to_owned();
+        let [_, _, bw, bh] = box_u(&tile);
+        let (w, h) = (bw as f32, bh as f32);
+        let (cx, cy) = (w * 0.5, h * 0.5);
+
+        match id.as_str() {
+            "puppet:bib" => {
+                // At yaw = ±45 deg, bib yaw track is zero; warp cat-sit-chest onto rounded cat-tuck-bib.
+                let zero = zero_offsets(n);
+                let loaf_des: Vec<[f32; 2]> = verts
+                    .iter()
+                    .map(|&[vx, vy]| {
+                        let dx = vx - 9.0;
+                        let dy = vy - 9.0;
+                        let theta = dy.atan2(dx);
+                        let r_norm = dx.hypot(dy) / sample_radial(&bib_src, theta).max(0.5);
+                        let r_dst = r_norm * sample_radial(&bib_dst, theta);
+                        [cx + r_dst * theta.cos() * 0.94, cy + r_dst * theta.sin()]
+                    })
+                    .collect();
+                let off_loaf = delta_from_base(&verts, &zero, &zero, &loaf_des);
+                let sleep_des = vec![[cx, cy - 3.0]; n];
+                let off_sleep = delta_from_base(&verts, &zero, &zero, &sleep_des);
+                attach_curl(
+                    mesh,
+                    vec![
+                        (0.0, zero_offsets(n)),
+                        (1.0, off_loaf.clone()),
+                        (1.08, off_loaf),
+                        (2.0, off_sleep.clone()),
+                        (2.15, off_sleep),
+                    ],
+                );
+            }
+            "puppet:fore-near-upper"
+            | "puppet:fore-near-fore"
+            | "puppet:fore-far-upper"
+            | "puppet:fore-far-fore" => {
+                // Stay fully visible while walking paws forward (curl <= 0.40), then fold cleanly
+                // underneath the white bib as the chest settles onto the floor (curl = 1.0..2.15).
+                let part = mesh["part"].as_str().unwrap();
+                let (orig_r, piv_r) = part_origin_pivot(art, part);
+                let p_local = [cx, piv_r[1] - orig_r[1]];
+                let sit1 = eval_track(mesh, "sit", 1.0, n);
+                let zero = zero_offsets(n);
+                let hide = vec![p_local; n];
+                let off_hide = delta_from_base(&verts, &zero, &sit1, &hide);
+                attach_curl(
+                    mesh,
+                    vec![
+                        (0.0, zero_offsets(n)),
+                        (0.40, zero_offsets(n)),
+                        (1.0, off_hide.clone()),
+                        (2.0, off_hide.clone()),
+                        (2.15, off_hide),
+                    ],
+                );
+            }
+            "puppet:hind-near-shin" | "puppet:hind-near-paw" => {
+                let part = mesh["part"].as_str().unwrap();
+                let (orig_r, piv_r) = part_origin_pivot(art, part);
+                let p_local = [cx, piv_r[1] - orig_r[1]];
+                let sit1 = eval_track(mesh, "sit", 1.0, n);
+                let zero = zero_offsets(n);
+                let hide = vec![p_local; n];
+                let off_hide = delta_from_base(&verts, &zero, &sit1, &hide);
+                attach_curl(
+                    mesh,
+                    vec![
+                        (0.0, zero_offsets(n)),
+                        (0.25, zero_offsets(n)),
+                        (0.80, off_hide.clone()),
+                        (1.0, off_hide.clone()),
+                        (2.0, off_hide.clone()),
+                        (2.15, off_hide),
+                    ],
+                );
+            }
+            _ => {}
+        }
+    }
+
+    // 2. Append approved tabby back & sleep-fold layers (painted before `fore-far-shoulder` so
+    // `fore-far-paw` naturally sits in front of the back, matching `loaf-rest` and `sleep-curl`).
+    // All four stay strictly zero-area at `curl == 0.0`, leaving non-lying clips bit-for-bit untouched.
+    let push_hips_layer =
+        |meshes: &mut Vec<Value>, id: &str, tile: &str, curl_keys: Vec<(f32, Vec<[f32; 2]>)>| {
+            let (verts, tris, _) = &tile_geom[tile];
+            let n = verts.len();
+            let mut entry = Map::new();
+            entry.insert("id".into(), json!(id));
+            entry.insert("tile".into(), json!(tile));
+            entry.insert("part".into(), json!("hips"));
+            entry.insert("vertices".into(), json!(verts));
+            entry.insert("triangles".into(), json!(tris));
+            entry.insert("weights".into(), json!(vec![vec![("hips", 1.0)]; n]));
+            entry.insert(
+                "shapeKeys".into(),
+                Value::Array(vec![shape_track("curl", curl_keys)]),
+            );
+            meshes.push(Value::Object(entry));
+        };
+
+    // `puppet:tuck-back-r` (`cat-tuck-back`, 42x30): rolls leftward out from a vertical seam
+    // hidden inside the Right seated torso/bib (`x = 26`, `y = 18`) into exact rest `cat-tuck-back`
+    // at `curl = 1.0`, gently swells at `1.08` (`SitSigh`), then tucks behind the head as
+    // `puppet:sleep-back` rolls over it (`curl = 1.78..2.0`).
+    {
+        let tile = "cat-tuck-back";
+        let (verts, _, _) = &tile_geom[tile];
+        let n = verts.len();
+        let seam = [26.0f32, 18.0f32];
+        let collapsed = front_unfold(verts, seam, 0.0, 0.48, [0.0, 0.0]);
+        let sigh = key_offsets(verts, |[vx, vy]| {
+            let top_w = (1.0 - vy / 28.0).clamp(0.0, 1.0).powf(1.5);
+            [vx, vy - 0.45 * top_w]
+        });
+        let hide_seam = [32.0f32, 19.0f32];
+        let hidden = front_unfold(verts, hide_seam, 0.0, 0.50, [0.0, 0.0]);
+        let curl_keys = vec![
+            (0.0, collapsed.clone()),
+            (0.04, collapsed),
+            (0.28, front_unfold(verts, seam, 0.44, 0.72, [0.0, 0.9])),
+            (0.56, front_unfold(verts, seam, 0.78, 0.89, [0.0, 0.3])),
+            (0.82, front_unfold(verts, seam, 0.94, 0.97, [0.0, 0.0])),
+            (1.0, zero_offsets(n)),
+            (1.08, sigh),
+            // Stay full behind unfolding `puppet:sleep-back` until `sleep-back` covers both the
+            // dorsal snow crest and floor contact, then tuck back behind the head/bib.
+            (1.78, zero_offsets(n)),
+            (1.90, front_unfold(verts, hide_seam, 0.48, 0.75, [0.0, 0.0])),
+            (1.98, hidden.clone()),
+            (2.0, hidden.clone()),
+            (2.15, hidden),
+        ];
+        push_hips_layer(meshes, "puppet:tuck-back-r", tile, curl_keys);
+    }
+
+    // `puppet:tuck-back-l` (`cat-left-tuck-back`, 31x30): mirror front-seam unfold for Left Loaf.
+    {
+        let tile = "cat-left-tuck-back";
+        let (verts, _, _) = &tile_geom[tile];
+        let n = verts.len();
+        let seam = [9.0f32, 18.0f32];
+        let collapsed = front_unfold(verts, seam, 0.0, 0.48, [0.0, 0.0]);
+        let sigh = key_offsets(verts, |[vx, vy]| {
+            let top_w = (1.0 - vy / 28.0).clamp(0.0, 1.0).powf(1.5);
+            [vx, vy - 0.45 * top_w]
+        });
+        let curl_keys = vec![
+            (0.0, collapsed.clone()),
+            (0.04, collapsed),
+            (0.28, front_unfold(verts, seam, 0.44, 0.72, [0.0, 0.9])),
+            (0.56, front_unfold(verts, seam, 0.78, 0.89, [0.0, 0.3])),
+            (0.82, front_unfold(verts, seam, 0.94, 0.97, [0.0, 0.0])),
+            (1.0, zero_offsets(n)),
+            (1.08, sigh.clone()),
+            (2.0, sigh.clone()),
+            (2.15, sigh),
+        ];
+        push_hips_layer(meshes, "puppet:tuck-back-l", tile, curl_keys);
+    }
+
+    // `puppet:sleep-back` (`cat-sleep-back`, 49x30): strictly collapsed behind the head/bib
+    // (`x = 39`) up to `curl = 1.08`, then rolls leftward at near-full height so its dark lower
+    // edge stays hidden behind `puppet:tail-wrap-r` and its tabby stripes glide cleanly across
+    // the back to exact rest `cat-sleep-back` at `2.0`, with `SleepSigh` inhale arch at `2.15`.
+    {
+        let tile = "cat-sleep-back";
+        let (verts, _, _) = &tile_geom[tile];
+        let n = verts.len();
+        let seam = [39.0f32, 18.0f32];
+        let collapsed = front_unfold(verts, seam, 0.0, 0.78, [0.0, 0.0]);
+        let inhale = key_offsets(verts, |[vx, vy]| {
+            let wy = -31.33 + vy;
+            let top_w = (1.0 - (wy - (-30.5)) / 28.5).clamp(0.0, 1.0).powf(1.5);
+            [vx, vy - 0.90 * top_w]
+        });
+        let curl_keys = vec![
+            (0.0, collapsed.clone()),
+            (0.50, collapsed.clone()),
+            (1.08, collapsed),
+            (1.30, front_unfold(verts, seam, 0.42, 0.90, [0.0, 0.35])),
+            (1.55, front_unfold(verts, seam, 0.74, 0.96, [0.0, 0.12])),
+            (1.78, front_unfold(verts, seam, 0.94, 0.99, [0.0, 0.0])),
+            (2.0, zero_offsets(n)),
+            (2.15, inhale),
+        ];
+        push_hips_layer(meshes, "puppet:sleep-back", tile, curl_keys);
+    }
+
+    // `puppet:sleep-fold` (`cat-sleep-fold`, 22x12): tucked under-belly fold behind sleeping head/paws.
+    {
+        let tile = "cat-sleep-fold";
+        let (verts, _, _) = &tile_geom[tile];
+        let n = verts.len();
+        let seam = [12.0f32, 6.0f32];
+        let collapsed = front_unfold(verts, seam, 0.0, 0.60, [0.0, 0.0]);
+        let curl_keys = vec![
+            (0.0, collapsed.clone()),
+            (0.50, collapsed.clone()),
+            (1.08, collapsed.clone()),
+            (1.18, collapsed),
+            (1.48, front_unfold(verts, seam, 0.55, 0.85, [0.0, 0.0])),
+            (1.78, front_unfold(verts, seam, 0.88, 0.96, [0.0, 0.0])),
+            (2.0, zero_offsets(n)),
+            (2.15, zero_offsets(n)),
+        ];
+        push_hips_layer(meshes, "puppet:sleep-fold", tile, curl_keys);
+    }
+
+    // 3. Append foreground wrapped-tail layers (painted after head, before snow-back).
+    // Both stay strictly collapsed for `curl <= 0.42`, opening right as the seated tail finishes
+    // tucking behind the rump (`curl <= 0.44`) so only one continuous tail reads on screen.
+    let (sleep_x0, sleep_x1, sleep_cols) = column_profile("cat-sleep-tail");
+    let (tuck_r_x0, tuck_r_x1, tuck_r_cols) = column_profile("cat-tuck-tail");
+    let (tuck_l_x0, tuck_l_x1, tuck_l_cols) = column_profile("cat-left-tuck-tail");
+
+    // `puppet:tail-wrap-r` uses `cat-sleep-tail` (44x22, root pivot [1.0, 5.0]):
+    // - curl <= 0.42: strictly collapsed at root [1.0, 5.0]
+    // - curl = 0.50..1.0: unrolls along exact `cat-tuck-tail` curve (root aligned [2,4] -> [1,5])
+    // - curl = 2.0 / 2.15: exact rest `cat-sleep-tail` (zero offsets)
+    {
+        let tile = "cat-sleep-tail";
+        let (verts, tris, _) = &tile_geom[tile];
+        let n = verts.len();
+        let root = [1.0f32, 5.0f32];
+        let map_tuck_r = |unroll: f32, thick: f32| -> Vec<[f32; 2]> {
+            let s_span = (sleep_x1 - sleep_x0).max(1e-3);
+            let d_span = (tuck_r_x1 - tuck_r_x0).max(1e-3);
+            // Align the two brown tabby stripes and white-tip boundary of `cat-sleep-tail`
+            // (`u = 0.265, 0.568, 0.845`) onto `cat-tuck-tail` (`u = 0.235, 0.560, 0.805`).
+            let align_u = |u: f32| -> f32 {
+                const K: [(f32, f32); 5] = [
+                    (0.0, 0.0),
+                    (0.265, 0.235),
+                    (0.568, 0.560),
+                    (0.845, 0.805),
+                    (1.0, 1.0),
+                ];
+                if u <= 0.0 {
+                    return u * (K[1].1 / K[1].0);
+                }
+                if u >= 1.0 {
+                    return 1.0 + (u - 1.0) * ((1.0 - K[3].1) / (1.0 - K[3].0));
+                }
+                for w in K.windows(2) {
+                    if u <= w[1].0 {
+                        let t = (u - w[0].0) / (w[1].0 - w[0].0);
+                        return w[0].1 + (w[1].1 - w[0].1) * t;
+                    }
+                }
+                u
+            };
+            key_offsets(verts, |[vx, vy]| {
+                let u = ((vx - sleep_x0) / s_span).clamp(-0.04, 1.04);
+                let [yt_s, yb_s] = sample_col(&sleep_cols, u);
+                let mid_s = 0.5 * (yt_s + yb_s);
+                let half_s = ((yb_s - yt_s) * 0.5).max(0.5);
+                let v_norm = ((vy - mid_s) / half_s).clamp(-1.35, 1.35);
+
+                let u_t = (align_u(u) * unroll).clamp(-0.04, 1.04);
+                let [yt_d, yb_d] = sample_col(&tuck_r_cols, u_t);
+                let mid_d = 0.5 * (yt_d + yb_d);
+                let half_d = ((yb_d - yt_d) * 0.5).max(0.35) * thick;
+                // Align `cat-tuck-tail` root [2, 4] onto `cat-sleep-tail` root [1, 5]: delta (-1, +1).
+                let tx = tuck_r_x0 + u_t * d_span - 1.0;
+                let ty = mid_d + v_norm * half_d + 1.0;
+                [tx, ty]
+            })
+        };
+        let collapsed = key_offsets(verts, |_| root);
+        let full_tuck = map_tuck_r(1.0, 1.0);
+        let curl_keys = vec![
+            (0.0, collapsed.clone()),
+            (0.22, collapsed.clone()),
+            (0.45, collapsed),
+            (0.55, map_tuck_r(0.16, 0.40)),
+            (0.67, map_tuck_r(0.40, 0.68)),
+            (0.78, map_tuck_r(0.64, 0.86)),
+            (0.89, map_tuck_r(0.84, 0.95)),
+            (1.0, full_tuck.clone()),
+            (1.08, full_tuck),
+            (2.0, zero_offsets(n)),
+            (2.15, zero_offsets(n)),
+        ];
+        let mut entry = Map::new();
+        entry.insert("id".into(), json!("puppet:tail-wrap-r"));
+        entry.insert("tile".into(), json!(tile));
+        entry.insert("part".into(), json!("tail-1"));
+        entry.insert("vertices".into(), json!(verts));
+        entry.insert("triangles".into(), json!(tris));
+        entry.insert("weights".into(), json!(vec![vec![("tail-1", 1.0)]; n]));
+        entry.insert(
+            "shapeKeys".into(),
+            Value::Array(vec![shape_track("curl", curl_keys)]),
+        );
+        meshes.push(Value::Object(entry));
+    }
+
+    // `puppet:tail-wrap-l` uses `cat-left-tuck-tail` (31x18, root pivot [29.0, 4.0]):
+    // - curl <= 0.42: strictly collapsed at root [29.0, 4.0]
+    // - curl = 0.52..0.88: unrolls right-to-left along `cat-left-tuck-tail`
+    // - curl = 1.0 / 2.0: exact rest `cat-left-tuck-tail` (zero offsets)
+    {
+        let tile = "cat-left-tuck-tail";
+        let (verts, tris, _) = &tile_geom[tile];
+        let n = verts.len();
+        let root = [29.0f32, 4.0f32];
+        let map_tuck_l = |unroll: f32, thick: f32| -> Vec<[f32; 2]> {
+            let span = (tuck_l_x1 - tuck_l_x0).max(1e-3);
+            key_offsets(verts, |[vx, vy]| {
+                let u = ((vx - tuck_l_x0) / span).clamp(-0.04, 1.04);
+                let [yt_s, yb_s] = sample_col(&tuck_l_cols, u);
+                let mid_s = 0.5 * (yt_s + yb_s);
+                let half_s = ((yb_s - yt_s) * 0.5).max(0.5);
+                let v_norm = ((vy - mid_s) / half_s).clamp(-1.35, 1.35);
+
+                // Unroll from right root (u = 1) leftward toward white tip (u = 0).
+                let u_t = (1.0 - (1.0 - u) * unroll).clamp(-0.04, 1.04);
+                let [yt_d, yb_d] = sample_col(&tuck_l_cols, u_t);
+                let mid_d = 0.5 * (yt_d + yb_d);
+                let half_d = ((yb_d - yt_d) * 0.5).max(0.35) * thick;
+                [tuck_l_x0 + u_t * span, mid_d + v_norm * half_d]
+            })
+        };
+        let collapsed = key_offsets(verts, |_| root);
+        let curl_keys = vec![
+            (0.0, collapsed.clone()),
+            (0.22, collapsed.clone()),
+            (0.45, collapsed),
+            (0.55, map_tuck_l(0.16, 0.40)),
+            (0.67, map_tuck_l(0.40, 0.68)),
+            (0.78, map_tuck_l(0.64, 0.86)),
+            (0.89, map_tuck_l(0.84, 0.95)),
+            (1.0, zero_offsets(n)),
+            (2.0, zero_offsets(n)),
+        ];
+        let mut entry = Map::new();
+        entry.insert("id".into(), json!("puppet:tail-wrap-l"));
+        entry.insert("tile".into(), json!(tile));
+        entry.insert("part".into(), json!("tail-1"));
+        entry.insert("vertices".into(), json!(verts));
+        entry.insert("triangles".into(), json!(tris));
+        entry.insert("weights".into(), json!(vec![vec![("tail-1", 1.0)]; n]));
+        entry.insert(
+            "shapeKeys".into(),
+            Value::Array(vec![shape_track("curl", curl_keys)]),
+        );
+        meshes.push(Value::Object(entry));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut out_path = PathBuf::from("assets/art/cat-puppet.json");
@@ -4475,6 +5142,7 @@ fn main() {
         append_play_shape_keys(&art, &left_art, &sheets, &mut meshes);
         append_seated_held_shape_keys(&art, &left_art, &tile_geom, &mut meshes);
         append_hug_layers(&art, &left_art, &tile_geom, &mut meshes);
+        append_lying_curl_shape_keys(&art, &left_art, &sheets, &tile_geom, &mut meshes);
     }
 
     println!(

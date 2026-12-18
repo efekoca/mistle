@@ -419,6 +419,27 @@ impl Art {
             let dur = super::CatTiming::default().clip(State::SitToStand).duration
                 [frame.reduced as usize] as f32;
             puppet::body::solve_sit_to_stand(self, frame, pose, dur, snow_back)
+        } else if frame.state == State::Loaf {
+            let clip = *super::CatTiming::default().clip(State::Loaf);
+            let mode = frame.reduced as usize;
+            puppet::lying::solve_loaf(
+                self,
+                frame,
+                pose,
+                clip.duration[mode] as f32,
+                clip.exit[mode] as f32,
+                snow_back,
+            )
+        } else if frame.state == State::LieDown {
+            let dur = super::CatTiming::default().clip(State::LieDown).duration
+                [frame.reduced as usize] as f32;
+            puppet::lying::solve_lie_down(self, frame, pose, dur, snow_back)
+        } else if frame.state == State::Sleep {
+            puppet::lying::solve_sleep(frame, pose, snow_back)
+        } else if frame.state == State::WakeUp {
+            let dur = super::CatTiming::default().clip(State::WakeUp).duration
+                [frame.reduced as usize] as f32;
+            puppet::lying::solve_wake_up(self, frame, pose, dur, snow_back)
         } else {
             match frame.state {
                 State::Crouch => puppet::play::solve_crouch(frame, pose, snow_back),
@@ -500,7 +521,7 @@ impl Player {
                 let recoil_dx = held.channels.root[0];
                 held.channels.root[0] = 0.;
                 if let Some(ref mut body) = held_pose.puppet {
-                    puppet::play::shift_body(body, -recoil_dx, 0.0);
+                    puppet::body::shift_body(body, -recoil_dx, 0.0);
                 }
             }
             if state != frame.state || stage != frame.stage || facing != frame.facing {
@@ -584,7 +605,7 @@ impl Player {
                         1.,
                     );
                     let t = ease.sample(frame.local_ms as f32 / duration);
-                    let mut blended = puppet::play::blend_puppet_pose(&held_pose, &end_pose, t);
+                    let mut blended = puppet::body::blend_puppet_pose(&held_pose, &end_pose, t);
                     blended.expr = expr;
                     self.previous = Some((frame.state, frame.stage, frame.facing, local, blended));
                     return Some(blended);
@@ -627,12 +648,15 @@ fn poses_match_puppet(a: &Pose, b: &Pose) -> bool {
         return false;
     };
     (pa.chest_yaw - pb.chest_yaw).abs() < 1e-2
+        && (pa.hips_yaw - pb.hips_yaw).abs() < 1e-2
+        && (pa.tail_yaw - pb.tail_yaw).abs() < 1e-2
         && (pa.sit - pb.sit).abs() < 1e-3
         && (pa.crouch - pb.crouch).abs() < 1e-3
         && (pa.bat - pb.bat).abs() < 1e-3
         && (pa.hug - pb.hug).abs() < 1e-3
         && (pa.front - pb.front).abs() < 1e-3
         && (pa.carry - pb.carry).abs() < 1e-3
+        && (pa.curl - pb.curl).abs() < 1e-3
         && pa
             .world_pivot
             .iter()

@@ -2,6 +2,7 @@
 
 pub(crate) mod body;
 pub(crate) mod held;
+pub(crate) mod lying;
 pub(crate) mod play;
 pub(crate) mod seated;
 

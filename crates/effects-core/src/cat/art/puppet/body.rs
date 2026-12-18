@@ -109,6 +109,12 @@ enum RestSide {
     Left,
     Bilateral,
     Bib,
+    TuckBackR,
+    TuckBackL,
+    SleepBack,
+    SleepFold,
+    TailWrapR,
+    TailWrapL,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -269,6 +275,34 @@ const BODY_LAYERS_BEFORE_HEAD: &[BodyLayer] = &[
         mesh_id: "puppet:hips-l",
         joint: HIPS,
         side: RestSide::Left,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tuck-back-r",
+        joint: HIPS,
+        side: RestSide::TuckBackR,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tuck-back-l",
+        joint: HIPS,
+        side: RestSide::TuckBackL,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:sleep-back",
+        joint: HIPS,
+        side: RestSide::SleepBack,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:sleep-fold",
+        joint: HIPS,
+        side: RestSide::SleepFold,
         yaw_region: YawRegion::Hips,
         is_snow: false,
     },
@@ -549,6 +583,20 @@ const BODY_LAYERS_AFTER_HEAD: &[BodyLayer] = &[
         is_snow: false,
     },
     BodyLayer {
+        mesh_id: "puppet:tail-wrap-r",
+        joint: TAIL_1,
+        side: RestSide::TailWrapR,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tail-wrap-l",
+        joint: TAIL_1,
+        side: RestSide::TailWrapL,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
         mesh_id: "puppet:snow-back",
         joint: SNOW_BACK,
         side: RestSide::Bilateral,
@@ -596,6 +644,7 @@ pub(crate) struct PuppetBody {
     pub hug: f32,
     pub front: f32,
     pub carry: f32,
+    pub curl: f32,
     /// Anchor-relative world position of each joint's pivot (or shared center for torso parts).
     pub world_pivot: [[f32; 2]; PARTS],
     /// World rotation angle in radians for each joint.
@@ -670,6 +719,7 @@ impl PuppetBody {
             hug: 0.0,
             front: 0.0,
             carry: 0.0,
+            curl: 0.0,
             world_pivot,
             world_angle,
             snow_back: pose.part("snow-back").map_or(0.0, |p| p.opacity),
@@ -837,9 +887,16 @@ impl PuppetBody {
 
         // Bib rest space: cat-sit-chest (18x18) centered on rig_r's chest physical center.
         let chest_center_r = rest_pivot_for(rig_r, CHEST, paint_r);
-        let bib_mesh = find_mesh("puppet:bib");
-        let [_, _, bw, bh] = TILES[bib_mesh.tile];
-        let bib_origin = [chest_center_r[0] - bw * 0.5, chest_center_r[1] - bh * 0.5];
+        let rp_r_hips = rest_pivot_for(rig_r, HIPS, paint_r);
+        let rp_l_hips = rest_pivot_for(rig_l, HIPS, paint_l);
+        let tuck_back_r_origin = [rp_r_hips[0] - 20.0, rp_r_hips[1] - 14.5];
+        let tuck_back_l_origin = [rp_l_hips[0] - 14.0, rp_l_hips[1] - 14.5];
+        let sleep_back_origin = [rp_r_hips[0] - 24.5, rp_r_hips[1] - 15.33];
+        let sleep_fold_origin = [rp_r_hips[0] + 5.5, rp_r_hips[1] + 3.67];
+        let rp_r_tail1 = rest_pivot_for(rig_r, TAIL_1, paint_r);
+        let rp_l_tail1 = rest_pivot_for(rig_l, TAIL_1, paint_l);
+        let tail_wrap_r_origin = [rp_r_tail1[0] - 1.0, rp_r_tail1[1] - 5.0];
+        let tail_wrap_l_origin = [rp_l_tail1[0] - 29.0, rp_l_tail1[1] - 4.0];
 
         let emit_layer = |layer: &BodyLayer, mesh: &Mesh, out: &mut MeshBuffer| {
             let opacity = if layer.is_snow { state.snow_back } else { 1.0 };
@@ -880,26 +937,111 @@ impl PuppetBody {
                 RestSide::Right => value.max(0.0) * (yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Left => value.min(0.0) * (-yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Bilateral | RestSide::Bib => value,
+                RestSide::TuckBackR
+                | RestSide::TuckBackL
+                | RestSide::SleepBack
+                | RestSide::SleepFold
+                | RestSide::TailWrapR
+                | RestSide::TailWrapL => 0.0,
             };
-            let (sit, front, carry, crouch, bat, hug) = if layer.is_hug_layer() {
+            let tail_wrap_curl = |signed_yaw: f32| -> f32 {
+                let active = (state.curl - 0.45).max(0.0);
+                if active <= 0.0 || signed_yaw <= 0.0 {
+                    return 0.0;
+                }
+                let g = (signed_yaw / 45.0).clamp(0.0, 1.0);
+                0.45 + active * g * g
+            };
+            let (sit, front, carry, crouch, bat, hug, curl) = if layer.is_hug_layer() {
                 let h = match layer.side {
                     RestSide::Right => hug_region.max(0.0),
                     RestSide::Left => hug_region.min(0.0),
                     RestSide::Bilateral | RestSide::Bib => hug_region,
+                    _ => 0.0,
                 };
                 // Hug layers rest collapsed to zero area; skip them until the roll opens them.
                 if h == 0.0 {
                     return;
                 }
-                (0.0, 0.0, 0.0, 0.0, 0.0, h)
+                (0.0, 0.0, 0.0, 0.0, 0.0, h, 0.0)
+            } else if matches!(
+                layer.side,
+                RestSide::TuckBackR
+                    | RestSide::TuckBackL
+                    | RestSide::SleepBack
+                    | RestSide::SleepFold
+                    | RestSide::TailWrapR
+                    | RestSide::TailWrapL
+            ) {
+                // Lying layers rest collapsed to exact zero area; skip them while closed.
+                if state.curl <= 0.0 {
+                    return;
+                }
+                let (sit, curl) = match layer.side {
+                    RestSide::TuckBackR => {
+                        if state.curl >= 1.98 || yaw <= -30.0 {
+                            return;
+                        }
+                        (0.0, state.curl)
+                    }
+                    RestSide::TuckBackL => {
+                        if yaw >= 30.0 {
+                            return;
+                        }
+                        (0.0, state.curl.min(1.08))
+                    }
+                    RestSide::SleepBack => {
+                        if state.curl <= 1.08 || yaw <= -14.0 {
+                            return;
+                        }
+                        (0.0, state.curl)
+                    }
+                    RestSide::SleepFold => {
+                        if state.curl <= 1.18 || yaw <= -14.0 {
+                            return;
+                        }
+                        (0.0, state.curl)
+                    }
+                    RestSide::TailWrapR => {
+                        let c = tail_wrap_curl(yaw);
+                        if c <= 0.45 {
+                            return;
+                        }
+                        (state.sit * (yaw / 30.0).clamp(0.0, 1.0), c)
+                    }
+                    RestSide::TailWrapL => {
+                        let c = tail_wrap_curl(-yaw);
+                        if c <= 0.45 {
+                            return;
+                        }
+                        (state.sit * (-yaw / 30.0).clamp(0.0, 1.0), c)
+                    }
+                    _ => unreachable!(),
+                };
+                (sit, 0.0, 0.0, 0.0, 0.0, 0.0, curl)
             } else {
                 let rem = 1.0 - hug_region.abs();
                 let sit_eff = state.sit.min(rem);
                 let crouch_eff = state.crouch.clamp(-rem, rem);
-                let sit = match layer.side {
-                    RestSide::Right => sit_eff * flank_sit_scale * (yaw / 30.0).clamp(0.0, 1.0),
-                    RestSide::Left => sit_eff * flank_sit_scale * (-yaw / 30.0).clamp(0.0, 1.0),
-                    RestSide::Bilateral | RestSide::Bib => sit_eff,
+                let (sit, curl) = match layer.side {
+                    RestSide::Right => (
+                        sit_eff * flank_sit_scale * (yaw / 30.0).clamp(0.0, 1.0),
+                        if state.curl > 0.0 {
+                            state.curl * (yaw / 45.0).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        },
+                    ),
+                    RestSide::Left => (
+                        sit_eff * flank_sit_scale * (-yaw / 30.0).clamp(0.0, 1.0),
+                        if state.curl > 0.0 {
+                            state.curl * (-yaw / 45.0).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        },
+                    ),
+                    RestSide::Bilateral | RestSide::Bib => (sit_eff, state.curl),
+                    _ => unreachable!(),
                 };
                 let front_span = if layer.yaw_region == YawRegion::Hips {
                     18.0
@@ -910,6 +1052,7 @@ impl PuppetBody {
                     RestSide::Right => state.front * (1.0 + yaw / front_span).clamp(0.0, 1.0),
                     RestSide::Left => state.front * (1.0 - yaw / front_span).clamp(0.0, 1.0),
                     RestSide::Bilateral | RestSide::Bib => state.front,
+                    _ => 0.0,
                 };
                 let carry = match (layer.side, layer.yaw_region) {
                     (RestSide::Right, YawRegion::Chest) => {
@@ -926,6 +1069,7 @@ impl PuppetBody {
                     }
                     (RestSide::Left, YawRegion::Hips | YawRegion::Tail) => 0.0,
                     (RestSide::Bilateral | RestSide::Bib, _) => state.carry,
+                    _ => 0.0,
                 };
                 let hug_val = if matches!(layer.joint, NECK | COLLAR) {
                     hug_region
@@ -939,15 +1083,29 @@ impl PuppetBody {
                     flank_gate(crouch_eff),
                     flank_gate(state.bat),
                     hug_val,
+                    curl,
                 )
             };
             let (origin, transforms) = match layer.side {
                 RestSide::Right | RestSide::Bilateral => (rig_r.joints[layer.joint].origin, &tf_r),
                 RestSide::Left => (rig_l.joints[layer.joint].origin, &tf_l),
-                RestSide::Bib => (bib_origin, &tf_r),
+                RestSide::Bib => {
+                    let [_, _, bw, bh] = TILES[mesh.tile];
+                    (
+                        [chest_center_r[0] - bw * 0.5, chest_center_r[1] - bh * 0.5],
+                        &tf_r,
+                    )
+                }
+                RestSide::TuckBackR => (tuck_back_r_origin, &tf_r),
+                RestSide::TuckBackL => (tuck_back_l_origin, &tf_l),
+                RestSide::SleepBack => (sleep_back_origin, &tf_r),
+                RestSide::SleepFold => (sleep_fold_origin, &tf_r),
+                RestSide::TailWrapR => (tail_wrap_r_origin, &tf_r),
+                RestSide::TailWrapL => (tail_wrap_l_origin, &tf_l),
             };
             let [u, v, _, _] = tiles[mesh.tile];
             let feather = if layer.is_snow { 1.0 } else { 0.0 };
+            let start = out.vertices.len();
             deform_mesh(
                 mesh,
                 layer.joint,
@@ -962,12 +1120,94 @@ impl PuppetBody {
                     hug,
                     front,
                     carry,
+                    curl,
                     ..Params::default()
                 },
                 opacity,
                 feather,
                 out,
             );
+            // Smoothly narrow lying back layers horizontally across yaw = 0 around the spine
+            // centerline (hidden behind the turning head/bib) while keeping full floor height,
+            // and trim Left Loaf bib width to match `cat-left-tuck-bib` (19 pt vs 22 pt Right).
+            if state.curl > 0.0 {
+                let (x_keep, x_joint) = match layer.side {
+                    RestSide::TuckBackR => {
+                        (smoothstep(((yaw + 30.0) / 50.0).clamp(0.0, 1.0)), HIPS)
+                    }
+                    RestSide::TuckBackL => {
+                        (smoothstep(((-yaw + 30.0) / 50.0).clamp(0.0, 1.0)), HIPS)
+                    }
+                    RestSide::SleepBack | RestSide::SleepFold => {
+                        (((yaw + 14.0) / 56.0).clamp(0.0, 1.0), HIPS)
+                    }
+                    RestSide::Bib if yaw < 0.0 => {
+                        let left_w =
+                            smoothstep((-yaw / 45.0).clamp(0.0, 1.0)) * state.curl.min(1.0);
+                        (lerp(1.0, 0.918, left_w), CHEST)
+                    }
+                    _ => (1.0, HIPS),
+                };
+                if x_keep < 1.0 {
+                    let wp = state.world_pivot[x_joint];
+                    let cx = match swing_rot {
+                        Some((pivot, (sa, ca))) => {
+                            pivot[0] + ca * (wp[0] - pivot[0]) - sa * (wp[1] - pivot[1])
+                        }
+                        None => wp[0],
+                    };
+                    for vert in &mut out.vertices[start..] {
+                        vert.world[0] = cx + (vert.world[0] - cx) * x_keep;
+                    }
+                }
+            }
+            // Smoothly narrow tucked-in-curl parts toward their joint pivot so they stay
+            // strictly zero-area across every yaw (including yaw = 0 during Left LieDown/WakeUp).
+            if state.curl > 0.0 {
+                let keep = match (layer.side, layer.joint) {
+                    (RestSide::Right | RestSide::Left, HIPS) => {
+                        1.0 - smoothstep(ramp(state.curl, 0.24, 0.92))
+                    }
+                    (RestSide::Right | RestSide::Left, HIND_FAR_THIGH) if state.sit >= 0.99 => 0.0,
+                    (RestSide::Right | RestSide::Left, HIND_NEAR_THIGH) => {
+                        1.0 - smoothstep(ramp(state.curl, 0.10, 0.52))
+                    }
+                    (RestSide::Right | RestSide::Left, HAUNCH | CHEST) => {
+                        1.0 - smoothstep(ramp(state.curl, 0.05, 0.85))
+                    }
+                    (RestSide::Right | RestSide::Left, TAIL_1 | TAIL_2 | TAIL_3) => {
+                        1.0 - cruise(ramp(state.curl, 0.02, 0.48))
+                    }
+                    (_, NECK | COLLAR | BELL) if state.curl > 1.08 => {
+                        1.0 - smoothstep(ramp(state.curl, 1.12, 1.72))
+                    }
+                    _ => 1.0,
+                };
+                if keep < 1.0 {
+                    // Fold standing hips smoothly behind the white bib (`CHEST`); collapse the
+                    // 3-segment seated tail uniformly into `TAIL_1` with zero mid-air gaps.
+                    let anchor_joint = if matches!(layer.joint, TAIL_1 | TAIL_2 | TAIL_3) {
+                        TAIL_1
+                    } else if layer.joint == HIPS {
+                        CHEST
+                    } else {
+                        layer.joint
+                    };
+                    let wp = state.world_pivot[anchor_joint];
+                    let center = match swing_rot {
+                        Some((pivot, (sa, ca))) => {
+                            let dx = wp[0] - pivot[0];
+                            let dy = wp[1] - pivot[1];
+                            [pivot[0] + ca * dx - sa * dy, pivot[1] + sa * dx + ca * dy]
+                        }
+                        None => wp,
+                    };
+                    for vert in &mut out.vertices[start..] {
+                        vert.world[0] = center[0] + (vert.world[0] - center[0]) * keep;
+                        vert.world[1] = center[1] + (vert.world[1] - center[1]) * keep;
+                    }
+                }
+            }
         };
 
         let want_ball = pose.ball().is_some();
@@ -1064,6 +1304,74 @@ fn pinch_along_axis(verts: &mut [DeformedVertex], axis: [f32; 2], amount: f32) {
 }
 
 // --- Math helpers ---
+
+#[inline]
+pub(super) fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
+    let diff =
+        (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    a + diff * t
+}
+
+/// Blends two unified `PuppetBody` skeletons across all parameters and joint pivots.
+#[inline]
+pub(super) fn blend_body(a: &PuppetBody, b: &PuppetBody, t: f32) -> PuppetBody {
+    let mut world_pivot = [[0.0f32; 2]; PARTS];
+    let mut world_angle = [0.0f32; PARTS];
+    for i in 0..PARTS {
+        world_pivot[i] = lerp2(a.world_pivot[i], b.world_pivot[i], t);
+        world_angle[i] = lerp_angle(a.world_angle[i], b.world_angle[i], t);
+    }
+    PuppetBody {
+        chest_yaw: lerp(a.chest_yaw, b.chest_yaw, t),
+        hips_yaw: lerp(a.hips_yaw, b.hips_yaw, t),
+        tail_yaw: lerp(a.tail_yaw, b.tail_yaw, t),
+        sit: lerp(a.sit, b.sit, t),
+        crouch: lerp(a.crouch, b.crouch, t),
+        bat: lerp(a.bat, b.bat, t),
+        hug: lerp(a.hug, b.hug, t),
+        front: lerp(a.front, b.front, t),
+        carry: lerp(a.carry, b.carry, t),
+        curl: lerp(a.curl, b.curl, t),
+        world_pivot,
+        world_angle,
+        snow_back: lerp(a.snow_back, b.snow_back, t),
+        is_transition: true,
+    }
+}
+
+/// Translates every joint pivot of `body` by `(dx, dy)`.
+#[inline]
+pub(in crate::cat::art) fn shift_body(body: &mut PuppetBody, dx: f32, dy: f32) {
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    for p in &mut body.world_pivot {
+        p[0] += dx;
+        p[1] += dy;
+    }
+}
+
+/// Smoothly interpolates two unified-puppet poses during `Player` `entryBlend`/`exitBlend`
+/// with zero tile swaps and zero opacity crossfades.
+pub(in crate::cat::art) fn blend_puppet_pose(src: &Pose, dst: &Pose, t: f32) -> Pose {
+    let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return *src;
+    }
+    if t >= 1.0 {
+        return *dst;
+    }
+    let (Some(sb), Some(db)) = (src.puppet.as_ref(), dst.puppet.as_ref()) else {
+        return *dst;
+    };
+    let mut out = *dst;
+    out.puppet = Some(blend_body(sb, db, t));
+    out.yaw = lerp(src.yaw, dst.yaw, t);
+    out.head_yaw = lerp(src.head_yaw, dst.head_yaw, t);
+    out.sit = lerp(src.sit, dst.sit, t);
+    out.expr = src.expr.lerp(dst.expr, t);
+    out
+}
 
 #[inline]
 pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -1203,7 +1511,7 @@ pub(super) fn paw_sole_offset(joint: usize, yaw: f32) -> [f32; 2] {
 ///
 /// `bend` in `[-1.0, +1.0]` smoothly scales the lateral knee/elbow offset (`-1` toward `-X`,
 /// `0` straight head-on at `yaw = 0`, `+1` toward `+X`) so joints never snap across `yaw = 0`.
-fn solve_leg_ik(
+pub(super) fn solve_leg_ik(
     hip: [f32; 2],
     ankle: [f32; 2],
     l1: f32,
@@ -1359,6 +1667,7 @@ pub(super) fn canonical_stand_body(facing: Facing) -> PuppetBody {
         hug: 0.0,
         front: 0.0,
         carry: 0.0,
+        curl: 0.0,
         world_pivot,
         world_angle,
         snow_back: 1.0,
@@ -1417,6 +1726,7 @@ pub(super) fn canonical_sit_body(facing: Facing) -> PuppetBody {
         hug: 0.0,
         front: 0.0,
         carry: 0.0,
+        curl: 0.0,
         world_pivot: wp,
         world_angle: wa,
         snow_back: 1.0,
@@ -1666,6 +1976,7 @@ pub(in crate::cat::art) fn solve_standing_turn(
         hug: 0.0,
         front: 0.0,
         carry: 0.0,
+        curl: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),
@@ -1931,6 +2242,7 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         hug: 0.0,
         front: 0.0,
         carry: 0.0,
+        curl: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),
@@ -2230,6 +2542,7 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         hug: 0.0,
         front: 0.0,
         carry: 0.0,
+        curl: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),

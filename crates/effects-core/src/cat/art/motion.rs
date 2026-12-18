@@ -256,6 +256,21 @@ fn stance(f: &Frame<'_>, name: &str) -> Option<f32> {
 fn back_contact(pose: &Pose) -> bool {
     let snow = pose.part("snow-back").unwrap();
     let [c, s] = snow.rotation;
+    if pose.uses_unified_body() {
+        let side = 256usize;
+        let pt_per_px = 0.5f32;
+        let half = side as f32 * 0.5;
+        let fur = render_mesh_at(pose, side, pt_per_px);
+        return OUTLINES[snow.tile].iter().any(|&[x, y]| {
+            let u = snow.origin[0] + c * x - s * y;
+            let v = snow.origin[1] + s * x + c * y;
+            let i = (u / pt_per_px + half).floor() as isize;
+            let j = (v / pt_per_px + half).floor() as isize;
+            (0..side as isize).contains(&i)
+                && (0..side as isize).contains(&j)
+                && fur[j as usize * side + i as usize][3] >= 0.5
+        });
+    }
     OUTLINES[snow.tile].iter().any(|&[x, y]| {
         let u = snow.origin[0] + c * x - s * y;
         let v = snow.origin[1] + s * x + c * y;
@@ -298,8 +313,8 @@ fn ground(
     }
     let mut lowest = f32::NEG_INFINITY;
     if pose.uses_unified_body() {
-        // Measure ground burial and lowest fur support directly from actual painted pixels
-        // (alpha >= 128) of the deformed puppet mesh, matching the legacy silhouette rule.
+        // Measure ground burial and lower silhouette directly from actual painted pixels
+        // (alpha >= 128) of the deformed puppet mesh, ignoring the transparent outer mesh gutter.
         use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
         use crate::rig::puppet::MeshBuffer;
         let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
@@ -347,6 +362,7 @@ fn ground(
                 if wy <= max_y {
                     break;
                 }
+                let mut hit = false;
                 for i in i0..i1 {
                     let wx = (i as f32 + 0.5 - half) * pt_per_px;
                     let p = [wx, wy];
@@ -365,9 +381,13 @@ fn ground(
                         let k = 4 * (av as usize * ATLAS_SIZE[0] + au as usize);
                         if pixels[k + 3] >= 128 {
                             max_y = max_y.max(wy);
+                            hit = true;
                             break;
                         }
                     }
+                }
+                if hit {
+                    break;
                 }
             }
         }
@@ -1123,8 +1143,11 @@ fn rest_poses_match_rigid_quad_reference() {
         let (mut min_a, mut max_a) = (0.0f64, 0.0f64);
         let (mut bin_inter, mut bin_union) = (0u64, 0u64);
         let (mut rgb_sum, mut fur_px) = (0.0f64, 0u64);
+        let (mut inner_sum, mut inner_px) = (0.0f64, 0u64);
+        let (mut back_sum, mut back_px) = (0.0f64, 0u64);
         let mut max_ch = 0.0f32;
-        for (r, m) in rigid.iter().zip(&mesh) {
+        let sign = pose.facing.sign() as f32;
+        for (idx, (r, m)) in rigid.iter().zip(&mesh).enumerate() {
             min_a += f64::from(r[3].min(m[3]));
             max_a += f64::from(r[3].max(m[3]));
             let rb = r[3] >= 0.5;
@@ -1138,14 +1161,27 @@ fn rest_poses_match_rigid_quad_reference() {
                 let dr = (r[0] - m[0]).abs();
                 let dg = (r[1] - m[1]).abs();
                 let db = (r[2] - m[2]).abs();
-                rgb_sum += f64::from(dr + dg + db) / 3.0;
+                let avg = f64::from(dr + dg + db) / 3.0;
+                rgb_sum += avg;
                 max_ch = max_ch.max(dr).max(dg).max(db);
+                if r[3] >= 0.9 && m[3] >= 0.9 {
+                    inner_sum += avg;
+                    inner_px += 1;
+                    let wx = ((idx % 512) as f32 - 256.0 + 0.5) * 0.25;
+                    let wy = ((idx / 512) as f32 - 256.0 + 0.5) * 0.25;
+                    if wx * sign <= -5.0 && wy <= -16.0 {
+                        back_sum += avg;
+                        back_px += 1;
+                    }
+                }
             }
         }
         (
             min_a / max_a,
             bin_inter as f64 / bin_union as f64,
             255.0 * rgb_sum / fur_px as f64,
+            255.0 * inner_sum / inner_px.max(1) as f64,
+            255.0 * back_sum / back_px.max(1) as f64,
             max_ch * 255.0,
         )
     };
@@ -1156,28 +1192,52 @@ fn rest_poses_match_rigid_quad_reference() {
         (SitFront, Stage::Hold, 0.0),
         (Dangle, Stage::Hold, 0.0),
         (Carried, Stage::Clip, t.clip(Carried).duration[0] as f64),
+        (Loaf, Stage::Hold, 0.0),
+        (Sleep, Stage::Clip, 0.0),
     ] {
         for facing in [Facing::Right, Facing::Left] {
             let f = frame(*t.clip(state), facing, false, false, stage, ms);
             let full = sample(&f, 1.0).unwrap();
             let mirror = state == SitFront && facing == Facing::Left;
-            let (full_iou, full_bin, full_rgb, full_max) = measure(&full, mirror);
+            let (full_iou, full_bin, full_rgb, full_inner, _, full_max) = measure(&full, mirror);
             let mut body_only = full;
             for h in ["head", "face", "ear-near", "ear-far", "snow"] {
                 body_only.set_opacity(h, 0.0);
             }
-            let (body_iou, body_bin, body_rgb, _) = measure(&body_only, mirror);
+            let (body_iou, body_bin, body_rgb, body_inner, back_inner, _) =
+                measure(&body_only, mirror);
             println!(
-                "rest overlap {state:?} {facing:?}: full(alpha_iou={full_iou:.5} bin_iou={full_bin:.5} mean_rgb={full_rgb:.3}/255 max_ch={full_max:.1}) body(alpha_iou={body_iou:.5} bin_iou={body_bin:.5} mean_rgb={body_rgb:.3}/255)"
+                "rest overlap {state:?} {facing:?}: full(alpha_iou={full_iou:.5} bin_iou={full_bin:.5} mean_rgb={full_rgb:.3}/255 inner_rgb={full_inner:.3}/255 max_ch={full_max:.1}) body(alpha_iou={body_iou:.5} bin_iou={body_bin:.5} mean_rgb={body_rgb:.3}/255 inner_rgb={body_inner:.3}/255 back_rgb={back_inner:.3}/255)"
             );
             if matches!(state, Stand | Walk) {
                 assert!(
-                    body_iou >= 0.998 && body_rgb <= 0.5,
-                    "{state:?} {facing:?} body rest mismatch: iou={body_iou:.5} rgb={body_rgb:.3}"
+                    body_iou >= 0.998 && body_rgb <= 0.5 && body_inner <= 0.5,
+                    "{state:?} {facing:?} body rest mismatch: iou={body_iou:.5} rgb={body_rgb:.3} inner={body_inner:.3}"
                 );
                 assert!(
-                    full_iou >= 0.985 && full_rgb <= 6.0,
-                    "{state:?} {facing:?} full rest mismatch: iou={full_iou:.5} rgb={full_rgb:.3}"
+                    full_iou >= 0.985 && full_rgb <= 6.0 && full_inner <= 5.0,
+                    "{state:?} {facing:?} full rest mismatch: iou={full_iou:.5} rgb={full_rgb:.3} inner={full_inner:.3}"
+                );
+            } else if state == Sleep {
+                assert!(
+                    body_iou >= 0.995 && body_rgb <= 1.0 && body_inner <= 1.0 && back_inner <= 1.0,
+                    "Sleep {facing:?} body tabby-back mismatch: iou={body_iou:.5} rgb={body_rgb:.3} inner={body_inner:.3} back={back_inner:.3}"
+                );
+                assert!(
+                    full_iou >= 0.985 && full_rgb <= 7.0 && full_inner <= 6.0,
+                    "Sleep {facing:?} full rest mismatch: iou={full_iou:.5} rgb={full_rgb:.3} inner={full_inner:.3}"
+                );
+            } else if state == Loaf {
+                assert!(
+                    body_iou >= 0.980
+                        && body_rgb <= 16.0
+                        && body_inner <= 15.5
+                        && back_inner <= 1.0,
+                    "Loaf {facing:?} body tabby-back mismatch: iou={body_iou:.5} rgb={body_rgb:.3} inner={body_inner:.3} back={back_inner:.3}"
+                );
+                assert!(
+                    full_iou >= 0.985 && full_rgb <= 14.0 && full_inner <= 13.0,
+                    "Loaf {facing:?} full rest mismatch: iou={full_iou:.5} rgb={full_rgb:.3} inner={full_inner:.3}"
                 );
             } else {
                 // SitFront Left mirrors only the tail while keeping sit-front's authored +0.75 pt
