@@ -376,33 +376,211 @@ fn speed(state: State, name: &str) -> (f32, f32) {
     }
 }
 
-// An articulated link can serve several views. All visible tiles must
-// agree on at least one common view, including the direction of the drawing.
-static VIEW_SETS: LazyLock<Vec<Vec<&str>>> = LazyLock::new(|| {
+// Yaw in drawing steps from the front. A bridge has two adjacent samples.
+const YAW: [&str; 17] = [
+    "left90", "left78", "left67", "left56", "left45", "left33", "left22", "left11", "front",
+    "right11", "right22", "right33", "right45", "right56", "right67", "right78", "right90",
+];
+
+fn angles(tags: &[&str]) -> Option<u32> {
+    let index = |tag: &str| YAW.iter().position(|&v| v == tag);
+    match tags {
+        ["prone" | "supine"] => Some(0),
+        [a] => Some(1 << index(a)?),
+        [a, b] if index(a)?.abs_diff(index(b)?) == 1 => Some(1 << index(a)? | 1 << index(b)?),
+        _ => None,
+    }
+}
+
+// Only these small, separately articulated details have no fixed torso yaw.
+// Ears still have a handed silhouette. The other details are bilateral.
+const FREE: &[&str] = &[
+    "cat-ear-far",
+    "cat-ear-near",
+    "cat-left-ear-far",
+    "cat-left-ear-near",
+    "cat-fore-far-paw",
+    "cat-fore-near-paw",
+    "cat-bell",
+    "cat-snow-back",
+    "cat-snow",
+    "cat-flake-2",
+    "cat-flake-3",
+    "cat-flake-4",
+    "cat-flake-5",
+];
+
+// These drawings have the same projection from the other side at the SAME
+// angle. Unlike FREE, they cannot move along the angular scale.
+const BILATERAL: &[&str] = &[
+    "cat-hind-far-hip",
+    "cat-hind-far-shin",
+    "cat-fore-far-shoulder",
+    "cat-fore-far-upper",
+    "cat-fore-far-fore",
+    "cat-hind-near-hip",
+    "cat-fore-near-shoulder",
+    "cat-hind-near-shin",
+    "cat-fore-near-upper",
+    "cat-fore-near-fore",
+    "cat-sit-chest",
+    "cat-sit-neck",
+    "cat-sit-collar",
+    "cat-sit-hind-near-shin",
+    "cat-sit-fore-near-upper",
+    "cat-sit-fore-near-fore",
+    "cat-sit-fore-far-upper",
+    "cat-sit-fore-far-fore",
+    "cat-stride",
+    "cat-shadow-stride",
+    "cat-sit-shoulder",
+    "cat-sit-elbow",
+    "cat-sit-arm",
+    "cat-sit-wrist",
+    "cat-sit-ankle",
+    "cat-sit-cuff",
+    "cat-sit-far-wrist",
+];
+
+static VIEW_SETS: LazyLock<Vec<u32>> = LazyLock::new(|| {
     let atlas = &ART["atlas"];
+    assert_eq!(atlas["viewSets"].as_object().unwrap().len(), TILES.len());
     atlas["tileOrder"]
         .as_array()
         .unwrap()
         .iter()
         .map(|id| {
-            let views = atlas["viewSets"][id.as_str().unwrap()].as_array().unwrap();
-            assert!(!views.is_empty(), "missing view for {id}");
-            views.iter().map(|v| v.as_str().unwrap()).collect()
+            let id = id.as_str().unwrap();
+            let tags: Vec<_> = atlas["viewSets"][id]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            let mask = angles(&tags).unwrap_or_else(|| panic!("invalid views for {id}: {tags:?}"));
+            if FREE.contains(&id) {
+                match id {
+                    "cat-ear-near" | "cat-ear-far" => 0x1ff00,
+                    "cat-left-ear-near" | "cat-left-ear-far" => 0x001ff,
+                    _ => 0x1ffff,
+                }
+            } else if BILATERAL.contains(&id) {
+                mask | (mask.reverse_bits() >> (32 - YAW.len()))
+            } else {
+                mask
+            }
         })
         .collect()
 });
 
+#[test]
+fn views_are_fixed_angles_or_two_adjacent_samples() {
+    assert_eq!(VIEW_SETS.len(), TILES.len());
+    assert!(angles(&["front", "left11"]).is_some());
+    for tags in [
+        &[][..],
+        &["right84"],
+        &["turn-right-01"],
+        &["sit-12"],
+        &["shared45"],
+        &["right90", "right67"],
+        &["left45", "right45"],
+        &["front", "front"],
+        &["front", "left11", "left22"],
+        &["prone", "supine"],
+    ] {
+        assert_eq!(angles(tags), None, "{tags:?}");
+    }
+}
+
+fn adjacent(mask: u32) -> u32 {
+    mask | mask << 1 | mask >> 1
+}
+
 fn consistent_view(pose: &Pose) -> bool {
-    let mut visible = pose.parts().iter().filter(|p| p.opacity > 0.);
-    let first = visible.next().expect("empty drawing");
-    VIEW_SETS[first.tile].iter().any(|view| {
-        visible
-            .clone()
-            .all(|part| VIEW_SETS[part.tile].contains(view))
+    // A step (~11 degrees) allows the head to lead. Limit the entire bend to
+    // two steps so a chain of small local turns cannot join front to profile.
+    // Carry reachable angles forward, so a bridge must make ONE consistent
+    // choice for both neighbours. An absent neck is represented by the collar.
+    (0..YAW.len() - 2).any(|i| {
+        let window = 0b111 << i;
+        let mut chain = [window; 7];
+        let mut present = [false; 7];
+        for (&(id, _), part) in pose.body.paint.iter().zip(pose.parts()) {
+            if part.opacity <= 0. {
+                continue;
+            }
+            let name = NAMES[id];
+            let views = VIEW_SETS[part.tile] & window;
+            let (joint, attachment) = match name {
+                "head" | "face" | "ear-near" | "ear-far" | "snow" => (0, false),
+                "neck" | "collar" | "bell" => (1, false),
+                "chest" => (2, false),
+                "hips" | "snow-back" => (3, false),
+                "tail-1" => (4, false),
+                "tail-2" => (5, false),
+                "tail-3" => (6, false),
+                name if name.starts_with("fore-") => (2, true),
+                name if name.starts_with("hind-") || name == "haunch" => (3, true),
+                _ => panic!("unclassified part {name}"),
+            };
+            present[joint] = true;
+            chain[joint] &= if attachment { adjacent(views) } else { views };
+        }
+        let mut reachable = window;
+        for (views, visible) in chain.into_iter().zip(present) {
+            if visible {
+                reachable = adjacent(reachable) & views;
+            }
+        }
+        reachable != 0
     })
 }
 
-fn pilot(f: &Frame<'_>) -> bool {
+#[test]
+fn bilateral_drawings_are_shared_by_both_facings_of_the_same_layout() {
+    let order = ART["atlas"]["tileOrder"].as_array().unwrap();
+    let left = set(Facing::Left).bodies;
+    let right = set(Facing::Right).bodies;
+    for &id in BILATERAL {
+        let tile = order.iter().position(|v| v == id).unwrap();
+        assert!(!FREE.contains(&id));
+        // Small shoulder and hip caps trade joints in the opposite profile.
+        let uses = |body: &Body| body.paint.iter().any(|&(_, t)| t == tile);
+        assert!(
+            left.iter().zip(right).any(|(l, r)| uses(l) && uses(r)),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn turning_legs_and_tail_must_follow_the_body() {
+    let clip = *CatTiming::default().clip(Turn);
+    let at = |ms| {
+        sample(
+            &frame(clip, Facing::Right, false, false, Stage::Clip, ms),
+            1.,
+        )
+        .unwrap()
+    };
+    let profile = at(0.);
+    let front = at(500.);
+    let quarter = at(400.);
+    for (pose, foreign, name) in [
+        (front, profile, "fore-near-fore"),
+        (front, quarter, "hind-far-thigh"),
+        (quarter, profile, "tail-2"),
+        (profile, quarter, "chest"),
+    ] {
+        assert!(consistent_view(&pose));
+        let mut mixed = pose;
+        mixed.parts[mixed.position(name).unwrap()].tile = foreign.part(name).unwrap().tile;
+        assert!(!consistent_view(&mixed), "{name}");
+    }
+}
+
+fn checks_view(f: &Frame<'_>) -> bool {
     matches!(f.state, Stand | Sit | StandToSit | SitToStand) || (f.state == Turn && !f.seated_turn)
 }
 
@@ -478,7 +656,7 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
             ms,
         );
         let pose = sample(&f, 1.).unwrap();
-        if pilot(&f) && !consistent_view(&pose) {
+        if checks_view(&f) && !consistent_view(&pose) {
             report.check("view", "mixed", 1., 0.);
         }
         ground(
@@ -490,7 +668,7 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
             &mut feet,
         );
         if let Some((last, x)) = previous {
-            if f.state == Turn && !f.seated_turn {
+            if matches!(f.state, StandToSit | SitToStand) || (f.state == Turn && !f.seated_turn) {
                 layout_frames = if std::ptr::eq(last.body, pose.body) {
                     layout_frames + 1
                 } else {
@@ -530,7 +708,7 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
             sample(&f, 1.).unwrap()
         });
         report.frame = (ms / STEP).ceil() as usize;
-        if pilot(&start) && (!consistent_view(&a) || !consistent_view(&b)) {
+        if checks_view(&start) && (!consistent_view(&a) || !consistent_view(&b)) {
             report.check("view", "mixed", 1., 0.);
         }
         compare(report, &a, &b, 0., Some(clip.state));
