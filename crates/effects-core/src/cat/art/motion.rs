@@ -71,38 +71,18 @@ impl Report {
     }
 
     fn finish(self) {
-        let mut known = BTreeMap::new();
-        for row in include_str!("known-motion.txt").lines() {
-            let mut cols = row.splitn(7, ' ');
-            let label = cols.by_ref().take(6).collect::<Vec<_>>().join(" ");
-            for item in cols.next().unwrap().split_whitespace() {
-                let (frame, value) = item.split_once('=').unwrap();
-                known.insert(
-                    (label.clone(), frame.parse::<usize>().unwrap()),
-                    value.parse::<f32>().unwrap(),
-                );
-            }
-        }
-        let mut listing = String::new();
-        let mut new = Vec::new();
-        for (label, errors) in self.failures {
-            listing.push_str(&label);
-            for (frame, value) in errors {
-                listing.push_str(&format!(" {frame}={value:.3}"));
-                if !value.is_finite()
-                    || known
-                        .get(&(label.clone(), frame))
-                        .is_none_or(|old| value > old + 0.001)
-                {
-                    new.push(format!("{label} {frame}={value:.3}"));
-                }
-            }
-            listing.push('\n');
-        }
-        if !new.is_empty() || std::env::var_os("MISTLE_CAT_REPORT").is_some() {
-            eprint!("BEGIN MOTION\n{listing}END MOTION\n");
-        }
-        assert!(new.is_empty(), "New motion findings:\n{}", new.join("\n"));
+        let listing: String = self
+            .failures
+            .iter()
+            .map(|(label, errors)| {
+                let frames: String = errors
+                    .iter()
+                    .map(|(frame, value)| format!(" {frame}={value:.3}"))
+                    .collect();
+                format!("{label}{frames}\n")
+            })
+            .collect();
+        assert!(listing.is_empty(), "Motion findings:\n{listing}");
     }
 }
 
@@ -183,14 +163,48 @@ fn swinging(f: &Frame<'_>, clip: Clip, name: &str) -> bool {
 // Near and far denote paint depth. Across a view cut, track the same physical
 // paw (and attached limb) by screen side, keeping its original stance anchor.
 fn previous_part(a: &Pose, b: &Pose, name: &'static str, state: State) -> &'static str {
-    if std::ptr::eq(a.body, b.body) || !matches!(state, Turn | StandToSit | SitToStand) {
+    if std::ptr::eq(a.body, b.body)
+        || !matches!(
+            state,
+            Turn | StandToSit | SitToStand | SitFront | Carried | LieDown | WakeUp
+        )
+    {
         return name;
+    }
+    // In these transitions only a change of view can reverse screen sides.
+    // Do not remap legs during the intermediate steps of the same view.
+    if matches!(state, SitFront | Carried | LieDown | WakeUp)
+        && a.part("head").map(|p| p.tile) == b.part("head").map(|p| p.tile)
+    {
+        return name;
+    }
+    // The broad back is painted by hips in the tuck and by chest in the curl.
+    // Match it to the back (and the smaller bib to the fold) only at that cut.
+    if matches!(state, LieDown | WakeUp) && matches!(name, "chest" | "hips") {
+        let back = |p: &Pose| {
+            let tile = p.part("chest")?.tile;
+            ART["atlas"]["tileOrder"][tile].as_str()
+        };
+        if matches!(
+            (back(a), back(b)),
+            (
+                Some("cat-sleep-back"),
+                Some("cat-tuck-bib" | "cat-left-tuck-bib")
+            ) | (
+                Some("cat-tuck-bib" | "cat-left-tuck-bib"),
+                Some("cat-sleep-back")
+            )
+        ) {
+            return if name == "chest" { "hips" } else { "chest" };
+        }
     }
     let (near, far) = if name.starts_with("fore-") {
         ("fore-near-paw", "fore-far-paw")
     } else if name.starts_with("hind-") {
         ("hind-near-paw", "hind-far-paw")
-    } else if name.starts_with("ear-") && state == Turn {
+    } else if name.starts_with("ear-")
+        && matches!(state, Turn | SitFront | Carried | LieDown | WakeUp)
+    {
         ("ear-near", "ear-far")
     } else {
         return name;
@@ -424,6 +438,23 @@ fn boundary(
     seated: bool,
 ) {
     let mode = reduced as usize;
+    // These two zero-length tracks describe the approach pose only. The
+    // scheduler plays the declared bat fallback from crouch in reduced mode.
+    // Check its actual exit against sit, including part visibility and tiles.
+    let before = if reduced && after.state == Sit && matches!(before.state, Pounce | Hug) {
+        let id = if before.state == Pounce {
+            "pounce"
+        } else {
+            "hug"
+        };
+        let fallback = &ART["states"][id]["reduceMotion"];
+        assert_eq!(fallback["disabled"], true);
+        assert_eq!(before.duration[1], 0);
+        assert_eq!(fallback["fallbackState"], "bat");
+        *CatTiming::default().clip(Bat)
+    } else {
+        before
+    };
     let mut stage = Stage::Clip;
     let mut end = before.duration[mode];
     let mut dx = 0.;

@@ -640,16 +640,19 @@ fn references_resolve_before_the_world_handoff() {
     for &(facing, _) in SETS {
         let art = set(facing);
         for reduced in [false, true] {
+            let timing = CatTiming::default();
+            let launch = timing.clip(State::Crouch).duration[0] as f64;
+            let branch = ART["interaction"]["branchMs"].as_f64().unwrap();
             for (state, source, ms) in [
-                (State::Pounce, State::Crouch, 980.),
-                (State::Hug, State::Pounce, 480.),
+                (State::Pounce, State::Crouch, launch),
+                (State::Hug, State::Pounce, branch),
             ] {
                 let mut f = frame(
                     if reduced { State::Crouch } else { source },
                     facing,
                     reduced,
                 );
-                f.local_ms = if reduced { 650. } else { ms };
+                f.local_ms = if reduced { CROUCH_HOLD[1] as f64 } else { ms };
                 let expected = art.local(&f).unwrap();
                 let anim = art.animations.iter().find(|a| a.state == state).unwrap();
                 let mut base = art.local(&frame(State::Sit, facing, reduced)).unwrap();
@@ -670,7 +673,10 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
     for &(facing, _) in SETS {
         let mut f = frame(State::Hug, facing, false);
         let sign = facing.sign() as f32;
-        for (ms, dx) in [(420., 27.), (480., 28.)] {
+        let data = source(facing);
+        let capture = number(&data["interaction"]["captureMs"]);
+        let branch = number(&data["interaction"]["branchMs"]);
+        for (ms, dx) in [(f64::from(capture), 27.), (f64::from(branch), 28.)] {
             let mut pounce = frame(State::Pounce, facing, false);
             pounce.local_ms = ms;
             let pose = sample(&pounce, 0.).unwrap();
@@ -678,10 +684,13 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
             close(x, sign * (dx + 21.));
             close(y, -8.);
         }
+        let path = &data["states"]["hug"]["ballSocket"]["path"];
+        let middle = path[1]["ms"].as_f64().unwrap();
+        let roll = path[2]["ms"].as_u64().unwrap();
         for (ms, expected) in [
             (0., [21., -8.]),
-            (150., [9., -17.]),
-            (240., [-7.4, -22.211304]),
+            (middle, [9., -17.]),
+            (roll as f64, [-7.4, -22.211304]),
         ] {
             f.local_ms = ms;
             let pose = sample(&f, 0.).unwrap();
@@ -692,14 +701,14 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
             );
             assert_eq!(
                 NAMES[pose.body.paint[before].0],
-                if ms < 240. {
+                if ms < roll as f64 {
                     "fore-near-upper"
                 } else {
                     "fore-far-paw"
                 }
             );
         }
-        for ms in (240..RELEASE).step_by(8) {
+        for ms in (roll..RELEASE).step_by(8) {
             f.local_ms = ms as f64;
             let pose = sample(&f, 0.).unwrap();
             assert_eq!(
@@ -764,7 +773,13 @@ fn interruptions_keep_the_presented_pose_including_snow_and_scoped_motion() {
                 (b.origin, b.rotation, b.tile, b.opacity)
             );
         }
-        lift.local_ms = if reduced { 104. } else { 80. };
+        let carried = &ART["states"]["carried"];
+        let mode = if reduced {
+            &carried["reduceMotion"]
+        } else {
+            carried
+        };
+        lift.local_ms = mode["entryBlend"]["durationMs"].as_f64().unwrap();
         let end = player.sample(&lift, 0.).unwrap();
         assert_eq!(centre(&end), centre(&sample(&lift, 0.).unwrap()));
         assert_eq!(end.sockets("carry").next(), end.point("chest", [48., 25.]));
@@ -776,7 +791,7 @@ fn shake_after_recoil_starts_on_the_new_anchor_and_clears_only_existing_snow() {
     for &(facing, _) in SETS {
         let mut player = Player::default();
         let mut f = frame(State::Startled, facing, false);
-        f.local_ms = 920.;
+        f.local_ms = CatTiming::default().clip(State::Startled).duration[0] as f64;
         let before = centre(&player.sample(&f, 0.6).unwrap());
         f = frame(State::Shake, facing, false);
         let after = centre(&player.sample(&f, 0.6).unwrap());
