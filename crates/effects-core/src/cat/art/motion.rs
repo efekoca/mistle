@@ -937,3 +937,5 @@ fn contact_speed_and_every_allowed_join_at_30_hz() {
     }
     report.finish();
 }
+
+mod continuity;
