@@ -65,7 +65,7 @@ for shot in "$@"; do
             swift scripts/cat-video-caption.swift "$speed" "$caption"
             inputs=(-i "$caption")
             label="[scene];[scene][2:v]overlay=80:358:format=rgb:enable='lt(t,$quiet)'," ;;
-        states|states-left|turn-sit|turn-stand|stretch|walk-rest|lying) x=304 ;;
+        states|states-left|turn-sit|turn-stand|stretch|walk-rest|lying|lying-left) x=304 ;;
         ginger|grey|black|white|reduced) ;;
         *) echo "Unknown shot $shot" >&2; exit 1 ;;
     esac

@@ -111,11 +111,26 @@ enum RestSide {
     Bib,
     TuckBackR,
     TuckBackL,
-    SleepBack,
-    SleepFold,
+    SleepBackR,
+    SleepBackL,
+    SleepFoldR,
+    SleepFoldL,
+    TuckTailR,
+    TuckTailL,
     TailWrapR,
     TailWrapL,
 }
+
+const CURL_TUCK_HANDOFF: f32 = 0.34;
+const CURL_TAIL_HANDOFF: f32 = 1.38;
+const CURL_SLEEP_HANDOFF: f32 = 1.88;
+const CURL_SLEEP_FOLD_START: f32 = 1.60;
+const CURL_TAIL_WRAP_START: f32 = 0.40;
+const CURL_TAIL_SEAT_END: f32 = 0.62;
+const CURL_HIND_PAW_END: f32 = 0.28;
+const CURL_HAUNCH_END: f32 = 0.56;
+const CURL_HIND_THIGH_END: f32 = 0.44;
+const CURL_CHEST_END: f32 = 0.42;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum YawRegion {
@@ -288,14 +303,28 @@ const BODY_LAYERS_BEFORE_HEAD: &[BodyLayer] = &[
     BodyLayer {
         mesh_id: "puppet:sleep-back",
         joint: HIPS,
-        side: RestSide::SleepBack,
+        side: RestSide::SleepBackR,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:sleep-back-l",
+        joint: HIPS,
+        side: RestSide::SleepBackL,
         yaw_region: YawRegion::Hips,
         is_snow: false,
     },
     BodyLayer {
         mesh_id: "puppet:sleep-fold",
         joint: HIPS,
-        side: RestSide::SleepFold,
+        side: RestSide::SleepFoldR,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:sleep-fold-l",
+        joint: HIPS,
+        side: RestSide::SleepFoldL,
         yaw_region: YawRegion::Hips,
         is_snow: false,
     },
@@ -576,17 +605,31 @@ const BODY_LAYERS_AFTER_HEAD: &[BodyLayer] = &[
         is_snow: false,
     },
     BodyLayer {
+        mesh_id: "puppet:tuck-tail-r",
+        joint: HIPS,
+        side: RestSide::TuckTailR,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tuck-tail-l",
+        joint: HIPS,
+        side: RestSide::TuckTailL,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
         mesh_id: "puppet:tail-wrap-r",
-        joint: TAIL_1,
+        joint: HIPS,
         side: RestSide::TailWrapR,
-        yaw_region: YawRegion::Tail,
+        yaw_region: YawRegion::Hips,
         is_snow: false,
     },
     BodyLayer {
         mesh_id: "puppet:tail-wrap-l",
-        joint: TAIL_1,
+        joint: HIPS,
         side: RestSide::TailWrapL,
-        yaw_region: YawRegion::Tail,
+        yaw_region: YawRegion::Hips,
         is_snow: false,
     },
     BodyLayer {
@@ -883,13 +926,15 @@ impl PuppetBody {
         let rp_r_hips = rest_pivot_for(rig_r, HIPS, paint_r);
         let rp_l_hips = rest_pivot_for(rig_l, HIPS, paint_l);
         let tuck_back_r_origin = [rp_r_hips[0] - 20.0, rp_r_hips[1] - 14.5];
-        let tuck_back_l_origin = [rp_l_hips[0] - 14.0, rp_l_hips[1] - 14.5];
-        let sleep_back_origin = [rp_r_hips[0] - 24.5, rp_r_hips[1] - 15.33];
-        let sleep_fold_origin = [rp_r_hips[0] + 5.5, rp_r_hips[1] + 3.67];
-        let rp_r_tail1 = rest_pivot_for(rig_r, TAIL_1, paint_r);
-        let rp_l_tail1 = rest_pivot_for(rig_l, TAIL_1, paint_l);
-        let tail_wrap_r_origin = [rp_r_tail1[0] - 1.0, rp_r_tail1[1] - 5.0];
-        let tail_wrap_l_origin = [rp_l_tail1[0] - 29.0, rp_l_tail1[1] - 4.0];
+        let tuck_back_l_origin = [rp_l_hips[0] - 10.0, rp_l_hips[1] - 14.5];
+        let sleep_back_r_origin = [rp_r_hips[0] - 24.5, rp_r_hips[1] - 15.33];
+        let sleep_back_l_origin = [rp_l_hips[0] - 24.5, rp_l_hips[1] - 15.33];
+        let sleep_fold_r_origin = [rp_r_hips[0] + 5.5, rp_r_hips[1] + 3.67];
+        let sleep_fold_l_origin = [rp_l_hips[0] - 27.5, rp_l_hips[1] + 3.67];
+        let tuck_tail_r_origin = [rp_r_hips[0] - 21.0, rp_r_hips[1] - 2.5];
+        let tuck_tail_l_origin = [rp_l_hips[0] - 10.0, rp_l_hips[1] - 2.5];
+        let tail_wrap_r_origin = [rp_r_hips[0] - 24.5, rp_r_hips[1] - 4.33];
+        let tail_wrap_l_origin = [rp_l_hips[0] - 19.5, rp_l_hips[1] - 4.33];
 
         let emit_layer = |layer: &BodyLayer, mesh: &Mesh, out: &mut MeshBuffer| {
             let opacity = if layer.is_snow { state.snow_back } else { 1.0 };
@@ -954,18 +999,34 @@ impl PuppetBody {
                 RestSide::Bilateral | RestSide::Bib => value,
                 RestSide::TuckBackR
                 | RestSide::TuckBackL
-                | RestSide::SleepBack
-                | RestSide::SleepFold
+                | RestSide::SleepBackR
+                | RestSide::SleepBackL
+                | RestSide::SleepFoldR
+                | RestSide::SleepFoldL
+                | RestSide::TuckTailR
+                | RestSide::TuckTailL
                 | RestSide::TailWrapR
                 | RestSide::TailWrapL => 0.0,
             };
+            // Lying layers (`tuck-back`, `sleep-back`, `sleep-fold`, `tuck-tail`, `tail-wrap`) and
+            // their standing/seated curl-hides are authored for `sit == 1.0`, `|yaw| == 45 deg`.
+            // When an airborne righting transition (`Loaf/Sleep -> Land`) leaves `sit == 1.0` or
+            // turns toward profile (`|yaw| > 45 deg`), decay `curl_eff` smoothly to 0 so `hips`,
+            // `chest`, and all four limbs open in lockstep before `bib` collapses at profile yaw.
+            let curl_eff = if state.curl <= 0.0 {
+                0.0
+            } else {
+                let gate = smoothstep(((state.sit - 0.55) / 0.42).clamp(0.0, 1.0))
+                    * (1.0 - ((yaw.abs() - 45.0) / 25.0).clamp(0.0, 1.0));
+                state.curl * gate
+            };
             let tail_wrap_curl = |signed_yaw: f32| -> f32 {
-                let active = (state.curl - 0.45).max(0.0);
+                let active = (curl_eff - CURL_TAIL_WRAP_START).max(0.0);
                 if active <= 0.0 || signed_yaw <= 0.0 {
                     return 0.0;
                 }
-                let g = (signed_yaw / 45.0).clamp(0.0, 1.0);
-                0.45 + active * g * g
+                let g = (signed_yaw / 30.0).clamp(0.0, 1.0);
+                CURL_TAIL_WRAP_START + active * g
             };
             let (sit, front, carry, crouch, bat, hug, curl) = if layer.is_hug_layer() {
                 let h = match layer.side {
@@ -983,79 +1044,159 @@ impl PuppetBody {
                 layer.side,
                 RestSide::TuckBackR
                     | RestSide::TuckBackL
-                    | RestSide::SleepBack
-                    | RestSide::SleepFold
+                    | RestSide::SleepBackR
+                    | RestSide::SleepBackL
+                    | RestSide::SleepFoldR
+                    | RestSide::SleepFoldL
+                    | RestSide::TuckTailR
+                    | RestSide::TuckTailL
                     | RestSide::TailWrapR
                     | RestSide::TailWrapL
             ) {
-                // Lying layers rest collapsed to exact zero area; skip them while closed.
-                if state.curl <= 0.0 {
+                // Lying layers rest collapsed to exact zero area; skip them outside their active
+                // curl band so strictly one back outline and one wrapped tail draw on every frame.
+                if curl_eff <= 0.0 {
                     return;
                 }
-                let (sit, curl) = match layer.side {
+                let curl = match layer.side {
                     RestSide::TuckBackR => {
-                        if state.curl >= 1.98 || yaw <= -30.0 {
+                        if curl_eff < CURL_TUCK_HANDOFF
+                            || curl_eff >= CURL_SLEEP_HANDOFF
+                            || yaw <= -12.0
+                        {
                             return;
                         }
-                        (0.0, state.curl)
+                        curl_eff
                     }
                     RestSide::TuckBackL => {
-                        if yaw >= 30.0 {
+                        if curl_eff < CURL_TUCK_HANDOFF
+                            || curl_eff >= CURL_SLEEP_HANDOFF
+                            || yaw >= 12.0
+                        {
                             return;
                         }
-                        (0.0, state.curl.min(1.08))
+                        curl_eff
                     }
-                    RestSide::SleepBack => {
-                        if state.curl <= 1.08 || yaw <= -14.0 {
+                    RestSide::SleepBackR => {
+                        if curl_eff < CURL_SLEEP_HANDOFF || yaw <= -12.0 {
                             return;
                         }
-                        (0.0, state.curl)
+                        curl_eff
                     }
-                    RestSide::SleepFold => {
-                        if state.curl <= 1.18 || yaw <= -14.0 {
+                    RestSide::SleepBackL => {
+                        if curl_eff < CURL_SLEEP_HANDOFF || yaw >= 12.0 {
                             return;
                         }
-                        (0.0, state.curl)
+                        curl_eff
+                    }
+                    RestSide::SleepFoldR => {
+                        if curl_eff <= CURL_SLEEP_FOLD_START || yaw <= -12.0 {
+                            return;
+                        }
+                        curl_eff
+                    }
+                    RestSide::SleepFoldL => {
+                        if curl_eff <= CURL_SLEEP_FOLD_START || yaw >= 12.0 {
+                            return;
+                        }
+                        curl_eff
+                    }
+                    RestSide::TuckTailR => {
+                        let c = tail_wrap_curl(yaw);
+                        if c <= CURL_TAIL_WRAP_START || c >= CURL_TAIL_HANDOFF {
+                            return;
+                        }
+                        c
+                    }
+                    RestSide::TuckTailL => {
+                        let c = tail_wrap_curl(-yaw);
+                        if c <= CURL_TAIL_WRAP_START || c >= CURL_TAIL_HANDOFF {
+                            return;
+                        }
+                        c
                     }
                     RestSide::TailWrapR => {
                         let c = tail_wrap_curl(yaw);
-                        if c <= 0.45 {
+                        if c < CURL_TAIL_HANDOFF {
                             return;
                         }
-                        (state.sit * (yaw / 30.0).clamp(0.0, 1.0), c)
+                        c
                     }
                     RestSide::TailWrapL => {
                         let c = tail_wrap_curl(-yaw);
-                        if c <= 0.45 {
+                        if c < CURL_TAIL_HANDOFF {
                             return;
                         }
-                        (state.sit * (-yaw / 30.0).clamp(0.0, 1.0), c)
+                        c
                     }
                     _ => unreachable!(),
                 };
-                (sit, 0.0, 0.0, 0.0, 0.0, 0.0, curl)
+                (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, curl)
             } else {
+                // Release limb and chest curl-hides slightly ahead of `curl_eff` during drops so
+                // shins, forearms, and chest stay attached to every extending paw.
+                let limb_gate = smoothstep(((state.sit - 0.75) / 0.23).clamp(0.0, 1.0))
+                    * (1.0 - ((yaw.abs() - 45.0) / 18.0).clamp(0.0, 1.0));
+                let limb_curl = state.curl * limb_gate;
+                let is_limb_or_chest = matches!(
+                    layer.joint,
+                    CHEST
+                        | FORE_NEAR_UPPER
+                        | FORE_NEAR_FORE
+                        | FORE_FAR_UPPER
+                        | FORE_FAR_FORE
+                        | HIND_NEAR_THIGH
+                        | HIND_NEAR_SHIN
+                        | HIND_NEAR_PAW
+                );
+                // Early-return standing/seated parts once their lying counterparts have taken over.
+                if curl_eff > 0.0 {
+                    let skip = match (layer.side, layer.joint) {
+                        (RestSide::Right | RestSide::Left, HIPS) => curl_eff >= CURL_TUCK_HANDOFF,
+                        (RestSide::Right | RestSide::Left, HAUNCH) => curl_eff >= CURL_HAUNCH_END,
+                        (RestSide::Right | RestSide::Left, HIND_NEAR_THIGH) => {
+                            limb_curl >= CURL_HIND_THIGH_END
+                        }
+                        (RestSide::Right | RestSide::Left, CHEST) => limb_curl >= CURL_CHEST_END,
+                        (RestSide::Right | RestSide::Left, HIND_FAR_THIGH) => state.sit >= 0.99,
+                        (RestSide::Right | RestSide::Left, TAIL_1 | TAIL_2 | TAIL_3) => {
+                            curl_eff >= CURL_TAIL_SEAT_END
+                        }
+                        (RestSide::Bilateral, HIND_NEAR_SHIN) => limb_curl >= 0.16,
+                        (RestSide::Bilateral, HIND_NEAR_PAW) => limb_curl >= CURL_HIND_PAW_END,
+                        (_, NECK | COLLAR | BELL) => limb_curl >= 1.94,
+                        _ => false,
+                    };
+                    if skip {
+                        return;
+                    }
+                }
                 let rem = 1.0 - hug_region.abs();
                 let sit_eff = state.sit.min(rem);
                 let crouch_eff = state.crouch.clamp(-rem, rem);
+                let eff_curl = if is_limb_or_chest && layer.side != RestSide::Bib {
+                    limb_curl
+                } else {
+                    curl_eff
+                };
                 let (sit, curl) = match layer.side {
                     RestSide::Right => (
                         sit_eff * flank_sit_scale * (yaw / 30.0).clamp(0.0, 1.0),
-                        if state.curl > 0.0 {
-                            state.curl * (yaw / 45.0).clamp(0.0, 1.0)
+                        if eff_curl > 0.0 {
+                            eff_curl * (yaw / 45.0).clamp(0.0, 1.0)
                         } else {
                             0.0
                         },
                     ),
                     RestSide::Left => (
                         sit_eff * flank_sit_scale * (-yaw / 30.0).clamp(0.0, 1.0),
-                        if state.curl > 0.0 {
-                            state.curl * (-yaw / 45.0).clamp(0.0, 1.0)
+                        if eff_curl > 0.0 {
+                            eff_curl * (-yaw / 45.0).clamp(0.0, 1.0)
                         } else {
                             0.0
                         },
                     ),
-                    RestSide::Bilateral | RestSide::Bib => (sit_eff, state.curl),
+                    RestSide::Bilateral | RestSide::Bib => (sit_eff, eff_curl),
                     _ => unreachable!(),
                 };
                 let front_span = if layer.yaw_region == YawRegion::Hips {
@@ -1119,8 +1260,12 @@ impl PuppetBody {
                 }
                 RestSide::TuckBackR => (tuck_back_r_origin, &tf_r),
                 RestSide::TuckBackL => (tuck_back_l_origin, &tf_l),
-                RestSide::SleepBack => (sleep_back_origin, &tf_r),
-                RestSide::SleepFold => (sleep_fold_origin, &tf_r),
+                RestSide::SleepBackR => (sleep_back_r_origin, &tf_r),
+                RestSide::SleepBackL => (sleep_back_l_origin, &tf_l),
+                RestSide::SleepFoldR => (sleep_fold_r_origin, &tf_r),
+                RestSide::SleepFoldL => (sleep_fold_l_origin, &tf_l),
+                RestSide::TuckTailR => (tuck_tail_r_origin, &tf_r),
+                RestSide::TuckTailL => (tuck_tail_l_origin, &tf_l),
                 RestSide::TailWrapR => (tail_wrap_r_origin, &tf_r),
                 RestSide::TailWrapL => (tail_wrap_l_origin, &tf_l),
             };
@@ -1248,24 +1393,19 @@ impl PuppetBody {
                     vert.world[1] = lerp(vert.world[1], anchor[1], 0.70 * pull);
                 }
             }
-            // Smoothly narrow lying back layers horizontally across yaw = 0 around the spine
-            // centerline (hidden behind the turning head/bib) while keeping full floor height,
+            // Narrow lying back layers horizontally only if an interrupted blend ever crosses yaw=0,
             // and trim Left Loaf bib width to match `cat-left-tuck-bib` (19 pt vs 22 pt Right).
-            if state.curl > 0.0 {
+            if curl_eff > 0.0 {
                 let (x_keep, x_joint) = match layer.side {
-                    RestSide::TuckBackR => {
-                        (smoothstep(((yaw + 30.0) / 50.0).clamp(0.0, 1.0)), HIPS)
+                    RestSide::TuckBackR | RestSide::SleepBackR | RestSide::SleepFoldR => {
+                        (smoothstep(((yaw + 12.0) / 32.0).clamp(0.0, 1.0)), HIPS)
                     }
-                    RestSide::TuckBackL => {
-                        (smoothstep(((-yaw + 30.0) / 50.0).clamp(0.0, 1.0)), HIPS)
-                    }
-                    RestSide::SleepBack | RestSide::SleepFold => {
-                        (((yaw + 14.0) / 56.0).clamp(0.0, 1.0), HIPS)
+                    RestSide::TuckBackL | RestSide::SleepBackL | RestSide::SleepFoldL => {
+                        (smoothstep(((-yaw + 12.0) / 32.0).clamp(0.0, 1.0)), HIPS)
                     }
                     RestSide::Bib if yaw < 0.0 => {
-                        let left_w =
-                            smoothstep((-yaw / 45.0).clamp(0.0, 1.0)) * state.curl.min(1.0);
-                        (lerp(1.0, 0.918, left_w), CHEST)
+                        let left_w = smoothstep((-yaw / 45.0).clamp(0.0, 1.0)) * curl_eff.min(1.0);
+                        (lerp(1.0, 0.875, left_w), CHEST)
                     }
                     _ => (1.0, HIPS),
                 };
@@ -1282,39 +1422,21 @@ impl PuppetBody {
                     }
                 }
             }
-            // Smoothly narrow tucked-in-curl parts toward their joint pivot so they stay
-            // strictly zero-area across every yaw (including yaw = 0 during Left LieDown/WakeUp).
-            if state.curl > 0.0 {
+            // Fold side chest cleanly inside white bib before the tuck-back handoff, and hide
+            // neck/collar/bell behind the lowering head during Sleep. Seated tail segments NEVER
+            // shrink in open air; they slide behind the opaque rump at full thickness instead.
+            if curl > 0.0 {
                 let keep = match (layer.side, layer.joint) {
-                    (RestSide::Right | RestSide::Left, HIPS) => {
-                        1.0 - smoothstep(ramp(state.curl, 0.24, 0.92))
+                    (RestSide::Right | RestSide::Left, CHEST) => {
+                        1.0 - smoothstep(ramp(curl, 0.04, CURL_TUCK_HANDOFF))
                     }
-                    (RestSide::Right | RestSide::Left, HIND_FAR_THIGH) if state.sit >= 0.99 => 0.0,
-                    (RestSide::Right | RestSide::Left, HIND_NEAR_THIGH) => {
-                        1.0 - smoothstep(ramp(state.curl, 0.10, 0.52))
-                    }
-                    (RestSide::Right | RestSide::Left, HAUNCH | CHEST) => {
-                        1.0 - smoothstep(ramp(state.curl, 0.05, 0.85))
-                    }
-                    (RestSide::Right | RestSide::Left, TAIL_1 | TAIL_2 | TAIL_3) => {
-                        1.0 - cruise(ramp(state.curl, 0.02, 0.48))
-                    }
-                    (_, NECK | COLLAR | BELL) if state.curl > 1.08 => {
-                        1.0 - smoothstep(ramp(state.curl, 1.12, 1.72))
+                    (_, NECK | COLLAR | BELL) if curl > 1.12 => {
+                        1.0 - smoothstep(ramp(curl, 1.15, 1.72))
                     }
                     _ => 1.0,
                 };
                 if keep < 1.0 {
-                    // Fold standing hips smoothly behind the white bib (`CHEST`); collapse the
-                    // 3-segment seated tail uniformly into `TAIL_1` with zero mid-air gaps.
-                    let anchor_joint = if matches!(layer.joint, TAIL_1 | TAIL_2 | TAIL_3) {
-                        TAIL_1
-                    } else if layer.joint == HIPS {
-                        CHEST
-                    } else {
-                        layer.joint
-                    };
-                    let wp = state.world_pivot[anchor_joint];
+                    let wp = state.world_pivot[layer.joint];
                     let center = match swing_rot {
                         Some((pivot, (sa, ca))) => {
                             let dx = wp[0] - pivot[0];

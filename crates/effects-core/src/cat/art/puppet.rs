@@ -359,6 +359,52 @@ mod tests {
     }
 
     #[test]
+    fn lying_mid_curl_deform_uses_zero_allocations() {
+        for (label, state, ms) in [
+            ("Loaf mid-curl (curl~0.55)", State::Loaf, 620.0),
+            ("LieDown mid-curl (curl~1.50)", State::LieDown, 540.0),
+        ] {
+            let f = Frame {
+                state,
+                stage: Stage::Clip,
+                local_ms: ms,
+                facing: Facing::Right,
+                seated_turn: false,
+                travel: 0.0,
+                stride: 0.0,
+                root_scale: 1.0,
+                glance: 0.0,
+                x: 0.0,
+                on_dock: false,
+                reduced: false,
+                beat: None,
+                next_change_ms: None,
+                events: &[],
+            };
+            let pose = art::sample(&f, 1.0).unwrap();
+            let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+            pose.deform(None, &mut buf);
+            let cap_v = buf.vertices.capacity();
+            let cap_i = buf.indices.capacity();
+            let n_verts = buf.vertices.len();
+            let n_tris = buf.indices.len() / 3;
+            let iters = 1_000;
+            let start = Instant::now();
+            for _ in 0..iters {
+                pose.deform(None, &mut buf);
+                std::hint::black_box(buf.vertices.len());
+            }
+            let elapsed = start.elapsed();
+            assert_eq!(buf.vertices.capacity(), cap_v, "unexpected vertex realloc");
+            assert_eq!(buf.indices.capacity(), cap_i, "unexpected index realloc");
+            let per_frame_us = elapsed.as_secs_f64() * 1e6 / iters as f64;
+            println!(
+                "lying deform [{label}]: {n_verts} verts, {n_tris} tris, {per_frame_us:.2} us/frame"
+            );
+        }
+    }
+
+    #[test]
     fn standing_turn_sit_and_rise_never_swap_body_or_head_tiles() {
         let timing = CatTiming::default();
         let collect = |pose: &Pose| {

@@ -1114,33 +1114,82 @@ fn rasterize_mesh(
 }
 
 // Reference rigid-quad compositer for verifying rest-pose fidelity of the mesh pipeline.
-pub(in crate::cat::art) fn render_rigid_at(
+// When `mirror_curl` is true (Left Sleep, where `cat-parts.json` only authors right-curled
+// `sleep-curl`), curled torso layers mirror around `x = 0`, bilateral paws keep their unflipped
+// lighting at the mirrored X center, and head/ears/face swap to their authored Left tiles
+// (`cat-left-rest-head`, `cat-left-face-blink`, `cat-left-ear-*`) so top-left key lighting matches.
+fn render_rigid_inner(
     pose: &Pose,
     side: usize,
     pt_per_px: f32,
+    mirror_curl: bool,
 ) -> Vec<[f32; 4]> {
+    let tile_by_name = |sym: &str| -> Option<usize> {
+        ART["atlas"]["tileOrder"]
+            .as_array()?
+            .iter()
+            .position(|v| v.as_str() == Some(sym))
+    };
     let half = side as f32 * 0.5;
     let inv_scale = 1.0 / pt_per_px;
     let world = |i: usize| (i as f32 + 0.5 - half) * pt_per_px;
     let mut out = vec![[0.; 4]; side * side];
-    for (p, snow) in pose.layers() {
+    for (&(id, _), &(p, snow)) in pose
+        .body
+        .paint
+        .iter()
+        .zip(pose.layers().collect::<Vec<_>>().iter())
+    {
         if snow || p.opacity <= 0. {
             continue;
         }
-        let [left, top, w, h] = TILES[p.tile];
-        let [c, s] = p.rotation;
-        let [x, y] = center(&p);
+        let name = NAMES[id];
+        let authored_left_tile = if mirror_curl {
+            match name {
+                "head" => tile_by_name("cat-left-rest-head"),
+                "face" => tile_by_name("cat-left-face-blink"),
+                "ear-near" => tile_by_name("cat-left-ear-near"),
+                "ear-far" => tile_by_name("cat-left-ear-far"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let tile_idx = authored_left_tile.unwrap_or(p.tile);
+        let [left, top, w, h] = TILES[tile_idx];
+        let unflipped_local = mirror_curl
+            && (authored_left_tile.is_some() || matches!(name, "fore-far-paw" | "fore-near-paw"));
+        let [c, s] = if mirror_curl {
+            [p.rotation[0], -p.rotation[1]]
+        } else {
+            p.rotation
+        };
+        let [cx, cy] = center(&p);
+        let draw_cx = if mirror_curl { -cx } else { cx };
         let reach = inv_scale * w.hypot(h);
         let span = |m: f32| {
             let mid = inv_scale * m + half;
             (mid - reach).max(0.) as usize..((mid + reach) as usize).min(side)
         };
-        for j in span(y) {
-            for i in span(x) {
-                let dx = world(i) - p.origin[0];
-                let dy = world(j) - p.origin[1];
-                let u = c * dx + s * dy;
-                let v = c * dy - s * dx;
+        for j in span(cy) {
+            for i in span(draw_cx) {
+                let wx = world(i);
+                let wy = world(j);
+                let (u, v) = if mirror_curl {
+                    let dx = -wx - p.origin[0];
+                    let dy = wy - p.origin[1];
+                    let u_m = p.rotation[0] * dx + p.rotation[1] * dy;
+                    let v_m = p.rotation[0] * dy - p.rotation[1] * dx;
+                    if unflipped_local {
+                        (w - u_m, v_m)
+                    } else {
+                        (u_m, v_m)
+                    }
+                } else {
+                    let dx = wx - p.origin[0];
+                    let dy = wy - p.origin[1];
+                    (c * dx + s * dy, c * dy - s * dx)
+                };
                 if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) {
                     continue;
                 }
@@ -1158,25 +1207,25 @@ pub(in crate::cat::art) fn render_rigid_at(
     out
 }
 
+pub(in crate::cat::art) fn render_rigid_at(
+    pose: &Pose,
+    side: usize,
+    pt_per_px: f32,
+) -> Vec<[f32; 4]> {
+    render_rigid_inner(pose, side, pt_per_px, false)
+}
+
 #[test]
 fn rest_poses_match_rigid_quad_reference() {
     let t = CatTiming::default();
-    let measure = |pose: &Pose, mirror_rigid: bool| {
-        let mut rigid = render_rigid_at(pose, 512, 0.25);
-        if mirror_rigid {
-            for row in rigid.chunks_exact_mut(512) {
-                row.reverse();
-            }
-        }
-        let mesh = render_mesh_at(pose, 512, 0.25);
+    let measure = |rigid: &[[f32; 4]], mesh: &[[f32; 4]], sign: f32| {
         let (mut min_a, mut max_a) = (0.0f64, 0.0f64);
         let (mut bin_inter, mut bin_union) = (0u64, 0u64);
         let (mut rgb_sum, mut fur_px) = (0.0f64, 0u64);
         let (mut inner_sum, mut inner_px) = (0.0f64, 0u64);
         let (mut back_sum, mut back_px) = (0.0f64, 0u64);
         let mut max_ch = 0.0f32;
-        let sign = pose.facing.sign() as f32;
-        for (idx, (r, m)) in rigid.iter().zip(&mesh).enumerate() {
+        for (idx, (r, m)) in rigid.iter().zip(mesh).enumerate() {
             min_a += f64::from(r[3].min(m[3]));
             max_a += f64::from(r[3].max(m[3]));
             let rb = r[3] >= 0.5;
@@ -1227,14 +1276,43 @@ fn rest_poses_match_rigid_quad_reference() {
         for facing in [Facing::Right, Facing::Left] {
             let f = frame(*t.clip(state), facing, false, false, stage, ms);
             let full = sample(&f, 1.0).unwrap();
-            let mirror = state == SitFront && facing == Facing::Left;
-            let (full_iou, full_bin, full_rgb, full_inner, _, full_max) = measure(&full, mirror);
+            let sleep_left = state == Sleep && facing == Facing::Left;
+            let ref_pose_full = if sleep_left {
+                let fr = frame(*t.clip(Sleep), Facing::Right, false, false, stage, ms);
+                sample(&fr, 1.0).unwrap()
+            } else {
+                full
+            };
+            let rigid_for = |pose: &Pose| {
+                if sleep_left {
+                    render_rigid_inner(pose, 512, 0.25, true)
+                } else {
+                    let mut img = render_rigid_at(pose, 512, 0.25);
+                    if state == SitFront && facing == Facing::Left {
+                        for row in img.chunks_exact_mut(512) {
+                            row.reverse();
+                        }
+                    }
+                    img
+                }
+            };
+            let sign = facing.sign() as f32;
+            let (full_iou, full_bin, full_rgb, full_inner, _, full_max) = measure(
+                &rigid_for(&ref_pose_full),
+                &render_mesh_at(&full, 512, 0.25),
+                sign,
+            );
             let mut body_only = full;
+            let mut ref_body = ref_pose_full;
             for h in ["head", "face", "ear-near", "ear-far", "snow"] {
                 body_only.set_opacity(h, 0.0);
+                ref_body.set_opacity(h, 0.0);
             }
-            let (body_iou, body_bin, body_rgb, body_inner, back_inner, _) =
-                measure(&body_only, mirror);
+            let (body_iou, body_bin, body_rgb, body_inner, back_inner, _) = measure(
+                &rigid_for(&ref_body),
+                &render_mesh_at(&body_only, 512, 0.25),
+                sign,
+            );
             println!(
                 "rest overlap {state:?} {facing:?}: full(alpha_iou={full_iou:.5} bin_iou={full_bin:.5} mean_rgb={full_rgb:.3}/255 inner_rgb={full_inner:.3}/255 max_ch={full_max:.1}) body(alpha_iou={body_iou:.5} bin_iou={body_bin:.5} mean_rgb={body_rgb:.3}/255 inner_rgb={body_inner:.3}/255 back_rgb={back_inner:.3}/255)"
             );
@@ -1404,3 +1482,4 @@ fn contact_speed_and_every_allowed_join_at_30_hz() {
 }
 
 mod continuity;
+mod silhouette;
