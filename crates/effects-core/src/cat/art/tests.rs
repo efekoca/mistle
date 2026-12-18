@@ -708,16 +708,41 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
                 }
             );
         }
-        for ms in (roll..RELEASE).step_by(8) {
+        let roll_out = path[4]["ms"].as_u64().unwrap();
+        let mut previous = None;
+        for ms in roll..=RELEASE {
             f.local_ms = ms as f64;
             let pose = sample(&f, 0.).unwrap();
-            assert_eq!(
-                pose.ball().unwrap().0,
-                pose.point("chest", [48. - 5. * sign, 29.5]).unwrap()
-            );
+            let ball = pose.sockets("chest-grasp").next().unwrap();
+            assert_eq!(pose.ball().map(|b| b.0), (ms < RELEASE).then_some(ball));
+            if ms <= roll_out {
+                assert!(
+                    distance(ball, pose.point("chest", [48. - 5. * sign, 29.5]).unwrap()) < 0.00005
+                );
+            } else if let Some(last) = previous {
+                assert!(distance(last, ball) < 0.13);
+                assert!(sign * (ball[0] - last[0]) <= 0.);
+                assert!(ball[1] >= last[1]);
+            }
+            previous = Some(ball);
         }
-        f.local_ms = RELEASE as f64;
-        assert!(sample(&f, 0.).unwrap().ball().is_none());
+        let [x, y] = previous.unwrap();
+        close(
+            y,
+            -number(&data["states"]["hug"]["ballSocket"]["nominalRadiusPt"]),
+        );
+        let sit = sample(&frame(State::Sit, facing, false), 0.).unwrap();
+        let radius = number(&data["states"]["hug"]["ballSocket"]["maxGraspableRadiusPt"]);
+        for part in sit.parts() {
+            let [_, _, w, h] = TILES[part.tile];
+            for dx in [0., w] {
+                for dy in [0., h] {
+                    let [c, s] = part.rotation;
+                    let edge = part.origin[0] + c * dx - s * dy;
+                    assert!(sign * (edge - x) >= radius);
+                }
+            }
+        }
     }
 }
 

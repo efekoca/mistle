@@ -6,13 +6,18 @@ const STEP: f64 = 1000. / 30.;
 const GROUND: f32 = 0.75;
 const SLIP: f32 = 0.75;
 
-// The lower silhouette matters even when the paws are tucked inside the body.
-static OUTLINES: LazyLock<Vec<Vec<[f32; 2]>>> = LazyLock::new(|| {
+static PIXELS: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let bytes = include_bytes!("../../../../../assets/art/Cat-ginger.png");
     let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
     let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut pixels).unwrap();
     assert_eq!(info.color_type, png::ColorType::Rgba);
+    pixels
+});
+
+// The lower silhouette matters even when the paws are tucked inside the body.
+static OUTLINES: LazyLock<Vec<Vec<[f32; 2]>>> = LazyLock::new(|| {
+    let pixels = &*PIXELS;
     TILES
         .iter()
         .map(|tile| {
@@ -171,10 +176,10 @@ fn previous_part(a: &Pose, b: &Pose, name: &'static str, state: State) -> &'stat
     {
         return name;
     }
-    // In these transitions only a change of view can reverse screen sides.
-    // Do not remap legs during the intermediate steps of the same view.
+    // The head leads the turn. Depth labels on the limbs and ears change
+    // with the torso layout, even when the head has already turned.
     if matches!(state, SitFront | Carried | LieDown | WakeUp)
-        && a.part("head").map(|p| p.tile) == b.part("head").map(|p| p.tile)
+        && a.part("hips").map(|p| p.tile) == b.part("hips").map(|p| p.tile)
     {
         return name;
     }
@@ -247,6 +252,35 @@ fn stance(f: &Frame<'_>, name: &str) -> Option<f32> {
     )
 }
 
+// Test the actual snow fringe against the fur, independent of foreground flakes.
+fn back_contact(pose: &Pose) -> bool {
+    let snow = pose.part("snow-back").unwrap();
+    let [c, s] = snow.rotation;
+    OUTLINES[snow.tile].iter().any(|&[x, y]| {
+        let u = snow.origin[0] + c * x - s * y;
+        let v = snow.origin[1] + s * x + c * y;
+        ["hips", "chest", "hind-near-thigh"]
+            .into_iter()
+            .any(|name| {
+                let Some(p) = pose.part(name) else {
+                    return false;
+                };
+                let [c, s] = p.rotation;
+                let dx = u - p.origin[0];
+                let dy = v - p.origin[1];
+                let [left, top, w, h] = TILES[p.tile];
+                let x = c * dx + s * dy;
+                let y = c * dy - s * dx;
+                if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
+                    return false;
+                }
+                let col = ((left + x) * 3.) as usize;
+                let row = ((top + y) * 3.) as usize;
+                p.opacity >= 0.5 && PIXELS[4 * (row * ATLAS_SIZE[0] + col) + 3] >= 128
+            })
+    })
+}
+
 fn ground(
     report: &mut Report,
     f: &Frame<'_>,
@@ -258,6 +292,9 @@ fn ground(
     if airborne(f, clip) {
         feet.fill(None);
         return;
+    }
+    if matches!(f.state, Loaf | LieDown | WakeUp) && !back_contact(pose) {
+        report.check("snow-back", "detached", 1., 0.);
     }
     let mut lowest = f32::NEG_INFINITY;
     for (&(id, _), p) in pose.body.paint.iter().zip(pose.parts()) {
@@ -339,7 +376,38 @@ fn speed(state: State, name: &str) -> (f32, f32) {
     }
 }
 
+// One salient feature can change drawing per exposure. A face tile also
+// encodes the viewing angle, so compare the expression within each layout.
+fn view_cut(report: &mut Report, a: &Pose, b: &Pose) {
+    let tile = |p: &Pose, name| {
+        p.part(name)
+            .filter(|part| part.opacity > 0.)
+            .map(|part| part.tile)
+    };
+    let changed = |name| tile(a, name) != tile(b, name);
+    let body = changed("hips") || changed("chest");
+    let head = changed("head");
+    if !body && !head {
+        return;
+    }
+    let expression = |p: &Pose| {
+        let face = tile(p, "face")?;
+        p.body.faces.iter().find(|f| f.1 == face).map(|f| f.0)
+    };
+    let tail = ["tail-1", "tail-2", "tail-3"].into_iter().any(changed);
+    let eyes = if head {
+        expression(a) != expression(b)
+    } else {
+        changed("face")
+    };
+    let count = [body, head, tail, eyes].into_iter().filter(|v| *v).count();
+    report.check("view", "features", count as f32, 1.);
+}
+
 fn compare(report: &mut Report, a: &Pose, b: &Pose, dx: f32, state: Option<State>) {
+    if state.is_some() {
+        view_cut(report, a, b);
+    }
     for name in NAMES {
         let visible = |p: &&Part| p.opacity > 0.;
         let old = a
