@@ -102,6 +102,7 @@ struct Cat {
     land_t: f32,
     from_dock_x0: f32,
     from_dock_width: f32,
+    dusting: f32,
     paws: vec4f,
     weights: vec4f,
     sprites: array<VisitorSprite, CAT_PARTS>,
@@ -163,6 +164,17 @@ fn cat_lift(slot: u32) -> f32 {
 @vertex
 fn cat_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VisitorOut {
     var out = pose_vertex(cat.sprites[i], v, 1.0);
+    if out.feather > 0.0 {
+        let amount = cat.dusting * out.opacity;
+        if amount <= 0.0 {
+            // Collapse an empty patch before sampling the bed or rasterizing.
+            out.pos = vec4f(0.0, 0.0, 0.0, 1.0);
+            return out;
+        }
+        // Grow the first grains quickly enough to have a solid core at 2x.
+        out.feather = 0.25 * saturate(8.0 * amount) + amount * (0.48 + 0.27 * amount);
+        out.opacity = 1.0;
+    }
     out.world += cat.anchor;
     var lift = cat_lift(cat.slot);
     if cat.from_slot != cat.slot && cat.land_t < 1.0 {
@@ -173,6 +185,19 @@ fn cat_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Vis
     return out;
 }
 
+// RG carry the arrival of the grain and its lower facet, weighted by the
+// painted silhouette. Only the moving boundary gets one pixel of antialiasing.
+fn cat_snow(mask: vec4f, front: f32, pixel: f32) -> vec4f {
+    // At 1x tree_sample already integrates four taps.
+    let edge = min(0.18, pixel * (0.35 / 3.0));
+    let t = front * (1.0 + edge);
+    let cover = clamp((t * mask.a - mask.rg) / edge, vec2f(0.0), vec2f(mask.a));
+    let a = cover.x;
+    let shade = max(a - cover.y, (mask.a - mask.b) * 4.8 * a);
+    let rgb = vec3f(a) - vec3f(0.40, 0.22, 0.04) * shade;
+    return vec4f(rgb, a);
+}
+
 @fragment
 fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
     let pixel = 3.0 * length(dpdx(in.atlas));
@@ -180,5 +205,9 @@ fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
     if shown == 0.0 || in.opacity <= 0.0 {
         return vec4f(0.0);
     }
-    return tree_sample(in.atlas, pixel) * (in.opacity * shown);
+    let color = tree_sample(in.atlas, pixel);
+    if in.feather > 0.0 {
+        return cat_snow(color, in.feather, pixel) * shown;
+    }
+    return color * (in.opacity * shown);
 }

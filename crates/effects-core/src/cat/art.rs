@@ -59,6 +59,14 @@ impl Pose {
         &self.parts[..self.body.paint.len()]
     }
 
+    /// Snow layers use the keyed opacity channel as a coverage envelope.
+    pub fn layers(&self) -> impl Iterator<Item = (Part, bool)> + '_ {
+        self.parts()
+            .iter()
+            .zip(self.body.paint)
+            .map(|(&part, &(i, _))| (part, SNOW.contains(&i)))
+    }
+
     fn position(&self, name: &str) -> Option<usize> {
         self.body.paint.iter().position(|&(i, _)| NAMES[i] == name)
     }
@@ -137,8 +145,19 @@ impl Pose {
     }
 }
 
+// Isolated samples can bake in a fixed coverage. The live renderer keeps
+// this envelope at full strength and supplies deposition independently.
+fn apply_coverage(local: &mut Local<PARTS>, snow: f32) {
+    if snow != 1. {
+        for &i in SNOW {
+            local.opacity[i] *= snow.clamp(0., 1.);
+        }
+    }
+}
+
 impl Art {
-    fn solve(&'static self, pose: Local<PARTS>, reduced: bool, snow: f32) -> Pose {
+    fn solve(&'static self, mut pose: Local<PARTS>, reduced: bool, snow: f32) -> Pose {
+        apply_coverage(&mut pose, snow);
         let body = &self.bodies[pose.body];
         let mut channels = pose.channels;
         for (axis, correction) in channels.root.iter_mut().zip(pose.registration) {
@@ -158,9 +177,6 @@ impl Art {
                 }
             }
             part.opacity = pose.opacity[i].clamp(0., 1.);
-            if SNOW.contains(&i) {
-                part.opacity *= snow.clamp(0., 1.);
-            }
         }
         let mut result = Pose {
             body,
@@ -334,9 +350,7 @@ impl Player {
         let art = set(frame.facing);
         let sample_local = |f: &Frame<'_>| {
             let mut local = art.local(f)?;
-            for &i in SNOW {
-                local.opacity[i] *= snow.clamp(0., 1.);
-            }
+            apply_coverage(&mut local, snow);
             Some(local)
         };
         let mut local = sample_local(&frame)?;

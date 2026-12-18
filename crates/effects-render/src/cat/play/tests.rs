@@ -763,7 +763,7 @@ fn dusting_game(fps: usize) -> Game {
 }
 
 #[test]
-fn dusting_tracks_the_live_count_and_only_resamples_at_step_boundaries() {
+fn dusting_tracks_the_live_count_without_resampling_a_held_pose() {
     for fps in RATES {
         for (preset, power, seconds) in [(1, 1., 60), (2, 1., 30), (2, 0.5, 60), (1, 0.5, 120)] {
             let mut g = dusting_game(fps);
@@ -772,9 +772,9 @@ fn dusting_tracks_the_live_count_and_only_resamples_at_step_boundaries() {
             let n = fps * seconds;
             for i in 1..=n + fps {
                 assert_eq!(g.step(), State::Sit);
-                let level = i.min(n) * 8 / n;
-                assert_eq!(g.cat.drawing.samples, 1 + level);
-                assert_eq!(g.cat.drawing.held.unwrap().3 as usize, level);
+                let fraction = i.min(n) as f32 / n as f32;
+                assert_eq!(g.cat.drawing.samples, 1);
+                assert!((g.cat.drawing.uniforms.dusting - fraction).abs() < 0.0001);
                 assert!(!g.cat.wants_bed());
             }
         }
@@ -787,7 +787,7 @@ fn either_patch_under_a_window_no_snow_and_pause_stop_the_clock() {
     for _ in 0..225 {
         g.step();
     }
-    assert_eq!(g.cat.dusting.level(), 1);
+    assert_eq!(g.cat.dusting.fraction(), 0.125);
     let amount = g.cat.dusting.amount;
     let [x, y] = g.cat.drawing.uniforms.anchor.map(f64::from);
     for patch in g.cat.drawing.snow_bounds {
@@ -820,7 +820,7 @@ fn either_patch_under_a_window_no_snow_and_pause_stop_the_clock() {
         }],
         None,
     );
-    assert_eq!(g.cat.dusting.level(), 1);
+    assert!(g.cat.dusting.fraction() > 0.125);
     assert!(g.cat.dusting.amount > amount);
 }
 
@@ -853,7 +853,7 @@ fn each_rest_pose_reports_only_the_crossing_and_walking_sheds_the_coat() {
                     .collect_snow(start + 120_000 + ms, &g.snow, CLEAR)
                     .is_none()
             );
-            assert_eq!(g.cat.dusting.level(), level);
+            assert_eq!(g.cat.dusting.fraction(), level as f32 / 8.);
         }
     }
 }
@@ -872,7 +872,7 @@ fn a_full_coat_waits_for_quiet_then_clears_once_with_or_without_a_puff() {
             assert_eq!(g.step(), State::Sit);
             assert_eq!(g.cat.stage, Stage::Hold);
         }
-        assert_eq!(g.cat.dusting.level(), 8);
+        assert_eq!(g.cat.dusting.fraction(), 1.);
         g.snow.set_power_scale(0.);
         g.tick(&[], idle);
         let clearing = if reduced {
@@ -889,7 +889,7 @@ fn a_full_coat_waits_for_quiet_then_clears_once_with_or_without_a_puff() {
         assert_eq!(puff, !reduced);
         assert_eq!((g.cat.state, g.cat.stage), (State::Sit, Stage::Hold));
         assert_eq!(g.cat.dusting.amount, 0);
-        assert_eq!(g.cat.drawing.held.unwrap().3, 0);
+        assert_eq!(g.cat.drawing.uniforms.dusting, 0.);
     }
 }
 
@@ -900,7 +900,7 @@ fn pickup_drops_even_a_pending_full_coat() {
     for _ in 0..230 {
         g.step();
     }
-    assert_eq!(g.cat.dusting.level(), 8);
+    assert_eq!(g.cat.dusting.fraction(), 1.);
     let offset = g.press();
     g.drag(offset, 130., 90.);
     g.desk.release(0.1);

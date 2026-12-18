@@ -127,22 +127,24 @@ fn all_states_in_both_directions_at_2x() {
                     place(&mut sheet, row, col, &pixels);
                 }
             }
-            save(&sheet, coat, facing);
+            let direction = if facing == Facing::Left { "left_" } else { "" };
+            let name = format!("cat_states_{direction}{coat:?}").to_lowercase();
+            save(&sheet, WIDTH, &name);
         }
     }
 }
 
-fn save(pixels: &[u8], coat: CatCoat, facing: Facing) {
+fn save(pixels: &[u8], width: usize, name: &str) {
     let p3 = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceDisplayP3 })).unwrap();
     let data = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(pixels))).unwrap();
     let format = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
     let image = unsafe {
         CGImage::new(
-            WIDTH,
-            pixels.len() / (WIDTH * 4),
+            width,
+            pixels.len() / (width * 4),
             8,
             32,
-            WIDTH * 4,
+            width * 4,
             Some(&p3),
             CGBitmapInfo(format),
             Some(&data),
@@ -159,15 +161,7 @@ fn save(pixels: &[u8], coat: CatCoat, facing: Facing) {
     .unwrap();
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/stills");
     std::fs::create_dir_all(dir).unwrap();
-    let direction = if facing == Facing::Left { "left_" } else { "" };
-    std::fs::write(
-        format!(
-            "{dir}/cat_states_{direction}{}.png",
-            format!("{coat:?}").to_lowercase()
-        ),
-        png.to_vec(),
-    )
-    .unwrap();
+    std::fs::write(format!("{dir}/{name}.png"), png.to_vec()).unwrap();
 }
 
 fn islands(pixels: &[u8]) -> usize {
@@ -254,5 +248,97 @@ fn left_stance_rises_on_the_pile_under_the_far_hind_paw() {
         stage.draw(&[pile]);
         let rise = (bare as f32 - stage.top() as f32) / 3.;
         assert!((rise - expected).abs() < 0.5, "{rise}");
+    }
+}
+
+#[test]
+fn dusting_grows_opaque_grains_on_every_coat() {
+    const COATS: [CatCoat; 4] = [
+        CatCoat::Ginger,
+        CatCoat::Grey,
+        CatCoat::Black,
+        CatCoat::White,
+    ];
+    // Drive deposition independently so no falling flake can affect the pixel test.
+    let snow = Snow::new(192., 56., DENSITIES[effects_core::DEFAULT_DENSITY].1, 20.);
+    let timing = || CatTiming {
+        snow_fill: 800,
+        ..CatTiming::default()
+    };
+    for scale in [1, 2, 3] {
+        let mut stage = Stage::new([80, 56], scale, 20, None);
+        let (w, h) = (80 * scale, 56 * scale);
+        let mut sheet = vec![0; 8 * w * 4 * h * 4];
+        let mut bare = [const { Vec::new() }; 4];
+        let mut previous = 0;
+        for step in 0..=16 {
+            let frames = COATS.map(|coat| {
+                stage.scene.update_cat(
+                    coat,
+                    || Cat::new(17, &snow, timing()),
+                    |cat| {
+                        if coat == CatCoat::Ginger {
+                            let f = cat.step(&snow, None, &stage.visit, &Plow::default());
+                            assert_eq!(f.state, State::Sit);
+                            cat.drawing.uniforms.anchor = [43., 49.];
+                        }
+                    },
+                );
+                stage.draw(&[]);
+                let pixels = stage.target.front_pixels().1;
+                assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
+                pixels
+            });
+            if step == 0 {
+                bare = frames;
+                continue;
+            }
+            // Where the bare coats differed, matching final pixels mean the
+            // overlying snow hid the fur completely, even on the first grains.
+            let mut coverage = 0;
+            let mut solid = 0;
+            let mut white = 0;
+            let mut contrast = [0; 4];
+            for i in (0..w * h * 4).step_by(4) {
+                let p = &frames[0][i..i + 4];
+                // Compositing the same snow attenuates the black/white coat
+                // difference by (1 - alpha). Beyond the fur, measure alpha directly.
+                let before = bare[2][i + 2].abs_diff(bare[3][i + 2]);
+                let after = frames[2][i + 2].abs_diff(frames[3][i + 2]);
+                coverage += usize::from(before.saturating_sub(after))
+                    + usize::from(p[3].saturating_sub(bare[0][i + 3]));
+                if before > 40 && p[3] == 255 && frames.iter().all(|f| &f[i..i + 4] == p) {
+                    solid += 1;
+                    white += usize::from(p[2] > 240);
+                }
+                for c in 0..4 {
+                    if (i..i + 4).any(|j| frames[c][j].abs_diff(bare[c][j]) > 12) {
+                        contrast[c] += 1;
+                    }
+                }
+            }
+            assert!(
+                coverage > previous,
+                "{scale}x step {step}: {coverage} vs {previous}"
+            );
+            previous = coverage;
+            if step % 2 == 0 {
+                assert!(
+                    solid >= scale * scale && white > 0,
+                    "{scale}x step {step}: {solid} solid, {white} bright"
+                );
+                assert!(
+                    contrast.into_iter().all(|n| n > 0),
+                    "{scale}x step {step}: {contrast:?}"
+                );
+                for (row, frame) in frames.iter().enumerate() {
+                    for (y, line) in frame.chunks_exact(w * 4).enumerate() {
+                        let start = ((row * h + y) * 8 + step / 2 - 1) * w * 4;
+                        sheet[start..start + w * 4].copy_from_slice(line);
+                    }
+                }
+            }
+        }
+        save(&sheet, 8 * w, &format!("cat_dusting_{scale}x"));
     }
 }

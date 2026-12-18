@@ -87,7 +87,7 @@ pub struct Uniforms {
     land_t: f32,
     from_dock_x0: f32,
     from_dock_width: f32,
-    _padding: u32,
+    dusting: f32,
     paws: [f32; 4],
     weights: [f32; 4],
     sprites: [Sprite; art::SPRITES],
@@ -102,7 +102,7 @@ impl Default for Uniforms {
             land_t: 1.,
             from_dock_x0: 0.,
             from_dock_width: 0.,
-            _padding: 0,
+            dusting: 0.,
             paws: [0.; 4],
             weights: [0.; 4],
             sprites: [Sprite::default(); art::SPRITES],
@@ -117,7 +117,7 @@ pub struct Drawing {
     player: art::Player,
     carried_paws: [Option<[f32; 2]>; 4],
     contact: play::Contact,
-    held: Option<(State, Facing, bool, u8)>,
+    held: Option<(State, Facing, bool)>,
     snow_bounds: [Rect; 2],
     #[cfg(test)]
     samples: usize,
@@ -137,7 +137,7 @@ impl Drawing {
             [frame.x as f32, y],
             None,
             0.,
-            u8::from(clearing) * dusting::STEPS,
+            if clearing { 1. } else { 0. },
         );
     }
 
@@ -147,10 +147,11 @@ impl Drawing {
         anchor: [f32; 2],
         landing: Option<Landing>,
         swing: f32,
-        level: u8,
+        amount: f32,
     ) {
         let u = &mut self.uniforms;
         u.anchor = anchor;
+        u.dusting = amount;
         u.slot = if matches!(frame.state, State::Carried | State::Dangle) {
             SLOTS as u32
         } else if frame.on_dock {
@@ -165,7 +166,7 @@ impl Drawing {
             && swing == 0.
             && frame.beat.is_none()
             && !matches!(frame.state, State::Petted | State::Stand))
-        .then_some((frame.state, frame.facing, frame.reduced, level));
+        .then_some((frame.state, frame.facing, frame.reduced));
         if held.is_some() && held == self.held {
             return;
         }
@@ -174,8 +175,9 @@ impl Drawing {
         {
             self.samples += 1;
         }
-        let amount = f32::from(level) / f32::from(dusting::STEPS);
-        let Some(pose) = self.player.sample(frame, amount) else {
+        // Only the authored envelope belongs to the pose. The live coverage
+        // changes even when every joint (and the cached blend source) is still.
+        let Some(pose) = self.player.sample(frame, 1.) else {
             self.count = 0;
             return;
         };
@@ -186,14 +188,15 @@ impl Drawing {
         self.parts = carry::parts(&pose);
         let rotate = carry::Swing::new(&pose, swing);
         self.count = pose.parts().len();
-        for (sprite, &part) in u.sprites.iter_mut().zip(pose.parts()) {
+        for (sprite, (part, snow)) in u.sprites.iter_mut().zip(pose.layers()) {
             *sprite = Sprite::new(
                 rotate.part(part),
                 art::TEXTURE_TILES,
                 [0.; 2],
                 1.,
                 [0.; 2],
-                0.,
+                // The cat has no gate feather. Reuse it to flag the two snow layers.
+                if snow { 1. } else { 0. },
             );
         }
         if frame.state == State::Shake && !frame.reduced {
@@ -467,7 +470,7 @@ impl Cat {
             0.
         };
         self.drawing
-            .update_with(&frame, anchor, self.landing, swing, self.dusting.level());
+            .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
         frame
     }
 }

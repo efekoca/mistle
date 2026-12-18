@@ -332,6 +332,7 @@ fn cat_uniforms_match_wgsl_layout() {
             "from_dock_width",
             std::mem::offset_of!(Uniforms, from_dock_width),
         ),
+        ("dusting", std::mem::offset_of!(Uniforms, dusting)),
         ("paws", std::mem::offset_of!(Uniforms, paws)),
         ("weights", std::mem::offset_of!(Uniforms, weights)),
         ("sprites", std::mem::offset_of!(Uniforms, sprites)),

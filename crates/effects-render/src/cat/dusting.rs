@@ -1,12 +1,11 @@
 use super::*;
 use effects_core::{DEFAULT_DENSITY, DENSITIES};
 
-pub(super) const STEPS: u8 = 8;
 const SHED_MS: u64 = 4_000;
 
 pub(super) struct Dusting {
     last_ms: u64,
-    // Flake-milliseconds keep step boundaries independent of frame rate and power changes.
+    // Flake-milliseconds keep the accumulation clock independent of frame rate and power changes.
     pub(super) amount: u64,
     full: u64,
 }
@@ -20,8 +19,11 @@ impl Dusting {
         }
     }
 
-    pub(super) fn level(&self) -> u8 {
-        (self.amount * u64::from(STEPS) / self.full) as u8
+    pub(super) fn fraction(&self) -> f32 {
+        if self.amount == 0 {
+            return 0.;
+        }
+        self.amount as f32 / self.full as f32
     }
 }
 
