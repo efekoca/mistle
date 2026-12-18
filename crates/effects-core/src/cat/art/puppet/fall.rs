@@ -459,7 +459,8 @@ pub(in crate::cat::art) fn solve_drop_fall(
     let sit = sb.sit * (1.0 - hips_u);
     let crouch = sb.crouch * (1.0 - hips_u);
     let bat = sb.bat * (1.0 - hips_u);
-    let hug = sb.hug * (1.0 - hips_u);
+    // Close supine `hug` early before the airborne legs extend into the landing arch.
+    let hug = sb.hug * (1.0 - cruise_e(ramp(r, 0.00, 0.36), 0.14));
     // Spread `curl` across the full righting arc from r=0 so `SleepBack`/`SleepFold`
     // close smoothly below curl=1.08 before Left-facing `hips_yaw` reaches -14 deg.
     let curl = sb.curl * (1.0 - cruise_e(ramp(r, 0.00, 0.92), 0.14));

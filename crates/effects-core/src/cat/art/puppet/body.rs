@@ -129,11 +129,14 @@ enum HugRegion {
     Back,
     Collar,
     Bell,
-    StandChest,
-    StandHips,
     Fold,
-    HugFore,
-    HugHind,
+    HugTail,
+    HugLimb,
+    HugPaw,
+    StandTorso,
+    StandCollar,
+    StandLimb,
+    StandTail,
 }
 
 struct BodyLayer {
@@ -156,30 +159,20 @@ impl BodyLayer {
                 HIPS => HugRegion::Back,
                 NECK | COLLAR => HugRegion::Collar,
                 CHEST => HugRegion::Fold,
-                HIND_NEAR_THIGH | HIND_FAR_THIGH | HIND_NEAR_PAW | HIND_FAR_PAW => {
-                    HugRegion::HugHind
-                }
-                _ => HugRegion::HugFore,
+                TAIL_1 => HugRegion::HugTail,
+                HIND_NEAR_PAW | HIND_FAR_PAW | FORE_NEAR_PAW | FORE_FAR_PAW => HugRegion::HugPaw,
+                _ => HugRegion::HugLimb,
             }
         } else if self.joint == BELL {
             HugRegion::Bell
-        } else if matches!(
-            self.joint,
-            CHEST
-                | NECK
-                | COLLAR
-                | FORE_NEAR_UPPER
-                | FORE_NEAR_FORE
-                | FORE_NEAR_PAW
-                | FORE_FAR_UPPER
-                | FORE_FAR_FORE
-                | FORE_FAR_PAW
-                | FORE_NEAR_SHOULDER
-                | FORE_FAR_SHOULDER
-        ) {
-            HugRegion::StandChest
+        } else if matches!(self.joint, NECK | COLLAR) {
+            HugRegion::StandCollar
+        } else if matches!(self.joint, TAIL_1 | TAIL_2 | TAIL_3) {
+            HugRegion::StandTail
+        } else if matches!(self.joint, HIPS | CHEST | HAUNCH | SNOW_BACK) {
+            HugRegion::StandTorso
         } else {
-            HugRegion::StandHips
+            HugRegion::StandLimb
         }
     }
 }
@@ -914,25 +907,47 @@ impl PuppetBody {
             } else {
                 1.0 - state.front
             };
-            // Stagger supine roll progression so the orange back swells along the snow line
-            // before the standing torso tucks behind it, then belly hollow & paws open once
-            // supine (and close completely before the seated chest rises on release).
+            // Stagger supine roll progression so the orange/cream supine back overlaps the
+            // standing/seated torso cleanly while limbs and tail hand off sequentially without
+            // double limbs or detached islands. The dark `hug-fold` cavity stays closed (0 area)
+            // so the light belly always shows whenever not covered by the snowball.
             let hug_region = if state.hug == 0.0 {
                 0.0
             } else {
                 let a = state.hug.abs();
                 let local = match layer.hug_region() {
-                    HugRegion::Back => ramp(a, 0.04, 0.74),
-                    HugRegion::Collar => ramp(a, 0.12, 0.78),
+                    HugRegion::Back => ramp(a, 0.02, 0.76),
+                    HugRegion::Collar => ramp(a, 0.40, 0.86),
                     HugRegion::Bell => a,
-                    HugRegion::StandChest => ramp(a, 0.14, 0.82),
-                    HugRegion::StandHips => ramp(a, 0.18, 0.88),
-                    HugRegion::Fold => ramp(a, 0.36, 0.96),
-                    HugRegion::HugFore => ramp(a, 0.34, 0.96),
-                    HugRegion::HugHind => ramp(a, 0.40, 1.00),
+                    HugRegion::Fold => 0.0,
+                    HugRegion::HugTail => ramp(a, 0.56, 0.96),
+                    HugRegion::HugLimb => ramp(a, 0.48, 0.92),
+                    HugRegion::HugPaw => ramp(a, 0.58, 0.96),
+                    HugRegion::StandTorso
+                    | HugRegion::StandCollar
+                    | HugRegion::StandLimb
+                    | HugRegion::StandTail => 0.0,
                 };
                 state.hug.signum() * local
             };
+            let hug_keep = if state.hug == 0.0
+                || layer.is_hug_layer()
+                || matches!(layer.hug_region(), HugRegion::Bell)
+            {
+                1.0
+            } else {
+                let a = state.hug.abs();
+                match layer.hug_region() {
+                    HugRegion::StandTorso => 1.0 - ramp(a, 0.22, 0.88),
+                    HugRegion::StandCollar => 1.0 - ramp(a, 0.14, 0.54),
+                    HugRegion::StandLimb => 1.0 - ramp(a, 0.20, 0.68),
+                    HugRegion::StandTail => 1.0 - ramp(a, 0.04, 0.50),
+                    _ => 1.0,
+                }
+            };
+            if hug_keep <= 0.0 {
+                return;
+            }
             let flank_gate = |value: f32| match layer.side {
                 RestSide::Right => value.max(0.0) * (yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Left => value.min(0.0) * (-yaw / 30.0).clamp(0.0, 1.0),
@@ -1081,11 +1096,7 @@ impl PuppetBody {
                     (RestSide::Bilateral | RestSide::Bib, _) => state.carry,
                     _ => 0.0,
                 };
-                let hug_val = if matches!(layer.joint, NECK | COLLAR) {
-                    hug_region
-                } else {
-                    flank_gate(hug_region)
-                };
+                let hug_val = if layer.joint == BELL { hug_region } else { 0.0 };
                 (
                     sit,
                     front,
@@ -1148,6 +1159,95 @@ impl PuppetBody {
                 feather,
                 out,
             );
+            // Smoothly tuck standing/seated layers into their connected socket inside the
+            // rolling torso during supine Hug transitions so no limb or tail tip detaches
+            // and standing hips/haunch never bury below y = 0.
+            if hug_keep < 1.0 {
+                let hips_safe = [
+                    state.world_pivot[HIPS][0],
+                    state.world_pivot[HIPS][1].min(-11.0),
+                ];
+                let haunch_safe = [
+                    state.world_pivot[HAUNCH][0],
+                    state.world_pivot[HAUNCH][1].min(-10.5),
+                ];
+                let chest_safe = [
+                    state.world_pivot[CHEST][0],
+                    state.world_pivot[CHEST][1].min(-12.0),
+                ];
+                let wp = match layer.joint {
+                    TAIL_1 | TAIL_2 | TAIL_3 => {
+                        lerp2(haunch_safe, state.world_pivot[TAIL_1], hug_keep)
+                    }
+                    FORE_NEAR_UPPER | FORE_NEAR_FORE | FORE_NEAR_PAW | FORE_NEAR_SHOULDER => {
+                        let sock = [
+                            state.world_pivot[FORE_NEAR_UPPER][0],
+                            lerp(state.world_pivot[FORE_NEAR_UPPER][1], -2.5, hug_keep),
+                        ];
+                        lerp2(chest_safe, sock, hug_keep)
+                    }
+                    FORE_FAR_UPPER | FORE_FAR_FORE | FORE_FAR_PAW | FORE_FAR_SHOULDER => {
+                        let sock = [
+                            state.world_pivot[FORE_FAR_UPPER][0],
+                            lerp(state.world_pivot[FORE_FAR_UPPER][1], -3.0, hug_keep),
+                        ];
+                        lerp2(chest_safe, sock, hug_keep)
+                    }
+                    HIND_NEAR_THIGH | HIND_NEAR_SHIN | HIND_NEAR_PAW | HIND_NEAR_HIP => {
+                        let sock = [
+                            state.world_pivot[HIND_NEAR_THIGH][0],
+                            lerp(state.world_pivot[HIND_NEAR_THIGH][1], -2.5, hug_keep),
+                        ];
+                        lerp2(haunch_safe, sock, hug_keep)
+                    }
+                    HIND_FAR_THIGH | HIND_FAR_SHIN | HIND_FAR_PAW | HIND_FAR_HIP => {
+                        lerp2(hips_safe, state.world_pivot[HIND_FAR_THIGH], hug_keep)
+                    }
+                    CHEST => chest_safe,
+                    HAUNCH => haunch_safe,
+                    HIPS | SNOW_BACK => hips_safe,
+                    _ => state.world_pivot[layer.joint],
+                };
+                let center = match swing_rot {
+                    Some((pivot, (sa, ca))) => {
+                        let dx = wp[0] - pivot[0];
+                        let dy = wp[1] - pivot[1];
+                        [pivot[0] + ca * dx - sa * dy, pivot[1] + sa * dx + ca * dy]
+                    }
+                    None => wp,
+                };
+                for vert in &mut out.vertices[start..] {
+                    vert.world[0] = center[0] + (vert.world[0] - center[0]) * hug_keep;
+                    vert.world[1] = center[1] + (vert.world[1] - center[1]) * hug_keep;
+                }
+            }
+            // Keep opening/closing supine paws anchored onto their parent limb so they never
+            // float off the limb tip during roll-in, roll-out, or airborne interruptions.
+            if layer.is_hug_layer()
+                && matches!(layer.hug_region(), HugRegion::HugPaw)
+                && hug_region.abs() < 1.0
+            {
+                let parent = match layer.joint {
+                    HIND_NEAR_PAW => HIND_NEAR_THIGH,
+                    HIND_FAR_PAW => HIND_FAR_THIGH,
+                    FORE_NEAR_PAW => FORE_NEAR_UPPER,
+                    _ => FORE_FAR_UPPER,
+                };
+                let wp = state.world_pivot[parent];
+                let anchor = match swing_rot {
+                    Some((pivot, (sa, ca))) => {
+                        let dx = wp[0] - pivot[0];
+                        let dy = wp[1] - pivot[1];
+                        [pivot[0] + ca * dx - sa * dy, pivot[1] + sa * dx + ca * dy]
+                    }
+                    None => wp,
+                };
+                let pull = 1.0 - hug_region.abs();
+                for vert in &mut out.vertices[start..] {
+                    vert.world[0] = lerp(vert.world[0], anchor[0], 0.70 * pull);
+                    vert.world[1] = lerp(vert.world[1], anchor[1], 0.70 * pull);
+                }
+            }
             // Smoothly narrow lying back layers horizontally across yaw = 0 around the spine
             // centerline (hidden behind the turning head/bib) while keeping full floor height,
             // and trim Left Loaf bib width to match `cat-left-tuck-bib` (19 pt vs 22 pt Right).

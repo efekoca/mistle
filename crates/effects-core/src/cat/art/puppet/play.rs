@@ -556,22 +556,25 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
     let mut sit = canonical_sit_body(facing);
     sit.snow_back = snow.clamp(0.0, 1.0);
 
-    // Pre-release opening pose at 2200 ms: as the ball rolls out past the tail (1940..2200 ms),
-    // the cat begins lifting its head and opening its paws so the 2200..2600 ms roll upright
-    // stays unhurried and well inside the motion-compensated speed band.
-    let mut release_pose = cradle;
-    release_pose.world_pivot[HEAD] = [15.4 * s, -11.4];
-    release_pose.world_angle[HEAD] = (20.0f32 * s).to_radians();
-    release_pose.world_pivot[NECK] = [10.4 * s, -14.8];
-    release_pose.world_angle[NECK] = (46.0f32 * s).to_radians();
-    release_pose.world_pivot[COLLAR] = [10.4 * s, -14.8];
-    release_pose.world_angle[COLLAR] = (46.0f32 * s).to_radians();
-    release_pose.world_pivot[BELL] = [12.0 * s, -11.4];
-    release_pose.world_angle[BELL] = (46.0f32 * s).to_radians();
-    release_pose.world_pivot[FORE_NEAR_PAW][0] += 1.2 * s;
-    release_pose.world_pivot[FORE_FAR_PAW][0] += 1.2 * s;
-    release_pose.world_pivot[HIND_NEAR_PAW][0] -= 1.2 * s;
-    release_pose.world_pivot[HIND_FAR_PAW][0] -= 1.2 * s;
+    // Relaxed belly-up pose at 1940 ms after kicking the ball off: clean light belly,
+    // paws softly curled inward, head beginning to turn upright to watch the ball roll away.
+    let mut relaxed = cradle;
+    relaxed.world_pivot[HEAD] = [16.8 * s, -9.6];
+    relaxed.world_angle[HEAD] = (28.0f32 * s).to_radians();
+    relaxed.world_pivot[NECK] = [11.2 * s, -13.9];
+    relaxed.world_angle[NECK] = (56.0f32 * s).to_radians();
+    relaxed.world_pivot[COLLAR] = [11.2 * s, -13.9];
+    relaxed.world_angle[COLLAR] = (56.0f32 * s).to_radians();
+    relaxed.world_pivot[BELL] = [12.8 * s, -10.3];
+    relaxed.world_angle[BELL] = (56.0f32 * s).to_radians();
+    relaxed.world_pivot[FORE_NEAR_PAW][0] += 1.0 * s;
+    relaxed.world_pivot[FORE_NEAR_PAW][1] += 0.6;
+    relaxed.world_pivot[FORE_FAR_PAW][0] += 1.0 * s;
+    relaxed.world_pivot[FORE_FAR_PAW][1] += 0.8;
+    relaxed.world_pivot[HIND_NEAR_PAW][0] -= 0.8 * s;
+    relaxed.world_pivot[HIND_NEAR_PAW][1] += 0.5;
+    relaxed.world_pivot[HIND_FAR_PAW][0] -= 0.8 * s;
+    relaxed.world_pivot[HIND_FAR_PAW][1] += 0.8;
 
     let blend_joints =
         |b: &mut PuppetBody, a: &PuppetBody, c: &PuppetBody, joints: &[usize], u: f32| {
@@ -582,8 +585,8 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
         };
 
     const HEAD_NECK_JOINTS: &[usize] = &[HEAD, NECK, COLLAR, BELL];
-    const CHEST_JOINTS: &[usize] = &[
-        CHEST,
+    const TORSO_HIPS_JOINTS: &[usize] = &[HIPS, HAUNCH, SNOW_BACK];
+    const FORE_LIMB_JOINTS: &[usize] = &[
         FORE_NEAR_SHOULDER,
         FORE_NEAR_UPPER,
         FORE_NEAR_FORE,
@@ -593,70 +596,67 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
         FORE_FAR_FORE,
         FORE_FAR_PAW,
     ];
-    const HIPS_JOINTS: &[usize] = &[
-        HIPS,
-        HAUNCH,
-        SNOW_BACK,
+    const HIND_LIMB_JOINTS: &[usize] = &[
         HIND_NEAR_HIP,
         HIND_NEAR_THIGH,
         HIND_NEAR_SHIN,
+        HIND_NEAR_PAW,
         HIND_FAR_HIP,
         HIND_FAR_THIGH,
         HIND_FAR_SHIN,
-        TAIL_1,
-        TAIL_2,
-        TAIL_3,
+        HIND_FAR_PAW,
     ];
-    const HIND_PAW_JOINTS: &[usize] = &[HIND_NEAR_PAW, HIND_FAR_PAW];
 
     let (body, head_yaw) = if ms <= 0.0 {
         (p0, 45.0 * s)
     } else if ms < 420.0 {
-        // Real-cat roll onto the back: head, shoulders & forepaws catch and tip sideways first,
-        // hips & white belly settle flush onto the snow before the hind paws lift and curl up
-        // around the ball to show their pink pads.
+        // Real-cat roll onto the back: head & shoulders tip sideways first, back settles onto
+        // the snow while crouched limbs & tail smoothly tuck into their sockets, then supine
+        // limbs, pink pads, and curled tail unfold cleanly around the arriving snowball.
         let t = ms / 420.0;
-        let u = cruise_e(t, 0.06);
-        let u_chest = cruise_e(ramp(t, 0.00, 0.86), 0.06);
-        let u_hips = cruise_e(ramp(t, 0.08, 0.94), 0.06);
-        let u_paws = cruise_e(ramp(t, 0.34, 1.00), 0.06);
+        let u = cruise_e(t, 0.04);
+        let u_chest = cruise_e(ramp(t, 0.00, 0.88), 0.05);
+        let u_hips = cruise_e(ramp(t, 0.06, 0.94), 0.05);
+        let u_limb = cruise_e(ramp(t, 0.14, 0.96), 0.05);
+        let u_paw = cruise_e(ramp(t, 0.22, 1.00), 0.05);
+        let u_tail_outer = cruise_e(ramp(t, 0.12, 1.00), 0.05);
 
         let mut b = blend_body(&p0, &cradle, u);
-        // Keep `crouch = s` so each region satisfies |crouch_eff| + |hug_region| == 1.0.
         b.crouch = s;
         b.sit = 0.0;
         b.hug = s * u;
         blend_joints(&mut b, &p0, &cradle, HEAD_NECK_JOINTS, u_chest);
-        blend_joints(&mut b, &p0, &cradle, CHEST_JOINTS, u_chest);
-        blend_joints(&mut b, &p0, &cradle, HIPS_JOINTS, u_hips);
-        blend_joints(&mut b, &p0, &cradle, HIND_PAW_JOINTS, u_paws);
-        // Let the wide-travelling far forepaw glide evenly across the full 420 ms.
-        b.world_pivot[FORE_FAR_PAW] = lerp2(
-            p0.world_pivot[FORE_FAR_PAW],
-            cradle.world_pivot[FORE_FAR_PAW],
-            u,
+        blend_joints(&mut b, &p0, &cradle, &[CHEST], u_chest);
+        blend_joints(&mut b, &p0, &cradle, TORSO_HIPS_JOINTS, u_hips);
+        blend_joints(&mut b, &p0, &cradle, FORE_LIMB_JOINTS, u_limb);
+        blend_joints(&mut b, &p0, &cradle, HIND_LIMB_JOINTS, u_limb);
+        blend_joints(
+            &mut b,
+            &p0,
+            &cradle,
+            &[HIND_NEAR_PAW, HIND_FAR_PAW, FORE_NEAR_PAW],
+            u_paw,
         );
-        b.world_angle[FORE_FAR_PAW] = lerp_angle(
-            p0.world_angle[FORE_FAR_PAW],
-            cradle.world_angle[FORE_FAR_PAW],
-            u,
-        );
+        // Glide the wide-travelling far forepaw evenly across the full 420 ms.
+        blend_joints(&mut b, &p0, &cradle, &[FORE_FAR_PAW], u);
+        // Keep crouched tail-2/3 aligned while StandTail tucks (`u < 0.46`), then glide smoothly.
+        blend_joints(&mut b, &p0, &cradle, &[TAIL_1], u_hips);
+        blend_joints(&mut b, &p0, &cradle, &[TAIL_2, TAIL_3], u_tail_outer);
 
-        // Settle the rolling back smoothly down to y=0 as the crouched hips tuck behind hug-back,
-        // keeping continuous snow support with zero hover or burial.
-        let hip_y_u = cruise_e(ramp(t, 0.06, 0.46), 0.10);
+        // Settle the rolling back smoothly down to y=0 as hug-back swells along the snow line,
+        // keeping continuous ground support with zero hover or burial.
+        let hip_y_u = cruise_e(ramp(t, 0.00, 0.56), 0.08);
         b.world_pivot[HIPS][1] = lerp(
             p0.world_pivot[HIPS][1],
             cradle.world_pivot[HIPS][1],
             hip_y_u,
-        ) + 0.70 * (PI * ramp(t, 0.30, 0.72)).sin();
-        let shoulder_dip = 0.9 * (PI * u_chest).sin();
-        b.world_pivot[HEAD][1] += shoulder_dip * 0.4;
-        b.world_pivot[NECK][1] += shoulder_dip * 0.5;
-        b.world_pivot[COLLAR][1] += shoulder_dip * 0.5;
-        b.world_pivot[BELL][1] += shoulder_dip * 0.5;
+        ) + 1.15 * (PI * ramp(t, 0.28, 0.72)).sin();
+        let shoulder_dip = 0.75 * (PI * u_chest).sin();
+        for &j in HEAD_NECK_JOINTS {
+            b.world_pivot[j][1] += shoulder_dip * 0.45;
+        }
         (b, lerp(45.0 * s, 0.0, u_chest))
-    } else if ms < 2200.0 {
+    } else if ms < 1940.0 {
         let mut b = cradle;
         let mut hy = 0.0;
         // Playful counter-phase bunny kicks over 420..1550 ms; exact approved cradle at 1550 ms.
@@ -691,57 +691,84 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
             b.world_angle[HEAD] += (-2.0f32 * s * sq.abs()).to_radians();
             b.world_angle[BELL] += (4.5f32 * s * kn).to_radians();
             b.world_angle[TAIL_1] += (-3.0f32 * s * sq.abs()).to_radians();
-        } else if ms > 1560.0 && ms < 1940.0 {
-            let br = ((ms - 1560.0) / 380.0 * PI).sin();
-            b.world_pivot[CHEST][1] -= 0.35 * br;
-            b.world_pivot[FORE_NEAR_PAW][1] -= 0.3 * br;
-            b.world_pivot[FORE_FAR_PAW][1] -= 0.3 * br;
-        } else if ms >= 1940.0 {
-            let u = smoothstep((ms - 1940.0) / 260.0);
-            b = blend_body(&cradle, &release_pose, u);
-            hy = lerp(0.0, 10.0 * s, u);
+        } else if ms > 1650.0 {
+            // Hind-leg kick pushes the snowball off the belly (1650..1860 ms), then the cat
+            // relaxes belly-up for a beat with its light belly and softly curled paws.
+            let relax = smoothstep(ramp(ms, 1660.0, 1940.0));
+            b = blend_body(&cradle, &relaxed, relax);
+            hy = lerp(0.0, 8.0 * s, relax);
+
+            let push_near = (PI * ramp(ms, 1650.0, 1870.0)).sin();
+            if push_near > 1e-4 {
+                let hip = b.world_pivot[HIND_NEAR_THIGH];
+                let da = (9.5f32 * s * push_near).to_radians();
+                b.world_angle[HIND_NEAR_THIGH] += da;
+                let v = sub(b.world_pivot[HIND_NEAR_PAW], hip);
+                b.world_pivot[HIND_NEAR_PAW] = add(
+                    add(hip, rot(v, da)),
+                    [-1.1 * s * push_near, -0.9 * push_near],
+                );
+                b.world_angle[HIND_NEAR_PAW] += da + (6.0f32 * s * push_near).to_radians();
+                b.world_angle[BELL] += (3.5f32 * s * push_near).to_radians();
+            }
+            let push_far = (PI * ramp(ms, 1680.0, 1890.0)).sin();
+            if push_far > 1e-4 {
+                let hip = b.world_pivot[HIND_FAR_THIGH];
+                let da = (7.0f32 * s * push_far).to_radians();
+                b.world_angle[HIND_FAR_THIGH] += da;
+                let v = sub(b.world_pivot[HIND_FAR_PAW], hip);
+                b.world_pivot[HIND_FAR_PAW] =
+                    add(add(hip, rot(v, da)), [-0.8 * s * push_far, -0.7 * push_far]);
+                b.world_angle[HIND_FAR_PAW] += da + (4.5f32 * s * push_far).to_radians();
+            }
         }
         (b, hy)
     } else if ms < 2600.0 {
-        // Reverse of the roll-in: back stays resting on the snow while the hind paws release
-        // and plant on y=0, then hips & belly roll onto the seated flank as head, chest &
-        // connected forelegs push upright along the near flank (never crossing the chest).
-        let t = (ms - 2200.0) / 400.0;
-        let u = cruise_e(t, 0.05);
-        let u_head = cruise_e(t, 0.04);
-        let u_paws = cruise_e(ramp(t, 0.00, 0.48), 0.06);
-        let u_hips = cruise_e(ramp(t, 0.12, 0.94), 0.06);
-        let u_chest = cruise_e(ramp(t, 0.14, 1.00), 0.06);
+        // Unhurried real-cat roll onto the side and rise to Sit (660 ms):
+        // supine paws curl into the torso first (`a: 1.0 -> 0.70`), limbs and tail transition
+        // smoothly without velocity jumps across the sequential layer handoffs, and the seated
+        // chest & forelegs push upright along the near flank into Sit.
+        let t = (ms - 1940.0) / 660.0;
+        let u = cruise_e(t, 0.08);
+        let a = 1.0 - u;
+        let u_head = cruise_e(ramp(t, 0.00, 0.94), 0.08);
+        let u_chest = cruise_e(ramp(t, 0.08, 0.98), 0.08);
+        let u_hips = cruise_e(ramp(t, 0.10, 0.96), 0.08);
+        let u_limb = cruise_e(ramp(t, 0.16, 0.92), 0.08);
+        let u_fore_far_paw = cruise_e(ramp(t, 0.12, 0.96), 0.08);
+        let u_tail_outer = cruise_e(ramp(t, 0.04, 0.62), 0.08);
 
-        let mut b = blend_body(&release_pose, &sit, u);
-        // Keep `sit = 1.0` so each region satisfies sit_eff + |hug_region| == 1.0.
+        let mut b = blend_body(&relaxed, &sit, u);
         b.sit = 1.0;
         b.crouch = 0.0;
-        b.hug = s * (1.0 - u);
-        blend_joints(&mut b, &release_pose, &sit, HEAD_NECK_JOINTS, u_head);
-        blend_joints(&mut b, &release_pose, &sit, HIND_PAW_JOINTS, u_paws);
-        blend_joints(&mut b, &release_pose, &sit, HIPS_JOINTS, u_hips);
-        blend_joints(&mut b, &release_pose, &sit, CHEST_JOINTS, u_chest);
+        b.hug = s * a;
+        blend_joints(&mut b, &relaxed, &sit, HEAD_NECK_JOINTS, u_head);
+        blend_joints(&mut b, &relaxed, &sit, &[CHEST], u_chest);
+        blend_joints(&mut b, &relaxed, &sit, TORSO_HIPS_JOINTS, u_hips);
+        blend_joints(&mut b, &relaxed, &sit, FORE_LIMB_JOINTS, u_limb);
+        blend_joints(&mut b, &relaxed, &sit, HIND_LIMB_JOINTS, u_limb);
+        blend_joints(&mut b, &relaxed, &sit, &[FORE_FAR_PAW], u_fore_far_paw);
+        // Move tail-2/3 into Sit's curled curve while StandTail is still closed (`a >= 0.44`),
+        // so the seated tail sweeps up cleanly behind the haunch with zero crossing knot.
+        blend_joints(&mut b, &relaxed, &sit, &[TAIL_1], u_hips);
+        blend_joints(&mut b, &relaxed, &sit, &[TAIL_2, TAIL_3], u_tail_outer);
 
-        // Route the connected near forelimb (upper -> fore -> paw) down along the near flank
-        // while the chest rises ahead of it, so the forepaw never crosses in front of the chest.
-        let flank_arc = (PI * u_chest).sin();
-        b.world_pivot[CHEST][0] += 1.4 * s * flank_arc;
-        b.world_pivot[CHEST][1] -= 0.9 * flank_arc;
-        for j in [FORE_NEAR_UPPER, FORE_NEAR_FORE, FORE_NEAR_PAW] {
-            b.world_pivot[j][0] -= 1.8 * s * flank_arc;
-            b.world_pivot[j][1] += 2.0 * flank_arc;
+        // Route the connected near forelimb slightly toward the near flank as the chest rises.
+        let flank_arc = (PI * u_limb).sin();
+        for &j in &[FORE_NEAR_UPPER, FORE_NEAR_FORE, FORE_NEAR_PAW] {
+            b.world_pivot[j][0] -= 0.9 * s * flank_arc;
         }
-        // Keep the rolling back grounded until the hind paw reaches the snow,
-        // then lift cleanly onto the emerging seated flank with zero hover or burial.
-        let hip_lift = cruise_e(ramp(t, 0.41, 1.00), 0.10);
+
+        // Keep the rolling back resting on y=0 until seated forepaws & haunch take the weight,
+        // then lift smoothly to Sit's hip height with zero float or burial.
+        let hip_lift = cruise_e(ramp(t, 0.54, 0.96), 0.08);
         b.world_pivot[HIPS][1] = lerp(
-            release_pose.world_pivot[HIPS][1] + 0.90 * smoothstep(ramp(t, 0.00, 0.44)),
+            relaxed.world_pivot[HIPS][1] + 0.50 * (PI * ramp(t, 0.36, 0.70)).sin(),
             sit.world_pivot[HIPS][1],
             hip_lift,
         );
-        b.world_pivot[HIND_NEAR_PAW][1] += 1.05 * (PI * ramp(t, 0.24, 0.98)).sin();
-        (b, lerp(10.0 * s, 45.0 * s, u_head))
+
+        (b, lerp(8.0 * s, 45.0 * s, u_head))
     } else {
         (sit, 45.0 * s)
     };
@@ -1228,11 +1255,15 @@ mod tests {
             assert_eq!(info.color_type, png::ColorType::Rgba);
 
             for facing in [Facing::Right, Facing::Left] {
-                let full = art::sample(
+                let mut full = art::sample(
                     &make_frame(State::Hug, facing, false, Stage::Clip, 1550.0),
                     1.0,
                 )
                 .unwrap();
+                // The rigid cradle `chest` tile (`cat-roll-fold`, 23x19 pt) extends ~979 px
+                // outside the nominal r=8 pt snowball; the puppet intentionally collapses
+                // `puppet:hug-fold` to zero area so the light belly always stays clean.
+                full.set_opacity("chest", 0.0);
                 let mut body = full;
                 for h in ["head", "face", "ear-near", "ear-far", "snow"] {
                     body.set_opacity(h, 0.0);
@@ -1274,8 +1305,12 @@ mod tests {
         ];
         for (state, ms, label, min_iou) in cases {
             for facing in [Facing::Right, Facing::Left] {
-                let pose =
+                let mut pose =
                     art::sample(&make_frame(state, facing, false, Stage::Clip, ms), 1.0).unwrap();
+                if state == State::Hug {
+                    // Exclude rigid `cat-roll-fold` hollow (`chest`), collapsed on the puppet.
+                    pose.set_opacity("chest", 0.0);
+                }
                 let (alpha_iou, bin_iou, rgb) = measure_iou(&pose);
                 assert!(
                     alpha_iou >= min_iou,
@@ -1385,5 +1420,376 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Counts 8-connected components with area >= `min_px` in an alpha >= 0.1 silhouette mask.
+    fn count_silhouette_islands(
+        img: &[[f32; 4]],
+        side: usize,
+        min_px: usize,
+    ) -> (usize, Vec<usize>) {
+        let mut visited = vec![false; side * side];
+        let mut stack = Vec::new();
+        let mut sizes = Vec::new();
+        for start in 0..side * side {
+            if visited[start] || img[start][3] < 0.1 {
+                continue;
+            }
+            visited[start] = true;
+            stack.push(start);
+            let mut count = 0usize;
+            while let Some(idx) = stack.pop() {
+                count += 1;
+                let x = (idx % side) as isize;
+                let y = (idx / side) as isize;
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = x + dx;
+                        let ny = y + dy;
+                        if nx < 0 || ny < 0 || nx >= side as isize || ny >= side as isize {
+                            continue;
+                        }
+                        let nidx = ny as usize * side + nx as usize;
+                        if !visited[nidx] && img[nidx][3] >= 0.1 {
+                            visited[nidx] = true;
+                            stack.push(nidx);
+                        }
+                    }
+                }
+            }
+            if count >= min_px {
+                sizes.push(count);
+            }
+        }
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        (sizes.len(), sizes)
+    }
+
+    /// Counts pixels at `0.25 pt/px` where the `cat-roll-fold` dark hollow tile is visible
+    /// (`alpha >= 0.1` after compositing later foreground cat layers) outside the grasped
+    /// snowball's nominal `8.0 pt` radius disk.
+    fn count_visible_hollow_pixels(pose: &Pose, pixels: &[u8], fold_tile: usize) -> usize {
+        use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+        use crate::cat::art::{ATLAS_SIZE, TILES};
+        use crate::rig::puppet::MeshBuffer;
+
+        const NOMINAL_BALL_RADIUS_PT: f32 = 8.0;
+        let side = 512usize;
+        let pt_per_px = 0.25f32;
+        let half = side as f32 * 0.5;
+        let inv_scale = 1.0 / pt_per_px;
+        let atlas_w = ATLAS_SIZE[0] as f32;
+        let atlas_h = ATLAS_SIZE[1] as f32;
+        let [fl, ft, fw, fh] = TILES[fold_tile];
+
+        let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        pose.deform_with_tiles(None, TILES, &mut buf);
+
+        let is_fold_uv = |uv: [f32; 2]| -> bool {
+            uv[0] >= fl - 1e-3
+                && uv[0] <= fl + fw + 1e-3
+                && uv[1] >= ft - 1e-3
+                && uv[1] <= ft + fh + 1e-3
+        };
+
+        // Fast path: if no triangle samples `cat-roll-fold`, zero hollow pixels can be drawn.
+        let mut has_fold = false;
+        for tri in buf.indices.chunks_exact(3) {
+            let v0 = buf.vertices[tri[0] as usize];
+            if v0.feather <= 0.5 && v0.opacity > 0.0 && is_fold_uv(v0.atlas) {
+                has_fold = true;
+                break;
+            }
+        }
+        if !has_fold {
+            return 0;
+        }
+
+        let edge_fn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| -> f32 {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        };
+
+        let mut hollow_vis = vec![0.0f32; side * side];
+        let mut seen_fold = false;
+        for tri in buf.indices.chunks_exact(3) {
+            let v0 = buf.vertices[tri[0] as usize];
+            if v0.feather > 0.5 || v0.opacity <= 0.0 {
+                continue;
+            }
+            let tri_is_fold = is_fold_uv(v0.atlas);
+            if tri_is_fold {
+                seen_fold = true;
+            } else if !seen_fold {
+                continue;
+            }
+            let mut v1 = buf.vertices[tri[1] as usize];
+            let mut v2 = buf.vertices[tri[2] as usize];
+            let mut area = edge_fn(v0.world, v1.world, v2.world);
+            if area.abs() < 1e-5 {
+                continue;
+            }
+            if area < 0.0 {
+                std::mem::swap(&mut v1, &mut v2);
+                area = -area;
+            }
+            let inv_area = 1.0 / area;
+            let p0 = v0.world;
+            let p1 = v1.world;
+            let p2 = v2.world;
+            let i0 = ((p0[0].min(p1[0]).min(p2[0]) * inv_scale + half).floor() as isize)
+                .clamp(0, side as isize) as usize;
+            let i1 = ((p0[0].max(p1[0]).max(p2[0]) * inv_scale + half).ceil() as isize)
+                .clamp(0, side as isize) as usize;
+            let j0 = ((p0[1].min(p1[1]).min(p2[1]) * inv_scale + half).floor() as isize)
+                .clamp(0, side as isize) as usize;
+            let j1 = ((p0[1].max(p1[1]).max(p2[1]) * inv_scale + half).ceil() as isize)
+                .clamp(0, side as isize) as usize;
+            for j in j0..j1 {
+                let wy = (j as f32 + 0.5 - half) * pt_per_px;
+                for i in i0..i1 {
+                    let wx = (i as f32 + 0.5 - half) * pt_per_px;
+                    let p = [wx, wy];
+                    let w0 = edge_fn(p1, p2, p);
+                    if w0 < -1e-4 {
+                        continue;
+                    }
+                    let w1 = edge_fn(p2, p0, p);
+                    if w1 < -1e-4 {
+                        continue;
+                    }
+                    let w2 = edge_fn(p0, p1, p);
+                    if w2 < -1e-4 {
+                        continue;
+                    }
+                    let b0 = w0 * inv_area;
+                    let b1 = w1 * inv_area;
+                    let b2 = w2 * inv_area;
+                    let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
+                    let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
+                    if au < 0.0 || av < 0.0 || au >= atlas_w || av >= atlas_h {
+                        continue;
+                    }
+                    let k = 4 * (av as usize * ATLAS_SIZE[0] + au as usize);
+                    let alpha = f32::from(pixels[k + 3]) / 255.0 * v0.opacity;
+                    if alpha <= 0.0 {
+                        continue;
+                    }
+                    let idx = j * side + i;
+                    if tri_is_fold {
+                        hollow_vis[idx] = alpha + hollow_vis[idx] * (1.0 - alpha);
+                    } else if hollow_vis[idx] > 0.0 {
+                        hollow_vis[idx] *= 1.0 - alpha;
+                    }
+                }
+            }
+        }
+
+        let ball = pose.ball().map(|(pt, _)| pt);
+        let mut count = 0usize;
+        for j in 0..side {
+            let wy = (j as f32 + 0.5 - half) * pt_per_px;
+            for i in 0..side {
+                let idx = j * side + i;
+                if hollow_vis[idx] < 0.1 {
+                    continue;
+                }
+                if let Some(bc) = ball {
+                    let wx = (i as f32 + 0.5 - half) * pt_per_px;
+                    if (wx - bc[0]).hypot(wy - bc[1]) <= NOMINAL_BALL_RADIUS_PT {
+                        continue;
+                    }
+                }
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn hug_dark_hollow_never_shows_outside_ball() {
+        use std::io::Cursor;
+
+        let bytes = include_bytes!("../../../../../../assets/art/Cat-ginger.png");
+        let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+        let mut pixels = vec![0u8; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+
+        // Resolve the `cat-roll-fold` atlas tile index directly from `hug-fold`'s bound mesh.
+        let mut fold_tile = None;
+        let sample_pose = art::sample(
+            &make_frame(State::Hug, Facing::Right, false, Stage::Clip, 0.0),
+            1.0,
+        )
+        .unwrap();
+        sample_pose.visit_drawn_tiles(|layer, tile| {
+            if layer == "puppet:hug-fold" {
+                fold_tile = Some(tile);
+            }
+        });
+        let fold_tile = fold_tile.expect("puppet:hug-fold layer present");
+
+        let timing = CatTiming::default();
+        let step = 1000.0 / 30.0;
+        let mut worst = (0usize, String::new());
+        let mut entry_peak = 0usize;
+        let mut hold_peak = 0usize;
+        let mut exit_peak = 0usize;
+
+        for facing in [Facing::Right, Facing::Left] {
+            for reduced in [false, true] {
+                let dur = timing.clip(State::Hug).duration[reduced as usize];
+                let steps = (dur * 30).div_ceil(1000);
+                for i in 0..=steps {
+                    let ms = (i as f64 * step).min(dur as f64);
+                    let pose = art::sample(
+                        &make_frame(State::Hug, facing, reduced, Stage::Clip, ms),
+                        1.0,
+                    )
+                    .unwrap();
+                    let px = count_visible_hollow_pixels(&pose, &pixels, fold_tile);
+                    if !reduced {
+                        if ms < 420.0 {
+                            entry_peak = entry_peak.max(px);
+                        } else if ms <= 1650.0 {
+                            hold_peak = hold_peak.max(px);
+                        } else {
+                            exit_peak = exit_peak.max(px);
+                        }
+                    }
+                    if px > worst.0 {
+                        worst = (px, format!("{facing:?} reduced={reduced} ms={ms:.1}"));
+                    }
+                }
+            }
+        }
+        println!(
+            "hug visible dark hollow px outside r=8 ball (0.25 pt/px): entry_peak={entry_peak} hold_peak={hold_peak} exit_peak={exit_peak} worst={} ({})",
+            worst.0, worst.1
+        );
+        // Zero-area collapse guarantees 0 rasterized pixels outside ball coverage; allow 0 px.
+        assert_eq!(
+            worst.0, 0,
+            "dark belly hollow exposed outside ball: {} px at {}",
+            worst.0, worst.1
+        );
+    }
+
+    #[test]
+    fn hug_and_joins_silhouette_is_one_connected_component() {
+        use crate::cat::art::Player;
+
+        let timing = CatTiming::default();
+        let step = 1000.0 / 30.0;
+        let side = 512usize;
+        let pt_per_px = 0.25f32;
+        let min_px = 4usize;
+
+        let mut max_islands = 1usize;
+        let mut worst_label = String::new();
+        let mut failures = Vec::new();
+
+        let mut check_pose = |label: String, pose: &Pose| {
+            let img = render_mesh_at(pose, side, pt_per_px);
+            let (n, sizes) = count_silhouette_islands(&img, side, min_px);
+            if n > max_islands {
+                max_islands = n;
+                worst_label = format!("{label} sizes={sizes:?}");
+            }
+            if n != 1 {
+                failures.push(format!("{label}: {n} components {sizes:?}"));
+            }
+        };
+
+        for facing in [Facing::Right, Facing::Left] {
+            for reduced in [false, true] {
+                let motion = if reduced { "reduced" } else { "normal" };
+                let dur = timing.clip(State::Hug).duration[reduced as usize];
+                let steps = (dur * 30).div_ceil(1000);
+                for i in 0..=steps {
+                    let ms = (i as f64 * step).min(dur as f64);
+                    let pose = art::sample(
+                        &make_frame(State::Hug, facing, reduced, Stage::Clip, ms),
+                        1.0,
+                    )
+                    .unwrap();
+                    check_pose(format!("{facing:?} {motion} Hug@{ms:.1}"), &pose);
+                }
+
+                // Joins: Pounce -> Hug, Hug -> Sit (normal end + mid-hold + mid-exit),
+                // Hug -> Carried, Hug -> Startled, Hug -> Land.
+                let joins: &[(&str, State, f64, State)] = &[
+                    ("Pounce@480->Hug", State::Pounce, 480.0, State::Hug),
+                    ("Hug@2600->Sit", State::Hug, 2600.0, State::Sit),
+                    ("Hug@1550->Sit", State::Hug, 1550.0, State::Sit),
+                    ("Hug@2200->Sit", State::Hug, 2200.0, State::Sit),
+                    ("Hug@1550->Carried", State::Hug, 1550.0, State::Carried),
+                    ("Hug@1550->Startled", State::Hug, 1550.0, State::Startled),
+                    ("Hug@1550->Land", State::Hug, 1550.0, State::Land),
+                ];
+                for &(tag, from_state, from_ms, to_state) in joins {
+                    if reduced && matches!(from_state, State::Pounce | State::Hug) {
+                        continue;
+                    }
+                    let mut player = Player::default();
+                    let p0 = player
+                        .sample(
+                            &make_frame(from_state, facing, reduced, Stage::Clip, from_ms),
+                            1.0,
+                        )
+                        .unwrap();
+                    check_pose(format!("{facing:?} {motion} {tag} src"), &p0);
+                    let to_dur = timing.clip(to_state).duration[reduced as usize].min(240);
+                    let to_steps = (to_dur * 30).div_ceil(1000).max(6);
+                    for i in 0..=to_steps {
+                        let ms = i as f64 * step;
+                        let pose = player
+                            .sample(&make_frame(to_state, facing, reduced, Stage::Clip, ms), 1.0)
+                            .unwrap();
+                        check_pose(format!("{facing:?} {motion} {tag}@{ms:.1}"), &pose);
+                    }
+                }
+            }
+        }
+        println!("hug silhouette max connected components: {max_islands} ({worst_label})");
+        assert!(
+            failures.is_empty(),
+            "Hug silhouette fragmented into multiple components ({} failing frames):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn hug_hold_deform_zero_allocs_and_reports_timing() {
+        use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+        use crate::rig::puppet::MeshBuffer;
+        use std::time::Instant;
+
+        let pose = art::sample(
+            &make_frame(State::Hug, Facing::Right, false, Stage::Clip, 1550.0),
+            1.0,
+        )
+        .unwrap();
+        let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        pose.deform(None, &mut buf);
+        let cap_v = buf.vertices.capacity();
+        let cap_i = buf.indices.capacity();
+        let n_verts = buf.vertices.len();
+        let n_tris = buf.indices.len() / 3;
+
+        let iters = 1_000;
+        let start = Instant::now();
+        for _ in 0..iters {
+            pose.deform(None, &mut buf);
+            std::hint::black_box(buf.vertices.len());
+        }
+        let us = start.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        assert_eq!(buf.vertices.capacity(), cap_v);
+        assert_eq!(buf.indices.capacity(), cap_i);
+        println!("hug@1550 deform: {n_verts} verts, {n_tris} tris, {us:.2} us/frame");
     }
 }
