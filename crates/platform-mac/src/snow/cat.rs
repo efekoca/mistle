@@ -6,12 +6,12 @@ use effects_render::{
     cat::{BedFrame, Cat},
 };
 
-fn pixels(coat: CatCoat) -> &'static [u8] {
+fn compressed(coat: CatCoat) -> &'static [u8] {
     match coat {
-        CatCoat::Ginger => include_bytes!(concat!(env!("OUT_DIR"), "/cat-ginger.bgra")),
-        CatCoat::Grey => include_bytes!(concat!(env!("OUT_DIR"), "/cat-grey.bgra")),
-        CatCoat::Black => include_bytes!(concat!(env!("OUT_DIR"), "/cat-black.bgra")),
-        CatCoat::White => include_bytes!(concat!(env!("OUT_DIR"), "/cat-white.bgra")),
+        CatCoat::Ginger => include_bytes!(concat!(env!("OUT_DIR"), "/cat-ginger.deflate")),
+        CatCoat::Grey => include_bytes!(concat!(env!("OUT_DIR"), "/cat-grey.deflate")),
+        CatCoat::Black => include_bytes!(concat!(env!("OUT_DIR"), "/cat-black.deflate")),
+        CatCoat::White => include_bytes!(concat!(env!("OUT_DIR"), "/cat-white.deflate")),
     }
 }
 
@@ -72,7 +72,7 @@ impl Scene {
             Box::new(Resident {
                 cat: create(),
                 coat,
-                atlas: atlas_texture(&self.library, w, h, pixels(coat)),
+                atlas: atlas_texture(&self.library, w, h, compressed(coat)),
                 reader: None,
                 bed: self
                     .library
@@ -95,7 +95,7 @@ impl Scene {
                 )
             })
         {
-            upload_atlas(&r.atlas, w, h, pixels(coat));
+            upload_atlas(&r.atlas, w, h, compressed(coat));
             r.coat = coat;
         }
         step(&mut r.cat);
@@ -202,25 +202,46 @@ impl Scene {
     }
 }
 
+#[cfg(test)]
+fn pixels(coat: CatCoat) -> &'static [u8] {
+    match coat {
+        CatCoat::Ginger => include_bytes!(concat!(env!("OUT_DIR"), "/cat-ginger.bgra")),
+        CatCoat::Grey => include_bytes!(concat!(env!("OUT_DIR"), "/cat-grey.bgra")),
+        CatCoat::Black => include_bytes!(concat!(env!("OUT_DIR"), "/cat-black.bgra")),
+        CatCoat::White => include_bytes!(concat!(env!("OUT_DIR"), "/cat-white.bgra")),
+    }
+}
+
+#[cfg(test)]
+const COATS: [CatCoat; 4] = [
+    CatCoat::Ginger,
+    CatCoat::Grey,
+    CatCoat::Black,
+    CatCoat::White,
+];
+
+#[test]
+fn embedded_cat_coats_match_packed_pixels() {
+    let [w, h] = TEXTURE_SIZE;
+    for coat in COATS {
+        let decoded = atlas::decompress(compressed(coat), w * h * 4);
+        assert!(decoded == pixels(coat), "{coat:?}");
+    }
+}
+
 #[test]
 fn each_cat_coat_fits_one_texture() {
     use objc2_metal::{MTLCopyAllDevices, MTLResource};
     let [w, h] = TEXTURE_SIZE;
-    let coats = [
-        CatCoat::Ginger,
-        CatCoat::Grey,
-        CatCoat::Black,
-        CatCoat::White,
-    ];
     let devices = MTLCopyAllDevices();
     assert!(devices.count() > 0);
     for device in devices.iter() {
         let library = device
             .newLibraryWithData_error(&DispatchData::from_static_bytes(LIBRARY))
             .unwrap();
-        for (i, &coat) in coats.iter().enumerate() {
-            assert!(coats[..i].iter().all(|&c| pixels(c) != pixels(coat)));
-            let texture = atlas_texture(&library, w, h, pixels(coat));
+        for (i, &coat) in COATS.iter().enumerate() {
+            assert!(COATS[..i].iter().all(|&c| pixels(c) != pixels(coat)));
+            let texture = atlas_texture(&library, w, h, compressed(coat));
             let bytes = texture.allocatedSize();
             println!(
                 "{} {coat:?} {w} × {h}: {} BGRA8 bytes, {bytes} allocated",

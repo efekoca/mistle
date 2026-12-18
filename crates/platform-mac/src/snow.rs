@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use dispatch2::DispatchData;
 use effects_render::{
-    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, Params, SLOTS, WORKGROUP,
+    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, Params, SLOTS, WORKGROUP, atlas,
 };
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -542,16 +542,16 @@ fn atlas_texture(
     library: &ProtocolObject<dyn MTLLibrary>,
     width: usize,
     height: usize,
-    pixels: &[u8],
+    compressed: &[u8],
 ) -> Texture {
-    atlas_levels(library, width, height, pixels, 1)
+    atlas_levels(library, width, height, compressed, 1)
 }
 
 fn atlas_levels(
     library: &ProtocolObject<dyn MTLLibrary>,
     width: usize,
     height: usize,
-    pixels: &[u8],
+    compressed: &[u8],
     levels: usize,
 ) -> Texture {
     use objc2_metal::MTLTextureDescriptor;
@@ -562,13 +562,13 @@ fn atlas_levels(
     };
     unsafe { desc.setMipmapLevelCount(levels) };
     let atlas = allocate_atlas(library, &desc);
-    upload_atlas(&atlas, width, height, pixels);
+    upload_atlas(&atlas, width, height, compressed);
     atlas
 }
 
-fn upload_atlas(atlas: &Texture, width: usize, height: usize, pixels: &[u8]) {
+fn upload_atlas(atlas: &Texture, width: usize, height: usize, compressed: &[u8]) {
     use objc2_metal::{MTLOrigin, MTLRegion, MTLTexture};
-    assert_eq!(pixels.len(), width * height * 4);
+    let pixels = atlas::decompress(compressed, width * height * 4);
     let region = MTLRegion {
         origin: MTLOrigin { x: 0, y: 0, z: 0 },
         size: MTLSize {
@@ -581,7 +581,7 @@ fn upload_atlas(atlas: &Texture, width: usize, height: usize, pixels: &[u8]) {
         atlas.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
             region,
             0,
-            NonNull::from(pixels).cast(),
+            NonNull::from(pixels.as_slice()).cast(),
             width * 4,
         );
     }
@@ -609,7 +609,7 @@ fn crystal_atlas(library: &ProtocolObject<dyn MTLLibrary>) -> Texture {
     };
 
     const SLICE: usize = SIDE * SIDE * 4;
-    static PIXELS: &[u8; COUNT * SLICE] = include_bytes!(concat!(env!("OUT_DIR"), "/flakes.rgba"));
+    static ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/flakes.deflate"));
     // Independent mip chains keep neighbouring crystals out of the smallest flakes.
     let desc = unsafe {
         MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -630,7 +630,8 @@ fn crystal_atlas(library: &ProtocolObject<dyn MTLLibrary>) -> Texture {
             depth: 1,
         },
     };
-    for (slice, pixels) in PIXELS.chunks_exact(SLICE).enumerate() {
+    let layers = atlas::decompress(ATLAS, COUNT * SLICE);
+    for (slice, pixels) in layers.chunks_exact(SLICE).enumerate() {
         unsafe {
             atlas.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
                 region,

@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 
+pub mod atlas;
 pub mod cat;
 pub mod character;
 pub mod flake_atlas;

@@ -1,5 +1,5 @@
-//! Compiles the WGSL shaders into a Metal library: naga translates them to MSL, the Metal toolchain
-//! compiles that. Translation renames entry points, so the name mapping is generated as well.
+//! Compresses pixel atlases and compiles WGSL shaders into a Metal library.
+//! naga translates WGSL to MSL and renames entry points, so we also emit the name mapping.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,21 +11,29 @@ use naga::back::msl::sampler::{Filter, InlineSampler};
 fn main() {
     println!("cargo::rerun-if-changed=../../shaders");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let write_atlas = |name: &str, pixels: &[u8]| {
+        fs::write(
+            out.join(format!("{name}.deflate")),
+            effects_render::atlas::compress(pixels),
+        )
+        .expect("write compressed atlas");
+    };
     println!("cargo::rerun-if-changed=../../assets/art/flakes.svg");
-    fs::write(out.join("flakes.rgba"), effects_render::flake_atlas::bake())
-        .expect("write crystal atlas");
+    write_atlas("flakes", &effects_render::flake_atlas::bake());
     for name in ["Tree", "Plow", "Visitor", "Snowman"] {
         let stem = name.to_ascii_lowercase();
         let converter = format!("../../scripts/{stem}-pixels.swift");
         let atlas = format!("../../assets/art/{name}.png");
         println!("cargo::rerun-if-changed={converter}");
         println!("cargo::rerun-if-changed={atlas}");
+        let pixels = out.join(format!("{stem}.bgra"));
         let status = Command::new("swift")
             .args([converter, atlas])
-            .arg(out.join(format!("{stem}.bgra")))
+            .arg(&pixels)
             .status()
             .expect("run atlas pixel converter");
         assert!(status.success(), "{name} pixel conversion failed");
+        write_atlas(&stem, &fs::read(pixels).expect("read atlas pixels"));
     }
 
     let cat = "../../scripts/cat-pixels.swift";
@@ -43,19 +51,24 @@ fn main() {
     assert!(status.success(), "cat pixel conversion failed");
 
     for coat in coats {
-        let file = out.join(format!("cat-{coat}.bgra"));
+        let name = format!("cat-{coat}");
+        let file = out.join(format!("{name}.bgra"));
         let sheet = fs::read(&file).expect("read cat sheet");
-        fs::write(file, effects_render::cat::atlas::pack(&sheet)).expect("pack cat texture");
+        let packed = effects_render::cat::atlas::pack(&sheet);
+        write_atlas(&name, &packed);
+        fs::write(file, packed).expect("write reference pixels for tests");
     }
 
     let fir = "../../scripts/star-fir.swift";
     println!("cargo::rerun-if-changed={fir}");
+    let pixels = out.join("star-fir.bgra");
     let status = Command::new("swift")
         .arg(fir)
-        .arg(out.join("star-fir.bgra"))
+        .arg(&pixels)
         .status()
         .expect("run fir atlas generator");
     assert!(status.success(), "fir atlas generation failed");
+    write_atlas("star-fir", &fs::read(pixels).expect("read fir pixels"));
 
     let wgsl = [
         effects_render::SNOW_WGSL,

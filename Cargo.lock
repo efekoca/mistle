@@ -165,6 +165,7 @@ version = "0.0.0"
 dependencies = [
  "bytemuck",
  "effects-core",
+ "miniz_oxide 0.9.1",
  "naga",
 ]
 

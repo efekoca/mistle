@@ -5,8 +5,7 @@ use effects_core::star_path::Stage;
 
 const WIDTH: usize = 480;
 const HEIGHT: usize = 348;
-static PIXELS: &[u8; WIDTH * HEIGHT * 4] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/star-fir.bgra"));
+static ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/star-fir.deflate"));
 
 pub(super) struct Resources {
     pipeline: Render,
@@ -30,7 +29,7 @@ impl Scene {
     ) {
         let gpu = self.stage_gpu.get_or_init(|| Resources {
             pipeline: render_pipeline(&self.library, "path_vs", "path_fs"),
-            atlas: atlas_texture(&self.library, WIDTH, HEIGHT, PIXELS),
+            atlas: atlas_texture(&self.library, WIDTH, HEIGHT, ATLAS),
         });
         let [elapsed, duration] = stage.flight.unwrap_or([-1., 0.]);
         let uniforms = [

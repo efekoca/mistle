@@ -8,6 +8,8 @@ mod tests;
 
 const WIDTH: usize = 1200;
 const HEIGHT: usize = 732;
+static ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tree.deflate"));
+#[cfg(test)]
 static PIXELS: &[u8; WIDTH * HEIGHT * 4] = include_bytes!(concat!(env!("OUT_DIR"), "/tree.bgra"));
 
 // Body centres in tree.svg, in slot order.
@@ -58,7 +60,7 @@ impl Resources {
     fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Self {
         Self {
             pipeline: render_pipeline(library, "tree_vs", "tree_fs"),
-            atlas: atlas_texture(library, WIDTH, HEIGHT, PIXELS),
+            atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS),
             batch: RefCell::default(),
         }
     }

@@ -10,6 +10,8 @@ mod tests;
 
 const WIDTH: usize = 468;
 const HEIGHT: usize = 240;
+static ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/visitor.deflate"));
+#[cfg(test)]
 static PIXELS: &[u8; WIDTH * HEIGHT * 4] =
     include_bytes!(concat!(env!("OUT_DIR"), "/visitor.bgra"));
 
@@ -53,7 +55,7 @@ impl Resources {
                 "visitor_fs",
                 MTLBlendFactor::BlendAlpha,
             ),
-            atlas: atlas_texture(library, WIDTH, HEIGHT, PIXELS),
+            atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS),
         }
     }
 }

@@ -8,6 +8,8 @@ mod tests;
 
 const WIDTH: usize = 660;
 const HEIGHT: usize = 309;
+static ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plow.deflate"));
+#[cfg(test)]
 static PIXELS: &[u8; WIDTH * HEIGHT * 4] = include_bytes!(concat!(env!("OUT_DIR"), "/plow.bgra"));
 
 pub(super) struct Resources {
@@ -24,7 +26,7 @@ impl Resources {
                 "plow_fs",
                 MTLBlendFactor::BlendAlpha,
             ),
-            atlas: atlas_texture(library, WIDTH, HEIGHT, PIXELS),
+            atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS),
         }
     }
 }
