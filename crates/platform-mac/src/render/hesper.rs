@@ -46,6 +46,11 @@ impl Idle {
         {
             return Some(idle + now.saturating_duration_since(at));
         }
+        self.fresh(now)
+    }
+
+    /// For decisions that must see input from this very moment.
+    pub(crate) fn fresh(&mut self, now: Instant) -> Option<Duration> {
         self.last = self.query().map(|idle| (now, idle));
         self.last.map(|(_, idle)| idle)
     }
@@ -239,7 +244,9 @@ mod tests {
         assert_ne!(idle.service, 0);
         let later = start + Duration::from_millis(400);
         assert_eq!(idle.read(later), Some(first + Duration::from_millis(400)));
-        idle.read(start + RESAMPLE).unwrap();
-        assert_eq!(idle.last.unwrap().0, start + RESAMPLE);
+        idle.fresh(later).unwrap();
+        assert_eq!(idle.last.unwrap().0, later);
+        idle.read(later + RESAMPLE).unwrap();
+        assert_eq!(idle.last.unwrap().0, later + RESAMPLE);
     }
 }

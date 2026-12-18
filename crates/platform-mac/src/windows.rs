@@ -639,12 +639,12 @@ pub(crate) fn poll(
                     crate::render::check_visit_path();
                 }
                 if fast && crate::render::covered_visit() {
-                    crate::render::hesper::watch_return(idle.read(Instant::now()));
+                    crate::render::hesper::watch_return(idle.fresh(Instant::now()));
                 }
                 if fast && read_at >= next_visit_check && current() {
                     next_visit_check = read_at + Duration::from_secs(5);
                     if read_at.elapsed() <= MAX_AGE && !press.fast() && at.is_none() {
-                        crate::render::hesper::poll(read_at, || idle.read(Instant::now()));
+                        crate::render::hesper::poll(read_at, || idle.fresh(Instant::now()));
                     }
                 }
             }
