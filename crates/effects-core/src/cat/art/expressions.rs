@@ -89,7 +89,8 @@ impl Expressions {
     /// - Suppresses eye-widening (`startled`, `focus`) on eye layers as lids close while
     ///   preserving full `startled` ear deflection on ear layers.
     /// - Returns `eye_pinch` in `[0, 1]` to collapse eye interior meshes cleanly onto the
-    ///   lid midline over the last 20% of full closure, eliminating black-coat iris bleed.
+    ///   lid midline as full closure completes (`blink >= 0.80`, `happy`/`yawn >= 0.88`),
+    ///   eliminating black-coat iris bleed.
     #[inline]
     pub fn resolve_head(self, yaw: f32) -> (Params, Params, f32) {
         let yawn = self.yawn.clamp(0.0, 1.0);
@@ -113,7 +114,9 @@ impl Expressions {
             ..Params::default()
         };
 
-        let widen_gate = (1.0 - full_close) * (1.0 - full_close);
+        let close_t = (blink / 0.80 + smile / 0.88).clamp(0.0, 1.0);
+        let widen_t = (1.0 - close_t).clamp(0.0, 1.0);
+        let widen_gate = widen_t * widen_t;
         let mut eye_startled = startled * widen_gate;
         let mut eye_focus = focus * widen_gate;
         let widen_sum = eye_startled + eye_focus;
@@ -126,10 +129,10 @@ impl Expressions {
             focus: eye_focus,
             ..head
         };
-        let eye_pinch = if full_close >= 1.0 {
+        let eye_pinch = if close_t >= 1.0 {
             1.0
-        } else if full_close > 0.80 {
-            smootherstep((full_close - 0.80) / 0.20)
+        } else if close_t > 0.80 {
+            smootherstep((close_t - 0.80) / 0.20)
         } else {
             0.0
         };
@@ -642,20 +645,55 @@ mod tests {
                             continue;
                         }
                         let (b0, b1, b2) = (w0 * inv_area, w1 * inv_area, w2 * inv_area);
-                        let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
-                        let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
-                        if au < 0.0 || av < 0.0 || au >= atlas_w || av >= atlas_h {
+                        let px =
+                            (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0 - 0.5;
+                        let py =
+                            (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0 - 0.5;
+                        if px < -0.5 || py < -0.5 || px >= atlas_w || py >= atlas_h {
                             continue;
                         }
-                        let k = 4 * (av as usize * ATLAS_SIZE[0] + au as usize);
-                        let a = f32::from(pixels[k + 3]) / 255.0 * v0.opacity;
+                        let x0 = px.floor() as isize;
+                        let y0 = py.floor() as isize;
+                        let fx = px - x0 as f32;
+                        let fy = py - y0 as f32;
+                        let sample = |sx: isize, sy: isize| -> [f32; 4] {
+                            if sx < 0
+                                || sy < 0
+                                || sx >= ATLAS_SIZE[0] as isize
+                                || sy >= ATLAS_SIZE[1] as isize
+                            {
+                                [0.0; 4]
+                            } else {
+                                let k = 4 * (sy as usize * ATLAS_SIZE[0] + sx as usize);
+                                let a = f32::from(pixels[k + 3]) / 255.0;
+                                [
+                                    f32::from(pixels[k]) / 255.0 * a,
+                                    f32::from(pixels[k + 1]) / 255.0 * a,
+                                    f32::from(pixels[k + 2]) / 255.0 * a,
+                                    a,
+                                ]
+                            }
+                        };
+                        let c00 = sample(x0, y0);
+                        let c10 = sample(x0 + 1, y0);
+                        let c01 = sample(x0, y0 + 1);
+                        let c11 = sample(x0 + 1, y0 + 1);
+                        let w00 = (1.0 - fx) * (1.0 - fy);
+                        let w10 = fx * (1.0 - fy);
+                        let w01 = (1.0 - fx) * fy;
+                        let w11 = fx * fy;
+                        let a = (c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11)
+                            * v0.opacity;
                         if a <= 0.0 {
                             continue;
                         }
                         let d = &mut out[row + i];
                         let ia = 1.0 - a;
                         for ch in 0..3 {
-                            d[ch] = f32::from(pixels[k + ch]) / 255.0 * a + d[ch] * ia;
+                            let premul =
+                                (c00[ch] * w00 + c10[ch] * w10 + c01[ch] * w01 + c11[ch] * w11)
+                                    * v0.opacity;
+                            d[ch] = premul + d[ch] * ia;
                         }
                         d[3] = a + d[3] * ia;
                     }
@@ -711,6 +749,22 @@ mod tests {
                 "yawn",
                 Expressions {
                     yawn: 1.0,
+                    ..Expressions::NEUTRAL
+                },
+            ),
+            (
+                "startled+blink@0.85",
+                Expressions {
+                    startled: 1.0,
+                    blink: 0.85,
+                    ..Expressions::NEUTRAL
+                },
+            ),
+            (
+                "focus+blink@0.85",
+                Expressions {
+                    focus: 1.0,
+                    blink: 0.85,
                     ..Expressions::NEUTRAL
                 },
             ),
@@ -900,5 +954,150 @@ mod tests {
             .unwrap()
             .expressions();
         assert_eq!(t120, Expressions::NEUTRAL);
+    }
+
+    #[test]
+    fn puppet_head_expression_transitions_keep_single_clean_contours() {
+        use crate::rig::puppet::{JointTransform, deform_mesh};
+
+        let identity = [JointTransform::identity(); art::NAMES.len()];
+        let head_id = art::NAMES.iter().position(|&n| n == "head").unwrap();
+        let eval = |name: &str, params: Params| -> (Vec<[f32; 2]>, f32) {
+            let layer = puppet::HEAD_PUPPET_LAYERS
+                .iter()
+                .find(|l| l.name == name)
+                .unwrap_or_else(|| panic!("missing head layer {name}"));
+            let mut buf = MeshBuffer::with_capacity(
+                layer.mesh.vertices.len(),
+                layer.mesh.triangles.len() * 3,
+            );
+            deform_mesh(
+                &layer.mesh,
+                head_id,
+                layer.origin,
+                [0.0, 0.0],
+                &identity,
+                params,
+                1.0,
+                0.0,
+                &mut buf,
+            );
+            let pts: Vec<[f32; 2]> = buf.vertices.iter().map(|v| v.world).collect();
+            let area: f32 = layer
+                .mesh
+                .triangles
+                .iter()
+                .map(|&[a, b, c]| {
+                    let (p0, p1, p2) = (pts[a as usize], pts[b as usize], pts[c as usize]);
+                    0.5 * ((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]))
+                        .abs()
+                })
+                .sum();
+            (pts, area)
+        };
+
+        // 1. Yawn mouth handoff: mouth-open stays collapsed until yawn=0.14, mouth collapses by
+        //    yawn=0.18, and inside [0.14, 0.18] mouth stays strictly inside mouth-open's bounds.
+        for &yaw in &[-45.0, 0.0, 45.0] {
+            for step in 0..=50 {
+                let yawn = step as f32 / 50.0;
+                let (head, _, _) = Expressions {
+                    yawn,
+                    ..Expressions::NEUTRAL
+                }
+                .resolve_head(yaw);
+                let (mouth, mouth_area) = eval("mouth", head);
+                let (open, open_area) = eval("mouth-open", head);
+                if yawn <= 0.14 + 1e-6 {
+                    assert!(
+                        open_area < 1e-3,
+                        "mouth-open visible early at yaw={yaw} yawn={yawn}: area={open_area}"
+                    );
+                } else if yawn >= 0.18 - 1e-6 {
+                    assert!(
+                        mouth_area < 1e-3,
+                        "closed mouth lingered at yaw={yaw} yawn={yawn}: area={mouth_area}"
+                    );
+                } else {
+                    let (mut ox0, mut ox1, mut oy0, mut oy1) = (
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                    );
+                    for p in &open[..10] {
+                        ox0 = ox0.min(p[0]);
+                        ox1 = ox1.max(p[0]);
+                        oy0 = oy0.min(p[1]);
+                        oy1 = oy1.max(p[1]);
+                    }
+                    for (vi, p) in mouth[..14].iter().enumerate() {
+                        assert!(
+                            p[0] >= ox0 - 0.15
+                                && p[0] <= ox1 + 0.15
+                                && p[1] >= oy0 - 0.15
+                                && p[1] <= oy1 + 0.15,
+                            "mouth v{vi} escaped mouth-open at yaw={yaw} yawn={yawn}: {p:?} vs [{ox0},{ox1}]x[{oy0},{oy1}]"
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. Happy -> Drowsy keeps lower eye contour convex/rounded while the eye is open
+        //    (s in [0.25, 0.85], i.e. happy in [0.15, 0.75], never flat or inverted at (0.5, 0.5)).
+        for &yaw in &[-45.0, 0.0, 45.0] {
+            for step in 5..=17 {
+                let s = step as f32 / 20.0;
+                let (_, eye_p, _) = Expressions {
+                    happy: 1.0 - s,
+                    drowsy: s,
+                    ..Expressions::NEUTRAL
+                }
+                .resolve_head(yaw);
+                for eye_name in ["eye-left", "eye-right"] {
+                    let (pts, _) = eval(eye_name, eye_p);
+                    let flank_y = 0.5 * (pts[8][1] + pts[10][1]);
+                    assert!(
+                        pts[9][1] > flank_y + 0.15,
+                        "flat/inverted lower eye on {eye_name} at yaw={yaw} s={s}: v9={} flanks={flank_y}",
+                        pts[9][1]
+                    );
+                }
+            }
+        }
+
+        // 3. Profile & three-quarter blink keeps eye top at/below descending upper lid
+        //    (no double-curved contour) and collapses far-side profile eye to zero area.
+        for &yaw in &[-90.0, -45.0, 0.0, 45.0, 90.0] {
+            for step in 9..=20 {
+                let blink = step as f32 / 20.0;
+                let (_, eye_p, _) = Expressions {
+                    blink,
+                    ..Expressions::NEUTRAL
+                }
+                .resolve_head(yaw);
+                for (eye_name, lid_name, hidden) in [
+                    ("eye-left", "lid-left", yaw <= -89.0),
+                    ("eye-right", "lid-right", yaw >= 89.0),
+                ] {
+                    let (eye, eye_area) = eval(eye_name, eye_p);
+                    let (lid, lid_area) = eval(lid_name, eye_p);
+                    if hidden {
+                        assert!(
+                            eye_area < 1e-3 && lid_area < 1e-3,
+                            "hidden profile layer leaked at yaw={yaw} blink={blink}: {eye_name} eye={eye_area} lid={lid_area}"
+                        );
+                    } else {
+                        assert!(
+                            eye[3][1] >= lid[3][1] - 0.10,
+                            "eye top rose above lid top on {eye_name} at yaw={yaw} blink={blink}: eye={} lid={}",
+                            eye[3][1],
+                            lid[3][1]
+                        );
+                    }
+                }
+            }
+        }
     }
 }
