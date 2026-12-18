@@ -665,6 +665,7 @@ impl PuppetBody {
                     yaw,
                     sit,
                     blink: 0.0,
+                    ..Params::default()
                 },
                 opacity,
                 feather,
@@ -693,6 +694,7 @@ impl PuppetBody {
                     yaw: pose.head_yaw,
                     sit: 0.0,
                     blink: pose.blink,
+                    ..Params::default()
                 };
                 for layer in HEAD_PUPPET_LAYERS {
                     let [u, v, _, _] = tiles[layer.mesh.tile];
@@ -728,6 +730,7 @@ impl PuppetBody {
                         yaw: pose.head_yaw,
                         sit: 0.0,
                         blink: 0.0,
+                        ..Params::default()
                     },
                     snow_opacity,
                     1.0,
@@ -775,6 +778,7 @@ impl PuppetBody {
                         yaw: pose.head_yaw,
                         sit: self.sit,
                         blink: pose.blink,
+                        ..Params::default()
                     },
                     part.opacity,
                     feather,

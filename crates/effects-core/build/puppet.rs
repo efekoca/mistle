@@ -105,8 +105,17 @@ fn parse_shape_keys(mesh: &Value, vert_count: usize, label: &str) -> Vec<ShapeTr
             "yaw" => "Param::Yaw",
             "sit" => "Param::Sit",
             "blink" => "Param::Blink",
+            "happy" => "Param::Happy",
+            "drowsy" => "Param::Drowsy",
+            "startled" => "Param::Startled",
+            "yawn" => "Param::Yawn",
+            "focus" => "Param::Focus",
             other => panic!("{label}: unsupported shape key param {other}"),
         };
+        assert!(
+            out.iter().all(|(p, _)| *p != param),
+            "{label}: duplicate shape key param {param}"
+        );
         let keys_raw = track["keys"]
             .as_array()
             .unwrap_or_else(|| panic!("{label}: expected shape key list"));

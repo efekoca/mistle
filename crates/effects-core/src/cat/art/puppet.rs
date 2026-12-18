@@ -185,6 +185,7 @@ impl Pose {
                 },
                 sit: self.sit,
                 blink: self.blink,
+                ..Params::default()
             };
             deform_mesh(
                 mesh,

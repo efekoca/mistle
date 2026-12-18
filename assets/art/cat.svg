@@ -5455,7 +5455,6 @@
       <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M1.5 4L2 1L3.5 0L7 1.5L13 6L9 7L3.5 2.5Z"/>
       <path style="fill:var(--cat-crest,#FFF1D6)" d="M1.5 4L2 1L3.5 0L7 1.5L3.5 1.5Z"/>
       <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M2 12L5 9L9 8L13 6L10 11Z"/>
-      <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M7 1.5L13 6L12.1 6.3L6.4 2.1Z"/>
     </g>
   </symbol>
   <symbol id="cat-puppet-ear-left-inner" viewBox="0 0 9 12">
@@ -5469,7 +5468,6 @@
       <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M0 6.2L5.8 1.6L8.9 0L10.8 .9L11.6 4.3L11.2 12L3.4 11Z"/>
       <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M0 6.2L5.8 1.6L8.9 0L10.8 .9L9.4 4.3L3.4 11Z"/>
       <path style="fill:var(--cat-crest,#FFF1D6)" d="M0 6.2L5.8 1.6L8.9 0L8.1 1.8L4.5 4.4Z"/>
-      <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M8.9 0L10.8 .9L11.6 4.3L11.2 12L9.8 11.7L10.1 4.3L9.3 1.4Z"/>
     </g>
   </symbol>
   <symbol id="cat-puppet-ear-right-inner" viewBox="0 0 9 12">
@@ -5514,6 +5512,24 @@
     <g transform="translate(3 2.5)">
       <path style="fill:var(--cat-mouth,#462A32)" d="M-1.6-.2L-.9-.9H.9L1.6-.2L.4 1H-.4Z"/>
       <path fill="#FF8B91" d="M-1.6-.2L-.9-.9H.9L1.6-.2L0 .2Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-puppet-mouth-open" viewBox="0 0 8 8">
+    <g transform="translate(4 0)">
+      <path style="fill:var(--cat-mouth,#462A32)" d="M-3 2Q0 .8 3 2L2.5 5L1.5 6.5H-1.5L-2.5 5Z"/>
+      <path fill="url(#cat-ginger-ear)" d="M-2.5 5Q0 3 2.5 5L1.5 6.5H-1.5Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-puppet-ear-left-far" viewBox="0 0 12 12">
+    <g transform="translate(1 1)">
+      <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M.3 1.6L1.9 0L4 .8L9.9 6.2L7.4 9.8L1.2 9.8L.2 6.5Z"/>
+      <path style="fill:var(--cat-ear-lit,url(#cat-ginger-ear-lit))" d="M.3 1.6L1.9 0L4 .8L9.9 6.2L4.1 4.5L1.2 9.8L.2 6.5Z"/>
+    </g>
+  </symbol>
+  <symbol id="cat-puppet-ear-right-far" viewBox="0 0 12 11">
+    <g transform="translate(-16.8 .5)">
+      <path style="fill:var(--cat-shade,url(#cat-ginger-shade))" d="M18 6.5L24 1L26 .5L27.5 2L27.5 7L26.7 9.6L21 9.5Z"/>
+      <path style="fill:var(--cat-ear-lit,url(#cat-ginger-ear-lit))" d="M18 6.5L24 1L26 .5L27.5 2L25 2.5L21 8Z"/>
     </g>
   </symbol>
 </svg>

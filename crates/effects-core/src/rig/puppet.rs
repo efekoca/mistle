@@ -14,7 +14,14 @@ pub enum Param {
     Yaw,
     Sit,
     Blink,
+    Happy,
+    Drowsy,
+    Startled,
+    Yawn,
+    Focus,
 }
+
+const PARAMS: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SkinWeights {
@@ -171,6 +178,11 @@ pub struct Params {
     pub yaw: f32,
     pub sit: f32,
     pub blink: f32,
+    pub happy: f32,
+    pub drowsy: f32,
+    pub startled: f32,
+    pub yawn: f32,
+    pub focus: f32,
 }
 
 impl Params {
@@ -180,6 +192,11 @@ impl Params {
             Param::Yaw => self.yaw,
             Param::Sit => self.sit,
             Param::Blink => self.blink,
+            Param::Happy => self.happy,
+            Param::Drowsy => self.drowsy,
+            Param::Startled => self.startled,
+            Param::Yawn => self.yawn,
+            Param::Focus => self.focus,
         }
     }
 }
@@ -325,8 +342,7 @@ pub fn deform_mesh(
         return;
     }
 
-    // Prepare up to 4 active shape-key tracks on the stack without allocation.
-    let mut active = [None; 4];
+    let mut active = [None; PARAMS];
     let mut active_len = 0usize;
     for track in mesh.shape_keys {
         if active_len < active.len()

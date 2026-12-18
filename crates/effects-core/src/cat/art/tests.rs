@@ -112,7 +112,7 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
         source(Facing::Left)["verification"]["stage2b"]["variant"],
         "A"
     );
-    assert_eq!(TILES.len(), 276);
+    assert_eq!(TILES.len(), 279);
     assert_eq!(ATLAS_SIZE, [606, 1587]);
     assert_eq!(atlas["scale"], 3);
     assert_eq!(atlas["tileCount"], TILES.len());
