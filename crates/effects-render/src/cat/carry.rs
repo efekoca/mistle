@@ -2,7 +2,6 @@ use super::*;
 use effects_core::{
     Window,
     objects::{CatCommand, CatPart, CatTarget, Desk, SNOW_BINS},
-    rig::Part,
     star_path::Stage as PathStage,
 };
 
@@ -96,13 +95,14 @@ impl Swing {
         [x + c * dx - s * dy, y + s * dx + c * dy]
     }
 
-    pub(super) fn part(&self, part: Part) -> Part {
+    #[cfg(test)]
+    pub(super) fn part(&self, part: effects_core::rig::Part) -> effects_core::rig::Part {
         if self.pivot.is_none() {
             return part;
         }
         let (sa, ca) = self.rotation;
         let [c, s] = part.rotation;
-        Part {
+        effects_core::rig::Part {
             origin: self.point(part.origin),
             rotation: [c * ca - s * sa, s * ca + c * sa],
             ..part

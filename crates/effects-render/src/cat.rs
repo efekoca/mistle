@@ -1,5 +1,5 @@
 //! A resident advances only on the selected screen's snow frames.
-use crate::{COL_W, COLS, DOCK, SLOTS, Snow, character::Sprite};
+use crate::{COL_W, COLS, DOCK, SLOTS, Snow};
 use effects_core::{
     Rect,
     cat::{
@@ -7,6 +7,7 @@ use effects_core::{
     },
     objects::{play::View, shelf, support_moved},
     plow::Plow,
+    rig::puppet::{DeformedVertex, MeshBuffer},
     visit::Visit,
 };
 
@@ -90,7 +91,6 @@ pub struct Uniforms {
     dusting: f32,
     paws: [f32; 4],
     weights: [f32; 4],
-    sprites: [Sprite; art::SPRITES],
 }
 
 impl Default for Uniforms {
@@ -105,15 +105,14 @@ impl Default for Uniforms {
             dusting: 0.,
             paws: [0.; 4],
             weights: [0.; 4],
-            sprites: [Sprite::default(); art::SPRITES],
         }
     }
 }
 
-#[derive(Default)]
 pub struct Drawing {
     pub uniforms: Uniforms,
     count: usize,
+    mesh: MeshBuffer,
     player: art::Player,
     carried_paws: [Option<[f32; 2]>; 4],
     contact: play::Contact,
@@ -124,9 +123,38 @@ pub struct Drawing {
     parts: [Option<effects_core::objects::CatPart>; 3],
 }
 
+impl Default for Drawing {
+    fn default() -> Self {
+        Self {
+            uniforms: Uniforms::default(),
+            count: 0,
+            mesh: MeshBuffer::with_capacity(
+                art::puppet::CAT_MAX_VERTICES,
+                art::puppet::CAT_MAX_INDICES,
+            ),
+            player: art::Player::default(),
+            carried_paws: [None; 4],
+            contact: play::Contact::default(),
+            held: None,
+            snow_bounds: [Rect::default(); 2],
+            #[cfg(test)]
+            samples: 0,
+            parts: [None; 3],
+        }
+    }
+}
+
 impl Drawing {
     pub fn count(&self) -> usize {
         self.count
+    }
+
+    pub fn vertices(&self) -> &[DeformedVertex] {
+        &self.mesh.vertices
+    }
+
+    pub fn indices(&self) -> &[u16] {
+        &self.mesh.indices
     }
 
     pub fn update(&mut self, frame: &Frame<'_>, y: f32) {
@@ -179,6 +207,7 @@ impl Drawing {
         // changes even when every joint (and the cached blend source) is still.
         let Some(pose) = self.player.sample(frame, 1.) else {
             self.count = 0;
+            self.mesh.clear();
             return;
         };
         if frame.stage == Stage::Hold {
@@ -187,29 +216,24 @@ impl Drawing {
         self.contact = play::Contact::new(&pose, frame.state);
         self.parts = carry::parts(&pose);
         let rotate = carry::Swing::new(&pose, swing);
+        let swing_arg =
+            (swing != 0.).then(|| (pose.sockets("carry").next().expect("lift grip"), swing));
+        let split = pose.deform(swing_arg, &mut self.mesh);
         self.count = pose.parts().len();
-        for (sprite, (part, snow)) in u.sprites.iter_mut().zip(pose.layers()) {
-            *sprite = Sprite::new(
-                rotate.part(part),
-                art::TEXTURE_TILES,
-                [0.; 2],
-                1.,
-                [0.; 2],
-                // The cat has no gate feather. Reuse it to flag the two snow layers.
-                if snow { 1. } else { 0. },
-            );
+        if self.contact.insert.is_some() {
+            self.contact.insert = split;
         }
         if frame.state == State::Shake && !frame.reduced {
-            for part in art::puff(
+            let emitted = art::Pose::append_puff_meshes(
                 frame.facing,
                 frame.local_ms as f32 - art::PUFF as f32,
                 amount,
-            ) {
-                u.sprites[self.count] =
-                    Sprite::new(part, art::TEXTURE_TILES, [0.; 2], 1., [0.; 2], 0.);
-                self.count += 1;
-            }
+                &mut self.mesh,
+            );
+            self.count += emitted;
         }
+        debug_assert!(self.mesh.vertices.len() <= art::puppet::CAT_MAX_VERTICES);
+        debug_assert!(self.mesh.indices.len() <= art::puppet::CAT_MAX_INDICES);
         // Transfer load smoothly as a paw leaves the bed. A curl may hide all paws.
         u.weights = [0.; 4];
         self.carried_paws.fill(None);
@@ -327,7 +351,7 @@ impl Cat {
     }
 
     pub fn visible(&self) -> Option<&Drawing> {
-        (!self.hidden && self.drawing.count != 0).then_some(&self.drawing)
+        (!self.hidden && self.drawing.count() != 0).then_some(&self.drawing)
     }
 
     pub fn space(&self) -> Rect {

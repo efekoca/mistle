@@ -33,13 +33,17 @@ fn points(pose: &Pose, paw: &str, art: &Value) -> [[f32; 2]; 3] {
 }
 
 pub(super) fn check_joints(pose: &Pose, reduced: bool) {
-    for &(i, _) in pose.body.paint {
-        let j = &pose.body.rig.joints[i];
-        if j.parent != PARTS {
-            let child = pose.point(NAMES[i], j.pivot).unwrap();
-            let parent = pose.point(NAMES[j.parent], j.pivot).unwrap();
-            close(child[0], parent[0]);
-            close(child[1], parent[1]);
+    // Continuous IK/FK puppet transitions (`Turn`, `StandToSit`, `SitToStand`) foreshorten
+    // 3D limbs across yaw and sit rather than holding rigid 2D parent-pivot offsets.
+    if !pose.is_puppet_transition() {
+        for &(i, _) in pose.body.paint {
+            let j = &pose.body.rig.joints[i];
+            if j.parent != PARTS {
+                let child = pose.point(NAMES[i], j.pivot).unwrap();
+                let parent = pose.point(NAMES[j.parent], j.pivot).unwrap();
+                close(child[0], parent[0]);
+                close(child[1], parent[1]);
+            }
         }
     }
     if reduced {

@@ -563,7 +563,7 @@ fn sparse_keys_hold_and_swap_body_face_and_sockets_together() {
     assert_eq!(local.channels.root, [3., 8.]);
     local.apply(&keys, 200.);
     assert_eq!(local.channels.root, [9., 8.]);
-    let mut standing = art.solve(local, false, 1.);
+    let mut standing = art.solve(Facing::Right, local, false, 1.);
     assert!(!standing.set_face("happy"));
     assert_eq!(standing.sockets("hip").count(), 2);
     let mut held = art.local(&frame(State::Sit, Facing::Right, false)).unwrap();
@@ -576,7 +576,7 @@ fn sparse_keys_hold_and_swap_body_face_and_sockets_together() {
     held.apply(&swap, 159.99);
     assert_eq!((held.body, held.face), (RIG, OPEN));
     held.apply(&swap, 160.);
-    let pose = art.solve(held, false, 1.);
+    let pose = art.solve(Facing::Right, held, false, 1.);
     assert_eq!(pose.sockets("hip").count(), 1);
     assert_eq!(
         ART["atlas"]["tileOrder"][pose.part("face").unwrap().tile],
@@ -974,8 +974,45 @@ fn turns_keep_the_entry_posture_and_join_at_the_same_front_view() {
                     }
                     let pose = player.sample(&f, 1.).unwrap();
                     walk::check_joints(&pose, reduced);
-                    if ms == 0 || ms == swap {
+                    if ms == 0 {
                         same_drawing(&prev, &pose);
+                    } else if ms == swap {
+                        if pose.uses_unified_body() {
+                            // Standing puppet Turn moves continuously through swap (never holds
+                            // a frozen front frame), so verify smooth continuity across the
+                            // facing flip (`swap - 0.001` vs `swap`) plus a 1 ms step bound.
+                            let mut before_f = f;
+                            before_f.facing = from;
+                            before_f.local_ms = swap as f64 - 0.001;
+                            let before_swap = sample(&before_f, 1.).unwrap();
+                            assert!(
+                                (before_swap.yaw() - pose.yaw()).abs() < 0.02,
+                                "yaw jumped across swap: {} -> {}",
+                                before_swap.yaw(),
+                                pose.yaw()
+                            );
+                            assert!(
+                                (before_swap.head_yaw() - pose.head_yaw()).abs() < 0.02,
+                                "head_yaw jumped across swap: {} -> {}",
+                                before_swap.head_yaw(),
+                                pose.head_yaw()
+                            );
+                            for (j, name) in NAMES.iter().enumerate() {
+                                let (pa, aa) = before_swap.puppet_joint(j).unwrap();
+                                let (pb, ab) = pose.puppet_joint(j).unwrap();
+                                assert!(
+                                    distance(pa, pb) < 0.05 && (aa - ab).abs() < 0.02,
+                                    "joint {name} jumped across swap: ({pa:?}, {aa}) -> ({pb:?}, {ab})",
+                                );
+                            }
+                            let head_step = distance(
+                                prev.puppet_joint(0).unwrap().0,
+                                pose.puppet_joint(0).unwrap().0,
+                            );
+                            assert!(head_step <= 0.5, "1ms step across swap: {head_step}");
+                        } else {
+                            same_drawing(&prev, &pose);
+                        }
                     }
                     if reduced {
                         assert_eq!(set(f.facing).local(&f).unwrap().channels.root[1], 0.);

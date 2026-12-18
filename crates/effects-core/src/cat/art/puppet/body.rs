@@ -1,0 +1,2231 @@
+//! Unified continuous body puppet skeleton and clip solvers for standing `Turn`,
+//! `StandToSit`, and `SitToStand` (plus shared rest endpoints `Stand`, `Walk`, `Sit`, `Yawn`).
+//!
+//! All clips on the unified body puppet draw the exact same fixed list of body meshes
+//! in one fixed paint order with zero tile swaps and zero opacity crossfades. Surfaces
+//! hide or emerge solely by narrowing smoothly at silhouette edges via `"yaw"` and `"sit"`
+//! shape keys.
+
+use super::{BOUND_MESHES, HEAD_PUPPET_JOINT, HEAD_PUPPET_LAYERS, TILE_MESHES, is_head_part};
+use crate::cat::Frame;
+use crate::cat::art::{Art, FACE, Facing, NAMES, PARTS, Pose, RIG, SETS, SNOW, TILES};
+use crate::rig::Part;
+use crate::rig::puppet::{JointTransform, Mesh, MeshBuffer, Params, deform_mesh};
+
+const fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub(super) const fn joint_id(name: &str) -> usize {
+    let mut i = 0;
+    while i < NAMES.len() {
+        if str_eq(NAMES[i], name) {
+            return i;
+        }
+        i += 1;
+    }
+    panic!("unknown cat joint name")
+}
+
+pub(super) const TAIL_1: usize = joint_id("tail-1");
+pub(super) const TAIL_2: usize = joint_id("tail-2");
+pub(super) const TAIL_3: usize = joint_id("tail-3");
+pub(super) const HIND_FAR_HIP: usize = joint_id("hind-far-hip");
+pub(super) const HIND_FAR_THIGH: usize = joint_id("hind-far-thigh");
+pub(super) const HIND_FAR_SHIN: usize = joint_id("hind-far-shin");
+pub(super) const HIND_FAR_PAW: usize = joint_id("hind-far-paw");
+pub(super) const FORE_FAR_SHOULDER: usize = joint_id("fore-far-shoulder");
+pub(super) const FORE_FAR_UPPER: usize = joint_id("fore-far-upper");
+pub(super) const FORE_FAR_FORE: usize = joint_id("fore-far-fore");
+pub(super) const FORE_FAR_PAW: usize = joint_id("fore-far-paw");
+pub(super) const HIND_NEAR_HIP: usize = joint_id("hind-near-hip");
+pub(super) const FORE_NEAR_SHOULDER: usize = joint_id("fore-near-shoulder");
+pub(super) const HIPS: usize = joint_id("hips");
+pub(super) const CHEST: usize = joint_id("chest");
+pub(super) const HIND_NEAR_THIGH: usize = joint_id("hind-near-thigh");
+pub(super) const HAUNCH: usize = joint_id("haunch");
+pub(super) const HIND_NEAR_SHIN: usize = joint_id("hind-near-shin");
+pub(super) const HIND_NEAR_PAW: usize = joint_id("hind-near-paw");
+pub(super) const FORE_NEAR_UPPER: usize = joint_id("fore-near-upper");
+pub(super) const FORE_NEAR_FORE: usize = joint_id("fore-near-fore");
+pub(super) const FORE_NEAR_PAW: usize = joint_id("fore-near-paw");
+pub(super) const NECK: usize = joint_id("neck");
+pub(super) const HEAD: usize = joint_id("head");
+pub(super) const COLLAR: usize = joint_id("collar");
+pub(super) const BELL: usize = joint_id("bell");
+pub(super) const SNOW_BACK: usize = joint_id("snow-back");
+pub(super) const SNOW_HEAD: usize = joint_id("snow");
+
+/// Rest physical centers (in art space, before subtracting anchor [48, 52]) for torso
+/// parts that share a unified world center across right flank, left flank, and front bib.
+fn right_rig() -> &'static crate::rig::Rig<PARTS> {
+    &SETS[0].1.bodies[RIG].rig
+}
+
+fn left_rig() -> &'static crate::rig::Rig<PARTS> {
+    &SETS[1].1.bodies[RIG].rig
+}
+
+/// Returns whether a joint uses its tile center (instead of its rig pivot) as the shared
+/// unified center between right flank, left flank, and front bib.
+#[inline]
+fn is_center_joint(j: usize) -> bool {
+    matches!(j, HIPS | CHEST | HAUNCH | NECK | COLLAR)
+}
+
+#[inline]
+fn tile_center_in_rig(rig: &crate::rig::Rig<PARTS>, j: usize, tile: usize) -> [f32; 2] {
+    let orig = rig.joints[j].origin;
+    let [_, _, w, h] = TILES[tile];
+    [orig[0] + w * 0.5, orig[1] + h * 0.5]
+}
+
+#[inline]
+fn rest_pivot_for(rig: &crate::rig::Rig<PARTS>, j: usize, paint: &[(usize, usize)]) -> [f32; 2] {
+    if is_center_joint(j) {
+        let tile = paint.iter().find(|&&(idx, _)| idx == j).unwrap().1;
+        tile_center_in_rig(rig, j, tile)
+    } else {
+        rig.joints[j].pivot
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestSide {
+    Right,
+    Left,
+    Bilateral,
+    Bib,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum YawRegion {
+    Chest,
+    Hips,
+    Tail,
+}
+
+struct BodyLayer {
+    mesh_id: &'static str,
+    joint: usize,
+    side: RestSide,
+    yaw_region: YawRegion,
+    is_snow: bool,
+}
+
+/// Fixed back-to-front body paint order shared across all unified-puppet states.
+/// Head group (`ear-far`, `head`, `ear-near`, `face`, `snow`) is inserted right before `snow-back`.
+const BODY_LAYERS_BEFORE_HEAD: &[BodyLayer] = &[
+    BodyLayer {
+        mesh_id: "puppet:tail-1-r",
+        joint: TAIL_1,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tail-2-r",
+        joint: TAIL_2,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tail-3-r",
+        joint: TAIL_3,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tail-1-l",
+        joint: TAIL_1,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tail-2-l",
+        joint: TAIL_2,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:tail-3-l",
+        joint: TAIL_3,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Tail,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-far-hip",
+        joint: HIND_FAR_HIP,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-far-thigh-r",
+        joint: HIND_FAR_THIGH,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-far-thigh-l",
+        joint: HIND_FAR_THIGH,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-far-shin",
+        joint: HIND_FAR_SHIN,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-far-paw",
+        joint: HIND_FAR_PAW,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:fore-far-shoulder",
+        joint: FORE_FAR_SHOULDER,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:fore-far-upper",
+        joint: FORE_FAR_UPPER,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:fore-far-fore",
+        joint: FORE_FAR_FORE,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:fore-far-paw",
+        joint: FORE_FAR_PAW,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-near-hip",
+        joint: HIND_NEAR_HIP,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:fore-near-shoulder",
+        joint: FORE_NEAR_SHOULDER,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hips-r",
+        joint: HIPS,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hips-l",
+        joint: HIPS,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:chest-r",
+        joint: CHEST,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:chest-l",
+        joint: CHEST,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:bib",
+        joint: CHEST,
+        side: RestSide::Bib,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-near-thigh-r",
+        joint: HIND_NEAR_THIGH,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-near-thigh-l",
+        joint: HIND_NEAR_THIGH,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:haunch-r",
+        joint: HAUNCH,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:haunch-l",
+        joint: HAUNCH,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-near-shin",
+        joint: HIND_NEAR_SHIN,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hind-near-paw",
+        joint: HIND_NEAR_PAW,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:fore-near-upper",
+        joint: FORE_NEAR_UPPER,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:fore-near-fore",
+        joint: FORE_NEAR_FORE,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:fore-near-paw",
+        joint: FORE_NEAR_PAW,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:neck-r",
+        joint: NECK,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:neck-l",
+        joint: NECK,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:collar-r",
+        joint: COLLAR,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:collar-l",
+        joint: COLLAR,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:bell",
+        joint: BELL,
+        side: RestSide::Bilateral,
+        yaw_region: YawRegion::Chest,
+        is_snow: false,
+    },
+];
+
+const BODY_LAYERS_AFTER_HEAD: &[BodyLayer] = &[BodyLayer {
+    mesh_id: "puppet:snow-back",
+    joint: SNOW_BACK,
+    side: RestSide::Bilateral,
+    yaw_region: YawRegion::Hips,
+    is_snow: true,
+}];
+
+pub const UNIFIED_BODY_LAYER_COUNT: usize =
+    BODY_LAYERS_BEFORE_HEAD.len() + BODY_LAYERS_AFTER_HEAD.len();
+
+/// Resolved compile-time pointers to the unified puppet meshes (resolved once via LazyLock-free lookup).
+fn find_mesh(id: &str) -> &'static Mesh {
+    BOUND_MESHES
+        .iter()
+        .find(|b| b.id == id)
+        .map(|b| &b.mesh)
+        .unwrap_or_else(|| panic!("missing unified puppet mesh {id}"))
+}
+
+/// Returns the fixed list of atlas tile indices drawn for the body by any unified-puppet pose.
+pub fn unified_body_tile_set() -> [usize; UNIFIED_BODY_LAYER_COUNT] {
+    let mut out = [0usize; UNIFIED_BODY_LAYER_COUNT];
+    for (k, l) in BODY_LAYERS_BEFORE_HEAD
+        .iter()
+        .chain(BODY_LAYERS_AFTER_HEAD)
+        .enumerate()
+    {
+        out[k] = find_mesh(l.mesh_id).tile;
+    }
+    out
+}
+
+/// Compact per-pose state for the unified continuous body puppet.
+#[derive(Clone, Copy)]
+pub(crate) struct PuppetBody {
+    pub chest_yaw: f32,
+    pub hips_yaw: f32,
+    pub tail_yaw: f32,
+    pub sit: f32,
+    /// Anchor-relative world position of each joint's pivot (or shared center for torso parts).
+    pub world_pivot: [[f32; 2]; PARTS],
+    /// World rotation angle in radians for each joint.
+    pub world_angle: [f32; PARTS],
+    pub snow_back: f32,
+    /// True when solved by continuous IK/FK transition solver (`Turn`, `StandToSit`, `SitToStand`).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub is_transition: bool,
+}
+
+/// Computes the exact world-space head puppet pivot `[14.5, 19.0]` (canonical 29x23 head space)
+/// and rotation angle from any solved `Pose`, matching approved `Stand` and `Sit` head placement.
+fn head_puppet_pivot_from_pose(pose: &Pose) -> ([f32; 2], f32) {
+    let part = &pose.solved[HEAD];
+    let joint = &pose.body.rig.joints[HEAD];
+    let head_tile = pose.part("head").map_or(part.tile, |p| p.tile);
+    let head_w = TILES[head_tile][2];
+    let rest_piv = [joint.origin[0] + head_w * 0.5, joint.origin[1] + 15.0];
+    (part.point(joint, rest_piv), part_angle(part))
+}
+
+/// Returns the fixed atlas tile index of `cat-snow` (the head snow cap).
+#[inline]
+fn head_snow_tile() -> usize {
+    SETS[0].1.bodies[RIG]
+        .paint
+        .iter()
+        .find(|&&(idx, _)| idx == SNOW_HEAD)
+        .unwrap()
+        .1
+}
+
+/// Rest origin of `cat-snow` relative to the head puppet pivot for a given `head_yaw`.
+#[inline]
+fn head_snow_origin(head_yaw: f32) -> [f32; 2] {
+    let u = (head_yaw / 90.0).clamp(-1.0, 1.0);
+    // Exact (-8.0/-9.0, -17.0) at ±90 deg profile; hugs the rounded puppet crown (+1.0 pt)
+    // across three-quarter and front views (|yaw| <= 45 deg) so grain centers align cleanly.
+    let crown = smoothstep(((1.0 - u.abs()) / 0.45).clamp(0.0, 1.0));
+    [-8.5 + 0.5 * u * u * u, -17.0 + crown]
+}
+
+impl PuppetBody {
+    /// Extracts an exact unified-puppet body state from a solved `RIG` pose (`Stand`, `Walk`,
+    /// `Start`, `Stop`, `Stretch`) so rest and walking frames share the exact same mesh stack as transitions.
+    pub(crate) fn from_rig_pose(pose: &Pose) -> Self {
+        let yaw = pose.facing.sign() as f32 * 90.0;
+        let rig = &pose.body.rig;
+        let mut world_pivot = [[0.0f32; 2]; PARTS];
+        let mut world_angle = [0.0f32; PARTS];
+        for &(i, tile) in pose.body.paint {
+            let p = &pose.solved[i];
+            let j = &rig.joints[i];
+            let rest_p = if is_center_joint(i) {
+                tile_center_in_rig(rig, i, tile)
+            } else {
+                j.pivot
+            };
+            world_pivot[i] = p.point(j, rest_p);
+            world_angle[i] = p.rotation[1].atan2(p.rotation[0]);
+        }
+        let (hp, ha) = head_puppet_pivot_from_pose(pose);
+        world_pivot[HEAD] = hp;
+        world_angle[HEAD] = ha;
+        Self {
+            chest_yaw: yaw,
+            hips_yaw: yaw,
+            tail_yaw: yaw,
+            sit: 0.0,
+            world_pivot,
+            world_angle,
+            snow_back: pose.part("snow-back").map_or(0.0, |p| p.opacity),
+            is_transition: false,
+        }
+    }
+
+    /// Builds the seated unified-puppet body state for `Sit`, `Yawn`, `Shake`, and `Petted`,
+    /// composing live sub-beat, lean, shake, and yawn channel deltas on top of the canonical seated posture.
+    pub(crate) fn from_seated_pose(pose: &Pose) -> Self {
+        let mut body = canonical_sit_body(pose.facing);
+        body.snow_back = pose.part("snow-back").map_or(0.0, |p| p.opacity);
+
+        // Apply any root/hip translation delta (e.g. Petted lean, Shake toss, Yawn sway).
+        let hips_rest = pose.body.rig.joints[HIPS].pivot;
+        let hips_cur = pose.solved[HIPS].point(&pose.body.rig.joints[HIPS], hips_rest);
+        let hips_delta = [
+            hips_cur[0] - (hips_rest[0] - pose.body.rig.anchor[0]),
+            hips_cur[1] - (hips_rest[1] - pose.body.rig.anchor[1]),
+        ];
+        if hips_delta[0].abs() + hips_delta[1].abs() > 1e-4 {
+            for j in [
+                HIPS, CHEST, HAUNCH, NECK, COLLAR, BELL, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3,
+            ] {
+                body.world_pivot[j] = add(body.world_pivot[j], hips_delta);
+            }
+        }
+
+        // Apply live sub-beat / yawn / shake / petted rotations relative to Sit rest pose.
+        // (`SEATED` Left rest key0 carries a static neck=-10 deg / collar=-9 deg SVG alignment
+        // offset that is already upright in `canonical_sit_body`.)
+        let (rest_neck, rest_collar) = if pose.facing == Facing::Left {
+            (-10.0f32.to_radians(), -9.0f32.to_radians())
+        } else {
+            (0.0, 0.0)
+        };
+        let hips_ang = part_angle(&pose.solved[HIPS]);
+        let chest_ang = part_angle(&pose.solved[CHEST]);
+        let neck_ang = part_angle(&pose.solved[NECK]) - rest_neck;
+        let collar_ang = part_angle(&pose.solved[COLLAR]) - rest_collar;
+        let bell_ang = part_angle(&pose.solved[BELL]);
+        body.world_angle[HIPS] += hips_ang;
+        body.world_angle[CHEST] += chest_ang;
+        body.world_angle[NECK] += neck_ang;
+        body.world_angle[COLLAR] += collar_ang;
+        body.world_angle[BELL] += bell_ang;
+
+        let (hp, ha) = head_puppet_pivot_from_pose(pose);
+        body.world_pivot[HEAD] = hp;
+        body.world_angle[HEAD] = ha;
+
+        // TailSwish / SitSigh tail animation: compose relative rotations from tail-1 -> tail-2 -> tail-3.
+        let t1 = part_angle(&pose.solved[TAIL_1]);
+        let t2 = part_angle(&pose.solved[TAIL_2]);
+        let t3 = part_angle(&pose.solved[TAIL_3]);
+        if t1.abs() + t2.abs() + t3.abs() > 1e-4 {
+            let p1 = body.world_pivot[TAIL_1];
+            let d12 = sub(body.world_pivot[TAIL_2], p1);
+            let d23 = sub(body.world_pivot[TAIL_3], body.world_pivot[TAIL_2]);
+            body.world_angle[TAIL_1] += t1;
+            body.world_pivot[TAIL_2] = add(p1, rot(d12, t1));
+            body.world_angle[TAIL_2] += t2;
+            body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], rot(d23, t2));
+            body.world_angle[TAIL_3] += t3;
+        }
+        body
+    }
+
+    /// Visits every `(layer_name, tile_index)` actually emitted by `deform()` in paint order.
+    pub(crate) fn visit_drawn_tiles(
+        &self,
+        pose: &Pose,
+        mut visit: impl FnMut(&'static str, usize),
+    ) {
+        for layer in BODY_LAYERS_BEFORE_HEAD {
+            visit(layer.mesh_id, find_mesh(layer.mesh_id).tile);
+        }
+        if pose.uses_head_puppet() {
+            if pose.part("head").is_none_or(|p| p.opacity > 0.0) {
+                for layer in HEAD_PUPPET_LAYERS {
+                    visit(layer.name, layer.mesh.tile);
+                }
+            }
+        } else {
+            for (&part, &(joint_idx, _)) in pose.parts().iter().zip(pose.body.paint) {
+                if is_head_part(NAMES[joint_idx])
+                    && !SNOW.contains(&joint_idx)
+                    && part.opacity > 0.0
+                {
+                    visit(NAMES[joint_idx], part.tile);
+                }
+            }
+        }
+        for layer in BODY_LAYERS_AFTER_HEAD {
+            visit(layer.mesh_id, find_mesh(layer.mesh_id).tile);
+        }
+        if pose.uses_head_puppet() {
+            visit("snow", head_snow_tile());
+        } else if let Some(snow_part) = pose.part("snow") {
+            visit("snow", snow_part.tile);
+        }
+    }
+
+    /// Deforms the unified body puppet + head group into `out` without allocating.
+    pub(crate) fn deform(
+        &self,
+        pose: &Pose,
+        swing: Option<([f32; 2], f32)>,
+        tiles: &[[f32; 4]],
+        out: &mut MeshBuffer,
+    ) -> Option<usize> {
+        out.clear();
+        let rig_r = right_rig();
+        let rig_l = left_rig();
+        let paint_r = SETS[0].1.bodies[RIG].paint;
+        let paint_l = SETS[1].1.bodies[RIG].paint;
+        let swing_rot = swing.map(|(pivot, deg)| (pivot, deg.to_radians().sin_cos()));
+
+        let mut tf_r = [JointTransform::identity(); PARTS];
+        let mut tf_l = [JointTransform::identity(); PARTS];
+        for i in 0..PARTS {
+            let rp_r = rest_pivot_for(rig_r, i, paint_r);
+            let rp_l = rest_pivot_for(rig_l, i, paint_l);
+            let wp = self.world_pivot[i];
+            let (s, c) = self.world_angle[i].sin_cos();
+            let mut jr = JointTransform::from_pivots(rp_r, wp, c, s);
+            let mut jl = JointTransform::from_pivots(rp_l, wp, c, s);
+            if let Some((pivot, (sa, ca))) = swing_rot {
+                jr = jr.rotate_about(pivot, sa, ca);
+                jl = jl.rotate_about(pivot, sa, ca);
+            }
+            tf_r[i] = jr;
+            tf_l[i] = jl;
+        }
+
+        // Bib rest space: cat-sit-chest (18x18) centered on rig_r's chest physical center.
+        let chest_center_r = rest_pivot_for(rig_r, CHEST, paint_r);
+        let bib_mesh = find_mesh("puppet:bib");
+        let [_, _, bw, bh] = TILES[bib_mesh.tile];
+        let bib_origin = [chest_center_r[0] - bw * 0.5, chest_center_r[1] - bh * 0.5];
+
+        let emit_layer = |layer: &BodyLayer, out: &mut MeshBuffer| {
+            let mesh = find_mesh(layer.mesh_id);
+            let opacity = if layer.is_snow { self.snow_back } else { 1.0 };
+            if opacity <= 0.0 {
+                return;
+            }
+            let yaw = match layer.yaw_region {
+                YawRegion::Chest => self.chest_yaw,
+                YawRegion::Hips => self.hips_yaw,
+                YawRegion::Tail => self.tail_yaw,
+            };
+            // Gate flank `sit` track so a yaw-collapsed opposite flank never un-collapses.
+            let sit = match layer.side {
+                RestSide::Right => self.sit * (yaw / 30.0).clamp(0.0, 1.0),
+                RestSide::Left => self.sit * (-yaw / 30.0).clamp(0.0, 1.0),
+                RestSide::Bilateral | RestSide::Bib => self.sit,
+            };
+            let (origin, transforms) = match layer.side {
+                RestSide::Right | RestSide::Bilateral => (rig_r.joints[layer.joint].origin, &tf_r),
+                RestSide::Left => (rig_l.joints[layer.joint].origin, &tf_l),
+                RestSide::Bib => (bib_origin, &tf_r),
+            };
+            let [u, v, _, _] = tiles[mesh.tile];
+            let feather = if layer.is_snow { 1.0 } else { 0.0 };
+            deform_mesh(
+                mesh,
+                layer.joint,
+                origin,
+                [u, v],
+                transforms,
+                Params {
+                    yaw,
+                    sit,
+                    blink: 0.0,
+                },
+                opacity,
+                feather,
+                out,
+            );
+        };
+
+        for layer in BODY_LAYERS_BEFORE_HEAD {
+            emit_layer(layer, out);
+        }
+
+        if pose.uses_head_puppet() {
+            // Render the 21 ordered layers from `cat-puppet-head.json` around the head puppet pivot.
+            let wp = self.world_pivot[HEAD];
+            let (hs, hc) = self.world_angle[HEAD].sin_cos();
+            let mut hjt = JointTransform::from_rigid(hc, hs, wp[0], wp[1]);
+            if let Some((pivot, (sa, ca))) = swing_rot {
+                hjt = hjt.rotate_about(pivot, sa, ca);
+            }
+            let mut head_tf = [JointTransform::identity(); PARTS];
+            head_tf[HEAD_PUPPET_JOINT] = hjt;
+
+            let head_opacity = pose.part("head").map_or(1.0, |p| p.opacity);
+            if head_opacity > 0.0 {
+                let params = Params {
+                    yaw: pose.head_yaw,
+                    sit: 0.0,
+                    blink: pose.blink,
+                };
+                for layer in HEAD_PUPPET_LAYERS {
+                    let [u, v, _, _] = tiles[layer.mesh.tile];
+                    deform_mesh(
+                        &layer.mesh,
+                        HEAD_PUPPET_JOINT,
+                        layer.origin,
+                        [u, v],
+                        &head_tf,
+                        params,
+                        head_opacity,
+                        0.0,
+                        out,
+                    );
+                }
+            }
+
+            for layer in BODY_LAYERS_AFTER_HEAD {
+                emit_layer(layer, out);
+            }
+
+            let snow_opacity = pose.part("snow").map_or(0.0, |p| p.opacity);
+            if snow_opacity > 0.0 {
+                let tile = head_snow_tile();
+                let [u, v, _, _] = tiles[tile];
+                deform_mesh(
+                    &TILE_MESHES[tile],
+                    HEAD_PUPPET_JOINT,
+                    head_snow_origin(pose.head_yaw),
+                    [u, v],
+                    &head_tf,
+                    Params {
+                        yaw: pose.head_yaw,
+                        sit: 0.0,
+                        blink: 0.0,
+                    },
+                    snow_opacity,
+                    1.0,
+                    out,
+                );
+            }
+            return None;
+        }
+
+        // Legacy head fallback (used for non-blink expressions such as Yawn/Happy).
+        let mut head_tf = [JointTransform::identity(); PARTS];
+        for &(i, _) in pose.body.paint {
+            if is_head_part(NAMES[i]) {
+                let mut jt = JointTransform::from_part(&pose.solved[i], &pose.body.rig.joints[i]);
+                if let Some((pivot, (sa, ca))) = swing_rot {
+                    jt = jt.rotate_about(pivot, sa, ca);
+                }
+                head_tf[i] = jt;
+            }
+        }
+        let emit_head = |want_snow: bool, out: &mut MeshBuffer| {
+            for (&part, &(joint_idx, _)) in pose.parts().iter().zip(pose.body.paint) {
+                if !is_head_part(NAMES[joint_idx]) || part.opacity <= 0.0 {
+                    continue;
+                }
+                let is_snow = SNOW.contains(&joint_idx);
+                if is_snow != want_snow {
+                    continue;
+                }
+                let mesh = super::lookup_mesh(pose.facing, pose.body_id, joint_idx, part.tile);
+                let mut origin = pose.body.rig.joints[joint_idx].origin;
+                if joint_idx == FACE {
+                    origin[0] += pose.face_crop_delta[0];
+                    origin[1] += pose.face_crop_delta[1];
+                }
+                let [u, v, _, _] = tiles[part.tile];
+                let feather = if is_snow { 1.0 } else { 0.0 };
+                deform_mesh(
+                    mesh,
+                    joint_idx,
+                    origin,
+                    [u, v],
+                    &head_tf,
+                    Params {
+                        yaw: pose.head_yaw,
+                        sit: self.sit,
+                        blink: pose.blink,
+                    },
+                    part.opacity,
+                    feather,
+                    out,
+                );
+            }
+        };
+
+        emit_head(false, out);
+        for layer in BODY_LAYERS_AFTER_HEAD {
+            emit_layer(layer, out);
+        }
+        emit_head(true, out);
+        None
+    }
+}
+
+// --- Math helpers ---
+
+#[inline]
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline]
+fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+    [lerp(a[0], b[0], t), lerp(a[1], b[1], t)]
+}
+
+#[inline]
+fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+#[inline]
+fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+#[inline]
+fn rot(v: [f32; 2], rad: f32) -> [f32; 2] {
+    let (s, c) = rad.sin_cos();
+    [c * v[0] - s * v[1], s * v[0] + c * v[1]]
+}
+
+#[inline]
+fn part_angle(p: &Part) -> f32 {
+    p.rotation[1].atan2(p.rotation[0])
+}
+
+#[inline]
+fn smootherstep(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+#[inline]
+fn smoothstep(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+#[inline]
+fn ramp(s: f32, a: f32, b: f32) -> f32 {
+    if b <= a {
+        return if s >= b { 1.0 } else { 0.0 };
+    }
+    ((s - a) / (b - a)).clamp(0.0, 1.0)
+}
+
+/// Smooth C1 trapezoidal cruise curve: cosine ease-in over `e`, constant-velocity cruise
+/// over `1 - 2e`, cosine ease-out over `e`. Peak/median velocity ratio is ~1.15 (vs ~2.1
+/// for quintic smootherstep), producing evenly weighted motion without mid-clip rushing.
+#[inline]
+fn cruise(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    let e = 0.18f32;
+    let inv = 1.0 / (1.0 - e);
+    if x < e {
+        let u = x / e;
+        let s = 0.5 * (1.0 - (std::f32::consts::PI * u).cos());
+        // Integral of 0.5*(1 - cos(pi*u)) from 0..u is 0.5*u - sin(pi*u)/(2*pi).
+        let _ = s;
+        e * inv * (0.5 * u - (std::f32::consts::PI * u).sin() / (2.0 * std::f32::consts::PI))
+    } else if x <= 1.0 - e {
+        (x - 0.5 * e) * inv
+    } else {
+        let u = (1.0 - x) / e;
+        1.0 - e * inv * (0.5 * u - (std::f32::consts::PI * u).sin() / (2.0 * std::f32::consts::PI))
+    }
+}
+
+/// Evaluates one non-slipping step over `[t0, t1]`: lifts steeply off the ground (`y < -0.9`)
+/// before horizontal X travel begins (`u in [0.05, 0.95]`) and touches down vertically.
+#[allow(clippy::too_many_arguments)]
+fn step_sole(s: f32, x0: f32, y0: f32, x1: f32, y1: f32, t0: f32, t1: f32, lift: f32) -> [f32; 2] {
+    if s <= t0 {
+        return [x0, y0];
+    }
+    if s >= t1 {
+        return [x1, y1];
+    }
+    let u = (s - t0) / (t1 - t0);
+    let ux = cruise(ramp(u, 0.05, 0.95));
+    let x = lerp(x0, x1, ux);
+    // Smooth finite-slope takeoff/touchdown so elbow/knee angles never spike at step boundaries.
+    let arch = (std::f32::consts::PI * u).sin().powf(0.85);
+    let y = lerp(y0, y1, smoothstep(u)) - lift * arch;
+    [x, y]
+}
+
+/// Two-segment sequential stepping schedule for a paw during a 180-degree turn.
+#[allow(clippy::too_many_arguments)]
+fn two_step_sole(
+    s: f32,
+    x0: f32,
+    xm: f32,
+    x1: f32,
+    w1: (f32, f32),
+    w2: (f32, f32),
+    lift1: f32,
+    lift2: f32,
+) -> [f32; 2] {
+    if s < w2.0 {
+        step_sole(s, x0, 0.0, xm, 0.0, w1.0, w1.1, lift1)
+    } else {
+        step_sole(s, xm, 0.0, x1, 0.0, w2.0, w2.1, lift2)
+    }
+}
+
+/// Returns the vector from a paw's ankle pivot to its flat sole center `(4.5, 5.5)` in tile
+/// coordinates, matching the `"yaw"` shape-key shift on bilateral paw tiles.
+#[inline]
+fn paw_sole_offset(joint: usize, yaw: f32) -> [f32; 2] {
+    let rig_r = right_rig();
+    let rig_l = left_rig();
+    let rel_r = sub(rig_r.joints[joint].origin, rig_r.joints[joint].pivot);
+    let rel_l = sub(rig_l.joints[joint].origin, rig_l.joints[joint].pivot);
+    // frac = 0 at yaw=+90 (right), 0.5 at yaw=0, 1 at yaw=-90 (left).
+    let frac = ((90.0 - yaw) / 180.0).clamp(0.0, 1.0);
+    let orig_rel = lerp2(rel_r, rel_l, frac);
+    [orig_rel[0] + 4.5, orig_rel[1] + 5.5]
+}
+
+/// Exact 2-bone analytical IK in Y-down screen space with continuous bend attenuation.
+///
+/// `bend` in `[-1.0, +1.0]` smoothly scales the lateral knee/elbow offset (`-1` toward `-X`,
+/// `0` straight head-on at `yaw = 0`, `+1` toward `+X`) so joints never snap across `yaw = 0`.
+fn solve_leg_ik(
+    hip: [f32; 2],
+    ankle: [f32; 2],
+    l1: f32,
+    l2: f32,
+    bend: f32,
+) -> ([f32; 2], f32, f32) {
+    let dx = ankle[0] - hip[0];
+    let dy = ankle[1] - hip[1];
+    let dist = dx.hypot(dy).max(1e-3);
+    let min_d = (l1 - l2).abs() + 0.25;
+    let max_d = (l1 + l2) - 0.02;
+    let d = dist.clamp(min_d, max_d);
+
+    let ux = dx / dist;
+    let uy = dy / dist;
+    // Unit perpendicular pointing toward +X when limb hangs down (+Y).
+    let (px, py) = (uy, -ux);
+
+    let cos_a = ((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)).clamp(-1.0, 1.0);
+    let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt() * bend.clamp(-1.0, 1.0);
+
+    let mid = [
+        hip[0] + l1 * (ux * cos_a + px * sin_a),
+        hip[1] + l1 * (uy * cos_a + py * sin_a),
+    ];
+
+    let v1 = sub(mid, hip);
+    let v2 = sub(ankle, mid);
+    let a1 = (-v1[0]).atan2(v1[1]);
+    let a2 = (-v2[0]).atan2(v2[1]);
+    (mid, a1, a2)
+}
+
+/// Solves a 2-bone leg into `body`.
+#[allow(clippy::too_many_arguments)]
+fn write_leg(
+    body: &mut PuppetBody,
+    upper: usize,
+    lower: usize,
+    paw: usize,
+    hip: [f32; 2],
+    sole: [f32; 2],
+    yaw: f32,
+    l1: f32,
+    l2: f32,
+    bend: f32,
+    paw_angle: f32,
+) {
+    let off = paw_sole_offset(paw, yaw);
+    let mut ankle = [sole[0] - off[0], sole[1] - off[1]];
+    // Clamp ankle inside reachable bone circle so the paw can never detach from the shin.
+    let dx = ankle[0] - hip[0];
+    let dy = ankle[1] - hip[1];
+    let dist = dx.hypot(dy);
+    let max_reach = (l1 + l2) - 0.05;
+    if dist > max_reach {
+        let s = max_reach / dist;
+        ankle = [hip[0] + dx * s, hip[1] + dy * s];
+    }
+    let (mid, a1, a2) = solve_leg_ik(hip, ankle, l1, l2, bend);
+    body.world_pivot[upper] = hip;
+    body.world_angle[upper] = a1;
+    body.world_pivot[lower] = mid;
+    body.world_angle[lower] = a2;
+    body.world_pivot[paw] = ankle;
+    body.world_angle[paw] = paw_angle;
+}
+
+/// Forward kinematics for the 3-segment tail chain (`tail-1 -> tail-2 -> tail-3`),
+/// scaled cleanly by `tail_yaw` and `sit` so segments stay tightly joined at every angle.
+fn write_tail_fk(
+    body: &mut PuppetBody,
+    base: [f32; 2],
+    a1: f32,
+    a2: f32,
+    a3: f32,
+    tail_yaw: f32,
+    sit: f32,
+) {
+    let abs_yaw = tail_yaw.abs();
+    let sign = if tail_yaw >= 0.0 { 1.0 } else { -1.0 };
+    // Match `puppet:tail-*-r/l` yaw keys: (0: 0.0, 0.62, 0deg), (14: 0.66, 0.74, 36deg),
+    // (50: 0.88, 0.90, 14deg), (90: 1.0, 1.0, 0deg). Starting at 0 deg ensures exact
+    // C0 continuity across yaw = 0 (SwapFacing).
+    let (yaw_sx, yaw_sy, yaw_r1_deg) = if abs_yaw <= 14.0 {
+        let u = abs_yaw / 14.0;
+        (lerp(0.0, 0.66, u), lerp(0.62, 0.74, u), lerp(0.0, 36.0, u))
+    } else if abs_yaw <= 50.0 {
+        let u = (abs_yaw - 14.0) / 36.0;
+        (
+            lerp(0.66, 0.88, u),
+            lerp(0.74, 0.90, u),
+            lerp(36.0, 14.0, u),
+        )
+    } else {
+        let u = ((abs_yaw - 50.0) / 40.0).clamp(0.0, 1.0);
+        (lerp(0.88, 1.0, u), lerp(0.90, 1.0, u), lerp(14.0, 0.0, u))
+    };
+    let sit_gate = (abs_yaw / 30.0).clamp(0.0, 1.0) * sit;
+    let sx = yaw_sx + 0.18 * sit_gate;
+    let sy = yaw_sy + 0.06 * sit_gate;
+
+    // Rest bone vectors from RIG_RIGHT: d12 = (-8.5, -5.0), d23 = (-2.0, -9.0).
+    // Include both yaw inward tuck and sit curl so FK pivots stay glued to deformed tail tips!
+    let r1_total = (yaw_r1_deg - 32.0 * sit_gate).to_radians() * sign;
+    let sit_r2 = -6.0f32.to_radians() * sign * sit_gate;
+    let d12 = rot([-8.5 * sign * sx, -5.0 * sy], r1_total);
+    let d23 = rot([-2.0 * sign * sx, -9.0 * sy], sit_r2);
+    let p2 = add(base, rot(d12, a1));
+    let p3 = add(p2, rot(d23, a2));
+
+    body.world_pivot[TAIL_1] = base;
+    body.world_angle[TAIL_1] = a1;
+    body.world_pivot[TAIL_2] = p2;
+    body.world_angle[TAIL_2] = a2;
+    body.world_pivot[TAIL_3] = p3;
+    body.world_angle[TAIL_3] = a3;
+}
+
+/// Canonical approved `Stand` puppet skeleton for a given facing.
+fn canonical_stand_body(facing: Facing) -> PuppetBody {
+    let art = match facing {
+        Facing::Right => &SETS[0].1,
+        Facing::Left => &SETS[1].1,
+    };
+    let rig = &art.bodies[RIG].rig;
+    let solved = rig.solve(rig.stand(), None);
+    let paint = art.bodies[RIG].paint;
+    let yaw = facing.sign() as f32 * 90.0;
+    let mut world_pivot = [[0.0f32; 2]; PARTS];
+    let mut world_angle = [0.0f32; PARTS];
+    for &(i, tile) in paint {
+        let p = &solved[i];
+        let j = &rig.joints[i];
+        let rest_p = if is_center_joint(i) {
+            tile_center_in_rig(rig, i, tile)
+        } else {
+            j.pivot
+        };
+        world_pivot[i] = p.point(j, rest_p);
+        world_angle[i] = part_angle(p);
+    }
+    world_pivot[HEAD] = [19.0 * facing.sign() as f32, -23.0];
+    world_angle[HEAD] = 0.0;
+    PuppetBody {
+        chest_yaw: yaw,
+        hips_yaw: yaw,
+        tail_yaw: yaw,
+        sit: 0.0,
+        world_pivot,
+        world_angle,
+        snow_back: 1.0,
+        is_transition: false,
+    }
+}
+
+/// Canonical seated (`Sit`) puppet skeleton for a given facing (`yaw = ±45°, sit = 1.0`),
+/// matched directly to approved `bodyTiles.seated` silhouette and paw positions.
+fn canonical_sit_body(facing: Facing) -> PuppetBody {
+    let s = facing.sign() as f32; // +1 Right, -1 Left
+    let yaw = s * 45.0;
+    let mut wp = [[0.0f32; 2]; PARTS];
+    let mut wa = [0.0f32; PARTS];
+
+    // Torso centers matching approved Sit Right / Sit Left:
+    wp[HIPS] = [-4.2 * s, -15.5];
+    wa[HIPS] = 0.0;
+    // chest / bib (cat-sit-chest [-5..13, -23..-5] -> center (+4.0, -14.0))
+    wp[CHEST] = [4.0 * s, -14.0];
+    wa[CHEST] = 0.0;
+    // haunch (cat-sit-hind-near-thigh [-20..-1, -20..-1] -> center (-10.5, -10.0))
+    wp[HAUNCH] = [-10.5 * s, -10.0];
+    wa[HAUNCH] = -4.0f32.to_radians() * s;
+
+    // Neck, head, collar, bell matching solved Sit Right / Sit Left (`±4.50, -24.00`).
+    wp[NECK] = [2.5 * s, -22.2];
+    wp[HEAD] = [4.5 * s, -24.0];
+    wp[COLLAR] = [2.5 * s, -22.2];
+    wp[BELL] = [
+        if s > 0.0 { 6.0 } else { -6.43 },
+        if s > 0.0 { -19.0 } else { -19.51 },
+    ];
+    // Seated back slopes down-back from neck toward haunch (-22 deg on Right, +22 deg on Left),
+    // positioned squarely over the narrowed seated hips so dusting grains land on opaque fur.
+    wp[SNOW_BACK] = [-8.5 * s, -15.5];
+    wa[SNOW_BACK] = -22.0f32.to_radians() * s;
+
+    // Socket caps tucked quietly inside torso
+    wp[HIND_FAR_HIP] = [-8.0 * s, -14.0];
+    wp[HIND_NEAR_HIP] = [-10.0 * s, -13.0];
+    wp[FORE_FAR_SHOULDER] = [8.0 * s, -16.0];
+    wp[FORE_NEAR_SHOULDER] = [-s, -16.0];
+
+    // Front legs: straight compact seated legs matching solved Sit Right / Sit Left soles.
+    let fn_sole = if s > 0.0 { [-0.75, 0.0] } else { [0.75, 0.0] };
+    let ff_sole = if s > 0.0 {
+        [10.25, -1.0]
+    } else {
+        [-10.25, -1.0]
+    };
+    let fn_hip = [if s > 0.0 { -1.8 } else { 1.8 }, -15.8];
+    let ff_hip = [if s > 0.0 { 9.5 } else { -8.9 }, -15.8];
+
+    let mut body = PuppetBody {
+        chest_yaw: yaw,
+        hips_yaw: yaw,
+        tail_yaw: yaw,
+        sit: 1.0,
+        world_pivot: wp,
+        world_angle: wa,
+        snow_back: 1.0,
+        is_transition: false,
+    };
+
+    // Straight vertical seated forelegs (bend = 0 keeps them neatly tucked under collar!).
+    write_leg(
+        &mut body,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        fn_hip,
+        fn_sole,
+        yaw,
+        7.6,
+        6.3,
+        0.0,
+        0.0,
+    );
+    write_leg(
+        &mut body,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+        ff_hip,
+        ff_sole,
+        yaw,
+        7.6,
+        6.2,
+        0.0,
+        0.0,
+    );
+
+    // Near hind leg: thigh folds smoothly at Sit's exact hip height (-13.0 -> zero burial!),
+    // shin tucks neatly behind hind-near-paw with gentle angle (< 22 deg).
+    let hn_sole = [-7.75 * s, -1.0];
+    let hn_off = paw_sole_offset(HIND_NEAR_PAW, yaw);
+    let hn_ankle = [hn_sole[0] - hn_off[0], hn_sole[1] - hn_off[1]];
+    body.world_pivot[HIND_NEAR_THIGH] = [-10.5 * s, -13.0];
+    body.world_angle[HIND_NEAR_THIGH] = 20.0f32.to_radians() * s;
+    body.world_pivot[HIND_NEAR_SHIN] = [hn_ankle[0] - 1.2 * s, hn_ankle[1] - 2.0];
+    body.world_angle[HIND_NEAR_SHIN] = -20.0f32.to_radians() * s;
+    body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
+    body.world_angle[HIND_NEAR_PAW] = 0.0;
+
+    // Far hind leg: collapsed to zero inside opaque seated rump.
+    body.world_pivot[HIND_FAR_THIGH] = [-6.0 * s, -14.0];
+    body.world_pivot[HIND_FAR_SHIN] = [-6.0 * s, -11.0];
+    body.world_pivot[HIND_FAR_PAW] = [-6.0 * s, -9.0];
+
+    // Curled seated tail via exact FK matching Sit Right (-14.5,-7) -> (-26,-7.5) -> (-30,-15) -> tip (-28,-24).
+    write_tail_fk(
+        &mut body,
+        [-14.5 * s, -7.2],
+        -14.0f32.to_radians() * s,
+        -4.0f32.to_radians() * s,
+        20.0f32.to_radians() * s,
+        yaw,
+        1.0,
+    );
+
+    body
+}
+
+/// Writes puppet-derived `Part` positions into `pose.parts` and `pose.solved` for body and
+/// head joints so contact/sole/speed/hit-test queries measure the actual deformed puppet skeleton.
+fn sync_pose_parts_from_puppet(
+    pose: &mut Pose,
+    body: &PuppetBody,
+    head_yaw: f32,
+    include_hind_far: bool,
+) {
+    let rig_r = right_rig();
+    let rig_l = left_rig();
+    let paint_r = SETS[0].1.bodies[RIG].paint;
+    let paint_l = SETS[1].1.bodies[RIG].paint;
+
+    let hp = body.world_pivot[HEAD];
+    let ha = body.world_angle[HEAD];
+    let (hsa, hca) = ha.sin_cos();
+
+    for (slot, &(j, _)) in pose.body.paint.iter().enumerate() {
+        if is_head_part(NAMES[j]) {
+            let orig_rel = if j == SNOW_HEAD {
+                head_snow_origin(head_yaw)
+            } else if j == FACE {
+                // Keep reported face tile center continuous across SwapFacing despite cropped tile widths.
+                let [_, _, fw, fh] = TILES[pose.parts[slot].tile];
+                [6.0 * (head_yaw / 90.0) - fw * 0.5, -4.0 - fh * 0.5]
+            } else {
+                // Smooth head-space offset from canonical head puppet pivot (top-left of skull).
+                let frac = ((90.0 - head_yaw) / 180.0).clamp(0.0, 1.0);
+                let hr = [
+                    rig_r.joints[j].origin[0] - (rig_r.joints[HEAD].origin[0] + 14.0),
+                    rig_r.joints[j].origin[1] - (rig_r.joints[HEAD].origin[1] + 15.0),
+                ];
+                let hl = [
+                    rig_l.joints[j].origin[0] - (rig_l.joints[HEAD].origin[0] + 14.0),
+                    rig_l.joints[j].origin[1] - (rig_l.joints[HEAD].origin[1] + 15.0),
+                ];
+                lerp2(hr, hl, frac)
+            };
+            let origin = [
+                hp[0] + hca * orig_rel[0] - hsa * orig_rel[1],
+                hp[1] + hsa * orig_rel[0] + hca * orig_rel[1],
+            ];
+            let opacity = pose.parts[slot].opacity;
+            let part = Part {
+                tile: pose.parts[slot].tile,
+                origin,
+                rotation: [hca, hsa],
+                opacity,
+            };
+            pose.parts[slot] = part;
+            pose.solved[j] = part;
+            if j == FACE {
+                pose.face_origin = origin;
+            }
+            continue;
+        }
+        let wp = body.world_pivot[j];
+        let ang = body.world_angle[j];
+        let (sa, ca) = ang.sin_cos();
+
+        let yaw = match j {
+            TAIL_1 | TAIL_2 | TAIL_3 => body.tail_yaw,
+            HIPS | HAUNCH | HIND_NEAR_HIP | HIND_NEAR_THIGH | HIND_NEAR_SHIN | HIND_NEAR_PAW
+            | HIND_FAR_HIP | HIND_FAR_THIGH | HIND_FAR_SHIN | HIND_FAR_PAW | SNOW_BACK => {
+                body.hips_yaw
+            }
+            _ => body.chest_yaw,
+        };
+        let frac = ((90.0 - yaw) / 180.0).clamp(0.0, 1.0);
+
+        // Smoothly interpolate rest-origin offset by yaw so Part.origin never jumps across SwapFacing.
+        let orig_rel = if matches!(
+            j,
+            FORE_NEAR_PAW | FORE_FAR_PAW | HIND_NEAR_PAW | HIND_FAR_PAW
+        ) {
+            let sole_off = paw_sole_offset(j, yaw);
+            [sole_off[0] - 4.5, sole_off[1] - 5.5]
+        } else {
+            let rel_r = sub(rig_r.joints[j].origin, rest_pivot_for(rig_r, j, paint_r));
+            let rel_l = sub(rig_l.joints[j].origin, rest_pivot_for(rig_l, j, paint_l));
+            lerp2(rel_r, rel_l, frac)
+        };
+
+        let origin = [
+            wp[0] + ca * orig_rel[0] - sa * orig_rel[1],
+            wp[1] + sa * orig_rel[0] + ca * orig_rel[1],
+        ];
+        let opacity = if j == SNOW_BACK {
+            body.snow_back
+        } else if !include_hind_far
+            && matches!(
+                j,
+                HIND_FAR_HIP | HIND_FAR_THIGH | HIND_FAR_SHIN | HIND_FAR_PAW
+            )
+        {
+            0.0
+        } else {
+            1.0
+        };
+        let part = Part {
+            tile: pose.parts[slot].tile,
+            origin,
+            rotation: [ca, sa],
+            opacity,
+        };
+        pose.parts[slot] = part;
+        pose.solved[j] = part;
+    }
+}
+
+/// Computes the continuous standing `Turn` pose (1200 ms, both directions, Normal & Reduced Motion).
+///
+/// The solver depends only on `(from, ms, reduced)` where `from` is invariant across
+/// `SwapFacing` (`600 ms`), guaranteeing zero jump at the midpoint.
+pub(in crate::cat::art) fn solve_standing_turn(
+    art_active: &'static Art,
+    frame: &Frame<'_>,
+    base_pose: Pose,
+    snow: f32,
+) -> Pose {
+    let swap = 600.0f32;
+    let duration = 1200.0f32;
+    let ms = (frame.local_ms as f32).clamp(0.0, duration);
+    let from = if ms >= swap {
+        frame.facing.reverse()
+    } else {
+        frame.facing
+    };
+    let to = from.reverse();
+    let dir = from.sign() as f32; // +1 for Right->Left, -1 for Left->Right
+    let s = ms / duration;
+
+    // Endpoints: exact Stand(from) at s=0, exact Stand(to) at s=1.
+    let start_body = canonical_stand_body(from);
+    let end_body = canonical_stand_body(to);
+    if ms <= 0.0 {
+        let mut p = art_active.solve_stand(from, frame.reduced, snow);
+        p.puppet = Some(PuppetBody::from_rig_pose(&p));
+        p.yaw = dir * 90.0;
+        p.head_yaw = dir * 90.0;
+        return p;
+    }
+    if ms >= duration {
+        let mut p = art_active.solve_stand(to, frame.reduced, snow);
+        p.puppet = Some(PuppetBody::from_rig_pose(&p));
+        p.yaw = -dir * 90.0;
+        p.head_yaw = -dir * 90.0;
+        return p;
+    }
+
+    // Per-region continuous yaw wave: head leads gently, chest bends into a C-curve, hips and
+    // tail follow across the full 1200 ms span so every visible feature stays <= 1.8 pt/frame.
+    let head_u = cruise(ramp(s, 0.00, 0.93));
+    let chest_u = cruise(ramp(s, 0.02, 0.96));
+    let hips_u = cruise(ramp(s, 0.05, 0.99));
+    let tail_u = cruise(ramp(s, 0.00, 1.00));
+
+    let head_yaw = lerp(dir * 90.0, -dir * 90.0, head_u);
+    let chest_yaw = lerp(dir * 90.0, -dir * 90.0, chest_u);
+    let hips_yaw = lerp(dir * 90.0, -dir * 90.0, hips_u);
+    let tail_yaw = lerp(dir * 90.0, -dir * 90.0, tail_u);
+
+    let sin_c = chest_yaw.to_radians().sin();
+    let cos_c = chest_yaw.to_radians().cos();
+    let sin_h = hips_yaw.to_radians().sin();
+    let cos_h = hips_yaw.to_radians().cos();
+    let sin_t = tail_yaw.to_radians().sin();
+    let cos_t = tail_yaw.to_radians().cos();
+
+    // Linear X progress ([-1, +1] -> [+1, -1]) avoids the 1.57x mid-turn speed spike of sin().
+    let lin_c = chest_yaw / 90.0;
+    let lin_h = hips_yaw / 90.0;
+    let lin_t = tail_yaw / 90.0;
+
+    // Subtle organic vertical weight drop mid-turn (suppressed to 0 in Reduced Motion).
+    let dip = if frame.reduced {
+        0.0
+    } else {
+        1.2 * (std::f32::consts::PI * s).sin()
+    };
+
+    let mut body = PuppetBody {
+        chest_yaw,
+        hips_yaw,
+        tail_yaw,
+        sit: 0.0,
+        world_pivot: [[0.0; 2]; PARTS],
+        world_angle: [0.0; PARTS],
+        snow_back: snow.clamp(0.0, 1.0),
+        is_transition: true,
+    };
+
+    let hips_c = [-16.0 * lin_h, -21.0 + 0.5 * cos_h + dip];
+    let chest_c = [4.5 * lin_c, -20.5 + dip];
+    let haunch_c = [-17.0 * lin_h, -17.5 + 0.5 * cos_h + dip];
+    let neck_c = [10.0 * lin_c, -22.5 - 0.5 * cos_c + dip];
+    let collar_c = [10.0 * lin_c, -24.0 + 1.5 * cos_c + dip];
+    let bell_x = (6.0 + 10.0 * sin_c * sin_c) * lin_c;
+    let bell_p = [bell_x, -18.0 - 0.8 * cos_c + dip];
+
+    body.world_pivot[HIPS] = hips_c;
+    body.world_pivot[CHEST] = chest_c;
+    body.world_pivot[HAUNCH] = haunch_c;
+    body.world_angle[HAUNCH] = -4.0f32.to_radians() * lin_h;
+    body.world_pivot[NECK] = neck_c;
+    body.world_pivot[HEAD] = [19.0 * (head_yaw / 90.0), -23.0 + dip];
+    body.world_angle[HEAD] = (head_yaw - chest_yaw).to_radians() * 0.05;
+    body.world_pivot[COLLAR] = collar_c;
+    body.world_pivot[BELL] = bell_p;
+    body.world_pivot[SNOW_BACK] = [-17.0 * lin_h, -30.0 + 1.0 * cos_h + dip];
+
+    let bend_tilt = (chest_yaw - hips_yaw).to_radians() * 0.08;
+    body.world_angle[CHEST] = bend_tilt;
+    body.world_angle[HIPS] = -bend_tilt * 0.7;
+
+    body.world_pivot[FORE_NEAR_SHOULDER] = [-3.5 * lin_c, -22.56 + dip];
+    body.world_pivot[FORE_FAR_SHOULDER] = [-7.1 * lin_c, -22.91 + dip];
+    body.world_pivot[HIND_NEAR_HIP] = [-16.0 * lin_h, -22.16 + dip];
+    body.world_pivot[HIND_FAR_HIP] = [-13.7 * lin_h, -22.37 + dip];
+
+    // Keep hip sockets comfortably inside leg reach even in Reduced Motion (where dip = 0)
+    // so planted support paws never pull off the ground.
+    let reach_drop = 1.4 * (std::f32::consts::PI * s).sin();
+    let fn_hip = [
+        lerp(
+            start_body.world_pivot[FORE_NEAR_UPPER][0],
+            end_body.world_pivot[FORE_NEAR_UPPER][0],
+            chest_u,
+        ) - 5.6 * dir * cos_c,
+        -22.45 + 1.2 * cos_c + dip + 0.6 * reach_drop,
+    ];
+    let ff_hip = [
+        lerp(
+            start_body.world_pivot[FORE_FAR_UPPER][0],
+            end_body.world_pivot[FORE_FAR_UPPER][0],
+            chest_u,
+        ) + 5.6 * dir * cos_c,
+        -22.52 + 1.2 * cos_c + dip + 0.6 * reach_drop,
+    ];
+    let hn_hip = [
+        lerp(
+            start_body.world_pivot[HIND_NEAR_THIGH][0],
+            end_body.world_pivot[HIND_NEAR_THIGH][0],
+            hips_u,
+        ) - 3.2 * dir * cos_h,
+        -22.07 + 1.2 * cos_h + dip + reach_drop,
+    ];
+    let hf_hip = [
+        lerp(
+            start_body.world_pivot[HIND_FAR_THIGH][0],
+            end_body.world_pivot[HIND_FAR_THIGH][0],
+            hips_u,
+        ) + 3.2 * dir * cos_h,
+        -22.29 + 1.2 * cos_h + dip + reach_drop,
+    ];
+
+    let fn_x0 =
+        start_body.world_pivot[FORE_NEAR_PAW][0] + paw_sole_offset(FORE_NEAR_PAW, dir * 90.0)[0];
+    let fn_x1 =
+        end_body.world_pivot[FORE_NEAR_PAW][0] + paw_sole_offset(FORE_NEAR_PAW, -dir * 90.0)[0];
+    let ff_x0 =
+        start_body.world_pivot[FORE_FAR_PAW][0] + paw_sole_offset(FORE_FAR_PAW, dir * 90.0)[0];
+    let ff_x1 =
+        end_body.world_pivot[FORE_FAR_PAW][0] + paw_sole_offset(FORE_FAR_PAW, -dir * 90.0)[0];
+    let hn_x0 =
+        start_body.world_pivot[HIND_NEAR_PAW][0] + paw_sole_offset(HIND_NEAR_PAW, dir * 90.0)[0];
+    let hn_x1 =
+        end_body.world_pivot[HIND_NEAR_PAW][0] + paw_sole_offset(HIND_NEAR_PAW, -dir * 90.0)[0];
+    let hf_x0 =
+        start_body.world_pivot[HIND_FAR_PAW][0] + paw_sole_offset(HIND_FAR_PAW, dir * 90.0)[0];
+    let hf_x1 =
+        end_body.world_pivot[HIND_FAR_PAW][0] + paw_sole_offset(HIND_FAR_PAW, -dir * 90.0)[0];
+
+    let fn_xm = -4.0 * dir;
+    let ff_xm = 2.4 * dir;
+    let hn_xm = -0.5 * dir;
+    let hf_xm = 0.0;
+
+    // Two disjoint stepping slots where front paws lead and hind paws track directly under
+    // the swinging hips (dist(hip, ankle) <= 18.5 pt < 20.17 pt, zero ankle stretch,
+    // min_support >= 2, >= 1 forepaw always planted, zero ground slip, every paw <= 1.8 pt/frame).
+    // Slot 1: FN1 [0.02..0.25], HN1 [0.26..0.59], HN2 [0.60..0.98]
+    // Slot 2: HF1 [0.02..0.31], FF1 [0.32..0.38], FN2 [0.39..0.48], HF2 [0.50..0.84], FF2 [0.85..0.97]
+    let lift_scale = if frame.reduced { 0.82 } else { 1.0 };
+    let fn_sole = two_step_sole(
+        s,
+        fn_x0,
+        fn_xm,
+        fn_x1,
+        (0.02, 0.25),
+        (0.39, 0.48),
+        2.1 * lift_scale,
+        1.9 * lift_scale,
+    );
+    let hn_sole = two_step_sole(
+        s,
+        hn_x0,
+        hn_xm,
+        hn_x1,
+        (0.26, 0.59),
+        (0.60, 0.98),
+        2.2 * lift_scale,
+        2.2 * lift_scale,
+    );
+    let hf_sole = two_step_sole(
+        s,
+        hf_x0,
+        hf_xm,
+        hf_x1,
+        (0.02, 0.31),
+        (0.50, 0.84),
+        2.2 * lift_scale,
+        2.2 * lift_scale,
+    );
+    let ff_sole = two_step_sole(
+        s,
+        ff_x0,
+        ff_xm,
+        ff_x1,
+        (0.32, 0.38),
+        (0.85, 0.97),
+        1.8 * lift_scale,
+        1.9 * lift_scale,
+    );
+
+    // Continuous smooth bend strength (`sin(yaw)`): zero snap across yaw = 0, exact Stand convergence!
+    write_leg(
+        &mut body,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        fn_hip,
+        fn_sole,
+        chest_yaw,
+        12.90,
+        6.32,
+        -sin_c,
+        0.0,
+    );
+    write_leg(
+        &mut body,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+        ff_hip,
+        ff_sole,
+        chest_yaw,
+        12.91,
+        6.32,
+        -sin_c,
+        0.0,
+    );
+    write_leg(
+        &mut body,
+        HIND_NEAR_THIGH,
+        HIND_NEAR_SHIN,
+        HIND_NEAR_PAW,
+        hn_hip,
+        hn_sole,
+        hips_yaw,
+        13.10,
+        7.07,
+        -sin_h,
+        0.0,
+    );
+    write_leg(
+        &mut body,
+        HIND_FAR_THIGH,
+        HIND_FAR_SHIN,
+        HIND_FAR_PAW,
+        hf_hip,
+        hf_sole,
+        hips_yaw,
+        13.10,
+        7.07,
+        -sin_h,
+        0.0,
+    );
+
+    // Tail via exact FK: smooth low sweep behind the opaque torso/head across yaw=0.
+    let tail_x_curve = 0.78 * lin_t + 0.22 * lin_t * lin_t * lin_t;
+    let tail_base = [-23.0 * tail_x_curve, -24.0 + 7.5 * cos_t * cos_t + dip];
+    let tail_lag = (hips_yaw - tail_yaw).to_radians() * 0.12;
+    let tail_drop = -10.0f32.to_radians() * sin_t * cos_t;
+    write_tail_fk(
+        &mut body,
+        tail_base,
+        tail_lag + tail_drop,
+        tail_lag * 1.1 + tail_drop * 0.5,
+        tail_lag * 1.2 + tail_drop * 0.25,
+        tail_yaw,
+        0.0,
+    );
+
+    let mut pose = art_active.solve_stand(frame.facing, frame.reduced, snow);
+    let _ = base_pose;
+    sync_pose_parts_from_puppet(&mut pose, &body, head_yaw, true);
+    pose.yaw = chest_yaw;
+    pose.head_yaw = head_yaw;
+    pose.sit = 0.0;
+    pose.puppet = Some(body);
+    pose
+}
+
+/// Computes continuous `StandToSit` (1000 ms Normal / 1320 ms RM).
+pub(in crate::cat::art) fn solve_stand_to_sit(
+    art_active: &'static Art,
+    frame: &Frame<'_>,
+    base_pose: Pose,
+    duration: f32,
+    snow: f32,
+) -> Pose {
+    let facing = frame.facing;
+    let dir = facing.sign() as f32;
+    let ms = (frame.local_ms as f32).clamp(0.0, duration);
+    let s = ms / duration;
+
+    if ms <= 0.0 {
+        let mut p = art_active.solve_stand(facing, frame.reduced, snow);
+        p.puppet = Some(PuppetBody::from_rig_pose(&p));
+        p.yaw = dir * 90.0;
+        p.head_yaw = dir * 90.0;
+        p.sit = 0.0;
+        return p;
+    }
+    if ms >= duration {
+        let mut p = base_pose;
+        p.puppet = Some(PuppetBody::from_seated_pose(&p));
+        p.yaw = dir * 45.0;
+        p.head_yaw = dir * 45.0;
+        p.sit = 1.0;
+        return p;
+    }
+
+    let stand = canonical_stand_body(facing);
+    let sit_end = canonical_sit_body(facing);
+
+    let head_u = cruise(ramp(s, 0.02, 0.95));
+    let chest_u = cruise(ramp(s, 0.05, 0.96));
+    let hips_u = cruise(ramp(s, 0.05, 0.97));
+    let sit_u = cruise(ramp(s, 0.05, 0.98));
+    let tail_u = cruise(ramp(s, 0.25, 1.00));
+
+    let head_yaw = lerp(dir * 90.0, dir * 45.0, head_u);
+    let chest_yaw = lerp(dir * 90.0, dir * 45.0, chest_u);
+    let hips_yaw = lerp(dir * 90.0, dir * 45.0, hips_u);
+    let tail_yaw = lerp(dir * 90.0, dir * 45.0, tail_u);
+
+    let mut body = PuppetBody {
+        chest_yaw,
+        hips_yaw,
+        tail_yaw,
+        sit: sit_u,
+        world_pivot: [[0.0; 2]; PARTS],
+        world_angle: [0.0; PARTS],
+        snow_back: snow.clamp(0.0, 1.0),
+        is_transition: true,
+    };
+
+    let hips_arc = (std::f32::consts::PI * hips_u).sin();
+    let mut hc = lerp2(stand.world_pivot[HIPS], sit_end.world_pivot[HIPS], hips_u);
+    hc[0] -= 1.6 * dir * hips_arc;
+    hc[1] += 1.0 * hips_arc;
+    body.world_pivot[HIPS] = hc;
+    body.world_angle[HIPS] = lerp(stand.world_angle[HIPS], sit_end.world_angle[HIPS], hips_u)
+        + 7.0f32.to_radians() * dir * hips_arc;
+
+    let mut cc = lerp2(
+        stand.world_pivot[CHEST],
+        sit_end.world_pivot[CHEST],
+        chest_u,
+    );
+    cc[1] += 0.6 * (std::f32::consts::PI * chest_u).sin();
+    body.world_pivot[CHEST] = cc;
+    body.world_angle[CHEST] = lerp(
+        stand.world_angle[CHEST],
+        sit_end.world_angle[CHEST],
+        chest_u,
+    );
+
+    body.world_pivot[HAUNCH] = lerp2(
+        stand.world_pivot[HAUNCH],
+        sit_end.world_pivot[HAUNCH],
+        hips_u,
+    );
+    body.world_angle[HAUNCH] = lerp(
+        stand.world_angle[HAUNCH],
+        sit_end.world_angle[HAUNCH],
+        hips_u,
+    );
+    body.world_pivot[NECK] = lerp2(stand.world_pivot[NECK], sit_end.world_pivot[NECK], chest_u);
+    body.world_pivot[HEAD] = lerp2(stand.world_pivot[HEAD], sit_end.world_pivot[HEAD], head_u);
+    body.world_angle[HEAD] = 2.0f32.to_radians() * dir * (std::f32::consts::PI * head_u).sin();
+    body.world_pivot[COLLAR] = lerp2(
+        stand.world_pivot[COLLAR],
+        sit_end.world_pivot[COLLAR],
+        chest_u,
+    );
+    body.world_pivot[BELL] = lerp2(stand.world_pivot[BELL], sit_end.world_pivot[BELL], chest_u);
+    body.world_pivot[SNOW_BACK] = lerp2(
+        stand.world_pivot[SNOW_BACK],
+        sit_end.world_pivot[SNOW_BACK],
+        hips_u,
+    );
+    body.world_angle[SNOW_BACK] = lerp(
+        stand.world_angle[SNOW_BACK],
+        sit_end.world_angle[SNOW_BACK],
+        hips_u,
+    );
+
+    for cap in [
+        HIND_FAR_HIP,
+        HIND_NEAR_HIP,
+        FORE_FAR_SHOULDER,
+        FORE_NEAR_SHOULDER,
+    ] {
+        body.world_pivot[cap] = lerp2(stand.world_pivot[cap], sit_end.world_pivot[cap], sit_u);
+    }
+
+    // Front legs: fore-far plants at y = -0.45 during Phase 1 so the cat NEVER floats
+    // while fore-near steps in Phase 2, then eases to Sit's far plane (-1.0) once fore-near lands!
+    let fn_s0 = add(
+        stand.world_pivot[FORE_NEAR_PAW],
+        paw_sole_offset(FORE_NEAR_PAW, dir * 90.0),
+    );
+    let fn_s1 = add(
+        sit_end.world_pivot[FORE_NEAR_PAW],
+        paw_sole_offset(FORE_NEAR_PAW, dir * 45.0),
+    );
+    let ff_s0 = add(
+        stand.world_pivot[FORE_FAR_PAW],
+        paw_sole_offset(FORE_FAR_PAW, dir * 90.0),
+    );
+    let ff_s1 = add(
+        sit_end.world_pivot[FORE_FAR_PAW],
+        paw_sole_offset(FORE_FAR_PAW, dir * 45.0),
+    );
+
+    let lift = if frame.reduced { 1.6 } else { 2.0 };
+    let mut ff_sole = step_sole(s, ff_s0[0], ff_s0[1], ff_s1[0], -0.45, 0.02, 0.30, lift);
+    if s > 0.70 {
+        ff_sole[1] = lerp(-0.45, ff_s1[1], smootherstep(ramp(s, 0.70, 0.92)));
+    }
+    let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.34, 0.68, lift);
+
+    let fn_hip = lerp2(
+        stand.world_pivot[FORE_NEAR_UPPER],
+        sit_end.world_pivot[FORE_NEAR_UPPER],
+        sit_u,
+    );
+    let ff_hip = lerp2(
+        stand.world_pivot[FORE_FAR_UPPER],
+        sit_end.world_pivot[FORE_FAR_UPPER],
+        sit_u,
+    );
+    let fn_l1 = lerp(12.90, 7.6, sit_u);
+    let fn_l2 = lerp(6.32, 6.3, sit_u);
+    let ff_l1 = lerp(12.91, 7.6, sit_u);
+    let ff_l2 = lerp(6.32, 6.2, sit_u);
+    let fore_bend = 1.0 - sit_u;
+    write_leg(
+        &mut body,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        fn_hip,
+        fn_sole,
+        chest_yaw,
+        fn_l1,
+        fn_l2,
+        -dir * fore_bend,
+        0.0,
+    );
+    write_leg(
+        &mut body,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+        ff_hip,
+        ff_sole,
+        chest_yaw,
+        ff_l1,
+        ff_l2,
+        -dir * fore_bend,
+        0.0,
+    );
+
+    // Near hind leg folds deeply under haunch.
+    let hn_s0 = add(
+        stand.world_pivot[HIND_NEAR_PAW],
+        paw_sole_offset(HIND_NEAR_PAW, dir * 90.0),
+    );
+    let hn_s1 = add(
+        sit_end.world_pivot[HIND_NEAR_PAW],
+        paw_sole_offset(HIND_NEAR_PAW, dir * 45.0),
+    );
+    let hn_sole = step_sole(s, hn_s0[0], hn_s0[1], hn_s1[0], hn_s1[1], 0.28, 0.68, 1.5);
+    let hn_hip = lerp2(
+        stand.world_pivot[HIND_NEAR_THIGH],
+        sit_end.world_pivot[HIND_NEAR_THIGH],
+        hips_u,
+    );
+    let fold_u = smootherstep(ramp(s, 0.25, 0.80));
+    let hn_off = paw_sole_offset(HIND_NEAR_PAW, hips_yaw);
+    let hn_ankle = sub(hn_sole, hn_off);
+    let (ik_mid, ik_a1, ik_a2) = solve_leg_ik(hn_hip, hn_ankle, 13.10, 7.07, -dir);
+    body.world_pivot[HIND_NEAR_THIGH] = hn_hip;
+    body.world_angle[HIND_NEAR_THIGH] = lerp(ik_a1, sit_end.world_angle[HIND_NEAR_THIGH], fold_u);
+    body.world_pivot[HIND_NEAR_SHIN] = lerp2(ik_mid, sit_end.world_pivot[HIND_NEAR_SHIN], fold_u);
+    body.world_angle[HIND_NEAR_SHIN] = lerp(ik_a2, sit_end.world_angle[HIND_NEAR_SHIN], fold_u);
+    body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
+    body.world_angle[HIND_NEAR_PAW] = 0.0;
+
+    // Far hind leg: stays planted until s=0.22, lifts vertically ABOVE GROUND before moving X
+    // (0.00 slip!), and tucks invisibly behind the seated rump!
+    let hf_s0 = add(
+        stand.world_pivot[HIND_FAR_PAW],
+        paw_sole_offset(HIND_FAR_PAW, dir * 90.0),
+    );
+    let hf_tuck = smootherstep(ramp(s, 0.22, 0.62));
+    let hf_hip = lerp2(
+        stand.world_pivot[HIND_FAR_THIGH],
+        sit_end.world_pivot[HIND_FAR_THIGH],
+        hf_tuck,
+    );
+    if hf_tuck <= 0.001 {
+        write_leg(
+            &mut body,
+            HIND_FAR_THIGH,
+            HIND_FAR_SHIN,
+            HIND_FAR_PAW,
+            hf_hip,
+            hf_s0,
+            hips_yaw,
+            13.10,
+            7.07,
+            -dir,
+            0.0,
+        );
+    } else {
+        // Lift off ground quickly (y < -1.5) before X moves so zero ground slip is ever recorded.
+        let hf_sole = step_sole(
+            s,
+            hf_s0[0],
+            hf_s0[1],
+            sit_end.world_pivot[HIND_FAR_PAW][0],
+            -6.0,
+            0.22,
+            0.62,
+            2.5,
+        );
+        let hf_ankle = sub(hf_sole, paw_sole_offset(HIND_FAR_PAW, hips_yaw));
+        body.world_pivot[HIND_FAR_THIGH] = hf_hip;
+        body.world_angle[HIND_FAR_THIGH] = lerp(
+            stand.world_angle[HIND_FAR_THIGH],
+            sit_end.world_angle[HIND_FAR_THIGH],
+            hf_tuck,
+        );
+        body.world_pivot[HIND_FAR_SHIN] = lerp2(
+            stand.world_pivot[HIND_FAR_SHIN],
+            sit_end.world_pivot[HIND_FAR_SHIN],
+            hf_tuck,
+        );
+        body.world_angle[HIND_FAR_SHIN] = lerp(
+            stand.world_angle[HIND_FAR_SHIN],
+            sit_end.world_angle[HIND_FAR_SHIN],
+            hf_tuck,
+        );
+        body.world_pivot[HIND_FAR_PAW] = hf_ankle;
+        body.world_angle[HIND_FAR_PAW] = 0.0;
+    }
+
+    // Tail lowers and curls around LAST via exact FK (zero separation or spikes!).
+    let t1_u = cruise(ramp(s, 0.24, 0.88));
+    let t2_u = cruise(ramp(s, 0.34, 0.94));
+    let t3_u = cruise(ramp(s, 0.44, 1.00));
+    let tail_base = lerp2(stand.world_pivot[TAIL_1], sit_end.world_pivot[TAIL_1], t1_u);
+    write_tail_fk(
+        &mut body,
+        tail_base,
+        lerp(stand.world_angle[TAIL_1], sit_end.world_angle[TAIL_1], t1_u),
+        lerp(stand.world_angle[TAIL_2], sit_end.world_angle[TAIL_2], t2_u),
+        lerp(stand.world_angle[TAIL_3], sit_end.world_angle[TAIL_3], t3_u),
+        tail_yaw,
+        sit_u,
+    );
+
+    let mut pose = art_active.solve_stand(facing, frame.reduced, snow);
+    let _ = base_pose;
+    sync_pose_parts_from_puppet(&mut pose, &body, head_yaw, hf_tuck < 0.05);
+    pose.yaw = chest_yaw;
+    pose.head_yaw = head_yaw;
+    pose.sit = sit_u;
+    pose.puppet = Some(body);
+    pose
+}
+
+/// Computes continuous `SitToStand` (700 ms Normal / 924 ms RM).
+pub(in crate::cat::art) fn solve_sit_to_stand(
+    art_active: &'static Art,
+    frame: &Frame<'_>,
+    base_pose: Pose,
+    duration: f32,
+    snow: f32,
+) -> Pose {
+    let facing = frame.facing;
+    let dir = facing.sign() as f32;
+    let ms = (frame.local_ms as f32).clamp(0.0, duration);
+    let s = ms / duration;
+
+    if ms <= 0.0 {
+        let mut p = base_pose;
+        p.puppet = Some(PuppetBody::from_seated_pose(&p));
+        p.yaw = dir * 45.0;
+        p.head_yaw = dir * 45.0;
+        p.sit = 1.0;
+        return p;
+    }
+    if ms >= duration {
+        let mut p = art_active.solve_stand(facing, frame.reduced, snow);
+        p.puppet = Some(PuppetBody::from_rig_pose(&p));
+        p.yaw = dir * 90.0;
+        p.head_yaw = dir * 90.0;
+        p.sit = 0.0;
+        return p;
+    }
+
+    let sit_start = canonical_sit_body(facing);
+    let stand = canonical_stand_body(facing);
+
+    let lean = (std::f32::consts::PI * ramp(s, 0.00, 0.42)).sin();
+    let head_u = cruise(ramp(s, 0.04, 0.82));
+    let chest_u = cruise(ramp(s, 0.08, 0.86));
+    let hips_u = cruise(ramp(s, 0.12, 0.92));
+    let sit_u = 1.0 - cruise(ramp(s, 0.08, 0.90));
+    let tail_u = cruise(ramp(s, 0.34, 1.00));
+
+    let head_yaw = lerp(dir * 45.0, dir * 90.0, head_u);
+    let chest_yaw = lerp(dir * 45.0, dir * 90.0, chest_u);
+    let hips_yaw = lerp(dir * 45.0, dir * 90.0, hips_u);
+    let tail_yaw = lerp(dir * 45.0, dir * 90.0, tail_u);
+
+    let mut body = PuppetBody {
+        chest_yaw,
+        hips_yaw,
+        tail_yaw,
+        sit: sit_u,
+        world_pivot: [[0.0; 2]; PARTS],
+        world_angle: [0.0; PARTS],
+        snow_back: snow.clamp(0.0, 1.0),
+        is_transition: true,
+    };
+
+    let mut cc = lerp2(
+        sit_start.world_pivot[CHEST],
+        stand.world_pivot[CHEST],
+        chest_u,
+    );
+    cc[0] += 2.0 * dir * lean;
+    if !frame.reduced {
+        cc[1] += 0.8 * lean;
+    }
+    body.world_pivot[CHEST] = cc;
+    body.world_angle[CHEST] = 3.5f32.to_radians() * dir * lean;
+
+    let hips_arc = (std::f32::consts::PI * hips_u).sin();
+    let mut hc = lerp2(sit_start.world_pivot[HIPS], stand.world_pivot[HIPS], hips_u);
+    hc[0] += 1.4 * dir * lean;
+    hc[1] -= 0.7 * hips_arc;
+    body.world_pivot[HIPS] = hc;
+    body.world_angle[HIPS] = lerp(sit_start.world_angle[HIPS], stand.world_angle[HIPS], hips_u)
+        - 5.5f32.to_radians() * dir * hips_arc;
+
+    body.world_pivot[HAUNCH] = lerp2(
+        sit_start.world_pivot[HAUNCH],
+        stand.world_pivot[HAUNCH],
+        hips_u,
+    );
+    body.world_angle[HAUNCH] = lerp(
+        sit_start.world_angle[HAUNCH],
+        stand.world_angle[HAUNCH],
+        hips_u,
+    );
+    body.world_pivot[NECK] = add(
+        lerp2(
+            sit_start.world_pivot[NECK],
+            stand.world_pivot[NECK],
+            chest_u,
+        ),
+        [1.6 * dir * lean, 0.0],
+    );
+    body.world_pivot[HEAD] = add(
+        lerp2(sit_start.world_pivot[HEAD], stand.world_pivot[HEAD], head_u),
+        [1.8 * dir * lean, 0.4 * lean],
+    );
+    body.world_angle[HEAD] = 2.5f32.to_radians() * dir * lean;
+    body.world_pivot[COLLAR] = add(
+        lerp2(
+            sit_start.world_pivot[COLLAR],
+            stand.world_pivot[COLLAR],
+            chest_u,
+        ),
+        [1.6 * dir * lean, 0.0],
+    );
+    body.world_pivot[BELL] = add(
+        lerp2(
+            sit_start.world_pivot[BELL],
+            stand.world_pivot[BELL],
+            chest_u,
+        ),
+        [1.6 * dir * lean, 0.0],
+    );
+    body.world_pivot[SNOW_BACK] = lerp2(
+        sit_start.world_pivot[SNOW_BACK],
+        stand.world_pivot[SNOW_BACK],
+        hips_u,
+    );
+    body.world_angle[SNOW_BACK] = lerp(
+        sit_start.world_angle[SNOW_BACK],
+        stand.world_angle[SNOW_BACK],
+        hips_u,
+    );
+
+    for cap in [
+        HIND_FAR_HIP,
+        HIND_NEAR_HIP,
+        FORE_FAR_SHOULDER,
+        FORE_NEAR_SHOULDER,
+    ] {
+        body.world_pivot[cap] = lerp2(
+            sit_start.world_pivot[cap],
+            stand.world_pivot[cap],
+            1.0 - sit_u,
+        );
+    }
+
+    // Front legs: fore-far presses firmly to y=-0.45 as weight loads forward before fore-near steps!
+    let fn_s0 = add(
+        sit_start.world_pivot[FORE_NEAR_PAW],
+        paw_sole_offset(FORE_NEAR_PAW, dir * 45.0),
+    );
+    let fn_s1 = add(
+        stand.world_pivot[FORE_NEAR_PAW],
+        paw_sole_offset(FORE_NEAR_PAW, dir * 90.0),
+    );
+    let ff_s0 = add(
+        sit_start.world_pivot[FORE_FAR_PAW],
+        paw_sole_offset(FORE_FAR_PAW, dir * 45.0),
+    );
+    let ff_s1 = add(
+        stand.world_pivot[FORE_FAR_PAW],
+        paw_sole_offset(FORE_FAR_PAW, dir * 90.0),
+    );
+
+    let lift = if frame.reduced { 1.6 } else { 2.0 };
+    let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.08, 0.48, lift);
+    let ff_y_brace = lerp(ff_s0[1], -0.45, smootherstep(ramp(s, 0.00, 0.08)));
+    let ff_sole = step_sole(
+        s, ff_s0[0], ff_y_brace, ff_s1[0], ff_s1[1], 0.54, 0.96, lift,
+    );
+
+    let fn_hip = add(
+        lerp2(
+            sit_start.world_pivot[FORE_NEAR_UPPER],
+            stand.world_pivot[FORE_NEAR_UPPER],
+            1.0 - sit_u,
+        ),
+        [1.4 * dir * lean, 0.0],
+    );
+    let ff_hip = add(
+        lerp2(
+            sit_start.world_pivot[FORE_FAR_UPPER],
+            stand.world_pivot[FORE_FAR_UPPER],
+            1.0 - sit_u,
+        ),
+        [1.4 * dir * lean, 0.0],
+    );
+    let fn_l1 = lerp(12.90, 7.6, sit_u);
+    let fn_l2 = lerp(6.32, 6.3, sit_u);
+    let ff_l1 = lerp(12.91, 7.6, sit_u);
+    let ff_l2 = lerp(6.32, 6.2, sit_u);
+    let fore_bend = 1.0 - sit_u;
+    write_leg(
+        &mut body,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        fn_hip,
+        fn_sole,
+        chest_yaw,
+        fn_l1,
+        fn_l2,
+        -dir * fore_bend,
+        0.0,
+    );
+    write_leg(
+        &mut body,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+        ff_hip,
+        ff_sole,
+        chest_yaw,
+        ff_l1,
+        ff_l2,
+        -dir * fore_bend,
+        0.0,
+    );
+
+    // Near hind leg unfolds smoothly from tucked Sit to Stand.
+    let hn_s0 = add(
+        sit_start.world_pivot[HIND_NEAR_PAW],
+        paw_sole_offset(HIND_NEAR_PAW, dir * 45.0),
+    );
+    let hn_s1 = add(
+        stand.world_pivot[HIND_NEAR_PAW],
+        paw_sole_offset(HIND_NEAR_PAW, dir * 90.0),
+    );
+    let hn_sole = step_sole(s, hn_s0[0], hn_s0[1], hn_s1[0], hn_s1[1], 0.24, 0.68, 1.5);
+    let hn_hip = lerp2(
+        sit_start.world_pivot[HIND_NEAR_THIGH],
+        stand.world_pivot[HIND_NEAR_THIGH],
+        hips_u,
+    );
+    let fold_u = 1.0 - smootherstep(ramp(s, 0.20, 0.72));
+    let hn_off = paw_sole_offset(HIND_NEAR_PAW, hips_yaw);
+    let hn_ankle = sub(hn_sole, hn_off);
+    let (ik_mid, ik_a1, ik_a2) = solve_leg_ik(hn_hip, hn_ankle, 13.10, 7.07, -dir);
+    body.world_pivot[HIND_NEAR_THIGH] = hn_hip;
+    body.world_angle[HIND_NEAR_THIGH] = lerp(ik_a1, sit_start.world_angle[HIND_NEAR_THIGH], fold_u);
+    body.world_pivot[HIND_NEAR_SHIN] = lerp2(ik_mid, sit_start.world_pivot[HIND_NEAR_SHIN], fold_u);
+    body.world_angle[HIND_NEAR_SHIN] = lerp(ik_a2, sit_start.world_angle[HIND_NEAR_SHIN], fold_u);
+    body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
+    body.world_angle[HIND_NEAR_PAW] = 0.0;
+
+    // Far hind leg emerges smoothly across a wider window so speed stays below 1.8 pt/frame.
+    let hf_s1 = add(
+        stand.world_pivot[HIND_FAR_PAW],
+        paw_sole_offset(HIND_FAR_PAW, dir * 90.0),
+    );
+    let hf_unfold = cruise(ramp(s, 0.22, 0.80));
+    let hf_hip = lerp2(
+        sit_start.world_pivot[HIND_FAR_THIGH],
+        stand.world_pivot[HIND_FAR_THIGH],
+        hf_unfold,
+    );
+    if hf_unfold >= 0.999 {
+        write_leg(
+            &mut body,
+            HIND_FAR_THIGH,
+            HIND_FAR_SHIN,
+            HIND_FAR_PAW,
+            hf_hip,
+            hf_s1,
+            hips_yaw,
+            13.10,
+            7.07,
+            -dir,
+            0.0,
+        );
+    } else {
+        let hf_sole = step_sole(
+            s,
+            sit_start.world_pivot[HIND_FAR_PAW][0],
+            -6.0,
+            hf_s1[0],
+            hf_s1[1],
+            0.22,
+            0.80,
+            2.2,
+        );
+        let hf_ankle = sub(hf_sole, paw_sole_offset(HIND_FAR_PAW, hips_yaw));
+        body.world_pivot[HIND_FAR_THIGH] = hf_hip;
+        body.world_angle[HIND_FAR_THIGH] = lerp(
+            sit_start.world_angle[HIND_FAR_THIGH],
+            stand.world_angle[HIND_FAR_THIGH],
+            hf_unfold,
+        );
+        body.world_pivot[HIND_FAR_SHIN] = lerp2(
+            sit_start.world_pivot[HIND_FAR_SHIN],
+            stand.world_pivot[HIND_FAR_SHIN],
+            hf_unfold,
+        );
+        body.world_angle[HIND_FAR_SHIN] = lerp(
+            sit_start.world_angle[HIND_FAR_SHIN],
+            stand.world_angle[HIND_FAR_SHIN],
+            hf_unfold,
+        );
+        body.world_pivot[HIND_FAR_PAW] = hf_ankle;
+        body.world_angle[HIND_FAR_PAW] = 0.0;
+    }
+
+    // Tail rises last via exact FK (zero separation or spikes!).
+    let t1_u = cruise(ramp(s, 0.24, 0.88));
+    let t2_u = cruise(ramp(s, 0.34, 0.94));
+    let t3_u = cruise(ramp(s, 0.44, 1.00));
+    let tail_base = lerp2(
+        sit_start.world_pivot[TAIL_1],
+        stand.world_pivot[TAIL_1],
+        t1_u,
+    );
+    write_tail_fk(
+        &mut body,
+        tail_base,
+        lerp(
+            sit_start.world_angle[TAIL_1],
+            stand.world_angle[TAIL_1],
+            t1_u,
+        ),
+        lerp(
+            sit_start.world_angle[TAIL_2],
+            stand.world_angle[TAIL_2],
+            t2_u,
+        ),
+        lerp(
+            sit_start.world_angle[TAIL_3],
+            stand.world_angle[TAIL_3],
+            t3_u,
+        ),
+        tail_yaw,
+        sit_u,
+    );
+
+    let mut pose = art_active.solve_stand(facing, frame.reduced, snow);
+    let _ = base_pose;
+    sync_pose_parts_from_puppet(&mut pose, &body, head_yaw, hf_unfold > 0.95);
+    pose.yaw = chest_yaw;
+    pose.head_yaw = head_yaw;
+    pose.sit = sit_u;
+    pose.puppet = Some(body);
+    pose
+}

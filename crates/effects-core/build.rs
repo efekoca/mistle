@@ -4,6 +4,8 @@ mod atlas;
 mod clips;
 #[path = "build/contract.rs"]
 mod contract;
+#[path = "build/puppet.rs"]
+mod puppet;
 
 use serde_json::Value;
 use std::{env, fmt::Write, fs, path::PathBuf};
@@ -338,10 +340,11 @@ fn main() {
     )
     .unwrap();
     assert_eq!(art["stop"]["progressEasing"], "ease-out-cubic");
+    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    puppet::generate(&sets.tiles, &sets.parts, &dir);
     writeln!(out, "static SETS:&[(Facing,Art);2]=&[").unwrap();
     sets.generate(&mut out, "Right");
     Tables { art: &left, ..sets }.generate(&mut out, "Left");
     writeln!(out, "];").unwrap();
-    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(dir.join("cat.rs"), out).unwrap();
 }

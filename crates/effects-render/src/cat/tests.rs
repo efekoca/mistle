@@ -335,9 +335,34 @@ fn cat_uniforms_match_wgsl_layout() {
         ("dusting", std::mem::offset_of!(Uniforms, dusting)),
         ("paws", std::mem::offset_of!(Uniforms, paws)),
         ("weights", std::mem::offset_of!(Uniforms, weights)),
-        ("sprites", std::mem::offset_of!(Uniforms, sprites)),
     ];
     assert_eq!(wgsl, rust);
+
+    let (vh, vty) = module
+        .types
+        .iter()
+        .find(|(_, ty)| ty.name.as_deref() == Some("CatVertex"))
+        .expect("CatVertex struct");
+    let naga::TypeInner::Struct {
+        members: vmembers,
+        span: vspan,
+    } = &vty.inner
+    else {
+        panic!("CatVertex is not a struct");
+    };
+    let _ = layouter[vh];
+    assert_eq!(*vspan as usize, size_of::<DeformedVertex>());
+    let vwgsl: Vec<(&str, usize)> = vmembers
+        .iter()
+        .map(|m| (m.name.as_deref().unwrap(), m.offset as usize))
+        .collect();
+    let vrust = vec![
+        ("world", std::mem::offset_of!(DeformedVertex, world)),
+        ("atlas", std::mem::offset_of!(DeformedVertex, atlas)),
+        ("opacity", std::mem::offset_of!(DeformedVertex, opacity)),
+        ("feather", std::mem::offset_of!(DeformedVertex, feather)),
+    ];
+    assert_eq!(vwgsl, vrust);
 }
 
 fn snow_on(dock: Option<Rect>) -> Snow {

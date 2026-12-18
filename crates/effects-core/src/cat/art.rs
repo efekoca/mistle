@@ -4,6 +4,8 @@ use super::{Beat, BeatTiming, Clip, Cue, Facing, Frame, Marker, Ms, Stage, State
 use crate::rig::clip::{Change, Ease, Key, Local};
 use crate::rig::{Channels, Joint, Part, Rig, lerp};
 
+pub mod puppet;
+
 include!(concat!(env!("OUT_DIR"), "/cat.rs"));
 
 pub const SPRITES: usize = PARTS + FLAKE_COUNT;
@@ -47,11 +49,21 @@ struct Body {
 
 #[derive(Clone, Copy)]
 pub struct Pose {
+    facing: Facing,
+    body_id: usize,
     body: &'static Body,
     parts: [Part; PARTS],
+    solved: [Part; PARTS],
     face_origin: [f32; 2],
+    face_crop_delta: [f32; 2],
     grip: Option<[f32; 2]>,
     attached: bool,
+    yaw: f32,
+    head_yaw: f32,
+    sit: f32,
+    blink: f32,
+    use_head_puppet: bool,
+    puppet: Option<puppet::body::PuppetBody>,
 }
 
 impl Pose {
@@ -102,6 +114,25 @@ impl Pose {
         let [u, v] = self.face_origin;
         part.origin = [u + c * x - s * y, v + s * x + c * y];
         part.tile = tile;
+        self.face_crop_delta = [x, y];
+        match FACES[face] {
+            "open" => {
+                self.blink = 0.0;
+                self.use_head_puppet = true;
+            }
+            "half-closed" => {
+                self.blink = 0.5;
+                self.use_head_puppet = true;
+            }
+            "blink" => {
+                self.blink = 1.0;
+                self.use_head_puppet = true;
+            }
+            _ => {
+                self.blink = 0.0;
+                self.use_head_puppet = false;
+            }
+        }
         true
     }
 
@@ -156,37 +187,75 @@ fn apply_coverage(local: &mut Local<PARTS>, snow: f32) {
 }
 
 impl Art {
-    fn solve(&'static self, mut pose: Local<PARTS>, reduced: bool, snow: f32) -> Pose {
+    fn solve(
+        &'static self,
+        facing: Facing,
+        mut pose: Local<PARTS>,
+        reduced: bool,
+        snow: f32,
+    ) -> Pose {
         apply_coverage(&mut pose, snow);
         let body = &self.bodies[pose.body];
         let mut channels = pose.channels;
         for (axis, correction) in channels.root.iter_mut().zip(pose.registration) {
             *axis += correction;
         }
-        let solved = body
+        let mut solved = body
             .rig
             .solve_active(channels, reduced.then_some(BELL), body.paint.len());
+        let (scope, delta) = pose.scoped_offset;
+        for &i in scope {
+            for (axis, d) in solved[i].origin.iter_mut().zip(delta) {
+                *axis += d;
+            }
+        }
         let mut parts = solved;
         for (part, &(i, tile)) in parts.iter_mut().zip(body.paint) {
             *part = solved[i];
             part.tile = tile;
-            let (scope, delta) = pose.scoped_offset;
-            if scope.contains(&i) {
-                for (axis, d) in part.origin.iter_mut().zip(delta) {
-                    *axis += d;
-                }
-            }
             part.opacity = pose.opacity[i].clamp(0., 1.);
         }
+        let default_yaw = facing.sign() as f32 * 90.0;
         let mut result = Pose {
+            facing,
+            body_id: pose.body,
             body,
             parts,
+            solved,
             face_origin: solved[FACE].origin,
+            face_crop_delta: [0.0; 2],
             grip: None,
             attached: false,
+            yaw: default_yaw,
+            head_yaw: default_yaw,
+            sit: 0.0,
+            blink: 0.0,
+            use_head_puppet: true,
+            puppet: None,
         };
         result.expression(pose.face);
         result
+    }
+
+    pub(super) fn solve_stand(&'static self, facing: Facing, reduced: bool, snow: f32) -> Pose {
+        let rig = if reduced {
+            &self.reduced
+        } else {
+            &self.bodies[RIG].rig
+        };
+        self.solve(
+            facing,
+            Local {
+                channels: rig.stand(),
+                registration: [0.; 2],
+                scoped_offset: (&[], [0.; 2]),
+                opacity: [1.; PARTS],
+                face: OPEN,
+                body: RIG,
+            },
+            reduced,
+            snow,
+        )
     }
 
     fn animation(&self, frame: &Frame<'_>) -> Option<&Animation> {
@@ -322,12 +391,89 @@ impl Art {
     }
 
     fn pose(&'static self, frame: &Frame<'_>, local: Local<PARTS>, snow: f32) -> Pose {
-        let mut pose = self.solve(local, frame.reduced, snow);
+        let mut pose = self.solve(frame.facing, local, frame.reduced, snow);
         if frame.state == State::Hug && !frame.reduced && frame.local_ms < (RELEASE as f64) {
             pose.grip = self.grip(frame.local_ms as f32, pose.body.rig.anchor);
             pose.attached = true;
         }
+        if let Some((beat, time)) = frame.beat {
+            if let Some(b) = smooth_beat_blink(beat, time as f32, frame.reduced) {
+                pose.blink = b;
+                pose.use_head_puppet = true;
+            }
+        }
+        let snow_back = pose.part("snow-back").map_or(snow, |p| p.opacity);
+        if frame.state == State::Turn && !frame.seated_turn {
+            return puppet::body::solve_standing_turn(self, frame, pose, snow_back);
+        }
+        if frame.state == State::StandToSit {
+            let dur = super::CatTiming::default().clip(State::StandToSit).duration
+                [frame.reduced as usize] as f32;
+            return puppet::body::solve_stand_to_sit(self, frame, pose, dur, snow_back);
+        }
+        if frame.state == State::SitToStand {
+            let dur = super::CatTiming::default().clip(State::SitToStand).duration
+                [frame.reduced as usize] as f32;
+            return puppet::body::solve_sit_to_stand(self, frame, pose, dur, snow_back);
+        }
+        if matches!(
+            frame.state,
+            State::Stand | State::Walk | State::Start | State::Stop | State::Stretch
+        ) {
+            pose.puppet = Some(puppet::body::PuppetBody::from_rig_pose(&pose));
+        } else if matches!(
+            frame.state,
+            State::Sit | State::Yawn | State::Shake | State::Petted
+        ) {
+            let s = frame.facing.sign() as f32;
+            pose.yaw = s * 45.0;
+            pose.head_yaw = s * 45.0;
+            pose.sit = 1.0;
+            pose.puppet = Some(puppet::body::PuppetBody::from_seated_pose(&pose));
+        }
         pose
+    }
+}
+
+/// Smooth continuous blink weight (`0.0` open .. `1.0` closed) for `Beat::Blink` and
+/// `Beat::SlowBlink`, replacing discrete `*-face-blink` tile swaps on the puppet head.
+fn smooth_beat_blink(beat: Beat, ms: f32, reduced: bool) -> Option<f32> {
+    let smooth = |x: f32| {
+        let t = x.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    match beat {
+        Beat::Blink => {
+            let dur = if reduced { 180.0 } else { 150.0 };
+            let t = ms / dur;
+            if t <= 0.0 || t >= 1.0 {
+                Some(0.0)
+            } else if t < 0.32 {
+                Some(smooth(t / 0.32))
+            } else if t < 0.58 {
+                Some(1.0)
+            } else {
+                Some(1.0 - smooth((t - 0.58) / 0.42))
+            }
+        }
+        Beat::SlowBlink => {
+            let dur = if reduced { 1400.0 } else { 1050.0 };
+            let t = ms / dur;
+            if t <= 0.0 || t >= 1.0 {
+                Some(0.0)
+            } else if t < 0.25 {
+                Some(0.5 * smooth(t / 0.25))
+            } else if t < 0.48 {
+                Some(0.5 + 0.5 * smooth((t - 0.25) / 0.23))
+            } else if t < 0.60 {
+                Some(1.0)
+            } else if t < 0.72 {
+                Some(1.0 - 0.5 * smooth((t - 0.60) / 0.12))
+            } else {
+                Some(0.5 * (1.0 - smooth((t - 0.72) / 0.28)))
+            }
+        }
+        _ => None,
     }
 }
 
@@ -459,7 +605,8 @@ pub fn stand(facing: Facing, reduced: bool, ms: f32, weight: f32, snow: f32) -> 
     let art = set(facing);
     let mut channels = art.bodies[RIG].rig.stand();
     breathe(&mut channels, reduced, ms, weight);
-    Some(art.solve(
+    let mut pose = art.solve(
+        facing,
         Local {
             channels,
             registration: [0.; 2],
@@ -470,7 +617,9 @@ pub fn stand(facing: Facing, reduced: bool, ms: f32, weight: f32, snow: f32) -> 
         },
         reduced,
         snow,
-    ))
+    );
+    pose.puppet = Some(puppet::body::PuppetBody::from_rig_pose(&pose));
+    Some(pose)
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Local channels in art units. Solve parents first and emit parts in paint order.
 
 pub mod clip;
+pub mod puppet;
 
 #[derive(Clone, Copy)]
 pub struct Joint {

@@ -178,10 +178,42 @@ fn lowering_and_rising_keep_both_rear_paws_and_the_bracing_forepaw_planted() {
             for state in [SitToStand, StandToSit] {
                 let mut f = frame(state, facing, reduced);
                 let mut worst = 0f32;
+                let mut anchors: [Option<f32>; 4] = [None; 4];
                 for ms in 0..=timing.clip(state).duration[reduced as usize] {
                     f.local_ms = ms as f64;
                     let pose = sample(&f, 0.).unwrap();
-                    if pose.part("hind-far-paw").is_some() {
+                    if pose.uses_unified_body() {
+                        // Continuous puppet transitions keep at least one forepaw braced on the
+                        // ground at every millisecond, prevent ground burial, and allow zero
+                        // horizontal slip while any paw is planted.
+                        let paw_names = [
+                            "fore-near-paw",
+                            "fore-far-paw",
+                            "hind-near-paw",
+                            "hind-far-paw",
+                        ];
+                        let fn_sole = sole(&pose, "fore-near-paw");
+                        let ff_sole = sole(&pose, "fore-far-paw");
+                        let fore_braced = fn_sole[1].max(ff_sole[1]);
+                        assert!(
+                            (-1.05..=0.5).contains(&fore_braced),
+                            "{state:?} {facing:?} reduced={reduced} ms={ms}: no forepaw braced ({fn_sole:?}, {ff_sole:?})"
+                        );
+                        for (i, name) in paw_names.into_iter().enumerate() {
+                            if pose.part(name).is_none_or(|p| p.opacity < 0.5) {
+                                anchors[i] = None;
+                                continue;
+                            }
+                            let [x, y] = sole(&pose, name);
+                            assert!(y < 0.5, "{state:?} {facing:?} ms={ms}: buried {name} y={y}");
+                            if y.abs() <= 0.5 {
+                                let anchor = *anchors[i].get_or_insert(x);
+                                worst = worst.max((x - anchor).abs());
+                            } else {
+                                anchors[i] = None;
+                            }
+                        }
+                    } else if pose.part("hind-far-paw").is_some() {
                         // The far forepaw takes a short step to enter the seated three-quarter view.
                         let feet = soles(&pose);
                         for i in [0, 2, 3] {

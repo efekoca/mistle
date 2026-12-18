@@ -19,7 +19,7 @@ pub struct Play<'a> {
 pub(super) struct Contact {
     spine: [[f32; 2]; 2],
     socket: Option<[f32; 2]>,
-    insert: Option<usize>,
+    pub(super) insert: Option<usize>,
     ball: Option<usize>,
     lift: f32,
 }

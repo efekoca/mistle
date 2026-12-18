@@ -105,10 +105,17 @@ struct Cat {
     dusting: f32,
     paws: vec4f,
     weights: vec4f,
-    sprites: array<VisitorSprite, CAT_PARTS>,
+}
+
+struct CatVertex {
+    world: vec2f,
+    atlas: vec2f,
+    opacity: f32,
+    feather: f32,
 }
 
 @group(0) @binding(18) var<uniform> cat: Cat;
+@group(0) @binding(19) var<storage, read> cat_vertices: array<CatVertex, CAT_MAX_VERTICES>;
 
 fn cat_sole_height(slot: u32, x: f32) -> f32 {
     let surf = params.surface[slot];
@@ -162,8 +169,14 @@ fn cat_lift(slot: u32) -> f32 {
 }
 
 @vertex
-fn cat_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VisitorOut {
-    var out = pose_vertex(cat.sprites[i], v, 1.0);
+fn cat_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
+    let vert = cat_vertices[v];
+    var out: VisitorOut;
+    out.world = vert.world;
+    out.atlas = vert.atlas;
+    out.clip = vec2f(0.0, 0.0);
+    out.opacity = vert.opacity;
+    out.feather = vert.feather;
     if out.feather > 0.0 {
         let amount = cat.dusting * out.opacity;
         if amount <= 0.0 {
@@ -200,7 +213,8 @@ fn cat_snow(mask: vec4f, front: f32, pixel: f32) -> vec4f {
 
 @fragment
 fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
-    let pixel = 3.0 * length(dpdx(in.atlas));
+    // Cap filter width to 3 atlas texels so narrowed silhouette meshes never sample across gutters.
+    let pixel = min(3.0 * max(length(dpdx(in.atlas)), length(dpdy(in.atlas))), 3.0);
     let shown = object_visibility(in.world, false);
     if shown == 0.0 || in.opacity <= 0.0 {
         return vec4f(0.0);

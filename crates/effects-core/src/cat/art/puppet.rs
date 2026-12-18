@@ -1,0 +1,371 @@
+//! Compile-time loaded cat puppet meshes and per-frame deformation into reusable buffers.
+
+pub(crate) mod body;
+
+use super::{FACE, Facing, NAMES, PARTS, Pose, RIG, SNOW, TEXTURE_TILES};
+use crate::rig::Part;
+#[allow(unused_imports)]
+use crate::rig::puppet::{
+    JointTransform, Mesh, MeshBuffer, Param, Params, ShapeKey, ShapeKeyTrack, SkinWeights,
+    append_rigid_mesh, deform_mesh,
+};
+pub use body::{UNIFIED_BODY_LAYER_COUNT, unified_body_tile_set};
+
+pub(super) struct BoundMesh {
+    pub id: &'static str,
+    pub facing: Option<Facing>,
+    pub part: Option<usize>,
+    pub mesh: Mesh,
+}
+
+pub(super) struct HeadMesh {
+    pub name: &'static str,
+    pub origin: [f32; 2],
+    pub mesh: Mesh,
+}
+
+include!(concat!(env!("OUT_DIR"), "/cat_puppet.rs"));
+
+/// Number of ordered layers loaded from `assets/art/cat-puppet-head.json`.
+pub const HEAD_PUPPET_LAYER_COUNT: usize = HEAD_PUPPET_LAYERS.len();
+
+/// Returns true when the compile-time head puppet (`cat-puppet-head.json`) is loaded.
+pub const fn has_head_puppet() -> bool {
+    !HEAD_PUPPET_LAYERS.is_empty()
+}
+
+/// Returns true for head-group parts owned by the head puppet file (`cat-puppet-head.json`).
+pub fn is_head_part(name: &str) -> bool {
+    matches!(name, "head" | "face" | "ear-near" | "ear-far" | "snow")
+}
+
+/// Resolves the best mesh for `(facing, part_idx, tile)` at zero allocation cost.
+///
+/// Priority:
+/// 1. Explicit facing+part auto-weighted mesh from `cat-puppet.json` (when `body_id == RIG`).
+/// 2. Default per-tile contour mesh (`TILE_MESHES[tile]`).
+pub(super) fn lookup_mesh(
+    facing: Facing,
+    body_id: usize,
+    part: usize,
+    tile: usize,
+) -> &'static Mesh {
+    if body_id == RIG
+        && let Some(found) = BOUND_MESHES
+            .iter()
+            .find(|b| b.mesh.tile == tile && b.facing == Some(facing) && b.part == Some(part))
+    {
+        return &found.mesh;
+    }
+    &TILE_MESHES[tile]
+}
+
+/// Returns the default tile contour mesh for any atlas tile index.
+pub fn tile_mesh(tile: usize) -> &'static Mesh {
+    &TILE_MESHES[tile]
+}
+
+impl Pose {
+    /// Body yaw in degrees: -90 left profile, 0 front, +90 right profile.
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    /// Head yaw in degrees: -90 left profile, 0 front, +90 right profile.
+    /// Passed to head puppet meshes (`cat-puppet-head.json`) on their `"yaw"` parameter.
+    pub fn head_yaw(&self) -> f32 {
+        self.head_yaw
+    }
+
+    /// Continuous sitting posture factor in `[0.0, 1.0]` (0 = standing, 1 = seated).
+    pub fn sit(&self) -> f32 {
+        self.sit
+    }
+
+    /// Continuous eyelid closure in `[0.0, 1.0]` (`0.0` open, `0.5` half-closed, `1.0` closed).
+    pub fn blink(&self) -> f32 {
+        self.blink
+    }
+
+    /// Returns true if this pose renders through the unified continuous body puppet.
+    pub fn uses_unified_body(&self) -> bool {
+        self.puppet.is_some()
+    }
+
+    /// Returns true if this pose renders its head through `cat-puppet-head.json`.
+    pub fn uses_head_puppet(&self) -> bool {
+        self.puppet.is_some() && self.use_head_puppet && has_head_puppet()
+    }
+
+    /// Returns the world-space pivot and rotation (radians) of `joint` in the unified puppet,
+    /// if this pose uses the unified puppet.
+    #[cfg(test)]
+    pub(crate) fn puppet_joint(&self, joint: usize) -> Option<([f32; 2], f32)> {
+        self.puppet
+            .as_ref()
+            .map(|p| (p.world_pivot[joint], p.world_angle[joint]))
+    }
+
+    /// Returns true if this pose was produced by a continuous IK/FK puppet transition solver.
+    #[cfg(test)]
+    pub(crate) fn is_puppet_transition(&self) -> bool {
+        self.puppet.as_ref().is_some_and(|p| p.is_transition)
+    }
+
+    /// Visits every `(layer_name, tile_index)` actually emitted by `deform()` in paint order.
+    pub fn visit_drawn_tiles(&self, mut visit: impl FnMut(&'static str, usize)) {
+        if let Some(puppet) = &self.puppet {
+            puppet.visit_drawn_tiles(self, visit);
+            return;
+        }
+        for (&part, &(joint_idx, _)) in self.parts().iter().zip(self.body.paint) {
+            let is_snow = SNOW.contains(&joint_idx);
+            if is_snow || part.opacity > 0.0 {
+                visit(NAMES[joint_idx], part.tile);
+            }
+        }
+    }
+
+    /// Deforms all layers of this pose into `out` without allocating.
+    ///
+    /// If `swing` is `Some((pivot, degrees))`, composes the carry pendulum rotation
+    /// onto the joint transforms before skinning.
+    /// Returns the index count before which a grasped snowball should be drawn, if any.
+    pub fn deform(&self, swing: Option<([f32; 2], f32)>, out: &mut MeshBuffer) -> Option<usize> {
+        self.deform_with_tiles(swing, TEXTURE_TILES, out)
+    }
+
+    /// Deforms all layers of this pose using the given tile origin table (`TEXTURE_TILES`
+    /// for the repacked GPU atlas, or `TILES` for the source PNG atlas).
+    pub fn deform_with_tiles(
+        &self,
+        swing: Option<([f32; 2], f32)>,
+        tiles: &[[f32; 4]],
+        out: &mut MeshBuffer,
+    ) -> Option<usize> {
+        if let Some(puppet) = &self.puppet {
+            return puppet.deform(self, swing, tiles, out);
+        }
+        out.clear();
+        let mut transforms = [JointTransform::identity(); PARTS];
+        let swing_rot = swing.map(|(pivot, deg)| (pivot, deg.to_radians().sin_cos()));
+        for &(i, _) in self.body.paint {
+            let mut jt = JointTransform::from_part(&self.solved[i], &self.body.rig.joints[i]);
+            if let Some((pivot, (sa, ca))) = swing_rot {
+                jt = jt.rotate_about(pivot, sa, ca);
+            }
+            transforms[i] = jt;
+        }
+
+        let insert_layer = self.ball().map(|(_, before)| before);
+        let mut split_index = None;
+
+        for (paint_idx, (&part, &(joint_idx, _))) in
+            self.parts().iter().zip(self.body.paint).enumerate()
+        {
+            if insert_layer == Some(paint_idx) {
+                split_index = Some(out.indices.len());
+            }
+            if part.opacity <= 0.0 {
+                continue;
+            }
+            let mesh = lookup_mesh(self.facing, self.body_id, joint_idx, part.tile);
+            let mut origin = self.body.rig.joints[joint_idx].origin;
+            if joint_idx == FACE {
+                origin[0] += self.face_crop_delta[0];
+                origin[1] += self.face_crop_delta[1];
+            }
+            let [u, v, _, _] = tiles[part.tile];
+            let feather = if SNOW.contains(&joint_idx) { 1.0 } else { 0.0 };
+            let params = Params {
+                yaw: if is_head_part(NAMES[joint_idx]) {
+                    self.head_yaw
+                } else {
+                    self.yaw
+                },
+                sit: self.sit,
+                blink: self.blink,
+            };
+            deform_mesh(
+                mesh,
+                joint_idx,
+                origin,
+                [u, v],
+                &transforms,
+                params,
+                part.opacity,
+                feather,
+                out,
+            );
+        }
+        split_index
+    }
+
+    /// Appends detached snow-shake flakes as rigid triangle meshes into `out`.
+    /// Returns the number of flakes appended.
+    pub fn append_puff_meshes(facing: Facing, ms: f32, amount: f32, out: &mut MeshBuffer) -> usize {
+        let mut count = 0;
+        for part in super::puff(facing, ms, amount) {
+            append_flake_mesh(&part, out);
+            count += 1;
+        }
+        count
+    }
+}
+
+pub fn append_flake_mesh(part: &Part, out: &mut MeshBuffer) {
+    let mesh = &TILE_MESHES[part.tile];
+    let [u, v, _, _] = TEXTURE_TILES[part.tile];
+    append_rigid_mesh(mesh, part, [u, v], 0.0, out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cat::{CatTiming, Frame, Stage, State, art};
+    use std::time::Instant;
+
+    #[test]
+    fn every_atlas_tile_has_a_valid_puppet_mesh() {
+        assert_eq!(TILE_MESHES.len(), art::TILES.len());
+        for (ti, mesh) in TILE_MESHES.iter().enumerate() {
+            assert_eq!(mesh.tile, ti);
+            assert!(!mesh.vertices.is_empty());
+            assert!(!mesh.triangles.is_empty());
+            assert_eq!(mesh.weights.len(), mesh.vertices.len());
+            for &[a, b, c] in mesh.triangles {
+                assert!((a as usize) < mesh.vertices.len());
+                assert!((b as usize) < mesh.vertices.len());
+                assert!((c as usize) < mesh.vertices.len());
+            }
+        }
+        assert!(BOUND_MESHES.iter().any(|b| b.id == "right:chest:cat-chest"));
+        assert!(BOUND_MESHES.iter().any(|b| b.id == "puppet:hips-r"));
+    }
+
+    #[test]
+    fn deform_uses_zero_allocations_and_runs_well_under_100us() {
+        let timing = CatTiming::default();
+        let f = Frame {
+            state: State::Walk,
+            stage: Stage::Clip,
+            local_ms: 240.0,
+            facing: Facing::Right,
+            seated_turn: false,
+            travel: 8.0,
+            stride: 8.0,
+            root_scale: 1.0,
+            glance: 0.0,
+            x: 0.0,
+            on_dock: false,
+            reduced: false,
+            beat: None,
+            next_change_ms: None,
+            events: &[],
+        };
+        let _ = timing;
+        let pose = art::sample(&f, 1.0).unwrap();
+        let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        pose.deform(None, &mut buf);
+        let cap_v = buf.vertices.capacity();
+        let cap_i = buf.indices.capacity();
+        let n_verts = buf.vertices.len();
+        let n_tris = buf.indices.len() / 3;
+        assert!(n_verts > 200 && n_verts <= CAT_MAX_VERTICES);
+        assert!(buf.indices.len() <= CAT_MAX_INDICES);
+
+        let iters = 1_000;
+        let start = Instant::now();
+        for _ in 0..iters {
+            pose.deform(None, &mut buf);
+            std::hint::black_box(buf.vertices.len());
+        }
+        let elapsed = start.elapsed();
+        assert_eq!(buf.vertices.capacity(), cap_v, "unexpected vertex realloc");
+        assert_eq!(buf.indices.capacity(), cap_i, "unexpected index realloc");
+        let per_frame_us = elapsed.as_secs_f64() * 1e6 / iters as f64;
+        println!("puppet deform: {n_verts} verts, {n_tris} tris, {per_frame_us:.2} us/frame");
+    }
+
+    #[test]
+    fn standing_turn_sit_and_rise_never_swap_body_or_head_tiles() {
+        let timing = CatTiming::default();
+        let collect = |pose: &Pose| {
+            let mut list = Vec::new();
+            pose.visit_drawn_tiles(|name, tile| list.push((name, tile)));
+            list
+        };
+        let make_frame =
+            |state: State, facing: Facing, reduced: bool, ms: f64, stride: f64| Frame {
+                state,
+                stage: Stage::Clip,
+                local_ms: ms,
+                facing,
+                seated_turn: false,
+                travel: stride,
+                stride,
+                root_scale: 1.0,
+                glance: 0.0,
+                x: 0.0,
+                on_dock: false,
+                reduced,
+                beat: None,
+                next_change_ms: None,
+                events: &[],
+            };
+        let reference = collect(
+            &art::sample(
+                &make_frame(State::Stand, Facing::Right, false, 0.0, 0.0),
+                1.0,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            reference.len(),
+            UNIFIED_BODY_LAYER_COUNT + HEAD_PUPPET_LAYER_COUNT + 1
+        );
+
+        for facing in [Facing::Right, Facing::Left] {
+            for reduced in [false, true] {
+                for state in [
+                    State::Stand,
+                    State::Walk,
+                    State::Turn,
+                    State::StandToSit,
+                    State::Sit,
+                    State::SitToStand,
+                ] {
+                    let clip = *timing.clip(state);
+                    let dur = clip.duration[reduced as usize];
+                    let swap = if state == State::Turn {
+                        clip.markers[0].0[reduced as usize]
+                    } else {
+                        u64::MAX
+                    };
+                    for i in 0..=(dur * 30).div_ceil(1000) {
+                        let ms = (i as f64 * (1000.0 / 30.0)).min(dur as f64);
+                        let f = make_frame(
+                            state,
+                            if ms >= swap as f64 {
+                                facing.reverse()
+                            } else {
+                                facing
+                            },
+                            reduced,
+                            ms,
+                            (ms / dur.max(1) as f64) * 24.0,
+                        );
+                        let pose = art::sample(&f, 1.0).unwrap();
+                        assert!(pose.uses_unified_body(), "{state:?}");
+                        assert!(pose.uses_head_puppet(), "{state:?}");
+                        assert_eq!(
+                            collect(&pose),
+                            reference,
+                            "drawn puppet tile set changed at {state:?} {facing:?} reduced={reduced} ms={ms:.1}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

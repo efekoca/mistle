@@ -1,10 +1,15 @@
 use super::*;
+use effects_core::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+use effects_core::rig::puppet::DeformedVertex;
 use effects_core::{CatCoat, Rect, cat::art::TEXTURE_SIZE};
 use effects_core::{Window, objects::CatTarget, plow::Plow, visit::Visit};
 use effects_render::{
     Snow,
     cat::{BedFrame, Cat},
 };
+use objc2_metal::MTLIndexType;
+
+const RING_SLOTS: usize = 3;
 
 fn compressed(coat: CatCoat) -> &'static [u8] {
     match coat {
@@ -19,6 +24,9 @@ pub(super) struct Resident {
     cat: Cat,
     coat: CatCoat,
     atlas: Texture,
+    vertices: [Buffer; RING_SLOTS],
+    indices: [Buffer; RING_SLOTS],
+    ring: Cell<usize>,
     pub(super) reader: Option<Commands>,
     bed: Buffer,
     writer: Option<(Commands, BedFrame)>,
@@ -69,19 +77,28 @@ impl Scene {
         let [w, h] = TEXTURE_SIZE;
         let mut resident = self.cat.borrow_mut();
         let r = resident.get_or_insert_with(|| {
+            let device = self.library.device();
+            let shared = |bytes: usize, label: &str| {
+                device
+                    .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
+                    .expect(label)
+            };
             Box::new(Resident {
                 cat: create(),
                 coat,
                 atlas: atlas_texture(&self.library, w, h, compressed(coat)),
-                reader: None,
-                bed: self
-                    .library
-                    .device()
-                    .newBufferWithLength_options(
-                        size_of::<[[u32; COLS]; 2]>(),
-                        MTLResourceOptions::StorageModeShared,
+                vertices: std::array::from_fn(|_| {
+                    shared(
+                        CAT_MAX_VERTICES * size_of::<DeformedVertex>(),
+                        "cat vertices",
                     )
-                    .expect("cat snow rows"),
+                }),
+                indices: std::array::from_fn(|_| {
+                    shared(CAT_MAX_INDICES * size_of::<u16>(), "cat indices")
+                }),
+                ring: Cell::new(0),
+                reader: None,
+                bed: shared(size_of::<[[u32; COLS]; 2]>(), "cat snow rows"),
                 writer: None,
             })
         });
@@ -160,6 +177,32 @@ impl Scene {
         let Some(drawing) = r.cat.visible() else {
             return (false, None);
         };
+        let vertices = drawing.vertices();
+        let indices = drawing.indices();
+        // The copies below write into fixed-size GPU buffers.
+        if vertices.is_empty()
+            || indices.is_empty()
+            || vertices.len() > CAT_MAX_VERTICES
+            || indices.len() > CAT_MAX_INDICES
+        {
+            return (false, None);
+        }
+        let slot = r.ring.get();
+        r.ring.set((slot + 1) % RING_SLOTS);
+        let vbuf = &r.vertices[slot];
+        let ibuf = &r.indices[slot];
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                vertices.as_ptr(),
+                vbuf.contents().cast::<DeformedVertex>().as_ptr(),
+                vertices.len(),
+            );
+            std::ptr::copy_nonoverlapping(
+                indices.as_ptr(),
+                ibuf.contents().cast::<u16>().as_ptr(),
+                indices.len(),
+            );
+        }
         let pipeline = self
             .cat_pipeline
             .get_or_init(|| render_pipeline(&self.library, "cat_vs", "cat_fs"));
@@ -172,13 +215,18 @@ impl Scene {
                 size_of_val(&drawing.uniforms),
                 18,
             );
+            enc.setVertexBuffer_offset_atIndex(Some(vbuf), 0, 19);
             enc.setFragmentTexture_atIndex(Some(&r.atlas), 0);
-            enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                layer.map_or(drawing.count(), |(_, before)| before),
-            );
+            let first = layer.map_or(indices.len(), |(_, before)| before);
+            if first > 0 {
+                enc.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(
+                    MTLPrimitiveType::Triangle,
+                    first,
+                    MTLIndexType::UInt16,
+                    ibuf,
+                    0,
+                );
+            }
             if let Some((i, before)) = layer {
                 enc.setRenderPipelineState(&self.balls);
                 enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
@@ -188,14 +236,17 @@ impl Scene {
                     1,
                     i,
                 );
-                enc.setRenderPipelineState(pipeline);
-                enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                    MTLPrimitiveType::TriangleStrip,
-                    0,
-                    4,
-                    drawing.count() - before,
-                    before,
-                );
+                let rest = indices.len() - before;
+                if rest > 0 {
+                    enc.setRenderPipelineState(pipeline);
+                    enc.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(
+                        MTLPrimitiveType::Triangle,
+                        rest,
+                        MTLIndexType::UInt16,
+                        ibuf,
+                        before * size_of::<u16>(),
+                    );
+                }
             }
         }
         (true, layer.map(|(i, _)| i))

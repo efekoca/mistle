@@ -297,14 +297,95 @@ fn ground(
         report.check("snow-back", "detached", 1., 0.);
     }
     let mut lowest = f32::NEG_INFINITY;
-    for (&(id, _), p) in pose.body.paint.iter().zip(pose.parts()) {
-        if p.opacity < 0.5 || SNOW.contains(&id) {
-            continue;
+    if pose.uses_unified_body() {
+        // Measure ground burial directly from actual painted pixels (alpha >= 128) of the
+        // deformed puppet mesh below y = 0, ignoring the transparent outer mesh gutter.
+        use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+        use crate::rig::puppet::MeshBuffer;
+        let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        pose.deform_with_tiles(None, TILES, &mut buf);
+        let mut max_y = 0.0f32;
+        let side = 256usize;
+        let pt_per_px = 0.5f32;
+        let half = side as f32 * 0.5;
+        let inv_scale = 1.0 / pt_per_px;
+        let atlas_w = ATLAS_SIZE[0] as f32;
+        let atlas_h = ATLAS_SIZE[1] as f32;
+        let pixels = &*PIXELS;
+        let j_ground = half as usize;
+        for tri in buf.indices.chunks_exact(3) {
+            let v0 = buf.vertices[tri[0] as usize];
+            if v0.feather > 0.5 || v0.opacity < 0.5 {
+                continue;
+            }
+            let mut v1 = buf.vertices[tri[1] as usize];
+            let mut v2 = buf.vertices[tri[2] as usize];
+            if v0.world[1].max(v1.world[1]).max(v2.world[1]) <= GROUND {
+                continue;
+            }
+            let mut area = edge_fn(v0.world, v1.world, v2.world);
+            if area.abs() < 1e-5 {
+                continue;
+            }
+            if area < 0.0 {
+                std::mem::swap(&mut v1, &mut v2);
+                area = -area;
+            }
+            let inv_area = 1.0 / area;
+            let p0 = v0.world;
+            let p1 = v1.world;
+            let p2 = v2.world;
+            let i0 = ((p0[0].min(p1[0]).min(p2[0]) * inv_scale + half).floor() as isize)
+                .clamp(0, side as isize) as usize;
+            let i1 = ((p0[0].max(p1[0]).max(p2[0]) * inv_scale + half).ceil() as isize)
+                .clamp(0, side as isize) as usize;
+            let j0 = ((p0[1].min(p1[1]).min(p2[1]) * inv_scale + half).floor() as isize)
+                .clamp(j_ground as isize, side as isize) as usize;
+            let j1 = ((p0[1].max(p1[1]).max(p2[1]) * inv_scale + half).ceil() as isize)
+                .clamp(j_ground as isize, side as isize) as usize;
+            for j in j0..j1 {
+                let wy = (j as f32 + 0.5 - half) * pt_per_px;
+                if wy <= max_y {
+                    continue;
+                }
+                for i in i0..i1 {
+                    let wx = (i as f32 + 0.5 - half) * pt_per_px;
+                    let p = [wx, wy];
+                    let w0 = edge_fn(p1, p2, p);
+                    let w1 = edge_fn(p2, p0, p);
+                    let w2 = edge_fn(p0, p1, p);
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
+                    }
+                    let b0 = w0 * inv_area;
+                    let b1 = w1 * inv_area;
+                    let b2 = w2 * inv_area;
+                    let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
+                    let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
+                    if au >= 0.0 && av >= 0.0 && au < atlas_w && av < atlas_h {
+                        let k = 4 * (av as usize * ATLAS_SIZE[0] + au as usize);
+                        if pixels[k + 3] >= 128 {
+                            max_y = max_y.max(wy);
+                            break;
+                        }
+                    }
+                }
+            }
         }
-        let y = bottom(p);
-        report.check(NAMES[id], "burial", y, GROUND);
-        if !NAMES[id].starts_with("tail") {
+        report.check("body", "burial", max_y, GROUND);
+        for [_, y] in pose.contacts() {
             lowest = lowest.max(y);
+        }
+    } else {
+        for (&(id, _), p) in pose.body.paint.iter().zip(pose.parts()) {
+            if p.opacity < 0.5 || SNOW.contains(&id) {
+                continue;
+            }
+            let y = bottom(p);
+            report.check(NAMES[id], "burial", y, GROUND);
+            if !NAMES[id].starts_with("tail") {
+                lowest = lowest.max(y);
+            }
         }
     }
     report.check("body", "float", -lowest, GROUND);
@@ -331,11 +412,17 @@ fn ground(
         } else {
             None
         };
-        let braced = name == "fore-near-paw"
-            && matches!(
-                f.state,
-                Sit | SitToStand | StandToSit | Yawn | Petted | Shake
-            );
+        let braced = if pose.uses_unified_body() && matches!(f.state, SitToStand | StandToSit) {
+            // Puppet transitions alternate forepaws without swapping tile labels mid-clip,
+            // so verify that at least one forepaw is braced on the ground at every frame.
+            false
+        } else {
+            name == "fore-near-paw"
+                && matches!(
+                    f.state,
+                    Sit | SitToStand | StandToSit | Yawn | Petted | Shake
+                )
+        };
         if braced
             || (matches!(f.state, Stand | Stretch | Land) && !swinging(f, clip, name))
             || touchdown.is_some()
@@ -355,6 +442,16 @@ fn ground(
             feet[id] = Some(anchor);
             report.check(name, "slip", (x - anchor).abs(), SLIP);
         }
+    }
+    if pose.uses_unified_body() && matches!(f.state, SitToStand | StandToSit) {
+        let mut fore_lowest = f32::NEG_INFINITY;
+        for &(i, point) in pose.body.contacts {
+            let name = NAMES[pose.body.paint[i].0];
+            if matches!(name, "fore-near-paw" | "fore-far-paw") && pose.parts[i].opacity >= 0.5 {
+                fore_lowest = fore_lowest.max(pose.point(name, point).unwrap()[1]);
+            }
+        }
+        report.check("fore-paws", "sole-gap", -fore_lowest, GROUND + 0.3);
     }
 }
 
@@ -498,6 +595,15 @@ fn adjacent(mask: u32) -> u32 {
 }
 
 fn consistent_view(pose: &Pose) -> bool {
+    if pose.uses_unified_body() {
+        // Unified puppet poses never swap discrete view-tagged tiles; view coherence is
+        // enforced by continuous yaw coupling between head and torso.
+        return (pose.head_yaw() - pose.yaw()).abs() <= 45.0;
+    }
+    consistent_view_tiles(pose)
+}
+
+fn consistent_view_tiles(pose: &Pose) -> bool {
     // A step (~11 degrees) allows the head to lead. Limit the entire bend to
     // two steps so a chain of small local turns cannot join front to profile.
     // Carry reachable angles forward, so a bridge must make ONE consistent
@@ -557,26 +663,46 @@ fn bilateral_drawings_are_shared_by_both_facings_of_the_same_layout() {
 #[test]
 fn turning_legs_and_tail_must_follow_the_body() {
     let clip = *CatTiming::default().clip(Turn);
-    let at = |ms| {
-        sample(
+    // 1. Standing puppet Turn keeps continuous yaw coupling and a fixed drawn tile set.
+    for i in 0..=36 {
+        let ms = (i as f64 * STEP).min(1200.0);
+        let pose = sample(
             &frame(clip, Facing::Right, false, false, Stage::Clip, ms),
+            1.,
+        )
+        .unwrap();
+        assert!(pose.uses_unified_body());
+        assert!(
+            consistent_view(&pose),
+            "standing turn yaw diverged at ms={ms}"
+        );
+    }
+    // 2. Discrete view-tile guard still rejects mixed view tiles on legacy layouts.
+    let at_seated = |ms| {
+        sample(
+            &frame(clip, Facing::Right, false, true, Stage::Clip, ms),
             1.,
         )
         .unwrap()
     };
-    let profile = at(0.);
-    let front = at(500.);
-    let quarter = at(400.);
-    for (pose, foreign, name) in [
-        (front, profile, "fore-near-fore"),
-        (front, quarter, "hind-far-thigh"),
-        (quarter, profile, "tail-2"),
-        (profile, quarter, "chest"),
-    ] {
-        assert!(consistent_view(&pose));
-        let mut mixed = pose;
-        mixed.parts[mixed.position(name).unwrap()].tile = foreign.part(name).unwrap().tile;
-        assert!(!consistent_view(&mixed), "{name}");
+    let rest = at_seated(0.);
+    let stand = sample(
+        &frame(
+            *CatTiming::default().clip(Stand),
+            Facing::Right,
+            false,
+            false,
+            Stage::Clip,
+            0.,
+        ),
+        1.,
+    )
+    .unwrap();
+    for name in ["chest", "tail-2", "head"] {
+        assert!(consistent_view_tiles(&rest));
+        let mut mixed = rest;
+        mixed.parts[mixed.position(name).unwrap()].tile = stand.part(name).unwrap().tile;
+        assert!(!consistent_view_tiles(&mixed), "{name}");
     }
 }
 
@@ -595,22 +721,51 @@ fn resting_views_accept_their_expressions_and_reject_a_foreign_head() {
             };
             for (state, other) in [(Stand, Sit), (Sit, Stand)] {
                 let mut pose = rest(state);
-                assert!(consistent_view(&pose));
+                assert!(consistent_view_tiles(&pose));
                 for &(face, _, _) in pose.body.faces {
                     assert!(pose.expression(face));
-                    assert!(consistent_view(&pose), "{state:?} {}", FACES[face]);
+                    assert!(consistent_view_tiles(&pose), "{state:?} {}", FACES[face]);
                 }
                 let head = pose.position("head").unwrap();
                 pose.parts[head].tile = rest(other).part("head").unwrap().tile;
-                assert!(!consistent_view(&pose));
+                assert!(!consistent_view_tiles(&pose));
                 pose.parts[head].opacity = 0.;
-                assert!(consistent_view(&pose));
+                assert!(consistent_view_tiles(&pose));
             }
         }
     }
 }
 
 fn compare(report: &mut Report, a: &Pose, b: &Pose, dx: f32, state: Option<State>) {
+    if a.uses_unified_body() && b.uses_unified_body() {
+        let head_id = NAMES.iter().position(|&n| n == "head").unwrap();
+        for (id, &name) in NAMES.iter().enumerate() {
+            let visible = |p: &&Part| p.opacity > 0.;
+            let old = a.part(name).filter(visible);
+            let new = b.part(name).filter(visible);
+            if old.is_none() || new.is_none() {
+                if state.is_none() && old.is_some() != new.is_some() {
+                    report.check(name, "visibility", 1., 0.);
+                }
+                continue;
+            }
+            let j = if crate::cat::art::puppet::is_head_part(name) {
+                head_id
+            } else {
+                id
+            };
+            let ([x, y], a1) = a.puppet_joint(j).unwrap();
+            let ([s, t], a2) = b.puppet_joint(j).unwrap();
+            let mut da = (a2 - a1).to_degrees().abs() % 360.0;
+            if da > 180.0 {
+                da = 360.0 - da;
+            }
+            let (distance, degrees) = state.map_or((0.05, 0.1), |st| speed(st, name));
+            report.check(name, "pt", (x - s - dx).hypot(y - t), distance);
+            report.check(name, "deg", da, degrees);
+        }
+        return;
+    }
     for name in NAMES {
         let visible = |p: &&Part| p.opacity > 0.;
         let old = a
@@ -668,7 +823,12 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
             &mut feet,
         );
         if let Some((last, x)) = previous {
-            if matches!(f.state, StandToSit | SitToStand) || (f.state == Turn && !f.seated_turn) {
+            // Discrete tile-swap clips had to swap body layouts at least every 3 frames;
+            // continuous puppet clips intentionally keep one fixed mesh stack throughout.
+            if !pose.uses_unified_body()
+                && (matches!(f.state, StandToSit | SitToStand)
+                    || (f.state == Turn && !f.seated_turn))
+            {
                 layout_frames = if std::ptr::eq(last.body, pose.body) {
                     layout_frames + 1
                 } else {
@@ -781,11 +941,125 @@ const SMOOTH: &[State] = &[Walk, Turn, StandToSit, SitToStand];
 const SPIKE: f32 = 1.6;
 const STALL: f32 = 0.15;
 
-// Composite the fur in anchor space on a half-point grid.
+// Composite the fur in anchor space on a 0.25 pt/px grid using the deformed puppet mesh.
 fn render(pose: &Pose) -> Vec<[f32; 4]> {
-    const SIDE: usize = 256;
-    let world = |i: usize| (i as f32 + 0.5 - SIDE as f32 / 2.) * 0.5;
-    let mut out = vec![[0.; 4]; SIDE * SIDE];
+    render_mesh_at(pose, 512, 0.25)
+}
+
+fn render_mesh_at(pose: &Pose, side: usize, pt_per_px: f32) -> Vec<[f32; 4]> {
+    use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+    use crate::rig::puppet::MeshBuffer;
+
+    let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+    pose.deform_with_tiles(None, TILES, &mut buf);
+    rasterize_mesh(&buf, side, pt_per_px)
+}
+
+#[inline]
+fn edge_fn(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
+    (p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])
+}
+
+#[inline]
+fn is_top_left(a: [f32; 2], b: [f32; 2]) -> bool {
+    let dy = b[1] - a[1];
+    let dx = b[0] - a[0];
+    dy < 0.0 || (dy == 0.0 && dx > 0.0)
+}
+
+fn rasterize_mesh(
+    buf: &crate::rig::puppet::MeshBuffer,
+    side: usize,
+    pt_per_px: f32,
+) -> Vec<[f32; 4]> {
+    let half = side as f32 * 0.5;
+    let inv_scale = 1.0 / pt_per_px;
+    let atlas_w = ATLAS_SIZE[0] as f32;
+    let atlas_h = ATLAS_SIZE[1] as f32;
+    let pixels = &*PIXELS;
+    let mut out = vec![[0.; 4]; side * side];
+
+    for tri in buf.indices.chunks_exact(3) {
+        let v0 = buf.vertices[tri[0] as usize];
+        let mut v1 = buf.vertices[tri[1] as usize];
+        let mut v2 = buf.vertices[tri[2] as usize];
+        // Snow layers carry feather > 0; fur-only rasterizer skips them.
+        if v0.feather > 0.5 || v0.opacity <= 0.0 {
+            continue;
+        }
+        let mut area = edge_fn(v0.world, v1.world, v2.world);
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        if area < 0.0 {
+            std::mem::swap(&mut v1, &mut v2);
+            area = -area;
+        }
+        let inv_area = 1.0 / area;
+
+        let p0 = v0.world;
+        let p1 = v1.world;
+        let p2 = v2.world;
+        let tl0 = is_top_left(p1, p2);
+        let tl1 = is_top_left(p2, p0);
+        let tl2 = is_top_left(p0, p1);
+
+        let min_x = p0[0].min(p1[0]).min(p2[0]);
+        let max_x = p0[0].max(p1[0]).max(p2[0]);
+        let min_y = p0[1].min(p1[1]).min(p2[1]);
+        let max_y = p0[1].max(p1[1]).max(p2[1]);
+
+        let i0 = ((min_x * inv_scale + half).floor() as isize).clamp(0, side as isize) as usize;
+        let i1 = ((max_x * inv_scale + half).ceil() as isize).clamp(0, side as isize) as usize;
+        let j0 = ((min_y * inv_scale + half).floor() as isize).clamp(0, side as isize) as usize;
+        let j1 = ((max_y * inv_scale + half).ceil() as isize).clamp(0, side as isize) as usize;
+
+        for j in j0..j1 {
+            let wy = (j as f32 + 0.5 - half) * pt_per_px;
+            let row = j * side;
+            for i in i0..i1 {
+                let wx = (i as f32 + 0.5 - half) * pt_per_px;
+                let p = [wx, wy];
+                let w0 = edge_fn(p1, p2, p);
+                let w1 = edge_fn(p2, p0, p);
+                let w2 = edge_fn(p0, p1, p);
+                if (w0 < 0.0 || (w0 == 0.0 && !tl0))
+                    || (w1 < 0.0 || (w1 == 0.0 && !tl1))
+                    || (w2 < 0.0 || (w2 == 0.0 && !tl2))
+                {
+                    continue;
+                }
+                let b0 = w0 * inv_area;
+                let b1 = w1 * inv_area;
+                let b2 = w2 * inv_area;
+                let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
+                let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
+                if au < 0.0 || av < 0.0 || au >= atlas_w || av >= atlas_h {
+                    continue;
+                }
+                let k = 4 * (av as usize * ATLAS_SIZE[0] + au as usize);
+                let alpha = f32::from(pixels[k + 3]) / 255.0 * v0.opacity;
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let d = &mut out[row + i];
+                let inv_a = 1.0 - alpha;
+                for ch in 0..3 {
+                    d[ch] = f32::from(pixels[k + ch]) / 255.0 * alpha + d[ch] * inv_a;
+                }
+                d[3] = alpha + d[3] * inv_a;
+            }
+        }
+    }
+    out
+}
+
+// Reference rigid-quad compositer for verifying rest-pose fidelity of the mesh pipeline.
+fn render_rigid_at(pose: &Pose, side: usize, pt_per_px: f32) -> Vec<[f32; 4]> {
+    let half = side as f32 * 0.5;
+    let inv_scale = 1.0 / pt_per_px;
+    let world = |i: usize| (i as f32 + 0.5 - half) * pt_per_px;
+    let mut out = vec![[0.; 4]; side * side];
     for (p, snow) in pose.layers() {
         if snow || p.opacity <= 0. {
             continue;
@@ -793,10 +1067,10 @@ fn render(pose: &Pose) -> Vec<[f32; 4]> {
         let [left, top, w, h] = TILES[p.tile];
         let [c, s] = p.rotation;
         let [x, y] = center(&p);
-        let reach = 2. * w.hypot(h);
+        let reach = inv_scale * w.hypot(h);
         let span = |m: f32| {
-            let mid = 2. * m + SIDE as f32 / 2.;
-            (mid - reach).max(0.) as usize..((mid + reach) as usize).min(SIDE)
+            let mid = inv_scale * m + half;
+            (mid - reach).max(0.) as usize..((mid + reach) as usize).min(side)
         };
         for j in span(y) {
             for i in span(x) {
@@ -810,7 +1084,7 @@ fn render(pose: &Pose) -> Vec<[f32; 4]> {
                 let k =
                     4 * (((top + v) * 3.) as usize * ATLAS_SIZE[0] + ((left + u) * 3.) as usize);
                 let a = f32::from(PIXELS[k + 3]) / 255. * p.opacity;
-                let d = &mut out[j * SIDE + i];
+                let d = &mut out[j * side + i];
                 for ch in 0..3 {
                     d[ch] = f32::from(PIXELS[k + ch]) / 255. * a + d[ch] * (1. - a);
                 }
@@ -819,6 +1093,74 @@ fn render(pose: &Pose) -> Vec<[f32; 4]> {
         }
     }
     out
+}
+
+#[test]
+fn rest_poses_match_rigid_quad_reference() {
+    let t = CatTiming::default();
+    let measure = |pose: &Pose| {
+        let rigid = render_rigid_at(pose, 512, 0.25);
+        let mesh = render_mesh_at(pose, 512, 0.25);
+        let (mut min_a, mut max_a) = (0.0f64, 0.0f64);
+        let (mut bin_inter, mut bin_union) = (0u64, 0u64);
+        let (mut rgb_sum, mut fur_px) = (0.0f64, 0u64);
+        let mut max_ch = 0.0f32;
+        for (r, m) in rigid.iter().zip(&mesh) {
+            min_a += f64::from(r[3].min(m[3]));
+            max_a += f64::from(r[3].max(m[3]));
+            let rb = r[3] >= 0.5;
+            let mb = m[3] >= 0.5;
+            if rb && mb {
+                bin_inter += 1;
+            }
+            if rb || mb {
+                bin_union += 1;
+                fur_px += 1;
+                let dr = (r[0] - m[0]).abs();
+                let dg = (r[1] - m[1]).abs();
+                let db = (r[2] - m[2]).abs();
+                rgb_sum += f64::from(dr + dg + db) / 3.0;
+                max_ch = max_ch.max(dr).max(dg).max(db);
+            }
+        }
+        (
+            min_a / max_a,
+            bin_inter as f64 / bin_union as f64,
+            255.0 * rgb_sum / fur_px as f64,
+            max_ch * 255.0,
+        )
+    };
+    for state in [Stand, Walk, Sit] {
+        for facing in [Facing::Right, Facing::Left] {
+            let f = frame(*t.clip(state), facing, false, false, Stage::Clip, 0.0);
+            let full = sample(&f, 1.0).unwrap();
+            let (full_iou, full_bin, full_rgb, full_max) = measure(&full);
+            let mut body_only = full;
+            for h in ["head", "face", "ear-near", "ear-far", "snow"] {
+                body_only.set_opacity(h, 0.0);
+            }
+            let (body_iou, body_bin, body_rgb, _) = measure(&body_only);
+            println!(
+                "rest overlap {state:?} {facing:?}: full(alpha_iou={full_iou:.5} bin_iou={full_bin:.5} mean_rgb={full_rgb:.3}/255 max_ch={full_max:.1}) body(alpha_iou={body_iou:.5} bin_iou={body_bin:.5} mean_rgb={body_rgb:.3}/255)"
+            );
+            if matches!(state, Stand | Walk) {
+                assert!(
+                    body_iou >= 0.998 && body_rgb <= 0.5,
+                    "{state:?} {facing:?} body rest mismatch: iou={body_iou:.5} rgb={body_rgb:.3}"
+                );
+                assert!(
+                    full_iou >= 0.985 && full_rgb <= 6.0,
+                    "{state:?} {facing:?} full rest mismatch: iou={full_iou:.5} rgb={full_rgb:.3}"
+                );
+            } else {
+                // Sit is deformed from standing body tiles + puppet head (no seated tile swap).
+                assert!(
+                    full_iou >= 0.83,
+                    "Sit {facing:?} puppet silhouette IoU too low: {full_iou:.5}"
+                );
+            }
+        }
+    }
 }
 
 // Colour change per pixel of fur, in percent.

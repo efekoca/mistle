@@ -3,9 +3,9 @@ use effects_core::{cat::art, rig::Part, visitor};
 
 pub fn shader() -> String {
     format!(
-        "const VISITOR_PARTS: u32 = {}u;\nconst CAT_PARTS: u32 = {}u;\n{}",
+        "const VISITOR_PARTS: u32 = {}u;\nconst CAT_MAX_VERTICES: u32 = {}u;\n{}",
         visitor::PARTS,
-        art::SPRITES,
+        art::puppet::CAT_MAX_VERTICES,
         include_str!("../../../shaders/visitor.wgsl")
     )
 }
