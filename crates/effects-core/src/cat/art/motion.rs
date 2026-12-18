@@ -443,7 +443,10 @@ fn ground(
             report.check(name, "slip", (x - anchor).abs(), SLIP);
         }
     }
-    if pose.uses_unified_body() && matches!(f.state, SitToStand | StandToSit) {
+    if pose.uses_unified_body()
+        && (matches!(f.state, SitToStand | StandToSit | SitFront)
+            || (f.state == Turn && f.seated_turn))
+    {
         let mut fore_lowest = f32::NEG_INFINITY;
         for &(i, point) in pose.body.contacts {
             let name = NAMES[pose.body.paint[i].0];
@@ -707,7 +710,10 @@ fn turning_legs_and_tail_must_follow_the_body() {
 }
 
 fn checks_view(f: &Frame<'_>) -> bool {
-    matches!(f.state, Stand | Sit | StandToSit | SitToStand) || (f.state == Turn && !f.seated_turn)
+    matches!(
+        f.state,
+        Stand | Sit | StandToSit | SitToStand | SitFront | Turn | Carried | Dangle
+    )
 }
 
 #[test]
@@ -1106,8 +1112,13 @@ pub(in crate::cat::art) fn render_rigid_at(
 #[test]
 fn rest_poses_match_rigid_quad_reference() {
     let t = CatTiming::default();
-    let measure = |pose: &Pose| {
-        let rigid = render_rigid_at(pose, 512, 0.25);
+    let measure = |pose: &Pose, mirror_rigid: bool| {
+        let mut rigid = render_rigid_at(pose, 512, 0.25);
+        if mirror_rigid {
+            for row in rigid.chunks_exact_mut(512) {
+                row.reverse();
+            }
+        }
         let mesh = render_mesh_at(pose, 512, 0.25);
         let (mut min_a, mut max_a) = (0.0f64, 0.0f64);
         let (mut bin_inter, mut bin_union) = (0u64, 0u64);
@@ -1138,16 +1149,24 @@ fn rest_poses_match_rigid_quad_reference() {
             max_ch * 255.0,
         )
     };
-    for state in [Stand, Walk, Sit] {
+    for (state, stage, ms) in [
+        (Stand, Stage::Clip, 0.0),
+        (Walk, Stage::Clip, 0.0),
+        (Sit, Stage::Clip, 0.0),
+        (SitFront, Stage::Hold, 0.0),
+        (Dangle, Stage::Hold, 0.0),
+        (Carried, Stage::Clip, t.clip(Carried).duration[0] as f64),
+    ] {
         for facing in [Facing::Right, Facing::Left] {
-            let f = frame(*t.clip(state), facing, false, false, Stage::Clip, 0.0);
+            let f = frame(*t.clip(state), facing, false, false, stage, ms);
             let full = sample(&f, 1.0).unwrap();
-            let (full_iou, full_bin, full_rgb, full_max) = measure(&full);
+            let mirror = state == SitFront && facing == Facing::Left;
+            let (full_iou, full_bin, full_rgb, full_max) = measure(&full, mirror);
             let mut body_only = full;
             for h in ["head", "face", "ear-near", "ear-far", "snow"] {
                 body_only.set_opacity(h, 0.0);
             }
-            let (body_iou, body_bin, body_rgb, _) = measure(&body_only);
+            let (body_iou, body_bin, body_rgb, _) = measure(&body_only, mirror);
             println!(
                 "rest overlap {state:?} {facing:?}: full(alpha_iou={full_iou:.5} bin_iou={full_bin:.5} mean_rgb={full_rgb:.3}/255 max_ch={full_max:.1}) body(alpha_iou={body_iou:.5} bin_iou={body_bin:.5} mean_rgb={body_rgb:.3}/255)"
             );
@@ -1161,10 +1180,17 @@ fn rest_poses_match_rigid_quad_reference() {
                     "{state:?} {facing:?} full rest mismatch: iou={full_iou:.5} rgb={full_rgb:.3}"
                 );
             } else {
-                // Sit is deformed from standing body tiles + puppet head (no seated tile swap).
+                // SitFront Left mirrors only the tail while keeping sit-front's authored +0.75 pt
+                // asymmetric paw contacts and front head, so mirroring the full rigid frame shifts
+                // the paws by 1.5 pt.
+                let min_iou = if state == SitFront && facing == Facing::Left {
+                    0.93
+                } else {
+                    0.95
+                };
                 assert!(
-                    full_iou >= 0.95,
-                    "Sit {facing:?} puppet silhouette IoU too low: {full_iou:.5}"
+                    full_iou >= min_iou,
+                    "{state:?} {facing:?} puppet silhouette IoU too low: {full_iou:.5}"
                 );
             }
         }

@@ -205,6 +205,20 @@ const BODY_LAYERS_BEFORE_HEAD: &[BodyLayer] = &[
         is_snow: false,
     },
     BodyLayer {
+        mesh_id: "puppet:hips-r",
+        joint: HIPS,
+        side: RestSide::Right,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
+        mesh_id: "puppet:hips-l",
+        joint: HIPS,
+        side: RestSide::Left,
+        yaw_region: YawRegion::Hips,
+        is_snow: false,
+    },
+    BodyLayer {
         mesh_id: "puppet:fore-far-shoulder",
         joint: FORE_FAR_SHOULDER,
         side: RestSide::Bilateral,
@@ -244,20 +258,6 @@ const BODY_LAYERS_BEFORE_HEAD: &[BodyLayer] = &[
         joint: FORE_NEAR_SHOULDER,
         side: RestSide::Bilateral,
         yaw_region: YawRegion::Chest,
-        is_snow: false,
-    },
-    BodyLayer {
-        mesh_id: "puppet:hips-r",
-        joint: HIPS,
-        side: RestSide::Right,
-        yaw_region: YawRegion::Hips,
-        is_snow: false,
-    },
-    BodyLayer {
-        mesh_id: "puppet:hips-l",
-        joint: HIPS,
-        side: RestSide::Left,
-        yaw_region: YawRegion::Hips,
         is_snow: false,
     },
     BodyLayer {
@@ -424,6 +424,8 @@ pub(crate) struct PuppetBody {
     pub crouch: f32,
     pub bat: f32,
     pub hug: f32,
+    pub front: f32,
+    pub carry: f32,
     /// Anchor-relative world position of each joint's pivot (or shared center for torso parts).
     pub world_pivot: [[f32; 2]; PARTS],
     /// World rotation angle in radians for each joint.
@@ -496,6 +498,8 @@ impl PuppetBody {
             crouch: 0.0,
             bat: 0.0,
             hug: 0.0,
+            front: 0.0,
+            carry: 0.0,
             world_pivot,
             world_angle,
             snow_back: pose.part("snow-back").map_or(0.0, |p| p.opacity),
@@ -632,13 +636,24 @@ impl PuppetBody {
         let paint_l = SETS[1].1.bodies[RIG].paint;
         let swing_rot = swing.map(|(pivot, deg)| (pivot, deg.to_radians().sin_cos()));
 
+        let lagged;
+        let state = if self.carry > 0.0
+            && let Some((_, deg)) = swing
+            && deg != 0.0
+        {
+            lagged = super::held::with_swing_lag(*self, deg);
+            &lagged
+        } else {
+            self
+        };
+
         let mut tf_r = [JointTransform::identity(); PARTS];
         let mut tf_l = [JointTransform::identity(); PARTS];
         for i in 0..PARTS {
             let rp_r = rest_pivot_for(rig_r, i, paint_r);
             let rp_l = rest_pivot_for(rig_l, i, paint_l);
-            let wp = self.world_pivot[i];
-            let (s, c) = self.world_angle[i].sin_cos();
+            let wp = state.world_pivot[i];
+            let (s, c) = state.world_angle[i].sin_cos();
             let mut jr = JointTransform::from_pivots(rp_r, wp, c, s);
             let mut jl = JointTransform::from_pivots(rp_l, wp, c, s);
             if let Some((pivot, (sa, ca))) = swing_rot {
@@ -657,29 +672,58 @@ impl PuppetBody {
 
         let emit_layer = |layer: &BodyLayer, out: &mut MeshBuffer| {
             let mesh = find_mesh(layer.mesh_id);
-            let opacity = if layer.is_snow { self.snow_back } else { 1.0 };
+            let opacity = if layer.is_snow { state.snow_back } else { 1.0 };
             if opacity <= 0.0 {
                 return;
             }
             let yaw = match layer.yaw_region {
-                YawRegion::Chest => self.chest_yaw,
-                YawRegion::Hips => self.hips_yaw,
-                YawRegion::Tail => self.tail_yaw,
+                YawRegion::Chest => state.chest_yaw,
+                YawRegion::Hips => state.hips_yaw,
+                YawRegion::Tail => state.tail_yaw,
             };
-            // Gate flank shape tracks so a yaw-collapsed opposite flank never un-collapses.
+            // Gate flank tracks so a yaw-collapsed opposite flank never un-collapses.
+            let flank_sit_scale = if layer.yaw_region == YawRegion::Tail {
+                1.0
+            } else {
+                1.0 - state.front
+            };
             let flank_gate = |value: f32| match layer.side {
                 RestSide::Right => value.max(0.0) * (yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Left => value.min(0.0) * (-yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Bilateral | RestSide::Bib => value,
             };
             let sit = match layer.side {
-                RestSide::Right => self.sit * (yaw / 30.0).clamp(0.0, 1.0),
-                RestSide::Left => self.sit * (-yaw / 30.0).clamp(0.0, 1.0),
-                RestSide::Bilateral | RestSide::Bib => self.sit,
+                RestSide::Right => state.sit * flank_sit_scale * (yaw / 30.0).clamp(0.0, 1.0),
+                RestSide::Left => state.sit * flank_sit_scale * (-yaw / 30.0).clamp(0.0, 1.0),
+                RestSide::Bilateral | RestSide::Bib => state.sit,
             };
-            let crouch = flank_gate(self.crouch);
-            let bat = flank_gate(self.bat);
-            let hug = flank_gate(self.hug);
+            let front_span = if layer.yaw_region == YawRegion::Hips {
+                18.0
+            } else {
+                12.0
+            };
+            let front = match layer.side {
+                RestSide::Right => state.front * (1.0 + yaw / front_span).clamp(0.0, 1.0),
+                RestSide::Left => state.front * (1.0 - yaw / front_span).clamp(0.0, 1.0),
+                RestSide::Bilateral | RestSide::Bib => state.front,
+            };
+            let carry = match (layer.side, layer.yaw_region) {
+                (RestSide::Right, YawRegion::Chest) => {
+                    state.carry * (1.0 + yaw / 12.0).clamp(0.0, 1.0)
+                }
+                (RestSide::Left, YawRegion::Chest) => {
+                    state.carry * (1.0 - yaw / 12.0).clamp(0.0, 1.0)
+                }
+                (RestSide::Right, YawRegion::Hips) => {
+                    state.carry * ((yaw + 15.0) / 45.0).clamp(0.0, 1.0)
+                }
+                (RestSide::Right, YawRegion::Tail) => state.carry * (yaw / 45.0).clamp(0.0, 1.0),
+                (RestSide::Left, YawRegion::Hips | YawRegion::Tail) => 0.0,
+                (RestSide::Bilateral | RestSide::Bib, _) => state.carry,
+            };
+            let crouch = flank_gate(state.crouch);
+            let bat = flank_gate(state.bat);
+            let hug = flank_gate(state.hug);
             let (origin, transforms) = match layer.side {
                 RestSide::Right | RestSide::Bilateral => (rig_r.joints[layer.joint].origin, &tf_r),
                 RestSide::Left => (rig_l.joints[layer.joint].origin, &tf_l),
@@ -699,7 +743,8 @@ impl PuppetBody {
                     crouch,
                     bat,
                     hug,
-                    blink: 0.0,
+                    front,
+                    carry,
                     ..Params::default()
                 },
                 opacity,
@@ -878,7 +923,16 @@ pub(super) fn cruise(t: f32) -> f32 {
 /// Evaluates one non-slipping step over `[t0, t1]`: lifts steeply off the ground (`y < -0.9`)
 /// before horizontal X travel begins (`u in [0.05, 0.95]`) and touches down vertically.
 #[allow(clippy::too_many_arguments)]
-fn step_sole(s: f32, x0: f32, y0: f32, x1: f32, y1: f32, t0: f32, t1: f32, lift: f32) -> [f32; 2] {
+pub(super) fn step_sole(
+    s: f32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    t0: f32,
+    t1: f32,
+    lift: f32,
+) -> [f32; 2] {
     if s <= t0 {
         return [x0, y0];
     }
@@ -896,7 +950,7 @@ fn step_sole(s: f32, x0: f32, y0: f32, x1: f32, y1: f32, t0: f32, t1: f32, lift:
 
 /// Two-segment sequential stepping schedule for a paw during a 180-degree turn.
 #[allow(clippy::too_many_arguments)]
-fn two_step_sole(
+pub(super) fn two_step_sole(
     s: f32,
     x0: f32,
     xm: f32,
@@ -1085,6 +1139,8 @@ pub(super) fn canonical_stand_body(facing: Facing) -> PuppetBody {
         crouch: 0.0,
         bat: 0.0,
         hug: 0.0,
+        front: 0.0,
+        carry: 0.0,
         world_pivot,
         world_angle,
         snow_back: 1.0,
@@ -1141,6 +1197,8 @@ pub(super) fn canonical_sit_body(facing: Facing) -> PuppetBody {
         crouch: 0.0,
         bat: 0.0,
         hug: 0.0,
+        front: 0.0,
+        carry: 0.0,
         world_pivot: wp,
         world_angle: wa,
         snow_back: 1.0,
@@ -1388,6 +1446,8 @@ pub(in crate::cat::art) fn solve_standing_turn(
         crouch: 0.0,
         bat: 0.0,
         hug: 0.0,
+        front: 0.0,
+        carry: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),
@@ -1651,6 +1711,8 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         crouch: 0.0,
         bat: 0.0,
         hug: 0.0,
+        front: 0.0,
+        carry: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),
@@ -1948,6 +2010,8 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         crouch: 0.0,
         bat: 0.0,
         hug: 0.0,
+        front: 0.0,
+        carry: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),

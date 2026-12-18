@@ -1445,25 +1445,26 @@ fn emit_unified_body_puppet(
     }
 
     // --- 5. NECK & COLLAR CYLINDRICAL WRAP ---
-    // Approved cat-sit-collar polygon (SVG - [48,52]) relative to wp[COLLAR] = [2.5, -22.2].
+    // Approved cat-sit-collar polygon (SVG - [48,52]) relative to wp[COLLAR] = [2.5, -22.2],
+    // shifted slightly lower below the puppet chin so the visible mint band matches approved Sit.
     let sit_collar_rel_r: &[[f32; 2]] = &[
-        [-10.5, -4.8],
-        [-7.5, -3.8],
-        [3.5, -2.5],
-        [8.5, -3.3],
-        [10.5, 1.7],
-        [5.5, 4.2],
-        [-0.5, 4.7],
-        [-8.5, 2.2],
+        [-10.5, -3.2],
+        [-7.5, -2.4],
+        [3.5, -1.6],
+        [8.5, -2.2],
+        [10.5, 2.4],
+        [5.5, 5.0],
+        [-0.5, 5.5],
+        [-8.5, 3.4],
     ];
     // Approved cat-sit-neck polygon relative to wp[NECK] = [2.5, -22.0] (tucked neatly behind collar).
     let sit_neck_rel_r: &[[f32; 2]] = &[
-        [-10.2, -4.8],
-        [7.2, -3.0],
-        [10.0, 1.5],
-        [6.0, 3.8],
-        [0.5, 5.2],
-        [-7.5, 3.5],
+        [-10.2, -4.2],
+        [7.2, -2.6],
+        [10.0, 2.0],
+        [6.0, 4.4],
+        [0.5, 5.8],
+        [-7.5, 4.1],
     ];
     {
         let tile = "cat-collar";
@@ -3294,6 +3295,767 @@ fn append_play_shape_keys(
     }
 }
 
+fn eval_shape_track(mesh: &Value, param: &str, value: f32, n_verts: usize) -> Vec<[f32; 2]> {
+    let Some(tracks) = mesh.get("shapeKeys").and_then(Value::as_array) else {
+        return zero_offsets(n_verts);
+    };
+    let Some(track) = tracks.iter().find(|t| t["param"].as_str() == Some(param)) else {
+        return zero_offsets(n_verts);
+    };
+    let keys: Vec<(f32, Vec<[f32; 2]>)> = track["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| {
+            let at = num(&k["at"]);
+            let offs = k["offsets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| [num(&o[0]), num(&o[1])])
+                .collect();
+            (at, offs)
+        })
+        .collect();
+    if keys.is_empty() {
+        return zero_offsets(n_verts);
+    }
+    if keys.len() == 1 || value <= keys[0].0 {
+        return keys[0].1.clone();
+    }
+    let last = keys.len() - 1;
+    if value >= keys[last].0 {
+        return keys[last].1.clone();
+    }
+    let mut seg = 0;
+    while seg + 1 < last && value > keys[seg + 1].0 {
+        seg += 1;
+    }
+    let h = keys[seg + 1].0 - keys[seg].0;
+    if h <= 1e-6 {
+        return keys[seg].1.clone();
+    }
+    let t = ((value - keys[seg].0) / h).clamp(0.0, 1.0);
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+    let h10 = t3 - 2.0 * t2 + t;
+    let h01 = -2.0 * t3 + 3.0 * t2;
+    let h11 = t3 - t2;
+    let slope = |d_prev: f32, d_next: f32, central: f32| -> f32 {
+        if d_prev * d_next <= 0.0 {
+            return 0.0;
+        }
+        let limit = 3.0 * d_prev.abs().min(d_next.abs());
+        central.clamp(-limit, limit)
+    };
+    (0..n_verts)
+        .map(|vi| {
+            let y0 = keys[seg].1[vi];
+            let y1 = keys[seg + 1].1[vi];
+            let mut out = [0.0f32; 2];
+            for axis in 0..2 {
+                let d = (y1[axis] - y0[axis]) / h;
+                let m0 = if seg == 0 {
+                    0.5 * d
+                } else {
+                    let prev = keys[seg - 1].1[vi][axis];
+                    let d_prev = (y0[axis] - prev) / (keys[seg].0 - keys[seg - 1].0);
+                    slope(
+                        d_prev,
+                        d,
+                        (y1[axis] - prev) / (keys[seg + 1].0 - keys[seg - 1].0),
+                    )
+                };
+                let m1 = if seg + 1 == last {
+                    0.5 * d
+                } else {
+                    let next = keys[seg + 2].1[vi][axis];
+                    let d_next = (next - y1[axis]) / (keys[seg + 2].0 - keys[seg + 1].0);
+                    slope(
+                        d,
+                        d_next,
+                        (next - y0[axis]) / (keys[seg + 2].0 - keys[seg].0),
+                    )
+                };
+                out[axis] = h00 * y0[axis] + h10 * h * m0 + h01 * y1[axis] + h11 * h * m1;
+            }
+            out
+        })
+        .collect()
+}
+
+fn push_track(mesh: &mut Value, param: &str, keys: Vec<(f32, Vec<[f32; 2]>)>) {
+    let obj = mesh.as_object_mut().unwrap();
+    let arr = obj
+        .entry("shapeKeys")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .unwrap();
+    arr.push(shape_track(param, keys));
+}
+
+/// Appends `"front"` (SitFront / seated Turn midpoint) and `"carry"` (Carried / Dangle)
+/// shape keys onto the unified body puppet meshes without modifying `emit_unified_body_puppet`.
+fn append_seated_held_shape_keys(
+    art: &Value,
+    left_art: &Value,
+    tile_geom: &BTreeMap<String, TileGeom>,
+    meshes: &mut [Value],
+) {
+    const GUTTER: f32 = 0.55;
+    let box_wh = |tile: &str| -> [f32; 2] {
+        let b = art["atlas"]["boxes"][tile].as_array().unwrap();
+        [num(&b[2]), num(&b[3])]
+    };
+    let find_idx = |meshes: &[Value], id: &str| -> usize {
+        meshes
+            .iter()
+            .position(|m| m.get("id").and_then(Value::as_str) == Some(id))
+            .unwrap_or_else(|| panic!("missing mesh {id}"))
+    };
+    let add_radial_track = |meshes: &mut [Value],
+                            id: &str,
+                            param: &str,
+                            ref_yaw: f32,
+                            center_tile: [f32; 2],
+                            tgt_c_rel: [f32; 2],
+                            tgt_rel: &[[f32; 2]],
+                            pre_rot_deg: f32| {
+        let idx = find_idx(meshes, id);
+        let tile = meshes[idx]["tile"].as_str().unwrap().to_owned();
+        let (verts, tris, boundary) = &tile_geom[&tile];
+        let base_off = eval_shape_track(&meshes[idx], "yaw", ref_yaw, verts.len());
+        let tgt_c = [center_tile[0] + tgt_c_rel[0], center_tile[1] + tgt_c_rel[1]];
+        let tgt_poly = inflate_poly(
+            &shift_poly(tgt_rel, center_tile[0], center_tile[1]),
+            tgt_c,
+            GUTTER,
+        );
+        let src_c = poly_centroid(boundary);
+        let key_1 = sit_offsets_from(verts, &base_off, |v| {
+            radial_warp_pt(
+                v,
+                src_c,
+                boundary,
+                tgt_c,
+                &tgt_poly,
+                pre_rot_deg.to_radians(),
+            )
+        });
+        assert_positive_winding(&format!("{id}:{param}"), verts, tris, &base_off, &key_1);
+        push_track(
+            &mut meshes[idx],
+            param,
+            vec![(0.0, zero_offsets(verts.len())), (1.0, key_1)],
+        );
+    };
+    let add_box_tuck = |meshes: &mut [Value],
+                        id: &str,
+                        param: &str,
+                        ref_yaw: f32,
+                        x0: f32,
+                        x1: f32,
+                        y0: f32,
+                        y1: f32| {
+        let idx = find_idx(meshes, id);
+        let tile = meshes[idx]["tile"].as_str().unwrap().to_owned();
+        let (verts, tris, _) = &tile_geom[&tile];
+        let [w, h] = box_wh(&tile);
+        let base_off = eval_shape_track(&meshes[idx], "yaw", ref_yaw, verts.len());
+        let key_1 = sit_offsets_from(verts, &base_off, |[vx, vy]| {
+            let u = (vx / w).clamp(0.0, 1.0);
+            let v = (vy / h).clamp(0.0, 1.0);
+            [x0 + u * (x1 - x0), y0 + v * (y1 - y0)]
+        });
+        assert_positive_winding(&format!("{id}:{param}"), verts, tris, &base_off, &key_1);
+        push_track(
+            &mut meshes[idx],
+            param,
+            vec![(0.0, zero_offsets(verts.len())), (1.0, key_1)],
+        );
+    };
+
+    // === 1. FRONT SEATED SHAPE KEYS (`Param::Front`, evaluated at yaw = 0 deg) ===
+    // Approved cat-front-hips split into overlapping left (hips-r) and right (hips-l) halves
+    // relative to wp[HIPS] = [0.0, -14.5] (SVG [48, 37.5]).
+    let front_hips_l_half: &[[f32; 2]] = &[
+        [-15.5, 6.5],
+        [-14.0, 1.5],
+        [-10.0, -3.5],
+        [-8.0, -10.5],
+        [0.0, -13.5],
+        [1.0, -13.1],
+        [1.0, 12.5],
+        [-9.0, 12.5],
+        [-12.5, 9.5],
+        [-14.5, 7.5],
+    ];
+    let front_hips_r_half = mirror_poly_x(front_hips_l_half, 0.0);
+    let [hrw, hrh] = box_wh("cat-hips");
+    let [hlw, hlh] = box_wh("cat-left-hips");
+    add_radial_track(
+        meshes,
+        "puppet:hips-r",
+        "front",
+        0.0,
+        [hrw * 0.5, hrh * 0.5],
+        [-6.5, 0.0],
+        front_hips_l_half,
+        0.0,
+    );
+    add_radial_track(
+        meshes,
+        "puppet:hips-l",
+        "front",
+        0.0,
+        [hlw * 0.5, hlh * 0.5],
+        [6.5, 0.0],
+        &front_hips_r_half,
+        0.0,
+    );
+
+    // Approved cat-front-bib relative to wp[CHEST] = [0.0, -15.0] (SVG [48, 37]).
+    let front_bib: &[[f32; 2]] = &[
+        [-9.0, -4.0],
+        [0.0, -9.0],
+        [9.0, -4.0],
+        [7.0, 1.0],
+        [5.0, 3.0],
+        [6.0, 4.0],
+        [3.0, 7.0],
+        [0.0, 9.0],
+        [-4.0, 6.0],
+        [-6.0, 3.0],
+        [-5.0, 2.0],
+    ];
+    let [bw, bh] = box_wh("cat-sit-chest");
+    add_radial_track(
+        meshes,
+        "puppet:bib",
+        "front",
+        0.0,
+        [bw * 0.5, bh * 0.5],
+        [0.0, 0.0],
+        front_bib,
+        0.0,
+    );
+
+    // Tuck chest flanks neatly inside bib; tuck haunch and hind-near-thigh inside outer cheeks.
+    let [crw, crh] = box_wh("cat-chest");
+    let [clw, clh] = box_wh("cat-left-chest");
+    add_box_tuck(
+        meshes,
+        "puppet:chest-r",
+        "front",
+        0.0,
+        crw * 0.5 - 5.5,
+        crw * 0.5 + 0.5,
+        crh * 0.5 - 5.0,
+        crh * 0.5 + 4.0,
+    );
+    add_box_tuck(
+        meshes,
+        "puppet:chest-l",
+        "front",
+        0.0,
+        clw * 0.5 - 0.5,
+        clw * 0.5 + 5.5,
+        clh * 0.5 - 5.0,
+        clh * 0.5 + 4.0,
+    );
+    let [haw, hah] = box_wh("cat-haunch");
+    add_box_tuck(
+        meshes,
+        "puppet:haunch-r",
+        "front",
+        0.0,
+        haw * 0.5 - 0.02,
+        haw * 0.5 + 0.02,
+        hah * 0.5 - 0.02,
+        hah * 0.5 + 0.02,
+    );
+    add_box_tuck(
+        meshes,
+        "puppet:haunch-l",
+        "front",
+        0.0,
+        haw * 0.5 - 0.02,
+        haw * 0.5 + 0.02,
+        hah * 0.5 - 0.02,
+        hah * 0.5 + 0.02,
+    );
+    for (id, data) in [
+        ("puppet:hind-near-thigh-r", art),
+        ("puppet:hind-near-thigh-l", left_art),
+    ] {
+        let (orig, piv) = part_origin_pivot(data, "hind-near-thigh");
+        let (px, py) = (piv[0] - orig[0], piv[1] - orig[1]);
+        add_box_tuck(
+            meshes,
+            id,
+            "front",
+            0.0,
+            px - 0.02,
+            px + 0.02,
+            py - 0.02,
+            py + 0.02,
+        );
+    }
+    for (id, data) in [
+        ("puppet:hind-far-thigh-r", art),
+        ("puppet:hind-far-thigh-l", left_art),
+    ] {
+        let (orig, piv) = part_origin_pivot(data, "hind-far-thigh");
+        let (px, py) = (piv[0] - orig[0], piv[1] - orig[1]);
+        add_box_tuck(
+            meshes,
+            id,
+            "front",
+            0.0,
+            px - 0.5,
+            px + 0.5,
+            py - 0.5,
+            py + 0.5,
+        );
+    }
+
+    // Approved cat-front-neck & cat-front-collar split cleanly into left (-r) and right (-l) halves.
+    let front_neck_l: &[[f32; 2]] = &[
+        [-10.5, -2.0],
+        [0.0, -3.5],
+        [1.0, -3.3],
+        [1.0, 4.6],
+        [0.0, 4.8],
+        [-8.0, 3.0],
+    ];
+    let front_neck_r = mirror_poly_x(front_neck_l, 0.0);
+    let front_collar_l: &[[f32; 2]] = &[
+        [-10.5, -0.8],
+        [-9.0, -2.6],
+        [0.0, -1.2],
+        [1.0, -1.4],
+        [1.0, 4.5],
+        [0.0, 4.7],
+        [-9.0, 2.9],
+    ];
+    let front_collar_r = mirror_poly_x(front_collar_l, 0.0);
+    let [nrw, nrh] = box_wh("cat-neck");
+    let [nlw, nlh] = box_wh("cat-left-neck");
+    let [colrw, colrh] = box_wh("cat-collar");
+    let [collw, collh] = box_wh("cat-left-collar");
+    for param in ["front", "carry"] {
+        add_radial_track(
+            meshes,
+            "puppet:neck-r",
+            param,
+            0.0,
+            [nrw * 0.5, nrh * 0.5],
+            [-4.5, 0.0],
+            front_neck_l,
+            -42.0,
+        );
+        add_radial_track(
+            meshes,
+            "puppet:neck-l",
+            param,
+            0.0,
+            [nlw * 0.5, nlh * 0.5],
+            [4.5, 0.0],
+            &front_neck_r,
+            42.0,
+        );
+        add_radial_track(
+            meshes,
+            "puppet:collar-r",
+            param,
+            0.0,
+            [colrw * 0.5, colrh * 0.5],
+            [-4.5, 0.2],
+            front_collar_l,
+            -42.0,
+        );
+        add_radial_track(
+            meshes,
+            "puppet:collar-l",
+            param,
+            0.0,
+            [collw * 0.5, collh * 0.5],
+            [4.5, 0.2],
+            &front_collar_r,
+            42.0,
+        );
+    }
+
+    // Re-open tucked far hind paw at `front = 1` (overcoming `sit = 1`'s collapse to 0)
+    // scaled 0.95 x 0.80 matching the approved hind paw tucked under cat-front-hips.
+    {
+        let idx = find_idx(meshes, "puppet:hind-far-paw");
+        let tile = meshes[idx]["tile"].as_str().unwrap().to_owned();
+        let (verts, tris, _) = &tile_geom[&tile];
+        let [w, _] = box_wh(&tile);
+        let (orig_r, piv_r) = part_origin_pivot(art, "hind-far-paw");
+        let (px, py) = (w * 0.5, piv_r[1] - orig_r[1]);
+        let yaw_0 = eval_shape_track(&meshes[idx], "yaw", 0.0, verts.len());
+        let sit_1 = eval_shape_track(&meshes[idx], "sit", 1.0, verts.len());
+        let base_off: Vec<[f32; 2]> = yaw_0
+            .iter()
+            .zip(&sit_1)
+            .map(|(a, b)| [a[0] + b[0], a[1] + b[1]])
+            .collect();
+        let front_1 = sit_offsets_from(verts, &base_off, |[vx, vy]| {
+            [px + (vx - px) * 0.88, py + (vy - py) * 0.78]
+        });
+        assert_positive_winding(
+            "puppet:hind-far-paw:front",
+            verts,
+            tris,
+            &base_off,
+            &front_1,
+        );
+        push_track(
+            &mut meshes[idx],
+            "front",
+            vec![(0.0, zero_offsets(verts.len())), (1.0, front_1)],
+        );
+    }
+
+    // === 2. CARRIED / DANGLE SHAPE KEYS (`Param::Carry`) ===
+    // Evaluated at chest_yaw = 0, hips_yaw = +30, tail_yaw = +45, sit = 0, front = 0.
+    // Approved cat-lift-body relative to wp[HIPS] = [-2.0, -23.0] (SVG [46, 29]).
+    let lift_body: &[[f32; 2]] = &[
+        [-13.0, 3.0],
+        [-6.0, -8.0],
+        [8.0, -11.0],
+        [13.0, -5.0],
+        [8.0, 1.0],
+        [7.0, 6.0],
+        [3.0, 10.0],
+        [-3.0, 11.0],
+        [-9.0, 9.0],
+        [-13.0, 7.0],
+    ];
+    add_radial_track(
+        meshes,
+        "puppet:hips-r",
+        "carry",
+        30.0,
+        [hrw * 0.5, hrh * 0.5],
+        [-1.0, 0.0],
+        lift_body,
+        0.0,
+    );
+
+    // Approved cat-lift-chest relative to wp[CHEST] = [-1.5, -22.0] (SVG [46.5, 30]).
+    let lift_chest: &[[f32; 2]] = &[
+        [-6.5, -5.0],
+        [3.5, -9.0],
+        [9.5, -6.0],
+        [5.5, 0.0],
+        [5.0, 4.0],
+        [2.5, 7.0],
+        [-1.5, 9.0],
+        [-5.5, 8.0],
+        [-9.5, 5.0],
+    ];
+    add_radial_track(
+        meshes,
+        "puppet:bib",
+        "carry",
+        0.0,
+        [bw * 0.5, bh * 0.5],
+        [0.0, 0.5],
+        lift_chest,
+        0.0,
+    );
+
+    // Tuck chest flanks behind bib and haunch-r inside left orange edge of lift_body.
+    add_box_tuck(
+        meshes,
+        "puppet:chest-r",
+        "carry",
+        0.0,
+        crw * 0.5 - 5.5,
+        crw * 0.5 + 0.5,
+        crh * 0.5 - 4.5,
+        crh * 0.5 + 4.5,
+    );
+    add_box_tuck(
+        meshes,
+        "puppet:chest-l",
+        "carry",
+        0.0,
+        clw * 0.5 - 0.5,
+        clw * 0.5 + 4.5,
+        clh * 0.5 - 4.5,
+        clh * 0.5 + 4.5,
+    );
+    add_box_tuck(
+        meshes,
+        "puppet:haunch-r",
+        "carry",
+        30.0,
+        haw * 0.5 - 2.0,
+        haw * 0.5 + 1.5,
+        hah * 0.5 - 2.0,
+        hah * 0.5 + 2.0,
+    );
+
+    // Dangling forelegs: orange upper + white sock cuff + oval loose paw.
+    let lift_fnu: &[[f32; 2]] = &[
+        [-3.0, -1.0],
+        [2.0, -3.0],
+        [6.0, 0.0],
+        [3.0, 5.0],
+        [3.0, 6.0],
+        [-1.0, 9.0],
+        [-5.5, 7.0],
+        [-5.0, 2.0],
+    ];
+    let lift_fnf: &[[f32; 2]] = &[
+        [-5.5, 0.0],
+        [-2.5, -2.0],
+        [3.0, -1.0],
+        [3.0, 4.0],
+        [-3.0, 5.0],
+    ];
+    let lift_ffu: &[[f32; 2]] = &[
+        [-4.0, -2.0],
+        [1.0, -3.0],
+        [5.0, 1.0],
+        [5.5, 5.0],
+        [1.0, 6.0],
+        [-2.5, 4.0],
+        [-3.0, 3.0],
+    ];
+    let lift_fff: &[[f32; 2]] = &[
+        [-3.0, -1.0],
+        [1.5, -2.0],
+        [5.0, 0.0],
+        [2.0, 2.0],
+        [-1.5, 3.0],
+    ];
+    let loose_fore_paw: &[[f32; 2]] = &[
+        [-3.0, -3.0],
+        [0.0, -4.0],
+        [3.1, -2.5],
+        [3.6, 1.0],
+        [2.7, 3.4],
+        [1.0, 4.8],
+        [-1.0, 4.6],
+        [-3.0, 2.8],
+        [-3.5, 0.0],
+    ];
+    let loose_hind_paw: &[[f32; 2]] = &[
+        [-2.9, -3.0],
+        [0.0, -4.0],
+        [2.9, -2.5],
+        [3.4, 1.2],
+        [2.6, 3.6],
+        [1.0, 5.0],
+        [-1.0, 4.9],
+        [-2.9, 3.0],
+        [-3.4, 0.0],
+    ];
+
+    // Dangling hind legs: visible orange thigh + white sock + oval loose paw.
+    let lift_hnt: &[[f32; 2]] = &[
+        [-5.0, -1.0],
+        [0.0, 1.0],
+        [4.0, 4.0],
+        [6.5, 4.5],
+        [2.0, 7.0],
+        [-2.0, 9.0],
+        [-5.0, 7.0],
+    ];
+    let lift_hns: &[[f32; 2]] = &[
+        [-4.5, -1.0],
+        [-1.5, -3.0],
+        [2.5, -1.0],
+        [2.0, 4.0],
+        [-3.0, 4.0],
+    ];
+    let lift_hft: &[[f32; 2]] = &[
+        [-5.0, -2.0],
+        [4.0, -6.0],
+        [6.0, 0.0],
+        [3.5, 6.0],
+        [0.0, 9.0],
+        [-3.5, 6.5],
+    ];
+    let lift_hfs: &[[f32; 2]] = &[
+        [-3.5, -1.0],
+        [-0.5, -1.5],
+        [3.5, -1.5],
+        [3.5, 1.5],
+        [-2.0, 1.5],
+    ];
+
+    for (id, part, ref_yaw, tgt_c_rel, poly) in [
+        (
+            "puppet:fore-near-upper",
+            "fore-near-upper",
+            0.0f32,
+            [0.0f32, 3.0],
+            lift_fnu,
+        ),
+        (
+            "puppet:fore-near-fore",
+            "fore-near-fore",
+            0.0,
+            [-0.5, 1.5],
+            lift_fnf,
+        ),
+        (
+            "puppet:fore-near-paw",
+            "fore-near-paw",
+            0.0,
+            [0.0, 0.0],
+            loose_fore_paw,
+        ),
+        (
+            "puppet:fore-far-upper",
+            "fore-far-upper",
+            0.0,
+            [1.0, 2.0],
+            lift_ffu,
+        ),
+        (
+            "puppet:fore-far-fore",
+            "fore-far-fore",
+            0.0,
+            [0.5, 0.5],
+            lift_fff,
+        ),
+        (
+            "puppet:fore-far-paw",
+            "fore-far-paw",
+            0.0,
+            [0.0, 0.0],
+            loose_fore_paw,
+        ),
+        (
+            "puppet:hind-near-thigh-r",
+            "hind-near-thigh",
+            30.0,
+            [-0.5, 4.5],
+            lift_hnt,
+        ),
+        (
+            "puppet:hind-near-shin",
+            "hind-near-shin",
+            30.0,
+            [-1.0, 1.0],
+            lift_hns,
+        ),
+        (
+            "puppet:hind-near-paw",
+            "hind-near-paw",
+            30.0,
+            [0.0, 0.0],
+            loose_hind_paw,
+        ),
+        (
+            "puppet:hind-far-thigh-r",
+            "hind-far-thigh",
+            30.0,
+            [1.0, 2.0],
+            lift_hft,
+        ),
+        (
+            "puppet:hind-far-shin",
+            "hind-far-shin",
+            30.0,
+            [0.5, 0.0],
+            lift_hfs,
+        ),
+        (
+            "puppet:hind-far-paw",
+            "hind-far-paw",
+            30.0,
+            [0.0, 0.0],
+            loose_hind_paw,
+        ),
+    ] {
+        let (orig, piv) = part_origin_pivot(art, part);
+        add_radial_track(
+            meshes,
+            id,
+            "carry",
+            ref_yaw,
+            [piv[0] - orig[0], piv[1] - orig[1]],
+            tgt_c_rel,
+            poly,
+            0.0,
+        );
+    }
+
+    // Drooping tail segments (cat-drop-base, cat-drop-ring, cat-drop-tip) at tail_yaw = +45 deg.
+    // The major downward swing (-69/-114/-74 deg) is driven rigidly by `world_angle` in `held.rs`,
+    // so target polygons are unrotated back into the bone's local rest frame with zero pre-rotation
+    // (avoiding linear-morph pinching through mid-`Carried`).
+    let unrot_poly = |poly: &[[f32; 2]], deg: f32| -> Vec<[f32; 2]> {
+        let r = deg.to_radians();
+        poly.iter().map(|&p| rotate_pt(p, [0.0, 0.0], r)).collect()
+    };
+    let drop_t1 = unrot_poly(
+        &[
+            [-5.0, -1.5],
+            [2.0, -5.0],
+            [6.0, -1.0],
+            [2.0, 4.0],
+            [-1.0, 7.0],
+            [-5.8, 4.2],
+        ],
+        69.0,
+    );
+    let drop_t2 = unrot_poly(
+        &[
+            [-3.5, 0.5],
+            [4.0, 0.5],
+            [1.0, 7.0],
+            [-3.0, 11.0],
+            [-7.5, 13.0],
+            [-8.0, 6.5],
+            [-6.2, 3.5],
+        ],
+        114.0,
+    );
+    let drop_t3 = unrot_poly(
+        &[
+            [-7.0, -2.0],
+            [-4.0, -1.5],
+            [-1.0, -3.0],
+            [1.0, 0.0],
+            [-2.5, 5.0],
+            [-7.0, 4.0],
+            [-9.0, 2.0],
+            [-9.0, -0.5],
+        ],
+        74.0,
+    );
+    let c1 = rotate_pt([0.0, 1.0], [0.0, 0.0], 69.0f32.to_radians());
+    let c2 = rotate_pt([-2.5, 5.5], [0.0, 0.0], 114.0f32.to_radians());
+    let c3 = rotate_pt([-4.5, 1.0], [0.0, 0.0], 74.0f32.to_radians());
+    for (id, part, tgt_c_rel, poly) in [
+        ("puppet:tail-1-r", "tail-1", c1, drop_t1.as_slice()),
+        ("puppet:tail-2-r", "tail-2", c2, drop_t2.as_slice()),
+        ("puppet:tail-3-r", "tail-3", c3, drop_t3.as_slice()),
+    ] {
+        let (orig, piv) = part_origin_pivot(art, part);
+        add_radial_track(
+            meshes,
+            id,
+            "carry",
+            45.0,
+            [piv[0] - orig[0], piv[1] - orig[1]],
+            tgt_c_rel,
+            poly,
+            0.0,
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut out_path = PathBuf::from("assets/art/cat-puppet.json");
@@ -3433,6 +4195,7 @@ fn main() {
         }
         emit_unified_body_puppet(&art, &left_art, &tile_geom, blend, &mut meshes);
         append_play_shape_keys(&art, &left_art, &sheets, &mut meshes);
+        append_seated_held_shape_keys(&art, &left_art, &tile_geom, &mut meshes);
     }
 
     println!(

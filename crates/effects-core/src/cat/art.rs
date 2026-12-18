@@ -388,8 +388,29 @@ impl Art {
             pose.attached = true;
         }
         let snow_back = pose.part("snow-back").map_or(snow, |p| p.opacity);
-        let mut pose = if frame.state == State::Turn && !frame.seated_turn {
-            puppet::body::solve_standing_turn(self, frame, pose, snow_back)
+        let mut pose = if frame.state == State::Turn {
+            if frame.seated_turn {
+                puppet::seated::solve_seated_turn(self, frame, pose, snow_back)
+            } else {
+                puppet::body::solve_standing_turn(self, frame, pose, snow_back)
+            }
+        } else if frame.state == State::SitFront {
+            let clip = *super::CatTiming::default().clip(State::SitFront);
+            let mode = frame.reduced as usize;
+            puppet::seated::solve_sit_front(
+                self,
+                frame,
+                pose,
+                clip.duration[mode] as f32,
+                clip.exit[mode] as f32,
+                snow_back,
+            )
+        } else if frame.state == State::Carried {
+            let dur = super::CatTiming::default().clip(State::Carried).duration
+                [frame.reduced as usize] as f32;
+            puppet::held::solve_carried(frame, pose, dur, snow_back)
+        } else if frame.state == State::Dangle {
+            puppet::held::solve_dangle(frame, pose)
         } else if frame.state == State::StandToSit {
             let dur = super::CatTiming::default().clip(State::StandToSit).duration
                 [frame.reduced as usize] as f32;
@@ -610,6 +631,8 @@ fn poses_match_puppet(a: &Pose, b: &Pose) -> bool {
         && (pa.crouch - pb.crouch).abs() < 1e-3
         && (pa.bat - pb.bat).abs() < 1e-3
         && (pa.hug - pb.hug).abs() < 1e-3
+        && (pa.front - pb.front).abs() < 1e-3
+        && (pa.carry - pb.carry).abs() < 1e-3
         && pa
             .world_pivot
             .iter()

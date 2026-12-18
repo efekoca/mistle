@@ -1,7 +1,9 @@
 //! Compile-time loaded cat puppet meshes and per-frame deformation into reusable buffers.
 
 pub(crate) mod body;
+pub(crate) mod held;
 pub(crate) mod play;
+pub(crate) mod seated;
 
 use super::{FACE, Facing, NAMES, PARTS, Pose, RIG, SNOW, TEXTURE_TILES};
 use crate::rig::Part;
@@ -433,5 +435,131 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn seated_front_turn_and_held_clips_keep_fixed_tiles_and_carry_swing() {
+        let timing = CatTiming::default();
+        let collect = |pose: &Pose| {
+            let mut list = Vec::new();
+            pose.visit_drawn_tiles(|name, tile| list.push((name, tile)));
+            list
+        };
+        let make_frame =
+            |state: State, stage: Stage, facing: Facing, reduced: bool, seated: bool, ms: f64| {
+                Frame {
+                    state,
+                    stage,
+                    local_ms: ms,
+                    facing,
+                    seated_turn: seated,
+                    travel: 0.0,
+                    stride: 0.0,
+                    root_scale: 1.0,
+                    glance: 0.0,
+                    x: 0.0,
+                    on_dock: false,
+                    reduced,
+                    beat: None,
+                    next_change_ms: None,
+                    events: &[],
+                }
+            };
+        let reference = collect(
+            &art::sample(
+                &make_frame(State::Stand, Stage::Clip, Facing::Right, false, false, 0.0),
+                1.0,
+            )
+            .unwrap(),
+        );
+
+        for facing in [Facing::Right, Facing::Left] {
+            for reduced in [false, true] {
+                for (state, seated) in [
+                    (State::SitFront, false),
+                    (State::Turn, true),
+                    (State::Carried, false),
+                    (State::Dangle, false),
+                ] {
+                    let clip = timing.clip(state).for_posture(seated);
+                    let swap = if state == State::Turn {
+                        clip.markers[0].0[reduced as usize]
+                    } else {
+                        u64::MAX
+                    };
+                    for (stage, dur) in [
+                        (Stage::Clip, clip.duration[reduced as usize]),
+                        (Stage::Hold, 0),
+                        (Stage::Exit, clip.exit[reduced as usize]),
+                    ] {
+                        if dur == 0 && stage == Stage::Exit {
+                            continue;
+                        }
+                        if stage == Stage::Hold && matches!(state, State::Turn | State::Carried) {
+                            continue;
+                        }
+                        for i in 0..=(dur * 30).div_ceil(1000) {
+                            let ms = (i as f64 * (1000.0 / 30.0)).min(dur as f64);
+                            let f = make_frame(
+                                state,
+                                stage,
+                                if ms >= swap as f64 {
+                                    facing.reverse()
+                                } else {
+                                    facing
+                                },
+                                reduced,
+                                seated,
+                                ms,
+                            );
+                            let pose = art::sample(&f, 1.0).unwrap();
+                            assert!(pose.uses_unified_body(), "{state:?} {stage:?}");
+                            assert!(pose.uses_head_puppet(), "{state:?} {stage:?}");
+                            assert_eq!(
+                                collect(&pose),
+                                reference,
+                                "tile set changed at {state:?} {stage:?} {facing:?} reduced={reduced} ms={ms:.1}"
+                            );
+                            if matches!(state, State::Carried | State::Dangle) {
+                                let grip = pose.sockets("carry").next();
+                                assert!(grip.is_some(), "missing carry socket for {state:?}");
+                                if state == State::Dangle || ms >= dur as f64 {
+                                    assert_eq!(grip, pose.point("chest", [48.0, 25.0]));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Verify live pendulum swing applies secondary lag on Dangle without reallocating.
+        let dangle = art::sample(
+            &make_frame(State::Dangle, Stage::Hold, Facing::Right, false, false, 0.0),
+            0.0,
+        )
+        .unwrap();
+        let grip = dangle.sockets("carry").next().unwrap();
+        let mut buf0 = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        let mut buf1 = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        let cap_v = buf1.vertices.capacity();
+        let cap_i = buf1.indices.capacity();
+        dangle.deform(None, &mut buf0);
+        dangle.deform(Some((grip, 12.0)), &mut buf1);
+        assert_eq!(buf1.vertices.capacity(), cap_v);
+        assert_eq!(buf1.indices.capacity(), cap_i);
+        assert_eq!(buf0.vertices.len(), buf1.vertices.len());
+        let (sa, ca) = 12.0f32.to_radians().sin_cos();
+        let mut max_lag = 0.0f32;
+        for (v0, v1) in buf0.vertices.iter().zip(&buf1.vertices) {
+            let dx = v0.world[0] - grip[0];
+            let dy = v0.world[1] - grip[1];
+            let rigid = [grip[0] + ca * dx - sa * dy, grip[1] + sa * dx + ca * dy];
+            max_lag = max_lag.max((v1.world[0] - rigid[0]).hypot(v1.world[1] - rigid[1]));
+        }
+        assert!(
+            max_lag > 1.0,
+            "expected secondary tail/leg pendulum lag on Dangle, got {max_lag:.3} pt"
+        );
     }
 }

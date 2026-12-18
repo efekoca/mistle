@@ -22,9 +22,11 @@ pub enum Param {
     Crouch,
     Bat,
     Hug,
+    Front,
+    Carry,
 }
 
-const PARAMS: usize = 11;
+const PARAMS: usize = 13;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SkinWeights {
@@ -189,6 +191,8 @@ pub struct Params {
     pub crouch: f32,
     pub bat: f32,
     pub hug: f32,
+    pub front: f32,
+    pub carry: f32,
 }
 
 impl Params {
@@ -206,6 +210,8 @@ impl Params {
             Param::Crouch => self.crouch,
             Param::Bat => self.bat,
             Param::Hug => self.hug,
+            Param::Front => self.front,
+            Param::Carry => self.carry,
         }
     }
 }

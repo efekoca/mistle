@@ -43,12 +43,13 @@ const FACE_EXPRESSIONS: &[&[&str]] = &[
 // joins between them with zero tile swaps (including zero face expression swaps).
 const STABLE: &[State] = &[
     Stand, Start, Walk, Stop, Stretch, Sit, Yawn, Shake, Petted, Sleep, Dangle, Turn, StandToSit,
-    SitToStand, Crouch, Bat, Pounce, Hug, Land, Startled,
+    SitToStand, Crouch, Bat, Pounce, Hug, Land, Startled, SitFront, Carried,
 ];
 
 // Clips guarded by the motion-compensated residual gate.
 const CONTINUOUS: &[State] = &[
     Walk, Turn, StandToSit, SitToStand, Yawn, Petted, Crouch, Bat, Pounce, Hug, Land, Startled,
+    SitFront, Carried, Dangle,
 ];
 
 const BLOCK: usize = 8;
@@ -56,16 +57,20 @@ const BLOCK: usize = 8;
 const SEARCH_RADIUS: i32 = 8;
 // Calibrated at 0.25 pt/px (512x512, ±2 pt search):
 // - Walk (max 2.13%), StandToSit (2.05%), SitToStand (2.44%), Yawn (1.84%), Petted (2.75%),
-//   Crouch, Bat, Land, and Startled all stay within 2.75% at 30 Hz across facings & modes.
-// - Standing 180-deg Turn in 1.2 s (max 3.98%) and Hug's 180-deg supine roll/recovery
-//   in 400-420 ms share 4.20%, rejecting legacy tile-swapping cuts (~7.5-10%).
+//   SitFront (2.38%), Dangle (2.29%), Crouch, Bat, Land, and Startled all stay within 2.75%
+//   at 30 Hz across facings & modes.
+// - Seated 90-deg Turn in 1.6 s has worst frame 2.76% (avg 1.31%); threshold 3.00%.
+// - Standing 180-deg Turn in 1.2 s (max 3.49%), Hug's 180-deg supine roll/recovery in
+//   400-420 ms, and Left-facing Carried (75-deg turn + lift in 0.72 s, max 3.88%; Right <= 2.75%)
+//   share 4.20%, rejecting legacy tile-swapping cuts (~7.5-10%).
 // - Pounce launches ballistically across 17-21 pt in 210 ms (2.70-3.33 pt/frame =
 //   10.8-13.3 px/frame), exceeding ±SEARCH_RADIUS (±8 px = ±2.0 pt) on every foreground
 //   pixel; worst 30 Hz frame is 11.86% (Left) / 11.58% (Right), guarded at 12.50%.
-fn max_residual(state: State) -> f32 {
-    match state {
-        Turn | Hug => 4.20,
-        Pounce => 12.50,
+fn max_residual(state: State, seated: bool) -> f32 {
+    match (state, seated) {
+        (Turn, true) => 3.00,
+        (Turn, false) | (Hug, _) | (Carried, _) => 4.20,
+        (Pounce, _) => 12.50,
         _ => 2.75,
     }
 }
@@ -397,57 +402,71 @@ fn stable_clips_keep_fixed_tiles() {
         for reduced in [false, true] {
             let motion = if reduced { "reduced" } else { "normal" };
             for &state in STABLE {
-                let clip = *t.clip(state);
-                let mut prev_stage_end: Option<Pose> = None;
-                for (stage, duration) in stages_for(&t, clip, reduced) {
-                    if duration == 0 && stage != Stage::Clip {
+                for seated in [false, true] {
+                    if seated && state != Turn {
                         continue;
                     }
-                    let samples = sample_stage(clip, facing, reduced, false, stage, duration);
-                    report.label = format!("{facing:?} {motion} {state:?} {stage:?}");
-                    if let Some(last) = prev_stage_end {
-                        report.frame = 0;
-                        check_diffs(&mut report, &last, &samples[0].2);
-                    }
-                    for w in samples.windows(2) {
-                        report.frame = w[1].0;
-                        check_diffs(&mut report, &w[0].2, &w[1].2);
-                    }
-                    // Also check authored keyframes so a sub-frame swap cannot slip past 30 Hz.
-                    let start = frame(clip, facing, reduced, false, stage, 0.);
-                    if let Some(animation) = set(facing).animation(&start) {
-                        let mode = reduced as usize;
-                        let keys = match stage {
-                            Stage::Clip => animation.entry[mode],
-                            Stage::Exit => animation.exit[mode],
-                            _ => &[],
-                        };
-                        for k in keys.iter().filter(|k| k.ms > 0.) {
-                            let ms = f64::from(k.ms);
-                            let [a, b] = [(ms - 1.).max(0.), ms].map(|at| {
-                                sample(&frame(clip, facing, reduced, false, stage, at), 1.).unwrap()
-                            });
-                            report.frame = (ms / STEP).ceil() as usize;
-                            check_diffs(&mut report, &a, &b);
+                    let clip = t.clip(state).for_posture(seated);
+                    let suffix = if seated { "-seated" } else { "" };
+                    let mut prev_stage_end: Option<Pose> = None;
+                    for (stage, duration) in stages_for(&t, clip, reduced) {
+                        if duration == 0 && stage != Stage::Clip {
+                            continue;
                         }
+                        let samples = sample_stage(clip, facing, reduced, seated, stage, duration);
+                        report.label = format!("{facing:?} {motion} {state:?}{suffix} {stage:?}");
+                        if let Some(last) = prev_stage_end {
+                            report.frame = 0;
+                            check_diffs(&mut report, &last, &samples[0].2);
+                        }
+                        for w in samples.windows(2) {
+                            report.frame = w[1].0;
+                            check_diffs(&mut report, &w[0].2, &w[1].2);
+                        }
+                        // Also check authored keyframes so a sub-frame swap cannot slip past 30 Hz.
+                        let start = frame(clip, facing, reduced, seated, stage, 0.);
+                        if let Some(animation) = set(facing).animation(&start) {
+                            let mode = reduced as usize;
+                            let keys = match stage {
+                                Stage::Clip => animation.entry[mode],
+                                Stage::Exit => animation.exit[mode],
+                                _ => &[],
+                            };
+                            for k in keys.iter().filter(|k| k.ms > 0.) {
+                                let ms = f64::from(k.ms);
+                                let [a, b] = [(ms - 1.).max(0.), ms].map(|at| {
+                                    sample(&frame(clip, facing, reduced, seated, stage, at), 1.)
+                                        .unwrap()
+                                });
+                                report.frame = (ms / STEP).ceil() as usize;
+                                check_diffs(&mut report, &a, &b);
+                            }
+                        }
+                        prev_stage_end = samples.last().map(|s| s.2);
                     }
-                    prev_stage_end = samples.last().map(|s| s.2);
-                }
 
-                for &from in clip.from {
-                    if !STABLE.contains(&from) || !join_applies(from, state, false) {
-                        continue;
+                    for &from in clip.from {
+                        if !STABLE.contains(&from) || !join_applies(from, state, seated) {
+                            continue;
+                        }
+                        let (left, right, at) = join_endpoints(
+                            &t,
+                            t.clip(from).for_posture(seated),
+                            clip,
+                            facing,
+                            reduced,
+                            seated,
+                        );
+                        // Skip joins across the legacy-to-unified migration boundary until Sleep
+                        // moves to the unified puppet body.
+                        if left.uses_unified_body() != right.uses_unified_body() {
+                            continue;
+                        }
+                        report.label =
+                            format!("{facing:?} {motion} {from:?}->{state:?}{suffix} Join");
+                        report.frame = at;
+                        check_diffs(&mut report, &left, &right);
                     }
-                    let (left, right, at) =
-                        join_endpoints(&t, *t.clip(from), clip, facing, reduced, false);
-                    // Skip joins across the legacy-to-unified migration boundary until Sleep/Dangle
-                    // move to the unified puppet body.
-                    if left.uses_unified_body() != right.uses_unified_body() {
-                        continue;
-                    }
-                    report.label = format!("{facing:?} {motion} {from:?}->{state:?} Join");
-                    report.frame = at;
-                    check_diffs(&mut report, &left, &right);
                 }
             }
         }
@@ -465,34 +484,41 @@ fn continuous_clips_stay_within_motion_residual() {
         for reduced in [false, true] {
             let motion = if reduced { "reduced" } else { "normal" };
             for &state in CONTINUOUS {
-                let clip = *t.clip(state);
-                let limit = max_residual(state);
-                let mut prev_stage_last: Option<Vec<[u8; 4]>> = None;
-                for (stage, duration) in stages_for(&t, clip, reduced) {
-                    if duration == 0 && stage != Stage::Clip {
+                for seated in [false, true] {
+                    if seated && state != Turn {
                         continue;
                     }
-                    let images: Vec<_> = (0..=(duration * 30).div_ceil(1000))
-                        .map(|i| {
-                            let ms = (i as f64 * STEP).min(duration as f64);
-                            let f = frame(clip, facing, reduced, false, stage, ms);
-                            quantize(&render(&sample(&f, 1.).unwrap()))
-                        })
-                        .collect();
-                    let side = images[0].len().isqrt();
-                    assert_eq!(side * side, images[0].len());
-                    report.label = format!("{facing:?} {motion} {state:?} {stage:?} continuity");
-                    if let Some(prev) = &prev_stage_last {
-                        report.frame = 0;
-                        let value = residual(prev, &images[0], side, &shifts);
-                        report.check("residual", "30Hz", value, limit);
+                    let clip = t.clip(state).for_posture(seated);
+                    let suffix = if seated { "-seated" } else { "" };
+                    let limit = max_residual(state, seated);
+                    let mut prev_stage_last: Option<Vec<[u8; 4]>> = None;
+                    for (stage, duration) in stages_for(&t, clip, reduced) {
+                        if duration == 0 && stage != Stage::Clip {
+                            continue;
+                        }
+                        let images: Vec<_> = (0..=(duration * 30).div_ceil(1000))
+                            .map(|i| {
+                                let ms = (i as f64 * STEP).min(duration as f64);
+                                let f = frame(clip, facing, reduced, seated, stage, ms);
+                                quantize(&render(&sample(&f, 1.).unwrap()))
+                            })
+                            .collect();
+                        let side = images[0].len().isqrt();
+                        assert_eq!(side * side, images[0].len());
+                        report.label =
+                            format!("{facing:?} {motion} {state:?}{suffix} {stage:?} continuity");
+                        if let Some(prev) = &prev_stage_last {
+                            report.frame = 0;
+                            let value = residual(prev, &images[0], side, &shifts);
+                            report.check("residual", "30Hz", value, limit);
+                        }
+                        for (i, pair) in images.windows(2).enumerate() {
+                            report.frame = i + 1;
+                            let value = residual(&pair[0], &pair[1], side, &shifts);
+                            report.check("residual", "30Hz", value, limit);
+                        }
+                        prev_stage_last = images.into_iter().last();
                     }
-                    for (i, pair) in images.windows(2).enumerate() {
-                        report.frame = i + 1;
-                        let value = residual(&pair[0], &pair[1], side, &shifts);
-                        report.check("residual", "30Hz", value, limit);
-                    }
-                    prev_stage_last = images.into_iter().last();
                 }
             }
         }
