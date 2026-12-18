@@ -588,6 +588,92 @@ fn boundary(
     compare(report, &left, &right, (dx * facing.sign()) as f32, None);
 }
 
+// Smooth clips change the drawn cat by a similar amount on every display
+// frame, as the walk does: no frame jumps and no frame stalls mid-motion.
+const SMOOTH: &[State] = &[Walk];
+const SPIKE: f32 = 1.6;
+const STALL: f32 = 0.15;
+
+// Composite the fur in anchor space on a half-point grid.
+fn render(pose: &Pose) -> Vec<[f32; 4]> {
+    const SIDE: usize = 256;
+    let world = |i: usize| (i as f32 + 0.5 - SIDE as f32 / 2.) * 0.5;
+    let mut out = vec![[0.; 4]; SIDE * SIDE];
+    for (p, snow) in pose.layers() {
+        if snow || p.opacity <= 0. {
+            continue;
+        }
+        let [left, top, w, h] = TILES[p.tile];
+        let [c, s] = p.rotation;
+        let [x, y] = center(&p);
+        let reach = 2. * w.hypot(h);
+        let span = |m: f32| {
+            let mid = 2. * m + SIDE as f32 / 2.;
+            (mid - reach).max(0.) as usize..((mid + reach) as usize).min(SIDE)
+        };
+        for j in span(y) {
+            for i in span(x) {
+                let dx = world(i) - p.origin[0];
+                let dy = world(j) - p.origin[1];
+                let u = c * dx + s * dy;
+                let v = c * dy - s * dx;
+                if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) {
+                    continue;
+                }
+                let k =
+                    4 * (((top + v) * 3.) as usize * ATLAS_SIZE[0] + ((left + u) * 3.) as usize);
+                let a = f32::from(PIXELS[k + 3]) / 255. * p.opacity;
+                let d = &mut out[j * SIDE + i];
+                for ch in 0..3 {
+                    d[ch] = f32::from(PIXELS[k + ch]) / 255. * a + d[ch] * (1. - a);
+                }
+                d[3] = a + d[3] * (1. - a);
+            }
+        }
+    }
+    out
+}
+
+// Colour change per pixel of fur, in percent.
+fn change(a: &[[f32; 4]], b: &[[f32; 4]]) -> f32 {
+    let (mut diff, mut area) = (0., 0.);
+    for (l, r) in a.iter().zip(b) {
+        area += (l[3] + r[3]) / 2.;
+        diff += (0..4).map(|c| (l[c] - r[c]).abs()).sum::<f32>();
+    }
+    100. * diff / area
+}
+
+fn smoothness(report: &mut Report, clip: Clip, facing: Facing, reduced: bool, hz: u32) {
+    let duration = clip.duration[reduced as usize] as f64;
+    let step = 1000. / f64::from(hz);
+    let images: Vec<_> = (0..=(duration / step).ceil() as usize)
+        .map(|i| {
+            let ms = (i as f64 * step).min(duration);
+            let f = frame(clip, facing, reduced, false, Stage::Clip, ms);
+            render(&sample(&f, 1.).unwrap())
+        })
+        .collect();
+    let changes: Vec<f32> = images.windows(2).map(|w| change(&w[0], &w[1])).collect();
+    let peak = changes.iter().copied().fold(0., f32::max);
+    let moving = |i: &usize| changes[*i] > STALL * peak;
+    let first = (0..changes.len()).find(moving).unwrap();
+    let last = (0..changes.len()).rfind(moving).unwrap();
+    let mut sorted = changes[first..=last].to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    for (i, &c) in changes.iter().enumerate().take(last + 1).skip(first) {
+        report.frame = i + 1;
+        report.check("jump", &format!("{hz}Hz"), c / median, SPIKE);
+        report.check(
+            "stall",
+            &format!("{hz}Hz"),
+            STALL * median / c.max(f32::EPSILON),
+            1.,
+        );
+    }
+}
+
 #[test]
 fn contact_speed_and_every_allowed_join_at_30_hz() {
     let t = CatTiming::default();
@@ -639,6 +725,17 @@ fn contact_speed_and_every_allowed_join_at_30_hz() {
                         );
                         boundary(&mut report, *t.clip(from), clip, facing, reduced, seated);
                     }
+                }
+            }
+        }
+    }
+    for facing in [Facing::Left, Facing::Right] {
+        for reduced in [false, true] {
+            for &state in SMOOTH {
+                let motion = if reduced { "reduced" } else { "normal" };
+                report.label = format!("{facing:?} {motion} {state:?} smooth");
+                for hz in [30, 15] {
+                    smoothness(&mut report, *t.clip(state), facing, reduced, hz);
                 }
             }
         }
