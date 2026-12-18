@@ -1155,7 +1155,7 @@ fn rest_poses_match_rigid_quad_reference() {
             } else {
                 // Sit is deformed from standing body tiles + puppet head (no seated tile swap).
                 assert!(
-                    full_iou >= 0.83,
+                    full_iou >= 0.95,
                     "Sit {facing:?} puppet silhouette IoU too low: {full_iou:.5}"
                 );
             }

@@ -521,6 +521,7 @@ impl PuppetBody {
         // Apply live sub-beat / yawn / shake / petted rotations relative to Sit rest pose.
         // (`SEATED` Left rest key0 carries a static neck=-10 deg / collar=-9 deg SVG alignment
         // offset that is already upright in `canonical_sit_body`.)
+        let s = pose.facing.sign() as f32;
         let (rest_neck, rest_collar) = if pose.facing == Facing::Left {
             (-10.0f32.to_radians(), -9.0f32.to_radians())
         } else {
@@ -531,11 +532,43 @@ impl PuppetBody {
         let neck_ang = part_angle(&pose.solved[NECK]) - rest_neck;
         let collar_ang = part_angle(&pose.solved[COLLAR]) - rest_collar;
         let bell_ang = part_angle(&pose.solved[BELL]);
-        body.world_angle[HIPS] += hips_ang;
-        body.world_angle[CHEST] += chest_ang;
-        body.world_angle[NECK] += neck_ang;
-        body.world_angle[COLLAR] += collar_ang;
-        body.world_angle[BELL] += bell_ang;
+
+        // Propagate spine FK around the seated hips (-10*s, -12) and chest (1*s, -10) pivots
+        // so Yawn, Shake, and Petted sway stretches the back line smoothly without steps.
+        let rotate_group = |body: &mut PuppetBody, pivot: [f32; 2], da: f32, joints: &[usize]| {
+            if da.abs() <= 1e-5 {
+                return;
+            }
+            for &j in joints {
+                body.world_pivot[j] = add(pivot, rot(sub(body.world_pivot[j], pivot), da));
+                body.world_angle[j] += da;
+            }
+        };
+        let hips_piv = add([-10.0 * s, -12.0], hips_delta);
+        let chest_piv = add([1.0 * s, -10.0], hips_delta);
+        rotate_group(
+            &mut body,
+            hips_piv,
+            hips_ang,
+            &[HIPS, HAUNCH, SNOW_BACK, CHEST, NECK, COLLAR, BELL],
+        );
+        let local_chest = chest_ang - hips_ang;
+        rotate_group(
+            &mut body,
+            chest_piv,
+            local_chest,
+            &[CHEST, NECK, COLLAR, BELL],
+        );
+        // Subtle spine follow-through on the upper back so leaning back in Yawn stretches
+        // the neck-to-haunch curve smoothly rather than kinking at the chest-hips seam.
+        if local_chest.abs() > 1e-5 {
+            rotate_group(&mut body, hips_piv, local_chest * 0.35, &[HIPS, SNOW_BACK]);
+        }
+        let local_neck = neck_ang - chest_ang;
+        let neck_piv = body.world_pivot[NECK];
+        rotate_group(&mut body, neck_piv, local_neck, &[NECK, COLLAR, BELL]);
+        body.world_angle[COLLAR] += collar_ang - neck_ang;
+        body.world_angle[BELL] += bell_ang - collar_ang;
 
         let (hp, ha) = head_puppet_pivot_from_pose(pose);
         body.world_pivot[HEAD] = hp;
@@ -850,18 +883,13 @@ fn ramp(s: f32, a: f32, b: f32) -> f32 {
 }
 
 /// Smooth C1 trapezoidal cruise curve: cosine ease-in over `e`, constant-velocity cruise
-/// over `1 - 2e`, cosine ease-out over `e`. Peak/median velocity ratio is ~1.15 (vs ~2.1
-/// for quintic smootherstep), producing evenly weighted motion without mid-clip rushing.
+/// over `1 - 2e`, cosine ease-out over `e`.
 #[inline]
-fn cruise(t: f32) -> f32 {
+fn cruise_e(t: f32, e: f32) -> f32 {
     let x = t.clamp(0.0, 1.0);
-    let e = 0.18f32;
     let inv = 1.0 / (1.0 - e);
     if x < e {
         let u = x / e;
-        let s = 0.5 * (1.0 - (std::f32::consts::PI * u).cos());
-        // Integral of 0.5*(1 - cos(pi*u)) from 0..u is 0.5*u - sin(pi*u)/(2*pi).
-        let _ = s;
         e * inv * (0.5 * u - (std::f32::consts::PI * u).sin() / (2.0 * std::f32::consts::PI))
     } else if x <= 1.0 - e {
         (x - 0.5 * e) * inv
@@ -869,6 +897,11 @@ fn cruise(t: f32) -> f32 {
         let u = (1.0 - x) / e;
         1.0 - e * inv * (0.5 * u - (std::f32::consts::PI * u).sin() / (2.0 * std::f32::consts::PI))
     }
+}
+
+#[inline]
+fn cruise(t: f32) -> f32 {
+    cruise_e(t, 0.18)
 }
 
 /// Evaluates one non-slipping step over `[t0, t1]`: lifts steeply off the ground (`y < -0.9`)
@@ -882,10 +915,10 @@ fn step_sole(s: f32, x0: f32, y0: f32, x1: f32, y1: f32, t0: f32, t1: f32, lift:
         return [x1, y1];
     }
     let u = (s - t0) / (t1 - t0);
-    let ux = cruise(ramp(u, 0.05, 0.95));
+    let ux = cruise_e(ramp(u, 0.07, 0.93), 0.16);
     let x = lerp(x0, x1, ux);
-    // Smooth finite-slope takeoff/touchdown so elbow/knee angles never spike at step boundaries.
-    let arch = (std::f32::consts::PI * u).sin().powf(0.85);
+    // Smooth finite-slope takeoff/touchdown with enough early/late clearance to prevent slip.
+    let arch = (std::f32::consts::PI * u).sin().powf(0.80);
     let y = lerp(y0, y1, smoothstep(u)) - lift * arch;
     [x, y]
 }
@@ -1009,33 +1042,34 @@ fn write_tail_fk(
 ) {
     let abs_yaw = tail_yaw.abs();
     let sign = if tail_yaw >= 0.0 { 1.0 } else { -1.0 };
-    // Match `puppet:tail-*-r/l` yaw keys: (0: 0.0, 0.62, 0deg), (14: 0.66, 0.74, 36deg),
-    // (50: 0.88, 0.90, 14deg), (90: 1.0, 1.0, 0deg). Starting at 0 deg ensures exact
-    // C0 continuity across yaw = 0 (SwapFacing).
-    let (yaw_sx, yaw_sy, yaw_r1_deg) = if abs_yaw <= 14.0 {
-        let u = abs_yaw / 14.0;
-        (lerp(0.0, 0.66, u), lerp(0.62, 0.74, u), lerp(0.0, 36.0, u))
-    } else if abs_yaw <= 50.0 {
-        let u = (abs_yaw - 14.0) / 36.0;
-        (
-            lerp(0.66, 0.88, u),
-            lerp(0.74, 0.90, u),
-            lerp(36.0, 14.0, u),
-        )
+    // Match `puppet:tail-*-r/l` linear yaw keys:
+    // (0: 0.0, 0.80, 0deg), (22: 0.24, 0.85, 10deg), (45: 0.50, 0.90, 8deg),
+    // (68: 0.76, 0.95, 4deg), (90: 1.0, 1.0, 0deg).
+    let (yaw_sx, yaw_sy, yaw_r1_deg) = if abs_yaw <= 22.0 {
+        let u = abs_yaw / 22.0;
+        (lerp(0.0, 0.24, u), lerp(0.80, 0.85, u), lerp(0.0, 10.0, u))
+    } else if abs_yaw <= 45.0 {
+        let u = (abs_yaw - 22.0) / 23.0;
+        (lerp(0.24, 0.50, u), lerp(0.85, 0.90, u), lerp(10.0, 8.0, u))
+    } else if abs_yaw <= 68.0 {
+        let u = (abs_yaw - 45.0) / 23.0;
+        (lerp(0.50, 0.76, u), lerp(0.90, 0.95, u), lerp(8.0, 4.0, u))
     } else {
-        let u = ((abs_yaw - 50.0) / 40.0).clamp(0.0, 1.0);
-        (lerp(0.88, 1.0, u), lerp(0.90, 1.0, u), lerp(14.0, 0.0, u))
+        let u = ((abs_yaw - 68.0) / 22.0).clamp(0.0, 1.0);
+        (lerp(0.76, 1.0, u), lerp(0.95, 1.0, u), lerp(4.0, 0.0, u))
     };
     let sit_gate = (abs_yaw / 30.0).clamp(0.0, 1.0) * sit;
-    let sx = yaw_sx + 0.18 * sit_gate;
-    let sy = yaw_sy + 0.06 * sit_gate;
 
     // Rest bone vectors from RIG_RIGHT: d12 = (-8.5, -5.0), d23 = (-2.0, -9.0).
-    // Include both yaw inward tuck and sit curl so FK pivots stay glued to deformed tail tips!
-    let r1_total = (yaw_r1_deg - 32.0 * sit_gate).to_radians() * sign;
-    let sit_r2 = -6.0f32.to_radians() * sign * sit_gate;
-    let d12 = rot([-8.5 * sign * sx, -5.0 * sy], r1_total);
-    let d23 = rot([-2.0 * sign * sx, -9.0 * sy], sit_r2);
+    // At sit=1 (yaw=±45), interpolate directly to approved SEATED tail bone vectors:
+    // (-16,-7) -> (-31,-9) [d12 = (-15,-2)] -> (-32,-18) [d23 = (-1,-9)].
+    let d12_stand = rot(
+        [-8.5 * sign * yaw_sx, -5.0 * yaw_sy],
+        yaw_r1_deg.to_radians() * sign,
+    );
+    let d23_stand = [-2.0 * sign * yaw_sx, -9.0 * yaw_sy];
+    let d12 = lerp2(d12_stand, [-15.0 * sign, -2.0], sit_gate);
+    let d23 = lerp2(d23_stand, [-sign, -9.0], sit_gate);
     let p2 = add(base, rot(d12, a1));
     let p3 = add(p2, rot(d23, a2));
 
@@ -1092,28 +1126,26 @@ fn canonical_sit_body(facing: Facing) -> PuppetBody {
     let mut wp = [[0.0f32; 2]; PARTS];
     let mut wa = [0.0f32; PARTS];
 
-    // Torso centers matching approved Sit Right / Sit Left:
-    wp[HIPS] = [-4.2 * s, -15.5];
+    // Exact torso centers matching approved Sit Right / Sit Left:
+    wp[HIPS] = [-4.0 * s, -15.5];
     wa[HIPS] = 0.0;
     // chest / bib (cat-sit-chest [-5..13, -23..-5] -> center (+4.0, -14.0))
     wp[CHEST] = [4.0 * s, -14.0];
     wa[CHEST] = 0.0;
-    // haunch (cat-sit-hind-near-thigh [-20..-1, -20..-1] -> center (-10.5, -10.0))
-    wp[HAUNCH] = [-10.5 * s, -10.0];
-    wa[HAUNCH] = -4.0f32.to_radians() * s;
+    // haunch (cat-sit-hind-near-thigh [-20..-1, -20..-1] -> center (-10.5, -10.5))
+    wp[HAUNCH] = [-10.5 * s, -10.5];
+    wa[HAUNCH] = 0.0;
 
-    // Neck, head, collar, bell matching solved Sit Right / Sit Left (`±4.50, -24.00`).
-    wp[NECK] = [2.5 * s, -22.2];
+    // Neck, head, collar, bell matching solved Sit Right / Sit Left.
+    wp[NECK] = [2.5 * s, -22.0];
     wp[HEAD] = [4.5 * s, -24.0];
     wp[COLLAR] = [2.5 * s, -22.2];
     wp[BELL] = [
         if s > 0.0 { 6.0 } else { -6.43 },
         if s > 0.0 { -19.0 } else { -19.51 },
     ];
-    // Seated back slopes down-back from neck toward haunch (-22 deg on Right, +22 deg on Left),
-    // positioned squarely over the narrowed seated hips so dusting grains land on opaque fur.
-    wp[SNOW_BACK] = [-8.5 * s, -15.5];
-    wa[SNOW_BACK] = -22.0f32.to_radians() * s;
+    wp[SNOW_BACK] = [-12.0 * s, -18.0];
+    wa[SNOW_BACK] = 0.0;
 
     // Socket caps tucked quietly inside torso
     wp[HIND_FAR_HIP] = [-8.0 * s, -14.0];
@@ -1122,14 +1154,10 @@ fn canonical_sit_body(facing: Facing) -> PuppetBody {
     wp[FORE_NEAR_SHOULDER] = [-s, -16.0];
 
     // Front legs: straight compact seated legs matching solved Sit Right / Sit Left soles.
-    let fn_sole = if s > 0.0 { [-0.75, 0.0] } else { [0.75, 0.0] };
-    let ff_sole = if s > 0.0 {
-        [10.25, -1.0]
-    } else {
-        [-10.25, -1.0]
-    };
-    let fn_hip = [if s > 0.0 { -1.8 } else { 1.8 }, -15.8];
-    let ff_hip = [if s > 0.0 { 9.5 } else { -8.9 }, -15.8];
+    let fn_sole = [-0.75 * s, 0.0];
+    let ff_sole = [10.25 * s, -1.0];
+    let fn_hip = [-2.0 * s, -16.0];
+    let ff_hip = [11.0 * s, -16.0];
 
     let mut body = PuppetBody {
         chest_yaw: yaw,
@@ -1142,7 +1170,8 @@ fn canonical_sit_body(facing: Facing) -> PuppetBody {
         is_transition: false,
     };
 
-    // Straight vertical seated forelegs (bend = 0 keeps them neatly tucked under collar!).
+    // Straight vertical seated forelegs matching approved cat-sit-fore-* pivots,
+    // with ~1 pt spare reach for SitToStand's forward weight transfer.
     write_leg(
         &mut body,
         FORE_NEAR_UPPER,
@@ -1151,8 +1180,8 @@ fn canonical_sit_body(facing: Facing) -> PuppetBody {
         fn_hip,
         fn_sole,
         yaw,
-        7.6,
-        6.3,
+        6.7,
+        7.0,
         0.0,
         0.0,
     );
@@ -1164,21 +1193,21 @@ fn canonical_sit_body(facing: Facing) -> PuppetBody {
         ff_hip,
         ff_sole,
         yaw,
-        7.6,
-        6.2,
+        6.7,
+        6.7,
         0.0,
         0.0,
     );
 
-    // Near hind leg: thigh folds smoothly at Sit's exact hip height (-13.0 -> zero burial!),
-    // shin tucks neatly behind hind-near-paw with gentle angle (< 22 deg).
+    // Near hind leg: thigh warps to approved dark-orange under-haunch cushion (`cat-sit-hind-near-shin`),
+    // white shin tucks cleanly behind `hind-near-paw` so zero white leaks behind the orange rump.
     let hn_sole = [-7.75 * s, -1.0];
     let hn_off = paw_sole_offset(HIND_NEAR_PAW, yaw);
     let hn_ankle = [hn_sole[0] - hn_off[0], hn_sole[1] - hn_off[1]];
-    body.world_pivot[HIND_NEAR_THIGH] = [-10.5 * s, -13.0];
-    body.world_angle[HIND_NEAR_THIGH] = 20.0f32.to_radians() * s;
-    body.world_pivot[HIND_NEAR_SHIN] = [hn_ankle[0] - 1.2 * s, hn_ankle[1] - 2.0];
-    body.world_angle[HIND_NEAR_SHIN] = -20.0f32.to_radians() * s;
+    body.world_pivot[HIND_NEAR_THIGH] = [-10.0 * s, -13.0];
+    body.world_angle[HIND_NEAR_THIGH] = 0.0;
+    body.world_pivot[HIND_NEAR_SHIN] = [hn_ankle[0], hn_ankle[1] - 0.5];
+    body.world_angle[HIND_NEAR_SHIN] = 0.0;
     body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
     body.world_angle[HIND_NEAR_PAW] = 0.0;
 
@@ -1187,16 +1216,8 @@ fn canonical_sit_body(facing: Facing) -> PuppetBody {
     body.world_pivot[HIND_FAR_SHIN] = [-6.0 * s, -11.0];
     body.world_pivot[HIND_FAR_PAW] = [-6.0 * s, -9.0];
 
-    // Curled seated tail via exact FK matching Sit Right (-14.5,-7) -> (-26,-7.5) -> (-30,-15) -> tip (-28,-24).
-    write_tail_fk(
-        &mut body,
-        [-14.5 * s, -7.2],
-        -14.0f32.to_radians() * s,
-        -4.0f32.to_radians() * s,
-        20.0f32.to_radians() * s,
-        yaw,
-        1.0,
-    );
+    // Exact seated curled tail pivots: (-16,-7) -> (-31,-9) -> (-32,-18).
+    write_tail_fk(&mut body, [-16.0 * s, -7.0], 0.0, 0.0, 0.0, yaw, 1.0);
 
     body
 }
@@ -1351,12 +1372,12 @@ pub(in crate::cat::art) fn solve_standing_turn(
         return p;
     }
 
-    // Per-region continuous yaw wave: head leads gently, chest bends into a C-curve, hips and
-    // tail follow across the full 1200 ms span so every visible feature stays <= 1.8 pt/frame.
-    let head_u = cruise(ramp(s, 0.00, 0.93));
-    let chest_u = cruise(ramp(s, 0.02, 0.96));
-    let hips_u = cruise(ramp(s, 0.05, 0.99));
-    let tail_u = cruise(ramp(s, 0.00, 1.00));
+    // Per-region continuous yaw wave with a flatter cruise (e=0.12) across the full 1200 ms span
+    // so head muzzle, torso flanks, and emerging tail stay smoothly within ~1.8 pt/frame.
+    let head_u = cruise_e(ramp(s, 0.00, 0.97), 0.12);
+    let chest_u = cruise_e(ramp(s, 0.01, 0.98), 0.12);
+    let hips_u = cruise_e(ramp(s, 0.03, 0.99), 0.12);
+    let tail_u = cruise_e(ramp(s, 0.00, 1.00), 0.12);
 
     let head_yaw = lerp(dir * 90.0, -dir * 90.0, head_u);
     let chest_yaw = lerp(dir * 90.0, -dir * 90.0, chest_u);
@@ -1474,57 +1495,47 @@ pub(in crate::cat::art) fn solve_standing_turn(
     let hf_x1 =
         end_body.world_pivot[HIND_FAR_PAW][0] + paw_sole_offset(HIND_FAR_PAW, -dir * 90.0)[0];
 
-    let fn_xm = -4.0 * dir;
-    let ff_xm = 2.4 * dir;
-    let hn_xm = -0.5 * dir;
-    let hf_xm = 0.0;
+    let fn_xm = -2.0 * dir;
+    let hn_xm = 3.5 * dir;
+    let hf_xm = 6.0 * dir;
 
-    // Two disjoint stepping slots where front paws lead and hind paws track directly under
-    // the swinging hips (dist(hip, ankle) <= 18.5 pt < 20.17 pt, zero ankle stretch,
-    // min_support >= 2, >= 1 forepaw always planted, zero ground slip, every paw <= 1.8 pt/frame).
-    // Slot 1: FN1 [0.02..0.25], HN1 [0.26..0.59], HN2 [0.60..0.98]
-    // Slot 2: HF1 [0.02..0.31], FF1 [0.32..0.38], FN2 [0.39..0.48], HF2 [0.50..0.84], FF2 [0.85..0.97]
+    // Two disjoint stepping slots sized to each paw's turn travel so every step stays
+    // <= 1.9 pt/frame peak and 3 of 4 paws stay planted while the tail emerges behind the ear
+    // (`s in [0.50..0.60]`), keeping min_support >= 2 and >= 1 forepaw always planted.
+    // Slot 1: HF1 [0.01..0.49], FF [0.50..0.62] (single step), HF2 [0.63..0.98]
+    // Slot 2: FN1 [0.01..0.25], HN1 [0.26..0.49], FN2 [0.64..0.83], HN2 [0.84..0.98]
     let lift_scale = if frame.reduced { 0.82 } else { 1.0 };
     let fn_sole = two_step_sole(
         s,
         fn_x0,
         fn_xm,
         fn_x1,
-        (0.02, 0.25),
-        (0.39, 0.48),
-        2.1 * lift_scale,
-        1.9 * lift_scale,
+        (0.01, 0.25),
+        (0.64, 0.83),
+        2.0 * lift_scale,
+        2.0 * lift_scale,
     );
     let hn_sole = two_step_sole(
         s,
         hn_x0,
         hn_xm,
         hn_x1,
-        (0.26, 0.59),
-        (0.60, 0.98),
-        2.2 * lift_scale,
-        2.2 * lift_scale,
+        (0.26, 0.49),
+        (0.84, 0.98),
+        2.0 * lift_scale,
+        2.0 * lift_scale,
     );
     let hf_sole = two_step_sole(
         s,
         hf_x0,
         hf_xm,
         hf_x1,
-        (0.02, 0.31),
-        (0.50, 0.84),
-        2.2 * lift_scale,
-        2.2 * lift_scale,
+        (0.01, 0.49),
+        (0.63, 0.98),
+        2.0 * lift_scale,
+        2.0 * lift_scale,
     );
-    let ff_sole = two_step_sole(
-        s,
-        ff_x0,
-        ff_xm,
-        ff_x1,
-        (0.32, 0.38),
-        (0.85, 0.97),
-        1.8 * lift_scale,
-        1.9 * lift_scale,
-    );
+    let ff_sole = step_sole(s, ff_x0, 0.0, ff_x1, 0.0, 0.50, 0.62, 1.9 * lift_scale);
 
     // Continuous smooth bend strength (`sin(yaw)`): zero snap across yaw = 0, exact Stand convergence!
     write_leg(
@@ -1580,17 +1591,20 @@ pub(in crate::cat::art) fn solve_standing_turn(
         0.0,
     );
 
-    // Tail via exact FK: smooth low sweep behind the opaque torso/head across yaw=0.
-    let tail_x_curve = 0.78 * lin_t + 0.22 * lin_t * lin_t * lin_t;
-    let tail_base = [-23.0 * tail_x_curve, -24.0 + 7.5 * cos_t * cos_t + dip];
-    let tail_lag = (hips_yaw - tail_yaw).to_radians() * 0.12;
-    let tail_drop = -10.0f32.to_radians() * sin_t * cos_t;
+    // Tail via exact FK: narrow hidden crossing behind the skull with progressive outward
+    // C-curve (`tail_drop`) so the white tip, mid-shaft, and base emerge gradually across
+    // multiple frames instead of clearing the ear edge all at once.
+    let tail_x_curve = lin_t + 0.03 * (lin_t / 0.065).tanh() * (1.0 - lin_t * lin_t);
+    let tail_tuck = 3.6 * cos_t * cos_t * cos_t * cos_t;
+    let tail_base = [-23.0 * tail_x_curve, -24.0 + tail_tuck + dip];
+    let tail_lag = (hips_yaw - tail_yaw).to_radians() * 0.08;
+    let tail_drop = -16.0f32.to_radians() * sin_t * cos_t;
     write_tail_fk(
         &mut body,
         tail_base,
-        tail_lag + tail_drop,
-        tail_lag * 1.1 + tail_drop * 0.5,
-        tail_lag * 1.2 + tail_drop * 0.25,
+        tail_lag + tail_drop * 0.4,
+        tail_lag * 1.1 + tail_drop * 0.8,
+        tail_lag * 1.2 + tail_drop * 1.15,
         tail_yaw,
         0.0,
     );
@@ -1756,10 +1770,10 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         sit_end.world_pivot[FORE_FAR_UPPER],
         sit_u,
     );
-    let fn_l1 = lerp(12.90, 7.6, sit_u);
-    let fn_l2 = lerp(6.32, 6.3, sit_u);
-    let ff_l1 = lerp(12.91, 7.6, sit_u);
-    let ff_l2 = lerp(6.32, 6.2, sit_u);
+    let fn_l1 = lerp(12.90, 6.7, sit_u);
+    let fn_l2 = lerp(6.32, 7.0, sit_u);
+    let ff_l1 = lerp(12.91, 6.7, sit_u);
+    let ff_l2 = lerp(6.32, 6.7, sit_u);
     let fore_bend = 1.0 - sit_u;
     write_leg(
         &mut body,
@@ -2078,10 +2092,10 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         ),
         [1.4 * dir * lean, 0.0],
     );
-    let fn_l1 = lerp(12.90, 7.6, sit_u);
-    let fn_l2 = lerp(6.32, 6.3, sit_u);
-    let ff_l1 = lerp(12.91, 7.6, sit_u);
-    let ff_l2 = lerp(6.32, 6.2, sit_u);
+    let fn_l1 = lerp(12.90, 6.7, sit_u);
+    let fn_l2 = lerp(6.32, 7.0, sit_u);
+    let ff_l1 = lerp(12.91, 6.7, sit_u);
+    let ff_l2 = lerp(6.32, 6.7, sit_u);
     let fore_bend = 1.0 - sit_u;
     write_leg(
         &mut body,
@@ -2119,13 +2133,13 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         stand.world_pivot[HIND_NEAR_PAW],
         paw_sole_offset(HIND_NEAR_PAW, dir * 90.0),
     );
-    let hn_sole = step_sole(s, hn_s0[0], hn_s0[1], hn_s1[0], hn_s1[1], 0.24, 0.68, 1.5);
+    let hn_sole = step_sole(s, hn_s0[0], hn_s0[1], hn_s1[0], hn_s1[1], 0.18, 0.78, 1.5);
     let hn_hip = lerp2(
         sit_start.world_pivot[HIND_NEAR_THIGH],
         stand.world_pivot[HIND_NEAR_THIGH],
         hips_u,
     );
-    let fold_u = 1.0 - smootherstep(ramp(s, 0.20, 0.72));
+    let fold_u = 1.0 - cruise(ramp(s, 0.16, 0.82));
     let hn_off = paw_sole_offset(HIND_NEAR_PAW, hips_yaw);
     let hn_ankle = sub(hn_sole, hn_off);
     let (ik_mid, ik_a1, ik_a2) = solve_leg_ik(hn_hip, hn_ankle, 13.10, 7.07, -dir);

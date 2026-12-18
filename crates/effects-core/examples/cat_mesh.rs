@@ -145,8 +145,9 @@ fn clamp_to_gutter(p: [f32; 2], w: f32, h: f32) -> [f32; 2] {
 }
 
 type ComponentLoops = (Vec<[f32; 2]>, Vec<[f32; 2]>);
-type TileGeom = (Vec<[f32; 2]>, Vec<[u16; 3]>);
-type BilateralLimb<'a> = (&'a str, &'a str, &'a str, Option<(f32, f32, f32)>);
+type TileGeom = (Vec<[f32; 2]>, Vec<[u16; 3]>, Vec<[f32; 2]>);
+type PolySpec<'a> = ([f32; 2], &'a [[f32; 2]]);
+type BilateralLimb<'a> = (&'a str, &'a str, Option<PolySpec<'a>>, Option<(f32, f32)>);
 
 fn extract_components(alpha: &[u8], bw: usize, bh: usize) -> Vec<ComponentLoops> {
     let tw = bw * SCALE;
@@ -690,11 +691,7 @@ fn triangulate_component(boundary: &[[f32; 2]], spacing: f32) -> (Vec<[f32; 2]>,
     (verts, tris)
 }
 
-fn generate_tile_mesh(
-    sheets: &CoatSheets,
-    box_pt: [usize; 4],
-    base_spacing: f32,
-) -> (Vec<[f32; 2]>, Vec<[u16; 3]>) {
+fn generate_tile_mesh(sheets: &CoatSheets, box_pt: [usize; 4], base_spacing: f32) -> TileGeom {
     let [bx, by, bw, bh] = box_pt;
     let alpha = sheets.tile_alpha(bx, by, bw, bh);
     let spacing = if bw.min(bh) < 9 {
@@ -708,8 +705,12 @@ fn generate_tile_mesh(
 
     let mut all_verts = Vec::new();
     let mut all_tris = Vec::new();
+    let mut main_boundary = Vec::new();
     for (raw_poly, painted) in extract_components(&alpha, bw, bh) {
         let boundary = simplify_and_subdivide(raw_poly, &painted, max_edge);
+        if boundary.len() > main_boundary.len() {
+            main_boundary = boundary.clone();
+        }
         let (verts, tris) = triangulate_component(&boundary, spacing);
         let base = all_verts.len() as u16;
         all_verts.extend(verts);
@@ -754,7 +755,7 @@ fn generate_tile_mesh(
         }
     }
 
-    (all_verts, all_tris)
+    (all_verts, all_tris, main_boundary)
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -897,6 +898,156 @@ fn part_origin_pivot(data: &Value, part_name: &str) -> ([f32; 2], [f32; 2]) {
     (origin, pivot)
 }
 
+fn ray_polygon_dist(origin: [f32; 2], dir: [f32; 2], poly: &[[f32; 2]]) -> f32 {
+    let mut best = f32::INFINITY;
+    let n = poly.len();
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[(i + 1) % n];
+        let ab = [b[0] - a[0], b[1] - a[1]];
+        let ao = [a[0] - origin[0], a[1] - origin[1]];
+        let denom = dir[0] * ab[1] - dir[1] * ab[0];
+        if denom.abs() < 1e-7 {
+            continue;
+        }
+        let t = (ao[0] * ab[1] - ao[1] * ab[0]) / denom;
+        let u = (ao[0] * dir[1] - ao[1] * dir[0]) / denom;
+        if t > 1e-5 && (-1e-4..=1.0 + 1e-4).contains(&u) {
+            best = best.min(t);
+        }
+    }
+    assert!(
+        best.is_finite(),
+        "ray from {origin:?} dir {dir:?} missed polygon"
+    );
+    best
+}
+
+fn rotate_pt(p: [f32; 2], origin: [f32; 2], rad: f32) -> [f32; 2] {
+    let (s, c) = rad.sin_cos();
+    let dx = p[0] - origin[0];
+    let dy = p[1] - origin[1];
+    [origin[0] + c * dx - s * dy, origin[1] + s * dx + c * dy]
+}
+
+fn inflate_poly(poly: &[[f32; 2]], center: [f32; 2], margin: f32) -> Vec<[f32; 2]> {
+    poly.iter()
+        .map(|&[x, y]| {
+            let dx = x - center[0];
+            let dy = y - center[1];
+            let r = dx.hypot(dy).max(1e-4);
+            [x + dx / r * margin, y + dy / r * margin]
+        })
+        .collect()
+}
+
+fn poly_centroid(poly: &[[f32; 2]]) -> [f32; 2] {
+    let mut sx = 0.0;
+    let mut sy = 0.0;
+    for &[x, y] in poly {
+        sx += x;
+        sy += y;
+    }
+    let inv = 1.0 / poly.len().max(1) as f32;
+    [sx * inv, sy * inv]
+}
+
+fn radial_warp_pt(
+    v: [f32; 2],
+    src_c: [f32; 2],
+    src_boundary: &[[f32; 2]],
+    tgt_c: [f32; 2],
+    tgt_poly: &[[f32; 2]],
+    pre_rot_rad: f32,
+) -> [f32; 2] {
+    let vr = if pre_rot_rad.abs() > 1e-6 {
+        rotate_pt(v, src_c, pre_rot_rad)
+    } else {
+        v
+    };
+    let dx = vr[0] - src_c[0];
+    let dy = vr[1] - src_c[1];
+    let r = dx.hypot(dy);
+    if r < 1e-5 {
+        return tgt_c;
+    }
+    let dir = [dx / r, dy / r];
+    let rs = if pre_rot_rad.abs() > 1e-6 {
+        let mut best = f32::INFINITY;
+        let n = src_boundary.len();
+        for i in 0..n {
+            let a = rotate_pt(src_boundary[i], src_c, pre_rot_rad);
+            let b = rotate_pt(src_boundary[(i + 1) % n], src_c, pre_rot_rad);
+            let ab = [b[0] - a[0], b[1] - a[1]];
+            let ao = [a[0] - src_c[0], a[1] - src_c[1]];
+            let denom = dir[0] * ab[1] - dir[1] * ab[0];
+            if denom.abs() < 1e-7 {
+                continue;
+            }
+            let t = (ao[0] * ab[1] - ao[1] * ab[0]) / denom;
+            let u = (ao[0] * dir[1] - ao[1] * dir[0]) / denom;
+            if t > 1e-5 && (-1e-4..=1.0 + 1e-4).contains(&u) {
+                best = best.min(t);
+            }
+        }
+        assert!(best.is_finite(), "rotated ray missed src boundary");
+        best
+    } else {
+        ray_polygon_dist(src_c, dir, src_boundary)
+    };
+    let rt = ray_polygon_dist(tgt_c, dir, tgt_poly);
+    let scale = (r / rs).min(1.0) * rt;
+    [tgt_c[0] + dir[0] * scale, tgt_c[1] + dir[1] * scale]
+}
+
+fn sit_offsets_from(
+    verts: &[[f32; 2]],
+    yaw_off: &[[f32; 2]],
+    f: impl Fn([f32; 2]) -> [f32; 2],
+) -> Vec<[f32; 2]> {
+    verts
+        .iter()
+        .zip(yaw_off)
+        .map(|(&v, &yo)| {
+            let t = f(v);
+            round2_pt([t[0] - v[0] - yo[0], t[1] - v[1] - yo[1]])
+        })
+        .collect()
+}
+
+fn assert_positive_winding(
+    id: &str,
+    verts: &[[f32; 2]],
+    tris: &[[u16; 3]],
+    yaw_off: &[[f32; 2]],
+    sit_off: &[[f32; 2]],
+) {
+    for &[a, b, c] in tris {
+        let p = |i: u16| {
+            let k = i as usize;
+            [
+                verts[k][0] + yaw_off[k][0] + sit_off[k][0],
+                verts[k][1] + yaw_off[k][1] + sit_off[k][1],
+            ]
+        };
+        let area2 = cross(p(a), p(b), p(c));
+        assert!(
+            area2 > -0.15,
+            "{id}: inverted triangle ({a},{b},{c}) area2={area2:.4}"
+        );
+    }
+}
+
+fn mirror_poly_x(poly: &[[f32; 2]], axis: f32) -> Vec<[f32; 2]> {
+    let mut out: Vec<[f32; 2]> = poly.iter().map(|&[x, y]| [axis - x, y]).collect();
+    out.reverse();
+    out
+}
+
+fn shift_poly(poly: &[[f32; 2]], dx: f32, dy: f32) -> Vec<[f32; 2]> {
+    poly.iter().map(|&[x, y]| [x + dx, y + dy]).collect()
+}
+
 /// Emits the unified body puppet meshes (`puppet:*`) with deterministic `yaw` and `sit`
 /// shape keys. All standing, walking, turning, and sit/stand clips share this fixed
 /// body layer stack without ever swapping a body tile or fading opacity.
@@ -904,7 +1055,7 @@ fn emit_unified_body_puppet(
     art: &Value,
     left_art: &Value,
     tile_geom: &BTreeMap<String, TileGeom>,
-    blend: f32,
+    _blend: f32,
     meshes: &mut Vec<Value>,
 ) {
     let box_wh = |tile: &str| -> [f32; 2] {
@@ -918,7 +1069,7 @@ fn emit_unified_body_puppet(
                      part: &str,
                      weights: Vec<Vec<(String, f32)>>,
                      tracks: Vec<Value>| {
-        let (verts, tris) = &tile_geom[tile];
+        let (verts, tris, _) = &tile_geom[tile];
         let mut entry = Map::new();
         entry.insert("id".into(), json!(id));
         entry.insert("tile".into(), json!(tile));
@@ -935,9 +1086,6 @@ fn emit_unified_body_puppet(
     let rigid_weights =
         |part: &str, n: usize| -> Vec<Vec<(String, f32)>> { vec![vec![(part.to_owned(), 1.0)]; n] };
 
-    // Helper: horizontal remap of tile X relative to tile center `cx` while keeping Y,
-    // with optional rounding of the left (`round_left`) or right (`round_right`) outer edge
-    // so waist-join edges become smooth rounded shoulders when turned to front view.
     let map_x_round = |verts: &[[f32; 2]],
                        w: f32,
                        h: f32,
@@ -966,126 +1114,143 @@ fn emit_unified_body_puppet(
             map_x_round(verts, w, 1.0, cx, cy, x0, x1, y_scale, dy, 0.0, 0.0)
         };
 
-    // Helper: collapse all vertices to a single point (guaranteed zero-area tris).
+    // Chest flank map that tucks the lower white belly (v > 0.55) inward behind the bib
+    // near front views so outer shoulders stay solid warm orange with zero hanging white sliver.
+    let map_chest_flank = |verts: &[[f32; 2]],
+                           w: f32,
+                           h: f32,
+                           cx: f32,
+                           cy: f32,
+                           x0: f32,
+                           x1: f32,
+                           y_scale: f32,
+                           dy: f32,
+                           round_outer: f32,
+                           belly_tuck: f32,
+                           is_left: bool| {
+        key_offsets(verts, |[vx, vy]| {
+            let u = (vx / w).clamp(-0.1, 1.1);
+            let v = (vy / h).clamp(0.0, 1.0);
+            let vn = ((vy - cy) / (h * 0.5)).clamp(-1.1, 1.1);
+            let curve = vn * vn;
+            let bt = smoothstep(0.50, 0.88, v) * belly_tuck;
+            let (ex0, ex1) = if is_left {
+                (x0, x1 - round_outer * curve - bt * 5.2)
+            } else {
+                (x0 + round_outer * curve + bt * 5.2, x1)
+            };
+            let nx = cx + ex0 + u * (ex1 - ex0);
+            let outer = if is_left { u } else { 1.0 - u };
+            let ny = cy + (vy - cy) * y_scale + dy - bt * (2.0 + 2.2 * outer);
+            [nx, ny]
+        })
+    };
+
     let collapse_pt = |verts: &[[f32; 2]], target: [f32; 2]| key_offsets(verts, |_| target);
 
     // --- 1. CHEST FLANKS (cat-chest / cat-left-chest, 25x23, center (12.5, 11.5)) ---
     {
         let tile = "cat-chest";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, _) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
-        // u=0 is back/waist (orange), u=1 is front chest (white).
-        // Round u=0 (left edge) near yaw=0 so the front-left shoulder silhouette is smoothly curved.
+        // Stay collapsed strictly inside the opaque bib until yaw crosses -12 deg,
+        // and tuck the lower white belly behind the bib across front angles.
+        let yaw_45 = map_chest_flank(verts, w, h, cx, cy, -10.5, 6.0, 1.0, 0.0, 0.8, 0.15, false);
         let yaw_keys = vec![
-            (-90.0, collapse_pt(verts, [cx - 8.5, cy])),
-            (-45.0, collapse_pt(verts, [cx - 8.5, cy])),
-            (
-                -20.0,
-                map_x_round(verts, w, h, cx, cy, -11.5, -6.5, 0.94, 0.0, 2.8, 0.0),
-            ),
+            (-90.0, collapse_pt(verts, [cx - 2.0, cy - 1.5])),
+            (-45.0, collapse_pt(verts, [cx - 2.0, cy - 1.5])),
+            (-12.0, collapse_pt(verts, [cx - 2.0, cy - 1.5])),
             (
                 0.0,
-                map_x_round(verts, w, h, cx, cy, -12.5, -1.5, 0.98, 0.5, 3.2, 0.0),
+                map_chest_flank(verts, w, h, cx, cy, -9.6, 0.5, 0.94, 0.0, 2.2, 1.0, false),
             ),
             (
                 20.0,
-                map_x_round(verts, w, h, cx, cy, -12.0, 2.5, 1.0, 0.0, 2.0, 0.0),
+                map_chest_flank(verts, w, h, cx, cy, -10.5, 3.5, 0.98, 0.0, 1.6, 0.75, false),
             ),
-            (
-                45.0,
-                map_x_round(verts, w, h, cx, cy, -10.5, 6.0, 1.0, 0.0, 0.8, 0.0),
-            ),
+            (45.0, yaw_45.clone()),
             (90.0, zero_offsets(verts.len())),
         ];
-        // At sit=1 (Sit Right, yaw=+45): neatly bridge hips & bib without peeking above collar.
-        let sit_keys = vec![
-            (0.0, zero_offsets(verts.len())),
-            (
-                1.0,
-                key_offsets(verts, |[vx, vy]| {
-                    let u = (vx / w).clamp(0.0, 1.0);
-                    let v = (vy / h).clamp(0.0, 1.0);
-                    let dx = -3.5 - 2.5 * u;
-                    let dy = -1.0 - 4.5 * v;
-                    [vx + dx, vy + dy]
-                }),
-            ),
-        ];
+        // At sit=1 (Sit Right, yaw=+45): tuck strictly inside cat-sit-hips U cat-sit-chest
+        // so zero chest flank protrudes above the smooth seated back line.
+        let sit_1 = sit_offsets_from(verts, &yaw_45, |[vx, vy]| {
+            let u = (vx / w).clamp(0.0, 1.0);
+            let v = (vy / h).clamp(0.0, 1.0);
+            [cx - 6.0 + u * 12.0, cy - 6.0 + v * 11.0]
+        });
+        assert_positive_winding("puppet:chest-r", verts, tris, &yaw_45, &sit_1);
         push_mesh(
             meshes,
             "puppet:chest-r",
             tile,
             "chest",
             rigid_weights("chest", verts.len()),
-            vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
     {
         let tile = "cat-left-chest";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, _) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
-        // u=0 is front chest (white), u=1 is back/waist (orange).
-        // Round u=1 (right edge) near yaw=0 so the front-right shoulder silhouette is smoothly curved.
+        let yaw_m45 = map_chest_flank(verts, w, h, cx, cy, -6.0, 10.5, 1.0, 0.0, 0.8, 0.15, true);
         let yaw_keys = vec![
             (-90.0, zero_offsets(verts.len())),
-            (
-                -45.0,
-                map_x_round(verts, w, h, cx, cy, -6.0, 10.5, 1.0, 0.0, 0.0, 0.8),
-            ),
+            (-45.0, yaw_m45.clone()),
             (
                 -20.0,
-                map_x_round(verts, w, h, cx, cy, -2.5, 12.0, 1.0, 0.0, 0.0, 2.0),
+                map_chest_flank(verts, w, h, cx, cy, -3.5, 10.5, 0.98, 0.0, 1.6, 0.75, true),
             ),
             (
                 0.0,
-                map_x_round(verts, w, h, cx, cy, 1.5, 12.5, 0.98, 0.5, 0.0, 3.2),
+                map_chest_flank(verts, w, h, cx, cy, -0.5, 9.6, 0.94, 0.0, 2.2, 1.0, true),
             ),
-            (
-                20.0,
-                map_x_round(verts, w, h, cx, cy, 6.5, 11.5, 0.94, 0.0, 0.0, 2.8),
-            ),
-            (45.0, collapse_pt(verts, [cx + 8.5, cy])),
-            (90.0, collapse_pt(verts, [cx + 8.5, cy])),
+            (12.0, collapse_pt(verts, [cx + 2.0, cy - 1.5])),
+            (45.0, collapse_pt(verts, [cx + 2.0, cy - 1.5])),
+            (90.0, collapse_pt(verts, [cx + 2.0, cy - 1.5])),
         ];
-        let sit_keys = vec![
-            (0.0, zero_offsets(verts.len())),
-            (
-                1.0,
-                key_offsets(verts, |[vx, vy]| {
-                    let u = (vx / w).clamp(0.0, 1.0);
-                    let v = (vy / h).clamp(0.0, 1.0);
-                    let dx = 3.5 + 2.5 * (1.0 - u);
-                    let dy = -1.0 - 4.5 * v;
-                    [vx + dx, vy + dy]
-                }),
-            ),
-        ];
+        let sit_1 = sit_offsets_from(verts, &yaw_m45, |[vx, vy]| {
+            let u = (vx / w).clamp(0.0, 1.0);
+            let v = (vy / h).clamp(0.0, 1.0);
+            [cx - 6.0 + u * 12.0, cy - 6.0 + v * 11.0]
+        });
+        assert_positive_winding("puppet:chest-l", verts, tris, &yaw_m45, &sit_1);
         push_mesh(
             meshes,
             "puppet:chest-l",
             tile,
             "chest",
             rigid_weights("chest", verts.len()),
-            vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
 
     // --- 2. FRONT CHEST BIB (cat-sit-chest, 18x18, bilateral white faceted chest shield) ---
     {
         let tile = "cat-sit-chest";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, _, _) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
+        // Collapse inside the standing chest's opaque white breast (cx ± 5.0, cy - 0.5)
+        // and keep the 65..78 deg emergence tucked cleanly inside the chest contour so
+        // no white triangle ever hangs below the bell during StandToSit or Turn.
         let yaw_keys = vec![
-            (-90.0, collapse_pt(verts, [cx - 10.5, cy + 2.0])),
-            (-65.0, map_x(verts, w, cx, -11.5, -3.5, 0.86, 1.2, cy)),
+            (-90.0, collapse_pt(verts, [cx - 5.0, cy - 0.5])),
+            (-78.0, map_x(verts, w, cx, -6.5, -2.5, 0.52, -0.8, cy)),
+            (-65.0, map_x(verts, w, cx, -7.8, -0.5, 0.74, -0.6, cy)),
             (-45.0, zero_offsets(verts.len())),
-            (0.0, map_x(verts, w, cx, -9.2, 9.2, 1.06, 0.8, cy)),
+            (0.0, map_x(verts, w, cx, -8.8, 8.8, 0.98, 0.3, cy)),
             (45.0, zero_offsets(verts.len())),
-            (65.0, map_x(verts, w, cx, 3.5, 11.5, 0.86, 1.2, cy)),
-            (90.0, collapse_pt(verts, [cx + 10.5, cy + 2.0])),
+            (65.0, map_x(verts, w, cx, 0.5, 7.8, 0.74, -0.6, cy)),
+            (78.0, map_x(verts, w, cx, 2.5, 6.5, 0.52, -0.8, cy)),
+            (90.0, collapse_pt(verts, [cx + 5.0, cy - 0.5])),
         ];
         push_mesh(
             meshes,
@@ -1098,162 +1263,211 @@ fn emit_unified_body_puppet(
     }
 
     // --- 3. HIPS FLANKS (cat-hips 20x20 / cat-left-hips 20x19) ---
+    // Approved cat-sit-hips world polygon (SVG - [48, 52]) relative to wp[HIPS] = [-4.0, -15.5].
+    const GUTTER: f32 = 0.55;
+    let sit_hips_rel_r: &[[f32; 2]] = &[
+        [-13.0, 0.5],
+        [-11.0, -4.5],
+        [-2.0, -10.5],
+        [2.0, -12.5],
+        [13.0, -8.5],
+        [16.0, -1.5],
+        [13.0, 6.5],
+        [9.0, 11.5],
+        [3.5, 13.0],
+        [-6.0, 11.5],
+    ];
     {
         let tile = "cat-hips";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, boundary) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
+        let yaw_45 = map_x(verts, w, cx, -9.2, 6.8, 1.0, 0.0, cy);
         let yaw_keys = vec![
-            (-90.0, collapse_pt(verts, [cx - 3.5, cy])),
-            (-45.0, collapse_pt(verts, [cx - 3.5, cy])),
-            (-25.0, collapse_pt(verts, [cx - 3.5, cy])),
+            (-90.0, collapse_pt(verts, [cx - 3.0, cy])),
+            (-45.0, collapse_pt(verts, [cx - 3.0, cy])),
+            (-20.0, collapse_pt(verts, [cx - 3.0, cy])),
             (
                 0.0,
-                map_x_round(verts, w, h, cx, cy, -8.2, -1.5, 0.95, 0.4, 1.5, 0.0),
+                map_x_round(verts, w, h, cx, cy, -8.0, -1.2, 0.94, 0.3, 1.5, 0.0),
             ),
             (25.0, map_x(verts, w, cx, -8.8, 4.2, 0.98, 0.0, cy)),
-            (55.0, map_x(verts, w, cx, -9.4, 8.0, 1.0, 0.0, cy)),
+            (45.0, yaw_45.clone()),
             (90.0, zero_offsets(verts.len())),
         ];
-        // At sit=1 (Sit Right): expand cat-hips cleanly into approved Sit's sloped orange back
-        // (`cat-sit-hips` spans [-17..+12, -28..-2] around seated hips center (-4, -15.5)).
-        let sit_keys = vec![
-            (0.0, zero_offsets(verts.len())),
-            (
-                1.0,
-                key_offsets(verts, |[vx, vy]| {
-                    let u = (vx / w).clamp(0.0, 1.0);
-                    let v = (vy / h).clamp(0.0, 1.0);
-                    // Dome upper-back up-right toward collar, keep lower-left full to ground,
-                    // tuck bottom-right white belly sliver behind bib & haunch.
-                    let nx = cx + (-13.0 + u * 23.0) + (1.0 - v) * 3.5 - v * 2.5;
-                    let ny = cy + (-12.0 + v * 23.0) - u * (1.0 - v) * 2.5;
-                    [nx, ny]
-                }),
-            ),
-        ];
+        let tgt_c = [cx + 1.0, cy];
+        let tgt_poly = inflate_poly(&shift_poly(sit_hips_rel_r, cx, cy), tgt_c, GUTTER);
+        let src_c = poly_centroid(boundary);
+        let sit_1 = sit_offsets_from(verts, &yaw_45, |v| {
+            radial_warp_pt(v, src_c, boundary, tgt_c, &tgt_poly, 0.0)
+        });
+        assert_positive_winding("puppet:hips-r", verts, tris, &yaw_45, &sit_1);
         push_mesh(
             meshes,
             "puppet:hips-r",
             tile,
             "hips",
             rigid_weights("hips", verts.len()),
-            vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
     {
         let tile = "cat-left-hips";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, boundary) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
+        let yaw_m45 = map_x(verts, w, cx, -6.8, 9.2, 1.0, 0.0, cy);
         let yaw_keys = vec![
             (-90.0, zero_offsets(verts.len())),
-            (-55.0, map_x(verts, w, cx, -8.0, 9.4, 1.0, 0.0, cy)),
+            (-45.0, yaw_m45.clone()),
             (-25.0, map_x(verts, w, cx, -4.2, 8.8, 0.98, 0.0, cy)),
             (
                 0.0,
-                map_x_round(verts, w, h, cx, cy, 1.5, 8.2, 0.95, 0.4, 0.0, 1.5),
+                map_x_round(verts, w, h, cx, cy, 1.2, 8.0, 0.94, 0.3, 0.0, 1.5),
             ),
-            (25.0, collapse_pt(verts, [cx + 3.5, cy])),
-            (45.0, collapse_pt(verts, [cx + 3.5, cy])),
-            (90.0, collapse_pt(verts, [cx + 3.5, cy])),
+            (20.0, collapse_pt(verts, [cx + 3.0, cy])),
+            (45.0, collapse_pt(verts, [cx + 3.0, cy])),
+            (90.0, collapse_pt(verts, [cx + 3.0, cy])),
         ];
-        let sit_keys = vec![
-            (0.0, zero_offsets(verts.len())),
-            (
-                1.0,
-                key_offsets(verts, |[vx, vy]| {
-                    let u = (vx / w).clamp(0.0, 1.0);
-                    let v = (vy / h).clamp(0.0, 1.0);
-                    let nx = cx + (-10.0 + u * 23.0) - (1.0 - v) * 3.5 + v * 2.5;
-                    let ny = cy + (-12.0 + v * 23.0) - (1.0 - u) * (1.0 - v) * 2.5;
-                    [nx, ny]
-                }),
-            ),
-        ];
+        let tgt_c = [cx - 1.0, cy];
+        let tgt_l = inflate_poly(
+            &shift_poly(&mirror_poly_x(sit_hips_rel_r, 0.0), cx, cy),
+            tgt_c,
+            GUTTER,
+        );
+        let src_c = poly_centroid(boundary);
+        let sit_1 = sit_offsets_from(verts, &yaw_m45, |v| {
+            radial_warp_pt(v, src_c, boundary, tgt_c, &tgt_l, 0.0)
+        });
+        assert_positive_winding("puppet:hips-l", verts, tris, &yaw_m45, &sit_1);
         push_mesh(
             meshes,
             "puppet:hips-l",
             tile,
             "hips",
             rigid_weights("hips", verts.len()),
-            vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
 
     // --- 4. HAUNCH FLANKS (cat-haunch 18x17 / cat-left-haunch 18x17) ---
+    // Approved cat-sit-hind-near-thigh world polygon relative to wp[HAUNCH] = [-10.5, -10.5].
+    let sit_haunch_rel_r: &[[f32; 2]] = &[
+        [-9.0, 1.5],
+        [-8.0, -3.5],
+        [-4.5, -7.5],
+        [0.5, -9.5],
+        [5.5, -8.5],
+        [8.5, -4.5],
+        [9.0, 0.5],
+        [6.5, 4.5],
+        [1.5, 8.0],
+        [-3.5, 9.0],
+        [-7.5, 6.5],
+    ];
     {
         let tile = "cat-haunch";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, boundary) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
+        let yaw_45 = map_x(verts, w, cx, -8.5, 6.8, 1.0, 0.0, cy);
         let yaw_keys = vec![
-            (-90.0, collapse_pt(verts, [cx - 3.5, cy])),
-            (-45.0, collapse_pt(verts, [cx - 3.5, cy])),
-            (-15.0, collapse_pt(verts, [cx - 3.5, cy])),
+            (-90.0, collapse_pt(verts, [cx - 3.0, cy])),
+            (-45.0, collapse_pt(verts, [cx - 3.0, cy])),
+            (-15.0, collapse_pt(verts, [cx - 3.0, cy])),
             (0.0, map_x(verts, w, cx, -7.2, -3.0, 0.92, 0.5, cy)),
             (20.0, map_x(verts, w, cx, -7.8, 1.8, 0.96, 0.0, cy)),
-            (45.0, map_x(verts, w, cx, -8.5, 6.8, 1.0, 0.0, cy)),
+            (45.0, yaw_45.clone()),
             (90.0, zero_offsets(verts.len())),
         ];
-        // At sit=1: full rounded 19x19 haunch cushion matching cat-sit-hind-near-thigh.
-        let sit_keys = vec![
-            (0.0, zero_offsets(verts.len())),
-            (
-                1.0,
-                key_offsets(verts, |[vx, vy]| {
-                    [cx + (vx - cx) * 1.16, cy + (vy - cy) * 1.18 + 0.5]
-                }),
-            ),
-        ];
+        let tgt_c = [cx, cy];
+        let tgt_poly = inflate_poly(&shift_poly(sit_haunch_rel_r, cx, cy), tgt_c, GUTTER);
+        let src_c = poly_centroid(boundary);
+        let sit_1 = sit_offsets_from(verts, &yaw_45, |v| {
+            radial_warp_pt(v, src_c, boundary, tgt_c, &tgt_poly, 0.0)
+        });
+        assert_positive_winding("puppet:haunch-r", verts, tris, &yaw_45, &sit_1);
         push_mesh(
             meshes,
             "puppet:haunch-r",
             tile,
             "haunch",
             rigid_weights("haunch", verts.len()),
-            vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
     {
         let tile = "cat-left-haunch";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, boundary) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
+        let yaw_m45 = map_x(verts, w, cx, -6.8, 8.5, 1.0, 0.0, cy);
         let yaw_keys = vec![
             (-90.0, zero_offsets(verts.len())),
-            (-45.0, map_x(verts, w, cx, -6.8, 8.5, 1.0, 0.0, cy)),
+            (-45.0, yaw_m45.clone()),
             (-20.0, map_x(verts, w, cx, -1.8, 7.8, 0.96, 0.0, cy)),
             (0.0, map_x(verts, w, cx, 3.0, 7.2, 0.92, 0.5, cy)),
-            (15.0, collapse_pt(verts, [cx + 3.5, cy])),
-            (45.0, collapse_pt(verts, [cx + 3.5, cy])),
-            (90.0, collapse_pt(verts, [cx + 3.5, cy])),
+            (15.0, collapse_pt(verts, [cx + 3.0, cy])),
+            (45.0, collapse_pt(verts, [cx + 3.0, cy])),
+            (90.0, collapse_pt(verts, [cx + 3.0, cy])),
         ];
-        let sit_keys = vec![
-            (0.0, zero_offsets(verts.len())),
-            (
-                1.0,
-                key_offsets(verts, |[vx, vy]| {
-                    [cx + (vx - cx) * 1.16, cy + (vy - cy) * 1.18 + 0.5]
-                }),
-            ),
-        ];
+        let tgt_c = [cx, cy];
+        let tgt_l = inflate_poly(
+            &shift_poly(&mirror_poly_x(sit_haunch_rel_r, 0.0), cx, cy),
+            tgt_c,
+            GUTTER,
+        );
+        let src_c = poly_centroid(boundary);
+        let sit_1 = sit_offsets_from(verts, &yaw_m45, |v| {
+            radial_warp_pt(v, src_c, boundary, tgt_c, &tgt_l, 0.0)
+        });
+        assert_positive_winding("puppet:haunch-l", verts, tris, &yaw_m45, &sit_1);
         push_mesh(
             meshes,
             "puppet:haunch-l",
             tile,
             "haunch",
             rigid_weights("haunch", verts.len()),
-            vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
 
     // --- 5. NECK & COLLAR CYLINDRICAL WRAP ---
-    // cat-collar (14x14) is a diagonal teal ribbon from (2,2) [back-left] to (12,12) [throat-right].
-    // Unwrap along ribbon parameter `s` into a clean curved horizontal collar band (no hanging sliver!).
+    // Approved cat-sit-collar polygon (SVG - [48,52]) relative to wp[COLLAR] = [2.5, -22.2].
+    let sit_collar_rel_r: &[[f32; 2]] = &[
+        [-10.5, -4.8],
+        [-7.5, -3.8],
+        [3.5, -2.5],
+        [8.5, -3.3],
+        [10.5, 1.7],
+        [5.5, 4.2],
+        [-0.5, 4.7],
+        [-8.5, 2.2],
+    ];
+    // Approved cat-sit-neck polygon relative to wp[NECK] = [2.5, -22.0] (tucked neatly behind collar).
+    let sit_neck_rel_r: &[[f32; 2]] = &[
+        [-10.2, -4.8],
+        [7.2, -3.0],
+        [10.0, 1.5],
+        [6.0, 3.8],
+        [0.5, 5.2],
+        [-7.5, 3.5],
+    ];
     {
         let tile = "cat-collar";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, boundary) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
         let ribbon = |x_start: f32, x_end: f32, y_outer: f32, y_inner: f32, thick: f32| {
@@ -1265,29 +1479,46 @@ fn emit_unified_body_puppet(
                 [x, y]
             })
         };
+        let yaw_45 = ribbon(-9.0, 4.0, -0.5, 1.6, 5.5);
         let yaw_keys = vec![
             (-90.0, collapse_pt(verts, [cx - 8.5, cy + 0.5])),
             (-65.0, collapse_pt(verts, [cx - 8.5, cy + 0.5])),
             (-45.0, ribbon(-9.0, -2.0, -0.4, 1.6, 5.4)),
             (0.0, ribbon(-8.8, 1.4, -0.5, 1.8, 5.5)),
-            (45.0, ribbon(-9.0, 4.0, -0.5, 1.6, 5.5)),
+            (45.0, yaw_45.clone()),
             (90.0, zero_offsets(verts.len())),
         ];
+        let tgt_c = [cx, cy + 0.2];
+        let tgt_poly = inflate_poly(&shift_poly(sit_collar_rel_r, cx, cy), tgt_c, GUTTER);
+        let src_c = poly_centroid(boundary);
+        let sit_1 = sit_offsets_from(verts, &yaw_45, |v| {
+            radial_warp_pt(
+                v,
+                src_c,
+                boundary,
+                tgt_c,
+                &tgt_poly,
+                (-42.0f32).to_radians(),
+            )
+        });
+        assert_positive_winding("puppet:collar-r", verts, tris, &yaw_45, &sit_1);
         push_mesh(
             meshes,
             "puppet:collar-r",
             tile,
             "collar",
             rigid_weights("collar", verts.len()),
-            vec![shape_track("yaw", yaw_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
     {
         let tile = "cat-left-collar";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, boundary) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
-        // cat-left-collar runs from (12,2) [back-right] to (2,12) [throat-left].
         let ribbon = |x_start: f32, x_end: f32, y_outer: f32, y_inner: f32, thick: f32| {
             key_offsets(verts, |[vx, vy]| {
                 let s = (((12.0 - vx) + (vy - 2.0)) / 20.0).clamp(-0.1, 1.1);
@@ -1297,79 +1528,183 @@ fn emit_unified_body_puppet(
                 [x, y]
             })
         };
+        let yaw_m45 = ribbon(9.0, -4.0, -0.5, 1.6, 5.5);
         let yaw_keys = vec![
             (-90.0, zero_offsets(verts.len())),
-            (-45.0, ribbon(9.0, -4.0, -0.5, 1.6, 5.5)),
+            (-45.0, yaw_m45.clone()),
             (0.0, ribbon(8.8, -1.4, -0.5, 1.8, 5.5)),
             (45.0, ribbon(9.0, 2.0, -0.4, 1.6, 5.4)),
             (65.0, collapse_pt(verts, [cx + 8.5, cy + 0.5])),
             (90.0, collapse_pt(verts, [cx + 8.5, cy + 0.5])),
         ];
+        let tgt_c = [cx, cy + 0.2];
+        let tgt_l = inflate_poly(
+            &shift_poly(&mirror_poly_x(sit_collar_rel_r, 0.0), cx, cy),
+            tgt_c,
+            GUTTER,
+        );
+        let src_c = poly_centroid(boundary);
+        let sit_1 = sit_offsets_from(verts, &yaw_m45, |v| {
+            radial_warp_pt(v, src_c, boundary, tgt_c, &tgt_l, 42.0f32.to_radians())
+        });
+        assert_positive_winding("puppet:collar-l", verts, tris, &yaw_m45, &sit_1);
         push_mesh(
             meshes,
             "puppet:collar-l",
             tile,
             "collar",
             rigid_weights("collar", verts.len()),
-            vec![shape_track("yaw", yaw_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
-    // Neck shadow stays tucked cleanly behind the collar across mid-turn angles.
     {
         let tile = "cat-neck";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, boundary) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
+        let yaw_45 = map_x(verts, w, cx, -9.0, 3.0, 0.72, 0.2, cy);
         let yaw_keys = vec![
             (-90.0, collapse_pt(verts, [cx - 8.5, cy])),
             (-65.0, collapse_pt(verts, [cx - 8.5, cy])),
             (-45.0, map_x(verts, w, cx, -9.0, -2.5, 0.66, 0.4, cy)),
             (0.0, map_x(verts, w, cx, -8.5, 0.5, 0.68, 0.4, cy)),
-            (45.0, map_x(verts, w, cx, -9.0, 3.0, 0.72, 0.2, cy)),
+            (45.0, yaw_45.clone()),
             (90.0, zero_offsets(verts.len())),
         ];
+        let tgt_c = [cx, cy + 0.4];
+        let tgt_poly = inflate_poly(&shift_poly(sit_neck_rel_r, cx, cy), tgt_c, GUTTER);
+        let src_c = poly_centroid(boundary);
+        let sit_1 = sit_offsets_from(verts, &yaw_45, |v| {
+            radial_warp_pt(
+                v,
+                src_c,
+                boundary,
+                tgt_c,
+                &tgt_poly,
+                (-42.0f32).to_radians(),
+            )
+        });
+        assert_positive_winding("puppet:neck-r", verts, tris, &yaw_45, &sit_1);
         push_mesh(
             meshes,
             "puppet:neck-r",
             tile,
             "neck",
             rigid_weights("neck", verts.len()),
-            vec![shape_track("yaw", yaw_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
     {
         let tile = "cat-left-neck";
-        let (verts, _) = &tile_geom[tile];
+        let (verts, tris, boundary) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
+        let yaw_m45 = map_x(verts, w, cx, -3.0, 9.0, 0.72, 0.2, cy);
         let yaw_keys = vec![
             (-90.0, zero_offsets(verts.len())),
-            (-45.0, map_x(verts, w, cx, -3.0, 9.0, 0.72, 0.2, cy)),
+            (-45.0, yaw_m45.clone()),
             (0.0, map_x(verts, w, cx, -0.5, 8.5, 0.68, 0.4, cy)),
             (45.0, map_x(verts, w, cx, 2.5, 9.0, 0.66, 0.4, cy)),
             (65.0, collapse_pt(verts, [cx + 8.5, cy])),
             (90.0, collapse_pt(verts, [cx + 8.5, cy])),
         ];
+        let tgt_c = [cx, cy + 0.4];
+        let tgt_l = inflate_poly(
+            &shift_poly(&mirror_poly_x(sit_neck_rel_r, 0.0), cx, cy),
+            tgt_c,
+            GUTTER,
+        );
+        let src_c = poly_centroid(boundary);
+        let sit_1 = sit_offsets_from(verts, &yaw_m45, |v| {
+            radial_warp_pt(v, src_c, boundary, tgt_c, &tgt_l, 42.0f32.to_radians())
+        });
+        assert_positive_winding("puppet:neck-l", verts, tris, &yaw_m45, &sit_1);
         push_mesh(
             meshes,
             "puppet:neck-l",
             tile,
             "neck",
             rigid_weights("neck", verts.len()),
-            vec![shape_track("yaw", yaw_keys)],
+            vec![
+                shape_track("yaw", yaw_keys),
+                shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+            ],
         );
     }
 
-    // --- 6. TAIL (tail-1/2/3 right & left, 100% own-joint bound so collapsed opposite-flank
-    // meshes never stretch across differing right/left hip offsets; FK chain keeps joints tight!) ---
-    for (part, tile_r, tile_l) in [
-        ("tail-1", "cat-tail-1", "cat-left-tail-1"),
-        ("tail-2", "cat-tail-2", "cat-left-tail-2"),
-        ("tail-3", "cat-tail-3", "cat-left-tail-3"),
+    // --- 6. TAIL (gradual yaw emergence across 0..90 deg + exact seated C-curl warp) ---
+    let sit_tail1_rel_r: &[[f32; 2]] = &[
+        [3.0, -6.0],
+        [-3.0, -4.0],
+        [-8.0, -3.0],
+        [-11.5, -4.0],
+        [-15.0, -5.0],
+        [-15.0, 2.5],
+        [-11.0, 4.5],
+        [-5.0, 5.0],
+        [0.0, 4.0],
+        [4.0, 1.0],
+    ];
+    let sit_tail2_rel_r: &[[f32; 2]] = &[
+        [3.5, -2.0],
+        [1.5, -4.5],
+        [2.0, -7.5],
+        [3.8, -9.8],
+        [-4.0, -9.8],
+        [-5.3, -7.5],
+        [-6.0, -4.0],
+        [-4.5, 0.5],
+        [-1.0, 4.0],
+        [4.0, 6.5],
+    ];
+    let sit_tail3_rel_r: &[[f32; 2]] = &[
+        [-3.5, 0.6],
+        [-2.0, -3.0],
+        [0.8, -6.0],
+        [1.5, -7.5],
+        [2.5, -9.5],
+        [5.0, -10.0],
+        [7.0, -8.5],
+        [7.5, -6.0],
+        [6.5, -3.0],
+        [3.8, 0.4],
+    ];
+
+    for (part, tile_r, tile_l, tgt_rel_r, tgt_c_rel_r, pre_rot_deg) in [
+        (
+            "tail-1",
+            "cat-tail-1",
+            "cat-left-tail-1",
+            sit_tail1_rel_r,
+            [-5.5f32, 0.0],
+            -22.0f32,
+        ),
+        (
+            "tail-2",
+            "cat-tail-2",
+            "cat-left-tail-2",
+            sit_tail2_rel_r,
+            [-1.2, -3.5],
+            0.0,
+        ),
+        (
+            "tail-3",
+            "cat-tail-3",
+            "cat-left-tail-3",
+            sit_tail3_rel_r,
+            [2.4, -4.5],
+            84.0,
+        ),
     ] {
         // Right tail segment
         {
-            let (verts, _) = &tile_geom[tile_r];
+            let (verts, tris, boundary) = &tile_geom[tile_r];
             let (orig, piv) = part_origin_pivot(art, part);
             let px = piv[0] - orig[0];
             let py = piv[1] - orig[1];
@@ -1381,53 +1716,50 @@ fn emit_unified_body_puppet(
                     [px + cr * dx - sr * dy, py + sr * dx + cr * dy]
                 })
             };
-            // Tuck tail-1 inward across 0..14 deg (starting at 0 deg at yaw=0 so the
-            // right/left crossover has zero sign-flip discontinuity!) behind the opaque skull.
-            let (r0, r14, r50) = if part == "tail-1" {
-                (0.0, 36.0, 14.0)
+            let (r22, r45, r68) = if part == "tail-1" {
+                (10.0, 8.0, 4.0)
             } else {
                 (0.0, 0.0, 0.0)
             };
+            let yaw_45 = scale_rot_piv(0.50, 0.90, r45);
             let yaw_keys = vec![
-                (-90.0, scale_rot_piv(0.0, 0.62, r0)),
-                (-16.0, scale_rot_piv(0.0, 0.62, r0)),
-                (0.0, scale_rot_piv(0.0, 0.62, r0)),
-                (14.0, scale_rot_piv(0.66, 0.74, r14)),
-                (50.0, scale_rot_piv(0.88, 0.90, r50)),
+                (-90.0, scale_rot_piv(0.0, 0.80, 0.0)),
+                (-16.0, scale_rot_piv(0.0, 0.80, 0.0)),
+                (0.0, scale_rot_piv(0.0, 0.80, 0.0)),
+                (22.0, scale_rot_piv(0.24, 0.85, r22)),
+                (45.0, yaw_45.clone()),
+                (68.0, scale_rot_piv(0.76, 0.95, r68)),
                 (90.0, zero_offsets(verts.len())),
             ];
-            // At sit=1, restore lush tail width and fold part of the seated curl into shape-key
-            // space so Sit matches approved tail curve tightly while keeping joint angles gentle.
-            let sit_rot: f32 = match part {
-                "tail-1" => -32.0f32.to_radians(),
-                "tail-2" => -6.0f32.to_radians(),
-                "tail-3" => 26.0f32.to_radians(),
-                _ => 0.0,
-            };
-            let (sr, cr) = sit_rot.sin_cos();
-            let sit_keys = vec![
-                (0.0, zero_offsets(verts.len())),
-                (
-                    1.0,
-                    key_offsets(verts, |[vx, vy]| {
-                        let dx = (vx - px) * 1.18;
-                        let dy = (vy - py) * 1.06;
-                        [px + cr * dx - sr * dy, py + sr * dx + cr * dy]
-                    }),
-                ),
-            ];
+            let tgt_c = [px + tgt_c_rel_r[0], py + tgt_c_rel_r[1]];
+            let tgt_poly = inflate_poly(&shift_poly(tgt_rel_r, px, py), tgt_c, GUTTER);
+            let src_c = poly_centroid(boundary);
+            let sit_1 = sit_offsets_from(verts, &yaw_45, |v| {
+                radial_warp_pt(
+                    v,
+                    src_c,
+                    boundary,
+                    tgt_c,
+                    &tgt_poly,
+                    pre_rot_deg.to_radians(),
+                )
+            });
+            assert_positive_winding(&format!("puppet:{part}-r"), verts, tris, &yaw_45, &sit_1);
             push_mesh(
                 meshes,
                 &format!("puppet:{part}-r"),
                 tile_r,
                 part,
                 rigid_weights(part, verts.len()),
-                vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+                vec![
+                    shape_track("yaw", yaw_keys),
+                    shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+                ],
             );
         }
         // Left tail segment
         {
-            let (verts, _) = &tile_geom[tile_l];
+            let (verts, tris, boundary) = &tile_geom[tile_l];
             let (orig, piv) = part_origin_pivot(left_art, part);
             let px = piv[0] - orig[0];
             let py = piv[1] - orig[1];
@@ -1439,49 +1771,64 @@ fn emit_unified_body_puppet(
                     [px + cr * dx - sr * dy, py + sr * dx + cr * dy]
                 })
             };
-            let (r0, r14, r50) = if part == "tail-1" {
-                (0.0, -36.0, -14.0)
+            let (r22, r45, r68) = if part == "tail-1" {
+                (-10.0, -8.0, -4.0)
             } else {
                 (0.0, 0.0, 0.0)
             };
+            let yaw_m45 = scale_rot_piv(0.50, 0.90, r45);
             let yaw_keys = vec![
                 (-90.0, zero_offsets(verts.len())),
-                (-50.0, scale_rot_piv(0.88, 0.90, r50)),
-                (-14.0, scale_rot_piv(0.66, 0.74, r14)),
-                (0.0, scale_rot_piv(0.0, 0.62, r0)),
-                (16.0, scale_rot_piv(0.0, 0.62, r0)),
-                (90.0, scale_rot_piv(0.0, 0.62, r0)),
+                (-68.0, scale_rot_piv(0.76, 0.95, r68)),
+                (-45.0, yaw_m45.clone()),
+                (-22.0, scale_rot_piv(0.24, 0.85, r22)),
+                (0.0, scale_rot_piv(0.0, 0.80, 0.0)),
+                (16.0, scale_rot_piv(0.0, 0.80, 0.0)),
+                (90.0, scale_rot_piv(0.0, 0.80, 0.0)),
             ];
-            let sit_rot: f32 = match part {
-                "tail-1" => 32.0f32.to_radians(),
-                "tail-2" => 6.0f32.to_radians(),
-                "tail-3" => -26.0f32.to_radians(),
-                _ => 0.0,
-            };
-            let (sr, cr) = sit_rot.sin_cos();
-            let sit_keys = vec![
-                (0.0, zero_offsets(verts.len())),
-                (
-                    1.0,
-                    key_offsets(verts, |[vx, vy]| {
-                        let dx = (vx - px) * 1.18;
-                        let dy = (vy - py) * 1.06;
-                        [px + cr * dx - sr * dy, py + sr * dx + cr * dy]
-                    }),
-                ),
-            ];
+            let tgt_c_l = [px - tgt_c_rel_r[0], py + tgt_c_rel_r[1]];
+            let tgt_l = inflate_poly(
+                &shift_poly(&mirror_poly_x(tgt_rel_r, 0.0), px, py),
+                tgt_c_l,
+                GUTTER,
+            );
+            let src_c = poly_centroid(boundary);
+            let sit_1 = sit_offsets_from(verts, &yaw_m45, |v| {
+                radial_warp_pt(
+                    v,
+                    src_c,
+                    boundary,
+                    tgt_c_l,
+                    &tgt_l,
+                    (-pre_rot_deg).to_radians(),
+                )
+            });
+            assert_positive_winding(&format!("puppet:{part}-l"), verts, tris, &yaw_m45, &sit_1);
             push_mesh(
                 meshes,
                 &format!("puppet:{part}-l"),
                 tile_l,
                 part,
                 rigid_weights(part, verts.len()),
-                vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+                vec![
+                    shape_track("yaw", yaw_keys),
+                    shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+                ],
             );
         }
     }
 
     // --- 7. HIND THIGHS (right & left flanks) ---
+    // Approved cat-sit-hind-near-shin world polygon relative to wp[HIND_NEAR_THIGH] = [-10.0, -13.0].
+    let sit_hind_shin_rel_r: &[[f32; 2]] = &[
+        [-8.0, 9.0],
+        [0.0, 8.0],
+        [6.0, 5.0],
+        [9.0, 9.0],
+        [6.0, 12.0],
+        [-3.0, 12.0],
+        [-6.0, 11.0],
+    ];
     for (part, tile_r, tile_l, is_far) in [
         (
             "hind-near-thigh",
@@ -1498,34 +1845,30 @@ fn emit_unified_body_puppet(
     ] {
         // Right flank hind thigh
         {
-            let (verts, _) = &tile_geom[tile_r];
+            let (verts, tris, boundary) = &tile_geom[tile_r];
             let (orig, piv) = part_origin_pivot(art, part);
             let px = piv[0] - orig[0];
             let py = piv[1] - orig[1];
             let sx_at = |sx: f32| key_offsets(verts, |[vx, vy]| [px + (vx - px) * sx, vy]);
+            let yaw_45 = sx_at(0.86);
             let yaw_keys = vec![
                 (-90.0, collapse_pt(verts, [px, py])),
                 (-25.0, collapse_pt(verts, [px, py])),
                 (0.0, sx_at(0.55)),
-                (45.0, sx_at(0.86)),
+                (45.0, yaw_45.clone()),
                 (90.0, zero_offsets(verts.len())),
             ];
-            let sit_keys = if is_far {
-                vec![
-                    (0.0, zero_offsets(verts.len())),
-                    (1.0, collapse_pt(verts, [px, py])),
-                ]
+            let sit_1 = if is_far {
+                sit_offsets_from(verts, &yaw_45, |_| [px, py])
             } else {
-                // Near hind thigh tucks cleanly under haunch as a warm orange folded ankle base.
-                vec![
-                    (0.0, zero_offsets(verts.len())),
-                    (
-                        1.0,
-                        key_offsets(verts, |[vx, vy]| {
-                            [px + (vx - px) * 0.72, py + (vy - py) * 0.70]
-                        }),
-                    ),
-                ]
+                let tgt_c = [px + 1.0, py + 9.2];
+                let tgt = inflate_poly(&shift_poly(sit_hind_shin_rel_r, px, py), tgt_c, GUTTER);
+                let src_c = poly_centroid(boundary);
+                let out = sit_offsets_from(verts, &yaw_45, |v| {
+                    radial_warp_pt(v, src_c, boundary, tgt_c, &tgt, 0.0)
+                });
+                assert_positive_winding("puppet:hind-near-thigh-r", verts, tris, &yaw_45, &out);
+                out
             };
             push_mesh(
                 meshes,
@@ -1533,38 +1876,42 @@ fn emit_unified_body_puppet(
                 tile_r,
                 part,
                 rigid_weights(part, verts.len()),
-                vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+                vec![
+                    shape_track("yaw", yaw_keys),
+                    shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+                ],
             );
         }
         // Left flank hind thigh
         {
-            let (verts, _) = &tile_geom[tile_l];
+            let (verts, tris, boundary) = &tile_geom[tile_l];
             let (orig, piv) = part_origin_pivot(left_art, part);
             let px = piv[0] - orig[0];
             let py = piv[1] - orig[1];
             let sx_at = |sx: f32| key_offsets(verts, |[vx, vy]| [px + (vx - px) * sx, vy]);
+            let yaw_m45 = sx_at(0.86);
             let yaw_keys = vec![
                 (-90.0, zero_offsets(verts.len())),
-                (-45.0, sx_at(0.86)),
+                (-45.0, yaw_m45.clone()),
                 (0.0, sx_at(0.55)),
                 (25.0, collapse_pt(verts, [px, py])),
                 (90.0, collapse_pt(verts, [px, py])),
             ];
-            let sit_keys = if is_far {
-                vec![
-                    (0.0, zero_offsets(verts.len())),
-                    (1.0, collapse_pt(verts, [px, py])),
-                ]
+            let sit_1 = if is_far {
+                sit_offsets_from(verts, &yaw_m45, |_| [px, py])
             } else {
-                vec![
-                    (0.0, zero_offsets(verts.len())),
-                    (
-                        1.0,
-                        key_offsets(verts, |[vx, vy]| {
-                            [px + (vx - px) * 0.72, py + (vy - py) * 0.70]
-                        }),
-                    ),
-                ]
+                let tgt_c = [px - 1.0, py + 9.2];
+                let tgt = inflate_poly(
+                    &shift_poly(&mirror_poly_x(sit_hind_shin_rel_r, 0.0), px, py),
+                    tgt_c,
+                    GUTTER,
+                );
+                let src_c = poly_centroid(boundary);
+                let out = sit_offsets_from(verts, &yaw_m45, |v| {
+                    radial_warp_pt(v, src_c, boundary, tgt_c, &tgt, 0.0)
+                });
+                assert_positive_winding("puppet:hind-near-thigh-l", verts, tris, &yaw_m45, &out);
+                out
             };
             push_mesh(
                 meshes,
@@ -1572,87 +1919,144 @@ fn emit_unified_body_puppet(
                 tile_l,
                 part,
                 rigid_weights(part, verts.len()),
-                vec![shape_track("yaw", yaw_keys), shape_track("sit", sit_keys)],
+                vec![
+                    shape_track("yaw", yaw_keys),
+                    shape_track("sit", vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)]),
+                ],
             );
         }
     }
 
     // --- 8. BILATERAL LIMBS & DETAILS ---
+    // Approved bilateral cat-sit-fore-* targets (relative to seated pivots at y = -16, -9.5).
+    let fnu_sit: &[[f32; 2]] = &[
+        [-4.5, 2.0],
+        [-3.5, -2.0],
+        [0.0, -3.0],
+        [3.0, -1.0],
+        [4.5, 4.0],
+        [4.4, 6.0],
+        [0.0, 9.0],
+        [-4.0, 7.0],
+    ];
+    let fnf_sit: &[[f32; 2]] = &[
+        [-4.0, 0.5],
+        [0.0, -1.5],
+        [4.4, -0.5],
+        [4.0, 5.5],
+        [-2.0, 6.5],
+    ];
+    let ffu_sit: &[[f32; 2]] = &[
+        [-4.0, -1.0],
+        [0.0, -4.0],
+        [3.0, 0.0],
+        [3.5, 4.0],
+        [3.1, 6.0],
+        [-1.0, 9.0],
+        [-4.5, 6.0],
+    ];
+    let fff_sit: &[[f32; 2]] = &[
+        [-4.5, -0.5],
+        [0.0, -1.5],
+        [3.1, -0.5],
+        [2.0, 5.5],
+        [-4.0, 6.5],
+    ];
+
     let bilateral_limbs: &[BilateralLimb<'_>] = &[
-        // (part, parent_for_blend, tile, optional (sit_sx, sit_sy, sit_center_bias))
         (
             "fore-near-upper",
-            "fore-near-shoulder",
             "cat-fore-near-upper",
-            Some((0.86, 0.66, 0.0)),
+            Some(([0.0, 3.0], fnu_sit)),
+            None,
         ),
         (
             "fore-near-fore",
-            "fore-near-upper",
             "cat-fore-near-fore",
-            Some((1.05, 0.78, 0.0)),
+            Some(([0.2, 2.5], fnf_sit)),
+            None,
         ),
-        ("fore-near-paw", "fore-near-fore", "cat-fore-near-paw", None),
+        ("fore-near-paw", "cat-fore-near-paw", None, None),
         (
             "fore-far-upper",
-            "fore-far-shoulder",
             "cat-fore-far-upper",
-            Some((0.90, 0.66, 0.0)),
+            Some(([-0.5, 3.0], ffu_sit)),
+            None,
         ),
         (
             "fore-far-fore",
-            "fore-far-upper",
             "cat-fore-far-fore",
-            Some((1.10, 0.94, 0.0)),
+            Some(([-0.5, 2.5], fff_sit)),
+            None,
         ),
-        ("fore-far-paw", "fore-far-fore", "cat-fore-far-paw", None),
+        ("fore-far-paw", "cat-fore-far-paw", None, None),
         (
             "hind-near-shin",
-            "hind-near-thigh",
             "cat-hind-near-shin",
-            Some((0.40, 0.48, 0.0)),
+            None,
+            Some((0.22, 0.22)),
         ),
-        ("hind-near-paw", "hind-near-shin", "cat-fore-near-paw", None),
-        (
-            "hind-far-shin",
-            "hind-far-thigh",
-            "cat-hind-far-shin",
-            Some((0.0, 0.0, 0.0)),
-        ),
-        (
-            "hind-far-paw",
-            "hind-far-shin",
-            "cat-fore-far-paw",
-            Some((0.0, 0.0, 0.0)),
-        ),
-        ("bell", "collar", "cat-bell", None),
-        ("snow-back", "hips", "cat-snow-back", None),
+        ("hind-near-paw", "cat-fore-near-paw", None, None),
+        ("hind-far-shin", "cat-hind-far-shin", None, Some((0.0, 0.0))),
+        ("hind-far-paw", "cat-fore-far-paw", None, Some((0.0, 0.0))),
+        ("bell", "cat-bell", None, None),
+        ("snow-back", "cat-snow-back", None, None),
     ];
 
-    for &(part, parent, tile, sit_scale) in bilateral_limbs {
-        let (verts, _) = &tile_geom[tile];
+    for &(part, tile, sit_poly, sit_scale) in bilateral_limbs {
+        let (verts, tris, boundary) = &tile_geom[tile];
         let (orig_r, piv_r) = part_origin_pivot(art, part);
         let (orig_l, piv_l) = part_origin_pivot(left_art, part);
         let rel_r = [orig_r[0] - piv_r[0], orig_r[1] - piv_r[1]];
         let rel_l = [orig_l[0] - piv_l[0], orig_l[1] - piv_l[1]];
         let delta = [rel_l[0] - rel_r[0], rel_l[1] - rel_r[1]];
         let mut tracks = Vec::new();
+        let is_fore_arm = sit_poly.is_some();
+        let mut yaw_at_45 = zero_offsets(verts.len());
         if delta[0].abs() > 0.02 || delta[1].abs() > 0.02 {
             let shift = |frac: f32| {
                 key_offsets(verts, |[vx, vy]| {
                     [vx + delta[0] * frac, vy + delta[1] * frac]
                 })
             };
-            tracks.push(shape_track(
-                "yaw",
-                vec![
-                    (-90.0, shift(1.0)),
-                    (0.0, shift(0.5)),
-                    (90.0, zero_offsets(verts.len())),
-                ],
-            ));
+            if is_fore_arm {
+                yaw_at_45 = shift(0.5);
+                tracks.push(shape_track(
+                    "yaw",
+                    vec![
+                        (-90.0, shift(1.0)),
+                        (-45.0, yaw_at_45.clone()),
+                        (0.0, yaw_at_45.clone()),
+                        (45.0, yaw_at_45.clone()),
+                        (90.0, zero_offsets(verts.len())),
+                    ],
+                ));
+            } else {
+                tracks.push(shape_track(
+                    "yaw",
+                    vec![
+                        (-90.0, shift(1.0)),
+                        (0.0, shift(0.5)),
+                        (90.0, zero_offsets(verts.len())),
+                    ],
+                ));
+            }
         }
-        if let Some((sx, sy, _)) = sit_scale {
+        if let Some((tgt_c_rel, tgt_rel)) = sit_poly {
+            let px = piv_r[0] - orig_r[0];
+            let py = piv_r[1] - orig_r[1];
+            let tgt_c = [px + tgt_c_rel[0], py + tgt_c_rel[1]];
+            let tgt_p = inflate_poly(&shift_poly(tgt_rel, px, py), tgt_c, GUTTER);
+            let src_c = poly_centroid(boundary);
+            let sit_1 = sit_offsets_from(verts, &yaw_at_45, |v| {
+                radial_warp_pt(v, src_c, boundary, tgt_c, &tgt_p, 0.0)
+            });
+            assert_positive_winding(&format!("puppet:{part}"), verts, tris, &yaw_at_45, &sit_1);
+            tracks.push(shape_track(
+                "sit",
+                vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)],
+            ));
+        } else if let Some((sx, sy)) = sit_scale {
             let [w, _] = box_wh(tile);
             let px = w * 0.5;
             let py = piv_r[1] - orig_r[1];
@@ -1667,19 +2071,12 @@ fn emit_unified_body_puppet(
                 ],
             ));
         }
-        // Blend fore-near/far elbow smoothly; keep paws, bell, snow-back, and deep-folding
-        // hind shins 100% own-joint bound so seated fold and far-hind tuck never tear.
-        let weights = if matches!(part, "fore-near-fore" | "fore-far-fore") {
-            compute_auto_weights(part, parent, orig_r, piv_r, verts, blend, None)
-        } else {
-            rigid_weights(part, verts.len())
-        };
         push_mesh(
             meshes,
             &format!("puppet:{part}"),
             tile,
             part,
-            weights,
+            rigid_weights(part, verts.len()),
             tracks,
         );
     }
@@ -1691,7 +2088,7 @@ fn emit_unified_body_puppet(
         ("hind-near-hip", "cat-hind-near-hip"),
         ("fore-near-shoulder", "cat-fore-near-shoulder"),
     ] {
-        let (verts, _) = &tile_geom[tile];
+        let (verts, _, _) = &tile_geom[tile];
         let [w, h] = box_wh(tile);
         let (cx, cy) = (w * 0.5, h * 0.5);
         let collapsed = collapse_pt(verts, [cx, cy]);
@@ -1793,15 +2190,15 @@ fn main() {
             b[2].as_u64().unwrap() as usize,
             b[3].as_u64().unwrap() as usize,
         ];
-        let (verts, tris) = generate_tile_mesh(&sheets, box_pt, spacing);
+        let (verts, tris, boundary) = generate_tile_mesh(&sheets, box_pt, spacing);
         total_verts += verts.len();
         total_tris += tris.len();
-        tile_geom.insert(tile.clone(), (verts, tris));
+        tile_geom.insert(tile.clone(), (verts, tris, boundary));
     }
 
     // Build default per-tile meshes + facing/part-specific auto-weighted meshes for rig parts.
     let mut meshes = Vec::new();
-    for (tile, (verts, tris)) in &tile_geom {
+    for (tile, (verts, tris, _)) in &tile_geom {
         let mut entry = Map::new();
         entry.insert("tile".into(), json!(tile));
         entry.insert("vertices".into(), json!(verts));
@@ -1830,7 +2227,7 @@ fn main() {
                 if waist.is_none() && !should_blend_parent(part_name) {
                     continue;
                 }
-                let Some((verts, tris)) = tile_geom.get(tile) else {
+                let Some((verts, tris, _)) = tile_geom.get(tile) else {
                     continue;
                 };
                 let vb = data["atlas"]["cropPt"].get(tile).unwrap_or(&p["viewBox"]);
