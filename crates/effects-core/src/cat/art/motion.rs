@@ -376,38 +376,63 @@ fn speed(state: State, name: &str) -> (f32, f32) {
     }
 }
 
-// One salient feature can change drawing per exposure. A face tile also
-// encodes the viewing angle, so compare the expression within each layout.
-fn view_cut(report: &mut Report, a: &Pose, b: &Pose) {
-    let tile = |p: &Pose, name| {
-        p.part(name)
-            .filter(|part| part.opacity > 0.)
-            .map(|part| part.tile)
-    };
-    let changed = |name| tile(a, name) != tile(b, name);
-    let body = changed("hips") || changed("chest");
-    let head = changed("head");
-    if !body && !head {
-        return;
+// An articulated link can serve several views. All visible tiles must
+// agree on at least one common view, including the direction of the drawing.
+static VIEW_SETS: LazyLock<Vec<Vec<&str>>> = LazyLock::new(|| {
+    let atlas = &ART["atlas"];
+    atlas["tileOrder"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            let views = atlas["viewSets"][id.as_str().unwrap()].as_array().unwrap();
+            assert!(!views.is_empty(), "missing view for {id}");
+            views.iter().map(|v| v.as_str().unwrap()).collect()
+        })
+        .collect()
+});
+
+fn consistent_view(pose: &Pose) -> bool {
+    let mut visible = pose.parts().iter().filter(|p| p.opacity > 0.);
+    let first = visible.next().expect("empty drawing");
+    VIEW_SETS[first.tile].iter().any(|view| {
+        visible
+            .clone()
+            .all(|part| VIEW_SETS[part.tile].contains(view))
+    })
+}
+
+fn pilot(f: &Frame<'_>) -> bool {
+    matches!(f.state, Stand | Sit | StandToSit | SitToStand) || (f.state == Turn && !f.seated_turn)
+}
+
+#[test]
+fn resting_views_accept_their_expressions_and_reject_a_foreign_head() {
+    let timing = CatTiming::default();
+    for facing in [Facing::Left, Facing::Right] {
+        for reduced in [false, true] {
+            let rest = |state| {
+                let f = frame(*timing.clip(state), facing, reduced, false, Stage::Hold, 0.);
+                sample(&f, 1.).unwrap()
+            };
+            for (state, other) in [(Stand, Sit), (Sit, Stand)] {
+                let mut pose = rest(state);
+                assert!(consistent_view(&pose));
+                for &(face, _, _) in pose.body.faces {
+                    assert!(pose.expression(face));
+                    assert!(consistent_view(&pose), "{state:?} {}", FACES[face]);
+                }
+                let head = pose.position("head").unwrap();
+                pose.parts[head].tile = rest(other).part("head").unwrap().tile;
+                assert!(!consistent_view(&pose));
+                pose.parts[head].opacity = 0.;
+                assert!(consistent_view(&pose));
+            }
+        }
     }
-    let expression = |p: &Pose| {
-        let face = tile(p, "face")?;
-        p.body.faces.iter().find(|f| f.1 == face).map(|f| f.0)
-    };
-    let tail = ["tail-1", "tail-2", "tail-3"].into_iter().any(changed);
-    let eyes = if head {
-        expression(a) != expression(b)
-    } else {
-        changed("face")
-    };
-    let count = [body, head, tail, eyes].into_iter().filter(|v| *v).count();
-    report.check("view", "features", count as f32, 1.);
 }
 
 fn compare(report: &mut Report, a: &Pose, b: &Pose, dx: f32, state: Option<State>) {
-    if state.is_some() {
-        view_cut(report, a, b);
-    }
     for name in NAMES {
         let visible = |p: &&Part| p.opacity > 0.;
         let old = a
@@ -452,6 +477,9 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
             ms,
         );
         let pose = sample(&f, 1.).unwrap();
+        if pilot(&f) && !consistent_view(&pose) {
+            report.check("view", "mixed", 1., 0.);
+        }
         ground(
             report,
             &f,
@@ -493,6 +521,9 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
             sample(&f, 1.).unwrap()
         });
         report.frame = (ms / STEP).ceil() as usize;
+        if pilot(&start) && (!consistent_view(&a) || !consistent_view(&b)) {
+            report.check("view", "mixed", 1., 0.);
+        }
         compare(report, &a, &b, 0., Some(clip.state));
     }
 }
