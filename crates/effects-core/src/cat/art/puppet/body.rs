@@ -8,9 +8,9 @@
 
 use super::{BOUND_MESHES, HEAD_PUPPET_JOINT, HEAD_PUPPET_LAYERS, TILE_MESHES, is_head_part};
 use crate::cat::Frame;
-use crate::cat::art::{Art, FACE, Facing, NAMES, PARTS, Pose, RIG, SETS, SNOW, TILES};
+use crate::cat::art::{Art, FACE, Facing, NAMES, PARTS, Pose, RIG, SETS, TILES};
 use crate::rig::Part;
-use crate::rig::puppet::{JointTransform, Mesh, MeshBuffer, Params, deform_mesh};
+use crate::rig::puppet::{DeformedVertex, JointTransform, Mesh, MeshBuffer, Params, deform_mesh};
 
 const fn str_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -600,30 +600,15 @@ impl PuppetBody {
         for layer in BODY_LAYERS_BEFORE_HEAD {
             visit(layer.mesh_id, find_mesh(layer.mesh_id).tile);
         }
-        if pose.uses_head_puppet() {
-            if pose.part("head").is_none_or(|p| p.opacity > 0.0) {
-                for layer in HEAD_PUPPET_LAYERS {
-                    visit(layer.name, layer.mesh.tile);
-                }
-            }
-        } else {
-            for (&part, &(joint_idx, _)) in pose.parts().iter().zip(pose.body.paint) {
-                if is_head_part(NAMES[joint_idx])
-                    && !SNOW.contains(&joint_idx)
-                    && part.opacity > 0.0
-                {
-                    visit(NAMES[joint_idx], part.tile);
-                }
+        if pose.part("head").is_none_or(|p| p.opacity > 0.0) {
+            for layer in HEAD_PUPPET_LAYERS {
+                visit(layer.name, layer.mesh.tile);
             }
         }
         for layer in BODY_LAYERS_AFTER_HEAD {
             visit(layer.mesh_id, find_mesh(layer.mesh_id).tile);
         }
-        if pose.uses_head_puppet() {
-            visit("snow", head_snow_tile());
-        } else if let Some(snow_part) = pose.part("snow") {
-            visit("snow", snow_part.tile);
-        }
+        visit("snow", head_snow_tile());
     }
 
     /// Deforms the unified body puppet + head group into `out` without allocating.
@@ -710,122 +695,87 @@ impl PuppetBody {
             emit_layer(layer, out);
         }
 
-        if pose.uses_head_puppet() {
-            // Render the 21 ordered layers from `cat-puppet-head.json` around the head puppet pivot.
-            let wp = self.world_pivot[HEAD];
-            let (hs, hc) = self.world_angle[HEAD].sin_cos();
-            let mut hjt = JointTransform::from_rigid(hc, hs, wp[0], wp[1]);
-            if let Some((pivot, (sa, ca))) = swing_rot {
-                hjt = hjt.rotate_about(pivot, sa, ca);
-            }
-            let mut head_tf = [JointTransform::identity(); PARTS];
-            head_tf[HEAD_PUPPET_JOINT] = hjt;
-
-            let head_opacity = pose.part("head").map_or(1.0, |p| p.opacity);
-            if head_opacity > 0.0 {
-                let params = Params {
-                    yaw: pose.head_yaw,
-                    sit: 0.0,
-                    blink: pose.blink,
-                    ..Params::default()
-                };
-                for layer in HEAD_PUPPET_LAYERS {
-                    let [u, v, _, _] = tiles[layer.mesh.tile];
-                    deform_mesh(
-                        &layer.mesh,
-                        HEAD_PUPPET_JOINT,
-                        layer.origin,
-                        [u, v],
-                        &head_tf,
-                        params,
-                        head_opacity,
-                        0.0,
-                        out,
-                    );
-                }
-            }
-
-            for layer in BODY_LAYERS_AFTER_HEAD {
-                emit_layer(layer, out);
-            }
-
-            let snow_opacity = pose.part("snow").map_or(0.0, |p| p.opacity);
-            if snow_opacity > 0.0 {
-                let tile = head_snow_tile();
-                let [u, v, _, _] = tiles[tile];
-                deform_mesh(
-                    &TILE_MESHES[tile],
-                    HEAD_PUPPET_JOINT,
-                    head_snow_origin(pose.head_yaw),
-                    [u, v],
-                    &head_tf,
-                    Params {
-                        yaw: pose.head_yaw,
-                        sit: 0.0,
-                        blink: 0.0,
-                        ..Params::default()
-                    },
-                    snow_opacity,
-                    1.0,
-                    out,
-                );
-            }
-            return None;
+        // Render the 24 ordered layers from `cat-puppet-head.json` around the head puppet pivot.
+        let wp = self.world_pivot[HEAD];
+        let (hs, hc) = self.world_angle[HEAD].sin_cos();
+        let mut hjt = JointTransform::from_rigid(hc, hs, wp[0], wp[1]);
+        if let Some((pivot, (sa, ca))) = swing_rot {
+            hjt = hjt.rotate_about(pivot, sa, ca);
         }
-
-        // Legacy head fallback (used for non-blink expressions such as Yawn/Happy).
         let mut head_tf = [JointTransform::identity(); PARTS];
-        for &(i, _) in pose.body.paint {
-            if is_head_part(NAMES[i]) {
-                let mut jt = JointTransform::from_part(&pose.solved[i], &pose.body.rig.joints[i]);
-                if let Some((pivot, (sa, ca))) = swing_rot {
-                    jt = jt.rotate_about(pivot, sa, ca);
-                }
-                head_tf[i] = jt;
-            }
-        }
-        let emit_head = |want_snow: bool, out: &mut MeshBuffer| {
-            for (&part, &(joint_idx, _)) in pose.parts().iter().zip(pose.body.paint) {
-                if !is_head_part(NAMES[joint_idx]) || part.opacity <= 0.0 {
-                    continue;
-                }
-                let is_snow = SNOW.contains(&joint_idx);
-                if is_snow != want_snow {
-                    continue;
-                }
-                let mesh = super::lookup_mesh(pose.facing, pose.body_id, joint_idx, part.tile);
-                let mut origin = pose.body.rig.joints[joint_idx].origin;
-                if joint_idx == FACE {
-                    origin[0] += pose.face_crop_delta[0];
-                    origin[1] += pose.face_crop_delta[1];
-                }
-                let [u, v, _, _] = tiles[part.tile];
-                let feather = if is_snow { 1.0 } else { 0.0 };
+        head_tf[HEAD_PUPPET_JOINT] = hjt;
+
+        let head_opacity = pose.part("head").map_or(1.0, |p| p.opacity);
+        if head_opacity > 0.0 {
+            let (head_params, eye_params, eye_pinch) = pose.head_params();
+            let head_up = [-hjt.sin, hjt.cos];
+            for layer in HEAD_PUPPET_LAYERS {
+                let is_eye_interior = layer.name.starts_with("eye-");
+                let params = if is_eye_interior || layer.name.starts_with("lid-") {
+                    eye_params
+                } else {
+                    head_params
+                };
+                let start = out.vertices.len();
+                let [u, v, _, _] = tiles[layer.mesh.tile];
                 deform_mesh(
-                    mesh,
-                    joint_idx,
-                    origin,
+                    &layer.mesh,
+                    HEAD_PUPPET_JOINT,
+                    layer.origin,
                     [u, v],
                     &head_tf,
-                    Params {
-                        yaw: pose.head_yaw,
-                        sit: self.sit,
-                        blink: pose.blink,
-                        ..Params::default()
-                    },
-                    part.opacity,
-                    feather,
+                    params,
+                    head_opacity,
+                    0.0,
                     out,
                 );
+                if is_eye_interior && eye_pinch > 0.0 {
+                    pinch_along_axis(&mut out.vertices[start..], head_up, eye_pinch);
+                }
             }
-        };
+        }
 
-        emit_head(false, out);
         for layer in BODY_LAYERS_AFTER_HEAD {
             emit_layer(layer, out);
         }
-        emit_head(true, out);
+
+        let snow_opacity = pose.part("snow").map_or(0.0, |p| p.opacity);
+        if snow_opacity > 0.0 {
+            let tile = head_snow_tile();
+            let [u, v, _, _] = tiles[tile];
+            deform_mesh(
+                &TILE_MESHES[tile],
+                HEAD_PUPPET_JOINT,
+                head_snow_origin(pose.head_yaw),
+                [u, v],
+                &head_tf,
+                Params {
+                    yaw: pose.head_yaw,
+                    ..Params::default()
+                },
+                snow_opacity,
+                1.0,
+                out,
+            );
+        }
         None
+    }
+}
+
+#[inline]
+fn pinch_along_axis(verts: &mut [DeformedVertex], axis: [f32; 2], amount: f32) {
+    if verts.is_empty() {
+        return;
+    }
+    let mut sum = 0.0f32;
+    for v in verts.iter() {
+        sum += v.world[0] * axis[0] + v.world[1] * axis[1];
+    }
+    let mean = sum / verts.len() as f32;
+    for v in verts.iter_mut() {
+        let d = (v.world[0] * axis[0] + v.world[1] * axis[1]) - mean;
+        v.world[0] -= amount * d * axis[0];
+        v.world[1] -= amount * d * axis[1];
     }
 }
 

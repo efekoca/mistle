@@ -82,9 +82,24 @@ impl Pose {
         self.sit
     }
 
-    /// Continuous eyelid closure in `[0.0, 1.0]` (`0.0` open, `0.5` half-closed, `1.0` closed).
+    /// Continuous eyelid closure in `[0.0, 1.0]` (`0.0` open, `1.0` closed).
     pub fn blink(&self) -> f32 {
-        self.blink
+        self.expr.blink
+    }
+
+    /// Continuous facial expression weights in `[0.0, 1.0]`.
+    pub fn expressions(&self) -> super::Expressions {
+        self.expr
+    }
+
+    /// Sets continuous facial expression weights directly.
+    #[cfg(test)]
+    pub(crate) fn set_expressions(&mut self, expr: super::Expressions) {
+        self.expr = expr;
+    }
+
+    pub(super) fn head_params(&self) -> (Params, Params, f32) {
+        self.expr.resolve_head(self.head_yaw)
     }
 
     /// Returns true if this pose renders through the unified continuous body puppet.
@@ -94,7 +109,7 @@ impl Pose {
 
     /// Returns true if this pose renders its head through `cat-puppet-head.json`.
     pub fn uses_head_puppet(&self) -> bool {
-        self.puppet.is_some() && self.use_head_puppet && has_head_puppet()
+        self.puppet.is_some() && has_head_puppet()
     }
 
     /// Returns the world-space pivot and rotation (radians) of `joint` in the unified puppet,
@@ -184,7 +199,7 @@ impl Pose {
                     self.yaw
                 },
                 sit: self.sit,
-                blink: self.blink,
+                blink: self.expr.blink,
                 ..Params::default()
             };
             deform_mesh(
@@ -330,39 +345,88 @@ mod tests {
             for reduced in [false, true] {
                 for state in [
                     State::Stand,
+                    State::Start,
                     State::Walk,
+                    State::Stop,
+                    State::Stretch,
                     State::Turn,
                     State::StandToSit,
                     State::Sit,
                     State::SitToStand,
+                    State::Yawn,
+                    State::Shake,
+                    State::Petted,
                 ] {
                     let clip = *timing.clip(state);
-                    let dur = clip.duration[reduced as usize];
+                    let stages = [
+                        (Stage::Clip, clip.duration[reduced as usize]),
+                        (
+                            Stage::Hold,
+                            if state == State::Petted {
+                                timing.pet_sway
+                            } else {
+                                0
+                            },
+                        ),
+                        (Stage::Exit, clip.exit[reduced as usize]),
+                    ];
                     let swap = if state == State::Turn {
                         clip.markers[0].0[reduced as usize]
                     } else {
                         u64::MAX
                     };
+                    for (stage, dur) in stages {
+                        if dur == 0 && stage != Stage::Clip {
+                            continue;
+                        }
+                        for i in 0..=(dur * 30).div_ceil(1000) {
+                            let ms = (i as f64 * (1000.0 / 30.0)).min(dur as f64);
+                            let mut f = make_frame(
+                                state,
+                                if ms >= swap as f64 {
+                                    facing.reverse()
+                                } else {
+                                    facing
+                                },
+                                reduced,
+                                ms,
+                                (ms / dur.max(1) as f64) * 24.0,
+                            );
+                            f.stage = stage;
+                            let pose = art::sample(&f, 1.0).unwrap();
+                            assert!(pose.uses_unified_body(), "{state:?} {stage:?}");
+                            assert!(pose.uses_head_puppet(), "{state:?} {stage:?}");
+                            assert_eq!(
+                                collect(&pose),
+                                reference,
+                                "drawn puppet tile set changed at {state:?} {stage:?} {facing:?} reduced={reduced} ms={ms:.1}"
+                            );
+                        }
+                    }
+                }
+                for beat in [
+                    crate::cat::Beat::Blink,
+                    crate::cat::Beat::SlowBlink,
+                    crate::cat::Beat::EarTwitch,
+                    crate::cat::Beat::TailSwish,
+                    crate::cat::Beat::HeadGlance,
+                    crate::cat::Beat::SitSigh,
+                ] {
+                    let dur = timing.beats[beat as usize].duration[reduced as usize];
+                    if dur == 0 {
+                        continue;
+                    }
                     for i in 0..=(dur * 30).div_ceil(1000) {
                         let ms = (i as f64 * (1000.0 / 30.0)).min(dur as f64);
-                        let f = make_frame(
-                            state,
-                            if ms >= swap as f64 {
-                                facing.reverse()
-                            } else {
-                                facing
-                            },
-                            reduced,
-                            ms,
-                            (ms / dur.max(1) as f64) * 24.0,
-                        );
+                        let mut f = make_frame(State::Sit, facing, reduced, 0.0, 0.0);
+                        f.stage = Stage::Hold;
+                        f.beat = Some((beat, ms));
                         let pose = art::sample(&f, 1.0).unwrap();
-                        assert!(pose.uses_unified_body(), "{state:?}");
-                        assert!(pose.uses_head_puppet(), "{state:?}");
+                        assert!(pose.uses_head_puppet(), "{beat:?}");
                         assert_eq!(
                             collect(&pose),
                             reference,
-                            "drawn puppet tile set changed at {state:?} {facing:?} reduced={reduced} ms={ms:.1}"
+                            "tile set changed at {beat:?} {ms}"
                         );
                     }
                 }

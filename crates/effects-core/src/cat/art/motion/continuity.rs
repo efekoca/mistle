@@ -40,25 +40,26 @@ const FACE_EXPRESSIONS: &[&[&str]] = &[
 ];
 
 // Clips whose parts keep fixed tiles throughout playback and across allowed
-// joins between them (apart from same-view facial expression swaps). Land and
-// Startled have no internal body cuts either, but their cross-posture
+// joins between them with zero tile swaps (including zero face expression swaps).
+// Land and Startled have no internal body cuts either, but their cross-posture
 // interruption joins still swap tiles at the entry blend.
 const STABLE: &[State] = &[
     Stand, Start, Walk, Stop, Stretch, Sit, Yawn, Shake, Petted, Sleep, Dangle, Turn, StandToSit,
     SitToStand,
 ];
 
-// Clips guarded by the motion-compensated residual gate (standing posture).
-const CONTINUOUS: &[State] = &[Walk, Turn, StandToSit, SitToStand];
+// Clips guarded by the motion-compensated residual gate.
+const CONTINUOUS: &[State] = &[Walk, Turn, StandToSit, SitToStand, Yawn, Petted];
 
 const BLOCK: usize = 8;
 // ±8 px at render()'s 0.25 pt/px grid equals ±2 pt, matching the reference tool.
 const SEARCH_RADIUS: i32 = 8;
 // Calibrated at 0.25 pt/px (512x512, ±2 pt search):
-// - Walk worst 30 Hz frame across facings & modes is 2.14%; StandToSit is 2.29%;
-//   SitToStand is 2.54%. Threshold 2.75% rejects legacy tile-swapping sit/rise cuts.
+// - Walk worst 30 Hz frame across facings & modes is 2.13%; StandToSit is 2.05%;
+//   SitToStand is 2.44%; Yawn is 1.84%; Petted (Clip/Hold/Exit) is 2.75%.
+//   Threshold 2.75% matches Walk tightness and rejects legacy tile-swapping cuts.
 // - Standing 180-deg Turn in 1.2 s rotates every part 180 deg in place (worst frame
-//   3.86%, avg 2.54%). Threshold 4.10% rejects legacy tile-swapping turns (~7.5-8.0%)
+//   3.98%, avg 2.56%). Threshold 4.20% rejects legacy tile-swapping turns (~7.5-8.0%)
 //   with ~2x margin.
 fn max_residual(state: State) -> f32 {
     match state {
@@ -93,33 +94,6 @@ fn tile_diffs(a: &Pose, b: &Pose, names: &[&'static str]) -> Vec<TileDiff> {
         b.visit_drawn_tiles(|layer, tile| {
             lb.insert(layer, names[tile]);
         });
-        // If both poses use the unified body with identical body layers and only toggled
-        // between puppet head and a non-blink expression fallback (e.g. Yawn/Happy),
-        // report the single face expression diff so `is_face_expression` validates it.
-        if a.uses_unified_body()
-            && b.uses_unified_body()
-            && a.uses_head_puppet() != b.uses_head_puppet()
-        {
-            let body_same = la
-                .iter()
-                .filter(|(k, _)| k.starts_with("puppet:") || **k == "snow")
-                .eq(lb
-                    .iter()
-                    .filter(|(k, _)| k.starts_with("puppet:") || **k == "snow"));
-            if body_same {
-                let fa = a.part("face").map(|p| names[p.tile]);
-                let fb = b.part("face").map(|p| names[p.tile]);
-                return if fa != fb {
-                    vec![TileDiff {
-                        part: "face",
-                        old: fa,
-                        new: fb,
-                    }]
-                } else {
-                    Vec::new()
-                };
-            }
-        }
         let mut keys: BTreeSet<&'static str> = BTreeSet::new();
         keys.extend(la.keys().copied());
         keys.extend(lb.keys().copied());
@@ -398,35 +372,22 @@ fn residual(a: &[[u8; 4]], b: &[[u8; 4]], side: usize, shifts: &[(i32, i32)]) ->
 #[test]
 fn stable_clips_keep_fixed_tiles() {
     let names = tile_names();
-    for group in FACE_EXPRESSIONS {
-        for &tile in *group {
-            assert!(names.contains(&tile), "unknown face exception tile {tile}");
-        }
-    }
-    // Sanity-check the exception boundary: same-view blink is exempt, view cut is not.
-    assert!(is_face_expression(TileDiff {
-        part: "face",
-        old: Some("cat-profile-face-open"),
-        new: Some("cat-profile-face-blink"),
-    }));
-    assert!(!is_face_expression(TileDiff {
-        part: "face",
-        old: Some("cat-profile-face-open"),
-        new: Some("cat-face-open"),
-    }));
-
     let t = CatTiming::default();
     let mut report = Report::default();
     let check_diffs = |report: &mut Report, a: &Pose, b: &Pose| {
+        if a.uses_unified_body() {
+            assert!(a.uses_head_puppet(), "{} dropped puppet head", report.label);
+        }
+        if b.uses_unified_body() {
+            assert!(b.uses_head_puppet(), "{} dropped puppet head", report.label);
+        }
         for diff in tile_diffs(a, b, &names) {
-            if !is_face_expression(diff) {
-                report.check(
-                    diff.part,
-                    &format!("{}->{}", format_tile(diff.old), format_tile(diff.new)),
-                    1.,
-                    0.,
-                );
-            }
+            report.check(
+                diff.part,
+                &format!("{}->{}", format_tile(diff.old), format_tile(diff.new)),
+                1.,
+                0.,
+            );
         }
     };
 
@@ -498,22 +459,33 @@ fn continuous_clips_stay_within_motion_residual() {
             let motion = if reduced { "reduced" } else { "normal" };
             for &state in CONTINUOUS {
                 let clip = *t.clip(state);
-                let duration = clip.duration[reduced as usize];
-                let images: Vec<_> = (0..=(duration * 30).div_ceil(1000))
-                    .map(|i| {
-                        let ms = (i as f64 * STEP).min(duration as f64);
-                        let f = frame(clip, facing, reduced, false, Stage::Clip, ms);
-                        quantize(&render(&sample(&f, 1.).unwrap()))
-                    })
-                    .collect();
-                let side = images[0].len().isqrt();
-                assert_eq!(side * side, images[0].len());
                 let limit = max_residual(state);
-                report.label = format!("{facing:?} {motion} {state:?} continuity");
-                for (i, pair) in images.windows(2).enumerate() {
-                    report.frame = i + 1;
-                    let value = residual(&pair[0], &pair[1], side, &shifts);
-                    report.check("residual", "30Hz", value, limit);
+                let mut prev_stage_last: Option<Vec<[u8; 4]>> = None;
+                for (stage, duration) in stages_for(&t, clip, reduced) {
+                    if duration == 0 && stage != Stage::Clip {
+                        continue;
+                    }
+                    let images: Vec<_> = (0..=(duration * 30).div_ceil(1000))
+                        .map(|i| {
+                            let ms = (i as f64 * STEP).min(duration as f64);
+                            let f = frame(clip, facing, reduced, false, stage, ms);
+                            quantize(&render(&sample(&f, 1.).unwrap()))
+                        })
+                        .collect();
+                    let side = images[0].len().isqrt();
+                    assert_eq!(side * side, images[0].len());
+                    report.label = format!("{facing:?} {motion} {state:?} {stage:?} continuity");
+                    if let Some(prev) = &prev_stage_last {
+                        report.frame = 0;
+                        let value = residual(prev, &images[0], side, &shifts);
+                        report.check("residual", "30Hz", value, limit);
+                    }
+                    for (i, pair) in images.windows(2).enumerate() {
+                        report.frame = i + 1;
+                        let value = residual(&pair[0], &pair[1], side, &shifts);
+                        report.check("residual", "30Hz", value, limit);
+                    }
+                    prev_stage_last = images.into_iter().last();
                 }
             }
         }

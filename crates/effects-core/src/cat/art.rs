@@ -4,7 +4,10 @@ use super::{Beat, BeatTiming, Clip, Cue, Facing, Frame, Marker, Ms, Stage, State
 use crate::rig::clip::{Change, Ease, Key, Local};
 use crate::rig::{Channels, Joint, Part, Rig, lerp};
 
+mod expressions;
 pub mod puppet;
+
+pub use expressions::Expressions;
 
 include!(concat!(env!("OUT_DIR"), "/cat.rs"));
 
@@ -61,8 +64,7 @@ pub struct Pose {
     yaw: f32,
     head_yaw: f32,
     sit: f32,
-    blink: f32,
-    use_head_puppet: bool,
+    expr: Expressions,
     puppet: Option<puppet::body::PuppetBody>,
 }
 
@@ -115,24 +117,7 @@ impl Pose {
         part.origin = [u + c * x - s * y, v + s * x + c * y];
         part.tile = tile;
         self.face_crop_delta = [x, y];
-        match FACES[face] {
-            "open" => {
-                self.blink = 0.0;
-                self.use_head_puppet = true;
-            }
-            "half-closed" => {
-                self.blink = 0.5;
-                self.use_head_puppet = true;
-            }
-            "blink" => {
-                self.blink = 1.0;
-                self.use_head_puppet = true;
-            }
-            _ => {
-                self.blink = 0.0;
-                self.use_head_puppet = false;
-            }
-        }
+        self.expr = Expressions::from_face_name(FACES[face], false);
         true
     }
 
@@ -229,8 +214,7 @@ impl Art {
             yaw: default_yaw,
             head_yaw: default_yaw,
             sit: 0.0,
-            blink: 0.0,
-            use_head_puppet: true,
+            expr: Expressions::NEUTRAL,
             puppet: None,
         };
         result.expression(pose.face);
@@ -390,104 +374,74 @@ impl Art {
         None
     }
 
-    fn pose(&'static self, frame: &Frame<'_>, local: Local<PARTS>, snow: f32) -> Pose {
+    fn pose(
+        &'static self,
+        frame: &Frame<'_>,
+        local: Local<PARTS>,
+        expr: Expressions,
+        snow: f32,
+    ) -> Pose {
         let mut pose = self.solve(frame.facing, local, frame.reduced, snow);
         if frame.state == State::Hug && !frame.reduced && frame.local_ms < (RELEASE as f64) {
             pose.grip = self.grip(frame.local_ms as f32, pose.body.rig.anchor);
             pose.attached = true;
         }
-        if let Some((beat, time)) = frame.beat {
-            if let Some(b) = smooth_beat_blink(beat, time as f32, frame.reduced) {
-                pose.blink = b;
-                pose.use_head_puppet = true;
-            }
-        }
         let snow_back = pose.part("snow-back").map_or(snow, |p| p.opacity);
-        if frame.state == State::Turn && !frame.seated_turn {
-            return puppet::body::solve_standing_turn(self, frame, pose, snow_back);
-        }
-        if frame.state == State::StandToSit {
+        let mut pose = if frame.state == State::Turn && !frame.seated_turn {
+            puppet::body::solve_standing_turn(self, frame, pose, snow_back)
+        } else if frame.state == State::StandToSit {
             let dur = super::CatTiming::default().clip(State::StandToSit).duration
                 [frame.reduced as usize] as f32;
-            return puppet::body::solve_stand_to_sit(self, frame, pose, dur, snow_back);
-        }
-        if frame.state == State::SitToStand {
+            puppet::body::solve_stand_to_sit(self, frame, pose, dur, snow_back)
+        } else if frame.state == State::SitToStand {
             let dur = super::CatTiming::default().clip(State::SitToStand).duration
                 [frame.reduced as usize] as f32;
-            return puppet::body::solve_sit_to_stand(self, frame, pose, dur, snow_back);
-        }
-        if matches!(
-            frame.state,
-            State::Stand | State::Walk | State::Start | State::Stop | State::Stretch
-        ) {
-            pose.puppet = Some(puppet::body::PuppetBody::from_rig_pose(&pose));
-        } else if matches!(
-            frame.state,
-            State::Sit | State::Yawn | State::Shake | State::Petted
-        ) {
-            let s = frame.facing.sign() as f32;
-            pose.yaw = s * 45.0;
-            pose.head_yaw = s * 45.0;
-            pose.sit = 1.0;
-            pose.puppet = Some(puppet::body::PuppetBody::from_seated_pose(&pose));
-        }
+            puppet::body::solve_sit_to_stand(self, frame, pose, dur, snow_back)
+        } else {
+            if matches!(
+                frame.state,
+                State::Stand | State::Walk | State::Start | State::Stop | State::Stretch
+            ) {
+                pose.puppet = Some(puppet::body::PuppetBody::from_rig_pose(&pose));
+            } else if matches!(
+                frame.state,
+                State::Sit | State::Yawn | State::Shake | State::Petted
+            ) {
+                let s = frame.facing.sign() as f32;
+                pose.yaw = s * 45.0;
+                pose.head_yaw = s * 45.0;
+                pose.sit = 1.0;
+                pose.puppet = Some(puppet::body::PuppetBody::from_seated_pose(&pose));
+            }
+            pose
+        };
+        pose.expr = expr;
         pose
-    }
-}
-
-/// Smooth continuous blink weight (`0.0` open .. `1.0` closed) for `Beat::Blink` and
-/// `Beat::SlowBlink`, replacing discrete `*-face-blink` tile swaps on the puppet head.
-fn smooth_beat_blink(beat: Beat, ms: f32, reduced: bool) -> Option<f32> {
-    let smooth = |x: f32| {
-        let t = x.clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    match beat {
-        Beat::Blink => {
-            let dur = if reduced { 180.0 } else { 150.0 };
-            let t = ms / dur;
-            if t <= 0.0 || t >= 1.0 {
-                Some(0.0)
-            } else if t < 0.32 {
-                Some(smooth(t / 0.32))
-            } else if t < 0.58 {
-                Some(1.0)
-            } else {
-                Some(1.0 - smooth((t - 0.58) / 0.42))
-            }
-        }
-        Beat::SlowBlink => {
-            let dur = if reduced { 1400.0 } else { 1050.0 };
-            let t = ms / dur;
-            if t <= 0.0 || t >= 1.0 {
-                Some(0.0)
-            } else if t < 0.25 {
-                Some(0.5 * smooth(t / 0.25))
-            } else if t < 0.48 {
-                Some(0.5 + 0.5 * smooth((t - 0.25) / 0.23))
-            } else if t < 0.60 {
-                Some(1.0)
-            } else if t < 0.72 {
-                Some(1.0 - 0.5 * smooth((t - 0.60) / 0.12))
-            } else {
-                Some(0.5 * (1.0 - smooth((t - 0.72) / 0.28)))
-            }
-        }
-        _ => None,
     }
 }
 
 pub fn sample(frame: &Frame<'_>, snow: f32) -> Option<Pose> {
     let frame = playback(frame);
     let art = set(frame.facing);
-    Some(art.pose(&frame, art.local(&frame)?, snow))
+    let expr = expressions::frame_expressions(&frame);
+    Some(art.pose(&frame, art.local(&frame)?, expr, snow))
+}
+
+const EXPR_BLEND_MS: f32 = 120.0;
+
+#[derive(Clone, Copy)]
+struct ExprBlend {
+    from: Expressions,
+    duration: f32,
+    authored: bool,
 }
 
 /// Keeps a fixed source for the entire blend, independent of presentation rate.
 #[derive(Default)]
 pub struct Player {
-    previous: Option<(State, Stage, Facing, Local<PARTS>)>,
+    previous: Option<(State, Stage, Facing, Local<PARTS>, Expressions)>,
     source: Option<Local<PARTS>>,
+    expr_blend: Option<ExprBlend>,
 }
 
 impl Player {
@@ -500,22 +454,43 @@ impl Player {
             Some(local)
         };
         let mut local = sample_local(&frame)?;
-        if let Some((state, stage, facing, mut held)) = self.previous {
+        let mut expr = expressions::frame_expressions(&frame);
+        let mode = frame.reduced as usize;
+        let blend = art.animation(&frame).and_then(|clip| match frame.stage {
+            Stage::Clip => clip.enter_blend[mode],
+            Stage::Exit => clip.exit_blend[mode],
+            _ => None,
+        });
+        if let Some((state, stage, facing, mut held, prev_expr)) = self.previous {
             // The new world anchor already includes the completed recoil.
             if state == State::Startled && frame.state == State::Shake {
                 held.channels.root[0] = 0.;
             }
             if state != frame.state || stage != frame.stage || facing != frame.facing {
                 self.source = (facing == frame.facing).then_some(held);
+                let start_expr = expressions::frame_expressions(&Frame {
+                    local_ms: 0.,
+                    ..frame
+                });
+                self.expr_blend = if prev_expr.max_diff(start_expr) > 1e-4 {
+                    Some(match blend {
+                        Some((duration, _)) => ExprBlend {
+                            from: prev_expr,
+                            duration,
+                            authored: true,
+                        },
+                        None => ExprBlend {
+                            from: prev_expr,
+                            duration: EXPR_BLEND_MS,
+                            authored: false,
+                        },
+                    })
+                } else {
+                    None
+                };
             }
         }
         if let Some(mut held) = self.source {
-            let mode = frame.reduced as usize;
-            let blend = art.animation(&frame).and_then(|clip| match frame.stage {
-                Stage::Clip => clip.enter_blend[mode],
-                Stage::Exit => clip.exit_blend[mode],
-                _ => None,
-            });
             if let Some((duration, ease)) =
                 blend.filter(|(duration, _)| (frame.local_ms as f32) < *duration)
             {
@@ -549,8 +524,25 @@ impl Player {
                 self.source = None;
             }
         }
-        self.previous = Some((frame.state, frame.stage, frame.facing, local));
-        Some(art.pose(&frame, local, 1.))
+        if let Some(eb) = self.expr_blend {
+            let ms = frame.local_ms as f32;
+            if ms < eb.duration {
+                let s = expressions::smootherstep(ms / eb.duration);
+                let target = if eb.authored {
+                    expressions::frame_expressions(&Frame {
+                        local_ms: f64::from(eb.duration),
+                        ..frame
+                    })
+                } else {
+                    expr
+                };
+                expr = eb.from.lerp(target, s);
+            } else {
+                self.expr_blend = None;
+            }
+        }
+        self.previous = Some((frame.state, frame.stage, frame.facing, local, expr));
+        Some(art.pose(&frame, local, expr, 1.))
     }
 }
 
