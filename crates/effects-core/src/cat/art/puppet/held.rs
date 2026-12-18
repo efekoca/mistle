@@ -7,7 +7,7 @@ use super::body::{
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
     HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add,
     canonical_sit_body, cruise, cruise_e, head_puppet_pivot_from_pose, lerp, lerp2, part_angle,
-    ramp, rot, smootherstep, sub,
+    ramp, rot, seated_tail_foreshorten, smootherstep, sub,
 };
 use crate::cat::Frame;
 use crate::cat::art::{PARTS, Pose};
@@ -394,7 +394,7 @@ pub(in crate::cat::art) fn solve_carried(
     let droop_u = if dir > 0.0 {
         tail_u
     } else {
-        cruise_e(ramp(s, 0.35, 0.95), 0.14)
+        cruise_e(ramp(s, 0.36, 1.00), 0.14)
     };
     let a1 = lerp(start.world_angle[TAIL_1], end.world_angle[TAIL_1], droop_u);
     let a2 = lerp(start.world_angle[TAIL_2], end.world_angle[TAIL_2], droop_u);
@@ -414,21 +414,32 @@ pub(in crate::cat::art) fn solve_carried(
         body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], rot(d23, a2));
         body.world_angle[TAIL_3] = a3;
     } else {
-        // Mirror `emit_layer` yaw-gated sit/carry tracks so both sides meet continuously at yaw=0.
+        // Mirror `emit_layer` yaw-foreshortened sit/carry tracks so both sides meet smoothly at yaw=0.
         let abs_yaw = tail_yaw.abs();
         let sign = if tail_yaw >= 0.0 { 1.0 } else { -1.0 };
-        let (yaw_sx, yaw_sy, yaw_r1_deg) = if abs_yaw <= 22.0 {
-            let u = abs_yaw / 22.0;
-            (lerp(0.0, 0.24, u), lerp(0.80, 0.85, u), lerp(0.0, 10.0, u))
-        } else {
-            let u = ((abs_yaw - 22.0) / 23.0).clamp(0.0, 1.0);
-            (lerp(0.24, 0.50, u), lerp(0.85, 0.90, u), lerp(10.0, 8.0, u))
-        };
-        let sit_gate = (abs_yaw / 30.0).clamp(0.0, 1.0) * sit_u;
         let carry_gate = if tail_yaw >= 0.0 {
             (abs_yaw / 45.0).clamp(0.0, 1.0) * carry_u
         } else {
             0.0
+        };
+        let pose_w = (sit_u + carry_gate).clamp(0.0, 1.0);
+        let scale_x = seated_tail_foreshorten(abs_yaw, pose_w);
+        let eval_abs = if abs_yaw < 45.0 && pose_w > 0.0 {
+            lerp(abs_yaw, 45.0, pose_w)
+        } else {
+            abs_yaw
+        };
+        let (yaw_sx, yaw_sy, yaw_r1_deg) = if eval_abs <= 22.0 {
+            let u = eval_abs / 22.0;
+            (lerp(0.0, 0.24, u), lerp(0.80, 0.85, u), lerp(0.0, 10.0, u))
+        } else {
+            let u = ((eval_abs - 22.0) / 23.0).clamp(0.0, 1.0);
+            (lerp(0.24, 0.50, u), lerp(0.85, 0.90, u), lerp(10.0, 8.0, u))
+        };
+        let sit_gate = if abs_yaw < 45.0 && sit_u > 0.0 {
+            sit_u
+        } else {
+            (abs_yaw / 30.0).clamp(0.0, 1.0) * sit_u
         };
         let d12_stand = rot(
             [-8.5 * sign * yaw_sx, -5.0 * yaw_sy],
@@ -451,11 +462,13 @@ pub(in crate::cat::art) fn solve_carried(
                 + (-9.0 - d23_stand[1]) * sit_gate
                 + (lift_local_d23[1] - d23_stand[1]) * carry_gate,
         ];
+        let r12 = rot(d12, a1);
+        let r23 = rot(d23, a2);
         body.world_pivot[TAIL_1] = tail_base;
         body.world_angle[TAIL_1] = a1;
-        body.world_pivot[TAIL_2] = add(tail_base, rot(d12, a1));
+        body.world_pivot[TAIL_2] = add(tail_base, [r12[0] * scale_x, r12[1]]);
         body.world_angle[TAIL_2] = a2;
-        body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], rot(d23, a2));
+        body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], [r23[0] * scale_x, r23[1]]);
         body.world_angle[TAIL_3] = a3;
     }
 

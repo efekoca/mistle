@@ -1482,4 +1482,5 @@ fn contact_speed_and_every_allowed_join_at_30_hz() {
 }
 
 mod continuity;
+mod layering;
 mod silhouette;

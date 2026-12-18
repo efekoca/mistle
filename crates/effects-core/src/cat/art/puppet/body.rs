@@ -682,6 +682,88 @@ const BODY_LAYERS_AFTER_HEAD: &[BodyLayer] = &[
 
 pub const UNIFIED_BODY_LAYER_COUNT: usize =
     BODY_LAYERS_BEFORE_HEAD.len() + BODY_LAYERS_AFTER_HEAD.len();
+pub(crate) const BEFORE_HEAD_LAYER_COUNT: usize = BODY_LAYERS_BEFORE_HEAD.len();
+
+/// Camera-toward paint depth of a pre-head body layer for the current `PuppetBody`
+/// state (smaller = farther / painted first; larger = nearer / painted on top).
+///
+/// Ties preserve each layer's canonical index in `BODY_LAYERS_BEFORE_HEAD` via stable
+/// insertion sort, keeping every rest pose pixel-identical while keeping hind parts
+/// behind the forebody when turning through or near front view (`yaw = 0`).
+#[inline]
+fn body_layer_depth(layer: &BodyLayer, state: &PuppetBody) -> f32 {
+    if layer.is_hug_layer() {
+        return match layer.joint {
+            NECK | COLLAR => 40.0,
+            _ => 1.5,
+        };
+    }
+    match layer.joint {
+        TAIL_1 | TAIL_2 | TAIL_3 => -100.0,
+        HIND_FAR_HIP | HIND_FAR_THIGH | HIND_FAR_SHIN | HIND_FAR_PAW => -50.0,
+        HIPS => -30.0,
+        FORE_FAR_SHOULDER | FORE_FAR_UPPER | FORE_FAR_FORE | FORE_FAR_PAW => 0.0,
+        FORE_NEAR_SHOULDER => 0.25,
+        CHEST => {
+            if layer.side == RestSide::Bib {
+                1.0
+            } else {
+                0.5
+            }
+        }
+        HIND_NEAR_HIP | HIND_NEAR_THIGH | HAUNCH | HIND_NEAR_SHIN | HIND_NEAR_PAW => {
+            // Compact postures (`Sit`, `Crouch`, `Bat`, `Startled`, `Petted`, `Shake`, `Hug`)
+            // sit upright at ±45 deg, airborne `Dangle`/`Carried` rest at +30 deg, and extended
+            // standing/lying postures span ±90 deg. Crossing the forebody plane at `cross_deg`
+            // puts hind legs & haunch strictly behind `fore-far`, `chest`, and `bib` near front
+            // view during transitions while keeping every rest pose (`!state.is_transition` or
+            // `|hips_yaw| >= cross_deg`) in exact canonical order `[0..48]` with zero pixel drift.
+            let compact = (state.sit + state.crouch.abs() + state.bat.abs() + state.hug.abs())
+                .clamp(0.0, 1.0);
+            let cross_deg = lerp(lerp(87.0, 41.0, compact), 28.0, state.carry.clamp(0.0, 1.0));
+            let eff_yaw = match layer.side {
+                RestSide::Right => state.hips_yaw,
+                RestSide::Left => -state.hips_yaw,
+                _ => state.hips_yaw.abs(),
+            };
+            if !state.is_transition || eff_yaw.abs() >= cross_deg {
+                if layer.joint == HIND_NEAR_HIP {
+                    0.125
+                } else {
+                    2.0 + (eff_yaw.abs() - cross_deg).clamp(0.0, 15.0)
+                }
+            } else if eff_yaw < 0.0 {
+                // Opposite-side flank turned away from the camera sits behind the forebody
+                // and near hind leg, while staying in front of `hips`/`tuck-back` (`-30.0`)
+                // so fast yaw reversals out of curled states never pop against the back.
+                -25.0
+            } else {
+                (eff_yaw - cross_deg).clamp(-20.0, -0.5)
+            }
+        }
+        FORE_NEAR_UPPER | FORE_NEAR_FORE | FORE_NEAR_PAW => 20.0,
+        NECK | COLLAR | BELL => 40.0,
+        _ => 0.0,
+    }
+}
+
+/// Horizontal foreshortening scale for seated/carried `tail-1/2/3` as `|tail_yaw|` sweeps
+/// below the `45 deg` reference angle where the `"sit"` and `"carry"` tracks were authored.
+/// Returns `1.0` whenever `abs_yaw >= 45.0` or `pose_w <= 0.0`, keeping all rest poses exact.
+#[inline]
+pub(super) fn seated_tail_foreshorten(abs_yaw: f32, pose_w: f32) -> f32 {
+    if abs_yaw >= 45.0 || pose_w <= 0.0 {
+        return 1.0;
+    }
+    let u = (abs_yaw / 45.0).clamp(0.0, 1.0);
+    let w = pose_w.clamp(0.0, 1.0);
+    let raw = lerp(u, 1.0, w);
+    if raw <= 1e-4 {
+        0.0
+    } else {
+        (lerp(u, smoothstep(u), 0.10 * w) / raw).clamp(0.0, 1.0)
+    }
+}
 
 fn find_mesh(id: &str) -> &'static Mesh {
     BOUND_MESHES
@@ -917,6 +999,35 @@ impl PuppetBody {
         visit("snow", head_snow_tile());
     }
 
+    /// Computes the back-to-front paint order of `BODY_LAYERS_BEFORE_HEAD` without
+    /// allocating, using stable insertion sort over `body_layer_depth`.
+    #[inline]
+    pub(crate) fn before_head_order(&self) -> [usize; BEFORE_HEAD_LAYER_COUNT] {
+        let mut order: [usize; BEFORE_HEAD_LAYER_COUNT] = std::array::from_fn(|i| i);
+        let depths: [f32; BEFORE_HEAD_LAYER_COUNT] =
+            std::array::from_fn(|i| body_layer_depth(&BODY_LAYERS_BEFORE_HEAD[i], self));
+        for i in 1..BEFORE_HEAD_LAYER_COUNT {
+            let idx = order[i];
+            let d = depths[idx];
+            let mut j = i;
+            while j > 0 && depths[order[j - 1]] > d {
+                order[j] = order[j - 1];
+                j -= 1;
+            }
+            order[j] = idx;
+        }
+        order
+    }
+
+    /// Returns the camera-toward depth of a pre-head body layer by mesh ID (test helper).
+    #[cfg(test)]
+    pub(crate) fn layer_depth_by_name(&self, mesh_id: &str) -> Option<f32> {
+        BODY_LAYERS_BEFORE_HEAD
+            .iter()
+            .find(|l| l.mesh_id == mesh_id)
+            .map(|l| body_layer_depth(l, self))
+    }
+
     /// Deforms the unified body puppet + head group into `out` without allocating.
     pub(crate) fn deform(
         &self,
@@ -924,6 +1035,35 @@ impl PuppetBody {
         swing: Option<([f32; 2], f32)>,
         tiles: &[[f32; 4]],
         out: &mut MeshBuffer,
+    ) -> Option<usize> {
+        self.deform_inner(pose, swing, tiles, out, None, |_, _, _| {})
+    }
+
+    /// Test-only helper that renders using an explicit pre-head paint order (for pop/baseline tests).
+    #[cfg(test)]
+    pub(crate) fn deform_with_order(
+        &self,
+        pose: &Pose,
+        swing: Option<([f32; 2], f32)>,
+        tiles: &[[f32; 4]],
+        order: &[usize; BEFORE_HEAD_LAYER_COUNT],
+        out: &mut MeshBuffer,
+        spans: &mut Vec<(&'static str, usize, usize)>,
+    ) -> Option<usize> {
+        spans.clear();
+        self.deform_inner(pose, swing, tiles, out, Some(order), |name, start, end| {
+            spans.push((name, start, end));
+        })
+    }
+
+    fn deform_inner(
+        &self,
+        pose: &Pose,
+        swing: Option<([f32; 2], f32)>,
+        tiles: &[[f32; 4]],
+        out: &mut MeshBuffer,
+        order_override: Option<&[usize; BEFORE_HEAD_LAYER_COUNT]>,
+        mut on_layer: impl FnMut(&'static str, usize, usize),
     ) -> Option<usize> {
         out.clear();
         let rig_r = right_rig();
@@ -1130,6 +1270,8 @@ impl PuppetBody {
                 let g = (signed_yaw / 30.0).clamp(0.0, 1.0);
                 CURL_TAIL_WRAP_START + active * g
             };
+            let mut eval_yaw = yaw;
+            let mut tail_scale_x = 1.0f32;
             let (sit, front, carry, crouch, bat, hug, curl) = if layer.is_hug_layer() {
                 let h = match layer.side {
                     RestSide::Right => hug_region.max(0.0),
@@ -1281,9 +1423,40 @@ impl PuppetBody {
                 } else {
                     curl_eff
                 };
+                let is_flank_tail = layer.yaw_region == YawRegion::Tail
+                    && matches!(layer.side, RestSide::Right | RestSide::Left);
+                if is_flank_tail {
+                    let signed_yaw = if layer.side == RestSide::Right {
+                        yaw
+                    } else {
+                        -yaw
+                    };
+                    let carry_gate = if layer.side == RestSide::Right && signed_yaw > 0.0 {
+                        state.carry * (signed_yaw / 45.0).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let pose_w = (sit_eff + carry_gate).clamp(0.0, 1.0);
+                    if signed_yaw > 0.0 && signed_yaw < 45.0 && pose_w > 0.0 {
+                        let sign = if layer.side == RestSide::Right {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        // Both `"sit"` and `"carry"` tail shape keys are authored at `±45 deg`;
+                        // evaluating them closer to `±45 deg` and foreshortening world X cleanly
+                        // prevents negative-width triangle inversion as the tail sweeps behind hips.
+                        eval_yaw = lerp(signed_yaw, 45.0, pose_w) * sign;
+                        tail_scale_x = seated_tail_foreshorten(signed_yaw, pose_w);
+                    }
+                }
                 let (sit, curl) = match layer.side {
                     RestSide::Right => (
-                        sit_eff * flank_sit_scale * (yaw / 30.0).clamp(0.0, 1.0),
+                        if is_flank_tail && yaw > 0.0 && yaw < 45.0 && sit_eff > 0.0 {
+                            sit_eff
+                        } else {
+                            sit_eff * flank_sit_scale * (yaw / 30.0).clamp(0.0, 1.0)
+                        },
                         if eff_curl > 0.0 {
                             eff_curl * (yaw / 45.0).clamp(0.0, 1.0)
                         } else {
@@ -1291,7 +1464,11 @@ impl PuppetBody {
                         },
                     ),
                     RestSide::Left => (
-                        sit_eff * flank_sit_scale * (-yaw / 30.0).clamp(0.0, 1.0),
+                        if is_flank_tail && -yaw > 0.0 && -yaw < 45.0 && sit_eff > 0.0 {
+                            sit_eff
+                        } else {
+                            sit_eff * flank_sit_scale * (-yaw / 30.0).clamp(0.0, 1.0)
+                        },
                         if eff_curl > 0.0 {
                             eff_curl * (-yaw / 45.0).clamp(0.0, 1.0)
                         } else {
@@ -1391,7 +1568,7 @@ impl PuppetBody {
                 [u, v],
                 transforms,
                 Params {
-                    yaw,
+                    yaw: eval_yaw,
                     sit,
                     crouch,
                     bat,
@@ -1477,6 +1654,30 @@ impl PuppetBody {
                     vert.world[1] = center[1] + (vert.world[1] - center[1]) * hug_keep;
                 }
             }
+            // Smoothly foreshorten seated/carried tail segments along local X around their
+            // joint pivot as the tail sweeps behind the rump through `tail_yaw = 0`.
+            if tail_scale_x < 1.0 {
+                let wp = state.world_pivot[layer.joint];
+                let (center, axis_x) = match swing_rot {
+                    Some((pivot, (sa, ca))) => {
+                        let dx = wp[0] - pivot[0];
+                        let dy = wp[1] - pivot[1];
+                        (
+                            [pivot[0] + ca * dx - sa * dy, pivot[1] + sa * dx + ca * dy],
+                            [ca, sa],
+                        )
+                    }
+                    None => (wp, [1.0, 0.0]),
+                };
+                let shrink = 1.0 - tail_scale_x;
+                for vert in &mut out.vertices[start..] {
+                    let rx = vert.world[0] - center[0];
+                    let ry = vert.world[1] - center[1];
+                    let proj = rx * axis_x[0] + ry * axis_x[1];
+                    vert.world[0] -= proj * shrink * axis_x[0];
+                    vert.world[1] -= proj * shrink * axis_x[1];
+                }
+            }
             // Narrow lying back layers horizontally only if an interrupted blend ever crosses yaw=0,
             // and trim Left Loaf bib width to match `cat-left-tuck-bib` (19 pt vs 22 pt Right).
             if curl_eff > 0.0 {
@@ -1540,8 +1741,23 @@ impl PuppetBody {
         let want_ball = pose.ball().is_some();
         let mut split_index = None;
         let (before, after) = layer_meshes();
-        for (layer, mesh) in BODY_LAYERS_BEFORE_HEAD.iter().zip(before) {
+        let default_order;
+        let before_order = match order_override {
+            Some(o) => o,
+            None => {
+                default_order = state.before_head_order();
+                &default_order
+            }
+        };
+        for &li in before_order {
+            let layer = &BODY_LAYERS_BEFORE_HEAD[li];
+            let mesh = before[li];
+            let i0 = out.indices.len();
             emit_layer(layer, mesh, out);
+            let i1 = out.indices.len();
+            if i1 > i0 {
+                on_layer(layer.mesh_id, i0, i1);
+            }
         }
 
         // Render the 24 ordered layers from `cat-puppet-head.json` around the head puppet pivot.
@@ -1570,6 +1786,7 @@ impl PuppetBody {
             } else {
                 [0.0; 2]
             };
+            let head_i0 = out.indices.len();
             for layer in HEAD_PUPPET_LAYERS {
                 let is_eye_interior = layer.name.starts_with("eye-");
                 let params = if is_eye_interior || layer.name.starts_with("lid-") {
@@ -1608,13 +1825,22 @@ impl PuppetBody {
                     }
                 }
             }
+            let head_i1 = out.indices.len();
+            if head_i1 > head_i0 {
+                on_layer("head-group", head_i0, head_i1);
+            }
         }
 
         for (layer, mesh) in BODY_LAYERS_AFTER_HEAD.iter().zip(after) {
             if want_ball && layer.mesh_id == "puppet:hug-fore-far-paw" {
                 split_index = Some(out.indices.len());
             }
+            let i0 = out.indices.len();
             emit_layer(layer, mesh, out);
+            let i1 = out.indices.len();
+            if i1 > i0 {
+                on_layer(layer.mesh_id, i0, i1);
+            }
         }
         let snow_opacity = pose.part("snow").map_or(0.0, |p| p.opacity);
         if snow_opacity > 0.0 {
@@ -1962,23 +2188,33 @@ pub(super) fn write_tail_fk(
 ) {
     let abs_yaw = tail_yaw.abs();
     let sign = if tail_yaw >= 0.0 { 1.0 } else { -1.0 };
+    let scale_x = seated_tail_foreshorten(abs_yaw, sit);
+    let eval_abs = if abs_yaw < 45.0 && sit > 0.0 {
+        lerp(abs_yaw, 45.0, sit)
+    } else {
+        abs_yaw
+    };
     // Match `puppet:tail-*-r/l` linear yaw keys:
     // (0: 0.0, 0.80, 0deg), (22: 0.24, 0.85, 10deg), (45: 0.50, 0.90, 8deg),
     // (68: 0.76, 0.95, 4deg), (90: 1.0, 1.0, 0deg).
-    let (yaw_sx, yaw_sy, yaw_r1_deg) = if abs_yaw <= 22.0 {
-        let u = abs_yaw / 22.0;
+    let (yaw_sx, yaw_sy, yaw_r1_deg) = if eval_abs <= 22.0 {
+        let u = eval_abs / 22.0;
         (lerp(0.0, 0.24, u), lerp(0.80, 0.85, u), lerp(0.0, 10.0, u))
-    } else if abs_yaw <= 45.0 {
-        let u = (abs_yaw - 22.0) / 23.0;
+    } else if eval_abs <= 45.0 {
+        let u = (eval_abs - 22.0) / 23.0;
         (lerp(0.24, 0.50, u), lerp(0.85, 0.90, u), lerp(10.0, 8.0, u))
-    } else if abs_yaw <= 68.0 {
-        let u = (abs_yaw - 45.0) / 23.0;
+    } else if eval_abs <= 68.0 {
+        let u = (eval_abs - 45.0) / 23.0;
         (lerp(0.50, 0.76, u), lerp(0.90, 0.95, u), lerp(8.0, 4.0, u))
     } else {
-        let u = ((abs_yaw - 68.0) / 22.0).clamp(0.0, 1.0);
+        let u = ((eval_abs - 68.0) / 22.0).clamp(0.0, 1.0);
         (lerp(0.76, 1.0, u), lerp(0.95, 1.0, u), lerp(4.0, 0.0, u))
     };
-    let sit_gate = (abs_yaw / 30.0).clamp(0.0, 1.0) * sit;
+    let sit_gate = if abs_yaw < 45.0 && sit > 0.0 {
+        sit
+    } else {
+        (abs_yaw / 30.0).clamp(0.0, 1.0) * sit
+    };
 
     // Rest bone vectors from RIG_RIGHT: d12 = (-8.5, -5.0), d23 = (-2.0, -9.0).
     // At sit=1 (yaw=±45), interpolate directly to approved SEATED tail bone vectors:
@@ -1990,8 +2226,10 @@ pub(super) fn write_tail_fk(
     let d23_stand = [-2.0 * sign * yaw_sx, -9.0 * yaw_sy];
     let d12 = lerp2(d12_stand, [-15.0 * sign, -2.0], sit_gate);
     let d23 = lerp2(d23_stand, [-sign, -9.0], sit_gate);
-    let p2 = add(base, rot(d12, a1));
-    let p3 = add(p2, rot(d23, a2));
+    let r12 = rot(d12, a1);
+    let r23 = rot(d23, a2);
+    let p2 = add(base, [r12[0] * scale_x, r12[1]]);
+    let p3 = add(p2, [r23[0] * scale_x, r23[1]]);
 
     body.world_pivot[TAIL_1] = base;
     body.world_angle[TAIL_1] = a1;

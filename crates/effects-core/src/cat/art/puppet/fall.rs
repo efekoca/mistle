@@ -11,7 +11,8 @@ use super::body::{
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
     HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add, blend_body,
     canonical_stand_body, cruise, cruise_e, lerp, lerp_angle, lerp2, paw_sole_offset, ramp, rot,
-    smootherstep, smoothstep, sync_pose_parts_from_puppet, write_leg, write_tail_fk,
+    seated_tail_foreshorten, smootherstep, smoothstep, sync_pose_parts_from_puppet, write_leg,
+    write_tail_fk,
 };
 use super::held::{
     LIFT_TAIL_D12, LIFT_TAIL_D23, LIFT_TAIL_UNROT_DEG, rotate_joints, with_swing_lag,
@@ -298,25 +299,36 @@ fn write_righting_tail(
 ) {
     let abs_yaw = tail_yaw.abs();
     let sign = if tail_yaw >= 0.0 { 1.0 } else { -1.0 };
-    let (yaw_sx, yaw_sy, yaw_r1_deg) = if abs_yaw <= 22.0 {
-        let u = abs_yaw / 22.0;
-        (lerp(0.0, 0.24, u), lerp(0.80, 0.85, u), lerp(0.0, 10.0, u))
-    } else if abs_yaw <= 45.0 {
-        let u = (abs_yaw - 22.0) / 23.0;
-        (lerp(0.24, 0.50, u), lerp(0.85, 0.90, u), lerp(10.0, 8.0, u))
-    } else if abs_yaw <= 68.0 {
-        let u = (abs_yaw - 45.0) / 23.0;
-        (lerp(0.50, 0.76, u), lerp(0.90, 0.95, u), lerp(8.0, 4.0, u))
-    } else {
-        let u = ((abs_yaw - 68.0) / 22.0).clamp(0.0, 1.0);
-        (lerp(0.76, 1.0, u), lerp(0.95, 1.0, u), lerp(4.0, 0.0, u))
-    };
-
-    let sit_gate = (abs_yaw / 30.0).clamp(0.0, 1.0) * sit;
     let carry_gate = if tail_yaw >= 0.0 {
         (abs_yaw / 45.0).clamp(0.0, 1.0) * carry
     } else {
         0.0
+    };
+    let pose_w = (sit + carry_gate).clamp(0.0, 1.0);
+    let scale_x = seated_tail_foreshorten(abs_yaw, pose_w);
+    let eval_abs = if abs_yaw < 45.0 && pose_w > 0.0 {
+        lerp(abs_yaw, 45.0, pose_w)
+    } else {
+        abs_yaw
+    };
+    let (yaw_sx, yaw_sy, yaw_r1_deg) = if eval_abs <= 22.0 {
+        let u = eval_abs / 22.0;
+        (lerp(0.0, 0.24, u), lerp(0.80, 0.85, u), lerp(0.0, 10.0, u))
+    } else if eval_abs <= 45.0 {
+        let u = (eval_abs - 22.0) / 23.0;
+        (lerp(0.24, 0.50, u), lerp(0.85, 0.90, u), lerp(10.0, 8.0, u))
+    } else if eval_abs <= 68.0 {
+        let u = (eval_abs - 45.0) / 23.0;
+        (lerp(0.50, 0.76, u), lerp(0.90, 0.95, u), lerp(8.0, 4.0, u))
+    } else {
+        let u = ((eval_abs - 68.0) / 22.0).clamp(0.0, 1.0);
+        (lerp(0.76, 1.0, u), lerp(0.95, 1.0, u), lerp(4.0, 0.0, u))
+    };
+
+    let sit_gate = if abs_yaw < 45.0 && sit > 0.0 {
+        sit
+    } else {
+        (abs_yaw / 30.0).clamp(0.0, 1.0) * sit
     };
 
     let lift_local_d12 = rot(LIFT_TAIL_D12, LIFT_TAIL_UNROT_DEG[0].to_radians());
@@ -342,12 +354,13 @@ fn write_righting_tail(
             + (-9.0 - d23_stand[1]) * sit_gate
             + (lift_local_d23[1] - d23_stand[1]) * carry_gate,
     ];
-
+    let r12 = rot(d12, a1);
+    let r23 = rot(d23, a2);
     body.world_pivot[TAIL_1] = base;
     body.world_angle[TAIL_1] = a1;
-    body.world_pivot[TAIL_2] = add(base, rot(d12, a1));
+    body.world_pivot[TAIL_2] = add(base, [r12[0] * scale_x, r12[1]]);
     body.world_angle[TAIL_2] = a2;
-    body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], rot(d23, a2));
+    body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], [r23[0] * scale_x, r23[1]]);
     body.world_angle[TAIL_3] = a3;
 }
 

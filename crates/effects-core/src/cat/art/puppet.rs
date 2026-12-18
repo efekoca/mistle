@@ -157,6 +157,34 @@ impl Pose {
         self.deform_with_tiles(swing, TEXTURE_TILES, out)
     }
 
+    #[cfg(test)]
+    pub(crate) fn deform_with_order(
+        &self,
+        swing: Option<([f32; 2], f32)>,
+        tiles: &[[f32; 4]],
+        order: &[usize; body::BEFORE_HEAD_LAYER_COUNT],
+        out: &mut MeshBuffer,
+        spans: &mut Vec<(&'static str, usize, usize)>,
+    ) -> Option<usize> {
+        if let Some(puppet) = &self.puppet {
+            return puppet.deform_with_order(self, swing, tiles, order, out, spans);
+        }
+        spans.clear();
+        self.deform_with_tiles(swing, tiles, out)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn before_head_order(&self) -> Option<[usize; body::BEFORE_HEAD_LAYER_COUNT]> {
+        self.puppet
+            .as_ref()
+            .map(body::PuppetBody::before_head_order)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn body_layer_depth(&self, mesh_id: &str) -> Option<f32> {
+        self.puppet.as_ref()?.layer_depth_by_name(mesh_id)
+    }
+
     /// Deforms all layers of this pose using the given tile origin table (`TEXTURE_TILES`
     /// for the repacked GPU atlas, or `TILES` for the source PNG atlas).
     pub fn deform_with_tiles(
@@ -400,6 +428,55 @@ mod tests {
             let per_frame_us = elapsed.as_secs_f64() * 1e6 / iters as f64;
             println!(
                 "lying deform [{label}]: {n_verts} verts, {n_tris} tris, {per_frame_us:.2} us/frame"
+            );
+        }
+    }
+
+    #[test]
+    fn mid_turn_deform_uses_zero_allocations_and_reports_timing() {
+        let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        for (label, seated, ms) in [
+            ("seated-turn@800", true, 800.0),
+            ("standing-turn@600", false, 600.0),
+        ] {
+            let f = Frame {
+                state: State::Turn,
+                stage: Stage::Clip,
+                local_ms: ms,
+                facing: Facing::Right,
+                seated_turn: seated,
+                travel: 0.0,
+                stride: 0.0,
+                root_scale: 1.0,
+                glance: 0.0,
+                x: 0.0,
+                on_dock: false,
+                reduced: false,
+                beat: None,
+                next_change_ms: None,
+                events: &[],
+            };
+            let pose = art::sample(&f, 1.0).unwrap();
+            pose.deform(None, &mut buf);
+            let cap_v = buf.vertices.capacity();
+            let cap_i = buf.indices.capacity();
+            let n_verts = buf.vertices.len();
+            let n_tris = buf.indices.len() / 3;
+            assert!(n_verts > 200 && n_verts <= CAT_MAX_VERTICES);
+            assert!(buf.indices.len() <= CAT_MAX_INDICES);
+
+            let iters = 1_000;
+            let start = Instant::now();
+            for _ in 0..iters {
+                pose.deform(None, &mut buf);
+                std::hint::black_box(buf.vertices.len());
+            }
+            let elapsed = start.elapsed();
+            assert_eq!(buf.vertices.capacity(), cap_v, "{label} vertex realloc");
+            assert_eq!(buf.indices.capacity(), cap_i, "{label} index realloc");
+            let per_frame_us = elapsed.as_secs_f64() * 1e6 / iters as f64;
+            println!(
+                "mid-turn deform ({label}): {n_verts} verts, {n_tris} tris, {per_frame_us:.2} us/frame"
             );
         }
     }
