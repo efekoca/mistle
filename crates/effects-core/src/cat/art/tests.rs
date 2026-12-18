@@ -11,6 +11,12 @@ mod walk;
 static ART: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../../../assets/art/cat-parts.json")).unwrap()
 });
+static PUPPET_HEAD: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../../../assets/art/cat-puppet-head.json"
+    ))
+    .unwrap()
+});
 const SVG: &str = include_str!("../../../../../assets/art/cat.svg");
 
 fn frame(state: State, facing: Facing, reduced: bool) -> Frame<'static> {
@@ -106,12 +112,12 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
         source(Facing::Left)["verification"]["stage2b"]["variant"],
         "A"
     );
-    assert_eq!(TILES.len(), 259);
-    assert_eq!(ATLAS_SIZE, [606, 1518]);
+    assert_eq!(TILES.len(), 276);
+    assert_eq!(ATLAS_SIZE, [606, 1587]);
     assert_eq!(atlas["scale"], 3);
     assert_eq!(atlas["tileCount"], TILES.len());
     assert_eq!(atlas["bytesPerCoat"], ATLAS_SIZE[0] * ATLAS_SIZE[1] * 4);
-    assert!(atlas["bytesPerCoat"].as_u64().unwrap() <= 3_700_000);
+    assert!(atlas["bytesPerCoat"].as_u64().unwrap() <= 3_850_000);
     let mut used = HashSet::new();
     for (facing, art) in SETS {
         let data = source(*facing);
@@ -182,6 +188,52 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
                         check_crop(id, tile, view);
                     }
                 }
+            }
+        }
+    }
+    let tile_order: Vec<&str> = names(&atlas["tileOrder"]).collect();
+    for mesh in PUPPET_HEAD["meshes"].as_array().unwrap() {
+        let tile_id = mesh["tile"].as_str().unwrap();
+        let tile_idx = tile_order
+            .iter()
+            .position(|&id| id == tile_id)
+            .unwrap_or_else(|| panic!("puppet tile missing from tileOrder: {tile_id}"));
+        used.insert(tile_idx);
+        symbol(tile_id, &mesh["viewBox"]);
+        let w = number(&mesh["viewBox"][2]);
+        let h = number(&mesh["viewBox"][3]);
+        assert_eq!(TILES[tile_idx][2..], [w, h]);
+        let verts = mesh["vertices"].as_array().unwrap();
+        let weights = mesh["weights"].as_array().unwrap();
+        assert_eq!(weights.len(), verts.len());
+        for (v, wlist) in verts.iter().zip(weights) {
+            let [vx, vy] = xy(v);
+            assert!(vx >= 0. && vx <= w && vy >= 0. && vy <= h, "{tile_id}");
+            let entries = wlist.as_array().unwrap();
+            assert!((1..=4).contains(&entries.len()));
+            let mut sum = 0.0f32;
+            for entry in entries {
+                let joint = entry[0].as_str().unwrap();
+                assert!(NAMES.contains(&joint), "unknown joint {joint}");
+                let weight = number(&entry[1]);
+                assert!(weight > 0.);
+                sum += weight;
+            }
+            assert!((sum - 1.0).abs() < 1e-4, "{tile_id} weight sum {sum}");
+        }
+        for tri in mesh["triangles"].as_array().unwrap() {
+            for i in 0..3 {
+                assert!((tri[i].as_u64().unwrap() as usize) < verts.len());
+            }
+        }
+        for track in mesh["shapeKeys"].as_array().unwrap() {
+            let keys = track["keys"].as_array().unwrap();
+            assert!(!keys.is_empty());
+            for pair in keys.windows(2) {
+                assert!(number(&pair[0]["at"]) < number(&pair[1]["at"]));
+            }
+            for key in keys {
+                assert_eq!(key["offsets"].as_array().unwrap().len(), verts.len());
             }
         }
     }

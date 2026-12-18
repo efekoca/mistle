@@ -114426,14 +114426,14 @@
     "gutterPt": 1,
     "sizePt": [
       202,
-      506
+      529
     ],
     "sizePx": [
       606,
-      1518
+      1587
     ],
-    "bytesPerCoat": 3679632,
-    "tileCount": 259,
+    "bytesPerCoat": 3846888,
+    "tileCount": 276,
     "tileOrder": [
       "cat-tail-1",
       "cat-tail-2",
@@ -114693,7 +114693,24 @@
       "turn-right-inward-head",
       "turn-right-inward-collar",
       "turn-left-inward-head",
-      "turn-left-inward-collar"
+      "turn-left-inward-collar",
+      "cat-puppet-skull",
+      "cat-puppet-muzzle",
+      "cat-puppet-forehead-stripes",
+      "cat-puppet-cheek-stripes-left",
+      "cat-puppet-cheek-stripes-right",
+      "cat-puppet-cheek",
+      "cat-puppet-ear-left-outer",
+      "cat-puppet-ear-left-inner",
+      "cat-puppet-ear-right-outer",
+      "cat-puppet-ear-right-inner",
+      "cat-puppet-eye",
+      "cat-puppet-eye-lens-right",
+      "cat-puppet-eye-lens-left",
+      "cat-puppet-eye-glint",
+      "cat-puppet-lid",
+      "cat-puppet-mouth",
+      "cat-puppet-nose"
     ],
     "boxes": {
       "cat-tail-1": [
@@ -116249,6 +116266,108 @@
         498,
         21,
         6
+      ],
+      "cat-puppet-skull": [
+        1,
+        507,
+        31,
+        21
+      ],
+      "cat-puppet-muzzle": [
+        68,
+        507,
+        25,
+        13
+      ],
+      "cat-puppet-forehead-stripes": [
+        149,
+        507,
+        19,
+        9
+      ],
+      "cat-puppet-cheek-stripes-left": [
+        95,
+        507,
+        14,
+        12
+      ],
+      "cat-puppet-cheek-stripes-right": [
+        111,
+        507,
+        14,
+        12
+      ],
+      "cat-puppet-cheek": [
+        170,
+        517,
+        7,
+        5
+      ],
+      "cat-puppet-ear-left-outer": [
+        34,
+        507,
+        15,
+        15
+      ],
+      "cat-puppet-ear-left-inner": [
+        127,
+        507,
+        9,
+        12
+      ],
+      "cat-puppet-ear-right-outer": [
+        51,
+        507,
+        15,
+        15
+      ],
+      "cat-puppet-ear-right-inner": [
+        138,
+        507,
+        9,
+        12
+      ],
+      "cat-puppet-eye": [
+        170,
+        507,
+        8,
+        8
+      ],
+      "cat-puppet-eye-lens-right": [
+        180,
+        507,
+        5,
+        7
+      ],
+      "cat-puppet-eye-lens-left": [
+        187,
+        507,
+        5,
+        7
+      ],
+      "cat-puppet-eye-glint": [
+        149,
+        518,
+        5,
+        5
+      ],
+      "cat-puppet-lid": [
+        180,
+        516,
+        8,
+        6
+      ],
+      "cat-puppet-mouth": [
+        190,
+        516,
+        8,
+        6
+      ],
+      "cat-puppet-nose": [
+        194,
+        507,
+        6,
+        5
       ]
     },
     "note": "Both facings share one whole-point layout. Each viewBox matches its inner atlas rectangle. One independent clear point on every side.",
@@ -117061,6 +117180,57 @@
       ],
       "turn-left-inward-collar": [
         "left11"
+      ],
+      "cat-puppet-skull": [
+        "front"
+      ],
+      "cat-puppet-muzzle": [
+        "front"
+      ],
+      "cat-puppet-forehead-stripes": [
+        "front"
+      ],
+      "cat-puppet-cheek-stripes-left": [
+        "front"
+      ],
+      "cat-puppet-cheek-stripes-right": [
+        "front"
+      ],
+      "cat-puppet-cheek": [
+        "front"
+      ],
+      "cat-puppet-ear-left-outer": [
+        "front"
+      ],
+      "cat-puppet-ear-left-inner": [
+        "front"
+      ],
+      "cat-puppet-ear-right-outer": [
+        "front"
+      ],
+      "cat-puppet-ear-right-inner": [
+        "front"
+      ],
+      "cat-puppet-eye": [
+        "front"
+      ],
+      "cat-puppet-eye-lens-right": [
+        "front"
+      ],
+      "cat-puppet-eye-lens-left": [
+        "front"
+      ],
+      "cat-puppet-eye-glint": [
+        "front"
+      ],
+      "cat-puppet-lid": [
+        "front"
+      ],
+      "cat-puppet-mouth": [
+        "front"
+      ],
+      "cat-puppet-nose": [
+        "front"
       ]
     }
   },

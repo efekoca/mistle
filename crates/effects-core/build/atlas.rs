@@ -27,7 +27,7 @@ pub(super) fn layout(out: &mut String, boxes: &[[f32; 4]]) {
         *x += w + 1;
     }
     let size = [3 * WIDTH, 3 * height];
-    assert!(size[0] * size[1] * 4 <= 3_700_000);
+    assert!(size[0] * size[1] * 4 <= 3_850_000);
     writeln!(out, "pub const TEXTURE_SIZE:[usize;2]={size:?};").unwrap();
     writeln!(out, "pub const TEXTURE_TILES:&[[f32;4]]=&{tiles:?};").unwrap();
 }

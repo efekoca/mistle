@@ -19,7 +19,7 @@ let atlas = try JSONDecoder().decode(Art.self, from: json).atlas
 let width = atlas.sizePx[0], height = atlas.sizePx[1]
 let bytes = width * height * 4
 precondition(atlas.scale == 3 && atlas.gutterPt == 1 && atlas.sizePx == atlas.sizePt.map { 3 * $0 })
-precondition(bytes == atlas.bytesPerCoat && bytes <= 3_700_000)
+precondition(bytes == atlas.bytesPerCoat && bytes <= 3_850_000)
 precondition(atlas.tileCount == atlas.tileOrder.count && Set(atlas.tileOrder) == Set(atlas.boxes.keys))
 
 // Reserve each tile's entire gutter, even where two neighbours are transparent.
@@ -62,8 +62,10 @@ for coat in ["ginger", "grey", "black", "white"] {
                 if pixels[4*i+3] > 32 { visible += 1 }
             }
         }
-        let thin = name.contains("face") || name.contains("snow")
-        precondition(visible > (thin ? 0 : w*h/2) && visible < 9*w*h, "Missing or opaque \(name)")
+        let stripe = name.hasPrefix("cat-puppet-") && name.contains("stripes")
+        let thin = name.contains("face") || name.contains("snow") || name.hasPrefix("cat-puppet-")
+        let present = coat == "white" && stripe ? visible == 0 : visible > (thin ? 0 : w*h/2)
+        precondition(present && visible < 9*w*h, "Missing or opaque \(name)")
     }
     for i in inside.indices {
         let offset = 4*i
