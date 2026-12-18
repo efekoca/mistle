@@ -421,6 +421,9 @@ pub(crate) struct PuppetBody {
     pub hips_yaw: f32,
     pub tail_yaw: f32,
     pub sit: f32,
+    pub crouch: f32,
+    pub bat: f32,
+    pub hug: f32,
     /// Anchor-relative world position of each joint's pivot (or shared center for torso parts).
     pub world_pivot: [[f32; 2]; PARTS],
     /// World rotation angle in radians for each joint.
@@ -433,7 +436,7 @@ pub(crate) struct PuppetBody {
 
 /// Computes the exact world-space head puppet pivot `[14.5, 19.0]` (canonical 29x23 head space)
 /// and rotation angle from any solved `Pose`, matching approved `Stand` and `Sit` head placement.
-fn head_puppet_pivot_from_pose(pose: &Pose) -> ([f32; 2], f32) {
+pub(super) fn head_puppet_pivot_from_pose(pose: &Pose) -> ([f32; 2], f32) {
     let part = &pose.solved[HEAD];
     let joint = &pose.body.rig.joints[HEAD];
     let head_tile = pose.part("head").map_or(part.tile, |p| p.tile);
@@ -490,6 +493,9 @@ impl PuppetBody {
             hips_yaw: yaw,
             tail_yaw: yaw,
             sit: 0.0,
+            crouch: 0.0,
+            bat: 0.0,
+            hug: 0.0,
             world_pivot,
             world_angle,
             snow_back: pose.part("snow-back").map_or(0.0, |p| p.opacity),
@@ -660,12 +666,20 @@ impl PuppetBody {
                 YawRegion::Hips => self.hips_yaw,
                 YawRegion::Tail => self.tail_yaw,
             };
-            // Gate flank `sit` track so a yaw-collapsed opposite flank never un-collapses.
+            // Gate flank shape tracks so a yaw-collapsed opposite flank never un-collapses.
+            let flank_gate = |value: f32| match layer.side {
+                RestSide::Right => value.max(0.0) * (yaw / 30.0).clamp(0.0, 1.0),
+                RestSide::Left => value.min(0.0) * (-yaw / 30.0).clamp(0.0, 1.0),
+                RestSide::Bilateral | RestSide::Bib => value,
+            };
             let sit = match layer.side {
                 RestSide::Right => self.sit * (yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Left => self.sit * (-yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Bilateral | RestSide::Bib => self.sit,
             };
+            let crouch = flank_gate(self.crouch);
+            let bat = flank_gate(self.bat);
+            let hug = flank_gate(self.hug);
             let (origin, transforms) = match layer.side {
                 RestSide::Right | RestSide::Bilateral => (rig_r.joints[layer.joint].origin, &tf_r),
                 RestSide::Left => (rig_l.joints[layer.joint].origin, &tf_l),
@@ -682,6 +696,9 @@ impl PuppetBody {
                 Params {
                     yaw,
                     sit,
+                    crouch,
+                    bat,
+                    hug,
                     blink: 0.0,
                     ..Params::default()
                 },
@@ -691,7 +708,12 @@ impl PuppetBody {
             );
         };
 
+        let want_ball = pose.ball().is_some();
+        let mut split_index = None;
         for layer in BODY_LAYERS_BEFORE_HEAD {
+            if want_ball && layer.mesh_id == "puppet:hind-near-paw" {
+                split_index = Some(out.indices.len());
+            }
             emit_layer(layer, out);
         }
 
@@ -738,7 +760,6 @@ impl PuppetBody {
         for layer in BODY_LAYERS_AFTER_HEAD {
             emit_layer(layer, out);
         }
-
         let snow_opacity = pose.part("snow").map_or(0.0, |p| p.opacity);
         if snow_opacity > 0.0 {
             let tile = head_snow_tile();
@@ -758,7 +779,7 @@ impl PuppetBody {
                 out,
             );
         }
-        None
+        split_index
     }
 }
 
@@ -782,50 +803,50 @@ fn pinch_along_axis(verts: &mut [DeformedVertex], axis: [f32; 2], amount: f32) {
 // --- Math helpers ---
 
 #[inline]
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
 #[inline]
-fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+pub(super) fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
     [lerp(a[0], b[0], t), lerp(a[1], b[1], t)]
 }
 
 #[inline]
-fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+pub(super) fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] + b[0], a[1] + b[1]]
 }
 
 #[inline]
-fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+pub(super) fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
 
 #[inline]
-fn rot(v: [f32; 2], rad: f32) -> [f32; 2] {
+pub(super) fn rot(v: [f32; 2], rad: f32) -> [f32; 2] {
     let (s, c) = rad.sin_cos();
     [c * v[0] - s * v[1], s * v[0] + c * v[1]]
 }
 
 #[inline]
-fn part_angle(p: &Part) -> f32 {
+pub(super) fn part_angle(p: &Part) -> f32 {
     p.rotation[1].atan2(p.rotation[0])
 }
 
 #[inline]
-fn smootherstep(t: f32) -> f32 {
+pub(super) fn smootherstep(t: f32) -> f32 {
     let x = t.clamp(0.0, 1.0);
     x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
 }
 
 #[inline]
-fn smoothstep(t: f32) -> f32 {
+pub(super) fn smoothstep(t: f32) -> f32 {
     let x = t.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
 
 #[inline]
-fn ramp(s: f32, a: f32, b: f32) -> f32 {
+pub(super) fn ramp(s: f32, a: f32, b: f32) -> f32 {
     if b <= a {
         return if s >= b { 1.0 } else { 0.0 };
     }
@@ -835,7 +856,7 @@ fn ramp(s: f32, a: f32, b: f32) -> f32 {
 /// Smooth C1 trapezoidal cruise curve: cosine ease-in over `e`, constant-velocity cruise
 /// over `1 - 2e`, cosine ease-out over `e`.
 #[inline]
-fn cruise_e(t: f32, e: f32) -> f32 {
+pub(super) fn cruise_e(t: f32, e: f32) -> f32 {
     let x = t.clamp(0.0, 1.0);
     let inv = 1.0 / (1.0 - e);
     if x < e {
@@ -850,7 +871,7 @@ fn cruise_e(t: f32, e: f32) -> f32 {
 }
 
 #[inline]
-fn cruise(t: f32) -> f32 {
+pub(super) fn cruise(t: f32) -> f32 {
     cruise_e(t, 0.18)
 }
 
@@ -895,7 +916,7 @@ fn two_step_sole(
 /// Returns the vector from a paw's ankle pivot to its flat sole center `(4.5, 5.5)` in tile
 /// coordinates, matching the `"yaw"` shape-key shift on bilateral paw tiles.
 #[inline]
-fn paw_sole_offset(joint: usize, yaw: f32) -> [f32; 2] {
+pub(super) fn paw_sole_offset(joint: usize, yaw: f32) -> [f32; 2] {
     let rig_r = right_rig();
     let rig_l = left_rig();
     let rel_r = sub(rig_r.joints[joint].origin, rig_r.joints[joint].pivot);
@@ -946,7 +967,7 @@ fn solve_leg_ik(
 
 /// Solves a 2-bone leg into `body`.
 #[allow(clippy::too_many_arguments)]
-fn write_leg(
+pub(super) fn write_leg(
     body: &mut PuppetBody,
     upper: usize,
     lower: usize,
@@ -981,7 +1002,7 @@ fn write_leg(
 
 /// Forward kinematics for the 3-segment tail chain (`tail-1 -> tail-2 -> tail-3`),
 /// scaled cleanly by `tail_yaw` and `sit` so segments stay tightly joined at every angle.
-fn write_tail_fk(
+pub(super) fn write_tail_fk(
     body: &mut PuppetBody,
     base: [f32; 2],
     a1: f32,
@@ -1032,7 +1053,7 @@ fn write_tail_fk(
 }
 
 /// Canonical approved `Stand` puppet skeleton for a given facing.
-fn canonical_stand_body(facing: Facing) -> PuppetBody {
+pub(super) fn canonical_stand_body(facing: Facing) -> PuppetBody {
     let art = match facing {
         Facing::Right => &SETS[0].1,
         Facing::Left => &SETS[1].1,
@@ -1061,6 +1082,9 @@ fn canonical_stand_body(facing: Facing) -> PuppetBody {
         hips_yaw: yaw,
         tail_yaw: yaw,
         sit: 0.0,
+        crouch: 0.0,
+        bat: 0.0,
+        hug: 0.0,
         world_pivot,
         world_angle,
         snow_back: 1.0,
@@ -1070,7 +1094,7 @@ fn canonical_stand_body(facing: Facing) -> PuppetBody {
 
 /// Canonical seated (`Sit`) puppet skeleton for a given facing (`yaw = ±45°, sit = 1.0`),
 /// matched directly to approved `bodyTiles.seated` silhouette and paw positions.
-fn canonical_sit_body(facing: Facing) -> PuppetBody {
+pub(super) fn canonical_sit_body(facing: Facing) -> PuppetBody {
     let s = facing.sign() as f32; // +1 Right, -1 Left
     let yaw = s * 45.0;
     let mut wp = [[0.0f32; 2]; PARTS];
@@ -1114,6 +1138,9 @@ fn canonical_sit_body(facing: Facing) -> PuppetBody {
         hips_yaw: yaw,
         tail_yaw: yaw,
         sit: 1.0,
+        crouch: 0.0,
+        bat: 0.0,
+        hug: 0.0,
         world_pivot: wp,
         world_angle: wa,
         snow_back: 1.0,
@@ -1174,7 +1201,7 @@ fn canonical_sit_body(facing: Facing) -> PuppetBody {
 
 /// Writes puppet-derived `Part` positions into `pose.parts` and `pose.solved` for body and
 /// head joints so contact/sole/speed/hit-test queries measure the actual deformed puppet skeleton.
-fn sync_pose_parts_from_puppet(
+pub(super) fn sync_pose_parts_from_puppet(
     pose: &mut Pose,
     body: &PuppetBody,
     head_yaw: f32,
@@ -1358,6 +1385,9 @@ pub(in crate::cat::art) fn solve_standing_turn(
         hips_yaw,
         tail_yaw,
         sit: 0.0,
+        crouch: 0.0,
+        bat: 0.0,
+        hug: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),
@@ -1618,6 +1648,9 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         hips_yaw,
         tail_yaw,
         sit: sit_u,
+        crouch: 0.0,
+        bat: 0.0,
+        hug: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),
@@ -1912,6 +1945,9 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         hips_yaw,
         tail_yaw,
         sit: sit_u,
+        crouch: 0.0,
+        bat: 0.0,
+        hug: 0.0,
         world_pivot: [[0.0; 2]; PARTS],
         world_angle: [0.0; PARTS],
         snow_back: snow.clamp(0.0, 1.0),

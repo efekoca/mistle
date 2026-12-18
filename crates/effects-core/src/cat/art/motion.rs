@@ -298,13 +298,13 @@ fn ground(
     }
     let mut lowest = f32::NEG_INFINITY;
     if pose.uses_unified_body() {
-        // Measure ground burial directly from actual painted pixels (alpha >= 128) of the
-        // deformed puppet mesh below y = 0, ignoring the transparent outer mesh gutter.
+        // Measure ground burial and lowest fur support directly from actual painted pixels
+        // (alpha >= 128) of the deformed puppet mesh, matching the legacy silhouette rule.
         use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
         use crate::rig::puppet::MeshBuffer;
         let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
         pose.deform_with_tiles(None, TILES, &mut buf);
-        let mut max_y = 0.0f32;
+        let mut max_y = f32::NEG_INFINITY;
         let side = 256usize;
         let pt_per_px = 0.5f32;
         let half = side as f32 * 0.5;
@@ -312,7 +312,6 @@ fn ground(
         let atlas_w = ATLAS_SIZE[0] as f32;
         let atlas_h = ATLAS_SIZE[1] as f32;
         let pixels = &*PIXELS;
-        let j_ground = half as usize;
         for tri in buf.indices.chunks_exact(3) {
             let v0 = buf.vertices[tri[0] as usize];
             if v0.feather > 0.5 || v0.opacity < 0.5 {
@@ -320,7 +319,7 @@ fn ground(
             }
             let mut v1 = buf.vertices[tri[1] as usize];
             let mut v2 = buf.vertices[tri[2] as usize];
-            if v0.world[1].max(v1.world[1]).max(v2.world[1]) <= GROUND {
+            if v0.world[1].max(v1.world[1]).max(v2.world[1]) <= max_y {
                 continue;
             }
             let mut area = edge_fn(v0.world, v1.world, v2.world);
@@ -340,13 +339,13 @@ fn ground(
             let i1 = ((p0[0].max(p1[0]).max(p2[0]) * inv_scale + half).ceil() as isize)
                 .clamp(0, side as isize) as usize;
             let j0 = ((p0[1].min(p1[1]).min(p2[1]) * inv_scale + half).floor() as isize)
-                .clamp(j_ground as isize, side as isize) as usize;
+                .clamp(0, side as isize) as usize;
             let j1 = ((p0[1].max(p1[1]).max(p2[1]) * inv_scale + half).ceil() as isize)
-                .clamp(j_ground as isize, side as isize) as usize;
-            for j in j0..j1 {
+                .clamp(0, side as isize) as usize;
+            for j in (j0..j1).rev() {
                 let wy = (j as f32 + 0.5 - half) * pt_per_px;
                 if wy <= max_y {
-                    continue;
+                    break;
                 }
                 for i in i0..i1 {
                     let wx = (i as f32 + 0.5 - half) * pt_per_px;
@@ -372,7 +371,8 @@ fn ground(
                 }
             }
         }
-        report.check("body", "burial", max_y, GROUND);
+        report.check("body", "burial", max_y.max(0.0), GROUND);
+        lowest = max_y;
         for [_, y] in pose.contacts() {
             lowest = lowest.max(y);
         }
@@ -946,7 +946,11 @@ fn render(pose: &Pose) -> Vec<[f32; 4]> {
     render_mesh_at(pose, 512, 0.25)
 }
 
-fn render_mesh_at(pose: &Pose, side: usize, pt_per_px: f32) -> Vec<[f32; 4]> {
+pub(in crate::cat::art) fn render_mesh_at(
+    pose: &Pose,
+    side: usize,
+    pt_per_px: f32,
+) -> Vec<[f32; 4]> {
     use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
     use crate::rig::puppet::MeshBuffer;
 
@@ -1055,7 +1059,11 @@ fn rasterize_mesh(
 }
 
 // Reference rigid-quad compositer for verifying rest-pose fidelity of the mesh pipeline.
-fn render_rigid_at(pose: &Pose, side: usize, pt_per_px: f32) -> Vec<[f32; 4]> {
+pub(in crate::cat::art) fn render_rigid_at(
+    pose: &Pose,
+    side: usize,
+    pt_per_px: f32,
+) -> Vec<[f32; 4]> {
     let half = side as f32 * 0.5;
     let inv_scale = 1.0 / pt_per_px;
     let world = |i: usize| (i as f32 + 0.5 - half) * pt_per_px;

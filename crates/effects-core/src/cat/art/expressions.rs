@@ -110,6 +110,7 @@ impl Expressions {
             startled,
             yawn,
             focus,
+            ..Params::default()
         };
 
         let widen_gate = (1.0 - full_close) * (1.0 - full_close);

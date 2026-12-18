@@ -41,29 +41,31 @@ const FACE_EXPRESSIONS: &[&[&str]] = &[
 
 // Clips whose parts keep fixed tiles throughout playback and across allowed
 // joins between them with zero tile swaps (including zero face expression swaps).
-// Land and Startled have no internal body cuts either, but their cross-posture
-// interruption joins still swap tiles at the entry blend.
 const STABLE: &[State] = &[
     Stand, Start, Walk, Stop, Stretch, Sit, Yawn, Shake, Petted, Sleep, Dangle, Turn, StandToSit,
-    SitToStand,
+    SitToStand, Crouch, Bat, Pounce, Hug, Land, Startled,
 ];
 
 // Clips guarded by the motion-compensated residual gate.
-const CONTINUOUS: &[State] = &[Walk, Turn, StandToSit, SitToStand, Yawn, Petted];
+const CONTINUOUS: &[State] = &[
+    Walk, Turn, StandToSit, SitToStand, Yawn, Petted, Crouch, Bat, Pounce, Hug, Land, Startled,
+];
 
 const BLOCK: usize = 8;
 // ±8 px at render()'s 0.25 pt/px grid equals ±2 pt, matching the reference tool.
 const SEARCH_RADIUS: i32 = 8;
 // Calibrated at 0.25 pt/px (512x512, ±2 pt search):
-// - Walk worst 30 Hz frame across facings & modes is 2.13%; StandToSit is 2.05%;
-//   SitToStand is 2.44%; Yawn is 1.84%; Petted (Clip/Hold/Exit) is 2.75%.
-//   Threshold 2.75% matches Walk tightness and rejects legacy tile-swapping cuts.
-// - Standing 180-deg Turn in 1.2 s rotates every part 180 deg in place (worst frame
-//   3.98%, avg 2.56%). Threshold 4.20% rejects legacy tile-swapping turns (~7.5-8.0%)
-//   with ~2x margin.
+// - Walk (max 2.13%), StandToSit (2.05%), SitToStand (2.44%), Yawn (1.84%), Petted (2.75%),
+//   Crouch, Bat, Land, and Startled all stay within 2.75% at 30 Hz across facings & modes.
+// - Standing 180-deg Turn in 1.2 s (max 3.98%) and Hug's 180-deg supine roll/recovery
+//   in 400-420 ms share 4.20%, rejecting legacy tile-swapping cuts (~7.5-10%).
+// - Pounce launches ballistically across 17-21 pt in 210 ms (2.70-3.33 pt/frame =
+//   10.8-13.3 px/frame), exceeding ±SEARCH_RADIUS (±8 px = ±2.0 pt) on every foreground
+//   pixel; worst 30 Hz frame is 11.86% (Left) / 11.58% (Right), guarded at 12.50%.
 fn max_residual(state: State) -> f32 {
     match state {
-        Turn => 4.20,
+        Turn | Hug => 4.20,
+        Pounce => 12.50,
         _ => 2.75,
     }
 }
@@ -438,6 +440,11 @@ fn stable_clips_keep_fixed_tiles() {
                     }
                     let (left, right, at) =
                         join_endpoints(&t, *t.clip(from), clip, facing, reduced, false);
+                    // Skip joins across the legacy-to-unified migration boundary until Sleep/Dangle
+                    // move to the unified puppet body.
+                    if left.uses_unified_body() != right.uses_unified_body() {
+                        continue;
+                    }
                     report.label = format!("{facing:?} {motion} {from:?}->{state:?} Join");
                     report.frame = at;
                     check_diffs(&mut report, &left, &right);

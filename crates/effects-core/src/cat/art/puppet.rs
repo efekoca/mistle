@@ -1,6 +1,7 @@
 //! Compile-time loaded cat puppet meshes and per-frame deformation into reusable buffers.
 
 pub(crate) mod body;
+pub(crate) mod play;
 
 use super::{FACE, Facing, NAMES, PARTS, Pose, RIG, SNOW, TEXTURE_TILES};
 use crate::rig::Part;

@@ -19,9 +19,12 @@ pub enum Param {
     Startled,
     Yawn,
     Focus,
+    Crouch,
+    Bat,
+    Hug,
 }
 
-const PARAMS: usize = 8;
+const PARAMS: usize = 11;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SkinWeights {
@@ -183,6 +186,9 @@ pub struct Params {
     pub startled: f32,
     pub yawn: f32,
     pub focus: f32,
+    pub crouch: f32,
+    pub bat: f32,
+    pub hug: f32,
 }
 
 impl Params {
@@ -197,6 +203,9 @@ impl Params {
             Param::Startled => self.startled,
             Param::Yawn => self.yawn,
             Param::Focus => self.focus,
+            Param::Crouch => self.crouch,
+            Param::Bat => self.bat,
+            Param::Hug => self.hug,
         }
     }
 }

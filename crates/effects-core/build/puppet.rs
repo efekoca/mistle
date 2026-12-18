@@ -110,6 +110,9 @@ fn parse_shape_keys(mesh: &Value, vert_count: usize, label: &str) -> Vec<ShapeTr
             "startled" => "Param::Startled",
             "yawn" => "Param::Yawn",
             "focus" => "Param::Focus",
+            "crouch" => "Param::Crouch",
+            "bat" => "Param::Bat",
+            "hug" => "Param::Hug",
             other => panic!("{label}: unsupported shape key param {other}"),
         };
         assert!(
