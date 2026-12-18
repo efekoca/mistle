@@ -599,7 +599,7 @@ fn boundary(
 
 // Smooth clips change the drawn cat by a similar amount on every display
 // frame, as the walk does: no frame jumps and no frame stalls mid-motion.
-const SMOOTH: &[State] = &[Walk, Turn];
+const SMOOTH: &[State] = &[Walk, Turn, StandToSit, SitToStand];
 const SPIKE: f32 = 1.6;
 const STALL: f32 = 0.15;
 

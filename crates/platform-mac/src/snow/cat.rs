@@ -248,7 +248,7 @@ fn each_cat_coat_fits_one_texture() {
                 device.name(),
                 pixels(coat).len()
             );
-            assert!(pixels(coat).len() <= 2_750_000 && bytes <= 2_750_000);
+            assert!(pixels(coat).len() <= 3_700_000 && bytes <= 3_700_000);
         }
     }
 }

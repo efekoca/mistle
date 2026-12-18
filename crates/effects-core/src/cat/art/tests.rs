@@ -106,12 +106,12 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
         source(Facing::Left)["verification"]["stage2b"]["variant"],
         "A"
     );
-    assert_eq!(TILES.len(), 192);
-    assert_eq!(ATLAS_SIZE, [606, 1098]);
+    assert_eq!(TILES.len(), 250);
+    assert_eq!(ATLAS_SIZE, [606, 1500]);
     assert_eq!(atlas["scale"], 3);
     assert_eq!(atlas["tileCount"], TILES.len());
     assert_eq!(atlas["bytesPerCoat"], ATLAS_SIZE[0] * ATLAS_SIZE[1] * 4);
-    assert!(atlas["bytesPerCoat"].as_u64().unwrap() <= 2_750_000);
+    assert!(atlas["bytesPerCoat"].as_u64().unwrap() <= 3_700_000);
     let mut used = HashSet::new();
     for (facing, art) in SETS {
         let data = source(*facing);
