@@ -55,7 +55,7 @@ for shot in "$@"; do
             n=$((8 * fps))
             glass=",drawbox=352:536:448:106:0x263754@0.68:fill:enable='lt(n,$n)',drawbox=352:536:448:106:white@0.34:1:enable='lt(n,$n)'"
             x=336 ;;
-        bat|pounce-hug|startled) x=96 ;;
+        bat|pounce-hug|pounce-hug-left|startled) x=96 ;;
         pet) x=80 ;;
         carry|drop-low) x=208 ;;
         drop-high) x=208; h=648 ;;

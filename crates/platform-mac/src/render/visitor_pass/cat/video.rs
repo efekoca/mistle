@@ -5,6 +5,7 @@ fn throw(desk: &mut Desk, origin: f64, shot: &str) {
     let (dx, height, vx, vy) = match shot {
         "bat" => (42., 8., -150., 0.),
         "pounce-hug" => (66., 10., -150., -30.),
+        "pounce-hug-left" => (-66., 10., 150., -30.),
         "startled" => (132., 26., -820., -45.),
         _ => unreachable!(),
     };
@@ -142,7 +143,7 @@ fn record() {
     let dock = (shot == "dock").then_some(Rect::new(176., 268., 224., 56.));
     let play = match shot.as_str() {
         "bat" => Some(State::Bat),
-        "pounce-hug" => Some(State::Hug),
+        "pounce-hug" | "pounce-hug-left" => Some(State::Hug),
         "startled" => Some(State::Startled),
         "shake" | "dusting" => Some(State::Shake),
         "pet" => Some(State::Petted),
@@ -220,6 +221,37 @@ fn record() {
     let mut pointer = pointer::Pointer::default();
     let point = matches!(play, Some(State::Petted | State::Dangle));
     let mut stood = false;
+    let mut time_offset = 0.0f64;
+    if shot == "pounce-hug-left" {
+        // Initialize anchor, then trigger a seated turn to Left and let it settle back to Sit.
+        stage.step_cat_with_idle(&mut desk, 0.0, None);
+        stage.scene.with_cat(|resident| {
+            let x = f64::from(resident.unwrap().drawing.uniforms.anchor[0]) - 74.;
+            assert!(desk.add(x));
+            assert!(desk.grab([x, 316.], 0.));
+            desk.drag([x + 4.2, 306.], 0.1);
+            desk.drag([x, 306.], 0.17);
+            desk.release(0.17);
+        });
+        let mut turned_left = false;
+        let mut settled = false;
+        let mut k = 1usize;
+        while k < 4 * fps {
+            let now = k as f64 / fps as f64;
+            let state = stage.step_cat_with_idle(&mut desk, now, None);
+            if state == State::Turn && !turned_left {
+                turned_left = true;
+                desk = Desk::new(576., 324., &[]);
+            } else if turned_left && state == State::Sit {
+                settled = true;
+                k += 1;
+                break;
+            }
+            k += 1;
+        }
+        assert!(turned_left && settled, "pounce-hug-left pre-turn");
+        time_offset = k as f64 / fps as f64;
+    }
     for i in 0..count {
         if dock.is_some() && i == 8 * fps {
             stage.dock = None;
@@ -227,7 +259,7 @@ fn record() {
         }
         let working = i >= if dock.is_some() { 8 * fps } else { 6 * fps };
         if let Some(expected) = play {
-            let now = i as f64 / fps as f64;
+            let now = time_offset + i as f64 / fps as f64;
             if point {
                 pointer.move_to(&mut stage, &mut desk, &shot, i, fps);
             } else if expected != State::Shake && i == fps {

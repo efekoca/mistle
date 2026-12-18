@@ -146,13 +146,28 @@ enum HugRegion {
     Bell,
     Fold,
     HugTail,
-    HugLimb,
-    HugPaw,
+    HugForeNearLimb,
+    HugForeFarLimb,
+    HugHindLimb,
+    HugForeNearPaw,
+    HugForeFarPaw,
+    HugHindPaw,
     StandTorso,
+    StandHaunch,
     StandCollar,
-    StandLimb,
+    StandForeNearLimb,
+    StandForeFarLimb,
+    StandHindLimb,
+    StandForeNearPaw,
+    StandForeFarPaw,
+    StandHindNearPaw,
+    StandHindFarPaw,
     StandTail,
 }
+
+const HUG_HIND_PAW_HANDOFF: f32 = 0.52;
+const HUG_FORE_NEAR_PAW_HANDOFF: f32 = 0.62;
+const HUG_FORE_FAR_PAW_HANDOFF: f32 = 0.72;
 
 struct BodyLayer {
     mesh_id: &'static str,
@@ -175,8 +190,12 @@ impl BodyLayer {
                 NECK | COLLAR => HugRegion::Collar,
                 CHEST => HugRegion::Fold,
                 TAIL_1 => HugRegion::HugTail,
-                HIND_NEAR_PAW | HIND_FAR_PAW | FORE_NEAR_PAW | FORE_FAR_PAW => HugRegion::HugPaw,
-                _ => HugRegion::HugLimb,
+                FORE_NEAR_PAW => HugRegion::HugForeNearPaw,
+                FORE_FAR_PAW => HugRegion::HugForeFarPaw,
+                HIND_NEAR_PAW | HIND_FAR_PAW => HugRegion::HugHindPaw,
+                FORE_NEAR_UPPER => HugRegion::HugForeNearLimb,
+                FORE_FAR_UPPER => HugRegion::HugForeFarLimb,
+                _ => HugRegion::HugHindLimb,
             }
         } else if self.joint == BELL {
             HugRegion::Bell
@@ -184,10 +203,30 @@ impl BodyLayer {
             HugRegion::StandCollar
         } else if matches!(self.joint, TAIL_1 | TAIL_2 | TAIL_3) {
             HugRegion::StandTail
-        } else if matches!(self.joint, HIPS | CHEST | HAUNCH | SNOW_BACK) {
+        } else if self.joint == HAUNCH {
+            HugRegion::StandHaunch
+        } else if matches!(self.joint, HIPS | CHEST | SNOW_BACK) {
             HugRegion::StandTorso
+        } else if self.joint == FORE_NEAR_PAW {
+            HugRegion::StandForeNearPaw
+        } else if self.joint == FORE_FAR_PAW {
+            HugRegion::StandForeFarPaw
+        } else if self.joint == HIND_NEAR_PAW {
+            HugRegion::StandHindNearPaw
+        } else if self.joint == HIND_FAR_PAW {
+            HugRegion::StandHindFarPaw
+        } else if matches!(
+            self.joint,
+            FORE_NEAR_SHOULDER | FORE_NEAR_UPPER | FORE_NEAR_FORE
+        ) {
+            HugRegion::StandForeNearLimb
+        } else if matches!(
+            self.joint,
+            FORE_FAR_SHOULDER | FORE_FAR_UPPER | FORE_FAR_FORE
+        ) {
+            HugRegion::StandForeFarLimb
         } else {
-            HugRegion::StandLimb
+            HugRegion::StandHindLimb
         }
     }
 }
@@ -952,25 +991,54 @@ impl PuppetBody {
             } else {
                 1.0 - state.front
             };
-            // Stagger supine roll progression so the orange/cream supine back overlaps the
-            // standing/seated torso cleanly while limbs and tail hand off sequentially without
-            // double limbs or detached islands. The dark `hug-fold` cavity stays closed (0 area)
-            // so the light belly always shows whenever not covered by the snowball.
+            // Stagger supine roll progression so the supine back overlaps the standing/seated
+            // torso smoothly, limbs stay full-length across each paw handoff, and paws stay
+            // strictly rigid (full rest size or hidden, never scaled into shrinking dots).
+            // The dark `hug-fold` cavity stays closed (0 area) so the light belly stays clean.
             let hug_region = if state.hug == 0.0 {
                 0.0
             } else {
                 let a = state.hug.abs();
                 let local = match layer.hug_region() {
-                    HugRegion::Back => ramp(a, 0.02, 0.76),
-                    HugRegion::Collar => ramp(a, 0.40, 0.86),
+                    HugRegion::Back => ramp(a, 0.02, 0.70),
+                    HugRegion::Collar => ramp(a, 0.34, 0.78),
                     HugRegion::Bell => a,
                     HugRegion::Fold => 0.0,
-                    HugRegion::HugTail => ramp(a, 0.56, 0.96),
-                    HugRegion::HugLimb => ramp(a, 0.48, 0.92),
-                    HugRegion::HugPaw => ramp(a, 0.58, 0.96),
+                    HugRegion::HugTail => ramp(a, 0.54, 0.94),
+                    HugRegion::HugForeNearLimb => ramp(a, 0.38, HUG_FORE_NEAR_PAW_HANDOFF),
+                    HugRegion::HugForeFarLimb => ramp(a, 0.50, HUG_FORE_FAR_PAW_HANDOFF),
+                    HugRegion::HugHindLimb => ramp(a, 0.38, HUG_HIND_PAW_HANDOFF),
+                    HugRegion::HugForeNearPaw => {
+                        if a >= HUG_FORE_NEAR_PAW_HANDOFF {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    HugRegion::HugForeFarPaw => {
+                        if a >= HUG_FORE_FAR_PAW_HANDOFF {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    HugRegion::HugHindPaw => {
+                        if a >= HUG_HIND_PAW_HANDOFF {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
                     HugRegion::StandTorso
+                    | HugRegion::StandHaunch
                     | HugRegion::StandCollar
-                    | HugRegion::StandLimb
+                    | HugRegion::StandForeNearLimb
+                    | HugRegion::StandForeFarLimb
+                    | HugRegion::StandHindLimb
+                    | HugRegion::StandForeNearPaw
+                    | HugRegion::StandForeFarPaw
+                    | HugRegion::StandHindNearPaw
+                    | HugRegion::StandHindFarPaw
                     | HugRegion::StandTail => 0.0,
                 };
                 state.hug.signum() * local
@@ -983,10 +1051,44 @@ impl PuppetBody {
             } else {
                 let a = state.hug.abs();
                 match layer.hug_region() {
-                    HugRegion::StandTorso => 1.0 - ramp(a, 0.22, 0.88),
-                    HugRegion::StandCollar => 1.0 - ramp(a, 0.14, 0.54),
-                    HugRegion::StandLimb => 1.0 - ramp(a, 0.20, 0.68),
-                    HugRegion::StandTail => 1.0 - ramp(a, 0.04, 0.50),
+                    HugRegion::StandTorso => 1.0 - ramp(a, 0.20, 0.78),
+                    HugRegion::StandHaunch => 1.0 - ramp(a, HUG_HIND_PAW_HANDOFF, 0.78),
+                    HugRegion::StandCollar => 1.0 - ramp(a, 0.12, 0.44),
+                    HugRegion::StandForeNearLimb => 1.0 - ramp(a, HUG_FORE_NEAR_PAW_HANDOFF, 0.84),
+                    HugRegion::StandForeFarLimb => 1.0 - ramp(a, HUG_FORE_FAR_PAW_HANDOFF, 0.90),
+                    HugRegion::StandHindLimb => 1.0 - ramp(a, HUG_HIND_PAW_HANDOFF, 0.76),
+                    HugRegion::StandForeNearPaw => {
+                        if a < HUG_FORE_NEAR_PAW_HANDOFF {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    HugRegion::StandForeFarPaw => {
+                        if a < HUG_FORE_FAR_PAW_HANDOFF {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    HugRegion::StandHindNearPaw => {
+                        if a < HUG_HIND_PAW_HANDOFF {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    HugRegion::StandHindFarPaw => {
+                        if a < HUG_HIND_PAW_HANDOFF
+                            && state.sit <= 0.01
+                            && state.crouch.abs() <= 0.01
+                        {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    HugRegion::StandTail => 1.0 - ramp(a, 0.08, 0.50),
                     _ => 1.0,
                 }
             };
@@ -1351,6 +1453,15 @@ impl PuppetBody {
                     CHEST => chest_safe,
                     HAUNCH => haunch_safe,
                     HIPS | SNOW_BACK => hips_safe,
+                    NECK | COLLAR => {
+                        // Tuck opening/closing collar and neck ruff directly under the head chin
+                        // so white fur never spills out behind the cheek.
+                        let under_head = [
+                            lerp(state.world_pivot[HEAD][0], state.world_pivot[NECK][0], 0.45),
+                            state.world_pivot[HEAD][1] + 2.5,
+                        ];
+                        lerp2(under_head, state.world_pivot[layer.joint], hug_keep)
+                    }
                     _ => state.world_pivot[layer.joint],
                 };
                 let center = match swing_rot {
@@ -1364,33 +1475,6 @@ impl PuppetBody {
                 for vert in &mut out.vertices[start..] {
                     vert.world[0] = center[0] + (vert.world[0] - center[0]) * hug_keep;
                     vert.world[1] = center[1] + (vert.world[1] - center[1]) * hug_keep;
-                }
-            }
-            // Keep opening/closing supine paws anchored onto their parent limb so they never
-            // float off the limb tip during roll-in, roll-out, or airborne interruptions.
-            if layer.is_hug_layer()
-                && matches!(layer.hug_region(), HugRegion::HugPaw)
-                && hug_region.abs() < 1.0
-            {
-                let parent = match layer.joint {
-                    HIND_NEAR_PAW => HIND_NEAR_THIGH,
-                    HIND_FAR_PAW => HIND_FAR_THIGH,
-                    FORE_NEAR_PAW => FORE_NEAR_UPPER,
-                    _ => FORE_FAR_UPPER,
-                };
-                let wp = state.world_pivot[parent];
-                let anchor = match swing_rot {
-                    Some((pivot, (sa, ca))) => {
-                        let dx = wp[0] - pivot[0];
-                        let dy = wp[1] - pivot[1];
-                        [pivot[0] + ca * dx - sa * dy, pivot[1] + sa * dx + ca * dy]
-                    }
-                    None => wp,
-                };
-                let pull = 1.0 - hug_region.abs();
-                for vert in &mut out.vertices[start..] {
-                    vert.world[0] = lerp(vert.world[0], anchor[0], 0.70 * pull);
-                    vert.world[1] = lerp(vert.world[1], anchor[1], 0.70 * pull);
                 }
             }
             // Narrow lying back layers horizontally only if an interrupted blend ever crosses yaw=0,

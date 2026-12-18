@@ -186,7 +186,10 @@ fn canonical_hug_body(facing: Facing) -> PuppetBody {
     let mut wa = [0.0f32; PARTS];
 
     wp[HIPS] = [-6.0 * s, -7.0];
-    wp[CHEST] = [-5.0 * s, -22.5];
+    // Keep CHEST at the anatomical front-chest location (matching coil/Sit) since `hug-fold`
+    // is closed; placing CHEST up at [-5, -22.5] lifted `chest-r` into a back spike on entry
+    // and pulled `bib` behind the cheek on exit.
+    wp[CHEST] = [4.0 * s, -13.5];
     wp[HAUNCH] = [-20.5 * s, -15.5];
     wp[NECK] = [12.0 * s, -13.0];
     wa[NECK] = (66.0f32 * s).to_radians();
@@ -561,12 +564,12 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
     let mut relaxed = cradle;
     relaxed.world_pivot[HEAD] = [16.8 * s, -9.6];
     relaxed.world_angle[HEAD] = (28.0f32 * s).to_radians();
-    relaxed.world_pivot[NECK] = [11.2 * s, -13.9];
-    relaxed.world_angle[NECK] = (56.0f32 * s).to_radians();
-    relaxed.world_pivot[COLLAR] = [11.2 * s, -13.9];
-    relaxed.world_angle[COLLAR] = (56.0f32 * s).to_radians();
-    relaxed.world_pivot[BELL] = [12.8 * s, -10.3];
-    relaxed.world_angle[BELL] = (56.0f32 * s).to_radians();
+    relaxed.world_pivot[NECK] = [12.8 * s, -11.8];
+    relaxed.world_angle[NECK] = (42.0f32 * s).to_radians();
+    relaxed.world_pivot[COLLAR] = [12.8 * s, -11.8];
+    relaxed.world_angle[COLLAR] = (42.0f32 * s).to_radians();
+    relaxed.world_pivot[BELL] = [14.0 * s, -9.0];
+    relaxed.world_angle[BELL] = (42.0f32 * s).to_radians();
     relaxed.world_pivot[FORE_NEAR_PAW][0] += 1.0 * s;
     relaxed.world_pivot[FORE_NEAR_PAW][1] += 0.6;
     relaxed.world_pivot[FORE_FAR_PAW][0] += 1.0 * s;
@@ -610,15 +613,14 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
     let (body, head_yaw) = if ms <= 0.0 {
         (p0, 45.0 * s)
     } else if ms < 420.0 {
-        // Real-cat roll onto the back: head & shoulders tip sideways first, back settles onto
-        // the snow while crouched limbs & tail smoothly tuck into their sockets, then supine
-        // limbs, pink pads, and curled tail unfold cleanly around the arriving snowball.
+        // Real-cat roll onto the back: head & shoulders tip sideways while hips, chest, and
+        // haunch settle together as one smooth convex back onto the snow; limbs stay full-length
+        // and paws stay rigid (1.0x) as they fold and swing up around the arriving snowball.
         let t = ms / 420.0;
         let u = cruise_e(t, 0.04);
         let u_chest = cruise_e(ramp(t, 0.00, 0.88), 0.05);
-        let u_hips = cruise_e(ramp(t, 0.06, 0.94), 0.05);
-        let u_limb = cruise_e(ramp(t, 0.14, 0.96), 0.05);
-        let u_paw = cruise_e(ramp(t, 0.22, 1.00), 0.05);
+        let u_hips = cruise_e(ramp(t, 0.04, 0.94), 0.05);
+        let u_limb = cruise_e(ramp(t, 0.06, 0.96), 0.05);
         let u_tail_outer = cruise_e(ramp(t, 0.12, 1.00), 0.05);
 
         let mut b = blend_body(&p0, &cradle, u);
@@ -626,31 +628,129 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
         b.sit = 0.0;
         b.hug = s * u;
         blend_joints(&mut b, &p0, &cradle, HEAD_NECK_JOINTS, u_chest);
-        blend_joints(&mut b, &p0, &cradle, &[CHEST], u_chest);
         blend_joints(&mut b, &p0, &cradle, TORSO_HIPS_JOINTS, u_hips);
         blend_joints(&mut b, &p0, &cradle, FORE_LIMB_JOINTS, u_limb);
         blend_joints(&mut b, &p0, &cradle, HIND_LIMB_JOINTS, u_limb);
-        blend_joints(
-            &mut b,
-            &p0,
-            &cradle,
-            &[HIND_NEAR_PAW, HIND_FAR_PAW, FORE_NEAR_PAW],
-            u_paw,
-        );
-        // Glide the wide-travelling far forepaw evenly across the full 420 ms.
-        blend_joints(&mut b, &p0, &cradle, &[FORE_FAR_PAW], u);
-        // Keep crouched tail-2/3 aligned while StandTail tucks (`u < 0.46`), then glide smoothly.
+        // Keep crouched tail-2/3 aligned while StandTail tucks (`u < 0.50`), then glide smoothly.
         blend_joints(&mut b, &p0, &cradle, &[TAIL_1], u_hips);
         blend_joints(&mut b, &p0, &cradle, &[TAIL_2, TAIL_3], u_tail_outer);
 
-        // Settle the rolling back smoothly down to y=0 as hug-back swells along the snow line,
-        // keeping continuous ground support with zero hover or burial.
-        let hip_y_u = cruise_e(ramp(t, 0.00, 0.56), 0.08);
-        b.world_pivot[HIPS][1] = lerp(
+        // Settle hips, chest, and haunch downward in unison onto the snow (never burying
+        // or floating off y = 0) so the upper back silhouette stays one smooth convex curve.
+        let hip_y_u = cruise_e(ramp(t, 0.10, 0.60), 0.08);
+        let hip_y = lerp(
             p0.world_pivot[HIPS][1],
             cradle.world_pivot[HIPS][1],
             hip_y_u,
-        ) + 1.15 * (PI * ramp(t, 0.28, 0.72)).sin();
+        ) + 0.85 * (PI * ramp(t, 0.38, 0.80)).sin();
+        let hip_drop = hip_y - p0.world_pivot[HIPS][1];
+        b.world_pivot[HIPS][1] = hip_y;
+        let settle = smoothstep(ramp(u, 0.0, 0.56));
+        let restore = smoothstep(ramp(u, 0.80, 1.0));
+        b.world_pivot[CHEST] = lerp2(
+            [
+                lerp(p0.world_pivot[CHEST][0], 2.5 * s, settle),
+                p0.world_pivot[CHEST][1] + hip_drop * 0.86,
+            ],
+            cradle.world_pivot[CHEST],
+            restore,
+        );
+        b.world_pivot[HAUNCH] = lerp2(
+            [
+                lerp(p0.world_pivot[HAUNCH][0], -18.5 * s, settle),
+                p0.world_pivot[HAUNCH][1] + hip_drop * 0.86,
+            ],
+            cradle.world_pivot[HAUNCH],
+            restore,
+        );
+
+        // Continuous C1 limb arcs across the staggered rigid paw handoffs (hind @ u=0.52,
+        // fore-near @ u=0.62, fore-far @ u=0.72), keeping both forepaws clear of the head
+        // skull at handoff so neither jumps across the face.
+        let fore_arc = (PI * u).sin();
+        b.world_pivot[FORE_NEAR_PAW] = add(
+            lerp2(
+                p0.world_pivot[FORE_NEAR_PAW],
+                cradle.world_pivot[FORE_NEAR_PAW],
+                u,
+            ),
+            [-2.2 * s * fore_arc, 1.0 * fore_arc],
+        );
+        b.world_angle[FORE_NEAR_PAW] = lerp_angle(
+            p0.world_angle[FORE_NEAR_PAW],
+            cradle.world_angle[FORE_NEAR_PAW],
+            u,
+        );
+        b.world_pivot[FORE_FAR_PAW] = add(
+            lerp2(
+                p0.world_pivot[FORE_FAR_PAW],
+                cradle.world_pivot[FORE_FAR_PAW],
+                u,
+            ),
+            [-1.8 * s * fore_arc, 2.4 * fore_arc],
+        );
+        b.world_angle[FORE_FAR_PAW] = lerp_angle(
+            p0.world_angle[FORE_FAR_PAW],
+            cradle.world_angle[FORE_FAR_PAW],
+            u,
+        );
+
+        // Near hind leg folds smoothly upward as the cat rolls onto its back, staying nestled
+        // inside the rolling hip dome so `cat-roll-leg` never pokes above `hug-back` on Left.
+        let hind_arc = (PI * u).sin();
+        b.world_pivot[HIND_NEAR_THIGH][1] += 2.0 * hind_arc;
+        b.world_angle[HIND_NEAR_THIGH] = lerp_angle(
+            p0.world_angle[HIND_NEAR_THIGH],
+            cradle.world_angle[HIND_NEAR_THIGH],
+            u,
+        ) + (8.0 * s * hind_arc).to_radians();
+        b.world_pivot[HIND_NEAR_PAW] = add(
+            lerp2(
+                p0.world_pivot[HIND_NEAR_PAW],
+                cradle.world_pivot[HIND_NEAR_PAW],
+                u,
+            ),
+            [1.6 * s * hind_arc, 0.6 * hind_arc],
+        );
+        b.world_angle[HIND_NEAR_PAW] = lerp_angle(
+            p0.world_angle[HIND_NEAR_PAW],
+            cradle.world_angle[HIND_NEAR_PAW],
+            u,
+        );
+
+        // Far hind leg winds cleanly into position behind the near haunch while hidden (`u < 0.42`),
+        // then swings upward at full length along a circular hip arc to catch the snowball.
+        let far_tuck_hip = [-17.0 * s, -12.5];
+        let far_tuck_rot = (70.0f32 * s).to_radians();
+        let v_far = sub(
+            cradle.world_pivot[HIND_FAR_PAW],
+            cradle.world_pivot[HIND_FAR_THIGH],
+        );
+        let far_tuck_paw = add(
+            far_tuck_hip,
+            rot([v_far[0] * 0.78, v_far[1] * 0.78], far_tuck_rot),
+        );
+        let far_tuck_paw_ang = cradle.world_angle[HIND_FAR_PAW] + far_tuck_rot;
+        if u < 0.42 {
+            let k = smoothstep(u / 0.42);
+            b.world_pivot[HIND_FAR_THIGH] = lerp2(p0.world_pivot[HIND_FAR_THIGH], far_tuck_hip, k);
+            b.world_angle[HIND_FAR_THIGH] =
+                lerp_angle(p0.world_angle[HIND_FAR_THIGH], far_tuck_rot, k);
+            b.world_pivot[HIND_FAR_PAW] = lerp2(p0.world_pivot[HIND_FAR_PAW], far_tuck_paw, k);
+            b.world_angle[HIND_FAR_PAW] =
+                lerp_angle(p0.world_angle[HIND_FAR_PAW], far_tuck_paw_ang, k);
+        } else {
+            let k = cruise_e((u - 0.42) / 0.58, 0.12);
+            let far_hip = lerp2(far_tuck_hip, cradle.world_pivot[HIND_FAR_THIGH], k);
+            let far_rot = far_tuck_rot * (1.0 - k);
+            let fold_len = lerp(0.78, 1.0, k);
+            let swung = rot([v_far[0] * fold_len, v_far[1] * fold_len], far_rot);
+            b.world_pivot[HIND_FAR_THIGH] = far_hip;
+            b.world_angle[HIND_FAR_THIGH] = far_rot;
+            b.world_pivot[HIND_FAR_PAW] = add(far_hip, swung);
+            b.world_angle[HIND_FAR_PAW] = cradle.world_angle[HIND_FAR_PAW] + far_rot;
+        }
+
         let shoulder_dip = 0.75 * (PI * u_chest).sin();
         for &j in HEAD_NECK_JOINTS {
             b.world_pivot[j][1] += shoulder_dip * 0.45;
@@ -724,49 +824,240 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
         }
         (b, hy)
     } else if ms < 2600.0 {
-        // Unhurried real-cat roll onto the side and rise to Sit (660 ms):
-        // supine paws curl into the torso first (`a: 1.0 -> 0.70`), limbs and tail transition
-        // smoothly without velocity jumps across the sequential layer handoffs, and the seated
-        // chest & forelegs push upright along the near flank into Sit.
+        // Real-cat roll from supine onto the near side and rise to Sit (660 ms):
+        // hind legs keep full length, fold, and swing over to the ground side with rigid 1.0x
+        // paws (far hind pad tucks behind the near haunch; near hind paw plants on the snow),
+        // forelegs reach down to push the chest upright, and neck/collar/bib stay tucked cleanly
+        // under the rising head and chin with zero cheek spill.
         let t = (ms - 1940.0) / 660.0;
         let u = cruise_e(t, 0.08);
         let a = 1.0 - u;
-        let u_head = cruise_e(ramp(t, 0.00, 0.94), 0.08);
-        let u_chest = cruise_e(ramp(t, 0.08, 0.98), 0.08);
-        let u_hips = cruise_e(ramp(t, 0.10, 0.96), 0.08);
-        let u_limb = cruise_e(ramp(t, 0.16, 0.92), 0.08);
-        let u_fore_far_paw = cruise_e(ramp(t, 0.12, 0.96), 0.08);
-        let u_tail_outer = cruise_e(ramp(t, 0.04, 0.62), 0.08);
+        let u_head = cruise_e(ramp(t, 0.00, 0.92), 0.08);
+        let u_hips = cruise_e(ramp(t, 0.12, 0.96), 0.08);
+        let u_tail_outer = cruise_e(ramp(t, 0.04, 0.58), 0.08);
 
         let mut b = blend_body(&relaxed, &sit, u);
         b.sit = 1.0;
         b.crouch = 0.0;
         b.hug = s * a;
-        blend_joints(&mut b, &relaxed, &sit, HEAD_NECK_JOINTS, u_head);
-        blend_joints(&mut b, &relaxed, &sit, &[CHEST], u_chest);
-        blend_joints(&mut b, &relaxed, &sit, TORSO_HIPS_JOINTS, u_hips);
-        blend_joints(&mut b, &relaxed, &sit, FORE_LIMB_JOINTS, u_limb);
-        blend_joints(&mut b, &relaxed, &sit, HIND_LIMB_JOINTS, u_limb);
-        blend_joints(&mut b, &relaxed, &sit, &[FORE_FAR_PAW], u_fore_far_paw);
-        // Move tail-2/3 into Sit's curled curve while StandTail is still closed (`a >= 0.44`),
+        blend_joints(&mut b, &relaxed, &sit, &[HEAD], u_head);
+        blend_joints(&mut b, &relaxed, &sit, &[HIPS, SNOW_BACK], u_hips);
+        // Keep CHEST at the front chest (`[4*s, -13.5..14.0]`) so `bib` never drifts behind
+        // the back cheek while rising.
+        b.world_pivot[CHEST] = lerp2(relaxed.world_pivot[CHEST], sit.world_pivot[CHEST], u_hips);
+        b.world_angle[CHEST] = 0.0;
+
+        // Route NECK, COLLAR, and BELL along a downward chin arc tucked directly under HEAD
+        // and level their angle early so `puppet:neck-r/l` never spills past the cheek.
+        let u_neck_ang = smoothstep(ramp(t, 0.00, 0.58));
+        let neck_off_0 = sub(relaxed.world_pivot[NECK], relaxed.world_pivot[HEAD]);
+        let neck_off_1 = sub(sit.world_pivot[NECK], sit.world_pivot[HEAD]);
+        let chin_arc = (PI * u_head).sin();
+        let neck_piv = add(
+            b.world_pivot[HEAD],
+            add(
+                lerp2(neck_off_0, neck_off_1, u_head),
+                [0.9 * s * chin_arc, 2.6 * chin_arc],
+            ),
+        );
+        let neck_ang = lerp_angle(relaxed.world_angle[NECK], sit.world_angle[NECK], u_neck_ang);
+        b.world_pivot[NECK] = neck_piv;
+        b.world_angle[NECK] = neck_ang;
+        b.world_pivot[COLLAR] = [neck_piv[0], neck_piv[1] - 0.2 * u_head];
+        b.world_angle[COLLAR] = neck_ang;
+        let bell_off_0 = sub(relaxed.world_pivot[BELL], relaxed.world_pivot[COLLAR]);
+        let bell_off_1 = sub(sit.world_pivot[BELL], sit.world_pivot[COLLAR]);
+        b.world_pivot[BELL] = add(b.world_pivot[COLLAR], lerp2(bell_off_0, bell_off_1, u_head));
+        b.world_angle[BELL] =
+            lerp_angle(relaxed.world_angle[BELL], sit.world_angle[BELL], u_neck_ang);
+
+        // Seated haunch rises cleanly beneath the folding near hind leg so there is never
+        // a bare featureless orange lozenge mid-roll.
+        let u_haunch = smoothstep(ramp(u, 0.14, 0.88));
+        b.world_pivot[HAUNCH] = lerp2([-16.5 * s, -12.0], sit.world_pivot[HAUNCH], u_haunch);
+        b.world_angle[HAUNCH] = 0.0;
+
+        // Hind legs fold & swing over to the ground side (`u < 0.48` -> `a > 0.52`, both
+        // supine hind legs & pink pads stay full length and 1.0x rigid), with C1-continuous
+        // angles and pivots across the handoff (zero velocity spikes).
+        let near_land = [
+            lerp(-9.0 * s, sit.world_pivot[HIND_NEAR_PAW][0], 0.55),
+            -5.4,
+        ];
+        let near_land_ang = (16.0f32 * s).to_radians();
+        let near_hip_mid = [-13.6 * s, -12.6];
+        let near_rot_mid = (34.0f32 * s).to_radians();
+        let far_hip_mid = [-17.5 * s, -14.2];
+        let far_rot_mid = (84.0f32 * s).to_radians();
+        let v_far = sub(
+            relaxed.world_pivot[HIND_FAR_PAW],
+            relaxed.world_pivot[HIND_FAR_THIGH],
+        );
+        let far_paw_mid = add(
+            far_hip_mid,
+            rot([v_far[0] * 0.78, v_far[1] * 0.78], far_rot_mid),
+        );
+        let far_paw_ang_mid = relaxed.world_angle[HIND_FAR_PAW] + far_rot_mid;
+        if u < 0.48 {
+            let k = smoothstep(u / 0.48);
+            let near_hip = lerp2(relaxed.world_pivot[HIND_NEAR_THIGH], near_hip_mid, k);
+            let near_rot = near_rot_mid * k;
+            b.world_pivot[HIND_NEAR_THIGH] = near_hip;
+            b.world_angle[HIND_NEAR_THIGH] = near_rot;
+            let v_near = sub(
+                relaxed.world_pivot[HIND_NEAR_PAW],
+                relaxed.world_pivot[HIND_NEAR_THIGH],
+            );
+            let arc_pt = add(near_hip, rot(v_near, (66.0 * k * s).to_radians()));
+            b.world_pivot[HIND_NEAR_PAW] = lerp2(arc_pt, near_land, k * k);
+            // Rotate pad downward toward snow mid-swing, then level smoothly onto the sole.
+            b.world_angle[HIND_NEAR_PAW] =
+                lerp_angle(relaxed.world_angle[HIND_NEAR_PAW], near_land_ang, k)
+                    + (22.0 * s * (PI * k).sin()).to_radians();
+            b.world_pivot[HIND_NEAR_SHIN] = [
+                b.world_pivot[HIND_NEAR_PAW][0],
+                b.world_pivot[HIND_NEAR_PAW][1] - 0.5,
+            ];
+            b.world_angle[HIND_NEAR_SHIN] = sit.world_angle[HIND_NEAR_SHIN];
+
+            // Far hind leg keeps full length, bends knee gently, and swings over behind the
+            // near thigh/haunch so `hug-pad-far` tucks cleanly out of sight at full 1.0x size.
+            let far_hip = lerp2(relaxed.world_pivot[HIND_FAR_THIGH], far_hip_mid, k);
+            let far_rot = far_rot_mid * k;
+            let fold_len = lerp(1.0, 0.78, k);
+            b.world_pivot[HIND_FAR_THIGH] = far_hip;
+            b.world_angle[HIND_FAR_THIGH] = far_rot;
+            b.world_pivot[HIND_FAR_PAW] = add(
+                far_hip,
+                rot([v_far[0] * fold_len, v_far[1] * fold_len], far_rot),
+            );
+            b.world_angle[HIND_FAR_PAW] = relaxed.world_angle[HIND_FAR_PAW] + far_rot;
+        } else {
+            let k = smoothstep((u - 0.48) / 0.52);
+            let plant = smoothstep(ramp(u, 0.48, 0.76));
+            b.world_pivot[HIND_NEAR_THIGH] =
+                lerp2(near_hip_mid, sit.world_pivot[HIND_NEAR_THIGH], k);
+            b.world_angle[HIND_NEAR_THIGH] =
+                lerp_angle(near_rot_mid, sit.world_angle[HIND_NEAR_THIGH], k);
+            b.world_pivot[HIND_NEAR_PAW] = lerp2(near_land, sit.world_pivot[HIND_NEAR_PAW], plant);
+            b.world_angle[HIND_NEAR_PAW] =
+                lerp_angle(near_land_ang, sit.world_angle[HIND_NEAR_PAW], plant);
+            b.world_pivot[HIND_NEAR_SHIN] = [
+                b.world_pivot[HIND_NEAR_PAW][0],
+                b.world_pivot[HIND_NEAR_PAW][1] - 0.5,
+            ];
+            b.world_angle[HIND_NEAR_SHIN] = sit.world_angle[HIND_NEAR_SHIN];
+            // Unwind the hidden far hind leg smoothly behind the rump into Sit's rest slot.
+            b.world_pivot[HIND_FAR_THIGH] = lerp2(far_hip_mid, sit.world_pivot[HIND_FAR_THIGH], k);
+            b.world_angle[HIND_FAR_THIGH] =
+                lerp_angle(far_rot_mid, sit.world_angle[HIND_FAR_THIGH], k);
+            b.world_pivot[HIND_FAR_PAW] = lerp2(far_paw_mid, sit.world_pivot[HIND_FAR_PAW], k);
+            b.world_angle[HIND_FAR_PAW] =
+                lerp_angle(far_paw_ang_mid, sit.world_angle[HIND_FAR_PAW], k);
+        }
+
+        // Forelegs reach down across the chest to catch the floor and push the cat upright:
+        // far forepaw hands off clear of the head at `u = 0.28` (`a = 0.72`), near forepaw
+        // hands off 1-to-1 (identical `cat-fore-near-paw` tile) at `u = 0.38` (`a = 0.62`).
+        let fn_mid = [-1.4 * s, -7.2];
+        let fn_sh_mid = [1.8 * s, -14.8];
+        let fn_rot_mid = (-26.0f32 * s).to_radians();
+        if u < 0.38 {
+            let k = smoothstep(u / 0.38);
+            b.world_pivot[FORE_NEAR_UPPER] =
+                lerp2(relaxed.world_pivot[FORE_NEAR_UPPER], fn_sh_mid, k);
+            b.world_angle[FORE_NEAR_UPPER] = fn_rot_mid * k;
+            b.world_pivot[FORE_NEAR_PAW] = add(
+                lerp2(relaxed.world_pivot[FORE_NEAR_PAW], fn_mid, k),
+                [-0.8 * s * (PI * k).sin(), 0.4 * (PI * k).sin()],
+            );
+            b.world_angle[FORE_NEAR_PAW] = lerp_angle(
+                relaxed.world_angle[FORE_NEAR_PAW],
+                (10.0f32 * s).to_radians(),
+                k,
+            );
+            b.world_pivot[FORE_NEAR_FORE] = lerp2(
+                b.world_pivot[FORE_NEAR_UPPER],
+                b.world_pivot[FORE_NEAR_PAW],
+                0.52,
+            );
+        } else {
+            let k = smoothstep((u - 0.38) / 0.62);
+            let plant = smoothstep(ramp(u, 0.38, 0.76));
+            b.world_pivot[FORE_NEAR_UPPER] = lerp2(fn_sh_mid, sit.world_pivot[FORE_NEAR_UPPER], k);
+            b.world_angle[FORE_NEAR_UPPER] =
+                lerp_angle(fn_rot_mid, sit.world_angle[FORE_NEAR_UPPER], k);
+            b.world_pivot[FORE_NEAR_PAW] = lerp2(fn_mid, sit.world_pivot[FORE_NEAR_PAW], plant);
+            b.world_angle[FORE_NEAR_PAW] = lerp_angle(
+                (10.0f32 * s).to_radians(),
+                sit.world_angle[FORE_NEAR_PAW],
+                plant,
+            );
+            b.world_pivot[FORE_NEAR_FORE] = lerp2(
+                b.world_pivot[FORE_NEAR_UPPER],
+                b.world_pivot[FORE_NEAR_PAW],
+                0.52,
+            );
+            b.world_angle[FORE_NEAR_FORE] = sit.world_angle[FORE_NEAR_FORE];
+        }
+
+        let ff_mid = [1.8 * s, -19.2];
+        let ff_sh_mid = [8.2 * s, -18.2];
+        let ff_rot_mid = (-42.0f32 * s).to_radians();
+        if u < 0.28 {
+            let k = smoothstep(u / 0.28);
+            b.world_pivot[FORE_FAR_UPPER] =
+                lerp2(relaxed.world_pivot[FORE_FAR_UPPER], ff_sh_mid, k);
+            b.world_angle[FORE_FAR_UPPER] = ff_rot_mid * k;
+            b.world_pivot[FORE_FAR_PAW] = lerp2(relaxed.world_pivot[FORE_FAR_PAW], ff_mid, k);
+            b.world_angle[FORE_FAR_PAW] = lerp_angle(
+                relaxed.world_angle[FORE_FAR_PAW],
+                (10.0f32 * s).to_radians(),
+                k,
+            );
+            b.world_pivot[FORE_FAR_FORE] = lerp2(
+                b.world_pivot[FORE_FAR_UPPER],
+                b.world_pivot[FORE_FAR_PAW],
+                0.52,
+            );
+        } else {
+            let k = smoothstep((u - 0.28) / 0.72);
+            let plant = smoothstep(ramp(u, 0.28, 0.80));
+            b.world_pivot[FORE_FAR_UPPER] = lerp2(ff_sh_mid, sit.world_pivot[FORE_FAR_UPPER], k);
+            b.world_angle[FORE_FAR_UPPER] =
+                lerp_angle(ff_rot_mid, sit.world_angle[FORE_FAR_UPPER], k);
+            b.world_pivot[FORE_FAR_PAW] = add(
+                lerp2(ff_mid, sit.world_pivot[FORE_FAR_PAW], plant),
+                [-0.8 * s * (PI * plant).sin(), 1.2 * (PI * plant).sin()],
+            );
+            b.world_angle[FORE_FAR_PAW] = lerp_angle(
+                (10.0f32 * s).to_radians(),
+                sit.world_angle[FORE_FAR_PAW],
+                plant,
+            );
+            b.world_pivot[FORE_FAR_FORE] = lerp2(
+                b.world_pivot[FORE_FAR_UPPER],
+                b.world_pivot[FORE_FAR_PAW],
+                0.52,
+            );
+            b.world_angle[FORE_FAR_FORE] = sit.world_angle[FORE_FAR_FORE];
+        }
+
+        // Move tail-2/3 into Sit's curled curve while StandTail is still closed (`a >= 0.50`),
         // so the seated tail sweeps up cleanly behind the haunch with zero crossing knot.
         blend_joints(&mut b, &relaxed, &sit, &[TAIL_1], u_hips);
         blend_joints(&mut b, &relaxed, &sit, &[TAIL_2, TAIL_3], u_tail_outer);
 
-        // Route the connected near forelimb slightly toward the near flank as the chest rises.
-        let flank_arc = (PI * u_limb).sin();
-        for &j in &[FORE_NEAR_UPPER, FORE_NEAR_FORE, FORE_NEAR_PAW] {
-            b.world_pivot[j][0] -= 0.9 * s * flank_arc;
-        }
-
         // Keep the rolling back resting on y=0 until seated forepaws & haunch take the weight,
-        // then lift smoothly to Sit's hip height with zero float or burial.
-        let hip_lift = cruise_e(ramp(t, 0.54, 0.96), 0.08);
+        // with a gentle ground-safe roll pitch, then lift smoothly to Sit's hip height.
+        let hip_lift = cruise_e(ramp(t, 0.48, 0.96), 0.08);
+        let pitch_env = (PI * ramp(t, 0.14, 0.72)).sin();
         b.world_pivot[HIPS][1] = lerp(
-            relaxed.world_pivot[HIPS][1] + 0.50 * (PI * ramp(t, 0.36, 0.70)).sin(),
+            relaxed.world_pivot[HIPS][1] + 0.15 * pitch_env,
             sit.world_pivot[HIPS][1],
             hip_lift,
         );
+        b.world_angle[HIPS] = (-2.5 * s * pitch_env).to_radians();
 
         (b, lerp(8.0 * s, 45.0 * s, u_head))
     } else {
@@ -1791,5 +2082,747 @@ mod tests {
         assert_eq!(buf.vertices.capacity(), cap_v);
         assert_eq!(buf.indices.capacity(), cap_i);
         println!("hug@1550 deform: {n_verts} verts, {n_tris} tris, {us:.2} us/frame");
+    }
+
+    /// Computes upper-silhouette convexity deficit (max drop below the upper convex hull)
+    /// and local spike prominence above a ±`half_w_pt` chord along `h(sx) = -y_top(sx)`.
+    fn measure_upper_contour_spike(
+        img: &[[f32; 4]],
+        side: usize,
+        pt_per_px: f32,
+        sign: f32,
+        sx_lo: f32,
+        sx_hi: f32,
+        half_w_pt: f32,
+    ) -> (f32, f32) {
+        let half = side as f32 * 0.5;
+        let inv = 1.0 / pt_per_px;
+        let mut pts: Vec<[f32; 2]> = Vec::new();
+        let steps = ((sx_hi - sx_lo) * inv).floor() as isize;
+        if steps < 8 {
+            return (0.0, 0.0);
+        }
+        for k in 0..=steps {
+            let sx = sx_lo + k as f32 * pt_per_px;
+            let wx = sx * sign;
+            let i = (wx * inv + half).floor() as isize;
+            if !(0..side as isize).contains(&i) {
+                continue;
+            }
+            let ix = i as usize;
+            for j in 0..side {
+                if img[j * side + ix][3] >= 0.5 {
+                    let wy = (j as f32 + 0.5 - half) * pt_per_px;
+                    pts.push([sx, -wy]);
+                    break;
+                }
+            }
+        }
+        if pts.len() < 8 {
+            return (0.0, 0.0);
+        }
+        // Build the upper convex hull (monotone chain from left to right; keep clockwise turns).
+        let mut hull: Vec<[f32; 2]> = Vec::with_capacity(pts.len());
+        for &p in &pts {
+            while hull.len() >= 2 {
+                let a = hull[hull.len() - 2];
+                let b = hull[hull.len() - 1];
+                let cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+                if cross >= 0.0 {
+                    hull.pop();
+                } else {
+                    break;
+                }
+            }
+            hull.push(p);
+        }
+        // Max vertical deficit below the upper convex hull.
+        let mut max_deficit = 0.0f32;
+        let mut hi = 0usize;
+        for &[sx, h] in &pts {
+            while hi + 1 < hull.len() && hull[hi + 1][0] < sx {
+                hi += 1;
+            }
+            if hi + 1 < hull.len() {
+                let a = hull[hi];
+                let b = hull[hi + 1];
+                let t = ((sx - a[0]) / (b[0] - a[0]).max(1e-6)).clamp(0.0, 1.0);
+                let uh = a[1] + (b[1] - a[1]) * t;
+                max_deficit = max_deficit.max(uh - h);
+            }
+        }
+        // Local spike prominence above the ±half_w_pt chord (catches narrow triangular fins).
+        let w_px = (half_w_pt * inv).round() as usize;
+        let mut max_spike = 0.0f32;
+        if pts.len() > 2 * w_px {
+            for idx in w_px..(pts.len() - w_px) {
+                let l = pts[idx - w_px];
+                let c = pts[idx];
+                let r = pts[idx + w_px];
+                if (r[0] - l[0]) <= 2.0 * half_w_pt + 1.0 {
+                    let chord = 0.5 * (l[1] + r[1]);
+                    max_spike = max_spike.max(c[1] - chord);
+                }
+            }
+        }
+        (max_deficit, max_spike)
+    }
+
+    #[test]
+    fn hug_back_contour_stays_smooth_convex_without_local_spike() {
+        use crate::cat::art::Player;
+        use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+        use crate::cat::art::{ATLAS_SIZE, TILES};
+        use crate::rig::puppet::MeshBuffer;
+        use std::io::Cursor;
+
+        let bytes = include_bytes!("../../../../../../assets/art/Cat-ginger.png");
+        let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+        let mut pixels = vec![0u8; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+
+        let names: Vec<String> = {
+            let v: serde_json::Value =
+                serde_json::from_str(include_str!("../../../../../../assets/art/cat-parts.json"))
+                    .unwrap();
+            v["atlas"]["tileOrder"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let is_torso_tile = |ti: usize| -> bool {
+            matches!(
+                names[ti].as_str(),
+                "cat-hips"
+                    | "cat-left-hips"
+                    | "cat-chest"
+                    | "cat-left-chest"
+                    | "cat-haunch"
+                    | "cat-left-haunch"
+                    | "cat-sit-chest"
+                    | "cat-roll-back"
+            )
+        };
+
+        let side = 512usize;
+        let pt_per_px = 0.25f32;
+        let half = side as f32 * 0.5;
+        let inv_scale = 1.0 / pt_per_px;
+        let atlas_w = ATLAS_SIZE[0] as f32;
+        let atlas_h = ATLAS_SIZE[1] as f32;
+        let edge_fn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| -> f32 {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        };
+
+        let render_torso = |pose: &Pose| -> Vec<[f32; 4]> {
+            let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+            pose.deform_with_tiles(None, TILES, &mut buf);
+            let mut out = vec![[0.0f32; 4]; side * side];
+            let find_tile = |u0: [f32; 2], u1: [f32; 2], u2: [f32; 2]| -> usize {
+                let cx = (u0[0] + u1[0] + u2[0]) / 3.0;
+                let cy = (u0[1] + u1[1] + u2[1]) / 3.0;
+                for (ti, &[l, t, w, h]) in TILES.iter().enumerate() {
+                    if cx >= l - 0.1 && cx <= l + w + 0.1 && cy >= t - 0.1 && cy <= t + h + 0.1 {
+                        return ti;
+                    }
+                }
+                usize::MAX
+            };
+            for tri in buf.indices.chunks_exact(3) {
+                let v0 = buf.vertices[tri[0] as usize];
+                if v0.feather > 0.5 || v0.opacity < 0.5 {
+                    continue;
+                }
+                let mut v1 = buf.vertices[tri[1] as usize];
+                let mut v2 = buf.vertices[tri[2] as usize];
+                let ti = find_tile(v0.atlas, v1.atlas, v2.atlas);
+                if ti == usize::MAX || !is_torso_tile(ti) {
+                    continue;
+                }
+                let mut area = edge_fn(v0.world, v1.world, v2.world);
+                if area.abs() < 1e-5 {
+                    continue;
+                }
+                if area < 0.0 {
+                    std::mem::swap(&mut v1, &mut v2);
+                    area = -area;
+                }
+                let inv_area = 1.0 / area;
+                let p0 = v0.world;
+                let p1 = v1.world;
+                let p2 = v2.world;
+                let i0 = ((p0[0].min(p1[0]).min(p2[0]) * inv_scale + half).floor() as isize)
+                    .clamp(0, side as isize) as usize;
+                let i1 = ((p0[0].max(p1[0]).max(p2[0]) * inv_scale + half).ceil() as isize)
+                    .clamp(0, side as isize) as usize;
+                let j0 = ((p0[1].min(p1[1]).min(p2[1]) * inv_scale + half).floor() as isize)
+                    .clamp(0, side as isize) as usize;
+                let j1 = ((p0[1].max(p1[1]).max(p2[1]) * inv_scale + half).ceil() as isize)
+                    .clamp(0, side as isize) as usize;
+                for j in j0..j1 {
+                    let wy = (j as f32 + 0.5 - half) * pt_per_px;
+                    for i in i0..i1 {
+                        let wx = (i as f32 + 0.5 - half) * pt_per_px;
+                        let p = [wx, wy];
+                        let w0 = edge_fn(p1, p2, p);
+                        if w0 < -1e-4 {
+                            continue;
+                        }
+                        let w1 = edge_fn(p2, p0, p);
+                        if w1 < -1e-4 {
+                            continue;
+                        }
+                        let w2 = edge_fn(p0, p1, p);
+                        if w2 < -1e-4 {
+                            continue;
+                        }
+                        let b0 = w0 * inv_area;
+                        let b1 = w1 * inv_area;
+                        let b2 = w2 * inv_area;
+                        let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
+                        let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
+                        if au < 0.0 || av < 0.0 || au >= atlas_w || av >= atlas_h {
+                            continue;
+                        }
+                        let k = 4 * (av as usize * ATLAS_SIZE[0] + au as usize);
+                        let a = f32::from(pixels[k + 3]) / 255.0 * v0.opacity;
+                        if a > 0.0 {
+                            let d = &mut out[j * side + i];
+                            d[3] = a + d[3] * (1.0 - a);
+                        }
+                    }
+                }
+            }
+            out
+        };
+
+        // Smooth convex cat back (radius ~20..30 pt) has hull concavity <= 1.25 pt and
+        // ±4 pt chord spike <= 1.50 pt; a triangular fin/ear spike produces > 4-6 pt deficit.
+        const MAX_HULL_DEFICIT_PT: f32 = 1.50;
+        const MAX_CHORD_SPIKE_PT: f32 = 1.60;
+
+        let timing = CatTiming::default();
+        let step = 1000.0 / 30.0;
+        let mut worst_torso_def = (0.0f32, String::new());
+        let mut worst_torso_spk = (0.0f32, String::new());
+        let mut worst_full_def = (0.0f32, String::new());
+        let mut worst_full_spk = (0.0f32, String::new());
+        let mut failures = Vec::new();
+
+        let mut check = |label: String, pose: &Pose, check_full: bool| {
+            let b = pose.puppet.unwrap();
+            let s = pose.facing.sign() as f32;
+            let sx_tail = b.world_pivot[TAIL_1][0] * s;
+            let sx_head = b.world_pivot[HEAD][0] * s;
+            let sx_neck = b.world_pivot[NECK][0] * s;
+            // Span between tail root and back of head/neck (excluding raised tail tip and ears).
+            let sx_lo = (sx_tail + 2.0).max(-24.0);
+            let sx_hi = (sx_head - 12.5).min(sx_neck - 1.0);
+            if sx_hi - sx_lo < 8.0 {
+                return;
+            }
+            let torso_img = render_torso(pose);
+            let (td, ts) =
+                measure_upper_contour_spike(&torso_img, side, pt_per_px, s, sx_lo, sx_hi, 4.0);
+            if td > worst_torso_def.0 {
+                worst_torso_def = (td, label.clone());
+            }
+            if ts > worst_torso_spk.0 {
+                worst_torso_spk = (ts, label.clone());
+            }
+            if td > MAX_HULL_DEFICIT_PT || ts > MAX_CHORD_SPIKE_PT {
+                failures.push(format!(
+                    "{label} [torso]: hull_deficit={td:.2}pt (<= {MAX_HULL_DEFICIT_PT:.2}) chord_spike={ts:.2}pt (<= {MAX_CHORD_SPIKE_PT:.2})"
+                ));
+            }
+            if check_full {
+                let full_img = render_mesh_at(pose, side, pt_per_px);
+                let (fd, fs) =
+                    measure_upper_contour_spike(&full_img, side, pt_per_px, s, sx_lo, sx_hi, 4.0);
+                if fd > worst_full_def.0 {
+                    worst_full_def = (fd, label.clone());
+                }
+                if fs > worst_full_spk.0 {
+                    worst_full_spk = (fs, label.clone());
+                }
+                if fd > MAX_HULL_DEFICIT_PT || fs > MAX_CHORD_SPIKE_PT {
+                    failures.push(format!(
+                        "{label} [full]: hull_deficit={fd:.2}pt (<= {MAX_HULL_DEFICIT_PT:.2}) chord_spike={fs:.2}pt (<= {MAX_CHORD_SPIKE_PT:.2})"
+                    ));
+                }
+            }
+        };
+
+        for facing in [Facing::Right, Facing::Left] {
+            for reduced in [false, true] {
+                let motion = if reduced { "reduced" } else { "normal" };
+                let dur = timing.clip(State::Hug).duration[reduced as usize];
+                let steps = (dur * 30).div_ceil(1000);
+                for i in 0..=steps {
+                    let ms = (i as f64 * step).min(dur as f64);
+                    let pose = art::sample(
+                        &make_frame(State::Hug, facing, reduced, Stage::Clip, ms),
+                        1.0,
+                    )
+                    .unwrap();
+                    // Check full silhouette during entry back-roll (before supine paws rise
+                    // above the belly) and reduced-motion coil; torso contour over the whole clip.
+                    let check_full = reduced || ms <= 280.0;
+                    check(
+                        format!("{facing:?} {motion} Hug@{ms:.1}"),
+                        &pose,
+                        check_full,
+                    );
+                }
+
+                // Pounce -> Hug join via Player (both facings, both reduced-motion modes).
+                let mut player = Player::default();
+                let src_ms = if reduced { 0.0 } else { 480.0 };
+                let p0 = player
+                    .sample(
+                        &make_frame(State::Pounce, facing, reduced, Stage::Clip, src_ms),
+                        1.0,
+                    )
+                    .unwrap();
+                check(format!("{facing:?} {motion} Pounce->Hug src"), &p0, true);
+                let join_dur = dur.min(300);
+                let join_steps = (join_dur * 30).div_ceil(1000);
+                for i in 0..=join_steps {
+                    let ms = (i as f64 * step).min(join_dur as f64);
+                    let pose = player
+                        .sample(
+                            &make_frame(State::Hug, facing, reduced, Stage::Clip, ms),
+                            1.0,
+                        )
+                        .unwrap();
+                    check(
+                        format!("{facing:?} {motion} Pounce->Hug@{ms:.1}"),
+                        &pose,
+                        reduced || ms <= 280.0,
+                    );
+                }
+            }
+        }
+        println!(
+            "back contour worst: torso(deficit={:.2}pt @ {}, spike={:.2}pt @ {}) full_entry(deficit={:.2}pt @ {}, spike={:.2}pt @ {})",
+            worst_torso_def.0,
+            worst_torso_def.1,
+            worst_torso_spk.0,
+            worst_torso_spk.1,
+            worst_full_def.0,
+            worst_full_def.1,
+            worst_full_spk.0,
+            worst_full_spk.1
+        );
+        assert!(
+            failures.is_empty(),
+            "Upper back contour has local spike(s) ({} failing frames):\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    #[test]
+    fn hug_and_joins_keep_all_paws_rigid_within_rest_area_bounds() {
+        use crate::cat::art::Player;
+        use crate::cat::art::TILES;
+        use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+        use crate::rig::puppet::MeshBuffer;
+
+        let names: Vec<String> = {
+            let v: serde_json::Value =
+                serde_json::from_str(include_str!("../../../../../../assets/art/cat-parts.json"))
+                    .unwrap();
+            v["atlas"]["tileOrder"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let is_paw_tile = |ti: usize| -> bool {
+            matches!(
+                names[ti].as_str(),
+                "cat-fore-near-paw"
+                    | "cat-fore-far-paw"
+                    | "cat-pad-near"
+                    | "cat-pad-far"
+                    | "cat-roll-raised"
+            )
+        };
+        let tri_area = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| -> f32 {
+            0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs()
+        };
+        let find_tile = |u0: [f32; 2], u1: [f32; 2], u2: [f32; 2]| -> usize {
+            let cx = (u0[0] + u1[0] + u2[0]) / 3.0;
+            let cy = (u0[1] + u1[1] + u2[1]) / 3.0;
+            for (ti, &[l, t, w, h]) in TILES.iter().enumerate() {
+                if cx >= l - 0.1 && cx <= l + w + 0.1 && cy >= t - 0.1 && cy <= t + h + 0.1 {
+                    return ti;
+                }
+            }
+            usize::MAX
+        };
+        let paw_runs = |pose: &Pose| -> Vec<(usize, f32)> {
+            let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+            pose.deform_with_tiles(None, TILES, &mut buf);
+            let mut runs: Vec<(usize, f32)> = Vec::new();
+            let mut cur_tile = usize::MAX;
+            for tri in buf.indices.chunks_exact(3) {
+                let v0 = buf.vertices[tri[0] as usize];
+                if v0.feather > 0.5 || v0.opacity <= 0.0 {
+                    continue;
+                }
+                let v1 = buf.vertices[tri[1] as usize];
+                let v2 = buf.vertices[tri[2] as usize];
+                let ti = find_tile(v0.atlas, v1.atlas, v2.atlas);
+                if ti != cur_tile {
+                    cur_tile = ti;
+                    if ti != usize::MAX && is_paw_tile(ti) {
+                        runs.push((ti, 0.0));
+                    }
+                }
+                if ti != usize::MAX && is_paw_tile(ti) {
+                    runs.last_mut().unwrap().1 += tri_area(v0.world, v1.world, v2.world);
+                }
+            }
+            runs
+        };
+
+        // Measure exact rest mesh area per paw tile from Stand and Hug@1550.
+        let mut rest_area = std::collections::BTreeMap::<usize, f32>::new();
+        for pose in [
+            art::sample(
+                &make_frame(State::Stand, Facing::Right, false, Stage::Hold, 0.0),
+                1.0,
+            )
+            .unwrap(),
+            art::sample(
+                &make_frame(State::Hug, Facing::Right, false, Stage::Clip, 1550.0),
+                1.0,
+            )
+            .unwrap(),
+        ] {
+            for (ti, area) in paw_runs(&pose) {
+                if area > 1.0 {
+                    rest_area.entry(ti).or_insert(area);
+                }
+            }
+        }
+        assert_eq!(rest_area.len(), 5, "expected all 5 paw tiles in rest map");
+
+        const MIN_RATIO: f32 = 0.85;
+        const MAX_RATIO: f32 = 1.15;
+        let timing = CatTiming::default();
+        let step = 1000.0 / 30.0;
+        let mut min_seen = (f32::INFINITY, String::new());
+        let mut max_seen = (0.0f32, String::new());
+        let mut failures = Vec::new();
+
+        let mut check = |label: String, pose: &Pose| {
+            let runs = paw_runs(pose);
+            for (idx, (ti, area)) in runs.into_iter().enumerate() {
+                // Collapsed zero-area paws (e.g. hidden hind-far-paw in Sit/Crouch) are skipped.
+                if area < 1e-3 {
+                    continue;
+                }
+                let ratio = area / rest_area[&ti];
+                let tag = format!("{label} paw#{idx}({})", names[ti]);
+                if ratio < min_seen.0 {
+                    min_seen = (ratio, tag.clone());
+                }
+                if ratio > max_seen.0 {
+                    max_seen = (ratio, tag.clone());
+                }
+                if !(MIN_RATIO..=MAX_RATIO).contains(&ratio) {
+                    failures.push(format!(
+                        "{tag}: area_ratio={ratio:.3} not in [{MIN_RATIO}, {MAX_RATIO}]"
+                    ));
+                }
+            }
+        };
+
+        for facing in [Facing::Right, Facing::Left] {
+            for reduced in [false, true] {
+                let motion = if reduced { "reduced" } else { "normal" };
+                let dur = timing.clip(State::Hug).duration[reduced as usize];
+                let steps = (dur * 30).div_ceil(1000);
+                for i in 0..=steps {
+                    let ms = (i as f64 * step).min(dur as f64);
+                    let pose = art::sample(
+                        &make_frame(State::Hug, facing, reduced, Stage::Clip, ms),
+                        1.0,
+                    )
+                    .unwrap();
+                    check(format!("{facing:?} {motion} Hug@{ms:.1}"), &pose);
+                }
+
+                let joins: &[(&str, State, f64, State)] = &[
+                    ("Pounce@480->Hug", State::Pounce, 480.0, State::Hug),
+                    ("Hug@2600->Sit", State::Hug, 2600.0, State::Sit),
+                    ("Hug@1550->Sit", State::Hug, 1550.0, State::Sit),
+                    ("Hug@2200->Sit", State::Hug, 2200.0, State::Sit),
+                    ("Hug@1550->Carried", State::Hug, 1550.0, State::Carried),
+                    ("Hug@1550->Startled", State::Hug, 1550.0, State::Startled),
+                    ("Hug@1550->Land", State::Hug, 1550.0, State::Land),
+                ];
+                for &(tag, from_state, from_ms, to_state) in joins {
+                    if reduced && matches!(from_state, State::Pounce | State::Hug) {
+                        continue;
+                    }
+                    let mut player = Player::default();
+                    let p0 = player
+                        .sample(
+                            &make_frame(from_state, facing, reduced, Stage::Clip, from_ms),
+                            1.0,
+                        )
+                        .unwrap();
+                    check(format!("{facing:?} {motion} {tag} src"), &p0);
+                    let to_dur = timing.clip(to_state).duration[reduced as usize].min(240);
+                    let to_steps = (to_dur * 30).div_ceil(1000).max(6);
+                    for i in 0..=to_steps {
+                        let ms = i as f64 * step;
+                        let pose = player
+                            .sample(&make_frame(to_state, facing, reduced, Stage::Clip, ms), 1.0)
+                            .unwrap();
+                        // After `Carried`'s entryBlend completes (`hug == 0`), `held.rs`
+                        // un-collapses the occluded `hind-far-paw` behind the torso; guard
+                        // the entire Hug join blend and every non-Carried post-join frame.
+                        if to_state == State::Carried && pose.puppet.is_some_and(|b| b.hug == 0.0) {
+                            continue;
+                        }
+                        check(format!("{facing:?} {motion} {tag}@{ms:.1}"), &pose);
+                    }
+                }
+            }
+        }
+        println!(
+            "hug paw area ratio range: min={:.3} ({}) max={:.3} ({})",
+            min_seen.0, min_seen.1, max_seen.0, max_seen.1
+        );
+        assert!(
+            failures.is_empty(),
+            "Paw rigidity violated ({} failing paw samples):\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    #[test]
+    fn hug_exit_neck_and_bib_stay_tucked_under_head_and_collar() {
+        use crate::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
+        use crate::cat::art::{ATLAS_SIZE, TILES};
+        use crate::rig::puppet::MeshBuffer;
+        use std::io::Cursor;
+
+        let bytes = include_bytes!("../../../../../../assets/art/Cat-ginger.png");
+        let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+        let mut pixels = vec![0u8; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+
+        let names: Vec<String> = {
+            let v: serde_json::Value =
+                serde_json::from_str(include_str!("../../../../../../assets/art/cat-parts.json"))
+                    .unwrap();
+            v["atlas"]["tileOrder"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let is_neck_or_bib = |ti: usize| -> bool {
+            matches!(
+                names[ti].as_str(),
+                "cat-neck" | "cat-left-neck" | "cat-sit-neck" | "cat-sit-chest"
+            )
+        };
+
+        let side = 512usize;
+        let pt_per_px = 0.25f32;
+        let half = side as f32 * 0.5;
+        let inv_scale = 1.0 / pt_per_px;
+        let atlas_w = ATLAS_SIZE[0] as f32;
+        let atlas_h = ATLAS_SIZE[1] as f32;
+        let edge_fn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| -> f32 {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        };
+
+        let count_cheek_spill = |pose: &Pose| -> (usize, usize) {
+            let b = pose.puppet.unwrap();
+            let s = pose.facing.sign() as f32;
+            let hy = b.world_pivot[HEAD][1];
+
+            let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+            pose.deform_with_tiles(None, TILES, &mut buf);
+            let mut owner = vec![usize::MAX; side * side];
+            let find_tile = |u0: [f32; 2], u1: [f32; 2], u2: [f32; 2]| -> usize {
+                let cx = (u0[0] + u1[0] + u2[0]) / 3.0;
+                let cy = (u0[1] + u1[1] + u2[1]) / 3.0;
+                for (ti, &[l, t, w, h]) in TILES.iter().enumerate() {
+                    if cx >= l - 0.1 && cx <= l + w + 0.1 && cy >= t - 0.1 && cy <= t + h + 0.1 {
+                        return ti;
+                    }
+                }
+                usize::MAX
+            };
+            for tri in buf.indices.chunks_exact(3) {
+                let v0 = buf.vertices[tri[0] as usize];
+                if v0.feather > 0.5 || v0.opacity < 0.5 {
+                    continue;
+                }
+                let mut v1 = buf.vertices[tri[1] as usize];
+                let mut v2 = buf.vertices[tri[2] as usize];
+                let ti = find_tile(v0.atlas, v1.atlas, v2.atlas);
+                let mut area = edge_fn(v0.world, v1.world, v2.world);
+                if area.abs() < 1e-5 {
+                    continue;
+                }
+                if area < 0.0 {
+                    std::mem::swap(&mut v1, &mut v2);
+                    area = -area;
+                }
+                let inv_area = 1.0 / area;
+                let p0 = v0.world;
+                let p1 = v1.world;
+                let p2 = v2.world;
+                let i0 = ((p0[0].min(p1[0]).min(p2[0]) * inv_scale + half).floor() as isize)
+                    .clamp(0, side as isize) as usize;
+                let i1 = ((p0[0].max(p1[0]).max(p2[0]) * inv_scale + half).ceil() as isize)
+                    .clamp(0, side as isize) as usize;
+                let j0 = ((p0[1].min(p1[1]).min(p2[1]) * inv_scale + half).floor() as isize)
+                    .clamp(0, side as isize) as usize;
+                let j1 = ((p0[1].max(p1[1]).max(p2[1]) * inv_scale + half).ceil() as isize)
+                    .clamp(0, side as isize) as usize;
+                for j in j0..j1 {
+                    let wy = (j as f32 + 0.5 - half) * pt_per_px;
+                    for i in i0..i1 {
+                        let wx = (i as f32 + 0.5 - half) * pt_per_px;
+                        let p = [wx, wy];
+                        let w0 = edge_fn(p1, p2, p);
+                        if w0 < -1e-4 {
+                            continue;
+                        }
+                        let w1 = edge_fn(p2, p0, p);
+                        if w1 < -1e-4 {
+                            continue;
+                        }
+                        let w2 = edge_fn(p0, p1, p);
+                        if w2 < -1e-4 {
+                            continue;
+                        }
+                        let b0 = w0 * inv_area;
+                        let b1 = w1 * inv_area;
+                        let b2 = w2 * inv_area;
+                        let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
+                        let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
+                        if au < 0.0 || av < 0.0 || au >= atlas_w || av >= atlas_h {
+                            continue;
+                        }
+                        let k = 4 * (av as usize * ATLAS_SIZE[0] + au as usize);
+                        if pixels[k + 3] >= 128 {
+                            owner[j * side + i] = ti;
+                        }
+                    }
+                }
+            }
+            // Find the back-cheek boundary of the painted head skull (`sx_cheek`), then count
+            // visible neck/bib pixels spilling behind or above the back cheek (`sx < sx_cheek`
+            // or above the collar line behind the head center).
+            let mut skull_min_sx = f32::INFINITY;
+            for j in 0..side {
+                for i in 0..side {
+                    let ti = owner[j * side + i];
+                    if ti != usize::MAX && names[ti] == "cat-puppet-skull" {
+                        let sx = (i as f32 + 0.5 - half) * pt_per_px * s;
+                        skull_min_sx = skull_min_sx.min(sx);
+                    }
+                }
+            }
+            let mut neck_px = 0usize;
+            let mut bib_px = 0usize;
+            for j in 0..side {
+                let wy = (j as f32 + 0.5 - half) * pt_per_px;
+                if wy > hy + 3.0 || wy < hy - 16.0 {
+                    continue;
+                }
+                for i in 0..side {
+                    let sx = (i as f32 + 0.5 - half) * pt_per_px * s;
+                    if sx >= skull_min_sx {
+                        continue;
+                    }
+                    let ti = owner[j * side + i];
+                    if ti != usize::MAX && is_neck_or_bib(ti) {
+                        if names[ti] == "cat-sit-chest" {
+                            bib_px += 1;
+                        } else {
+                            neck_px += 1;
+                        }
+                    }
+                }
+            }
+            (neck_px, bib_px)
+        };
+
+        let mut worst = (0usize, String::new());
+        let mut failures = Vec::new();
+        for facing in [Facing::Right, Facing::Left] {
+            // Confirm rest Sit itself has 0 cheek spill.
+            let sit_pose = art::sample(
+                &make_frame(State::Sit, facing, false, Stage::Hold, 0.0),
+                1.0,
+            )
+            .unwrap();
+            let (sn, sb) = count_cheek_spill(&sit_pose);
+            assert_eq!(
+                sn + sb,
+                0,
+                "Sit {facing:?} baseline spill neck={sn} bib={sb}"
+            );
+
+            // Normal Hug exit (1940..=2600 ms); Reduced Motion Hug has duration 0 ms and stays in
+            // the horizontal Crouch pose where the neck intentionally bridges behind the head.
+            for i in 0..=20 {
+                let ms = 1940.0 + i as f64 * (660.0 / 20.0);
+                let pose =
+                    art::sample(&make_frame(State::Hug, facing, false, Stage::Clip, ms), 1.0)
+                        .unwrap();
+                let (neck_px, bib_px) = count_cheek_spill(&pose);
+                let tot = neck_px + bib_px;
+                if tot > worst.0 {
+                    worst = (
+                        tot,
+                        format!("{facing:?} Hug@{ms:.1} (neck={neck_px} bib={bib_px})"),
+                    );
+                }
+                if tot > 0 {
+                    failures.push(format!(
+                        "{facing:?} Hug@{ms:.1}: neck={neck_px}px bib={bib_px}px"
+                    ));
+                }
+            }
+        }
+        println!(
+            "hug exit behind-cheek neck/bib spill worst: {} px ({})",
+            worst.0, worst.1
+        );
+        assert!(
+            failures.is_empty(),
+            "Neck/bib fur spilled behind cheek ({} frames):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 }
