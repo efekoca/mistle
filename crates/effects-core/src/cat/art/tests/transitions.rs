@@ -142,7 +142,7 @@ fn every_authored_entry_keeps_the_presented_drawing() {
                     }
                     let mut f = frame(from, facing, reduced);
                     f.seated_turn = from == Turn && to == Sit;
-                    f.local_ms = prev.duration[mode] as f64;
+                    f.local_ms = prev.for_posture(f.seated_turn).duration[mode] as f64;
                     if to == Sit && prev.exit[mode] != 0 {
                         f.stage = Stage::Exit;
                         f.local_ms = prev.exit[mode] as f64;
@@ -226,7 +226,7 @@ fn turns_lift_each_paw_and_keep_a_support_pair() {
 #[test]
 fn seated_turn_steps_one_forepaw_at_a_time() {
     for &(from, _) in SETS {
-        for (mode, swap) in TURN_SWAP.into_iter().enumerate() {
+        for (mode, swap) in SEATED_TURN_SWAP.into_iter().enumerate() {
             let mut f = frame(Turn, from, mode != 0);
             f.seated_turn = true;
             let heights =

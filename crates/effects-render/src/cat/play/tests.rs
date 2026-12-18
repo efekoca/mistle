@@ -47,8 +47,13 @@ impl Game {
         };
         let visit = Visit::default();
         let plow = Plow::default();
-        let duration =
-            self.cat.schedule.timing().clip(State::Turn).duration[self.snow.reduce_motion as usize];
+        let duration = self
+            .cat
+            .schedule
+            .timing()
+            .clip(State::Turn)
+            .for_posture(true)
+            .duration[self.snow.reduce_motion as usize];
         for (ms, event) in [(0, Event::BallNear(ball)), (1, Event::BallGone(ball.id))] {
             let f = self
                 .cat
@@ -172,7 +177,12 @@ fn real_ball_follows_the_grasp_and_releases_at_2200_ms_even_at_capacity() {
         }
         assert!(!g.desk.add(32.));
         let start = if facing == Facing::Left {
-            g.cat.schedule.timing().clip(State::Turn).duration[0] as f64
+            g.cat
+                .schedule
+                .timing()
+                .clip(State::Turn)
+                .for_posture(true)
+                .duration[0] as f64
         } else {
             0.
         };

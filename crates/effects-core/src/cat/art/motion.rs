@@ -109,7 +109,7 @@ fn frame(
         state: clip.state,
         stage,
         local_ms: ms,
-        facing: if clip.state == Turn && ms >= TURN_SWAP[mode] as f64 {
+        facing: if clip.state == Turn && ms >= clip.markers[0].0[mode] as f64 {
             facing.reverse()
         } else {
             facing
@@ -465,6 +465,7 @@ fn compare(report: &mut Report, a: &Pose, b: &Pose, dx: f32, state: Option<State
 fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
     let mut previous: Option<(Pose, f64)> = None;
     let mut feet = [None; PARTS];
+    let mut layout_frames = 1;
     for i in 0..=(duration * 30).div_ceil(1000) {
         report.frame = i as usize;
         let ms = (i as f64 * STEP).min(duration as f64);
@@ -489,6 +490,14 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
             &mut feet,
         );
         if let Some((last, x)) = previous {
+            if f.state == Turn && !f.seated_turn {
+                layout_frames = if std::ptr::eq(last.body, pose.body) {
+                    layout_frames + 1
+                } else {
+                    1
+                };
+                report.check("body", "held-frames", layout_frames as f32, 3.);
+            }
             compare(report, &last, &pose, (f.x - x) as f32, Some(f.state));
         }
         previous = Some((pose, f.x));
@@ -507,7 +516,7 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
         .iter()
         .filter(|k| k.ms > 0. && k.changes.iter().any(|c| matches!(c, Change::Body(_))))
         .map(|k| f64::from(k.ms));
-    let swap = (clip.state == Turn).then_some(TURN_SWAP[mode] as f64);
+    let swap = (clip.state == Turn).then(|| clip.markers[0].0[mode] as f64);
     for ms in cuts.chain(swap) {
         let [a, b] = [ms - 1., ms].map(|at| {
             let f = frame(
@@ -590,7 +599,7 @@ fn boundary(
 
 // Smooth clips change the drawn cat by a similar amount on every display
 // frame, as the walk does: no frame jumps and no frame stalls mid-motion.
-const SMOOTH: &[State] = &[Walk];
+const SMOOTH: &[State] = &[Walk, Turn];
 const SPIKE: f32 = 1.6;
 const STALL: f32 = 0.15;
 
@@ -684,6 +693,7 @@ fn contact_speed_and_every_allowed_join_at_30_hz() {
             let motion = if reduced { "reduced" } else { "normal" };
             for clip in t.clips {
                 for seated in [false, true] {
+                    let clip = clip.for_posture(seated);
                     let suffix = if seated { "-seated" } else { "" };
                     if !seated || clip.state == Turn {
                         let hold = match clip.state {
@@ -723,7 +733,14 @@ fn contact_speed_and_every_allowed_join_at_30_hz() {
                             "{facing:?} {motion} {from:?}->{:?}{suffix} Join",
                             clip.state
                         );
-                        boundary(&mut report, *t.clip(from), clip, facing, reduced, seated);
+                        boundary(
+                            &mut report,
+                            t.clip(from).for_posture(seated),
+                            clip,
+                            facing,
+                            reduced,
+                            seated,
+                        );
                     }
                 }
             }

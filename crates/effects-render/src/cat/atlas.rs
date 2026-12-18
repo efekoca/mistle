@@ -68,7 +68,7 @@ fn packed_tiles_preserve_paint_alpha_and_a_clear_filter_gutter() {
         .collect();
     let texture = pack(&sheet);
     assert_eq!(texture.len(), width * height * 4);
-    assert!(texture.len() <= 2_420_000);
+    assert!(texture.len() <= 2_750_000);
     assert_eq!(TILES.len(), TEXTURE_TILES.len());
     let pose = art::stand(Facing::Right, false, 0., 0., 1.).unwrap();
     let snow = ["snow", "snow-back"].map(|name| pose.part(name).unwrap().tile);

@@ -431,7 +431,10 @@ impl CatSchedule {
     }
 
     fn next_marker(&self) -> Option<Marker> {
-        let clip = self.timing.clip(self.state);
+        let clip = self
+            .timing
+            .clip(self.state)
+            .for_posture(self.turn_from == Sit);
         let markers = match self.stage {
             Stage::Clip => clip.markers,
             Stage::Exit => clip.exit_markers,
@@ -520,7 +523,7 @@ impl CatSchedule {
     }
 
     fn enter(&mut self, state: State) {
-        let clip = *self.timing.clip(state);
+        let clip = self.timing.clip(state).for_posture(self.state == Sit);
         debug_assert!(
             clip.from.contains(&self.state) || state == Petted && GROUNDED.contains(&self.state),
             "{:?} -> {state:?}",
@@ -773,7 +776,10 @@ impl CatSchedule {
     }
 
     fn retime(&mut self) {
-        let clip = self.timing.clip(self.state);
+        let clip = self
+            .timing
+            .clip(self.state)
+            .for_posture(self.turn_from == Sit);
         let mode = self.reduced as usize;
         match self.stage {
             Stage::Hold if self.state != Petted => self.plan_beats(),

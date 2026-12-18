@@ -38,7 +38,12 @@ fn frame(state: State, facing: Facing) -> CatFrame<'static> {
 }
 
 fn turn(from: Facing, seated: bool, reduced: bool, ms: f64) -> CatFrame<'static> {
-    let facing = if ms < art::TURN_SWAP[reduced as usize] as f64 {
+    let swap = if seated {
+        art::SEATED_TURN_SWAP
+    } else {
+        art::TURN_SWAP
+    };
+    let facing = if ms < swap[reduced as usize] as f64 {
         from
     } else {
         from.reverse()
@@ -63,7 +68,7 @@ fn gallery(facing: Facing, fps: u64) -> Vec<CatFrame<'static>> {
             if facing == Facing::Left {
                 for seated in [false, true] {
                     for reduced in [false, true] {
-                        let duration = clip.duration[reduced as usize];
+                        let duration = clip.for_posture(seated).duration[reduced as usize];
                         let from = if reduced { Facing::Right } else { Facing::Left };
                         for i in 0..((duration + 900) * fps).div_ceil(1000) {
                             let ms =

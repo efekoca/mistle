@@ -661,7 +661,7 @@ fn a_ball_behind_the_cat_requires_room_to_turn_and_a_valid_target() {
         c.update(1, WORK, &[Event::BallNear(ball(900.))]).state,
         Turn
     );
-    let turn = 1 + c.timing.clip(Turn).duration[0];
+    let turn = 1 + c.timing.clip(Turn).for_posture(true).duration[0];
     assert_eq!(c.update(turn, WORK, &[]).state, Crouch);
     assert_eq!(
         c.update(turn + 1, WORK, &[Event::BallGone(7)]).stage,
@@ -828,9 +828,10 @@ fn cancelled_wiggle_plays_its_exit_and_does_not_jump() {
 fn a_turn_swaps_once_and_keeps_its_posture_when_the_target_leaves() {
     for input in [IDLE, REDUCED] {
         let mode = input.reduced as usize;
-        let swap = art::TURN_SWAP[mode];
-        let end = CatTiming::default().clip(Turn).duration[mode];
         for rest in [Sit, Stand] {
+            let clip = CatTiming::default().clip(Turn).for_posture(rest == Sit);
+            let swap = clip.markers[0].0[mode];
+            let end = clip.duration[mode];
             for facing in [Facing::Right, Facing::Left] {
                 let mut c = cat();
                 c.update(0, input, &[]);

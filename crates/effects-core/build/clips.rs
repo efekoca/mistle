@@ -70,8 +70,14 @@ pub(super) fn timing(art: &Value, out: &mut String) {
         writeln!(out, "pub(super) const {key}:Ms={value};").unwrap();
     }
     let turn = &states["turn"];
-    let swaps = [turn, &turn["reduceMotion"]].map(|mode| mode["swapFacingMs"].as_u64().unwrap());
-    writeln!(out, "pub const TURN_SWAP:Times={swaps:?};").unwrap();
+    for (id, track) in [("TURN_SWAP", turn), ("SEATED_TURN_SWAP", &turn["seated"])] {
+        let swaps = [track, &track["reduceMotion"]].map(|mode| {
+            let swap = mode["swapFacingMs"].as_u64().unwrap();
+            assert_eq!(mode["durationMs"], 2 * swap);
+            swap
+        });
+        writeln!(out, "pub const {id}:Times={swaps:?};").unwrap();
+    }
     let front = &states["sit-front"];
     let glance = &states["sit"]["subBeats"]["head-glance"];
     for (front, glance) in [

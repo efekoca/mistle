@@ -132,6 +132,21 @@ pub struct CatTiming {
     pub loaf_percent: u64,
 }
 
+impl Clip {
+    /// The two turn tracks share a state but have independent clocks.
+    pub fn for_posture(self, seated: bool) -> Self {
+        if self.state == Turn && seated {
+            Self {
+                duration: art::SEATED_TURN_SWAP.map(|ms| 2 * ms),
+                markers: &[Marker(art::SEATED_TURN_SWAP, SwapFacing)],
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+}
+
 impl CatTiming {
     pub fn fall_ms(height: f64) -> Ms {
         // Allow three frames at 30 Hz to straighten even on a very low release.

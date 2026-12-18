@@ -84,7 +84,10 @@ fn refs<'a>(text: &'a str, prefix: &str, end: char) -> impl Iterator<Item = &'a 
 fn symbols_boxes_paints_and_atlas_tiles_resolve() {
     let mut ids = HashSet::new();
     for id in refs(SVG, " id=\"", '"') {
-        assert!(id.starts_with("cat-") && ids.insert(id), "{id}");
+        assert!(
+            (id.starts_with("cat-") || id.starts_with("turn-")) && ids.insert(id),
+            "{id}"
+        );
     }
     let paints = ART["coats"].to_string();
     for id in refs(SVG, "href=\"#", '"')
@@ -103,12 +106,12 @@ fn symbols_boxes_paints_and_atlas_tiles_resolve() {
         source(Facing::Left)["verification"]["stage2b"]["variant"],
         "A"
     );
-    assert_eq!(TILES.len(), 180);
-    assert_eq!(ATLAS_SIZE, [606, 996]);
+    assert_eq!(TILES.len(), 192);
+    assert_eq!(ATLAS_SIZE, [606, 1098]);
     assert_eq!(atlas["scale"], 3);
     assert_eq!(atlas["tileCount"], TILES.len());
     assert_eq!(atlas["bytesPerCoat"], ATLAS_SIZE[0] * ATLAS_SIZE[1] * 4);
-    assert!(atlas["bytesPerCoat"].as_u64().unwrap() <= 2_420_000);
+    assert!(atlas["bytesPerCoat"].as_u64().unwrap() <= 2_750_000);
     let mut used = HashSet::new();
     for (facing, art) in SETS {
         let data = source(*facing);
@@ -891,7 +894,8 @@ fn turns_keep_the_entry_posture_and_join_at_the_same_front_view() {
             for reduced in [false, true] {
                 let mode = reduced as usize;
                 let keys = if reduced { &clip["reduceMotion"] } else { clip };
-                let swap = TURN_SWAP[mode];
+                let turn = turn.for_posture(seated);
+                let swap = turn.markers[0].0[mode];
                 assert_eq!(keys["durationMs"], turn.duration[mode]);
                 assert_eq!(keys["swapFacingMs"], swap);
                 assert_eq!(keys["facingEvent"]["ms"], swap);

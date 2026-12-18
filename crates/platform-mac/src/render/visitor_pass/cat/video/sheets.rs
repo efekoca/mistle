@@ -12,10 +12,10 @@ const W: usize = 240;
 const H: usize = 144;
 const WIDTH: usize = W * 10;
 
-fn moments(timing: &CatTiming, state: State, reduced: bool) -> [u64; 5] {
+fn moments(timing: &CatTiming, state: State, seated: bool, reduced: bool) -> [u64; 5] {
     use State::*;
     let mode = reduced as usize;
-    let clip = timing.clip(state);
+    let clip = timing.clip(state).for_posture(seated);
     let end = match state {
         Stand => timing.stand_hold[1],
         Sleep => timing.beats[Beat::SleepSigh as usize].duration[mode],
@@ -81,7 +81,7 @@ fn all_states_in_both_directions_at_2x() {
                 .chain(turns.map(|(seated, reduced)| (timing.clip(State::Turn), seated, reduced)));
             let mut sheet = vec![0; WIDTH * H * (timing.clips.len() - 1 + turns.len()) * 4];
             for (row, (clip, seated, reduced)) in rows.enumerate() {
-                let times = moments(&timing, clip.state, reduced);
+                let times = moments(&timing, clip.state, seated, reduced);
                 for (col, ms) in times.into_iter().enumerate() {
                     let mut f = if clip.state == State::Turn {
                         turn(facing, seated, reduced, ms as f64)
@@ -198,7 +198,8 @@ fn turns_keep_one_connected_silhouette_at_2x() {
     for from in [Facing::Right, Facing::Left] {
         for seated in [false, true] {
             for reduced in [false, true] {
-                let duration = CatTiming::default().clip(State::Turn).duration[reduced as usize];
+                let clip = CatTiming::default().clip(State::Turn).for_posture(seated);
+                let duration = clip.duration[reduced as usize];
                 let mut times: Vec<_> = (0..=duration).step_by(16).collect();
                 let mut last = Vec::new();
                 for ms in 0..=duration {
@@ -209,7 +210,7 @@ fn turns_keep_one_connected_silhouette_at_2x() {
                     last.clear();
                     last.extend(pose.parts().iter().map(|p| p.tile));
                 }
-                let swap = art::TURN_SWAP[reduced as usize];
+                let swap = clip.markers[0].0[reduced as usize];
                 times.extend([swap - 1, swap, duration]);
                 times.sort_unstable();
                 times.dedup();

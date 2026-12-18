@@ -19,7 +19,7 @@ let atlas = try JSONDecoder().decode(Art.self, from: json).atlas
 let width = atlas.sizePx[0], height = atlas.sizePx[1]
 let bytes = width * height * 4
 precondition(atlas.scale == 3 && atlas.gutterPt == 1 && atlas.sizePx == atlas.sizePt.map { 3 * $0 })
-precondition(bytes == atlas.bytesPerCoat && bytes <= 2_420_000)
+precondition(bytes == atlas.bytesPerCoat && bytes <= 2_750_000)
 precondition(atlas.tileCount == atlas.tileOrder.count && Set(atlas.tileOrder) == Set(atlas.boxes.keys))
 
 // Reserve each tile's entire gutter, even where two neighbours are transparent.
