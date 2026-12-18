@@ -5,6 +5,7 @@ use std::{collections::HashSet, sync::LazyLock};
 
 #[path = "../../../build/contract.rs"]
 mod contract;
+mod transitions;
 mod walk;
 
 static ART: LazyLock<Value> = LazyLock::new(|| {
@@ -626,7 +627,7 @@ fn all_clips_keep_registered_heads_roots_and_joints_connected() {
                 }
             }
         }
-        let geometry = &ART["verification"]["stage2a"]["geometry"];
+        let geometry = &ART["verification"]["transitions"];
         assert_eq!(geometry["layoutSwitches"], swaps);
         if facing == Facing::Right {
             close(worst, number(&geometry["maxHeadCentreStepPt"]));
@@ -783,11 +784,19 @@ fn shake_after_recoil_starts_on_the_new_anchor_and_clears_only_existing_snow() {
         close(before[1], after[1]);
         assert_eq!(puff(f.facing, -1., 1.).count(), 0);
         assert_eq!(puff(f.facing, 0., 1.).count(), FLAKE_COUNT);
-        let flake = puff(facing, 100., 1.).next().unwrap();
-        close(
-            flake.origin[0] + TILES[flake.tile][2] / 2.,
-            -18.04 * facing.sign() as f32,
-        );
+        f.local_ms = PUFF as f64;
+        let head = centre(&player.sample(&f, 1.).unwrap());
+        let mut spread = [false; 2];
+        for (start, later) in puff(facing, 0., 1.).zip(puff(facing, 100., 1.)) {
+            let [_, _, w, h] = TILES[start.tile];
+            let point = [start.origin[0] + w / 2., start.origin[1] + h / 2.];
+            assert!(point[1] < head[1] && distance(point, head) < 18.);
+            assert!(later.origin[1] < start.origin[1]);
+            let dx = later.origin[0] - start.origin[0];
+            spread[0] |= dx < -3.;
+            spread[1] |= dx > 3.;
+        }
+        assert_eq!(spread, [true, true]);
         assert_eq!(puff(f.facing, FADE[1], 1.).count(), 0);
         f.state = State::Sit;
         f.stage = Stage::ClearSnow;
@@ -832,8 +841,7 @@ fn same_drawing(a: &Pose, b: &Pose) {
 fn turns_keep_the_entry_posture_and_join_at_the_same_front_view() {
     let timing = CatTiming::default();
     let turn = timing.clip(State::Turn);
-    assert_eq!(turn.duration, [320, 440]);
-    assert_eq!(TURN_SWAP, [150, 220]);
+    assert_eq!(turn.duration, TURN_SWAP.map(|ms| ms * 2));
     for &(from, _) in SETS {
         let data = &source(from)["states"]["turn"];
         for (seated, rest, clip) in [

@@ -322,7 +322,16 @@ fn edge_turn_requires_swept_room_and_must_not_extend_the_stroll_forever() {
             f.local_ms,
             art::TURN_SWAP[0] as f64 * duration[1] as f64 / duration[0] as f64
         );
-        let f = c.update(walk_at() + 8500, input, &[]);
+        let end = swap
+            + (duration[1] - art::TURN_SWAP[1])
+            + t.after_turn[1]
+            + art::START[0]
+            + t.walk_stroll[0]
+            + art::WALK[0]
+            + art::STOP[0]
+            + t.after_stop[0]
+            + t.clip(StandToSit).duration[0];
+        let f = c.update(end, input, &[]);
         assert_eq!((f.state, f.facing), (Sit, Facing::Left));
         assert!(f.events.is_empty());
     }

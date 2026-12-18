@@ -162,7 +162,11 @@ fn real_ball_follows_the_grasp_and_releases_at_2200_ms_even_at_capacity() {
             assert!(g.desk.add(300. + i as f64 * 10.));
         }
         assert!(!g.desk.add(32.));
-        let start = if facing == Facing::Left { 320. } else { 0. };
+        let start = if facing == Facing::Left {
+            g.cat.schedule.timing().clip(State::Turn).duration[0] as f64
+        } else {
+            0.
+        };
         while g.cat.elapsed_ms < start + 3660. {
             assert_eq!(g.desk.count(), BALLS);
             assert_eq!(g.desk.saved()[0], saved[0]);

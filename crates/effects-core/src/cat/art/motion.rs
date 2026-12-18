@@ -152,10 +152,62 @@ fn airborne(f: &Frame<'_>, clip: Clip) -> bool {
     }
 }
 
+static ART: LazyLock<serde_json::Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../../assets/art/cat-parts.json")).unwrap()
+});
+
+fn swinging(f: &Frame<'_>, clip: Clip, name: &str) -> bool {
+    match (f.state, name) {
+        // The hind pair touches down after the fore pair.
+        (Land, "hind-near-paw" | "hind-far-paw") => {
+            let rear = clip.markers.iter().find(|m| m.1 == Cue::LandHind).unwrap();
+            f.local_ms < rear.0[f.reduced as usize] as f64
+        }
+        // Only the reach and return steps leave the ground. The bow stays planted.
+        (Stretch, "fore-near-paw" | "fore-far-paw") => {
+            let s = &ART["states"]["stretch"];
+            let s = if f.reduced { &s["reduceMotion"] } else { s };
+            let [start, end] = [0, 1].map(|i| s["frontPlantMs"][i].as_f64().unwrap());
+            if (start..=end).contains(&f.local_ms) {
+                return false;
+            }
+            s["swingMs"][name].as_array().unwrap().iter().any(|span| {
+                let [up, down] = [0, 1].map(|i| span[i].as_f64().unwrap());
+                up < f.local_ms && f.local_ms < down
+            })
+        }
+        _ => false,
+    }
+}
+
+// Near and far denote paint depth. Across a view cut, track the same physical
+// paw (and attached limb) by screen side, keeping its original stance anchor.
+fn previous_part(a: &Pose, b: &Pose, name: &'static str, state: State) -> &'static str {
+    if std::ptr::eq(a.body, b.body) || !matches!(state, Turn | StandToSit | SitToStand) {
+        return name;
+    }
+    let (near, far) = if name.starts_with("fore-") {
+        ("fore-near-paw", "fore-far-paw")
+    } else if name.starts_with("hind-") {
+        ("hind-near-paw", "hind-far-paw")
+    } else if name.starts_with("ear-") && state == Turn {
+        ("ear-near", "ear-far")
+    } else {
+        return name;
+    };
+    let order = |p: &Pose| Some(center(p.part(near)?)[0] < center(p.part(far)?)[0]);
+    if !matches!((order(a), order(b)), (Some(x), Some(y)) if x != y) {
+        return name;
+    }
+    let other = if name.contains("near") {
+        name.replace("near", "far")
+    } else {
+        name.replace("far", "near")
+    };
+    NAMES.into_iter().find(|&n| n == other).unwrap()
+}
+
 fn stance(f: &Frame<'_>, name: &str) -> Option<f32> {
-    static ART: LazyLock<serde_json::Value> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../../../assets/art/cat-parts.json")).unwrap()
-    });
     let walk = &ART["walk"];
     let walk = if f.reduced {
         &walk["reduceMotion"]
@@ -186,6 +238,7 @@ fn ground(
     f: &Frame<'_>,
     clip: Clip,
     pose: &Pose,
+    last: Option<&Pose>,
     feet: &mut [Option<f32>; PARTS],
 ) {
     if airborne(f, clip) {
@@ -232,7 +285,10 @@ fn ground(
                 f.state,
                 Sit | SitToStand | StandToSit | Yawn | Petted | Shake
             );
-        if braced || matches!(f.state, Stand | Stretch | Land) || touchdown.is_some() {
+        if braced
+            || (matches!(f.state, Stand | Stretch | Land) && !swinging(f, clip, name))
+            || touchdown.is_some()
+        {
             report.check(
                 name,
                 "sole-gap",
@@ -242,7 +298,9 @@ fn ground(
         }
         if y.abs() <= GROUND && (f.state != Walk || touchdown.is_some()) {
             let x = x + f.x as f32;
-            let anchor = touchdown.or(previous[id]).unwrap_or(x);
+            let prev = last.map_or(name, |p| previous_part(p, pose, name, f.state));
+            let prev_id = NAMES.iter().position(|&n| n == prev).unwrap();
+            let anchor = touchdown.or(previous[prev_id]).unwrap_or(x);
             feet[id] = Some(anchor);
             report.check(name, "slip", (x - anchor).abs(), SLIP);
         }
@@ -270,7 +328,9 @@ fn speed(state: State, name: &str) -> (f32, f32) {
 fn compare(report: &mut Report, a: &Pose, b: &Pose, dx: f32, state: Option<State>) {
     for name in NAMES {
         let visible = |p: &&Part| p.opacity > 0.;
-        let old = a.part(name).filter(visible);
+        let old = a
+            .part(state.map_or(name, |s| previous_part(a, b, name, s)))
+            .filter(visible);
         let new = b.part(name).filter(visible);
         let (Some(u), Some(v)) = (old, new) else {
             if state.is_none() && old.is_some() != new.is_some() {
@@ -310,7 +370,14 @@ fn trace(report: &mut Report, clip: Clip, start: Frame<'static>, duration: Ms) {
             ms,
         );
         let pose = sample(&f, 1.).unwrap();
-        ground(report, &f, clip, &pose, &mut feet);
+        ground(
+            report,
+            &f,
+            clip,
+            &pose,
+            previous.as_ref().map(|p| &p.0),
+            &mut feet,
+        );
         if let Some((last, x)) = previous {
             compare(report, &last, &pose, (f.x - x) as f32, Some(f.state));
         }
