@@ -90200,26 +90200,26 @@
         "stand"
       ],
       "to": "stand",
-      "durationMs": 3200,
+      "durationMs": 3550,
       "loop": false,
       "phases": {
         "frontStretchMs": [
           0,
-          1750
+          2200
         ],
         "rearStretchMs": [
-          1750,
-          3200
+          2200,
+          3550
         ]
       },
       "overshootMs": 1150,
       "anticipationMs": [
         0,
-        260
+        120
       ],
       "settleMs": [
-        2650,
-        3200
+        3080,
+        3550
       ],
       "keyframes": [
         {
@@ -90267,7 +90267,7 @@
           }
         },
         {
-          "ms": 100,
+          "ms": 120,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -90305,143 +90305,7 @@
           }
         },
         {
-          "ms": 120,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -1.989472,
-            "tail-2": 0.631358,
-            "hind-far-hip": -0.799685,
-            "hind-far-thigh": 25.744977,
-            "hind-far-paw": -16.433617,
-            "fore-far-shoulder": 5.60515,
-            "fore-far-upper": 5.009984,
-            "fore-far-paw": -9.375483,
-            "hind-near-hip": -1.615759,
-            "fore-near-shoulder": 4.588067,
-            "hips": 0.937209,
-            "chest": -1.710872,
-            "hind-near-thigh": -15.722179,
-            "hind-near-paw": 35.735835,
-            "fore-near-upper": -8.125843,
-            "fore-near-paw": 16.052424,
-            "neck": 3.292215,
-            "bell": -1.153625,
-            "ear-far": 0.948806,
-            "head": -0.316269,
-            "ear-near": -0.73796
-          }
-        },
-        {
-          "ms": 136,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -2.451876,
-            "tail-2": 0.788451,
-            "hind-far-hip": -0.794829,
-            "hind-far-thigh": 25.542685,
-            "hind-far-paw": -16.436763,
-            "fore-far-shoulder": 3.275305,
-            "fore-far-upper": 7.107038,
-            "fore-far-paw": -9.057187,
-            "hind-near-hip": -1.685105,
-            "fore-near-shoulder": 4.788353,
-            "hips": 1.13779,
-            "chest": -1.796377,
-            "hind-near-thigh": -15.852859,
-            "hind-near-paw": 35.73528,
-            "fore-near-upper": -8.243658,
-            "fore-near-paw": 16.055458,
-            "neck": 3.788505,
-            "bell": -1.543034,
-            "ear-far": 1.195277,
-            "head": -0.398426,
-            "ear-near": -0.92966
-          }
-        },
-        {
-          "ms": 175,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -3.587785,
-            "tail-2": 1.2,
-            "hind-far-hip": -0.78381,
-            "hind-far-thigh": 25.088732,
-            "hind-far-paw": -16.443823,
-            "fore-far-shoulder": -6.277704,
-            "fore-far-upper": 11.539825,
-            "fore-far-paw": -4.909921,
-            "hind-near-hip": -1.840897,
-            "fore-near-shoulder": 2.513661,
-            "hips": 1.587785,
-            "chest": -0.823421,
-            "hind-near-thigh": -16.145994,
-            "hind-near-paw": 35.734211,
-            "fore-near-upper": -6.920139,
-            "fore-near-paw": 16.033675,
-            "neck": 3.936381,
-            "bell": -2.907105,
-            "ear-far": 1.867776,
-            "head": -0.622592,
-            "ear-near": -1.452715
-          }
-        },
-        {
-          "ms": 215,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -4.607577,
-            "tail-2": 1.62165,
-            "hind-far-hip": -0.775943,
-            "hind-far-thigh": 24.768801,
-            "hind-far-paw": -16.448801,
-            "fore-far-shoulder": -18.464578,
-            "fore-far-upper": 12.043674,
-            "fore-far-paw": 3.747306,
-            "hind-near-hip": -1.950844,
-            "fore-near-shoulder": -4.502861,
-            "hips": 1.904827,
-            "chest": 2.202377,
-            "hind-near-thigh": -16.352482,
-            "hind-near-paw": 35.733605,
-            "fore-near-upper": -3.037401,
-            "fore-near-paw": 16.141661,
-            "neck": 2.154666,
-            "bell": -4.907637,
-            "ear-far": 2.614226,
-            "head": -0.871409,
-            "ear-near": -2.033287
-          }
-        },
-        {
-          "ms": 235,
+          "ms": 250,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -90475,109 +90339,7 @@
           }
         },
         {
-          "ms": 250,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -5.24698,
-            "tail-2": 1.948188,
-            "hind-far-hip": -0.773565,
-            "hind-far-thigh": 24.672745,
-            "hind-far-paw": -16.450296,
-            "fore-far-shoulder": -24.794501,
-            "fore-far-upper": 5.946361,
-            "fore-far-paw": 12.93001,
-            "hind-near-hip": -1.98388,
-            "fore-near-shoulder": -11.935539,
-            "hips": 2,
-            "chest": 5.446909,
-            "hind-near-thigh": -16.414461,
-            "hind-near-paw": 35.733447,
-            "fore-near-upper": 0.747916,
-            "fore-near-paw": 16.54449,
-            "neck": -0.008937,
-            "bell": -6.799699,
-            "ear-far": 3.262783,
-            "head": -1.087594,
-            "ear-near": -2.53772
-          }
-        },
-        {
-          "ms": 266,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -5.46355,
-            "tail-2": 2.074762,
-            "hind-far-hip": -0.773424,
-            "hind-far-thigh": 24.66708,
-            "hind-far-paw": -16.450384,
-            "fore-far-shoulder": -25.172663,
-            "fore-far-upper": 0.920557,
-            "fore-far-paw": 17.006844,
-            "hind-near-hip": -1.985829,
-            "fore-near-shoulder": -17.318611,
-            "hips": 2.005613,
-            "chest": 6.77404,
-            "hind-near-thigh": -16.418116,
-            "hind-near-paw": 35.733438,
-            "fore-near-upper": 4.037269,
-            "fore-near-paw": 17.311078,
-            "neck": -0.865746,
-            "bell": -7.601804,
-            "ear-far": 3.544976,
-            "head": -1.181659,
-            "ear-near": -2.757204
-          }
-        },
-        {
-          "ms": 285,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -5.695966,
-            "tail-2": 2.201488,
-            "hind-far-hip": -0.772893,
-            "hind-far-thigh": 24.645675,
-            "hind-far-paw": -16.450717,
-            "fore-far-shoulder": -23.42762,
-            "fore-far-upper": -6.59807,
-            "fore-far-paw": 21.531048,
-            "hind-near-hip": -1.993192,
-            "fore-near-shoulder": -23.03098,
-            "hips": 2.026819,
-            "chest": 8.023421,
-            "hind-near-thigh": -16.431926,
-            "hind-near-paw": 35.733405,
-            "fore-near-upper": 6.656969,
-            "fore-near-paw": 19.154366,
-            "neck": -1.588886,
-            "bell": -8.44039,
-            "ear-far": 3.860721,
-            "head": -1.286907,
-            "ear-near": -3.002783
-          }
-        },
-        {
-          "ms": 340,
+          "ms": 380,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -90611,143 +90373,7 @@
           }
         },
         {
-          "ms": 370,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -6.345084,
-            "tail-2": 2.42151,
-            "hind-far-hip": -0.765784,
-            "hind-far-thigh": 24.36059,
-            "hind-far-paw": -16.455155,
-            "fore-far-shoulder": -1.215566,
-            "fore-far-upper": -46.582609,
-            "fore-far-paw": 36.713362,
-            "hind-near-hip": -2.09132,
-            "fore-near-shoulder": -31.170207,
-            "hips": 2.309233,
-            "chest": 10.613592,
-            "hind-near-thigh": -16.615818,
-            "hind-near-paw": 35.73301,
-            "fore-near-upper": -2.985697,
-            "fore-near-paw": 34.346088,
-            "neck": -2.503922,
-            "bell": -10.763068,
-            "ear-far": 4.865802,
-            "head": -1.621934,
-            "ear-near": -3.784513
-          }
-        },
-        {
-          "ms": 390,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -6.560631,
-            "tail-2": 2.485761,
-            "hind-far-hip": -0.763036,
-            "hind-far-thigh": 24.251083,
-            "hind-far-paw": -16.45686,
-            "fore-far-shoulder": 0.789879,
-            "fore-far-upper": -51.321841,
-            "fore-far-paw": 38.069218,
-            "hind-near-hip": -2.129041,
-            "fore-near-shoulder": -30.2154,
-            "hips": 2.417697,
-            "chest": 11.991523,
-            "hind-near-thigh": -16.686435,
-            "hind-near-paw": 35.732884,
-            "fore-near-upper": -9.650026,
-            "fore-near-paw": 38.677679,
-            "neck": -3.696826,
-            "bell": -11.292578,
-            "ear-far": 4.976818,
-            "head": -1.658939,
-            "ear-near": -3.870859
-          }
-        },
-        {
-          "ms": 420,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -7.041332,
-            "tail-2": 2.660292,
-            "hind-far-hip": -0.758203,
-            "hind-far-thigh": 24.059419,
-            "hind-far-paw": -16.459844,
-            "fore-far-shoulder": -3.890483,
-            "fore-far-upper": -49.133783,
-            "fore-far-paw": 38.140148,
-            "hind-near-hip": -2.195101,
-            "fore-near-shoulder": -26.289008,
-            "hips": 2.607512,
-            "chest": 14.412897,
-            "hind-near-thigh": -16.810005,
-            "hind-near-paw": 35.732699,
-            "fore-near-upper": -22.360586,
-            "fore-near-paw": 45.040473,
-            "neck": -6.012897,
-            "bell": -12.003224,
-            "ear-far": 5.04,
-            "head": -1.68,
-            "ear-near": -3.92
-          }
-        },
-        {
-          "ms": 445,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -7.578713,
-            "tail-2": 2.874048,
-            "hind-far-hip": -0.753562,
-            "hind-far-thigh": 23.876508,
-            "hind-far-paw": -16.462694,
-            "fore-far-shoulder": -7.531786,
-            "fore-far-upper": -47.625197,
-            "fore-far-paw": 38.306025,
-            "hind-near-hip": -2.25819,
-            "fore-near-shoulder": -20.853784,
-            "hips": 2.788632,
-            "chest": 16.379737,
-            "hind-near-thigh": -16.9279,
-            "hind-near-paw": 35.732564,
-            "fore-near-upper": -34.803503,
-            "fore-near-paw": 50.081326,
-            "neck": -7.93566,
-            "bell": -12.539011,
-            "ear-far": 5.066446,
-            "head": -1.688815,
-            "ear-near": -3.940569
-          }
-        },
-        {
-          "ms": 485,
+          "ms": 530,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -90781,75 +90407,7 @@
           }
         },
         {
-          "ms": 510,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -9.483197,
-            "tail-2": 3.684862,
-            "hind-far-hip": -0.739218,
-            "hind-far-thigh": 23.317745,
-            "hind-far-paw": -16.471403,
-            "fore-far-shoulder": -12.179127,
-            "fore-far-upper": -45.953486,
-            "fore-far-paw": 38.661392,
-            "hind-near-hip": -2.45121,
-            "fore-near-shoulder": -1.033442,
-            "hips": 3.34176,
-            "chest": 19,
-            "hind-near-thigh": -17.287844,
-            "hind-near-paw": 35.7324,
-            "fore-near-upper": -67.452506,
-            "fore-near-paw": 60.289725,
-            "neck": -10.04385,
-            "bell": -13.70615,
-            "ear-far": 5.37369,
-            "head": -1.79123,
-            "ear-near": -4.179537
-          }
-        },
-        {
-          "ms": 570,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -11.729529,
-            "tail-2": 4.680244,
-            "hind-far-hip": -0.723703,
-            "hind-far-thigh": 22.724129,
-            "hind-far-paw": -16.480665,
-            "fore-far-shoulder": -12.44838,
-            "fore-far-upper": -45.865617,
-            "fore-far-paw": 38.687024,
-            "hind-near-hip": -2.65677,
-            "fore-near-shoulder": -1.364047,
-            "hips": 3.929123,
-            "chest": 19.155752,
-            "hind-near-thigh": -17.669889,
-            "hind-near-paw": 35.732643,
-            "fore-near-upper": -67.29567,
-            "fore-near-paw": 60.307742,
-            "neck": -9.289133,
-            "bell": -14.655556,
-            "ear-far": 5.919971,
-            "head": -1.973324,
-            "ear-near": -4.604422
-          }
-        },
-        {
-          "ms": 655,
+          "ms": 700,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -90883,41 +90441,7 @@
           }
         },
         {
-          "ms": 780,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -19.769277,
-            "tail-2": 8.254667,
-            "hind-far-hip": -0.666337,
-            "hind-far-thigh": 20.617372,
-            "hind-far-paw": -16.513649,
-            "fore-far-shoulder": -15.939718,
-            "fore-far-upper": -44.818966,
-            "fore-far-paw": 39.070884,
-            "hind-near-hip": -3.390905,
-            "fore-near-shoulder": -5.460799,
-            "hips": 6.011498,
-            "chest": 21.21658,
-            "hind-near-thigh": -19.0225,
-            "hind-near-paw": 35.737014,
-            "fore-near-upper": -65.651974,
-            "fore-near-paw": 60.69997,
-            "neck": -7.183127,
-            "bell": -19.337597,
-            "ear-far": 8.420071,
-            "head": -2.80669,
-            "ear-near": -6.548944
-          }
-        },
-        {
-          "ms": 920,
+          "ms": 950,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -90951,7 +90475,7 @@
           }
         },
         {
-          "ms": 1090,
+          "ms": 1150,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -90982,41 +90506,7 @@
           }
         },
         {
-          "ms": 1180,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -18.13936,
-            "tail-2": 7.094658,
-            "hind-far-hip": -0.65767,
-            "hind-far-thigh": 20.3101,
-            "hind-far-paw": -16.518477,
-            "fore-far-shoulder": -17.87674,
-            "fore-far-upper": -44.315051,
-            "fore-far-paw": 39.326107,
-            "hind-near-hip": -3.498631,
-            "fore-near-shoulder": -7.596191,
-            "hips": 6.314931,
-            "chest": 22.394462,
-            "hind-near-thigh": -19.21931,
-            "hind-near-paw": 35.738115,
-            "fore-near-upper": -65.031884,
-            "fore-near-paw": 61.037388,
-            "neck": -7.548246,
-            "bell": -20.444832,
-            "ear-far": 8.90773,
-            "head": -2.969243,
-            "ear-near": -6.928234
-          }
-        },
-        {
-          "ms": 1310,
+          "ms": 1450,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91050,109 +90540,7 @@
           }
         },
         {
-          "ms": 1420,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -14.073482,
-            "tail-2": 5.508131,
-            "hind-far-hip": -0.6976,
-            "hind-far-thigh": 21.749126,
-            "hind-far-paw": -16.495906,
-            "fore-far-shoulder": -12.179127,
-            "fore-far-upper": -45.953486,
-            "fore-far-paw": 38.661392,
-            "hind-near-hip": -2.995595,
-            "fore-near-shoulder": -1.033442,
-            "hips": 4.893264,
-            "chest": 19,
-            "hind-near-thigh": -18.296543,
-            "hind-near-paw": 35.73398,
-            "fore-near-upper": -67.452506,
-            "fore-near-paw": 60.289725,
-            "neck": -9.1,
-            "bell": -14.65,
-            "ear-far": 5.94,
-            "head": -1.98,
-            "ear-near": -4.62
-          }
-        },
-        {
-          "ms": 1440,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -13.134313,
-            "tail-2": 5.145337,
-            "hind-far-hip": -0.706746,
-            "hind-far-thigh": 22.087491,
-            "hind-far-paw": -16.490613,
-            "fore-far-shoulder": -11.427804,
-            "fore-far-upper": -46.203967,
-            "fore-far-paw": 38.592822,
-            "hind-near-hip": -2.877835,
-            "fore-near-shoulder": -8.361447,
-            "hips": 4.558752,
-            "chest": 18.567727,
-            "hind-near-thigh": -18.079194,
-            "hind-near-paw": 35.733383,
-            "fore-near-upper": -56.831558,
-            "fore-near-paw": 57.429054,
-            "neck": -8.75718,
-            "bell": -14.452479,
-            "ear-far": 5.886328,
-            "head": -1.962109,
-            "ear-near": -4.578255
-          }
-        },
-        {
-          "ms": 1480,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -11.008984,
-            "tail-2": 4.319756,
-            "hind-far-hip": -0.726889,
-            "hind-far-thigh": 22.845159,
-            "hind-far-paw": -16.478776,
-            "fore-far-shoulder": -6.003207,
-            "fore-far-upper": -48.237598,
-            "fore-far-paw": 38.224499,
-            "hind-near-hip": -2.614816,
-            "fore-near-shoulder": -21.576842,
-            "hips": 3.80939,
-            "chest": 15.545085,
-            "hind-near-thigh": -17.592026,
-            "hind-near-paw": 35.732558,
-            "fore-near-upper": -31.944056,
-            "fore-near-paw": 48.779589,
-            "neck": -6.43088,
-            "bell": -13.000476,
-            "ear-far": 5.468523,
-            "head": -1.822841,
-            "ear-near": -4.253296
-          }
-        },
-        {
-          "ms": 1540,
+          "ms": 1690,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91186,143 +90574,7 @@
           }
         },
         {
-          "ms": 1560,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -6.360039,
-            "tail-2": 2.501658,
-            "hind-far-hip": -0.768779,
-            "hind-far-thigh": 24.480343,
-            "hind-far-paw": -16.45329,
-            "fore-far-shoulder": -0.00475,
-            "fore-far-upper": -45.612281,
-            "fore-far-paw": 36.036548,
-            "hind-near-hip": -2.050087,
-            "fore-near-shoulder": -30.083301,
-            "hips": 2.19061,
-            "chest": 9.109262,
-            "hind-near-thigh": -16.538581,
-            "hind-near-paw": 35.733164,
-            "fore-near-upper": 2.911726,
-            "fore-near-paw": 28.866089,
-            "neck": -2.992255,
-            "bell": -8.394322,
-            "ear-far": 3.670204,
-            "head": -1.223401,
-            "ear-near": -2.854603
-          }
-        },
-        {
-          "ms": 1590,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -4.708764,
-            "tail-2": 1.853375,
-            "hind-far-hip": -0.783019,
-            "hind-far-thigh": 25.056424,
-            "hind-far-paw": -16.444326,
-            "fore-far-shoulder": -12.320024,
-            "fore-far-upper": -26.738321,
-            "fore-far-paw": 29.858507,
-            "hind-near-hip": -1.851994,
-            "fore-near-shoulder": -27.644824,
-            "hips": 1.619805,
-            "chest": 8.728617,
-            "hind-near-thigh": -16.166849,
-            "hind-near-paw": 35.734144,
-            "fore-near-upper": 7.207316,
-            "fore-near-paw": 22.512667,
-            "neck": -4.014147,
-            "bell": -6.896624,
-            "ear-far": 2.828682,
-            "head": -0.942894,
-            "ear-near": -2.200086
-          }
-        },
-        {
-          "ms": 1620,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -3.220598,
-            "tail-2": 1.268317,
-            "hind-far-hip": -0.795583,
-            "hind-far-thigh": 25.574007,
-            "hind-far-paw": -16.436276,
-            "fore-far-shoulder": -21.714107,
-            "fore-far-upper": -8.015479,
-            "fore-far-paw": 21.865821,
-            "hind-near-hip": -1.674365,
-            "fore-near-shoulder": -19.903698,
-            "hips": 1.106736,
-            "chest": 7.392544,
-            "hind-near-thigh": -15.832628,
-            "hind-near-paw": 35.735362,
-            "fore-near-upper": 5.356506,
-            "fore-near-paw": 17.958424,
-            "neck": -4.061531,
-            "bell": -5.17915,
-            "ear-far": 1.998608,
-            "head": -0.666203,
-            "ear-near": -1.554473
-          }
-        },
-        {
-          "ms": 1640,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -2.351123,
-            "tail-2": 0.926179,
-            "hind-far-hip": -0.802807,
-            "hind-far-thigh": 25.875783,
-            "hind-far-paw": -16.431583,
-            "fore-far-shoulder": -24.523935,
-            "fore-far-upper": 2.233466,
-            "fore-far-paw": 15.780158,
-            "hind-near-hip": -1.570943,
-            "fore-near-shoulder": -13.282039,
-            "hips": 0.807492,
-            "chest": 6.039091,
-            "hind-near-thigh": -15.637662,
-            "hind-near-paw": 35.736219,
-            "fore-near-upper": 1.39754,
-            "fore-near-paw": 16.649185,
-            "neck": -3.564091,
-            "bell": -3.984773,
-            "ear-far": 1.485,
-            "head": -0.495,
-            "ear-near": -1.155
-          }
-        },
-        {
-          "ms": 1690,
+          "ms": 1860,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91356,41 +90608,7 @@
           }
         },
         {
-          "ms": 1730,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -0.081468,
-            "tail-2": 0.032115,
-            "hind-far-hip": -0.821268,
-            "hind-far-thigh": 26.661577,
-            "hind-far-paw": -16.419367,
-            "fore-far-shoulder": -2.613856,
-            "fore-far-upper": 10.324204,
-            "fore-far-paw": -8.452953,
-            "hind-near-hip": -1.302113,
-            "fore-near-shoulder": -0.034863,
-            "hips": 0.027942,
-            "chest": 0.271383,
-            "hind-near-thigh": -15.129676,
-            "hind-near-paw": 35.738953,
-            "fore-near-upper": -5.475045,
-            "fore-near-paw": 16.042301,
-            "neck": -0.18193,
-            "bell": -0.157299,
-            "ear-far": 0.053672,
-            "head": -0.017891,
-            "ear-near": -0.041745
-          }
-        },
-        {
-          "ms": 1750,
+          "ms": 1950,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91424,7 +90642,7 @@
           }
         },
         {
-          "ms": 1890,
+          "ms": 2120,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91457,7 +90675,7 @@
           }
         },
         {
-          "ms": 2050,
+          "ms": 2200,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91490,40 +90708,40 @@
           }
         },
         {
-          "ms": 2250,
+          "ms": 2320,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
-          "face": "blink",
+          "face": "open",
           "root": {
-            "dx": 4.196666,
-            "dy": 1.52606
+            "dx": 2.319106,
+            "dy": 0.843311
           },
           "channels": {
-            "tail-1": 19.936922,
-            "tail-2": -4.762153,
-            "tail-3": 3.815151,
-            "hind-far-hip": -12.84611,
-            "hind-far-thigh": 65.61253,
-            "hind-far-paw": -31.317535,
-            "fore-far-shoulder": 5.033742,
-            "fore-far-upper": 19.344604,
-            "fore-far-paw": -22.419713,
-            "hind-near-hip": 31.97163,
-            "fore-near-shoulder": -3.393271,
-            "hips": -12,
-            "chest": -2.429854,
-            "hind-near-thigh": -23.06781,
-            "hind-near-paw": 22.431287,
-            "fore-near-upper": 13.049188,
-            "fore-near-paw": 3.577714,
-            "neck": 0.522279,
-            "bell": 2.515039,
-            "head": -1.907575
+            "tail-1": 12.678016,
+            "tail-2": -2.894349,
+            "tail-3": 2.108278,
+            "hind-far-hip": -4.346823,
+            "hind-far-thigh": 45.510706,
+            "hind-far-paw": -23.860898,
+            "fore-far-shoulder": 3.170064,
+            "fore-far-upper": 14.272578,
+            "fore-far-paw": -16.523908,
+            "hind-near-hip": 18.479894,
+            "fore-near-shoulder": -2.12823,
+            "hips": -7.854102,
+            "chest": -1.389956,
+            "hind-near-thigh": -19.820763,
+            "hind-near-paw": 28.530077,
+            "fore-near-upper": 5.223172,
+            "fore-near-paw": 9.09879,
+            "neck": 0.335817,
+            "bell": 1.401628,
+            "head": -1.054139
           }
         },
         {
-          "ms": 2430,
+          "ms": 2680,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91556,40 +90774,7 @@
           }
         },
         {
-          "ms": 2610,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 4.182404,
-            "dy": 1.520874
-          },
-          "channels": {
-            "tail-1": 15.388613,
-            "tail-2": -2.618485,
-            "tail-3": 3.802185,
-            "hind-far-hip": -12.422147,
-            "hind-far-thigh": 64.052881,
-            "hind-far-paw": -31.157379,
-            "fore-far-shoulder": 4.037058,
-            "fore-far-upper": 19.805383,
-            "fore-far-paw": -22.393404,
-            "hind-near-hip": 31.64007,
-            "fore-near-shoulder": -4.564819,
-            "hips": -11.024472,
-            "chest": -1.920258,
-            "hind-near-thigh": -23.644302,
-            "hind-near-paw": 22.36381,
-            "fore-near-upper": 13.632541,
-            "fore-near-paw": 3.656313,
-            "neck": 0.019166,
-            "bell": 2.381157,
-            "head": -1.901093
-          }
-        },
-        {
-          "ms": 2750,
+          "ms": 3080,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91622,40 +90807,7 @@
           }
         },
         {
-          "ms": 2900,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "bow",
-          "face": "open",
-          "root": {
-            "dx": 2.262591,
-            "dy": 0.82276
-          },
-          "channels": {
-            "tail-1": 8.830058,
-            "tail-2": -1.528396,
-            "tail-3": 2.056901,
-            "hind-far-hip": -4.119369,
-            "hind-far-thigh": 43.510481,
-            "hind-far-paw": -23.659496,
-            "fore-far-shoulder": 2.594799,
-            "fore-far-upper": 14.374016,
-            "fore-far-paw": -16.354837,
-            "hind-near-hip": 17.64921,
-            "fore-near-shoulder": -2.711684,
-            "hips": -6.282732,
-            "chest": -1.085199,
-            "hind-near-thigh": -20.638458,
-            "hind-near-paw": 28.607086,
-            "fore-near-upper": 5.320837,
-            "fore-near-paw": 9.279823,
-            "neck": 0.056749,
-            "bell": 1.29975,
-            "head": -1.02845
-          }
-        },
-        {
-          "ms": 3040,
+          "ms": 3420,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91688,7 +90840,7 @@
           }
         },
         {
-          "ms": 3200,
+          "ms": 3550,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "bow",
@@ -91736,7 +90888,7 @@
       "basePose": "stand",
       "bodyTile": "bow",
       "reduceMotion": {
-        "durationMs": 2100,
+        "durationMs": 2300,
         "omitRearStretch": true,
         "bellWorldRotationDeg": 0,
         "keyframes": [
@@ -91785,45 +90937,7 @@
             }
           },
           {
-            "ms": 120,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -1.039682,
-              "tail-2": 0.325305,
-              "hind-far-hip": -0.810211,
-              "hind-far-thigh": 26.188311,
-              "hind-far-shin": -9.448884,
-              "hind-far-paw": -16.426724,
-              "fore-far-shoulder": 4.309902,
-              "fore-far-upper": 5.672722,
-              "fore-far-fore": 0.471221,
-              "fore-far-paw": -9.401825,
-              "hind-near-hip": -1.463944,
-              "fore-near-shoulder": 3.047263,
-              "hips": 0.497508,
-              "chest": -1.052021,
-              "hind-near-thigh": -15.435678,
-              "hind-near-shin": -19.335106,
-              "hind-near-paw": 35.73722,
-              "fore-near-upper": -7.227754,
-              "fore-near-fore": -10.803776,
-              "fore-near-paw": 16.036289,
-              "neck": 1.859273,
-              "bell": -0.544246,
-              "ear-far": 0.484351,
-              "head": -0.16145,
-              "ear-near": -0.376717
-            }
-          },
-          {
-            "ms": 144,
+            "ms": 150,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -91857,109 +90971,7 @@
             }
           },
           {
-            "ms": 163,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -1.765351,
-              "tail-2": 0.567685,
-              "hind-far-hip": -0.802526,
-              "hind-far-thigh": 25.863968,
-              "hind-far-paw": -16.431767,
-              "fore-far-shoulder": 2.985338,
-              "fore-far-upper": 7.001286,
-              "fore-far-paw": -9.164454,
-              "hind-near-hip": -1.57499,
-              "fore-near-shoulder": 3.611232,
-              "hips": 0.819209,
-              "chest": -1.293391,
-              "hind-near-thigh": -15.645296,
-              "hind-near-paw": 35.736184,
-              "fore-near-upper": -7.554778,
-              "fore-near-paw": 16.040714,
-              "neck": 2.727724,
-              "bell": -1.110984,
-              "ear-far": 0.860599,
-              "head": -0.286866,
-              "ear-near": -0.669355
-            }
-          },
-          {
-            "ms": 210,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -2.583205,
-              "tail-2": 0.864,
-              "hind-far-hip": -0.794697,
-              "hind-far-thigh": 25.537224,
-              "hind-far-paw": -16.436848,
-              "fore-far-shoulder": -3.937865,
-              "fore-far-upper": 10.310552,
-              "fore-far-paw": -6.251046,
-              "hind-near-hip": -1.686978,
-              "fore-near-shoulder": 1.976007,
-              "hips": 1.143205,
-              "chest": -0.592863,
-              "hind-near-thigh": -15.856387,
-              "hind-near-paw": 35.735265,
-              "fore-near-upper": -6.611957,
-              "fore-near-paw": 16.03259,
-              "neck": 2.834194,
-              "bell": -2.093115,
-              "ear-far": 1.344799,
-              "head": -0.448266,
-              "ear-near": -1.045955
-            }
-          },
-          {
-            "ms": 258,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -3.317455,
-              "tail-2": 1.167588,
-              "hind-far-hip": -0.789128,
-              "hind-far-thigh": 25.306965,
-              "hind-far-paw": -16.440429,
-              "fore-far-shoulder": -13.169073,
-              "fore-far-upper": 11.3123,
-              "fore-far-paw": -0.200159,
-              "hind-near-hip": -1.765971,
-              "fore-near-shoulder": -3.07966,
-              "hips": 1.371475,
-              "chest": 1.585712,
-              "hind-near-thigh": -16.005093,
-              "hind-near-paw": 35.734694,
-              "fore-near-upper": -3.800645,
-              "fore-near-paw": 16.09837,
-              "neck": 1.551359,
-              "bell": -3.533499,
-              "ear-far": 1.882243,
-              "head": -0.627414,
-              "ear-near": -1.463966
-            }
-          },
-          {
-            "ms": 282,
+            "ms": 310,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -91993,109 +91005,7 @@
             }
           },
           {
-            "ms": 300,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -3.777825,
-              "tail-2": 1.402695,
-              "hind-far-hip": -0.787448,
-              "hind-far-thigh": 25.237836,
-              "hind-far-paw": -16.441504,
-              "fore-far-shoulder": -18.855353,
-              "fore-far-upper": 8.093475,
-              "fore-far-paw": 6.368882,
-              "hind-near-hip": -1.789699,
-              "fore-near-shoulder": -8.453278,
-              "hips": 1.44,
-              "chest": 3.921774,
-              "hind-near-thigh": -16.04973,
-              "hind-near-paw": 35.734535,
-              "fore-near-upper": -0.983557,
-              "fore-near-paw": 16.318837,
-              "neck": -0.006435,
-              "bell": -4.895783,
-              "ear-far": 2.349204,
-              "head": -0.783068,
-              "ear-near": -1.827159
-            }
-          },
-          {
-            "ms": 319,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -3.933756,
-              "tail-2": 1.493829,
-              "hind-far-hip": -0.787348,
-              "hind-far-thigh": 25.233759,
-              "hind-far-paw": -16.441567,
-              "fore-far-shoulder": -19.833713,
-              "fore-far-upper": 5.149613,
-              "fore-far-paw": 9.33557,
-              "hind-near-hip": -1.791098,
-              "fore-near-shoulder": -12.350968,
-              "hips": 1.444041,
-              "chest": 4.877309,
-              "hind-near-thigh": -16.052363,
-              "hind-near-paw": 35.734526,
-              "fore-near-upper": 1.494662,
-              "fore-near-paw": 16.782773,
-              "neck": -0.623337,
-              "bell": -5.473299,
-              "ear-far": 2.552383,
-              "head": -0.850794,
-              "ear-near": -1.985187
-            }
-          },
-          {
-            "ms": 342,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -4.101095,
-              "tail-2": 1.585071,
-              "hind-far-hip": -0.786973,
-              "hind-far-thigh": 25.218355,
-              "hind-far-paw": -16.441807,
-              "fore-far-shoulder": -19.483826,
-              "fore-far-upper": 0.616732,
-              "fore-far-paw": 12.619009,
-              "hind-near-hip": -1.796386,
-              "fore-near-shoulder": -16.511382,
-              "hips": 1.45931,
-              "chest": 5.776863,
-              "hind-near-thigh": -16.062309,
-              "hind-near-paw": 35.734491,
-              "fore-near-upper": 3.5601,
-              "fore-near-paw": 17.978195,
-              "neck": -1.143998,
-              "bell": -6.077081,
-              "ear-far": 2.779719,
-              "head": -0.926573,
-              "ear-near": -2.162004
-            }
-          },
-          {
-            "ms": 408,
+            "ms": 460,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92129,143 +91039,7 @@
             }
           },
           {
-            "ms": 444,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -4.56846,
-              "tail-2": 1.743487,
-              "hind-far-hip": -0.78196,
-              "hind-far-thigh": 25.013194,
-              "hind-far-paw": -16.444998,
-              "fore-far-shoulder": -8.18494,
-              "fore-far-upper": -22.087396,
-              "fore-far-paw": 22.159328,
-              "hind-near-hip": -1.866845,
-              "fore-near-shoulder": -23.659637,
-              "hips": 1.662648,
-              "chest": 7.641786,
-              "hind-near-thigh": -16.194755,
-              "hind-near-paw": 35.734057,
-              "fore-near-upper": -1.809375,
-              "fore-near-paw": 28.631003,
-              "neck": -1.802824,
-              "bell": -7.749409,
-              "ear-far": 3.503377,
-              "head": -1.167792,
-              "ear-near": -2.724849
-            }
-          },
-          {
-            "ms": 468,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -4.723655,
-              "tail-2": 1.789748,
-              "hind-far-hip": -0.780025,
-              "hind-far-thigh": 24.934392,
-              "hind-far-paw": -16.446224,
-              "fore-far-shoulder": -7.528,
-              "fore-far-upper": -24.279637,
-              "fore-far-paw": 22.702519,
-              "hind-near-hip": -1.893921,
-              "fore-near-shoulder": -23.656924,
-              "hips": 1.740742,
-              "chest": 8.633896,
-              "hind-near-thigh": -16.245618,
-              "hind-near-paw": 35.733904,
-              "fore-near-upper": -5.884768,
-              "fore-near-paw": 31.711572,
-              "neck": -2.661714,
-              "bell": -8.130656,
-              "ear-far": 3.583309,
-              "head": -1.194436,
-              "ear-near": -2.787018
-            }
-          },
-          {
-            "ms": 504,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -5.069759,
-              "tail-2": 1.91541,
-              "hind-far-hip": -0.776627,
-              "hind-far-thigh": 24.796472,
-              "hind-far-paw": -16.44837,
-              "fore-far-shoulder": -10.824225,
-              "fore-far-upper": -22.892301,
-              "fore-far-paw": 22.868019,
-              "hind-near-hip": -1.94133,
-              "fore-near-shoulder": -22.127005,
-              "hips": 1.877409,
-              "chest": 10.377286,
-              "hind-near-thigh": -16.334626,
-              "hind-near-paw": 35.733653,
-              "fore-near-upper": -13.544008,
-              "fore-near-paw": 36.097503,
-              "neck": -4.329286,
-              "bell": -8.642321,
-              "ear-far": 3.6288,
-              "head": -1.2096,
-              "ear-near": -2.8224
-            }
-          },
-          {
-            "ms": 534,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -5.456673,
-              "tail-2": 2.069315,
-              "hind-far-hip": -0.773369,
-              "hind-far-thigh": 24.664856,
-              "hind-far-paw": -16.450418,
-              "fore-far-shoulder": -13.46495,
-              "fore-far-upper": -21.84107,
-              "fore-far-paw": 23.041388,
-              "hind-near-hip": -1.986594,
-              "fore-near-shoulder": -19.635292,
-              "hips": 2.007815,
-              "chest": 11.793411,
-              "hind-near-thigh": -16.41955,
-              "hind-near-paw": 35.733435,
-              "fore-near-upper": -20.634107,
-              "fore-near-paw": 39.279764,
-              "neck": -5.713675,
-              "bell": -9.028088,
-              "ear-far": 3.647841,
-              "head": -1.215947,
-              "ear-near": -2.83721
-            }
-          },
-          {
-            "ms": 582,
+            "ms": 620,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92299,75 +91073,7 @@
             }
           },
           {
-            "ms": 612,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -6.827902,
-              "tail-2": 2.653101,
-              "hind-far-hip": -0.763331,
-              "hind-far-thigh": 24.262825,
-              "hind-far-paw": -16.456677,
-              "fore-far-shoulder": -16.931875,
-              "fore-far-upper": -20.543741,
-              "fore-far-paw": 23.324394,
-              "hind-near-hip": -2.124995,
-              "fore-near-shoulder": -11.343713,
-              "hips": 2.406067,
-              "chest": 13.68,
-              "hind-near-thigh": -16.678863,
-              "hind-near-paw": 35.732897,
-              "fore-near-upper": -35.100914,
-              "fore-near-paw": 43.568404,
-              "neck": -7.231572,
-              "bell": -9.868428,
-              "ear-far": 3.869057,
-              "head": -1.289686,
-              "ear-near": -3.009266
-            }
-          },
-          {
-            "ms": 684,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "blink",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -8.445261,
-              "tail-2": 3.369776,
-              "hind-far-hip": -0.752525,
-              "hind-far-thigh": 23.835769,
-              "hind-far-paw": -16.463328,
-              "fore-far-shoulder": -17.136109,
-              "fore-far-upper": -20.47029,
-              "fore-far-paw": 23.343037,
-              "hind-near-hip": -2.272248,
-              "fore-near-shoulder": -11.573575,
-              "hips": 2.828968,
-              "chest": 13.792141,
-              "hind-near-thigh": -16.954153,
-              "hind-near-paw": 35.732539,
-              "fore-near-upper": -35.006564,
-              "fore-near-paw": 43.591774,
-              "neck": -6.688176,
-              "bell": -10.552,
-              "ear-far": 4.262379,
-              "head": -1.420793,
-              "ear-near": -3.315184
-            }
-          },
-          {
-            "ms": 786,
+            "ms": 900,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92401,41 +91107,7 @@
             }
           },
           {
-            "ms": 936,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "blink",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -14.233879,
-              "tail-2": 5.94336,
-              "hind-far-hip": -0.712992,
-              "hind-far-thigh": 22.320567,
-              "hind-far-paw": -16.486969,
-              "fore-far-shoulder": -19.818823,
-              "fore-far-upper": -19.536723,
-              "fore-far-paw": 23.608387,
-              "hind-near-hip": -2.796827,
-              "fore-near-shoulder": -14.567529,
-              "hips": 4.328278,
-              "chest": 15.275937,
-              "hind-near-thigh": -17.929399,
-              "hind-near-paw": 35.733054,
-              "fore-near-upper": -33.839217,
-              "fore-near-paw": 43.934585,
-              "neck": -5.171852,
-              "bell": -13.92307,
-              "ear-far": 6.062451,
-              "head": -2.020817,
-              "ear-near": -4.71524
-            }
-          },
-          {
-            "ms": 1104,
+            "ms": 1170,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92469,7 +91141,7 @@
             }
           },
           {
-            "ms": 1308,
+            "ms": 1450,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92500,41 +91172,7 @@
             }
           },
           {
-            "ms": 1416,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "blink",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -13.06034,
-              "tail-2": 5.108154,
-              "hind-far-hip": -0.707072,
-              "hind-far-thigh": 22.099629,
-              "hind-far-paw": -16.490423,
-              "fore-far-shoulder": -21.335664,
-              "fore-far-upper": -19.034906,
-              "fore-far-paw": 23.775335,
-              "hind-near-hip": -2.873614,
-              "fore-near-shoulder": -16.239775,
-              "hips": 4.54675,
-              "chest": 16.124013,
-              "hind-near-thigh": -18.071394,
-              "hind-near-paw": 35.733364,
-              "fore-near-upper": -33.238058,
-              "fore-near-paw": 44.157597,
-              "neck": -5.434737,
-              "bell": -14.720279,
-              "ear-far": 6.413565,
-              "head": -2.137855,
-              "ear-near": -4.988329
-            }
-          },
-          {
-            "ms": 1572,
+            "ms": 1720,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92568,75 +91206,7 @@
             }
           },
           {
-            "ms": 1704,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -10.132907,
-              "tail-2": 3.965854,
-              "hind-far-hip": -0.734458,
-              "hind-far-thigh": 23.134454,
-              "hind-far-paw": -16.474262,
-              "fore-far-shoulder": -16.931875,
-              "fore-far-upper": -20.543741,
-              "fore-far-paw": 23.324394,
-              "hind-near-hip": -2.514625,
-              "fore-near-shoulder": -11.343713,
-              "hips": 3.52315,
-              "chest": 13.68,
-              "hind-near-thigh": -17.405849,
-              "hind-near-paw": 35.732429,
-              "fore-near-upper": -35.100914,
-              "fore-near-paw": 43.568404,
-              "neck": -6.552,
-              "bell": -10.548,
-              "ear-far": 4.2768,
-              "head": -1.4256,
-              "ear-near": -3.3264
-            }
-          },
-          {
-            "ms": 1728,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -9.456705,
-              "tail-2": 3.704642,
-              "hind-far-hip": -0.740773,
-              "hind-far-thigh": 23.377821,
-              "hind-far-paw": -16.470466,
-              "fore-far-shoulder": -16.363957,
-              "fore-far-upper": -20.749738,
-              "fore-far-paw": 23.27371,
-              "hind-near-hip": -2.430435,
-              "fore-near-shoulder": -14.163435,
-              "hips": 3.282301,
-              "chest": 13.368764,
-              "hind-near-thigh": -17.249159,
-              "hind-near-paw": 35.7324,
-              "fore-near-upper": -31.277149,
-              "fore-near-paw": 42.875597,
-              "neck": -6.30517,
-              "bell": -10.405785,
-              "ear-far": 4.238156,
-              "head": -1.412719,
-              "ear-near": -3.296344
-            }
-          },
-          {
-            "ms": 1776,
+            "ms": 1940,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92670,7 +91240,7 @@
             }
           },
           {
-            "ms": 1848,
+            "ms": 2020,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92704,143 +91274,7 @@
             }
           },
           {
-            "ms": 1872,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -4.579228,
-              "tail-2": 1.801194,
-              "hind-far-hip": -0.78407,
-              "hind-far-thigh": 25.099373,
-              "hind-far-paw": -16.443658,
-              "fore-far-shoulder": -7.020496,
-              "fore-far-upper": -21.794193,
-              "fore-far-paw": 21.784799,
-              "hind-near-hip": -1.837242,
-              "fore-near-shoulder": -22.204777,
-              "hips": 1.577239,
-              "chest": 6.558669,
-              "hind-near-thigh": -16.139124,
-              "hind-near-paw": 35.734233,
-              "fore-near-upper": 1.70853,
-              "fore-near-paw": 24.741355,
-              "neck": -2.154424,
-              "bell": -6.043912,
-              "ear-far": 2.642547,
-              "head": -0.880849,
-              "ear-near": -2.055314
-            }
-          },
-          {
-            "ms": 1908,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -3.39031,
-              "tail-2": 1.33443,
-              "hind-far-hip": -0.794137,
-              "hind-far-thigh": 25.513971,
-              "hind-far-paw": -16.437209,
-              "fore-far-shoulder": -13.538958,
-              "fore-far-upper": -11.547289,
-              "fore-far-paw": 18.330422,
-              "hind-near-hip": -1.694952,
-              "fore-near-shoulder": -19.968211,
-              "hips": 1.16626,
-              "chest": 6.284604,
-              "hind-near-thigh": -15.871406,
-              "hind-near-paw": 35.735205,
-              "fore-near-upper": 4.229538,
-              "fore-near-paw": 20.257845,
-              "neck": -2.890186,
-              "bell": -4.965569,
-              "ear-far": 2.036651,
-              "head": -0.678884,
-              "ear-near": -1.584062
-            }
-          },
-          {
-            "ms": 1944,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -2.318831,
-              "tail-2": 0.913188,
-              "hind-far-hip": -0.803063,
-              "hind-far-thigh": 25.886513,
-              "hind-far-paw": -16.431416,
-              "fore-far-shoulder": -18.315599,
-              "fore-far-upper": -0.354711,
-              "fore-far-paw": 12.876457,
-              "hind-near-hip": -1.567267,
-              "fore-near-shoulder": -14.228153,
-              "hips": 0.79685,
-              "chest": 5.322632,
-              "hind-near-thigh": -15.630728,
-              "hind-near-paw": 35.736252,
-              "fore-near-upper": 2.51487,
-              "fore-near-paw": 17.194427,
-              "neck": -2.924302,
-              "bell": -3.728988,
-              "ear-far": 1.438998,
-              "head": -0.479666,
-              "ear-near": -1.119221
-            }
-          },
-          {
-            "ms": 1968,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -1.692809,
-              "tail-2": 0.666849,
-              "hind-far-hip": -0.808215,
-              "hind-far-thigh": 26.103744,
-              "hind-far-paw": -16.428039,
-              "fore-far-shoulder": -19.142887,
-              "fore-far-upper": 5.86906,
-              "fore-far-paw": 8.454461,
-              "hind-near-hip": -1.492886,
-              "fore-near-shoulder": -9.428863,
-              "hips": 0.581394,
-              "chest": 4.348145,
-              "hind-near-thigh": -15.49034,
-              "hind-near-paw": 35.736938,
-              "fore-near-upper": -0.491,
-              "fore-near-paw": 16.375494,
-              "neck": -2.566145,
-              "bell": -2.869036,
-              "ear-far": 1.0692,
-              "head": -0.3564,
-              "ear-near": -0.8316
-            }
-          },
-          {
-            "ms": 2028,
+            "ms": 2240,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92874,41 +91308,7 @@
             }
           },
           {
-            "ms": 2076,
-            "easing": "linear",
-            "discreteEasing": "step-end",
-            "bodyTile": "bow",
-            "face": "open",
-            "root": {
-              "dx": 0,
-              "dy": 0
-            },
-            "channels": {
-              "tail-1": -0.058657,
-              "tail-2": 0.023123,
-              "hind-far-hip": -0.821451,
-              "hind-far-thigh": 26.669461,
-              "hind-far-paw": -16.419244,
-              "fore-far-shoulder": -1.252888,
-              "fore-far-upper": 9.331788,
-              "fore-far-paw": -8.745517,
-              "hind-near-hip": -1.299419,
-              "fore-near-shoulder": 0.141657,
-              "hips": 0.020118,
-              "chest": 0.195396,
-              "hind-near-thigh": -15.124578,
-              "hind-near-paw": 35.738984,
-              "fore-near-upper": -5.573855,
-              "fore-near-paw": 16.040579,
-              "neck": -0.13099,
-              "bell": -0.113255,
-              "ear-far": 0.038644,
-              "head": -0.012881,
-              "ear-near": -0.030056
-            }
-          },
-          {
-            "ms": 2100,
+            "ms": 2300,
             "easing": "linear",
             "discreteEasing": "step-end",
             "bodyTile": "bow",
@@ -92956,59 +91356,65 @@
         "basePose": "stand",
         "bodyTile": "bow",
         "frontPlantMs": [
-          612,
-          1704
+          620,
+          1720
         ],
         "swingMs": {
           "fore-near-paw": [
             [
-              300,
-              612
+              310,
+              620
             ],
             [
-              1704,
-              1968
+              1720,
+              2020
             ]
           ],
           "fore-far-paw": [
             [
-              144,
-              468
+              150,
+              460
             ],
             [
-              1848,
-              2100
+              1940,
+              2240
             ]
           ]
         }
       },
       "frontPlantMs": [
-        510,
-        1420
+        530,
+        1690
       ],
       "rearPlantMs": [
-        1750,
-        3200
+        2200,
+        3550
       ],
       "swingMs": {
         "fore-near-paw": [
           [
             250,
-            510
+            530
           ],
           [
-            1420,
-            1640
+            1690,
+            1950
           ]
         ],
         "fore-far-paw": [
           [
             120,
-            390
+            380
           ],
           [
-            1540,
-            1750
+            1860,
+            2120
+          ]
+        ],
+        "hind-near-paw": [
+          [
+            2320,
+            3420
           ]
         ]
       }
@@ -99572,28 +97978,28 @@
         "sit",
         "startled"
       ],
-      "durationMs": 1480,
+      "durationMs": 1120,
       "loop": false,
       "events": [
         {
-          "ms": 255,
+          "ms": 175,
           "event": "snow-puff-emit",
-          "note": "Release the powder at the first reversal. The last traces leave the coat by 420 ms.",
+          "note": "Release the first tangential snow clump wave at the first whip reversal. Last traces clear by 460 ms.",
           "effect": "snow.puff"
         }
       ],
-      "overshootMs": 255,
+      "overshootMs": 175,
       "anticipationMs": [
         0,
-        200
+        150
       ],
       "settleMs": [
-        1080,
-        1480
+        590,
+        1120
       ],
-      "scaledFrequencyHz": 4.55,
+      "scaledFrequencyHz": 8.6,
       "headToTailLagMs": 90,
-      "cycleMs": 220,
+      "cycleMs": 116,
       "keyframes": [
         {
           "ms": 0,
@@ -99648,28 +98054,10 @@
             "ear-far": 5.929448,
             "head": 2.964724
           },
-          "snowOpacity": 1
+          "snowOpacity": 1.0
         },
         {
-          "ms": 145,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "neck": 1.819152,
-            "ear-near": -14.553216,
-            "ear-far": 14.553216,
-            "head": 7.276608
-          },
-          "snowOpacity": 1
-        },
-        {
-          "ms": 200,
+          "ms": 150,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99684,10 +98072,10 @@
             "ear-far": 15.556362,
             "head": 7.778181
           },
-          "snowOpacity": 1
+          "snowOpacity": 1.0
         },
         {
-          "ms": 228,
+          "ms": 175,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99702,29 +98090,10 @@
             "ear-far": 13.629959,
             "head": -8.221872
           },
-          "snowOpacity": 1
+          "snowOpacity": 1.0
         },
         {
-          "ms": 255,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "chest": -0.248214,
-            "neck": -0.658343,
-            "ear-near": -3.009884,
-            "ear-far": 18.870382,
-            "head": -14.933043
-          },
-          "snowOpacity": 0.960482
-        },
-        {
-          "ms": 282,
+          "ms": 205,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99742,10 +98111,10 @@
             "ear-far": 21.143127,
             "head": -8.730546
           },
-          "snowOpacity": 0.580554
+          "snowOpacity": 0.875
         },
         {
-          "ms": 310,
+          "ms": 235,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99764,10 +98133,10 @@
             "ear-far": 16.831284,
             "head": 5.660858
           },
-          "snowOpacity": 0.31
+          "snowOpacity": 0.75
         },
         {
-          "ms": 338,
+          "ms": 265,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99787,34 +98156,10 @@
             "ear-far": 7.853087,
             "head": 19.084107
           },
-          "snowOpacity": 0.263025
+          "snowOpacity": 0.625
         },
         {
-          "ms": 365,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -2.997155,
-            "tail-2": -5.461747,
-            "tail-3": -4.175705,
-            "hips": 0.407003,
-            "chest": 0.242519,
-            "neck": 2.768712,
-            "bell": 1.116755,
-            "ear-near": -14.112507,
-            "ear-far": -1.312507,
-            "head": 22.909683
-          },
-          "snowOpacity": 0.155
-        },
-        {
-          "ms": 392,
+          "ms": 295,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99835,10 +98180,10 @@
             "ear-far": -5.983512,
             "head": 15.62722
           },
-          "snowOpacity": 0.046975
+          "snowOpacity": 0.5
         },
         {
-          "ms": 420,
+          "ms": 325,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99859,34 +98204,10 @@
             "ear-far": -3.417433,
             "head": 0.945465
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.375
         },
         {
-          "ms": 448,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": 3.397885,
-            "tail-2": 3.609305,
-            "tail-3": 0,
-            "hips": -0.741105,
-            "chest": 0.64225,
-            "neck": 0.881036,
-            "bell": -6.041498,
-            "ear-near": -7.802697,
-            "ear-far": 4.997303,
-            "head": -12.210624
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 475,
+          "ms": 355,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99907,10 +98228,10 @@
             "ear-far": 13.877854,
             "head": -16.089884
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.25
         },
         {
-          "ms": 502,
+          "ms": 385,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99931,34 +98252,10 @@
             "ear-far": 18.496248,
             "head": -9.036571
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.125
         },
         {
-          "ms": 530,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -1.834134,
-            "tail-2": 0.297077,
-            "tail-3": 4.098431,
-            "hips": 0.644457,
-            "chest": -1.151291,
-            "neck": -1.270033,
-            "bell": 7.443845,
-            "ear-near": 3.249391,
-            "ear-far": 16.049391,
-            "head": 5.410478
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 558,
+          "ms": 415,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -99979,10 +98276,10 @@
             "ear-far": 7.773783,
             "head": 18.071965
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 585,
+          "ms": 450,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100003,34 +98300,10 @@
             "ear-far": -0.829482,
             "head": 21.345873
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 612,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -0.757463,
-            "tail-2": -3.894045,
-            "tail-3": -5.637712,
-            "hips": -0.166791,
-            "chest": 0.931248,
-            "neck": 3.455918,
-            "bell": -4.285657,
-            "ear-near": -17.843969,
-            "ear-far": -5.043969,
-            "head": 14.364048
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 640,
+          "ms": 490,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100051,58 +98324,10 @@
             "ear-far": -2.493023,
             "head": 1.133073
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 668,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": 3.143969,
-            "tail-2": 3.378831,
-            "tail-3": 0,
-            "hips": -0.678472,
-            "chest": 0.57605,
-            "neck": 0.87147,
-            "bell": -5.47263,
-            "ear-near": -7.640497,
-            "ear-far": 5.159503,
-            "head": -10.075468
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 695,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": 2.624739,
-            "tail-2": 4.869183,
-            "tail-3": 3.796122,
-            "hips": -0.351744,
-            "chest": -0.205239,
-            "neck": -0.842664,
-            "bell": -0.954141,
-            "ear-near": 0.048976,
-            "ear-far": 12.848976,
-            "head": -12.937417
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 722,
+          "ms": 540,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100123,34 +98348,10 @@
             "ear-far": 16.574911,
             "head": -6.827678
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 750,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -1.586251,
-            "tail-2": 0.262247,
-            "tail-3": 3.700584,
-            "hips": 0.549058,
-            "chest": -0.958748,
-            "neck": -0.906244,
-            "bell": 6.261484,
-            "ear-near": 1.562466,
-            "ear-far": 14.362466,
-            "head": 5.040795
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 778,
+          "ms": 590,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100171,82 +98372,10 @@
             "ear-far": 7.530568,
             "head": 15.621953
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 805,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -2.347103,
-            "tail-2": -4.33023,
-            "tail-3": -3.382632,
-            "hips": 0.317131,
-            "chest": 0.188875,
-            "neck": 2.340159,
-            "bell": 0.868884,
-            "ear-near": -12.431713,
-            "ear-far": 0.368287,
-            "head": 18.284934
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 832,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -0.622934,
-            "tail-2": -3.210825,
-            "tail-3": -4.725493,
-            "hips": -0.137843,
-            "chest": 0.780015,
-            "neck": 3.010984,
-            "bell": -3.573342,
-            "ear-near": -15.945973,
-            "ear-far": -3.145973,
-            "head": 12.101855
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 860,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": 1.479193,
-            "tail-2": -0.239403,
-            "tail-3": -3.319623,
-            "hips": -0.51704,
-            "chest": 0.88888,
-            "neck": 2.330487,
-            "bell": -5.874445,
-            "ear-near": -13.586898,
-            "ear-far": -0.786898,
-            "head": 1.49335
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 888,
+          "ms": 680,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100267,106 +98396,10 @@
             "ear-far": 5.446691,
             "head": -6.56928
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 915,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": 2.130983,
-            "tail-2": 4.053472,
-            "tail-3": 3.274062,
-            "hips": -0.278007,
-            "chest": -0.154593,
-            "neck": -0.403089,
-            "bell": -0.734627,
-            "ear-near": -1.659769,
-            "ear-far": 11.140231,
-            "head": -8.484111
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 942,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": 0.530917,
-            "tail-2": 2.886178,
-            "tail-3": 5.183616,
-            "hips": 0.112521,
-            "chest": -0.602327,
-            "neck": -0.91039,
-            "bell": 2.814466,
-            "ear-near": 0.9623,
-            "ear-far": 13.760279,
-            "head": -3.833853
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 970,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -1.170572,
-            "tail-2": 0.200781,
-            "tail-3": 4.971281,
-            "hips": 0.398545,
-            "chest": -0.69804,
-            "neck": -0.435122,
-            "bell": 4.530025,
-            "ear-near": -0.488636,
-            "ear-far": 11.861934,
-            "head": 4.427878
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 998,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -2.02166,
-            "tail-2": -2.205662,
-            "tail-3": 3.581886,
-            "hips": 0.440339,
-            "chest": -0.352747,
-            "neck": 0.660001,
-            "bell": 3.499476,
-            "ear-near": -4.903206,
-            "ear-far": 6.270817,
-            "head": 7.931319
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 1025,
+          "ms": 770,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100387,58 +98420,10 @@
             "ear-far": 2.169178,
             "head": 5.33938
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 1052,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "half-closed",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": -0.390129,
-            "tail-2": -2.2791,
-            "tail-3": 3.1633,
-            "hips": -0.073261,
-            "chest": 0.271002,
-            "neck": 0.946139,
-            "bell": -1.549796,
-            "ear-near": -5.984317,
-            "ear-far": 1.456561,
-            "head": 1.97237
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 1080,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "half-closed",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": 0.662914,
-            "tail-2": -0.142086,
-            "tail-3": 5.263928,
-            "hips": -0.172299,
-            "chest": 0.143927,
-            "neck": 0.424437,
-            "bell": -1.393156,
-            "ear-near": -3.160724,
-            "ear-far": 2.040036,
-            "head": 1.023851
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 1130,
+          "ms": 860,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100459,33 +98444,10 @@
             "ear-far": 0.8673,
             "head": 0.43365
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 1190,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-1": 0,
-            "tail-2": 0.000069,
-            "tail-3": 7.136742,
-            "hips": 0,
-            "neck": 0,
-            "bell": 0,
-            "ear-near": 0,
-            "ear-far": 0,
-            "head": 0
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 1240,
+          "ms": 950,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100498,25 +98460,10 @@
             "tail-2": 0,
             "tail-3": 5.444967
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 1300,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "blink",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-3": 3.265002
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 1365,
+          "ms": 1040,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100528,25 +98475,10 @@
           "channels": {
             "tail-3": 1.171573
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         },
         {
-          "ms": 1410,
-          "easing": "linear",
-          "discreteEasing": "step-end",
-          "bodyTile": "toss",
-          "face": "open",
-          "root": {
-            "dx": 0,
-            "dy": 0
-          },
-          "channels": {
-            "tail-3": 0.270111
-          },
-          "snowOpacity": 0
-        },
-        {
-          "ms": 1480,
+          "ms": 1120,
           "easing": "linear",
           "discreteEasing": "step-end",
           "bodyTile": "toss",
@@ -100580,7 +98512,7 @@
             "snow-back": 0,
             "snow": 0
           },
-          "snowOpacity": 0
+          "snowOpacity": 0.0
         }
       ],
       "basePose": "sit",
@@ -235363,7 +233295,7 @@
               }
             },
             {
-              "ms": 100,
+              "ms": 120,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -235401,143 +233333,7 @@
               }
             },
             {
-              "ms": 120,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 1.989472,
-                "tail-2": -0.631358,
-                "hind-far-hip": 0.773513,
-                "hind-far-thigh": -25.718769,
-                "hind-far-paw": 16.433581,
-                "fore-far-shoulder": -5.478484,
-                "fore-far-upper": -5.147716,
-                "fore-far-paw": 9.386549,
-                "hind-near-hip": 0.744574,
-                "fore-near-shoulder": -4.564406,
-                "hips": -0.937209,
-                "chest": 1.710872,
-                "hind-near-thigh": 16.562676,
-                "hind-near-paw": -35.705146,
-                "fore-near-upper": 8.101397,
-                "fore-near-paw": -16.051639,
-                "neck": -3.292215,
-                "bell": 1.153625,
-                "ear-far": -0.948806,
-                "head": 0.316269,
-                "ear-near": 0.73796
-              }
-            },
-            {
-              "ms": 136,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 2.451876,
-                "tail-2": -0.788451,
-                "hind-far-hip": 0.763081,
-                "hind-far-thigh": -25.510912,
-                "hind-far-paw": 16.436737,
-                "fore-far-shoulder": -3.150279,
-                "fore-far-upper": -7.240577,
-                "fore-far-paw": 9.065701,
-                "hind-near-hip": 0.807481,
-                "fore-near-shoulder": -4.763521,
-                "hips": -1.13779,
-                "chest": 1.796377,
-                "hind-near-thigh": 16.6992,
-                "hind-near-paw": -35.703997,
-                "fore-near-upper": 8.217972,
-                "fore-near-paw": -16.054604,
-                "neck": -3.788505,
-                "bell": 1.543034,
-                "ear-far": -1.195277,
-                "head": 0.398426,
-                "ear-near": 0.92966
-              }
-            },
-            {
-              "ms": 175,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 3.587785,
-                "tail-2": -1.2,
-                "hind-far-hip": 0.739582,
-                "hind-far-thigh": -25.044525,
-                "hind-far-paw": 16.443845,
-                "fore-far-shoulder": 6.346984,
-                "fore-far-upper": -11.614271,
-                "fore-far-paw": 4.915087,
-                "hind-near-hip": 0.948795,
-                "fore-near-shoulder": -2.502217,
-                "hips": -1.587785,
-                "chest": 0.823421,
-                "hind-near-thigh": 17.005468,
-                "hind-near-paw": -35.701583,
-                "fore-near-upper": 6.908461,
-                "fore-near-paw": -16.033441,
-                "neck": -3.936381,
-                "bell": 2.907105,
-                "ear-far": -1.867776,
-                "head": 0.622592,
-                "ear-near": 1.452715
-              }
-            },
-            {
-              "ms": 215,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 4.607577,
-                "tail-2": -1.62165,
-                "hind-far-hip": 0.722947,
-                "hind-far-thigh": -24.715878,
-                "hind-far-paw": 16.448874,
-                "fore-far-shoulder": 18.399207,
-                "fore-far-upper": -11.998904,
-                "fore-far-paw": -3.726704,
-                "hind-near-hip": 1.048513,
-                "fore-near-shoulder": 4.471681,
-                "hips": -1.904827,
-                "chest": -2.202377,
-                "hind-near-thigh": 17.221228,
-                "hind-near-paw": -35.70002,
-                "fore-near-upper": 3.067879,
-                "fore-near-paw": -16.140959,
-                "neck": -2.154666,
-                "bell": 4.907637,
-                "ear-far": -2.614226,
-                "head": 0.871409,
-                "ear-near": 2.033287
-              }
-            },
-            {
-              "ms": 235,
+              "ms": 250,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -235571,109 +233367,7 @@
               }
             },
             {
-              "ms": 250,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 5.24698,
-                "tail-2": -1.948188,
-                "hind-far-hip": 0.717941,
-                "hind-far-thigh": -24.617213,
-                "hind-far-paw": 16.450388,
-                "fore-far-shoulder": 24.593033,
-                "fore-far-upper": -5.786445,
-                "fore-far-paw": -12.888458,
-                "hind-near-hip": 1.078474,
-                "fore-near-shoulder": 11.856749,
-                "hips": -2,
-                "chest": -5.446909,
-                "hind-near-thigh": 17.285993,
-                "hind-near-paw": -35.699573,
-                "fore-near-upper": -0.674445,
-                "fore-near-paw": -16.539172,
-                "neck": 0.008937,
-                "bell": 6.799699,
-                "ear-far": -3.262783,
-                "head": 1.087594,
-                "ear-near": 2.53772
-              }
-            },
-            {
-              "ms": 266,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 5.46355,
-                "tail-2": -2.074762,
-                "hind-far-hip": 0.717645,
-                "hind-far-thigh": -24.611394,
-                "hind-far-paw": 16.450477,
-                "fore-far-shoulder": 24.916083,
-                "fore-far-upper": -0.7091,
-                "fore-far-paw": -16.961721,
-                "hind-near-hip": 1.080241,
-                "fore-near-shoulder": 17.21441,
-                "hips": -2.005613,
-                "chest": -6.77404,
-                "hind-near-thigh": 17.289813,
-                "hind-near-paw": -35.699547,
-                "fore-near-upper": -3.942794,
-                "fore-near-paw": -17.301352,
-                "neck": 0.865746,
-                "bell": 7.601804,
-                "ear-far": -3.544976,
-                "head": 1.181659,
-                "ear-near": 2.757204
-              }
-            },
-            {
-              "ms": 285,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 5.695966,
-                "tail-2": -2.201488,
-                "hind-far-hip": 0.716529,
-                "hind-far-thigh": -24.589408,
-                "hind-far-paw": 16.450814,
-                "fore-far-shoulder": 23.112259,
-                "fore-far-upper": 6.873316,
-                "fore-far-paw": -21.490932,
-                "hind-near-hip": 1.086918,
-                "fore-near-shoulder": 22.891262,
-                "hips": -2.026819,
-                "chest": -8.023421,
-                "hind-near-thigh": 17.304243,
-                "hind-near-paw": -35.699449,
-                "fore-near-upper": -6.532131,
-                "fore-near-paw": -19.139486,
-                "neck": 1.588886,
-                "bell": 8.44039,
-                "ear-far": -3.860721,
-                "head": 1.286907,
-                "ear-near": 3.002783
-              }
-            },
-            {
-              "ms": 340,
+              "ms": 380,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -235707,143 +233401,7 @@
               }
             },
             {
-              "ms": 370,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 6.345084,
-                "tail-2": -2.42151,
-                "hind-far-hip": 0.701633,
-                "hind-far-thigh": -24.2966,
-                "hind-far-paw": 16.455317,
-                "fore-far-shoulder": 0.541475,
-                "fore-far-upper": 47.389517,
-                "fore-far-paw": -36.846178,
-                "hind-near-hip": 1.175906,
-                "fore-near-shoulder": 30.84297,
-                "hips": -2.309233,
-                "chest": -10.613592,
-                "hind-near-thigh": 17.496413,
-                "hind-near-paw": -35.698191,
-                "fore-near-upper": 3.307762,
-                "fore-near-paw": -34.340916,
-                "neck": 2.503922,
-                "bell": 10.763068,
-                "ear-far": -4.865802,
-                "head": 1.621934,
-                "ear-near": 3.784513
-              }
-            },
-            {
-              "ms": 390,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 6.560631,
-                "tail-2": -2.485761,
-                "hind-far-hip": 0.695898,
-                "hind-far-thigh": -24.184135,
-                "hind-far-paw": 16.45705,
-                "fore-far-shoulder": -1.567785,
-                "fore-far-upper": 52.281489,
-                "fore-far-paw": -38.25096,
-                "hind-near-hip": 1.210111,
-                "fore-near-shoulder": 29.823469,
-                "hips": -2.417697,
-                "chest": -11.991523,
-                "hind-near-thigh": 17.570212,
-                "hind-near-paw": -35.697733,
-                "fore-near-upper": 10.051849,
-                "fore-near-paw": -38.687571,
-                "neck": 3.696826,
-                "bell": 11.292578,
-                "ear-far": -4.976818,
-                "head": 1.658939,
-                "ear-near": 3.870859
-              }
-            },
-            {
-              "ms": 420,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 7.041332,
-                "tail-2": -2.660292,
-                "hind-far-hip": 0.685842,
-                "hind-far-thigh": -23.987302,
-                "hind-far-paw": 16.460088,
-                "fore-far-shoulder": 3.115996,
-                "fore-far-upper": 50.064479,
-                "fore-far-paw": -38.296356,
-                "hind-near-hip": 1.270012,
-                "fore-near-shoulder": 25.774961,
-                "hips": -2.607512,
-                "chest": -14.412897,
-                "hind-near-thigh": 17.699356,
-                "hind-near-paw": -35.696963,
-                "fore-near-upper": 22.930291,
-                "fore-near-paw": -45.096131,
-                "neck": 6.012897,
-                "bell": 12.003224,
-                "ear-far": -5.04,
-                "head": 1.68,
-                "ear-near": 3.92
-              }
-            },
-            {
-              "ms": 445,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 7.578713,
-                "tail-2": -2.874048,
-                "hind-far-hip": 0.676225,
-                "hind-far-thigh": -23.799471,
-                "hind-far-paw": 16.462994,
-                "fore-far-shoulder": 6.755402,
-                "fore-far-upper": 48.539034,
-                "fore-far-paw": -38.443478,
-                "hind-near-hip": 1.327218,
-                "fore-near-shoulder": 20.189438,
-                "hips": -2.788632,
-                "chest": -16.379737,
-                "hind-near-thigh": 17.822575,
-                "hind-near-paw": -35.696266,
-                "fore-near-upper": 35.598141,
-                "fore-near-paw": -50.211618,
-                "neck": 7.93566,
-                "bell": 12.539011,
-                "ear-far": -5.066446,
-                "head": 1.688815,
-                "ear-near": 3.940569
-              }
-            },
-            {
-              "ms": 485,
+              "ms": 530,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -235877,75 +233435,7 @@
               }
             },
             {
-              "ms": 510,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 9.483197,
-                "tail-2": -3.684862,
-                "hind-far-hip": 0.646717,
-                "hind-far-thigh": -23.225748,
-                "hind-far-paw": 16.471906,
-                "fore-far-shoulder": 11.39579,
-                "fore-far-upper": 46.851103,
-                "fore-far-paw": -38.775671,
-                "hind-near-hip": 1.502217,
-                "fore-near-shoulder": -0.986758,
-                "hips": -3.34176,
-                "chest": -19,
-                "hind-near-thigh": 18.198811,
-                "hind-near-paw": -35.694373,
-                "fore-near-upper": 70.35214,
-                "fore-near-paw": -61.169158,
-                "neck": 10.04385,
-                "bell": 13.70615,
-                "ear-far": -5.37369,
-                "head": 1.79123,
-                "ear-near": 4.179537
-              }
-            },
-            {
-              "ms": 570,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 11.729529,
-                "tail-2": -4.680244,
-                "hind-far-hip": 0.615154,
-                "hind-far-thigh": -22.61635,
-                "hind-far-paw": 16.481435,
-                "fore-far-shoulder": 11.664507,
-                "fore-far-upper": 46.762443,
-                "fore-far-paw": -38.799977,
-                "hind-near-hip": 1.68856,
-                "fore-near-shoulder": -0.639514,
-                "hips": -3.929123,
-                "chest": -19.155752,
-                "hind-near-thigh": 18.598209,
-                "hind-near-paw": -35.692752,
-                "fore-near-upper": 70.168137,
-                "fore-near-paw": -61.176648,
-                "neck": 9.289133,
-                "bell": 14.655556,
-                "ear-far": -5.919971,
-                "head": 1.973324,
-                "ear-near": 4.604422
-              }
-            },
-            {
-              "ms": 655,
+              "ms": 700,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -235979,41 +233469,7 @@
               }
             },
             {
-              "ms": 780,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 19.769277,
-                "tail-2": -8.254667,
-                "hind-far-hip": 0.501283,
-                "hind-far-thigh": -20.454448,
-                "hind-far-paw": 16.515779,
-                "fore-far-shoulder": 15.147742,
-                "fore-far-upper": 45.706754,
-                "fore-far-paw": -39.166695,
-                "hind-near-hip": 2.353868,
-                "fore-near-shoulder": 3.605003,
-                "hips": -6.011498,
-                "chest": -21.21658,
-                "hind-near-thigh": 20.01281,
-                "hind-near-paw": -35.690287,
-                "fore-near-upper": 68.276356,
-                "fore-near-paw": -61.468556,
-                "neck": 7.183127,
-                "bell": 19.337597,
-                "ear-far": -8.420071,
-                "head": 2.80669,
-                "ear-near": 6.548944
-              }
-            },
-            {
-              "ms": 920,
+              "ms": 950,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236047,7 +233503,7 @@
               }
             },
             {
-              "ms": 1090,
+              "ms": 1150,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236078,41 +233534,7 @@
               }
             },
             {
-              "ms": 1180,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 18.13936,
-                "tail-2": -7.094658,
-                "hind-far-hip": 0.484426,
-                "hind-far-thigh": -20.139238,
-                "hind-far-paw": 16.520859,
-                "fore-far-shoulder": 17.079426,
-                "fore-far-upper": 45.198684,
-                "fore-far-paw": -39.412427,
-                "hind-near-hip": 2.451472,
-                "fore-near-shoulder": 5.782796,
-                "hips": -6.314931,
-                "chest": -22.394462,
-                "hind-near-thigh": 20.218715,
-                "hind-near-paw": -35.690362,
-                "fore-near-upper": 67.579252,
-                "fore-near-paw": -61.771362,
-                "neck": 7.548246,
-                "bell": 20.444832,
-                "ear-far": -8.90773,
-                "head": 2.969243,
-                "ear-near": 6.928234
-              }
-            },
-            {
-              "ms": 1310,
+              "ms": 1450,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236146,109 +233568,7 @@
               }
             },
             {
-              "ms": 1420,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 14.073482,
-                "tail-2": -5.508131,
-                "hind-far-hip": 0.562819,
-                "hind-far-thigh": -21.615665,
-                "hind-far-paw": 16.497226,
-                "fore-far-shoulder": 11.39579,
-                "fore-far-upper": 46.851103,
-                "fore-far-paw": -38.775671,
-                "hind-near-hip": 1.995654,
-                "fore-near-shoulder": -0.986758,
-                "hips": -4.893264,
-                "chest": -19,
-                "hind-near-thigh": 19.253472,
-                "hind-near-paw": -35.690969,
-                "fore-near-upper": 70.35214,
-                "fore-near-paw": -61.169158,
-                "neck": 9.1,
-                "bell": 14.65,
-                "ear-far": -5.94,
-                "head": 1.98,
-                "ear-near": 4.62
-              }
-            },
-            {
-              "ms": 1440,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 13.134313,
-                "tail-2": -5.145337,
-                "hind-far-hip": 0.581051,
-                "hind-far-thigh": -21.96291,
-                "hind-far-paw": 16.491726,
-                "fore-far-shoulder": 10.645892,
-                "fore-far-upper": 47.103869,
-                "fore-far-paw": -38.710812,
-                "hind-near-hip": 1.888929,
-                "fore-near-shoulder": 7.145173,
-                "hips": -4.558752,
-                "chest": -18.567727,
-                "hind-near-thigh": 19.026179,
-                "hind-near-paw": -35.691463,
-                "fore-near-upper": 58.484432,
-                "fore-near-paw": -57.865655,
-                "neck": 8.75718,
-                "bell": 14.452479,
-                "ear-far": -5.886328,
-                "head": 1.962109,
-                "ear-near": 4.578255
-              }
-            },
-            {
-              "ms": 1480,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 11.008984,
-                "tail-2": -4.319756,
-                "hind-far-hip": 0.621607,
-                "hind-far-thigh": -22.740588,
-                "hind-far-paw": 16.479487,
-                "fore-far-shoulder": 5.228043,
-                "fore-far-upper": 49.158002,
-                "fore-far-paw": -38.369739,
-                "hind-near-hip": 1.65053,
-                "fore-near-shoulder": 20.957841,
-                "hips": -3.80939,
-                "chest": -15.545085,
-                "hind-near-thigh": 18.516804,
-                "hind-near-paw": -35.69305,
-                "fore-near-upper": 32.674071,
-                "fore-near-paw": -48.890603,
-                "neck": 6.43088,
-                "bell": 13.000476,
-                "ear-far": -5.468523,
-                "head": 1.822841,
-                "ear-near": 4.253296
-              }
-            },
-            {
-              "ms": 1540,
+              "ms": 1690,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236282,143 +233602,7 @@
               }
             },
             {
-              "ms": 1560,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 6.360039,
-                "tail-2": -2.501658,
-                "hind-far-hip": 0.707896,
-                "hind-far-thigh": -24.419594,
-                "hind-far-paw": 16.453424,
-                "fore-far-shoulder": -0.630066,
-                "fore-far-upper": 46.371592,
-                "fore-far-paw": -36.161042,
-                "hind-near-hip": 1.138515,
-                "fore-near-shoulder": 29.830399,
-                "hips": -2.19061,
-                "chest": -9.109262,
-                "hind-near-thigh": 17.415697,
-                "hind-near-paw": -35.698708,
-                "fore-near-upper": -2.671514,
-                "fore-near-paw": -28.853399,
-                "neck": 2.992255,
-                "bell": 8.394322,
-                "ear-far": -3.670204,
-                "head": 1.223401,
-                "ear-near": 2.854603
-              }
-            },
-            {
-              "ms": 1590,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 4.708764,
-                "tail-2": -1.853375,
-                "hind-far-hip": 0.737905,
-                "hind-far-thigh": -25.011336,
-                "hind-far-paw": 16.444352,
-                "fore-far-shoulder": 11.881319,
-                "fore-far-upper": 27.191654,
-                "fore-far-paw": -29.873135,
-                "hind-near-hip": 0.95886,
-                "fore-near-shoulder": 27.461393,
-                "hips": -1.619805,
-                "chest": -8.728617,
-                "hind-near-thigh": 17.027259,
-                "hind-near-paw": -35.70142,
-                "fore-near-upper": -7.041786,
-                "fore-near-paw": -22.494767,
-                "neck": 4.014147,
-                "bell": 6.896624,
-                "ear-far": -2.828682,
-                "head": 0.942894,
-                "ear-near": 2.200086
-              }
-            },
-            {
-              "ms": 1620,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 3.220598,
-                "tail-2": -1.268317,
-                "hind-far-hip": 0.764697,
-                "hind-far-thigh": -25.543094,
-                "hind-far-paw": 16.436248,
-                "fore-far-shoulder": 21.40231,
-                "fore-far-upper": 8.292274,
-                "fore-far-paw": -21.830819,
-                "hind-near-hip": 0.797739,
-                "fore-near-shoulder": 19.784648,
-                "hips": -1.106736,
-                "chest": -7.392544,
-                "hind-near-thigh": 16.678063,
-                "hind-near-paw": -35.704172,
-                "fore-near-upper": -5.249551,
-                "fore-near-paw": -17.946329,
-                "neck": 4.061531,
-                "bell": 5.17915,
-                "ear-far": -1.998608,
-                "head": 0.666203,
-                "ear-near": 1.554473
-              }
-            },
-            {
-              "ms": 1640,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 2.351123,
-                "tail-2": -0.926179,
-                "hind-far-hip": 0.780246,
-                "hind-far-thigh": -25.853182,
-                "hind-far-paw": 16.431544,
-                "fore-far-shoulder": 24.288128,
-                "fore-far-upper": -2.040489,
-                "fore-far-paw": -15.737327,
-                "hind-near-hip": 0.703917,
-                "fore-near-shoulder": 13.194334,
-                "hips": -0.807492,
-                "chest": -6.039091,
-                "hind-near-thigh": 16.474382,
-                "hind-near-paw": -35.705914,
-                "fore-near-upper": -1.316462,
-                "fore-near-paw": -16.642557,
-                "neck": 3.564091,
-                "bell": 3.984773,
-                "ear-far": -1.485,
-                "head": 0.495,
-                "ear-near": 1.155
-              }
-            },
-            {
-              "ms": 1690,
+              "ms": 1860,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236452,41 +233636,7 @@
               }
             },
             {
-              "ms": 1730,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 0.081468,
-                "tail-2": -0.032115,
-                "hind-far-hip": 0.820485,
-                "hind-far-thigh": -26.660791,
-                "hind-far-paw": 16.419364,
-                "fore-far-shoulder": 2.705028,
-                "fore-far-upper": -10.420557,
-                "fore-far-paw": 8.458133,
-                "hind-near-hip": 0.460001,
-                "fore-near-shoulder": 0.031067,
-                "hips": -0.027942,
-                "chest": -0.271383,
-                "hind-near-thigh": 15.943755,
-                "hind-near-paw": -35.71092,
-                "fore-near-upper": 5.47886,
-                "fore-near-paw": -16.04232,
-                "neck": 0.18193,
-                "bell": 0.157299,
-                "ear-far": -0.053672,
-                "head": 0.017891,
-                "ear-near": 0.041745
-              }
-            },
-            {
-              "ms": 1750,
+              "ms": 1950,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236520,7 +233670,7 @@
               }
             },
             {
-              "ms": 1890,
+              "ms": 2120,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236553,7 +233703,7 @@
               }
             },
             {
-              "ms": 2050,
+              "ms": 2200,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236586,40 +233736,40 @@
               }
             },
             {
-              "ms": 2250,
+              "ms": 2320,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
-              "face": "blink",
+              "face": "open",
               "root": {
-                "dx": -4.196666,
-                "dy": 1.52606
+                "dx": -2.319106,
+                "dy": 0.843311
               },
               "channels": {
-                "tail-1": -19.936922,
-                "tail-2": 4.762153,
-                "tail-3": -3.815151,
-                "hind-far-hip": 13.876184,
-                "hind-far-thigh": -66.809623,
-                "hind-far-paw": 31.484555,
-                "fore-far-shoulder": -4.752907,
-                "fore-far-upper": -19.616873,
-                "fore-far-paw": 22.411147,
-                "hind-near-hip": -32.301769,
-                "fore-near-shoulder": 3.556307,
-                "hips": 12,
-                "chest": 2.429854,
-                "hind-near-thigh": 23.394213,
-                "hind-near-paw": -22.42755,
-                "fore-near-upper": -13.229333,
-                "fore-near-paw": -3.560605,
-                "neck": -0.522279,
-                "bell": -2.515039,
-                "head": 1.907575
+                "tail-1": -12.678016,
+                "tail-2": 2.894349,
+                "tail-3": -2.108278,
+                "hind-far-hip": 4.750196,
+                "hind-far-thigh": -45.944978,
+                "hind-far-paw": 23.891797,
+                "fore-far-shoulder": -2.969665,
+                "fore-far-upper": -14.472996,
+                "fore-far-paw": 16.523927,
+                "hind-near-hip": -19.016671,
+                "fore-near-shoulder": 2.219936,
+                "hips": 7.854102,
+                "chest": 1.389956,
+                "hind-near-thigh": 20.329867,
+                "hind-near-paw": -28.502404,
+                "fore-near-upper": -5.328116,
+                "fore-near-paw": -9.085551,
+                "neck": -0.335817,
+                "bell": -1.401628,
+                "head": 1.054139
               }
             },
             {
-              "ms": 2430,
+              "ms": 2680,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236652,40 +233802,7 @@
               }
             },
             {
-              "ms": 2610,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": -4.182404,
-                "dy": 1.520874
-              },
-              "channels": {
-                "tail-1": -15.388613,
-                "tail-2": 2.618485,
-                "tail-3": -3.802185,
-                "hind-far-hip": 13.357286,
-                "hind-far-thigh": -65.134098,
-                "hind-far-paw": 31.303456,
-                "fore-far-shoulder": -3.762507,
-                "fore-far-upper": -20.069808,
-                "fore-far-paw": 22.383278,
-                "hind-near-hip": -32.00298,
-                "fore-near-shoulder": 4.720272,
-                "hips": 11.024472,
-                "chest": 1.920258,
-                "hind-near-thigh": 23.99772,
-                "hind-near-paw": -22.354317,
-                "fore-near-upper": -13.804316,
-                "fore-near-paw": -3.639991,
-                "neck": -0.019166,
-                "bell": -2.381157,
-                "head": 1.901093
-              }
-            },
-            {
-              "ms": 2750,
+              "ms": 3080,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236718,40 +233835,7 @@
               }
             },
             {
-              "ms": 2900,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "bow",
-              "face": "open",
-              "root": {
-                "dx": -2.262591,
-                "dy": 0.82276
-              },
-              "channels": {
-                "tail-1": -8.830058,
-                "tail-2": 1.528396,
-                "tail-3": -2.056901,
-                "hind-far-hip": 4.460379,
-                "hind-far-thigh": -43.875975,
-                "hind-far-paw": 23.683981,
-                "fore-far-shoulder": -2.400193,
-                "fore-far-upper": -14.56829,
-                "fore-far-paw": 16.354505,
-                "hind-near-hip": -18.240343,
-                "fore-near-shoulder": 2.797346,
-                "hips": 6.282732,
-                "chest": 1.085199,
-                "hind-near-thigh": 21.194668,
-                "hind-near-paw": -28.572163,
-                "fore-near-upper": -5.419309,
-                "fore-near-paw": -9.267012,
-                "neck": -0.056749,
-                "bell": -1.29975,
-                "head": 1.02845
-              }
-            },
-            {
-              "ms": 3040,
+              "ms": 3420,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236784,7 +233868,7 @@
               }
             },
             {
-              "ms": 3200,
+              "ms": 3550,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "bow",
@@ -236875,45 +233959,7 @@
                 }
               },
               {
-                "ms": 120,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 1.039682,
-                  "tail-2": -0.325305,
-                  "hind-far-hip": 0.796293,
-                  "hind-far-thigh": -26.174357,
-                  "hind-far-shin": 9.448884,
-                  "hind-far-paw": 16.426688,
-                  "fore-far-shoulder": -4.191803,
-                  "fore-far-upper": -5.800743,
-                  "fore-far-fore": -0.471221,
-                  "fore-far-paw": 9.411746,
-                  "hind-near-hip": 0.606841,
-                  "fore-near-shoulder": -3.032661,
-                  "hips": -0.497508,
-                  "chest": 1.052021,
-                  "hind-near-thigh": 16.263384,
-                  "hind-near-shin": 19.335106,
-                  "hind-near-paw": -35.707823,
-                  "fore-near-upper": 7.212806,
-                  "fore-near-fore": 10.803776,
-                  "fore-near-paw": -16.035942,
-                  "neck": -1.859273,
-                  "bell": 0.544246,
-                  "ear-far": -0.484351,
-                  "head": 0.16145,
-                  "ear-near": 0.376717
-                }
-              },
-              {
-                "ms": 144,
+                "ms": 150,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -236947,109 +233993,7 @@
                 }
               },
               {
-                "ms": 163,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 1.765351,
-                  "tail-2": -0.567685,
-                  "hind-far-hip": 0.779638,
-                  "hind-far-thigh": -25.841041,
-                  "hind-far-paw": 16.431728,
-                  "fore-far-shoulder": -2.8661,
-                  "fore-far-upper": -7.129,
-                  "fore-far-paw": 9.172931,
-                  "hind-near-hip": 0.707589,
-                  "fore-near-shoulder": -3.593303,
-                  "hips": -0.819209,
-                  "chest": 1.293391,
-                  "hind-near-thigh": 16.482358,
-                  "hind-near-paw": -35.705844,
-                  "fore-near-upper": 7.536363,
-                  "fore-near-paw": -16.040227,
-                  "neck": -2.727724,
-                  "bell": 1.110984,
-                  "ear-far": -0.860599,
-                  "head": 0.286866,
-                  "ear-near": 0.669355
-                }
-              },
-              {
-                "ms": 210,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 2.583205,
-                  "tail-2": -0.864,
-                  "hind-far-hip": 0.762799,
-                  "hind-far-thigh": -25.5053,
-                  "hind-far-paw": 16.436823,
-                  "fore-far-shoulder": 4.017821,
-                  "fore-far-upper": -10.396039,
-                  "fore-far-paw": 6.256576,
-                  "hind-near-hip": 0.80918,
-                  "fore-near-shoulder": -1.967756,
-                  "hips": -1.143205,
-                  "chest": 0.592863,
-                  "hind-near-thigh": 16.702886,
-                  "hind-near-paw": -35.703967,
-                  "fore-near-upper": 6.603565,
-                  "fore-near-paw": -16.032448,
-                  "neck": -2.834194,
-                  "bell": 2.093115,
-                  "ear-far": -1.344799,
-                  "head": 0.448266,
-                  "ear-near": 1.045955
-                }
-              },
-              {
-                "ms": 258,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 3.317455,
-                  "tail-2": -1.167588,
-                  "hind-far-hip": 0.750894,
-                  "hind-far-thigh": -25.268726,
-                  "hind-far-paw": 16.440424,
-                  "fore-far-shoulder": 13.154392,
-                  "fore-far-upper": -11.31042,
-                  "fore-far-paw": 0.212961,
-                  "hind-near-hip": 0.880834,
-                  "fore-near-shoulder": 3.057299,
-                  "hips": -1.371475,
-                  "chest": -1.585712,
-                  "hind-near-thigh": 16.85825,
-                  "hind-near-paw": -35.702715,
-                  "fore-near-upper": 3.822697,
-                  "fore-near-paw": -16.098061,
-                  "neck": -1.551359,
-                  "bell": 3.533499,
-                  "ear-far": -1.882243,
-                  "head": 0.627414,
-                  "ear-near": 1.463966
-                }
-              },
-              {
-                "ms": 282,
+                "ms": 310,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237083,109 +234027,7 @@
                 }
               },
               {
-                "ms": 300,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 3.777825,
-                  "tail-2": -1.402695,
-                  "hind-far-hip": 0.747314,
-                  "hind-far-thigh": -25.197704,
-                  "hind-far-paw": 16.441506,
-                  "fore-far-shoulder": 18.739874,
-                  "fore-far-upper": -8.004219,
-                  "fore-far-paw": -6.342659,
-                  "hind-near-hip": 0.902357,
-                  "fore-near-shoulder": 8.397128,
-                  "hips": -1.44,
-                  "chest": -3.921774,
-                  "hind-near-thigh": 16.904888,
-                  "hind-near-paw": -35.702351,
-                  "fore-near-upper": 1.037097,
-                  "fore-near-paw": -16.316226,
-                  "neck": 0.006435,
-                  "bell": 4.895783,
-                  "ear-far": -2.349204,
-                  "head": 0.783068,
-                  "ear-near": 1.827159
-                }
-              },
-              {
-                "ms": 319,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 3.933756,
-                  "tail-2": -1.493829,
-                  "hind-far-hip": 0.747102,
-                  "hind-far-thigh": -25.193516,
-                  "hind-far-paw": 16.44157,
-                  "fore-far-shoulder": 19.675836,
-                  "fore-far-upper": -5.022338,
-                  "fore-far-paw": -9.304968,
-                  "hind-near-hip": 0.903626,
-                  "fore-near-shoulder": 12.277321,
-                  "hips": -1.444041,
-                  "chest": -4.877309,
-                  "hind-near-thigh": 16.907638,
-                  "hind-near-paw": -35.702329,
-                  "fore-near-upper": -1.425669,
-                  "fore-near-paw": -16.778119,
-                  "neck": 0.623337,
-                  "bell": 5.473299,
-                  "ear-far": -2.552383,
-                  "head": 0.850794,
-                  "ear-near": 1.985187
-                }
-              },
-              {
-                "ms": 342,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 4.101095,
-                  "tail-2": -1.585071,
-                  "hind-far-hip": 0.746304,
-                  "hind-far-thigh": -25.17769,
-                  "hind-far-paw": 16.441812,
-                  "fore-far-shoulder": 19.282103,
-                  "fore-far-upper": -0.446839,
-                  "fore-far-paw": -12.58718,
-                  "hind-near-hip": 0.908423,
-                  "fore-near-shoulder": 16.413364,
-                  "hips": -1.45931,
-                  "chest": -5.776863,
-                  "hind-near-thigh": 16.91803,
-                  "hind-near-paw": -35.702249,
-                  "fore-near-upper": -3.468676,
-                  "fore-near-paw": -17.971601,
-                  "neck": 1.143998,
-                  "bell": 6.077081,
-                  "ear-far": -2.779719,
-                  "head": 0.926573,
-                  "ear-near": 2.162004
-                }
-              },
-              {
-                "ms": 408,
+                "ms": 460,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237219,143 +234061,7 @@
                 }
               },
               {
-                "ms": 444,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 4.56846,
-                  "tail-2": -1.743487,
-                  "hind-far-hip": 0.73566,
-                  "hind-far-thigh": -24.966927,
-                  "hind-far-paw": 16.445031,
-                  "fore-far-shoulder": 7.845197,
-                  "fore-far-upper": 22.434979,
-                  "fore-far-paw": -22.167169,
-                  "hind-near-hip": 0.972329,
-                  "fore-near-shoulder": 23.425464,
-                  "hips": -1.662648,
-                  "chest": -7.641786,
-                  "hind-near-thigh": 17.056417,
-                  "hind-near-paw": -35.701204,
-                  "fore-near-upper": 2.04641,
-                  "fore-near-paw": -28.633865,
-                  "neck": 1.802824,
-                  "bell": 7.749409,
-                  "ear-far": -3.503377,
-                  "head": 1.167792,
-                  "ear-near": 2.724849
-                }
-              },
-              {
-                "ms": 468,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 4.723655,
-                  "tail-2": -1.789748,
-                  "hind-far-hip": 0.731565,
-                  "hind-far-thigh": -24.885976,
-                  "hind-far-paw": 16.446269,
-                  "fore-far-shoulder": 7.164448,
-                  "fore-far-upper": 24.657196,
-                  "fore-far-paw": -22.716526,
-                  "hind-near-hip": 0.996887,
-                  "fore-near-shoulder": 23.37645,
-                  "hips": -1.740742,
-                  "chest": -8.633896,
-                  "hind-near-thigh": 17.109563,
-                  "hind-near-paw": -35.700815,
-                  "fore-near-upper": 6.175573,
-                  "fore-near-paw": -31.721902,
-                  "neck": 2.661714,
-                  "bell": 8.130656,
-                  "ear-far": -3.583309,
-                  "head": 1.194436,
-                  "ear-near": 2.787018
-                }
-              },
-              {
-                "ms": 504,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 5.069759,
-                  "tail-2": -1.91541,
-                  "hind-far-hip": 0.724388,
-                  "hind-far-thigh": -24.744302,
-                  "hind-far-paw": 16.448439,
-                  "fore-far-shoulder": 10.441077,
-                  "fore-far-upper": 23.281882,
-                  "fore-far-paw": -22.874451,
-                  "hind-near-hip": 1.039884,
-                  "fore-near-shoulder": 21.770927,
-                  "hips": -1.877409,
-                  "chest": -10.377286,
-                  "hind-near-thigh": 17.202569,
-                  "hind-near-paw": -35.700151,
-                  "fore-near-upper": 13.92969,
-                  "fore-near-paw": -36.127107,
-                  "neck": 4.329286,
-                  "bell": 8.642321,
-                  "ear-far": -3.6288,
-                  "head": 1.2096,
-                  "ear-near": 2.8224
-                }
-              },
-              {
-                "ms": 534,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 5.456673,
-                  "tail-2": -2.069315,
-                  "hind-far-hip": 0.717529,
-                  "hind-far-thigh": -24.60911,
-                  "hind-far-paw": 16.450512,
-                  "fore-far-shoulder": 13.065845,
-                  "fore-far-upper": 22.23993,
-                  "fore-far-paw": -23.041143,
-                  "hind-near-hip": 1.080934,
-                  "fore-near-shoulder": 19.212026,
-                  "hips": -2.007815,
-                  "chest": -11.793411,
-                  "hind-near-thigh": 17.291311,
-                  "hind-near-paw": -35.699537,
-                  "fore-near-upper": 21.111913,
-                  "fore-near-paw": -39.334305,
-                  "neck": 5.713675,
-                  "bell": 9.028088,
-                  "ear-far": -3.647841,
-                  "head": 1.215947,
-                  "ear-near": 2.83721
-                }
-              },
-              {
-                "ms": 582,
+                "ms": 620,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237389,75 +234095,7 @@
                 }
               },
               {
-                "ms": 612,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 6.827902,
-                  "tail-2": -2.653101,
-                  "hind-far-hip": 0.696513,
-                  "hind-far-thigh": -24.196194,
-                  "hind-far-paw": 16.456864,
-                  "fore-far-shoulder": 16.511528,
-                  "fore-far-upper": 20.954235,
-                  "fore-far-paw": -23.314542,
-                  "hind-near-hip": 1.206443,
-                  "fore-near-shoulder": 10.773766,
-                  "hips": -2.406067,
-                  "chest": -13.68,
-                  "hind-near-thigh": 17.562299,
-                  "hind-near-paw": -35.697781,
-                  "fore-near-upper": 35.804155,
-                  "fore-near-paw": -43.701697,
-                  "neck": 7.231572,
-                  "bell": 9.868428,
-                  "ear-far": -3.869057,
-                  "head": 1.289686,
-                  "ear-near": 3.009266
-                }
-              },
-              {
-                "ms": 684,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "blink",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 8.445261,
-                  "tail-2": -3.369776,
-                  "hind-far-hip": 0.67408,
-                  "hind-far-thigh": -23.757638,
-                  "hind-far-paw": 16.463642,
-                  "fore-far-shoulder": 16.714502,
-                  "fore-far-upper": 20.881449,
-                  "fore-far-paw": -23.332588,
-                  "hind-near-hip": 1.339964,
-                  "fore-near-shoulder": 11.002861,
-                  "hips": -2.828968,
-                  "chest": -13.792141,
-                  "hind-near-thigh": 17.850015,
-                  "hind-near-paw": -35.696116,
-                  "fore-near-upper": 35.709757,
-                  "fore-near-paw": -43.724252,
-                  "neck": 6.688176,
-                  "bell": 10.552,
-                  "ear-far": -4.262379,
-                  "head": 1.420793,
-                  "ear-near": 3.315184
-                }
-              },
-              {
-                "ms": 786,
+                "ms": 900,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237491,41 +234129,7 @@
                 }
               },
               {
-                "ms": 936,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "blink",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 14.233879,
-                  "tail-2": -5.94336,
-                  "hind-far-hip": 0.593567,
-                  "hind-far-thigh": -22.202123,
-                  "hind-far-paw": 16.48795,
-                  "fore-far-shoulder": 19.380584,
-                  "fore-far-upper": 19.95637,
-                  "fore-far-paw": -23.589796,
-                  "hind-near-hip": 1.815509,
-                  "fore-near-shoulder": 13.986108,
-                  "hips": -4.328278,
-                  "chest": -15.275937,
-                  "hind-near-thigh": 18.869545,
-                  "hind-near-paw": -35.691881,
-                  "fore-near-upper": 34.542497,
-                  "fore-near-paw": -44.056443,
-                  "neck": 5.171852,
-                  "bell": 13.92307,
-                  "ear-far": -6.062451,
-                  "head": 2.020817,
-                  "ear-near": 4.71524
-                }
-              },
-              {
-                "ms": 1104,
+                "ms": 1170,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237559,7 +234163,7 @@
                 }
               },
               {
-                "ms": 1308,
+                "ms": 1450,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237590,41 +234194,7 @@
                 }
               },
               {
-                "ms": 1416,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "blink",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 13.06034,
-                  "tail-2": -5.108154,
-                  "hind-far-hip": 0.581704,
-                  "hind-far-thigh": -21.975367,
-                  "hind-far-paw": 16.491529,
-                  "fore-far-shoulder": 20.887968,
-                  "fore-far-upper": 19.459147,
-                  "fore-far-paw": -23.75188,
-                  "hind-near-hip": 1.885104,
-                  "fore-near-shoulder": 15.651827,
-                  "hips": -4.54675,
-                  "chest": -16.124013,
-                  "hind-near-thigh": 19.018024,
-                  "hind-near-paw": -35.691483,
-                  "fore-near-upper": 33.94191,
-                  "fore-near-paw": -44.273501,
-                  "neck": 5.434737,
-                  "bell": 14.720279,
-                  "ear-far": -6.413565,
-                  "head": 2.137855,
-                  "ear-near": 4.988329
-                }
-              },
-              {
-                "ms": 1572,
+                "ms": 1720,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237658,75 +234228,7 @@
                 }
               },
               {
-                "ms": 1704,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 10.132907,
-                  "tail-2": -3.965854,
-                  "hind-far-hip": 0.636995,
-                  "hind-far-thigh": -23.037571,
-                  "hind-far-paw": 16.474842,
-                  "fore-far-shoulder": 16.511528,
-                  "fore-far-upper": 20.954235,
-                  "fore-far-paw": -23.314542,
-                  "hind-near-hip": 1.559706,
-                  "fore-near-shoulder": 10.773766,
-                  "hips": -3.52315,
-                  "chest": -13.68,
-                  "hind-near-thigh": 18.322168,
-                  "hind-near-paw": -35.69383,
-                  "fore-near-upper": 35.804155,
-                  "fore-near-paw": -43.701697,
-                  "neck": 6.552,
-                  "bell": 10.548,
-                  "ear-far": -4.2768,
-                  "head": 1.4256,
-                  "ear-near": 3.3264
-                }
-              },
-              {
-                "ms": 1728,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 9.456705,
-                  "tail-2": -3.704642,
-                  "hind-far-hip": 0.649899,
-                  "hind-far-thigh": -23.287427,
-                  "hind-far-paw": 16.470945,
-                  "fore-far-shoulder": 15.94711,
-                  "fore-far-upper": 21.158373,
-                  "fore-far-paw": -23.265498,
-                  "hind-near-hip": 1.483383,
-                  "fore-near-shoulder": 13.632945,
-                  "hips": -3.282301,
-                  "chest": -13.368764,
-                  "hind-near-thigh": 18.158372,
-                  "hind-near-paw": -35.69456,
-                  "fore-near-upper": 31.915918,
-                  "fore-near-paw": -42.983875,
-                  "neck": 6.30517,
-                  "bell": 10.405785,
-                  "ear-far": -4.238156,
-                  "head": 1.412719,
-                  "ear-near": 3.296344
-                }
-              },
-              {
-                "ms": 1776,
+                "ms": 1940,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237760,7 +234262,7 @@
                 }
               },
               {
-                "ms": 1848,
+                "ms": 2020,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237794,143 +234296,7 @@
                 }
               },
               {
-                "ms": 1872,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 4.579228,
-                  "tail-2": -1.801194,
-                  "hind-far-hip": 0.740134,
-                  "hind-far-thigh": -25.055457,
-                  "hind-far-paw": 16.443678,
-                  "fore-far-shoulder": 6.699065,
-                  "fore-far-upper": 22.123949,
-                  "fore-far-paw": -21.793124,
-                  "hind-near-hip": 0.94548,
-                  "fore-near-shoulder": 22.025574,
-                  "hips": -1.577239,
-                  "chest": -6.558669,
-                  "hind-near-thigh": 16.99829,
-                  "hind-near-paw": -35.701637,
-                  "fore-near-upper": -1.531191,
-                  "fore-near-paw": -24.73949,
-                  "neck": 2.154424,
-                  "bell": 6.043912,
-                  "ear-far": -2.642547,
-                  "head": 0.880849,
-                  "ear-near": 2.055314
-                }
-              },
-              {
-                "ms": 1908,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 3.39031,
-                  "tail-2": -1.33443,
-                  "hind-far-hip": 0.761598,
-                  "hind-far-thigh": -25.481408,
-                  "hind-far-paw": 16.437186,
-                  "fore-far-shoulder": 13.270441,
-                  "fore-far-upper": 11.799504,
-                  "fore-far-paw": -18.314119,
-                  "hind-near-hip": 0.816414,
-                  "fore-near-shoulder": 19.83969,
-                  "hips": -1.16626,
-                  "chest": -6.284604,
-                  "hind-near-thigh": 16.718577,
-                  "hind-near-paw": -35.703838,
-                  "fore-near-upper": -4.107797,
-                  "fore-near-paw": -20.251065,
-                  "neck": 2.890186,
-                  "bell": 4.965569,
-                  "ear-far": -2.036651,
-                  "head": 0.678884,
-                  "ear-near": 1.584062
-                }
-              },
-              {
-                "ms": 1944,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 2.318831,
-                  "tail-2": -0.913188,
-                  "hind-far-hip": 0.780798,
-                  "hind-far-thigh": -25.864209,
-                  "hind-far-paw": 16.431377,
-                  "fore-far-shoulder": 18.117264,
-                  "fore-far-upper": 0.523573,
-                  "fore-far-paw": -12.846984,
-                  "hind-near-hip": 0.700583,
-                  "fore-near-shoulder": 14.144317,
-                  "hips": -0.79685,
-                  "chest": -5.322632,
-                  "hind-near-thigh": 16.467139,
-                  "hind-near-paw": -35.705977,
-                  "fore-near-upper": -2.436671,
-                  "fore-near-paw": -17.18879,
-                  "neck": 2.924302,
-                  "bell": 3.728988,
-                  "ear-far": -1.438998,
-                  "head": 0.479666,
-                  "ear-near": 1.119221
-                }
-              },
-              {
-                "ms": 1968,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 1.692809,
-                  "tail-2": -0.666849,
-                  "hind-far-hip": 0.791956,
-                  "hind-far-thigh": -26.087446,
-                  "hind-far-paw": 16.428,
-                  "fore-far-shoulder": 19.000851,
-                  "fore-far-upper": -5.755605,
-                  "fore-far-paw": -8.425879,
-                  "hind-near-hip": 0.633101,
-                  "fore-near-shoulder": 9.36643,
-                  "hips": -0.581394,
-                  "chest": -4.348145,
-                  "hind-near-thigh": 16.320484,
-                  "hind-near-paw": -35.707296,
-                  "fore-near-upper": 0.550161,
-                  "fore-near-paw": -16.372223,
-                  "neck": 2.566145,
-                  "bell": 2.869036,
-                  "ear-far": -1.0692,
-                  "head": 0.3564,
-                  "ear-near": 0.8316
-                }
-              },
-              {
-                "ms": 2028,
+                "ms": 2240,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -237964,41 +234330,7 @@
                 }
               },
               {
-                "ms": 2076,
-                "easing": "linear",
-                "discreteEasing": "step-end",
-                "bodyTile": "bow",
-                "face": "open",
-                "root": {
-                  "dx": 0,
-                  "dy": 0
-                },
-                "channels": {
-                  "tail-1": 0.058657,
-                  "tail-2": -0.023123,
-                  "hind-far-hip": 0.820887,
-                  "hind-far-thigh": -26.668895,
-                  "hind-far-paw": 16.419242,
-                  "fore-far-shoulder": 1.347912,
-                  "fore-far-upper": -9.432777,
-                  "fore-far-paw": 8.751483,
-                  "hind-near-hip": 0.457556,
-                  "fore-near-shoulder": -0.144388,
-                  "hips": -0.020118,
-                  "chest": -0.195396,
-                  "hind-near-thigh": 15.93843,
-                  "hind-near-paw": -35.710974,
-                  "fore-near-upper": 5.576603,
-                  "fore-near-paw": -16.040595,
-                  "neck": 0.13099,
-                  "bell": 0.113255,
-                  "ear-far": -0.038644,
-                  "head": 0.012881,
-                  "ear-near": 0.030056
-                }
-              },
-              {
-                "ms": 2100,
+                "ms": 2300,
                 "easing": "linear",
                 "discreteEasing": "step-end",
                 "bodyTile": "bow",
@@ -244022,28 +240354,10 @@
                 "ear-far": -5.929448,
                 "head": 7.035276
               },
-              "snowOpacity": 1
+              "snowOpacity": 1.0
             },
             {
-              "ms": 145,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "neck": -11.819152,
-                "ear-near": 14.553216,
-                "ear-far": -14.553216,
-                "head": 2.723392
-              },
-              "snowOpacity": 1
-            },
-            {
-              "ms": 200,
+              "ms": 150,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244058,10 +240372,10 @@
                 "ear-far": -15.556362,
                 "head": 2.221819
               },
-              "snowOpacity": 1
+              "snowOpacity": 1.0
             },
             {
-              "ms": 228,
+              "ms": 175,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244076,29 +240390,10 @@
                 "ear-far": -13.629959,
                 "head": 18.221872
               },
-              "snowOpacity": 1
+              "snowOpacity": 1.0
             },
             {
-              "ms": 255,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "chest": 0.248214,
-                "neck": -9.341657,
-                "ear-near": 3.009884,
-                "ear-far": -18.870382,
-                "head": 24.933043
-              },
-              "snowOpacity": 0.960482
-            },
-            {
-              "ms": 282,
+              "ms": 205,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244116,10 +240411,10 @@
                 "ear-far": -21.143127,
                 "head": 18.730546
               },
-              "snowOpacity": 0.580554
+              "snowOpacity": 0.875
             },
             {
-              "ms": 310,
+              "ms": 235,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244138,10 +240433,10 @@
                 "ear-far": -16.831284,
                 "head": 4.339142
               },
-              "snowOpacity": 0.31
+              "snowOpacity": 0.75
             },
             {
-              "ms": 338,
+              "ms": 265,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244161,34 +240456,10 @@
                 "ear-far": -7.853087,
                 "head": -9.084107
               },
-              "snowOpacity": 0.263025
+              "snowOpacity": 0.625
             },
             {
-              "ms": 365,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 2.997155,
-                "tail-2": 5.461747,
-                "tail-3": 4.175705,
-                "hips": -0.407003,
-                "chest": -0.242519,
-                "neck": -12.768712,
-                "bell": 7.883245,
-                "ear-near": 14.112507,
-                "ear-far": 1.312507,
-                "head": -12.909683
-              },
-              "snowOpacity": 0.155
-            },
-            {
-              "ms": 392,
+              "ms": 295,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244209,10 +240480,10 @@
                 "ear-far": 5.983512,
                 "head": -5.62722
               },
-              "snowOpacity": 0.046975
+              "snowOpacity": 0.5
             },
             {
-              "ms": 420,
+              "ms": 325,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244233,34 +240504,10 @@
                 "ear-far": 3.417433,
                 "head": 9.054535
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.375
             },
             {
-              "ms": 448,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": -3.397885,
-                "tail-2": -3.609305,
-                "tail-3": 0,
-                "hips": 0.741105,
-                "chest": -0.64225,
-                "neck": -10.881036,
-                "bell": 15.041498,
-                "ear-near": 7.802697,
-                "ear-far": -4.997303,
-                "head": 22.210624
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 475,
+              "ms": 355,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244281,10 +240528,10 @@
                 "ear-far": -13.877854,
                 "head": 26.089884
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.25
             },
             {
-              "ms": 502,
+              "ms": 385,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244305,34 +240552,10 @@
                 "ear-far": -18.496248,
                 "head": 19.036571
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.125
             },
             {
-              "ms": 530,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 1.834134,
-                "tail-2": -0.297077,
-                "tail-3": -4.098431,
-                "hips": -0.644457,
-                "chest": 1.151291,
-                "neck": -8.729967,
-                "bell": 1.556155,
-                "ear-near": -3.249391,
-                "ear-far": -16.049391,
-                "head": 4.589522
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 558,
+              "ms": 415,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244353,10 +240576,10 @@
                 "ear-far": -7.773783,
                 "head": -8.071965
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 585,
+              "ms": 450,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244377,34 +240600,10 @@
                 "ear-far": 0.829482,
                 "head": -11.345873
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 612,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 0.757463,
-                "tail-2": 3.894045,
-                "tail-3": 5.637712,
-                "hips": 0.166791,
-                "chest": -0.931248,
-                "neck": -13.455918,
-                "bell": 13.285657,
-                "ear-near": 17.843969,
-                "ear-far": 5.043969,
-                "head": -4.364048
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 640,
+              "ms": 490,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244425,58 +240624,10 @@
                 "ear-far": 2.493023,
                 "head": 8.866927
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 668,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": -3.143969,
-                "tail-2": -3.378831,
-                "tail-3": 0,
-                "hips": 0.678472,
-                "chest": -0.57605,
-                "neck": -10.87147,
-                "bell": 14.47263,
-                "ear-near": 7.640497,
-                "ear-far": -5.159503,
-                "head": 20.075468
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 695,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": -2.624739,
-                "tail-2": -4.869183,
-                "tail-3": -3.796122,
-                "hips": 0.351744,
-                "chest": 0.205239,
-                "neck": -9.157336,
-                "bell": 9.954141,
-                "ear-near": -0.048976,
-                "ear-far": -12.848976,
-                "head": 22.937417
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 722,
+              "ms": 540,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244497,34 +240648,10 @@
                 "ear-far": -16.574911,
                 "head": 16.827678
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 750,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 1.586251,
-                "tail-2": -0.262247,
-                "tail-3": -3.700584,
-                "hips": -0.549058,
-                "chest": 0.958748,
-                "neck": -9.093756,
-                "bell": 2.738516,
-                "ear-near": -1.562466,
-                "ear-far": -14.362466,
-                "head": 4.959205
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 778,
+              "ms": 590,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244545,82 +240672,10 @@
                 "ear-far": -7.530568,
                 "head": -5.621953
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 805,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 2.347103,
-                "tail-2": 4.33023,
-                "tail-3": 3.382632,
-                "hips": -0.317131,
-                "chest": -0.188875,
-                "neck": -12.340159,
-                "bell": 8.131116,
-                "ear-near": 12.431713,
-                "ear-far": -0.368287,
-                "head": -8.284934
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 832,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 0.622934,
-                "tail-2": 3.210825,
-                "tail-3": 4.725493,
-                "hips": 0.137843,
-                "chest": -0.780015,
-                "neck": -13.010984,
-                "bell": 12.573342,
-                "ear-near": 15.945973,
-                "ear-far": 3.145973,
-                "head": -2.101855
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 860,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": -1.479193,
-                "tail-2": 0.239403,
-                "tail-3": 3.319623,
-                "hips": 0.51704,
-                "chest": -0.88888,
-                "neck": -12.330487,
-                "bell": 14.874445,
-                "ear-near": 13.586898,
-                "ear-far": 0.786898,
-                "head": 8.50665
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 888,
+              "ms": 680,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244641,106 +240696,10 @@
                 "ear-far": -5.446691,
                 "head": 16.56928
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 915,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": -2.130983,
-                "tail-2": -4.053472,
-                "tail-3": -3.274062,
-                "hips": 0.278007,
-                "chest": 0.154593,
-                "neck": -9.596911,
-                "bell": 9.734627,
-                "ear-near": 1.659769,
-                "ear-far": -11.140231,
-                "head": 18.484111
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 942,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": -0.530917,
-                "tail-2": -2.886178,
-                "tail-3": -5.183616,
-                "hips": -0.112521,
-                "chest": 0.602327,
-                "neck": -9.08961,
-                "bell": 6.185534,
-                "ear-near": -0.9623,
-                "ear-far": -13.760279,
-                "head": 13.833853
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 970,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 1.170572,
-                "tail-2": -0.200781,
-                "tail-3": -4.971281,
-                "hips": -0.398545,
-                "chest": 0.69804,
-                "neck": -9.564878,
-                "bell": 4.469975,
-                "ear-near": 0.488636,
-                "ear-far": -11.861934,
-                "head": 5.572122
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 998,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 2.02166,
-                "tail-2": 2.205662,
-                "tail-3": -3.581886,
-                "hips": -0.440339,
-                "chest": 0.352747,
-                "neck": -10.660001,
-                "bell": 5.500524,
-                "ear-near": 4.903206,
-                "ear-far": -6.270817,
-                "head": 2.068681
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 1025,
+              "ms": 770,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244761,58 +240720,10 @@
                 "ear-far": -2.169178,
                 "head": 4.66062
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 1052,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "half-closed",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 0.390129,
-                "tail-2": 2.2791,
-                "tail-3": -3.1633,
-                "hips": 0.073261,
-                "chest": -0.271002,
-                "neck": -10.946139,
-                "bell": 10.549796,
-                "ear-near": 5.984317,
-                "ear-far": -1.456561,
-                "head": 8.02763
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 1080,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "half-closed",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": -0.662914,
-                "tail-2": 0.142086,
-                "tail-3": -5.263928,
-                "hips": 0.172299,
-                "chest": -0.143927,
-                "neck": -10.424437,
-                "bell": 10.393156,
-                "ear-near": 3.160724,
-                "ear-far": -2.040036,
-                "head": 8.976149
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 1130,
+              "ms": 860,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244833,33 +240744,10 @@
                 "ear-far": -0.8673,
                 "head": 9.56635
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 1190,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-1": 0,
-                "tail-2": -0.000069,
-                "tail-3": -7.136742,
-                "hips": 0,
-                "neck": -10,
-                "bell": 9,
-                "ear-near": 0,
-                "ear-far": 0,
-                "head": 10
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 1240,
+              "ms": 950,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244872,25 +240760,10 @@
                 "tail-2": 0,
                 "tail-3": -5.444967
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 1300,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "blink",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-3": -3.265002
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 1365,
+              "ms": 1040,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244902,25 +240775,10 @@
               "channels": {
                 "tail-3": -1.171573
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             },
             {
-              "ms": 1410,
-              "easing": "linear",
-              "discreteEasing": "step-end",
-              "bodyTile": "toss",
-              "face": "open",
-              "root": {
-                "dx": 0,
-                "dy": 0
-              },
-              "channels": {
-                "tail-3": -0.270111
-              },
-              "snowOpacity": 0
-            },
-            {
-              "ms": 1480,
+              "ms": 1120,
               "easing": "linear",
               "discreteEasing": "step-end",
               "bodyTile": "toss",
@@ -244954,7 +240812,7 @@
                 "snow-back": 0,
                 "snow": 0
               },
-              "snowOpacity": 0
+              "snowOpacity": 0.0
             }
           ],
           "reduceMotion": {

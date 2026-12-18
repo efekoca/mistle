@@ -25,9 +25,10 @@ pub enum Param {
     Front,
     Carry,
     Curl,
+    Stretch,
 }
 
-const PARAMS: usize = 14;
+const PARAMS: usize = 15;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SkinWeights {
@@ -203,6 +204,7 @@ pub struct Params {
     pub front: f32,
     pub carry: f32,
     pub curl: f32,
+    pub stretch: f32,
 }
 
 impl Params {
@@ -223,6 +225,7 @@ impl Params {
             Param::Front => self.front,
             Param::Carry => self.carry,
             Param::Curl => self.curl,
+            Param::Stretch => self.stretch,
         }
     }
 }
@@ -260,6 +263,12 @@ impl ActiveTrack {
         let mut seg = 0;
         while seg + 1 < last && value > keys[seg + 1].at {
             seg += 1;
+        }
+        if value == keys[seg].at {
+            return hold(&keys[seg]);
+        }
+        if value == keys[seg + 1].at {
+            return hold(&keys[seg + 1]);
         }
         let h = keys[seg + 1].at - keys[seg].at;
         if h <= 1e-6 {

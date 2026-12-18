@@ -5001,6 +5001,157 @@ fn append_lying_curl_shape_keys(
     }
 }
 
+/// Appends `stretch` shape-key tracks for deep feline concave back arching,
+/// sleek horizontal forearms, and spread front toes on standing profile layers.
+///
+/// Every track is strictly zero at `stretch = 0.0`, leaving all non-stretch poses
+/// bit-for-bit unchanged and costing zero work during `Walk`/`Stand` evaluation.
+fn append_stretch_shape_keys(art: &Value, left_art: &Value, meshes: &mut [Value]) {
+    let box_wh = |tile: &str| -> [f32; 2] {
+        let b = art["atlas"]["boxes"][tile].as_array().unwrap();
+        [num(&b[2]), num(&b[3])]
+    };
+    let attach = |mesh: &mut Value, keys: Vec<(f32, Vec<[f32; 2]>)>| {
+        let tracks = mesh
+            .as_object_mut()
+            .unwrap()
+            .entry("shapeKeys")
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+            .unwrap();
+        tracks.push(shape_track("stretch", keys));
+    };
+    let check_winding = |id: &str, verts: &[[f32; 2]], tris: &[[u16; 3]], offs: &[[f32; 2]]| {
+        let zeros = zero_offsets(verts.len());
+        assert_positive_winding(id, verts, tris, &zeros, offs);
+    };
+
+    for mesh in meshes.iter_mut() {
+        let Some(id) = mesh.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        let tile = mesh["tile"].as_str().unwrap().to_owned();
+        let verts: Vec<[f32; 2]> = mesh["vertices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| [num(&p[0]), num(&p[1])])
+            .collect();
+        let tris: Vec<[u16; 3]> = mesh["triangles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                [
+                    t[0].as_u64().unwrap() as u16,
+                    t[1].as_u64().unwrap() as u16,
+                    t[2].as_u64().unwrap() as u16,
+                ]
+            })
+            .collect();
+        let n = verts.len();
+        let [w, h] = box_wh(&tile);
+
+        match id.as_str() {
+            // Concave lumbar sweep: rump stays tall while the waist slopes smoothly down into the low chest.
+            "puppet:hips-r" | "puppet:hips-l" => {
+                let is_left = id.ends_with("-l");
+                let s = if is_left { -1.0f32 } else { 1.0f32 };
+                let offs = key_offsets(&verts, |[vx, vy]| {
+                    let u = if is_left {
+                        (1.0 - vx / w).clamp(0.0, 1.0)
+                    } else {
+                        (vx / w).clamp(0.0, 1.0)
+                    };
+                    let v = (vy / h).clamp(0.0, 1.0);
+                    let waist = u * u;
+                    let rump = (1.0 - u) * (1.0 - u);
+                    // Rump lifts slightly; waist drops cleanly down & forward to meet the low chest.
+                    let dx = s * (2.6 * u.powf(1.35) - 0.6 * rump * (1.0 - v));
+                    let dy = -1.1 * rump * (1.0 - 0.5 * v) + waist * (4.4 * (1.0 - 0.25 * v));
+                    [vx + dx, vy + dy]
+                });
+                check_winding(&id, &verts, &tris, &offs);
+                attach(mesh, vec![(0.0, zero_offsets(n)), (1.0, offs)]);
+            }
+            // Concave upper-back scoop + taut raised white belly so low chest hugs the snow without burying.
+            "puppet:chest-r" | "puppet:chest-l" => {
+                let is_left = id.ends_with("-l");
+                let s = if is_left { -1.0f32 } else { 1.0f32 };
+                let offs = key_offsets(&verts, |[vx, vy]| {
+                    let u = if is_left {
+                        (1.0 - vx / w).clamp(0.0, 1.0)
+                    } else {
+                        (vx / w).clamp(0.0, 1.0)
+                    };
+                    let v = (vy / h).clamp(0.0, 1.0);
+                    let waist = (1.0 - u).powf(1.7);
+                    let scoop = (std::f32::consts::PI * u).sin().max(0.0).powf(1.35)
+                        * (1.0 - v).max(0.0).powf(1.1);
+                    let belly = smoothstep(0.55, 1.0, v);
+                    // Extend waist back slightly to overlap hips cleanly, scoop upper back concave,
+                    // and pull lower white belly gently taut clear of the ground plane.
+                    let dx = s * (-2.2 * waist + 1.0 * u * u * (1.0 - 0.3 * v));
+                    let dy = -2.2 * waist * (1.0 - 0.35 * v) + 3.2 * scoop - 2.4 * belly;
+                    [vx + dx, vy + dy]
+                });
+                check_winding(&id, &verts, &tris, &offs);
+                attach(mesh, vec![(0.0, zero_offsets(n)), (1.0, offs)]);
+            }
+            // Outstretched front paws: toes fan & elongate forward along the snow while sole y stays fixed.
+            "puppet:fore-near-paw" | "puppet:fore-far-paw" => {
+                let spread = |sign: f32| {
+                    key_offsets(&verts, |[vx, vy]| {
+                        let u = if sign > 0.0 {
+                            (vx / w).clamp(0.0, 1.0)
+                        } else {
+                            (1.0 - vx / w).clamp(0.0, 1.0)
+                        };
+                        let v = (vy / h).clamp(0.0, 1.0);
+                        let toe = ((u - 0.32).max(0.0) / 0.68).powf(1.25);
+                        let top = (1.0 - smoothstep(0.75, 0.95, v)).clamp(0.0, 1.0);
+                        let dx = sign * 1.85 * toe;
+                        let dy = 0.50 * toe * top;
+                        [vx + dx, vy + dy]
+                    })
+                };
+                let neg = spread(-1.0);
+                let pos = spread(1.0);
+                check_winding(&id, &verts, &tris, &neg);
+                check_winding(&id, &verts, &tris, &pos);
+                attach(mesh, vec![(-1.0, neg), (0.0, zero_offsets(n)), (1.0, pos)]);
+            }
+            // Sleek horizontal forearm extension along the snow: slightly elongated elbow-to-wrist
+            // with trimmed underside cuff so the flat forearm rests flush at y ≈ 0 with zero burial.
+            "puppet:fore-near-fore" | "puppet:fore-far-fore" => {
+                let part = mesh["part"].as_str().unwrap();
+                let (orig_r, piv_r) = part_origin_pivot(art, part);
+                let (orig_l, piv_l) = part_origin_pivot(left_art, part);
+                let pr = [piv_r[0] - orig_r[0], piv_r[1] - orig_r[1]];
+                let pl = [piv_l[0] - orig_l[0], piv_l[1] - orig_l[1]];
+                let flatten = |piv: [f32; 2], sign: f32| {
+                    key_offsets(&verts, |[vx, vy]| {
+                        let lx = vx - piv[0];
+                        let ly = vy - piv[1];
+                        let along = (ly / 7.5).clamp(0.0, 1.2);
+                        // Under-elbow edge is lx < 0 when rotated -84 deg (Right) and lx > 0 when +84 deg (Left).
+                        let under = (-sign * lx).max(0.0);
+                        let nx = piv[0] + lx + sign * 0.24 * under;
+                        let ny = piv[1] + ly + 0.85 * along;
+                        [nx, ny]
+                    })
+                };
+                let neg = flatten(pl, -1.0);
+                let pos = flatten(pr, 1.0);
+                check_winding(&id, &verts, &tris, &neg);
+                check_winding(&id, &verts, &tris, &pos);
+                attach(mesh, vec![(-1.0, neg), (0.0, zero_offsets(n)), (1.0, pos)]);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut out_path = PathBuf::from("assets/art/cat-puppet.json");
@@ -5143,6 +5294,7 @@ fn main() {
         append_seated_held_shape_keys(&art, &left_art, &tile_geom, &mut meshes);
         append_hug_layers(&art, &left_art, &tile_geom, &mut meshes);
         append_lying_curl_shape_keys(&art, &left_art, &sheets, &tile_geom, &mut meshes);
+        append_stretch_shape_keys(&art, &left_art, &mut meshes);
     }
 
     println!(

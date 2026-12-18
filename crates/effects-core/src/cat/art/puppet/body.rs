@@ -1116,6 +1116,16 @@ impl PuppetBody {
             let [u, v, _, _] = tiles[mesh.tile];
             let feather = if layer.is_snow { 1.0 } else { 0.0 };
             let start = out.vertices.len();
+            let stretch = if pose.stretch == 0.0 {
+                0.0
+            } else {
+                match layer.side {
+                    RestSide::Right => pose.stretch.max(0.0),
+                    RestSide::Left => (-pose.stretch).max(0.0),
+                    RestSide::Bilateral => pose.stretch,
+                    _ => 0.0,
+                }
+            };
             deform_mesh(
                 mesh,
                 layer.joint,
@@ -1131,6 +1141,7 @@ impl PuppetBody {
                     front,
                     carry,
                     curl,
+                    stretch,
                     ..Params::default()
                 },
                 opacity,
@@ -1241,6 +1252,18 @@ impl PuppetBody {
         if head_opacity > 0.0 {
             let (head_params, eye_params, eye_pinch) = pose.head_params();
             let head_up = [-hjt.sin, hjt.cos];
+            let has_ear_flap = pose.ear_flap[0] != 0.0 || pose.ear_flap[1] != 0.0;
+            let ear_base_x = 8.2 - ((pose.head_yaw.abs() - 45.0).max(0.0) / 45.0) * 2.4;
+            let left_ear_pivot = if has_ear_flap {
+                hjt.apply([-ear_base_x, -9.8])
+            } else {
+                [0.0; 2]
+            };
+            let right_ear_pivot = if has_ear_flap {
+                hjt.apply([ear_base_x, -9.8])
+            } else {
+                [0.0; 2]
+            };
             for layer in HEAD_PUPPET_LAYERS {
                 let is_eye_interior = layer.name.starts_with("eye-");
                 let params = if is_eye_interior || layer.name.starts_with("lid-") {
@@ -1263,6 +1286,20 @@ impl PuppetBody {
                 );
                 if is_eye_interior && eye_pinch > 0.0 {
                     pinch_along_axis(&mut out.vertices[start..], head_up, eye_pinch);
+                }
+                if has_ear_flap {
+                    let flap = if layer.name.starts_with("ear-left-") {
+                        Some((left_ear_pivot, pose.ear_flap[0]))
+                    } else if layer.name.starts_with("ear-right-") {
+                        Some((right_ear_pivot, pose.ear_flap[1]))
+                    } else {
+                        None
+                    };
+                    if let Some((pivot, rad)) = flap
+                        && rad != 0.0
+                    {
+                        rotate_vertices_about(&mut out.vertices[start..], pivot, rad);
+                    }
                 }
             }
         }
@@ -1293,6 +1330,17 @@ impl PuppetBody {
             );
         }
         split_index
+    }
+}
+
+#[inline]
+fn rotate_vertices_about(verts: &mut [DeformedVertex], pivot: [f32; 2], rad: f32) {
+    let (sa, ca) = rad.sin_cos();
+    for v in verts.iter_mut() {
+        let dx = v.world[0] - pivot[0];
+        let dy = v.world[1] - pivot[1];
+        v.world[0] = pivot[0] + ca * dx - sa * dy;
+        v.world[1] = pivot[1] + sa * dx + ca * dy;
     }
 }
 
@@ -1379,6 +1427,11 @@ pub(in crate::cat::art) fn blend_puppet_pose(src: &Pose, dst: &Pose, t: f32) -> 
     out.yaw = lerp(src.yaw, dst.yaw, t);
     out.head_yaw = lerp(src.head_yaw, dst.head_yaw, t);
     out.sit = lerp(src.sit, dst.sit, t);
+    out.ear_flap = [
+        lerp(src.ear_flap[0], dst.ear_flap[0], t),
+        lerp(src.ear_flap[1], dst.ear_flap[1], t),
+    ];
+    out.stretch = lerp(src.stretch, dst.stretch, t);
     out.expr = src.expr.lerp(dst.expr, t);
     out
 }

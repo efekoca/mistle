@@ -64,6 +64,8 @@ pub struct Pose {
     yaw: f32,
     head_yaw: f32,
     sit: f32,
+    ear_flap: [f32; 2],
+    stretch: f32,
     expr: Expressions,
     puppet: Option<puppet::body::PuppetBody>,
 }
@@ -214,6 +216,8 @@ impl Art {
             yaw: default_yaw,
             head_yaw: default_yaw,
             sit: 0.0,
+            ear_flap: [0.0; 2],
+            stretch: 0.0,
             expr: Expressions::NEUTRAL,
             puppet: None,
         };
@@ -380,6 +384,7 @@ impl Art {
         local: Local<PARTS>,
         expr: Expressions,
         snow: f32,
+        coverage: f32,
     ) -> Pose {
         let mut pose = self.solve(frame.facing, local, frame.reduced, snow);
         if frame.state == State::Hug && !frame.reduced && frame.local_ms < (RELEASE as f64) {
@@ -447,16 +452,15 @@ impl Art {
                 State::Hug => puppet::play::solve_hug(frame, pose, snow_back),
                 State::Land => puppet::play::solve_land(self, frame, pose, snow_back),
                 State::Startled => puppet::play::solve_startled(frame, pose, snow_back),
+                State::Shake => puppet::shake::solve_shake(frame, pose, coverage),
+                State::Stretch => puppet::stretch::solve_stretch(frame, pose, snow_back),
                 _ => {
                     if matches!(
                         frame.state,
-                        State::Stand | State::Walk | State::Start | State::Stop | State::Stretch
+                        State::Stand | State::Walk | State::Start | State::Stop
                     ) {
                         pose.puppet = Some(puppet::body::PuppetBody::from_rig_pose(&pose));
-                    } else if matches!(
-                        frame.state,
-                        State::Sit | State::Yawn | State::Shake | State::Petted
-                    ) {
+                    } else if matches!(frame.state, State::Sit | State::Yawn | State::Petted) {
                         let s = frame.facing.sign() as f32;
                         pose.yaw = s * 45.0;
                         pose.head_yaw = s * 45.0;
@@ -476,7 +480,7 @@ pub fn sample(frame: &Frame<'_>, snow: f32) -> Option<Pose> {
     let frame = playback(frame);
     let art = set(frame.facing);
     let expr = expressions::frame_expressions(&frame);
-    Some(art.pose(&frame, art.local(&frame)?, expr, snow))
+    Some(art.pose(&frame, art.local(&frame)?, expr, snow, snow))
 }
 
 const EXPR_BLEND_MS: f32 = 120.0;
@@ -592,7 +596,7 @@ impl Player {
                     ..frame
                 };
                 let contact_local = sample_local(&contact_frame).unwrap();
-                let contact_pose = art.pose(&contact_frame, contact_local, expr, 1.);
+                let contact_pose = art.pose(&contact_frame, contact_local, expr, 1., snow);
                 let mut fallen = puppet::fall::solve_drop_fall(
                     &held_pose,
                     &contact_pose,
@@ -622,6 +626,7 @@ impl Player {
                     start,
                     expr,
                     1.,
+                    snow,
                 );
                 if art.matches(&held, &start)
                     && (!held_pose.uses_unified_body()
@@ -639,6 +644,7 @@ impl Player {
                         end_local,
                         expr,
                         1.,
+                        snow,
                     );
                     let t = ease.sample(frame.local_ms as f32 / duration);
                     let mut blended = puppet::body::blend_puppet_pose(&held_pose, &end_pose, t);
@@ -672,7 +678,7 @@ impl Player {
             p.expr = expr;
             p
         } else {
-            art.pose(&frame, local, expr, 1.)
+            art.pose(&frame, local, expr, 1., snow)
         };
         self.previous = Some((frame.state, frame.stage, frame.facing, local, pose));
         Some(pose)
@@ -693,6 +699,9 @@ fn poses_match_puppet(a: &Pose, b: &Pose) -> bool {
         && (pa.front - pb.front).abs() < 1e-3
         && (pa.carry - pb.carry).abs() < 1e-3
         && (pa.curl - pb.curl).abs() < 1e-3
+        && (a.stretch - b.stretch).abs() < 1e-3
+        && (a.ear_flap[0] - b.ear_flap[0]).abs() < 1e-3
+        && (a.ear_flap[1] - b.ear_flap[1]).abs() < 1e-3
         && pa
             .world_pivot
             .iter()

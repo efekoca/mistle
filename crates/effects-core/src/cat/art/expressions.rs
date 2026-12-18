@@ -320,24 +320,28 @@ fn clip_expressions(state: State, stage: Stage, ms: f32, reduced: bool) -> Expre
             }
         }
 
-        // Shake: 1480 ms normal (close tightly through head toss, heavy-lidded settle, clearing blink);
-        // 600 ms RM / ClearSnow stays open.
+        // Shake: 1120 ms normal (squeeze shut in anticipation & rapid axial head shake,
+        // soften through drowsy open, brief open beat, crisp clearing blink);
+        // 600 ms RM / ClearSnow stays calm & open.
         (Shake, Clip) if !reduced => {
-            let (blink, drowsy) = if ms <= 0.0 || ms >= 1475.0 {
+            let (blink, drowsy) = if ms <= 0.0 || ms >= 1115.0 {
                 (0.0, 0.0)
-            } else if ms < 145.0 {
-                (ramp(ms, 0.0, 145.0), 0.0)
-            } else if ms < 940.0 {
+            } else if ms < 65.0 {
+                (0.0, ramp(ms, 0.0, 65.0))
+            } else if ms < 130.0 {
+                let s = ramp(ms, 65.0, 130.0);
+                (s, 1.0 - s)
+            } else if ms < 610.0 {
                 (1.0, 0.0)
-            } else if ms < 1055.0 {
-                let s = ramp(ms, 940.0, 1055.0);
-                (1.0 - s, 0.9 * s)
-            } else if ms < 1175.0 {
-                (0.0, 0.9 * (1.0 - ramp(ms, 1055.0, 1175.0)))
-            } else if ms < 1215.0 {
+            } else if ms < 710.0 {
+                let s = ramp(ms, 610.0, 710.0);
+                (1.0 - s, 0.85 * s)
+            } else if ms < 790.0 {
+                (0.0, 0.85 * (1.0 - ramp(ms, 710.0, 790.0)))
+            } else if ms < 855.0 {
                 (0.0, 0.0)
             } else {
-                (pulse(ms, 1215.0, 1315.0, 1350.0, 1475.0), 0.0)
+                (pulse(ms, 855.0, 930.0, 965.0, 1055.0), 0.0)
             };
             Expressions {
                 blink,
@@ -346,17 +350,40 @@ fn clip_expressions(state: State, stage: Stage, ms: f32, reduced: bool) -> Expre
             }
         }
 
-        // Stretch: 3200 ms normal (two soft eye closes during front/hind stretch), 2100 ms RM (one).
+        // Stretch: 3550 ms normal (deep front bow with drowsy entry -> full yawn -> drowsy exit,
+        // followed by soft drowsy squint during the hind-leg extension), 2300 ms RM (soft drowsy hold).
         (Stretch, Clip) => {
-            let blink = if reduced {
-                pulse(ms, 590.0, 770.0, 1610.0, 1790.0)
+            if reduced {
+                let drowsy = 0.90 * pulse(ms, 460.0, 720.0, 1600.0, 1880.0);
+                Expressions {
+                    drowsy,
+                    ..Expressions::NEUTRAL
+                }
             } else {
-                pulse(ms, 490.0, 650.0, 1340.0, 1500.0)
-                    .max(pulse(ms, 2180.0, 2320.0, 2540.0, 2680.0))
-            };
-            Expressions {
-                blink,
-                ..Expressions::NEUTRAL
+                let (drowsy, yawn) = if ms <= 360.0 || ms >= 3360.0 {
+                    (0.0, 0.0)
+                } else if ms < 620.0 {
+                    (ramp(ms, 360.0, 620.0), 0.0)
+                } else if ms < 830.0 {
+                    let s = ramp(ms, 620.0, 830.0);
+                    (1.0 - s, s)
+                } else if ms < 1300.0 {
+                    (0.0, 1.0)
+                } else if ms < 1540.0 {
+                    let s = ramp(ms, 1300.0, 1540.0);
+                    (s, 1.0 - s)
+                } else if ms < 1840.0 {
+                    (1.0 - ramp(ms, 1540.0, 1840.0), 0.0)
+                } else if ms < 2360.0 {
+                    (0.0, 0.0)
+                } else {
+                    (0.85 * pulse(ms, 2360.0, 2600.0, 3080.0, 3360.0), 0.0)
+                };
+                Expressions {
+                    drowsy,
+                    yawn,
+                    ..Expressions::NEUTRAL
+                }
             }
         }
 

@@ -6,6 +6,8 @@ pub(crate) mod held;
 pub(crate) mod lying;
 pub(crate) mod play;
 pub(crate) mod seated;
+pub(crate) mod shake;
+pub(crate) mod stretch;
 
 use super::{FACE, Facing, NAMES, PARTS, Pose, RIG, SNOW, TEXTURE_TILES};
 use crate::rig::Part;
@@ -232,12 +234,60 @@ impl Pose {
         }
         count
     }
+
+    /// Appends deterministic tangential snow clumps & fine powder shed during `State::Shake`.
+    /// Returns the number of live flake meshes appended with zero heap allocation.
+    pub fn append_shake_snow_meshes(
+        facing: Facing,
+        local_ms: f32,
+        amount: f32,
+        reduced: bool,
+        out: &mut MeshBuffer,
+    ) -> usize {
+        shake::append_shake_snow_meshes(facing, local_ms, amount, reduced, out)
+    }
 }
 
 pub fn append_flake_mesh(part: &Part, out: &mut MeshBuffer) {
     let mesh = &TILE_MESHES[part.tile];
     let [u, v, _, _] = TEXTURE_TILES[part.tile];
     append_rigid_mesh(mesh, part, [u, v], 0.0, out);
+}
+
+/// Appends a single detached flake tile scaled by `scale_xy`, rotated by `angle_rad`
+/// around its tile center, and placed at `center` in world space without allocating.
+pub(super) fn append_transformed_flake_mesh(
+    tile: usize,
+    center: [f32; 2],
+    scale_xy: [f32; 2],
+    angle_rad: f32,
+    opacity: f32,
+    out: &mut MeshBuffer,
+) {
+    if opacity <= 0.0 {
+        return;
+    }
+    let mesh = &TILE_MESHES[tile];
+    let [u, v, w, h] = TEXTURE_TILES[tile];
+    let base = out.vertices.len() as u16;
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    let (sa, ca) = angle_rad.sin_cos();
+    for &[lx, ly] in mesh.vertices {
+        let sx = (lx - cx) * scale_xy[0];
+        let sy = (ly - cy) * scale_xy[1];
+        out.vertices.push(crate::rig::puppet::DeformedVertex {
+            world: [center[0] + ca * sx - sa * sy, center[1] + sa * sx + ca * sy],
+            atlas: [u + lx, v + ly],
+            opacity,
+            feather: 0.0,
+        });
+    }
+    for &[a, b, c] in mesh.triangles {
+        out.indices.push(base + a);
+        out.indices.push(base + b);
+        out.indices.push(base + c);
+    }
 }
 
 #[cfg(test)]

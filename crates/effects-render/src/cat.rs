@@ -225,11 +225,12 @@ impl Drawing {
         if self.contact.insert.is_some() {
             self.contact.insert = split;
         }
-        if frame.state == State::Shake && !frame.reduced {
-            let emitted = art::Pose::append_puff_meshes(
+        if frame.state == State::Shake {
+            let emitted = art::Pose::append_shake_snow_meshes(
                 frame.facing,
-                frame.local_ms as f32 - art::PUFF as f32,
+                frame.local_ms as f32,
                 amount,
+                frame.reduced,
                 &mut self.mesh,
             );
             self.count += emitted;

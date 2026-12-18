@@ -148,18 +148,24 @@ fn swinging(f: &Frame<'_>, clip: Clip, name: &str) -> bool {
             let rear = clip.markers.iter().find(|m| m.1 == Cue::LandHind).unwrap();
             f.local_ms < rear.0[f.reduced as usize] as f64
         }
-        // Only the reach and return steps leave the ground. The bow stays planted.
-        (Stretch, "fore-near-paw" | "fore-far-paw") => {
+        // Only the reach, return, and optional rear-extension steps leave the ground.
+        // The front bow stays strictly planted on all four paws.
+        (Stretch, "fore-near-paw" | "fore-far-paw" | "hind-near-paw") => {
             let s = &ART["states"]["stretch"];
             let s = if f.reduced { &s["reduceMotion"] } else { s };
             let [start, end] = [0, 1].map(|i| s["frontPlantMs"][i].as_f64().unwrap());
             if (start..=end).contains(&f.local_ms) {
                 return false;
             }
-            s["swingMs"][name].as_array().unwrap().iter().any(|span| {
-                let [up, down] = [0, 1].map(|i| span[i].as_f64().unwrap());
-                up < f.local_ms && f.local_ms < down
-            })
+            s["swingMs"]
+                .get(name)
+                .and_then(|v| v.as_array())
+                .is_some_and(|spans| {
+                    spans.iter().any(|span| {
+                        let [up, down] = [0, 1].map(|i| span[i].as_f64().unwrap());
+                        up < f.local_ms && f.local_ms < down
+                    })
+                })
         }
         _ => false,
     }
@@ -417,6 +423,13 @@ fn ground(
             0.,
         );
     }
+    let stretch_hold = f.state == Stretch && {
+        let s = &ART["states"]["stretch"];
+        let s = if f.reduced { &s["reduceMotion"] } else { s };
+        let [start, end] = [0, 1].map(|i| s["frontPlantMs"][i].as_f64().unwrap());
+        (start..=end).contains(&f.local_ms)
+    };
+    let mut stretch_fore_contacts = 0usize;
     let previous = *feet;
     feet.fill(None);
     for &(i, point) in pose.body.contacts {
@@ -426,7 +439,12 @@ fn ground(
             continue;
         }
         let [x, y] = pose.point(name, point).unwrap();
-        report.check(name, "sole-depth", y, GROUND);
+        let is_stretch_fore = stretch_hold && matches!(name, "fore-near-paw" | "fore-far-paw");
+        if is_stretch_fore {
+            stretch_fore_contacts += 1;
+        }
+        let depth_limit = if is_stretch_fore { 0.25 } else { GROUND };
+        report.check(name, "sole-depth", y, depth_limit);
         let touchdown = if f.state == Walk {
             stance(f, name)
         } else {
@@ -447,12 +465,14 @@ fn ground(
             || (matches!(f.state, Stand | Stretch | Land) && !swinging(f, clip, name))
             || touchdown.is_some()
         {
-            report.check(
-                name,
-                "sole-gap",
-                -y,
-                if f.state == Walk { 0.5 } else { GROUND },
-            );
+            let gap_limit = if is_stretch_fore {
+                0.25
+            } else if f.state == Walk {
+                0.5
+            } else {
+                GROUND
+            };
+            report.check(name, "sole-gap", -y, gap_limit);
         }
         if y.abs() <= GROUND && (f.state != Walk || touchdown.is_some()) {
             let x = x + f.x as f32;
@@ -460,8 +480,17 @@ fn ground(
             let prev_id = NAMES.iter().position(|&n| n == prev).unwrap();
             let anchor = touchdown.or(previous[prev_id]).unwrap_or(x);
             feet[id] = Some(anchor);
-            report.check(name, "slip", (x - anchor).abs(), SLIP);
+            let slip_limit = if is_stretch_fore { 0.05 } else { SLIP };
+            report.check(name, "slip", (x - anchor).abs(), slip_limit);
         }
+    }
+    if stretch_hold {
+        report.check(
+            "fore-paws",
+            "missing-stretch-forepaws",
+            2. - stretch_fore_contacts as f32,
+            0.,
+        );
     }
     if pose.uses_unified_body()
         && (matches!(f.state, SitToStand | StandToSit | SitFront)

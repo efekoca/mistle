@@ -91,20 +91,34 @@ fn stretch_is_supported_through_both_weight_transfers() {
             let feet_at = |ms| soles(&sample(&Frame { local_ms: ms, ..f }, 0.).unwrap());
             let fore = feet_at(start.into());
             let hind = feet_at(0.);
+            let hind_swing = data["swingMs"]
+                .get("hind-near-paw")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .map(xy);
             let mut error = [0f32; 4];
             for ms in 0..=data["durationMs"].as_u64().unwrap() {
                 let feet = feet_at(ms as f64);
+                let ms_f = ms as f32;
                 for i in 0..4 {
+                    if i == 2
+                        && let Some([up, down]) = hind_swing
+                        && up < ms_f
+                        && ms_f < down
+                    {
+                        continue;
+                    }
                     if i >= 2 {
                         error[i] = error[i].max(distance(feet[i], hind[i]));
-                    } else if (start..=end).contains(&(ms as f32)) {
+                    } else if (start..=end).contains(&ms_f) {
                         error[i] = error[i].max(distance(feet[i], fore[i]));
                     }
                 }
             }
             println!("stretch {facing:?} {reduced} {error:?}");
-            assert!(fore[..2].iter().all(|p| p[1].abs() < 0.1));
-            assert!(error.into_iter().all(|e| e < 0.5));
+            assert!(fore[..2].iter().all(|p| p[1].abs() <= 0.25));
+            assert!(error[..2].iter().all(|&e| e <= 0.05));
+            assert!(error[2..].iter().all(|&e| e < 0.5));
         }
     }
 }
