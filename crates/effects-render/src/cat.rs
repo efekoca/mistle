@@ -205,7 +205,8 @@ impl Drawing {
         }
         // Only the authored envelope belongs to the pose. The live coverage
         // changes even when every joint (and the cached blend source) is still.
-        let Some(pose) = self.player.sample(frame, 1.) else {
+        let fall_ms = landing.map_or(160.0, |l| l.fall_ms);
+        let Some(pose) = self.player.sample_with_fall(frame, 1., fall_ms) else {
             self.count = 0;
             self.mesh.clear();
             return;
@@ -219,6 +220,7 @@ impl Drawing {
         let swing_arg =
             (swing != 0.).then(|| (pose.sockets("carry").next().expect("lift grip"), swing));
         let split = pose.deform(swing_arg, &mut self.mesh);
+        self.player.record_swing(swing_arg);
         self.count = pose.parts().len();
         if self.contact.insert.is_some() {
             self.contact.insert = split;
@@ -298,6 +300,7 @@ struct Landing {
     progress: f32,
     curve_start: f32,
     local_start: f32,
+    fall_ms: f32,
     reduced: bool,
 }
 
@@ -448,6 +451,7 @@ impl Cat {
                 progress: 0.,
                 curve_start: 0.,
                 local_start: frame.local_ms as f32,
+                fall_ms: CatTiming::fall_ms(distances[frame.on_dock as usize]) as f32,
                 reduced: frame.reduced,
             });
             land.advance(&frame, contact, clip.duration);

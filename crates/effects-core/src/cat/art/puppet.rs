@@ -1,6 +1,7 @@
 //! Compile-time loaded cat puppet meshes and per-frame deformation into reusable buffers.
 
 pub(crate) mod body;
+pub(crate) mod fall;
 pub(crate) mod held;
 pub(crate) mod lying;
 pub(crate) mod play;

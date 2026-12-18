@@ -149,9 +149,9 @@ impl Clip {
 
 impl CatTiming {
     pub fn fall_ms(height: f64) -> Ms {
-        // Allow three frames at 30 Hz to straighten even on a very low release.
+        // Allow five frames at 30 Hz (matching Land's 160 ms airborne window) to right even on a low release.
         let seconds = (2. * height.max(0.) / crate::objects::GRAVITY).sqrt();
-        (seconds * 1000.).ceil().max(100.) as Ms
+        (seconds * 1000.).ceil().max(160.) as Ms
     }
 
     pub fn clip(&self, state: State) -> &Clip {

@@ -12,12 +12,12 @@ use super::body::{
 use crate::cat::Frame;
 use crate::cat::art::{PARTS, Pose};
 
-const LIFT_TAIL_BASE: [f32; 2] = [-16.0, -20.0];
-const LIFT_TAIL_D12: [f32; 2] = [-2.0, 3.0];
-const LIFT_TAIL_D23: [f32; 2] = [-5.0, 8.0];
-const LIFT_TAIL_UNROT_DEG: [f32; 3] = [69.0, 114.0, 74.0];
+pub(super) const LIFT_TAIL_BASE: [f32; 2] = [-16.0, -20.0];
+pub(super) const LIFT_TAIL_D12: [f32; 2] = [-2.0, 3.0];
+pub(super) const LIFT_TAIL_D23: [f32; 2] = [-5.0, 8.0];
+pub(super) const LIFT_TAIL_UNROT_DEG: [f32; 3] = [69.0, 114.0, 74.0];
 
-fn rotate_joints(body: &mut PuppetBody, pivot: [f32; 2], da: f32, joints: &[usize]) {
+pub(super) fn rotate_joints(body: &mut PuppetBody, pivot: [f32; 2], da: f32, joints: &[usize]) {
     if da.abs() <= 1e-5 {
         return;
     }

@@ -522,6 +522,213 @@ fn continuous_clips_stay_within_motion_residual() {
     report.finish();
 }
 
+// Live drop-release joins (`Dangle -> Land`, `Walk/Stand/Sit -> Land`) run through
+// `Player::sample_with_fall` across the full airborne window (`0..160 ms` local time,
+// stretched across real `fall_ms`) into `Land`'s touchdown & recovery. Guard both
+// zero tile swaps and 30 Hz motion-compensated residual without relaxing existing gates.
+#[test]
+fn drop_joins_stay_within_motion_residual_and_keep_fixed_tiles() {
+    let t = CatTiming::default();
+    let names = tile_names();
+    let shifts = spiral_shifts(SEARCH_RADIUS);
+    let land_clip = *t.clip(Land);
+    let contact = land_clip.markers[0].0[0] as f64;
+    let mut report = Report::default();
+
+    // Test realistic drop durations: low release (160 ms), carry drop (310 ms),
+    // high drop (532 ms), plus grounded Dock support loss from Stand / Walk / Sit (250 ms).
+    //
+    // Threshold justification (at 0.25 pt/px, 8x8 blocks, ±8 px = ±2.0 pt search radius):
+    // - Profile support loss (`Stand`/`Walk -> Land`): limbs arch & reach down in place,
+    //   measured max 3.62-4.35% Normal (1.73-2.18% RM) -> gated at 5.0% / 3.0%.
+    // - Seated & lying support loss (`Sit`/`Loaf`/`Sleep -> Land` in 250 ms):
+    //   `Sit` (45->90 deg) max 9.72% N / 5.64% RM -> gated at 11.0% / 7.0%;
+    //   `Loaf` (curl=1 unfold + 45->90 deg) -> gated at 16.0% / 12.0%;
+    //   `Sleep` (curl=2 full uncurl + 135 deg Left roll in 230 ms, max 20.59% N / 16.98% RM)
+    //   -> gated at 22.0% / 18.0% with frame-1 release <= 10.0%.
+    // - Full righting reflex (`Dangle -> Land`, 285-320 ms Normal / 340 ms RM): rotating a
+    //   65 pt cat through 90 deg (Right) or 120 deg (Left) in ~9 frames moves head/rump by
+    //   3.5-5.0 pt/frame (> ±2.0 pt search radius), measured max 10.87-14.35% Normal
+    //   (10.34-13.60% RM) -> gated at 16.0% / 15.0%, plus frame-1 release <= 6.0%.
+    // - Short-drop accelerated righting (`Dangle -> Land(drop-low)`, 147 ms = 5 frames):
+    //   compressed 120 deg roll peaks at 25.33% Normal -> gated at 27.0% (RM 15.0%), with
+    //   frame-1 release <= 15.0% (a 1-frame snap produces >45% on frame 1).
+    struct DropScenario {
+        from: State,
+        stage: Stage,
+        from_ms: f64,
+        fall_ms: Ms,
+        tag: &'static str,
+        peak_n: f32,
+        peak_rm: f32,
+        avg_n: f32,
+        f1_n: f32,
+    }
+    let scenarios: &[DropScenario] = &[
+        DropScenario {
+            from: Dangle,
+            stage: Stage::Hold,
+            from_ms: 0.0,
+            fall_ms: 160,
+            tag: "drop-low",
+            peak_n: 27.0,
+            peak_rm: 15.0,
+            avg_n: 5.5,
+            f1_n: 15.0,
+        },
+        DropScenario {
+            from: Dangle,
+            stage: Stage::Hold,
+            from_ms: 0.0,
+            fall_ms: 310,
+            tag: "carry",
+            peak_n: 16.0,
+            peak_rm: 15.0,
+            avg_n: 5.0,
+            f1_n: 6.0,
+        },
+        DropScenario {
+            from: Dangle,
+            stage: Stage::Hold,
+            from_ms: 0.0,
+            fall_ms: 532,
+            tag: "drop-high",
+            peak_n: 16.0,
+            peak_rm: 15.0,
+            avg_n: 4.5,
+            f1_n: 6.0,
+        },
+        DropScenario {
+            from: Stand,
+            stage: Stage::Hold,
+            from_ms: 0.0,
+            fall_ms: 250,
+            tag: "dock-stand",
+            peak_n: 5.0,
+            peak_rm: 3.0,
+            avg_n: 2.2,
+            f1_n: 5.0,
+        },
+        DropScenario {
+            from: Walk,
+            stage: Stage::Clip,
+            from_ms: 240.0,
+            fall_ms: 250,
+            tag: "dock-walk",
+            peak_n: 5.0,
+            peak_rm: 3.0,
+            avg_n: 2.2,
+            f1_n: 5.0,
+        },
+        DropScenario {
+            from: Sit,
+            stage: Stage::Hold,
+            from_ms: 0.0,
+            fall_ms: 250,
+            tag: "dock-sit",
+            peak_n: 11.0,
+            peak_rm: 7.0,
+            avg_n: 3.5,
+            f1_n: 8.0,
+        },
+        DropScenario {
+            from: Loaf,
+            stage: Stage::Hold,
+            from_ms: 0.0,
+            fall_ms: 250,
+            tag: "dock-loaf",
+            peak_n: 16.0,
+            peak_rm: 12.0,
+            avg_n: 5.0,
+            f1_n: 8.0,
+        },
+        DropScenario {
+            from: Sleep,
+            stage: Stage::Hold,
+            from_ms: 0.0,
+            fall_ms: 250,
+            tag: "dock-sleep",
+            peak_n: 22.0,
+            peak_rm: 18.0,
+            avg_n: 6.0,
+            f1_n: 10.0,
+        },
+    ];
+
+    for facing in [Facing::Left, Facing::Right] {
+        for reduced in [false, true] {
+            let mode = reduced as usize;
+            let motion = if reduced { "reduced" } else { "normal" };
+            for sc in scenarios {
+                let eff_fall = if reduced {
+                    land_clip.markers[0].0[1]
+                } else {
+                    sc.fall_ms
+                };
+                let peak_limit = if reduced { sc.peak_rm } else { sc.peak_n };
+                let avg_limit = if reduced { sc.avg_n.min(4.5) } else { sc.avg_n };
+                let f1_limit = if reduced { sc.f1_n.min(6.0) } else { sc.f1_n };
+                let total_ms = eff_fall + (land_clip.duration[mode] - land_clip.markers[0].0[mode]);
+                let from_clip = *t.clip(sc.from);
+                let mut player = Player::default();
+                let before_f = frame(from_clip, facing, reduced, false, sc.stage, sc.from_ms);
+                let before_pose = player.sample(&before_f, 1.0).unwrap();
+                let mut prev_pose = before_pose;
+                let mut prev_img = quantize(&render(&before_pose));
+                let side = prev_img.len().isqrt();
+                let mut sum = 0.0f32;
+                let mut count = 0usize;
+
+                let steps = (total_ms * 30).div_ceil(1000);
+                report.label = format!("{facing:?} {motion} {:?}->Land({})", sc.from, sc.tag);
+                for i in 0..=steps {
+                    let elapsed = (i as f64 * STEP).min(total_ms as f64);
+                    let local_ms = if reduced {
+                        elapsed
+                    } else if elapsed < eff_fall as f64 {
+                        elapsed * contact / eff_fall as f64
+                    } else {
+                        contact + (elapsed - eff_fall as f64)
+                    };
+                    let f = frame(land_clip, facing, reduced, false, Stage::Clip, local_ms);
+                    let pose = player.sample_with_fall(&f, 1.0, eff_fall as f32).unwrap();
+                    report.frame = i as usize;
+                    assert!(pose.uses_unified_body() && pose.uses_head_puppet());
+                    assert!(
+                        consistent_view(&pose),
+                        "{} frame {i} yaw diverged: head={} body={}",
+                        report.label,
+                        pose.head_yaw(),
+                        pose.yaw()
+                    );
+                    for diff in tile_diffs(&prev_pose, &pose, &names) {
+                        report.check(
+                            diff.part,
+                            &format!("{}->{}", format_tile(diff.old), format_tile(diff.new)),
+                            1.,
+                            0.,
+                        );
+                    }
+                    let img = quantize(&render(&pose));
+                    let value = residual(&prev_img, &img, side, &shifts);
+                    report.check("residual", "30Hz", value, peak_limit);
+                    if i == 1 {
+                        report.check("release-frame-1", "30Hz", value, f1_limit);
+                    }
+                    sum += value;
+                    count += 1;
+                    prev_pose = pose;
+                    prev_img = img;
+                }
+                let avg = sum / count.max(1) as f32;
+                report.frame = 0;
+                report.check("residual-avg", "30Hz", avg, avg_limit);
+            }
+        }
+    }
+    report.finish();
+}
+
 #[test]
 #[ignore = "writes the per-clip and per-join tile change inventory report"]
 fn tile_change_inventory() {

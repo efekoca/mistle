@@ -1056,10 +1056,20 @@ impl PuppetBody {
                 };
                 let carry = match (layer.side, layer.yaw_region) {
                     (RestSide::Right, YawRegion::Chest) => {
-                        state.carry * (1.0 + yaw / 12.0).clamp(0.0, 1.0)
+                        let front_fade = if matches!(layer.joint, NECK | COLLAR) {
+                            (1.0 - yaw.max(0.0) / 40.0).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        };
+                        state.carry * (1.0 + yaw / 12.0).clamp(0.0, 1.0) * front_fade
                     }
                     (RestSide::Left, YawRegion::Chest) => {
-                        state.carry * (1.0 - yaw / 12.0).clamp(0.0, 1.0)
+                        let front_fade = if matches!(layer.joint, NECK | COLLAR) {
+                            (1.0 + yaw.min(0.0) / 40.0).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        };
+                        state.carry * (1.0 - yaw / 12.0).clamp(0.0, 1.0) * front_fade
                     }
                     (RestSide::Right, YawRegion::Hips) => {
                         state.carry * ((yaw + 15.0) / 45.0).clamp(0.0, 1.0)

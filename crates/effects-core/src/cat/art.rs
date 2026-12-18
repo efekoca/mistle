@@ -172,7 +172,7 @@ fn apply_coverage(local: &mut Local<PARTS>, snow: f32) {
 }
 
 impl Art {
-    fn solve(
+    pub(super) fn solve(
         &'static self,
         facing: Facing,
         mut pose: Local<PARTS>,
@@ -249,7 +249,7 @@ impl Art {
         })
     }
 
-    fn local(&self, frame: &Frame<'_>) -> Option<Local<PARTS>> {
+    pub(super) fn local(&self, frame: &Frame<'_>) -> Option<Local<PARTS>> {
         let mode = frame.reduced as usize;
         let rig = if frame.reduced {
             &self.reduced
@@ -381,7 +381,6 @@ impl Art {
         expr: Expressions,
         snow: f32,
     ) -> Pose {
-        let root_dy = local.channels.root[1];
         let mut pose = self.solve(frame.facing, local, frame.reduced, snow);
         if frame.state == State::Hug && !frame.reduced && frame.local_ms < (RELEASE as f64) {
             pose.grip = self.grip(frame.local_ms as f32, pose.body.rig.anchor);
@@ -446,7 +445,7 @@ impl Art {
                 State::Bat => puppet::play::solve_bat(frame, pose, snow_back),
                 State::Pounce => puppet::play::solve_pounce(self, frame, pose, snow_back),
                 State::Hug => puppet::play::solve_hug(frame, pose, snow_back),
-                State::Land => puppet::play::solve_land(frame, pose, root_dy, snow_back),
+                State::Land => puppet::play::solve_land(self, frame, pose, snow_back),
                 State::Startled => puppet::play::solve_startled(frame, pose, snow_back),
                 _ => {
                     if matches!(
@@ -498,7 +497,19 @@ pub struct Player {
 }
 
 impl Player {
+    /// Bakes live carry pendulum rotation into the last cached pose so releasing
+    /// the cat mid-swing starts righting from the exact tilted frame on screen.
+    pub fn record_swing(&mut self, swing: Option<([f32; 2], f32)>) {
+        if let (Some((pivot, deg)), Some((_, _, _, _, prev_pose))) = (swing, &mut self.previous) {
+            puppet::fall::bake_swing(prev_pose, pivot, deg);
+        }
+    }
+
     pub fn sample(&mut self, frame: &Frame<'_>, snow: f32) -> Option<Pose> {
+        self.sample_with_fall(frame, snow, puppet::fall::LAND_CONTACT_MS)
+    }
+
+    pub fn sample_with_fall(&mut self, frame: &Frame<'_>, snow: f32, fall_ms: f32) -> Option<Pose> {
         let frame = playback(frame);
         let art = set(frame.facing);
         let sample_local = |f: &Frame<'_>| {
@@ -532,12 +543,12 @@ impl Player {
                 });
                 self.expr_blend = if prev_expr.max_diff(start_expr) > 1e-4 {
                     Some(match blend {
-                        Some((duration, _)) => ExprBlend {
+                        Some((duration, _)) if frame.state != State::Land => ExprBlend {
                             from: prev_expr,
                             duration,
                             authored: true,
                         },
-                        None => ExprBlend {
+                        _ => ExprBlend {
                             from: prev_expr,
                             duration: EXPR_BLEND_MS,
                             authored: false,
@@ -567,7 +578,32 @@ impl Player {
         }
         let mut legacy_override = false;
         if let Some((mut held, held_pose)) = self.source {
-            if let Some((duration, ease)) =
+            let is_unified_drop = frame.state == State::Land
+                && frame.stage == Stage::Clip
+                && held_pose.uses_unified_body();
+            let drop_window = if is_unified_drop {
+                puppet::fall::drop_window_ms(&held_pose, &frame)
+            } else {
+                0.0
+            };
+            if is_unified_drop && (frame.local_ms as f32) < drop_window {
+                let contact_frame = Frame {
+                    local_ms: f64::from(drop_window),
+                    ..frame
+                };
+                let contact_local = sample_local(&contact_frame).unwrap();
+                let contact_pose = art.pose(&contact_frame, contact_local, expr, 1.);
+                let mut fallen = puppet::fall::solve_drop_fall(
+                    &held_pose,
+                    &contact_pose,
+                    &frame,
+                    fall_ms,
+                    drop_window,
+                );
+                fallen.expr = expr;
+                self.previous = Some((frame.state, frame.stage, frame.facing, local, fallen));
+                return Some(fallen);
+            } else if let Some((duration, ease)) =
                 blend.filter(|(duration, _)| (frame.local_ms as f32) < *duration)
             {
                 let target = |ms| {

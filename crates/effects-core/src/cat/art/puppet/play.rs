@@ -755,21 +755,30 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
 
 /// Solves unified `Land` (`660 ms` Normal / `820 ms` RM, fore paws at 160 ms, hind paws at 210 ms).
 pub(in crate::cat::art) fn solve_land(
+    art: &'static Art,
     frame: &Frame<'_>,
     mut pose: Pose,
-    root_dy: f32,
     snow: f32,
 ) -> Pose {
     let s = frame.facing.sign() as f32;
     let ms = frame.local_ms as f32;
+    if ms < super::fall::LAND_CONTACT_MS {
+        let contact_frame = Frame {
+            local_ms: f64::from(super::fall::LAND_CONTACT_MS),
+            ..*frame
+        };
+        if let Some(contact_local) = art.local(&contact_frame) {
+            let contact_pose = art.solve(frame.facing, contact_local, frame.reduced, snow);
+            let mut contact_body = PuppetBody::from_rig_pose(&contact_pose);
+            contact_body.snow_back = snow.clamp(0.0, 1.0);
+            if frame.reduced {
+                contact_body.world_angle[BELL] = 0.0;
+            }
+            return super::fall::solve_airborne_land(frame, pose, &contact_body, snow);
+        }
+    }
     let mut body = PuppetBody::from_rig_pose(&pose);
     body.snow_back = snow.clamp(0.0, 1.0);
-    // Keep airborne vertical drop velocity uniform via `cruise` over 0..160 ms (exact -8 at 0,
-    // exact 0 at 160 ms) so whole-body descent never exceeds 2.0 pt/frame at 30 Hz.
-    if ms > 0.0 && ms < 160.0 {
-        let target_dy = lerp(-8.0, 0.0, cruise(ms / 160.0));
-        shift_body(&mut body, 0.0, target_dy - root_dy);
-    }
     if frame.reduced {
         body.world_angle[BELL] = 0.0;
     }
