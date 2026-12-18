@@ -5,7 +5,7 @@ pub(super) fn sequence(shot: &str, fps: usize) -> Option<Vec<CatFrame<'static>>>
     let first = match shot {
         "walk-rest" => Start,
         "turn-stand" => Stand,
-        "turn-sit" | "shake" => Sit,
+        "turn-sit" => Sit,
         "stretch" => SitToStand,
         _ => return None,
     };
@@ -55,13 +55,10 @@ pub(super) fn sequence(shot: &str, fps: usize) -> Option<Vec<CatFrame<'static>>>
             turns += 1;
         } else if f.state == Turn {
             events = Some(Event::BallGone(1));
-        } else if shot == "shake" && seen.len() == 1 && f.local_ms >= 600. {
-            events = Some(Event::SnowAccumulated);
         }
         let done = match shot {
             "walk-rest" => seen.contains(&Sit) && f.state == Walk && f.local_ms > 600.,
             "stretch" => seen.contains(&Stretch) && f.state == Stand && f.local_ms > 400.,
-            "shake" => seen.contains(&Shake) && f.state == Sit && f.local_ms > 600.,
             _ => turns == 2 && f.facing == Facing::Right && posed && f.local_ms > 200.,
         };
         if done {
@@ -85,7 +82,7 @@ pub(super) fn sequence(shot: &str, fps: usize) -> Option<Vec<CatFrame<'static>>>
 #[test]
 fn review_chains_reach_their_final_pose_at_each_rate() {
     for fps in [15, 30, 60] {
-        for shot in ["walk-rest", "turn-stand", "turn-sit", "stretch", "shake"] {
+        for shot in ["walk-rest", "turn-stand", "turn-sit", "stretch"] {
             assert!(!sequence(shot, fps).unwrap().is_empty());
         }
     }

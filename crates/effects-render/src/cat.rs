@@ -5,7 +5,7 @@ use effects_core::{
     cat::{
         CatSchedule, CatTiming, Event, Facing, Frame, IdleSample, Input, Stage, State, Surface, art,
     },
-    objects::{shelf, support_moved},
+    objects::{play::View, shelf, support_moved},
     plow::Plow,
     visit::Visit,
 };
@@ -13,6 +13,7 @@ use effects_core::{
 pub mod atlas;
 mod bed;
 mod carry;
+mod dusting;
 mod play;
 use bed::Bed;
 pub use bed::BedFrame;
@@ -116,7 +117,10 @@ pub struct Drawing {
     player: art::Player,
     carried_paws: [Option<[f32; 2]>; 4],
     contact: play::Contact,
-    held: Option<(State, Facing, bool)>,
+    held: Option<(State, Facing, bool, u8)>,
+    snow_bounds: [Rect; 2],
+    #[cfg(test)]
+    samples: usize,
     parts: [Option<effects_core::objects::CatPart>; 3],
 }
 
@@ -126,7 +130,15 @@ impl Drawing {
     }
 
     pub fn update(&mut self, frame: &Frame<'_>, y: f32) {
-        self.update_with(frame, [frame.x as f32, y], None, 0.);
+        // Isolated gallery clips have no resident to collect the incoming coat.
+        let clearing = dusting::clearing(frame.state, frame.stage);
+        self.update_with(
+            frame,
+            [frame.x as f32, y],
+            None,
+            0.,
+            u8::from(clearing) * dusting::STEPS,
+        );
     }
 
     fn update_with(
@@ -135,6 +147,7 @@ impl Drawing {
         anchor: [f32; 2],
         landing: Option<Landing>,
         swing: f32,
+        level: u8,
     ) {
         let u = &mut self.uniforms;
         u.anchor = anchor;
@@ -152,16 +165,23 @@ impl Drawing {
             && swing == 0.
             && frame.beat.is_none()
             && !matches!(frame.state, State::Petted | State::Stand))
-        .then_some((frame.state, frame.facing, frame.reduced));
+        .then_some((frame.state, frame.facing, frame.reduced, level));
         if held.is_some() && held == self.held {
             return;
         }
         self.held = held;
-        let snow = frame.state == State::Shake || frame.stage == Stage::ClearSnow;
-        let Some(pose) = self.player.sample(frame, f32::from(snow)) else {
+        #[cfg(test)]
+        {
+            self.samples += 1;
+        }
+        let amount = f32::from(level) / f32::from(dusting::STEPS);
+        let Some(pose) = self.player.sample(frame, amount) else {
             self.count = 0;
             return;
         };
+        if frame.stage == Stage::Hold {
+            self.snow_bounds = dusting::bounds(&pose);
+        }
         self.contact = play::Contact::new(&pose, frame.state);
         self.parts = carry::parts(&pose);
         let rotate = carry::Swing::new(&pose, swing);
@@ -177,7 +197,11 @@ impl Drawing {
             );
         }
         if frame.state == State::Shake && !frame.reduced {
-            for part in art::puff(frame.facing, frame.local_ms as f32 - art::PUFF as f32, 1.) {
+            for part in art::puff(
+                frame.facing,
+                frame.local_ms as f32 - art::PUFF as f32,
+                amount,
+            ) {
                 u.sprites[self.count] =
                     Sprite::new(part, art::TEXTURE_TILES, [0.; 2], 1., [0.; 2], 0.);
                 self.count += 1;
@@ -260,6 +284,8 @@ pub struct Cat {
     dock_span: [f32; 2],
     landing: Option<Landing>,
     state: State,
+    stage: Stage,
+    dusting: dusting::Dusting,
     hidden: bool,
     pub drawing: Drawing,
     bed: Bed,
@@ -279,6 +305,7 @@ impl Cat {
         drawing.uniforms.slot = if d.is_some() { DOCK as u32 } else { 0 };
         drawing.uniforms.from_slot = drawing.uniforms.slot;
         Self {
+            dusting: dusting::Dusting::new(timing.snow_fill),
             schedule: CatSchedule::new(seed, x, timing),
             elapsed_ms: 0.,
             passing: Passing::default(),
@@ -286,6 +313,7 @@ impl Cat {
             dock_span: dock_surface(snow),
             landing: None,
             state: State::Sit,
+            stage: Stage::Hold,
             hidden: false,
             bed: Bed::default(),
             needs_bed: false,
@@ -320,17 +348,28 @@ impl Cat {
     ) -> Frame<'_> {
         let now = self.elapsed_ms.round() as u64;
         self.elapsed_ms += f64::from(snow.params().dt) * 1000.;
-        self.step_at(snow, idle, visit, plow, now, &[])
+        self.step_at(
+            snow,
+            idle,
+            (visit, plow),
+            now,
+            &[],
+            View {
+                windows: &[],
+                dock: snow.dock(),
+                fade: None,
+            },
+        )
     }
 
     fn step_at(
         &mut self,
         snow: &Snow,
         idle: Option<IdleSample>,
-        visit: &Visit,
-        plow: &Plow,
+        (visit, plow): (&Visit, &Plow),
         now: u64,
         signals: &[Event],
+        view: View<'_>,
     ) -> Frame<'_> {
         let p = snow.params();
         let [width, floor] = p.screen.map(f64::from);
@@ -345,7 +384,7 @@ impl Cat {
             idle,
             reduced: snow.reduce_motion,
         };
-        let mut events = [Event::HesperEnd; 8];
+        let mut events = [Event::HesperEnd; 9];
         let mut n = self
             .passing
             .events(self.dock_y.is_some(), visit, plow, &mut events);
@@ -355,6 +394,10 @@ impl Cat {
             && support_moved(true, d.y - prev_y)
         {
             events[n] = Event::SupportLowered;
+            n += 1;
+        }
+        if let Some(event) = self.collect_snow(now, snow, view) {
+            events[n] = event;
             n += 1;
         }
         events[n..n + signals.len()].copy_from_slice(signals);
@@ -406,7 +449,15 @@ impl Cat {
             && visit
                 .greeting_span()
                 .is_some_and(|[a, b]| frame.x + reach > a && frame.x - reach < b);
+        if carried
+            || signals.iter().any(|e| matches!(e, Event::PickedUp))
+            || dusting::clearing(self.state, self.stage)
+                && !dusting::clearing(frame.state, frame.stage)
+        {
+            self.dusting.amount = 0;
+        }
         self.state = frame.state;
+        self.stage = frame.stage;
         self.petting = frame.state == State::Petted
             || (self.petting || signals.iter().any(|e| matches!(e, Event::Petted)))
                 && matches!(frame.beat, Some((effects_core::cat::Beat::SleepSigh, _)));
@@ -416,7 +467,7 @@ impl Cat {
             0.
         };
         self.drawing
-            .update_with(&frame, anchor, self.landing, swing);
+            .update_with(&frame, anchor, self.landing, swing, self.dusting.level());
         frame
     }
 }

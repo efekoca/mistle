@@ -57,7 +57,10 @@ impl CatSchedule {
         for &event in events {
             match event {
                 Event::Pressed => self.cancel_play(),
-                Event::PickedUp => pickup = true,
+                Event::PickedUp => {
+                    pickup = true;
+                    self.snow = false;
+                }
                 Event::Dropped { x } => drop = Some(x),
                 Event::SupportLowered => lowered = true,
                 Event::Petted => pet = true,

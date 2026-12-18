@@ -113,3 +113,71 @@ fn a_clear_landing_can_continue_into_a_stroll() {
         assert_eq!(c.update(resume, input, &[]).state, Start);
     }
 }
+
+#[test]
+fn snow_waits_for_waking_then_clears_before_the_stroll() {
+    for input in [IDLE, REDUCED] {
+        let mut c = stroll(500., input);
+        let mode = input.reduced as usize;
+        let wake = wake_at(mode);
+        let sit = wake + c.timing.clip(WakeUp).duration[mode];
+        let end = sit
+            + if input.reduced {
+                c.timing.snow_clear
+            } else {
+                c.timing.clip(Shake).duration[0]
+            };
+        assert_eq!(
+            c.update(wake - 1000, input, &[Event::SnowAccumulated])
+                .state,
+            Sleep
+        );
+        assert_eq!(c.update(wake - 1, input, &[]).state, Sleep);
+        assert_eq!(c.update(wake, input, &[]).state, WakeUp);
+        let f = c.update(sit, input, &[]);
+        assert_eq!(
+            (f.state, f.stage),
+            if input.reduced {
+                (Sit, Stage::ClearSnow)
+            } else {
+                (Shake, Stage::Clip)
+            }
+        );
+        assert_eq!(c.update(end, input, &[]).state, Yawn);
+    }
+}
+
+#[test]
+fn clearing_keeps_the_remaining_sit_and_loaf_time() {
+    for input in [IDLE, REDUCED] {
+        let mut c = stroll(500., input);
+        let mode = input.reduced as usize;
+        let clear = if input.reduced {
+            c.timing.snow_clear
+        } else {
+            c.timing.clip(Shake).duration[0]
+        };
+        let loaf = c.timing.sit_to_loaf[0] + clear;
+        let held = loaf + c.timing.clip(Loaf).duration[mode];
+        let lie = held
+            + c.timing.loaf_to_lie_down[0]
+            + c.timing.clip(Loaf).exit[mode]
+            + clear
+            + c.timing.clip(Loaf).duration[mode];
+        c.update(8000, input, &[Event::SnowAccumulated]);
+        assert_eq!(c.update(loaf - 1, input, &[]).state, Sit);
+        assert_eq!(c.update(loaf, input, &[]).state, Loaf);
+        let working = Input {
+            idle: None,
+            ..input
+        };
+        assert_eq!(
+            c.update(held + 3000, working, &[Event::SnowAccumulated])
+                .stage,
+            Stage::Hold
+        );
+        assert_eq!(c.update(held + 4000, input, &[]).stage, Stage::Exit);
+        assert_eq!(c.update(lie - 1, input, &[]).state, Loaf);
+        assert_eq!(c.update(lie, input, &[]).state, LieDown);
+    }
+}

@@ -24,7 +24,8 @@ tmp=$(mktemp -d "$PWD/target/review/cat-video.XXXXXX")
 out=${out:-$tmp}
 bg="$tmp/pine.png"
 count="$tmp/frames"
-trap 'rm -f "$bg" "$count"; rmdir "$tmp" 2>/dev/null || true' EXIT
+caption="$tmp/caption.png"
+trap 'rm -f "$bg" "$count" "$caption"; rmdir "$tmp" 2>/dev/null || true' EXIT
 sips --matchTo "/System/Library/ColorSync/Profiles/Display P3.icc" -s format png \
     assets/art/wallpapers/winter/pine-valley/preview-night.jpg --out "$bg" >/dev/null
 encode=(-an -c:v libx264 -crf 13 -preset fast -pix_fmt yuv420p -movflags +faststart
@@ -39,10 +40,14 @@ verify() {
 }
 if [[ $# -eq 0 ]]; then
     set -- ginger grey black white dock reduced states states-left bat pounce-hug startled pet carry \
-        walk-rest turn-stand turn-sit drop-high drop-low stretch shake
+        walk-rest turn-stand turn-sit drop-high drop-low stretch shake dusting
 fi
 for shot in "$@"; do
     glass=''
+    label=','
+    speed=1
+    quiet=0
+    inputs=()
     h=306
     x=224
     case $shot in
@@ -54,7 +59,13 @@ for shot in "$@"; do
         pet) x=80 ;;
         carry|drop-low) x=208 ;;
         drop-high) x=208; h=648 ;;
-        states|states-left|turn-sit|turn-stand|stretch|shake|walk-rest) x=304 ;;
+        shake|dusting)
+            x=64
+            if [[ $shot == dusting ]]; then speed=16; quiet=10; else speed=40; quiet=4; fi
+            swift scripts/cat-video-caption.swift "$speed" "$caption"
+            inputs=(-i "$caption")
+            label="[scene];[scene][2:v]overlay=80:358:format=rgb:enable='lt(t,$quiet)'," ;;
+        states|states-left|turn-sit|turn-stand|stretch|walk-rest) x=304 ;;
         ginger|grey|black|white|reduced) ;;
         *) echo "Unknown shot $shot" >&2; exit 1 ;;
     esac
@@ -68,12 +79,13 @@ for shot in "$@"; do
         tiles="split[zoom][frames];[frames]tile=6x10:padding=2:color=0x101826[pages];[zoom]"
         extra=(-map '[pages]' -fps_mode passthrough -c:v png "$out/$shot-strip/%04d.png")
     fi
+    MISTLE_CAT_SPEED="$speed" MISTLE_CAT_QUIET="$quiet" \
     MISTLE_CAT_SHOT="$shot" MISTLE_CAT_FPS="$fps" MISTLE_CAT_FRAMES=/dev/fd/3 MISTLE_CAT_COUNT="$count" \
         cargo test --locked -p platform-mac --lib render::visitor_pass::cat::video::record -- --exact 3>&1 1>&2 |
         ffmpeg -v error -nostdin -n -loop 1 -framerate "$fps" -i "$bg" \
-            -f rawvideo -pix_fmt bgra -s 1152x648 -r "$fps" -i pipe:0 -filter_complex "
+            -f rawvideo -pix_fmt bgra -s 1152x648 -r "$fps" -i pipe:0 ${inputs[@]+"${inputs[@]}"} -filter_complex "
             [0:v]scale=1152:648:flags=lanczos,format=rgba$glass[bg];
-            [bg][1:v]overlay=alpha=premultiplied:shortest=1:format=rgb,split[all][source];
+            [bg][1:v]overlay=alpha=premultiplied:shortest=1:format=rgb${label}split[all][source];
             [all]scale=$convert[wide];
             [source]crop=544:$h:$x:$((648-h)),${tiles}scale=1088:$((2*h)):flags=lanczos:$convert,split[close][copy];
             [copy]setpts=2*PTS[slow]" \

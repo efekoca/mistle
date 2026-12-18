@@ -210,6 +210,14 @@ impl Clock {
     }
 }
 
+// Frequent snow must not restart the rest cycle or skip the post-nap stroll.
+#[derive(Clone, Copy)]
+enum AfterSnow {
+    Sit(Ms),
+    Loaf(Ms),
+    Yawn,
+}
+
 pub struct CatSchedule {
     timing: CatTiming,
     rng: Random,
@@ -241,6 +249,7 @@ pub struct CatSchedule {
     lantern: bool,
     plow: bool,
     snow: bool,
+    after_snow: Option<AfterSnow>,
     ball: Option<Ball>,
     approached: bool,
     caught: bool,
@@ -281,6 +290,7 @@ impl CatSchedule {
             lantern: false,
             plow: false,
             snow: false,
+            after_snow: None,
             ball: None,
             approached: false,
             caught: false,
@@ -477,7 +487,10 @@ impl CatSchedule {
                 _ => self.timing.stand_hold,
             }),
             SitFront => self.rng.draw(self.timing.front_hold),
-            Loaf => self.rng.draw(self.timing.loaf_to_lie_down),
+            Loaf => match self.after_snow.take() {
+                Some(AfterSnow::Loaf(left)) => left,
+                _ => self.rng.draw(self.timing.loaf_to_lie_down),
+            },
             Sleep => self.rng.draw(self.timing.sleep_to_wake),
             Crouch => self.rng.draw(self.timing.crouch_hold),
             _ => Ms::MAX,
@@ -527,6 +540,9 @@ impl CatSchedule {
             if self.state == Stop {
                 self.stopping |= self.now >= self.walk_until;
             }
+        }
+        if !matches!(state, Sit | Loaf | Shake) {
+            self.after_snow = None;
         }
         self.state = state;
         self.stage = Stage::Clip;
@@ -589,7 +605,7 @@ impl CatSchedule {
 
     fn finish(&mut self) {
         match (self.state, self.stage) {
-            (_, Stage::ClearSnow) => self.hold(),
+            (_, Stage::ClearSnow) | (Shake, _) => self.finish_snow(),
             (SitFront | Loaf | Crouch, Stage::Exit) => self.enter(Sit),
             (Petted, Stage::Exit) => {
                 let loaf = self.rng.chance(self.timing.loaf_percent);
@@ -612,7 +628,9 @@ impl CatSchedule {
             (Sleep, _) => self.enter(WakeUp),
             (WakeUp, _) => {
                 self.enter(Sit);
-                if !self.blocked() {
+                if self.snow && !self.blocked() {
+                    self.after_snow = Some(AfterSnow::Yawn);
+                } else if !self.blocked() {
                     self.enter(Yawn);
                 }
             }
@@ -621,12 +639,10 @@ impl CatSchedule {
                 self.enter(if rise { SitToStand } else { Sit });
             }
             (SitToStand | Stretch | Stop | Land, _) => self.enter(Stand),
-            (Stand, _) if self.blocked() => self.enter(StandToSit),
+            (Stand, _) if self.blocked() || self.snow => self.enter(StandToSit),
             (Stand, _) => match self.stand_from {
                 SitToStand => self.enter(Stretch),
-                Stretch | Land if !self.snow && self.rng.chance(self.timing.stroll_percent) => {
-                    self.stroll()
-                }
+                Stretch | Land if self.rng.chance(self.timing.stroll_percent) => self.stroll(),
                 Stop if !self.stopping && !self.room(self.timing.cycle_distance) => self.stroll(),
                 Turn if self.room(self.timing.cycle_distance) => self.enter(Start),
                 _ => self.enter(StandToSit),
@@ -665,7 +681,7 @@ impl CatSchedule {
                     self.enter(Sit);
                 }
             }
-            (StandToSit | Shake, _) => self.enter(Sit),
+            (StandToSit, _) => self.enter(Sit),
         }
     }
 
@@ -708,6 +724,23 @@ impl CatSchedule {
                 self.enter(Hug);
             }
             _ => {}
+        }
+    }
+
+    fn finish_snow(&mut self) {
+        if self.state == Shake {
+            self.enter(Sit);
+        } else {
+            self.hold();
+        }
+        match self.after_snow {
+            Some(AfterSnow::Loaf(_)) => self.enter(Loaf),
+            Some(AfterSnow::Sit(left)) => {
+                self.clock.duration = left;
+                self.after_snow = None;
+            }
+            Some(AfterSnow::Yawn) if !self.blocked() => self.enter(Yawn),
+            _ => self.after_snow = None,
         }
     }
 
@@ -786,7 +819,7 @@ impl CatSchedule {
             self.lantern = false;
         }
         if self.state == Walk {
-            self.stopping |= self.blocked() || self.ball.is_some();
+            self.stopping |= self.blocked() || self.snow || self.ball.is_some();
             if self.clock.elapsed == 0. && (self.stopping || !self.room(self.timing.cycle_distance))
             {
                 self.enter(Stop);
@@ -800,11 +833,16 @@ impl CatSchedule {
             self.exit();
         } else if self.ball.is_some() {
             self.pursue();
+        } else if self.state == Loaf && self.stage == Stage::Hold && self.snow && !self.blocked() {
+            self.after_snow = Some(AfterSnow::Loaf(self.clock.until(self.clock.duration)));
+            self.exit();
         } else if self.state == Sit && self.stage == Stage::Hold {
             if self.watch && !self.plow && !self.working {
                 self.watch = false;
                 self.enter(SitFront);
             } else if self.snow && !self.blocked() {
+                self.after_snow
+                    .get_or_insert(AfterSnow::Sit(self.clock.until(self.clock.duration)));
                 self.snow = false;
                 if self.reduced {
                     self.clear_snow();

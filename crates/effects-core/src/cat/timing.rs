@@ -110,6 +110,8 @@ pub struct CatTiming {
     pub walk_stroll: Range,
     pub front_hold: Range,
     pub pet_sway: Ms,
+    /// Milliseconds of unobstructed snowfall at the default density.
+    pub snow_fill: Ms,
     pub snow_clear: Ms,
     pub cycle_distance: f64,
     pub edge_margin: f64,
@@ -206,6 +208,7 @@ impl Default for CatTiming {
             walk_stroll: [3000, 8000],
             front_hold: [12000, 25000],
             pet_sway: art::SWAY,
+            snow_fill: 60_000,
             snow_clear: art::CLEAR,
             cycle_distance: art::CYCLE,
             edge_margin: art::REACH,

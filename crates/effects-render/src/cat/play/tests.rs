@@ -5,6 +5,11 @@ use effects_core::{
     objects::{BALLS, Saved},
 };
 
+const CLEAR: View<'static> = View {
+    windows: &[],
+    dock: None,
+    fade: None,
+};
 const RATES: [usize; 4] = [15, 20, 30, 60];
 
 fn cases() -> impl Iterator<Item = (usize, Facing)> {
@@ -47,12 +52,12 @@ impl Game {
         for (ms, event) in [(0, Event::BallNear(ball)), (1, Event::BallGone(ball.id))] {
             let f = self
                 .cat
-                .step_at(&self.snow, None, &visit, &plow, ms, &[event]);
+                .step_at(&self.snow, None, (&visit, &plow), ms, &[event], CLEAR);
             assert!(f.seated_turn);
         }
         let f = self
             .cat
-            .step_at(&self.snow, None, &visit, &plow, duration, &[]);
+            .step_at(&self.snow, None, (&visit, &plow), duration, &[], CLEAR);
         assert_eq!((f.state, f.facing), (State::Sit, facing));
         self.cat.elapsed_ms = duration as f64;
     }
@@ -68,15 +73,19 @@ impl Game {
     }
 
     fn step(&mut self) -> State {
+        self.tick(&[], None)
+    }
+
+    fn tick(&mut self, windows: &[Window], idle: Option<IdleSample>) -> State {
         self.snow.step_objects_with_cat(
             &mut self.desk,
             ObjectLayer::Moving,
-            &[],
+            windows,
             self.cat.elapsed_ms / 1000.,
             Some(0),
             Some(Play {
                 cat: &mut self.cat,
-                idle: None,
+                idle,
                 visit: &Visit::default(),
                 plow: &Plow::default(),
             }),
@@ -290,10 +299,10 @@ fn left_paws_and_spine_use_the_same_snow_columns_as_the_pose() {
     let f = g.cat.step_at(
         &g.snow,
         None,
-        &Visit::default(),
-        &Plow::default(),
+        (&Visit::default(), &Plow::default()),
         g.cat.elapsed_ms as u64,
         &[],
+        CLEAR,
     );
     let f = Frame {
         state: State::Stand,
@@ -735,4 +744,178 @@ fn a_paw_can_touch_a_drift_before_the_center_reaches_it() {
     g.drag(offset, x, 313. - f64::from(dy));
     assert_eq!(g.step(), State::Land);
     assert!(!g.desk.holding());
+}
+
+fn dusting_game(fps: usize) -> Game {
+    let mut timing = CatTiming {
+        sit_to_loaf: [180_000; 2],
+        ..CatTiming::default()
+    };
+    for b in &mut timing.beats {
+        b.states = &[];
+        b.working_states = &[];
+    }
+    let mut g = Game::new(fps, timing);
+    g.snow
+        .set_density(DENSITIES[effects_core::DEFAULT_DENSITY].1);
+    g.step();
+    g
+}
+
+#[test]
+fn dusting_tracks_the_live_count_and_only_resamples_at_step_boundaries() {
+    for fps in RATES {
+        for (preset, power, seconds) in [(1, 1., 60), (2, 1., 30), (2, 0.5, 60), (1, 0.5, 120)] {
+            let mut g = dusting_game(fps);
+            g.snow.set_density(DENSITIES[preset].1);
+            g.snow.set_power_scale(power);
+            let n = fps * seconds;
+            for i in 1..=n + fps {
+                assert_eq!(g.step(), State::Sit);
+                let level = i.min(n) * 8 / n;
+                assert_eq!(g.cat.drawing.samples, 1 + level);
+                assert_eq!(g.cat.drawing.held.unwrap().3 as usize, level);
+                assert!(!g.cat.wants_bed());
+            }
+        }
+    }
+}
+
+#[test]
+fn either_patch_under_a_window_no_snow_and_pause_stop_the_clock() {
+    let mut g = dusting_game(30);
+    for _ in 0..225 {
+        g.step();
+    }
+    assert_eq!(g.cat.dusting.level(), 1);
+    let amount = g.cat.dusting.amount;
+    let [x, y] = g.cat.drawing.uniforms.anchor.map(f64::from);
+    for patch in g.cat.drawing.snow_bounds {
+        let window = Window {
+            id: 1,
+            frame: Rect::new(x + patch.x, y + patch.y, patch.width, patch.height),
+            seen: 0.,
+        };
+        for _ in 0..300 {
+            g.tick(&[window], None);
+        }
+        assert_eq!(g.cat.dusting.amount, amount);
+    }
+    g.snow.set_power_scale(0.);
+    for _ in 0..300 {
+        g.step();
+    }
+    assert_eq!(g.cat.dusting.amount, amount);
+    g.snow.set_power_scale(1.);
+    for _ in 0..300 {
+        g.cat.freeze(&mut g.desk);
+        g.snow.step(&[], &[]);
+    }
+    assert_eq!(g.cat.dusting.amount, amount);
+    g.tick(
+        &[Window {
+            id: 1,
+            frame: Rect::new(x - 50., y - 2., 100., 2.),
+            seen: 0.,
+        }],
+        None,
+    );
+    assert_eq!(g.cat.dusting.level(), 1);
+    assert!(g.cat.dusting.amount > amount);
+}
+
+#[test]
+fn each_rest_pose_reports_only_the_crossing_and_walking_sheds_the_coat() {
+    for state in [
+        State::Sit,
+        State::Loaf,
+        State::SitFront,
+        State::Sleep,
+        State::Stand,
+    ] {
+        let mut g = dusting_game(30);
+        g.cat.state = state;
+        let start = g.cat.elapsed_ms as u64;
+        let mut events = 0;
+        for t in [1, 59_999, 60_000, 60_000, 60_001, 120_000] {
+            if let Some(e) = g.cat.collect_snow(start + t, &g.snow, CLEAR) {
+                assert!(matches!(e, Event::SnowAccumulated));
+                assert_eq!(t, 60_000);
+                events += 1;
+            }
+        }
+        assert_eq!(events, 1);
+        g.cat.state = State::Walk;
+        g.cat.stage = Stage::Clip;
+        for (ms, level) in [(1000, 6), (2000, 4), (3000, 2), (4000, 0)] {
+            assert!(
+                g.cat
+                    .collect_snow(start + 120_000 + ms, &g.snow, CLEAR)
+                    .is_none()
+            );
+            assert_eq!(g.cat.dusting.level(), level);
+        }
+    }
+}
+
+#[test]
+fn a_full_coat_waits_for_quiet_then_clears_once_with_or_without_a_puff() {
+    let idle = Some(IdleSample {
+        idle_ms: 25_000,
+        stale: false,
+    });
+    for reduced in [false, true] {
+        let mut g = dusting_game(30);
+        g.snow.set_reduce_motion(reduced);
+        g.snow.set_density(DENSITIES[4].1);
+        for _ in 0..300 {
+            assert_eq!(g.step(), State::Sit);
+            assert_eq!(g.cat.stage, Stage::Hold);
+        }
+        assert_eq!(g.cat.dusting.level(), 8);
+        g.snow.set_power_scale(0.);
+        g.tick(&[], idle);
+        let clearing = if reduced {
+            (State::Sit, Stage::ClearSnow)
+        } else {
+            (State::Shake, Stage::Clip)
+        };
+        assert_eq!((g.cat.state, g.cat.stage), clearing);
+        let mut puff = false;
+        for _ in 0..60 {
+            g.tick(&[], idle);
+            puff |= g.cat.drawing.count() > art::PARTS;
+        }
+        assert_eq!(puff, !reduced);
+        assert_eq!((g.cat.state, g.cat.stage), (State::Sit, Stage::Hold));
+        assert_eq!(g.cat.dusting.amount, 0);
+        assert_eq!(g.cat.drawing.held.unwrap().3, 0);
+    }
+}
+
+#[test]
+fn pickup_drops_even_a_pending_full_coat() {
+    let mut g = dusting_game(30);
+    g.snow.set_density(DENSITIES[4].1);
+    for _ in 0..230 {
+        g.step();
+    }
+    assert_eq!(g.cat.dusting.level(), 8);
+    let offset = g.press();
+    g.drag(offset, 130., 90.);
+    g.desk.release(0.1);
+    assert_eq!(g.step(), State::Land);
+    assert_eq!(g.cat.dusting.amount, 0);
+    g.snow.set_power_scale(0.);
+    g.settle();
+    assert_eq!(
+        g.tick(
+            &[],
+            Some(IdleSample {
+                idle_ms: 25_000,
+                stale: false
+            })
+        ),
+        State::Sit
+    );
 }

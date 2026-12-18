@@ -144,7 +144,7 @@ impl Play<'_> {
                 }
                 _ => input.as_slice(),
             };
-            cat.step_at(snow, idle, visit, plow, end.floor() as u64, signals);
+            cat.step_at(snow, idle, (visit, plow), end.floor() as u64, signals, view);
             cat.elapsed_ms = end;
             cat.finish_frame(snow, desk.holding_cat());
             return desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
@@ -175,10 +175,10 @@ impl Play<'_> {
             let frame = cat.step_at(
                 snow,
                 idle,
-                visit,
-                plow,
+                (visit, plow),
                 cursor.floor() as u64,
                 &signals[..n],
+                view,
             );
             let facing = frame.facing;
             let next = frame.next_change_ms;

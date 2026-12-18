@@ -403,8 +403,47 @@ fn secondary_auto_hide_dock_does_not_move_or_recreate_the_cat() {
     assert!(screens[1].scene.cat_space().unwrap().y > on_dock_y);
 }
 
+#[test]
+fn changing_displays_and_disabling_the_cat_both_discard_the_dusting() {
+    let windows = Windows::default();
+    let screens = [0, 1].map(|i| Stage::new([256, 144], 1, 30, None).display(i, windows.clone()));
+    let tick = |i: usize, idle| {
+        let s = &screens[i];
+        let mut snow = s.snow.borrow_mut();
+        snow.set_density(DENSITIES[4].1);
+        snow.set_power_scale(1.);
+        s.update_cat_in(screens.iter(), &snow, None, CatCoat::Ginger);
+        s.scene.with_cat(|resident| {
+            resident
+                .unwrap()
+                .step(&snow, idle, &s.visit.borrow(), &Plow::default())
+                .state
+        })
+    };
+
+    // At 8x density the first full coat takes 225 active intervals. Keep it pending.
+    for i in 0..=225 {
+        assert_eq!(tick(0, if i < 225 { IDLE } else { None }), State::Sit);
+    }
+    screens[0].enabled.store(false, Relaxed);
+    for _ in 0..225 {
+        assert_eq!(tick(1, IDLE), State::Sit);
+    }
+    assert!(!screens[0].scene.has_cat());
+    assert_eq!(tick(1, None), State::Sit);
+    screens[1].scene.remove_cat();
+    for _ in 0..225 {
+        assert_eq!(tick(1, IDLE), State::Sit);
+    }
+    assert_eq!(tick(1, IDLE), State::Shake);
+}
+
 impl Stage {
     fn step_cat(&mut self, desk: &mut Desk, now: f64) -> State {
+        self.step_cat_with_idle(desk, now, None)
+    }
+
+    fn step_cat_with_idle(&mut self, desk: &mut Desk, now: f64, idle: Option<IdleSample>) -> State {
         self.scene.with_cat(|resident| {
             let cat = resident.unwrap();
             self.snow.step_objects_with_cat(
@@ -415,7 +454,7 @@ impl Stage {
                 Some(0),
                 Some(effects_render::cat::Play {
                     cat,
-                    idle: None,
+                    idle,
                     visit: &self.visit,
                     plow: &Plow::default(),
                 }),

@@ -139,6 +139,7 @@ fn record() {
         "bat" => Some(State::Bat),
         "pounce-hug" => Some(State::Hug),
         "startled" => Some(State::Startled),
+        "shake" | "dusting" => Some(State::Shake),
         "pet" => Some(State::Petted),
         "carry" | "drop-high" | "drop-low" => Some(State::Dangle),
         _ => None,
@@ -160,14 +161,46 @@ fn record() {
     stage.snow.set_reduce_motion(reduced);
     stage.snow.set_wind(WINDS[0].1);
     stage.snow.set_power_scale(0.6);
-    let seconds = if dock.is_some() {
-        12
-    } else if play.is_some() {
-        9
-    } else {
-        11
+    let mut quiet_at = usize::MAX;
+    let mut timing = CatTiming {
+        pounce_percent: 100,
+        ..CatTiming::default()
     };
-    let count = states.as_ref().map_or(seconds * fps, Vec::len);
+    let count = if play == Some(State::Shake) {
+        // The caption and the fixture use the same speed and cut point. Only
+        // deposition is accelerated. All motion uses the authored clock.
+        let speed: u64 = std::env::var("MISTLE_CAT_SPEED").unwrap().parse().unwrap();
+        quiet_at = std::env::var("MISTLE_CAT_QUIET")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            * fps;
+        stage
+            .snow
+            .set_density(DENSITIES[effects_core::DEFAULT_DENSITY].1);
+        stage.snow.set_power_scale(0.5);
+        timing.snow_fill /= speed;
+        let mut tail_ms = timing.clip(State::Shake).duration[0] + 300;
+        if shot == "dusting" {
+            timing.sit_to_loaf = [4000; 2];
+            let loaf = timing.clip(State::Loaf);
+            tail_ms += loaf.exit[0] + loaf.duration[0];
+        }
+        quiet_at + (tail_ms as usize * fps).div_ceil(1000)
+    } else if let Some(frames) = &states {
+        frames.len()
+    } else if dock.is_some() {
+        12 * fps
+    } else if play.is_some() {
+        9 * fps
+    } else {
+        11 * fps
+    };
+    if play.is_some() {
+        stage
+            .scene
+            .update_cat(coat, || Cat::new(17, &stage.snow, timing), |_| {});
+    }
     assert!(count > 0);
     let seed = [stage.pile(std::array::from_fn(|i| {
         let x = i as f32;
@@ -189,32 +222,21 @@ fn record() {
         }
         let working = i >= if dock.is_some() { 8 * fps } else { 6 * fps };
         if let Some(expected) = play {
-            if i == 0 {
-                stage.scene.update_cat(
-                    coat,
-                    || {
-                        Cat::new(
-                            17,
-                            &stage.snow,
-                            CatTiming {
-                                pounce_percent: 100,
-                                ..CatTiming::default()
-                            },
-                        )
-                    },
-                    |_| {},
-                );
-            }
             let now = i as f64 / fps as f64;
             if point {
                 pointer.move_to(&mut stage, &mut desk, &shot, i, fps);
-            } else if i == fps {
+            } else if expected != State::Shake && i == fps {
                 stage.scene.with_cat(|resident| {
                     let x = resident.unwrap().drawing.uniforms.anchor[0];
                     throw(&mut desk, f64::from(x), &shot);
                 });
             }
-            let state = stage.step_cat(&mut desk, now);
+            let idle = if i >= quiet_at { IDLE } else { None };
+            let state = stage.step_cat_with_idle(&mut desk, now, idle);
+            if expected == State::Shake {
+                assert!(state != State::Shake || idle.is_some());
+                sat |= seen && matches!(state, State::Sit | State::Loaf);
+            }
             seen |= state == expected && (expected != State::Hug || desk.grasp_id().is_some());
             lifted |= state == State::Carried;
             landed |= state == State::Land;
@@ -263,6 +285,9 @@ fn record() {
     out.flush().unwrap();
     if let Some(expected) = play {
         assert!(seen && desk.grasp_id().is_none(), "{expected:?}");
+        if expected == State::Shake {
+            assert!(sat);
+        }
         if expected == State::Dangle {
             assert!(lifted && landed && sat && !desk.holding());
         }
