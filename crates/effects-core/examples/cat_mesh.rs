@@ -5757,11 +5757,13 @@ fn append_lying_curl_shape_keys(
     }
 }
 
-/// Appends `stretch` shape-key tracks for deep feline concave back arching,
-/// sleek horizontal forearms, and spread front toes on standing profile layers.
+/// Appends `stretch` shape-key tracks for deep feline concave back arching and sleek
+/// horizontal forearms, plus extended-yaw (`|hips_yaw| > 90`) rear-leg stretch keys so
+/// the lit striped haunch tapers continuously into the elongated white shin without
+/// disturbing any rest pose (`|yaw| <= 90`) or paw rigidity.
 ///
-/// Every track is strictly zero at `stretch = 0.0`, leaving all non-stretch poses
-/// bit-for-bit unchanged and costing zero work during `Walk`/`Stand` evaluation.
+/// Every `stretch` track is strictly zero at `stretch = 0.0`, and every rear-leg key is
+/// guarded by a zero key at `±90.5`, leaving all rest poses bit-for-bit unchanged.
 fn append_stretch_shape_keys(art: &Value, left_art: &Value, meshes: &mut [Value]) {
     let box_wh = |tile: &str| -> [f32; 2] {
         let b = art["atlas"]["boxes"][tile].as_array().unwrap();
@@ -5776,6 +5778,83 @@ fn append_stretch_shape_keys(art: &Value, left_art: &Value, meshes: &mut [Value]
             .as_array_mut()
             .unwrap();
         tracks.push(shape_track("stretch", keys));
+    };
+    // Extends a mesh's `"yaw"` track outside `[-90, +90]` while preserving the exact endpoint
+    // Hermite tangent (`0.5 * d`) on the adjacent `[-90, +90]` segment so every clip with
+    // `|yaw| <= 90` renders bit-for-bit identically to before.
+    let extend_yaw = |mesh: &mut Value,
+                      left_ext: Option<Vec<[f32; 2]>>,
+                      right_ext: Option<Vec<[f32; 2]>>| {
+        const GUARD_DT: f32 = 0.06;
+        let read_offs = |k: &Value| -> Vec<[f32; 2]> {
+            k["offsets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| [num(&p[0]), num(&p[1])])
+                .collect()
+        };
+        let tracks = mesh["shapeKeys"].as_array_mut().unwrap();
+        let yaw_track = tracks
+            .iter_mut()
+            .find(|t| t["param"].as_str() == Some("yaw"))
+            .unwrap();
+        let keys = yaw_track["keys"].as_array_mut().unwrap();
+
+        let mut prepend: Vec<(f32, Vec<[f32; 2]>)> = Vec::new();
+        if let Some(ext_l) = left_ext {
+            let t0 = num(&keys[0]["at"]);
+            let t1 = num(&keys[1]["at"]);
+            let y0 = read_offs(&keys[0]);
+            let y1 = read_offs(&keys[1]);
+            let h = t1 - t0;
+            // Choose `d_prev = d / 6` over `GUARD_DT` so monotone `catmull_slope` clamps to
+            // `3 * |d / 6| = 0.5 * |d|`, matching the open-end boundary tangent identically.
+            let guard_l: Vec<[f32; 2]> = y0
+                .iter()
+                .zip(&y1)
+                .map(|(a, b)| {
+                    [
+                        a[0] - ((b[0] - a[0]) / h) * (GUARD_DT / 6.0),
+                        a[1] - ((b[1] - a[1]) / h) * (GUARD_DT / 6.0),
+                    ]
+                })
+                .collect();
+            prepend.push((-120.0, ext_l));
+            prepend.push((t0 - GUARD_DT, guard_l));
+        }
+
+        let mut append: Vec<(f32, Vec<[f32; 2]>)> = Vec::new();
+        if let Some(ext_r) = right_ext {
+            let last = keys.len() - 1;
+            let tp = num(&keys[last - 1]["at"]);
+            let t1 = num(&keys[last]["at"]);
+            let yp = read_offs(&keys[last - 1]);
+            let y1 = read_offs(&keys[last]);
+            let h = t1 - tp;
+            let guard_r: Vec<[f32; 2]> = yp
+                .iter()
+                .zip(&y1)
+                .map(|(a, b)| {
+                    [
+                        b[0] + ((b[0] - a[0]) / h) * (GUARD_DT / 6.0),
+                        b[1] + ((b[1] - a[1]) / h) * (GUARD_DT / 6.0),
+                    ]
+                })
+                .collect();
+            append.push((t1 + GUARD_DT, guard_r));
+            append.push((120.0, ext_r));
+        }
+
+        let mut rebuilt: Vec<Value> = Vec::with_capacity(prepend.len() + keys.len() + append.len());
+        for (at, offs) in prepend {
+            rebuilt.push(json!({ "at": at, "offsets": offs }));
+        }
+        rebuilt.append(keys);
+        for (at, offs) in append {
+            rebuilt.push(json!({ "at": at, "offsets": offs }));
+        }
+        *keys = rebuilt;
     };
     let check_winding = |id: &str, verts: &[[f32; 2]], tris: &[[u16; 3]], offs: &[[f32; 2]]| {
         let zeros = zero_offsets(verts.len());
@@ -5854,28 +5933,82 @@ fn append_stretch_shape_keys(art: &Value, left_art: &Value, meshes: &mut [Value]
                 check_winding(&id, &verts, &tris, &offs);
                 attach(mesh, vec![(0.0, zero_offsets(n)), (1.0, offs)]);
             }
-            // Outstretched front paws: toes fan & elongate forward along the snow while sole y stays fixed.
-            "puppet:fore-near-paw" | "puppet:fore-far-paw" => {
-                let spread = |sign: f32| {
+            // Extended rear-leg thigh (`|hips_yaw| in (90.5, 120]`): morphs the lit, two-striped
+            // haunch into a sleek, continuous, tapering thigh that stays anchored into the rump
+            // and narrows cleanly into the white shin while keeping its bright upper edge full.
+            "puppet:haunch-r" | "puppet:haunch-l" => {
+                let is_left = id.ends_with("-l");
+                let cx = w * 0.5;
+                let offs = key_offsets(&verts, |[vx, vy]| {
+                    let u = (vx / w).clamp(0.0, 1.0);
+                    let v = (vy / h).clamp(0.0, 1.0);
+                    // Smooth C∞ stretch of the lit striped upper 70% across the visible thigh
+                    // and gentle compression of the dark bottom bevel into the knee overlap.
+                    let v_lit = v.powf(0.72);
+                    // Both `cat-haunch` and `cat-left-haunch` share top-left scene lighting
+                    // (bright cream/orange on `u in 0..0.6`, shaded bevel on `u > 0.65`).
+                    // Monotone concave remap keeps the lit striped body dominant across the
+                    // tapered limb without flipping triangle winding.
+                    let u_lit = if is_left { u.powf(0.52) } else { u.powf(0.78) };
+                    let lx = (u_lit - 0.5) * w;
+                    let arch = (std::f32::consts::PI * v_lit).sin().max(0.0).powf(0.85);
+                    let sx = (0.90 - 0.32 * arch - 0.14 * v_lit).max(0.42);
+                    let nx = cx + lx * sx;
+                    let ny = -1.6 + v_lit * 21.8;
+                    [nx, ny]
+                });
+                check_winding(&id, &verts, &tris, &offs);
+                if is_left {
+                    extend_yaw(mesh, Some(offs), None);
+                } else {
+                    extend_yaw(mesh, None, Some(offs));
+                }
+            }
+            // Tuck the flat shaded underside thigh facet cleanly inside the lit haunch thigh
+            // during rear-leg extension so it never protrudes as a dark plank.
+            "puppet:hind-near-thigh-r" | "puppet:hind-near-thigh-l" => {
+                let is_left = id.ends_with("-l");
+                let data = if is_left { left_art } else { art };
+                let (orig, piv) = part_origin_pivot(data, "hind-near-thigh");
+                let px = piv[0] - orig[0];
+                let py = piv[1] - orig[1];
+                let offs = key_offsets(&verts, |[vx, vy]| {
+                    [px + (vx - px) * 0.42, py + 3.5 + (vy - (py + 3.5)) * 0.55]
+                });
+                check_winding(&id, &verts, &tris, &offs);
+                if is_left {
+                    extend_yaw(mesh, Some(offs), None);
+                } else {
+                    extend_yaw(mesh, None, Some(offs));
+                }
+            }
+            // Sleek tapered white lower leg during rear-leg extension (`|hips_yaw| > 90.5`),
+            // matching the extended IK shin length and flowing cleanly into the rigid paw.
+            "puppet:hind-near-shin" => {
+                let (orig_r, piv_r) = part_origin_pivot(art, "hind-near-shin");
+                let (orig_l, piv_l) = part_origin_pivot(left_art, "hind-near-shin");
+                let rel_r = [orig_r[0] - piv_r[0], orig_r[1] - piv_r[1]];
+                let rel_l = [orig_l[0] - piv_l[0], orig_l[1] - piv_l[1]];
+                let delta = [rel_l[0] - rel_r[0], rel_l[1] - rel_r[1]];
+                let pr = [piv_r[0] - orig_r[0], piv_r[1] - orig_r[1]];
+                let pl = [piv_l[0] - orig_l[0], piv_l[1] - orig_l[1]];
+                let stretch_shin = |piv: [f32; 2], shift: [f32; 2]| {
                     key_offsets(&verts, |[vx, vy]| {
-                        let u = if sign > 0.0 {
-                            (vx / w).clamp(0.0, 1.0)
-                        } else {
-                            (1.0 - vx / w).clamp(0.0, 1.0)
-                        };
-                        let v = (vy / h).clamp(0.0, 1.0);
-                        let toe = ((u - 0.32).max(0.0) / 0.68).powf(1.25);
-                        let top = (1.0 - smoothstep(0.75, 0.95, v)).clamp(0.0, 1.0);
-                        let dx = sign * 1.85 * toe;
-                        let dy = 0.50 * toe * top;
-                        [vx + dx, vy + dy]
+                        let bx = vx + shift[0];
+                        let by = vy + shift[1];
+                        let lx = bx - piv[0];
+                        let ly = by - piv[1];
+                        let along = (ly / 7.2).clamp(0.0, 1.3);
+                        let sx = 0.78 - 0.12 * along.min(1.0);
+                        [piv[0] + lx * sx, piv[1] + ly + 2.3 * along]
                     })
                 };
-                let neg = spread(-1.0);
-                let pos = spread(1.0);
-                check_winding(&id, &verts, &tris, &neg);
-                check_winding(&id, &verts, &tris, &pos);
-                attach(mesh, vec![(-1.0, neg), (0.0, zero_offsets(n)), (1.0, pos)]);
+                let base_l = key_offsets(&verts, |[vx, vy]| [vx + delta[0], vy + delta[1]]);
+                let ext_l = stretch_shin(pl, delta);
+                let ext_r = stretch_shin(pr, [0.0, 0.0]);
+                assert_positive_winding(&id, &verts, &tris, &base_l, &ext_l);
+                check_winding(&id, &verts, &tris, &ext_r);
+                extend_yaw(mesh, Some(ext_l), Some(ext_r));
             }
             // Sleek horizontal forearm extension along the snow: slightly elongated elbow-to-wrist
             // with trimmed underside cuff so the flat forearm rests flush at y ≈ 0 with zero burial.

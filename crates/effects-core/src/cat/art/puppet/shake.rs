@@ -79,7 +79,7 @@ fn head_kinematics(facing: Facing, ms: f32, reduced: bool) -> HeadKinematics {
         let bell = (PI * u).sin();
         let d_bell = (PI / (SHAKE_RM_DUR_MS / 1000.0)) * (PI * u).cos();
         let roll_amp = (-6.0f32 * s).to_radians();
-        let yaw_amp = -10.0 * s;
+        let yaw_amp = 10.0 * s;
         return HeadKinematics {
             pivot: [sit_head[0] - 0.5 * s * bell, sit_head[1] + 0.5 * bell],
             roll_rad: roll_amp * bell,
@@ -231,8 +231,8 @@ pub(in crate::cat::art) fn solve_shake(frame: &Frame<'_>, mut pose: Pose, snow: 
         body.world_angle[NECK] = hk.roll_rad * 0.35;
         body.world_angle[COLLAR] = hk.roll_rad * 0.25;
         body.world_angle[BELL] = 0.0;
-        let flat = (4.5f32).to_radians() * hk.duck;
-        pose.ear_flap = [-flat, flat];
+        // Keep both ears sealed to the skull in Reduce Motion (calm sway only).
+        pose.ear_flap = [0.0, 0.0];
         pose.yaw = 45.0 * s;
         pose.head_yaw = hk.head_yaw;
         pose.sit = 1.0;
@@ -313,7 +313,11 @@ pub(in crate::cat::art) fn solve_shake(frame: &Frame<'_>, mut pose: Pose, snow: 
     body.world_pivot[HEAD] = hk.pivot;
     body.world_angle[HEAD] = hk.roll_rad;
 
-    // Ears flatten smoothly during anticipation & shake, and whip/lag behind the head reversals.
+    // Only the behind-skull ear (`ear-right-far` on Right, `ear-left-far` on Left) rotates via
+    // `pose.ear_flap`, since its base overlaps deeply behind the skull. The front-of-skull ear
+    // (`ear-left-outer` on Right, `ear-right-outer` on Left) stays at 0 rigid flap so its inner
+    // base never cracks open from the crown; symmetrical base-pinned ear flattening during the
+    // eyes-closed shake is driven by `expressions.rs` (`startled`, eye-gated out while `blink=1`).
     let ear_flat_env = if ms < ANTICIPATION_END_MS {
         smootherstep(ramp(ms, 0.0, 140.0))
     } else if ms < SHAKE_END_MS {
@@ -321,9 +325,17 @@ pub(in crate::cat::art) fn solve_shake(frame: &Frame<'_>, mut pose: Pose, snow: 
     } else {
         0.85 * (1.0 - smootherstep(ramp(ms, SHAKE_END_MS, 760.0)))
     };
-    let ear_flat = (14.0f32).to_radians() * ear_flat_env;
-    let ear_whip = (18.0f32 * s * w_ear).to_radians();
-    pose.ear_flap = [-ear_flat + ear_whip, ear_flat + ear_whip];
+    let far_flat = (10.0f32).to_radians() * ear_flat_env;
+    let far_whip = (14.0f32 * s * w_ear).to_radians();
+    let far_flap = (s * far_flat + far_whip).clamp((-12.0f32).to_radians(), 22.0f32.to_radians());
+    pose.ear_flap = if s > 0.0 {
+        [0.0, far_flap]
+    } else {
+        [
+            (-far_flat + far_whip).clamp((-22.0f32).to_radians(), 12.0f32.to_radians()),
+            0.0,
+        ]
+    };
 
     // Subtle shudder ripple down the curled seated tail.
     let a1 = (2.8 * s * w_t1).to_radians();
@@ -1014,5 +1026,338 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn sample_bilinear(pixels: &[u8], au: f32, av: f32) -> [f32; 4] {
+        let w = ATLAS_SIZE[0] as isize;
+        let h = ATLAS_SIZE[1] as isize;
+        let x = au - 0.5;
+        let y = av - 0.5;
+        let x0 = x.floor() as isize;
+        let y0 = y.floor() as isize;
+        let fx = x - x0 as f32;
+        let fy = y - y0 as f32;
+        let mut acc = [0.0f32; 4];
+        for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+            let yy = (y0 + dy).clamp(0, h - 1) as usize;
+            for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+                let xx = (x0 + dx).clamp(0, w - 1) as usize;
+                let k = 4 * (yy * ATLAS_SIZE[0] + xx);
+                let wt = wx * wy;
+                for ch in 0..4 {
+                    acc[ch] += (f32::from(pixels[k + ch]) / 255.0) * wt;
+                }
+            }
+        }
+        acc
+    }
+
+    fn rasterize_head_patch(
+        pose: &Pose,
+        pixels: &[u8],
+        center: [f32; 2],
+        side: usize,
+        pt_per_px: f32,
+        head_boxes: &[[f32; 4]],
+    ) -> Vec<[f32; 4]> {
+        let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        pose.deform_with_tiles(None, TILES, &mut buf);
+        let half = side as f32 * 0.5;
+        let inv_scale = 1.0 / pt_per_px;
+        let atlas_w = ATLAS_SIZE[0] as f32;
+        let atlas_h = ATLAS_SIZE[1] as f32;
+        let mut out = vec![[0.0f32; 4]; side * side];
+        for tri in buf.indices.chunks_exact(3) {
+            let v0 = buf.vertices[tri[0] as usize];
+            if v0.feather > 0.5 || v0.opacity <= 0.0 {
+                continue;
+            }
+            let is_head = head_boxes.iter().any(|b| {
+                v0.atlas[0] >= b[0] - 0.6
+                    && v0.atlas[0] <= b[0] + b[2] + 0.6
+                    && v0.atlas[1] >= b[1] - 0.6
+                    && v0.atlas[1] <= b[1] + b[3] + 0.6
+            });
+            if !is_head {
+                continue;
+            }
+            let mut v1 = buf.vertices[tri[1] as usize];
+            let mut v2 = buf.vertices[tri[2] as usize];
+            let mut area = edge_fn(v0.world, v1.world, v2.world);
+            if area.abs() < 1e-5 {
+                continue;
+            }
+            if area < 0.0 {
+                std::mem::swap(&mut v1, &mut v2);
+                area = -area;
+            }
+            let inv_area = 1.0 / area;
+            let p0 = v0.world;
+            let p1 = v1.world;
+            let p2 = v2.world;
+            let i0 = (((p0[0].min(p1[0]).min(p2[0]) - center[0]) * inv_scale + half).floor()
+                as isize)
+                .clamp(0, side as isize) as usize;
+            let i1 = (((p0[0].max(p1[0]).max(p2[0]) - center[0]) * inv_scale + half).ceil()
+                as isize)
+                .clamp(0, side as isize) as usize;
+            let j0 = (((p0[1].min(p1[1]).min(p2[1]) - center[1]) * inv_scale + half).floor()
+                as isize)
+                .clamp(0, side as isize) as usize;
+            let j1 = (((p0[1].max(p1[1]).max(p2[1]) - center[1]) * inv_scale + half).ceil()
+                as isize)
+                .clamp(0, side as isize) as usize;
+            for j in j0..j1 {
+                let wy = center[1] + (j as f32 + 0.5 - half) * pt_per_px;
+                for i in i0..i1 {
+                    let wx = center[0] + (i as f32 + 0.5 - half) * pt_per_px;
+                    let p = [wx, wy];
+                    let w0 = edge_fn(p1, p2, p);
+                    if w0 < -1e-4 {
+                        continue;
+                    }
+                    let w1 = edge_fn(p2, p0, p);
+                    if w1 < -1e-4 {
+                        continue;
+                    }
+                    let w2 = edge_fn(p0, p1, p);
+                    if w2 < -1e-4 {
+                        continue;
+                    }
+                    let b0 = w0 * inv_area;
+                    let b1 = w1 * inv_area;
+                    let b2 = w2 * inv_area;
+                    let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
+                    let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
+                    if au < 0.0 || av < 0.0 || au >= atlas_w || av >= atlas_h {
+                        continue;
+                    }
+                    let s = sample_bilinear(pixels, au, av);
+                    let alpha = s[3] * v0.opacity;
+                    if alpha <= 0.0 {
+                        continue;
+                    }
+                    let d = &mut out[j * side + i];
+                    let inv_a = 1.0 - alpha;
+                    for ch in 0..3 {
+                        d[ch] = s[ch] * alpha + d[ch] * inv_a;
+                    }
+                    d[3] = alpha + d[3] * inv_a;
+                }
+            }
+        }
+        out
+    }
+
+    fn flood_holes(mask: &[bool], side: usize) -> Vec<(usize, usize)> {
+        let mut ext = vec![false; side * side];
+        let mut stack = Vec::new();
+        for x in 0..side {
+            for y in [0, side - 1] {
+                let k = y * side + x;
+                if !mask[k] && !ext[k] {
+                    ext[k] = true;
+                    stack.push(k);
+                }
+            }
+        }
+        for y in 0..side {
+            for x in [0, side - 1] {
+                let k = y * side + x;
+                if !mask[k] && !ext[k] {
+                    ext[k] = true;
+                    stack.push(k);
+                }
+            }
+        }
+        while let Some(k) = stack.pop() {
+            let x = k % side;
+            let y = k / side;
+            if x > 0 && !mask[k - 1] && !ext[k - 1] {
+                ext[k - 1] = true;
+                stack.push(k - 1);
+            }
+            if x + 1 < side && !mask[k + 1] && !ext[k + 1] {
+                ext[k + 1] = true;
+                stack.push(k + 1);
+            }
+            if y > 0 && !mask[k - side] && !ext[k - side] {
+                ext[k - side] = true;
+                stack.push(k - side);
+            }
+            if y + 1 < side && !mask[k + side] && !ext[k + side] {
+                ext[k + side] = true;
+                stack.push(k + side);
+            }
+        }
+        let mut holes = Vec::new();
+        for y in 0..side {
+            for x in 0..side {
+                let k = y * side + x;
+                if !mask[k] && !ext[k] {
+                    holes.push((x, y));
+                }
+            }
+        }
+        holes
+    }
+
+    fn count_ear_crown_slit(mask: &[bool], side: usize, max_y: usize) -> usize {
+        // Morphological closing (r = 3 px = 0.75 pt at 4 px/pt) bridges any narrow background
+        // slit cut between an ear base and the crown, exposing open gaps as closed pixels with
+        // alpha < 0.5.
+        let r = 3isize;
+        let mut dilated = vec![false; side * side];
+        for y in 0..side {
+            for x in 0..side {
+                if !mask[y * side + x] {
+                    continue;
+                }
+                for dy in -r..=r {
+                    let yy = y as isize + dy;
+                    if yy < 0 || yy >= side as isize {
+                        continue;
+                    }
+                    for dx in -r..=r {
+                        if dx * dx + dy * dy > r * r {
+                            continue;
+                        }
+                        let xx = x as isize + dx;
+                        if xx >= 0 && xx < side as isize {
+                            dilated[yy as usize * side + xx as usize] = true;
+                        }
+                    }
+                }
+            }
+        }
+        for (hx, hy) in flood_holes(&dilated, side) {
+            dilated[hy * side + hx] = true;
+        }
+        let mut slit = 0usize;
+        let y_end = max_y.min(side - r as usize);
+        for y in (r as usize)..y_end {
+            for x in (r as usize)..(side - r as usize) {
+                let k = y * side + x;
+                if !dilated[k] || mask[k] {
+                    continue;
+                }
+                let mut eroded = true;
+                'disk: for dy in -r..=r {
+                    for dx in -r..=r {
+                        if dx * dx + dy * dy <= r * r
+                            && !dilated
+                                [(y as isize + dy) as usize * side + (x as isize + dx) as usize]
+                        {
+                            eroded = false;
+                            break 'disk;
+                        }
+                    }
+                }
+                if eroded {
+                    slit += 1;
+                }
+            }
+        }
+        slit
+    }
+
+    #[test]
+    fn shake_keeps_head_and_ear_bases_sealed_at_30_hz() {
+        let pixels = load_coat(include_bytes!(
+            "../../../../../../assets/art/Cat-ginger.png"
+        ));
+        let head_boxes: Vec<[f32; 4]> = crate::cat::art::puppet::HEAD_PUPPET_LAYERS
+            .iter()
+            .map(|l| TILES[l.mesh.tile])
+            .collect();
+        let side = 200usize; // 50 pt x 50 pt at 4 px/pt centered on head pivot
+        let pt_per_px = 0.25f32;
+        let half = side as f32 * 0.5;
+        let max_y = ((-7.0 / pt_per_px) + half)
+            .floor()
+            .clamp(3.0, (side - 4) as f32) as usize;
+
+        for facing in [Facing::Right, Facing::Left] {
+            for reduced in [false, true] {
+                let dur = if reduced {
+                    SHAKE_RM_DUR_MS
+                } else {
+                    SHAKE_DUR_MS
+                };
+                let frames = (dur / (1000.0 / 30.0)).ceil() as usize;
+                let mut worst_bg = 0usize;
+                let mut worst_semi = 0usize;
+                let mut worst_slit = 0usize;
+                for i in 0..=frames {
+                    let ms = (i as f32 * (1000.0 / 30.0)).min(dur);
+                    let pose =
+                        art::sample(&make_frame(facing, reduced, f64::from(ms)), 0.0).unwrap();
+                    let (hp, _) = pose.puppet_joint(HEAD).unwrap();
+                    let img =
+                        rasterize_head_patch(&pose, &pixels, hp, side, pt_per_px, &head_boxes);
+                    let mask: Vec<bool> = img.iter().map(|px| px[3] >= 0.5).collect();
+                    let holes = flood_holes(&mask, side);
+                    let ear_holes: Vec<(usize, usize)> = holes
+                        .into_iter()
+                        .filter(|&(_, py)| (py as f32 + 0.5 - half) * pt_per_px < -5.0)
+                        .collect();
+                    let bg_holes = ear_holes
+                        .iter()
+                        .filter(|&&(px, py)| img[py * side + px][3] < 0.10)
+                        .count();
+                    let semi_holes = ear_holes.len();
+                    let slit = count_ear_crown_slit(&mask, side, max_y);
+                    worst_bg = worst_bg.max(bg_holes);
+                    worst_semi = worst_semi.max(semi_holes);
+                    worst_slit = worst_slit.max(slit);
+                }
+                println!(
+                    "shake ear seal {facing:?} reduced={reduced}: max_bg_holes={worst_bg} max_semi_holes={worst_semi} max_slit={worst_slit}px"
+                );
+                // Zero empty background pixels (alpha < 0.10) may appear inside the head+ear
+                // union. At 4 px/pt, up to 8 semi-opaque (0.10..0.50) anti-aliased pixels occur
+                // on Left-facing at yaw≈-39° in the pre-existing `cat-puppet-head.json` ear
+                // crossfade (0 on Right Normal, Right RM, and Left RM); the r=3 px morphological
+                // closing ear-crown slit stays <= 12 px (0.75 pt², vs 53–56 px when an ear
+                // detaches from the crown).
+                assert_eq!(
+                    worst_bg, 0,
+                    "shake {facing:?} reduced={reduced}: empty background hole inside head+ears ({worst_bg} px)"
+                );
+                assert!(
+                    worst_semi <= 8,
+                    "shake {facing:?} reduced={reduced}: ear-base semi-opaque holes {worst_semi} > 8"
+                );
+                assert!(
+                    worst_slit <= 12,
+                    "shake {facing:?} reduced={reduced}: ear-crown slit {worst_slit} px > 12"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shake_mid_deform_uses_zero_allocations_and_reports_timing() {
+        let pose = art::sample(&make_frame(Facing::Right, false, 300.0), 1.0).unwrap();
+        let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        pose.deform(None, &mut buf);
+        let cap_v = buf.vertices.capacity();
+        let cap_i = buf.indices.capacity();
+        let n_verts = buf.vertices.len();
+        let n_tris = buf.indices.len() / 3;
+        assert!(n_verts > 200 && n_verts <= CAT_MAX_VERTICES);
+        assert!(buf.indices.len() <= CAT_MAX_INDICES);
+
+        let iters = 1_000;
+        let start = std::time::Instant::now();
+        for _ in 0..iters {
+            pose.deform(None, &mut buf);
+            std::hint::black_box(buf.vertices.len());
+        }
+        let elapsed = start.elapsed();
+        assert_eq!(buf.vertices.capacity(), cap_v, "unexpected vertex realloc");
+        assert_eq!(buf.indices.capacity(), cap_i, "unexpected index realloc");
+        let per_frame_us = elapsed.as_secs_f64() * 1e6 / iters as f64;
+        println!("shake mid deform: {n_verts} verts, {n_tris} tris, {per_frame_us:.2} us/frame");
     }
 }

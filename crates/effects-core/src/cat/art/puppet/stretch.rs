@@ -24,13 +24,13 @@ use super::body::{
     BELL, CHEST, COLLAR, FORE_FAR_FORE, FORE_FAR_PAW, FORE_FAR_SHOULDER, FORE_FAR_UPPER,
     FORE_NEAR_FORE, FORE_NEAR_PAW, FORE_NEAR_SHOULDER, FORE_NEAR_UPPER, HAUNCH, HEAD, HIND_FAR_HIP,
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
-    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, add, canonical_stand_body,
-    cruise_e, lerp, lerp2, paw_sole_offset, ramp, smootherstep, smoothstep, step_sole, sub,
+    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, add, canonical_stand_body, lerp,
+    lerp2, paw_sole_offset, ramp, smootherstep, smoothstep, step_sole, sub,
     sync_pose_parts_from_puppet, write_leg, write_tail_fk,
 };
 use crate::cat::Frame;
 use crate::cat::art::Pose;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 /// Normal `Stretch` duration in milliseconds (`cat-parts.json`: `states.stretch.durationMs`).
 pub(in crate::cat::art) const STRETCH_DUR_MS: f32 = 3550.0;
@@ -61,6 +61,19 @@ fn pulse(ms: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
     }
 }
 
+#[inline]
+fn pulse_smooth(ms: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
+    if ms <= a || ms >= d {
+        0.0
+    } else if ms < b {
+        smoothstep(ramp(ms, a, b))
+    } else if ms <= c {
+        1.0
+    } else {
+        1.0 - smoothstep(ramp(ms, c, d))
+    }
+}
+
 /// Evaluates the rear-leg extension sole trajectory over `[t0, t1]` with steep vertical
 /// lift/touchdown so the near hind paw never slides along the snow at takeoff or landing.
 #[allow(clippy::too_many_arguments)]
@@ -78,24 +91,25 @@ fn rear_extend_sole(
     }
     if ms < t_hold0 {
         let u = (ms - t_up) / (t_hold0 - t_up);
-        // Lift vertically off the snow (`u in 0..0.10`) before sweeping smoothly backward.
-        let ux = cruise_e(ramp(u, 0.08, 0.96), 0.22);
-        let uy = smoothstep(ramp(u, 0.0, 0.42));
-        let arch = 0.35 * (PI * u).sin();
+        // Sweep the paw along a wide circular arc around the hip: clear the snow immediately,
+        // sweep smoothly backward past the hip before rising to peak height so the knee extends
+        // continuously instead of folding inward and snapping straight.
+        let ux = smoothstep(ramp(u, 0.04, 0.96)).powf(0.82);
+        let uy = 0.14 * smoothstep(ramp(u, 0.0, 0.16)) + 0.86 * smoothstep(ramp(u, 0.24, 0.98));
         let x = lerp(rest[0], peak[0], ux);
-        let y = lerp(rest[1], peak[1], uy) - arch;
-        ([x, y], smoothstep(ramp(u, 0.16, 0.95)))
+        let y = lerp(rest[1], peak[1], uy);
+        ([x, y], smoothstep(ramp(u, 0.10, 0.95)))
     } else if ms <= t_hold1 {
         (peak, 1.0)
     } else {
         let u = (ms - t_hold1) / (t_down - t_hold1);
-        // Bring paw cleanly over rest X before touching down vertically (`u in 0.90..1.0`).
-        let ux = cruise_e(ramp(u, 0.04, 0.92), 0.22);
-        let uy = smoothstep(ramp(u, 0.58, 1.0));
-        let arch = 0.35 * (PI * u).sin();
+        // Mirror the sweeping arc on return: lower smoothly while sweeping forward before
+        // touching down vertically onto rest X.
+        let ux = 1.0 - smoothstep(ramp(1.0 - u, 0.04, 0.96)).powf(0.82);
+        let uy = 0.86 * smoothstep(ramp(u, 0.02, 0.76)) + 0.14 * smoothstep(ramp(u, 0.84, 1.0));
         let x = lerp(peak[0], rest[0], ux);
-        let y = lerp(peak[1], rest[1], uy) - arch;
-        ([x, y], 1.0 - smoothstep(ramp(u, 0.05, 0.84)))
+        let y = lerp(peak[1], rest[1], uy);
+        ([x, y], 1.0 - smoothstep(ramp(u, 0.05, 0.90)))
     }
 }
 
@@ -170,7 +184,7 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
             1.0 - smoothstep(ramp(ms, 1680.0, 2120.0))
         };
         let rs = pulse(ms, 2200.0, 2380.0, 3360.0, 3540.0);
-        let re = pulse(ms, 2320.0, 2780.0, 3000.0, 3420.0);
+        let re = pulse_smooth(ms, 2320.0, 2740.0, 3000.0, 3420.0);
         (b * depth, rs, re)
     };
 
@@ -185,8 +199,8 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
     let rear_tremble = if frame.reduced {
         0.0
     } else {
-        let env = pulse(ms, 2700.0, 2790.0, 2970.0, 3060.0);
-        env * (TAU * 9.5 * (ms - 2700.0) / 1000.0).sin()
+        let env = pulse(ms, 2740.0, 2800.0, 2940.0, 3000.0);
+        env * (TAU * 9.5 * (ms - 2740.0) / 1000.0).sin()
     };
 
     // Forepaw walk-out and pull-back target soles.
@@ -220,16 +234,16 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         (ff, fn_s)
     };
 
-    // Hind-near paw: strictly planted through the front bow, then lifts & extends straight back
-    // well clear behind the planted far hind leg with pointed ballet toes.
+    // Hind-near paw: strictly planted through the front bow, then lifts and extends long,
+    // straight, back and slightly up well behind the planted far hind leg with pointed toes.
     let (hn_sole, hn_point) = if frame.reduced {
         (hn_rest, 0.0)
     } else {
         let peak_pt = [
-            -34.0 * s - 0.35 * s * rear_tremble,
-            -4.8 + 0.16 * rear_tremble,
+            -40.6 * s - 0.22 * s * rear_tremble,
+            -15.2 + 0.12 * rear_tremble,
         ];
-        rear_extend_sole(ms, hn_rest, peak_pt, 2320.0, 2780.0, 3000.0, 3420.0)
+        rear_extend_sole(ms, hn_rest, peak_pt, 2320.0, 2740.0, 3000.0, 3420.0)
     };
     let hf_sole = hf_rest;
 
@@ -351,13 +365,8 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
     body.world_angle[HEAD] = head_deg.to_radians() * s;
     let head_yaw = yaw - 34.0 * s * yawn_env;
 
-    // Soft relaxed ear flatten during the deep stretch yawn.
-    let ear_relax = if frame.reduced {
-        (4.0f32).to_radians() * bow
-    } else {
-        (6.5f32).to_radians() * bow + (5.5f32).to_radians() * yawn_env
-    };
-    pose.ear_flap = [-ear_relax, ear_relax];
+    // Keep both ears sealed to the skull (no rigid flap opening at the crown seam).
+    pose.ear_flap = [0.0, 0.0];
 
     // --- Shoulders, hips & 2-bone IK legs ---
     let fn_hip_bow = [6.4 * s, -12.9];
@@ -379,13 +388,13 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
             -0.3 * rear_ext + 0.20 * bow_tremble,
         ],
     );
-    // During rear extension, hind-near hip tracks back-and-slightly-low so the extended leg
-    // reaches -35.8*s cleanly behind the planted far hind paw with a sleek straight silhouette.
+    // During rear extension, hind-near hip tracks back-and-slightly-high at the rump rear so
+    // the leg extends long, straight, and slightly upward behind the planted far hind leg.
     let hn_hip = add(
         lerp2(stand.world_pivot[HIND_NEAR_THIGH], hn_hip_bow, bow),
         [
-            (1.2 * rear_shift - 1.4 * rear_ext) * s + 0.12 * s * bow_tremble,
-            1.4 * rear_ext,
+            (1.6 * rear_shift - 0.4 * rear_ext) * s + 0.12 * s * bow_tremble,
+            0.2 * rear_ext,
         ],
     );
     let hf_hip = add(
@@ -449,10 +458,21 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         0.0,
     );
 
-    // Near hind leg: tall & straight during the front bow, then extends sleekly backward
-    // with pointed paw well behind the planted far hind leg during Phase 4.
-    let hn_bend = lerp(-1.0, -0.50, rear_ext) * s;
-    let hn_paw_ang = (34.0 * hn_point).to_radians() * s;
+    // Near hind leg: tall & straight during the front bow, then extends long, straight,
+    // back and slightly up with pointed toes during Phase 4. Elongated IK lengths match the
+    // extended-yaw haunch + shin shape keys (`|hips_yaw| = 90..120`) and stay well clear of
+    // the 2-bone IK singularity; early bend relaxation spreads shin swing evenly across frames.
+    let bend_u = if frame.reduced {
+        0.0
+    } else {
+        pulse_smooth(ms, 2320.0, 2660.0, 3080.0, 3420.0)
+    };
+    let hn_bend = lerp(-1.0, -0.22, bend_u) * s;
+    let hn_paw_ang = (146.0 * hn_point).to_radians() * s;
+    // Grow IK reach smoothly as the leg swings clear behind the hip so the knee stays open.
+    let reach_u = rear_ext * rear_ext;
+    let l_hn1_eff = lerp(l_hn1, l_hn1 + 2.9, reach_u);
+    let l_hn2_eff = lerp(l_hn2, l_hn2 + 2.2, reach_u);
     write_leg(
         &mut body,
         HIND_NEAR_THIGH,
@@ -461,11 +481,27 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         hn_hip,
         hn_sole,
         yaw,
-        l_hn1,
-        l_hn2,
+        l_hn1_eff,
+        l_hn2_eff,
         hn_bend,
         hn_paw_ang,
     );
+    // Drive the sleek tapering haunch + tucked underside + elongated white shin shape keys
+    // via `hips_yaw` beyond ±90° (all other hip-region tracks clamp cleanly at ±90°).
+    body.hips_yaw = s * (90.0 + 30.0 * rear_ext);
+    // Align the lit striped haunch (`cat-haunch`) colinearly along the extending hind thigh so
+    // its bright upper highlight and tabby stripes flow smoothly from rump into the white shin.
+    if rear_ext > 0.0 {
+        let knee = body.world_pivot[HIND_NEAR_SHIN];
+        let ext_haunch_p = lerp2(hn_hip, knee, 0.43);
+        let ext_haunch_ang = body.world_angle[HIND_NEAR_THIGH] + (0.5f32).to_radians() * s;
+        body.world_pivot[HAUNCH] = lerp2(haunch_p, ext_haunch_p, rear_ext);
+        body.world_angle[HAUNCH] = lerp(
+            stand.world_angle[HAUNCH] + (14.0 * bow).to_radians() * s,
+            ext_haunch_ang,
+            rear_ext,
+        );
+    }
     write_leg(
         &mut body,
         HIND_FAR_THIGH,
@@ -775,22 +811,35 @@ mod tests {
                     );
                 }
 
-                // Rear-extension peak (2870 ms, stretch=0): pure skinned body matches rigid-quad reference.
+                // Rear-extension peak (2870 ms): verify both unwarped skeleton fidelity against
+                // rigid-quad reference and warped tapering-thigh palette/stripe fidelity.
                 {
                     let mut pose = art::sample(&make_frame(facing, false, 2870.0), 1.0).unwrap();
                     for h in ["head", "face", "ear-near", "ear-far", "snow", "snow-back"] {
                         pose.set_opacity(h, 0.0);
                     }
+                    let mut unwarped = pose;
+                    if let Some(b) = unwarped.puppet.as_mut() {
+                        b.hips_yaw = 90.0 * facing.sign() as f32;
+                    }
+                    let (unw_iou, unw_irgb, _) = compare(
+                        &render_rigid_coat(&pose, &pixels, 512, 0.25),
+                        &render_mesh_coat(&unwarped, &pixels, 512, 0.25),
+                    );
                     let (iou, irgb, urgb) = compare(
                         &render_rigid_coat(&pose, &pixels, 512, 0.25),
                         &render_mesh_coat(&pose, &pixels, 512, 0.25),
                     );
                     println!(
-                        "stretch@rear  {coat_name:6} {facing:?}: body(iou={iou:.5} inter_rgb={irgb:.3}/255 union_rgb={urgb:.3}/255)"
+                        "stretch@rear  {coat_name:6} {facing:?}: unwarped(iou={unw_iou:.5} inter_rgb={unw_irgb:.3}/255) warped(iou={iou:.5} inter_rgb={irgb:.3}/255 union_rgb={urgb:.3}/255)"
                     );
                     assert!(
-                        iou >= 0.992 && irgb <= 1.2,
-                        "stretch@rear {coat_name} {facing:?} mismatch: iou={iou:.5} inter={irgb:.3}"
+                        unw_iou >= 0.992 && unw_irgb <= 1.2,
+                        "stretch@rear unwarped {coat_name} {facing:?} mismatch: iou={unw_iou:.5} inter={unw_irgb:.3}"
+                    );
+                    assert!(
+                        iou >= 0.92 && irgb <= 10.0,
+                        "stretch@rear warped {coat_name} {facing:?} mismatch: iou={iou:.5} inter={irgb:.3}"
                     );
                 }
 
@@ -879,5 +928,300 @@ mod tests {
         assert_eq!(buf.indices.capacity(), cap_i, "unexpected index realloc");
         let per_frame_us = elapsed.as_secs_f64() * 1e6 / iters as f64;
         println!("stretch peak deform: {n_verts} verts, {n_tris} tris, {per_frame_us:.2} us/frame");
+
+        // Also verify zero-allocation timing at the hind-leg extension peak (2870 ms).
+        let rear_pose = art::sample(&make_frame(Facing::Right, false, 2870.0), 1.0).unwrap();
+        rear_pose.deform(None, &mut buf);
+        let r_verts = buf.vertices.len();
+        let r_tris = buf.indices.len() / 3;
+        let r_start = Instant::now();
+        for _ in 0..iters {
+            rear_pose.deform(None, &mut buf);
+            std::hint::black_box(buf.vertices.len());
+        }
+        let r_elapsed = r_start.elapsed();
+        assert_eq!(buf.vertices.capacity(), cap_v, "unexpected vertex realloc");
+        assert_eq!(buf.indices.capacity(), cap_i, "unexpected index realloc");
+        let rear_us = r_elapsed.as_secs_f64() * 1e6 / iters as f64;
+        println!("stretch rear deform: {r_verts} verts, {r_tris} tris, {rear_us:.2} us/frame");
+    }
+
+    fn sample_bilinear_coat(pixels: &[u8], au: f32, av: f32) -> [f32; 4] {
+        let w = ATLAS_SIZE[0] as isize;
+        let h = ATLAS_SIZE[1] as isize;
+        let x = au - 0.5;
+        let y = av - 0.5;
+        let x0 = x.floor() as isize;
+        let y0 = y.floor() as isize;
+        let fx = x - x0 as f32;
+        let fy = y - y0 as f32;
+        let mut acc = [0.0f32; 4];
+        for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+            let yy = (y0 + dy).clamp(0, h - 1) as usize;
+            for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+                let xx = (x0 + dx).clamp(0, w - 1) as usize;
+                let k = 4 * (yy * ATLAS_SIZE[0] + xx);
+                let wt = wx * wy;
+                for ch in 0..4 {
+                    acc[ch] += (f32::from(pixels[k + ch]) / 255.0) * wt;
+                }
+            }
+        }
+        acc
+    }
+
+    fn rasterize_patch_bilinear(
+        pose: &Pose,
+        pixels: &[u8],
+        center: [f32; 2],
+        side: usize,
+        pt_per_px: f32,
+    ) -> Vec<[f32; 4]> {
+        let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+        pose.deform_with_tiles(None, TILES, &mut buf);
+        let half = side as f32 * 0.5;
+        let inv_scale = 1.0 / pt_per_px;
+        let atlas_w = ATLAS_SIZE[0] as f32;
+        let atlas_h = ATLAS_SIZE[1] as f32;
+        let mut out = vec![[0.0f32; 4]; side * side];
+        for tri in buf.indices.chunks_exact(3) {
+            let v0 = buf.vertices[tri[0] as usize];
+            if v0.feather > 0.5 || v0.opacity <= 0.0 {
+                continue;
+            }
+            let mut v1 = buf.vertices[tri[1] as usize];
+            let mut v2 = buf.vertices[tri[2] as usize];
+            let mut area = edge_fn(v0.world, v1.world, v2.world);
+            if area.abs() < 1e-5 {
+                continue;
+            }
+            if area < 0.0 {
+                std::mem::swap(&mut v1, &mut v2);
+                area = -area;
+            }
+            let inv_area = 1.0 / area;
+            let p0 = v0.world;
+            let p1 = v1.world;
+            let p2 = v2.world;
+            let i0 = (((p0[0].min(p1[0]).min(p2[0]) - center[0]) * inv_scale + half).floor()
+                as isize)
+                .clamp(0, side as isize) as usize;
+            let i1 = (((p0[0].max(p1[0]).max(p2[0]) - center[0]) * inv_scale + half).ceil()
+                as isize)
+                .clamp(0, side as isize) as usize;
+            let j0 = (((p0[1].min(p1[1]).min(p2[1]) - center[1]) * inv_scale + half).floor()
+                as isize)
+                .clamp(0, side as isize) as usize;
+            let j1 = (((p0[1].max(p1[1]).max(p2[1]) - center[1]) * inv_scale + half).ceil()
+                as isize)
+                .clamp(0, side as isize) as usize;
+            for j in j0..j1 {
+                let wy = center[1] + (j as f32 + 0.5 - half) * pt_per_px;
+                for i in i0..i1 {
+                    let wx = center[0] + (i as f32 + 0.5 - half) * pt_per_px;
+                    let p = [wx, wy];
+                    let w0 = edge_fn(p1, p2, p);
+                    if w0 < -1e-4 {
+                        continue;
+                    }
+                    let w1 = edge_fn(p2, p0, p);
+                    if w1 < -1e-4 {
+                        continue;
+                    }
+                    let w2 = edge_fn(p0, p1, p);
+                    if w2 < -1e-4 {
+                        continue;
+                    }
+                    let b0 = w0 * inv_area;
+                    let b1 = w1 * inv_area;
+                    let b2 = w2 * inv_area;
+                    let au = (b0 * v0.atlas[0] + b1 * v1.atlas[0] + b2 * v2.atlas[0]) * 3.0;
+                    let av = (b0 * v0.atlas[1] + b1 * v1.atlas[1] + b2 * v2.atlas[1]) * 3.0;
+                    if au < 0.0 || av < 0.0 || au >= atlas_w || av >= atlas_h {
+                        continue;
+                    }
+                    let s = sample_bilinear_coat(pixels, au, av);
+                    let alpha = s[3] * v0.opacity;
+                    if alpha <= 0.0 {
+                        continue;
+                    }
+                    let d = &mut out[j * side + i];
+                    let inv_a = 1.0 - alpha;
+                    for ch in 0..3 {
+                        d[ch] = s[ch] * alpha + d[ch] * inv_a;
+                    }
+                    d[3] = alpha + d[3] * inv_a;
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn stretch_hind_thigh_keeps_lit_interior_and_width_during_extension() {
+        let luma = |rgb: [f32; 3]| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        let coats: &[(&str, &[u8], f32, f32)] = &[
+            (
+                "ginger",
+                include_bytes!("../../../../../../assets/art/Cat-ginger.png"),
+                0.76,
+                28.0,
+            ),
+            (
+                "grey",
+                include_bytes!("../../../../../../assets/art/Cat-grey.png"),
+                0.72,
+                36.0,
+            ),
+            (
+                "black",
+                include_bytes!("../../../../../../assets/art/Cat-black.png"),
+                0.64,
+                22.0,
+            ),
+            (
+                "white",
+                include_bytes!("../../../../../../assets/art/Cat-white.png"),
+                0.85,
+                26.0,
+            ),
+        ];
+        let side = 240usize; // 60 pt x 60 pt at 4 px/pt
+        let pt_per_px = 0.25f32;
+        let half = side as f32 * 0.5;
+
+        for &(coat_name, bytes, min_luma_ratio_limit, max_rgb_diff_limit) in coats {
+            let pixels = load_coat(bytes);
+            for facing in [Facing::Right, Facing::Left] {
+                let s = facing.sign() as f32;
+                // Measure approved Stand rest haunch interior luminance & mean RGB.
+                let mut stand_f = make_frame(facing, false, 0.0);
+                stand_f.state = State::Stand;
+                let stand_p = art::sample(&stand_f, 0.0).unwrap();
+                let (hc, _) = stand_p.puppet_joint(HAUNCH).unwrap();
+                let stand_img = rasterize_patch_bilinear(&stand_p, &pixels, hc, side, pt_per_px);
+                let mut rest_rgb = [0.0f64; 3];
+                let mut rest_n = 0u64;
+                for j in 0..side {
+                    let wy = hc[1] + (j as f32 + 0.5 - half) * pt_per_px;
+                    if (wy - hc[1]).abs() > 5.5 {
+                        continue;
+                    }
+                    for i in 0..side {
+                        let wx = hc[0] + (i as f32 + 0.5 - half) * pt_per_px;
+                        if (wx - hc[0]).abs() > 5.5 {
+                            continue;
+                        }
+                        let px = stand_img[j * side + i];
+                        if px[3] >= 0.9 {
+                            for ch in 0..3 {
+                                rest_rgb[ch] += f64::from(px[ch] / px[3]);
+                            }
+                            rest_n += 1;
+                        }
+                    }
+                }
+                assert!(rest_n > 100);
+                let rest_mean = [
+                    (rest_rgb[0] / rest_n as f64) as f32,
+                    (rest_rgb[1] / rest_n as f64) as f32,
+                    (rest_rgb[2] / rest_n as f64) as f32,
+                ];
+                let rest_luma = luma(rest_mean);
+
+                // Sample every 30 Hz frame through the hind-leg extension window (2600..=3140 ms).
+                let mut min_width = f32::INFINITY;
+                let mut min_ratio = f32::INFINITY;
+                let mut max_ratio = 0.0f32;
+                let mut max_rgb_diff = 0.0f32;
+                let mut frame_idx = 0usize;
+                loop {
+                    let ms = 2600.0 + frame_idx as f32 * (1000.0 / 30.0);
+                    if ms > 3140.0 {
+                        break;
+                    }
+                    frame_idx += 1;
+                    let pose = art::sample(&make_frame(facing, false, f64::from(ms)), 0.0).unwrap();
+                    let (hip, _) = pose.puppet_joint(HIND_NEAR_THIGH).unwrap();
+                    let (knee, _) = pose.puppet_joint(HIND_NEAR_SHIN).unwrap();
+                    let dx = knee[0] - hip[0];
+                    let dy = knee[1] - hip[1];
+                    let len = dx.hypot(dy).max(1e-3);
+                    let ax = [dx / len, dy / len];
+                    let up = [-s * ax[1], s * ax[0]];
+                    let center = [0.5 * (hip[0] + knee[0]), 0.5 * (hip[1] + knee[1])];
+                    let img = rasterize_patch_bilinear(&pose, &pixels, center, side, pt_per_px);
+
+                    let mut sum_rgb = [0.0f64; 3];
+                    let mut cnt = 0u64;
+                    for st in 0..=10 {
+                        let t = 0.30 + 0.50 * (st as f32 / 10.0);
+                        let cx = hip[0] + dx * t;
+                        let cy = hip[1] + dy * t;
+                        let mut op_lo = f32::INFINITY;
+                        let mut op_hi = f32::NEG_INFINITY;
+                        for k in -40i32..=40 {
+                            let off = k as f32 * pt_per_px;
+                            let wx = cx + up[0] * off;
+                            let wy = cy + up[1] * off;
+                            let ix = ((wx - center[0]) / pt_per_px + half).floor() as isize;
+                            let iy = ((wy - center[1]) / pt_per_px + half).floor() as isize;
+                            if ix < 0 || ix >= side as isize || iy < 0 || iy >= side as isize {
+                                continue;
+                            }
+                            let px = img[iy as usize * side + ix as usize];
+                            if px[3] >= 0.5 {
+                                op_lo = op_lo.min(off);
+                                op_hi = op_hi.max(off);
+                                if px[3] >= 0.9 {
+                                    let rgb = [px[0] / px[3], px[1] / px[3], px[2] / px[3]];
+                                    for ch in 0..3 {
+                                        sum_rgb[ch] += f64::from(rgb[ch]);
+                                    }
+                                    cnt += 1;
+                                }
+                            }
+                        }
+                        min_width = min_width.min((op_hi - op_lo).max(0.0));
+                    }
+                    assert!(
+                        cnt > 50,
+                        "empty thigh sample at {coat_name} {facing:?} ms={ms:.1}"
+                    );
+                    let ext_mean = [
+                        (sum_rgb[0] / cnt as f64) as f32,
+                        (sum_rgb[1] / cnt as f64) as f32,
+                        (sum_rgb[2] / cnt as f64) as f32,
+                    ];
+                    let ratio = luma(ext_mean) / rest_luma.max(1e-4);
+                    let rgb_diff = ((ext_mean[0] - rest_mean[0]).abs()
+                        + (ext_mean[1] - rest_mean[1]).abs()
+                        + (ext_mean[2] - rest_mean[2]).abs())
+                        / 3.0
+                        * 255.0;
+                    min_ratio = min_ratio.min(ratio);
+                    max_ratio = max_ratio.max(ratio);
+                    max_rgb_diff = max_rgb_diff.max(rgb_diff);
+                }
+                println!(
+                    "stretch thigh {coat_name:6} {facing:?}: rest_luma={rest_luma:.4} min_w={min_width:.2}pt luma_ratio=[{min_ratio:.3},{max_ratio:.3}] max_rgb_diff={max_rgb_diff:.1}/255"
+                );
+                // Minimum visible width stays well above the ~2 pt sliver floor (>= 4.0 pt),
+                // mean luminance stays within a justified band of the rest haunch (rejecting
+                // the ~0.62x dark underside plank), and mean interior RGB tracks approved art.
+                assert!(
+                    min_width >= 4.0,
+                    "stretch thigh {coat_name} {facing:?}: thin thigh width {min_width:.2} pt < 4.0 pt"
+                );
+                assert!(
+                    min_ratio >= min_luma_ratio_limit && max_ratio <= 1.25,
+                    "stretch thigh {coat_name} {facing:?}: luminance ratio [{min_ratio:.3},{max_ratio:.3}] outside [{min_luma_ratio_limit:.2}, 1.25]"
+                );
+                assert!(
+                    max_rgb_diff <= max_rgb_diff_limit,
+                    "stretch thigh {coat_name} {facing:?}: interior RGB drift {max_rgb_diff:.1}/255 > {max_rgb_diff_limit:.1}/255"
+                );
+            }
+        }
     }
 }

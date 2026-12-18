@@ -5,6 +5,7 @@ use std::{collections::HashSet, sync::LazyLock};
 
 #[path = "../../../build/contract.rs"]
 mod contract;
+mod paw_rigidity;
 mod transitions;
 mod walk;
 

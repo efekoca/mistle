@@ -343,9 +343,25 @@ fn clip_expressions(state: State, stage: Stage, ms: f32, reduced: bool) -> Expre
             } else {
                 (pulse(ms, 855.0, 930.0, 965.0, 1055.0), 0.0)
             };
+            // Base-pinned ear flattening strictly inside the full-blink window (`blink >= 0.85`
+            // -> `widen_gate == 0`), so both ears lay back cleanly during the shake with zero
+            // eye widening and zero crown-base gap.
+            let startled = if ms <= 125.0 || ms >= 612.0 {
+                0.0
+            } else if ms < 165.0 {
+                ramp(ms, 125.0, 165.0)
+            } else if ms < 545.0 {
+                let u = (ms - 165.0) / (545.0 - 165.0);
+                let ripple =
+                    (1.0 - u) * (std::f32::consts::TAU * 8.6 * (ms - 165.0) / 1000.0).cos();
+                (0.82 - 0.14 * u + 0.18 * ripple).clamp(0.0, 1.0)
+            } else {
+                0.68 * (1.0 - ramp(ms, 545.0, 612.0))
+            };
             Expressions {
                 blink,
                 drowsy,
+                startled,
                 ..Expressions::NEUTRAL
             }
         }
