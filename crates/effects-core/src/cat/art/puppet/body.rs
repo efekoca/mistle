@@ -1483,10 +1483,11 @@ impl PuppetBody {
                 } else {
                     12.0
                 };
-                // Left Carried sets `front` solely to plump hips across yaw = 0; suppress it on
-                // neck/collar while `carry > 0` so they never double-add front + carry and protrude.
-                let front_base = if state.carry > 0.0 && matches!(layer.joint, NECK | COLLAR) {
-                    0.0
+                // Left Carried sets `front` solely to plump hips across yaw = 0; fade it out on
+                // neck/collar as `carry` rises so they never double-add front + carry and protrude,
+                // without a one-frame step when a front-facing sit is picked up.
+                let front_base = if matches!(layer.joint, NECK | COLLAR) {
+                    state.front * (1.0 - (state.carry / 0.15).min(1.0))
                 } else {
                     state.front
                 };
@@ -3009,11 +3010,32 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
     let fold_u = smootherstep(ramp(s, 0.25, 0.80));
     let hn_off = paw_sole_offset(HIND_NEAR_PAW, hips_yaw);
     let hn_ankle = sub(hn_sole, hn_off);
-    let (ik_mid, ik_a1, ik_a2) = solve_leg_ik(hn_hip, hn_ankle, 13.10, 7.07, -dir);
+    // Track the sit-shrinking shin length so the knee stays above the lifted ankle
+    // instead of folding below the paw sole during mid-transition.
+    let hn_shin_len = lerp(7.07, 1.56, sit_u);
+    let hn_thigh_len = lerp(
+        13.10,
+        (hn_hip[1] - (hn_ankle[1] - 1.5)).abs().max(6.0),
+        fold_u,
+    );
+    let (ik_mid, ik_a1, _) = solve_leg_ik(
+        hn_hip,
+        hn_ankle,
+        hn_thigh_len,
+        hn_shin_len,
+        -dir * (1.0 - fold_u),
+    );
+    let mut hn_shin = lerp2(ik_mid, sit_end.world_pivot[HIND_NEAR_SHIN], fold_u);
+    hn_shin[1] = hn_shin[1].min(hn_ankle[1] - hn_shin_len * 0.90);
+    let hn_shin_ang = (-(hn_ankle[0] - hn_shin[0])).atan2((hn_ankle[1] - hn_shin[1]).max(0.5));
     body.world_pivot[HIND_NEAR_THIGH] = hn_hip;
     body.world_angle[HIND_NEAR_THIGH] = lerp(ik_a1, sit_end.world_angle[HIND_NEAR_THIGH], fold_u);
-    body.world_pivot[HIND_NEAR_SHIN] = lerp2(ik_mid, sit_end.world_pivot[HIND_NEAR_SHIN], fold_u);
-    body.world_angle[HIND_NEAR_SHIN] = lerp(ik_a2, sit_end.world_angle[HIND_NEAR_SHIN], fold_u);
+    body.world_pivot[HIND_NEAR_SHIN] = hn_shin;
+    body.world_angle[HIND_NEAR_SHIN] = lerp(
+        hn_shin_ang,
+        sit_end.world_angle[HIND_NEAR_SHIN],
+        sit_u * sit_u,
+    );
     body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
     body.world_angle[HIND_NEAR_PAW] = 0.0;
 
@@ -3056,21 +3078,25 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
             2.5,
         );
         let hf_ankle = sub(hf_sole, paw_sole_offset(HIND_FAR_PAW, hips_yaw));
+        let hf_shin_len = 7.07 * (1.0 - sit_u);
+        let mut hf_shin = lerp2(
+            stand.world_pivot[HIND_FAR_SHIN],
+            sit_end.world_pivot[HIND_FAR_SHIN],
+            hf_tuck,
+        );
+        hf_shin[1] = hf_shin[1].min(hf_ankle[1] - hf_shin_len * 0.92);
+        let hf_shin_ang = (-(hf_ankle[0] - hf_shin[0])).atan2((hf_ankle[1] - hf_shin[1]).max(0.5));
         body.world_pivot[HIND_FAR_THIGH] = hf_hip;
         body.world_angle[HIND_FAR_THIGH] = lerp(
             stand.world_angle[HIND_FAR_THIGH],
             sit_end.world_angle[HIND_FAR_THIGH],
             hf_tuck,
         );
-        body.world_pivot[HIND_FAR_SHIN] = lerp2(
-            stand.world_pivot[HIND_FAR_SHIN],
-            sit_end.world_pivot[HIND_FAR_SHIN],
-            hf_tuck,
-        );
+        body.world_pivot[HIND_FAR_SHIN] = hf_shin;
         body.world_angle[HIND_FAR_SHIN] = lerp(
-            stand.world_angle[HIND_FAR_SHIN],
+            hf_shin_ang,
             sit_end.world_angle[HIND_FAR_SHIN],
-            hf_tuck,
+            sit_u * sit_u,
         );
         body.world_pivot[HIND_FAR_PAW] = hf_ankle;
         body.world_angle[HIND_FAR_PAW] = 0.0;
@@ -3337,11 +3363,32 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
     let fold_u = 1.0 - cruise(ramp(s, 0.16, 0.82));
     let hn_off = paw_sole_offset(HIND_NEAR_PAW, hips_yaw);
     let hn_ankle = sub(hn_sole, hn_off);
-    let (ik_mid, ik_a1, ik_a2) = solve_leg_ik(hn_hip, hn_ankle, 13.10, 7.07, -dir);
+    // Track the sit-shrinking shin length so the knee stays above the lifted ankle
+    // instead of folding below the paw sole during mid-transition.
+    let hn_shin_len = lerp(7.07, 1.56, sit_u);
+    let hn_thigh_len = lerp(
+        13.10,
+        (hn_hip[1] - (hn_ankle[1] - 1.5)).abs().max(6.0),
+        fold_u,
+    );
+    let (ik_mid, ik_a1, _) = solve_leg_ik(
+        hn_hip,
+        hn_ankle,
+        hn_thigh_len,
+        hn_shin_len,
+        -dir * (1.0 - fold_u),
+    );
+    let mut hn_shin = lerp2(ik_mid, sit_start.world_pivot[HIND_NEAR_SHIN], fold_u);
+    hn_shin[1] = hn_shin[1].min(hn_ankle[1] - hn_shin_len * 0.90);
+    let hn_shin_ang = (-(hn_ankle[0] - hn_shin[0])).atan2((hn_ankle[1] - hn_shin[1]).max(0.5));
     body.world_pivot[HIND_NEAR_THIGH] = hn_hip;
     body.world_angle[HIND_NEAR_THIGH] = lerp(ik_a1, sit_start.world_angle[HIND_NEAR_THIGH], fold_u);
-    body.world_pivot[HIND_NEAR_SHIN] = lerp2(ik_mid, sit_start.world_pivot[HIND_NEAR_SHIN], fold_u);
-    body.world_angle[HIND_NEAR_SHIN] = lerp(ik_a2, sit_start.world_angle[HIND_NEAR_SHIN], fold_u);
+    body.world_pivot[HIND_NEAR_SHIN] = hn_shin;
+    body.world_angle[HIND_NEAR_SHIN] = lerp(
+        hn_shin_ang,
+        sit_start.world_angle[HIND_NEAR_SHIN],
+        sit_u * sit_u,
+    );
     body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
     body.world_angle[HIND_NEAR_PAW] = 0.0;
 
@@ -3382,21 +3429,25 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
             2.2,
         );
         let hf_ankle = sub(hf_sole, paw_sole_offset(HIND_FAR_PAW, hips_yaw));
+        let hf_shin_len = 7.07 * (1.0 - sit_u);
+        let mut hf_shin = lerp2(
+            sit_start.world_pivot[HIND_FAR_SHIN],
+            stand.world_pivot[HIND_FAR_SHIN],
+            hf_unfold,
+        );
+        hf_shin[1] = hf_shin[1].min(hf_ankle[1] - hf_shin_len * 0.92);
+        let hf_shin_ang = (-(hf_ankle[0] - hf_shin[0])).atan2((hf_ankle[1] - hf_shin[1]).max(0.5));
         body.world_pivot[HIND_FAR_THIGH] = hf_hip;
         body.world_angle[HIND_FAR_THIGH] = lerp(
             sit_start.world_angle[HIND_FAR_THIGH],
             stand.world_angle[HIND_FAR_THIGH],
             hf_unfold,
         );
-        body.world_pivot[HIND_FAR_SHIN] = lerp2(
-            sit_start.world_pivot[HIND_FAR_SHIN],
-            stand.world_pivot[HIND_FAR_SHIN],
-            hf_unfold,
-        );
+        body.world_pivot[HIND_FAR_SHIN] = hf_shin;
         body.world_angle[HIND_FAR_SHIN] = lerp(
             sit_start.world_angle[HIND_FAR_SHIN],
-            stand.world_angle[HIND_FAR_SHIN],
-            hf_unfold,
+            hf_shin_ang,
+            1.0 - sit_u * sit_u,
         );
         body.world_pivot[HIND_FAR_PAW] = hf_ankle;
         body.world_angle[HIND_FAR_PAW] = 0.0;

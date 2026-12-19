@@ -255,3 +255,198 @@ fn all_clips_keep_rigid_paw_shapes_at_30_hz() {
         }
     }
 }
+
+/// Checks across every clip, both facings, and both motion modes that no active hind shin tile
+/// (`puppet:hind-near-shin`, `puppet:hind-far-shin`) pokes more than `0.10 pt` below the sole
+/// (`max_y`) of its own leg's paw mesh.
+#[test]
+fn all_clips_keep_shins_above_paw_soles_at_30_hz() {
+    const MAX_SHIN_BELOW_PAW_PT: f32 = 0.10;
+    let timing = CatTiming::default();
+
+    let load_uvs = |mesh_id: &'static str| -> Vec<[f32; 2]> {
+        let bound = BOUND_MESHES
+            .iter()
+            .find(|m| m.id == mesh_id)
+            .unwrap_or_else(|| panic!("missing mesh {mesh_id}"));
+        let [u, v, _, _] = TILES[bound.mesh.tile];
+        bound
+            .mesh
+            .vertices
+            .iter()
+            .map(|p| [u + p[0], v + p[1]])
+            .collect()
+    };
+    let matches_uvs =
+        |verts: &[crate::rig::puppet::DeformedVertex], start: usize, uvs: &[[f32; 2]]| {
+            if start + uvs.len() > verts.len() {
+                return false;
+            }
+            uvs.iter().enumerate().all(|(k, uv)| {
+                let a = verts[start + k].atlas;
+                (a[0] - uv[0]).abs() <= 1e-3 && (a[1] - uv[1]).abs() <= 1e-3
+            })
+        };
+    let bounds = |verts: &[crate::rig::puppet::DeformedVertex]| -> (f32, f32, f32) {
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        );
+        for v in verts {
+            min_x = min_x.min(v.world[0]);
+            max_x = max_x.max(v.world[0]);
+            min_y = min_y.min(v.world[1]);
+            max_y = max_y.max(v.world[1]);
+        }
+        (max_x - min_x, max_y - min_y, max_y)
+    };
+
+    let leg_pairs = [
+        (
+            "hind-near",
+            load_uvs("puppet:hind-near-shin"),
+            load_uvs("puppet:hind-near-paw"),
+        ),
+        (
+            "hind-far",
+            load_uvs("puppet:hind-far-shin"),
+            load_uvs("puppet:hind-far-paw"),
+        ),
+    ];
+
+    let cases: &[(State, bool)] = &[
+        (State::Stand, false),
+        (State::Walk, false),
+        (State::Start, false),
+        (State::Stop, false),
+        (State::Turn, false),
+        (State::Turn, true),
+        (State::Sit, false),
+        (State::SitFront, false),
+        (State::SitToStand, false),
+        (State::StandToSit, false),
+        (State::Loaf, false),
+        (State::LieDown, false),
+        (State::Sleep, false),
+        (State::WakeUp, false),
+        (State::Yawn, false),
+        (State::Stretch, false),
+        (State::Shake, false),
+        (State::Petted, false),
+        (State::Crouch, false),
+        (State::Pounce, false),
+        (State::Bat, false),
+        (State::Hug, false),
+        (State::Carried, false),
+        (State::Dangle, false),
+        (State::Land, false),
+        (State::Startled, false),
+    ];
+
+    let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
+    let mut violations = Vec::new();
+    let mut global_worst = 0.0f32;
+    let mut global_info = String::new();
+
+    for &(state, seated_turn) in cases {
+        let clip = timing.clip(state);
+        for facing in [Facing::Right, Facing::Left] {
+            for reduced in [false, true] {
+                let idx = usize::from(reduced);
+                let clip_dur = if clip.duration[idx] > 0 {
+                    clip.duration[idx] as f32
+                } else {
+                    600.0
+                };
+                let mut stages: Vec<(Stage, f32)> = vec![(Stage::Clip, clip_dur)];
+                if clip.exit[idx] > 0 {
+                    stages.push((Stage::Exit, clip.exit[idx] as f32));
+                }
+                if matches!(state, State::SitFront | State::Loaf | State::Dangle) {
+                    stages.push((Stage::Hold, 600.0));
+                }
+
+                let mut worst_over = f32::NEG_INFINITY;
+                let mut worst_detail = String::new();
+                for (stage, dur) in stages {
+                    let steps = (dur / (1000.0 / 30.0)).ceil() as usize;
+                    for i in 0..=steps {
+                        let ms = (i as f32 * (1000.0 / 30.0)).min(dur);
+                        let mut f = frame(state, facing, reduced);
+                        f.stage = stage;
+                        f.local_ms = f64::from(ms);
+                        f.seated_turn = seated_turn;
+                        f.travel = f64::from(ms) * 0.0333;
+                        let Some(pose) = sample(&f, 0.0) else {
+                            continue;
+                        };
+                        pose.deform_with_tiles(None, TILES, &mut buf);
+                        let mut vi = 0usize;
+                        while vi < buf.vertices.len() {
+                            let mut advanced = false;
+                            for (leg, shin_uvs, paw_uvs) in &leg_pairs {
+                                if matches_uvs(&buf.vertices, vi, shin_uvs) {
+                                    let shin_end = vi + shin_uvs.len();
+                                    if matches_uvs(&buf.vertices, shin_end, paw_uvs) {
+                                        let (sw, sh, shin_max_y) =
+                                            bounds(&buf.vertices[vi..shin_end]);
+                                        let (pw, ph, paw_max_y) = bounds(
+                                            &buf.vertices[shin_end..shin_end + paw_uvs.len()],
+                                        );
+                                        // Only check legs whose shin and paw are both visibly non-collapsed.
+                                        if sw.max(sh) > 0.5 && pw.max(ph) > 0.5 {
+                                            let over = shin_max_y - paw_max_y;
+                                            if over > worst_over {
+                                                worst_over = over;
+                                                worst_detail = format!(
+                                                    "{state:?}(seated={seated_turn}) {facing:?} reduced={reduced} {stage:?} f={i} ms={ms:.1} {leg}: shin_max_y={shin_max_y:.2} paw_max_y={paw_max_y:.2} over={over:+.3}pt"
+                                                );
+                                            }
+                                        }
+                                        vi = shin_end + paw_uvs.len();
+                                    } else {
+                                        vi = shin_end;
+                                    }
+                                    advanced = true;
+                                    break;
+                                }
+                            }
+                            if !advanced {
+                                vi += 1;
+                            }
+                        }
+                    }
+                }
+                if worst_over > global_worst {
+                    global_worst = worst_over;
+                    global_info = worst_detail.clone();
+                }
+                if matches!(
+                    state,
+                    State::SitToStand | State::StandToSit | State::Turn | State::Hug
+                ) {
+                    println!("shin {worst_detail}");
+                }
+                if worst_over > MAX_SHIN_BELOW_PAW_PT {
+                    violations.push(worst_detail);
+                }
+            }
+        }
+    }
+
+    println!(
+        "shin clearance 30Hz summary: global_worst={global_worst:+.3}pt ({global_info}) violations={}",
+        violations.len()
+    );
+    for v in &violations {
+        eprintln!("  FAIL: {v}");
+    }
+    assert!(
+        violations.is_empty(),
+        "shin protruded > {MAX_SHIN_BELOW_PAW_PT:.2} pt below paw sole ({} cases, first: {})",
+        violations.len(),
+        violations[0]
+    );
+}

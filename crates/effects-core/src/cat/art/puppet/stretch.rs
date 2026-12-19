@@ -494,7 +494,14 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
     if rear_ext > 0.0 {
         let knee = body.world_pivot[HIND_NEAR_SHIN];
         let ext_haunch_p = lerp2(hn_hip, knee, 0.43);
-        let ext_haunch_ang = body.world_angle[HIND_NEAR_THIGH] + (0.5f32).to_radians() * s;
+        // On Left facing, rotating `cat-left-haunch` +90 deg CW relative to the thigh keeps its
+        // top bright highlight (`-Y`) facing the top-left scene light and its shaded underside
+        // (`+Y`) below, while `+X` runs cleanly from rump to knee without twisting the mesh.
+        let ext_haunch_ang = if s < 0.0 {
+            body.world_angle[HIND_NEAR_THIGH] + std::f32::consts::FRAC_PI_2 - (0.5f32).to_radians()
+        } else {
+            body.world_angle[HIND_NEAR_THIGH] + (0.5f32).to_radians()
+        };
         body.world_pivot[HAUNCH] = lerp2(haunch_p, ext_haunch_p, rear_ext);
         body.world_angle[HAUNCH] = lerp(
             stand.world_angle[HAUNCH] + (14.0 * bow).to_radians() * s,
@@ -1134,6 +1141,7 @@ mod tests {
                 let mut min_ratio = f32::INFINITY;
                 let mut max_ratio = 0.0f32;
                 let mut max_rgb_diff = 0.0f32;
+                let mut min_top_minus_bot = f32::INFINITY;
                 let mut frame_idx = 0usize;
                 loop {
                     let ms = 2600.0 + frame_idx as f32 * (1000.0 / 30.0);
@@ -1154,12 +1162,17 @@ mod tests {
 
                     let mut sum_rgb = [0.0f64; 3];
                     let mut cnt = 0u64;
+                    let mut sum_top_luma = 0.0f64;
+                    let mut cnt_top = 0u64;
+                    let mut sum_bot_luma = 0.0f64;
+                    let mut cnt_bot = 0u64;
                     for st in 0..=10 {
                         let t = 0.30 + 0.50 * (st as f32 / 10.0);
                         let cx = hip[0] + dx * t;
                         let cy = hip[1] + dy * t;
                         let mut op_lo = f32::INFINITY;
                         let mut op_hi = f32::NEG_INFINITY;
+                        let mut slice_samples = Vec::new();
                         for k in -40i32..=40 {
                             let off = k as f32 * pt_per_px;
                             let wx = cx + up[0] * off;
@@ -1179,15 +1192,31 @@ mod tests {
                                         sum_rgb[ch] += f64::from(rgb[ch]);
                                     }
                                     cnt += 1;
+                                    slice_samples.push((off, luma(rgb)));
                                 }
                             }
                         }
                         min_width = min_width.min((op_hi - op_lo).max(0.0));
+                        if op_hi > op_lo + 1.0 {
+                            let mid = 0.5 * (op_lo + op_hi);
+                            for (off, l) in slice_samples {
+                                if off > mid + 0.25 {
+                                    sum_top_luma += f64::from(l);
+                                    cnt_top += 1;
+                                } else if off < mid - 0.25 {
+                                    sum_bot_luma += f64::from(l);
+                                    cnt_bot += 1;
+                                }
+                            }
+                        }
                     }
                     assert!(
-                        cnt > 50,
+                        cnt > 50 && cnt_top > 10 && cnt_bot > 10,
                         "empty thigh sample at {coat_name} {facing:?} ms={ms:.1}"
                     );
+                    let top_luma = (sum_top_luma / cnt_top as f64) as f32;
+                    let bot_luma = (sum_bot_luma / cnt_bot as f64) as f32;
+                    min_top_minus_bot = min_top_minus_bot.min(top_luma - bot_luma);
                     let ext_mean = [
                         (sum_rgb[0] / cnt as f64) as f32,
                         (sum_rgb[1] / cnt as f64) as f32,
@@ -1204,11 +1233,12 @@ mod tests {
                     max_rgb_diff = max_rgb_diff.max(rgb_diff);
                 }
                 println!(
-                    "stretch thigh {coat_name:6} {facing:?}: rest_luma={rest_luma:.4} min_w={min_width:.2}pt luma_ratio=[{min_ratio:.3},{max_ratio:.3}] max_rgb_diff={max_rgb_diff:.1}/255"
+                    "stretch thigh {coat_name:6} {facing:?}: rest_luma={rest_luma:.4} min_w={min_width:.2}pt luma_ratio=[{min_ratio:.3},{max_ratio:.3}] max_rgb_diff={max_rgb_diff:.1}/255 top-bot={min_top_minus_bot:+.4}"
                 );
                 // Minimum visible width stays well above the ~2 pt sliver floor (>= 4.0 pt),
                 // mean luminance stays within a justified band of the rest haunch (rejecting
-                // the ~0.62x dark underside plank), and mean interior RGB tracks approved art.
+                // the ~0.62x dark underside plank), mean interior RGB tracks approved art, and
+                // top-left scene light keeps the upper half brighter than the lower underside.
                 assert!(
                     min_width >= 4.0,
                     "stretch thigh {coat_name} {facing:?}: thin thigh width {min_width:.2} pt < 4.0 pt"
@@ -1220,6 +1250,11 @@ mod tests {
                 assert!(
                     max_rgb_diff <= max_rgb_diff_limit,
                     "stretch thigh {coat_name} {facing:?}: interior RGB drift {max_rgb_diff:.1}/255 > {max_rgb_diff_limit:.1}/255"
+                );
+                let min_top_bot_limit = if coat_name == "white" { -0.005 } else { 0.015 };
+                assert!(
+                    min_top_minus_bot >= min_top_bot_limit,
+                    "stretch thigh {coat_name} {facing:?}: underside brighter than upper edge (top-bot={min_top_minus_bot:+.4} < {min_top_bot_limit:+.4})"
                 );
             }
         }

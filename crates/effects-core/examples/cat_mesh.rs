@@ -2022,6 +2022,7 @@ fn emit_unified_body_puppet(
                     [vx + delta[0] * frac, vy + delta[1] * frac]
                 })
             };
+            let is_hind_shin = matches!(part, "hind-near-shin" | "hind-far-shin");
             if is_fore_arm {
                 yaw_at_45 = shift(0.5);
                 // Mirror asymmetric Right-authored sit foreleg X offsets onto Left facing
@@ -2046,6 +2047,34 @@ fn emit_unified_body_puppet(
                         (-90.0, shift(1.0)),
                         (-45.0, yaw_at_m45),
                         (0.0, yaw_at_45.clone()),
+                        (45.0, yaw_at_45.clone()),
+                        (90.0, zero_offsets(verts.len())),
+                    ],
+                ));
+            } else if is_hind_shin {
+                // Foreshorten only the lower hind shin (`vy > py`) across `[-45°, +45°]`
+                // (standing `Turn` where IK knee projects straight above the ankle) while leaving
+                // `vy <= py` untouched so `Hug->Land` righting keeps its knee-to-paw overlap intact
+                // and `±90°` (`Stand`/`Walk`) stays unchanged; `sit` is relative to `±45°`.
+                let (sy_45, sy_0) = if part == "hind-far-shin" {
+                    (0.65f32, 0.44f32)
+                } else {
+                    (0.85f32, 0.60f32)
+                };
+                let py = piv_r[1] - orig_r[1];
+                let scale_y_shift = |sy: f32, frac: f32| {
+                    key_offsets(verts, |[vx, vy]| {
+                        let ny = if vy > py { py + (vy - py) * sy } else { vy };
+                        [vx + delta[0] * frac, ny + delta[1] * frac]
+                    })
+                };
+                yaw_at_45 = scale_y_shift(sy_45, 0.25);
+                tracks.push(shape_track(
+                    "yaw",
+                    vec![
+                        (-90.0, shift(1.0)),
+                        (-45.0, scale_y_shift(sy_45, 0.75)),
+                        (0.0, scale_y_shift(sy_0, 0.50)),
                         (45.0, yaw_at_45.clone()),
                         (90.0, zero_offsets(verts.len())),
                     ],
@@ -2079,15 +2108,18 @@ fn emit_unified_body_puppet(
             let [w, _] = box_wh(tile);
             let px = w * 0.5;
             let py = piv_r[1] - orig_r[1];
+            let sit_1 = if matches!(part, "hind-near-shin" | "hind-far-shin") {
+                // Compute relative to yaw=±45° foreshortening so seated shins hit exact `sit_scale`.
+                let base_y: Vec<[f32; 2]> = yaw_at_45.iter().map(|o| [0.0, o[1]]).collect();
+                sit_offsets_from(verts, &base_y, |[vx, vy]| {
+                    [px + (vx - px) * sx, py + (vy - py) * sy]
+                })
+            } else {
+                key_offsets(verts, |[vx, vy]| [px + (vx - px) * sx, py + (vy - py) * sy])
+            };
             tracks.push(shape_track(
                 "sit",
-                vec![
-                    (0.0, zero_offsets(verts.len())),
-                    (
-                        1.0,
-                        key_offsets(verts, |[vx, vy]| [px + (vx - px) * sx, py + (vy - py) * sy]),
-                    ),
-                ],
+                vec![(0.0, zero_offsets(verts.len())), (1.0, sit_1)],
             ));
         }
         push_mesh(
@@ -6247,20 +6279,32 @@ fn append_stretch_shape_keys(art: &Value, left_art: &Value, meshes: &mut [Value]
                 let offs = key_offsets(&verts, |[vx, vy]| {
                     let u = (vx / w).clamp(0.0, 1.0);
                     let v = (vy / h).clamp(0.0, 1.0);
-                    // Smooth C∞ stretch of the lit striped upper 70% across the visible thigh
-                    // and gentle compression of the dark bottom bevel into the knee overlap.
-                    let v_lit = v.powf(0.72);
-                    // Both `cat-haunch` and `cat-left-haunch` share top-left scene lighting
-                    // (bright cream/orange on `u in 0..0.6`, shaded bevel on `u > 0.65`).
-                    // Monotone concave remap keeps the lit striped body dominant across the
-                    // tapered limb without flipping triangle winding.
-                    let u_lit = if is_left { u.powf(0.52) } else { u.powf(0.78) };
-                    let lx = (u_lit - 0.5) * w;
-                    let arch = (std::f32::consts::PI * v_lit).sin().max(0.0).powf(0.85);
-                    let sx = (0.90 - 0.32 * arch - 0.14 * v_lit).max(0.42);
-                    let nx = cx + lx * sx;
-                    let ny = -1.6 + v_lit * 21.8;
-                    [nx, ny]
+                    if is_left {
+                        // On Left facing, `stretch.rs` aligns local `+X` along hip->knee and local
+                        // `-Y` straight UP toward the top-left scene light, so `cat-left-haunch`
+                        // stretches upright along `+X` with its bright top cream highlight (`v ≈ 0`)
+                        // on the upper edge and shaded bevel (`v ≈ 1`) tucked underneath.
+                        let along = u.powf(0.84);
+                        let v_lit = v.powf(0.76);
+                        let cy = h * 0.5;
+                        let ly = (v_lit - 0.5) * h;
+                        let arch = (std::f32::consts::PI * along).sin().max(0.0).powf(0.85);
+                        let sy = (0.90 - 0.30 * arch - 0.14 * along).max(0.44);
+                        let nx = -1.6 + along * 21.8;
+                        let ny = cy + ly * sy;
+                        [nx, ny]
+                    } else {
+                        // Smooth C∞ stretch of the lit striped upper 70% across the visible thigh
+                        // and gentle compression of the dark bottom bevel into the knee overlap.
+                        let v_lit = v.powf(0.72);
+                        let u_lit = u.powf(0.78);
+                        let lx = (u_lit - 0.5) * w;
+                        let arch = (std::f32::consts::PI * v_lit).sin().max(0.0).powf(0.85);
+                        let sx = (0.90 - 0.32 * arch - 0.14 * v_lit).max(0.42);
+                        let nx = cx + lx * sx;
+                        let ny = -1.6 + v_lit * 21.8;
+                        [nx, ny]
+                    }
                 });
                 check_winding(&id, &verts, &tris, &offs);
                 if is_left {
