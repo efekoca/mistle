@@ -4723,6 +4723,13 @@ const HAUNCH_TUCK_FORWARD: f32 = 5.0;
 const HAUNCH_SINK_STEPS: usize = 8;
 const HAUNCH_HIDE_CURL: f32 = 0.90;
 
+const TUCK_ROLL_START: f32 = 0.14;
+const TUCK_ROLL_END: f32 = 0.42;
+const TUCK_UNFOLD_END: f32 = 0.48;
+const TUCK_ROLL_STEPS: usize = 10;
+const TUCK_PHI_START_DEG: f32 = 4.0;
+const TUCK_PHI_SPLIT_DEG: f32 = 78.0;
+
 /// Appends `"curl"` shape-key tracks to the unified body puppet meshes and adds the four
 /// approved lying back layers (`puppet:tuck-back-r/l`, `puppet:sleep-back`, `puppet:sleep-fold`)
 /// plus the two foreground wrapped-tail layers (`puppet:tail-wrap-r/l`) for `Loaf`, `LieDown`,
@@ -5134,7 +5141,7 @@ fn append_lying_curl_shape_keys(
         sit_polys_r.iter().map(|p| mirror_poly_x(p, 0.0)).collect();
 
     // Shared HIPS-relative radial profiles around origin [0, 0] for contour-coincident handoffs:
-    // - Sit <-> Loaf upper-back handoff at curl = 0.34 (`prof_tuck_handoff_r/l`)
+    // - Sit <-> Loaf upper-back roll-out across curl = 0.04..0.52 (`prof_back_at`)
     // - Loaf <-> Sleep back handoff at curl = 1.88 (`prof_sleep_handoff_r/l`)
     let prof_sit_r = union_poly_profile(&sit_polys_r, [0.0, 0.0]);
     let prof_sit_l = union_poly_profile(&sit_polys_l, [0.0, 0.0]);
@@ -5142,6 +5149,117 @@ fn append_lying_curl_shape_keys(
     let prof_tuck_l = radial_profile("cat-left-tuck-back", [10.0, 14.5], &all_pixels);
     let prof_sleep_r = radial_profile("cat-sleep-back", [24.5, 15.33], &all_pixels);
     let prof_sleep_l = radial_profile_x("cat-sleep-back", [24.5, 15.33], true, &all_pixels);
+
+    // Measure exact opaque pixel radial profiles of seated `puppet:hips-r/l` (yaw=±45, sit=1)
+    // so `hips` and the rolling `tuck-back` share the exact same outer back silhouette.
+    let deformed_hips_profile = |mesh_id: &str, yaw_at: f32| -> Vec<f32> {
+        const BINS: usize = 180;
+        let mesh = meshes
+            .iter()
+            .find(|m| m.get("id").and_then(Value::as_str) == Some(mesh_id))
+            .unwrap();
+        let tile = mesh["tile"].as_str().unwrap();
+        let [bx, by, bw, bh] = box_u(tile);
+        let center = [bw as f32 * 0.5, bh as f32 * 0.5];
+        let alpha = sheets.tile_alpha(bx, by, bw, bh);
+        let (tw, th) = (bw * SCALE, bh * SCALE);
+        let verts = mesh_verts(mesh);
+        let n = verts.len();
+        let yaw_off = eval_track(mesh, "yaw", yaw_at, n);
+        let sit_off = eval_track(mesh, "sit", 1.0, n);
+        let pos: Vec<[f32; 2]> = (0..n)
+            .map(|i| {
+                [
+                    verts[i][0] + yaw_off[i][0] + sit_off[i][0] - center[0],
+                    verts[i][1] + yaw_off[i][1] + sit_off[i][1] - center[1],
+                ]
+            })
+            .collect();
+        let tris = &tile_geom[tile].1;
+        let mut prof = vec![0.0f32; BINS];
+        for &[i0, i1, i2] in tris {
+            let (v0, v1, v2) = (verts[i0 as usize], verts[i1 as usize], verts[i2 as usize]);
+            let area = (v1[0] - v0[0]) * (v2[1] - v0[1]) - (v1[1] - v0[1]) * (v2[0] - v0[0]);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let inv = 1.0 / area;
+            let (p0, p1, p2) = (pos[i0 as usize], pos[i1 as usize], pos[i2 as usize]);
+            let px0 = ((v0[0].min(v1[0]).min(v2[0]) * SCALE as f32).floor() as isize)
+                .clamp(0, tw as isize) as usize;
+            let px1 = ((v0[0].max(v1[0]).max(v2[0]) * SCALE as f32).ceil() as isize)
+                .clamp(0, tw as isize) as usize;
+            let py0 = ((v0[1].min(v1[1]).min(v2[1]) * SCALE as f32).floor() as isize)
+                .clamp(0, th as isize) as usize;
+            let py1 = ((v0[1].max(v1[1]).max(v2[1]) * SCALE as f32).ceil() as isize)
+                .clamp(0, th as isize) as usize;
+            for py in py0..py1 {
+                let y = (py as f32 + 0.5) / SCALE as f32;
+                for px in px0..px1 {
+                    if alpha[py * tw + px] < 128 {
+                        continue;
+                    }
+                    let x = (px as f32 + 0.5) / SCALE as f32;
+                    let b0 = ((v1[0] - x) * (v2[1] - y) - (v1[1] - y) * (v2[0] - x)) * inv;
+                    let b1 = ((v2[0] - x) * (v0[1] - y) - (v2[1] - y) * (v0[0] - x)) * inv;
+                    let b2 = 1.0 - b0 - b1;
+                    if b0 < -1e-4 || b1 < -1e-4 || b2 < -1e-4 {
+                        continue;
+                    }
+                    let wx = b0 * p0[0] + b1 * p1[0] + b2 * p2[0];
+                    let wy = b0 * p0[1] + b1 * p1[1] + b2 * p2[1];
+                    let r = wx.hypot(wy);
+                    let ang = wy.atan2(wx) + std::f32::consts::PI;
+                    let bin = ((ang / std::f32::consts::TAU) * BINS as f32).floor() as usize % BINS;
+                    if r > prof[bin] {
+                        prof[bin] = r;
+                    }
+                }
+            }
+        }
+        let raw = prof.clone();
+        for i in 0..BINS {
+            if raw[i] > 0.0 {
+                continue;
+            }
+            let mut prev = (i + BINS - 1) % BINS;
+            while raw[prev] == 0.0 && prev != i {
+                prev = (prev + BINS - 1) % BINS;
+            }
+            let mut next = (i + 1) % BINS;
+            while raw[next] == 0.0 && next != i {
+                next = (next + 1) % BINS;
+            }
+            prof[i] = 0.5 * (raw[prev] + raw[next]);
+        }
+        let filled = prof.clone();
+        for i in 0..BINS {
+            prof[i] = 0.2 * filled[(i + BINS - 1) % BINS]
+                + 0.6 * filled[i]
+                + 0.2 * filled[(i + 1) % BINS];
+        }
+        prof
+    };
+    let prof_hips_sit_r = deformed_hips_profile("puppet:hips-r", 45.0);
+    let prof_hips_sit_l = deformed_hips_profile("puppet:hips-l", -45.0);
+    let merge_upper_sit = |hips_p: &[f32], sit_p: &[f32]| -> Vec<f32> {
+        let bins = hips_p.len();
+        (0..bins)
+            .map(|i| {
+                let theta =
+                    -std::f32::consts::PI + (i as f32 + 0.5) * std::f32::consts::TAU / bins as f32;
+                // Upper hemisphere (-pi..0) uses exact seated hips silhouette; lower blends to union.
+                let lower = (theta.sin() / 0.25).clamp(0.0, 1.0);
+                hips_p[i] * (1.0 - lower) + sit_p[i] * lower
+            })
+            .collect()
+    };
+    let prof_back0_r = merge_upper_sit(&prof_hips_sit_r, &prof_sit_r);
+    let prof_back0_l = merge_upper_sit(&prof_hips_sit_l, &prof_sit_l);
+    let back_blend = |c: f32| -> f32 {
+        let x = c.clamp(0.0, 1.0);
+        0.90 * x + 0.10 * x * x * (3.0 - 2.0 * x)
+    };
 
     let prof_tuck_handoff_r = blend_profile(&prof_sit_r, &prof_tuck_r, 0.32);
     let prof_tuck_handoff_l = blend_profile(&prof_sit_l, &prof_tuck_l, 0.32);
@@ -5219,14 +5337,46 @@ fn append_lying_curl_shape_keys(
                 let handoff_delta = delta_from_base(&verts, &yaw_off, &sit_off, &handoff_pos);
                 match part {
                     "hips" => {
-                        // Hands over to `puppet:tuck-back-r/l` at curl = 0.34 on exact shared contour.
+                        // Track the exact shared upper-back contour through the tuck-back roll-out
+                        // (`0.0..TUCK_UNFOLD_END`) so no silhouette step ever occurs when tuck-back
+                        // covers hips and hands over cleanly at `TUCK_UNFOLD_END`.
+                        let (hips_src, back0, tuck_p) = if is_right {
+                            (&prof_hips_sit_r, &prof_back0_r, &prof_tuck_r)
+                        } else {
+                            (&prof_hips_sit_l, &prof_back0_l, &prof_tuck_l)
+                        };
+                        let hips_at = |c: f32| -> Vec<[f32; 2]> {
+                            let dst = blend_profile(back0, tuck_p, back_blend(c));
+                            let pos: Vec<[f32; 2]> = (0..n)
+                                .map(|i| {
+                                    let lx = verts[i][0] + yaw_off[i][0] + sit_off[i][0];
+                                    let ly = verts[i][1] + yaw_off[i][1] + sit_off[i][1];
+                                    let rx = lx - pivot_local[0];
+                                    let ry = ly - pivot_local[1];
+                                    if rx.hypot(ry) < 1e-4 {
+                                        return [lx, ly];
+                                    }
+                                    let theta = ry.atan2(rx);
+                                    let r_s = sample_radial(hips_src, theta).max(1.0);
+                                    let r_d = sample_radial(&dst, theta).max(1.0);
+                                    let scale = (r_d / r_s).clamp(0.75, 1.35);
+                                    [lx + rx * (scale - 1.0), ly + ry * (scale - 1.0)]
+                                })
+                                .collect();
+                            delta_from_base(&verts, &yaw_off, &sit_off, &pos)
+                        };
+                        let d_18 = hips_at(0.18);
+                        let d_34 = hips_at(0.34);
+                        let d_end = hips_at(TUCK_UNFOLD_END);
                         attach_curl(
                             mesh,
                             vec![
                                 (0.0, zero_offsets(n)),
-                                (0.34, handoff_delta.clone()),
-                                (1.0, handoff_delta.clone()),
-                                (2.15, handoff_delta),
+                                (0.18, d_18),
+                                (0.34, d_34),
+                                (TUCK_UNFOLD_END, d_end.clone()),
+                                (1.0, d_end.clone()),
+                                (2.15, d_end),
                             ],
                         );
                     }
@@ -5519,38 +5669,128 @@ fn append_lying_curl_shape_keys(
         (-5.0, -5.0),
     ];
 
+    // Rolls `tuck-back` out smoothly from behind the head/collar along the shared upper-back
+    // contour over `roll_u = 0..1` (`curl = TUCK_ROLL_START..TUCK_ROLL_END`), then unfolds the
+    // occluded lower rump & belly behind the opaque `haunch` and `bib` over `unfold_u = 0..1`.
+    let roll_tuck_back = |verts: &[[f32; 2]],
+                          seam: [f32; 2],
+                          s: f32,
+                          prof_tuck: &[f32],
+                          prof_dst: &[f32],
+                          roll_u: f32,
+                          unfold_u: f32|
+     -> Vec<[f32; 2]> {
+        let shift = (TUCK_PHI_SPLIT_DEG - TUCK_PHI_START_DEG) * (1.0 - roll_u);
+        let phi_lead = TUCK_PHI_SPLIT_DEG - shift;
+        let theta_of = |phi_deg: f32| -> f32 {
+            let pr = phi_deg.to_radians();
+            (-pr.cos()).atan2(-s * pr.sin())
+        };
+        let compress_front = |phi_raw: f32| -> (f32, f32) {
+            if phi_raw >= 0.0 {
+                (phi_raw, 1.0)
+            } else {
+                let phi_c = -22.0 * (1.0 - (phi_raw / 22.0).exp());
+                let hide = (-phi_raw / 35.0).clamp(0.0, 1.0);
+                (phi_c, 1.0 - 0.35 * hide)
+            }
+        };
+        let pt_at = |phi_deg: f32, r_val: f32| -> [f32; 2] {
+            let pr = phi_deg.to_radians();
+            [seam[0] - s * r_val * pr.sin(), seam[1] - r_val * pr.cos()]
+        };
+        key_offsets(verts, |[vx, vy]| {
+            let dx = vx - seam[0];
+            let dy = vy - seam[1];
+            let r = dx.hypot(dy);
+            if r < 1e-4 {
+                return seam;
+            }
+            let theta = dy.atan2(dx);
+            let r_norm = r / sample_radial(prof_tuck, theta).max(0.5);
+            let r_full = r_norm * sample_radial(prof_dst, theta).max(0.5);
+            let full = [
+                seam[0] + r_full * theta.cos(),
+                seam[1] + r_full * theta.sin(),
+            ];
+            if roll_u >= 1.0 && unfold_u >= 1.0 {
+                return full;
+            }
+            let fx = dx * s;
+            let phi = (-fx).atan2(-dy).to_degrees();
+            let rolled = if (-30.0..=TUCK_PHI_SPLIT_DEG).contains(&phi) {
+                let (phi_new, r_scale) = compress_front(phi - shift);
+                let r_cap = sample_radial(prof_dst, theta_of(phi_new)).max(0.5);
+                pt_at(phi_new, r_norm * r_cap * r_scale)
+            } else if phi > TUCK_PHI_SPLIT_DEG {
+                let w = (1.0 - (phi - TUCK_PHI_SPLIT_DEG) / 64.0).clamp(0.0, 1.0);
+                let r_cap = sample_radial(prof_dst, theta_of(phi_lead)).max(0.5);
+                pt_at(phi_lead, r_norm * r_cap * w)
+            } else {
+                let (phi_edge, r_scale) = compress_front(-30.0 - shift);
+                let w = (1.0 - (-30.0 - phi) / 80.0).clamp(0.0, 1.0);
+                let r_cap = sample_radial(prof_dst, theta_of(phi_edge)).max(0.5);
+                pt_at(phi_edge, r_norm * r_cap * r_scale * w)
+            };
+            if unfold_u <= 0.0 {
+                rolled
+            } else {
+                [
+                    rolled[0] + (full[0] - rolled[0]) * unfold_u,
+                    rolled[1] + (full[1] - rolled[1]) * unfold_u,
+                ]
+            }
+        })
+    };
+
     // `puppet:tuck-back-r` (`cat-tuck-back`, 42x30):
-    // - curl = 0.00: collapsed at rest (skipped by `emit_layer` for curl < 0.28)
-    // - curl = 0.28: exact `prof_tuck_handoff_r` matching seated rump (C0/C1 handoff)
+    // - curl = 0.00..0.04: hidden behind head/collar (skipped by `emit_layer` for curl <= 0.04)
+    // - curl = 0.04..0.46: rolls smoothly out from behind head along exact shared hips contour
+    // - curl = 0.46..0.52: unfolds occluded rump/belly behind opaque haunch/bib; hips exits at 0.52
     // - curl = 1.00: exact rest `cat-tuck-back` (zero offsets -> back_rgb = 0.0)
-    // - curl = 1.78: exact `prof_sleep_handoff_r` + aligned stripes matching `puppet:sleep-back`
-    // - curl = 2.00: `prof_sleep_r` (not drawn; provides matching C1 slope across 1.78)
+    // - curl = 1.88: exact `prof_sleep_handoff_r` + aligned stripes matching `puppet:sleep-back`
+    // - curl = 2.00: `prof_sleep_r` (not drawn; provides matching C1 slope across 1.88)
     {
         let tile = "cat-tuck-back";
         let (verts, tris, _) = &tile_geom[tile];
         let n = verts.len();
         let zero = zero_offsets(n);
         let seam = [20.0f32, 14.5f32];
-        let collapsed = front_unfold(verts, seam, 0.0, 0.50, [0.0, 0.0]);
-        let at_sit = radial_warp_back(verts, 42.0, seam, false, &prof_tuck_r, &prof_sit_r, None);
-        let at_34 = radial_warp_back(
+        let prof_at = |c: f32| blend_profile(&prof_back0_r, &prof_tuck_r, back_blend(c));
+        let at_start = roll_tuck_back(
+            verts,
+            seam,
+            1.0,
+            &prof_tuck_r,
+            &prof_at(TUCK_ROLL_START),
+            0.0,
+            0.0,
+        );
+        let mut curl_keys = vec![(0.0, at_start.clone()), (TUCK_ROLL_START, at_start)];
+        for i in 1..=TUCK_ROLL_STEPS {
+            let t = i as f32 / TUCK_ROLL_STEPS as f32;
+            let u = 0.4 * t + 0.6 * t * t * (3.0 - 2.0 * t);
+            let c = TUCK_ROLL_START + (TUCK_ROLL_END - TUCK_ROLL_START) * t;
+            curl_keys.push((
+                c,
+                roll_tuck_back(verts, seam, 1.0, &prof_tuck_r, &prof_at(c), u, 0.0),
+            ));
+        }
+        let c_mid = 0.5 * (TUCK_ROLL_END + TUCK_UNFOLD_END);
+        curl_keys.push((
+            c_mid,
+            roll_tuck_back(verts, seam, 1.0, &prof_tuck_r, &prof_at(c_mid), 1.0, 0.5),
+        ));
+        let at_unfold = radial_warp_back(
             verts,
             42.0,
             seam,
             false,
             &prof_tuck_r,
-            &prof_tuck_handoff_r,
+            &prof_at(TUCK_UNFOLD_END),
             None,
         );
-        let at_67 = radial_warp_back(
-            verts,
-            42.0,
-            seam,
-            false,
-            &prof_tuck_r,
-            &blend_profile(&prof_tuck_handoff_r, &prof_tuck_r, 0.50),
-            None,
-        );
+        let at_76 = radial_warp_back(verts, 42.0, seam, false, &prof_tuck_r, &prof_at(0.76), None);
         let at_108 = key_offsets(verts, |[vx, vy]| {
             let top_w = (1.0 - vy / 28.0).clamp(0.0, 1.0).powf(1.5);
             [vx, vy - 0.35 * top_w]
@@ -5583,25 +5823,23 @@ fn append_lying_curl_shape_keys(
             Some(&TUCK_R_TO_MID_STR),
         );
         for (tag, k) in [
-            ("0.34", &at_34),
-            ("0.67", &at_67),
+            ("0.52", &at_unfold),
+            ("0.76", &at_76),
             ("1.44", &at_144),
             ("1.88", &at_188),
         ] {
             assert_positive_winding(&format!("puppet:tuck-back-r@{tag}"), verts, tris, &zero, k);
         }
-        let curl_keys = vec![
-            (0.0, collapsed),
-            (0.10, at_sit),
-            (0.34, at_34),
-            (0.67, at_67),
+        curl_keys.extend([
+            (TUCK_UNFOLD_END, at_unfold),
+            (0.76, at_76),
             (1.0, zero_offsets(n)),
             (1.08, at_108),
             (1.44, at_144),
             (1.88, at_188),
             (2.0, at_200.clone()),
             (2.15, at_200),
-        ];
+        ]);
         push_hips_layer_tris(meshes, "puppet:tuck-back-r", tile, verts, tris, curl_keys);
     }
 
@@ -5612,26 +5850,41 @@ fn append_lying_curl_shape_keys(
         let n = verts.len();
         let zero = zero_offsets(n);
         let seam = [10.0f32, 14.5f32];
-        let collapsed = front_unfold(verts, seam, 0.0, 0.50, [0.0, 0.0]);
-        let at_sit = radial_warp_back(verts, 31.0, seam, false, &prof_tuck_l, &prof_sit_l, None);
-        let at_34 = radial_warp_back(
+        let prof_at = |c: f32| blend_profile(&prof_back0_l, &prof_tuck_l, back_blend(c));
+        let at_start = roll_tuck_back(
+            verts,
+            seam,
+            -1.0,
+            &prof_tuck_l,
+            &prof_at(TUCK_ROLL_START),
+            0.0,
+            0.0,
+        );
+        let mut curl_keys = vec![(0.0, at_start.clone()), (TUCK_ROLL_START, at_start)];
+        for i in 1..=TUCK_ROLL_STEPS {
+            let t = i as f32 / TUCK_ROLL_STEPS as f32;
+            let u = 0.4 * t + 0.6 * t * t * (3.0 - 2.0 * t);
+            let c = TUCK_ROLL_START + (TUCK_ROLL_END - TUCK_ROLL_START) * t;
+            curl_keys.push((
+                c,
+                roll_tuck_back(verts, seam, -1.0, &prof_tuck_l, &prof_at(c), u, 0.0),
+            ));
+        }
+        let c_mid = 0.5 * (TUCK_ROLL_END + TUCK_UNFOLD_END);
+        curl_keys.push((
+            c_mid,
+            roll_tuck_back(verts, seam, -1.0, &prof_tuck_l, &prof_at(c_mid), 1.0, 0.5),
+        ));
+        let at_unfold = radial_warp_back(
             verts,
             31.0,
             seam,
             false,
             &prof_tuck_l,
-            &prof_tuck_handoff_l,
+            &prof_at(TUCK_UNFOLD_END),
             None,
         );
-        let at_67 = radial_warp_back(
-            verts,
-            31.0,
-            seam,
-            false,
-            &prof_tuck_l,
-            &blend_profile(&prof_tuck_handoff_l, &prof_tuck_l, 0.50),
-            None,
-        );
+        let at_76 = radial_warp_back(verts, 31.0, seam, false, &prof_tuck_l, &prof_at(0.76), None);
         let at_108 = key_offsets(verts, |[vx, vy]| {
             let top_w = (1.0 - vy / 28.0).clamp(0.0, 1.0).powf(1.5);
             [vx, vy - 0.35 * top_w]
@@ -5664,25 +5917,23 @@ fn append_lying_curl_shape_keys(
             Some(&TUCK_L_TO_MID_STR),
         );
         for (tag, k) in [
-            ("0.34", &at_34),
-            ("0.67", &at_67),
+            ("0.52", &at_unfold),
+            ("0.76", &at_76),
             ("1.44", &at_144),
             ("1.88", &at_188),
         ] {
             assert_positive_winding(&format!("puppet:tuck-back-l@{tag}"), verts, tris, &zero, k);
         }
-        let curl_keys = vec![
-            (0.0, collapsed),
-            (0.10, at_sit),
-            (0.34, at_34),
-            (0.67, at_67),
+        curl_keys.extend([
+            (TUCK_UNFOLD_END, at_unfold),
+            (0.76, at_76),
             (1.0, zero_offsets(n)),
             (1.08, at_108),
             (1.44, at_144),
             (1.88, at_188),
             (2.0, at_200.clone()),
             (2.15, at_200),
-        ];
+        ]);
         push_hips_layer_tris(meshes, "puppet:tuck-back-l", tile, verts, tris, curl_keys);
     }
 

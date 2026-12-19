@@ -121,7 +121,9 @@ enum RestSide {
     TailWrapL,
 }
 
-const CURL_TUCK_HANDOFF: f32 = 0.34;
+const CURL_TUCK_START: f32 = 0.14;
+const CURL_TUCK_END: f32 = 0.48;
+const CURL_CHEST_COLLAPSE_END: f32 = 0.34;
 const CURL_TAIL_HANDOFF: f32 = 1.38;
 const CURL_SLEEP_HANDOFF: f32 = 1.88;
 const CURL_SLEEP_FOLD_START: f32 = 1.60;
@@ -1304,7 +1306,7 @@ impl PuppetBody {
                 }
                 let curl = match layer.side {
                     RestSide::TuckBackR => {
-                        if curl_eff < CURL_TUCK_HANDOFF
+                        if curl_eff <= CURL_TUCK_START
                             || curl_eff >= CURL_SLEEP_HANDOFF
                             || yaw <= -12.0
                         {
@@ -1313,7 +1315,7 @@ impl PuppetBody {
                         curl_eff
                     }
                     RestSide::TuckBackL => {
-                        if curl_eff < CURL_TUCK_HANDOFF
+                        if curl_eff <= CURL_TUCK_START
                             || curl_eff >= CURL_SLEEP_HANDOFF
                             || yaw >= 12.0
                         {
@@ -1396,7 +1398,7 @@ impl PuppetBody {
                 // Early-return standing/seated parts once their lying counterparts have taken over.
                 if curl_eff > 0.0 {
                     let skip = match (layer.side, layer.joint) {
-                        (RestSide::Right | RestSide::Left, HIPS) => curl_eff >= CURL_TUCK_HANDOFF,
+                        (RestSide::Right | RestSide::Left, HIPS) => curl_eff >= CURL_TUCK_END,
                         (RestSide::Right | RestSide::Left, HAUNCH) => curl_eff >= CURL_HAUNCH_END,
                         (RestSide::Right | RestSide::Left, HIND_NEAR_THIGH) => {
                             limb_curl >= CURL_HIND_THIGH_END
@@ -1721,7 +1723,7 @@ impl PuppetBody {
             if curl > 0.0 {
                 let keep = match (layer.side, layer.joint) {
                     (RestSide::Right | RestSide::Left, CHEST) => {
-                        1.0 - smoothstep(ramp(curl, 0.04, CURL_TUCK_HANDOFF))
+                        1.0 - smoothstep(ramp(curl, 0.04, CURL_CHEST_COLLAPSE_END))
                     }
                     (_, NECK | COLLAR | BELL) if curl > 1.12 => {
                         1.0 - smoothstep(ramp(curl, 1.15, 1.72))
