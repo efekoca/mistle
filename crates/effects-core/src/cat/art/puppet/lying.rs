@@ -47,7 +47,7 @@ pub(super) fn canonical_loaf_body(facing: Facing) -> PuppetBody {
     } else {
         [-10.43, -12.01]
     };
-    wp[SNOW_BACK] = [-14.25 * s, -29.0];
+    wp[SNOW_BACK] = [-12.0 * s, -23.8];
 
     wp[HIND_FAR_HIP] = [-8.0 * s, -12.0];
     wp[HIND_NEAR_HIP] = [-10.0 * s, -11.0];
@@ -119,7 +119,7 @@ pub(super) fn canonical_sleep_body(facing: Facing) -> PuppetBody {
     wp[BELL] = [9.0 * s, -10.5];
     wp[HEAD] = [8.049_164 * s, -9.601_587];
     wa[HEAD] = 9.0f32.to_radians() * s;
-    wp[SNOW_BACK] = [-15.25 * s, -29.33];
+    wp[SNOW_BACK] = [-13.5 * s, -25.2];
 
     wp[HIND_FAR_HIP] = [-8.0 * s, -12.0];
     wp[HIND_NEAR_HIP] = [-10.0 * s, -11.0];
@@ -717,7 +717,7 @@ pub(in crate::cat::art) fn solve_lie_down(
 
     let roll = (std::f32::consts::PI * ramp(s, 0.08, 0.78)).sin();
     let mut hc = lerp2(loaf.world_pivot[HIPS], sleep.world_pivot[HIPS], hips_u);
-    hc[1] -= if frame.reduced { 0.3 } else { 0.6 } * roll;
+    hc[1] -= if frame.reduced { 0.15 } else { 0.25 } * roll;
     body.world_pivot[HIPS] = hc;
     body.world_angle[HIPS] = -0.8f32.to_radians() * dir * roll;
 

@@ -3073,6 +3073,20 @@ fn append_play_shape_keys(
             dst_align_deg: f32,
             ground_flush: bool,
         },
+        /// Direct undistorted affine placement of a mesh tile in world space (center or pivot,
+        /// scale, rotation, and optional floor-clearance Y ceiling).
+        RigidPlace {
+            world_pos: [f32; 2],
+            angle_deg: f32,
+            scale: [f32; 2],
+            use_pivot: bool,
+            max_y: Option<f32>,
+        },
+        /// Reuses the mesh's existing `"sit"` shape-key offsets at `1.0` (with optional rest-space
+        /// vertical shift) so seated strikes preserve smooth Bezier ribbon contours.
+        CopySit {
+            dy_rest: f32,
+        },
         Fit {
             targets: &'a [&'a str],
             x_clip: Option<(f32, f32)>,
@@ -3238,6 +3252,58 @@ fn append_play_shape_keys(
                             desired_local[1] - base_at_yaw[vi][1],
                         ])
                     })
+                    .collect()
+            }
+            WarpSpec::RigidPlace {
+                world_pos,
+                angle_deg,
+                scale,
+                use_pivot,
+                max_y,
+            } => {
+                let (scx, scy) = if use_pivot {
+                    let rp = rest_pivot_of(side_data, part);
+                    (rp[0] - src_orig[0], rp[1] - src_orig[1])
+                } else {
+                    let src_pts = collect_tile_pts(tile, 0.0);
+                    let (mut x0, mut x1) = (f32::INFINITY, f32::NEG_INFINITY);
+                    let (mut y0, mut y1) = (f32::INFINITY, f32::NEG_INFINITY);
+                    for &[x, y] in &src_pts {
+                        x0 = x0.min(x);
+                        x1 = x1.max(x);
+                        y0 = y0.min(y);
+                        y1 = y1.max(y);
+                    }
+                    (0.5 * (x0 + x1), 0.5 * (y0 + y1))
+                };
+                let (sin_a, cos_a) = angle_deg.to_radians().sin_cos();
+                verts
+                    .iter()
+                    .enumerate()
+                    .map(|(vi, &v)| {
+                        let lx = (v[0] - scx) * scale[0];
+                        let ly = (v[1] - scy) * scale[1];
+                        let mut world = [
+                            world_pos[0] + cos_a * lx - sin_a * ly,
+                            world_pos[1] + sin_a * lx + cos_a * ly,
+                        ];
+                        if let Some(y_cap) = max_y {
+                            world[1] = world[1].min(y_cap);
+                        }
+                        let rest = inv_skin_point(world, &weights[vi], tfs);
+                        let desired_local = [rest[0] - src_orig[0], rest[1] - src_orig[1]];
+                        round2_pt([
+                            desired_local[0] - base_at_yaw[vi][0],
+                            desired_local[1] - base_at_yaw[vi][1],
+                        ])
+                    })
+                    .collect()
+            }
+            WarpSpec::CopySit { dy_rest } => {
+                let sit_offs = eval_shape_track(mesh, "sit", 1.0, verts.len());
+                sit_offs
+                    .into_iter()
+                    .map(|o| round2_pt([o[0], o[1] + dy_rest]))
                     .collect()
             }
             WarpSpec::Fit {
@@ -3501,27 +3567,33 @@ fn append_play_shape_keys(
                 u_curve: 0.52,
                 v_curve: 0.35,
             }),
-            "puppet:hind-near-thigh-r" | "puppet:hind-near-thigh-l" => {
-                Some(WarpSpec::Collapse([-17.0 * s, -14.0]))
-            }
-            "puppet:hind-near-shin" if s < 0.0 => Some(WarpSpec::FitStyled {
+            "puppet:hind-near-thigh-r" => Some(WarpSpec::Fit {
+                targets: &["hind-near-shin"],
+                x_clip: Some(clip_x(-24.2, -11.5)),
+                y_clip: Some((-13.0, -2.35)),
+                src_align_deg: 0.0,
+                dst_align_deg: 0.0,
+                inset: -0.15,
+            }),
+            "puppet:hind-near-thigh-l" => Some(WarpSpec::FitStyled {
                 targets: &["hind-near-shin"],
                 mirror_right: true,
-                x_clip: None,
-                y_clip: Some((-40.0, -1.10)),
+                x_clip: Some(clip_x(-24.2, -11.5)),
+                y_clip: Some((-13.0, -2.35)),
                 src_align_deg: 0.0,
-                dst_align_deg: 65.0,
-                inset: 0.0,
+                dst_align_deg: 0.0,
+                inset: -0.15,
                 u_curve: 0.0,
                 v_curve: 0.0,
             }),
-            "puppet:hind-near-shin" => Some(WarpSpec::Fit {
-                targets: &["hind-near-shin"],
-                x_clip: None,
-                y_clip: Some((-40.0, -1.10)),
-                src_align_deg: 0.0,
-                dst_align_deg: -65.0 * s,
-                inset: 0.0,
+            // Sleek, undistorted narrow white shin/ankle connecting the folded hock into the flat
+            // planted hind paw (replaces the wide -65 deg scanline stretch over cat-coil-shin).
+            "puppet:hind-near-shin" => Some(WarpSpec::RigidPlace {
+                world_pos: [-15.5 * s, -3.7],
+                angle_deg: -65.0 * s,
+                scale: [0.62, 0.80],
+                use_pivot: false,
+                max_y: Some(-1.25),
             }),
             "puppet:hind-near-paw" => Some(WarpSpec::RigidFit {
                 target: "hind-near-paw",
@@ -3625,13 +3697,14 @@ fn append_play_shape_keys(
                 dst_align_deg: -45.0 * s,
                 inset: -0.20,
             }),
-            "puppet:tail-1-r" => Some(WarpSpec::Fit {
-                targets: &["tail-1"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 45.0,
-                dst_align_deg: 45.0,
-                inset: -0.25,
+            // Mirror Left's clean rigid cat-left-tail-1 placement so the crouched tail emerges
+            // cleanly from the rump with zero drooping cat-low-base belly bulge behind the haunch.
+            "puppet:tail-1-r" => Some(WarpSpec::RigidPlace {
+                world_pos: [-21.0, -17.0],
+                angle_deg: -19.0,
+                scale: [1.0, 1.0],
+                use_pivot: true,
+                max_y: None,
             }),
             // Left coil already uses cat-left-tail-1/2/3 rotated +19/+24/+4 deg; map rigidly so
             // segments keep full thickness with zero dark root seam or mid-tail shear.
@@ -3707,16 +3780,33 @@ fn append_play_shape_keys(
                 u_curve: 0.52,
                 v_curve: 0.35,
             }),
-            "puppet:hind-near-thigh-r" | "puppet:hind-near-thigh-l" => {
-                Some(WarpSpec::Collapse([-15.0 * s, -12.0]))
-            }
-            "puppet:hind-near-shin" => Some(WarpSpec::Fit {
+            "puppet:hind-near-thigh-r" => Some(WarpSpec::Fit {
                 targets: &["hind-near-shin"],
                 x_clip: None,
-                y_clip: None,
+                y_clip: Some((-40.0, -1.0)),
                 src_align_deg: 0.0,
-                dst_align_deg: -75.0 * s,
-                inset: 0.0,
+                dst_align_deg: 0.0,
+                inset: -0.15,
+            }),
+            "puppet:hind-near-thigh-l" => Some(WarpSpec::FitStyled {
+                targets: &["hind-near-shin"],
+                mirror_right: true,
+                x_clip: None,
+                y_clip: Some((-40.0, -1.0)),
+                src_align_deg: 0.0,
+                dst_align_deg: 0.0,
+                inset: -0.15,
+                u_curve: 0.0,
+                v_curve: 0.0,
+            }),
+            // Keep seated strike shin compactly tucked behind the planted hind paw (matching Sit)
+            // instead of smearing the white shin sideways under the haunch.
+            "puppet:hind-near-shin" => Some(WarpSpec::RigidPlace {
+                world_pos: [-13.2 * s, -4.0],
+                angle_deg: 0.0,
+                scale: [0.22, 0.22],
+                use_pivot: false,
+                max_y: Some(-1.5),
             }),
             "puppet:hind-far-thigh-r"
             | "puppet:hind-far-thigh-l"
@@ -3779,30 +3869,10 @@ fn append_play_shape_keys(
                 dst_align_deg: 90.0 * s,
                 inset: 0.0,
             }),
-            "puppet:tail-1-r" | "puppet:tail-1-l" => Some(WarpSpec::Fit {
-                targets: &["tail-1"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 90.0 * s,
-                dst_align_deg: (90.0 + 21.0) * s,
-                inset: 0.0,
-            }),
-            "puppet:tail-2-r" | "puppet:tail-2-l" => Some(WarpSpec::Fit {
-                targets: &["tail-2"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 21.0 * s,
-                inset: 0.0,
-            }),
-            "puppet:tail-3-r" | "puppet:tail-3-l" => Some(WarpSpec::Fit {
-                targets: &["tail-3"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
-                dst_align_deg: 21.0 * s,
-                inset: 0.0,
-            }),
+            // Reuse the silky seated Bezier-ribbon tail shape rotated cleanly by +21 deg * s.
+            "puppet:tail-1-r" | "puppet:tail-1-l" => Some(WarpSpec::CopySit { dy_rest: 1.0 }),
+            "puppet:tail-2-r" | "puppet:tail-2-l" => Some(WarpSpec::CopySit { dy_rest: 0.0 }),
+            "puppet:tail-3-r" | "puppet:tail-3-l" => Some(WarpSpec::CopySit { dy_rest: 0.0 }),
             _ => None,
         }
     };
@@ -5498,12 +5568,12 @@ fn append_lying_curl_shape_keys(
 
     let prof_hips_sit_r = deformed_hips_profile("puppet:hips-r", 45.0);
     let prof_hips_sit_l = deformed_hips_profile("puppet:hips-l", -45.0);
-    let prof_tuck_r = radial_profile("cat-tuck-back", [20.0, 14.5]);
+    let prof_tuck_r_raw = radial_profile("cat-tuck-back", [20.0, 14.5]);
     let prof_tuck_l_raw = radial_profile("cat-left-tuck-back", [10.0, 14.5]);
     let prof_tuck_r_mir = radial_profile_x("cat-tuck-back", [22.0, 14.5], true);
     // Keep exact approved `cat-left-tuck-back` silhouette on the exposed Left Loaf back (`dx >= -3`),
     // while keeping the `bib`/head-occluded front (`dx < -3`) tucked cleanly inside Left `bib` (<= 13 pt).
-    let prof_tuck_l: Vec<f32> = (0..prof_tuck_l_raw.len())
+    let prof_tuck_l_base: Vec<f32> = (0..prof_tuck_l_raw.len())
         .map(|i| {
             let theta = -std::f32::consts::PI
                 + (i as f32 + 0.5) * std::f32::consts::TAU / prof_tuck_l_raw.len() as f32;
@@ -5512,8 +5582,86 @@ fn append_lying_curl_shape_keys(
             prof_tuck_l_raw[i] * (1.0 - front_w) + prof_tuck_l_raw[i].max(safe_front) * front_w
         })
         .collect();
-    let prof_sleep_r = radial_profile("cat-sleep-back", [24.5, 15.33]);
-    let prof_sleep_l = radial_profile_x("cat-sleep-back", [24.5, 15.33], true);
+    let prof_sleep_r_raw = radial_profile("cat-sleep-back", [24.5, 15.33]);
+    let prof_sleep_l_raw = radial_profile_x("cat-sleep-back", [24.5, 15.33], true);
+
+    // Sculpt a lower, sleeker, non-hunched resting dome for Loaf & Sleep while keeping the
+    // snow-line belly contact (`y >= 3.0`) and front bib/head overlap (`x * s >= 0.0`) intact.
+    // `rear_crest_drop` gently softens the upper-rear Loaf crest so the back slopes smoothly
+    // down from behind the ears/shoulders into a compact relaxed loaf.
+    let sculpt_lying_dome = |prof: &[f32],
+                             s_sign: f32,
+                             top_drop: f32,
+                             rear_crest_drop: f32,
+                             rear_trim: f32,
+                             rear_ref: f32|
+     -> Vec<f32> {
+        let bins = prof.len();
+        let poly: Vec<[f32; 2]> = (0..bins)
+            .map(|i| {
+                let theta = -std::f32::consts::PI
+                    + (i as f32 + 0.5) * (std::f32::consts::TAU / bins as f32);
+                let mut x = prof[i] * theta.cos();
+                let mut y = prof[i] * theta.sin();
+                let rear_d = -x * s_sign;
+                if y < 3.0 {
+                    let u_top = ((3.0 - y) / 17.5).clamp(0.0, 1.0);
+                    y += top_drop * u_top.powf(1.25);
+                    if rear_crest_drop > 0.0 && rear_d > 0.0 {
+                        let u_rc = (rear_d / rear_ref).clamp(0.0, 1.0);
+                        y += rear_crest_drop * u_top.powf(1.15) * u_rc.powf(0.90);
+                    }
+                }
+                if rear_d > 0.0 {
+                    let u_rear = (rear_d / rear_ref).clamp(0.0, 1.0);
+                    x += s_sign * rear_trim * u_rear.powf(1.15);
+                }
+                [x, y]
+            })
+            .collect();
+        let mut out = vec![1.0f32; bins];
+        for (bi, slot) in out.iter_mut().enumerate() {
+            let theta =
+                -std::f32::consts::PI + (bi as f32 + 0.5) * (std::f32::consts::TAU / bins as f32);
+            let (dy, dx) = theta.sin_cos();
+            let mut best = 0.0f32;
+            for i in 0..bins {
+                let a = poly[i];
+                let b = poly[(i + 1) % bins];
+                let ex = b[0] - a[0];
+                let ey = b[1] - a[1];
+                let denom = dx * ey - dy * ex;
+                if denom.abs() < 1e-8 {
+                    continue;
+                }
+                let t = (a[0] * ey - a[1] * ex) / denom;
+                let u = (a[0] * dy - a[1] * dx) / denom;
+                if t > 0.0 && (-1e-4..=1.0001).contains(&u) && t > best {
+                    best = t;
+                }
+            }
+            if best > 0.0 {
+                *slot = best;
+            }
+        }
+        for _ in 0..6 {
+            let filled = out.clone();
+            for i in 0..bins {
+                out[i] = 0.25 * filled[(i + bins - 1) % bins]
+                    + 0.50 * filled[i]
+                    + 0.25 * filled[(i + 1) % bins];
+            }
+        }
+        out
+    };
+
+    // Loaf settles smoothly downward (~4.2 pt lower dorsal crest + ~1.3 pt softer rear-top slope,
+    // ~2.1 pt trimmer rump) so it reads as a sleek, compact, cozy loaf rather than an inflated
+    // hunchback; Sleep follows proportionally (~4.4 pt lower dorsal crest, ~2.3 pt trimmer rump).
+    let prof_tuck_r = sculpt_lying_dome(&prof_tuck_r_raw, 1.0, 4.2, 1.3, 2.1, 20.0);
+    let prof_tuck_l = sculpt_lying_dome(&prof_tuck_l_base, -1.0, 4.2, 1.3, 2.1, 20.0);
+    let prof_sleep_r = sculpt_lying_dome(&prof_sleep_r_raw, 1.0, 4.4, 0.4, 2.3, 24.5);
+    let prof_sleep_l = sculpt_lying_dome(&prof_sleep_l_raw, -1.0, 4.4, 0.4, 2.3, 24.5);
 
     // Bib (`cat-sit-chest` 18x18 -> symmetric rounded `cat-tuck-bib` 22x16):
     let bib_src = radial_profile("cat-sit-chest", [9.0, 9.0]);
@@ -5521,58 +5669,58 @@ fn append_lying_curl_shape_keys(
 
     // Facing-calibrated monotonic angular knots for `puppet:hips-r/l` (`alpha = atan2(dy, dx * s)`):
     // - Right (`cat-hips`, origin `[cx, cy]`): rolls dorsal stripes (`-78°, -39°`) cleanly onto the
-    //   exposed upper-rear dome (`-138°, -104°` Loaf; `-144°, -112°` Sleep).
-    // - Left (`cat-left-hips`, lit-shifted source origin `[8.2, 6.2]` mapped onto rear-shifted target
-    //   centroid): expands the sunlit warm cream-gold upper-left fur and BOTH crisp stripes
-    //   (`-162°` rear stripe -> `-148°..-150°`; `-62°` top stripe -> `-100°..-106°`) smoothly across
-    //   the Loaf & Sleep dome while confining the dark shadow bevel strictly to the lower-rear rim.
+    //   exposed sleek upper-rear dome (`-132°, -98°` Loaf; `-138°, -104°` Sleep) while keeping warm
+    //   sunlit flank fur extending down behind `haunch`'s sunlit upper edge (`+35° -> +18° / +14°`).
+    // - Left (`cat-left-hips`, lit-shifted source origin `[9.5, 7.0]` mapped onto rear-shifted target
+    //   centroid): expands the sunlit warm cream-gold upper-left fur and BOTH crisp stripes smoothly
+    //   across the Loaf & Sleep dome while blending seamlessly around `haunch-l`'s top crest.
     // - Both facings tuck the bottom-front white belly deep behind opaque `bib`/`head`.
     const HIPS_LOAF_KNOTS_R: [(f32, f32); 10] = [
         (-180.0, -180.0),
-        (-130.0, -158.0),
-        (-78.0, -138.0),
-        (-39.0, -104.0),
-        (0.0, -40.0),
-        (35.0, 6.0),
-        (84.0, 32.0),
-        (125.0, 94.0),
-        (155.0, 144.0),
+        (-130.0, -154.0),
+        (-78.0, -132.0),
+        (-39.0, -98.0),
+        (0.0, -28.0),
+        (35.0, 18.0),
+        (84.0, 42.0),
+        (125.0, 98.0),
+        (155.0, 146.0),
         (180.0, 180.0),
     ];
     const HIPS_SLEEP_KNOTS_R: [(f32, f32); 10] = [
         (-180.0, -180.0),
-        (-130.0, -160.0),
-        (-78.0, -144.0),
-        (-39.0, -112.0),
-        (0.0, -46.0),
-        (35.0, 4.0),
-        (84.0, 28.0),
-        (125.0, 90.0),
-        (155.0, 142.0),
+        (-130.0, -156.0),
+        (-78.0, -138.0),
+        (-39.0, -104.0),
+        (0.0, -34.0),
+        (35.0, 14.0),
+        (84.0, 38.0),
+        (125.0, 94.0),
+        (155.0, 144.0),
         (180.0, 180.0),
     ];
     const HIPS_LOAF_KNOTS_L: [(f32, f32); 10] = [
         (-180.0, -180.0),
-        (-156.0, -142.0),
-        (-105.0, -108.0),
-        (-50.0, -64.0),
-        (-12.0, -22.0),
-        (25.0, 2.0),
-        (52.0, 20.0),
-        (90.0, 50.0),
-        (130.0, 112.0),
+        (-145.0, -142.0),
+        (-100.0, -100.0),
+        (-55.0, -64.0),
+        (-12.0, -18.0),
+        (25.0, 12.0),
+        (52.0, 30.0),
+        (90.0, 58.0),
+        (135.0, 118.0),
         (180.0, 180.0),
     ];
     const HIPS_SLEEP_KNOTS_L: [(f32, f32); 10] = [
         (-180.0, -180.0),
-        (-156.0, -146.0),
-        (-105.0, -110.0),
-        (-50.0, -64.0),
-        (-12.0, -22.0),
-        (25.0, 0.0),
-        (52.0, 18.0),
-        (90.0, 48.0),
-        (130.0, 110.0),
+        (-145.0, -138.0),
+        (-100.0, -98.0),
+        (-55.0, -64.0),
+        (-12.0, -18.0),
+        (25.0, 12.0),
+        (52.0, 30.0),
+        (90.0, 58.0),
+        (135.0, 118.0),
         (180.0, 180.0),
     ];
 
@@ -5916,40 +6064,62 @@ fn append_lying_curl_shape_keys(
         arc_ctrl([-9.8, 5.8], 162.0, 260.0, 26.0, 2.8, 3.3, 2.45),
         arc_ctrl([-11.0, 5.2], 162.0, 222.0, 21.5, 2.5, 3.0, 2.40),
         arc_ctrl([-12.0, 4.6], 162.0, 182.0, 18.0, 2.3, 2.85, 2.35),
-        arc_ctrl([-13.2, 4.1], 162.0, 144.0, 15.6, 2.2, 2.80, 2.35),
+        arc_ctrl([-13.2, 4.1], 160.0, 144.0, 16.2, 2.15, 2.75, 2.30),
         // Exact depth handoff pose (`c ≈ 0.52`, `CURL_TAIL_FRONT`):
-        // Full feline thickness (`hw = 2.70`), base anchored inside rump rim, tip strictly left of rump.
-        arc_ctrl([-14.4, 3.5], 156.0, 96.0, 12.6, 2.0, 2.70, 2.25),
-        arc_ctrl([-15.8, 3.0], 124.0, 14.0, 12.6, 1.7, 2.65, 2.20),
-        arc_ctrl([-17.2, 2.8], 102.0, -2.0, 14.6, 1.4, 2.65, 2.15),
+        // Open, graceful downward sweep (`cy + hw <= 15.0`, zero hairpin knot,
+        // base on rump rim and entire body strictly left of rump interior).
+        arc_ctrl([-14.5, 3.1], 148.0, 102.0, 12.2, 1.90, 2.65, 2.20),
+        // Smooth open snow-skimming C-arc (`R/hw >= 2.4`, `cy + hw ≈ 15.35..15.40`)
+        // followed by a fluid forward glide along the snow — zero bunched fist/knot
+        // and clean snow contact throughout `Sit <-> Loaf` and `WakeUp`!
         [
-            [-18.2, 2.6, 1.2],
-            [-18.5, 5.8, 2.5],
-            [-17.2, 9.1, 2.70],
-            [-14.8, 11.3, 2.70],
-            [-11.8, 12.4, 2.60],
-            [-8.5, 12.7, 2.50],
-            [-5.0, 12.6, 2.30],
-            [-1.5, 12.3, 2.05],
+            [-15.00, 3.36, 1.55],
+            [-15.79, 4.97, 2.37],
+            [-16.12, 6.73, 2.52],
+            [-15.93, 8.51, 2.45],
+            [-15.26, 10.17, 2.37],
+            [-14.15, 11.56, 2.30],
+            [-12.69, 12.60, 2.22],
+            [-10.97, 13.20, 2.15],
         ],
         [
-            [-19.0, 2.5, 1.0],
-            [-18.2, 6.0, 2.45],
-            [-15.8, 9.4, 2.65],
-            [-12.4, 11.5, 2.65],
-            [-8.6, 12.5, 2.55],
-            [-4.5, 12.7, 2.45],
-            [-0.2, 12.4, 2.25],
-            [4.0, 11.9, 2.00],
+            [-15.40, 4.04, 1.30],
+            [-15.60, 6.34, 2.32],
+            [-15.08, 8.59, 2.52],
+            [-13.90, 10.57, 2.44],
+            [-12.18, 12.07, 2.36],
+            [-10.10, 12.96, 2.28],
+            [-7.86, 13.18, 2.20],
+            [-5.61, 13.16, 2.12],
         ],
         [
-            [-19.6, 2.5, 0.9],
-            [-18.0, 6.2, 2.40],
-            [-14.6, 9.7, 2.65],
-            [-10.4, 11.7, 2.65],
-            [-5.8, 12.6, 2.55],
-            [-0.8, 12.7, 2.45],
-            [4.2, 12.2, 2.25],
+            [-15.6, 4.4, 1.18],
+            [-16.0, 7.2, 2.38],
+            [-14.8, 9.7, 2.62],
+            [-12.6, 11.4, 2.62],
+            [-9.8, 12.4, 2.58],
+            [-6.7, 12.7, 2.48],
+            [-3.5, 12.6, 2.28],
+            [-0.4, 12.3, 2.04],
+        ],
+        [
+            [-15.6, 4.8, 1.20],
+            [-15.6, 7.5, 2.38],
+            [-13.8, 10.0, 2.60],
+            [-10.9, 11.6, 2.60],
+            [-7.4, 12.5, 2.55],
+            [-3.6, 12.7, 2.46],
+            [0.5, 12.4, 2.26],
+            [4.7, 11.9, 2.00],
+        ],
+        [
+            [-15.6, 5.4, 1.25],
+            [-15.0, 8.0, 2.38],
+            [-12.5, 10.3, 2.60],
+            [-8.8, 11.8, 2.60],
+            [-4.6, 12.6, 2.55],
+            [-0.2, 12.7, 2.45],
+            [4.6, 12.2, 2.25],
             [9.6, 11.3, 1.95],
         ],
     ];
@@ -5972,40 +6142,40 @@ fn append_lying_curl_shape_keys(
         (
             1.50,
             [
-                [-21.0, 1.5, 0.95],
-                [-19.3, 5.8, 2.75],
-                [-15.1, 9.5, 3.05],
-                [-10.1, 11.6, 3.10],
-                [-4.5, 12.2, 2.95],
-                [1.4, 12.1, 2.70],
-                [7.6, 11.2, 2.25],
-                [14.0, 9.3, 1.85],
+                [-17.2, 4.8, 1.32],
+                [-16.4, 7.8, 2.65],
+                [-13.4, 10.4, 2.95],
+                [-8.9, 11.9, 3.00],
+                [-3.6, 12.6, 2.90],
+                [1.9, 12.4, 2.70],
+                [7.8, 11.3, 2.28],
+                [13.8, 9.4, 1.85],
             ],
         ),
         (
             2.00,
             [
-                [-22.2, 0.5, 1.0],
-                [-20.5, 5.4, 3.00],
-                [-15.6, 9.3, 3.40],
-                [-9.8, 11.3, 3.45],
-                [-3.2, 11.9, 3.30],
-                [3.6, 11.5, 2.95],
-                [10.8, 10.1, 2.40],
-                [18.2, 7.2, 1.90],
+                [-18.8, 4.2, 1.40],
+                [-17.8, 7.4, 2.85],
+                [-14.2, 10.2, 3.20],
+                [-9.0, 11.7, 3.25],
+                [-2.7, 12.2, 3.12],
+                [3.9, 11.6, 2.85],
+                [10.8, 10.2, 2.35],
+                [17.8, 7.4, 1.85],
             ],
         ),
         (
             2.15,
             [
-                [-22.3, 0.2, 1.0],
-                [-20.6, 5.2, 3.00],
-                [-15.7, 9.2, 3.40],
-                [-9.8, 11.3, 3.45],
-                [-3.2, 11.9, 3.30],
-                [3.6, 11.5, 2.95],
-                [10.8, 10.1, 2.40],
-                [18.2, 7.2, 1.90],
+                [-18.9, 4.0, 1.40],
+                [-17.9, 7.2, 2.85],
+                [-14.3, 10.1, 3.20],
+                [-9.0, 11.7, 3.25],
+                [-2.7, 12.2, 3.12],
+                [3.9, 11.6, 2.85],
+                [10.8, 10.2, 2.35],
+                [17.8, 7.4, 1.85],
             ],
         ),
     ]);
@@ -6163,13 +6333,13 @@ fn append_lying_curl_shape_keys(
                     let w_sleep = smoothstep(1.0, 2.0, c.clamp(1.0, 2.0));
                     let breath = ((c - 2.0) / 0.15).clamp(0.0, 1.0);
                     let dst_world = hips_profile_at(is_right, c.min(2.0));
-                    // Shift Left target dome centroid smoothly toward rear-bottom shadow corner so
-                    // bright sunlit fur + both dorsal stripes expand across the Left dome while
-                    // preserving the exact approved outer silhouette and mosaic parity with Right.
+                    // Shift target dome centroid smoothly downward into the vertical center of the
+                    // sleeker Loaf/Sleep dome so sunlit upper fur & both dorsal stripes map with
+                    // uniform stretch and blend smoothly into `haunch`'s cream-gold top crest.
                     let tgt_shift = if is_right {
-                        [0.0, 0.0]
+                        [0.0, 2.4 * w_loaf + 0.2 * w_sleep]
                     } else {
-                        [2.4 * w_loaf + 1.2 * w_sleep, 2.0 * w_loaf + 0.4 * w_sleep]
+                        [1.6 * w_loaf - 2.2 * w_sleep, 3.6 * w_loaf + 1.4 * w_sleep]
                     };
                     let dst_prof = recenter_profile(&dst_world, tgt_shift);
 
@@ -6297,35 +6467,79 @@ fn append_lying_curl_shape_keys(
                 attach_curl(mesh, keys);
             }
             "puppet:haunch-r" | "puppet:haunch-l" => {
-                // Continuous folded hip/thigh dome (`curl = 0.0 -> 2.15`):
-                // - `0.0 -> 1.0` (`Sit -> Loaf`): settles gently down & forward as a cozy rounded
-                //   thigh right above the wrapped tail, clamped cleanly inside `hips` silhouette.
-                // - `1.0 -> 2.0` (`Loaf -> Sleep`): glides smoothly down into the lower flank
-                //   behind the rising plump sleeping tail — NEVER collapses to a point, NEVER
-                //   leaves a seam or dark hole on the sleeping dome!
+                // Continuous softly integrated lower-flank thigh (`curl = 0.0 -> 2.15`):
+                // Affine-invariantly subdivides `puppet:haunch-r/l` 1:4 so every non-curl state
+                // stays bit-for-bit identical while `"curl"` smoothly rolls the bright overhead
+                // specular top cap (`vy < 6.8`) down into a thin feathered rim as the cat curls
+                // into Loaf/Sleep, letting the plush shaded lower thigh (`vy >= 6.8`) fill a
+                // full, softly rounded lower flank (~9 pt tall Loaf, ~7.6 pt tall Sleep) tucked
+                // seamlessly behind the wrapped tail — ZERO floating bright wing/banana flap on
+                // any coat (`ginger`, `white`, `grey`, `black`), ZERO 3.5 pt pancake, and an
+                // organic top-lit roll-up during `WakeUp` and `Loaf Exit`.
                 let is_right = id.ends_with("-r");
                 let yaw_at = if is_right { 45.0 } else { -45.0 };
                 let s = if is_right { 1.0f32 } else { -1.0f32 };
+                let (verts, tris) = subdivide_mesh_once(mesh);
+                let n = verts.len();
                 let yaw_off = eval_track(mesh, "yaw", yaw_at, n);
                 let sit_off = eval_track(mesh, "sit", 1.0, n);
-                let tris = &tile_geom[&tile].1;
                 let rel_to_hips = [-6.5 * s, 5.0];
 
+                // C-infinity monotone hinge: derivative stays strictly in `(k_lo, k_hi)` > 0.
+                let smooth_hinge = |v: f32, cut: f32, eps: f32| -> f32 {
+                    let d = v - cut;
+                    0.5 * (d + (d * d + eps * eps).sqrt())
+                };
+                let map_monotone = |v: f32, cut: f32, eps: f32, k_lo: f32, k_hi: f32| -> f32 {
+                    k_lo * v + (k_hi - k_lo) * smooth_hinge(v, cut, eps)
+                };
+
                 let haunch_at = |c: f32| -> Vec<[f32; 2]> {
-                    let u_loaf = smoothstep(0.0, 0.88, c.min(1.0));
+                    let w_loaf = smoothstep(0.0, 0.88, c.min(1.0));
                     let u_sleep = smoothstep(1.0, 2.0, c.clamp(1.0, 2.0));
-                    let shift_x = s * (-0.4 * u_loaf - 2.4 * u_sleep);
-                    let shift_y = 6.2 * u_loaf + 2.2 * u_sleep;
-                    let sx = (1.0 - 0.18 * u_loaf) * (1.0 - 0.10 * u_sleep);
-                    let sy = (1.0 - 0.56 * u_loaf) * (1.0 - 0.32 * u_sleep);
+
+                    // Vertical specular-cap roll (`vy = 0..6.8` Loaf / `0..7.6` Sleep rolls into
+                    // a thin ~0.3 pt rim while shaded lower thigh stays plush and rounded).
+                    let y_cut = 6.8 + 0.8 * u_sleep;
+                    let ky_top = 0.045 - 0.015 * u_sleep;
+                    let ky_bot = 0.88 - 0.10 * u_sleep;
+                    let y_at_bot = 17.2 + 0.3 * u_sleep;
+                    let fy_bot = map_monotone(16.8, y_cut, 1.2, ky_top, ky_bot);
+
+                    // Horizontal rounding & bright-strip roll (tucks Left's bright front strip &
+                    // beak and Right's outer wing-feather notches smoothly into one soft contour).
+                    let (x_cut, kx_lo, kx_hi, x_center_shift) = if is_right {
+                        (
+                            5.5,
+                            0.44 - 0.10 * u_sleep,
+                            1.02 - 0.07 * u_sleep,
+                            -0.6 + 1.1 * u_sleep,
+                        )
+                    } else {
+                        (
+                            8.4,
+                            0.24 - 0.06 * u_sleep,
+                            1.14 - 0.10 * u_sleep,
+                            0.2 - 0.7 * u_sleep,
+                        )
+                    };
+                    let fx_min = map_monotone(0.5, x_cut, 1.6, kx_lo, kx_hi);
+                    let fx_max = map_monotone(17.5, x_cut, 1.6, kx_lo, kx_hi);
+                    let fx_mid = 0.5 * (fx_min + fx_max);
+
                     let pos: Vec<[f32; 2]> = (0..n)
                         .map(|i| {
                             let lx = verts[i][0] + yaw_off[i][0] + sit_off[i][0];
                             let ly = verts[i][1] + yaw_off[i][1] + sit_off[i][1];
-                            let nx = cx + (lx - cx) * sx + shift_x;
-                            let mut ny = cy + (ly - cy) * sy + shift_y;
+                            let mx = cx
+                                + x_center_shift
+                                + (map_monotone(verts[i][0], x_cut, 1.6, kx_lo, kx_hi) - fx_mid);
+                            let my = y_at_bot
+                                + (map_monotone(verts[i][1], y_cut, 1.2, ky_top, ky_bot) - fy_bot);
+                            let nx = lx + (mx - lx) * w_loaf;
+                            let mut ny = ly + (my - ly) * w_loaf;
                             // Smooth C1 soft-cap keeps bottom fur cleanly above the snow line.
-                            let soft_ly = cy + 12.2 - rel_to_hips[1];
+                            let soft_ly = cy + 12.6 - rel_to_hips[1];
                             if ny > soft_ly {
                                 ny = soft_ly + 1.8 * ((ny - soft_ly) / 1.8).tanh();
                             }
@@ -6336,7 +6550,9 @@ fn append_lying_curl_shape_keys(
                 };
 
                 let mut keys = vec![(0.0f32, zero_offsets(n))];
-                for &c in &[0.25f32, 0.50, 0.75, 1.00, 1.25, 1.50, 1.75, 2.00, 2.15] {
+                for &c in &[
+                    0.18f32, 0.36, 0.56, 0.78, 1.00, 1.25, 1.50, 1.75, 2.00, 2.15,
+                ] {
                     let d = haunch_at(c);
                     let combined: Vec<[f32; 2]> = (0..n)
                         .map(|i| [sit_off[i][0] + d[i][0], sit_off[i][1] + d[i][1]])
@@ -6344,7 +6560,7 @@ fn append_lying_curl_shape_keys(
                     assert_positive_winding(
                         &format!("{id}@curl={c:.2}"),
                         &verts,
-                        tris,
+                        &tris,
                         &yaw_off,
                         &combined,
                     );
@@ -6377,10 +6593,10 @@ fn append_lying_curl_shape_keys(
                     "tail-3" => &[[10.7, 10.8], [10.5, 6.2], [7.2, 3.2], [0.5, 2.4]],
                     _ => unreachable!(),
                 };
-                let (prof_clamp, t_range, hips_off_r) = match part {
-                    "tail-1" => ((0.06, 0.88), (0.00, 0.52), [-12.0, 8.5]),
-                    "tail-2" => ((0.14, 0.80), (0.42, 0.81), [-27.0, 6.5]),
-                    "tail-3" => ((0.08, 0.72), (0.755, 1.00), [-28.0, -2.5]),
+                let (prof_clamp, t_range_sit, t_range_wrap, hips_off_r) = match part {
+                    "tail-1" => ((0.06, 0.88), (0.00, 0.52), (0.00, 0.50), [-12.0, 8.5]),
+                    "tail-2" => ((0.14, 0.80), (0.42, 0.81), (0.43, 0.80), [-27.0, 6.5]),
+                    "tail-3" => ((0.08, 0.72), (0.755, 1.00), (0.74, 1.00), [-28.0, -2.5]),
                     _ => unreachable!(),
                 };
                 let b = box_u(&tile);
@@ -6393,8 +6609,43 @@ fn append_lying_curl_shape_keys(
                 let prof =
                     CurlTailProfile::from_alpha(&spine, sheets, b, prof_clamp.0, prof_clamp.1);
                 let src_h = (prof.s1 - prof.s0).max(0.5);
-                let (t_start, t_end) = t_range;
                 let pivot_hips = [hips_off_r[0] * s_sign, hips_off_r[1]];
+
+                // Strictly monotonic piecewise-linear `u_raw -> u_mapped` helper (linearly
+                // extrapolated with positive slope outside `[0, 1]` for gutter vertices).
+                let remap_u = |u: f32, knots: &[(f32, f32)]| -> f32 {
+                    if u <= knots[0].0 {
+                        return knots[0].1 + (u - knots[0].0) * 0.25;
+                    }
+                    let last = knots.len() - 1;
+                    if u >= knots[last].0 {
+                        return knots[last].1 + (u - knots[last].0) * 0.25;
+                    }
+                    for w in knots.windows(2) {
+                        if u <= w[1].0 {
+                            let f = (u - w[0].0) / (w[1].0 - w[0].0).max(1e-6);
+                            return w[0].1 + (w[1].1 - w[0].1) * f;
+                        }
+                    }
+                    u
+                };
+                const TAIL1_WRAP_KNOTS: [(f32, f32); 5] = [
+                    (0.00, 0.000),
+                    (0.46, 0.004),
+                    (0.72, 0.590),
+                    (0.88, 0.945),
+                    (1.00, 1.000),
+                ];
+                const TAIL2_WRAP_KNOTS: [(f32, f32); 6] = [
+                    (0.00, 0.000),
+                    (0.16, 0.030),
+                    (0.24, 0.145),
+                    (0.73, 0.760),
+                    (0.93, 0.975),
+                    (1.00, 1.000),
+                ];
+                const TAIL3_WRAP_KNOTS: [(f32, f32); 4] =
+                    [(0.00, 0.000), (0.06, 0.025), (0.16, 0.175), (1.00, 1.000)];
 
                 // Pre-project each tile vertex onto `(u_raw, w_raw)` once.
                 let proj_uv: Vec<(f32, f32)> = verts
@@ -6417,7 +6668,9 @@ fn append_lying_curl_shape_keys(
                     let ctrl = tail_ctrl_at(c);
                     // Relax the seated white-tip compression gently as the tail wraps into Loaf/Sleep.
                     let tip_comp = 0.24 * (1.0 - smoothstep(0.35, 1.00, c));
-                    let w_root = smoothstep(0.45, 1.00, c);
+                    let w_wrap = smoothstep(0.35, 0.85, c);
+                    let t_start = t_range_sit.0 + (t_range_wrap.0 - t_range_sit.0) * w_wrap;
+                    let t_end = t_range_sit.1 + (t_range_wrap.1 - t_range_sit.1) * w_wrap;
                     // Fade out seated segment waist-pinches smoothly (`0.05 -> 0.35`) so `tail-1`,
                     // `tail-2`, and `tail-3` share one sleek unbroken outer & inner rail across
                     // the entire swing, Loaf wrap, and Sleep wrap (zero scallops or domino step!).
@@ -6425,16 +6678,33 @@ fn append_lying_curl_shape_keys(
                     let desired: Vec<[f32; 2]> = (0..n)
                         .map(|i| {
                             let (u_raw, w_raw) = proj_uv[i];
-                            let u_mapped = if part == "tail-1" && (0.0..=1.0).contains(&u_raw) {
-                                // Smoothly compress `cat-tail-1`'s proximal dark shadow base
-                                // (`u < 0.18`) into the narrow tapered root tucked on the rump rim
-                                // while keeping warm striped bands evenly spaced along the flank.
-                                let u_warm = u_raw.powf(2.15);
-                                u_raw + (u_warm - u_raw) * w_root
-                            } else if part == "tail-3" && (0.0..=1.0).contains(&u_raw) {
-                                u_raw + tip_comp * u_raw * (1.0 - u_raw)
-                            } else {
-                                u_raw
+                            let u_mapped = match part {
+                                "tail-1" => {
+                                    // Compress `cat-tail-1`'s dark blue-grey shadow root (`u < 0.44`)
+                                    // into a sub-pixel sliver at the tapered root (zero charred smudge!)
+                                    // and tuck its bright-orange distal tip (`u > 0.89`) completely
+                                    // underneath `tail-2`'s full-width dark brown stripe.
+                                    let u_w = remap_u(u_raw, &TAIL1_WRAP_KNOTS);
+                                    u_raw + (u_w - u_raw) * w_wrap
+                                }
+                                "tail-2" => {
+                                    // Compress `cat-tail-2`'s narrowed/beveled base (`u < 0.16`, plus
+                                    // Left's orange proximal corner) inside `tail-1`'s full-width dark
+                                    // stripe so `tail-1` and `tail-2` merge into ONE unbroken dark
+                                    // stripe with zero diagonal light-orange crack and zero V-pinch!
+                                    let u_w = remap_u(u_raw, &TAIL2_WRAP_KNOTS);
+                                    u_raw + (u_w - u_raw) * w_wrap
+                                }
+                                "tail-3" => {
+                                    let u_sit = if (0.0..=1.0).contains(&u_raw) {
+                                        u_raw + tip_comp * u_raw * (1.0 - u_raw)
+                                    } else {
+                                        u_raw
+                                    };
+                                    let u_w = remap_u(u_raw, &TAIL3_WRAP_KNOTS);
+                                    u_sit + (u_w - u_sit) * w_wrap
+                                }
+                                _ => u_raw,
                             };
                             let t_param = t_start + u_mapped * (t_end - t_start);
                             let (mut outer, mut inner) = sample_ctrl_ribbon(&ctrl, t_param, s_sign);
@@ -6452,10 +6722,26 @@ fn append_lying_curl_shape_keys(
                                     if tuck > 0.0 {
                                         inset(&mut outer, &mut inner, 0.14 * tuck, 0.14 * tuck);
                                     }
-                                    // Tiny hidden feather strictly inside `tail-2`'s overlap zone.
-                                    let hide = smoothstep(0.92, 1.00, u_raw) * (1.0 - sit_pinch);
-                                    if hide > 0.0 {
-                                        inset(&mut outer, &mut inner, 0.02 * hide, 0.02 * hide);
+                                    // Pull the compressed dark root sliver strictly inboard of the
+                                    // warm orange contour, and tuck the bright-orange distal corner
+                                    // (`u > 0.90`) strictly inside `tail-2`'s opaque dark stripe.
+                                    let hide_root = (1.0 - smoothstep(0.38, 0.48, u_raw)) * w_wrap;
+                                    if hide_root > 0.0 {
+                                        inset(
+                                            &mut outer,
+                                            &mut inner,
+                                            0.38 * hide_root,
+                                            0.38 * hide_root,
+                                        );
+                                    }
+                                    let hide_tip = smoothstep(0.90, 0.98, u_raw) * w_wrap;
+                                    if hide_tip > 0.0 {
+                                        inset(
+                                            &mut outer,
+                                            &mut inner,
+                                            0.10 * hide_tip,
+                                            0.10 * hide_tip,
+                                        );
                                     }
                                 }
                                 "tail-2" => {
@@ -6478,22 +6764,26 @@ fn append_lying_curl_shape_keys(
                                             0.14 * tuck_bot,
                                         );
                                     }
-                                    // Keep `tail-2`'s proximal corner (`u < 0.12`, strictly inside
-                                    // `tail-1`'s overlap) flush with the outer rail and softly
-                                    // feather its hidden distal edge inside `tail-3`'s overlap.
-                                    let hide_bot =
-                                        (1.0 - smoothstep(0.00, 0.12, u_raw)) * (1.0 - sit_pinch);
+                                    // Keep `tail-2`'s compressed beveled base (`u < 0.16`) strictly
+                                    // inside `tail-1`'s full-width dark brown rail, and normalize
+                                    // `cat-tail-2`'s wider distal band (`u > 0.68`) flush with `tail-3`.
+                                    let hide_bot = (1.0 - smoothstep(0.06, 0.16, u_raw)) * w_wrap;
                                     if hide_bot > 0.0 {
                                         inset(
                                             &mut outer,
                                             &mut inner,
-                                            0.06 * hide_bot,
-                                            0.02 * hide_bot,
+                                            0.08 * hide_bot,
+                                            0.08 * hide_bot,
                                         );
                                     }
-                                    let hide = smoothstep(0.92, 1.00, u_raw) * (1.0 - sit_pinch);
-                                    if hide > 0.0 {
-                                        inset(&mut outer, &mut inner, 0.02 * hide, 0.02 * hide);
+                                    let norm_top = smoothstep(0.68, 0.90, u_raw) * w_wrap;
+                                    if norm_top > 0.0 {
+                                        inset(
+                                            &mut outer,
+                                            &mut inner,
+                                            0.07 * norm_top,
+                                            (if is_right { 0.16 } else { 0.08 }) * norm_top,
+                                        );
                                     }
                                 }
                                 "tail-3" => {
@@ -6505,6 +6795,15 @@ fn append_lying_curl_shape_keys(
                                             &mut inner,
                                             0.07 * tuck_bot,
                                             0.05 * tuck_bot,
+                                        );
+                                    }
+                                    let hide_bot = (1.0 - smoothstep(0.00, 0.06, u_raw)) * w_wrap;
+                                    if hide_bot > 0.0 {
+                                        inset(
+                                            &mut outer,
+                                            &mut inner,
+                                            0.04 * hide_bot,
+                                            0.04 * hide_bot,
                                         );
                                     }
                                 }

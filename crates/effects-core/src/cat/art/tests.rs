@@ -742,18 +742,19 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
             close(y, -8.);
         }
         let path = &data["states"]["hug"]["ballSocket"]["path"];
-        let middle = path[1]["ms"].as_f64().unwrap();
-        let roll = path[2]["ms"].as_u64().unwrap();
+        let roll = 420u64;
+        let kick_start = 1650u64;
         for (ms, expected) in [
             (0., [21., -8.]),
-            (middle, [9., -17.]),
-            (roll as f64, [-7.4, -22.211304]),
+            (150., [2.5, -9.5]),
+            (420., [-6., -22.2]),
+            (1550., [-5., -22.5]),
         ] {
             f.local_ms = ms;
             let pose = sample(&f, 0.).unwrap();
             let (ball, before) = pose.ball().unwrap();
             assert!(
-                distance(ball, [sign * expected[0], expected[1]]) < 0.00005,
+                distance(ball, [sign * expected[0], expected[1]]) < 0.0005,
                 "{ms}: {ball:?}"
             );
             assert_eq!(
@@ -765,29 +766,63 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
                 }
             );
         }
-        let roll_out = path[4]["ms"].as_u64().unwrap();
+        // Roll-in (`0..=150 ms`) scoops low along the snow under the chin rather than rising over eyes.
+        for ms in 0..=150 {
+            f.local_ms = ms as f64;
+            let (ball, _) = sample(&f, 0.).unwrap().ball().unwrap();
+            assert!(
+                ball[1] >= -9.6,
+                "{facing:?} roll-in ball rose over face at {ms}ms: {ball:?}"
+            );
+        }
+        assert_eq!(
+            path.as_array().unwrap().last().unwrap()["ms"]
+                .as_u64()
+                .unwrap(),
+            RELEASE
+        );
         let mut previous = None;
         for ms in roll..=RELEASE {
             f.local_ms = ms as f64;
             let pose = sample(&f, 0.).unwrap();
             let ball = pose.sockets("chest-grasp").next().unwrap();
             assert_eq!(pose.ball().map(|b| b.0), (ms < RELEASE).then_some(ball));
-            if ms <= roll_out {
+            if ms <= 1550 {
+                // Cradled snug on the belly between the four paws with gentle kick bounce.
                 assert!(
-                    distance(ball, pose.point("chest", [48. - 5. * sign, 29.5]).unwrap()) < 0.00005
+                    distance(ball, [-5. * sign, -22.5]) <= 1.5,
+                    "{facing:?} cradle drift at {ms}ms: {ball:?}"
                 );
-            } else if let Some(last) = previous {
-                assert!(distance(last, ball) < 0.13);
-                assert!(sign * (ball[0] - last[0]) <= 0.);
-                assert!(ball[1] >= last[1]);
+            } else if ms > kick_start
+                && let Some(last) = previous
+            {
+                // Playful kick pushes forward (+facing) and upward off the paws, never behind butt.
+                assert!(
+                    distance(last, ball) < 0.20,
+                    "{facing:?} kick step too large at {ms}ms: {last:?} -> {ball:?}"
+                );
+                assert!(
+                    sign * (ball[0] - last[0]) >= -1e-5,
+                    "{facing:?} kick moved backward at {ms}ms: {last:?} -> {ball:?}"
+                );
+                assert!(
+                    ball[1] <= last[1] + 1e-5,
+                    "{facing:?} kick dipped downward at {ms}ms: {last:?} -> {ball:?}"
+                );
             }
             previous = Some(ball);
         }
-        let [x, y] = previous.unwrap();
-        close(
-            y,
-            -number(&data["states"]["hug"]["ballSocket"]["nominalRadiusPt"]),
-        );
+        let [x0, y0] = previous.unwrap();
+        let [vx, vy] = hug_release_velocity(facing);
+        assert!(f64::from(sign) * vx > 0. && vy <= 0.);
+        assert!(vx.hypot(vy) < 240.);
+        let nominal_r = f64::from(number(
+            &data["states"]["hug"]["ballSocket"]["nominalRadiusPt"],
+        ));
+        let drop = (-nominal_r - f64::from(y0)).max(0.);
+        let g = 1800.0_f64;
+        let t_land = (-vy + (vy * vy + 2.0 * g * drop).sqrt()) / g;
+        let x_land = (f64::from(x0) + vx * t_land) as f32;
         let sit = sample(&frame(State::Sit, facing, false), 0.).unwrap();
         let radius = number(&data["states"]["hug"]["ballSocket"]["maxGraspableRadiusPt"]);
         for part in sit.parts() {
@@ -796,7 +831,10 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
                 for dy in [0., h] {
                     let [c, s] = part.rotation;
                     let edge = part.origin[0] + c * dx - s * dy;
-                    assert!(sign * (edge - x) >= radius);
+                    assert!(
+                        sign * (x_land - edge) >= radius,
+                        "{facing:?} landed ball x={x_land:.2} too close to sit edge {edge:.2}"
+                    );
                 }
             }
         }

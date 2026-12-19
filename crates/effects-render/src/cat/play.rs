@@ -201,7 +201,10 @@ impl Play<'_> {
                     Cue::PounceCatch if desk.can_catch(id, point, radius, view) => {
                         caught = Some(Event::Caught(id))
                     }
-                    Cue::BallRelease if cat.state == State::Hug => desk.move_grasp(point),
+                    Cue::BallRelease if cat.state == State::Hug => {
+                        desk.move_grasp(point);
+                        desk.release_grasp_with_velocity(art::hug_release_velocity(facing));
+                    }
                     Cue::BallAttach if !desk.grasp(id, point, radius, view) => {
                         caught = Some(Event::BallGone(id));
                     }

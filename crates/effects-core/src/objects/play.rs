@@ -210,4 +210,16 @@ impl Desk {
             o.flight = Some(Flight::default());
         }
     }
+
+    pub fn release_grasp_with_velocity(&mut self, vel: [f64; 2]) {
+        if let Some(g) = self.grasp.take()
+            && let Some(o) = self.objects.iter_mut().find(|o| o.id == g.id)
+        {
+            o.flight = Some(Flight {
+                vel,
+                touching_cat: true,
+                ..Flight::default()
+            });
+        }
+    }
 }

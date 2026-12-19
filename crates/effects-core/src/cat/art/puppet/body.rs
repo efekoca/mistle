@@ -160,12 +160,12 @@ enum HugRegion {
     StandTail,
 }
 
-const HUG_HIND_PAW_HANDOFF: f32 = 0.52;
+const HUG_HIND_PAW_HANDOFF: f32 = 0.58;
 const HUG_HIND_PAW_OVER_LEG: f32 = 0.78;
-const HUG_FORE_NEAR_PAW_HANDOFF: f32 = 0.52;
-const HUG_FORE_NEAR_PAW_OVER_BALL: f32 = 0.82;
-const HUG_FORE_FAR_PAW_HANDOFF: f32 = 0.52;
+const HUG_FORE_FAR_PAW_HANDOFF: f32 = 0.54;
 const HUG_FORE_FAR_PAW_OVER_BALL: f32 = 0.84;
+const HUG_FORE_NEAR_PAW_HANDOFF: f32 = 0.50;
+const HUG_FORE_NEAR_PAW_OVER_BALL: f32 = 0.80;
 
 struct BodyLayer {
     mesh_id: &'static str,
@@ -1165,16 +1165,16 @@ impl PuppetBody {
             } else {
                 let a = state.hug.abs();
                 let local = match layer.hug_region() {
-                    HugRegion::Back => ramp(a, 0.02, 0.70),
+                    HugRegion::Back => ramp(a, 0.02, 0.68),
                     HugRegion::Collar => ramp(a, 0.34, 0.78),
                     HugRegion::Bell => a,
                     HugRegion::Fold => 0.0,
                     HugRegion::HugTail => ramp(a, 0.54, 0.94),
-                    HugRegion::HugForeNearLimb => ramp(a, HUG_FORE_NEAR_PAW_OVER_BALL, 0.99),
+                    HugRegion::HugForeNearLimb => ramp(a, HUG_FORE_NEAR_PAW_OVER_BALL, 0.97),
                     HugRegion::HugForeFarLimb => {
                         ramp(a, HUG_FORE_FAR_PAW_HANDOFF, HUG_FORE_FAR_PAW_OVER_BALL)
                     }
-                    HugRegion::HugHindLimb => ramp(a, 0.32, 0.48),
+                    HugRegion::HugHindLimb => ramp(a, 0.30, 0.58),
                     HugRegion::HugForeNearPaw => {
                         if a >= HUG_FORE_NEAR_PAW_HANDOFF {
                             1.0
@@ -1218,12 +1218,12 @@ impl PuppetBody {
             } else {
                 let a = state.hug.abs();
                 match layer.hug_region() {
-                    HugRegion::StandTorso => 1.0 - ramp(a, 0.20, 0.78),
-                    HugRegion::StandHaunch => 1.0 - ramp(a, HUG_HIND_PAW_HANDOFF, 0.78),
+                    HugRegion::StandTorso => 1.0 - ramp(a, 0.22, 0.80),
+                    HugRegion::StandHaunch => 1.0 - ramp(a, 0.52, 0.84),
                     HugRegion::StandCollar => 1.0 - ramp(a, 0.12, 0.44),
-                    HugRegion::StandForeNearLimb => 1.0 - ramp(a, 0.44, 0.68),
-                    HugRegion::StandForeFarLimb => 1.0 - ramp(a, 0.48, 0.76),
-                    HugRegion::StandHindLimb => 1.0 - ramp(a, 0.48, 0.70),
+                    HugRegion::StandForeNearLimb => 1.0 - ramp(a, HUG_FORE_NEAR_PAW_HANDOFF, 0.72),
+                    HugRegion::StandForeFarLimb => 1.0 - ramp(a, HUG_FORE_FAR_PAW_HANDOFF, 0.78),
+                    HugRegion::StandHindLimb => 1.0 - ramp(a, 0.54, 0.80),
                     HugRegion::StandForeNearPaw => {
                         if a < HUG_FORE_NEAR_PAW_HANDOFF {
                             1.0
@@ -1255,7 +1255,7 @@ impl PuppetBody {
                             0.0
                         }
                     }
-                    HugRegion::StandTail => 1.0 - ramp(a, 0.08, 0.50),
+                    HugRegion::StandTail => 1.0 - ramp(a, 0.14, 0.64),
                     _ => 1.0,
                 }
             };
@@ -2967,10 +2967,11 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
     let stand = canonical_stand_body(facing);
     let sit_end = canonical_sit_body(facing);
 
-    let head_u = cruise(ramp(s, 0.02, 0.94));
-    let chest_u = cruise(ramp(s, 0.05, 0.95));
-    let hips_u = cruise(ramp(s, 0.05, 0.96));
-    let sit_u = cruise(ramp(s, 0.05, 0.96));
+    let head_u = cruise(ramp(s, 0.03, 0.94));
+    let torso_u = cruise(ramp(s, 0.05, 0.95));
+    let chest_u = torso_u;
+    let hips_u = torso_u;
+    let sit_u = torso_u;
     let tail_u = cruise(ramp(s, 0.14, 0.98));
 
     let head_yaw = lerp(dir * 90.0, dir * 45.0, head_u);
@@ -2995,12 +2996,16 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         is_transition: true,
     };
 
-    // Coordinate hips, haunch, and snow-back as one cohesive lowering rump dome so haunch
-    // never shears off hips or exposes a sharp thigh wedge underneath.
-    let hips_arc = (std::f32::consts::PI * hips_u).sin();
-    let rump_dx = -1.2 * dir * hips_arc;
-    let rump_dy = 0.8 * hips_arc;
-    let rump_pitch = 4.5f32.to_radians() * dir * hips_arc;
+    // Coordinate hips, haunch, chest, neck, collar, and snow-back as one supple feline spine:
+    // keep hips and chest locked in phase and pitched coherently (+5 deg / +4.5 deg) while
+    // aligning their dorsal heights across the mid-transition sit shape-key transition so the
+    // upper back curves seamlessly from rump to collar with zero stair-step cliff.
+    let spine_bell = (std::f32::consts::PI * torso_u).sin();
+    let settle_scale = if frame.reduced { 0.6 } else { 1.0 };
+    let settle_dx = -0.45 * dir * spine_bell * settle_scale;
+    let rump_dx = settle_dx - 0.35 * dir * spine_bell;
+    let rump_dy = 0.75 * spine_bell;
+    let rump_pitch = 5.0f32.to_radians() * dir * spine_bell;
 
     body.world_pivot[HIPS] = add(
         lerp2(stand.world_pivot[HIPS], sit_end.world_pivot[HIPS], hips_u),
@@ -3009,19 +3014,22 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
     body.world_angle[HIPS] =
         lerp(stand.world_angle[HIPS], sit_end.world_angle[HIPS], hips_u) + rump_pitch;
 
-    let chest_arc = (std::f32::consts::PI * chest_u).sin();
-    let mut cc = lerp2(
-        stand.world_pivot[CHEST],
-        sit_end.world_pivot[CHEST],
-        chest_u,
+    let chest_dx = settle_dx;
+    let chest_dy = -1.05 * spine_bell;
+    let chest_pitch = 4.5f32.to_radians() * dir * spine_bell;
+    body.world_pivot[CHEST] = add(
+        lerp2(
+            stand.world_pivot[CHEST],
+            sit_end.world_pivot[CHEST],
+            chest_u,
+        ),
+        [chest_dx, chest_dy],
     );
-    cc[1] += if frame.reduced { 0.25 } else { 0.55 } * chest_arc;
-    body.world_pivot[CHEST] = cc;
     body.world_angle[CHEST] = lerp(
         stand.world_angle[CHEST],
         sit_end.world_angle[CHEST],
         chest_u,
-    ) - 2.0f32.to_radians() * dir * chest_arc;
+    ) + chest_pitch;
 
     body.world_pivot[HAUNCH] = add(
         lerp2(
@@ -3036,15 +3044,30 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         sit_end.world_angle[HAUNCH],
         hips_u,
     ) + rump_pitch * 0.55;
-    body.world_pivot[NECK] = lerp2(stand.world_pivot[NECK], sit_end.world_pivot[NECK], chest_u);
-    body.world_pivot[HEAD] = lerp2(stand.world_pivot[HEAD], sit_end.world_pivot[HEAD], head_u);
-    body.world_angle[HEAD] = 2.0f32.to_radians() * dir * (std::f32::consts::PI * head_u).sin();
-    body.world_pivot[COLLAR] = lerp2(
-        stand.world_pivot[COLLAR],
-        sit_end.world_pivot[COLLAR],
-        chest_u,
+    let collar_off = [chest_dx + 0.35 * dir * spine_bell, -0.55 * spine_bell];
+    body.world_pivot[NECK] = add(
+        lerp2(stand.world_pivot[NECK], sit_end.world_pivot[NECK], chest_u),
+        collar_off,
     );
-    body.world_pivot[BELL] = lerp2(stand.world_pivot[BELL], sit_end.world_pivot[BELL], chest_u);
+    body.world_angle[NECK] = 2.0f32.to_radians() * dir * spine_bell;
+    body.world_pivot[HEAD] = add(
+        lerp2(stand.world_pivot[HEAD], sit_end.world_pivot[HEAD], head_u),
+        [chest_dx + 0.25 * dir * spine_bell, -0.40 * spine_bell],
+    );
+    body.world_angle[HEAD] = 2.0f32.to_radians() * dir * (std::f32::consts::PI * head_u).sin();
+    body.world_pivot[COLLAR] = add(
+        lerp2(
+            stand.world_pivot[COLLAR],
+            sit_end.world_pivot[COLLAR],
+            chest_u,
+        ),
+        collar_off,
+    );
+    body.world_angle[COLLAR] = 2.0f32.to_radians() * dir * spine_bell;
+    body.world_pivot[BELL] = add(
+        lerp2(stand.world_pivot[BELL], sit_end.world_pivot[BELL], chest_u),
+        collar_off,
+    );
     body.world_pivot[SNOW_BACK] = add(
         lerp2(
             stand.world_pivot[SNOW_BACK],
@@ -3094,15 +3117,21 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
     }
     let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.34, 0.68, lift);
 
-    let fn_hip = lerp2(
-        stand.world_pivot[FORE_NEAR_UPPER],
-        sit_end.world_pivot[FORE_NEAR_UPPER],
-        chest_u,
+    let fn_hip = add(
+        lerp2(
+            stand.world_pivot[FORE_NEAR_UPPER],
+            sit_end.world_pivot[FORE_NEAR_UPPER],
+            chest_u,
+        ),
+        [chest_dx * 0.6, -0.15 * spine_bell],
     );
-    let ff_hip = lerp2(
-        stand.world_pivot[FORE_FAR_UPPER],
-        sit_end.world_pivot[FORE_FAR_UPPER],
-        chest_u,
+    let ff_hip = add(
+        lerp2(
+            stand.world_pivot[FORE_FAR_UPPER],
+            sit_end.world_pivot[FORE_FAR_UPPER],
+            chest_u,
+        ),
+        [chest_dx * 0.6, -0.15 * spine_bell],
     );
     let fn_l1 = lerp(12.90, 6.7, sit_u);
     let fn_l2 = lerp(6.32, 7.0, sit_u);
@@ -3351,12 +3380,13 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
     let sit_start = canonical_sit_body(facing);
     let stand = canonical_stand_body(facing);
 
-    let lean = (std::f32::consts::PI * ramp(s, 0.00, 0.46)).sin();
-    let head_u = cruise(ramp(s, 0.04, 0.84));
-    let chest_u = cruise(ramp(s, 0.06, 0.88));
-    let hips_u = cruise(ramp(s, 0.10, 0.92));
-    let sit_u = 1.0 - cruise(ramp(s, 0.08, 0.90));
-    let tail_u = cruise(ramp(s, 0.16, 0.98));
+    let lean = (std::f32::consts::PI * ramp(s, 0.00, 0.52)).sin();
+    let head_u = cruise(ramp(s, 0.04, 0.86));
+    let torso_u = cruise(ramp(s, 0.06, 0.90));
+    let chest_u = torso_u;
+    let hips_u = torso_u;
+    let sit_u = 1.0 - torso_u;
+    let tail_u = cruise(ramp(s, 0.14, 0.98));
 
     let head_yaw = lerp(dir * 45.0, dir * 90.0, head_u);
     let chest_yaw = lerp(dir * 45.0, dir * 90.0, chest_u);
@@ -3380,25 +3410,34 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         is_transition: true,
     };
 
-    // Real-cat rise: head & chest lean softly forward over planted forepaws while the rump
-    // (`hips`, `haunch`, `snow-back`) lifts together as one rounded dome.
+    // Real-cat rise: the whole spine shifts softly forward over the braced forepaws while
+    // hips, haunch, chest, neck, collar, and snow-back rise together in phase with coherent
+    // forward-leading pitch (+5 deg / +4.5 deg) and matched dorsal heights so the upper back
+    // forms one silky unbroken curve from rump to collar on every frame.
     let lean_scale = if frame.reduced { 0.6 } else { 1.0 };
-    let mut cc = lerp2(
-        sit_start.world_pivot[CHEST],
-        stand.world_pivot[CHEST],
-        chest_u,
-    );
-    cc[0] += 1.6 * dir * lean * lean_scale;
-    if !frame.reduced {
-        cc[1] += 0.6 * lean;
-    }
-    body.world_pivot[CHEST] = cc;
-    body.world_angle[CHEST] = 2.8f32.to_radians() * dir * lean * lean_scale;
+    let spine_bell = (std::f32::consts::PI * torso_u).sin();
+    let weight_dx = 1.05 * dir * lean * lean_scale;
 
-    let hips_arc = (std::f32::consts::PI * hips_u).sin();
-    let rump_dx = 1.1 * dir * lean * lean_scale;
-    let rump_dy = -0.65 * hips_arc;
-    let rump_pitch = -4.0f32.to_radians() * dir * hips_arc;
+    let chest_dx = weight_dx;
+    let chest_dy = -1.05 * spine_bell;
+    let chest_pitch = 4.5f32.to_radians() * dir * spine_bell;
+    body.world_pivot[CHEST] = add(
+        lerp2(
+            sit_start.world_pivot[CHEST],
+            stand.world_pivot[CHEST],
+            chest_u,
+        ),
+        [chest_dx, chest_dy],
+    );
+    body.world_angle[CHEST] = lerp(
+        sit_start.world_angle[CHEST],
+        stand.world_angle[CHEST],
+        chest_u,
+    ) + chest_pitch;
+
+    let rump_dx = weight_dx - 0.35 * dir * spine_bell;
+    let rump_dy = 0.75 * spine_bell;
+    let rump_pitch = 5.0f32.to_radians() * dir * spine_bell;
 
     body.world_pivot[HIPS] = add(
         lerp2(sit_start.world_pivot[HIPS], stand.world_pivot[HIPS], hips_u),
@@ -3420,17 +3459,22 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         stand.world_angle[HAUNCH],
         hips_u,
     ) + rump_pitch * 0.55;
+    let collar_off = [chest_dx + 0.35 * dir * spine_bell, -0.55 * spine_bell];
     body.world_pivot[NECK] = add(
         lerp2(
             sit_start.world_pivot[NECK],
             stand.world_pivot[NECK],
             chest_u,
         ),
-        [1.3 * dir * lean * lean_scale, 0.0],
+        collar_off,
     );
+    body.world_angle[NECK] = 2.0f32.to_radians() * dir * spine_bell;
     body.world_pivot[HEAD] = add(
         lerp2(sit_start.world_pivot[HEAD], stand.world_pivot[HEAD], head_u),
-        [1.5 * dir * lean * lean_scale, 0.35 * lean * lean_scale],
+        [
+            weight_dx + 0.35 * dir * lean * lean_scale,
+            -0.35 * spine_bell,
+        ],
     );
     body.world_angle[HEAD] = 2.2f32.to_radians() * dir * lean * lean_scale;
     body.world_pivot[COLLAR] = add(
@@ -3439,15 +3483,16 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
             stand.world_pivot[COLLAR],
             chest_u,
         ),
-        [1.3 * dir * lean * lean_scale, 0.0],
+        collar_off,
     );
+    body.world_angle[COLLAR] = 2.0f32.to_radians() * dir * spine_bell;
     body.world_pivot[BELL] = add(
         lerp2(
             sit_start.world_pivot[BELL],
             stand.world_pivot[BELL],
             chest_u,
         ),
-        [1.3 * dir * lean * lean_scale, 0.0],
+        collar_off,
     );
     body.world_pivot[SNOW_BACK] = add(
         lerp2(
@@ -3507,7 +3552,7 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
             stand.world_pivot[FORE_NEAR_UPPER],
             chest_u,
         ),
-        [1.1 * dir * lean * lean_scale, 0.3 * lean * lean_scale],
+        [weight_dx * 0.85, -0.10 * spine_bell],
     );
     let ff_hip = add(
         lerp2(
@@ -3515,7 +3560,7 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
             stand.world_pivot[FORE_FAR_UPPER],
             chest_u,
         ),
-        [1.1 * dir * lean * lean_scale, 0.3 * lean * lean_scale],
+        [weight_dx * 0.85, -0.10 * spine_bell],
     );
     let fn_l1 = lerp(12.90, 6.7, sit_u);
     let fn_l2 = lerp(6.32, 7.0, sit_u);

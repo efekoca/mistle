@@ -167,7 +167,7 @@ fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
 }
 
 #[test]
-fn real_ball_follows_the_grasp_and_releases_at_2200_ms_even_at_capacity() {
+fn real_ball_follows_the_grasp_and_kicks_forward_at_release_even_at_capacity() {
     for (fps, facing) in cases() {
         let mut g = Game::hug(fps, facing);
         let saved = g.desk.saved();
@@ -186,7 +186,8 @@ fn real_ball_follows_the_grasp_and_releases_at_2200_ms_even_at_capacity() {
         } else {
             0.
         };
-        while g.cat.elapsed_ms < start + 3660. {
+        let release_at = start + 1460. + 1840.;
+        while g.cat.elapsed_ms < release_at {
             assert_eq!(g.desk.count(), BALLS);
             assert_eq!(g.desk.saved()[0], saved[0]);
             let b = g.desk.balls().next().unwrap();
@@ -202,11 +203,48 @@ fn real_ball_follows_the_grasp_and_releases_at_2200_ms_even_at_capacity() {
         }
         assert_eq!(g.desk.grasp_id(), None);
         assert!(g.cat.drawing.ball_layer().is_none());
+        let anchor_x = f64::from(g.cat.drawing.uniforms.anchor[0]);
+        let release_x = g.desk.balls().next().unwrap().x;
+        let sign = facing.sign();
+        assert!(
+            sign * (release_x - anchor_x) > 0.,
+            "{fps} {facing:?} released behind cat: release_x={release_x} anchor_x={anchor_x}"
+        );
+        // Playful forward kick keeps flying cleanly in +facing without startling the cat.
+        let mut startled = false;
+        for _ in 0..fps {
+            startled |= g.step() == State::Startled;
+        }
+        assert!(
+            !startled,
+            "{fps} {facing:?} cat startled by its own hug kick"
+        );
+        let landed_x = g.desk.balls().next().unwrap().x;
+        assert!(
+            sign * (landed_x - release_x) > 8.,
+            "{fps} {facing:?} ball froze instead of kicking forward: release_x={release_x} landed_x={landed_x}"
+        );
+        assert_ne!(g.desk.saved()[0].x, saved[0].x);
+        assert_eq!(g.desk.count(), BALLS);
+    }
+}
+
+#[test]
+fn interrupt_release_drops_ball_with_zero_horizontal_velocity() {
+    for (fps, facing) in cases() {
+        let mut g = Game::hug(fps, facing);
+        let x_before = g.desk.balls().next().unwrap().x;
+        g.snow.set_reduce_motion(true);
+        g.step();
+        assert_eq!(g.desk.grasp_id(), None);
         for _ in 0..fps {
             g.step();
         }
-        assert_ne!(g.desk.saved()[0].x, saved[0].x);
-        assert_eq!(g.desk.count(), BALLS);
+        let x_after = g.desk.balls().next().unwrap().x;
+        assert!(
+            (x_after - x_before).abs() < 1e-6,
+            "{fps} {facing:?} interrupt imparted horizontal kick: {x_before} -> {x_after}"
+        );
     }
 }
 

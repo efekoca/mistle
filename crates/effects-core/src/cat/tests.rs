@@ -496,7 +496,7 @@ fn only_a_confirmed_catch_attaches_and_both_release_paths_are_one_shot() {
         let (at, action) = if interrupt {
             (1600, Some(Event::PickedUp))
         } else {
-            (3660, None)
+            (1460 + art::RELEASE, None)
         };
         let f = c.update(at, WORK, action.as_slice());
         assert_eq!(

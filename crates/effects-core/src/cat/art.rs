@@ -348,6 +348,13 @@ pub fn reach(facing: Facing) -> f64 {
     set(facing).reach
 }
 
+/// Playful forward-upward launch velocity (pt/s) imparted when the cat kicks the
+/// hugged snowball off its paws at `Cue::BallRelease` (continues the final kick
+/// path tangent cleanly into real Desk flight without triggering `Startled`).
+pub fn hug_release_velocity(facing: Facing) -> [f64; 2] {
+    [facing.sign() * 170.0, -95.0]
+}
+
 pub(super) fn grasp_offset(facing: Facing) -> f64 {
     let art = set(facing);
     f64::from(art.grip[0].1[0] - art.bodies[RIG].rig.anchor[0])
@@ -370,8 +377,8 @@ impl Art {
     fn grip(&self, ms: f32, anchor: [f32; 2]) -> Option<[f32; 2]> {
         for keys in self.grip.windows(2) {
             let [(start, a, _), (end, b, ease)] = [keys[0], keys[1]];
-            if ms < end {
-                let t = ease.sample((ms - start) / (end - start));
+            if ms <= end {
+                let t = ease.sample(((ms - start) / (end - start)).clamp(0.0, 1.0));
                 return Some(std::array::from_fn(|i| lerp(a[i], b[i], t) - anchor[i]));
             }
         }
@@ -387,9 +394,15 @@ impl Art {
         coverage: f32,
     ) -> Pose {
         let mut pose = self.solve(frame.facing, local, frame.reduced, snow);
-        if frame.state == State::Hug && !frame.reduced && frame.local_ms < (RELEASE as f64) {
-            pose.grip = self.grip(frame.local_ms as f32, pose.body.rig.anchor);
-            pose.attached = true;
+        if frame.state == State::Hug && !frame.reduced {
+            let attached = frame.local_ms < (RELEASE as f64);
+            let sample_ms = if attached {
+                frame.local_ms as f32
+            } else {
+                RELEASE as f32
+            };
+            pose.grip = self.grip(sample_ms, pose.body.rig.anchor);
+            pose.attached = attached;
         }
         let snow_back = pose.part("snow-back").map_or(snow, |p| p.opacity);
         let mut pose = if frame.state == State::Turn {
