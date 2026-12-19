@@ -4718,6 +4718,11 @@ fn append_hug_layers(
     }
 }
 
+const HAUNCH_CHORD_INSET: f32 = 1.5;
+const HAUNCH_TUCK_FORWARD: f32 = 5.0;
+const HAUNCH_SINK_STEPS: usize = 8;
+const HAUNCH_HIDE_CURL: f32 = 0.90;
+
 /// Appends `"curl"` shape-key tracks to the unified body puppet meshes and adds the four
 /// approved lying back layers (`puppet:tuck-back-r/l`, `puppet:sleep-back`, `puppet:sleep-fold`)
 /// plus the two foreground wrapped-tail layers (`puppet:tail-wrap-r/l`) for `Loaf`, `LieDown`,
@@ -5226,36 +5231,32 @@ fn append_lying_curl_shape_keys(
                         );
                     }
                     "haunch" => {
-                        // Settle `haunch` isotropically (keeping a smooth round haunch curve with
-                        // zero horizontal flattening crease) down behind the emerging `tuck-tail`
-                        // base before early-return at 0.56.
-                        let anchor = [pivot_local[0] - 1.5 * s, pivot_local[1] + 5.5];
-                        let scale_iso = |k: f32| -> Vec<[f32; 2]> {
+                        // Sink `haunch` down and forward under the belly instead of shrinking it to
+                        // a point: vertices past a chord near its seated bottom are clamped onto it,
+                        // so the hidden part has zero area and the dome never leaves the rump.
+                        let bottom = handoff_pos.iter().fold(f32::MIN, |m, p| m.max(p[1]));
+                        let top = handoff_pos.iter().fold(f32::MAX, |m, p| m.min(p[1]));
+                        let sunk = |u: f32| -> Vec<[f32; 2]> {
+                            let chord = bottom - HAUNCH_CHORD_INSET * u;
+                            let d = (chord - top) * u;
                             handoff_pos
                                 .iter()
                                 .map(|&[x, y]| {
-                                    [
-                                        anchor[0] + (x - anchor[0]) * k,
-                                        anchor[1] + (y - anchor[1]) * k,
-                                    ]
+                                    [x + s * HAUNCH_TUCK_FORWARD * u, (y + d).min(chord)]
                                 })
                                 .collect()
                         };
-                        let mid_delta =
-                            delta_from_base(&verts, &yaw_off, &sit_off, &scale_iso(0.55));
-                        let hide_delta =
-                            delta_from_base(&verts, &yaw_off, &sit_off, &scale_iso(0.0));
-                        attach_curl(
-                            mesh,
-                            vec![
-                                (0.0, zero_offsets(n)),
-                                (0.34, handoff_delta),
-                                (0.45, mid_delta),
-                                (0.56, hide_delta.clone()),
-                                (1.0, hide_delta.clone()),
-                                (2.15, hide_delta),
-                            ],
-                        );
+                        let mut keys = vec![(0.0, zero_offsets(n)), (0.34, handoff_delta)];
+                        for i in 1..=HAUNCH_SINK_STEPS {
+                            let t = i as f32 / HAUNCH_SINK_STEPS as f32;
+                            let u = t * t;
+                            let at = 0.34 + (HAUNCH_HIDE_CURL - 0.34) * t;
+                            keys.push((at, delta_from_base(&verts, &yaw_off, &sit_off, &sunk(u))));
+                        }
+                        let hide = keys.last().unwrap().1.clone();
+                        keys.push((1.0, hide.clone()));
+                        keys.push((2.15, hide));
+                        attach_curl(mesh, keys);
                     }
                     "hind-near-thigh" => {
                         // Shrink isotropically inside `haunch` before `haunch` settles at 0.34,
