@@ -121,7 +121,7 @@ enum RestSide {
     TailWrapL,
 }
 
-const CURL_TAIL_FRONT: f32 = 0.52;
+const CURL_TAIL_FRONT: f32 = 0.353;
 const CURL_CHEST_COLLAPSE_END: f32 = 0.34;
 const CURL_HIND_PAW_END: f32 = 0.28;
 const CURL_HIND_THIGH_END: f32 = 0.44;
@@ -134,38 +134,9 @@ enum YawRegion {
     Tail,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HugRegion {
-    Back,
-    Collar,
-    Bell,
-    Fold,
-    HugTail,
-    HugForeNearLimb,
-    HugForeFarLimb,
-    HugHindLimb,
-    HugForeNearPaw,
-    HugForeFarPaw,
-    HugHindPaw,
-    StandTorso,
-    StandHaunch,
-    StandCollar,
-    StandForeNearLimb,
-    StandForeFarLimb,
-    StandHindLimb,
-    StandForeNearPaw,
-    StandForeFarPaw,
-    StandHindNearPaw,
-    StandHindFarPaw,
-    StandTail,
-}
-
-const HUG_HIND_PAW_HANDOFF: f32 = 0.58;
-const HUG_HIND_PAW_OVER_LEG: f32 = 0.78;
-const HUG_FORE_FAR_PAW_HANDOFF: f32 = 0.54;
-const HUG_FORE_FAR_PAW_OVER_BALL: f32 = 0.84;
-const HUG_FORE_NEAR_PAW_HANDOFF: f32 = 0.50;
-const HUG_FORE_NEAR_PAW_OVER_BALL: f32 = 0.80;
+const HUG_PAD_NEAR_FLIP: f32 = 0.76;
+const HUG_PAD_FAR_FLIP: f32 = 0.86;
+const HUG_FG_FORE_THRESHOLD: f32 = 0.72;
 
 struct BodyLayer {
     mesh_id: &'static str,
@@ -181,51 +152,17 @@ impl BodyLayer {
         b.len() >= 11 && b[7] == b'h' && b[8] == b'u' && b[9] == b'g' && b[10] == b'-'
     }
 
-    const fn hug_region(&self) -> HugRegion {
-        if self.is_hug_layer() {
-            match self.joint {
-                HIPS => HugRegion::Back,
-                NECK | COLLAR => HugRegion::Collar,
-                CHEST => HugRegion::Fold,
-                TAIL_1 => HugRegion::HugTail,
-                FORE_NEAR_PAW => HugRegion::HugForeNearPaw,
-                FORE_FAR_PAW => HugRegion::HugForeFarPaw,
-                HIND_NEAR_PAW | HIND_FAR_PAW => HugRegion::HugHindPaw,
-                FORE_NEAR_UPPER => HugRegion::HugForeNearLimb,
-                FORE_FAR_UPPER => HugRegion::HugForeFarLimb,
-                _ => HugRegion::HugHindLimb,
-            }
-        } else if self.joint == BELL {
-            HugRegion::Bell
-        } else if matches!(self.joint, NECK | COLLAR) {
-            HugRegion::StandCollar
-        } else if matches!(self.joint, TAIL_1 | TAIL_2 | TAIL_3) {
-            HugRegion::StandTail
-        } else if self.joint == HAUNCH {
-            HugRegion::StandHaunch
-        } else if matches!(self.joint, HIPS | CHEST | SNOW_BACK) {
-            HugRegion::StandTorso
-        } else if self.joint == FORE_NEAR_PAW {
-            HugRegion::StandForeNearPaw
-        } else if self.joint == FORE_FAR_PAW {
-            HugRegion::StandForeFarPaw
-        } else if self.joint == HIND_NEAR_PAW {
-            HugRegion::StandHindNearPaw
-        } else if self.joint == HIND_FAR_PAW {
-            HugRegion::StandHindFarPaw
-        } else if matches!(
-            self.joint,
-            FORE_NEAR_SHOULDER | FORE_NEAR_UPPER | FORE_NEAR_FORE
-        ) {
-            HugRegion::StandForeNearLimb
-        } else if matches!(
-            self.joint,
-            FORE_FAR_SHOULDER | FORE_FAR_UPPER | FORE_FAR_FORE
-        ) {
-            HugRegion::StandForeFarLimb
-        } else {
-            HugRegion::StandHindLimb
-        }
+    const fn is_hug_pad(&self) -> bool {
+        self.is_hug_layer() && matches!(self.joint, HIND_NEAR_PAW | HIND_FAR_PAW)
+    }
+
+    const fn is_hug_fg_hind(&self) -> bool {
+        !self.is_hug_layer()
+            && matches!(self.joint, HIND_NEAR_THIGH | HIND_NEAR_SHIN | HIND_NEAR_PAW)
+    }
+
+    const fn is_hug_fg_fore(&self) -> bool {
+        !self.is_hug_layer() && matches!(self.joint, FORE_NEAR_FORE | FORE_NEAR_PAW)
     }
 }
 
@@ -691,9 +628,10 @@ pub(crate) const BEFORE_HEAD_LAYER_COUNT: usize = BODY_LAYERS_BEFORE_HEAD.len();
 #[inline]
 fn body_layer_depth(layer: &BodyLayer, state: &PuppetBody) -> f32 {
     if layer.is_hug_layer() {
-        return match layer.joint {
-            NECK | COLLAR => 40.0,
-            _ => 1.5,
+        return if layer.joint == HIND_FAR_PAW {
+            -49.0
+        } else {
+            1.5
         };
     }
     match layer.joint {
@@ -1020,12 +958,6 @@ impl PuppetBody {
     /// Returns the camera-toward depth of a pre-head body layer by mesh ID (test helper).
     #[cfg(test)]
     pub(crate) fn layer_depth_by_name(&self, mesh_id: &str) -> Option<f32> {
-        if matches!(
-            mesh_id,
-            "puppet:hug-fore-far-paw" | "puppet:hug-fore-near-paw"
-        ) {
-            return Some(35.0);
-        }
         BODY_LAYERS_BEFORE_HEAD
             .iter()
             .find(|l| l.mesh_id == mesh_id)
@@ -1156,112 +1088,9 @@ impl PuppetBody {
             } else {
                 1.0 - state.front
             };
-            // Stagger supine roll progression so the supine back overlaps the standing/seated
-            // torso smoothly, limbs stay full-length across each paw handoff, and paws stay
-            // strictly rigid (full rest size or hidden, never scaled into shrinking dots).
-            // The dark `hug-fold` cavity stays closed (0 area) so the light belly stays clean.
-            let hug_region = if state.hug == 0.0 {
-                0.0
-            } else {
-                let a = state.hug.abs();
-                let local = match layer.hug_region() {
-                    HugRegion::Back => ramp(a, 0.02, 0.68),
-                    HugRegion::Collar => ramp(a, 0.34, 0.78),
-                    HugRegion::Bell => a,
-                    HugRegion::Fold => 0.0,
-                    HugRegion::HugTail => ramp(a, 0.54, 0.94),
-                    HugRegion::HugForeNearLimb => ramp(a, HUG_FORE_NEAR_PAW_OVER_BALL, 0.97),
-                    HugRegion::HugForeFarLimb => {
-                        ramp(a, HUG_FORE_FAR_PAW_HANDOFF, HUG_FORE_FAR_PAW_OVER_BALL)
-                    }
-                    HugRegion::HugHindLimb => ramp(a, 0.30, 0.58),
-                    HugRegion::HugForeNearPaw => {
-                        if a >= HUG_FORE_NEAR_PAW_HANDOFF {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    HugRegion::HugForeFarPaw => {
-                        if a >= HUG_FORE_FAR_PAW_HANDOFF {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    HugRegion::HugHindPaw => {
-                        if a >= HUG_HIND_PAW_HANDOFF {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    HugRegion::StandTorso
-                    | HugRegion::StandHaunch
-                    | HugRegion::StandCollar
-                    | HugRegion::StandForeNearLimb
-                    | HugRegion::StandForeFarLimb
-                    | HugRegion::StandHindLimb
-                    | HugRegion::StandForeNearPaw
-                    | HugRegion::StandForeFarPaw
-                    | HugRegion::StandHindNearPaw
-                    | HugRegion::StandHindFarPaw
-                    | HugRegion::StandTail => 0.0,
-                };
-                state.hug.signum() * local
-            };
-            let hug_keep = if state.hug == 0.0
-                || layer.is_hug_layer()
-                || matches!(layer.hug_region(), HugRegion::Bell)
-            {
-                1.0
-            } else {
-                let a = state.hug.abs();
-                match layer.hug_region() {
-                    HugRegion::StandTorso => 1.0 - ramp(a, 0.22, 0.80),
-                    HugRegion::StandHaunch => 1.0 - ramp(a, 0.52, 0.84),
-                    HugRegion::StandCollar => 1.0 - ramp(a, 0.12, 0.44),
-                    HugRegion::StandForeNearLimb => 1.0 - ramp(a, HUG_FORE_NEAR_PAW_HANDOFF, 0.72),
-                    HugRegion::StandForeFarLimb => 1.0 - ramp(a, HUG_FORE_FAR_PAW_HANDOFF, 0.78),
-                    HugRegion::StandHindLimb => 1.0 - ramp(a, 0.54, 0.80),
-                    HugRegion::StandForeNearPaw => {
-                        if a < HUG_FORE_NEAR_PAW_HANDOFF {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    HugRegion::StandForeFarPaw => {
-                        if a < HUG_FORE_FAR_PAW_HANDOFF {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    HugRegion::StandHindNearPaw => {
-                        if a < HUG_HIND_PAW_HANDOFF {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    HugRegion::StandHindFarPaw => {
-                        if a < HUG_HIND_PAW_HANDOFF
-                            && state.sit <= 0.01
-                            && state.crouch.abs() <= 0.01
-                        {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    HugRegion::StandTail => 1.0 - ramp(a, 0.14, 0.64),
-                    _ => 1.0,
-                }
-            };
-            if hug_keep <= 0.0 {
-                return;
-            }
+            let hug_a = state.hug.abs();
+            let show_hug_pad_near = hug_a >= HUG_PAD_NEAR_FLIP;
+            let show_hug_pad_far = hug_a >= HUG_PAD_FAR_FLIP;
             let flank_gate = |value: f32| match layer.side {
                 RestSide::Right => value.max(0.0) * (yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Left => value.min(0.0) * (-yaw / 30.0).clamp(0.0, 1.0),
@@ -1292,17 +1121,18 @@ impl PuppetBody {
             let mut eval_yaw = yaw;
             let mut tail_scale_x = 1.0f32;
             let (sit, front, carry, crouch, bat, hug, curl) = if layer.is_hug_layer() {
-                let h = match layer.side {
-                    RestSide::Right => hug_region.max(0.0),
-                    RestSide::Left => hug_region.min(0.0),
-                    RestSide::Bilateral | RestSide::Bib => hug_region,
-                    _ => 0.0,
+                // Only `hug-pad-near` and `hug-pad-far` (pinned 1:1 to the real hind paws at
+                // exact 1.0x rest size to display pink plantar toe-beans when supine) are ever
+                // emitted; all 14 retired legacy `puppet:hug-*` part-swap meshes never emit.
+                let pad_visible = match layer.joint {
+                    HIND_NEAR_PAW => show_hug_pad_near,
+                    HIND_FAR_PAW => show_hug_pad_far,
+                    _ => false,
                 };
-                // Hug layers rest collapsed to zero area; skip them until the roll opens them.
-                if h == 0.0 {
+                if !layer.is_hug_pad() || !pad_visible {
                     return;
                 }
-                (0.0, 0.0, 0.0, 0.0, 0.0, h, 0.0)
+                (0.0, 0.0, 0.0, 0.0, 0.0, state.hug.signum(), 0.0)
             } else if matches!(
                 layer.side,
                 RestSide::TuckBackR
@@ -1321,6 +1151,20 @@ impl PuppetBody {
                 // of `Sit <-> Loaf <-> Sleep <-> WakeUp` with zero layer transitions.
                 return;
             } else {
+                // When the supine hind paws turn palm-up to show pink plantar pads (`hug-pad-*`),
+                // hide the white dorsal paw tile on that exact ankle; also keep `hind-far-paw`
+                // hidden while `crouch` or `sit` collapses it behind the opaque torso so no paw
+                // ever shrinks below rigid rest bounds.
+                if state.hug != 0.0 {
+                    if layer.joint == HIND_NEAR_PAW && show_hug_pad_near {
+                        return;
+                    }
+                    if layer.joint == HIND_FAR_PAW
+                        && (show_hug_pad_far || state.sit > 0.01 || state.crouch.abs() > 0.01)
+                    {
+                        return;
+                    }
+                }
                 // Release limb and chest curl-hides slightly ahead of `curl_eff` during drops so
                 // shins, forearms, and chest stay attached to every extending paw.
                 let limb_gate = smoothstep(((state.sit - 0.75) / 0.23).clamp(0.0, 1.0))
@@ -1355,9 +1199,8 @@ impl PuppetBody {
                         return;
                     }
                 }
-                let rem = 1.0 - hug_region.abs();
-                let sit_eff = state.sit.min(rem);
-                let crouch_eff = state.crouch.clamp(-rem, rem);
+                let sit_eff = state.sit;
+                let crouch_eff = state.crouch;
                 let eff_curl = if is_limb_or_chest && layer.side != RestSide::Bib {
                     limb_curl
                 } else {
@@ -1464,14 +1307,13 @@ impl PuppetBody {
                     (RestSide::Bilateral | RestSide::Bib, _) => state.carry,
                     _ => 0.0,
                 };
-                let hug_val = if layer.joint == BELL { hug_region } else { 0.0 };
                 (
                     sit,
                     front,
                     carry,
                     flank_gate(crouch_eff),
                     flank_gate(state.bat),
-                    hug_val,
+                    flank_gate(state.hug),
                     curl,
                 )
             };
@@ -1522,77 +1364,6 @@ impl PuppetBody {
                 feather,
                 out,
             );
-            // Smoothly tuck standing/seated layers into their connected socket inside the
-            // rolling torso during supine Hug transitions so no limb or tail tip detaches
-            // and standing hips/haunch never bury below y = 0.
-            if hug_keep < 1.0 {
-                let hips_safe = [
-                    state.world_pivot[HIPS][0],
-                    state.world_pivot[HIPS][1].min(-11.0),
-                ];
-                let haunch_safe = [
-                    state.world_pivot[HAUNCH][0],
-                    state.world_pivot[HAUNCH][1].min(-10.5),
-                ];
-                let chest_safe = [
-                    state.world_pivot[CHEST][0],
-                    state.world_pivot[CHEST][1].min(-12.0),
-                ];
-                let wp = match layer.joint {
-                    TAIL_1 | TAIL_2 | TAIL_3 => {
-                        lerp2(haunch_safe, state.world_pivot[TAIL_1], hug_keep)
-                    }
-                    FORE_NEAR_UPPER | FORE_NEAR_FORE | FORE_NEAR_PAW | FORE_NEAR_SHOULDER => {
-                        let sock = [
-                            state.world_pivot[FORE_NEAR_UPPER][0],
-                            lerp(state.world_pivot[FORE_NEAR_UPPER][1], -2.5, hug_keep),
-                        ];
-                        lerp2(chest_safe, sock, hug_keep)
-                    }
-                    FORE_FAR_UPPER | FORE_FAR_FORE | FORE_FAR_PAW | FORE_FAR_SHOULDER => {
-                        let sock = [
-                            state.world_pivot[FORE_FAR_UPPER][0],
-                            lerp(state.world_pivot[FORE_FAR_UPPER][1], -3.0, hug_keep),
-                        ];
-                        lerp2(chest_safe, sock, hug_keep)
-                    }
-                    HIND_NEAR_THIGH | HIND_NEAR_SHIN | HIND_NEAR_PAW | HIND_NEAR_HIP => {
-                        let sock = [
-                            state.world_pivot[HIND_NEAR_THIGH][0],
-                            lerp(state.world_pivot[HIND_NEAR_THIGH][1], -2.5, hug_keep),
-                        ];
-                        lerp2(haunch_safe, sock, hug_keep)
-                    }
-                    HIND_FAR_THIGH | HIND_FAR_SHIN | HIND_FAR_PAW | HIND_FAR_HIP => {
-                        lerp2(hips_safe, state.world_pivot[HIND_FAR_THIGH], hug_keep)
-                    }
-                    CHEST => chest_safe,
-                    HAUNCH => haunch_safe,
-                    HIPS | SNOW_BACK => hips_safe,
-                    NECK | COLLAR => {
-                        // Tuck opening/closing collar and neck ruff directly under the head chin
-                        // so white fur never spills out behind the cheek.
-                        let under_head = [
-                            lerp(state.world_pivot[HEAD][0], state.world_pivot[NECK][0], 0.45),
-                            state.world_pivot[HEAD][1] + 2.5,
-                        ];
-                        lerp2(under_head, state.world_pivot[layer.joint], hug_keep)
-                    }
-                    _ => state.world_pivot[layer.joint],
-                };
-                let center = match swing_rot {
-                    Some((pivot, (sa, ca))) => {
-                        let dx = wp[0] - pivot[0];
-                        let dy = wp[1] - pivot[1];
-                        [pivot[0] + ca * dx - sa * dy, pivot[1] + sa * dx + ca * dy]
-                    }
-                    None => wp,
-                };
-                for vert in &mut out.vertices[start..] {
-                    vert.world[0] = center[0] + (vert.world[0] - center[0]) * hug_keep;
-                    vert.world[1] = center[1] + (vert.world[1] - center[1]) * hug_keep;
-                }
-            }
             // Smoothly foreshorten seated/carried tail segments along local X around their
             // joint pivot as the tail sweeps behind the rump through `tail_yaw = 0`.
             if tail_scale_x < 1.0 {
@@ -1677,38 +1448,14 @@ impl PuppetBody {
             }
         };
         let hug_a = state.hug.abs();
-        let pre_head_fore_far_paw =
-            (HUG_FORE_FAR_PAW_HANDOFF..HUG_FORE_FAR_PAW_OVER_BALL).contains(&hug_a);
-        let pre_head_fore_near_paw =
-            (HUG_FORE_NEAR_PAW_HANDOFF..HUG_FORE_NEAR_PAW_OVER_BALL).contains(&hug_a);
-        let pad_near_behind_leg = (HUG_HIND_PAW_HANDOFF..HUG_HIND_PAW_OVER_LEG).contains(&hug_a);
+        let hug_fg_hind = want_ball || hug_a >= HUG_PAD_NEAR_FLIP;
+        let hug_fg_fore = want_ball || hug_a >= HUG_FG_FORE_THRESHOLD;
 
         // Once the living 3-segment tail clears the rump edge (`curl_eff >= CURL_TAIL_FRONT`,
         // where tail has 0 px overlap with rump interior or head), paint `tail-1/2/3` after
         // head (right before `snow-back`) so the exact same tail wraps seamlessly across the
         // lower flank and over the sleeping muzzle with zero depth pop.
         let tail_in_front = tail_curl_eff >= CURL_TAIL_FRONT;
-
-        let mut emitted_pre_head_hug_paws = false;
-        let emit_pre_head_hug_paws =
-            |out: &mut MeshBuffer, on_layer: &mut dyn FnMut(&'static str, usize, usize)| {
-                for (idx, flag) in [
-                    (1usize, pre_head_fore_far_paw),
-                    (5usize, pre_head_fore_near_paw),
-                ] {
-                    if !flag {
-                        continue;
-                    }
-                    let layer = &BODY_LAYERS_AFTER_HEAD[idx];
-                    let mesh = after[idx];
-                    let i0 = out.indices.len();
-                    emit_layer(layer, mesh, out);
-                    let i1 = out.indices.len();
-                    if i1 > i0 {
-                        on_layer(layer.mesh_id, i0, i1);
-                    }
-                }
-            };
 
         for &li in before_order {
             let layer = &BODY_LAYERS_BEFORE_HEAD[li];
@@ -1718,12 +1465,11 @@ impl PuppetBody {
             {
                 continue;
             }
-            if !emitted_pre_head_hug_paws
-                && (pre_head_fore_far_paw || pre_head_fore_near_paw)
-                && body_layer_depth(layer, state) >= 40.0
-            {
-                emit_pre_head_hug_paws(out, &mut on_layer);
-                emitted_pre_head_hug_paws = true;
+            if hug_fg_hind && layer.is_hug_fg_hind() {
+                continue;
+            }
+            if hug_fg_fore && layer.is_hug_fg_fore() {
+                continue;
             }
             let mesh = before[li];
             let i0 = out.indices.len();
@@ -1732,9 +1478,6 @@ impl PuppetBody {
             if i1 > i0 {
                 on_layer(layer.mesh_id, i0, i1);
             }
-        }
-        if !emitted_pre_head_hug_paws && (pre_head_fore_far_paw || pre_head_fore_near_paw) {
-            emit_pre_head_hug_paws(out, &mut on_layer);
         }
 
         // Render the 24 ordered layers from `cat-puppet-head.json` around the head puppet pivot.
@@ -1808,12 +1551,27 @@ impl PuppetBody {
             }
         }
 
-        let mut ai = 0usize;
-        while ai < BODY_LAYERS_AFTER_HEAD.len() {
-            let layer = &BODY_LAYERS_AFTER_HEAD[ai];
-            if want_ball && layer.mesh_id == "puppet:hug-fore-far-paw" {
-                split_index = Some(out.indices.len());
+        if want_ball {
+            split_index = Some(out.indices.len());
+        }
+        // Emit foreground near hugging limbs after the snowball (`split_index`) so the real
+        // near hind leg (`hind-near-thigh/shin` + `hug-pad-near`) and near foreleg (`fore-near-fore/paw`)
+        // wrap naturally in front of the grasped snowball with zero layer pops.
+        if hug_fg_hind {
+            for (layer, mesh) in BODY_LAYERS_BEFORE_HEAD.iter().zip(before) {
+                if !layer.is_hug_fg_hind() {
+                    continue;
+                }
+                let i0 = out.indices.len();
+                emit_layer(layer, mesh, out);
+                let i1 = out.indices.len();
+                if i1 > i0 {
+                    on_layer(layer.mesh_id, i0, i1);
+                }
             }
+        }
+
+        for (layer, mesh) in BODY_LAYERS_AFTER_HEAD.iter().zip(after) {
             if tail_in_front && layer.mesh_id == "puppet:snow-back" {
                 for ti in 0..6 {
                     let tl = &BODY_LAYERS_BEFORE_HEAD[ti];
@@ -1826,35 +1584,25 @@ impl PuppetBody {
                     }
                 }
             }
-            if (ai == 1 && pre_head_fore_far_paw) || (ai == 5 && pre_head_fore_near_paw) {
-                ai += 1;
-                continue;
-            }
-            // Emit `hug-pad-near` immediately behind `hug-hind-near-leg` while emerging/tucking
-            // so the rigid 1.0x pad enters and exits with 0 unoccluded pixels, then swap back
-            // once completely clear of the leg (0 px overlap at `HUG_HIND_PAW_OVER_LEG`).
-            if ai == 2 && pad_near_behind_leg {
-                for idx in [3usize, 2usize] {
-                    let l = &BODY_LAYERS_AFTER_HEAD[idx];
-                    let m = after[idx];
-                    let i0 = out.indices.len();
-                    emit_layer(l, m, out);
-                    let i1 = out.indices.len();
-                    if i1 > i0 {
-                        on_layer(l.mesh_id, i0, i1);
-                    }
-                }
-                ai += 2;
-                continue;
-            }
-            let mesh = after[ai];
             let i0 = out.indices.len();
             emit_layer(layer, mesh, out);
             let i1 = out.indices.len();
             if i1 > i0 {
                 on_layer(layer.mesh_id, i0, i1);
             }
-            ai += 1;
+            if hug_fg_fore && layer.mesh_id == "puppet:hug-pad-near" {
+                for (fl, fm) in BODY_LAYERS_BEFORE_HEAD.iter().zip(before) {
+                    if !fl.is_hug_fg_fore() {
+                        continue;
+                    }
+                    let fi0 = out.indices.len();
+                    emit_layer(fl, fm, out);
+                    let fi1 = out.indices.len();
+                    if fi1 > fi0 {
+                        on_layer(fl.mesh_id, fi0, fi1);
+                    }
+                }
+            }
         }
         let snow_opacity = pose.part("snow").map_or(0.0, |p| p.opacity);
         if snow_opacity > 0.0 {

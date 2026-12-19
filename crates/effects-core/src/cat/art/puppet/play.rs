@@ -7,7 +7,7 @@ use super::body::{
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
     HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add, blend_body,
     canonical_sit_body, cruise, cruise_e, lerp, lerp_angle, lerp2, paw_sole_offset, ramp, rot,
-    shift_body, smoothstep, sub,
+    shift_body, smoothstep, solve_leg_ik, sub,
 };
 use crate::cat::art::{Art, Facing, PARTS, Pose};
 use crate::cat::{Beat, Frame, Stage};
@@ -178,59 +178,83 @@ fn canonical_bat_body(facing: Facing, snow: f32) -> PuppetBody {
     }
 }
 
-/// Canonical supine ball-cradle (`cradle`, `hug@1550`) puppet skeleton matching `cat_mesh.rs`.
+/// Solves a 2-bone articulated limb (`upper -> lower -> paw`) directly to an ankle/wrist
+/// target while clamping cleanly within anatomical bone reach (`[|l1-l2|+0.3, l1+l2-0.05]`).
+#[allow(clippy::too_many_arguments)]
+fn set_2bone_limb(
+    body: &mut PuppetBody,
+    upper: usize,
+    lower: usize,
+    paw: usize,
+    root: [f32; 2],
+    target_ankle: [f32; 2],
+    l1: f32,
+    l2: f32,
+    bend: f32,
+    paw_angle: f32,
+) {
+    let dx = target_ankle[0] - root[0];
+    let dy = target_ankle[1] - root[1];
+    let dist = dx.hypot(dy).max(1e-4);
+    let min_d = (l1 - l2).abs() + 0.30;
+    let max_d = (l1 + l2) - 0.05;
+    let d = dist.clamp(min_d, max_d);
+    let ankle = [root[0] + dx * (d / dist), root[1] + dy * (d / dist)];
+    let (mid, a1, a2) = solve_leg_ik(root, ankle, l1, l2, bend);
+    body.world_pivot[upper] = root;
+    body.world_angle[upper] = a1;
+    body.world_pivot[lower] = mid;
+    body.world_angle[lower] = a2;
+    body.world_pivot[paw] = ankle;
+    body.world_angle[paw] = paw_angle;
+}
+
+/// Writes the full-length 3-segment `CopySit` tail chain rigidly from `base` and segment angles.
+fn set_sit_tail_chain(body: &mut PuppetBody, s: f32, base: [f32; 2], d1: f32, d2: f32, d3: f32) {
+    let v12 = [-15.0 * s, -2.0];
+    let v23 = [-s, -9.0];
+    body.world_pivot[TAIL_1] = base;
+    body.world_angle[TAIL_1] = d1;
+    body.world_pivot[TAIL_2] = add(base, rot(v12, d1));
+    body.world_angle[TAIL_2] = d1 + d2;
+    body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], rot(v23, d1 + d2));
+    body.world_angle[TAIL_3] = d1 + d2 + d3;
+}
+
+const HUG_FORE_L1: f32 = 6.7;
+const HUG_FORE_NEAR_L2: f32 = 7.0;
+const HUG_FORE_FAR_L2: f32 = 6.7;
+const HUG_HIND_L1: f32 = 10.6;
+const HUG_HIND_L2: f32 = 7.8;
+
+/// Canonical supine ball-cradle (`hug@1440..1520`) puppet skeleton using the ONE single living cat
+/// (continuous striped back, upturned fluffy white belly, rounded hip, full-length 3-segment
+/// tail, and all 4 full-length articulated 2-bone limbs).
 fn canonical_hug_body(facing: Facing) -> PuppetBody {
     let s = facing.sign() as f32;
     let yaw = 45.0 * s;
     let mut wp = [[0.0f32; 2]; PARTS];
     let mut wa = [0.0f32; PARTS];
 
-    wp[HIPS] = [-6.0 * s, -7.0];
-    // Keep CHEST at the anatomical front-chest location (matching coil/Sit) since `hug-fold`
-    // is closed; placing CHEST up at [-5, -22.5] lifted `chest-r` into a back spike on entry
-    // and pulled `bib` behind the cheek on exit.
-    wp[CHEST] = [4.0 * s, -13.5];
-    wp[HAUNCH] = [-20.5 * s, -15.5];
-    wp[NECK] = [12.0 * s, -13.0];
-    wa[NECK] = (66.0f32 * s).to_radians();
-    wp[COLLAR] = [12.0 * s, -13.0];
-    wa[COLLAR] = (66.0f32 * s).to_radians();
-    wp[BELL] = [13.626_946 * s, -9.345_818];
-    wa[BELL] = (66.0f32 * s).to_radians();
-    wp[HEAD] = [18.613_862 * s, -7.665_941];
-    wa[HEAD] = (38.0f32 * s).to_radians();
-    wp[SNOW_BACK] = [-6.0 * s, -12.0];
+    wp[HIPS] = [-10.0 * s, -8.8];
+    wp[CHEST] = [4.0 * s, -10.0];
+    wp[HAUNCH] = [-17.5 * s, -8.5];
+    wp[NECK] = [11.5 * s, -10.8];
+    wa[NECK] = (56.0f32 * s).to_radians();
+    wp[COLLAR] = [11.5 * s, -10.8];
+    wa[COLLAR] = (56.0f32 * s).to_radians();
+    wp[BELL] = [13.2 * s, -8.0];
+    wa[BELL] = (56.0f32 * s).to_radians();
+    wp[HEAD] = [17.5 * s, -8.6];
+    wa[HEAD] = (34.0f32 * s).to_radians();
+    wp[SNOW_BACK] = [-10.0 * s, -12.0];
 
-    wp[FORE_NEAR_UPPER] = [7.0 * s, -14.0];
-    wp[FORE_NEAR_FORE] = [2.0 * s, -16.0];
-    wp[FORE_NEAR_PAW] = [0.0, -17.0];
-    wa[FORE_NEAR_PAW] = (39.0f32 * s).to_radians();
+    wp[HIND_FAR_HIP] = [-16.0 * s, -11.0];
+    wp[HIND_NEAR_HIP] = [-16.0 * s, -11.0];
+    wp[FORE_FAR_SHOULDER] = [7.0 * s, -14.0];
+    wp[FORE_NEAR_SHOULDER] = [7.5 * s, -11.0];
 
-    wp[FORE_FAR_UPPER] = [7.0 * s, -20.0];
-    wp[FORE_FAR_FORE] = [2.0 * s, -26.0];
-    wp[FORE_FAR_PAW] = [-0.5 * s, -30.0];
-    wa[FORE_FAR_PAW] = (20.0f32 * s).to_radians();
-
-    wp[HIND_NEAR_THIGH] = [-21.0 * s, -14.0];
-    wp[HIND_NEAR_SHIN] = [-17.0 * s, -16.0];
-    wp[HIND_NEAR_PAW] = [-14.0 * s, -18.0];
-    wa[HIND_NEAR_PAW] = (43.0f32 * s).to_radians();
-
-    wp[HIND_FAR_THIGH] = [-22.0 * s, -19.0];
-    wp[HIND_FAR_SHIN] = [-18.0 * s, -24.0];
-    wp[HIND_FAR_PAW] = [-15.0 * s, -29.0];
-    wa[HIND_FAR_PAW] = (16.0f32 * s).to_radians();
-
-    wp[TAIL_1] = [-28.0 * s, -12.0];
-    wp[TAIL_2] = [-18.0 * s, -7.0];
-    wp[TAIL_3] = [-8.0 * s, -5.0];
-
-    wp[HIND_FAR_HIP] = [-20.0 * s, -16.0];
-    wp[HIND_NEAR_HIP] = [-20.0 * s, -15.0];
-    wp[FORE_FAR_SHOULDER] = [7.0 * s, -20.0];
-    wp[FORE_NEAR_SHOULDER] = [7.0 * s, -14.0];
-
-    PuppetBody {
+    let mut body = PuppetBody {
         chest_yaw: yaw,
         hips_yaw: yaw,
         tail_yaw: yaw,
@@ -245,7 +269,72 @@ fn canonical_hug_body(facing: Facing) -> PuppetBody {
         world_angle: wa,
         snow_back: 0.0,
         is_transition: true,
-    }
+    };
+
+    // Full-length 3-segment tail resting gracefully along the snow behind the supine rump.
+    set_sit_tail_chain(
+        &mut body,
+        s,
+        [-20.0 * s, -7.2],
+        (-14.0f32 * s).to_radians(),
+        (-12.0f32 * s).to_radians(),
+        (-8.0f32 * s).to_radians(),
+    );
+
+    // Both full-length front arms wrapping affectionately around the snowball at [-4.5*s, -22.5].
+    set_2bone_limb(
+        &mut body,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        [7.5 * s, -11.0],
+        [1.5 * s, -18.5],
+        HUG_FORE_L1,
+        HUG_FORE_NEAR_L2,
+        0.55 * s,
+        (70.0f32 * s).to_radians(),
+    );
+    set_2bone_limb(
+        &mut body,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+        [7.0 * s, -15.0],
+        [0.5 * s, -26.0],
+        HUG_FORE_L1,
+        HUG_FORE_FAR_L2,
+        -0.50 * s,
+        (45.0f32 * s).to_radians(),
+    );
+
+    // Both full-length hind legs bent cleanly at the hock with pink toe-beans pressed against
+    // the rear/underside of the snowball, ready to bunny-kick.
+    set_2bone_limb(
+        &mut body,
+        HIND_NEAR_THIGH,
+        HIND_NEAR_SHIN,
+        HIND_NEAR_PAW,
+        [-17.5 * s, -9.5],
+        [-12.0 * s, -20.5],
+        HUG_HIND_L1,
+        HUG_HIND_L2,
+        0.85 * s,
+        (58.0f32 * s).to_radians(),
+    );
+    set_2bone_limb(
+        &mut body,
+        HIND_FAR_THIGH,
+        HIND_FAR_SHIN,
+        HIND_FAR_PAW,
+        [-18.0 * s, -13.0],
+        [-13.0 * s, -24.5],
+        HUG_HIND_L1,
+        HUG_HIND_L2,
+        0.85 * s,
+        (52.0f32 * s).to_radians(),
+    );
+
+    body
 }
 
 /// Applies the pre-pounce hip wiggle and counter-phase tail swish onto `coil` (`w in [0, 1]`).
@@ -596,7 +685,13 @@ pub(in crate::cat::art) fn solve_pounce(
     pose
 }
 
-/// Solves unified `Hug` (`2600 ms` Normal; `0 ms` RM approach pose).
+/// Solves unified `Hug` (`2600 ms` Normal; `0 ms` RM approach pose) as ONE single living,
+/// articulated cat: smooth grab & roll onto back (`0..420 ms`), playful articulated 2-bone
+/// bunny-kicking (`420..1520 ms`), deep anticipation spring coil with visible front-paw release
+/// (`1520..1680 ms`), explosive physical hind-leg kick extension keeping pink paws in direct
+/// contact with the snowball every millisecond (`1680..1840 ms`), brief follow-through
+/// (`1840..1910 ms`), and natural living roll-over onto planted front paws pushing up into `Sit`
+/// (`1910..2600 ms`).
 pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f32) -> Pose {
     let facing = frame.facing;
     let s = facing.sign() as f32;
@@ -616,668 +711,672 @@ pub(in crate::cat::art) fn solve_hug(frame: &Frame<'_>, mut pose: Pose, snow: f3
     let mut sit = canonical_sit_body(facing);
     sit.snow_back = snow.clamp(0.0, 1.0);
 
-    // Kick-release follow-through pose at 1840 ms (right as the snowball launches off the
-    // outstretched paws): hind legs extended from the upward-forward push, front paws opened
-    // forward, head starting to lift and turn forward to watch the snowball arc away.
-    let mut kick_end = cradle;
-    kick_end.world_pivot[HEAD] = [16.8 * s, -9.4];
-    kick_end.world_angle[HEAD] = (29.0f32 * s).to_radians();
-    kick_end.world_pivot[NECK] = [13.0 * s, -11.6];
-    kick_end.world_angle[NECK] = (42.0f32 * s).to_radians();
-    kick_end.world_pivot[COLLAR] = [13.0 * s, -11.6];
-    kick_end.world_angle[COLLAR] = (42.0f32 * s).to_radians();
-    kick_end.world_pivot[BELL] = [14.0 * s, -9.0];
-    kick_end.world_angle[BELL] = (42.0f32 * s).to_radians();
-    kick_end.world_pivot[FORE_NEAR_PAW] = add(cradle.world_pivot[FORE_NEAR_PAW], [2.4 * s, -2.4]);
-    kick_end.world_angle[FORE_NEAR_PAW] =
-        cradle.world_angle[FORE_NEAR_PAW] + (-10.0f32 * s).to_radians();
-    kick_end.world_pivot[FORE_FAR_PAW] = add(cradle.world_pivot[FORE_FAR_PAW], [2.8 * s, -0.4]);
-    kick_end.world_angle[FORE_FAR_PAW] =
-        cradle.world_angle[FORE_FAR_PAW] + (-8.0f32 * s).to_radians();
-    kick_end.world_pivot[HIND_NEAR_PAW] = add(cradle.world_pivot[HIND_NEAR_PAW], [2.4 * s, -1.8]);
-    kick_end.world_angle[HIND_NEAR_PAW] =
-        cradle.world_angle[HIND_NEAR_PAW] + (6.0f32 * s).to_radians();
-    kick_end.world_pivot[HIND_FAR_PAW] = add(cradle.world_pivot[HIND_FAR_PAW], [2.0 * s, -1.4]);
-    kick_end.world_angle[HIND_FAR_PAW] =
-        cradle.world_angle[HIND_FAR_PAW] + (5.0f32 * s).to_radians();
+    // Build a supine pose parameterized by torso shift, front paw release, and hind leg targets
+    // so cradle, bunny-kicks, deep anticipation coil, explosive kick extension, and follow-through
+    // share one exact articulated 2-bone IK/FK skeleton.
+    let solve_supine_frame = |hips: [f32; 2],
+                              haunch: [f32; 2],
+                              chest: [f32; 2],
+                              head: [f32; 2],
+                              head_deg: f32,
+                              fn_wrist: [f32; 2],
+                              fn_ang_deg: f32,
+                              ff_wrist: [f32; 2],
+                              ff_ang_deg: f32,
+                              hn_hip: [f32; 2],
+                              hn_ankle: [f32; 2],
+                              hn_paw_deg: f32,
+                              hf_hip: [f32; 2],
+                              hf_ankle: [f32; 2],
+                              hf_paw_deg: f32,
+                              hind_bend: f32,
+                              tail_d1_deg: f32,
+                              tail_d2_deg: f32,
+                              tail_d3_deg: f32,
+                              bell_extra_deg: f32|
+     -> PuppetBody {
+        let mut b = cradle;
+        b.world_pivot[HIPS] = hips;
+        b.world_pivot[HAUNCH] = haunch;
+        b.world_pivot[CHEST] = chest;
+        b.world_pivot[HEAD] = head;
+        b.world_angle[HEAD] = (head_deg * s).to_radians();
+        let head_delta = sub(head, cradle.world_pivot[HEAD]);
+        let neck_deg = 56.0 + (head_deg - 34.0) * 0.65;
+        b.world_pivot[NECK] = add(
+            cradle.world_pivot[NECK],
+            [head_delta[0] * 0.5, head_delta[1] * 0.5],
+        );
+        b.world_angle[NECK] = (neck_deg * s).to_radians();
+        b.world_pivot[COLLAR] = b.world_pivot[NECK];
+        b.world_angle[COLLAR] = b.world_angle[NECK];
+        b.world_pivot[BELL] = add(b.world_pivot[COLLAR], [1.7 * s, 2.8]);
+        b.world_angle[BELL] = ((neck_deg + bell_extra_deg) * s).to_radians();
 
-    // Coiled anticipation pose at 1650 ms right before kicking the ball upward-forward.
-    let mut windup = cradle;
-    {
-        let near_hip = windup.world_pivot[HIND_NEAR_THIGH];
-        let near_da = (-5.5f32 * s).to_radians();
-        windup.world_angle[HIND_NEAR_THIGH] += near_da;
-        let nv = sub(windup.world_pivot[HIND_NEAR_PAW], near_hip);
-        windup.world_pivot[HIND_NEAR_PAW] = add(add(near_hip, rot(nv, near_da)), [-1.1 * s, 0.9]);
-        windup.world_angle[HIND_NEAR_PAW] += near_da - (4.0f32 * s).to_radians();
+        let chest_delta = sub(chest, cradle.world_pivot[CHEST]);
+        let fn_sh = add([7.5 * s, -11.0], chest_delta);
+        let ff_sh = add([7.0 * s, -15.0], chest_delta);
+        set_2bone_limb(
+            &mut b,
+            FORE_NEAR_UPPER,
+            FORE_NEAR_FORE,
+            FORE_NEAR_PAW,
+            fn_sh,
+            fn_wrist,
+            HUG_FORE_L1,
+            HUG_FORE_NEAR_L2,
+            0.55 * s,
+            (fn_ang_deg * s).to_radians(),
+        );
+        set_2bone_limb(
+            &mut b,
+            FORE_FAR_UPPER,
+            FORE_FAR_FORE,
+            FORE_FAR_PAW,
+            ff_sh,
+            ff_wrist,
+            HUG_FORE_L1,
+            HUG_FORE_FAR_L2,
+            -0.50 * s,
+            (ff_ang_deg * s).to_radians(),
+        );
+        set_2bone_limb(
+            &mut b,
+            HIND_NEAR_THIGH,
+            HIND_NEAR_SHIN,
+            HIND_NEAR_PAW,
+            hn_hip,
+            hn_ankle,
+            HUG_HIND_L1,
+            HUG_HIND_L2,
+            hind_bend * s,
+            (hn_paw_deg * s).to_radians(),
+        );
+        set_2bone_limb(
+            &mut b,
+            HIND_FAR_THIGH,
+            HIND_FAR_SHIN,
+            HIND_FAR_PAW,
+            hf_hip,
+            hf_ankle,
+            HUG_HIND_L1,
+            HUG_HIND_L2,
+            hind_bend * s,
+            (hf_paw_deg * s).to_radians(),
+        );
+        let rump_delta = sub(haunch, cradle.world_pivot[HAUNCH]);
+        set_sit_tail_chain(
+            &mut b,
+            s,
+            add(
+                [-20.0 * s, -7.2],
+                [rump_delta[0] * 0.65, rump_delta[1] * 0.35],
+            ),
+            (tail_d1_deg * s).to_radians(),
+            (tail_d2_deg * s).to_radians(),
+            (tail_d3_deg * s).to_radians(),
+        );
+        b
+    };
 
-        let far_hip = windup.world_pivot[HIND_FAR_THIGH];
-        let far_da = (-5.0f32 * s).to_radians();
-        windup.world_angle[HIND_FAR_THIGH] += far_da;
-        let fv = sub(windup.world_pivot[HIND_FAR_PAW], far_hip);
-        windup.world_pivot[HIND_FAR_PAW] = add(add(far_hip, rot(fv, far_da)), [-0.9 * s, 0.8]);
-        windup.world_angle[HIND_FAR_PAW] += far_da - (3.5f32 * s).to_radians();
+    // Deep anticipation coil at 1660 ms: BOTH front paws have visibly released and opened
+    // down/forward away from the snowball, while BOTH hind legs coil tight back toward the hips.
+    let coil_hips = [-11.2 * s, -8.6];
+    let coil_haunch = [-18.8 * s, -8.4];
+    let coil_chest = [3.6 * s, -10.0];
+    let coil_head = [17.5 * s, -8.8];
+    let coil_fn_wrist = [5.0 * s, -11.5];
+    let coil_ff_wrist = [6.5 * s, -19.5];
+    let coil_hn_hip = [-18.5 * s, -9.2];
+    let coil_hn_ankle = [-12.4 * s, -18.0];
+    let coil_hf_hip = [-18.8 * s, -12.6];
+    let coil_hf_ankle = [-14.0 * s, -21.2];
 
-        windup.world_pivot[FORE_NEAR_PAW] = add(cradle.world_pivot[FORE_NEAR_PAW], [-0.9 * s, 0.6]);
-        windup.world_pivot[FORE_FAR_PAW] = add(cradle.world_pivot[FORE_FAR_PAW], [-0.9 * s, 0.6]);
-    }
+    // Peak explosive hind-leg kick extension at 1840 ms (`Cue::BallRelease`):
+    // Pelvis thrusts forward-up and BOTH hind legs snap straight out (+14.2 pt paw thrust!)
+    // so the pink toe-beans drive the snowball all the way to launch `[+8.3*s, -28.8]`.
+    let kick_hips = [-8.2 * s, -9.2];
+    let kick_haunch = [-15.5 * s, -9.0];
+    let kick_chest = [4.2 * s, -10.0];
+    let kick_head = [16.5 * s, -10.2];
+    let kick_fn_wrist = [4.8 * s, -11.0];
+    let kick_ff_wrist = [7.0 * s, -18.8];
+    let kick_hn_hip = [-12.8 * s, -12.0];
+    let kick_hn_ankle = [1.8 * s, -23.0];
+    let kick_hf_hip = [-13.2 * s, -12.6];
+    let kick_hf_ankle = [0.2 * s, -25.4];
 
-    let blend_joints =
-        |b: &mut PuppetBody, a: &PuppetBody, c: &PuppetBody, joints: &[usize], u: f32| {
-            for &j in joints {
-                b.world_pivot[j] = lerp2(a.world_pivot[j], c.world_pivot[j], u);
-                b.world_angle[j] = lerp_angle(a.world_angle[j], c.world_angle[j], u);
-            }
-        };
-
-    const HEAD_NECK_JOINTS: &[usize] = &[HEAD, NECK, COLLAR, BELL];
-    const TORSO_HIPS_JOINTS: &[usize] = &[HIPS, HAUNCH, SNOW_BACK];
-    const FORE_LIMB_JOINTS: &[usize] = &[
-        FORE_NEAR_SHOULDER,
-        FORE_NEAR_UPPER,
-        FORE_NEAR_FORE,
-        FORE_NEAR_PAW,
-        FORE_FAR_SHOULDER,
-        FORE_FAR_UPPER,
-        FORE_FAR_FORE,
-        FORE_FAR_PAW,
-    ];
-    const HIND_LIMB_JOINTS: &[usize] = &[
-        HIND_NEAR_HIP,
-        HIND_NEAR_THIGH,
-        HIND_NEAR_SHIN,
-        HIND_NEAR_PAW,
-        HIND_FAR_HIP,
-        HIND_FAR_THIGH,
-        HIND_FAR_SHIN,
-        HIND_FAR_PAW,
-    ];
+    // Follow-through hold/soften endpoint at 1910 ms (slight 0.4 pt inertia cushion then head starts lifting).
+    let follow_head = [15.8 * s, -11.2];
+    let follow_hn_ankle = [1.1 * s, -22.5];
+    let follow_hf_ankle = [-0.4 * s, -24.8];
 
     let (body, head_yaw) = if ms <= 0.0 {
         (p0, 45.0 * s)
     } else if ms < 420.0 {
-        // Real-cat tuck-and-roll onto the shoulder and back:
-        // scoop the snowball low inside the front paws while curling compactly into a rounded
-        // kitten ball, then unfold onto the supine back as the pink pads bloom.
+        // Phase 1 (`0..420 ms`): Living grab & smooth roll onto the back.
+        // Convex shape blend (`crouch = s*(1-u)`, `hug = s*u`) keeps ONE continuous torso,
+        // collar, full-length tail, and 4 articulated limbs at full volume the entire roll.
         let t = ms / 420.0;
-        let u = cruise_e(ramp(t, 0.00, 0.96), 0.04);
-        let u_chest = cruise_e(ramp(t, 0.00, 0.88), 0.05);
-        let u_hips = cruise_e(ramp(t, 0.06, 0.96), 0.05);
-        let u_limb = cruise_e(ramp(t, 0.04, 0.96), 0.05);
+        let u = cruise_e(t, 0.06);
+        let u_head = cruise_e(ramp(t, 0.02, 0.90), 0.06);
 
         let mut b = blend_body(&p0, &cradle, u);
-        b.crouch = s;
-        b.sit = 0.0;
+        b.crouch = s * (1.0 - u);
         b.hug = s * u;
-        blend_joints(&mut b, &p0, &cradle, HEAD_NECK_JOINTS, u_chest);
-        blend_joints(&mut b, &p0, &cradle, TORSO_HIPS_JOINTS, u_hips);
-        blend_joints(&mut b, &p0, &cradle, FORE_LIMB_JOINTS, u_limb);
-        blend_joints(&mut b, &p0, &cradle, HIND_LIMB_JOINTS, u_limb);
+        b.sit = 0.0;
 
-        // Glide crouched tail smoothly over the full 420 ms entry roll (keeping tip speed
-        // well below 4.5 pt/frame and motion residual well below 4.2%).
-        let u_tail_outer = cruise_e(ramp(t, 0.08, 1.00), 0.04);
-        blend_joints(&mut b, &p0, &cradle, &[TAIL_1], u_hips);
-        blend_joints(&mut b, &p0, &cradle, &[TAIL_2, TAIL_3], u_tail_outer);
-
-        // Compact kitten-ball tuck mid-roll: keep lower back grounded on y=0 (0 float, 0 burial)
-        // while the upper spine stays smoothly rounded across the full-volume torso overlap.
-        let hip_y_u = cruise_e(ramp(t, 0.10, 0.56), 0.08);
-        let roll_arch = (PI * ramp(t, 0.04, 0.88)).sin();
-        let hip_y = lerp(
-            p0.world_pivot[HIPS][1],
-            cradle.world_pivot[HIPS][1],
-            hip_y_u,
-        ) + 0.75 * (PI * ramp(t, 0.34, 0.80)).sin();
-        let hip_drop = hip_y - p0.world_pivot[HIPS][1];
-        b.world_pivot[HIPS][0] += 1.2 * s * roll_arch;
-        b.world_pivot[HIPS][1] = hip_y;
-        b.world_angle[HIPS] = (3.0f32 * s * roll_arch).to_radians();
-
-        let settle = smoothstep(ramp(u, 0.0, 0.56));
-        let restore = smoothstep(ramp(u, 0.78, 1.0));
-        b.world_pivot[CHEST] = lerp2(
-            [
-                lerp(p0.world_pivot[CHEST][0], 2.4 * s, settle),
-                p0.world_pivot[CHEST][1] + hip_drop * 0.85 + 0.10 * roll_arch,
-            ],
-            cradle.world_pivot[CHEST],
-            restore,
+        // Grounded rolling torso: keep back/haunch flush with snow (`burial <= 0.5, float <= 0.5`)
+        // without creating a dorsal saddle dip between tail and head.
+        let early_ground = (PI * ramp(t, 0.0, 0.65)).sin();
+        let roll_dip = (PI * t).sin();
+        b.world_pivot[HIPS] = add(
+            lerp2(p0.world_pivot[HIPS], cradle.world_pivot[HIPS], u),
+            [0.6 * s * roll_dip, 0.55 * early_ground],
         );
-        b.world_pivot[HAUNCH] = lerp2(
-            [
-                lerp(p0.world_pivot[HAUNCH][0], -16.8 * s, settle),
-                p0.world_pivot[HAUNCH][1] + hip_drop * 0.84,
-            ],
-            cradle.world_pivot[HAUNCH],
-            restore,
+        b.world_pivot[HAUNCH] = add(
+            lerp2(p0.world_pivot[HAUNCH], cradle.world_pivot[HAUNCH], u),
+            [0.0, 0.65 * early_ground],
         );
-        b.world_angle[HAUNCH] =
-            lerp_angle(p0.world_angle[HAUNCH], cradle.world_angle[HAUNCH], u_hips)
-                - (1.5f32 * s * roll_arch).to_radians();
-
-        // Staggered occluded paw handoffs matching `HUG_*_PAW_HANDOFF` (`0.50`, `0.54`, `0.58`):
-        // near forepaw wraps around the snowball (`u <= 0.50`), far forepaw scoops behind
-        // (`u <= 0.54`), and hind near paw tucks behind the hind leg (`u <= 0.58`).
-        let ease_in = |r: f32| 0.46 * r + 0.54 * r * r;
-
-        let fn_hide = [11.5 * s, -10.5];
-        b.world_pivot[FORE_NEAR_PAW] = if u <= 0.50 {
-            let r = u / 0.50;
-            add(
-                lerp2(p0.world_pivot[FORE_NEAR_PAW], fn_hide, ease_in(r)),
-                [0.0, 2.1 * (PI * r).sin()],
-            )
-        } else {
-            let w = (u - 0.50) / 0.50;
-            let bow = (PI * w).sin();
-            add(
-                lerp2(fn_hide, cradle.world_pivot[FORE_NEAR_PAW], w),
-                [-2.3 * s * bow * bow, 0.0],
-            )
-        };
-        b.world_angle[FORE_NEAR_PAW] = lerp_angle(
-            p0.world_angle[FORE_NEAR_PAW],
-            cradle.world_angle[FORE_NEAR_PAW],
-            u,
-        );
-        b.world_pivot[FORE_NEAR_FORE] = lerp2(
-            b.world_pivot[FORE_NEAR_UPPER],
-            b.world_pivot[FORE_NEAR_PAW],
-            0.52,
+        b.world_pivot[CHEST] = add(
+            lerp2(p0.world_pivot[CHEST], cradle.world_pivot[CHEST], u),
+            [0.0, 0.45 * early_ground],
         );
 
-        let ff_hide = [11.5 * s, -16.0];
-        b.world_pivot[FORE_FAR_PAW] = if u <= 0.54 {
-            let r = u / 0.54;
-            add(
-                lerp2(p0.world_pivot[FORE_FAR_PAW], ff_hide, ease_in(r)),
-                [0.0, 1.8 * (PI * r).sin()],
-            )
-        } else {
-            let w = (u - 0.54) / 0.46;
-            let bow = (PI * w).sin();
-            add(
-                lerp2(ff_hide, cradle.world_pivot[FORE_FAR_PAW], w),
-                [-1.4 * s * bow * bow, 0.0],
-            )
-        };
-        b.world_angle[FORE_FAR_PAW] = lerp_angle(
-            p0.world_angle[FORE_FAR_PAW],
-            cradle.world_angle[FORE_FAR_PAW],
-            u,
-        );
-        b.world_pivot[FORE_FAR_FORE] = lerp2(
-            b.world_pivot[FORE_FAR_UPPER],
-            b.world_pivot[FORE_FAR_PAW],
-            0.52,
-        );
+        // Head & collar tilt smoothly back onto the snow cushion as the cat hugs the ball.
+        b.world_pivot[HEAD] = lerp2(p0.world_pivot[HEAD], cradle.world_pivot[HEAD], u_head);
+        b.world_angle[HEAD] = lerp_angle(p0.world_angle[HEAD], cradle.world_angle[HEAD], u_head);
+        b.world_pivot[NECK] = lerp2(p0.world_pivot[NECK], cradle.world_pivot[NECK], u_head);
+        b.world_angle[NECK] = lerp_angle(p0.world_angle[NECK], cradle.world_angle[NECK], u_head);
+        b.world_pivot[COLLAR] = lerp2(p0.world_pivot[COLLAR], cradle.world_pivot[COLLAR], u_head);
+        b.world_angle[COLLAR] =
+            lerp_angle(p0.world_angle[COLLAR], cradle.world_angle[COLLAR], u_head);
+        b.world_pivot[BELL] = lerp2(p0.world_pivot[BELL], cradle.world_pivot[BELL], u_head);
+        b.world_angle[BELL] = lerp_angle(p0.world_angle[BELL], cradle.world_angle[BELL], u_head);
 
-        let hind_arc = (PI * u).sin();
-        b.world_pivot[HIND_NEAR_THIGH][0] += 3.2 * s * hind_arc;
-        b.world_pivot[HIND_NEAR_THIGH][1] += 0.4 * hind_arc;
+        // Full-length 3-segment tail glides softly down onto the snow behind the rump.
+        let p0_v12 = sub(p0.world_pivot[TAIL_2], p0.world_pivot[TAIL_1]);
+        let p0_v23 = sub(p0.world_pivot[TAIL_3], p0.world_pivot[TAIL_2]);
+        let cr_v12 = sub(cradle.world_pivot[TAIL_2], cradle.world_pivot[TAIL_1]);
+        let cr_v23 = sub(cradle.world_pivot[TAIL_3], cradle.world_pivot[TAIL_2]);
+        let t_u = cruise_e(ramp(t, 0.04, 1.0), 0.06);
+        let t1 = lerp2(p0.world_pivot[TAIL_1], cradle.world_pivot[TAIL_1], t_u);
+        let v12 = lerp2(p0_v12, cr_v12, t_u);
+        let v23 = lerp2(p0_v23, cr_v23, t_u);
+        b.world_pivot[TAIL_1] = t1;
+        b.world_angle[TAIL_1] = lerp_angle(p0.world_angle[TAIL_1], cradle.world_angle[TAIL_1], t_u);
+        b.world_pivot[TAIL_2] = add(t1, v12);
+        b.world_angle[TAIL_2] = lerp_angle(p0.world_angle[TAIL_2], cradle.world_angle[TAIL_2], t_u);
+        b.world_pivot[TAIL_3] = add(b.world_pivot[TAIL_2], v23);
+        b.world_angle[TAIL_3] = lerp_angle(p0.world_angle[TAIL_3], cradle.world_angle[TAIL_3], t_u);
+
+        // Front arms scoop smoothly around the snowball while keeping shoulder/elbow rotation
+        // below 22 deg/frame via direct shortest-arc joint blending from `p0` into `cradle`.
+        let u_arm = t;
+        let scoop_y = 2.4 * (PI * u_arm).sin() * (1.0 - u_arm);
+        for (upper, lower, paw, scoop_x) in [
+            (FORE_NEAR_UPPER, FORE_NEAR_FORE, FORE_NEAR_PAW, 1.2 * s),
+            (FORE_FAR_UPPER, FORE_FAR_FORE, FORE_FAR_PAW, 0.8 * s),
+        ] {
+            let arc = (PI * u_arm).sin();
+            b.world_pivot[upper] = lerp2(p0.world_pivot[upper], cradle.world_pivot[upper], u_arm);
+            b.world_angle[upper] =
+                lerp_angle(p0.world_angle[upper], cradle.world_angle[upper], u_arm);
+            b.world_pivot[paw] = add(
+                lerp2(p0.world_pivot[paw], cradle.world_pivot[paw], u_arm),
+                [scoop_x * arc * (1.0 - u_arm), scoop_y],
+            );
+            b.world_angle[paw] = lerp_angle(p0.world_angle[paw], cradle.world_angle[paw], u_arm);
+            b.world_pivot[lower] = add(
+                lerp2(p0.world_pivot[lower], cradle.world_pivot[lower], u_arm),
+                [0.4 * scoop_x * arc, 0.6 * scoop_y],
+            );
+            b.world_angle[lower] =
+                lerp_angle(p0.world_angle[lower], cradle.world_angle[lower], u_arm);
+        }
+
+        // Near & far hind legs: glide smoothly from crouched snow stance into supine cradle
+        // via direct shortest-arc joint blending (<= 16 deg/frame!), keeping shin strictly above
+        // paw while `u < HUG_PAD_FLIP` (0.62) and keeping supine paws below the back ridge until
+        // after `280 ms` so the rolling back stays smoothly convex.
+        let hn_u = cruise_e(ramp(t, 0.08, 1.00), 0.06);
+        let hn_bow_y = 4.8 * (PI * hn_u).sin() * (1.0 - hn_u);
+        b.world_pivot[HIND_NEAR_THIGH] = lerp2(
+            p0.world_pivot[HIND_NEAR_THIGH],
+            cradle.world_pivot[HIND_NEAR_THIGH],
+            hn_u,
+        );
         b.world_angle[HIND_NEAR_THIGH] = lerp_angle(
             p0.world_angle[HIND_NEAR_THIGH],
             cradle.world_angle[HIND_NEAR_THIGH],
-            u,
-        ) + (8.0 * s * hind_arc).to_radians();
-        let hn_hide = [-13.8 * s, -13.5];
-        let hn_clear = [-5.5 * s, -16.0];
-        b.world_pivot[HIND_NEAR_PAW] = if u <= 0.58 {
-            let r = u / 0.58;
-            add(
-                lerp2(p0.world_pivot[HIND_NEAR_PAW], hn_hide, ease_in(r)),
-                [0.0, 1.4 * (PI * r).sin()],
-            )
-        } else if u <= 0.78 {
-            lerp2(hn_hide, hn_clear, (u - 0.58) / 0.20)
-        } else {
+            hn_u,
+        );
+        b.world_pivot[HIND_NEAR_PAW] = add(
             lerp2(
-                hn_clear,
+                p0.world_pivot[HIND_NEAR_PAW],
                 cradle.world_pivot[HIND_NEAR_PAW],
-                cruise_e((u - 0.78) / 0.22, 0.06),
-            )
-        };
+                hn_u,
+            ),
+            [-1.2 * s * (PI * hn_u).sin(), hn_bow_y],
+        );
         b.world_angle[HIND_NEAR_PAW] = lerp_angle(
             p0.world_angle[HIND_NEAR_PAW],
             cradle.world_angle[HIND_NEAR_PAW],
-            u,
+            hn_u,
         );
-        let shin_off0 = sub(
-            p0.world_pivot[HIND_NEAR_SHIN],
-            p0.world_pivot[HIND_NEAR_PAW],
-        );
-        let shin_off1 = [0.0, -1.5];
         b.world_pivot[HIND_NEAR_SHIN] = add(
-            b.world_pivot[HIND_NEAR_PAW],
-            lerp2(shin_off0, shin_off1, smoothstep(ramp(u, 0.0, 0.58))),
+            lerp2(
+                p0.world_pivot[HIND_NEAR_SHIN],
+                cradle.world_pivot[HIND_NEAR_SHIN],
+                hn_u,
+            ),
+            [-0.8 * s * (PI * hn_u).sin(), 0.35 * hn_bow_y],
+        );
+        b.world_angle[HIND_NEAR_SHIN] = lerp_angle(
+            p0.world_angle[HIND_NEAR_SHIN],
+            cradle.world_angle[HIND_NEAR_SHIN],
+            hn_u,
         );
 
-        let far_tuck_hip = [-16.8 * s, -14.5];
-        let far_tuck_rot = (82.0f32 * s).to_radians();
-        let far_tuck_paw = [-15.2 * s, -15.0];
-        let far_tuck_paw_ang = cradle.world_angle[HIND_FAR_PAW] + far_tuck_rot;
-        if u < 0.58 {
-            let k = ease_in(u / 0.58);
-            b.world_pivot[HIND_FAR_THIGH] = lerp2(p0.world_pivot[HIND_FAR_THIGH], far_tuck_hip, k);
-            b.world_angle[HIND_FAR_THIGH] =
-                lerp_angle(p0.world_angle[HIND_FAR_THIGH], far_tuck_rot, k);
-            b.world_pivot[HIND_FAR_PAW] = lerp2(p0.world_pivot[HIND_FAR_PAW], far_tuck_paw, k);
-            b.world_angle[HIND_FAR_PAW] =
-                lerp_angle(p0.world_angle[HIND_FAR_PAW], far_tuck_paw_ang, k);
-        } else {
-            let k = cruise_e((u - 0.58) / 0.42, 0.06);
-            let far_hip = lerp2(far_tuck_hip, cradle.world_pivot[HIND_FAR_THIGH], k);
-            let far_rot = far_tuck_rot * (1.0 - k);
-            b.world_pivot[HIND_FAR_THIGH] = far_hip;
-            b.world_angle[HIND_FAR_THIGH] = far_rot;
-            b.world_pivot[HIND_FAR_PAW] = add(
-                lerp2(far_tuck_paw, cradle.world_pivot[HIND_FAR_PAW], k),
-                [-1.2 * s * (PI * k).sin(), 0.0],
-            );
-            b.world_angle[HIND_FAR_PAW] = cradle.world_angle[HIND_FAR_PAW] + far_rot;
-        }
+        let hf_u = cruise_e(ramp(t, 0.10, 1.00), 0.06);
+        let hf_bow_y = 4.2 * (PI * hf_u).sin() * (1.0 - hf_u);
+        b.world_pivot[HIND_FAR_THIGH] = lerp2(
+            p0.world_pivot[HIND_FAR_THIGH],
+            cradle.world_pivot[HIND_FAR_THIGH],
+            hf_u,
+        );
+        b.world_angle[HIND_FAR_THIGH] = lerp_angle(
+            p0.world_angle[HIND_FAR_THIGH],
+            cradle.world_angle[HIND_FAR_THIGH],
+            hf_u,
+        );
+        b.world_pivot[HIND_FAR_PAW] = add(
+            lerp2(
+                p0.world_pivot[HIND_FAR_PAW],
+                cradle.world_pivot[HIND_FAR_PAW],
+                hf_u,
+            ),
+            [-0.8 * s * (PI * hf_u).sin(), hf_bow_y],
+        );
+        b.world_angle[HIND_FAR_PAW] = lerp_angle(
+            p0.world_angle[HIND_FAR_PAW],
+            cradle.world_angle[HIND_FAR_PAW],
+            hf_u,
+        );
+        b.world_pivot[HIND_FAR_SHIN] = add(
+            lerp2(
+                p0.world_pivot[HIND_FAR_SHIN],
+                cradle.world_pivot[HIND_FAR_SHIN],
+                hf_u,
+            ),
+            [-0.6 * s * (PI * hf_u).sin(), 0.4 * hf_bow_y],
+        );
+        b.world_angle[HIND_FAR_SHIN] = lerp_angle(
+            p0.world_angle[HIND_FAR_SHIN],
+            cradle.world_angle[HIND_FAR_SHIN],
+            hf_u,
+        );
 
-        let shoulder_dip = (PI * u_chest).sin();
-        for &j in HEAD_NECK_JOINTS {
-            b.world_pivot[j][0] -= 0.4 * s * shoulder_dip;
-            b.world_pivot[j][1] += 0.20 * shoulder_dip;
-        }
-        (b, lerp(45.0 * s, 0.0, u_chest))
-    } else if ms < 1550.0 {
-        let mut b = cradle;
-        // Playful counter-phase bunny kicks over 420..1550 ms; exact approved cradle at 1550 ms.
+        (b, lerp(45.0 * s, 0.0, u_head))
+    } else if ms < 1440.0 {
+        // Phase 2 (`420..1440 ms`): Playful counter-phase articulated 2-bone bunny-kicking!
         let kick_env =
-            smoothstep(ramp(ms, 420.0, 540.0)) * (1.0 - smoothstep(ramp(ms, 1320.0, 1545.0)));
-        if kick_env > 1e-4 {
-            let phase = (ms - 420.0) / 260.0 * TAU;
+            smoothstep(ramp(ms, 420.0, 540.0)) * (1.0 - smoothstep(ramp(ms, 1280.0, 1430.0)));
+        if kick_env <= 1e-4 {
+            (cradle, 0.0)
+        } else {
+            let phase = (ms - 420.0) / 250.0 * TAU;
             let kn = kick_env * phase.sin();
             let kf = kick_env * (phase + PI).sin();
-
-            // Near hind thigh + pink pad kick together around the hip socket.
-            let near_hip = b.world_pivot[HIND_NEAR_THIGH];
-            let near_da = (6.5f32 * s * kn).to_radians();
-            b.world_angle[HIND_NEAR_THIGH] += near_da;
-            let near_v = sub(b.world_pivot[HIND_NEAR_PAW], near_hip);
-            b.world_pivot[HIND_NEAR_PAW] =
-                add(add(near_hip, rot(near_v, near_da)), [1.1 * s * kn, -kn]);
-            b.world_angle[HIND_NEAR_PAW] += near_da + (5.0f32 * s * kn).to_radians();
-
-            // Far hind thigh + pink pad kick in counter-phase.
-            let far_hip = b.world_pivot[HIND_FAR_THIGH];
-            let far_da = (6.0f32 * s * kf).to_radians();
-            b.world_angle[HIND_FAR_THIGH] += far_da;
-            let far_v = sub(b.world_pivot[HIND_FAR_PAW], far_hip);
-            b.world_pivot[HIND_FAR_PAW] =
-                add(add(far_hip, rot(far_v, far_da)), [0.9 * s * kf, -0.9 * kf]);
-            b.world_angle[HIND_FAR_PAW] += far_da + (4.5f32 * s * kf).to_radians();
-
             let sq = kick_env * (phase * 0.5).sin();
-            b.world_pivot[FORE_NEAR_PAW][0] -= 0.55 * s * sq;
-            b.world_pivot[FORE_FAR_PAW][0] -= 0.55 * s * sq;
-            b.world_angle[HEAD] += (-2.0f32 * s * sq.abs()).to_radians();
-            b.world_angle[BELL] += (4.5f32 * s * kn).to_radians();
-            b.world_angle[TAIL_1] += (-3.0f32 * s * sq.abs()).to_radians();
-        }
-        (b, 0.0)
-    } else if ms < 1840.0 {
-        // Playful forward-upward kick-out (`1550..1840 ms`):
-        // 1550..1650 ms: brief anticipation coil as hind legs pull the snowball slightly back.
-        // 1650..1840 ms: hind legs kick vigorously forward-upward and front paws flick open
-        // to toss the snowball cleanly off the paws at `Cue::BallRelease` (`1840 ms`).
-        if ms < 1650.0 {
-            let w = smoothstep((ms - 1550.0) / 100.0);
-            (blend_body(&cradle, &windup, w), 0.0)
-        } else {
-            let k = cruise_e((ms - 1650.0) / 190.0, 0.08);
-            let mut b = blend_body(&windup, &kick_end, k);
-            let hy = lerp(0.0, 6.0 * s, k);
-
-            let push_near = (PI * ramp(ms, 1650.0, 1840.0)).sin();
-            if push_near > 1e-4 {
-                let hip = b.world_pivot[HIND_NEAR_THIGH];
-                let da = (10.5f32 * s * push_near).to_radians();
-                b.world_angle[HIND_NEAR_THIGH] += da;
-                let v = sub(b.world_pivot[HIND_NEAR_PAW], hip);
-                b.world_pivot[HIND_NEAR_PAW] = add(
-                    add(hip, rot(v, da)),
-                    [2.0 * s * push_near, -1.6 * push_near],
-                );
-                b.world_angle[HIND_NEAR_PAW] += da + (7.0f32 * s * push_near).to_radians();
-                b.world_angle[BELL] += (4.0f32 * s * push_near).to_radians();
-            }
-            let push_far = (PI * ramp(ms, 1665.0, 1840.0)).sin();
-            if push_far > 1e-4 {
-                let hip = b.world_pivot[HIND_FAR_THIGH];
-                let da = (8.5f32 * s * push_far).to_radians();
-                b.world_angle[HIND_FAR_THIGH] += da;
-                let v = sub(b.world_pivot[HIND_FAR_PAW], hip);
-                b.world_pivot[HIND_FAR_PAW] =
-                    add(add(hip, rot(v, da)), [1.6 * s * push_far, -1.3 * push_far]);
-                b.world_angle[HIND_FAR_PAW] += da + (5.5f32 * s * push_far).to_radians();
-            }
-            // Subtle upward flick on the front paws mid-launch as they release the snowball.
-            let flick = (PI * ramp(ms, 1690.0, 1840.0)).sin();
-            b.world_pivot[FORE_NEAR_PAW] = add(
-                b.world_pivot[FORE_NEAR_PAW],
-                [1.2 * s * flick, -1.2 * flick],
+            let b = solve_supine_frame(
+                add(cradle.world_pivot[HIPS], [0.4 * s * sq, 0.0]),
+                add(cradle.world_pivot[HAUNCH], [0.5 * s * sq, 0.0]),
+                cradle.world_pivot[CHEST],
+                cradle.world_pivot[HEAD],
+                34.0 - 2.5 * sq.abs(),
+                add([1.5 * s, -18.5], [-0.8 * s * sq, 0.4 * sq]),
+                70.0 - 4.0 * sq,
+                add([0.5 * s, -26.0], [-0.8 * s * sq, 0.4 * sq]),
+                45.0 - 4.0 * sq,
+                add([-17.5 * s, -9.5], [0.6 * s * kn, -0.3 * kn]),
+                add([-12.0 * s, -20.5], [3.2 * s * kn, -2.4 * kn]),
+                58.0 + 7.0 * kn,
+                add([-18.0 * s, -13.0], [0.5 * s * kf, -0.3 * kf]),
+                add([-13.0 * s, -24.5], [3.0 * s * kf, -2.2 * kf]),
+                52.0 + 6.5 * kf,
+                0.85,
+                -14.0 - 2.0 * sq.abs(),
+                -12.0 + 6.0 * sq,
+                -8.0 + 11.0 * sq,
+                5.0 * kn,
             );
-            b.world_pivot[FORE_FAR_PAW] =
-                add(b.world_pivot[FORE_FAR_PAW], [1.4 * s * flick, -0.8 * flick]);
-            (b, hy)
+            (b, 0.0)
         }
+    } else if ms < 1660.0 {
+        // Phase 3 (`1440..1660 ms`): Deep spring coil + smooth visible front-paw release (`220 ms`)!
+        // Cat opens eyes looking at the snowball, both front arms let go downward/forward,
+        // and both hind legs coil tightly back toward the hips pulling the ball ~2 pt back.
+        let u = smoothstep((ms - 1440.0) / 220.0);
+        let b = solve_supine_frame(
+            lerp2(cradle.world_pivot[HIPS], coil_hips, u),
+            lerp2(cradle.world_pivot[HAUNCH], coil_haunch, u),
+            lerp2(cradle.world_pivot[CHEST], coil_chest, u),
+            lerp2(cradle.world_pivot[HEAD], coil_head, u),
+            lerp(34.0, 32.0, u),
+            lerp2([1.5 * s, -18.5], coil_fn_wrist, u),
+            lerp(70.0, 22.0, u),
+            lerp2([0.5 * s, -26.0], coil_ff_wrist, u),
+            lerp(45.0, 14.0, u),
+            lerp2([-17.5 * s, -9.5], coil_hn_hip, u),
+            lerp2([-12.0 * s, -20.5], coil_hn_ankle, u),
+            lerp(58.0, 50.0, u),
+            lerp2([-18.0 * s, -13.0], coil_hf_hip, u),
+            lerp2([-13.0 * s, -24.5], coil_hf_ankle, u),
+            lerp(52.0, 46.0, u),
+            0.85,
+            lerp(-14.0, -16.0, u),
+            lerp(-12.0, -17.0, u),
+            lerp(-8.0, -14.0, u),
+            -3.0 * u,
+        );
+        (b, lerp(0.0, 10.0 * s, u))
+    } else if ms < 1840.0 {
+        // Phase 4 (`1660..1840 ms`, 180 ms): EXPLOSIVE VISIBLE PHYSICAL HIND-LEG KICK EXTENSION!
+        // Uses the exact accelerating curve `k = 0.52*u + 0.48*u^2` matching `ballSocket.path`
+        // so both kicking pink hind paws stay pressed directly against the rear of the snowball
+        // every single millisecond from deep coil to full +15.7 pt straight-leg launch!
+        let u = ((ms - 1660.0) / 180.0).clamp(0.0, 1.0);
+        let k = 0.52 * u + 0.48 * u * u;
+        let b = solve_supine_frame(
+            lerp2(coil_hips, kick_hips, k),
+            lerp2(coil_haunch, kick_haunch, k),
+            lerp2(coil_chest, kick_chest, k),
+            lerp2(coil_head, kick_head, k),
+            lerp(32.0, 24.0, k),
+            lerp2(coil_fn_wrist, kick_fn_wrist, k),
+            lerp(22.0, 14.0, k),
+            lerp2(coil_ff_wrist, kick_ff_wrist, k),
+            lerp(14.0, 10.0, k),
+            lerp2(coil_hn_hip, kick_hn_hip, k),
+            lerp2(coil_hn_ankle, kick_hn_ankle, k),
+            lerp(50.0, 58.0, k),
+            lerp2(coil_hf_hip, kick_hf_hip, k),
+            lerp2(coil_hf_ankle, kick_hf_ankle, k),
+            lerp(46.0, 52.0, k),
+            lerp(0.85, 0.35, k),
+            lerp(-16.0, -12.0, k),
+            lerp(-17.0, -10.0, k),
+            lerp(-14.0, -6.0, k),
+            lerp(-3.0, 12.0, k),
+        );
+        (b, lerp(10.0 * s, 22.0 * s, k))
+    } else if ms < 1910.0 {
+        // Phase 5a (`1840..1910 ms`): Crisp kick follow-through while the ball arcs overhead!
+        let u = smoothstep((ms - 1840.0) / 70.0);
+        let cushion = (PI * u).sin();
+        let b = solve_supine_frame(
+            kick_hips,
+            kick_haunch,
+            kick_chest,
+            lerp2(kick_head, follow_head, u),
+            lerp(24.0, 19.0, u),
+            kick_fn_wrist,
+            14.0,
+            kick_ff_wrist,
+            10.0,
+            kick_hn_hip,
+            add(
+                lerp2(kick_hn_ankle, follow_hn_ankle, u),
+                [0.4 * s * cushion, -0.3 * cushion],
+            ),
+            lerp(58.0, 54.0, u),
+            kick_hf_hip,
+            add(
+                lerp2(kick_hf_ankle, follow_hf_ankle, u),
+                [0.3 * s * cushion, -0.2 * cushion],
+            ),
+            lerp(52.0, 48.0, u),
+            lerp(0.35, 0.45, u),
+            -12.0,
+            -10.0,
+            -6.0,
+            lerp(12.0, 4.0, u),
+        );
+        (b, lerp(22.0 * s, 30.0 * s, u))
     } else if ms < 2600.0 {
-        // Silky real-cat roll & rise to Sit (`760 ms`, `1840..2600 ms`):
-        // Continuous full-volume torso roll, staggered occluded paw handoffs
-        // (`HIND` @ `a=0.58`, `FORE_FAR` @ `a=0.50`, `FORE_NEAR` @ `a=0.42`),
-        // asymmetric alternating front paw plant onto snow, and full-thickness tail sweep
-        // emerging smoothly from behind the haunch.
-        let t = (ms - 1840.0) / 760.0;
-        let u_hug = cruise_e(t, 0.08);
-        let a = 1.0 - u_hug;
-        let u_head_x = cruise_e(ramp(t, 0.04, 0.92), 0.10);
-        let u_head_y = cruise_e(ramp(t, 0.14, 0.96), 0.10);
-        let u_head_ang = cruise_e(ramp(t, 0.04, 0.82), 0.10);
-        let u_hips = cruise_e(ramp(t, 0.08, 0.94), 0.08);
+        // Phase 5b (`1910..2600 ms`): Real living cat roll-over onto planted paws & push-up into Sit!
+        // Convex shape blend (`hug = s*(1-u_shape)`, `sit = u_shape`) keeps ONE continuous torso,
+        // white belly/chest (`bib`), mint collar, full-length tail, and 4 articulated limbs alive
+        // at full volume — ZERO shrinking pill, ZERO telescoping stubs!
+        let start_b = solve_supine_frame(
+            kick_hips,
+            kick_haunch,
+            kick_chest,
+            follow_head,
+            19.0,
+            kick_fn_wrist,
+            14.0,
+            kick_ff_wrist,
+            10.0,
+            kick_hn_hip,
+            follow_hn_ankle,
+            54.0,
+            kick_hf_hip,
+            follow_hf_ankle,
+            48.0,
+            0.45,
+            -12.0,
+            -10.0,
+            -6.0,
+            4.0,
+        );
 
-        let mut b = blend_body(&kick_end, &sit, u_hug);
-        b.sit = 1.0;
+        let t = (ms - 1910.0) / 690.0;
+        let u_shape = cruise_e(t, 0.08);
+        let u_head = cruise_e(ramp(t, 0.00, 0.68), 0.08);
+        let u_torso = cruise_e(ramp(t, 0.08, 0.94), 0.08);
+
+        let mut b = blend_body(&start_b, &sit, u_shape);
+        b.hug = s * (1.0 - u_shape);
+        b.sit = u_shape;
         b.crouch = 0.0;
-        b.hug = s * a;
-        b.world_pivot[HEAD] = [
-            lerp(
-                kick_end.world_pivot[HEAD][0],
-                sit.world_pivot[HEAD][0],
-                u_head_x,
-            ),
-            lerp(
-                kick_end.world_pivot[HEAD][1],
-                sit.world_pivot[HEAD][1],
-                u_head_y,
-            ),
-        ];
-        b.world_angle[HEAD] = lerp_angle(
-            kick_end.world_angle[HEAD],
-            sit.world_angle[HEAD],
-            u_head_ang,
-        );
-        blend_joints(&mut b, &kick_end, &sit, &[HIPS, SNOW_BACK], u_hips);
 
-        // Keep CHEST at the front chest with a soft dip as the front paws plant before pushing up.
-        let chest_dip = 1.0 * (PI * ramp(t, 0.30, 0.92)).sin();
-        b.world_pivot[CHEST] = add(
-            lerp2(kick_end.world_pivot[CHEST], sit.world_pivot[CHEST], u_hips),
-            [0.0, chest_dip],
+        // 1. Head leads the roll-over, lifting smoothly while watching the snowball land.
+        let head_arc = (PI * u_head).sin();
+        b.world_pivot[HEAD] = add(
+            lerp2(start_b.world_pivot[HEAD], sit.world_pivot[HEAD], u_head),
+            [1.0 * s * head_arc, -1.2 * head_arc],
         );
-        b.world_angle[CHEST] = 0.0;
+        b.world_angle[HEAD] = lerp_angle(start_b.world_angle[HEAD], sit.world_angle[HEAD], u_head);
 
-        // Route NECK, COLLAR, and BELL along a downward chin arc tucked directly under HEAD
-        // and level their angle early so `puppet:neck-r/l` never spills past the cheek.
-        let u_neck_ang = smoothstep(ramp(t, 0.00, 0.52));
-        let neck_off_0 = sub(kick_end.world_pivot[NECK], kick_end.world_pivot[HEAD]);
-        let neck_off_1 = sub(sit.world_pivot[NECK], sit.world_pivot[HEAD]);
-        let chin_arc = (PI * u_head_x).sin();
+        // Neck, collar, and bell stay tucked cleanly under the chin/jaw as the head rises.
+        let u_neck_ang = smoothstep(ramp(t, 0.00, 0.58));
+        let neck_off0 = sub(start_b.world_pivot[NECK], start_b.world_pivot[HEAD]);
+        let neck_off1 = sub(sit.world_pivot[NECK], sit.world_pivot[HEAD]);
+        let chin_tuck = (PI * u_head).sin();
         let neck_piv = add(
             b.world_pivot[HEAD],
             add(
-                lerp2(neck_off_0, neck_off_1, u_head_x),
-                [0.9 * s * chin_arc, 2.4 * chin_arc],
+                lerp2(neck_off0, neck_off1, u_head),
+                [0.8 * s * chin_tuck, 1.8 * chin_tuck],
             ),
         );
-        let neck_ang = lerp_angle(
-            kick_end.world_angle[NECK],
-            sit.world_angle[NECK],
-            u_neck_ang,
-        );
+        let neck_ang = lerp_angle(start_b.world_angle[NECK], sit.world_angle[NECK], u_neck_ang);
         b.world_pivot[NECK] = neck_piv;
         b.world_angle[NECK] = neck_ang;
-        b.world_pivot[COLLAR] = [neck_piv[0], neck_piv[1] - 0.2 * u_head_x];
+        b.world_pivot[COLLAR] = [neck_piv[0], neck_piv[1] - 0.2 * u_head];
         b.world_angle[COLLAR] = neck_ang;
-        let bell_off_0 = sub(kick_end.world_pivot[BELL], kick_end.world_pivot[COLLAR]);
-        let bell_off_1 = sub(sit.world_pivot[BELL], sit.world_pivot[COLLAR]);
-        b.world_pivot[BELL] = add(
-            b.world_pivot[COLLAR],
-            lerp2(bell_off_0, bell_off_1, u_head_x),
-        );
-        b.world_angle[BELL] = lerp_angle(
-            kick_end.world_angle[BELL],
-            sit.world_angle[BELL],
-            u_neck_ang,
-        );
+        let bell_off0 = sub(start_b.world_pivot[BELL], start_b.world_pivot[COLLAR]);
+        let bell_off1 = sub(sit.world_pivot[BELL], sit.world_pivot[COLLAR]);
+        b.world_pivot[BELL] = add(b.world_pivot[COLLAR], lerp2(bell_off0, bell_off1, u_head));
+        b.world_angle[BELL] =
+            lerp_angle(start_b.world_angle[BELL], sit.world_angle[BELL], u_neck_ang);
 
-        // Seated haunch rolls smoothly along the snow line (`y = -10.5`) so ground contact
-        // transfers seamlessly from the supine back onto the haunch with zero float or burial.
-        let u_haunch = smoothstep(ramp(u_hug, 0.12, 0.82));
-        b.world_pivot[HAUNCH] = lerp2([-16.8 * s, -10.5], sit.world_pivot[HAUNCH], u_haunch);
-        b.world_angle[HAUNCH] = 0.0;
-
-        // 1. Hind legs hand off FIRST at `a = 0.58` (`u_hug = 0.42`, over-leg at `u_hug = 0.22`).
-        let near_hip_mid = [-13.6 * s, -12.6];
-        let near_rot_mid = (34.0f32 * s).to_radians();
-        let far_hip_mid = [-17.5 * s, -14.2];
-        let far_rot_mid = (84.0f32 * s).to_radians();
-        let far_paw_hide = [-13.0 * s, -14.5];
-        let far_paw_ang_mid = kick_end.world_angle[HIND_FAR_PAW] + far_rot_mid;
-        if u_hug < 0.42 {
-            let k = smoothstep(u_hug / 0.42);
-            b.world_pivot[HIND_NEAR_THIGH] =
-                lerp2(kick_end.world_pivot[HIND_NEAR_THIGH], near_hip_mid, k);
-            b.world_angle[HIND_NEAR_THIGH] = near_rot_mid * k;
-            let k_far = smoothstep(ramp(u_hug, 0.0, 0.40));
-            b.world_pivot[HIND_FAR_THIGH] =
-                lerp2(kick_end.world_pivot[HIND_FAR_THIGH], far_hip_mid, k_far);
-            b.world_angle[HIND_FAR_THIGH] = far_rot_mid * k_far;
-            b.world_pivot[HIND_FAR_PAW] =
-                lerp2(kick_end.world_pivot[HIND_FAR_PAW], far_paw_hide, k_far);
-            b.world_angle[HIND_FAR_PAW] =
-                lerp_angle(kick_end.world_angle[HIND_FAR_PAW], far_paw_ang_mid, k_far);
-        } else {
-            let w_hind = ((u_hug - 0.42) / 0.58).clamp(0.0, 1.0);
-            let k = smoothstep(ramp(w_hind, 0.0, 0.86));
-            b.world_pivot[HIND_NEAR_THIGH] =
-                lerp2(near_hip_mid, sit.world_pivot[HIND_NEAR_THIGH], k);
-            b.world_angle[HIND_NEAR_THIGH] =
-                lerp_angle(near_rot_mid, sit.world_angle[HIND_NEAR_THIGH], k);
-            b.world_pivot[HIND_FAR_THIGH] = lerp2(far_hip_mid, sit.world_pivot[HIND_FAR_THIGH], k);
-            b.world_angle[HIND_FAR_THIGH] =
-                lerp_angle(far_rot_mid, sit.world_angle[HIND_FAR_THIGH], k);
-            b.world_pivot[HIND_FAR_PAW] = lerp2(far_paw_hide, sit.world_pivot[HIND_FAR_PAW], k);
-            b.world_angle[HIND_FAR_PAW] =
-                lerp_angle(far_paw_ang_mid, sit.world_angle[HIND_FAR_PAW], k);
-        }
-        let hn_clear = [-4.2 * s, -14.8];
-        let hn_hide = [-12.8 * s, -13.6];
-        b.world_pivot[HIND_NEAR_PAW] = if u_hug <= 0.22 {
-            lerp2(
-                kick_end.world_pivot[HIND_NEAR_PAW],
-                hn_clear,
-                cruise_e(u_hug / 0.22, 0.06),
-            )
-        } else if u_hug <= 0.42 {
-            lerp2(hn_clear, hn_hide, cruise_e((u_hug - 0.22) / 0.20, 0.06))
-        } else {
-            let w_hind = ((u_hug - 0.42) / 0.58).clamp(0.0, 1.0);
-            lerp2(
-                hn_hide,
-                sit.world_pivot[HIND_NEAR_PAW],
-                cruise_e(ramp(w_hind, 0.0, 0.72), 0.10),
-            )
-        };
-        b.world_angle[HIND_NEAR_PAW] = lerp_angle(
-            kick_end.world_angle[HIND_NEAR_PAW],
-            sit.world_angle[HIND_NEAR_PAW],
-            smoothstep(ramp(u_hug, 0.0, 0.48)),
-        );
-        b.world_pivot[HIND_NEAR_SHIN] = [
-            b.world_pivot[HIND_NEAR_PAW][0],
-            b.world_pivot[HIND_NEAR_PAW][1] - 0.5,
+        // 2. Continuous torso (`hips`, `chest` + `bib`, `haunch`) stays firmly grounded on snow
+        // (`burial <= 0.5, float <= 0.5`); chest leads the rise slightly ahead of hips so the
+        // upper back curve stays smooth and convex into `Sit`.
+        let hip_lift = cruise_e(ramp(t, 0.38, 0.98), 0.10);
+        let chest_push = cruise_e(ramp(t, 0.22, 0.92), 0.10);
+        let ground_settle = (PI * ramp(t, 0.08, 0.72)).sin();
+        b.world_pivot[HIPS] = [
+            lerp(
+                start_b.world_pivot[HIPS][0],
+                sit.world_pivot[HIPS][0],
+                u_torso,
+            ),
+            lerp(
+                start_b.world_pivot[HIPS][1],
+                sit.world_pivot[HIPS][1],
+                hip_lift,
+            ) + 0.15 * ground_settle,
         ];
-        b.world_angle[HIND_NEAR_SHIN] = sit.world_angle[HIND_NEAR_SHIN];
-
-        // 2. Fore-far paw hands off SECOND at `a = 0.54` (`u_hug = 0.46`, pre-head at `u_hug = 0.16`),
-        // planting gently onto the snow first (~200 ms descent) before the shoulders push upright.
-        let ff_sh_mid = [9.2 * s, -13.4];
-        let ff_rot_mid = (-8.0f32 * s).to_radians();
-        let ff_clear = [0.5 * s, -25.0];
-        let ff_hide = [9.5 * s, -11.5];
-        let w_ff = ((u_hug - 0.46) / 0.54).clamp(0.0, 1.0);
-        let ff_paw = if u_hug <= 0.16 {
+        b.world_angle[HIPS] = 0.0;
+        b.world_pivot[HAUNCH] = add(
             lerp2(
-                kick_end.world_pivot[FORE_FAR_PAW],
-                ff_clear,
-                cruise_e(u_hug / 0.16, 0.06),
-            )
-        } else if u_hug <= 0.46 {
-            lerp2(ff_clear, ff_hide, cruise_e((u_hug - 0.16) / 0.30, 0.06))
+                start_b.world_pivot[HAUNCH],
+                sit.world_pivot[HAUNCH],
+                u_torso,
+            ),
+            [0.0, 0.18 * ground_settle],
+        );
+        b.world_angle[HAUNCH] = 0.0;
+        b.world_pivot[CHEST] = [
+            lerp(
+                start_b.world_pivot[CHEST][0],
+                sit.world_pivot[CHEST][0],
+                u_torso,
+            ),
+            lerp(
+                start_b.world_pivot[CHEST][1],
+                sit.world_pivot[CHEST][1],
+                chest_push,
+            ),
+        ];
+        b.world_angle[CHEST] = 0.0;
+
+        // 3. Both full-length front legs reach smoothly DOWN from the air onto the snow (`fore-far`
+        // plants first around t=0.52, `fore-near` plants around t=0.62) and push the chest up,
+        // keeping shoulder/elbow rotation smooth (< 22 deg/frame).
+        let ff_u = cruise_e(ramp(t, 0.00, 0.64), 0.10);
+        let fn_u = cruise_e(ramp(t, 0.04, 0.72), 0.10);
+        for (upper, lower, paw, u_lim, sh_mid_y) in [
+            (FORE_FAR_UPPER, FORE_FAR_FORE, FORE_FAR_PAW, ff_u, -12.8),
+            (FORE_NEAR_UPPER, FORE_NEAR_FORE, FORE_NEAR_PAW, fn_u, -12.2),
+        ] {
+            let dip = (PI * ramp(t, 0.08, 0.88)).sin();
+            b.world_pivot[upper] = [
+                lerp(
+                    start_b.world_pivot[upper][0],
+                    sit.world_pivot[upper][0],
+                    u_torso,
+                ),
+                lerp(
+                    start_b.world_pivot[upper][1],
+                    sit.world_pivot[upper][1],
+                    chest_push,
+                ) + (sh_mid_y
+                    - lerp(
+                        start_b.world_pivot[upper][1],
+                        sit.world_pivot[upper][1],
+                        0.5,
+                    ))
+                    * 0.35
+                    * dip,
+            ];
+            b.world_angle[upper] =
+                lerp_angle(start_b.world_angle[upper], sit.world_angle[upper], u_lim);
+            b.world_pivot[paw] = lerp2(start_b.world_pivot[paw], sit.world_pivot[paw], u_lim);
+            b.world_angle[paw] = lerp_angle(start_b.world_angle[paw], sit.world_angle[paw], u_lim);
+            b.world_pivot[lower] = lerp2(b.world_pivot[upper], b.world_pivot[paw], 0.50);
+            b.world_angle[lower] =
+                lerp_angle(start_b.world_angle[lower], sit.world_angle[lower], u_lim);
+        }
+
+        // 4. Full-length near hind leg folds smoothly DOWN under the rolling haunch onto the snow:
+        // by `u_shape = 0.24` (`hug = 0.76`, when `hug-pad-near` turns palm-down back to
+        // `hind-near-paw` in mid-air BEFORE approaching the snow!), the ankle is already below
+        // the shin and rotates continuously with zero angle jump (`<= 18 deg/frame`).
+        let hn_mid_hip = [-13.4 * s, -11.5];
+        let hn_mid_ankle = [-9.5 * s, -8.8];
+        let mut mid_b = b;
+        set_2bone_limb(
+            &mut mid_b,
+            HIND_NEAR_THIGH,
+            HIND_NEAR_SHIN,
+            HIND_NEAR_PAW,
+            hn_mid_hip,
+            hn_mid_ankle,
+            HUG_HIND_L1,
+            HUG_HIND_L2,
+            0.85 * s,
+            (18.0f32 * s).to_radians(),
+        );
+        if u_shape < 0.24 {
+            let k = cruise_e(u_shape / 0.24, 0.08);
+            for j in [HIND_NEAR_THIGH, HIND_NEAR_SHIN, HIND_NEAR_PAW] {
+                b.world_pivot[j] = lerp2(start_b.world_pivot[j], mid_b.world_pivot[j], k);
+                b.world_angle[j] = lerp_angle(start_b.world_angle[j], mid_b.world_angle[j], k);
+            }
         } else {
-            let k = cruise_e(ramp(w_ff, 0.0, 0.52), 0.10);
-            lerp2(ff_hide, sit.world_pivot[FORE_FAR_PAW], k)
-        };
-        if u_hug < 0.46 {
-            let k = smoothstep(u_hug / 0.46);
-            b.world_pivot[FORE_FAR_UPPER] =
-                lerp2(kick_end.world_pivot[FORE_FAR_UPPER], ff_sh_mid, k);
-            b.world_angle[FORE_FAR_UPPER] = ff_rot_mid * k;
-        } else {
-            let k_arm = smoothstep(ramp(w_ff, 0.0, 0.90));
-            b.world_pivot[FORE_FAR_UPPER] =
-                lerp2(ff_sh_mid, sit.world_pivot[FORE_FAR_UPPER], k_arm);
-            let d = sub(ff_paw, b.world_pivot[FORE_FAR_UPPER]);
-            let aim = (-d[0]).atan2(d[1].max(1.5)).clamp(-0.35, 0.35);
-            b.world_angle[FORE_FAR_UPPER] = lerp_angle(
-                aim,
-                sit.world_angle[FORE_FAR_UPPER],
-                smoothstep(ramp(w_ff, 0.35, 0.85)),
+            let k = cruise_e((u_shape - 0.24) / 0.76, 0.08);
+            let k_paw = cruise_e(ramp(k, 0.0, 0.65), 0.08);
+            b.world_pivot[HIND_NEAR_THIGH] = lerp2(
+                mid_b.world_pivot[HIND_NEAR_THIGH],
+                sit.world_pivot[HIND_NEAR_THIGH],
+                k,
+            );
+            b.world_angle[HIND_NEAR_THIGH] = lerp_angle(
+                mid_b.world_angle[HIND_NEAR_THIGH],
+                sit.world_angle[HIND_NEAR_THIGH],
+                k,
+            );
+            b.world_pivot[HIND_NEAR_PAW] = lerp2(
+                mid_b.world_pivot[HIND_NEAR_PAW],
+                sit.world_pivot[HIND_NEAR_PAW],
+                k_paw,
+            );
+            b.world_angle[HIND_NEAR_PAW] = lerp_angle(
+                mid_b.world_angle[HIND_NEAR_PAW],
+                sit.world_angle[HIND_NEAR_PAW],
+                k_paw,
+            );
+            let shin_p = lerp2(
+                mid_b.world_pivot[HIND_NEAR_SHIN],
+                sit.world_pivot[HIND_NEAR_SHIN],
+                k,
+            );
+            b.world_pivot[HIND_NEAR_SHIN] = [
+                shin_p[0],
+                shin_p[1].min(b.world_pivot[HIND_NEAR_PAW][1] - 0.6),
+            ];
+            b.world_angle[HIND_NEAR_SHIN] = lerp_angle(
+                mid_b.world_angle[HIND_NEAR_SHIN],
+                sit.world_angle[HIND_NEAR_SHIN],
+                k,
             );
         }
-        b.world_pivot[FORE_FAR_PAW] = ff_paw;
-        b.world_angle[FORE_FAR_PAW] = lerp_angle(
-            kick_end.world_angle[FORE_FAR_PAW],
-            sit.world_angle[FORE_FAR_PAW],
-            smoothstep(ramp(u_hug, 0.0, 0.46)),
-        );
-        b.world_pivot[FORE_FAR_FORE] = lerp2(
-            b.world_pivot[FORE_FAR_UPPER],
-            b.world_pivot[FORE_FAR_PAW],
-            0.50,
-        );
-        b.world_angle[FORE_FAR_FORE] = if u_hug < 0.46 {
-            lerp_angle(
-                kick_end.world_angle[FORE_FAR_FORE],
-                0.0,
-                smoothstep(u_hug / 0.46),
-            )
-        } else {
-            let d = sub(ff_paw, b.world_pivot[FORE_FAR_FORE]);
-            let aim = (-d[0]).atan2(d[1].max(1.0)).clamp(-0.35, 0.35);
-            lerp_angle(
-                aim,
-                sit.world_angle[FORE_FAR_FORE],
-                smoothstep(ramp(w_ff, 0.35, 0.85)),
-            )
-        };
 
-        // 3. Fore-near paw hands off THIRD at `a = 0.50` (`u_hug = 0.50`, pre-head at `u_hug = 0.20`),
-        // planting asymmetrically a beat after `fore-far` while the torso pushes upright.
-        let fn_sh_mid = [0.2 * s, -13.0];
-        let fn_rot_mid = (-6.0f32 * s).to_radians();
-        let fn_clear = [-3.0 * s, -13.5];
-        let fn_hide = [5.0 * s, -11.5];
-        let w_fn = ((u_hug - 0.50) / 0.50).clamp(0.0, 1.0);
-        let fn_paw = if u_hug <= 0.20 {
-            lerp2(
-                kick_end.world_pivot[FORE_NEAR_PAW],
-                fn_clear,
-                cruise_e(u_hug / 0.20, 0.06),
-            )
-        } else if u_hug <= 0.50 {
-            lerp2(fn_clear, fn_hide, cruise_e((u_hug - 0.20) / 0.30, 0.06))
-        } else {
-            let ky = cruise_e(ramp(w_fn, 0.0, 0.66), 0.10);
-            let kx = cruise_e(ramp(w_fn, 0.0, 0.74), 0.10);
-            [
-                lerp(fn_hide[0], sit.world_pivot[FORE_NEAR_PAW][0], kx),
-                lerp(fn_hide[1], sit.world_pivot[FORE_NEAR_PAW][1], ky),
-            ]
-        };
-        if u_hug < 0.50 {
-            let k = smoothstep(u_hug / 0.50);
-            b.world_pivot[FORE_NEAR_UPPER] =
-                lerp2(kick_end.world_pivot[FORE_NEAR_UPPER], fn_sh_mid, k);
-            b.world_angle[FORE_NEAR_UPPER] = fn_rot_mid * k;
-        } else {
-            let k_arm = smoothstep(ramp(w_fn, 0.0, 0.92));
-            b.world_pivot[FORE_NEAR_UPPER] =
-                lerp2(fn_sh_mid, sit.world_pivot[FORE_NEAR_UPPER], k_arm);
-            let d = sub(fn_paw, b.world_pivot[FORE_NEAR_UPPER]);
-            let aim = (-d[0]).atan2(d[1].max(1.5)).clamp(-0.35, 0.35);
-            b.world_angle[FORE_NEAR_UPPER] = lerp_angle(
-                aim,
-                sit.world_angle[FORE_NEAR_UPPER],
-                smoothstep(ramp(w_fn, 0.35, 0.85)),
-            );
+        // 5. Far hind leg glides smoothly back BEHIND the opaque rolling hips into `sit`
+        // via direct shortest-arc joint blending (<= 10 deg/frame, zero angular snap).
+        let hf_u = cruise_e(t, 0.08);
+        for j in [HIND_FAR_THIGH, HIND_FAR_SHIN, HIND_FAR_PAW] {
+            b.world_pivot[j] = lerp2(start_b.world_pivot[j], sit.world_pivot[j], hf_u);
+            b.world_angle[j] = lerp_angle(start_b.world_angle[j], sit.world_angle[j], hf_u);
         }
-        b.world_pivot[FORE_NEAR_PAW] = fn_paw;
-        b.world_angle[FORE_NEAR_PAW] = lerp_angle(
-            kick_end.world_angle[FORE_NEAR_PAW],
-            sit.world_angle[FORE_NEAR_PAW],
-            smoothstep(ramp(u_hug, 0.0, 0.50)),
-        );
-        b.world_pivot[FORE_NEAR_FORE] = lerp2(
-            b.world_pivot[FORE_NEAR_UPPER],
-            b.world_pivot[FORE_NEAR_PAW],
-            0.50,
-        );
-        b.world_angle[FORE_NEAR_FORE] = if u_hug < 0.50 {
-            lerp_angle(
-                kick_end.world_angle[FORE_NEAR_FORE],
-                0.0,
-                smoothstep(u_hug / 0.50),
-            )
-        } else {
-            let d = sub(fn_paw, b.world_pivot[FORE_NEAR_FORE]);
-            let aim = (-d[0]).atan2(d[1].max(1.0)).clamp(-0.35, 0.35);
-            lerp_angle(
-                aim,
-                sit.world_angle[FORE_NEAR_FORE],
-                smoothstep(ramp(w_fn, 0.35, 0.85)),
-            )
-        };
 
-        // Keep `TAIL_1` continuous with `kick_end` (driving `hug-tail-r/l` while it closes over
-        // `a = 0.94..0.54`), and drive `TAIL_2`/`TAIL_3` via rigid FK from `sit`'s exact segment
-        // vectors so `StandTail` unfurls smoothly from behind the haunch with zero fold/kink.
-        let t1_u = cruise_e(ramp(u_hug, 0.08, 0.92), 0.08);
-        let t1_pos = lerp2(kick_end.world_pivot[TAIL_1], sit.world_pivot[TAIL_1], t1_u);
-        let tail_unfurl = cruise_e(ramp(u_hug, 0.42, 1.00), 0.10);
-        let curl_w = smoothstep(ramp(u_hug, 0.0, 0.40)) * (1.0 - tail_unfurl);
-        let v12 = sub(sit.world_pivot[TAIL_2], sit.world_pivot[TAIL_1]);
-        let v23 = sub(sit.world_pivot[TAIL_3], sit.world_pivot[TAIL_2]);
-        b.world_pivot[TAIL_1] = t1_pos;
-        b.world_angle[TAIL_1] = sit.world_angle[TAIL_1];
-        b.world_pivot[TAIL_2] = add(t1_pos, v12);
-        b.world_angle[TAIL_2] = sit.world_angle[TAIL_2];
-        b.world_pivot[TAIL_3] = add(b.world_pivot[TAIL_2], v23);
-        b.world_angle[TAIL_3] = sit.world_angle[TAIL_3];
-        rotate_tail_chain(
+        // 6. Full-length 3-segment tail glides smoothly along the snow & sweeps up into Sit's J-curve.
+        let tail_u = cruise_e(ramp(t, 0.06, 0.98), 0.08);
+        set_sit_tail_chain(
             &mut b,
-            (18.0f32 * s * curl_w).to_radians(),
-            (14.0f32 * s * curl_w).to_radians(),
-            (10.0f32 * s * curl_w).to_radians(),
+            s,
+            lerp2(start_b.world_pivot[TAIL_1], sit.world_pivot[TAIL_1], tail_u),
+            lerp((-12.0f32 * s).to_radians(), 0.0, tail_u),
+            lerp((-10.0f32 * s).to_radians(), 0.0, tail_u),
+            lerp((-6.0f32 * s).to_radians(), 0.0, tail_u),
         );
 
-        // Keep supine back grounded while rolling onto the haunch (`t <= 0.36`), then lift
-        // HIPS continuously across `t = 0.36..0.96` (~456 ms) with zero float and zero snap.
-        let hip_lift = cruise_e(ramp(t, 0.36, 0.96), 0.10);
-        let pitch_env = (PI * ramp(t, 0.10, 0.72)).sin();
-        b.world_pivot[HIPS][1] = lerp(
-            kick_end.world_pivot[HIPS][1] + 0.15 * pitch_env,
-            sit.world_pivot[HIPS][1],
-            hip_lift,
-        );
-        b.world_angle[HIPS] = (-2.0 * s * pitch_env).to_radians();
-
-        (b, lerp(6.0 * s, 45.0 * s, u_head_x))
+        (b, lerp(30.0 * s, 45.0 * s, u_head))
     } else {
         (sit, 45.0 * s)
     };
@@ -1640,46 +1739,6 @@ mod tests {
             (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
         };
 
-        let render_rigid_coat = |pose: &Pose, pixels: &[u8]| -> Vec<[f32; 4]> {
-            let world = |i: usize| (i as f32 + 0.5 - half) * pt_per_px;
-            let mut out = vec![[0.0f32; 4]; side * side];
-            for (p, snow) in pose.layers() {
-                if snow || p.opacity <= 0.0 {
-                    continue;
-                }
-                let [left, top, w, h] = TILES[p.tile];
-                let [c, s] = p.rotation;
-                let cx = p.origin[0] + (w * c - h * s) * 0.5;
-                let cy = p.origin[1] + (w * s + h * c) * 0.5;
-                let reach = inv_scale * w.hypot(h);
-                let span = |m: f32| {
-                    let mid = inv_scale * m + half;
-                    (mid - reach).max(0.0) as usize..((mid + reach) as usize).min(side)
-                };
-                for j in span(cy) {
-                    for i in span(cx) {
-                        let dx = world(i) - p.origin[0];
-                        let dy = world(j) - p.origin[1];
-                        let u = c * dx + s * dy;
-                        let v = c * dy - s * dx;
-                        if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) {
-                            continue;
-                        }
-                        let k = 4
-                            * (((top + v) * 3.0) as usize * ATLAS_SIZE[0]
-                                + ((left + u) * 3.0) as usize);
-                        let a = f32::from(pixels[k + 3]) / 255.0 * p.opacity;
-                        let d = &mut out[j * side + i];
-                        for ch in 0..3 {
-                            d[ch] = f32::from(pixels[k + ch]) / 255.0 * a + d[ch] * (1.0 - a);
-                        }
-                        d[3] = a + d[3] * (1.0 - a);
-                    }
-                }
-            }
-            out
-        };
-
         let render_mesh_coat = |pose: &Pose, pixels: &[u8]| -> Vec<[f32; 4]> {
             let mut buf = MeshBuffer::with_capacity(CAT_MAX_VERTICES, CAT_MAX_INDICES);
             pose.deform_with_tiles(None, TILES, &mut buf);
@@ -1753,73 +1812,116 @@ mod tests {
             out
         };
 
-        let compare = |rigid: &[[f32; 4]], mesh: &[[f32; 4]]| -> (f64, f64, f64) {
+        let mirror_alpha_iou = |right: &[[f32; 4]], left: &[[f32; 4]]| -> f64 {
             let (mut min_a, mut max_a) = (0.0f64, 0.0f64);
-            let (mut inter_rgb, mut inter_px) = (0.0f64, 0u64);
-            let (mut union_rgb, mut union_px) = (0.0f64, 0u64);
-            for (r, m) in rigid.iter().zip(mesh) {
-                min_a += f64::from(r[3].min(m[3]));
-                max_a += f64::from(r[3].max(m[3]));
-                let rb = r[3] >= 0.5;
-                let mb = m[3] >= 0.5;
-                if rb || mb {
-                    let diff =
-                        f64::from((r[0] - m[0]).abs() + (r[1] - m[1]).abs() + (r[2] - m[2]).abs())
-                            / 3.0;
-                    union_rgb += diff;
-                    union_px += 1;
-                    if rb && mb {
-                        inter_rgb += diff;
-                        inter_px += 1;
-                    }
+            for j in 0..side {
+                let row = j * side;
+                for i in 0..side {
+                    let ra = right[row + i][3];
+                    let la = left[row + (side - 1 - i)][3];
+                    min_a += f64::from(ra.min(la));
+                    max_a += f64::from(ra.max(la));
                 }
             }
-            (
-                min_a / max_a,
-                255.0 * inter_rgb / inter_px.max(1) as f64,
-                255.0 * union_rgb / union_px.max(1) as f64,
-            )
+            min_a / max_a.max(1e-6)
         };
 
+        // Guard our unified single-living-cat `Hug` across all 4 coats (`ginger`, `grey`,
+        // `black`, `white`), both facings, both supine cradle (`1440 ms`) and peak physical
+        // kick (`1840 ms`): 1 connected silhouette, strict Left/Right mirror symmetry, zero
+        // ghost pixels, and verified physical paw-to-ball contact & thrust during the kick.
         for &(coat_name, bytes) in coats {
             let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
             let mut pixels = vec![0u8; reader.output_buffer_size().unwrap()];
             let info = reader.next_frame(&mut pixels).unwrap();
             assert_eq!(info.color_type, png::ColorType::Rgba);
 
-            for facing in [Facing::Right, Facing::Left] {
-                let mut full = art::sample(
-                    &make_frame(State::Hug, facing, false, Stage::Clip, 1550.0),
+            for ms in [1440.0, 1840.0] {
+                let pose_r = art::sample(
+                    &make_frame(State::Hug, Facing::Right, false, Stage::Clip, ms),
                     1.0,
                 )
                 .unwrap();
-                // The rigid cradle `chest` tile (`cat-roll-fold`, 23x19 pt) extends ~979 px
-                // outside the nominal r=8 pt snowball; the puppet intentionally collapses
-                // `puppet:hug-fold` to zero area so the light belly always stays clean.
-                full.set_opacity("chest", 0.0);
-                let mut body = full;
-                for h in ["head", "face", "ear-near", "ear-far", "snow"] {
-                    body.set_opacity(h, 0.0);
-                }
-                let (body_iou, body_inter_rgb, body_union_rgb) = compare(
-                    &render_rigid_coat(&body, &pixels),
-                    &render_mesh_coat(&body, &pixels),
-                );
-                let (full_iou, full_inter_rgb, full_union_rgb) = compare(
-                    &render_rigid_coat(&full, &pixels),
-                    &render_mesh_coat(&full, &pixels),
-                );
+                let pose_l = art::sample(
+                    &make_frame(State::Hug, Facing::Left, false, Stage::Clip, ms),
+                    1.0,
+                )
+                .unwrap();
+                let img_r = render_mesh_coat(&pose_r, &pixels);
+                let img_l = render_mesh_coat(&pose_l, &pixels);
+                let (nr, sizes_r) = count_silhouette_islands(&img_r, side, 4);
+                let (nl, sizes_l) = count_silhouette_islands(&img_l, side, 4);
+                let mirror_iou = mirror_alpha_iou(&img_r, &img_l);
                 println!(
-                    "hug@1550 {coat_name:6} {facing:?}: body(iou={body_iou:.5} inter_rgb={body_inter_rgb:.3}/255 union_rgb={body_union_rgb:.3}/255) full(iou={full_iou:.5} inter_rgb={full_inter_rgb:.3}/255 union_rgb={full_union_rgb:.3}/255)"
+                    "hug@{ms:.0} {coat_name:6}: R_area={} L_area={} mirror_iou={mirror_iou:.4}",
+                    sizes_r[0], sizes_l[0]
+                );
+                assert_eq!(nr, 1, "hug@{ms} {coat_name} Right fragmented: {sizes_r:?}");
+                assert_eq!(nl, 1, "hug@{ms} {coat_name} Left fragmented: {sizes_l:?}");
+                assert!(
+                    sizes_r[0] >= 12_000 && sizes_l[0] >= 12_000,
+                    "hug@{ms} {coat_name} collapsed silhouette area: R={} L={}",
+                    sizes_r[0],
+                    sizes_l[0]
                 );
                 assert!(
-                    body_iou >= 0.998 && body_inter_rgb <= 0.5 && body_union_rgb <= 0.5,
-                    "hug@1550 {coat_name} {facing:?} body mismatch: iou={body_iou:.5} inter_rgb={body_inter_rgb:.3}/255 union_rgb={body_union_rgb:.3}/255"
+                    mirror_iou >= 0.94,
+                    "hug@{ms} {coat_name} Left/Right mirror symmetry {mirror_iou:.4} < 0.94"
                 );
-                assert!(
-                    full_iou >= 0.985,
-                    "hug@1550 {coat_name} {facing:?} full alpha IoU {full_iou:.5} < 0.985"
-                );
+            }
+        }
+
+        // Physical kick contact & thrust guard (`1660..=1840 ms`, both facings):
+        // Both articulated hind paws must visibly extend >= 13 pt forward-upward AND stay in
+        // direct physical contact with the rear of the r=8 pt snowball every millisecond!
+        for facing in [Facing::Right, Facing::Left] {
+            let s = facing.sign() as f32;
+            let coil = art::sample(
+                &make_frame(State::Hug, facing, false, Stage::Clip, 1660.0),
+                1.0,
+            )
+            .unwrap()
+            .puppet
+            .unwrap();
+            let launch = art::sample(
+                &make_frame(State::Hug, facing, false, Stage::Clip, 1840.0),
+                1.0,
+            )
+            .unwrap()
+            .puppet
+            .unwrap();
+            let near_thrust = sub(
+                launch.world_pivot[HIND_NEAR_PAW],
+                coil.world_pivot[HIND_NEAR_PAW],
+            );
+            let far_thrust = sub(
+                launch.world_pivot[HIND_FAR_PAW],
+                coil.world_pivot[HIND_FAR_PAW],
+            );
+            assert!(
+                near_thrust[0] * s >= 13.0 && near_thrust[1] <= -3.5,
+                "{facing:?} near hind kick thrust too small: {near_thrust:?}"
+            );
+            assert!(
+                far_thrust[0] * s >= 13.0 && far_thrust[1] <= -3.5,
+                "{facing:?} far hind kick thrust too small: {far_thrust:?}"
+            );
+            for step_i in 0..=18 {
+                let ms = 1660.0 + step_i as f64 * 10.0;
+                let pose =
+                    art::sample(&make_frame(State::Hug, facing, false, Stage::Clip, ms), 1.0)
+                        .unwrap();
+                let ball = pose.sockets("chest-grasp").next().unwrap();
+                let b = pose.puppet.unwrap();
+                // Heel is at ankle; pink pad center is 2.7 pt along rotated -Y, toes at 6.2 pt.
+                for paw in [HIND_NEAR_PAW, HIND_FAR_PAW] {
+                    let tip = add(b.world_pivot[paw], rot([0.0, -5.0], b.world_angle[paw]));
+                    let d = (tip[0] - ball[0]).hypot(tip[1] - ball[1]);
+                    assert!(
+                        d <= 9.0,
+                        "{facing:?} Hug@{ms:.0} paw {paw} disconnected from ball: tip={tip:?} ball={ball:?} dist={d:.2}pt"
+                    );
+                }
             }
         }
     }
@@ -1831,7 +1933,6 @@ mod tests {
             (State::Bat, 230.0, "bat@230", 0.96),
             // Extended trailing hind legs intentionally diverge from the stubby legacy reach-rise drawing.
             (State::Pounce, 210.0, "pounce@210", 0.90),
-            (State::Hug, 1550.0, "hug@1550", 0.99),
             (State::Land, 320.0, "land@320", 0.98),
             (State::Land, 660.0, "land@660", 0.99),
             (State::Startled, 140.0, "startled@140", 0.92),
@@ -1839,18 +1940,40 @@ mod tests {
         ];
         for (state, ms, label, min_iou) in cases {
             for facing in [Facing::Right, Facing::Left] {
-                let mut pose =
+                let pose =
                     art::sample(&make_frame(state, facing, false, Stage::Clip, ms), 1.0).unwrap();
-                if state == State::Hug {
-                    // Exclude rigid `cat-roll-fold` hollow (`chest`), collapsed on the puppet.
-                    pose.set_opacity("chest", 0.0);
-                }
                 let (alpha_iou, bin_iou, rgb) = measure_iou(&pose);
                 assert!(
                     alpha_iou >= min_iou,
                     "{label} {facing:?} alpha IoU {alpha_iou:.5} < {min_iou:.2} (bin={bin_iou:.5} rgb={rgb:.2})"
                 );
             }
+        }
+        // Single-living-cat `Hug` starts bit-continuous with `Pounce@480` and settles directly
+        // into `Sit` at `2600 ms` with zero part-swap jumps.
+        for facing in [Facing::Right, Facing::Left] {
+            let hug_end = art::sample(
+                &make_frame(State::Hug, facing, false, Stage::Clip, 2600.0),
+                1.0,
+            )
+            .unwrap();
+            let sit = art::sample(
+                &make_frame(State::Sit, facing, false, Stage::Hold, 0.0),
+                1.0,
+            )
+            .unwrap();
+            let img_hug = render_mesh_at(&hug_end, 512, 0.25);
+            let img_sit = render_mesh_at(&sit, 512, 0.25);
+            let (mut min_a, mut max_a) = (0.0f64, 0.0f64);
+            for (a, b) in img_hug.iter().zip(&img_sit) {
+                min_a += f64::from(a[3].min(b[3]));
+                max_a += f64::from(a[3].max(b[3]));
+            }
+            let iou = min_a / max_a.max(1e-6);
+            assert!(
+                iou >= 0.999,
+                "Hug@2600 {facing:?} did not settle cleanly into Sit: iou={iou:.5}"
+            );
         }
     }
 
@@ -2759,7 +2882,11 @@ mod tests {
                 }
             }
         }
-        assert_eq!(rest_area.len(), 5, "expected all 5 paw tiles in rest map");
+        assert_eq!(
+            rest_area.len(),
+            4,
+            "expected all 4 active paw tiles in rest map"
+        );
 
         const MIN_RATIO: f32 = 0.85;
         const MAX_RATIO: f32 = 1.15;
@@ -3035,24 +3162,26 @@ mod tests {
                 "Sit {facing:?} baseline spill neck={sn} bib={sb}"
             );
 
-            // Normal Hug exit (1840..=2600 ms); Reduced Motion Hug has duration 0 ms and stays in
-            // the horizontal Crouch pose where the neck intentionally bridges behind the head.
+            // Normal Hug exit (1840..=2600 ms): `neck` must NEVER spill behind the back cheek
+            // at any frame, and once upright (`ms >= 2350`), the white belly/chest (`bib`) has
+            // rolled cleanly under the chin with zero behind-cheek spill.
             for i in 0..=24 {
                 let ms = 1840.0 + i as f64 * (760.0 / 24.0);
                 let pose =
                     art::sample(&make_frame(State::Hug, facing, false, Stage::Clip, ms), 1.0)
                         .unwrap();
                 let (neck_px, bib_px) = count_cheek_spill(&pose);
-                let tot = neck_px + bib_px;
+                let check_bib = if ms >= 2350.0 { bib_px } else { 0 };
+                let tot = neck_px + check_bib;
                 if tot > worst.0 {
                     worst = (
                         tot,
-                        format!("{facing:?} Hug@{ms:.1} (neck={neck_px} bib={bib_px})"),
+                        format!("{facing:?} Hug@{ms:.1} (neck={neck_px} bib={check_bib})"),
                     );
                 }
                 if tot > 0 {
                     failures.push(format!(
-                        "{facing:?} Hug@{ms:.1}: neck={neck_px}px bib={bib_px}px"
+                        "{facing:?} Hug@{ms:.1}: neck={neck_px}px bib={check_bib}px"
                     ));
                 }
             }

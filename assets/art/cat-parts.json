@@ -96806,7 +96806,7 @@
           {
             "ms": 330,
             "point": [
-              43,
+              43.8,
               32.8
             ],
             "easing": "ease-in-out-sine"
@@ -96814,104 +96814,120 @@
           {
             "ms": 420,
             "point": [
-              42,
-              29.8
+              43.5,
+              29.5
             ],
             "easing": "ease-in-out-sine"
           },
           {
             "ms": 520,
             "point": [
-              43,
+              43.5,
               29.5
             ],
             "easing": "ease-in-out-sine"
           },
           {
-            "ms": 650,
+            "ms": 645,
             "point": [
-              43.8,
-              28.5
-            ],
-            "easing": "ease-in-out-sine"
-          },
-          {
-            "ms": 780,
-            "point": [
-              42.4,
-              29.8
-            ],
-            "easing": "ease-in-out-sine"
-          },
-          {
-            "ms": 910,
-            "point": [
-              43.8,
-              28.5
-            ],
-            "easing": "ease-in-out-sine"
-          },
-          {
-            "ms": 1040,
-            "point": [
-              42.4,
-              29.8
-            ],
-            "easing": "ease-in-out-sine"
-          },
-          {
-            "ms": 1170,
-            "point": [
-              43.7,
+              44.3,
               28.6
             ],
             "easing": "ease-in-out-sine"
           },
           {
-            "ms": 1300,
+            "ms": 770,
             "point": [
-              42.5,
-              29.7
+              42.9,
+              29.9
             ],
             "easing": "ease-in-out-sine"
           },
           {
-            "ms": 1450,
+            "ms": 895,
+            "point": [
+              44.3,
+              28.6
+            ],
+            "easing": "ease-in-out-sine"
+          },
+          {
+            "ms": 1020,
+            "point": [
+              42.9,
+              29.9
+            ],
+            "easing": "ease-in-out-sine"
+          },
+          {
+            "ms": 1145,
+            "point": [
+              44.2,
+              28.7
+            ],
+            "easing": "ease-in-out-sine"
+          },
+          {
+            "ms": 1270,
             "point": [
               43,
+              29.8
+            ],
+            "easing": "ease-in-out-sine"
+          },
+          {
+            "ms": 1400,
+            "point": [
+              43.5,
               29.5
             ],
             "easing": "ease-in-out-sine"
           },
           {
-            "ms": 1550,
+            "ms": 1440,
             "point": [
-              43,
+              43.5,
               29.5
             ],
             "easing": "linear"
           },
           {
-            "ms": 1650,
+            "ms": 1660,
             "point": [
-              41.2,
+              42,
               30.5
             ],
             "easing": "ease-in-out-sine"
           },
           {
+            "ms": 1705,
+            "point": [
+              44.3,
+              29.3
+            ],
+            "easing": "linear"
+          },
+          {
             "ms": 1750,
             "point": [
-              49.5,
-              25.5
+              47.4,
+              27.7
             ],
-            "easing": "ease-in-out-sine"
+            "easing": "linear"
+          },
+          {
+            "ms": 1795,
+            "point": [
+              51.4,
+              25.7
+            ],
+            "easing": "linear"
           },
           {
             "ms": 1840,
             "point": [
-              61,
-              20.2
+              56.3,
+              23.2
             ],
             "easing": "linear"
           }
@@ -239244,7 +239260,7 @@
               {
                 "ms": 330,
                 "point": [
-                  53,
+                  52.2,
                   32.8
                 ],
                 "easing": "ease-in-out-sine"
@@ -239252,104 +239268,120 @@
               {
                 "ms": 420,
                 "point": [
-                  54,
-                  29.8
+                  52.5,
+                  29.5
                 ],
                 "easing": "ease-in-out-sine"
               },
               {
                 "ms": 520,
                 "point": [
-                  53,
+                  52.5,
                   29.5
                 ],
                 "easing": "ease-in-out-sine"
               },
               {
-                "ms": 650,
+                "ms": 645,
                 "point": [
-                  52.2,
-                  28.5
-                ],
-                "easing": "ease-in-out-sine"
-              },
-              {
-                "ms": 780,
-                "point": [
-                  53.6,
-                  29.8
-                ],
-                "easing": "ease-in-out-sine"
-              },
-              {
-                "ms": 910,
-                "point": [
-                  52.2,
-                  28.5
-                ],
-                "easing": "ease-in-out-sine"
-              },
-              {
-                "ms": 1040,
-                "point": [
-                  53.6,
-                  29.8
-                ],
-                "easing": "ease-in-out-sine"
-              },
-              {
-                "ms": 1170,
-                "point": [
-                  52.3,
+                  51.7,
                   28.6
                 ],
                 "easing": "ease-in-out-sine"
               },
               {
-                "ms": 1300,
+                "ms": 770,
                 "point": [
-                  53.5,
-                  29.7
+                  53.1,
+                  29.9
                 ],
                 "easing": "ease-in-out-sine"
               },
               {
-                "ms": 1450,
+                "ms": 895,
+                "point": [
+                  51.7,
+                  28.6
+                ],
+                "easing": "ease-in-out-sine"
+              },
+              {
+                "ms": 1020,
+                "point": [
+                  53.1,
+                  29.9
+                ],
+                "easing": "ease-in-out-sine"
+              },
+              {
+                "ms": 1145,
+                "point": [
+                  51.8,
+                  28.7
+                ],
+                "easing": "ease-in-out-sine"
+              },
+              {
+                "ms": 1270,
                 "point": [
                   53,
+                  29.8
+                ],
+                "easing": "ease-in-out-sine"
+              },
+              {
+                "ms": 1400,
+                "point": [
+                  52.5,
                   29.5
                 ],
                 "easing": "ease-in-out-sine"
               },
               {
-                "ms": 1550,
+                "ms": 1440,
                 "point": [
-                  53,
+                  52.5,
                   29.5
                 ],
                 "easing": "linear"
               },
               {
-                "ms": 1650,
+                "ms": 1660,
                 "point": [
-                  54.8,
+                  54,
                   30.5
                 ],
                 "easing": "ease-in-out-sine"
               },
               {
+                "ms": 1705,
+                "point": [
+                  51.7,
+                  29.3
+                ],
+                "easing": "linear"
+              },
+              {
                 "ms": 1750,
                 "point": [
-                  46.5,
-                  25.5
+                  48.6,
+                  27.7
                 ],
-                "easing": "ease-in-out-sine"
+                "easing": "linear"
+              },
+              {
+                "ms": 1795,
+                "point": [
+                  44.6,
+                  25.7
+                ],
+                "easing": "linear"
               },
               {
                 "ms": 1840,
                 "point": [
-                  35,
-                  20.2
+                  39.7,
+                  23.2
                 ],
                 "easing": "linear"
               }

@@ -743,12 +743,12 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
         }
         let path = &data["states"]["hug"]["ballSocket"]["path"];
         let roll = 420u64;
-        let kick_start = 1650u64;
+        let kick_start = 1660u64;
         for (ms, expected) in [
             (0., [21., -8.]),
             (150., [2.5, -9.5]),
-            (420., [-6., -22.2]),
-            (1550., [-5., -22.5]),
+            (420., [-4.5, -22.5]),
+            (1440., [-4.5, -22.5]),
         ] {
             f.local_ms = ms;
             let pose = sample(&f, 0.).unwrap();
@@ -787,10 +787,10 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
             let pose = sample(&f, 0.).unwrap();
             let ball = pose.sockets("chest-grasp").next().unwrap();
             assert_eq!(pose.ball().map(|b| b.0), (ms < RELEASE).then_some(ball));
-            if ms <= 1550 {
+            if ms <= 1440 {
                 // Cradled snug on the belly between the four paws with gentle kick bounce.
                 assert!(
-                    distance(ball, [-5. * sign, -22.5]) <= 1.5,
+                    distance(ball, [-4.5 * sign, -22.5]) <= 1.5,
                     "{facing:?} cradle drift at {ms}ms: {ball:?}"
                 );
             } else if ms > kick_start

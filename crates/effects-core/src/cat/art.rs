@@ -352,7 +352,7 @@ pub fn reach(facing: Facing) -> f64 {
 /// hugged snowball off its paws at `Cue::BallRelease` (continues the final kick
 /// path tangent cleanly into real Desk flight without triggering `Startled`).
 pub fn hug_release_velocity(facing: Facing) -> [f64; 2] {
-    [facing.sign() * 170.0, -95.0]
+    [facing.sign() * 165.0, -90.0]
 }
 
 pub(super) fn grasp_offset(facing: Facing) -> f64 {
