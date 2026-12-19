@@ -2752,6 +2752,13 @@ fn append_play_shape_keys(
         Collapse([f32; 2]),
         Exact(&'a str),
         ExactWorld(&'a str),
+        /// Orientation-preserving 2D similarity transform (uniform scale + rotation + translation)
+        /// fitted to a single approved target part, keeping paw tiles strictly rigid.
+        RigidFit {
+            target: &'a str,
+            dst_align_deg: f32,
+            ground_flush: bool,
+        },
         Fit {
             targets: &'a [&'a str],
             x_clip: Option<(f32, f32)>,
@@ -2858,6 +2865,58 @@ fn append_play_shape_keys(
                             tgt.wpiv[0] + ct * rx - st * ry,
                             tgt.wpiv[1] + st * rx + ct * ry,
                         ];
+                        let rest = inv_skin_point(world, &weights[vi], tfs);
+                        let desired_local = [rest[0] - src_orig[0], rest[1] - src_orig[1]];
+                        round2_pt([
+                            desired_local[0] - base_at_yaw[vi][0],
+                            desired_local[1] - base_at_yaw[vi][1],
+                        ])
+                    })
+                    .collect()
+            }
+            WarpSpec::RigidFit {
+                target,
+                dst_align_deg,
+                ground_flush,
+            } => {
+                let dst_rad = dst_align_deg.to_radians();
+                let src_pts = collect_tile_pts(tile, 0.0);
+                let src_prof = Profile::from_points(&src_pts);
+                let dst_pts = collect_target_pts(&[&legacy[target]], None, None, dst_rad);
+                let dst_prof = Profile::from_points(&dst_pts);
+                let (mut sx0, mut sx1) = (f32::INFINITY, f32::NEG_INFINITY);
+                for &[x, _] in &src_pts {
+                    sx0 = sx0.min(x);
+                    sx1 = sx1.max(x);
+                }
+                let (mut dx0, mut dx1) = (f32::INFINITY, f32::NEG_INFINITY);
+                for &[x, _] in &dst_pts {
+                    dx0 = dx0.min(x);
+                    dx1 = dx1.max(x);
+                }
+                let sw = (sx1 - sx0).max(0.5);
+                let sh = (src_prof.y1 - src_prof.y0).max(0.5);
+                let dw = (dx1 - dx0).max(0.5);
+                let dh = (dst_prof.y1 - dst_prof.y0).max(0.5);
+                let scale = ((dw * dh) / (sw * sh)).sqrt().clamp(0.75, 1.25);
+                let scx = 0.5 * (sx0 + sx1);
+                let scy = 0.5 * (src_prof.y0 + src_prof.y1);
+                let dcx = 0.5 * (dx0 + dx1);
+                let dcy = if ground_flush && dst_align_deg.abs() < 1e-3 {
+                    // Align paw sole flush to target bottom so grounded paws neither sink nor hover.
+                    dst_prof.y1 - (src_prof.y1 - scy) * scale
+                } else {
+                    0.5 * (dst_prof.y0 + dst_prof.y1)
+                };
+                let (ds, dc) = dst_rad.sin_cos();
+
+                verts
+                    .iter()
+                    .enumerate()
+                    .map(|(vi, &v)| {
+                        let ax = dcx + (v[0] - scx) * scale;
+                        let ay = dcy + (v[1] - scy) * scale;
+                        let world = [dc * ax - ds * ay, ds * ax + dc * ay];
                         let rest = inv_skin_point(world, &weights[vi], tfs);
                         let desired_local = [rest[0] - src_orig[0], rest[1] - src_orig[1]];
                         round2_pt([
@@ -3135,28 +3194,25 @@ fn append_play_shape_keys(
                 targets: &["hind-near-shin"],
                 mirror_right: true,
                 x_clip: None,
-                y_clip: Some((-40.0, -0.55)),
+                y_clip: Some((-40.0, -1.10)),
                 src_align_deg: 0.0,
                 dst_align_deg: 65.0,
-                inset: -0.25,
+                inset: 0.0,
                 u_curve: 0.0,
                 v_curve: 0.0,
             }),
             "puppet:hind-near-shin" => Some(WarpSpec::Fit {
                 targets: &["hind-near-shin"],
                 x_clip: None,
-                y_clip: Some((-40.0, -0.55)),
+                y_clip: Some((-40.0, -1.10)),
                 src_align_deg: 0.0,
                 dst_align_deg: -65.0 * s,
-                inset: -0.25,
+                inset: 0.0,
             }),
-            "puppet:hind-near-paw" => Some(WarpSpec::Fit {
-                targets: &["hind-near-paw"],
-                x_clip: None,
-                y_clip: Some((-40.0, -0.10)),
-                src_align_deg: 0.0,
+            "puppet:hind-near-paw" => Some(WarpSpec::RigidFit {
+                target: "hind-near-paw",
                 dst_align_deg: 0.0,
-                inset: -0.25,
+                ground_flush: true,
             }),
             "puppet:hind-far-thigh-r"
             | "puppet:hind-far-thigh-l"
@@ -3200,13 +3256,10 @@ fn append_play_shape_keys(
                 dst_align_deg: -85.0 * s,
                 inset: -0.25,
             }),
-            "puppet:fore-near-paw" => Some(WarpSpec::Fit {
-                targets: &["fore-near-paw"],
-                x_clip: None,
-                y_clip: Some((-40.0, -0.10)),
-                src_align_deg: 0.0,
+            "puppet:fore-near-paw" => Some(WarpSpec::RigidFit {
+                target: "fore-near-paw",
                 dst_align_deg: 0.0,
-                inset: -0.25,
+                ground_flush: true,
             }),
             "puppet:fore-far-upper" if s < 0.0 => Some(WarpSpec::FitStyled {
                 targets: &["fore-far-upper"],
@@ -3228,13 +3281,10 @@ fn append_play_shape_keys(
                 inset: -0.25,
             }),
             "puppet:fore-far-fore" => Some(WarpSpec::Collapse([16.0 * s, -5.5])),
-            "puppet:fore-far-paw" => Some(WarpSpec::Fit {
-                targets: &["fore-far-paw"],
-                x_clip: None,
-                y_clip: Some((-40.0, -0.35)),
-                src_align_deg: 0.0,
+            "puppet:fore-far-paw" => Some(WarpSpec::RigidFit {
+                target: "fore-far-paw",
                 dst_align_deg: 0.0,
-                inset: -0.25,
+                ground_flush: true,
             }),
             "puppet:neck-r" => Some(WarpSpec::Fit {
                 targets: &["chest"],
@@ -3385,13 +3435,10 @@ fn append_play_shape_keys(
                 dst_align_deg: -86.0 * s,
                 inset: 0.0,
             }),
-            "puppet:fore-near-paw" => Some(WarpSpec::Fit {
-                targets: &["fore-near-paw"],
-                x_clip: None,
-                y_clip: None,
-                src_align_deg: 0.0,
+            "puppet:fore-near-paw" => Some(WarpSpec::RigidFit {
+                target: "fore-near-paw",
                 dst_align_deg: 18.0 * s,
-                inset: 0.0,
+                ground_flush: false,
             }),
             "puppet:fore-far-upper" => Some(WarpSpec::Fit {
                 targets: &["fore-far-upper"],

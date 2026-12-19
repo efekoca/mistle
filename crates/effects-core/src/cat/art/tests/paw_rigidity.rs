@@ -148,8 +148,6 @@ fn paw_ceiling_pt(state: State, seated_turn: bool) -> f32 {
     match state {
         State::Turn if seated_turn => 0.26,
         State::SitFront => 0.26,
-        State::Crouch | State::Pounce | State::Hug => 1.45,
-        State::Bat => 1.45,
         State::Carried | State::Dangle => 2.06,
         _ => RIGID_PAW_TOL_PT,
     }
