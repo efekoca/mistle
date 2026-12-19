@@ -484,6 +484,7 @@ pub fn sample(frame: &Frame<'_>, snow: f32) -> Option<Pose> {
 }
 
 const EXPR_BLEND_MS: f32 = 120.0;
+const STAND_RESIDUAL_BLEND_MS: f32 = 100.0;
 
 #[derive(Clone, Copy)]
 struct ExprBlend {
@@ -497,6 +498,7 @@ struct ExprBlend {
 pub struct Player {
     previous: Option<(State, Stage, Facing, Local<PARTS>, Pose)>,
     source: Option<(Local<PARTS>, Pose)>,
+    residual_blend: Option<(puppet::body::PuppetBody, puppet::body::PuppetBody, f32)>,
     expr_blend: Option<ExprBlend>,
 }
 
@@ -541,6 +543,42 @@ impl Player {
             }
             if state != frame.state || stage != frame.stage || facing != frame.facing {
                 self.source = (facing == frame.facing).then_some((held, held_pose));
+                self.residual_blend = None;
+                if facing == frame.facing
+                    && blend.is_none()
+                    && frame.state != State::Land
+                    && state == State::Stand
+                    && stage == Stage::Hold
+                    && matches!(
+                        frame.state,
+                        State::StandToSit | State::Start | State::Stretch | State::Turn
+                    )
+                    && let Some(start_local) = sample_local(&Frame {
+                        local_ms: 0.,
+                        ..frame
+                    })
+                {
+                    let start_pose = art.pose(
+                        &Frame {
+                            local_ms: 0.,
+                            ..frame
+                        },
+                        start_local,
+                        expr,
+                        1.,
+                        snow,
+                    );
+                    if held_pose.uses_unified_body()
+                        && start_pose.uses_unified_body()
+                        && !poses_match_puppet(&held_pose, &start_pose)
+                    {
+                        self.residual_blend = Some((
+                            held_pose.puppet.unwrap(),
+                            start_pose.puppet.unwrap(),
+                            STAND_RESIDUAL_BLEND_MS,
+                        ));
+                    }
+                }
                 let start_expr = expressions::frame_expressions(&Frame {
                     local_ms: 0.,
                     ..frame
@@ -607,79 +645,105 @@ impl Player {
                 fallen.expr = expr;
                 self.previous = Some((frame.state, frame.stage, frame.facing, local, fallen));
                 return Some(fallen);
-            } else if let Some((duration, ease)) =
-                blend.filter(|(duration, _)| (frame.local_ms as f32) < *duration)
-            {
-                let target = |ms| {
-                    sample_local(&Frame {
-                        local_ms: ms,
-                        ..frame
-                    })
-                    .unwrap()
+            } else if let Some((base_duration, ease)) = blend {
+                let curled = held_pose.puppet.as_ref().is_some_and(|b| b.curl > 0.05);
+                let duration = if curled && frame.state != State::Land {
+                    base_duration.max(240.0)
+                } else {
+                    base_duration
                 };
-                let start = target(0.);
-                let start_pose = art.pose(
-                    &Frame {
-                        local_ms: 0.,
-                        ..frame
-                    },
-                    start,
-                    expr,
-                    1.,
-                    snow,
-                );
-                if art.matches(&held, &start)
-                    && (!held_pose.uses_unified_body()
-                        || !start_pose.uses_unified_body()
-                        || poses_match_puppet(&held_pose, &start_pose))
-                {
-                    self.source = None;
-                } else if held_pose.uses_unified_body() && start_pose.uses_unified_body() {
-                    let end_local = target(f64::from(duration));
-                    let end_pose = art.pose(
+                if (frame.local_ms as f32) < duration {
+                    let target = |ms| {
+                        sample_local(&Frame {
+                            local_ms: ms,
+                            ..frame
+                        })
+                        .unwrap()
+                    };
+                    let start = target(0.);
+                    let start_pose = art.pose(
                         &Frame {
-                            local_ms: f64::from(duration),
+                            local_ms: 0.,
                             ..frame
                         },
-                        end_local,
+                        start,
                         expr,
                         1.,
                         snow,
                     );
-                    let t = ease.sample(frame.local_ms as f32 / duration);
-                    let mut blended = puppet::body::blend_puppet_pose(&held_pose, &end_pose, t);
-                    blended.expr = expr;
-                    self.previous = Some((frame.state, frame.stage, frame.facing, local, blended));
-                    return Some(blended);
+                    if art.matches(&held, &start)
+                        && (!held_pose.uses_unified_body()
+                            || !start_pose.uses_unified_body()
+                            || poses_match_puppet(&held_pose, &start_pose))
+                    {
+                        self.source = None;
+                    } else if held_pose.uses_unified_body() && start_pose.uses_unified_body() {
+                        let end_local = target(f64::from(duration));
+                        let end_pose = art.pose(
+                            &Frame {
+                                local_ms: f64::from(duration),
+                                ..frame
+                            },
+                            end_local,
+                            expr,
+                            1.,
+                            snow,
+                        );
+                        let raw_u = (frame.local_ms as f32 / duration).clamp(0.0, 1.0);
+                        let t = puppet::body::cruise_e(raw_u, 0.16);
+                        let mut blended = puppet::body::blend_puppet_pose(&held_pose, &end_pose, t);
+                        blended.expr = expr;
+                        self.previous =
+                            Some((frame.state, frame.stage, frame.facing, local, blended));
+                        return Some(blended);
+                    } else {
+                        let end = target(f64::from(duration));
+                        let t = ease.sample(frame.local_ms as f32 / duration);
+                        for i in 0..2 {
+                            held.channels.root[i] =
+                                lerp(held.channels.root[i], end.channels.root[i], t);
+                            held.registration[i] =
+                                lerp(held.registration[i], end.registration[i], t);
+                            held.scoped_offset.1[i] *= 1. - t;
+                        }
+                        for &(i, _) in art.bodies[end.body].paint {
+                            held.channels.angles[i] =
+                                lerp(held.channels.angles[i], end.channels.angles[i], t);
+                            held.opacity[i] = lerp(held.opacity[i], end.opacity[i], t);
+                        }
+                        local = held;
+                        legacy_override =
+                            !held_pose.uses_unified_body() && start_pose.uses_unified_body();
+                    }
                 } else {
-                    let end = target(f64::from(duration));
-                    let t = ease.sample(frame.local_ms as f32 / duration);
-                    for i in 0..2 {
-                        held.channels.root[i] =
-                            lerp(held.channels.root[i], end.channels.root[i], t);
-                        held.registration[i] = lerp(held.registration[i], end.registration[i], t);
-                        held.scoped_offset.1[i] *= 1. - t;
-                    }
-                    for &(i, _) in art.bodies[end.body].paint {
-                        held.channels.angles[i] =
-                            lerp(held.channels.angles[i], end.channels.angles[i], t);
-                        held.opacity[i] = lerp(held.opacity[i], end.opacity[i], t);
-                    }
-                    local = held;
-                    legacy_override =
-                        !held_pose.uses_unified_body() && start_pose.uses_unified_body();
+                    self.source = None;
                 }
             } else {
                 self.source = None;
             }
         }
-        let pose = if legacy_override {
+        let mut pose = if legacy_override {
             let mut p = art.solve(frame.facing, local, frame.reduced, 1.);
             p.expr = expr;
             p
         } else {
             art.pose(&frame, local, expr, 1., snow)
         };
+        if let Some((held_b, start_b, dur)) = self.residual_blend {
+            let ms = frame.local_ms as f32;
+            if ms < dur {
+                let w = 1.0 - expressions::smootherstep(ms / dur);
+                if let Some(ref mut cur_b) = pose.puppet {
+                    puppet::body::apply_residual_decay(cur_b, &held_b, &start_b, w);
+                }
+                if let Some(cur_copy) = pose.puppet {
+                    let head_yaw = pose.head_yaw;
+                    puppet::body::sync_pose_parts_from_puppet(&mut pose, &cur_copy, head_yaw, true);
+                }
+            } else {
+                self.residual_blend = None;
+            }
+        }
         self.previous = Some((frame.state, frame.stage, frame.facing, local, pose));
         Some(pose)
     }

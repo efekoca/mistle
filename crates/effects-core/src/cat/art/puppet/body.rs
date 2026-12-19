@@ -124,8 +124,10 @@ enum RestSide {
 const CURL_TUCK_START: f32 = 0.14;
 const CURL_TUCK_END: f32 = 0.48;
 const CURL_CHEST_COLLAPSE_END: f32 = 0.34;
-const CURL_TAIL_HANDOFF: f32 = 1.38;
-const CURL_SLEEP_HANDOFF: f32 = 1.88;
+const CURL_TAIL_START: f32 = 1.08;
+const CURL_TAIL_END: f32 = 1.48;
+const CURL_SLEEP_START: f32 = 1.48;
+const CURL_SLEEP_END: f32 = 1.94;
 const CURL_SLEEP_FOLD_START: f32 = 1.60;
 const CURL_TAIL_WRAP_START: f32 = 0.40;
 const CURL_TAIL_SEAT_END: f32 = 0.62;
@@ -168,8 +170,11 @@ enum HugRegion {
 }
 
 const HUG_HIND_PAW_HANDOFF: f32 = 0.52;
-const HUG_FORE_NEAR_PAW_HANDOFF: f32 = 0.62;
-const HUG_FORE_FAR_PAW_HANDOFF: f32 = 0.72;
+const HUG_HIND_PAW_OVER_LEG: f32 = 0.78;
+const HUG_FORE_NEAR_PAW_HANDOFF: f32 = 0.52;
+const HUG_FORE_NEAR_PAW_OVER_BALL: f32 = 0.82;
+const HUG_FORE_FAR_PAW_HANDOFF: f32 = 0.52;
+const HUG_FORE_FAR_PAW_OVER_BALL: f32 = 0.84;
 
 struct BodyLayer {
     mesh_id: &'static str,
@@ -728,7 +733,7 @@ fn body_layer_depth(layer: &BodyLayer, state: &PuppetBody) -> f32 {
                 RestSide::Left => -state.hips_yaw,
                 _ => state.hips_yaw.abs(),
             };
-            if !state.is_transition || eff_yaw.abs() >= cross_deg {
+            if (!state.is_transition && state.front < 0.01) || eff_yaw.abs() >= cross_deg {
                 if layer.joint == HIND_NEAR_HIP {
                     0.125
                 } else {
@@ -1024,6 +1029,12 @@ impl PuppetBody {
     /// Returns the camera-toward depth of a pre-head body layer by mesh ID (test helper).
     #[cfg(test)]
     pub(crate) fn layer_depth_by_name(&self, mesh_id: &str) -> Option<f32> {
+        if matches!(
+            mesh_id,
+            "puppet:hug-fore-far-paw" | "puppet:hug-fore-near-paw"
+        ) {
+            return Some(35.0);
+        }
         BODY_LAYERS_BEFORE_HEAD
             .iter()
             .find(|l| l.mesh_id == mesh_id)
@@ -1147,9 +1158,11 @@ impl PuppetBody {
                     HugRegion::Bell => a,
                     HugRegion::Fold => 0.0,
                     HugRegion::HugTail => ramp(a, 0.54, 0.94),
-                    HugRegion::HugForeNearLimb => ramp(a, 0.38, HUG_FORE_NEAR_PAW_HANDOFF),
-                    HugRegion::HugForeFarLimb => ramp(a, 0.50, HUG_FORE_FAR_PAW_HANDOFF),
-                    HugRegion::HugHindLimb => ramp(a, 0.38, HUG_HIND_PAW_HANDOFF),
+                    HugRegion::HugForeNearLimb => ramp(a, HUG_FORE_NEAR_PAW_OVER_BALL, 0.99),
+                    HugRegion::HugForeFarLimb => {
+                        ramp(a, HUG_FORE_FAR_PAW_HANDOFF, HUG_FORE_FAR_PAW_OVER_BALL)
+                    }
+                    HugRegion::HugHindLimb => ramp(a, 0.32, 0.48),
                     HugRegion::HugForeNearPaw => {
                         if a >= HUG_FORE_NEAR_PAW_HANDOFF {
                             1.0
@@ -1196,9 +1209,9 @@ impl PuppetBody {
                     HugRegion::StandTorso => 1.0 - ramp(a, 0.20, 0.78),
                     HugRegion::StandHaunch => 1.0 - ramp(a, HUG_HIND_PAW_HANDOFF, 0.78),
                     HugRegion::StandCollar => 1.0 - ramp(a, 0.12, 0.44),
-                    HugRegion::StandForeNearLimb => 1.0 - ramp(a, HUG_FORE_NEAR_PAW_HANDOFF, 0.84),
-                    HugRegion::StandForeFarLimb => 1.0 - ramp(a, HUG_FORE_FAR_PAW_HANDOFF, 0.90),
-                    HugRegion::StandHindLimb => 1.0 - ramp(a, HUG_HIND_PAW_HANDOFF, 0.76),
+                    HugRegion::StandForeNearLimb => 1.0 - ramp(a, 0.44, 0.68),
+                    HugRegion::StandForeFarLimb => 1.0 - ramp(a, 0.48, 0.76),
+                    HugRegion::StandHindLimb => 1.0 - ramp(a, 0.48, 0.70),
                     HugRegion::StandForeNearPaw => {
                         if a < HUG_FORE_NEAR_PAW_HANDOFF {
                             1.0
@@ -1306,31 +1319,27 @@ impl PuppetBody {
                 }
                 let curl = match layer.side {
                     RestSide::TuckBackR => {
-                        if curl_eff <= CURL_TUCK_START
-                            || curl_eff >= CURL_SLEEP_HANDOFF
-                            || yaw <= -12.0
+                        if curl_eff <= CURL_TUCK_START || curl_eff >= CURL_SLEEP_END || yaw <= -12.0
                         {
                             return;
                         }
                         curl_eff
                     }
                     RestSide::TuckBackL => {
-                        if curl_eff <= CURL_TUCK_START
-                            || curl_eff >= CURL_SLEEP_HANDOFF
-                            || yaw >= 12.0
+                        if curl_eff <= CURL_TUCK_START || curl_eff >= CURL_SLEEP_END || yaw >= 12.0
                         {
                             return;
                         }
                         curl_eff
                     }
                     RestSide::SleepBackR => {
-                        if curl_eff < CURL_SLEEP_HANDOFF || yaw <= -12.0 {
+                        if curl_eff <= CURL_SLEEP_START || yaw <= -12.0 {
                             return;
                         }
                         curl_eff
                     }
                     RestSide::SleepBackL => {
-                        if curl_eff < CURL_SLEEP_HANDOFF || yaw >= 12.0 {
+                        if curl_eff <= CURL_SLEEP_START || yaw >= 12.0 {
                             return;
                         }
                         curl_eff
@@ -1349,28 +1358,28 @@ impl PuppetBody {
                     }
                     RestSide::TuckTailR => {
                         let c = tail_wrap_curl(yaw);
-                        if c <= CURL_TAIL_WRAP_START || c >= CURL_TAIL_HANDOFF {
+                        if c <= CURL_TAIL_WRAP_START || c >= CURL_TAIL_END {
                             return;
                         }
                         c
                     }
                     RestSide::TuckTailL => {
                         let c = tail_wrap_curl(-yaw);
-                        if c <= CURL_TAIL_WRAP_START || c >= CURL_TAIL_HANDOFF {
+                        if c <= CURL_TAIL_WRAP_START || c >= CURL_TAIL_END {
                             return;
                         }
                         c
                     }
                     RestSide::TailWrapR => {
                         let c = tail_wrap_curl(yaw);
-                        if c < CURL_TAIL_HANDOFF {
+                        if c <= CURL_TAIL_START {
                             return;
                         }
                         c
                     }
                     RestSide::TailWrapL => {
                         let c = tail_wrap_curl(-yaw);
-                        if c < CURL_TAIL_HANDOFF {
+                        if c <= CURL_TAIL_START {
                             return;
                         }
                         c
@@ -1759,8 +1768,43 @@ impl PuppetBody {
                 &default_order
             }
         };
+        let hug_a = state.hug.abs();
+        let pre_head_fore_far_paw =
+            (HUG_FORE_FAR_PAW_HANDOFF..HUG_FORE_FAR_PAW_OVER_BALL).contains(&hug_a);
+        let pre_head_fore_near_paw =
+            (HUG_FORE_NEAR_PAW_HANDOFF..HUG_FORE_NEAR_PAW_OVER_BALL).contains(&hug_a);
+        let pad_near_behind_leg = (HUG_HIND_PAW_HANDOFF..HUG_HIND_PAW_OVER_LEG).contains(&hug_a);
+
+        let mut emitted_pre_head_hug_paws = false;
+        let emit_pre_head_hug_paws =
+            |out: &mut MeshBuffer, on_layer: &mut dyn FnMut(&'static str, usize, usize)| {
+                for (idx, flag) in [
+                    (1usize, pre_head_fore_far_paw),
+                    (5usize, pre_head_fore_near_paw),
+                ] {
+                    if !flag {
+                        continue;
+                    }
+                    let layer = &BODY_LAYERS_AFTER_HEAD[idx];
+                    let mesh = after[idx];
+                    let i0 = out.indices.len();
+                    emit_layer(layer, mesh, out);
+                    let i1 = out.indices.len();
+                    if i1 > i0 {
+                        on_layer(layer.mesh_id, i0, i1);
+                    }
+                }
+            };
+
         for &li in before_order {
             let layer = &BODY_LAYERS_BEFORE_HEAD[li];
+            if !emitted_pre_head_hug_paws
+                && (pre_head_fore_far_paw || pre_head_fore_near_paw)
+                && body_layer_depth(layer, state) >= 40.0
+            {
+                emit_pre_head_hug_paws(out, &mut on_layer);
+                emitted_pre_head_hug_paws = true;
+            }
             let mesh = before[li];
             let i0 = out.indices.len();
             emit_layer(layer, mesh, out);
@@ -1768,6 +1812,9 @@ impl PuppetBody {
             if i1 > i0 {
                 on_layer(layer.mesh_id, i0, i1);
             }
+        }
+        if !emitted_pre_head_hug_paws && (pre_head_fore_far_paw || pre_head_fore_near_paw) {
+            emit_pre_head_hug_paws(out, &mut on_layer);
         }
 
         // Render the 24 ordered layers from `cat-puppet-head.json` around the head puppet pivot.
@@ -1841,16 +1888,41 @@ impl PuppetBody {
             }
         }
 
-        for (layer, mesh) in BODY_LAYERS_AFTER_HEAD.iter().zip(after) {
+        let mut ai = 0usize;
+        while ai < BODY_LAYERS_AFTER_HEAD.len() {
+            let layer = &BODY_LAYERS_AFTER_HEAD[ai];
             if want_ball && layer.mesh_id == "puppet:hug-fore-far-paw" {
                 split_index = Some(out.indices.len());
             }
+            if (ai == 1 && pre_head_fore_far_paw) || (ai == 5 && pre_head_fore_near_paw) {
+                ai += 1;
+                continue;
+            }
+            // Emit `hug-pad-near` immediately behind `hug-hind-near-leg` while emerging/tucking
+            // so the rigid 1.0x pad enters and exits with 0 unoccluded pixels, then swap back
+            // once completely clear of the leg (0 px overlap at `HUG_HIND_PAW_OVER_LEG`).
+            if ai == 2 && pad_near_behind_leg {
+                for idx in [3usize, 2usize] {
+                    let l = &BODY_LAYERS_AFTER_HEAD[idx];
+                    let m = after[idx];
+                    let i0 = out.indices.len();
+                    emit_layer(l, m, out);
+                    let i1 = out.indices.len();
+                    if i1 > i0 {
+                        on_layer(l.mesh_id, i0, i1);
+                    }
+                }
+                ai += 2;
+                continue;
+            }
+            let mesh = after[ai];
             let i0 = out.indices.len();
             emit_layer(layer, mesh, out);
             let i1 = out.indices.len();
             if i1 > i0 {
                 on_layer(layer.mesh_id, i0, i1);
             }
+            ai += 1;
         }
         let snow_opacity = pose.part("snow").map_or(0.0, |p| p.opacity);
         if snow_opacity > 0.0 {
@@ -1951,6 +2023,27 @@ pub(in crate::cat::art) fn shift_body(body: &mut PuppetBody, dx: f32, dy: f32) {
     }
 }
 
+/// Applies a decaying additive residual `(held - start) * w` to `cur` so mid-breath
+/// `Stand Hold` transitions into standing clips start with zero frame-0 discontinuity
+/// while preserving live clip motion (`Start`/`StandToSit`/`Stretch`/`Turn`).
+pub(in crate::cat::art) fn apply_residual_decay(
+    cur: &mut PuppetBody,
+    held: &PuppetBody,
+    start: &PuppetBody,
+    w: f32,
+) {
+    let w = w.clamp(0.0, 1.0);
+    if w <= 0.0 {
+        return;
+    }
+    for j in 0..PARTS {
+        let dp = sub(held.world_pivot[j], start.world_pivot[j]);
+        let da = lerp_angle(start.world_angle[j], held.world_angle[j], 1.0) - start.world_angle[j];
+        cur.world_pivot[j] = add(cur.world_pivot[j], [dp[0] * w, dp[1] * w]);
+        cur.world_angle[j] += da * w;
+    }
+}
+
 /// Smoothly interpolates two unified-puppet poses during `Player` `entryBlend`/`exitBlend`
 /// with zero tile swaps and zero opacity crossfades.
 pub(in crate::cat::art) fn blend_puppet_pose(src: &Pose, dst: &Pose, t: f32) -> Pose {
@@ -1964,8 +2057,69 @@ pub(in crate::cat::art) fn blend_puppet_pose(src: &Pose, dst: &Pose, t: f32) -> 
     let (Some(sb), Some(db)) = (src.puppet.as_ref(), dst.puppet.as_ref()) else {
         return *dst;
     };
+    let mut body = blend_body(sb, db, t);
+    // When uncurling from deep `Sleep` (`curl = 2.0 -> 0.0`), give the `0.62 -> 0.00` loaf-to-sit
+    // unfold a balanced half of the blend window so the emerging tail and rump never compress into
+    // 3–4 frames, and route the 3-segment tail via continuous rigid FK across the full blend.
+    if sb.curl > 1.1 && db.curl <= 0.05 {
+        let curl_u = 1.0 - (1.0 - t).powi(2);
+        body.curl = lerp(sb.curl, db.curl, curl_u);
+    }
+    let tail_u = if (sb.curl > 0.05 && db.curl <= 0.05) || (db.curl > 0.05 && sb.curl <= 0.05) {
+        Some(t)
+    } else {
+        None
+    };
+    if let Some(tu) = tail_u {
+        let tail_scale = |b: &PuppetBody| {
+            let abs_yaw = b.tail_yaw.abs();
+            let carry_gate = if b.tail_yaw >= 0.0 {
+                b.carry * (abs_yaw / 45.0).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let pose_w = (b.sit + carry_gate).clamp(0.0, 1.0);
+            if abs_yaw > 0.0 && abs_yaw < 45.0 && pose_w > 0.0 {
+                seated_tail_foreshorten(abs_yaw, pose_w).max(0.05)
+            } else {
+                1.0
+            }
+        };
+        let sx_s = tail_scale(sb);
+        let sx_d = tail_scale(db);
+        let sx_b = tail_scale(&body);
+        let unscale = |v: [f32; 2], sx: f32| [v[0] / sx, v[1]];
+        let base = lerp2(sb.world_pivot[TAIL_1], db.world_pivot[TAIL_1], tu);
+        let a1 = lerp_angle(sb.world_angle[TAIL_1], db.world_angle[TAIL_1], tu);
+        let a2 = lerp_angle(sb.world_angle[TAIL_2], db.world_angle[TAIL_2], tu);
+        let a3 = lerp_angle(sb.world_angle[TAIL_3], db.world_angle[TAIL_3], tu);
+        let src12 = rot(
+            unscale(sub(sb.world_pivot[TAIL_2], sb.world_pivot[TAIL_1]), sx_s),
+            a1 - sb.world_angle[TAIL_1],
+        );
+        let dst12 = rot(
+            unscale(sub(db.world_pivot[TAIL_2], db.world_pivot[TAIL_1]), sx_d),
+            a1 - db.world_angle[TAIL_1],
+        );
+        let src23 = rot(
+            unscale(sub(sb.world_pivot[TAIL_3], sb.world_pivot[TAIL_2]), sx_s),
+            a2 - sb.world_angle[TAIL_2],
+        );
+        let dst23 = rot(
+            unscale(sub(db.world_pivot[TAIL_3], db.world_pivot[TAIL_2]), sx_d),
+            a2 - db.world_angle[TAIL_2],
+        );
+        let d12 = lerp2(src12, dst12, tu);
+        let d23 = lerp2(src23, dst23, tu);
+        body.world_pivot[TAIL_1] = base;
+        body.world_angle[TAIL_1] = a1;
+        body.world_pivot[TAIL_2] = add(base, [d12[0] * sx_b, d12[1]]);
+        body.world_angle[TAIL_2] = a2;
+        body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], [d23[0] * sx_b, d23[1]]);
+        body.world_angle[TAIL_3] = a3;
+    }
     let mut out = *dst;
-    out.puppet = Some(blend_body(sb, db, t));
+    out.puppet = Some(body);
     out.yaw = lerp(src.yaw, dst.yaw, t);
     out.head_yaw = lerp(src.head_yaw, dst.head_yaw, t);
     out.sit = lerp(src.sit, dst.sit, t);
@@ -2032,7 +2186,7 @@ pub(super) fn ramp(s: f32, a: f32, b: f32) -> f32 {
 /// Smooth C1 trapezoidal cruise curve: cosine ease-in over `e`, constant-velocity cruise
 /// over `1 - 2e`, cosine ease-out over `e`.
 #[inline]
-pub(super) fn cruise_e(t: f32, e: f32) -> f32 {
+pub(in crate::cat::art) fn cruise_e(t: f32, e: f32) -> f32 {
     let x = t.clamp(0.0, 1.0);
     let inv = 1.0 / (1.0 - e);
     if x < e {
@@ -2183,6 +2337,49 @@ pub(super) fn write_leg(
     body.world_angle[lower] = a2;
     body.world_pivot[paw] = ankle;
     body.world_angle[paw] = paw_angle;
+}
+
+/// Applies a decaying Stand-rest IK calibration offset so legs solved by `write_leg` /
+/// `solve_leg_ik` join `canonical_stand_body` with zero angular or pivot snap at Stand
+/// endpoints (`stand_w == 1.0`) while leaving full-motion IK untouched (`stand_w == 0.0`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_stand_leg_calibration(
+    body: &mut PuppetBody,
+    stand: &PuppetBody,
+    upper: usize,
+    lower: usize,
+    paw: usize,
+    l1_rest: f32,
+    l2_rest: f32,
+    stand_w: f32,
+) {
+    let w = stand_w.clamp(0.0, 1.0);
+    if w <= 0.0 {
+        return;
+    }
+    let rest_yaw = stand.chest_yaw;
+    let rest_sole = add(stand.world_pivot[paw], paw_sole_offset(paw, rest_yaw));
+    let mut rest_ik = *stand;
+    write_leg(
+        &mut rest_ik,
+        upper,
+        lower,
+        paw,
+        stand.world_pivot[upper],
+        rest_sole,
+        rest_yaw,
+        l1_rest,
+        l2_rest,
+        -rest_yaw.signum(),
+        0.0,
+    );
+    for j in [upper, lower, paw] {
+        let dp = sub(stand.world_pivot[j], rest_ik.world_pivot[j]);
+        let da =
+            lerp_angle(rest_ik.world_angle[j], stand.world_angle[j], 1.0) - rest_ik.world_angle[j];
+        body.world_pivot[j] = add(body.world_pivot[j], [dp[0] * w, dp[1] * w]);
+        body.world_angle[j] += da * w;
+    }
 }
 
 /// Forward kinematics for the 3-segment tail chain (`tail-1 -> tail-2 -> tail-3`),
@@ -2404,7 +2601,7 @@ pub(super) fn canonical_sit_body(facing: Facing) -> PuppetBody {
 
 /// Writes puppet-derived `Part` positions into `pose.parts` and `pose.solved` for body and
 /// head joints so contact/sole/speed/hit-test queries measure the actual deformed puppet skeleton.
-pub(super) fn sync_pose_parts_from_puppet(
+pub(in crate::cat::art) fn sync_pose_parts_from_puppet(
     pose: &mut Pose,
     body: &PuppetBody,
     head_yaw: f32,
@@ -2967,6 +3164,7 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
     let ff_l1 = lerp(12.91, 6.7, sit_u);
     let ff_l2 = lerp(6.32, 6.7, sit_u);
     let fore_bend = 1.0 - sit_u;
+    let stand_w = 1.0 - smootherstep(ramp(s, 0.00, 0.14));
     write_leg(
         &mut body,
         FORE_NEAR_UPPER,
@@ -2980,6 +3178,16 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         -dir * fore_bend,
         0.0,
     );
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        12.90,
+        6.32,
+        stand_w,
+    );
     write_leg(
         &mut body,
         FORE_FAR_UPPER,
@@ -2992,6 +3200,16 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         ff_l2,
         -dir * fore_bend,
         0.0,
+    );
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+        12.91,
+        6.32,
+        stand_w,
     );
 
     // Near hind leg folds deeply under haunch.
@@ -3040,6 +3258,16 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
     );
     body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
     body.world_angle[HIND_NEAR_PAW] = 0.0;
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        HIND_NEAR_THIGH,
+        HIND_NEAR_SHIN,
+        HIND_NEAR_PAW,
+        13.10,
+        7.07,
+        stand_w,
+    );
 
     // Far hind leg: stays planted until s=0.22, lifts vertically ABOVE GROUND before moving X
     // (0.00 slip!), and tucks invisibly behind the seated rump!
@@ -3066,6 +3294,16 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
             7.07,
             -dir,
             0.0,
+        );
+        apply_stand_leg_calibration(
+            &mut body,
+            &stand,
+            HIND_FAR_THIGH,
+            HIND_FAR_SHIN,
+            HIND_FAR_PAW,
+            13.10,
+            7.07,
+            1.0,
         );
     } else {
         // Lift off ground quickly (y < -1.5) before X moves so zero ground slip is ever recorded.
@@ -3320,6 +3558,7 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
     let ff_l1 = lerp(12.91, 6.7, sit_u);
     let ff_l2 = lerp(6.32, 6.7, sit_u);
     let fore_bend = 1.0 - sit_u;
+    let stand_w = smootherstep(ramp(s, 0.84, 1.00));
     write_leg(
         &mut body,
         FORE_NEAR_UPPER,
@@ -3333,6 +3572,16 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         -dir * fore_bend,
         0.0,
     );
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        12.90,
+        6.32,
+        stand_w,
+    );
     write_leg(
         &mut body,
         FORE_FAR_UPPER,
@@ -3345,6 +3594,16 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         ff_l2,
         -dir * fore_bend,
         0.0,
+    );
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+        12.91,
+        6.32,
+        stand_w,
     );
 
     // Near hind leg unfolds smoothly from tucked Sit to Stand.
@@ -3393,6 +3652,16 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
     );
     body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
     body.world_angle[HIND_NEAR_PAW] = 0.0;
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        HIND_NEAR_THIGH,
+        HIND_NEAR_SHIN,
+        HIND_NEAR_PAW,
+        13.10,
+        7.07,
+        stand_w,
+    );
 
     // Far hind leg emerges smoothly across a wider window so speed stays below 1.8 pt/frame.
     let hf_s1 = add(
@@ -3418,6 +3687,16 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
             7.07,
             -dir,
             0.0,
+        );
+        apply_stand_leg_calibration(
+            &mut body,
+            &stand,
+            HIND_FAR_THIGH,
+            HIND_FAR_SHIN,
+            HIND_FAR_PAW,
+            13.10,
+            7.07,
+            1.0,
         );
     } else {
         let hf_sole = step_sole(

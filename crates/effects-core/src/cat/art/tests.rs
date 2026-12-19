@@ -521,9 +521,10 @@ fn seated_beats_swap_only_the_face_and_respect_reduced_keys() {
             let sigh = local(Beat::SitSigh, if reduced { 2025. } else { 1350. });
             assert_eq!(sign * sigh.angles[BREATH], if reduced { -1. } else { -2. });
             assert_eq!(sigh.root[1], if reduced { 0. } else { -0.4 });
+            assert_eq!(sign * local(Beat::SlowBlink, 0.).angles[ear], 0.);
             assert_eq!(
-                sign * local(Beat::SlowBlink, 0.).angles[ear],
-                if reduced { 0. } else { -4. }
+                sign * local(Beat::SlowBlink, 260.).angles[ear],
+                if reduced { 0. } else { -6. }
             );
         }
     }

@@ -24,9 +24,9 @@ use super::body::{
     BELL, CHEST, COLLAR, FORE_FAR_FORE, FORE_FAR_PAW, FORE_FAR_SHOULDER, FORE_FAR_UPPER,
     FORE_NEAR_FORE, FORE_NEAR_PAW, FORE_NEAR_SHOULDER, FORE_NEAR_UPPER, HAUNCH, HEAD, HIND_FAR_HIP,
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
-    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, add, canonical_stand_body, lerp,
-    lerp2, paw_sole_offset, ramp, smootherstep, smoothstep, step_sole, sub,
-    sync_pose_parts_from_puppet, write_leg, write_tail_fk,
+    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, add, apply_stand_leg_calibration,
+    canonical_stand_body, lerp, lerp2, paw_sole_offset, ramp, smootherstep, smoothstep, step_sole,
+    sub, sync_pose_parts_from_puppet, write_leg, write_tail_fk,
 };
 use crate::cat::Frame;
 use crate::cat::art::Pose;
@@ -431,6 +431,13 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
     body.world_angle[HIND_FAR_HIP] =
         stand.world_angle[HIND_FAR_HIP] + (16.0 * bow - 4.0 * rear_ext).to_radians() * s;
 
+    let stand_w = if frame.reduced {
+        ((1.0 - smootherstep(ramp(ms, 140.0, 280.0))) + smootherstep(ramp(ms, 2100.0, 2240.0)))
+            .clamp(0.0, 1.0)
+    } else {
+        ((1.0 - smootherstep(ramp(ms, 20.0, 140.0))) + smootherstep(ramp(ms, 3380.0, 3540.0)))
+            .clamp(0.0, 1.0)
+    };
     write_leg(
         &mut body,
         FORE_NEAR_UPPER,
@@ -444,6 +451,16 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         -s,
         0.0,
     );
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        FORE_NEAR_UPPER,
+        FORE_NEAR_FORE,
+        FORE_NEAR_PAW,
+        l_fn1,
+        l_fn2,
+        stand_w,
+    );
     write_leg(
         &mut body,
         FORE_FAR_UPPER,
@@ -456,6 +473,16 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         l_ff2,
         -s,
         0.0,
+    );
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        FORE_FAR_UPPER,
+        FORE_FAR_FORE,
+        FORE_FAR_PAW,
+        l_ff1,
+        l_ff2,
+        stand_w,
     );
 
     // Near hind leg: tall & straight during the front bow, then extends long, straight,
@@ -485,6 +512,16 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         l_hn2_eff,
         hn_bend,
         hn_paw_ang,
+    );
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        HIND_NEAR_THIGH,
+        HIND_NEAR_SHIN,
+        HIND_NEAR_PAW,
+        l_hn1,
+        l_hn2,
+        stand_w,
     );
     // Drive the sleek tapering haunch + tucked underside + elongated white shin shape keys
     // via `hips_yaw` beyond ±90° (all other hip-region tracks clamp cleanly at ±90°).
@@ -521,6 +558,16 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         l_hf2,
         -s,
         0.0,
+    );
+    apply_stand_leg_calibration(
+        &mut body,
+        &stand,
+        HIND_FAR_THIGH,
+        HIND_FAR_SHIN,
+        HIND_FAR_PAW,
+        l_hf1,
+        l_hf2,
+        stand_w,
     );
 
     // --- Tail: rises tall with a graceful hooked tip curve during both stretch phases ---

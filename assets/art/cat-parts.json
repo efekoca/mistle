@@ -77224,9 +77224,9 @@
               "discreteEasing": "step-end",
               "face": "half-closed",
               "channels": {
-                "head": 1,
-                "ear-near": -4,
-                "ear-far": 4
+                "head": 0,
+                "ear-near": 0,
+                "ear-far": 0
               }
             },
             {
@@ -81337,7 +81337,7 @@
         "entryBlend": {
           "fromPose": "lastPresented",
           "durationMs": 245,
-          "easing": "ease-in-cubic",
+          "easing": "ease-in-out-sine",
           "swapMs": 245,
           "when": "different pose or interruption",
           "releaseBall": false
@@ -81384,7 +81384,7 @@
       "entryBlend": {
         "fromPose": "lastPresented",
         "durationMs": 180,
-        "easing": "ease-in-cubic",
+        "easing": "ease-in-out-sine",
         "swapMs": 180,
         "when": "different pose or interruption",
         "releaseBall": false
@@ -93726,7 +93726,7 @@
         "entryBlend": {
           "fromPose": "lastPresented",
           "durationMs": 186,
-          "easing": "ease-in-cubic",
+          "easing": "ease-in-out-sine",
           "swapMs": 186,
           "when": "different pose or interruption",
           "releaseBall": false
@@ -93782,9 +93782,9 @@
       ],
       "entryBlend": {
         "fromPose": "lastPresented",
-        "durationMs": 120,
-        "easing": "ease-in-cubic",
-        "swapMs": 120,
+        "durationMs": 180,
+        "easing": "ease-in-out-sine",
+        "swapMs": 180,
         "when": "different pose or interruption",
         "releaseBall": false
       },
@@ -96658,7 +96658,7 @@
         "entryBlend": {
           "fromPose": "lastPresented",
           "durationMs": 187,
-          "easing": "ease-in-cubic",
+          "easing": "ease-in-out-sine",
           "swapMs": 187,
           "when": "different pose or interruption",
           "releaseBall": false
@@ -96666,9 +96666,9 @@
       },
       "entryBlend": {
         "fromPose": "lastPresented",
-        "durationMs": 130,
-        "easing": "ease-in-cubic",
-        "swapMs": 130,
+        "durationMs": 180,
+        "easing": "ease-in-out-sine",
+        "swapMs": 180,
         "when": "different pose or interruption",
         "releaseBall": false
       },
@@ -98765,7 +98765,7 @@
         "entryBlend": {
           "fromPose": "lastPresented",
           "durationMs": 300,
-          "easing": "ease-in-cubic",
+          "easing": "ease-in-out-sine",
           "swapMs": 300,
           "when": "different pose or interruption",
           "releaseBall": false
@@ -98805,7 +98805,7 @@
       "keyframes": [
         {
           "ms": 0,
-          "easing": "ease-out-cubic",
+          "easing": "ease-in-out-sine",
           "discreteEasing": "step-end",
           "bodyTile": "lean",
           "face": "open",
@@ -98841,7 +98841,7 @@
         },
         {
           "ms": 110,
-          "easing": "ease-out-cubic",
+          "easing": "ease-in-out-sine",
           "discreteEasing": "step-end",
           "bodyTile": "lean",
           "face": "half-closed",
@@ -98877,7 +98877,7 @@
         },
         {
           "ms": 290,
-          "easing": "ease-out-back",
+          "easing": "ease-in-out-sine",
           "discreteEasing": "step-end",
           "bodyTile": "lean",
           "face": "happy",
@@ -98913,7 +98913,7 @@
         },
         {
           "ms": 380,
-          "easing": "ease-out-cubic",
+          "easing": "ease-in-out-sine",
           "discreteEasing": "step-end",
           "bodyTile": "lean",
           "face": "happy",
@@ -99023,7 +99023,7 @@
         },
         {
           "ms": 460,
-          "easing": "ease-out-cubic",
+          "easing": "ease-in-out-sine",
           "discreteEasing": "step-end",
           "bodyTile": "lean",
           "face": "open",
@@ -99221,7 +99221,7 @@
         "keyframes": [
           {
             "ms": 0,
-            "easing": "ease-out-cubic",
+            "easing": "ease-in-out-sine",
             "discreteEasing": "step-end",
             "bodyTile": "lean",
             "face": "open",
@@ -99257,7 +99257,7 @@
           },
           {
             "ms": 151,
-            "easing": "ease-out-cubic",
+            "easing": "ease-in-out-sine",
             "discreteEasing": "step-end",
             "bodyTile": "lean",
             "face": "half-closed",
@@ -99293,7 +99293,7 @@
           },
           {
             "ms": 520,
-            "easing": "ease-out-cubic",
+            "easing": "ease-in-out-sine",
             "discreteEasing": "step-end",
             "bodyTile": "lean",
             "face": "happy",
@@ -99404,7 +99404,7 @@
           },
           {
             "ms": 580,
-            "easing": "ease-out-cubic",
+            "easing": "ease-in-out-sine",
             "discreteEasing": "step-end",
             "bodyTile": "lean",
             "face": "open",
@@ -99445,7 +99445,7 @@
         "entryBlend": {
           "fromPose": "lastPresented",
           "durationMs": 151,
-          "easing": "ease-in-cubic",
+          "easing": "ease-in-out-sine",
           "swapMs": 151,
           "when": "different pose or interruption",
           "releaseBall": false
@@ -99460,7 +99460,7 @@
       "entryBlend": {
         "fromPose": "lastPresented",
         "durationMs": 110,
-        "easing": "ease-in-cubic",
+        "easing": "ease-in-out-sine",
         "swapMs": 110,
         "when": "different pose or interruption",
         "releaseBall": false
@@ -100894,18 +100894,18 @@
         "bodyTile": "seated",
         "entryBlend": {
           "fromPose": "lastPresented",
-          "durationMs": 104,
-          "easing": "ease-in-cubic",
-          "swapMs": 104,
+          "durationMs": 280,
+          "easing": "ease-in-out-sine",
+          "swapMs": 280,
           "when": "different pose or interruption",
           "releaseBall": true
         }
       },
       "entryBlend": {
         "fromPose": "lastPresented",
-        "durationMs": 80,
-        "easing": "ease-in-cubic",
-        "swapMs": 80,
+        "durationMs": 240,
+        "easing": "ease-in-out-sine",
+        "swapMs": 240,
         "when": "different pose or interruption",
         "releaseBall": true
       },
@@ -103581,18 +103581,18 @@
         "bodyTile": "seated",
         "entryBlend": {
           "fromPose": "lastPresented",
-          "durationMs": 33,
-          "easing": "ease-in-cubic",
-          "swapMs": 33,
+          "durationMs": 180,
+          "easing": "ease-in-out-sine",
+          "swapMs": 180,
           "when": "different pose or interruption",
           "releaseBall": true
         }
       },
       "entryBlend": {
         "fromPose": "lastPresented",
-        "durationMs": 40,
-        "easing": "ease-in-cubic",
-        "swapMs": 40,
+        "durationMs": 140,
+        "easing": "ease-in-out-sine",
+        "swapMs": 140,
         "when": "different pose or interruption",
         "releaseBall": true
       },
@@ -221872,9 +221872,9 @@
                   "discreteEasing": "step-end",
                   "face": "half-closed",
                   "channels": {
-                    "head": -1,
-                    "ear-near": 4,
-                    "ear-far": -4
+                    "head": 0,
+                    "ear-near": 0,
+                    "ear-far": 0
                   }
                 },
                 {
@@ -241050,7 +241050,7 @@
           "keyframes": [
             {
               "ms": 0,
-              "easing": "ease-out-cubic",
+              "easing": "ease-in-out-sine",
               "discreteEasing": "step-end",
               "bodyTile": "lean",
               "face": "open",
@@ -241086,7 +241086,7 @@
             },
             {
               "ms": 110,
-              "easing": "ease-out-cubic",
+              "easing": "ease-in-out-sine",
               "discreteEasing": "step-end",
               "bodyTile": "lean",
               "face": "half-closed",
@@ -241122,7 +241122,7 @@
             },
             {
               "ms": 290,
-              "easing": "ease-out-back",
+              "easing": "ease-in-out-sine",
               "discreteEasing": "step-end",
               "bodyTile": "lean",
               "face": "happy",
@@ -241158,7 +241158,7 @@
             },
             {
               "ms": 380,
-              "easing": "ease-out-cubic",
+              "easing": "ease-in-out-sine",
               "discreteEasing": "step-end",
               "bodyTile": "lean",
               "face": "happy",
@@ -241268,7 +241268,7 @@
             },
             {
               "ms": 460,
-              "easing": "ease-out-cubic",
+              "easing": "ease-in-out-sine",
               "discreteEasing": "step-end",
               "bodyTile": "lean",
               "face": "open",
@@ -241453,7 +241453,7 @@
             "keyframes": [
               {
                 "ms": 0,
-                "easing": "ease-out-cubic",
+                "easing": "ease-in-out-sine",
                 "discreteEasing": "step-end",
                 "bodyTile": "lean",
                 "face": "open",
@@ -241489,7 +241489,7 @@
               },
               {
                 "ms": 151,
-                "easing": "ease-out-cubic",
+                "easing": "ease-in-out-sine",
                 "discreteEasing": "step-end",
                 "bodyTile": "lean",
                 "face": "half-closed",
@@ -241525,7 +241525,7 @@
               },
               {
                 "ms": 520,
-                "easing": "ease-out-cubic",
+                "easing": "ease-in-out-sine",
                 "discreteEasing": "step-end",
                 "bodyTile": "lean",
                 "face": "happy",
@@ -241635,7 +241635,7 @@
               },
               {
                 "ms": 580,
-                "easing": "ease-out-cubic",
+                "easing": "ease-in-out-sine",
                 "discreteEasing": "step-end",
                 "bodyTile": "lean",
                 "face": "open",

@@ -8,8 +8,8 @@ use super::body::{
     FORE_NEAR_FORE, FORE_NEAR_PAW, FORE_NEAR_SHOULDER, FORE_NEAR_UPPER, HAUNCH, HEAD, HIND_FAR_HIP,
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
     HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, add, canonical_sit_body, cruise,
-    head_puppet_pivot_from_pose, lerp, lerp2, paw_sole_offset, ramp, smootherstep, smoothstep,
-    step_sole, sub, sync_pose_parts_from_puppet, write_leg, write_tail_fk,
+    cruise_e, head_puppet_pivot_from_pose, lerp, lerp2, paw_sole_offset, ramp, smootherstep,
+    smoothstep, step_sole, sub, sync_pose_parts_from_puppet, write_leg, write_tail_fk,
 };
 use crate::cat::art::{Art, Facing, PARTS, Pose};
 use crate::cat::{Beat, Frame, Stage};
@@ -212,17 +212,16 @@ fn write_lying_tail_and_hind(body: &mut PuppetBody, facing: Facing, curl: f32, s
     body.world_pivot[HIND_FAR_SHIN] = sit.world_pivot[HIND_FAR_SHIN];
     body.world_pivot[HIND_FAR_PAW] = sit.world_pivot[HIND_FAR_PAW];
 
-    // Sweep the seated tail down along the ground first (`curl_in`: `0.00..0.54` lowers `tail-2/3`
-    // cleanly below the back line so the white tip never pokes above the rump while staying well
-    // under the 4 pt/frame speed cap), then glide the lowered tail inward behind the opaque hip
-    // (`slide_u`: `0.12..0.60`) until 100% occluded before early-return at `0.62`.
-    let raw_curl = ramp(curl, 0.00, 0.56);
-    let curl_in = 0.85 * raw_curl + 0.15 * smoothstep(raw_curl);
-    let raw_slide = ramp(curl, 0.10, 0.60);
-    let slide_u = 0.85 * raw_slide + 0.15 * smoothstep(raw_slide);
+    // Sweep the seated tail down along the ground first (`curl_in`: `0.00..0.58` lowers `tail-2/3`
+    // cleanly below the back line while staying well under the 4 pt/frame speed cap), then glide
+    // the lowered tail smoothly upward and inward behind the opaque hip/tuck-back (`slide_u`:
+    // `0.06..0.61`, C1 `cruise_e` easing for zero onset kink and low plateau velocity) until 100%
+    // occluded (`y = -10.1`) before early-return at `0.62`.
+    let curl_in = cruise_e(ramp(curl, 0.00, 0.58), 0.06);
+    let slide_u = cruise_e(ramp(curl, 0.06, 0.61), 0.06);
     let tail_base = [
-        lerp(sit.world_pivot[TAIL_1][0], 1.5 * dir, slide_u),
-        lerp(sit.world_pivot[TAIL_1][1], -8.0, slide_u),
+        lerp(sit.world_pivot[TAIL_1][0], 0.5 * dir, slide_u),
+        lerp(sit.world_pivot[TAIL_1][1], -10.1, slide_u),
     ];
     let a1 = -18.0f32.to_radians() * dir * curl_in;
     let a2 = 60.0f32.to_radians() * dir * curl_in;
@@ -982,7 +981,7 @@ pub(in crate::cat::art) fn solve_wake_up(
     let loaf = canonical_loaf_body(facing);
     let sit = canonical_sit_body(facing);
 
-    let curl_u = 2.0 * (1.0 - (0.50 * s + 0.50 * smoothstep(s)));
+    let curl_u = 2.0 * (1.0 - (0.56 * s + 0.44 * smoothstep(s)));
     let hips_u = cruise(ramp(s, 0.04, 0.96));
     let chest_u = cruise(ramp(s, 0.04, 0.94));
 

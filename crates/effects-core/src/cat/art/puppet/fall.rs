@@ -11,7 +11,7 @@ use super::body::{
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
     HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add, blend_body,
     canonical_stand_body, cruise, cruise_e, lerp, lerp_angle, lerp2, paw_sole_offset, ramp, rot,
-    seated_tail_foreshorten, smootherstep, smoothstep, sync_pose_parts_from_puppet, write_leg,
+    seated_tail_foreshorten, smootherstep, smoothstep, sub, sync_pose_parts_from_puppet, write_leg,
     write_tail_fk,
 };
 use super::held::{
@@ -35,6 +35,7 @@ fn pose_needs_righting(body: &PuppetBody, facing: Facing) -> bool {
         || body.sit > 0.05
         || body.front > 0.05
         || body.curl > 0.05
+        || body.hug.abs() > 0.05
         || (target_yaw - body.chest_yaw).abs() > 25.0
 }
 
@@ -283,12 +284,14 @@ pub(in crate::cat::art) fn solve_airborne_land(
     pose
 }
 
-/// Writes the 3-segment tail chain across arbitrary `tail_yaw`, `sit`, and `carry`
-/// transitions (including Left-facing righting where `tail_yaw` crosses `0 deg` behind
-/// the hips), matching `emit_layer`'s exact yaw-gated shape tracks.
+/// Writes the 3-segment tail chain across arbitrary `tail_yaw`, `sit`, `carry`, `crouch`,
+/// `hug`, and `curl` transitions (including Left-facing righting where `tail_yaw` crosses
+/// `0 deg` behind the hips), blending smoothly from `sb`'s actual segment vectors at
+/// `seg_u = 0` into `emit_layer`'s exact yaw-gated FK tracks at `seg_u = 1`.
 #[allow(clippy::too_many_arguments)]
 fn write_righting_tail(
     body: &mut PuppetBody,
+    sb: &PuppetBody,
     base: [f32; 2],
     a1: f32,
     a2: f32,
@@ -296,6 +299,7 @@ fn write_righting_tail(
     tail_yaw: f32,
     sit: f32,
     carry: f32,
+    seg_u: f32,
 ) {
     let abs_yaw = tail_yaw.abs();
     let sign = if tail_yaw >= 0.0 { 1.0 } else { -1.0 };
@@ -356,11 +360,27 @@ fn write_righting_tail(
     ];
     let r12 = rot(d12, a1);
     let r23 = rot(d23, a2);
+    let fk12 = [r12[0] * scale_x, r12[1]];
+    let fk23 = [r23[0] * scale_x, r23[1]];
+    let seg_u = seg_u.clamp(0.0, 1.0);
+    let (v12, v23) = if seg_u >= 1.0 {
+        (fk12, fk23)
+    } else {
+        let src12 = rot(
+            sub(sb.world_pivot[TAIL_2], sb.world_pivot[TAIL_1]),
+            a1 - sb.world_angle[TAIL_1],
+        );
+        let src23 = rot(
+            sub(sb.world_pivot[TAIL_3], sb.world_pivot[TAIL_2]),
+            a2 - sb.world_angle[TAIL_2],
+        );
+        (lerp2(src12, fk12, seg_u), lerp2(src23, fk23, seg_u))
+    };
     body.world_pivot[TAIL_1] = base;
     body.world_angle[TAIL_1] = a1;
-    body.world_pivot[TAIL_2] = add(base, [r12[0] * scale_x, r12[1]]);
+    body.world_pivot[TAIL_2] = add(base, v12);
     body.world_angle[TAIL_2] = a2;
-    body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], [r23[0] * scale_x, r23[1]]);
+    body.world_pivot[TAIL_3] = add(body.world_pivot[TAIL_2], v23);
     body.world_angle[TAIL_3] = a3;
 }
 
@@ -450,7 +470,10 @@ pub(in crate::cat::art) fn solve_drop_fall(
             cruise_e(ramp(r, 0.00, 0.68), 0.16),
             cruise_e(ramp(r, 0.08, 0.84), 0.16),
             cruise_e(ramp(r, 0.20, 0.97), 0.16),
-            cruise_e(ramp(r, 0.16, 1.00), 0.16),
+            cruise_e(
+                ramp(r, if sb.hug.abs() > 0.05 { 0.04 } else { 0.16 }, 1.00),
+                0.16,
+            ),
         )
     } else {
         (
@@ -472,8 +495,10 @@ pub(in crate::cat::art) fn solve_drop_fall(
     let sit = sb.sit * (1.0 - hips_u);
     let crouch = sb.crouch * (1.0 - hips_u);
     let bat = sb.bat * (1.0 - hips_u);
-    // Close supine `hug` early before the airborne legs extend into the landing arch.
-    let hug = sb.hug * (1.0 - cruise_e(ramp(r, 0.00, 0.36), 0.14));
+    // Spread supine `hug` roll-out across `r: 0.00..0.78` so all supine/standing layers
+    // hand off smoothly over ~11 frames instead of exploding in 2–3 frames, while still
+    // completing cleanly before airborne legs finish extending into fore-paw contact.
+    let hug = sb.hug * (1.0 - cruise_e(ramp(r, 0.00, 0.78), 0.14));
     // Spread `curl` across the full righting arc from r=0 so `SleepBack`/`SleepFold`
     // close smoothly below curl=1.08 before Left-facing `hips_yaw` reaches -14 deg.
     let curl = sb.curl * (1.0 - cruise_e(ramp(r, 0.00, 0.92), 0.14));
@@ -638,52 +663,73 @@ pub(in crate::cat::art) fn solve_drop_fall(
     }
 
     // Counterbalance tail via exact yaw-gated 3-segment FK. When `tail_yaw` crosses 0 deg
-    // (Left-facing Dangle +45 -> -90), bring the drooping tail angles vertically through 0 deg
-    // behind the opaque rump at the crossing so the yaw-narrowed tail never sticks out sideways.
+    // from a drooping opposite-side tail (Left-facing Dangle +45 -> -90), sweep the tail
+    // naturally underneath behind the opaque rump/legs through ±180 deg and out horizontally
+    // instead of windshield-wipering over the back through open sky or whipping across yaw = 0.
+    let tail_u_eff = if crossing_zero {
+        cruise_e(r, 0.20)
+    } else {
+        tail_u
+    };
+    let tail_yaw = lerp(sb.tail_yaw, target_yaw, tail_u_eff);
+    body.tail_yaw = tail_yaw;
     let tail_base = if crossing_zero {
-        let base_u = tail_u.powf(0.85);
-        let tuck_y = 10.0 * smootherstep((1.0 - tail_yaw.abs() / 28.0).clamp(0.0, 1.0));
-        [
-            lerp(
-                sb.world_pivot[TAIL_1][0],
-                target.world_pivot[TAIL_1][0],
-                base_u,
-            ),
-            lerp(
-                sb.world_pivot[TAIL_1][1],
-                target.world_pivot[TAIL_1][1],
-                tail_u,
-            ) - 1.0 * arch_pulse
-                + tuck_y,
-        ]
+        let mut p = lerp2(
+            sb.world_pivot[TAIL_1],
+            target.world_pivot[TAIL_1],
+            tail_u_eff,
+        );
+        p[1] -= 1.0 * arch_pulse;
+        p
     } else {
         let mut p = lerp2(sb.world_pivot[TAIL_1], target.world_pivot[TAIL_1], tail_u);
         p[1] -= 1.0 * arch_pulse;
         p
     };
-    let whip_amp = if reduced { 0.25 } else { 1.0 };
+    let whip_amp = if reduced { 0.25 } else { 1.0 } * (1.0 - sb.hug.abs()).clamp(0.0, 1.0);
     let whip_sign = if needs_righting { s } else { -s };
-    let (a1, a2, a3) = if crossing_zero && sb.tail_yaw.abs() > 1.0 {
-        if tail_yaw * sb.tail_yaw > 0.0 {
-            let u0 = smoothstep((1.0 - tail_yaw / sb.tail_yaw).clamp(0.0, 1.0));
-            (
-                lerp_angle(sb.world_angle[TAIL_1], 0.0, u0),
-                lerp_angle(sb.world_angle[TAIL_2], 0.0, u0),
-                lerp_angle(sb.world_angle[TAIL_3], 0.0, u0),
-            )
-        } else {
-            let u1 = (tail_yaw / target_yaw).clamp(0.0, 1.0);
-            let su = smoothstep(u1);
-            let whip = (PI * u1).sin() * whip_amp;
-            (
-                lerp_angle(0.0, target.world_angle[TAIL_1], su)
-                    + (-9.0 * whip_sign * whip).to_radians(),
-                lerp_angle(0.0, target.world_angle[TAIL_2], su)
-                    + (16.0 * whip_sign * whip).to_radians(),
-                lerp_angle(0.0, target.world_angle[TAIL_3], su)
-                    + (22.0 * whip_sign * whip).to_radians(),
-            )
-        }
+    let droop_under = crossing_zero
+        && sb.tail_yaw.abs() > 1.0
+        && sb.world_angle[TAIL_2] * sb.tail_yaw.signum() < -0.5;
+    let (a1, a2, a3) = if droop_under {
+        let dir_sign = sb.tail_yaw.signum();
+        let lerp_under = |from: f32, to: f32, u: f32| {
+            let mut delta = (to - from).rem_euclid(std::f32::consts::TAU);
+            if dir_sign > 0.0 {
+                // Rotate negatively (CCW in y-down) through -PI so the tail stays tucked down.
+                delta -= std::f32::consts::TAU;
+            }
+            from + delta * u
+        };
+        // Center the underneath rotation around `tail_yaw = 0` (`r ≈ 0.36`, where `scale_x ≈ 0`
+        // behind the opaque torso) while keeping both the left departure (`r < 0.2`) and right
+        // open-sky lift (`r > 0.65`) gentle so the exposed tail tip never pulses.
+        let s_center = smoothstep(ramp(r, 0.04, 0.64));
+        let ang_u1 = 0.58 * s_center + 0.42 * tail_u_eff;
+        let ang_u2 = 0.54 * s_center + 0.46 * tail_u_eff;
+        (
+            lerp_under(sb.world_angle[TAIL_1], target.world_angle[TAIL_1], ang_u1),
+            lerp_under(sb.world_angle[TAIL_2], target.world_angle[TAIL_2], ang_u2),
+            lerp_under(sb.world_angle[TAIL_3], target.world_angle[TAIL_3], ang_u2),
+        )
+    } else if crossing_zero && sb.tail_yaw.abs() > 1.0 {
+        (
+            lerp_angle(
+                sb.world_angle[TAIL_1],
+                target.world_angle[TAIL_1],
+                tail_u_eff,
+            ),
+            lerp_angle(
+                sb.world_angle[TAIL_2],
+                target.world_angle[TAIL_2],
+                tail_u_eff,
+            ),
+            lerp_angle(
+                sb.world_angle[TAIL_3],
+                target.world_angle[TAIL_3],
+                tail_u_eff,
+            ),
+        )
     } else {
         let tail_whip = (PI * tail_u).sin() * whip_amp;
         (
@@ -695,7 +741,14 @@ pub(in crate::cat::art) fn solve_drop_fall(
                 + (22.0 * whip_sign * tail_whip).to_radians(),
         )
     };
-    write_righting_tail(&mut body, tail_base, a1, a2, a3, tail_yaw, sit, carry);
+    let tail_seg_u = if crossing_zero {
+        smootherstep(ramp(tail_u_eff, 0.0, 0.25))
+    } else {
+        tail_u
+    };
+    write_righting_tail(
+        &mut body, sb, tail_base, a1, a2, a3, tail_yaw, sit, carry, tail_seg_u,
+    );
 
     let mut out = *contact;
     sync_pose_parts_from_puppet(&mut out, &body, head_yaw, true);

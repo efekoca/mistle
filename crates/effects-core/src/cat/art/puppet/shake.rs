@@ -47,8 +47,9 @@ struct HeadKinematics {
     duck: f32,
 }
 
-/// Damped cosine oscillation starting smoothly at `+1` (`t_sec == 0`, matching anticipation
-/// wind-up) with `C1` decay to `0` at `SHAKE_END_MS`.
+/// Damped cosine oscillation starting smoothly at `+1` for the head (`lag_ms == 0`, matching
+/// anticipation wind-up) and ramping cleanly from `0` via a 42 ms `smootherstep` onset for
+/// lagged body waves (`lag_ms > 0`), with `C1` decay to `0` at `SHAKE_END_MS`.
 #[inline]
 fn shake_wave(ms: f32, lag_ms: f32) -> (f32, f32, f32) {
     let shifted = ms - lag_ms;
@@ -63,9 +64,28 @@ fn shake_wave(ms: f32, lag_ms: f32) -> (f32, f32, f32) {
     let d_decay_dt = -1.45 * (1.0 - u).powf(0.45) / span;
     let phase = SHAKE_OMEGA * t;
     let (s, c) = phase.sin_cos();
-    let val = decay * c;
-    let vel = d_decay_dt * c - decay * SHAKE_OMEGA * s;
-    (val, vel, decay)
+    let raw_val = decay * c;
+    let raw_vel = d_decay_dt * c - decay * SHAKE_OMEGA * s;
+    if lag_ms > 0.0 {
+        let onset = smootherstep(ramp(
+            shifted,
+            ANTICIPATION_END_MS,
+            ANTICIPATION_END_MS + 42.0,
+        ));
+        let d_onset_dt = if shifted < ANTICIPATION_END_MS + 42.0 {
+            let x = (shifted - ANTICIPATION_END_MS) / 42.0;
+            30.0 * x * x * (1.0 - x) * (1.0 - x) / 0.042
+        } else {
+            0.0
+        };
+        (
+            onset * raw_val,
+            d_onset_dt * raw_val + onset * raw_vel,
+            onset * decay,
+        )
+    } else {
+        (raw_val, raw_vel, decay)
+    }
 }
 
 /// Evaluates head pivot, 2D roll, axial `head_yaw`, and instantaneous angular velocities.
@@ -121,15 +141,16 @@ fn head_kinematics(facing: Facing, ms: f32, reduced: bool) -> HeadKinematics {
     }
 
     if ms < SHAKE_END_MS {
-        let (w, dw, _) = shake_wave(ms, 0.0);
+        let (w, dw, decay) = shake_wave(ms, 0.0);
         // Ramp amplitude smoothly from wind-up (6.5 deg roll / 10 deg yaw) into full whip
         // (22.0 deg roll / 36 deg yaw) over the first quarter cycle so entry has zero jerk.
         let boost = smootherstep(ramp(ms, ANTICIPATION_END_MS, ANTICIPATION_END_MS + 42.0));
         let roll_amp = lerp(6.5, 22.0, boost).to_radians() * s;
         let yaw_amp = lerp(10.0, 36.0, boost) * s;
-        // Head translates in a tight elliptical arc around the neck socket during the axial whip.
+        // Head translates in a tight elliptical arc around the neck socket during the axial whip,
+        // decaying smoothly to zero vertical offset at `SHAKE_END_MS`.
         let hx = sit_head[0] - 0.8 * s * duck + 1.85 * s * boost * w;
-        let hy = sit_head[1] + 1.3 * duck + 0.60 * boost * (1.0 - w * w);
+        let hy = sit_head[1] + 1.3 * duck + 0.60 * boost * decay * (1.0 - w * w);
         return HeadKinematics {
             pivot: [hx, hy],
             roll_rad: roll_amp * w,
