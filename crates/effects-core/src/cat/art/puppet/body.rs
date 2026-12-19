@@ -1483,10 +1483,17 @@ impl PuppetBody {
                 } else {
                     12.0
                 };
+                // Left Carried sets `front` solely to plump hips across yaw = 0; suppress it on
+                // neck/collar while `carry > 0` so they never double-add front + carry and protrude.
+                let front_base = if state.carry > 0.0 && matches!(layer.joint, NECK | COLLAR) {
+                    0.0
+                } else {
+                    state.front
+                };
                 let front = match layer.side {
-                    RestSide::Right => state.front * (1.0 + yaw / front_span).clamp(0.0, 1.0),
-                    RestSide::Left => state.front * (1.0 - yaw / front_span).clamp(0.0, 1.0),
-                    RestSide::Bilateral | RestSide::Bib => state.front,
+                    RestSide::Right => front_base * (1.0 + yaw / front_span).clamp(0.0, 1.0),
+                    RestSide::Left => front_base * (1.0 - yaw / front_span).clamp(0.0, 1.0),
+                    RestSide::Bilateral | RestSide::Bib => front_base,
                     _ => 0.0,
                 };
                 let carry = match (layer.side, layer.yaw_region) {

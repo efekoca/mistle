@@ -1420,10 +1420,12 @@ fn emit_unified_body_puppet(
             (45.0, collapse_pt(verts, [cx + 3.0, cy])),
             (90.0, collapse_pt(verts, [cx + 3.0, cy])),
         ];
-        let tgt_c = [cx, cy];
+        // Shift target centroid toward the rear-bottom shadow bevel so the lit warm upper dome
+        // expands smoothly across the seated haunch while keeping the exact outer silhouette.
+        let tgt_c = [cx + 2.4, cy + 1.4];
         let tgt_l = inflate_poly(
             &shift_poly(&mirror_poly_x(sit_haunch_rel_r, 0.0), cx, cy),
-            tgt_c,
+            [cx, cy],
             GUTTER,
         );
         let src_c = poly_centroid(boundary);
@@ -2022,11 +2024,27 @@ fn emit_unified_body_puppet(
             };
             if is_fore_arm {
                 yaw_at_45 = shift(0.5);
+                // Mirror asymmetric Right-authored sit foreleg X offsets onto Left facing
+                // (`yaw = -45`) without altering Stand/Walk (`±90`), Front (`0`), or Right (`+45`).
+                let left_sit_dx = match part {
+                    "fore-far-upper" => 1.00,
+                    "fore-far-fore" => 1.25,
+                    "fore-near-fore" => -0.35,
+                    _ => 0.0,
+                };
+                let yaw_at_m45 = if left_sit_dx != 0.0 {
+                    yaw_at_45
+                        .iter()
+                        .map(|o| [round2(o[0] + left_sit_dx), o[1]])
+                        .collect()
+                } else {
+                    yaw_at_45.clone()
+                };
                 tracks.push(shape_track(
                     "yaw",
                     vec![
                         (-90.0, shift(1.0)),
-                        (-45.0, yaw_at_45.clone()),
+                        (-45.0, yaw_at_m45),
                         (0.0, yaw_at_45.clone()),
                         (45.0, yaw_at_45.clone()),
                         (90.0, zero_offsets(verts.len())),
@@ -2503,10 +2521,11 @@ fn append_play_shape_keys(
         pts
     };
 
-    let collect_target_pts = |targets: &[&SolvedTarget],
-                              x_clip: Option<(f32, f32)>,
-                              y_clip: Option<(f32, f32)>,
-                              align_rad: f32|
+    let collect_target_pts_x = |targets: &[&SolvedTarget],
+                                mirror_x: bool,
+                                x_clip: Option<(f32, f32)>,
+                                y_clip: Option<(f32, f32)>,
+                                align_rad: f32|
      -> Vec<[f32; 2]> {
         let (sa, ca) = (-align_rad).sin_cos();
         let mut pts = Vec::new();
@@ -2522,8 +2541,11 @@ fn append_play_shape_keys(
                         let ly = (py as f32 + 0.5) / SCALE as f32;
                         let rx = tgt.orig[0] + lx - tgt.rpiv[0];
                         let ry = tgt.orig[1] + ly - tgt.rpiv[1];
-                        let wx = tgt.wpiv[0] + ct * rx - st * ry;
+                        let mut wx = tgt.wpiv[0] + ct * rx - st * ry;
                         let wy = tgt.wpiv[1] + st * rx + ct * ry;
+                        if mirror_x {
+                            wx = -wx;
+                        }
                         if let Some((x0, x1)) = x_clip
                             && (wx < x0 || wx > x1)
                         {
@@ -2540,6 +2562,13 @@ fn append_play_shape_keys(
             }
         }
         pts
+    };
+    let collect_target_pts = |targets: &[&SolvedTarget],
+                              x_clip: Option<(f32, f32)>,
+                              y_clip: Option<(f32, f32)>,
+                              align_rad: f32|
+     -> Vec<[f32; 2]> {
+        collect_target_pts_x(targets, false, x_clip, y_clip, align_rad)
     };
 
     let is_center_part = |p: &str| matches!(p, "hips" | "chest" | "haunch" | "neck" | "collar");
@@ -2690,6 +2719,7 @@ fn append_play_shape_keys(
     enum WarpSpec<'a> {
         Collapse([f32; 2]),
         Exact(&'a str),
+        ExactWorld(&'a str),
         Fit {
             targets: &'a [&'a str],
             x_clip: Option<(f32, f32)>,
@@ -2698,6 +2728,17 @@ fn append_play_shape_keys(
             dst_align_deg: f32,
             inset: f32,
         },
+        FitStyled {
+            targets: &'a [&'a str],
+            mirror_right: bool,
+            x_clip: Option<(f32, f32)>,
+            y_clip: Option<(f32, f32)>,
+            src_align_deg: f32,
+            dst_align_deg: f32,
+            inset: f32,
+            u_curve: f32,
+            v_curve: f32,
+        },
     }
 
     let solve_pose_offsets = |mesh: &Value,
@@ -2705,6 +2746,7 @@ fn append_play_shape_keys(
                               yaw: f32,
                               tfs: &BTreeMap<String, Jtf>,
                               legacy: &BTreeMap<String, SolvedTarget>,
+                              mirror_src: &BTreeMap<String, SolvedTarget>,
                               spec: WarpSpec<'_>|
      -> Vec<[f32; 2]> {
         let id = mesh["id"].as_str().unwrap();
@@ -2767,6 +2809,28 @@ fn append_play_shape_keys(
                         round2_pt([
                             v[0] + shift[0] - base_at_yaw[vi][0],
                             v[1] + shift[1] - base_at_yaw[vi][1],
+                        ])
+                    })
+                    .collect()
+            }
+            WarpSpec::ExactWorld(target_part) => {
+                let tgt = &legacy[target_part];
+                let (st, ct) = tgt.wang.sin_cos();
+                verts
+                    .iter()
+                    .enumerate()
+                    .map(|(vi, &v)| {
+                        let rx = tgt.orig[0] + v[0] - tgt.rpiv[0];
+                        let ry = tgt.orig[1] + v[1] - tgt.rpiv[1];
+                        let world = [
+                            tgt.wpiv[0] + ct * rx - st * ry,
+                            tgt.wpiv[1] + st * rx + ct * ry,
+                        ];
+                        let rest = inv_skin_point(world, &weights[vi], tfs);
+                        let desired_local = [rest[0] - src_orig[0], rest[1] - src_orig[1]];
+                        round2_pt([
+                            desired_local[0] - base_at_yaw[vi][0],
+                            desired_local[1] - base_at_yaw[vi][1],
                         ])
                     })
                     .collect()
@@ -2835,6 +2899,114 @@ fn append_play_shape_keys(
                     })
                     .collect()
             }
+            WarpSpec::FitStyled {
+                targets,
+                mirror_right,
+                x_clip,
+                y_clip,
+                src_align_deg,
+                dst_align_deg,
+                inset,
+                u_curve,
+                v_curve,
+            } => {
+                let src_rad = src_align_deg.to_radians();
+                let dst_rad = dst_align_deg.to_radians();
+                let src_pts = collect_tile_pts(tile, src_rad);
+                let src_prof = Profile::from_points(&src_pts);
+                let tgt_map = if mirror_right { mirror_src } else { legacy };
+                let tgt_refs: Vec<&SolvedTarget> = targets.iter().map(|t| &tgt_map[*t]).collect();
+                let dst_pts =
+                    collect_target_pts_x(&tgt_refs, mirror_right, x_clip, y_clip, dst_rad);
+                let dst_prof = Profile::from_points(&dst_pts);
+
+                let src_h = (src_prof.y1 - src_prof.y0).max(0.5);
+                let dst_y0 = dst_prof.y0 + inset;
+                let dst_y1 = (dst_prof.y1 - inset).max(dst_y0 + 0.5);
+                let dst_h = dst_y1 - dst_y0;
+                let (ss, sc) = (-src_rad).sin_cos();
+                let (ds, dc) = dst_rad.sin_cos();
+
+                let mut world_pts = Vec::with_capacity(verts.len());
+                let mut inside_uv = Vec::with_capacity(verts.len());
+                let out: Vec<[f32; 2]> = verts
+                    .iter()
+                    .enumerate()
+                    .map(|(vi, &v)| {
+                        let sx = sc * v[0] - ss * v[1];
+                        let sy = ss * v[0] + sc * v[1];
+                        let vn_raw = (sy - src_prof.y0) / src_h;
+                        let vn = if vn_raw <= 0.0 || vn_raw >= 1.0 {
+                            vn_raw
+                        } else {
+                            vn_raw + v_curve * vn_raw * (1.0 - vn_raw)
+                        };
+                        let ay = if vn_raw < 0.0 {
+                            dst_y0 + (sy - src_prof.y0).clamp(-0.6, 0.0)
+                        } else if vn_raw > 1.0 {
+                            dst_y1 + (sy - src_prof.y1).clamp(0.0, 0.6)
+                        } else {
+                            dst_y0 + vn * dst_h
+                        };
+                        let (sx0, sx1) = src_prof.span_at(vn_raw);
+                        let sw_w = (sx1 - sx0).max(0.5);
+                        let (mut tx0, mut tx1) = dst_prof.span_at(vn);
+                        if tx1 - tx0 > 2.0 * inset + 0.5 {
+                            tx0 += inset;
+                            tx1 -= inset;
+                        }
+                        let tw_w = (tx1 - tx0).max(0.5);
+                        let un_raw = (sx - sx0) / sw_w;
+                        let un = if un_raw <= 0.0 || un_raw >= 1.0 {
+                            un_raw
+                        } else {
+                            un_raw + u_curve * un_raw * (1.0 - un_raw)
+                        };
+                        let ax = if un_raw < 0.0 {
+                            tx0 + (sx - sx0).clamp(-0.6, 0.0)
+                        } else if un_raw > 1.0 {
+                            tx1 + (sx - sx1).clamp(0.0, 0.6)
+                        } else {
+                            tx0 + un * tw_w
+                        };
+                        let world = [dc * ax - ds * ay, ds * ax + dc * ay];
+                        world_pts.push(world);
+                        inside_uv.push(
+                            (0.02..=0.98).contains(&un_raw) && (0.02..=0.98).contains(&vn_raw),
+                        );
+                        let rest = inv_skin_point(world, &weights[vi], tfs);
+                        let desired_local = [rest[0] - src_orig[0], rest[1] - src_orig[1]];
+                        round2_pt([
+                            desired_local[0] - base_at_yaw[vi][0],
+                            desired_local[1] - base_at_yaw[vi][1],
+                        ])
+                    })
+                    .collect();
+                let interior_tris: Vec<[u16; 3]> = mesh["triangles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| {
+                        [
+                            t[0].as_u64().unwrap() as u16,
+                            t[1].as_u64().unwrap() as u16,
+                            t[2].as_u64().unwrap() as u16,
+                        ]
+                    })
+                    .filter(|&[a, b, c]| {
+                        inside_uv[a as usize] && inside_uv[b as usize] && inside_uv[c as usize]
+                    })
+                    .collect();
+                let zeros = zero_offsets(verts.len());
+                assert_positive_winding(
+                    &format!("{id}:fit_styled"),
+                    &world_pts,
+                    &interior_tris,
+                    &zeros,
+                    &zeros,
+                );
+                out
+            }
         }
     };
 
@@ -2861,7 +3033,7 @@ fn append_play_shape_keys(
             (x0.min(x1), x0.max(x1))
         };
         match id {
-            "puppet:hips-r" | "puppet:hips-l" => Some(WarpSpec::Fit {
+            "puppet:hips-r" => Some(WarpSpec::Fit {
                 targets: &["hips"],
                 x_clip: Some(clip_x(-30.0, 2.0)),
                 y_clip: Some((-40.0, -0.35)),
@@ -2869,7 +3041,20 @@ fn append_play_shape_keys(
                 dst_align_deg: 0.0,
                 inset: -0.25,
             }),
-            "puppet:chest-r" | "puppet:chest-l" => Some(WarpSpec::Fit {
+            // Mirror Right cat-coil so Left back arch stays smooth behind haunch without protruding
+            // outside approved Left coil+haunch rump contour.
+            "puppet:hips-l" => Some(WarpSpec::FitStyled {
+                targets: &["hips"],
+                mirror_right: true,
+                x_clip: Some((-2.0, 22.5)),
+                y_clip: Some((-40.0, -0.35)),
+                src_align_deg: 0.0,
+                dst_align_deg: 0.0,
+                inset: -0.25,
+                u_curve: 0.0,
+                v_curve: 0.0,
+            }),
+            "puppet:chest-r" => Some(WarpSpec::Fit {
                 targets: &["hips"],
                 x_clip: Some(clip_x(-4.0, 22.0)),
                 y_clip: Some((-40.0, -0.35)),
@@ -2877,8 +3062,20 @@ fn append_play_shape_keys(
                 dst_align_deg: 0.0,
                 inset: -0.25,
             }),
+            // Clip chest-l rear edge behind collar-l so its bright highlight does not clash with hips-l.
+            "puppet:chest-l" => Some(WarpSpec::FitStyled {
+                targets: &["hips"],
+                mirror_right: true,
+                x_clip: Some((-22.0, 1.0)),
+                y_clip: Some((-40.0, -0.35)),
+                src_align_deg: 0.0,
+                dst_align_deg: 0.0,
+                inset: -0.25,
+                u_curve: 0.0,
+                v_curve: 0.0,
+            }),
             "puppet:bib" => Some(WarpSpec::Collapse([5.0 * s, -14.5])),
-            "puppet:haunch-r" | "puppet:haunch-l" => Some(WarpSpec::Fit {
+            "puppet:haunch-r" => Some(WarpSpec::Fit {
                 targets: &["hind-near-thigh"],
                 x_clip: None,
                 y_clip: Some((-40.0, -0.35)),
@@ -2886,9 +3083,33 @@ fn append_play_shape_keys(
                 dst_align_deg: 0.0,
                 inset: -0.25,
             }),
+            // Smooth monotonic curve expands cat-left-haunch's rounded lit dome and stripes across the
+            // crouched thigh instead of inflating its flat rear-bottom shadow bevel.
+            "puppet:haunch-l" => Some(WarpSpec::FitStyled {
+                targets: &["hind-near-thigh"],
+                mirror_right: false,
+                x_clip: None,
+                y_clip: Some((-40.0, -0.35)),
+                src_align_deg: 0.0,
+                dst_align_deg: -12.0,
+                inset: -0.25,
+                u_curve: 0.52,
+                v_curve: 0.35,
+            }),
             "puppet:hind-near-thigh-r" | "puppet:hind-near-thigh-l" => {
                 Some(WarpSpec::Collapse([-17.0 * s, -14.0]))
             }
+            "puppet:hind-near-shin" if s < 0.0 => Some(WarpSpec::FitStyled {
+                targets: &["hind-near-shin"],
+                mirror_right: true,
+                x_clip: None,
+                y_clip: Some((-40.0, -0.55)),
+                src_align_deg: 0.0,
+                dst_align_deg: 65.0,
+                inset: -0.25,
+                u_curve: 0.0,
+                v_curve: 0.0,
+            }),
             "puppet:hind-near-shin" => Some(WarpSpec::Fit {
                 targets: &["hind-near-shin"],
                 x_clip: None,
@@ -2909,6 +3130,17 @@ fn append_play_shape_keys(
             | "puppet:hind-far-thigh-l"
             | "puppet:hind-far-shin"
             | "puppet:hind-far-paw" => Some(WarpSpec::Collapse([-12.0 * s, -14.0])),
+            "puppet:fore-near-upper" if s < 0.0 => Some(WarpSpec::FitStyled {
+                targets: &["fore-near-upper"],
+                mirror_right: true,
+                x_clip: None,
+                y_clip: Some((-40.0, -0.35)),
+                src_align_deg: 0.0,
+                dst_align_deg: 35.0,
+                inset: -0.25,
+                u_curve: 0.45,
+                v_curve: 0.0,
+            }),
             "puppet:fore-near-upper" => Some(WarpSpec::Fit {
                 targets: &["fore-near-upper"],
                 x_clip: None,
@@ -2916,6 +3148,17 @@ fn append_play_shape_keys(
                 src_align_deg: 0.0,
                 dst_align_deg: -35.0 * s,
                 inset: -0.25,
+            }),
+            "puppet:fore-near-fore" if s < 0.0 => Some(WarpSpec::FitStyled {
+                targets: &["fore-near-fore"],
+                mirror_right: true,
+                x_clip: None,
+                y_clip: Some((-40.0, -0.35)),
+                src_align_deg: 0.0,
+                dst_align_deg: 85.0,
+                inset: -0.25,
+                u_curve: 0.0,
+                v_curve: 0.0,
             }),
             "puppet:fore-near-fore" => Some(WarpSpec::Fit {
                 targets: &["fore-near-fore"],
@@ -2932,6 +3175,17 @@ fn append_play_shape_keys(
                 src_align_deg: 0.0,
                 dst_align_deg: 0.0,
                 inset: -0.25,
+            }),
+            "puppet:fore-far-upper" if s < 0.0 => Some(WarpSpec::FitStyled {
+                targets: &["fore-far-upper"],
+                mirror_right: true,
+                x_clip: None,
+                y_clip: Some((-40.0, -0.35)),
+                src_align_deg: 0.0,
+                dst_align_deg: 58.0,
+                inset: -0.25,
+                u_curve: 0.0,
+                v_curve: 0.0,
             }),
             "puppet:fore-far-upper" => Some(WarpSpec::Fit {
                 targets: &["fore-far-upper"],
@@ -2950,13 +3204,22 @@ fn append_play_shape_keys(
                 dst_align_deg: 0.0,
                 inset: -0.25,
             }),
-            "puppet:neck-r" | "puppet:neck-l" => Some(WarpSpec::Fit {
+            "puppet:neck-r" => Some(WarpSpec::Fit {
                 targets: &["chest"],
                 x_clip: None,
                 y_clip: None,
                 src_align_deg: 0.0,
                 dst_align_deg: 0.0,
                 inset: -0.20,
+            }),
+            // Tuck dark neck-l behind collar-l so no dark wedge leaks onto the upper back.
+            "puppet:neck-l" => Some(WarpSpec::Fit {
+                targets: &["chest"],
+                x_clip: None,
+                y_clip: None,
+                src_align_deg: 0.0,
+                dst_align_deg: 0.0,
+                inset: 0.80,
             }),
             "puppet:collar-r" | "puppet:collar-l" => Some(WarpSpec::Fit {
                 targets: &["collar"],
@@ -2966,30 +3229,35 @@ fn append_play_shape_keys(
                 dst_align_deg: -45.0 * s,
                 inset: -0.20,
             }),
-            "puppet:tail-1-r" | "puppet:tail-1-l" => Some(WarpSpec::Fit {
+            "puppet:tail-1-r" => Some(WarpSpec::Fit {
                 targets: &["tail-1"],
                 x_clip: None,
                 y_clip: None,
-                src_align_deg: 45.0 * s,
-                dst_align_deg: 45.0 * s,
+                src_align_deg: 45.0,
+                dst_align_deg: 45.0,
                 inset: -0.25,
             }),
-            "puppet:tail-2-r" | "puppet:tail-2-l" => Some(WarpSpec::Fit {
+            // Left coil already uses cat-left-tail-1/2/3 rotated +19/+24/+4 deg; map rigidly so
+            // segments keep full thickness with zero dark root seam or mid-tail shear.
+            "puppet:tail-1-l" => Some(WarpSpec::ExactWorld("tail-1")),
+            "puppet:tail-2-r" => Some(WarpSpec::Fit {
                 targets: &["tail-2"],
                 x_clip: None,
                 y_clip: None,
-                src_align_deg: 25.0 * s,
-                dst_align_deg: 25.0 * s,
+                src_align_deg: 25.0,
+                dst_align_deg: 25.0,
                 inset: -0.25,
             }),
-            "puppet:tail-3-r" | "puppet:tail-3-l" => Some(WarpSpec::Fit {
+            "puppet:tail-2-l" => Some(WarpSpec::ExactWorld("tail-2")),
+            "puppet:tail-3-r" => Some(WarpSpec::Fit {
                 targets: &["tail-3"],
                 x_clip: None,
                 y_clip: None,
-                src_align_deg: 10.0 * s,
-                dst_align_deg: 10.0 * s,
+                src_align_deg: 10.0,
+                dst_align_deg: 10.0,
                 inset: -0.25,
             }),
+            "puppet:tail-3-l" => Some(WarpSpec::ExactWorld("tail-3")),
             _ => None,
         }
     };
@@ -3024,13 +3292,24 @@ fn append_play_shape_keys(
                 dst_align_deg: 0.0,
                 inset: 0.8,
             }),
-            "puppet:haunch-r" | "puppet:haunch-l" => Some(WarpSpec::Fit {
+            "puppet:haunch-r" => Some(WarpSpec::Fit {
                 targets: &["hind-near-thigh"],
                 x_clip: None,
                 y_clip: None,
                 src_align_deg: 0.0,
                 dst_align_deg: 0.0,
                 inset: 0.0,
+            }),
+            "puppet:haunch-l" => Some(WarpSpec::FitStyled {
+                targets: &["hind-near-thigh"],
+                mirror_right: false,
+                x_clip: None,
+                y_clip: None,
+                src_align_deg: 0.0,
+                dst_align_deg: -6.0,
+                inset: -0.15,
+                u_curve: 0.52,
+                v_curve: 0.35,
             }),
             "puppet:hind-near-thigh-r" | "puppet:hind-near-thigh-l" => {
                 Some(WarpSpec::Collapse([-15.0 * s, -12.0]))
@@ -3047,6 +3326,17 @@ fn append_play_shape_keys(
             | "puppet:hind-far-thigh-l"
             | "puppet:hind-far-shin"
             | "puppet:hind-far-paw" => Some(WarpSpec::Collapse([-10.0 * s, -14.0])),
+            "puppet:fore-near-upper" if s < 0.0 => Some(WarpSpec::FitStyled {
+                targets: &["fore-near-upper"],
+                mirror_right: true,
+                x_clip: None,
+                y_clip: None,
+                src_align_deg: 0.0,
+                dst_align_deg: 42.0,
+                inset: -0.15,
+                u_curve: 0.15,
+                v_curve: 0.0,
+            }),
             "puppet:fore-near-upper" => Some(WarpSpec::Fit {
                 targets: &["fore-near-upper"],
                 x_clip: None,
@@ -3214,8 +3504,10 @@ fn append_play_shape_keys(
                     (tfs_l_bilat, tfs_r)
                 };
                 if let (Some(sp_l), Some(sp_r)) = (spec_fn(&id, -1.0), spec_fn(&id, 1.0)) {
-                    let neg = solve_pose_offsets(mesh, side_data, -45.0, tfs_neg, leg_l, sp_l);
-                    let pos = solve_pose_offsets(mesh, side_data, 45.0, tfs_pos, leg_r, sp_r);
+                    let neg =
+                        solve_pose_offsets(mesh, side_data, -45.0, tfs_neg, leg_l, leg_r, sp_l);
+                    let pos =
+                        solve_pose_offsets(mesh, side_data, 45.0, tfs_pos, leg_r, leg_r, sp_r);
                     new_tracks.push(shape_track(
                         param_name,
                         vec![(-1.0, neg), (0.0, zero_offsets(n)), (1.0, pos)],
@@ -3223,7 +3515,7 @@ fn append_play_shape_keys(
                 }
             } else if is_right {
                 if let Some(sp) = spec_fn(&id, 1.0) {
-                    let pos = solve_pose_offsets(mesh, art, 45.0, tfs_r, leg_r, sp);
+                    let pos = solve_pose_offsets(mesh, art, 45.0, tfs_r, leg_r, leg_r, sp);
                     new_tracks.push(shape_track(
                         param_name,
                         vec![(0.0, zero_offsets(n)), (1.0, pos)],
@@ -3231,15 +3523,15 @@ fn append_play_shape_keys(
                 }
             } else if is_left {
                 if let Some(sp) = spec_fn(&id, -1.0) {
-                    let neg = solve_pose_offsets(mesh, left_art, -45.0, tfs_l, leg_l, sp);
+                    let neg = solve_pose_offsets(mesh, left_art, -45.0, tfs_l, leg_l, leg_r, sp);
                     new_tracks.push(shape_track(
                         param_name,
                         vec![(-1.0, neg), (0.0, zero_offsets(n))],
                     ));
                 }
             } else if let (Some(sp_l), Some(sp_r)) = (spec_fn(&id, -1.0), spec_fn(&id, 1.0)) {
-                let neg = solve_pose_offsets(mesh, art, -45.0, tfs_l_bilat, leg_l, sp_l);
-                let pos = solve_pose_offsets(mesh, art, 45.0, tfs_r, leg_r, sp_r);
+                let neg = solve_pose_offsets(mesh, art, -45.0, tfs_l_bilat, leg_l, leg_r, sp_l);
+                let pos = solve_pose_offsets(mesh, art, 45.0, tfs_r, leg_r, leg_r, sp_r);
                 new_tracks.push(shape_track(
                     param_name,
                     vec![(-1.0, neg), (0.0, zero_offsets(n)), (1.0, pos)],
@@ -3583,15 +3875,25 @@ fn append_seated_held_shape_keys(
     }
 
     // Approved cat-front-neck & cat-front-collar split cleanly into left (-r) and right (-l) halves.
+    // Tuck outer and lower neck edges inside collar so neck-l never peeks beside collar-l in Carried.
     let front_neck_l: &[[f32; 2]] = &[
-        [-10.5, -2.0],
-        [0.0, -3.5],
-        [1.0, -3.3],
-        [1.0, 4.6],
-        [0.0, 4.8],
-        [-8.0, 3.0],
+        [-9.0, -1.0],
+        [0.0, -2.6],
+        [1.0, -2.4],
+        [1.0, 3.6],
+        [0.0, 3.7],
+        [-7.6, 2.1],
     ];
     let front_neck_r = mirror_poly_x(front_neck_l, 0.0);
+    let carry_neck_l: &[[f32; 2]] = &[
+        [-8.4, -0.6],
+        [0.0, -1.8],
+        [0.8, -1.6],
+        [0.8, 2.0],
+        [0.0, 2.2],
+        [-7.2, 1.2],
+    ];
+    let carry_neck_r = mirror_poly_x(carry_neck_l, 0.0);
     let front_collar_l: &[[f32; 2]] = &[
         [-10.5, -0.8],
         [-9.0, -2.6],
@@ -3606,7 +3908,10 @@ fn append_seated_held_shape_keys(
     let [nlw, nlh] = box_wh("cat-left-neck");
     let [colrw, colrh] = box_wh("cat-collar");
     let [collw, collh] = box_wh("cat-left-collar");
-    for param in ["front", "carry"] {
+    for (param, nl_poly, nr_poly) in [
+        ("front", front_neck_l, front_neck_r.as_slice()),
+        ("carry", carry_neck_l, carry_neck_r.as_slice()),
+    ] {
         add_radial_track(
             meshes,
             "puppet:neck-r",
@@ -3614,7 +3919,7 @@ fn append_seated_held_shape_keys(
             0.0,
             [nrw * 0.5, nrh * 0.5],
             [-4.5, 0.0],
-            front_neck_l,
+            nl_poly,
             -42.0,
         );
         add_radial_track(
@@ -3624,7 +3929,7 @@ fn append_seated_held_shape_keys(
             0.0,
             [nlw * 0.5, nlh * 0.5],
             [4.5, 0.0],
-            &front_neck_r,
+            nr_poly,
             42.0,
         );
         add_radial_track(

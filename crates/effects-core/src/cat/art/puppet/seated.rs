@@ -491,10 +491,10 @@ pub(in crate::cat::art) fn solve_seated_turn(
     // before `fore-far` steps behind `bib` to the new far side (`-10.25 * dir`), so the two
     // forelegs never stack on the far side of the chest or stretch diagonally across it.
     let fn_x0 = -0.75 * dir;
-    let fn_xm = -4.0 * dir;
+    let fn_xm = -4.8 * dir;
     let fn_x1 = 0.75 * dir;
     let ff_x0 = 10.25 * dir;
-    let ff_xm = 3.5 * dir;
+    let ff_xm = 5.4 * dir;
     let ff_x1 = -10.25 * dir;
 
     let lift_fn = if frame.reduced { 1.45 } else { 2.0 };
@@ -503,12 +503,12 @@ pub(in crate::cat::art) fn solve_seated_turn(
     let fn_sole = if s < 0.50 {
         step_sole(s, fn_x0, 0.0, fn_xm, 0.0, 0.28, 0.49, lift_fn)
     } else {
-        step_sole(s, fn_xm, 0.0, fn_x1, 0.0, 0.51, 0.72, lift_fn)
+        step_sole(s, fn_xm, 0.0, fn_x1, 0.0, 0.51, 0.70, lift_fn)
     };
     let mut ff_sole = if s < 0.50 {
         step_sole(s, ff_x0, -1.0, ff_xm, -0.35, 0.04, 0.26, lift_ff)
     } else {
-        step_sole(s, ff_xm, -0.35, ff_x1, -0.45, 0.74, 0.96, lift_ff)
+        step_sole(s, ff_xm, -0.35, ff_x1, -0.45, 0.72, 0.96, lift_ff)
     };
     if s > 0.96 {
         ff_sole[1] = lerp(-0.45, -1.0, smootherstep(ramp(s, 0.96, 1.0)));
