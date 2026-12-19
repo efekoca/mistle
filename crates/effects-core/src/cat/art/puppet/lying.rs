@@ -7,9 +7,10 @@ use super::body::{
     BELL, CHEST, COLLAR, FORE_FAR_FORE, FORE_FAR_PAW, FORE_FAR_SHOULDER, FORE_FAR_UPPER,
     FORE_NEAR_FORE, FORE_NEAR_PAW, FORE_NEAR_SHOULDER, FORE_NEAR_UPPER, HAUNCH, HEAD, HIND_FAR_HIP,
     HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
-    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, add, canonical_sit_body, cruise,
-    cruise_e, head_puppet_pivot_from_pose, lerp, lerp2, paw_sole_offset, ramp, smootherstep,
-    smoothstep, step_sole, sub, sync_pose_parts_from_puppet, write_leg, write_tail_fk,
+    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add,
+    canonical_sit_body, cruise, cruise_e, head_puppet_pivot_from_pose, lerp, lerp2,
+    paw_sole_offset, ramp, rot, smootherstep, smoothstep, step_sole, sub,
+    sync_pose_parts_from_puppet, write_leg,
 };
 use crate::cat::art::{Art, Facing, PARTS, Pose};
 use crate::cat::{Beat, Frame, Stage};
@@ -174,24 +175,25 @@ pub(super) fn canonical_sleep_body(facing: Facing) -> PuppetBody {
     body
 }
 
-/// Drives the seated tail (`TAIL_1/2/3`), tucked near hind leg (`HIND_NEAR_*`), and seated
-/// haunch/thigh pivots continuously from `curl`:
-/// - `TAIL_1/2/3` sweeps its curled tip down toward the ground and slides smoothly behind the
-///   opaque rump (`curl = 0.0..0.48`) at full thickness so it never shrinks or splits in open air.
+/// Drives the continuous living tail (`TAIL_1/2/3`), tucked near hind leg (`HIND_NEAR_*`), and
+/// seated haunch/thigh pivots continuously from `curl`:
+/// - `HAUNCH`, `HIND_NEAR_THIGH`, and `TAIL_1/2/3` stay locked rigidly to `HIPS` (including any
+///   gentle torso lean/roll) so the continuous `"curl"` ribbon and haunch dome stay 100% glued to
+///   the rump across `Sit <-> Loaf <-> Sleep <-> WakeUp` with zero seam, zero pop, and clean
+///   handoff into `fall.rs` / `blend_puppet_pose`.
 /// - `HIND_NEAR_PAW` stays low along the ground/belly (`y = -1..-2`) while tucking under, with
 ///   `HIND_NEAR_SHIN` locked strictly behind it so zero white flecks ever appear.
-/// - `HAUNCH` and `HIND_NEAR_THIGH` track `HIPS` rigidly across `curl < 0.34` so the seated
-///   rump matches `puppet:tuck-back` on the exact shared contour at handoff.
 fn write_lying_tail_and_hind(body: &mut PuppetBody, facing: Facing, curl: f32, sit: &PuppetBody) {
     let dir = facing.sign() as f32;
     let yaw = dir * 45.0;
 
-    // Lock seated haunch and under-haunch cushion to HIPS for exact Sit <-> Loaf contour match.
+    // Lock haunch, under-haunch cushion, and continuous 3-segment tail rigidly to HIPS.
     let hc = body.world_pivot[HIPS];
-    body.world_pivot[HAUNCH] = add(hc, [-6.5 * dir, 5.0]);
-    body.world_angle[HAUNCH] = 0.0;
-    body.world_pivot[HIND_NEAR_THIGH] = add(hc, [-6.0 * dir, 2.5]);
-    body.world_angle[HIND_NEAR_THIGH] = 0.0;
+    let ha = body.world_angle[HIPS];
+    body.world_pivot[HAUNCH] = add(hc, rot([-6.5 * dir, 5.0], ha));
+    body.world_angle[HAUNCH] = ha;
+    body.world_pivot[HIND_NEAR_THIGH] = add(hc, rot([-6.0 * dir, 2.5], ha));
+    body.world_angle[HIND_NEAR_THIGH] = ha;
 
     // Keep near hind paw low under the haunch/belly (never lifting onto the orange flank),
     // and keep hind-near-shin strictly hidden behind the paw.
@@ -212,21 +214,12 @@ fn write_lying_tail_and_hind(body: &mut PuppetBody, facing: Facing, curl: f32, s
     body.world_pivot[HIND_FAR_SHIN] = sit.world_pivot[HIND_FAR_SHIN];
     body.world_pivot[HIND_FAR_PAW] = sit.world_pivot[HIND_FAR_PAW];
 
-    // Sweep the seated tail down along the ground first (`curl_in`: `0.00..0.58` lowers `tail-2/3`
-    // cleanly below the back line while staying well under the 4 pt/frame speed cap), then glide
-    // the lowered tail smoothly upward and inward behind the opaque hip/tuck-back (`slide_u`:
-    // `0.06..0.61`, C1 `cruise_e` easing for zero onset kink and low plateau velocity) until 100%
-    // occluded (`y = -10.1`) before early-return at `0.62`.
-    let curl_in = cruise_e(ramp(curl, 0.00, 0.58), 0.06);
-    let slide_u = cruise_e(ramp(curl, 0.06, 0.61), 0.06);
-    let tail_base = [
-        lerp(sit.world_pivot[TAIL_1][0], 0.5 * dir, slide_u),
-        lerp(sit.world_pivot[TAIL_1][1], -10.1, slide_u),
-    ];
-    let a1 = -18.0f32.to_radians() * dir * curl_in;
-    let a2 = 60.0f32.to_radians() * dir * curl_in;
-    let a3 = 68.0f32.to_radians() * dir * curl_in;
-    write_tail_fk(body, tail_base, a1, a2, a3, yaw, 1.0);
+    body.world_pivot[TAIL_1] = add(hc, rot([-12.0 * dir, 8.5], ha));
+    body.world_angle[TAIL_1] = ha;
+    body.world_pivot[TAIL_2] = add(hc, rot([-27.0 * dir, 6.5], ha));
+    body.world_angle[TAIL_2] = ha;
+    body.world_pivot[TAIL_3] = add(hc, rot([-28.0 * dir, -2.5], ha));
+    body.world_angle[TAIL_3] = ha;
 }
 
 #[inline]
@@ -336,7 +329,7 @@ pub(in crate::cat::art) fn solve_loaf(
             let sit = canonical_sit_body(facing);
             let loaf = canonical_loaf_body(facing);
 
-            let curl_u = cruise(ramp(s, 0.10, 0.94));
+            let curl_u = cruise_e(ramp(s, 0.04, 0.96), 0.14);
             let lower_u = smootherstep(ramp(s, 0.22, 0.88));
             let head_u = smootherstep(ramp(s, 0.18, 0.86));
             let hips_u = cruise(ramp(s, 0.20, 0.90));
@@ -520,7 +513,7 @@ pub(in crate::cat::art) fn solve_loaf(
             let head_u = cruise(ramp(s, 0.02, 0.84));
             let rise_u = cruise(ramp(s, 0.08, 0.92));
             let hips_u = cruise(ramp(s, 0.10, 0.94));
-            let curl_u = 1.0 - cruise(ramp(s, 0.02, 0.96));
+            let curl_u = 1.0 - cruise_e(ramp(s, 0.02, 0.98), 0.14);
 
             let mut body = PuppetBody {
                 chest_yaw: yaw,
@@ -981,7 +974,16 @@ pub(in crate::cat::art) fn solve_wake_up(
     let loaf = canonical_loaf_body(facing);
     let sit = canonical_sit_body(facing);
 
-    let curl_u = 2.0 * (1.0 - (0.56 * s + 0.44 * smoothstep(s)));
+    // Spend 24% of WakeUp loosening Sleep -> Loaf (10 pt tail travel) while eyes open and head
+    // lifts, then 76% smoothly sweeping the living tail back out & up (`1.0 -> 0.0`) at steady
+    // velocity as the cat pushes upright into `Sit`.
+    let u = cruise_e(s, 0.12);
+    let curl_u = if u < 0.24 {
+        let t = u / 0.24;
+        2.0 - (1.6842 * t - 0.6842 * t * t)
+    } else {
+        1.0 - (u - 0.24) / 0.76
+    };
     let hips_u = cruise(ramp(s, 0.04, 0.96));
     let chest_u = cruise(ramp(s, 0.04, 0.94));
 
@@ -1002,21 +1004,21 @@ pub(in crate::cat::art) fn solve_wake_up(
         is_transition: true,
     };
 
-    // Head lifts first (sleep -> loaf height), then rides up with chest to Sit.
-    let head_phase1 = cruise(ramp(s, 0.10, 0.54));
-    let head_phase2 = cruise(ramp(s, 0.36, 0.96));
+    // Head lifts first (sleep -> loaf height), then rides up with chest to Sit in sync with curl.
+    let head_phase1 = cruise(ramp(s, 0.02, 0.34));
+    let head_phase2 = cruise(ramp(s, 0.22, 0.88));
     let head_mid = lerp2(sleep.world_pivot[HEAD], loaf.world_pivot[HEAD], head_phase1);
     let mut hp = lerp2(head_mid, sit.world_pivot[HEAD], head_phase2);
-    let push = (std::f32::consts::PI * ramp(s, 0.40, 0.86)).sin();
+    let push = (std::f32::consts::PI * ramp(s, 0.26, 0.78)).sin();
     hp[1] -= if frame.reduced { 0.3 } else { 0.6 } * push;
     body.world_pivot[HEAD] = hp;
     let head_ang_mid = lerp(sleep.world_angle[HEAD], loaf.world_angle[HEAD], head_phase1);
     body.world_angle[HEAD] = lerp(head_ang_mid, sit.world_angle[HEAD], head_phase2)
         - (if frame.reduced { 0.8f32 } else { 1.8 }).to_radians() * dir * push;
 
-    // Torso uncurls through loaf into upright seated posture.
-    let mid_u = cruise(ramp(s, 0.10, 0.56));
-    let end_u = cruise(ramp(s, 0.42, 0.96));
+    // Torso uncurls through loaf into upright seated posture in sync with `curl_u` (`Loaf` at s≈0.28).
+    let mid_u = cruise(ramp(s, 0.04, 0.36));
+    let end_u = cruise(ramp(s, 0.26, 0.92));
     body.world_pivot[HIPS] = lerp2(
         lerp2(sleep.world_pivot[HIPS], loaf.world_pivot[HIPS], mid_u),
         sit.world_pivot[HIPS],

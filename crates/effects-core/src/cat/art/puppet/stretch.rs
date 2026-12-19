@@ -74,8 +74,27 @@ fn pulse_smooth(ms: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
     }
 }
 
-/// Evaluates the rear-leg extension sole trajectory over `[t0, t1]` with steep vertical
-/// lift/touchdown so the near hind paw never slides along the snow at takeoff or landing.
+/// C¹ soft-shoulder ramp (`0 -> 1`) with lower peak slope (`~1.33` vs `1.50` for `smoothstep`)
+/// so the rear paw points gracefully once lifted clear of the snow without spinning fast near
+/// the ground or approaching the 25 deg/frame angular speed ceiling.
+#[inline]
+fn gentle_ramp(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    const W: f32 = 0.25;
+    let m = 1.0 / (1.0 - W);
+    if t < W {
+        0.5 * m * t * t / W
+    } else if t > 1.0 - W {
+        let r = 1.0 - t;
+        1.0 - 0.5 * m * r * r / W
+    } else {
+        0.5 * m * W + m * (t - W)
+    }
+}
+
+/// Evaluates the rear-leg extension sole trajectory over `[t0, t1]` with clean vertical
+/// lift/touchdown so the near hind paw never slides along the snow at takeoff or landing
+/// and only begins pointing once lifted cleanly above the snow.
 #[allow(clippy::too_many_arguments)]
 fn rear_extend_sole(
     ms: f32,
@@ -91,25 +110,24 @@ fn rear_extend_sole(
     }
     if ms < t_hold0 {
         let u = (ms - t_up) / (t_hold0 - t_up);
-        // Sweep the paw along a wide circular arc around the hip: clear the snow immediately,
-        // sweep smoothly backward past the hip before rising to peak height so the knee extends
-        // continuously instead of folding inward and snapping straight.
-        let ux = smoothstep(ramp(u, 0.04, 0.96)).powf(0.82);
-        let uy = 0.14 * smoothstep(ramp(u, 0.0, 0.16)) + 0.86 * smoothstep(ramp(u, 0.24, 0.98));
+        // Clear the snow vertically first, then sweep smoothly backward and upward along a wide
+        // arc around the hip while delaying paw plantarflexion until well off the ground.
+        let ux = smoothstep(ramp(u, 0.04, 0.96)).powf(0.80);
+        let uy = 0.14 * smoothstep(ramp(u, 0.0, 0.18)) + 0.86 * smoothstep(ramp(u, 0.24, 0.98));
         let x = lerp(rest[0], peak[0], ux);
         let y = lerp(rest[1], peak[1], uy);
-        ([x, y], smoothstep(ramp(u, 0.10, 0.95)))
+        ([x, y], gentle_ramp(ramp(u, 0.18, 0.96)))
     } else if ms <= t_hold1 {
         (peak, 1.0)
     } else {
         let u = (ms - t_hold1) / (t_down - t_hold1);
-        // Mirror the sweeping arc on return: lower smoothly while sweeping forward before
-        // touching down vertically onto rest X.
-        let ux = 1.0 - smoothstep(ramp(1.0 - u, 0.04, 0.96)).powf(0.82);
-        let uy = 0.86 * smoothstep(ramp(u, 0.02, 0.76)) + 0.14 * smoothstep(ramp(u, 0.84, 1.0));
+        // Mirror the sweeping arc on return: relax the paw back to flat well before touchdown
+        // so it plants smoothly without spinning near the ground.
+        let ux = 1.0 - smoothstep(ramp(1.0 - u, 0.04, 0.96)).powf(0.80);
+        let uy = 0.86 * smoothstep(ramp(u, 0.02, 0.76)) + 0.14 * smoothstep(ramp(u, 0.82, 1.0));
         let x = lerp(peak[0], rest[0], ux);
         let y = lerp(peak[1], rest[1], uy);
-        ([x, y], 1.0 - smoothstep(ramp(u, 0.05, 0.90)))
+        ([x, y], 1.0 - gentle_ramp(ramp(u, 0.04, 0.82)))
     }
 }
 
@@ -314,10 +332,10 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
     );
 
     body.world_pivot[HIPS] = hips_p;
-    body.world_angle[HIPS] = (21.0 * bow - 3.0 * rear_ext + 0.65 * bow_tremble).to_radians() * s;
+    body.world_angle[HIPS] = (18.5 * bow - 3.0 * rear_ext + 0.65 * bow_tremble).to_radians() * s;
 
     body.world_pivot[CHEST] = chest_p;
-    body.world_angle[CHEST] = (13.0 * bow - 2.6 * rear_ext + 0.85 * bow_tremble).to_radians() * s;
+    body.world_angle[CHEST] = (14.5 * bow - 2.6 * rear_ext + 0.85 * bow_tremble).to_radians() * s;
 
     body.world_pivot[HAUNCH] = haunch_p;
     body.world_angle[HAUNCH] =
@@ -401,7 +419,7 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         lerp2(stand.world_pivot[HIND_FAR_THIGH], hf_hip_bow, bow),
         [
             (0.6 * rear_shift) * s + 0.12 * s * bow_tremble,
-            1.4 * rear_shift,
+            0.45 * rear_shift,
         ],
     );
 
@@ -492,10 +510,10 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
     let bend_u = if frame.reduced {
         0.0
     } else {
-        pulse_smooth(ms, 2320.0, 2660.0, 3080.0, 3420.0)
+        pulse_smooth(ms, 2320.0, 2640.0, 3100.0, 3420.0)
     };
-    let hn_bend = lerp(-1.0, -0.22, bend_u) * s;
-    let hn_paw_ang = (146.0 * hn_point).to_radians() * s;
+    let hn_bend = lerp(-1.0, -0.20, bend_u) * s;
+    let hn_paw_ang = (152.0 * hn_point).to_radians() * s;
     // Grow IK reach smoothly as the leg swings clear behind the hip so the knee stays open.
     let reach_u = rear_ext * rear_ext;
     let l_hn1_eff = lerp(l_hn1, l_hn1 + 2.9, reach_u);
@@ -523,14 +541,15 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         l_hn2,
         stand_w,
     );
-    // Drive the sleek tapering haunch + tucked underside + elongated white shin shape keys
+    // Drive the sleek tapering haunch + tucked underside/hip-cap + elongated white shin keys
     // via `hips_yaw` beyond ±90° (all other hip-region tracks clamp cleanly at ±90°).
     body.hips_yaw = s * (90.0 + 30.0 * rear_ext);
-    // Align the lit striped haunch (`cat-haunch`) colinearly along the extending hind thigh so
-    // its bright upper highlight and tabby stripes flow smoothly from rump into the white shin.
+    // Anchor the lit striped haunch (`cat-haunch`) deeply inside the rump and align it
+    // colinearly along the extending hind thigh so its bright upper highlight and tabby
+    // stripes taper monotonically from the rounded rump straight into the white shin.
     if rear_ext > 0.0 {
         let knee = body.world_pivot[HIND_NEAR_SHIN];
-        let ext_haunch_p = lerp2(hn_hip, knee, 0.43);
+        let ext_haunch_p = lerp2(hn_hip, knee, 0.40);
         // On Left facing, rotating `cat-left-haunch` +90 deg CW relative to the thigh keeps its
         // top bright highlight (`-Y`) facing the top-left scene light and its shaded underside
         // (`+Y`) below, while `+X` runs cleanly from rump to knee without twisting the mesh.
@@ -539,13 +558,24 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         } else {
             body.world_angle[HIND_NEAR_THIGH] + (0.5f32).to_radians()
         };
-        body.world_pivot[HAUNCH] = lerp2(haunch_p, ext_haunch_p, rear_ext);
+        let ang_w = if s < 0.0 {
+            rear_ext
+        } else {
+            smoothstep(ramp(rear_ext, 0.0, 0.65))
+        };
+        let pos_w = if s < 0.0 {
+            rear_ext
+        } else {
+            smoothstep(ramp(rear_ext, 0.0, 0.78))
+        };
+        body.world_pivot[HAUNCH] = lerp2(haunch_p, ext_haunch_p, pos_w);
         body.world_angle[HAUNCH] = lerp(
             stand.world_angle[HAUNCH] + (14.0 * bow).to_radians() * s,
             ext_haunch_ang,
-            rear_ext,
+            ang_w,
         );
     }
+    let hf_bend = lerp(-1.0, -0.45, rear_shift) * s;
     write_leg(
         &mut body,
         HIND_FAR_THIGH,
@@ -556,7 +586,7 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         yaw,
         l_hf1,
         l_hf2,
-        -s,
+        hf_bend,
         0.0,
     );
     apply_stand_leg_calibration(
@@ -570,14 +600,14 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
         stand_w,
     );
 
-    // --- Tail: rises tall with a graceful hooked tip curve during both stretch phases ---
+    // --- Tail: rises tall with a graceful, kink-free hooked curve during both stretch phases ---
     let tail_sway = if frame.reduced {
         0.0
     } else {
         let env = pulse(ms, 560.0, 780.0, 1480.0, 1740.0);
         4.5 * env * (TAU * 1.4 * (ms - 560.0) / 1000.0).sin()
     };
-    let tail_base_bow = [-24.4 * s, -27.2];
+    let tail_base_bow = [-24.0 * s, -27.4];
     let tail_base = add(
         lerp2(stand.world_pivot[TAIL_1], tail_base_bow, bow),
         [
@@ -585,9 +615,9 @@ pub(in crate::cat::art) fn solve_stretch(frame: &Frame<'_>, mut pose: Pose, snow
             -0.6 * rear_ext,
         ],
     );
-    let ta1 = (32.0 * bow + 22.0 * rear_ext + 0.35 * tail_sway).to_radians() * s;
-    let ta2 = (22.0 * bow + 12.0 * rear_ext + 0.75 * tail_sway).to_radians() * s;
-    let ta3 = (-16.0 * bow - 12.0 * rear_ext + 1.20 * tail_sway).to_radians() * s;
+    let ta1 = (24.0 * bow + 16.0 * rear_ext + 0.35 * tail_sway).to_radians() * s;
+    let ta2 = (20.0 * bow + 14.0 * rear_ext + 0.65 * tail_sway).to_radians() * s;
+    let ta3 = (8.0 * bow + 6.0 * rear_ext + 0.95 * tail_sway).to_radians() * s;
     write_tail_fk(&mut body, tail_base, ta1, ta2, ta3, yaw, 0.0);
 
     // Shape-key stretch factor: concave spine scoop, sleek horizontal forearms, spread front toes.
