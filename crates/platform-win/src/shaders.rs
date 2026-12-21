@@ -198,6 +198,13 @@ mod tests {
         ("water_detail_fs", Stage::Fragment),
         ("snow_detail_vs", Stage::Vertex),
         ("snow_detail_fs", Stage::Fragment),
+        ("deposit_shatter", Stage::Compute),
+        ("shatter_clump_vs", Stage::Vertex),
+        ("shatter_clump_fs", Stage::Fragment),
+        ("shatter_powder_vs", Stage::Vertex),
+        ("shatter_powder_fs", Stage::Fragment),
+        ("shatter_acc_vs", Stage::Vertex),
+        ("shatter_acc_fs", Stage::Fragment),
     ];
 
     fn parse_declared_registers(hlsl: &str) -> Vec<(RegisterClass, u32)> {

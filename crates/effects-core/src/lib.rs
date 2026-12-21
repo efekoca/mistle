@@ -62,6 +62,14 @@ impl Rect {
     }
 }
 
+/// Whether a window this size gets a pile; tooltips, palettes and the like don't.
+pub fn catches_snow(frame: &Rect) -> bool {
+    frame.width >= 120.0 && frame.height >= 60.0
+}
+
+/// Snow-catching window slots per screen (matches `DOCK - 1` in `effects-render`).
+pub const MAX_SNOW_WINDOWS: usize = 14;
+
 /// How much snow falls: the flake count, and the share and opacity of the large, soft foreground
 /// flakes.
 #[derive(Clone, Copy, Debug, PartialEq)]

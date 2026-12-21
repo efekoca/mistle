@@ -657,6 +657,7 @@ fn build_srgb_wgsl() -> String {
         snow.as_str(),
         include_str!("../../shaders/tree.wgsl"),
         include_str!("../../shaders/snowman.wgsl"),
+        include_str!("../../shaders/shatter.wgsl"),
         star_gate.as_str(),
         star_path.as_str(),
         plow.as_str(),

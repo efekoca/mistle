@@ -256,6 +256,10 @@ mod sys {
             (0, self.plan.vs_srv_slots, self.plan.ps_srv_slots)
         }
 
+        pub(crate) fn atlas_srv(&self) -> &ID3D11ShaderResourceView {
+            &self.atlas_srv
+        }
+
         pub(crate) fn draw(&self, shared: &Shared, outfit: Outfit, range: Range<usize>) {
             let Some(draw) = plan_draw(range) else {
                 return;

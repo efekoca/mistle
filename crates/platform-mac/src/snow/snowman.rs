@@ -25,6 +25,10 @@ impl Scene {
         if count < 2 || self.snowmen.get()[0] == 0 {
             return None;
         }
+        self.prepare_snowman_atlas(commands)
+    }
+
+    pub(super) fn prepare_snowman_atlas(&self, commands: &Commands) -> Option<&Resources> {
         let gpu = self.snowman_gpu.get_or_init(|| Resources {
             pipeline: render_pipeline(&self.library, "snowman_vs", "snowman_fs"),
             // Down to 1/16 size for a starter snowball on a 1x screen.
@@ -42,6 +46,9 @@ impl Scene {
 }
 
 impl Resources {
+    pub(super) fn atlas(&self) -> &Texture {
+        &self.atlas
+    }
     pub(super) fn draw(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,

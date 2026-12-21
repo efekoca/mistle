@@ -74,16 +74,34 @@ impl Snow {
             self.hide_pointer();
         }
         desk.set_reduce_motion(self.reduce_motion);
+        desk.set_clean_windows(self.clean);
         let visible = if layer == ObjectLayer::Front {
             &[][..]
         } else {
             windows
         };
         self.collect(desk, visible, now, scooped);
+        let need_shatter_windows =
+            layer == ObjectLayer::Front && !windows.is_empty() && desk.has_flying_snowman();
+        if need_shatter_windows {
+            desk.set_shatter_windows(Some(windows));
+        }
         let changed = match play {
             Some(play) => play.step(self, desk, windows, visible, now),
             None => desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
         };
+        if need_shatter_windows {
+            desk.set_shatter_windows(None);
+        }
+        if desk.take_clear_shatters() {
+            self.shatter.clear();
+        }
+        for id in desk.take_undone_shatters() {
+            self.shatter.undo(id);
+        }
+        for event in desk.take_shatters() {
+            self.shatter.enqueue(event, self.snowman_style, layer);
+        }
         self.set_desktop(desk, layer);
         changed
     }

@@ -5,6 +5,7 @@ pub mod cat;
 pub mod granular;
 pub mod plan;
 pub mod plow;
+pub mod shatter;
 pub mod snowman;
 pub mod star_path;
 pub mod timer;

@@ -1497,6 +1497,7 @@ impl RenderState {
                 let (tree, base, tree_scale, changed_event) =
                     self.desktop
                         .desk(&mon.key, desk_size, |desk, tree, layer, style| {
+                            mon.snow.set_snowman_style(style);
                             let scooped = scene.try_scooped();
                             let changed = scene.with_cat(|resident| {
                                 let play = resident.and_then(|resident_cat| {
@@ -1511,11 +1512,10 @@ impl RenderState {
                                         plow: &mon.plow,
                                     })
                                 });
-                                let obj_windows = object_windows(layer, &mon.local.windows);
                                 mon.snow.step_objects_with_cat(
                                     desk,
                                     layer,
-                                    obj_windows,
+                                    &mon.local.windows,
                                     pointer_now,
                                     scooped,
                                     play,
@@ -1553,6 +1553,9 @@ impl RenderState {
 
             mon.snow.track(mon.local.trail.make_contiguous());
             mon.snow.step(&mon.local.windows, &mon.local.held);
+            if let Some(scene) = mon.scene.as_mut() {
+                scene.set_shatter(mon.snow.shatter_frame());
+            }
 
             let raw_copies = if shared && !incoming.is_empty() {
                 Ledger::copies(&incoming, &mon.snow)
