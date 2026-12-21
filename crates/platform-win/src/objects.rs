@@ -22,12 +22,16 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+#[cfg(test)]
+use effects_core::Window;
 use effects_core::hesper_schedule::{self, Calendar, Visits};
 use effects_core::ipc::{self, Snowballs};
 use effects_core::memory::Memories;
 use effects_core::objects::{Desk, Desks, Objects};
 use effects_core::tree::Tree;
-use effects_core::{ObjectLayer, Rect, SnowmanStyle, Window};
+use effects_core::{ObjectLayer, Rect, SnowmanStyle};
+#[cfg(test)]
+use effects_render::{faded_at, object_windows};
 
 use crate::displays::KeyedMonitor;
 use crate::geometry::{Monitor, PixelRect};
@@ -120,23 +124,6 @@ pub fn hover_due(last: Option<(HitArea, f64)>, area: Option<HitArea>, now: f64) 
         (None, None) => false,
         (Some((was, at)), Some(area)) => was != area || now - at > 1.0,
         _ => true,
-    }
-}
-
-/// Returns true when `[x, y]` lies inside a fully faded window-drag region.
-pub fn faded_at(params: &effects_render::Params, [x, y]: [f64; 2]) -> bool {
-    let [left, top, w, h] = params.fade_rect;
-    params.fade >= 1.0
-        && (left..=left + w).contains(&(x as f32))
-        && (top..=top + h).contains(&(y as f32))
-}
-
-/// Returns the windows that occlude desktop objects for `layer` (`Front` objects ignore windows).
-pub fn object_windows(layer: ObjectLayer, windows: &[Window]) -> &[Window] {
-    if layer == ObjectLayer::Front {
-        &[]
-    } else {
-        windows
     }
 }
 
@@ -849,6 +836,7 @@ mod tests {
             frame,
             work_area: frame,
             scale,
+            dpi_confirmed: true,
             primary: left == 0 && top == 0,
             display: Display {
                 vendor: 0x10ac,

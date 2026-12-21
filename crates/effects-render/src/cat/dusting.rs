@@ -39,7 +39,7 @@ impl Cat {
         }
         if let Some(shed_ms) = match self.state {
             State::Start | State::Walk | State::Stop => Some(SHED_MS),
-            State::Hug if self.drawing.frames.is_some() => Some(HUG_SHED_MS),
+            State::Hug => Some(HUG_SHED_MS),
             _ => None,
         } {
             let shed = (u128::from(dt) * u128::from(d.full)).div_ceil(u128::from(shed_ms));
@@ -99,23 +99,4 @@ impl Drawing {
 
 pub(super) fn clearing(state: State, stage: Stage) -> bool {
     state == State::Shake || stage == Stage::ClearSnow
-}
-
-pub(super) fn bounds(pose: &art::Pose) -> [Rect; 2] {
-    [("snow", "head"), ("snow-back", "chest")].map(|(snow, body)| {
-        let Some(part) = pose.part(snow).or_else(|| pose.part(body)) else {
-            return Rect::default();
-        };
-        let [_, _, w, h] = art::TEXTURE_TILES[part.tile];
-        let [c, s] = part.rotation;
-        let [x, y] = part.origin;
-        let width = c.abs() * w + s.abs() * h;
-        let height = s.abs() * w + c.abs() * h;
-        Rect::new(
-            f64::from(x + (c * w - s * h - width) * 0.5),
-            f64::from(y + (s * w + c * h - height) * 0.5),
-            f64::from(width),
-            f64::from(height),
-        )
-    })
 }

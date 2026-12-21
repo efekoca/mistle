@@ -222,7 +222,7 @@ fn record_scene(spec: &SceneSpec, frames: usize, out_dir: &Path) -> SceneSummary
             drawing.update(&frame, ANCHOR_Y);
             drawing
                 .preview_frame()
-                .expect("unexpected vector fallback during 3D flow capture");
+                .expect("missing capture during 3D flow capture");
         });
         stage.draw(&[]);
         let (w, pixels) = stage.target.front_pixels();

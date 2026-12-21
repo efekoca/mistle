@@ -15,7 +15,7 @@ extension WinterScene {
 
     func lightGeometry(width: CGFloat) -> (vertices: Int, instances: Int) {
         switch self {
-        case .auroraFjord: (130, 5)
+        case .auroraFjord: (130, 6)
         case .lanternBridge where width == 5120: (4, 18)
         default: (4, 16)
         }
@@ -55,14 +55,26 @@ struct AuroraPreview: View {
     }
 }
 
-/// Mirrors the desktop clock in ambient.rs. A change in tempo continues the current wave.
+/// Mirrors the desktop clock in effects-core. A change in tempo continues the current wave.
 struct AuroraClock {
+    static let lighthousePeriod: Double = 6
+    static let lighthouseReducedLevel: Double = 0.22
+
     let timestamp: Double
     let seconds: Double
     let amount: Double
     let drift: Double
     let detailMix: Double
     private let rate: Double
+
+    static func lighthouseFlash(at seconds: Double, reduceMotion: Bool = false) -> Double {
+        if reduceMotion { return lighthouseReducedLevel }
+        let wrapped = seconds.truncatingRemainder(dividingBy: lighthousePeriod)
+        let phase = (wrapped < 0 ? wrapped + lighthousePeriod : wrapped) / lighthousePeriod
+        let c = 0.5 + 0.5 * cos(2 * .pi * phase)
+        let c3 = c * c * c
+        return 0.25 * c3 + 0.75 * c3 * c3 * c3
+    }
 
     init(at now: Double, level: MotionLevel, drift: Double = 0, details: Bool = false,
          after previous: Self? = nil) {
@@ -142,7 +154,7 @@ final class AuroraPass {
         guard let commands = queue.makeCommandBuffer(),
             let draw = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         let w = Float(size.width), h = Float(size.height)
-        let beacon = Float(clock.timestamp.truncatingRemainder(dividingBy: 7))
+        let beacon = Float(AuroraClock.lighthouseFlash(at: clock.timestamp))
         var params = (
             SIMD4<Float>(0, 0, w, h), SIMD4<Float>(w, h, beacon, 1),
             SIMD4<Float>(Float(clock.amount), Float(clock.seconds), scene.motionCode, Float(clock.drift))

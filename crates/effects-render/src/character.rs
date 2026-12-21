@@ -1,11 +1,11 @@
 //! Shared point-space rig instances. The atlas contains three texels per point.
-use effects_core::{cat::art, rig::Part, visitor};
+use effects_core::{visitor, visitor::Part};
 
 pub fn shader() -> String {
     format!(
         "const VISITOR_PARTS: u32 = {}u;\nconst CAT_MAX_VERTICES: u32 = {}u;\n{}",
         visitor::PARTS,
-        art::puppet::CAT_MAX_VERTICES,
+        crate::cat::CAT_MAX_VERTICES,
         include_str!("../../../shaders/visitor.wgsl")
     )
 }

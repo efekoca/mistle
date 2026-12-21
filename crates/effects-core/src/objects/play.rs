@@ -200,15 +200,6 @@ impl Desk {
         })
     }
 
-    pub fn bat(&mut self, id: u64, paw: [f64; 2], direction: f64, view: View<'_>) {
-        let [x, y] = if self.reduced_motion {
-            [125., -80.]
-        } else {
-            [300., -165.]
-        };
-        self.bat_with_velocity(id, paw, [direction * x, y], view);
-    }
-
     pub fn bat_with_velocity(&mut self, id: u64, paw: [f64; 2], vel: [f64; 2], view: View<'_>) {
         if let Some(i) = self.touched(id, paw, view) {
             self.objects[i].flight = Some(Flight {

@@ -1,14 +1,12 @@
 use super::*;
 use effects_core::{
     Window,
-    objects::{CatCommand, CatPart, CatTarget, Desk, SNOW_BINS},
+    objects::{CatCommand, CatTarget, Desk, SNOW_BINS},
     star_path::Stage as PathStage,
 };
 
 /// Maximum snow burial in points when snow height readback is unavailable.
 const UNRELIABLE_BURIAL: f64 = 6.0;
-/// Share of a head/body tile's half-size inside the safe clickable ellipse.
-const PART_INSET: f32 = 0.38;
 const UNRELIABLE_SCALE: f64 = 0.75;
 /// Cursor speed in pt/s that reaches full pendulum deflection.
 const PENDULUM_VEL_SCALE: f64 = 600.0;
@@ -74,61 +72,6 @@ impl Pendulum {
     }
 }
 
-pub(super) struct Swing {
-    pivot: Option<[f32; 2]>,
-    rotation: (f32, f32),
-}
-
-impl Swing {
-    pub(super) fn new(pose: &art::Pose, degrees: f32) -> Self {
-        Self {
-            pivot: (degrees != 0.).then(|| pose.sockets("carry").next().expect("lift grip")),
-            rotation: degrees.to_radians().sin_cos(),
-        }
-    }
-
-    pub(super) fn point(&self, point: [f32; 2]) -> [f32; 2] {
-        let Some([x, y]) = self.pivot else {
-            return point;
-        };
-        let (s, c) = self.rotation;
-        let dx = point[0] - x;
-        let dy = point[1] - y;
-        [x + c * dx - s * dy, y + s * dx + c * dy]
-    }
-
-    #[cfg(test)]
-    pub(super) fn part(&self, part: effects_core::rig::Part) -> effects_core::rig::Part {
-        if self.pivot.is_none() {
-            return part;
-        }
-        let (sa, ca) = self.rotation;
-        let [c, s] = part.rotation;
-        effects_core::rig::Part {
-            origin: self.point(part.origin),
-            rotation: [c * ca - s * sa, s * ca + c * sa],
-            ..part
-        }
-    }
-}
-
-pub(super) fn parts(pose: &art::Pose) -> [Option<CatPart>; 3] {
-    ["head", "chest", "hips"].map(|name| {
-        let part = pose.part(name).filter(|part| part.opacity > 0.)?;
-        let [_, _, w, h] = art::TEXTURE_TILES[part.tile];
-        let [c, s] = part.rotation;
-        Some(CatPart {
-            center: [
-                part.origin[0] + 0.5 * (c * w - s * h),
-                part.origin[1] + 0.5 * (s * w + c * h),
-            ]
-            .map(f64::from),
-            axes: [PART_INSET * w, PART_INSET * h].map(f64::from),
-            rotation: part.rotation.map(f64::from),
-        })
-    })
-}
-
 impl Landing {
     pub(super) fn advance(&mut self, pose: &Frame<'_>, end: f32) {
         let ms = pose.local_ms as f32;
@@ -171,7 +114,7 @@ impl Cat {
         base: f64,
         contact: bool,
     ) -> bool {
-        if !contact || self.drawing.frames.is_none() {
+        if !contact {
             return contact;
         }
         if anchor_y >= base {
@@ -346,8 +289,8 @@ impl Cat {
                 target.push_occluder(r);
             }
         }
-        let x0 = anchor[0] - art::REACH;
-        let width = 2. * art::REACH;
+        let x0 = anchor[0] - REACH;
+        let width = 2. * REACH;
         let tops = if reliable {
             self.bed.crests(snow, x0, width)
         } else {
@@ -564,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn captured_downward_first_drag_and_2d_flow_keep_single_release() {
+    fn downward_first_drag_releases_once() {
         // 3D genuine downward drag on frame 1 releases once (in snow and on bare floor).
         if let Some(bytes) = capture_bytes() {
             for snow_pt in [0, 5] {
@@ -579,14 +522,5 @@ mod tests {
                 assert!(rig.desk.take_cat_command().is_none());
             }
         }
-
-        // 2D keeps the legacy immediate snow grounding on low anchor contact and single release.
-        let mut rig = Rig::new(None, 6, None);
-        let (origin, offset) = rig.press();
-        rig.drag(offset, [origin[0] + 3.9, origin[1] - 1.0]);
-        assert_eq!(rig.step(), State::Land);
-        assert!(!rig.desk.holding());
-        rig.desk.release(rig.cat.elapsed_ms / 1000.);
-        assert!(rig.desk.take_cat_command().is_none());
     }
 }

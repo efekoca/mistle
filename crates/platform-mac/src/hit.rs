@@ -14,7 +14,9 @@ use effects_core::tree::Tree;
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSAlert, NSColor, NSEvent, NSPanel, NSScreen, NSView};
+use objc2_app_kit::{
+    NSAccessibility, NSAccessibilityImageRole, NSAlert, NSColor, NSEvent, NSPanel, NSScreen, NSView,
+};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{NSString, ns_string};
@@ -316,6 +318,7 @@ struct Target {
 
 struct Hit {
     panel: Retained<NSPanel>,
+    view: Retained<HitView>,
     target: Option<Target>,
     /// Set from a press on an object until the button comes up.
     pressed: bool,
@@ -332,13 +335,27 @@ pub(crate) fn install(mtm: MainThreadMarker) {
     // Fully clear, the window server would pass clicks through.
     panel.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 1.0 / 255.0)));
     let view: Retained<HitView> = unsafe { msg_send![HitView::alloc(mtm), initWithFrame: frame] };
+    view.setAccessibilityElement(false);
+    view.setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));
     panel.setContentView(Some(&view));
     HIT.with(|h| {
         *h.borrow_mut() = Some(Hit {
             panel,
+            view,
             target: None,
             pressed: false,
         })
+    });
+}
+
+pub(crate) fn update_cat_label(settings: &effects_core::Settings) {
+    HIT.with(|hit| {
+        if let Some(hit) = hit.borrow().as_ref()
+            && hit.target.as_ref().is_some_and(|t| t.kind == HitKind::Cat)
+        {
+            hit.view
+                .setAccessibilityLabel(Some(&NSString::from_str(&settings.cat_label())));
+        }
     });
 }
 
@@ -376,6 +393,13 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
                     CGSize::new(area.width, area.height),
                 );
                 hit.panel.setFrame_display(frame, false);
+                if hit.target.as_ref().map(|t| t.kind) != Some(kind) {
+                    let cat = kind == HitKind::Cat;
+                    let label =
+                        cat.then(|| NSString::from_str(&crate::control::settings().cat_label()));
+                    hit.view.setAccessibilityLabel(label.as_deref());
+                    hit.view.setAccessibilityElement(cat);
+                }
                 if hit.target.is_none() {
                     hit.panel.setIgnoresMouseEvents(false);
                     hit.panel.orderFrontRegardless();
@@ -435,6 +459,8 @@ pub(crate) fn stopped(key: &str) {
 
 fn hide(hit: &mut Hit) {
     hit.target = None;
+    hit.view.setAccessibilityElement(false);
+    hit.view.setAccessibilityLabel(None);
     hit.panel.setIgnoresMouseEvents(true);
     hit.panel.orderOut(None);
 }

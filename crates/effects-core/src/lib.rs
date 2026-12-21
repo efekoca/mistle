@@ -389,12 +389,11 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub cat_coat: Option<CatCoat>,
-    /// 3D cat is enabled when assets are available until the user opts out.
     #[serde(
         deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
-    pub cat_preview: Option<bool>,
+    pub cat_name: Option<cat::CatName>,
 }
 
 fn preset<T>(name: Option<&str>, presets: &[(&str, T)], default: usize) -> usize {
@@ -477,8 +476,14 @@ impl Settings {
         self.cat_coat.unwrap_or_default()
     }
 
-    pub fn cat_preview(&self) -> bool {
-        self.cat_preview.unwrap_or(true)
+    pub fn cat_name(&self) -> &str {
+        self.cat_name
+            .as_ref()
+            .map_or(cat::DEFAULT_CAT_NAME, cat::CatName::as_str)
+    }
+
+    pub fn cat_label(&self) -> String {
+        format!("{}, cat", self.cat_name())
     }
 
     pub fn hesper_auto(&self) -> bool {
@@ -610,7 +615,6 @@ mod tests {
             "snowman_style",
             "flake_mode",
             "flake_size",
-            "cat_preview",
             "toured",
             "wallpaper_scene",
             "wallpaper_motion",

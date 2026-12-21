@@ -26,12 +26,6 @@ public enum CatCoat: String, Codable, CaseIterable, Sendable {
 // An unknown or malformed optional setting must not discard the rest of a v3 state.
 // Commands still require a valid value.
 private extension KeyedDecodingContainer {
-    func decodeIfPresent(_ type: Bool.Type, forKey key: Key) throws -> Bool? {
-        if key.stringValue == "catPreview" { return try? decode(type, forKey: key) }
-        guard contains(key), try !decodeNil(forKey: key) else { return nil }
-        return try decode(type, forKey: key)
-    }
-
     func decodeIfPresent(_ type: CatCoat.Type, forKey key: Key) -> CatCoat? {
         try? decode(type, forKey: key)
     }
@@ -171,7 +165,7 @@ public enum Command: Codable, Equatable, Sendable {
     case runSnowplow
     case setCatEnabled(Bool)
     case setCatCoat(CatCoat)
-    case setCatPreview(Bool)
+    case setCatName(String)
     case inviteHesper
     case endHesperVisit
     case setHesperAuto(Bool)
@@ -230,8 +224,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_snowman_style": self = .setSnowmanStyle(try c.decode(SnowmanStyle.self, forKey: .style))
         case "reset_tree_positions": self = .resetTreePositions
         case "set_cat_enabled": self = .setCatEnabled(try c.decode(Bool.self, forKey: .enabled))
+        case "set_cat_name": self = .setCatName(try c.decode(String.self, forKey: .name))
         case "set_cat_coat": self = .setCatCoat(try c.decode(CatCoat.self, forKey: .coat))
-        case "set_cat_preview": self = .setCatPreview(try c.decode(Bool.self, forKey: .enabled))
         case "invite_hesper": self = .inviteHesper
         case "end_hesper_visit": self = .endHesperVisit
         case "set_hesper_auto": self = .setHesperAuto(try c.decode(Bool.self, forKey: .enabled))
@@ -329,12 +323,12 @@ public enum Command: Codable, Equatable, Sendable {
         case .setCatEnabled(let enabled):
             try c.encode("set_cat_enabled", forKey: .type)
             try c.encode(enabled, forKey: .enabled)
+        case .setCatName(let name):
+            try c.encode("set_cat_name", forKey: .type)
+            try c.encode(name, forKey: .name)
         case .setCatCoat(let coat):
             try c.encode("set_cat_coat", forKey: .type)
             try c.encode(coat, forKey: .coat)
-        case .setCatPreview(let enabled):
-            try c.encode("set_cat_preview", forKey: .type)
-            try c.encode(enabled, forKey: .enabled)
         case .inviteHesper:
             try c.encode("invite_hesper", forKey: .type)
         case .endHesperVisit:
@@ -447,8 +441,9 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var snowplowAvailable: Bool?
     public var catEnabled: Bool?
     public var catCoat: CatCoat?
-    /// Missing when the agent can only draw the 2D cat.
-    public var catPreview: Bool?
+    public var catName: String?
+    public var catDefaultName: String?
+    public var catNameLimit: Int?
     /// Preview agents report both fields when visits are supported.
     public var hesperAuto: Bool?
     public var hesperRunning: Bool?

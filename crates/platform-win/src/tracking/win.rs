@@ -625,10 +625,10 @@ fn read_candidate(hwnd: HWND, own_pid: u32, known: bool) -> Option<WindowCandida
         None
     };
 
-    let frame = if visible && !iconic && !cloaked {
+    let (frame, extended) = if visible && !iconic && cloaked != Some(true) {
         read_window_frame(hwnd)?
     } else {
-        PixelRect::default()
+        (PixelRect::default(), false)
     };
 
     Some(WindowCandidate {
@@ -637,7 +637,8 @@ fn read_candidate(hwnd: HWND, own_pid: u32, known: bool) -> Option<WindowCandida
         frame,
         visible,
         iconic,
-        cloaked,
+        cloaked: cloaked == Some(true),
+        dwm_confirmed: extended && cloaked == Some(false),
         style,
         ex_style,
         has_owner,
@@ -646,7 +647,7 @@ fn read_candidate(hwnd: HWND, own_pid: u32, known: bool) -> Option<WindowCandida
     })
 }
 
-fn read_cloaked(hwnd: HWND) -> bool {
+fn read_cloaked(hwnd: HWND) -> Option<bool> {
     let mut cloaked = 0u32;
     // SAFETY: `cloaked` is a valid writable `u32` matching `size_of::<u32>()`.
     let ok = unsafe {
@@ -657,7 +658,7 @@ fn read_cloaked(hwnd: HWND) -> bool {
             size_of::<u32>() as u32,
         )
     };
-    ok.is_ok() && cloaked != 0
+    ok.ok().map(|()| cloaked != 0)
 }
 
 fn read_layered_alpha(hwnd: HWND) -> Option<u8> {
@@ -668,7 +669,7 @@ fn read_layered_alpha(hwnd: HWND) -> Option<u8> {
     (ok.is_ok() && (flags.0 & LWA_ALPHA.0) != 0).then_some(alpha)
 }
 
-fn read_window_frame(hwnd: HWND) -> Option<PixelRect> {
+fn read_window_frame(hwnd: HWND) -> Option<(PixelRect, bool)> {
     let mut rect = RECT::default();
     // SAFETY: `rect` is a valid writable `RECT` matching `size_of::<RECT>()`.
     let dwm = unsafe {
@@ -679,13 +680,14 @@ fn read_window_frame(hwnd: HWND) -> Option<PixelRect> {
             size_of::<RECT>() as u32,
         )
     };
-    if dwm.is_ok() {
-        return Some(PixelRect::new(rect.left, rect.top, rect.right, rect.bottom));
+    if dwm.is_err() {
+        // SAFETY: `rect` is a valid writable `RECT`.
+        unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
     }
-    // SAFETY: `rect` is a valid writable `RECT`.
-    unsafe { GetWindowRect(hwnd, &mut rect) }
-        .ok()
-        .map(|()| PixelRect::new(rect.left, rect.top, rect.right, rect.bottom))
+    Some((
+        PixelRect::new(rect.left, rect.top, rect.right, rect.bottom),
+        dwm.is_ok(),
+    ))
 }
 
 #[cfg(test)]

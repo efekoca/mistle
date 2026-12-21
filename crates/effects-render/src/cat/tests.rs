@@ -87,6 +87,7 @@ fn clipped_dock_must_fit_both_margins_and_cannot_drift_away() {
 fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     let snow = snow();
     let mut cat = Cat::new(1, &snow, CatTiming::default());
+    cat.set_frames(FrameSet::parse(frames::tests::fixture()));
     let plow = Plow::default();
     cat.step(&snow, IDLE, &Visit::default(), &plow);
     let space = cat.space();
@@ -208,7 +209,7 @@ fn dock_height_changes_stay_on_dock_without_teleporting_and_floor_cat_turns_befo
     assert!(!f.on_dock && f.x < 250.);
     snow.set_dock(Some(Rect::new(320., 96., 240., 48.)));
     let mut turned = false;
-    for _ in 0..600 {
+    for _ in 0..900 {
         let (on_dock, x, state) = {
             let f = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
             (f.on_dock, f.x, f.state)
@@ -351,16 +352,16 @@ fn cat_uniforms_match_wgsl_layout() {
         panic!("CatVertex is not a struct");
     };
     let _ = layouter[vh];
-    assert_eq!(*vspan as usize, size_of::<DeformedVertex>());
+    assert_eq!(*vspan as usize, size_of::<Vertex>());
     let vwgsl: Vec<(&str, usize)> = vmembers
         .iter()
         .map(|m| (m.name.as_deref().unwrap(), m.offset as usize))
         .collect();
     let vrust = vec![
-        ("world", std::mem::offset_of!(DeformedVertex, world)),
-        ("atlas", std::mem::offset_of!(DeformedVertex, atlas)),
-        ("opacity", std::mem::offset_of!(DeformedVertex, opacity)),
-        ("feather", std::mem::offset_of!(DeformedVertex, feather)),
+        ("world", std::mem::offset_of!(Vertex, world)),
+        ("atlas", std::mem::offset_of!(Vertex, atlas)),
+        ("opacity", std::mem::offset_of!(Vertex, opacity)),
+        ("feather", std::mem::offset_of!(Vertex, feather)),
     ];
     assert_eq!(vwgsl, vrust);
 }
@@ -380,6 +381,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     let mut visit = Visit::default();
     let mut plow = Plow::default();
     let mut cat = Cat::new(13, &snow, CatTiming::default());
+    cat.set_frames(FrameSet::parse(frames::tests::fixture()));
     let rows = |h| [[h * crate::FIXED as u32; COLS], [0; COLS]];
     cat.set_bed(&rows(0), snow.params().into());
 
@@ -495,160 +497,6 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
         }
     }
     assert!(plow_overlapped, "snowplow should pass behind the cat");
-}
-
-#[test]
-fn a_sleeping_cat_breathes_between_sighs_without_resampling_every_frame() {
-    let snow = snow();
-    let mut cat = Cat::new(17, &snow, CatTiming::default());
-    for reduced in [false, true] {
-        let mut f = Frame {
-            state: State::Sleep,
-            stage: Stage::Hold,
-            local_ms: 0.,
-            beat: None,
-            reduced,
-            ..cat.step(&snow, IDLE, &Visit::default(), &Plow::default())
-        };
-        let mut drawing = Drawing::default();
-        drawing.update(&f, 136.);
-        let rest = drawing.vertices().to_vec();
-        f.local_ms = 33.;
-        drawing.update(&f, 136.);
-        assert_eq!(drawing.samples, 1);
-        f.local_ms = 1400.;
-        drawing.update(&f, 136.);
-        let lift = rest
-            .iter()
-            .zip(drawing.vertices())
-            .map(|(a, b)| a.world[1] - b.world[1])
-            .fold(0.0_f32, f32::max);
-        if reduced {
-            assert_eq!(drawing.samples, 1);
-            assert_eq!(lift, 0.);
-        } else {
-            assert!((0.1..0.5).contains(&lift), "quiet inhale {lift}");
-        }
-        f.local_ms = 3200.;
-        drawing.update(&f, 136.);
-        assert!(
-            rest.iter()
-                .zip(drawing.vertices())
-                .all(|(a, b)| a.world == b.world)
-        );
-    }
-}
-
-#[test]
-fn folding_the_paws_keeps_support_on_the_same_snowbank() {
-    use State::*;
-    let snow = snow();
-    let t = CatTiming::default();
-    let mut cat = Cat::new(17, &snow, CatTiming::default());
-    let base = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
-    // A drift under one side turns an abrupt contact swap into a visible hop.
-    let mut bed = Bed::default();
-    bed.rows[0][(128. / COL_W) as usize..].fill(10 * crate::FIXED as u32);
-    for facing in [Facing::Right, Facing::Left] {
-        for reduced in [false, true] {
-            let mut draw = Drawing::default();
-            let mut prev: Option<(f32, f32)> = None;
-            for (state, stage) in [
-                (Sit, Stage::Hold),
-                (Loaf, Stage::Clip),
-                (Loaf, Stage::Hold),
-                (LieDown, Stage::Clip),
-                (Sleep, Stage::Hold),
-                (WakeUp, Stage::Clip),
-                (Sit, Stage::Hold),
-                (Loaf, Stage::Clip),
-                (Loaf, Stage::Exit),
-                (Sit, Stage::Hold),
-            ] {
-                let clip = t.clip(state);
-                let dur = match stage {
-                    Stage::Clip => clip.duration[reduced as usize],
-                    Stage::Exit => clip.exit[reduced as usize],
-                    _ => 0,
-                };
-                for i in 0..=(dur * 60).div_ceil(1000) {
-                    let ms = (i as f64 * 1000. / 60.).min(dur as f64);
-                    draw.update(
-                        &Frame {
-                            state,
-                            stage,
-                            local_ms: ms,
-                            beat: None,
-                            reduced,
-                            facing,
-                            x: 128.,
-                            ..base
-                        },
-                        144.,
-                    );
-                    let u = &draw.uniforms;
-                    let x: f32 = u.paws.into_iter().zip(u.weights).map(|(x, w)| x * w).sum();
-                    let height = bed.cat_lift(u, &snow);
-                    assert!((u.weights.iter().sum::<f32>() - 1.).abs() < 1e-5);
-                    if let Some((px, ph)) = prev {
-                        assert!(
-                            (px - x).abs() < 0.5 && (ph - height).abs() < 0.75,
-                            "{state:?} {stage:?} {facing:?} {ms}ms: support {px}->{x}, lift {ph}->{height}"
-                        );
-                    }
-                    prev = Some((x, height));
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn approaching_plow_triggers_startle_watch_and_recovery_on_same_lane() {
-    let snow = snow();
-    let mut cat = Cat::new(7, &snow, CatTiming::default());
-    let visit = Visit::default();
-    let mut plow = Plow::default();
-    let working = Some(IdleSample {
-        idle_ms: 0,
-        stale: false,
-    });
-
-    cat.step(&snow, working, &visit, &plow);
-    plow.start(SIZE, snow.dock());
-
-    let mut saw_startled = false;
-    let mut saw_watch = false;
-    let mut saw_exit = false;
-    let mut recovered = false;
-
-    for _ in 0..420 {
-        plow.step(1.0 / 30.0, SIZE, snow.dock(), false, false);
-        let f = cat.step(&snow, working, &visit, &plow);
-        if f.state == State::Startled {
-            saw_startled = true;
-        }
-        if saw_startled && f.state == State::SitFront {
-            saw_watch = true;
-            if f.stage == Stage::Exit {
-                saw_exit = true;
-            }
-        }
-        if saw_exit && f.state == State::Sit {
-            recovered = true;
-            break;
-        }
-    }
-
-    assert!(
-        saw_startled,
-        "cat should startle as the snowplow approaches"
-    );
-    assert!(saw_watch, "cat should watch the snowplow pass in SitFront");
-    assert!(
-        saw_exit && recovered,
-        "cat should relax back to Sit after the snowplow clears"
-    );
 }
 
 #[test]

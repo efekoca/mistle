@@ -2,6 +2,7 @@
 //! coalescing, shaped as plain data so every rule builds and tests on every host.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use effects_core::screens::{Area, Display, Placement, Snapshot, TRAIL};
 use effects_core::{FRAME_RATES, Rect, Window};
@@ -212,6 +213,8 @@ pub struct Monitor {
     pub work_area: PixelRect,
     /// Effective scale factor (`dpi / 96.0`).
     pub scale: f64,
+    /// The monitor and DWM window readings share physical pixel coordinates.
+    pub dpi_confirmed: bool,
     /// Whether this is the primary monitor (`MONITORINFOF_PRIMARY`).
     pub primary: bool,
     /// Stable display identity usable with `effects_core::screens::DisplayKeys`.
@@ -245,6 +248,14 @@ impl Monitor {
     /// Work area in this monitor's local points.
     pub fn local_work_area(&self) -> Rect {
         self.pixels_to_local_points(self.work_area)
+    }
+
+    pub fn perch_area(&self) -> Rect {
+        if self.dpi_confirmed {
+            self.local_work_area()
+        } else {
+            Rect::default()
+        }
     }
 
     /// Screen `Area` in local points; `menu_bar` holds any top work-area inset (e.g. a top taskbar).
@@ -439,6 +450,8 @@ pub struct PixelWindow {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PixelSnapshot {
     pub windows: Vec<PixelWindow>,
+    /// Visible masks whose top edges cannot support the cat.
+    pub no_perch: Arc<[u32]>,
     pub held: Vec<u32>,
     pub minimised: Vec<u32>,
     pub trail: VecDeque<PixelWindow>,
@@ -491,8 +504,10 @@ pub struct WindowCandidate {
     /// `HWND` truncated to `u32`.
     pub id: u32,
     pub pid: u32,
-    /// Extended frame bounds (`DWMWA_EXTENDED_FRAME_BOUNDS`) in global physical pixels.
+    /// Global physical pixels, including resize borders only on GetWindowRect fallback.
     pub frame: PixelRect,
+    /// DWM confirmed both the visible bounds and the uncloaked state.
+    pub dwm_confirmed: bool,
     pub visible: bool,
     /// `IsIconic(hwnd)`.
     pub iconic: bool,
@@ -506,6 +521,12 @@ pub struct WindowCandidate {
     /// non-layered windows and `UpdateLayeredWindow` per-pixel alpha windows.
     pub layered_alpha: Option<u8>,
     pub class_name: String,
+}
+
+impl WindowCandidate {
+    fn can_perch(&self) -> bool {
+        self.dwm_confirmed && self.style & WS_MAXIMIZE == 0
+    }
 }
 
 /// Result of classifying a top-level window candidate.
@@ -645,13 +666,19 @@ impl SnapshotState {
         let mut minimised_now = Vec::new();
         let mut off_desktop_now = Vec::new();
 
+        let mut no_perch = Vec::new();
         for c in candidates {
             match classify_window(c, own_pid) {
-                WindowState::Visible => visible.push(PixelWindow {
-                    id: c.id,
-                    frame: c.frame,
-                    seen,
-                }),
+                WindowState::Visible => {
+                    if !c.can_perch() {
+                        no_perch.push(c.id);
+                    }
+                    visible.push(PixelWindow {
+                        id: c.id,
+                        frame: c.frame,
+                        seen,
+                    });
+                }
                 WindowState::Minimised => minimised_now.push(c.id),
                 WindowState::OffDesktop => off_desktop_now.push(c.id),
                 WindowState::Ignored => {}
@@ -694,6 +721,9 @@ impl SnapshotState {
 
         self.last_visible = visible.iter().map(|w| w.id).collect();
         self.snapshot.windows = visible;
+        if self.snapshot.no_perch.as_ref() != no_perch {
+            self.snapshot.no_perch = no_perch.into();
+        }
         self.snapshot.held.clone_from(&self.held);
         self.snapshot.minimised.clear();
         self.snapshot
@@ -732,6 +762,16 @@ impl SnapshotState {
             .find(|w| w.id == candidate.id)
         {
             *existing = reading;
+            let excluded = !candidate.can_perch();
+            if self.snapshot.no_perch.contains(&candidate.id) != excluded {
+                let mut ids = self.snapshot.no_perch.to_vec();
+                if excluded {
+                    ids.push(candidate.id);
+                } else {
+                    ids.retain(|&id| id != candidate.id);
+                }
+                self.snapshot.no_perch = ids.into();
+            }
         }
         self.snapshot.note(reading);
         true
@@ -943,17 +983,23 @@ impl Coalescer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const OWN_PID: u32 = 4242;
 
-    fn monitor(handle: u64, frame: PixelRect, work_area: PixelRect, scale: f64) -> Monitor {
+    pub(crate) fn monitor(
+        handle: u64,
+        frame: PixelRect,
+        work_area: PixelRect,
+        scale: f64,
+    ) -> Monitor {
         Monitor {
             handle,
             frame,
             work_area,
             scale,
+            dpi_confirmed: true,
             primary: frame.left == 0 && frame.top == 0,
             display: Display {
                 vendor: 0x10ac,
@@ -965,11 +1011,12 @@ mod tests {
         }
     }
 
-    fn candidate(id: u32, frame: PixelRect) -> WindowCandidate {
+    pub(crate) fn candidate(id: u32, frame: PixelRect) -> WindowCandidate {
         WindowCandidate {
             id,
             pid: 1000,
             frame,
+            dwm_confirmed: true,
             visible: true,
             iconic: false,
             cloaked: false,
@@ -979,6 +1026,34 @@ mod tests {
             layered_alpha: None,
             class_name: "Notepad".to_owned(),
         }
+    }
+
+    #[test]
+    fn uncertain_and_maximised_frames_remain_masks_but_never_perches() {
+        let mut tracker = SnapshotState::default();
+        let frame = PixelRect::new(80, 96, 720, 400);
+        let mut w = candidate(1, frame);
+        w.dwm_confirmed = false;
+        let mut maximised = candidate(2, frame);
+        maximised.style = WS_MAXIMIZE;
+        let snap = tracker.apply_full(
+            &[w.clone(), maximised, candidate(3, frame)],
+            OWN_PID,
+            0.,
+            None,
+        );
+        assert_eq!(&*snap.no_perch, &[1, 2]);
+        assert_eq!(snap.windows.len(), 3);
+        w.dwm_confirmed = true;
+        assert!(tracker.apply_single(&w, OWN_PID, 0.1));
+        assert_eq!(&*tracker.snapshot().no_perch, &[2]);
+        w.style = WS_MAXIMIZE;
+        assert!(tracker.apply_single(&w, OWN_PID, 0.2));
+        assert!(tracker.snapshot().no_perch.contains(&1));
+        w.iconic = true;
+        let snap = tracker.apply_full(&[w], OWN_PID, 0.3, None);
+        assert!(snap.no_perch.is_empty());
+        assert_eq!(snap.minimised, [1]);
     }
 
     #[test]
@@ -1078,6 +1153,7 @@ mod tests {
                     seen: 1.0,
                 },
             ],
+            no_perch: Arc::default(),
             held: vec![99],
             minimised: vec![77],
             trail: VecDeque::new(),

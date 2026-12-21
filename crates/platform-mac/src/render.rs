@@ -18,8 +18,10 @@ use effects_core::screens::{Slot, Snapshot};
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::{self, RestingWind};
 use effects_core::{DENSITIES, FlakeMode, FlakeSize, ObjectLayer, Rect, WINDS, Window};
+#[cfg(test)]
+use effects_render::faded_at;
 use effects_render::piles::Ledger;
-use effects_render::{Snow, cat};
+use effects_render::{Snow, cat, object_windows};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
@@ -410,19 +412,6 @@ pub(crate) fn set_ambient(gate: Arc<AtomicBool>, frame: Option<crate::ambient::F
     });
 }
 
-fn object_windows(layer: ObjectLayer, windows: &[Window]) -> &[Window] {
-    if layer == ObjectLayer::Front {
-        &[]
-    } else {
-        windows
-    }
-}
-
-fn faded_at(p: &effects_render::Params, [x, y]: [f64; 2]) -> bool {
-    let [left, top, w, h] = p.fade_rect;
-    p.fade >= 1. && (left..=left + w).contains(&(x as f32)) && (top..=top + h).contains(&(y as f32))
-}
-
 fn desktop_hover(
     desk: &Desk,
     at: [f64; 2],
@@ -431,18 +420,11 @@ fn desktop_hover(
     layer: ObjectLayer,
     params: &effects_render::Params,
 ) -> Option<Area> {
-    let front = layer == ObjectLayer::Front;
-    let faded = !front && faded_at(params, at);
-    // CatTarget already clips the fade, except when the window itself
-    // carries the cat. Keep the desktop mask for trees and snowballs.
-    let area = desk.hit_area(at, object_windows(layer, windows), dock, layer, false)?;
-    if faded && area.kind != crate::hit::HitKind::Cat {
-        return None;
-    }
+    let area = params.desktop_hover(desk, at, windows, dock, layer)?;
     Some(Area {
         rect: area.rect,
         kind: area.kind,
-        front,
+        front: layer == ObjectLayer::Front,
     })
 }
 

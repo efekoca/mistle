@@ -10,6 +10,7 @@ pub mod cat;
 pub mod character;
 pub mod flake_atlas;
 mod gather;
+pub use gather::{faded_at, object_windows};
 pub mod piles;
 pub mod shatter;
 

@@ -240,6 +240,7 @@ mod tests {
             frame,
             work_area: frame,
             scale: 1.0,
+            dpi_confirmed: true,
             primary: x == 0,
             display: select_display_for_gdi_device(gdi, paths, handle).0,
         }

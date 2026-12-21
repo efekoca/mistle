@@ -175,13 +175,8 @@ struct SnowConfig {
     snowplow_auto: bool,
     cat_enabled: bool,
     cat_coat: CatCoat,
-    cat_preview: bool,
     surprises: bool,
     pub tree_gifts: TreeGifts,
-}
-
-fn cat_3d_active(cat_enabled: bool, settings: &Settings, available: bool) -> bool {
-    cat_enabled && settings.cat_preview() && available
 }
 
 // Keep Steady reads the render thread's eased share, including any power or motion hold.
@@ -903,21 +898,24 @@ fn plan_monitor_specs(
         .collect()
 }
 
-fn effective_taskbars(
-    specs: &[MonitorSpec],
-    overlay_keys: &[String],
-    dock_support: bool,
-) -> Vec<Option<Rect>> {
-    if !dock_support {
-        return vec![None; overlay_keys.len()];
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct TaskbarLayout {
+    work_area: crate::geometry::PixelRect,
+    surface: Option<Rect>,
+}
+
+fn effective_taskbars(specs: &[MonitorSpec], overlay_keys: &[String]) -> Vec<TaskbarLayout> {
     overlay_keys
         .iter()
         .map(|key| {
             specs
                 .iter()
                 .find(|spec| &spec.key == key)
-                .and_then(|spec| spec.taskbar)
+                .map(|spec| TaskbarLayout {
+                    work_area: spec.monitor.work_area,
+                    surface: spec.taskbar,
+                })
+                .unwrap_or_default()
         })
         .collect()
 }
@@ -953,11 +951,14 @@ fn plan_layout_change(before: &DisplayLayout, after: &DisplayLayout) -> LayoutAc
             a.handle == b.handle
                 && a.frame == b.frame
                 && a.scale.to_bits() == b.scale.to_bits()
+                && a.dpi_confirmed == b.dpi_confirmed
                 && a.display == b.display
         });
     if !same_monitors {
         LayoutAction::RebuildAll
-    } else if before.taskbar_surfaces() == after.taskbar_surfaces() {
+    } else if before.monitors == after.monitors
+        && before.taskbar_surfaces() == after.taskbar_surfaces()
+    {
         LayoutAction::Noop
     } else {
         LayoutAction::UpdateTaskbars
@@ -1429,17 +1430,13 @@ impl SettingsStore {
     }
 
     fn snow_config(&self, system: SystemState) -> SnowConfig {
-        self.snow_config_with_cat_preview(system, crate::scene::cat::preview_available())
+        self.snow_config_with_cat(system, crate::scene::cat::available())
     }
 
-    fn snow_config_with_cat_preview(
-        &self,
-        system: SystemState,
-        cat_preview_available: bool,
-    ) -> SnowConfig {
+    fn snow_config_with_cat(&self, system: SystemState, cat_available: bool) -> SnowConfig {
         let settings = &self.settings;
         let density = self.preview.as_ref().and_then(|p| p.density);
-        let cat_enabled = self.is_saving() && settings.cat_enabled();
+        let cat_enabled = self.is_saving() && settings.cat_enabled() && cat_available;
         SnowConfig {
             density: density.unwrap_or_else(|| settings.density()),
             wind: self.shown_wind(),
@@ -1454,7 +1451,6 @@ impl SettingsStore {
             snowplow_auto: self.is_saving() && settings.snowplow_auto.unwrap_or(false),
             cat_enabled,
             cat_coat: settings.cat_coat(),
-            cat_preview: cat_3d_active(cat_enabled, settings, cat_preview_available),
             surprises: self.is_saving() && system.power.flake_scale() >= 1.0,
             tree_gifts: self.tree_gifts,
         }
@@ -1490,11 +1486,6 @@ impl SettingsStore {
         now: Clock,
         from: Option<Client>,
     ) -> Result<(), String> {
-        if let Command::SetCatPreview { enabled } = command
-            && self.settings.cat_preview() == *enabled
-        {
-            return Ok(());
-        }
         let command = match command {
             Command::HoldWind { share: None } => &Command::HoldWind {
                 share: Some(self.shown_share()),
@@ -1629,10 +1620,10 @@ impl StateInputs<'_> {
     }
 
     fn build(&self) -> State {
-        self.build_with_cat_preview(crate::scene::cat::preview_available())
+        self.build_with_cat(crate::scene::cat::available())
     }
 
-    fn build_with_cat_preview(&self, cat_preview_available: bool) -> State {
+    fn build_with_cat(&self, cat_available: bool) -> State {
         let s = &self.store.settings;
         let wallpaper_available = !self.wallpaper_scenes.is_empty();
         let settings_error = match (self.store.settings_error.as_deref(), self.memory_error) {
@@ -1690,9 +1681,11 @@ impl StateInputs<'_> {
             snowplow_auto: Some(s.snowplow_auto.unwrap_or(false)),
             snowplow_running: Some(self.event == Event::Plow),
             snowplow_available: Some(self.event_available && self.event != Event::Hesper),
-            cat_enabled: Some(s.cat_enabled()),
-            cat_coat: Some(s.cat_coat()),
-            cat_preview: cat_preview_available.then_some(s.cat_preview()),
+            cat_enabled: cat_available.then(|| s.cat_enabled()),
+            cat_coat: cat_available.then(|| s.cat_coat()),
+            cat_name: cat_available.then(|| s.cat_name().to_owned()),
+            cat_default_name: cat_available.then(|| effects_core::cat::DEFAULT_CAT_NAME.to_owned()),
+            cat_name_limit: cat_available.then_some(effects_core::cat::CAT_NAME_LIMIT),
             hesper_auto: Some(s.hesper_auto()),
             hesper_running: Some(self.event == Event::Hesper),
             hesper_available: Some(self.event_available && self.event != Event::Plow),
@@ -2188,6 +2181,7 @@ mod tests {
             frame,
             work_area,
             scale: scale_from_dpi(dpi),
+            dpi_confirmed: true,
             primary: frame.left == 0 && frame.top == 0,
             display: Display {
                 vendor: 0x10ac,
@@ -3691,29 +3685,16 @@ mod tests {
         assert_eq!(specs_off.len(), 3);
         assert!(specs_off.iter().all(|s| s.taskbar.is_none()));
 
-        // `effective_taskbars` aligns surfaces to surviving overlays and gates by `dock_support`.
-        let all_keys: Vec<String> = specs.iter().map(|s| s.key.clone()).collect();
-        assert_eq!(
-            effective_taskbars(&specs, &all_keys, true),
-            vec![
-                Some(Rect::new(0.0, 1032.0, 1920.0, 48.0)),
-                Some(Rect::new(0.0, 1032.0, 1920.0, 48.0)),
-                None,
-            ]
-        );
-        assert_eq!(
-            effective_taskbars(&specs, &all_keys, false),
-            vec![None, None, None]
-        );
-        let partial_keys = vec![specs[0].key.clone(), specs[2].key.clone()];
-        assert_eq!(
-            effective_taskbars(&specs, &partial_keys, true),
-            vec![Some(Rect::new(0.0, 1032.0, 1920.0, 48.0)), None]
-        );
-        assert_eq!(
-            effective_taskbars(&specs, &partial_keys, false),
-            vec![None, None]
-        );
+        // Surviving overlays always receive work areas, even without taskbar snow.
+        let keys = vec![specs[1].key.clone(), specs[2].key.clone()];
+        for source in [&specs, &specs_off] {
+            let bars = effective_taskbars(source, &keys);
+            assert_eq!(bars.len(), 2);
+            for (bar, spec) in bars.iter().zip(&source[1..]) {
+                assert_eq!(bar.surface, spec.taskbar);
+                assert_eq!(bar.work_area, spec.monitor.work_area);
+            }
+        }
     }
 
     #[test]
@@ -3821,6 +3802,13 @@ mod tests {
         };
         assert_eq!(
             plan_layout_change(&base, &hidden_bar),
+            LayoutAction::UpdateTaskbars
+        );
+
+        let mut side = hidden_bar.clone();
+        side.monitors[0].work_area = PixelRect::new(48, 0, 1920, 1080);
+        assert_eq!(
+            plan_layout_change(&hidden_bar, &side),
             LayoutAction::UpdateTaskbars
         );
 
@@ -7500,56 +7488,37 @@ mod tests {
             ..SystemState::default()
         };
 
-        // Measurement mode disables automated plow, cat, 3D cat, and surprises while preserving coat.
         let measuring = SettingsStore::open(settings.clone(), None);
-        let m_cfg = measuring.snow_config_with_cat_preview(normal, true);
+        let m_cfg = measuring.snow_config_with_cat(normal, true);
         assert!(!m_cfg.snowplow_auto);
         assert!(!m_cfg.cat_enabled);
         assert_eq!(m_cfg.cat_coat, CatCoat::Black);
-        assert!(!m_cfg.cat_preview);
         assert!(!m_cfg.surprises);
 
-        // Saved profile enables them on AC power, gates 3D cat by asset availability and opt-out,
-        // and disables surprises while power-saving.
         let mut saving = SettingsStore::open(settings.clone(), None);
         saving.path = Some("settings.json".into());
-        let ac_cfg = saving.snow_config_with_cat_preview(normal, true);
+        let ac_cfg = saving.snow_config_with_cat(normal, true);
         assert!(ac_cfg.snowplow_auto);
         assert!(ac_cfg.cat_enabled);
         assert_eq!(ac_cfg.cat_coat, CatCoat::Black);
-        assert!(ac_cfg.cat_preview);
         assert!(ac_cfg.surprises);
-        assert!(
-            !saving
-                .snow_config_with_cat_preview(normal, false)
-                .cat_preview
-        );
+        assert!(!saving.snow_config_with_cat(normal, false).cat_enabled);
         assert_eq!(
-            saving.snow_config(normal).cat_preview,
-            crate::scene::cat::preview_available()
+            saving.snow_config(normal).cat_enabled,
+            crate::scene::cat::available()
         );
 
-        let bat_cfg = saving.snow_config_with_cat_preview(battery, true);
+        let bat_cfg = saving.snow_config_with_cat(battery, true);
         assert!(bat_cfg.snowplow_auto);
         assert!(bat_cfg.cat_enabled);
-        assert!(bat_cfg.cat_preview);
         assert!(!bat_cfg.surprises);
-
-        saving.settings.cat_preview = Some(false);
-        assert!(
-            !saving
-                .snow_config_with_cat_preview(normal, true)
-                .cat_preview
-        );
-        saving.settings.cat_preview = None;
 
         settings.cat_enabled = Some(false);
         settings.snowplow_auto = Some(false);
         saving.settings = settings;
-        let off_cfg = saving.snow_config_with_cat_preview(normal, true);
+        let off_cfg = saving.snow_config_with_cat(normal, true);
         assert!(!off_cfg.snowplow_auto);
         assert!(!off_cfg.cat_enabled);
-        assert!(!off_cfg.cat_preview);
         assert!(off_cfg.surprises);
     }
 
@@ -7775,141 +7744,28 @@ mod tests {
     }
 
     #[test]
-    fn settings_store_and_home_state_gate_cat_preview_by_asset_availability() {
-        let dir =
-            std::env::temp_dir().join(format!("mistle-win-cat-preview-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("settings.json");
-        let now = Clock::new(UNIX_EPOCH, None);
-
-        // Fresh profile defaults to 3D when supported, omits it when assets are missing,
-        // and keeps `cat_preview` absent on disk (including on a no-op `SetCatPreview(true)`).
-        let mut store = SettingsStore::open(
-            Settings::load_with_dock_default(&path, true),
-            Some(path.clone()),
-        );
-        store
-            .apply_command(
-                &Command::SetDensity {
-                    name: "Heavy".into(),
-                },
-                now,
-                None,
-            )
-            .unwrap();
-        store
-            .apply_command(&Command::SetCatPreview { enabled: true }, now, None)
-            .unwrap();
-        let raw = std::fs::read_to_string(&path).unwrap();
-        assert!(!raw.contains("cat_preview"));
-        assert_eq!(
-            Settings::try_load_with_dock_default(&path, true)
-                .unwrap()
-                .cat_preview,
-            None
-        );
-
-        let without_assets = state_inputs(&store).build_with_cat_preview(false);
-        assert_eq!(without_assets.cat_preview, None);
-        assert!(
-            !Message::State(Box::new(without_assets))
-                .line()
-                .contains("cat_preview")
-        );
-        let with_assets = state_inputs(&store).build_with_cat_preview(true);
-        assert_eq!(with_assets.cat_preview, Some(true));
-        assert!(
-            Message::State(Box::new(with_assets))
-                .line()
-                .contains("\"cat_preview\":true")
-        );
-        assert_eq!(
-            state_inputs(&store).build().cat_preview,
-            crate::scene::cat::preview_available().then_some(true)
-        );
-
-        // Existing `cat_preview: false` survives reopen, unrelated edits, ResetEffects, and wallpaper saves.
-        let opt_out = dir.join("opt-out.json");
-        let mut disk = Settings {
+    fn unavailable_captures_omit_both_cat_controls_without_changing_settings() {
+        let settings = Settings {
             cat_enabled: Some(true),
-            cat_coat: Some(CatCoat::Grey),
-            cat_preview: Some(false),
+            cat_coat: Some(CatCoat::Black),
             ..Settings::default()
         };
-        disk.set_fps(20);
-        disk.save(&opt_out).unwrap();
-
-        let mut opted_out = SettingsStore::open(
-            Settings::load_with_dock_default(&opt_out, true),
-            Some(opt_out.clone()),
-        );
-        assert_eq!(opted_out.settings.cat_preview, Some(false));
-        opted_out
-            .apply_command(
-                &Command::SetCatCoat {
-                    coat: CatCoat::Black,
-                },
-                now,
-                None,
-            )
-            .unwrap();
-        opted_out
-            .apply_command(&Command::ResetEffects, now, None)
-            .unwrap();
-        let mut wall_snapshot = opted_out.settings.clone();
-        wall_snapshot.wallpaper_scene = Some("pine-valley".into());
-        persist_wallpaper_test(&mut opted_out, &wall_snapshot).unwrap();
-
-        let reloaded = Settings::try_load_with_dock_default(&opt_out, true).unwrap();
-        assert_eq!(reloaded.cat_preview, Some(false));
-        assert!(!reloaded.cat_preview());
-        assert_eq!(reloaded.cat_coat(), CatCoat::Black);
-        assert_eq!(reloaded.scene(), "pine-valley");
-        assert!(
-            std::fs::read_to_string(&opt_out)
-                .unwrap()
-                .contains("\"cat_preview\": false")
-        );
-        let without_assets = state_inputs(&opted_out).build_with_cat_preview(false);
-        assert_eq!(without_assets.cat_preview, None);
-        assert!(
-            !Message::State(Box::new(without_assets))
-                .line()
-                .contains("cat_preview")
-        );
-        let with_assets = state_inputs(&opted_out).build_with_cat_preview(true);
-        assert_eq!(with_assets.cat_preview, Some(false));
-        assert!(
-            Message::State(Box::new(with_assets))
-                .line()
-                .contains("\"cat_preview\":false")
-        );
-
-        // `Command::SetCatPreview` persists to disk and updates IPC state when assets are available.
-        opted_out
-            .apply_command(&Command::SetCatPreview { enabled: true }, now, None)
-            .unwrap();
+        let store = SettingsStore::open(settings, None);
+        let state = state_inputs(&store).build_with_cat(false);
+        let line = Message::State(Box::new(state)).line();
+        assert!(!line.contains("cat_enabled") && !line.contains("cat_coat"));
+        assert!(!line.contains("cat_name") && !line.contains("cat_default_name"));
+        let state = state_inputs(&store).build_with_cat(true);
+        assert_eq!(state.cat_enabled, Some(true));
+        assert_eq!(state.cat_coat, Some(CatCoat::Black));
         assert_eq!(
-            Settings::try_load_with_dock_default(&opt_out, true)
-                .unwrap()
-                .cat_preview,
-            Some(true)
+            state.cat_name.as_deref(),
+            Some(effects_core::cat::DEFAULT_CAT_NAME)
         );
-        let without_assets = state_inputs(&opted_out).build_with_cat_preview(false);
-        assert_eq!(without_assets.cat_preview, None);
-        assert!(
-            !Message::State(Box::new(without_assets))
-                .line()
-                .contains("cat_preview")
+        assert_eq!(state.cat_name, state.cat_default_name);
+        assert_eq!(
+            state.cat_name_limit,
+            Some(effects_core::cat::CAT_NAME_LIMIT)
         );
-        let with_assets = state_inputs(&opted_out).build_with_cat_preview(true);
-        assert_eq!(with_assets.cat_preview, Some(true));
-        assert!(
-            Message::State(Box::new(with_assets))
-                .line()
-                .contains("\"cat_preview\":true")
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,4 +1,4 @@
-// The four coats in assets/art/cat.svg share the same skeleton and UVs.
+// The four coats share the same skeleton and UVs.
 // These are pigments in sRGB, before the studio's key light and cool fill.
 // Stripes, muzzle and ear colours are sampled separately from the fur.
 const rgb = (hex) => [hex >> 16, (hex >> 8) & 255, hex & 255];

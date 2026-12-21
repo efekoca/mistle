@@ -17,10 +17,6 @@ all = { level = "warn", priority = -1 }
 [profile.dev.package."*"]
 opt-level = 2
 
-# The cat motion tests rasterize every clip frame by frame.
-[profile.dev.package.effects-core]
-opt-level = 1
-
 [profile.release]
 lto = "thin"
 codegen-units = 1

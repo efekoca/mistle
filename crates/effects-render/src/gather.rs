@@ -1,7 +1,7 @@
 //! The pointer and a roller take turns using the same cumulative scoop counter.
 use super::*;
 use effects_core::ObjectLayer;
-use effects_core::objects::{Desk, NEW_RADIUS, SNOWBALL_AREA, shelf};
+use effects_core::objects::{Desk, HitArea, HitKind, NEW_RADIUS, SNOWBALL_AREA, shelf};
 
 const MIN_SPEED: f64 = 40.;
 const MAX_SPEED: f64 = 900.;
@@ -47,6 +47,41 @@ impl Stroke {
     }
 }
 
+/// Returns true when `[x, y]` lies inside a fully faded window-drag region.
+pub fn faded_at(params: &Params, [x, y]: [f64; 2]) -> bool {
+    let [left, top, w, h] = params.fade_rect;
+    params.fade >= 1.0
+        && (left..=left + w).contains(&(x as f32))
+        && (top..=top + h).contains(&(y as f32))
+}
+
+/// Returns the windows that occlude desktop objects for `layer` (`Front` objects ignore windows).
+pub fn object_windows(layer: ObjectLayer, windows: &[Window]) -> &[Window] {
+    if layer == ObjectLayer::Front {
+        &[]
+    } else {
+        windows
+    }
+}
+
+impl Params {
+    pub fn desktop_hover(
+        &self,
+        desk: &Desk,
+        at: [f64; 2],
+        windows: &[Window],
+        dock: Option<Rect>,
+        layer: ObjectLayer,
+    ) -> Option<HitArea> {
+        let area = desk.hit_area(at, object_windows(layer, windows), dock, layer, false)?;
+        // CatTarget already clips the fade, except on a moving or just-closed window.
+        if area.kind != HitKind::Cat && layer != ObjectLayer::Front && faded_at(self, at) {
+            return None;
+        }
+        Some(area)
+    }
+}
+
 impl Snow {
     /// Consume the last completed delta before advancing the desk, so the normal save
     /// notification includes a newly formed ball. None means Metal is still writing.
@@ -75,11 +110,7 @@ impl Snow {
         }
         desk.set_reduce_motion(self.reduce_motion);
         desk.set_clean_windows(self.clean);
-        let visible = if layer == ObjectLayer::Front {
-            &[][..]
-        } else {
-            windows
-        };
+        let visible = object_windows(layer, windows);
         self.collect(desk, visible, now, scooped);
         let need_shatter_windows =
             layer == ObjectLayer::Front && !windows.is_empty() && desk.has_flying_snowman();

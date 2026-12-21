@@ -1,6 +1,6 @@
 # Mistle’ın yüzü ve hareketleri
 
-Amaç, [2D sarmanın](../../assets/art/cat.svg) ifadesini korurken yandan bakıldığında başı, boynu ve göğsü birbirine bağlamak, yatış ve uyanışta ağırlığın hangi patide olduğunu görünür kılmaktı. [Yakın plan](out/Yakin-Plan.mp4) enseyi ve yüzü, [tam boy çekim](out/Mistle-3D.mp4) basışları ve kuyruğu gösteriyor. [Oynatıcıda](out/Mistle-3D.html) modeli sürükleyerek aynı pozu farklı açılardan inceleyebilirsin.
+Amaç, 2D sarmanın ifadesini korurken yandan bakıldığında başı, boynu ve göğsü birbirine bağlamak, yatış ve uyanışta ağırlığın hangi patide olduğunu görünür kılmaktı. [Yakın plan](out/Yakin-Plan.mp4) enseyi ve yüzü, [tam boy çekim](out/Mistle-3D.mp4) basışları ve kuyruğu gösteriyor. [Oynatıcıda](out/Mistle-3D.html) modeli sürükleyerek aynı pozu farklı açılardan inceleyebilirsin.
 
 ## Çapraz inceleme
 

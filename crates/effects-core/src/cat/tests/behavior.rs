@@ -167,10 +167,6 @@ fn touch_ball_and_drop_preempt_seated_actions_and_always_land() {
             let fall = CatTiming::fall_ms(1250.);
             assert_eq!(f.next_change_ms, Some(drop + fall));
             cat.update(drop + fall / 2, IDLE, &[]);
-            cat.set_desktop_motion(false);
-            let classic = cat.update(drop + fall / 2, REDUCED, &[]);
-            assert!(classic.events.is_empty() && classic.local_ms < 160.);
-            cat.set_desktop_motion(true);
             let restored = cat.update(drop + fall / 2, REDUCED, &[]);
             assert!((restored.local_ms - 230.).abs() < 1.);
             let done = cat.update(drop + fall / 2 + 850, REDUCED, &[]);
@@ -182,26 +178,20 @@ fn touch_ball_and_drop_preempt_seated_actions_and_always_land() {
 }
 
 #[test]
-fn hour_changes_leave_classic_and_reduced_schedules_unchanged() {
-    for input in [IDLE, REDUCED] {
-        let mut reference = if input.reduced {
-            desktop(17, 12)
-        } else {
-            cat()
+fn hour_changes_leave_reduced_schedules_unchanged() {
+    let input = REDUCED;
+    let mut reference = desktop(17, 12);
+    let mut other = desktop(17, 2);
+    for at in (0..1_800_000).step_by(500) {
+        other.set_local_hour(((at / 60_000) % 24) as u8);
+        let events: &[Event] = match at {
+            10_000 => &[Event::Petted],
+            20_000 => &[Event::BallNear(ball(550.))],
+            _ => &[],
         };
-        let mut other = desktop(17, 2);
-        other.set_desktop_motion(input.reduced);
-        for at in (0..1_800_000).step_by(500) {
-            other.set_local_hour(((at / 60_000) % 24) as u8);
-            let events: &[Event] = match at {
-                10_000 => &[Event::Petted],
-                20_000 => &[Event::BallNear(ball(550.))],
-                _ => &[],
-            };
-            let frame = other.update(at, input, events);
-            assert_eq!(seated(&frame), None);
-            assert_eq!(frame, reference.update(at, input, events));
-        }
+        let frame = other.update(at, input, events);
+        assert_eq!(seated(&frame), None);
+        assert_eq!(frame, reference.update(at, input, events));
     }
 }
 
@@ -220,26 +210,17 @@ fn snow_waits_for_the_seated_action_but_does_not_restart_the_sit() {
 }
 
 #[test]
-fn activity_style_and_motion_changes_clear_the_action_and_keep_rest_deadlines() {
-    for (input, classic, lane) in [
-        (WORK, false, false),
-        (REDUCED, false, false),
-        (IDLE, true, false),
-        (IDLE, false, true),
-    ] {
+fn activity_and_motion_changes_clear_the_action_and_keep_rest_deadlines() {
+    for (input, lane) in [(WORK, false), (REDUCED, false), (IDLE, true)] {
         let mut cat = desktop(64, 16);
         let (at, last) = first(&mut cat, 0);
         let rest = cat.clock.duration;
-        if classic {
-            cat.set_desktop_motion(false);
-        }
         let event = lane.then_some(Event::PlowPassing(true));
         let f = cat.update(at + 1200, input, event.as_slice());
         assert_eq!((f.state, f.beat), (Sit, None));
         for t in (at + 1300..at + 20_000).step_by(250) {
             assert_eq!(seated(&cat.update(t, input, &[])), None);
         }
-        cat.set_desktop_motion(true);
         cat.update(at + 20_000, IDLE, &[Event::PlowPassing(false)]);
         let (again, beat) = first(&mut cat, at + 20_000);
         assert!(again >= at + 24_000);

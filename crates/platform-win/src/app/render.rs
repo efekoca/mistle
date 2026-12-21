@@ -20,7 +20,7 @@ use effects_core::screens::Snapshot;
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::{ObjectLayer, Rect, SnowmanStyle, WINDS, weather};
 use effects_render::piles::Ledger;
-use effects_render::{Params, Snow, cat};
+use effects_render::{Params, Snow, cat, object_windows};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, HANDLE, HWND, LPARAM, POINT, WAIT_FAILED, WAIT_OBJECT_0,
     WAIT_TIMEOUT, WPARAM,
@@ -44,9 +44,7 @@ use super::{
 };
 use crate::geometry::{Monitor, PixelSnapshot};
 use crate::gpu::Gpu;
-use crate::objects::{
-    DesktopStore, HitArea, HitKind, faded_at, hover_due, object_windows, system_idle_duration,
-};
+use crate::objects::{DesktopStore, HitArea, HitKind, hover_due, system_idle_duration};
 use crate::overlay::paint::PaintCheck;
 use crate::overlay::replacement::PendingLayout;
 use crate::overlay::shutdown::{Wake, wait_for_exit};
@@ -121,6 +119,7 @@ pub(super) struct FormedSnowman {
 }
 
 pub(super) enum RenderEvent {
+    CatUnavailable,
     Hover {
         key: Arc<str>,
         monitor: Monitor,
@@ -153,7 +152,7 @@ pub(super) enum RenderCommand {
     UpdateConfig(SnowConfig),
     SetActive(Vec<bool>),
     SetEnabled(Vec<bool>),
-    UpdateTaskbars(Vec<Option<Rect>>),
+    UpdateTaskbars(Vec<super::TaskbarLayout>),
     ReplaceMonitors(LayoutSlot),
     InstallGpu {
         gpu: Gpu,
@@ -367,7 +366,8 @@ impl RenderThread {
                 }
                 RenderCommand::UpdateTaskbars(taskbars) => {
                     for (mon, taskbar) in layout.monitors.iter_mut().zip(taskbars) {
-                        mon.taskbar = taskbar;
+                        mon.monitor.work_area = taskbar.work_area;
+                        mon.taskbar = taskbar.surface;
                     }
                     return;
                 }
@@ -829,7 +829,9 @@ impl RenderState {
                 }
                 RenderCommand::UpdateTaskbars(taskbars) => {
                     for mon in &mut self.monitors {
-                        mon.taskbar = taskbars.get(mon.ui_index).copied().flatten();
+                        let bar = taskbars.get(mon.ui_index).copied().unwrap_or_default();
+                        mon.monitor.work_area = bar.work_area;
+                        mon.taskbar = bar.surface;
                     }
                 }
                 RenderCommand::ReplaceMonitors(layout) => self.build_monitors(layout),
@@ -1482,13 +1484,21 @@ impl RenderState {
                     apply_plow(scene, &mut mon.snow, pass);
                 }
 
-                if self.config.cat_enabled && cat_owner == Some(screen_index) && !pausing {
-                    scene.update_cat(
-                        self.config.cat_coat,
-                        || cat::Cat::new(now_secs.to_bits(), &mon.snow, CatTiming::default()),
-                        |_| {},
+                if self.config.cat_enabled
+                    && cat_owner == Some(screen_index)
+                    && !pausing
+                    && !scene.load_cat(self.config.cat_coat, || {
+                        cat::Cat::new(now_secs.to_bits(), &mon.snow, CatTiming::default())
+                    })
+                {
+                    self.config.cat_enabled = false;
+                    scene.remove_cat();
+                    emit_event(
+                        &self.event_tx,
+                        self.ui_window,
+                        self.msg_render_event,
+                        RenderEvent::CatUnavailable,
                     );
-                    scene.set_cat_preview(self.config.cat_preview);
                 }
 
                 let cat_enabled = self.config.cat_enabled;
@@ -1505,6 +1515,10 @@ impl RenderState {
                                         resident_cat.freeze(desk);
                                         return None;
                                     }
+                                    resident_cat.limit_window_perches(
+                                        mon.monitor.perch_area(),
+                                        &self.global_snapshot.no_perch,
+                                    );
                                     Some(cat::Play {
                                         cat: resident_cat,
                                         idle: idle_sample,
@@ -1553,8 +1567,9 @@ impl RenderState {
 
             mon.snow.track(mon.local.trail.make_contiguous());
             mon.snow.step(&mon.local.windows, &mon.local.held);
-            if let Some(scene) = mon.scene.as_mut() {
+            if let Some(scene) = &mut mon.scene {
                 scene.set_shatter(mon.snow.shatter_frame());
+                scene.sync_cat_window(&mon.snow);
             }
 
             let raw_copies = if shared && !incoming.is_empty() {
@@ -1620,17 +1635,20 @@ impl RenderState {
             });
             let (under, hover_layer) =
                 self.desktop.desk(&mon.key, desk_size, |desk, _, layer, _| {
-                    let hit_windows = object_windows(layer, &mon.local.windows);
                     let cat_target = if cat_enabled && gate_open {
-                        scene.cat_hit_target(&mon.snow, hit_windows, &mon.visit, &mon.plow)
+                        scene.cat_hit_target(&mon.snow, &mon.local.windows, &mon.visit, &mon.plow)
                     } else {
                         None
                     };
                     desk.set_cat(cat_target);
                     let under = local_pointer.and_then(|at| {
-                        let hit_faded =
-                            layer != ObjectLayer::Front && faded_at(mon.snow.params(), at);
-                        desk.hit_area(at, hit_windows, mon.taskbar, layer, hit_faded)
+                        mon.snow.params().desktop_hover(
+                            desk,
+                            at,
+                            &mon.local.windows,
+                            mon.taskbar,
+                            layer,
+                        )
                     });
                     (under, layer)
                 });

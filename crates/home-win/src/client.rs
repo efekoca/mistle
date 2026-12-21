@@ -665,35 +665,4 @@ mod tests {
             }]
         );
     }
-
-    #[test]
-    fn client_state_preserves_cat_preview_support_and_omission() {
-        let base = SAMPLE_STATE
-            .strip_suffix('}')
-            .expect("sample state ends with brace");
-        let mut client = ClientState::new();
-
-        // Missing `cat_preview` (legacy agent or missing 3D assets) stays `None`.
-        let legacy = format!(r#"{base},"cat_enabled":true,"cat_coat":"grey"}}"#);
-        let first = client.on_agent_line(legacy.as_bytes());
-        assert!(!first.drop_connection);
-        assert_eq!(client.last_state().and_then(|s| s.cat_preview), None);
-
-        // Present `cat_preview` forwards `Some(true)` / `Some(false)` into `last_state` and replay.
-        for enabled in [true, false] {
-            let line =
-                format!(r#"{base},"cat_enabled":true,"cat_coat":"grey","cat_preview":{enabled}}}"#);
-            let outcome = client.on_agent_line(line.as_bytes());
-            assert!(!outcome.drop_connection);
-            assert_eq!(
-                client.last_state().and_then(|s| s.cat_preview),
-                Some(enabled)
-            );
-            assert!(outcome.messages.iter().any(|msg| matches!(
-                msg,
-                HostToUi::AgentMessage { message }
-                    if matches!(message.as_ref(), Message::State(state) if state.cat_preview == Some(enabled))
-            )));
-        }
-    }
 }

@@ -89,7 +89,6 @@ final class SettingsTabsTests: XCTestCase {
 
     func testCatNeedsBothPreferencesToShowObjects() throws {
         var state = PictureTests.state
-        state.catPreview = true
         state.catEnabled = false
         XCTAssertFalse(SettingsTab.available(in: state).contains(.objects))
         state.catCoat = .white
@@ -99,24 +98,6 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertEqual(controls.coat, .white)
         state.catEnabled = nil
         XCTAssertFalse(SettingsTab.available(in: state).contains(.objects))
-    }
-
-    func testCat3DPreviewRequiresAnEnabledCatAndAChange() throws {
-        var state = PictureTests.state
-        state.catCoat = .white
-        for preview in [false, true] {
-            state.catPreview = preview
-            state.catEnabled = false
-            let disabled = try XCTUnwrap(CatControls(state))
-            XCTAssertEqual(disabled.preview3D, preview)
-            XCTAssertNil(disabled.selectPreview3D(!preview))
-
-            state.catEnabled = true
-            let enabled = try XCTUnwrap(CatControls(state))
-            XCTAssertNil(enabled.selectPreview3D(preview))
-            XCTAssertEqual(enabled.selectPreview3D(!preview), .setCatPreview(!preview))
-            XCTAssertEqual(enabled.preview3D, preview)
-        }
     }
 
     func testVisitorCapabilityAppearsAndDisappears() {
@@ -547,7 +528,7 @@ final class SettingsTabsTests: XCTestCase {
     }
 
     func testPrivacySectionCoversRequiredDisclosures() {
-        let text = PrivacySection.items.map { "\($0.title): \($0.detail)" }.joined(separator: "\n").lowercased()
+        let text = PrivacySection(cat: "Pati").items.map { "\($0.title): \($0.detail)" }.joined(separator: "\n").lowercased()
         for phrase in ["positions", "owner process", "titles", "pointer", "left mouse button", "frontmost", "power", "thermal", "local time", "idle time"] {
             XCTAssertTrue(text.contains(phrase), "Missing privacy disclosure for '\(phrase)'")
         }
@@ -722,7 +703,7 @@ final class SettingsTabsTests: XCTestCase {
         _ = NSApplication.shared
         var state = PictureTests.state
         state.catCoat = .ginger
-        state.catPreview = true
+        try PictureTests.addCatName(to: &state)
         state.hesperRunning = false
         state.hesperAvailable = true
         let titles = CatCoat.allCases.map(\.title)
@@ -748,6 +729,26 @@ final class SettingsTabsTests: XCTestCase {
             XCTAssertEqual(sent, enabled ? [.setCatCoat(.black)] : [])
             try render(.objects, state: state, width: 340, height: 900, name: enabled ? "cat_on" : "cat_off")
         }
+        state.catName = "Çiğdem 🐈‍⬛"
+        try render(.objects, state: state, width: 340, height: 900, name: "cat_named")
+    }
+
+    func testCatNameDraftCommitsOnceAndCountsWholeCharacters() {
+        var edit = CatNameEdit()
+        let name = "Pati"
+        let full = String(repeating: "👩🏾‍🚀", count: 24)
+        edit.draft = "  " + full + " "
+        XCTAssertEqual(edit.count, 24)
+        XCTAssertEqual(edit.commit(name: name, placeholder: "Kit", limit: 24), .setCatName(full))
+        XCTAssertNil(edit.commit(name: name, placeholder: "Kit", limit: 24))
+        for text in [full + "a", "Pati\n", "A\u{2028}B", "a\tb", " Pati "] {
+            edit.draft = text
+            XCTAssertNil(edit.commit(name: name, placeholder: "Kit", limit: 24))
+        }
+        edit.draft = "  "
+        XCTAssertEqual(edit.commit(name: name, placeholder: "Kit", limit: 24), .setCatName(""))
+        edit.draft = ""
+        XCTAssertNil(edit.commit(name: "Kit", placeholder: "Kit", limit: 24))
     }
 
     func testSnowmanPickerAtCompactWidths() throws {

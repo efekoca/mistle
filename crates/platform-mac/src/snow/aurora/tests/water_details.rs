@@ -1,4 +1,5 @@
 use super::{Canvas, PERIODS, params};
+use effects_core::wallpaper::motion::{LIGHTHOUSE_PERIOD, lighthouse_flash};
 
 #[test]
 fn only_the_gold_column_and_open_channel_change_on_each_heic() {
@@ -34,18 +35,18 @@ fn only_the_gold_column_and_open_channel_change_on_each_heic() {
                     let x = n % (w / 4) * 4 + 2;
                     let y = (n / (w / 4) * 4 + 2).checked_sub(top).unwrap();
                     let [b, g, r, a]: [u8; 4] = after.try_into().unwrap();
-                    assert_eq!(before, [0; 4], "overlap with existing light at {x},{y}");
                     if scene == 0. {
                         assert!(
                             x.abs_diff(lamp) <= 70 && (1488..1684).contains(&y),
                             "{x},{y}"
                         );
-                        assert!(b <= g && g <= r && r == a);
+                        assert!(b <= g && g <= r && r == a && a >= before[3]);
                     } else {
+                        assert_eq!(before, [0; 4], "overlap with existing light at {x},{y}");
                         assert!(channel.contains(&x) && (1418..1550).contains(&y), "{x},{y}");
                         assert!(r <= g && g <= b && b == a);
                     }
-                    peak = peak.max(a);
+                    peak = peak.max(a.saturating_sub(before[3]));
                 }
                 assert!(
                     (18..=190).contains(&peak),
@@ -61,7 +62,8 @@ fn the_fjord_splits_into_thin_crests_and_tracks_the_lamp() {
     let canvas = Canvas::new(240, 240);
     let mut p = params([892., 1460., 240., 240.], [3840., 2160.], 0., 1., 1);
     let high = canvas.draw_with_details(p);
-    p[6] = 3.5;
+    let high_base = canvas.draw(p);
+    p[6] = lighthouse_flash(LIGHTHOUSE_PERIOD * 0.5, false);
     let low = canvas.draw_with_details(p);
     let energy = |f: &[u8]| {
         f.chunks_exact(4)
@@ -70,17 +72,22 @@ fn the_fjord_splits_into_thin_crests_and_tracks_the_lamp() {
     };
     assert!(energy(&high) > 3 * energy(&low));
     assert!(energy(&low) > 0);
-    p[6] = 7.;
+    p[6] = lighthouse_flash(LIGHTHOUSE_PERIOD, false);
     assert!(high == canvas.draw_with_details(p));
 
+    let added: Vec<u8> = high
+        .chunks_exact(4)
+        .zip(high_base.chunks_exact(4))
+        .map(|(a, b)| a[3].saturating_sub(b[3]))
+        .collect();
     let mut split = 0;
     let mut thickness = 0;
-    for row in high.chunks_exact(240 * 4) {
+    for row in added.chunks_exact(240) {
         let mut lit = false;
         let mut runs = 0;
-        for px in row.chunks_exact(4) {
-            runs += usize::from(!lit && px[3] >= 32);
-            lit = px[3] >= 32;
+        for &a in row {
+            runs += usize::from(!lit && a >= 32);
+            lit = a >= 32;
         }
         split += usize::from(runs >= 2);
         thickness = if runs > 0 { thickness + 1 } else { 0 };
@@ -150,7 +157,7 @@ fn dusk_motion_is_visible_at_natural_and_loops_at_every_level() {
             let first = canvas.draw_with_details(p);
             p[9] = 20.;
             assert!(first == canvas.draw_with_details(p));
-            p[6] = 7. - 1. / 15.;
+            p[6] = lighthouse_flash(LIGHTHOUSE_PERIOD - 1. / 15., false);
             p[9] -= 20. / period / 15.;
             let adjacent = canvas.draw_with_details(p);
             let jump = first
@@ -159,9 +166,11 @@ fn dusk_motion_is_visible_at_natural_and_loops_at_every_level() {
                 .map(|(&a, b)| a.abs_diff(b))
                 .max()
                 .unwrap();
-            assert!(jump <= 24, "scene {scene}, level {level}, jump {jump}");
+            assert!(jump <= 26, "scene {scene}, level {level}, jump {jump}");
 
-            let next = canvas.draw_with_details(values(1., level));
+            let mut wave_step = values(0., level);
+            wave_step[9] = 20. / period;
+            let next = canvas.draw_with_details(wave_step);
             let delta: usize = first
                 .chunks_exact(4)
                 .zip(next.chunks_exact(4))

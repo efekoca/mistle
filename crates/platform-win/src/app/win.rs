@@ -728,6 +728,11 @@ impl App {
                     plan_break_timer(self.store.settings.effects_break, now.unix_ms),
                 );
             }
+            if before.cat_name() != self.store.settings.cat_name()
+                && let Some(hit) = self.hit.as_mut()
+            {
+                hit.set_cat_label(&self.store.settings.cat_label());
+            }
             if before.cat_enabled() && !self.store.settings.cat_enabled() {
                 if let Some(hit) = self.hit.as_mut() {
                     hit.cancel_cat(None);
@@ -903,7 +908,6 @@ impl App {
             .send(RenderCommand::UpdateTaskbars(effective_taskbars(
                 &specs,
                 &self.monitor_keys,
-                dock_support,
             )));
     }
 
@@ -980,7 +984,6 @@ impl App {
                             .send(RenderCommand::UpdateTaskbars(effective_taskbars(
                                 &specs,
                                 &self.monitor_keys,
-                                dock_support,
                             )));
                         return false;
                     }
@@ -1690,6 +1693,13 @@ fn drain_render_events() {
         let mut changed = false;
         for event in events {
             match event {
+                RenderEvent::CatUnavailable => {
+                    if let Some(hit) = app.hit.as_mut() {
+                        hit.cancel_cat(None);
+                    }
+                    app.desktop.cancel_cat(None);
+                    changed = true;
+                }
                 RenderEvent::Hover { key, monitor, area } => {
                     if let Some(hit) = app.hit.as_mut() {
                         hit.hover(key, monitor, area);
@@ -2303,6 +2313,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             let desktop_for_toy = Arc::clone(&desktop);
             HitWindow::new(
                 Arc::clone(&desktop),
+                &store.settings.cat_label(),
                 Box::new(move || ui_window.post(WM_APP_OBJECTS_CHANGED, 0)),
                 Box::new(move |key| {
                     desktop_for_toy.hesper_toy(Duration::from_secs_f64(stats::since_start()), &key);

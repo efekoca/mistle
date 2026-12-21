@@ -13,7 +13,7 @@ pub const UNIFORM_BUFFER_BYTES: usize = UNIFORM_FLOATS * size_of::<f32>();
 /// Field offsets in `Aurora` (`aurora.wgsl`), verified against HLSL 16-byte cbuffer packing.
 pub const CROP_OFFSET: usize = 0;
 pub const SIZE_OFFSET: usize = 16;
-pub const SECONDS_OFFSET: usize = 24;
+pub const BEACON_OFFSET: usize = 24;
 pub const STRENGTH_OFFSET: usize = 28;
 pub const MOTION_OFFSET: usize = 32;
 
@@ -21,8 +21,8 @@ pub const CURTAIN_SEGMENTS: u32 = 64;
 pub const CURTAIN_VERTICES: u32 = 2 * (CURTAIN_SEGMENTS + 1);
 pub const QUAD_VERTICES: u32 = 4;
 
-pub const DAWN_STRIPS: u32 = 1;
-pub const AURORA_STRIPS: u32 = 5;
+pub const LANTERN_STRIPS: u32 = 1;
+pub const AURORA_STRIPS: u32 = 6;
 pub const COZY_STRIPS: u32 = 16;
 pub const BRIDGE_ULTRAWIDE_STRIPS: u32 = 18;
 pub const WATER_DETAIL_STRIPS: u32 = 16;
@@ -92,14 +92,14 @@ pub fn plan_motion(params: [f32; UNIFORM_FLOATS], detail_mix: f32) -> MotionPlan
     let strength = params[7];
 
     let (pipeline, vertices, instances) = if scene == SCENE_FJORD {
-        // At dawn only the lighthouse remains.
+        // Strips: 0 lantern flash, 1..4 aurora curtains + reflection, 5 water shimmer.
         (
             MotionPipeline::Aurora,
             CURTAIN_VERTICES,
             if strength > 0.0 {
                 AURORA_STRIPS
             } else {
-                DAWN_STRIPS
+                LANTERN_STRIPS
             },
         )
     } else if scene == SCENE_BRIDGE && params[4] == ULTRAWIDE_WIDTH {
@@ -491,7 +491,7 @@ mod sys {
                 2160.0,
                 3840.0,
                 2160.0,
-                0.0,
+                1.0,
                 1.0,
                 1.0,
                 2.0,
@@ -599,7 +599,7 @@ mod tests {
         };
         check_field("Aurora::crop", CROP_OFFSET, 16);
         check_field("Aurora::size", SIZE_OFFSET, 8);
-        check_field("Aurora::seconds", SECONDS_OFFSET, 4);
+        check_field("Aurora::beacon", BEACON_OFFSET, 4);
         check_field("Aurora::strength", STRENGTH_OFFSET, 4);
         check_field("Aurora::motion", MOTION_OFFSET, 16);
         assert_eq!(MOTION_OFFSET + 16, UNIFORM_BUFFER_BYTES);
@@ -625,14 +625,14 @@ mod tests {
         assert_eq!(dawn_plan.primary.uniforms, Some(dawn));
         assert_eq!(dawn_plan.detail, None);
 
-        // Fjord at night: 5 strips, water details skipped for non-positive or NaN detail_mix.
+        // Fjord at night: 6 strips (lantern, 4 aurora, water shimmer), details skipped for non-positive or NaN detail_mix.
         let fjord = sample_params(SCENE_FJORD, 3840.0, 0.75);
         for mix in [0.0, -0.25, f32::NAN] {
             assert!(!has_detail(&fjord, mix));
             let plan = plan_motion(fjord, mix);
             assert_eq!(plan.primary.pipeline, MotionPipeline::Aurora);
             assert_eq!(plan.primary.vertices, 130);
-            assert_eq!(plan.primary.instances, 5);
+            assert_eq!(plan.primary.instances, 6);
             assert_eq!(plan.detail, None);
         }
 

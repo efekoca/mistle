@@ -61,8 +61,17 @@ void main() {
   v_weight = 0.0;
 
   if (strip == 0u) {
+    float flash = clamp(u_view.z, 0.0, 1.0);
     v_uv = 2.0 * vec2(t, h) - 1.0;
-    v_point = vec2(1012.0 - 148.0 * wide, 1029.0) + 81.0 * v_uv;
+    vec2 extent = vec2(240.0, 200.0) * (0.42 + 0.58 * flash);
+    v_point = vec2(1012.0 - 148.0 * wide, 1029.0) + extent * v_uv;
+    v_weight = flash;
+  } else if (strip == 5u) {
+    float flash = clamp(u_view.z, 0.0, 1.0);
+    v_uv = 2.0 * vec2(t, h) - 1.0;
+    float width = 78.0 + 18.0 * flash;
+    v_point = vec2(1012.0 - 148.0 * wide, 1586.0) + vec2(width, 96.0) * v_uv;
+    v_weight = flash;
   } else {
     uint i = ((strip - 1u) % 3u) * 3u;
     float s = 1.0 - t;
@@ -106,6 +115,10 @@ void main() {
 `;
 
 const AURORA_FS = `${COMMON_HEADER}
+const vec3 BEACON_HALO = vec3(1.0, 0.81124943, 0.4432804);
+const vec3 BEACON_WARM = vec3(1.0, 0.9478201, 0.70184636);
+const vec3 BEACON_CORE = vec3(1.0, 0.9895765, 0.8902711);
+
 in vec2 v_uv;
 in vec2 v_point;
 in float v_weight;
@@ -114,9 +127,40 @@ out vec4 fragColor;
 
 void main() {
   if (v_strip == 0u) {
-    float glow = 1.0 - smoothstep(0.0, 1.0, length(v_uv));
-    float a = glow * (0.045 + 0.035 * cos(TAU * fract(u_view.z / 7.0)));
-    fragColor = vec4(vec3(1.0, 0.81124943, 0.4432804) * a, a);
+    float flash = v_weight;
+    float dim = u_view.w > 0.0 ? (0.85 + 0.15 * u_view.w) : 1.0;
+    float r = length(v_uv);
+    float outer = 1.0 - smoothstep(0.0, 1.0, r);
+    float inner = 1.0 - smoothstep(0.0, 0.48, r);
+    float core = 1.0 - smoothstep(0.0, 0.19, r);
+    float beamX = 1.0 - smoothstep(0.0, 0.96, abs(v_uv.x));
+    float beamY = 1.0 - smoothstep(0.0, 0.13, abs(v_uv.y));
+    float beam = beamX * beamX * beamY * flash * flash;
+    float haloA = (0.035 + 0.34 * flash) * outer * outer + (0.045 + 0.36 * flash) * inner * inner;
+    float coreA = (0.03 + 0.56 * flash) * core * core;
+    float a = clamp((haloA + coreA + 0.24 * beam) * dim, 0.0, 0.92);
+    vec3 warm = mix(BEACON_HALO, BEACON_WARM, clamp(inner + 0.6 * beam, 0.0, 1.0));
+    vec3 tint = mix(warm, BEACON_CORE, clamp(core * (0.45 + 0.55 * flash), 0.0, 1.0));
+    fragColor = vec4(tint * a, a);
+    return;
+  }
+  if (v_strip == 5u) {
+    float flash = v_weight;
+    if (flash <= 0.001 || u_view.w <= 0.0) {
+      fragColor = vec4(0.0);
+      return;
+    }
+    vec2 p = v_point;
+    float phase = curtain_phase();
+    float ripple = 0.5 + 0.5 * cos(0.24 * (p.y - 1490.0) - 3.0 * phase + 2.2 * sin(0.06 * p.y + phase));
+    float shimmer = 0.42 + 0.58 * ripple;
+    float v = 0.5 + 0.5 * v_uv.y;
+    float halfW = mix(0.62, 0.95, v);
+    float horiz = 1.0 - smoothstep(0.08, halfW, abs(v_uv.x));
+    float vert = smoothstep(0.0, 0.14, v) * (1.0 - smoothstep(0.55, 1.0, v));
+    float a = (0.28 * flash) * u_view.w * horiz * vert * shimmer;
+    vec3 tint = mix(BEACON_HALO, BEACON_WARM, ripple * flash);
+    fragColor = vec4(tint * a, a);
     return;
   }
 
@@ -411,7 +455,7 @@ void main() {
     point = centre + sway * (0.32 + 0.56 * motion + 0.12 * wind)
           + v_uv * vec2(mark.z * (0.72 + 0.38 * shine), 10.0);
     v_flow = vec2(0.42 * ripple, 0.24 + 0.06 * shine);
-    float pulse = 0.64 + 0.36 * cos(TAU * fract(u_view.z / 7.0));
+    float pulse = 0.32 + 0.68 * clamp(u_view.z, 0.0, 1.0);
     float fade = 1.0 - 0.60 * smoothstep(1610.0, 1690.0, mark.y);
     v_opacity = (0.34 + 0.38 * motion) * pulse * (0.4 + 0.6 * shine) * fade;
   } else {
@@ -640,6 +684,18 @@ export class MotionClock {
   }
 }
 
+export const LIGHTHOUSE_PERIOD = 6.0;
+export const LIGHTHOUSE_REDUCED_LEVEL = 0.22;
+
+export function lighthouseFlash(seconds, reduceMotion = false) {
+  if (reduceMotion) return LIGHTHOUSE_REDUCED_LEVEL;
+  const wrapped = ((seconds % LIGHTHOUSE_PERIOD) + LIGHTHOUSE_PERIOD) % LIGHTHOUSE_PERIOD;
+  const phase = wrapped / LIGHTHOUSE_PERIOD;
+  const c = 0.5 + 0.5 * Math.cos(Math.PI * 2 * phase);
+  const c3 = c * c * c;
+  return 0.25 * c3 + 0.75 * c3 * c3 * c3;
+}
+
 export function windDrift(windName) {
   switch (windName) {
     case "Calm":
@@ -855,7 +911,7 @@ export class AuroraWebGLPreview {
     }
 
     const step = this.clock.step(nowSeconds, p.level, windDrift(p.wind), Boolean(p.details));
-    const beacon = step.timestamp % 7;
+    const beacon = lighthouseFlash(step.timestamp);
 
     gl.viewport(0, 0, surfaceW, surfaceH);
     gl.disable(gl.DEPTH_TEST);
@@ -876,7 +932,7 @@ export class AuroraWebGLPreview {
 
     // Main light pass
     if (scene.id === "aurora-fjord") {
-      drawPass(this.programs.aurora, 1.0, 130, 5);
+      drawPass(this.programs.aurora, 1.0, 130, 6);
     } else {
       const instances = scene.id === "lantern-bridge" && shaderW === 5120 ? 18 : 16;
       drawPass(this.programs.cozy, 1.0, 4, instances);

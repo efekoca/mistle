@@ -60,7 +60,7 @@ export const TOUR_STEPS = [
     id: "objects",
     visualClass: "tour-visual-objects",
     title: "Snowballs, Cat & Visitors",
-    text: "Drop snowballs to roll and stack into snowmen, keep a desktop cat above or behind windows, or welcome Hesper and the Snowplow anytime.",
+    text: (state) => `Drop snowballs to roll and stack into snowmen, keep ${state.cat_name ?? "a desktop cat"} above or behind windows, or welcome Hesper and the Snowplow anytime.`,
     chips: ["Stack Snowmen", "Desktop Cat", "Click-Through Visitors"],
   },
   {
@@ -533,7 +533,7 @@ export function renderTourBanner({
         h(
           "div",
           { className: "tour-visual-body" },
-          h("p", { className: "tour-text", text: step.text }),
+          h("p", { className: "tour-text", text: typeof step.text === "function" ? step.text(state) : step.text }),
           h(
             "div",
             { className: "tour-chips" },

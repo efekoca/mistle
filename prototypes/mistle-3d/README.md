@@ -2,7 +2,7 @@
 
 ## Mac uygulaması
 
-3D varlıkları içeren Mac paketinde Mistle Home içindeki **Objects → Cat** anahtarını açtığında 3D kedi varsayılan olarak etkinleşir. Daha önce 3D görünümü kapatmış kullanıcılar 2D kedide kalır. **Coat** altındaki **3D Cat** anahtarını kapatarak her zaman 2D kediye dönebilirsin. 3D varlıklar eksik veya bozuksa uygulama 2D kediye geri döner. Küçük bir kartopunu kediye doğru yuvarla. Kedi topa pati atabilir veya sıçrayıp topu yakalayabilir. Hızlı atışlar kediyi irkiltebilir. **Hareketi Azalt** açıkken kedi sıçramaz.
+Mistle Home içindeki **Objects → Cat** anahtarını açtığında 3D kedi etkinleşir. Küçük bir kartopunu kediye doğru yuvarla. Kedi topa pati atabilir veya sıçrayıp topu yakalayabilir. Hızlı atışlar kediyi irkiltebilir. **Hareketi Azalt** açıkken kedi sıçramaz.
 
 Onaylı 25 ana durum aynen korunur ve dört kürkte de (sarman, gri, siyah, beyaz) kullanılır. 3D masaüstü kedisinde bunlara ek olarak otururken dört doğal yaşam hareketi bulunur. Yüz yıkama (`Wash`) 7,6 saniye, kulak kaşıma (`Scratch`) 4,4 saniye, tüy düzeltme (`Preen`) 4,8 saniye ve çevreyi izleme (`Watch`) 5,2 saniye sürer. Her kürk için `MCAT3D11` biçiminde 93 hareket dizisi ve 6.362 kare üretilir. Her kare görüntüye ek olarak kar maskesini, temas noktalarını ve tıklanabilir bölgeleri taşır. Topun konumunu masaüstü fiziği belirler. Sarılma sırasında üçüncü katman topun önünde kalan patileri çizer.
 
@@ -36,7 +36,7 @@ Masaüstünde kedi kartopunu 6,44 saniye boyunca tutar. Yanına yatarken topu ö
 
 Kareleri ayrı bir klasörde üretmek için `prototypes/mistle-3d` içinde `npm run build:desktop -- <hedef>` çalıştır. `MISTLE_BASE10=<eski-klasör>` ile mevcut `MCAT3D10` paketlerindeki 85 dizinin 4.705 karesini sıkıştırılmış verileriyle koruyup yalnızca sekiz yeni diziyi üretirsin. `MISTLE_COAT=ginger` ile yalnızca sarmanı üretebilirsin. Eski `MISTLE_BASE09` yolu da desteklenir. `MISTLE_CAT_CAPTURES=<hedef> MISTLE_BASE10=<eski-klasör> npm run test:desktop` komutu dört kürkteki geçişleri, temasları, tıklama alanlarını ve eski verilerin bayt bayt eşleştiğini doğrular.
 
-Mac ortamında depo kökünden `cargo test --locked -p platform-mac --lib render::visitor_pass::cat::desktop` ile tüm masaüstü Metal testlerini, `cargo test --locked -p platform-mac --lib production_snowball` ile kartopu çizimini sınayabilirsin. `MISTLE_PLAY_SHOT` ile `pounce-hug`, `bat`, `quiet-bat` veya `startled` seçilebilir. `MISTLE_PLAY_BGRA` yeni bir dosya yoluna ayarlandığında test 640 × 360 piksel, saniyede 30 kare, ön çarpımlı Display P3 BGRA kaydı yazar. Paketlenmiş kürkleri sınamak için `MISTLE_CAT_CAPTURES` değişkenini uygulamanın `Contents/Resources/Cat3D` dizinine ayarla. 3D varsayılanını, 2D tercihinin korunmasını ve eksik ya da bozuk varlıklarda geri dönüşü sınamak için `cargo test --locked -p platform-mac --lib cat_3d_defaults_on_when_available_and_enabled_while_preserving_opt_out` ve `cargo test --locked -p platform-mac --lib missing_or_corrupt_3d_assets_fall_back_cleanly_to_2d` çalıştırabilirsin. Paketli Mac uygulamasını gerçek masaüstü oturumunda geçici profille sınamak için `scripts/test-bundle-events.sh <yol>/Mistle.app` kullanılır.
+Mac ortamında depo kökünden `cargo test --locked -p platform-mac --lib render::visitor_pass::cat::desktop` ile tüm masaüstü Metal testlerini, `cargo test --locked -p platform-mac --lib production_snowball` ile kartopu çizimini sınayabilirsin. `MISTLE_PLAY_SHOT` ile `pounce-hug`, `bat`, `quiet-bat` veya `startled` seçilebilir. `MISTLE_PLAY_BGRA` yeni bir dosya yoluna ayarlandığında test 640 × 360 piksel, saniyede 30 kare, ön çarpımlı Display P3 BGRA kaydı yazar. Paketlenmiş kürkleri sınamak için `MISTLE_CAT_CAPTURES` değişkenini uygulamanın `Contents/Resources/Cat3D` dizinine ayarla. Paketli Mac uygulamasını gerçek masaüstü oturumunda geçici profille sınamak için `scripts/test-bundle-events.sh <yol>/Mistle.app` kullanılır.
 
 Dönüşü incelemek için depo kökünde `cargo test --locked -p platform-mac --lib scheduled_turns -- --nocapture` çalıştır. `MISTLE_TURN_BGRA` değişkenine yeni bir dosya yolu verirsen test, siyah kedinin ayakta dönüşünü, yürüyüşünü, oturarak yön değiştirmesini ve öne bakışını aynı biçimde 372 kareye kaydeder. `tests/desktop-turn.mjs` dörtte bir kare aralıklarıyla iskeleti ve pati temaslarını, `tests/desktop-pack.mjs` ise paketlenmiş görüntülerde yön değişimi sırasındaki ışık ve silüet farklarını denetler.
 
@@ -111,7 +111,7 @@ Bu bağımsız 3D sürüm, WebGL 2 destekli bir tarayıcıda çevrimdışı çal
 
 Üstteki **Sarılma** sekmesinde modeli sürükleyerek döndürebilir, sağ ve sol oklarla kare kare gezebilirsin. **P** ile Pusu, **T** ile Yuvarla oyunu açılır. Bu iki kısayol **Bahçe** sekmesinde çalışır. **Hareketi Azalt** açıkken bahçede **Sarıl** devre dışı kalır ve **P** topu yavaşça geri iter.
 
-Dört kürkü de içeren bu sürüm WebGL 2 ile çevrimdışı çalışır. Masaüstündeki 2D kedi ve önceki sürümler ayrı kalır. [Üretim ve kontrol notları](../../docs/tasarim/13-kedi/3d-kis.md)
+Dört kürkü de içeren bu sürüm WebGL 2 ile çevrimdışı çalışır. [Üretim ve kontrol notları](../../docs/tasarim/13-kedi/3d-kis.md)
 
 ## Pusu
 
@@ -131,7 +131,7 @@ Mistle otururken **P** tuşuna ya da alttaki **Pusu** düğmesine bas. Kartopunu
 
 **Uyanış** sekmesinde uyku, uyanma, esneme ve gerinme tek döngüdür. Mistle ilk 3,2 saniyenin ardından esnemeye başlar. Yüzünü yandan görmek için modeli sürükle. Sağ ve sol oklarla birer kare ilerleyip geri dönebilirsin. Filmde kamera esneme sırasında yaklaşır.
 
-Bu sürüm önceki bahçe etkileşimlerini ve dört kürkü içerir. WebGL 2 ile çevrimdışı çalışır. Masaüstündeki 2D kedi ve önceki sürümler ayrı kalır.
+Bu sürüm önceki bahçe etkileşimlerini ve dört kürkü içerir. WebGL 2 ile çevrimdışı çalışır.
 
 ## Kucak
 
@@ -141,7 +141,7 @@ Bu sürüm önceki bahçe etkileşimlerini ve dört kürkü içerir. WebGL 2 ile
 
 **Kucak** sekmesinde biri yüksekten, diğeri kara yakın iki iniş var. Modeli sürükleyerek çevir, çift tıklayarak ilk açıya dön. Sağ ve sol oklar birer kare ilerler veya geri gider. Önceki bahçe hareketleri ve üç saniyelik erime bu sürümde de var.
 
-Bu prototip WebGL 2 ile çevrimdışı çalışır. Masaüstündeki 2D kedi ayrı kalır. [Üretim ve kontrol notları](../../docs/tasarim/13-kedi/3d-kis.md)
+Bu prototip WebGL 2 ile çevrimdışı çalışır. [Üretim ve kontrol notları](../../docs/tasarim/13-kedi/3d-kis.md)
 
 ## Kar tanesi
 
@@ -179,7 +179,7 @@ Sahne dört kürkle çevrimdışı çalışır. WebGL 2 gerekir. Etkileşim sır
 
 - [Dört renk](out/Dort-Renk.mp4) · [Yürüyüş](out/Yuruyus.mp4) · [Kartopu](out/Kartopu.mp4)
 - Üçer hareket içeren GLB dosyaları [sarman](out/coats/ginger.glb), [gri](out/coats/grey.glb), [siyah](out/coats/black.glb) ve [beyaz](out/coats/white.glb) olarak ayrı kaydedilir. Görüntüleyicide aynı anda tek klip oynat.
-- Mac çizicisinin test derlemesinden [uyku](out/Mistle-Metal.mp4), [yürüyüş](out/Yuruyus-Metal.mp4) ve [kartopu](out/Kartopu-Metal.mp4) kayıtları alındı. Kurulu uygulamanın 2D kedisi korunuyor.
+- Mac çizicisinin test derlemesinden [uyku](out/Mistle-Metal.mp4), [yürüyüş](out/Yuruyus-Metal.mp4) ve [kartopu](out/Kartopu-Metal.mp4) kayıtları alındı.
 - [Kış sahnesinin üretim ve kontrol notları](../../docs/tasarim/13-kedi/3d-kis.md)
 
 ## İlk sarman çalışması
@@ -198,7 +198,7 @@ Onaylanan sarmanın oturuşu, uykuya geçişi ve uyanışı aşağıdaki dosyala
 
 [Araştırma ve uygulama notları](ARASTIRMA.md) gerçek kedilerden alınan referansları, ekiplerin çapraz incelemesini ve iki sürüm arasındaki ölçümleri içerir.
 
-Başın yatay kesitleri tepeyi, alnı, yanakları, burun köprüsünü ve çeneyi ayrı ayrı biçimlendirir. Göz kapakları, burun ve ağız aynı yüzeyin derinliğini izler. Yüz oranları, alındaki üç çizgi, göz parıltısı, beyaz ağız bölgesi ve pembe burun için projedeki [orijinal çizim](../../assets/art/cat.svg) referans alındı. Kısa tüyleri, taranma yönüne göre yüzey dokusuna işledik. Tüyler aynı bölgede sadece parlaklığı değiştirir. Bu sayede yanak, omuz, kalça ve kuyruk boyunca renk sınırları korunur. Her ön bacak omuzdan pati ucuna kadar tek yüzeydir. Ön bacaklarda iki parçalı ters kinematik, kuyrukta sabit uzunluklu 20 parça ve zemin sınırı kullanılır. Arka patiler yerinde kalır. Nefes, bakış, göz kırpma ve kulak hareketleri zamanlanmıştır. Bu bir fizik simülasyonu değildir.
+Başın yatay kesitleri tepeyi, alnı, yanakları, burun köprüsünü ve çeneyi ayrı ayrı biçimlendirir. Göz kapakları, burun ve ağız aynı yüzeyin derinliğini izler. Yüz oranları, alındaki üç çizgi, göz parıltısı, beyaz ağız bölgesi ve pembe burun için projedeki orijinal çizim referans alındı. Kısa tüyleri, taranma yönüne göre yüzey dokusuna işledik. Tüyler aynı bölgede sadece parlaklığı değiştirir. Bu sayede yanak, omuz, kalça ve kuyruk boyunca renk sınırları korunur. Her ön bacak omuzdan pati ucuna kadar tek yüzeydir. Ön bacaklarda iki parçalı ters kinematik, kuyrukta sabit uzunluklu 20 parça ve zemin sınırı kullanılır. Arka patiler yerinde kalır. Nefes, bakış, göz kırpma ve kulak hareketleri zamanlanmıştır. Bu bir fizik simülasyonu değildir.
 
 Karşılaştırmanın 2D tarafı, aynı projenin [yatış kaydındaki](../../docs/videolar/kedi-kukla/2026-12-20-pati-60/lying-close.mp4) sarmanın izole edilmiş çizimidir. Kar ve ön plan kaldırıldığı için pati uçları açıktır. 2D görüntünün kaynak çözünürlüğü sınırlıdır. Oynatıcı bu referansı yalnızca karşılaştırmada kullanır.
 

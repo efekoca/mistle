@@ -40,7 +40,7 @@ fn seated(local_ms: f64, beat: Option<(Beat, f64)>) -> CatFrame<'static> {
         x: ANCHOR_X,
         local_ms,
         beat,
-        ..video::frame(State::Sit, Facing::Right)
+        ..frame(State::Sit, Facing::Right)
     }
 }
 
@@ -106,10 +106,7 @@ fn verify_coat(coat: CatCoat, mut recording: Option<&mut BufWriter<std::fs::File
     let neutral_index = stage.scene.with_cat(|cat| {
         let drawing = &mut cat.unwrap().drawing;
         drawing.update(&seated(0., None), ANCHOR_Y);
-        drawing
-            .preview_frame()
-            .expect("unexpected vector fallback")
-            .0
+        drawing.preview_frame().expect("missing capture").0
     });
     stage.draw(&[]);
     let (width, neutral_pixels) = stage.target.front_pixels();
@@ -138,10 +135,7 @@ fn verify_coat(coat: CatCoat, mut recording: Option<&mut BufWriter<std::fs::File
             let index = stage.scene.with_cat(|cat| {
                 let drawing = &mut cat.unwrap().drawing;
                 drawing.update(&f, ANCHOR_Y);
-                drawing
-                    .preview_frame()
-                    .expect("unexpected vector fallback")
-                    .0
+                drawing.preview_frame().expect("missing capture").0
             });
             assert_ne!(
                 index, neutral_index,

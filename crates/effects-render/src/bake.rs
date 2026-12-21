@@ -3,18 +3,14 @@
 //! Decodes source PNGs into premultiplied BGRA8 bytes in Display P3 (default) or sRGB
 //! and runs the same sprite presence and gutter checks as the macOS Swift converters.
 
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek};
 use std::path::Path;
 
 use png::{BitDepth, ColorType, Info, Transformations};
-use serde::Deserialize;
 
-use effects_core::cat::{Facing, art as cat_art};
-
-use crate::atlas::{CAT_COATS, PLOW_SIZE, SNOWMAN_SIZE, TREE_SIZE, VISITOR_SIZE};
+use crate::atlas::{PLOW_SIZE, SNOWMAN_SIZE, TREE_SIZE, VISITOR_SIZE};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -43,12 +39,6 @@ impl From<io::Error> for Error {
 
 impl From<png::DecodingError> for Error {
     fn from(err: png::DecodingError) -> Self {
-        Self(err.to_string())
-    }
-}
-
-impl From<serde_json::Error> for Error {
-    fn from(err: serde_json::Error) -> Self {
         Self(err.to_string())
     }
 }
@@ -285,18 +275,10 @@ enum Conversion {
     P3ToSrgb([f64; 256]),
 }
 
-fn in_any_rect(col: usize, row: usize, rects: &[[usize; 4]]) -> bool {
-    rects.iter().any(|&[x, y, w, h]| {
-        (x..x.saturating_add(w)).contains(&col) && (y..y.saturating_add(h)).contains(&row)
-    })
-}
-
 fn decode_bgra_reader<R: BufRead + Seek>(
     reader: R,
     expected: [usize; 2],
-    require_p3: bool,
     target: TargetColorSpace,
-    skip_conversion_rects: &[[usize; 4]],
     label: &str,
 ) -> Result<Vec<u8>> {
     let mut decoder = png::Decoder::new(reader);
@@ -314,12 +296,6 @@ fn decode_bgra_reader<R: BufRead + Seek>(
         )));
     }
     let space = detect_color_space(info, label)?;
-    if require_p3 && space != ColorSpace::DisplayP3 {
-        return Err(Error::msg(format!(
-            "Expected {} × {} Display P3 sheet for {label}",
-            expected[0], expected[1]
-        )));
-    }
 
     let buf_size = png_reader
         .output_buffer_size()
@@ -345,20 +321,14 @@ fn decode_bgra_reader<R: BufRead + Seek>(
         | (ColorSpace::DisplayP3, TargetColorSpace::DisplayP3) => Conversion::None,
     };
 
-    let write_pixel = |idx: usize, dst: &mut [u8], r: u8, g: u8, b: u8, a: u8| {
+    let write_pixel = |dst: &mut [u8], r: u8, g: u8, b: u8, a: u8| {
         if a == 0 {
             return;
         }
-        let [r, g, b] = if !skip_conversion_rects.is_empty()
-            && in_any_rect(idx % width, idx / width, skip_conversion_rects)
-        {
-            [r, g, b]
-        } else {
-            match &conversion {
-                Conversion::None => [r, g, b],
-                Conversion::SrgbToP3(lut) => srgb_to_p3(r, g, b, lut),
-                Conversion::P3ToSrgb(lut) => p3_to_srgb(r, g, b, lut),
-            }
+        let [r, g, b] = match &conversion {
+            Conversion::None => [r, g, b],
+            Conversion::SrgbToP3(lut) => srgb_to_p3(r, g, b, lut),
+            Conversion::P3ToSrgb(lut) => p3_to_srgb(r, g, b, lut),
         };
         dst[0] = premultiply(b, a);
         dst[1] = premultiply(g, a);
@@ -368,21 +338,13 @@ fn decode_bgra_reader<R: BufRead + Seek>(
 
     match color_type {
         ColorType::Rgba => {
-            for (idx, (s, d)) in src
-                .chunks_exact(4)
-                .zip(pixels.chunks_exact_mut(4))
-                .enumerate()
-            {
-                write_pixel(idx, d, s[0], s[1], s[2], s[3]);
+            for (s, d) in src.chunks_exact(4).zip(pixels.chunks_exact_mut(4)) {
+                write_pixel(d, s[0], s[1], s[2], s[3]);
             }
         }
         ColorType::GrayscaleAlpha => {
-            for (idx, (s, d)) in src
-                .chunks_exact(2)
-                .zip(pixels.chunks_exact_mut(4))
-                .enumerate()
-            {
-                write_pixel(idx, d, s[0], s[0], s[0], s[1]);
+            for (s, d) in src.chunks_exact(2).zip(pixels.chunks_exact_mut(4)) {
+                write_pixel(d, s[0], s[0], s[0], s[1]);
             }
         }
         other => {
@@ -397,21 +359,12 @@ fn decode_bgra_reader<R: BufRead + Seek>(
 fn decode_bgra(
     path: &Path,
     expected: [usize; 2],
-    require_p3: bool,
     target: TargetColorSpace,
-    skip_conversion_rects: &[[usize; 4]],
     label: &str,
 ) -> Result<Vec<u8>> {
     let file =
         File::open(path).map_err(|e| Error::msg(format!("{label} ({}): {e}", path.display())))?;
-    decode_bgra_reader(
-        BufReader::new(file),
-        expected,
-        require_p3,
-        target,
-        skip_conversion_rects,
-        label,
-    )
+    decode_bgra_reader(BufReader::new(file), expected, target, label)
 }
 
 /// Bake `Tree.png` into premultiplied Display P3 BGRA bytes.
@@ -421,7 +374,7 @@ pub fn tree(path: &Path) -> Result<Vec<u8>> {
 
 /// Bake `Tree.png` into premultiplied BGRA bytes in `target`.
 pub fn tree_in(path: &Path, target: TargetColorSpace) -> Result<Vec<u8>> {
-    let pixels = decode_bgra(path, TREE_SIZE, false, target, &[], "tree")?;
+    let pixels = decode_bgra(path, TREE_SIZE, target, "tree")?;
     validate_tree(&pixels)?;
     Ok(pixels)
 }
@@ -474,7 +427,7 @@ pub fn plow(path: &Path) -> Result<Vec<u8>> {
 
 /// Bake `Plow.png` into premultiplied BGRA bytes in `target`.
 pub fn plow_in(path: &Path, target: TargetColorSpace) -> Result<Vec<u8>> {
-    let pixels = decode_bgra(path, PLOW_SIZE, false, target, &[], "plow")?;
+    let pixels = decode_bgra(path, PLOW_SIZE, target, "plow")?;
     validate_plow(&pixels)?;
     Ok(pixels)
 }
@@ -550,7 +503,7 @@ pub fn visitor(path: &Path) -> Result<Vec<u8>> {
 
 /// Bake `Visitor.png` into premultiplied BGRA bytes in `target`.
 pub fn visitor_in(path: &Path, target: TargetColorSpace) -> Result<Vec<u8>> {
-    let pixels = decode_bgra(path, VISITOR_SIZE, false, target, &[], "visitor")?;
+    let pixels = decode_bgra(path, VISITOR_SIZE, target, "visitor")?;
     validate_visitor(&pixels)?;
     Ok(pixels)
 }
@@ -606,7 +559,7 @@ pub fn snowman(path: &Path) -> Result<Vec<u8>> {
 
 /// Bake `Snowman.png` into premultiplied BGRA bytes in `target`.
 pub fn snowman_in(path: &Path, target: TargetColorSpace) -> Result<Vec<u8>> {
-    let pixels = decode_bgra(path, SNOWMAN_SIZE, false, target, &[], "snowman")?;
+    let pixels = decode_bgra(path, SNOWMAN_SIZE, target, "snowman")?;
     validate_snowman(&pixels)?;
     Ok(pixels)
 }
@@ -642,190 +595,6 @@ fn validate_snowman(pixels: &[u8]) -> Result<()> {
         )));
     }
     Ok(())
-}
-
-#[derive(Deserialize)]
-struct CatArt {
-    atlas: CatAtlasMeta,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CatAtlasMeta {
-    size_pt: [usize; 2],
-    size_px: [usize; 2],
-    scale: usize,
-    gutter_pt: usize,
-    bytes_per_coat: usize,
-    tile_count: usize,
-    tile_order: Vec<String>,
-    boxes: HashMap<String, [usize; 4]>,
-}
-
-fn validate_cat_meta(atlas: &CatAtlasMeta) -> Result<([usize; 2], usize)> {
-    let [width, height] = atlas.size_px;
-    let bytes = width
-        .checked_mul(height)
-        .and_then(|n| n.checked_mul(4))
-        .ok_or_else(|| Error::msg("Cat atlas size overflow"))?;
-    if atlas.scale != 3
-        || atlas.gutter_pt != 1
-        || atlas.size_px != [3 * atlas.size_pt[0], 3 * atlas.size_pt[1]]
-    {
-        return Err(Error::msg("Invalid cat atlas scale, gutter, or dimensions"));
-    }
-    if bytes != atlas.bytes_per_coat || bytes > 3_850_000 {
-        return Err(Error::msg(format!(
-            "Invalid cat atlas byte count {bytes} (metadata {}, limit 3850000)",
-            atlas.bytes_per_coat
-        )));
-    }
-    let order_set: HashSet<&str> = atlas.tile_order.iter().map(String::as_str).collect();
-    let box_set: HashSet<&str> = atlas.boxes.keys().map(String::as_str).collect();
-    if atlas.tile_count != atlas.tile_order.len() || order_set != box_set {
-        return Err(Error::msg(
-            "Cat atlas tileCount, tileOrder, and boxes disagree",
-        ));
-    }
-
-    // Reserve each tile's entire 1 pt gutter, even where two neighbours are transparent.
-    let mut reserved = HashSet::new();
-    for name in &atlas.tile_order {
-        let [x, y, w, h] = atlas.boxes[name];
-        let in_bounds = x > 0
-            && y > 0
-            && w > 0
-            && h > 0
-            && x.checked_add(w).is_some_and(|r| r < width / 3)
-            && y.checked_add(h).is_some_and(|b| b < height / 3);
-        if !in_bounds {
-            return Err(Error::msg(format!("Cat sprite {name} out of sheet bounds")));
-        }
-        for row in (y - 1)..=(y + h) {
-            for col in (x - 1)..=(x + w) {
-                if !reserved.insert(row * width + col) {
-                    return Err(Error::msg(format!("Overlapping gutter at {name}")));
-                }
-            }
-        }
-    }
-    Ok(([width, height], bytes))
-}
-
-fn validate_cat_coat(atlas: &CatAtlasMeta, coat: &str, pixels: &[u8]) -> Result<()> {
-    let [width, height] = atlas.size_px;
-    let mut inside = vec![false; width * height];
-    for name in &atlas.tile_order {
-        let [x, y, w, h] = atlas.boxes[name];
-        let mut visible = 0usize;
-        for row in (3 * y)..(3 * (y + h)) {
-            for col in (3 * x)..(3 * (x + w)) {
-                let i = row * width + col;
-                inside[i] = true;
-                if pixels[4 * i + 3] > 32 {
-                    visible += 1;
-                }
-            }
-        }
-        let stripe = name.starts_with("cat-puppet-") && name.contains("stripes");
-        let thin =
-            name.contains("face") || name.contains("snow") || name.starts_with("cat-puppet-");
-        let present = if coat == "white" && stripe {
-            visible == 0
-        } else {
-            visible > if thin { 0 } else { w * h / 2 }
-        };
-        if !(present && visible < 9 * w * h) {
-            return Err(Error::msg(format!("Missing or opaque cat-{coat} {name}")));
-        }
-    }
-    for (i, is_inside) in inside.iter().enumerate() {
-        let offset = 4 * i;
-        let alpha = pixels[offset + 3];
-        if !(*is_inside || alpha == 0) {
-            return Err(Error::msg(format!(
-                "Stray pixel in cat-{coat} at {}, {}",
-                i % width,
-                i / width
-            )));
-        }
-        if pixels[offset]
-            .max(pixels[offset + 1])
-            .max(pixels[offset + 2])
-            > alpha
-        {
-            return Err(Error::msg(format!(
-                "Non-premultiplied pixel in cat-{coat} at {}, {}",
-                i % width,
-                i / width
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn cat_snow_mask_rects() -> [[usize; 4]; 2] {
-    let pose = cat_art::stand(Facing::Right, false, 0., 0., 1.).expect("standing cat pose");
-    ["snow", "snow-back"].map(|name| {
-        let tile = pose
-            .part(name)
-            .unwrap_or_else(|| panic!("missing cat {name} part"))
-            .tile;
-        cat_art::TILES[tile].map(|v| v as usize * 3)
-    })
-}
-
-/// Bake every cat coat's unpacked Display P3 BGRA sheet from `art_dir`, matching `cat-pixels.swift`.
-pub fn cat_sheets(art_dir: &Path) -> Result<Vec<(&'static str, Vec<u8>)>> {
-    cat_sheets_in(art_dir, TargetColorSpace::DisplayP3)
-}
-
-/// Bake every cat coat's unpacked BGRA sheet from `art_dir` in `target`.
-///
-/// When targeting sRGB, the `"snow"` and `"snow-back"` tiles keep their raw Display P3 pixels
-/// because `cat::atlas::pack` turns them into non-color shading masks before the shader blends
-/// them with its sRGB-converted shadow color.
-pub fn cat_sheets_in(
-    art_dir: &Path,
-    target: TargetColorSpace,
-) -> Result<Vec<(&'static str, Vec<u8>)>> {
-    let json_path = art_dir.join("cat-parts.json");
-    let json_file = File::open(&json_path)
-        .map_err(|e| Error::msg(format!("cat-parts.json ({}): {e}", json_path.display())))?;
-    let atlas = serde_json::from_reader::<_, CatArt>(BufReader::new(json_file))?.atlas;
-    let (size, _) = validate_cat_meta(&atlas)?;
-
-    let snow_rects;
-    let skip_rects: &[[usize; 4]] = match target {
-        TargetColorSpace::DisplayP3 => &[],
-        TargetColorSpace::Srgb => {
-            snow_rects = cat_snow_mask_rects();
-            &snow_rects
-        }
-    };
-
-    let mut sheets = Vec::with_capacity(CAT_COATS.len());
-    for coat in CAT_COATS {
-        let png_path = art_dir.join(format!("Cat-{coat}.png"));
-        let label = format!("cat-{coat}");
-        let pixels = decode_bgra(&png_path, size, true, target, skip_rects, &label)?;
-        validate_cat_coat(&atlas, coat, &pixels)?;
-        sheets.push((coat, pixels));
-    }
-    Ok(sheets)
-}
-
-/// Bake and pack every cat coat's Display P3 texture atlas via `cat::atlas::pack`.
-pub fn cats(art_dir: &Path) -> Result<Vec<(&'static str, Vec<u8>)>> {
-    cats_in(art_dir, TargetColorSpace::DisplayP3)
-}
-
-/// Bake and pack every cat coat's texture atlas in `target` via `cat::atlas::pack`.
-pub fn cats_in(art_dir: &Path, target: TargetColorSpace) -> Result<Vec<(&'static str, Vec<u8>)>> {
-    Ok(cat_sheets_in(art_dir, target)?
-        .into_iter()
-        .map(|(coat, sheet)| (coat, crate::cat::atlas::pack(&sheet)))
-        .collect())
 }
 
 #[cfg(test)]
@@ -970,94 +739,6 @@ mod tests {
     }
 
     #[test]
-    fn cat_validation_rejects_overlap_missing_stray_and_unpremultiplied() {
-        let overlapping = CatAtlasMeta {
-            size_pt: [20, 20],
-            size_px: [60, 60],
-            scale: 3,
-            gutter_pt: 1,
-            bytes_per_coat: 60 * 60 * 4,
-            tile_count: 2,
-            tile_order: vec!["a".into(), "b".into()],
-            boxes: HashMap::from([("a".into(), [2, 2, 4, 4]), ("b".into(), [6, 2, 4, 4])]),
-        };
-        let err = validate_cat_meta(&overlapping).unwrap_err().to_string();
-        assert!(
-            err.contains("Overlapping gutter at b"),
-            "unexpected err: {err}"
-        );
-
-        let meta = CatAtlasMeta {
-            size_pt: [20, 20],
-            size_px: [60, 60],
-            scale: 3,
-            gutter_pt: 1,
-            bytes_per_coat: 60 * 60 * 4,
-            tile_count: 1,
-            tile_order: vec!["cat-head".into()],
-            boxes: HashMap::from([("cat-head".into(), [2, 2, 4, 4])]),
-        };
-        assert!(validate_cat_meta(&meta).is_ok());
-
-        let mut pixels = vec![0u8; 60 * 60 * 4];
-        let err = validate_cat_coat(&meta, "ginger", &pixels)
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("cat-head"), "unexpected err: {err}");
-
-        // Fill half of cat-head validly.
-        for row in 6..12 {
-            for col in 6..18 {
-                let off = (row * 60 + col) * 4;
-                pixels[off..off + 4].copy_from_slice(&[100, 100, 100, 200]);
-            }
-        }
-        assert!(validate_cat_coat(&meta, "ginger", &pixels).is_ok());
-
-        // Break premultiplication invariant inside tile.
-        let bad_off = (6 * 60 + 6) * 4;
-        pixels[bad_off] = 201;
-        let err = validate_cat_coat(&meta, "ginger", &pixels)
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("Non-premultiplied"), "unexpected err: {err}");
-        pixels[bad_off] = 100;
-
-        // Add stray pixel outside tile.
-        pixels[3] = 1;
-        let err = validate_cat_coat(&meta, "ginger", &pixels)
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("Stray pixel"), "unexpected err: {err}");
-    }
-
-    #[test]
-    fn cat_decode_rejects_non_p3_png() {
-        let mut buf = Vec::new();
-        {
-            let mut enc = png::Encoder::new(&mut buf, 2, 2);
-            enc.set_color(ColorType::Rgba);
-            enc.set_depth(BitDepth::Eight);
-            enc.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-            let mut writer = enc.write_header().unwrap();
-            writer.write_image_data(&[0u8; 16]).unwrap();
-        }
-        for target in [TargetColorSpace::DisplayP3, TargetColorSpace::Srgb] {
-            let err = decode_bgra_reader(
-                io::Cursor::new(&buf),
-                [2, 2],
-                true,
-                target,
-                &[],
-                "cat-ginger",
-            )
-            .unwrap_err()
-            .to_string();
-            assert!(err.contains("Display P3"), "unexpected err: {err}");
-        }
-    }
-
-    #[test]
     fn p3_to_srgb_matrix_is_exact_inverse_of_srgb_to_p3() {
         const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         for (name, lhs, rhs) in [
@@ -1115,9 +796,7 @@ mod tests {
         let srgb_bgra = decode_bgra_reader(
             io::Cursor::new(&png_bytes),
             [2, 1],
-            false,
             TargetColorSpace::Srgb,
-            &[],
             "jade-srgb",
         )
         .unwrap();
@@ -1137,9 +816,7 @@ mod tests {
         let p3_bgra = decode_bgra_reader(
             io::Cursor::new(&png_bytes),
             [2, 1],
-            false,
             TargetColorSpace::DisplayP3,
-            &[],
             "jade-p3",
         )
         .unwrap();
@@ -1237,108 +914,6 @@ mod tests {
                 .unwrap_or_else(|e| panic!("bake {name} sRGB: {e}"));
             assert_srgb_valid_and_distinct(name, &p3, &srgb);
         }
-
-        let cats_p3 = cats_in(&art, TargetColorSpace::DisplayP3).expect("bake cats P3");
-        let cats_srgb = cats_in(&art, TargetColorSpace::Srgb).expect("bake cats sRGB");
-        assert_eq!(cats_p3.len(), cats_srgb.len());
-        for ((coat_p3, p3), (coat_srgb, srgb)) in cats_p3.iter().zip(&cats_srgb) {
-            assert_eq!(coat_p3, coat_srgb);
-            assert_srgb_valid_and_distinct(&format!("cat-{coat_srgb}"), p3, srgb);
-        }
-    }
-
-    #[test]
-    fn cat_srgb_preserves_snow_masks_and_converts_color_tiles() {
-        let art = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/art");
-        let cats_p3 = cats_in(&art, TargetColorSpace::DisplayP3).expect("bake cats P3");
-        let cats_srgb = cats_in(&art, TargetColorSpace::Srgb).expect("bake cats sRGB");
-        assert_eq!(cats_p3.len(), CAT_COATS.len());
-        assert_eq!(cats_srgb.len(), CAT_COATS.len());
-
-        let [width, height] = cat_art::TEXTURE_SIZE;
-        let pose = cat_art::stand(Facing::Right, false, 0., 0., 1.).expect("standing cat pose");
-        let snow_tiles: [(&str, usize); 2] =
-            ["snow", "snow-back"].map(|name| (name, pose.part(name).expect("snow part").tile));
-        let ginger_check_tiles: [(&str, usize); 2] =
-            ["chest", "collar"].map(|name| (name, pose.part(name).expect("color part").tile));
-
-        let mut in_snow_tile = vec![false; width * height];
-        for &(_, tile) in &snow_tiles {
-            let [u, v, w, h] = cat_art::TEXTURE_TILES[tile].map(|n| n as usize * 3);
-            for row in v..(v + h) {
-                for col in u..(u + w) {
-                    in_snow_tile[row * width + col] = true;
-                }
-            }
-        }
-
-        for ((coat_p3, p3), (coat_srgb, srgb)) in cats_p3.iter().zip(&cats_srgb) {
-            assert_eq!(coat_p3, coat_srgb);
-            assert_eq!(p3.len(), width * height * 4);
-            assert_eq!(srgb.len(), width * height * 4);
-
-            for &(name, tile) in &snow_tiles {
-                let [u, v, w, h] = cat_art::TEXTURE_TILES[tile].map(|n| n as usize * 3);
-                let mut shaded_pixels = 0usize;
-                for row in v..(v + h) {
-                    let start = (row * width + u) * 4;
-                    let end = start + w * 4;
-                    assert_eq!(
-                        &srgb[start..end],
-                        &p3[start..end],
-                        "cat-{coat_srgb} packed {name} mask row {row} must match Display P3 byte for byte"
-                    );
-                    for px in srgb[start..end].chunks_exact(4) {
-                        if px[3] > 0 && px[0] < px[3] {
-                            shaded_pixels += 1;
-                        }
-                    }
-                }
-                assert!(
-                    shaded_pixels > 0,
-                    "cat-{coat_srgb} packed {name} mask should contain shaded pixels"
-                );
-            }
-
-            let mut color_diff_pixels = 0usize;
-            for (idx, (p, s)) in p3.chunks_exact(4).zip(srgb.chunks_exact(4)).enumerate() {
-                assert_eq!(p[3], s[3], "cat-{coat_srgb} alpha mismatch at pixel {idx}");
-                assert!(
-                    s[0] <= s[3] && s[1] <= s[3] && s[2] <= s[3],
-                    "cat-{coat_srgb} sRGB pixel {idx} breaks premultiplied invariant: BGRA={s:?}"
-                );
-                if !in_snow_tile[idx] && p[0..3] != s[0..3] {
-                    color_diff_pixels += 1;
-                }
-            }
-            assert!(
-                color_diff_pixels > 0,
-                "cat-{coat_srgb} color tiles must convert from Display P3 to sRGB"
-            );
-
-            if *coat_srgb == "ginger" {
-                for &(name, tile) in &ginger_check_tiles {
-                    let [u, v, w, h] = cat_art::TEXTURE_TILES[tile].map(|n| n as usize * 3);
-                    let mut tile_diffs = 0usize;
-                    for row in v..(v + h) {
-                        let start = (row * width + u) * 4;
-                        let end = start + w * 4;
-                        for (p, s) in p3[start..end]
-                            .chunks_exact(4)
-                            .zip(srgb[start..end].chunks_exact(4))
-                        {
-                            if p[0..3] != s[0..3] {
-                                tile_diffs += 1;
-                            }
-                        }
-                    }
-                    assert!(
-                        tile_diffs > 0,
-                        "cat-ginger {name} color tile must convert from Display P3 to sRGB"
-                    );
-                }
-            }
-        }
     }
 
     #[cfg(target_os = "macos")]
@@ -1415,19 +990,6 @@ mod tests {
         let visitor_swift = fs::read(&visitor_swift_path).expect("read visitor.bgra");
         assert_eq!(visitor_rust, visitor_swift, "Visitor.png byte mismatch");
         eprintln!("visitor: 0/{} differing bytes (exact)", visitor_rust.len());
-
-        run_swift(&root, "cat-pixels.swift", &[&art, &tmp.0]);
-        for (coat, rust_sheet) in cat_sheets(&art).expect("bake cat sheets") {
-            let swift_sheet =
-                fs::read(tmp.0.join(format!("cat-{coat}.bgra"))).expect("read cat sheet");
-            assert_eq!(rust_sheet, swift_sheet, "Cat-{coat}.png byte mismatch");
-            assert_eq!(
-                crate::cat::atlas::pack(&rust_sheet),
-                crate::cat::atlas::pack(&swift_sheet),
-                "Cat-{coat}.png packed mismatch"
-            );
-            eprintln!("cat-{coat}: 0/{} differing bytes (exact)", rust_sheet.len());
-        }
 
         // sRGB / untagged sources: compare against CoreGraphics P3 conversion, max diff <= 1.
         type Baker = fn(&Path) -> Result<Vec<u8>>;
