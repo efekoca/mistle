@@ -144,6 +144,8 @@ pub struct Signals {
     pub covered: bool,
     /// Mission Control or Show Desktop is up.
     pub overview: bool,
+    /// One departing full-screen window has nearly finished sliding off this screen.
+    pub leaving: bool,
 }
 
 /// A screen's piece of an overlay after the screens change: kept from the old screen at an index,
