@@ -127,12 +127,12 @@ for (const id of ['cradle', 'follow']) {
     if (held) {
       const chin = Math.min(...face.map((f) => reach(f.name, ball)[1]));
       assert(chin > -0.3, label + ' face in the snow ' + chin);
-      if (i >= rests[0] && i <= rests[1]) assert(chin < 0.05, label + ' chin off the snow ' + chin);
+      if (i >= rests[0] && i <= rests.at(-1)) assert(chin < 0.05, label + ' chin off the snow ' + chin);
       if (i > 24) assert(faceGap(...socket, face.slice(1)) > -0.9, label + ' ball over the mouth');
       sockets.push(socket);
       planted(legs[1].foot, 48, 252, i, label);
-      planted(legs[0].foot, 48, 136, i, label);
-      planted(legs[0].foot, 176, 252, i, label);
+      planted(legs[0].foot, 48, 147, i, label);
+      planted(legs[0].foot, 186, 252, i, label);
       planted(legs[1].paw, 218, 252, i, label);
     } else {
       planted(legs[1].paw, 0, 32, i, label);
@@ -172,8 +172,7 @@ const same = (a, b, label) => {
 const last = playTracks.cradle - 1;
 same(['spring', 1], ['cradle', 0], 'catch joins the hug');
 same(['cradle', 1], ['follow', 0], 'hug joins the follow-through');
-same(['cradle', rests[0] / last], ['cradle', rests[1] / last], 'both resting poses match');
-same(['cradle', rests[1] / last], ['unclasp', 0], 'letting go starts at rest');
+for (const rest of rests) same(['cradle', rest / last], ['unclasp', 0], 'letting go starts at rest ' + rest);
 same(['unclasp', 1], ['rest'], 'letting go ends seated');
 same(['follow', 1], ['rest'], 'follow-through ends seated');
 

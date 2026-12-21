@@ -57,17 +57,18 @@ const together = (...keys) => {
 // follow-through, where one sample lasts a little less than in the hold.
 // Samples in which the end of the leap turns into the hug.
 export const arrival = 24;
-// The same quiet pose on both sides of the play, eyes closed and chin on the
-// snow. Desk leaves the hug through whichever is closer.
-export const rests = [56, 198];
+// The same quiet pose before, between and after the rubs and the roll, eyes
+// closed and chin on the snow. Desk leaves the hug through whichever is closest.
+export const rests = [56, 127, 198];
 const cycle = rests[1] - rests[0];
+const stir = (x) => rests.slice(1).reduce((sum, end) => sum + curve(end - cycle, end - cycle + 14, x) * curve(end, end - 14, x), 0);
 const lie = keyed([0, 0.5], [44, 1], [268, 1], [348, 0]);
 const chestLift = together([0, [0, 0.02, 0]], [48, [0, 0.05, 0.02]], [204, [0, 0.05, 0.02]],
   [224, [0, 0.14, 0]], [243, [0, 0.09, -0.07]], [252, [0, 0.16, 0.09]], [276, [0, 0.13, 0.02]], [348, [0, 0, 0]]);
 const rub = keyed([60, 0], [73, 1], [90, -0.65], [107, 1], [122, 0]);
 // Flop onto the far hip, wriggle there twice, roll back.
-const flop = keyed([110, 0], [137, 0.38], [150, 0.25], [163, 0.38], [173, 0.3], [178, 0.31], [198, 0]);
-const kick = (x) => Math.sin(pi * curve(137, 150, x)) + 0.8 * Math.sin(pi * curve(160, 174, x));
+const flop = keyed([127, 0], [150, 0.38], [161, 0.25], [173, 0.38], [198, 0]);
+const kick = (x) => Math.sin(pi * curve(148, 162, x)) + 0.8 * Math.sin(pi * curve(170, 185, x));
 // The hindquarters wind up just before the pat.
 const wiggle = (x) => curve(218, 226, x) * curve(249, 242, x) * Math.sin(tau * (x - 218) / 10.5);
 // The paw swings from the ball's flank to the back of it as it strikes.
@@ -75,8 +76,8 @@ const swing = keyed([240, 0.95], [252, 0.42]);
 const headAt = together([0, [-0.05, 1.52, 0.9]], [34, [-0.07, 1.47, 0.9]], [56, [-0.05, 1.33, 0.98]],
   [198, [-0.05, 1.33, 0.98]], [220, [-0.08, 1.48, 0.86]], [243, [-0.08, 1.43, 0.79]], [252, [-0.07, 1.45, 0.92]],
   [284, [-0.08, 1.47, 0.86]]);
-const look = together([0, [0.16, -0.5, 0]], [34, [0.24, -0.6, 0]], [56, [0.2, -0.62, -0.12]], [112, [0.2, -0.62, -0.12]],
-  [140, [0.16, -0.7, -0.3]], [184, [0.16, -0.7, -0.27]], [198, [0.2, -0.62, -0.12]], [220, [0.2, -0.6, 0.02]], [243, [0.25, -0.52, 0.04]],
+const look = together([0, [0.16, -0.5, 0]], [34, [0.24, -0.6, 0]], [56, [0.2, -0.62, -0.12]], [127, [0.2, -0.62, -0.12]],
+  [150, [0.16, -0.7, -0.3]], [175, [0.16, -0.7, -0.28]], [198, [0.2, -0.62, -0.12]], [220, [0.2, -0.6, 0.02]], [243, [0.25, -0.52, 0.04]],
   [252, [0.1, -0.4, 0]], [284, [-0.03, -0.38, 0.03]]);
 const attend = keyed([264, 1], [342, 0]);
 const chin = keyed([30, 0], [56, 1], [198, 1], [216, 0]);
@@ -248,7 +249,7 @@ function clasp(cat, leg, x, tip, ball, held) {
   const near = s < 0;
   // Knead the snow, one paw after the other.
   const knead = 0.5 + 0.5 * Math.sin((tau * x * holdSeconds) / last / 0.95 + (near ? 0 : pi));
-  const press = curve(rests[0], 68, x) * curve(rests[1], 186, x) * knead;
+  const press = stir(x) * knead;
   const angle = (near ? 0.24 : 0.1) + 0.2 * press;
   const gap = radius + 0.125 - 0.02 * press;
   const grip = ball.clone().add(v(s * gap * Math.cos(angle), gap * Math.sin(angle), -0.06));
@@ -336,7 +337,7 @@ function blend(cat, from, t) {
 
 // A swish that starts at the root and runs out to the tip.
 function wag(tail, x) {
-  const amount = curve(rests[0], 76, x) * curve(rests[1], 178, x);
+  const amount = stir(x);
   if (!amount) return;
   const link = tailLength / tailCount;
   const seconds = (x * holdSeconds) / last;
@@ -354,10 +355,10 @@ function wag(tail, x) {
 
 // Let go of a ball that has gone, and sit up.
 export function unclaspPose(cat, u) {
-  hugPose(cat, rests[1]);
+  hugPose(cat, rests[0]);
   if (!u) return;
   const grip = snapshot(cat);
-  nest(cat, 110 * curve(0.92, 0, u), rests[1]);
+  nest(cat, 110 * curve(0.92, 0, u), rests[0]);
   syncBones(cat);
   blend(cat, grip, curve(0, 0.7, u));
 }
