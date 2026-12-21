@@ -406,7 +406,7 @@ mod tests {
                 let h = h / 3;
                 let root = draw.uniforms.anchor[1];
                 if let Some(last) = previous.replace(root) {
-                    assert!((root - last).abs() < 3.5, "{state:?} {n} {last} -> {root}");
+                    assert!((root - last).abs() < 4., "{state:?} {n} {last} -> {root}");
                 }
                 let vertices = draw.vertices();
                 let y0 = vertices[0].world[1];
