@@ -35,7 +35,7 @@ fn draw(stage: &mut Stage, frame: &CatFrame<'_>, lift: usize) -> Vec<u8> {
     stage.scene.with_cat(|cat| {
         let drawing = &mut cat.unwrap().drawing;
         drawing.update(frame, ANCHOR_Y - lift as f32);
-        drawing.preview_frame().expect("unexpected vector fallback");
+        drawing.preview_frame().expect("missing capture");
     });
     stage.draw(&[]);
     let (width, pixels) = stage.target.front_pixels();

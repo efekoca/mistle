@@ -299,7 +299,7 @@ fn merak_pointer_attention_film() {
             );
             assert!(
                 cat.drawing.preview_frame().is_some(),
-                "frame {n}: unexpected vector fallback during 3D Merak capture"
+                "frame {n}: missing capture during 3D Merak capture"
             );
             if n == 0 {
                 let target = cat

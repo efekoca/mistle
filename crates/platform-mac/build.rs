@@ -36,29 +36,6 @@ fn main() {
         write_atlas(&stem, &fs::read(pixels).expect("read atlas pixels"));
     }
 
-    let cat = "../../scripts/cat-pixels.swift";
-    println!("cargo::rerun-if-changed={cat}");
-    println!("cargo::rerun-if-changed=../../assets/art/cat-parts.json");
-    let coats = ["ginger", "grey", "black", "white"];
-    for coat in coats {
-        println!("cargo::rerun-if-changed=../../assets/art/Cat-{coat}.png");
-    }
-    let status = Command::new("swift")
-        .args([cat, "../../assets/art"])
-        .arg(&out)
-        .status()
-        .expect("run cat atlas pixel converter");
-    assert!(status.success(), "cat pixel conversion failed");
-
-    for coat in coats {
-        let name = format!("cat-{coat}");
-        let file = out.join(format!("{name}.bgra"));
-        let sheet = fs::read(&file).expect("read cat sheet");
-        let packed = effects_render::cat::atlas::pack(&sheet);
-        write_atlas(&name, &packed);
-        fs::write(file, packed).expect("write reference pixels for tests");
-    }
-
     let fir = "../../scripts/star-fir.swift";
     println!("cargo::rerun-if-changed={fir}");
     let pixels = out.join("star-fir.bgra");

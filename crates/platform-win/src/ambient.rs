@@ -7,8 +7,10 @@
 #[cfg(windows)]
 mod win;
 
+use effects_core::MotionLevel;
 use effects_core::wallpaper::MotionScene;
-use effects_core::{MotionLevel, WINDS};
+use effects_core::wallpaper::motion::motion_uniforms;
+pub use effects_core::wallpaper::motion::{MotionClock, due, frame_period};
 
 use crate::geometry::PixelRect;
 use crate::scene::aurora;
@@ -20,15 +22,6 @@ pub use win::Controller;
 /// Longest surface dimension (in pixels) for the soft wallpaper-motion overlay, matching macOS.
 pub const MAX_SURFACE_SIDE: u32 = 1152;
 
-/// Normal wallpaper-motion frame period (15 fps).
-pub const NORMAL_FRAME_PERIOD: f64 = 1.0 / 15.0;
-
-/// Power-saving wallpaper-motion frame period (7.5 fps).
-pub const POWER_SAVING_FRAME_PERIOD: f64 = 2.0 / 15.0;
-
-/// Cadence slack matching `platform-mac/src/ambient.rs::due`.
-pub const FRAME_DUE_SLACK: f64 = 0.001;
-
 /// Win32 `WS_EX_NOREDIRECTIONBITMAP` extended style bit (`0x0020_0000`).
 pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
 
@@ -37,86 +30,6 @@ pub const DISABLE_ENV_VAR: &str = "MISTLE_NO_DESKTOP_MOTION";
 
 /// Coarse daytime wakeup interval (30 s) when wallpaper motion is enabled and waiting for dusk/dawn.
 pub const DAYTIME_RECHECK_MS: u32 = 30_000;
-
-/// Phase-integrated clock shared with macOS (`platform-mac/src/ambient.rs::MotionClock`).
-///
-/// Integrates phase across speed changes instead of multiplying uptime by a new speed so switching
-/// `MotionLevel`, `wind`, or `details` eases smoothly without visual jumps.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MotionClock {
-    pub last: f64,
-    pub seconds: f64,
-    pub amount: f64,
-    pub rate: f64,
-    pub drift: f64,
-    pub detail_mix: f64,
-}
-
-impl MotionClock {
-    pub fn sample(
-        previous: Option<Self>,
-        now: f64,
-        level: MotionLevel,
-        wind: usize,
-        details: bool,
-    ) -> Self {
-        let level_index = match level {
-            MotionLevel::Gentle => 0u8,
-            MotionLevel::Natural => 1u8,
-            MotionLevel::Vivid => 2u8,
-        };
-        let max_wind = WINDS.len() - 1;
-        let drift = wind.min(max_wind) as f64 / max_wind as f64;
-        let period = [20.0, 14.0, 10.0][usize::from(level_index)];
-        let rate = 20.0 / period;
-        let amount = f64::from(level_index);
-        let Some(old) = previous else {
-            return Self {
-                last: now,
-                seconds: now.rem_euclid(period) * rate,
-                amount,
-                rate,
-                drift,
-                detail_mix: if details { 1.0 } else { 0.0 },
-            };
-        };
-        let dt = (now - old.last).max(0.0);
-        let blend = 1.0 - (-dt / 0.2).exp();
-        let fade = dt / 0.35;
-        Self {
-            last: now,
-            seconds: (old.seconds + dt * old.rate).rem_euclid(20.0),
-            amount: old.amount + blend * (amount - old.amount),
-            rate: old.rate + blend * (rate - old.rate),
-            drift: old.drift + (1.0 - (-dt / 0.8).exp()) * (drift - old.drift),
-            detail_mix: if details {
-                (old.detail_mix + fade).min(1.0)
-            } else {
-                (old.detail_mix - fade).max(0.0)
-            },
-        }
-    }
-
-    /// True when the next wallpaper-motion frame is due at monotonic time `now` (seconds).
-    pub fn due(last: Option<f64>, now: f64, power_saving: bool) -> bool {
-        let period = frame_period(power_saving);
-        last.is_none_or(|t| now - t >= period - FRAME_DUE_SLACK)
-    }
-}
-
-/// Returns the target frame period in seconds (15 fps normal, 7.5 fps in power saving).
-pub const fn frame_period(power_saving: bool) -> f64 {
-    if power_saving {
-        POWER_SAVING_FRAME_PERIOD
-    } else {
-        NORMAL_FRAME_PERIOD
-    }
-}
-
-/// True when the next wallpaper-motion frame is due at monotonic time `now` (seconds).
-pub fn due(last: Option<f64>, now: f64, power_saving: bool) -> bool {
-    MotionClock::due(last, now, power_saving)
-}
 
 /// Milliseconds until the next frame is due (`0` if due immediately, at least `1` when waiting).
 pub fn next_frame_wait_ms(last: Option<f64>, now: f64, power_saving: bool) -> u32 {
@@ -157,14 +70,7 @@ pub fn build_uniforms(
     now: f64,
     clock: &MotionClock,
 ) -> [f32; aurora::UNIFORM_FLOATS] {
-    let mut params = [0.0f32; aurora::UNIFORM_FLOATS];
-    params[..8].copy_from_slice(&artwork);
-    params[6] = now.rem_euclid(7.0) as f32;
-    params[8] = clock.amount as f32;
-    params[9] = clock.seconds as f32;
-    params[10] = f32::from(scene as u8);
-    params[11] = clock.drift as f32;
-    params
+    motion_uniforms(artwork, scene, now, clock, false)
 }
 
 /// Offscreen composition swap-chain dimensions (capped at `1152` px longest side) and exact scale
@@ -617,6 +523,8 @@ pub fn has_eligible_target(state: &MotionState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use effects_core::WINDS;
+    use effects_core::wallpaper::motion::lighthouse_flash;
 
     fn child(hwnd: usize, class_name: &str) -> ChildWindow {
         ChildWindow {
@@ -816,7 +724,7 @@ mod tests {
         let clock = MotionClock::sample(None, 9.25, MotionLevel::Vivid, 2, true);
         let u = build_uniforms(artwork, MotionScene::LanternBridge, 9.25, &clock);
         assert_eq!(&u[..6], &artwork[..6]);
-        assert!((u[6] - 2.25).abs() < 1e-6);
+        assert!((u[6] - lighthouse_flash(9.25, false)).abs() < 1e-6);
         assert_eq!(u[7], 0.75);
         assert_eq!(u[8], 2.0);
         assert!((u[9] - clock.seconds as f32).abs() < 1e-6);
@@ -1068,11 +976,8 @@ mod tests {
         assert_eq!(night.surface.buffer_width, 1152);
         assert_eq!(night.surface.buffer_height, 648);
 
-        // Dawn (07:00 = 420): Aurora Fjord stays active with strength 0.0 (lighthouse only).
-        let dawn = plan_monitor_motion(&state, &target, 420).expect("fjord dawn plan");
-        assert_eq!(dawn.strength, 0.0);
-
-        // Midday (13:00 = 780): no motion.
+        // Dawn (07:00 = 420) and midday (13:00 = 780): bright daylight frames, no motion or flashing.
+        assert_eq!(plan_monitor_motion(&state, &target, 420), None);
         assert_eq!(plan_monitor_motion(&state, &target, 780), None);
         // Still eligible so host thread wakes coarsely for dusk.
         assert!(has_eligible_target(&state));

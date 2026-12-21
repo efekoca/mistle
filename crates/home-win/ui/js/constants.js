@@ -171,7 +171,7 @@ export const WINTER_SCENES = [
     title: "Aurora Fjord",
     motionCode: 0,
     motionDescription:
-      "The aurora moves at sunset and at night. The lighthouse also shines at dawn.",
+      "At sunset and at night, the aurora moves and the lighthouse flashes.",
     detailsDescription:
       "The lighthouse casts a golden reflection on the water at sunset and at night.",
   },
@@ -453,20 +453,13 @@ export function computeSnowballUndo(state) {
 export function computeCatControls(state) {
   if (state.cat_enabled == null || state.cat_coat == null) return null;
   const enabled = Boolean(state.cat_enabled);
-  const preview3D = typeof state.cat_preview === "boolean" ? state.cat_preview : null;
   return {
     enabled,
     coat: state.cat_coat,
-    preview3D,
-    note: "Walks along the bottom of the screen and the taskbar, and plays with snowballs. You can pet it or carry it.",
-    previewNote:
-      "Turn off to use the 2D cat. Roll a snowball toward the cat; it may bat it back or pounce.",
-    selectPreview3D(on) {
-      if (!enabled || preview3D === null || typeof on !== "boolean" || preview3D === on) {
-        return null;
-      }
-      return { type: "set_cat_preview", enabled: on };
-    },
+    name: state.cat_name,
+    placeholder: state.cat_default_name,
+    limit: state.cat_name_limit,
+    note: `${state.cat_name ?? "The cat"} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet or drag to carry.`,
   };
 }
 

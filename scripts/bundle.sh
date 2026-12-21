@@ -49,8 +49,7 @@ for bundle in "$app" "$helper"; do
     cp "$work/Assets.car" "assets/art/brand/icons/$season/AppIcon.icns" "$bundle/Contents/Resources/"
 done
 swift scripts/bundle-wallpapers.swift assets/art/wallpapers/winter "$app"
-# Only advertise the preview when all four matching coats are available.
-# Source-only builds without the optional captures retain the existing cat.
+# Source-only builds without captures omit the cat.
 if [[ -d assets/art/cat-3d ]]; then
     mkdir "$app/Contents/Resources/Cat3D"
     for coat in ginger grey black white; do

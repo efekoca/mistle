@@ -25,7 +25,7 @@ enum WinterScene: String, CaseIterable, Identifiable {
         case .pineValley:
             "At sunset and at night, chimney smoke drifts above the lit cabin. The dock lantern shimmers on the lake."
         case .auroraFjord:
-            "The aurora moves at sunset and at night. The lighthouse also shines at dawn."
+            "At sunset and at night, the aurora moves and the lighthouse flashes."
         case .lanternBridge:
             "At sunset and at night, lanterns flicker and their reflections ripple on the water."
         }

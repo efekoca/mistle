@@ -25,7 +25,6 @@ pub(crate) static FLAKE_ATLAS_DEFLATE: &[u8] =
 
 #[cfg(test)]
 mod tests {
-    use effects_core::cat::art::TEXTURE_SIZE as CAT_TEXTURE_SIZE;
     use effects_render::atlas::{
         self, PLOW_SIZE, SNOWMAN_SIZE, STAR_FIR_SIZE, TREE_SIZE, VISITOR_SIZE,
     };
@@ -49,7 +48,7 @@ mod tests {
         assert_eq!(SNOWMAN_SIZE, [960, 576]);
         assert_eq!(STAR_FIR_SIZE, [480, 348]);
 
-        let cases: [(&str, &[u8], [usize; 2]); 9] = [
+        let cases: [(&str, &[u8], [usize; 2]); 5] = [
             (
                 "tree",
                 include_bytes!(concat!(env!("OUT_DIR"), "/tree.deflate")),
@@ -69,26 +68,6 @@ mod tests {
                 "snowman",
                 include_bytes!(concat!(env!("OUT_DIR"), "/snowman.deflate")),
                 SNOWMAN_SIZE,
-            ),
-            (
-                "cat-ginger",
-                include_bytes!(concat!(env!("OUT_DIR"), "/cat-ginger.deflate")),
-                CAT_TEXTURE_SIZE,
-            ),
-            (
-                "cat-grey",
-                include_bytes!(concat!(env!("OUT_DIR"), "/cat-grey.deflate")),
-                CAT_TEXTURE_SIZE,
-            ),
-            (
-                "cat-black",
-                include_bytes!(concat!(env!("OUT_DIR"), "/cat-black.deflate")),
-                CAT_TEXTURE_SIZE,
-            ),
-            (
-                "cat-white",
-                include_bytes!(concat!(env!("OUT_DIR"), "/cat-white.deflate")),
-                CAT_TEXTURE_SIZE,
             ),
             (
                 "star-fir",

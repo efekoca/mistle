@@ -13,14 +13,14 @@ mod reactions;
 mod turns;
 mod windows;
 
-fn source() -> PathBuf {
+pub(super) fn source() -> PathBuf {
     std::env::var_os("MISTLE_CAT_CAPTURES").map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/art/cat-3d"),
         PathBuf::from,
     )
 }
 
-fn resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
+pub(super) fn resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
     let path = source().join(format!("{coat:?}.mcat").to_lowercase());
     let captures = FrameSet::parse(std::fs::read(path).unwrap()).unwrap();
     stage.scene.update_cat(

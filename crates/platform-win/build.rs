@@ -84,16 +84,6 @@ fn main() {
     assert_premultiplied("gifts", &gifts);
     write_atlas("gifts", &gifts);
 
-    println!("cargo::rerun-if-changed=../../assets/art/cat-parts.json");
-    for coat in effects_render::atlas::CAT_COATS {
-        println!("cargo::rerun-if-changed=../../assets/art/Cat-{coat}.png");
-    }
-    for (coat, packed) in bake::cats_in(&art, TargetColorSpace::Srgb).expect("bake cat atlases") {
-        let name = format!("cat-{coat}");
-        assert_premultiplied(&name, &packed);
-        write_atlas(&name, &packed);
-    }
-
     println!("cargo::rerun-if-changed=../../assets/art/baked/star-fir.deflate");
     let star_fir_deflated =
         fs::read(art.join("baked").join("star-fir.deflate")).expect("read baked/star-fir.deflate");
@@ -583,6 +573,8 @@ fn build_srgb_wgsl() -> String {
         include_str!("../../shaders/aurora.wgsl").to_owned(),
         &[
             ("vec3f(1.0, 0.82, 0.50)", [1.0, 0.82, 0.50], 1),
+            ("vec3f(1.0, 0.95, 0.73)", [1.0, 0.95, 0.73], 1),
+            ("vec3f(1.0, 0.99, 0.90)", [1.0, 0.99, 0.90], 1),
             ("vec3f(0.64, 1.0, 0.84)", [0.64, 1.0, 0.84], 1),
             ("vec3f(0.40, 1.0, 0.68)", [0.40, 1.0, 0.68], 1),
             ("vec3f(0.38, 0.78, 1.0)", [0.38, 0.78, 1.0], 1),
@@ -649,8 +641,8 @@ fn build_srgb_wgsl() -> String {
     );
 
     assert_eq!(
-        converted_total, 66,
-        "expected 66 converted Display P3 WGSL color constants, got {converted_total}"
+        converted_total, 68,
+        "expected 68 converted Display P3 WGSL color constants, got {converted_total}"
     );
 
     [

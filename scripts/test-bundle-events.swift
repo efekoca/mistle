@@ -40,7 +40,7 @@ struct BundleEvents {
         clients.forEach { $0.connect() }
         try await waitFor("Home could not connect") { clients.allSatisfy { $0.state != nil } }
         let restart = args[2] == "restart"
-        let preview = ProcessInfo.processInfo.environment["MISTLE_EXPECT_CAT_PREVIEW"] == "1"
+        let hasCat = ProcessInfo.processInfo.environment["MISTLE_EXPECT_CAT"] == "1"
         for client in clients {
             guard let s = client.state, s.paused, !s.wallpaper, s.wallpaperAvailable,
                   s.wallpaperScene == "pine-valley", s.wallpaperMotionLevel == .vivid,
@@ -48,8 +48,8 @@ struct BundleEvents {
                   s.snowplowAvailable == false, s.snowplowRunning == false,
                   s.snowplowAuto == restart, s.treeSize == (restart ? 130 : 100)
             else { throw Failure("Unexpected initial state on \(args[2])") }
-            guard s.catPreview == (preview ? !restart : nil), s.catEnabled == (preview && restart),
-                  s.catCoat == (preview && restart ? .black : .ginger)
+            guard s.catEnabled == (hasCat ? restart : nil),
+                  s.catCoat == (hasCat ? (restart ? .black : .ginger) : nil)
             else { throw Failure("Wrong 3D availability, default or restored coat") }
         }
         for command in [Command.inviteHesper, .runSnowplow] {
@@ -89,21 +89,19 @@ struct BundleEvents {
                 clients.allSatisfy { $0.state?.snowplowAuto == false }
             }
         }
-        if preview {
+        if hasCat {
             first.send(.setCatEnabled(true))
             for coat in CatCoat.allCases {
                 second.send(.setCatCoat(coat))
                 try await waitFor("Coat change did not reach both clients") {
                     clients.allSatisfy {
                         $0.state?.catEnabled == true && $0.state?.catCoat == coat
-                            && $0.state?.catPreview == !restart
                     }
                 }
             }
             second.send(.setCatCoat(.black))
-            first.send(.setCatPreview(restart))
-            try await waitFor("3D cat change did not reach both clients") {
-                clients.allSatisfy { $0.state?.catPreview == restart && $0.state?.catCoat == .black }
+            try await waitFor("Final coat did not reach both clients") {
+                clients.allSatisfy { $0.state?.catCoat == .black }
             }
         }
         let data = try Data(contentsOf: settings)
@@ -112,9 +110,8 @@ struct BundleEvents {
               saved["snowplow_auto"] as? Bool == !restart, saved["tree_size"] as? Int == 130,
               saved["paused"] as? Bool == true, transient.allSatisfy({ saved[$0] == nil })
         else { throw Failure("Incorrect saved settings") }
-        if preview {
-            guard saved["cat_enabled"] as? Bool == true, saved["cat_coat"] as? String == "black",
-                  saved["cat_preview"] as? Bool == restart
+        if hasCat {
+            guard saved["cat_enabled"] as? Bool == true, saved["cat_coat"] as? String == "black"
             else { throw Failure("Incorrect saved 3D settings") }
         }
         print("Home and agent verified on \(args[2]) launch.")

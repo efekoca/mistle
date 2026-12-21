@@ -131,6 +131,7 @@ struct Capture {
 }
 
 pub struct FrameSet {
+    pub(super) source: Option<&'static Captures>,
     bytes: Vec<u8>,
     tracks: BTreeMap<&'static str, Range<usize>>,
     poses: Vec<Capture>,
@@ -151,13 +152,16 @@ fn uint(input: &mut &[u8]) -> Option<usize> {
 }
 
 impl FrameSet {
+    pub(super) const MAX_BYTES: usize = 64 << 20;
+    pub(super) const MIN_BYTES: usize =
+        Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
     pub const SIGNATURE: &[u8; 8] = b"MCAT3D11";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
     pub fn parse(bytes: Vec<u8>) -> Option<Self> {
-        if bytes.len() > 64 * 1024 * 1024 {
+        if !(Self::MIN_BYTES..=Self::MAX_BYTES).contains(&bytes.len()) {
             return None;
         }
         let mut input = bytes.strip_prefix(Self::SIGNATURE)?;
@@ -226,6 +230,7 @@ impl FrameSet {
         }
         poses.shrink_to_fit();
         Some(Self {
+            source: None,
             bytes,
             tracks,
             poses,
@@ -1366,15 +1371,14 @@ impl Cat {
             // A coat can finish loading halfway through a gesture. Transfer
             // clip phases, never the old coat's texture index or pixels.
             new.motion = std::mem::take(&mut old.motion);
-        } else if frames.is_some() != self.drawing.frames.is_some() {
-            self.schedule.set_desktop_motion(frames.is_some());
+        }
+        if frames.is_none() {
+            self.drawing.clear();
         }
         self.drawing.frames = frames;
         self.drawing.clear_footfalls();
         self.footfall_support = None;
         self.pending_paws.clear();
-        self.drawing.held = None;
-        self.drawing.player = art::Player::default();
     }
 }
 
@@ -1424,14 +1428,17 @@ impl Drawing {
         Some((frames.current?, &frames.pixels))
     }
 
-    pub(super) fn sample_frame(
-        &mut self,
-        frame: &Frame<'_>,
-        swing: f32,
-        landing: Option<Landing>,
-    ) -> bool {
-        let frames = self.frames.as_mut().unwrap();
-        let was_preview = frames.current.is_some();
+    fn clear(&mut self) {
+        self.count = 0;
+        self.contact = play::Contact::default();
+        self.parts.fill(None);
+        self.carried_paws.fill(None);
+    }
+
+    pub(super) fn sample_frame(&mut self, frame: &Frame<'_>, swing: f32, landing: Option<Landing>) {
+        let Some(frames) = &mut self.frames else {
+            return;
+        };
         if let Some(land) = landing
             && frames.motion.entering(frame)
         {
@@ -1450,13 +1457,13 @@ impl Drawing {
                     && (l.progress > 0. || !frames.reaching())
             });
         let Some(c) = frames.select(pose, raised) else {
-            if was_preview {
-                // A damaged stream can fall back to the vector player.
-                self.player = art::Player::default();
+            if let Some(source) = frames.source {
+                source.fail("invalid frame stream");
             }
-            return false;
+            self.frames = None;
+            self.clear();
+            return;
         };
-        self.held = None;
         let sign = frame.facing.sign() as f32;
         // Snap the visual root to the same instant as the feet. The scheduler
         // still advances continuously between captures at every display rate.
@@ -1554,7 +1561,6 @@ impl Drawing {
         self.snow_bounds = [centers[0], centers[2]]
             .map(|[x, y]| Rect::new(f64::from(x) - 12., f64::from(y) - 16., 24., 12.));
 
-        self.mesh.clear();
         let dusting = match (frame.state, frame.stage) {
             (_, Stage::ClearSnow) => 1. - frame.local_ms / TIMING.snow_clear as f64,
             (State::Shake, _) => 1. - frame.local_ms / 490.,
@@ -1565,31 +1571,30 @@ impl Drawing {
         let layers = if pose.0 == "cradle" { 3 } else { 2 };
         for layer in 0..layers {
             let first = layer * 4;
-            for [x, y] in [
+            for (i, [x, y]) in [
                 [0., 0.],
                 [WIDTH as f32, 0.],
                 [0., HEIGHT as f32],
                 [WIDTH as f32, HEIGHT as f32],
-            ] {
-                self.mesh.vertices.push(DeformedVertex {
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.vertices[first + i] = Vertex {
                     world: world([x * 0.5 - WIDTH as f32 * 0.25, y * 0.5 - BASE]),
                     // The shared cat shader addresses the atlas in thirds of a texel.
                     atlas: [x / 3., (y + layer as f32 * HEIGHT as f32) / 3.],
                     opacity: if layer == 1 { dusting } else { 1. },
                     feather: if layer == 1 { 1. } else { 0. },
-                });
+                };
             }
-            self.mesh
-                .indices
-                .extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
         }
-        self.count = layers as usize;
-        true
+        self.count = layers;
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn held(state: State) -> Frame<'static> {
@@ -1992,7 +1997,7 @@ mod tests {
         }
     }
 
-    fn fixture() -> Vec<u8> {
+    pub(in crate::cat) fn fixture() -> Vec<u8> {
         let mut data = FrameSet::SIGNATURE.to_vec();
         for &track in TRACKS {
             let mut id = [0; 12];
@@ -2025,6 +2030,13 @@ mod tests {
             }
         }
         data
+    }
+
+    pub(in crate::cat) fn corrupt_rest() -> FrameSet {
+        let mut frames = FrameSet::parse(fixture()).unwrap();
+        let key = frames.poses[1].stream.start;
+        frames.bytes[key + 19] ^= 1;
+        frames
     }
 
     #[test]

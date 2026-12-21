@@ -350,7 +350,7 @@ function Get-ValidatedCat3D {
         }
     }
     if ($missing.Count -gt 0) {
-        throw "Incomplete 3D cat asset set in '$Dir': missing $($missing -join ', '). Expected all four coats ($($expectedFiles -join ', ')), or remove '$Dir' to build the 2D package."
+        throw "Incomplete 3D cat asset set in '$Dir': missing $($missing -join ', '). Expected all four coats ($($expectedFiles -join ', ')), or remove '$Dir' to package without the cat."
     }
 
     $expectedMagic = "MCAT3D11"
@@ -456,7 +456,7 @@ if ($null -ne $cat3dSet) {
     Write-Output "[i] Validated 3D cat assets in ${cat3dSource}: $($cat3dSet.Files.Count) coat(s) ($cat3dNames)."
 }
 else {
-    Write-Output "[i] Optional 3D cat assets directory not found at ${cat3dSource}; packaging 2D cat only."
+    Write-Output "[i] Optional 3D cat assets directory not found at ${cat3dSource}; packaging without the cat."
 }
 
 $wallpaperSet = $null

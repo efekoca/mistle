@@ -2,7 +2,7 @@ import { fur as furMap, cheekFlow } from './fluff.js';
 import * as T from 'three';
 import { pi, tau, mix, curve, mesh, matte, surface, paint, shade, v } from './shape.js';
 
-// Sections follow the original front and side drawings in cat.svg. Each
+// Sections follow the original front and side drawings. Each
 // row is [height, half width, forehead/muzzle, nape, widest point in Z].
 // The crown and the bottom of the chin are offset in opposite directions.
 // Eye, lip and nose placement use the same sections as the skin.
@@ -166,8 +166,7 @@ function furUV(u, t, colors) {
   return c;
 }
 
-// Reproject the distinctive five-sided catchlight and blue lower crescent
-// of cat-puppet-eye from cat.svg onto each separately animated eye.
+// Project the catchlight and blue lower crescent onto each animated eye.
 const glint = [
   [-1.8, -1.5],
   [-0.8, -2.2],

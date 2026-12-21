@@ -16,7 +16,7 @@ fn capture(
     assert!(edges > 100 && over == 0, "{state:?} {frame}");
     stage.scene.with_cat(|cat| {
         let a = &cat.unwrap().drawing;
-        let key = a.preview_frame().expect("unexpected vector fallback").0;
+        let key = a.preview_frame().expect("missing capture").0;
         if let Some(out) = recording {
             out.write_all(&pixels).unwrap();
             trace.push((key, a.uniforms.anchor, a.vertices()[0].world));

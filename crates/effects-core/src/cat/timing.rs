@@ -1,4 +1,3 @@
-use super::art;
 use Cue::SwapFacing;
 use State::*;
 
@@ -141,7 +140,7 @@ pub struct CatTiming {
     pub impact_speed: f64,
     pub grasp_radius: f64,
     /// Distance from the root to the ball centre at first contact in a capture.
-    pub captured_grasp: Option<f64>,
+    pub captured_grasp: f64,
     pub jump_distance: f64,
     pub jump_peak: f64,
     pub branch_dx: f64,
@@ -158,8 +157,8 @@ impl Clip {
     pub fn for_posture(self, seated: bool) -> Self {
         if self.state == Turn && seated {
             Self {
-                duration: art::SEATED_TURN_SWAP.map(|ms| 2 * ms),
-                markers: &[Marker(art::SEATED_TURN_SWAP, SwapFacing)],
+                duration: SEATED_TURN_SWAP.map(|ms| 2 * ms),
+                markers: &[Marker(SEATED_TURN_SWAP, SwapFacing)],
                 ..self
             }
         } else {
@@ -199,110 +198,57 @@ const fn clip(state: State, from: &'static [State], duration: Times) -> Clip {
 }
 
 #[rustfmt::skip]
-const CLIPS: [Clip; 25] = art::clips([
+const CLIPS: [Clip; 25] = [
     clip(Sit, &[SitFront, Loaf, WakeUp, Yawn, StandToSit, Turn, Crouch, Bat, Pounce,
         Hug, Startled, Shake, Petted], [0, 0]),
-    clip(SitFront, &[Sit], [0; 2]),
-    clip(Loaf, &[Sit, Petted], [0; 2]),
-    clip(LieDown, &[Loaf], [0; 2]),
+    Clip {
+        exit: [800, 1000],
+        markers: &[Marker([800, 1000], Cue::FrontTile)],
+        exit_markers: &[Marker([800, 1000], Cue::SeatedTile)],
+        ..clip(SitFront, &[Sit], [800, 1000])
+    },
+    Clip { exit: [1400, 1800], ..clip(Loaf, &[Sit, Petted], [1833, 2400]) },
+    Clip { markers: &[Marker([2867, 3600], Cue::CurlTile)], ..clip(LieDown, &[Loaf], [2867, 3600]) },
     clip(Sleep, &[LieDown], [0; 2]),
-    clip(WakeUp, &[Sleep], [0; 2]),
-    clip(Yawn, &[Sit], [0; 2]),
-    clip(SitToStand, &[Sit, Yawn], [0; 2]),
+    Clip { markers: &[Marker([2400, 3000], Cue::TuckedTile)], ..clip(WakeUp, &[Sleep], [4400, 5500]) },
+    clip(Yawn, &[Sit], [2100, 2600]),
+    clip(SitToStand, &[Sit, Yawn], [700, 924]),
     clip(Stand, &[SitToStand, Stretch, Stop, Turn, Land], [0; 2]),
-    clip(StandToSit, &[Stand], [0; 2]),
-    clip(Stretch, &[Stand], [0; 2]),
-    clip(Start, &[Stand], art::START),
-    clip(Walk, &[Start], art::WALK),
-    clip(Stop, &[Walk], art::STOP),
-    Clip { markers: &[Marker(art::TURN_SWAP, SwapFacing)], ..clip(Turn, &[Sit, Stand], [0; 2]) },
-    clip(Crouch, &[Sit, Stand, Turn], [0; 2]),
-    clip(Bat, &[Sit, Crouch], [0; 2]),
-    clip(Pounce, &[Crouch], [0; 2]),
-    clip(Hug, &[Pounce], [0; 2]),
-    clip(Shake, &[Sit, Startled], [0; 2]),
-    clip(Petted, &[Sit, SitFront, Loaf], [0; 2]),
-    clip(Carried, GROUNDED, [0; 2]),
-    clip(Dangle, &[Carried], [0; 2]),
-    clip(Land, LAND_FROM, [0; 2]),
-    clip(Startled, GROUNDED, [0; 2]),
-]);
+    clip(StandToSit, &[Stand], [1000, 1320]),
+    clip(Stretch, &[Stand], [3550, 2300]),
+    clip(Start, &[Stand], START),
+    clip(Walk, &[Start], WALK),
+    clip(Stop, &[Walk], STOP),
+    Clip { markers: &[Marker(TURN_SWAP, SwapFacing)], ..clip(Turn, &[Sit, Stand], [1200; 2]) },
+    Clip {
+        exit: CROUCH_HOLD,
+        markers: &[Marker([154, 238], Cue::FoldingTile)],
+        exit_markers: &[Marker([197, 305], Cue::FoldingTile)],
+        ..clip(Crouch, &[Sit, Stand, Turn], [980, 650])
+    },
+    Clip { markers: &[Marker([414, 594], Cue::BallContact)], ..clip(Bat, &[Sit, Crouch], [1152, 1476]) },
+    Clip {
+        markers: &[Marker([630, 0], Cue::PounceCatch), Marker([720, 0], Cue::HugBranch)],
+        ..clip(Pounce, &[Crouch], [1080, 0])
+    },
+    Clip {
+        markers: &[Marker([0, 0], Cue::BallAttach), Marker([840, 0], Cue::HugTile), Marker([6440, 0], Cue::BallRelease)],
+        ..clip(Hug, &[Pounce], [9100, 0])
+    },
+    Clip { markers: &[Marker([PUFF, 0], Cue::SnowPuff)], ..clip(Shake, &[Sit, Startled], [1120, 600]) },
+    Clip { exit: [460, 580], ..clip(Petted, &[Sit, SitFront, Loaf], [380, 520]) },
+    clip(Carried, GROUNDED, [720, 930]),
+    clip(Dangle, &[Carried], [600; 2]),
+    Clip {
+        markers: &[Marker([160, 460], Cue::LandFore), Marker([210, 496], Cue::LandHind)],
+        ..clip(Land, LAND_FROM, [660, 820])
+    },
+    clip(Startled, GROUNDED, [1150, 950]),
+];
 
 impl CatTiming {
     pub fn desktop() -> Self {
-        let mut timing = Self {
-            // Two 16-point strides per capture loop. Each speed ramp
-            // takes one stride's time at half the average cruising speed.
-            cycle_distance: 32.,
-            ramp_distance: 8.,
-            gather: [660, 840],
-            captured_grasp: Some(24.),
-            ..Self::default()
-        };
-        timing.beats[Beat::CatchFlake as usize].duration = [8550, 0];
-        for (beat, duration) in SEATED_BEATS {
-            timing.beats[beat as usize].duration = [duration, 0];
-        }
-        for state in DESKTOP_CLIPS {
-            let clip = &mut timing.clips[state as usize];
-            match state {
-                SitFront => {
-                    // Seat the second pair of paws before the front hold.
-                    const PIVOT: Times = [800, 1000];
-                    clip.duration = PIVOT;
-                    clip.exit = PIVOT;
-                    clip.markers = &[Marker(PIVOT, Cue::FrontTile)];
-                    clip.exit_markers = &[Marker(PIVOT, Cue::SeatedTile)];
-                }
-                Start | Stop => clip.duration = [667, 1000],
-                Walk => clip.duration = [1334, 2000],
-                // Preserve the marker fractions across style changes.
-                Pounce => {
-                    clip.duration = [1080, 0];
-                    clip.markers = &[
-                        Marker([630, 0], Cue::PounceCatch),
-                        Marker([720, 0], Cue::HugBranch),
-                    ];
-                }
-                Bat => {
-                    clip.duration = [1152, 1476];
-                    clip.markers = &[Marker([414, 594], Cue::BallContact)];
-                }
-                Land => {
-                    // The quiet glide needs time to reach the floor before
-                    // the knees bend. Keep the rear contact 10% into recovery.
-                    clip.markers = &[
-                        Marker([160, 460], Cue::LandFore),
-                        Marker([210, 496], Cue::LandHind),
-                    ];
-                }
-                Startled => clip.duration = [1150, 950],
-                Hug => {
-                    // The 3D roll has a longer hold and follow-through. Keep
-                    // every cue at the same phase when switching styles.
-                    clip.duration = [9100, 0];
-                    clip.markers = &[
-                        Marker([0, 0], Cue::BallAttach),
-                        Marker([840, 0], Cue::HugTile),
-                        Marker([6440, 0], Cue::BallRelease),
-                    ];
-                }
-                Loaf => {
-                    clip.duration = [1833, 2400];
-                    clip.exit = [1400, 1800];
-                }
-                LieDown => {
-                    clip.duration = [2867, 3600];
-                    clip.markers = &[Marker([2867, 3600], Cue::CurlTile)];
-                }
-                WakeUp => {
-                    clip.duration = [4400, 5500];
-                    clip.markers = &[Marker([2400, 3000], Cue::TuckedTile)];
-                }
-                _ => unreachable!(),
-            }
-        }
-        timing
+        Self::default()
     }
 
     /// Integral of smoothstep velocity. The same distance law is used when
@@ -323,64 +269,106 @@ impl CatTiming {
     }
 }
 
-const DESKTOP_CLIPS: [State; 12] = [
-    SitFront, Loaf, LieDown, WakeUp, Start, Walk, Stop, Pounce, Bat, Hug, Startled, Land,
-];
+pub const REACH: f64 = 48.;
+pub(super) const JUMP: f64 = 28.;
+pub(super) const TAIL_TIP: Ms = 480;
+pub(super) const CROUCH_HOLD: Times = [420, 650];
+pub const TURN_SWAP: Times = [600, 600];
+pub const SEATED_TURN_SWAP: Times = [800, 930];
+pub const PUFF: Ms = 175;
+pub(super) const START: Times = [667, 1000];
+pub(super) const STOP: Times = START;
+pub(super) const WALK: Times = [1334, 2000];
 
-impl super::CatSchedule {
-    pub(super) fn desktop_motion(&self) -> bool {
-        self.timing.captured_grasp.is_some()
-    }
-
-    /// Changing styles mid-stride must preserve the phase and screen position.
-    pub fn set_desktop_motion(&mut self, enabled: bool) {
-        if self.desktop_motion() == enabled {
-            return;
-        }
-        let before = self.walk_offset();
-        let profile = if enabled {
-            CatTiming::desktop()
-        } else {
-            CatTiming::default()
-        };
-        self.timing.cycle_distance = profile.cycle_distance;
-        self.timing.ramp_distance = profile.ramp_distance;
-        self.timing.gather = profile.gather;
-        if self.gathering && self.stage == super::Stage::Clip {
-            self.retime();
-        }
-        self.timing.captured_grasp = profile.captured_grasp;
-        let flake = Beat::CatchFlake as usize;
-        self.timing.beats[flake] = profile.beats[flake];
-        for (beat, _) in SEATED_BEATS {
-            self.timing.beats[beat as usize].duration = profile.beats[beat as usize].duration;
-        }
-        if !enabled {
-            self.beats.stop_flake(self.now, &self.timing);
-        }
-        self.plan_seated();
-        let contact = (self.state == Land).then(|| self.contact_ms());
-        for state in DESKTOP_CLIPS {
-            self.timing.clips[state as usize] = *profile.clip(state);
-            if self.state == state && matches!(self.stage, super::Stage::Clip | super::Stage::Exit)
-            {
-                if let Some(contact) = contact {
-                    self.retime_drop(contact);
-                } else {
-                    self.retime();
-                }
-            }
-        }
-        let after = self.walk_offset();
-        self.x += before - after;
-        self.travel += before.abs() - after.abs();
-    }
-}
+const BEATS: [BeatTiming; BEAT_COUNT] = {
+    let mut b = [BeatTiming {
+        beat: Beat::TailTip,
+        states: &[],
+        working_states: &[],
+        interval: [0; 2],
+        working: None,
+        reduced: None,
+        duration: [TAIL_TIP, 0],
+    }; BEAT_COUNT];
+    b[Beat::Blink as usize] = BeatTiming {
+        beat: Beat::Blink,
+        states: &[State::Sit, State::SitFront, State::Loaf, State::Dangle],
+        working_states: &[State::Sit, State::SitFront, State::Loaf, State::Dangle],
+        interval: [4500, 8500],
+        working: Some([6000, 11000]),
+        reduced: Some([8000, 14000]),
+        duration: [150, 180],
+    };
+    b[Beat::DreamTwitch as usize] = BeatTiming {
+        beat: Beat::DreamTwitch,
+        states: &[State::Sleep],
+        working_states: &[State::Sleep],
+        interval: [35000, 75000],
+        working: None,
+        reduced: None,
+        duration: [340, 0],
+    };
+    b[Beat::EarTwitch as usize] = BeatTiming {
+        beat: Beat::EarTwitch,
+        states: &[State::Sit, State::SitFront, State::Loaf, State::Crouch],
+        working_states: &[State::Sit, State::SitFront, State::Loaf, State::Crouch],
+        interval: [7000, 16000],
+        working: Some([12000, 24000]),
+        reduced: Some([16000, 30000]),
+        duration: [300, 450],
+    };
+    b[Beat::HeadGlance as usize] = BeatTiming {
+        beat: Beat::HeadGlance,
+        states: &[State::Sit, State::SitFront],
+        working_states: &[],
+        interval: [16000, 32000],
+        working: None,
+        reduced: Some([26000, 48000]),
+        duration: [1200, 1600],
+    };
+    b[Beat::SitSigh as usize] = BeatTiming {
+        beat: Beat::SitSigh,
+        states: &[State::Sit, State::Loaf],
+        working_states: &[State::Loaf],
+        interval: [14000, 24000],
+        working: None,
+        reduced: None,
+        duration: [3200, 4800],
+    };
+    b[Beat::SleepSigh as usize] = BeatTiming {
+        beat: Beat::SleepSigh,
+        states: &[State::Sleep],
+        working_states: &[State::Sleep],
+        interval: [10000, 18000],
+        working: None,
+        reduced: Some([16000, 26000]),
+        duration: [3200, 4800],
+    };
+    b[Beat::SlowBlink as usize] = BeatTiming {
+        beat: Beat::SlowBlink,
+        states: &[State::Sit, State::SitFront, State::Loaf],
+        working_states: &[State::Sit, State::Loaf],
+        interval: [18000, 36000],
+        working: Some([28000, 50000]),
+        reduced: None,
+        duration: [1050, 1400],
+    };
+    b[Beat::TailSwish as usize] = BeatTiming {
+        beat: Beat::TailSwish,
+        states: &[State::Sit, State::SitFront],
+        working_states: &[],
+        interval: [12000, 24000],
+        working: None,
+        reduced: Some([22000, 40000]),
+        duration: [2400, 3600],
+    };
+    b
+};
 
 impl Default for CatTiming {
     fn default() -> Self {
         // An opportunity supplied by falling snow, never a random idle beat.
-        let mut beats = art::BEATS;
+        let mut beats = BEATS;
         beats[Beat::CatchFlake as usize] = BeatTiming {
             beat: Beat::CatchFlake,
             states: &[],
@@ -388,13 +376,14 @@ impl Default for CatTiming {
             interval: [90_000; 2],
             working: None,
             reduced: None,
-            duration: [0; 2],
+            duration: [8550, 0],
         };
-        for (beat, _) in SEATED_BEATS {
+        for (beat, duration) in SEATED_BEATS {
             beats[beat as usize] = BeatTiming {
                 beat,
                 states: &[Sit],
                 interval: [10_000, 17_000],
+                duration: [duration, 0],
                 ..beats[Beat::CatchFlake as usize]
             };
         }
@@ -402,7 +391,7 @@ impl Default for CatTiming {
             clips: CLIPS,
             beats,
             quiet_ms: 25000,
-            beat_gap: art::GAP,
+            beat_gap: 450,
             sit_to_loaf: [45000, 90000],
             loaf_to_lie_down: [60000, 120000],
             sleep_to_wake: [180000, 420000],
@@ -411,25 +400,25 @@ impl Default for CatTiming {
             after_turn: [250, 500],
             walk_stroll: [3000, 8000],
             front_hold: [12000, 25000],
-            pet_sway: art::SWAY,
-            gather: [0; 2],
+            pet_sway: 700,
+            gather: [660, 840],
             snow_fill: 60_000,
-            snow_clear: art::CLEAR,
-            cycle_distance: art::CYCLE,
-            ramp_distance: 0.,
-            edge_margin: art::REACH,
+            snow_clear: 600,
+            cycle_distance: 32.,
+            ramp_distance: 8.,
+            edge_margin: REACH,
             notice_radius: 160.,
             notice_speed: 8.,
             crouch_hold: [1200, 2200],
             bat_range: [36., 64.],
             impact_speed: 240.,
-            grasp_radius: art::GRASP,
-            captured_grasp: None,
-            jump_distance: art::JUMP,
-            jump_peak: art::JUMP_PEAK,
-            branch_dx: art::BRANCH_DX,
-            max_jump: art::MAX_JUMP,
-            startle_dx: art::STARTLE_DX,
+            grasp_radius: 10.,
+            captured_grasp: 24.,
+            jump_distance: JUMP,
+            jump_peak: 28.5,
+            branch_dx: 28.,
+            max_jump: 44.,
+            startle_dx: -5.,
             rise_percent: 70,
             stroll_percent: 75,
             pounce_percent: 35,

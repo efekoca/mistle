@@ -222,7 +222,7 @@ fn dusk_motion_is_continuous_and_grows_with_level() {
             p[10] = scene;
             p[11] = 0.5;
             let frame = canvas.draw(p);
-            p[6] = 3.5;
+            p[6] = 0.0;
             p[9] = 20.;
             assert!(frame == canvas.draw(p));
             p[9] -= 20. / period / 15.;

@@ -16,17 +16,12 @@ impl CatSchedule {
     pub fn aim(&mut self, x: f64) {
         if self.state == Crouch
             && (self.stage == Stage::Hold
-                || self.clock.duration == art::CROUCH_HOLD[self.reduced as usize])
+                || self.clock.duration == CROUCH_HOLD[self.reduced as usize])
         {
-            let reach = self.timing.captured_grasp.map_or_else(
-                || art::grasp_offset(self.facing),
-                |distance| {
-                    let extra = self.ball.map_or(0., |b| {
-                        (b.radius - crate::objects::NEW_RADIUS).clamp(0., 2.)
-                    });
-                    (distance + 1.5 * extra) * self.facing.sign()
-                },
-            );
+            let extra = self.ball.map_or(0., |b| {
+                (b.radius - crate::objects::NEW_RADIUS).clamp(0., 2.)
+            });
+            let reach = (self.timing.captured_grasp + 1.5 * extra) * self.facing.sign();
             self.timing.jump_distance =
                 ((x - self.x - reach) * self.facing.sign()).clamp(0., self.timing.max_jump);
         }
@@ -70,11 +65,7 @@ impl CatSchedule {
     }
 
     pub(super) fn catching_fall(&self) -> bool {
-        self.state == Land
-            && self.desktop_motion()
-            && self.support_lost
-            && self.marker == 0
-            && self.fall_ms > 225
+        self.state == Land && self.support_lost && self.marker == 0 && self.fall_ms > 225
     }
 
     pub(super) fn direct(&mut self, events: &[Event], surface: Surface) {
@@ -291,7 +282,7 @@ impl CatSchedule {
                 if jump {
                     self.beats.cancel(self.now, &self.timing);
                     self.stage = Stage::Clip;
-                    self.clock.elapsed = art::CROUCH_HOLD[0] as f64;
+                    self.clock.elapsed = CROUCH_HOLD[0] as f64;
                     self.clock.duration = self.timing.clip(Crouch).duration[0];
                 } else {
                     self.enter(Bat);

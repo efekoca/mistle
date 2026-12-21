@@ -1,4 +1,4 @@
-//! Exercise the production 3D cat preview against live `Desk` snowballs.
+//! Exercise the production 3D cat against live `Desk` snowballs.
 use super::*;
 use effects_core::objects::{Ball, NEW_RADIUS};
 

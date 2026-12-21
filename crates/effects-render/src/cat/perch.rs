@@ -12,15 +12,28 @@ pub(super) struct Perch {
     pub(super) span: [f64; 2],
 }
 
-impl Perch {
-    fn visible(snow: &Snow, view: View<'_>, i: usize, x: f64) -> Option<Self> {
+#[derive(Default)]
+pub(super) struct Limits {
+    area: Option<Rect>,
+    excluded: Vec<u32>,
+}
+
+impl Limits {
+    fn visible(&self, snow: &Snow, view: View<'_>, i: usize, x: f64) -> Option<Perch> {
         let Window { id, frame, .. } = view.windows[i];
         let screen = snow.params().screen.map(f64::from);
-        if !crate::catches_snow(&frame) || !(52. ..screen[1]).contains(&frame.y) {
+        let area = self.area.unwrap_or(Rect::new(0., 0., screen[0], screen[1]));
+        let bottom = (area.y + area.height).min(screen[1]);
+        if !crate::catches_snow(&frame)
+            || !(area.y.max(0.) + 52. ..bottom).contains(&frame.y)
+            || self.excluded.contains(&id)
+        {
             return None;
         }
-        let mut left = frame.x.max(0.);
-        let mut right = (frame.x + frame.width).min(screen[0]);
+        let mut left = frame.x.max(area.x).max(0.);
+        let mut right = (frame.x + frame.width)
+            .min(area.x + area.width)
+            .min(screen[0]);
         // The lip can be covered only from the front. The body above it
         // needs clear desktop too, since it is drawn behind app windows.
         let behind = snow.params().foreground_balls & (1 << 31) == 0;
@@ -41,13 +54,15 @@ impl Perch {
                 right = right.min(r.x);
             }
         }
-        (left + art::REACH <= x && x <= right - art::REACH).then_some(Self {
+        (left + REACH <= x && x <= right - REACH).then_some(Perch {
             id,
             frame,
             span: [left, right],
         })
     }
+}
 
+impl Perch {
     pub(super) fn y(self) -> f64 {
         self.frame.y
     }
@@ -66,13 +81,20 @@ impl Cat {
 
     /// Hosts opt in only when they can bind the window pile after Snow::step.
     pub fn enable_window_perches(&mut self) {
-        self.window_perches = true;
+        self.window_perches.get_or_insert_default();
+    }
+
+    /// Excluded windows still occlude the cat and collect snow.
+    pub fn limit_window_perches(&mut self, area: Rect, excluded: &[u32]) {
+        if let Some(limits) = &mut self.window_perches {
+            limits.area = Some(area);
+            excluded.clone_into(&mut limits.excluded);
+        }
     }
 
     pub(super) fn drop_edge(&self, snow: &Snow, view: View<'_>, [x, y]: [f64; 2]) -> Option<Perch> {
-        if !self.window_perches || self.drawing.preview_frame().is_none() {
-            return None;
-        }
+        let limits = self.window_perches.as_ref()?;
+        self.drawing.preview_frame()?;
         // The last visible dangling toes include swing. A drag completed
         // between frames still has its original planted footprint.
         let toes = self
@@ -90,7 +112,7 @@ impl Cat {
             if !(-10. ..=14.).contains(&gap) {
                 return None;
             }
-            Perch::visible(snow, view, i, x)
+            limits.visible(snow, view, i, x)
         })
     }
 
@@ -113,7 +135,7 @@ impl Cat {
             0.
         };
         let x = f64::from(self.drawing.uniforms.anchor[0]) + dx;
-        let next = Perch::visible(snow, view, i, x)?;
+        let next = self.window_perches.as_ref()?.visible(snow, view, i, x)?;
         if !self.schedule.follow_edge(dx, next.span) {
             return None;
         }

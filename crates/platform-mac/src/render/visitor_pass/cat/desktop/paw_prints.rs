@@ -470,7 +470,7 @@ fn snowfall_start_plays_3d_watch_on_metal_after_delay() {
         let probe = Stage::new([320, 180], 2, 30, None);
         resident(&probe, CatCoat::Ginger, CatTiming::desktop());
         let put = |ms: f64, beat: Option<(Beat, f64)>| {
-            let mut f = video::frame(State::Sit, Facing::Right);
+            let mut f = frame(State::Sit, Facing::Right);
             f.stage = effects_core::cat::Stage::Hold;
             f.x = 160.;
             f.local_ms = ms;

@@ -115,11 +115,8 @@ struct CatVertex {
     feather: f32,
 }
 
-const CAT_QUAD_VERTICES: u32 = 12u;
-
 @group(0) @binding(18) var<uniform> cat: Cat;
 @group(0) @binding(19) var<storage, read> cat_vertices: array<CatVertex, CAT_MAX_VERTICES>;
-@group(0) @binding(20) var<storage, read> cat_quad_vertices: array<CatVertex, CAT_QUAD_VERTICES>;
 
 fn cat_sole_height(slot: u32, x: f32) -> f32 {
     let surf = params.surface[slot];
@@ -207,11 +204,6 @@ fn cat_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
     return cat_vertex(cat_vertices[v]);
 }
 
-@vertex
-fn cat_quad_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
-    return cat_vertex(cat_quad_vertices[v]);
-}
-
 // RG carry the arrival of the grain and its lower facet, weighted by the
 // painted silhouette. Only the moving boundary gets one pixel of antialiasing.
 fn cat_snow(mask: vec4f, front: f32, pixel: f32) -> vec4f {
@@ -256,9 +248,7 @@ fn cat_sample(at: vec2f, pixel: f32) -> vec4f {
 
 @fragment
 fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
-    // Cap filter width to 3 atlas texels so narrowed silhouette meshes never sample across gutters.
     let pixel = min(3.0 * max(length(dpdx(in.atlas)), length(dpdy(in.atlas))), 3.0);
-    let edge_width = max(0.001, fwidth(in.feather));
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     var shown: f32;
     if !front && in.clip.x > 0.0 {
@@ -274,13 +264,5 @@ fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
         return cat_snow(tree_sample(in.atlas, pixel), in.feather, pixel) * shown;
     }
     let color = cat_sample(in.atlas, pixel);
-    if in.feather < 0.0 {
-        // The paw is occluded by the haunch. Antialias the cut over one
-        // screen pixel and shade only the narrow strip under the fur.
-        let d = -in.feather;
-        let coverage = smoothstep(0.0, edge_width, d);
-        let light = mix(vec3f(0.81, 0.85, 0.91), vec3f(1.0), smoothstep(0.0, 1.2, d));
-        return color * vec4f(light, 1.0) * (coverage * in.opacity * shown);
-    }
     return color * (in.opacity * shown);
 }

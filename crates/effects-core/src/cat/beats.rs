@@ -156,14 +156,6 @@ impl Beats {
         }
     }
 
-    pub fn stop_attention(&mut self, now: Ms, timing: &CatTiming) {
-        if self.attention {
-            self.active = None;
-            self.attention = false;
-            self.ready = now + timing.beat_gap;
-        }
-    }
-
     pub fn request(&mut self, beat: Beat, now: Ms) {
         let i = beat as usize;
         if self.active != Some(beat) && self.intervals[i].is_some() {
@@ -311,16 +303,13 @@ impl CatSchedule {
     // One shared deadline, not four independent timers competing with blinks.
     // Choose at playback time so changes in mood and the actual time left count.
     pub(super) fn plan_seated(&mut self) {
-        if !self.desktop_motion() {
-            self.beats.stop_attention(self.now, &self.timing);
-        }
         if self.state != Sit || self.stage != Stage::Hold {
             return;
         }
-        if self.visiting || self.plow || self.reduced || !self.desktop_motion() {
+        if self.visiting || self.plow || self.reduced {
             self.beats.stop_snow_watch(self.now, &self.timing);
         }
-        if self.blocked() || self.reduced || !self.desktop_motion() {
+        if self.blocked() || self.reduced {
             self.beats.stop_seated(self.now, &self.timing);
         } else if self.beats.seated_due == Ms::MAX && !self.beats.finishing_sit_action() {
             let left = self.state_delay().saturating_sub(self.timing.beat_gap);
@@ -334,8 +323,7 @@ impl CatSchedule {
     }
 
     fn can_snow_watch(&self) -> bool {
-        self.desktop_motion()
-            && !self.reduced
+        !self.reduced
             && !self.paused
             && self.state == Sit
             && self.stage == Stage::Hold
@@ -392,7 +380,6 @@ impl CatSchedule {
 
     pub(super) fn attend(&mut self, direction: f32, events: &[Event]) {
         if !direction.is_finite()
-            || !self.desktop_motion()
             || self.reduced
             || self.paused
             || self.beats.snow_watch_due != Ms::MAX
@@ -463,7 +450,6 @@ impl CatSchedule {
                 && self.stage == Stage::Hold
                 && !self.blocked()
                 && !self.reduced
-                && self.desktop_motion()
             {
                 let range = self.seated_clips().next().map(|clip| clip.interval);
                 if let Some(range) = range {

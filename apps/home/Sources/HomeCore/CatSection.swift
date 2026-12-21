@@ -3,20 +3,14 @@ import SwiftUI
 struct CatControls {
     let enabled: Bool
     let coat: CatCoat
-    let preview3D: Bool?
-    static let note = "Walks along the bottom of the screen and the Dock, and plays with snowballs. You can pet it or carry it."
-    static let previewNote = "Turn off to use the 2D cat. Roll a snowball toward the cat; it may bat it back or pounce."
+    let note: String
 
     init?(_ state: AgentState) {
         guard let enabled = state.catEnabled, let coat = state.catCoat else { return nil }
         self.enabled = enabled
         self.coat = coat
-        preview3D = state.catPreview
-    }
-
-    func selectPreview3D(_ on: Bool) -> Command? {
-        guard enabled, let preview3D, preview3D != on else { return nil }
-        return .setCatPreview(on)
+        let name = state.catName ?? "The cat"
+        note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet, or drag to carry it, even onto a window."
     }
 }
 
@@ -38,10 +32,15 @@ struct CatSection: View {
     var body: some View {
         if let controls = CatControls(state) {
             Card(spacing: 4) {
-                ActivityHeader(title: "Cat", icon: "tile-cat", note: CatControls.note, muted: !controls.enabled) {
+                ActivityHeader(title: "Cat", icon: "tile-cat", note: controls.note, muted: !controls.enabled) {
                     Toggle(isOn: Binding(get: { controls.enabled }, set: { send(.setCatEnabled($0)) })) { EmptyView() }
                         .accessibilityLabel("Desktop Cat")
                         .accessibilityValue(controls.enabled ? "On" : "Off")
+                }
+                if let name = state.catName, let placeholder = state.catDefaultName, let limit = state.catNameLimit {
+                    CatNameField(name: name, placeholder: placeholder, limit: limit, send: send)
+                        .disabled(!controls.enabled)
+                        .padding(.top, 12).topRule().padding(.top, 8)
                 }
                 ChoiceRow(label: "Coat", choices: CatCoat.allCases, title: \.title, swatch: \.swatch,
                           selection: Binding(
@@ -51,19 +50,82 @@ struct CatSection: View {
                     .accessibilityLabel("Cat Coat")
                     .accessibilityValue(controls.coat.title)
                     .disabled(!controls.enabled)
-                    .padding(.top, 12).topRule().padding(.top, 8)
-                if let preview = controls.preview3D {
-                    Toggle("3D Cat", isOn: Binding(
-                        get: { preview }, set: { if let command = controls.selectPreview3D($0) { send(command) } }
-                    ))
-                    .accessibilityLabel("3D Cat")
-                    .accessibilityValue(preview ? "On" : "Off")
-                    .accessibilityHint(CatControls.previewNote)
-                    .disabled(!controls.enabled)
-                    .padding(.top, 12).topRule().padding(.top, 8)
-                    Note(CatControls.previewNote).accessibilityHidden(true)
-                }
+                    .padding(.top, 8)
             }
         }
+    }
+}
+
+struct CatNameEdit {
+    var draft: String?
+
+    private var trimmed: String { (draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    var count: Int { trimmed.count }
+    var singleLine: Bool {
+        !(draft ?? "").unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator: true
+            default: false
+            }
+        }
+    }
+
+    mutating func commit(name: String, placeholder: String, limit: Int) -> Command? {
+        guard draft != nil, singleLine, count <= limit else { return nil }
+        let value = trimmed
+        draft = nil
+        return (value.isEmpty ? placeholder : value) == name ? nil : .setCatName(value)
+    }
+}
+
+private struct CatNameField: View {
+    let name: String
+    let placeholder: String
+    let limit: Int
+    let send: (Command) -> Void
+    @State private var edit = CatNameEdit()
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.homeTextScale) private var scale
+
+    private func commit() {
+        if let command = edit.commit(name: name, placeholder: placeholder, limit: limit) {
+            send(command)
+        }
+    }
+
+    var body: some View {
+        let saved = name == placeholder ? "" : name
+        let count = edit.draft == nil ? saved.count : edit.count
+        let invalid = !edit.singleLine || count > limit
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text("Name").accessibilityHidden(true)
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    TextField("Name", text: Binding(
+                        get: { edit.draft ?? saved }, set: { edit.draft = $0 }
+                    ), prompt: Text(verbatim: placeholder).foregroundColor(.soft))
+                        .labelsHidden().textFieldStyle(.plain)
+                        .focused($focused)
+                        .accessibilityLabel("Cat Name")
+                        .accessibilityHint("Use up to \(limit) characters. Leave blank for \(placeholder).")
+                        .onSubmit(commit)
+                        .onChange(of: focused) { _, active in if !active { commit() } }
+                        .onDisappear(perform: commit)
+                    Text("\(count)/\(limit)").homeFont(11).monospacedDigit().fixedSize()
+                        .foregroundStyle(invalid ? Color.red : Color.soft)
+                        .accessibilityLabel("\(count) of \(limit) characters")
+                }
+                .padding(.horizontal, 10).frame(maxWidth: 248 * scale, minHeight: 32)
+                .overlay(RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(invalid ? Color.red : focused ? Color.accent : Color.edge)
+                    .allowsHitTesting(false))
+            }
+            if invalid {
+                Note(edit.singleLine ? "Use up to \(limit) characters." : "Use a single line without control characters.")
+            }
+        }
+        .opacity(enabled ? 1 : 0.54)
     }
 }

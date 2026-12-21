@@ -166,40 +166,34 @@ fn another_window_still_masks_and_fades_the_falling_cat() {
 }
 
 #[test]
-fn dragging_a_window_over_a_grounded_cat_keeps_the_normal_fade_in_both_styles() {
-    for captured in [false, true] {
-        let mut stage = Stage::new([320, 240], 2, 30, None);
-        if captured {
-            if !source().is_dir() {
-                return;
-            }
-            resident(&stage, CatCoat::Black, CatTiming::default());
-            stage.step_cat(&mut Desk::new(320., 240., &[]), 0.);
-        } else {
-            sit(&stage, CatCoat::Black);
-        }
-        stage.draw(&[]);
-        let clear = stage.target.front_pixels().1;
-        assert!(opaque(&clear) > 2000);
-        let mut windows = [Window {
-            id: 42,
-            frame: Rect::new(0., 0., 220., 240.),
-            seen: 0.,
-        }];
-        for i in 0..=4 {
-            windows[0].frame.x = f64::from(i) * 50.;
-            stage.draw_with_windows(&[], &windows);
-        }
-        assert_eq!(stage.snow.params().fade, 1.);
-        assert!(stage.target.front_pixels().1.iter().all(|&v| v == 0));
-        stage.draw(&[]);
-        assert!(stage.target.front_pixels().1.iter().all(|&v| v == 0));
-        for _ in 0..18 {
-            stage.snow.step(&[], &[]);
-        }
-        stage.draw(&[]);
-        assert!(stage.target.front_pixels().1 == clear);
+fn dragging_a_window_over_a_grounded_cat_keeps_the_normal_fade() {
+    let mut stage = Stage::new([320, 240], 2, 30, None);
+    if !source().is_dir() {
+        return;
     }
+    resident(&stage, CatCoat::Black, CatTiming::default());
+    stage.step_cat(&mut Desk::new(320., 240., &[]), 0.);
+    stage.draw(&[]);
+    let clear = stage.target.front_pixels().1;
+    assert!(opaque(&clear) > 2000);
+    let mut windows = [Window {
+        id: 42,
+        frame: Rect::new(0., 0., 220., 240.),
+        seen: 0.,
+    }];
+    for i in 0..=4 {
+        windows[0].frame.x = f64::from(i) * 50.;
+        stage.draw_with_windows(&[], &windows);
+    }
+    assert_eq!(stage.snow.params().fade, 1.);
+    assert!(stage.target.front_pixels().1.iter().all(|&v| v == 0));
+    stage.draw(&[]);
+    assert!(stage.target.front_pixels().1.iter().all(|&v| v == 0));
+    for _ in 0..18 {
+        stage.snow.step(&[], &[]);
+    }
+    stage.draw(&[]);
+    assert!(stage.target.front_pixels().1 == clear);
 }
 
 #[test]

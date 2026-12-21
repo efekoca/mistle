@@ -58,7 +58,7 @@ impl CatSchedule {
     // rests and holds already in progress keep their original deadlines.
     pub(super) fn rest_duration(&mut self, [min, max]: Range) -> Ms {
         let mid = min + (max - min) / 2;
-        let range = if !self.desktop_motion() || self.reduced {
+        let range = if self.reduced {
             [min, max]
         } else {
             match (self.state, self.night()) {
@@ -87,7 +87,7 @@ impl CatSchedule {
             Pounce => self.timing.pounce_percent,
             _ => unreachable!(),
         };
-        if !self.desktop_motion() || self.reduced || base == 0 || base >= 100 {
+        if self.reduced || base == 0 || base >= 100 {
             return self.rng.chance(base);
         }
         let energy = self.activity() + self.mood.liveliness(self.now)

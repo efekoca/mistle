@@ -121,7 +121,7 @@ struct SettingsTabs: View {
             if state.objectLayer != nil || state.snowmanStyle != nil || removal != nil {
                 Card(spacing: 12) {
                     if let layer = state.objectLayer {
-                        ObjectLayerSection(layer: layer, send: send)
+                        ObjectLayerSection(layer: layer, cat: state.catName ?? "the cat", send: send)
                     }
                     if let style = state.snowmanStyle {
                         SnowmanSection(style: style, hasSnowballControls: controls != nil, send: send)
@@ -160,7 +160,7 @@ struct SettingsTabs: View {
             }
             .padding(8).padding(.trailing, 8)
             .headerWash().clipShape(.rect(cornerRadius: 12)).raisedCard()
-            PrivacySection()
+            PrivacySection(cat: state.catName ?? "the cat")
             AboutSection(version: version)
             MaintenanceSection(state: state, send: send)
         }
@@ -389,16 +389,17 @@ private struct SnowballsSection: View {
 
 private struct ObjectLayerSection: View {
     let layer: ObjectLayer
+    let cat: String
     let send: (Command) -> Void
 
     private var note: String {
         switch layer {
         case .behind:
-            "The tree, snowballs, snowmen and cat stay behind app windows."
+            "The tree, snowballs, snowmen and \(cat) stay behind app windows."
         case .moving:
             "Dragging the tree, a snowball or a snowman brings it in front of windows. Thrown snowballs stay there until they land."
         case .front:
-            "The tree, snowballs, snowmen and cat stay in front of app windows. Click to grab an object or pet the cat."
+            "The tree, snowballs, snowmen and \(cat) stay in front of app windows. Click to grab an object or pet \(cat)."
         }
     }
 
@@ -407,7 +408,7 @@ private struct ObjectLayerSection: View {
             ChoiceRow(label: "Window Layer", choices: ObjectLayer.allCases, title: \.title, selection: Binding(
                 get: { layer }, set: { if $0 != layer { send(.setObjectLayer($0)) } }
             ))
-            .accessibilityHint("Sets when the tree, snowballs, snowmen and cat appear in front of windows on every screen.")
+            .accessibilityHint("Sets when the tree, snowballs, snowmen and \(cat) appear in front of windows on every screen.")
 
             Note("\(note) Dock icons stay on top. Hesper and the snowplow pass over windows without blocking clicks.")
         }

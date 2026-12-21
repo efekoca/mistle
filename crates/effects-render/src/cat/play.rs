@@ -31,22 +31,6 @@ impl Contact {
             ..Self::default()
         }
     }
-
-    pub(super) fn new(pose: &art::Pose, state: State) -> Self {
-        let mut spine = pose.sockets("spine");
-        let a = spine.next().unwrap_or([0., -12.]);
-        let socket = match state {
-            State::Bat => pose.sockets("bat").next(),
-            State::Pounce | State::Hug => pose.sockets("chest-grasp").next(),
-            _ => None,
-        };
-        Self {
-            spine: [a, spine.next().unwrap_or(a)],
-            socket,
-            insert: pose.ball().map(|(_, before)| before),
-            ..Self::default()
-        }
-    }
 }
 
 impl Drawing {
@@ -144,6 +128,12 @@ impl Play<'_> {
             plow,
         } = self;
         let p = snow.params();
+        if cat.drawing.frames.is_none() {
+            desk.take_cat_command();
+            cat.freeze(desk);
+            let changed = desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
+            return (changed, PawPrints::default());
+        }
         let [x, y, w, h] = p.fade_rect.map(f64::from);
         let view = View {
             windows,
@@ -245,23 +235,16 @@ impl Play<'_> {
             {
                 let radius = cat.schedule.timing().grasp_radius;
                 match event.cue {
-                    Cue::BallContact if captured => {
+                    Cue::BallContact => {
                         let [x, y] = if reduced { [90., -62.] } else { [165., -112.] };
                         desk.bat_with_velocity(id, point, [x * facing.sign(), y], view);
                     }
-                    Cue::BallContact => desk.bat(id, point, facing.sign(), view),
                     Cue::PounceCatch if desk.can_catch(id, point, radius, view) => {
                         caught = Some(Event::Caught(id))
                     }
                     Cue::BallRelease if cat.state == State::Hug => {
                         desk.move_grasp(point);
-                        let velocity = if captured {
-                            // Match the end tangent of desktop-contact.js.
-                            [92. * facing.sign(), -66.]
-                        } else {
-                            art::hug_release_velocity(facing)
-                        };
-                        desk.release_grasp_with_velocity(velocity);
+                        desk.release_grasp_with_velocity([92. * facing.sign(), -66.]);
                     }
                     Cue::BallAttach if !desk.grasp(id, point, radius, view) => {
                         caught = Some(Event::BallGone(id));
@@ -295,7 +278,7 @@ impl Play<'_> {
                 (until - cursor) / 1000.,
                 snow.dock(),
                 obstacles,
-                (!cat.hidden).then_some(&mut body),
+                (captured && !cat.hidden).then_some(&mut body),
             );
             hit = body.hit;
             cursor = until;

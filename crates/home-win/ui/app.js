@@ -74,6 +74,7 @@ const store = {
     treePositionResetTimer: null,
     treeGifts: initialTreeGifts,
     recipeInput: "",
+    catNameDraft: null,
     recipeCopied: false,
     recipeCopiedTimer: null,
     recipeFeedback: null,
@@ -386,6 +387,9 @@ function renderApp() {
   }
   pendingFocusId = null;
 
+  if (activeEl?.dataset?.focusId === "cat-name" && store.activeTab !== "objects") {
+    activeEl.blur();
+  }
   clear(root);
 
   if (!store.state) {
