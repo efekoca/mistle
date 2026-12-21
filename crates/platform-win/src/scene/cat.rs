@@ -92,6 +92,22 @@ pub struct Resident {
     pub(super) loader: effects_render::cat::Loader,
 }
 
+#[cfg(any(windows, test))]
+pub(crate) struct KeptResident {
+    pub key: std::sync::Arc<str>,
+    pub width: f64,
+    pub resident: Box<Resident>,
+}
+
+#[cfg(any(windows, test))]
+impl KeptResident {
+    pub fn take_for(kept: &mut Option<Self>, key: &str, width: f64) -> Option<Box<Resident>> {
+        let mut kept = kept.take_if(|k| k.key.as_ref() == key)?;
+        kept.resident.cat.rebind_display(kept.width, width);
+        Some(kept.resident)
+    }
+}
+
 impl Resident {
     pub fn new(coat: CatCoat, mut cat: Cat) -> Self {
         cat.enable_window_perches();

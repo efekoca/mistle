@@ -745,6 +745,13 @@ impl CatSchedule {
         self.travel += dx.abs();
     }
 
+    pub fn resize_floor(&mut self, previous_width: f64, width: f64) {
+        let margin = self.timing.edge_margin.min(width * 0.5);
+        let dx = self.walk_offset();
+        let x = (self.x + dx) * width / previous_width;
+        self.x = x.clamp(margin, width - margin) - dx;
+    }
+
     /// Carry the current stride with its support, without counting it as a step.
     /// A newly shortened edge must still fit the steps needed to plant the paws.
     pub fn follow_edge(&mut self, dx: f64, span: [f64; 2]) -> bool {

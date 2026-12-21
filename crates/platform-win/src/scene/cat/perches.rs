@@ -264,3 +264,33 @@ fn minimising_cloaking_or_covering_the_edge_drops_the_cat() {
         assert_eq!(game.resident.cat.drawing.uniforms.anchor[1], 296.);
     }
 }
+
+#[test]
+fn rebuilding_at_a_new_dpi_keeps_the_same_seat_on_the_window() {
+    let Some(mut game) = Desktop::new(ObjectLayer::Moving, 30) else {
+        return;
+    };
+    let window = game.drop_on_window();
+    for (scale, anchor) in [(1., [336., 228.]), (1.5, [224., 152.])] {
+        let kept = KeptResident {
+            key: "secondary".into(),
+            width: game.monitor.size_points()[0],
+            resident: Box::new(game.resident),
+        };
+        game.monitor.scale = scale;
+        let [w, h] = game.monitor.size_points();
+        game.snow = Snow::new(w as f32, h as f32, DENSITIES[0].1, 30.);
+        game.desk = Desk::new(w, h, &[]);
+        let mut kept = Some(kept);
+        assert!(KeptResident::take_for(&mut kept, "primary", w).is_none());
+        game.resident = *KeptResident::take_for(&mut kept, "secondary", w).unwrap();
+        assert!(kept.is_none());
+        game.windows(std::slice::from_ref(&window));
+        assert_eq!(game.tick(false), State::Stand);
+        game.hover(anchor);
+        assert_eq!(
+            game.resident.cat.bed_frame(game.snow.params()).upper_slot(),
+            1
+        );
+    }
+}

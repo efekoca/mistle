@@ -53,7 +53,7 @@ use crate::overlay::{
     RetryBackoff, Surface, SurfaceCheck, SurfaceSize, Tick, WaitOutcome, evaluate_frame_gate,
     plan_render_wait, set_paint_handler, wait_ns_to_timeout_ms,
 };
-use crate::scene::{PileCopy, Scene, plow};
+use crate::scene::{PileCopy, Scene, cat::KeptResident, plow};
 use crate::stats::{COUNTERS, since_start};
 use crate::tracking::{SharedSnapshot, TrackingCounters};
 
@@ -551,6 +551,7 @@ impl MonitorRender {
 struct RenderState {
     gpu: Option<Gpu>,
     monitors: Vec<MonitorRender>,
+    kept_cat: Option<KeptResident>,
     ledger: Ledger<ID3D11Buffer>,
     surface_check: SurfaceCheck,
     paint: PaintCheck,
@@ -603,6 +604,7 @@ impl RenderState {
         let mut state = Self {
             gpu: Some(gpu),
             monitors: Vec::new(),
+            kept_cat: None,
             ledger: Ledger::default(),
             surface_check: SurfaceCheck::new(),
             paint,
@@ -659,6 +661,7 @@ impl RenderState {
     }
 
     fn remove_cat_from_all(&mut self) {
+        self.kept_cat = None;
         for mon in &mut self.monitors {
             if let Some(scene) = mon.scene.as_mut() {
                 scene.remove_cat();
@@ -826,6 +829,7 @@ impl RenderState {
                             scene.remove_cat();
                         }
                     }
+                    self.discard_missing_cat();
                 }
                 RenderCommand::UpdateTaskbars(taskbars) => {
                     for mon in &mut self.monitors {
@@ -1096,13 +1100,25 @@ impl RenderState {
         }
     }
 
+    fn retire_monitors(&mut self) {
+        for mon in self.monitors.drain(..) {
+            if let Some(resident) = mon.scene.and_then(|mut scene| scene.cat.take()) {
+                self.kept_cat = Some(KeptResident {
+                    key: mon.key,
+                    width: mon.monitor.size_points()[0],
+                    resident,
+                });
+            }
+        }
+    }
+
     fn build_monitors(&mut self, pending: LayoutSlot) {
         // Detach first so changes arriving during a slow Commit can still supersede this batch.
         for mon in &mut self.monitors {
             clear_monitor_hover(mon, &self.event_tx, self.ui_window, self.msg_render_event);
         }
         self.ledger = Ledger::default();
-        self.monitors.clear();
+        self.retire_monitors();
         self.sync_event_status();
         let Some(layout) = pending.lock().take() else {
             return;
@@ -1173,7 +1189,17 @@ impl RenderState {
             });
         }
 
+        self.discard_missing_cat();
         self.apply_active(&layout.active);
+    }
+
+    fn discard_missing_cat(&mut self) {
+        if let Some(kept) = &self.kept_cat
+            && (!self.config.cat_enabled
+                || !self.monitors.iter().any(|m| m.enabled && m.key == kept.key))
+        {
+            self.kept_cat = None;
+        }
     }
 
     fn apply_active(&mut self, active: &[bool]) {
@@ -1234,10 +1260,10 @@ impl RenderState {
         }
 
         let (cat_owner, idle_sample) = if self.config.cat_enabled {
-            let current_cat = self
-                .monitors
-                .iter()
-                .position(|m| m.scene.as_ref().is_some_and(Scene::has_cat));
+            let current_cat = self.monitors.iter().position(|m| {
+                m.scene.as_ref().is_some_and(Scene::has_cat)
+                    || self.kept_cat.as_ref().is_some_and(|kept| kept.key == m.key)
+            });
             let owner = cat::display(
                 current_cat,
                 self.monitors.iter().map(|m| cat::Display {
@@ -1490,6 +1516,9 @@ impl RenderState {
                     apply_plow(scene, &mut mon.snow, pass);
                 }
 
+                if self.kept_cat.is_some() && !scene.has_cat() {
+                    scene.cat = KeptResident::take_for(&mut self.kept_cat, &mon.key, desk_size[0]);
+                }
                 if self.config.cat_enabled
                     && cat_owner == Some(screen_index)
                     && !pausing
@@ -1769,7 +1798,7 @@ impl RenderState {
         }
         self.surface_check.clear();
         self.ledger = Ledger::default();
-        self.monitors.clear();
+        self.retire_monitors();
         self.gpu = None;
         self.sync_event_status();
     }
