@@ -3,6 +3,7 @@
 //! With Accessibility: the icon strip and its items from the Dock's AX tree, and the cost of reading it.
 //! Usage: dock_probe <report-path>. Shows the system Accessibility prompt when not trusted.
 
+#[path = "../common/mod.rs"]
 mod common;
 
 use std::ffi::c_void;
@@ -98,7 +99,7 @@ fn strip(dock: Ref) -> Option<Strip> {
     Some((frame(list)?, items))
 }
 
-fn main() {
+pub(super) fn run() {
     let path = std::env::args()
         .nth(1)
         .expect("usage: dock_probe <report-path>");

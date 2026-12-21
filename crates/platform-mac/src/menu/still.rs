@@ -1,3 +1,4 @@
+#[path = "view/mod.rs"]
 mod view;
 
 use std::cell::Cell;
@@ -316,7 +317,7 @@ fn accessibility(mtm: MainThreadMarker) {
     assert_eq!(CHOSEN.take(), Some(Action::UndoRemove));
 }
 
-fn main() {
+pub(super) fn run() {
     if std::env::args()
         .skip(1)
         .any(|arg| !arg.starts_with('-') && !"panel_still".contains(&arg))

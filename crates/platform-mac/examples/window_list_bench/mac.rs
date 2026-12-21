@@ -2,6 +2,7 @@
 //!
 //! Usage: cargo run --release -p platform-mac --example window_list_bench -- <report-path>
 
+#[path = "../common/mod.rs"]
 mod common;
 
 use std::hint::black_box;
@@ -17,7 +18,7 @@ const WS_PHASE: Duration = Duration::from_secs(15);
 
 type Case<'a> = (&'static str, Box<dyn Fn() + 'a>);
 
-fn main() {
+pub(super) fn run() {
     let mut r = Report::new();
     r.line("# window list bench");
     r.line(header());

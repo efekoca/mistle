@@ -14,7 +14,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLCommandQueue, MTLDevice, MTLTexture};
 
-use crate::common::{VISIBLE, Win, copy_list, parse};
+use super::common::{VISIBLE, Win, copy_list, parse};
 
 const SOURCE: &str = include_str!("snow.wgsl");
 const SLOTS: usize = 16;

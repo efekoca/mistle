@@ -21,7 +21,9 @@
 //! - metal:   same, driven by a CAMetalDisplayLink on a dedicated thread
 //! - tint:    one faint visible frame, for checking click-through by hand
 
+#[path = "../common/mod.rs"]
 mod common;
+#[path = "../snow/mod.rs"]
 mod snow;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -605,7 +607,7 @@ fn rusage_cpu_secs() -> (f64, f64) {
     (secs(u.ru_utime), secs(u.ru_stime))
 }
 
-fn main() {
+pub(super) fn run() {
     let args: Vec<String> = std::env::args().collect();
     let mode = args.get(1).map_or("idle", String::as_str).to_owned();
     let warmup: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0);

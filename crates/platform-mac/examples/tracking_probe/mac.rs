@@ -5,6 +5,7 @@
 //! switch Spaces and back, hide an app with cmd-H, click a window behind another.
 //! The report is rewritten after every line, so an early quit keeps what was logged.
 
+#[path = "../common/mod.rs"]
 mod common;
 
 use std::cell::RefCell;
@@ -287,7 +288,7 @@ impl State {
     }
 }
 
-fn main() {
+pub(super) fn run() {
     let args: Vec<String> = std::env::args().collect();
     let seconds: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(90.0);
     let report_path = args.get(2).cloned();

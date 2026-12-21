@@ -14,7 +14,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSTimer};
 
-fn main() {
+pub(super) fn run() {
     let mut args = std::env::args().skip(1);
     let seconds: f64 = args
         .next()

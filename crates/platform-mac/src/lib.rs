@@ -1,5 +1,7 @@
 //! macOS system layer. The only crate allowed to call AppKit/CoreGraphics via `objc2`.
 
+#![cfg(target_os = "macos")]
+
 mod ambient;
 mod ax;
 mod control;
