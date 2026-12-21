@@ -1109,7 +1109,7 @@ fn each_rest_pose_reports_only_the_crossing_and_walking_sheds_the_coat() {
 }
 
 #[test]
-fn a_full_coat_waits_for_quiet_then_clears_once_with_or_without_a_puff() {
+fn a_full_coat_waits_for_quiet_then_drops_once_with_or_without_a_shake() {
     let idle = Some(IdleSample {
         idle_ms: 25_000,
         stale: false,
@@ -1131,17 +1131,14 @@ fn a_full_coat_waits_for_quiet_then_clears_once_with_or_without_a_puff() {
             (State::Shake, Stage::Clip)
         };
         assert_eq!((g.cat.state, g.cat.stage), clearing);
-        let mut puff = false;
+        let mut fell = false;
         for _ in 0..60 {
             g.tick(&[], idle);
-            puff |= g.snow.has_active_shatter();
+            fell |= g.snow.has_active_shatter();
             g.snow.step(&[], &[]);
         }
-        assert_eq!(
-            puff,
-            !reduced && crate::cat::captures().join("ginger.mcat").exists()
-        );
-        assert_eq!(g.snow.shatter_deposited_area() > 0., puff);
+        assert_eq!(fell, crate::cat::captures().join("ginger.mcat").exists());
+        assert_eq!(g.snow.shatter_deposited_area() > 0., fell);
         assert!(!g.snow.has_active_shatter());
         assert_eq!((g.cat.state, g.cat.stage), (State::Sit, Stage::Hold));
         assert_eq!(g.cat.dusting.amount, 0);

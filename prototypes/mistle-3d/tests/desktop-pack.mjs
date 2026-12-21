@@ -283,7 +283,7 @@ function checkFrame(pixels, values, coat, track, index) {
   if (track === 'cradle') {
     if (index === 0) assert.deepEqual([x, y], [24, -8]);
     assert(y <= -8 && x > 0, label);
-    // The ball straddles the depth cut during the roll, showing both
+    // The ball straddles the depth cut, showing both
     // the ball and the embracing paw in the same projected circle.
     if (index === 116) {
       let front = 0, back = 0;

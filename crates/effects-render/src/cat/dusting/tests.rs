@@ -111,7 +111,7 @@ fn shake_reversals_shed_only_the_covered_area_at_every_rate() {
 }
 
 #[test]
-fn stroll_and_lift_drop_grains_but_reduced_motion_stays_quiet() {
+fn stroll_lift_and_reduced_motion_let_the_snow_fall_without_a_throw() {
     let path = captures().join("ginger.mcat");
     if !path.exists() {
         return;
@@ -162,7 +162,7 @@ fn stroll_and_lift_drop_grains_but_reduced_motion_stays_quiet() {
                 cat.shed(&mut snow, before, ObjectLayer::Moving);
                 let count = snow.shatter.coat_motion().skip(existing).count();
                 births += usize::from(count > 0);
-                if state == State::Carried {
+                if state != State::Walk {
                     for (vx, _) in snow.shatter.coat_motion().skip(existing) {
                         assert!((vx - 60.).abs() < 50.);
                     }
@@ -174,13 +174,8 @@ fn stroll_and_lift_drop_grains_but_reduced_motion_stays_quiet() {
                 snow.step(&[], &[]);
             }
             assert!(snow.shatter.is_idle());
-            if reduced {
-                assert_eq!(births, 0);
-                assert_eq!(snow.shatter_deposited_area(), 0.);
-            } else {
-                assert!(births > 5, "{state:?} {births}");
-                assert!(snow.shatter_deposited_area() > 5.);
-            }
+            assert!(births > 5, "{state:?} {births}");
+            assert!(snow.shatter_deposited_area() > 5.);
         }
     }
 }

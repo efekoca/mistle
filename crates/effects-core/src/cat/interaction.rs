@@ -232,6 +232,9 @@ impl CatSchedule {
                 self.exit();
             }
         } else if matches!(self.state, Bat | Pounce | Hug) {
+            if self.state == Hug && self.clock.elapsed < self.clock.duration as f64 {
+                self.rising_until = self.now + RISE_MS;
+            }
             self.enter(Sit);
         }
         self.ball = None;

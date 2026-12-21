@@ -3,6 +3,7 @@ use super::*;
 const FPS: usize = 30;
 const WIDTH: usize = 208;
 const HEIGHT: usize = 152;
+const SCALE: usize = 2;
 
 fn advance(
     stage: &mut Stage,
@@ -36,7 +37,7 @@ fn a_full_coat_leaves_the_cat_and_reaches_the_bed() {
     if path.is_none() && !source().is_dir() {
         return;
     }
-    for shot in ["shake", "pickup", "window"] {
+    for shot in ["shake", "calm", "pickup", "window"] {
         if path.is_some()
             && std::env::var("MISTLE_SHED_SHOT").unwrap_or_else(|_| "shake".into()) != shot
         {
@@ -45,7 +46,8 @@ fn a_full_coat_leaves_the_cat_and_reaches_the_bed() {
         let mut recording = path
             .as_ref()
             .map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
-        let mut stage = Stage::new([WIDTH, HEIGHT], 2, FPS, None);
+        let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, FPS, None);
+        stage.snow.set_reduce_motion(shot == "calm");
         let mut desk = Desk::new(WIDTH as f64, HEIGHT as f64, &[]);
         resident(
             &stage,
@@ -141,10 +143,10 @@ fn a_full_coat_leaves_the_cat_and_reaches_the_bed() {
             if i == 12 {
                 assert_eq!(
                     state,
-                    if shot == "pickup" {
-                        State::Carried
-                    } else {
-                        State::Shake
+                    match shot {
+                        "pickup" => State::Carried,
+                        "calm" => State::Sit,
+                        _ => State::Shake,
                     }
                 );
             }
@@ -156,7 +158,8 @@ fn a_full_coat_leaves_the_cat_and_reaches_the_bed() {
                 peak = peak.max(powder.count);
                 for p in &powder.items[..powder.count as usize] {
                     let [x, y, _, soft] = p.pos_size;
-                    let offset = ((y * 2.) as usize * width + (x * 2.) as usize) * 4;
+                    let offset = [y, x].map(|v| (v * SCALE as f32) as usize);
+                    let offset = (offset[0] * width + offset[1]) * 4;
                     if soft < 0.7 && pixels[offset..offset + 3].iter().all(|&v| v > 135) {
                         visible += 1;
                     }

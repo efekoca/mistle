@@ -195,8 +195,7 @@ impl Cat {
         let (after, anchor) = self.coat();
         let dt = f64::from(snow.params.dt);
         let d = &self.drawing;
-        if !snow.reduce_motion
-            && !self.hidden
+        if !self.hidden
             && dt > 0.
             && after < before
             && let Some((_, pixels)) = d.preview_frame()
@@ -241,8 +240,7 @@ impl Cat {
         // Request the existing paw readback in time for the first reversal.
         let airborne = snow.shatter.follow_coat(&self.bed, layer);
         self.needs_bed |= airborne
-            || !snow.reduce_motion
-                && after > 0.
+            || after > 0.
                 && (clearing(self.state, self.stage)
                     || matches!(
                         self.state,

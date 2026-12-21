@@ -15,6 +15,9 @@ use behavior::Mood;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
 pub use timing::*;
 
+/// How long the cat takes to sit up after it lets go of a ball.
+pub const RISE_MS: Ms = 1_280;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Facing {
     Left,
@@ -262,6 +265,8 @@ pub struct CatSchedule {
     walk_until: Ms,
     pet_until: Ms,
     gathering: bool,
+    /// Until then the cat is still sitting up from a hug it let go of.
+    rising_until: Ms,
     stopping: bool,
     visiting: bool,
     watch: bool,
@@ -315,6 +320,7 @@ impl CatSchedule {
             walk_until: 0,
             pet_until: 0,
             gathering: false,
+            rising_until: 0,
             stopping: false,
             visiting: false,
             watch: false,
@@ -695,10 +701,19 @@ impl CatSchedule {
         }
         self.struck &= matches!(state, Startled | Sit | Turn);
         self.gathering = matches!(state, Petted | Carried)
-            && matches!(
-                self.state,
-                SitToStand | Stand | StandToSit | Stretch | Start | Walk | Stop | Turn | SitFront
-            );
+            && (self.now < self.rising_until
+                || matches!(
+                    self.state,
+                    SitToStand
+                        | Stand
+                        | StandToSit
+                        | Stretch
+                        | Start
+                        | Walk
+                        | Stop
+                        | Turn
+                        | SitFront
+                ));
         self.state = state;
         self.mood.enter(state, self.now);
         self.stage = Stage::Clip;
@@ -1019,9 +1034,11 @@ impl CatSchedule {
                 self.clear_snow();
                 self.clock.elapsed = phase * self.clock.duration as f64;
             }
-            Stage::Clip if self.reduced && matches!(self.state, Pounce | Hug) => {
+            // Lying around the ball, there is no way into a seated swat.
+            Stage::Clip if self.reduced && self.state == Hug => self.cancel_play(),
+            Stage::Clip if self.reduced && self.state == Pounce => {
                 let phase = self.clock.elapsed / self.clock.duration as f64;
-                let contacted = self.state == Hug || self.marker > 0;
+                let contacted = self.marker > 0;
                 self.enter(Sit);
                 self.enter(Bat);
                 self.clock.elapsed = phase * self.clock.duration as f64;

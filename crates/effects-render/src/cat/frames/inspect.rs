@@ -113,7 +113,7 @@ fn islands(m: &[bool], body: &[u8]) -> (usize, f32, u8) {
 }
 
 #[test]
-#[ignore = "decodes all 4 coats x 93 tracks (25448 frames) for artistic & polish invariants"]
+#[ignore = "decodes all 4 coats x 93 tracks (25488 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = captures();
     let mut sets =

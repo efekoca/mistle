@@ -721,13 +721,13 @@ fn same_seed_and_clock_are_independent_of_poll_frequency() {
 }
 
 #[test]
-fn reduced_motion_routes_an_active_hug_to_a_gentle_follow_through() {
+fn reduced_motion_lets_go_of_an_active_hug_without_a_swat() {
     let mut c = play(IDLE, 8.);
     c.update(1610, IDLE, &[]);
     c.update(1700, IDLE, &[Event::Caught(7)]);
     c.update(2540, IDLE, &[]);
     let f = c.update(3520, REDUCED, &[]);
-    assert_eq!((f.state, f.local_ms), (Bat, 295.2));
+    assert_eq!((f.state, f.stage, f.local_ms), (Sit, Stage::Hold, 0.));
     assert_eq!(
         f.events,
         [OneShot {
@@ -736,7 +736,28 @@ fn reduced_motion_routes_an_active_hug_to_a_gentle_follow_through() {
             ball: Some(7)
         }]
     );
-    assert!(c.update(4200, REDUCED, &[]).events.is_empty());
+    let f = c.update(4200, REDUCED, &[]);
+    assert_eq!(f.state, Sit);
+    assert!(f.events.is_empty());
+}
+
+#[test]
+fn a_stroke_waits_for_the_cat_to_sit_up_from_an_interrupted_hug() {
+    let stroke = |pressed, petted| {
+        let mut c = play(IDLE, 8.);
+        c.update(1610, IDLE, &[]);
+        c.update(1700, IDLE, &[Event::Caught(7)]);
+        c.update(2540, IDLE, &[]);
+        c.update(pressed, IDLE, &[Event::Pressed]);
+        c.update(petted, IDLE, &[Event::Petted]);
+        let clip = c.timing.clip(Petted).duration[0];
+        c.clock.duration - clip
+    };
+    let gather = CatTiming::default().gather[0];
+    assert_eq!(stroke(3520, 3650), gather);
+    assert_eq!(stroke(3520, 3520 + RISE_MS), 0);
+    // The clip has already brought it back up.
+    assert_eq!(stroke(11_500, 11_600), 0);
 }
 
 #[test]

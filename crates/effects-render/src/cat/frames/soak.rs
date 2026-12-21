@@ -127,7 +127,7 @@ fn check_pixels(set: &mut FrameSet) {
                 c.centers.into_iter().all(visible),
                 "invisible hit region {pose:?}"
             );
-            // Airborne paws and the roll onto the back need no planted sole.
+            // Airborne paws and those around the ball need no planted sole.
             if !fall::airborne(track)
                 && !matches!(
                     track,
@@ -966,9 +966,29 @@ fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
         ),
     ];
 
+    let calm: &[Step] = &[(0, None, Some(true))];
+    let click: &[Step] = &[
+        (0, Some(Event::Pressed), None),
+        (133, Some(Event::Petted), None),
+        (533, Some(Event::Petted), None),
+    ];
+    let pickup: &[Step] = &[
+        (0, Some(Event::Pressed), None),
+        (100, Some(Event::PickedUp), None),
+    ];
+    let hugs = [4, 12, 25, 32, 40, 50, 60, 67, 75, 90].map(|pct| {
+        [
+            ("hug_reduced_in_place", calm),
+            ("hug_click", click),
+            ("hug_pickup", pickup),
+        ]
+        .map(|(name, script)| -> Case<'_> { (name, Hug, None, pct, script) })
+    });
+    let cases: Vec<Case<'_>> = [cases, hugs.as_flattened()].concat();
+
     for &hz in &[15u64, 30, 60] {
         let (paw_lim, ctr_lim, px_lim) = jump_limits(hz);
-        for &(name, st, bt, pct, script) in cases {
+        for &(name, st, bt, pct, script) in &cases {
             let mut input = IDLE;
             set.motion = Motion::default();
             let (mut cat, at) = source(&mut set.motion, input, st, bt, pct);
