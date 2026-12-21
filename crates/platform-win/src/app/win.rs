@@ -807,6 +807,9 @@ impl App {
     }
 
     fn apply_pause_decision(&mut self, decision: PauseDecision, send_to_render: bool) {
+        if decision.state != self.panel_state && decision.stops_snowfall() {
+            self.render.send(RenderCommand::SnowfallStopped);
+        }
         self.panel_state = decision.state;
         self.pause_events.update(
             &decision.active,

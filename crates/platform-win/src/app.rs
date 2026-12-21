@@ -355,6 +355,17 @@ struct PauseDecision {
 }
 
 impl PauseDecision {
+    fn stops_snowfall(&self) -> bool {
+        matches!(
+            self.state,
+            PanelState::Paused
+                | PanelState::Break
+                | PanelState::Game
+                | PanelState::Thermal
+                | PanelState::Off
+        )
+    }
+
     fn paused(count: usize, state: PanelState, poll_fullscreen: bool) -> Self {
         Self {
             active: vec![false; count],
@@ -2659,6 +2670,7 @@ mod tests {
                 monitor_keys: &[],
                 screens_off: &[],
             });
+            assert!(decision.stops_snowfall());
             assert_eq!(
                 decision,
                 PauseDecision {
@@ -2722,6 +2734,7 @@ mod tests {
                 monitor_keys: &[],
                 screens_off: &[],
             });
+            assert!(!decision.stops_snowfall());
             assert_eq!(
                 decision,
                 PauseDecision {
@@ -2765,6 +2778,7 @@ mod tests {
             monitor_keys: &[],
             screens_off: &[],
         });
+        assert!(!single_covered.stops_snowfall());
         assert_eq!(
             single_covered,
             PauseDecision {

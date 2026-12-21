@@ -151,6 +151,7 @@ pub(super) enum RenderEvent {
 pub(super) enum RenderCommand {
     UpdateConfig(SnowConfig),
     SetActive(Vec<bool>),
+    SnowfallStopped,
     SetEnabled(Vec<bool>),
     UpdateTaskbars(Vec<super::TaskbarLayout>),
     ReplaceMonitors(LayoutSlot),
@@ -820,6 +821,16 @@ impl RenderState {
                     }
                     self.config = next;
                 }
+                RenderCommand::SnowfallStopped => {
+                    if let Some(kept) = &mut self.kept_cat {
+                        kept.resident.cat.notify_snowfall_stopped();
+                    }
+                    for mon in &mut self.monitors {
+                        if let Some(scene) = &mut mon.scene {
+                            scene.notify_cat_snowfall_stopped();
+                        }
+                    }
+                }
                 RenderCommand::SetActive(active) => {
                     self.apply_active(&active);
                 }
@@ -1218,7 +1229,6 @@ impl RenderState {
                 mon.snow.hide_pointer();
                 mon.last_commit_ns = None;
                 if let Some(scene) = mon.scene.as_mut() {
-                    scene.notify_cat_snowfall_stopped();
                     scene.poll_gpu_time();
                 }
             }
