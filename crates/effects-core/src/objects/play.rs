@@ -1,6 +1,10 @@
 //! The cat observes flights and can take temporary possession of one loose ball.
+use super::roll::roll_for;
 use super::*;
 use crate::cat::{self, Event};
+
+const REBOUND: f64 = 0.15;
+const REBOUND_MAX: f64 = 90.;
 
 #[derive(Clone, Copy)]
 pub(super) struct Grasp {
@@ -23,6 +27,15 @@ impl View<'_> {
     }
 }
 
+/// Snow knocked off a ball that hit the cat, thrown back along `normal`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Splat {
+    pub at: [f64; 2],
+    pub normal: [f64; 2],
+    pub speed: f64,
+    pub radius: f64,
+}
+
 pub struct CatBody<'a> {
     pub spine: [[f64; 2]; 2],
     /// Captures have a head socket and can rebound a fast incoming ball.
@@ -30,6 +43,7 @@ pub struct CatBody<'a> {
     pub rebound_speed: Option<f64>,
     pub view: View<'a>,
     pub hit: Option<Event>,
+    pub splat: Option<Splat>,
 }
 
 impl CatBody<'_> {
@@ -70,11 +84,9 @@ impl CatBody<'_> {
         let [vx, vy] = flight.vel;
         let position = |t: f64| {
             if flight.rolling {
-                let speed = vx.abs();
-                let s = t.min(speed / ROLL_DECEL);
-                let dist = vx.signum() * (speed * s - 0.5 * ROLL_DECEL * s * s);
+                let (distance, _) = roll_for(vx.abs(), t);
                 [
-                    (b.x + dist).clamp(b.r, (width - b.r).max(b.r)),
+                    (b.x + vx.signum() * distance).clamp(b.r, (width - b.r).max(b.r)),
                     b.center_y(),
                 ]
             } else {
@@ -118,8 +130,7 @@ impl CatBody<'_> {
                 let at = dt * ((i - 1) as f64 + t) / steps as f64;
                 let p = position(at);
                 let (horizontal, vertical) = if flight.rolling {
-                    let speed = (vx.abs() - ROLL_DECEL * at).max(0.);
-                    (vx.signum() * speed, 0.)
+                    (vx.signum() * roll_for(vx.abs(), at).1, 0.)
                 } else {
                     (
                         if p[0] == b.x + at * vx { vx } else { 0. },
@@ -132,15 +143,20 @@ impl CatBody<'_> {
                 }
                 if !matches!(self.hit, Some(Event::BallContact{speed: previous,..}) if previous >= speed)
                 {
-                    self.hit = Some(Event::BallContact { id, speed });
+                    let [head, hips] = self.spine.map(|s| s[0]);
+                    self.hit = Some(Event::BallContact {
+                        id,
+                        speed,
+                        rear: (p[0] - self.spine[k][0]) * (head - hips) < 0.,
+                    });
                 }
                 if self
                     .rebound_speed
                     .is_some_and(|threshold| speed >= threshold)
                 {
                     // Use the normal at first contact, before even a low-rate
-                    // frame can carry the ball past the face. Soft snow loses
-                    // most of its energy and falls on the incoming side.
+                    // frame can carry the ball past the face. Soft snow crumbles
+                    // on the fur instead of bouncing, and drops at the cat's feet.
                     let [rx, ry] = self.reach(b, k == 0);
                     let nx = (p[0] - self.spine[k][0]) / rx.powi(2);
                     let ny = (p[1] - self.spine[k][1]) / ry.powi(2);
@@ -148,11 +164,18 @@ impl CatBody<'_> {
                     let closing = -(horizontal * nx + vertical * ny);
                     if closing > 0. {
                         let length = nx.hypot(ny);
-                        let rebound = (0.2 * closing / length).min(165.);
+                        let normal = [nx / length, ny / length];
+                        let rebound = (REBOUND * closing / length).min(REBOUND_MAX);
                         object.balls[0].x = p[0];
                         object.balls[0].y = b.y + (p[1] - b.center_y());
-                        next.rolling = false;
-                        next.vel = [nx / length * rebound, ny / length * rebound - 32.];
+                        next.rolling = flight.rolling && ny == 0.;
+                        next.vel = normal.map(|n| n * rebound);
+                        self.splat = Some(Splat {
+                            at: [p[0] - normal[0] * b.r, p[1] - normal[1] * b.r],
+                            normal,
+                            speed,
+                            radius: b.r,
+                        });
                         return true;
                     }
                 }
@@ -165,6 +188,11 @@ impl CatBody<'_> {
 }
 
 impl Desk {
+    /// Impacts on the cat since the last call.
+    pub fn take_splats(&mut self) -> Vec<Splat> {
+        std::mem::take(&mut self.splats)
+    }
+
     pub fn has_flights(&self) -> bool {
         self.objects.iter().any(|o| o.flight.is_some())
     }
@@ -227,10 +255,9 @@ impl Desk {
         let Some(flight) = o.flight.filter(|f| f.rolling) else {
             return Some(b.x);
         };
-        let speed = flight.vel[0].abs();
-        let t = dt.max(0.).min(speed / ROLL_DECEL);
-        let dx = flight.vel[0].signum() * (speed * t - 0.5 * ROLL_DECEL * t * t);
-        Some((b.x + dx).clamp(b.r, (self.width - b.r).max(b.r)))
+        let vx = flight.vel[0];
+        let (distance, _) = roll_for(vx.abs(), dt.max(0.));
+        Some((b.x + vx.signum() * distance).clamp(b.r, (self.width - b.r).max(b.r)))
     }
 
     fn touched(&self, id: u64, point: [f64; 2], view: View<'_>) -> Option<usize> {

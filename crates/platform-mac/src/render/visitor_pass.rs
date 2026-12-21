@@ -94,7 +94,9 @@ impl Stage {
         piles: &[(Buffer, usize, usize)],
         windows: &[effects_core::Window],
     ) {
-        let params = self.snow.step(windows, &[]);
+        self.snow.step(windows, &[]);
+        self.scene.set_shatter(self.snow.shatter_frame());
+        let params = self.snow.params();
         assert!(self.target.present(|texture| self.scene.render(
             &self.queue,
             texture,

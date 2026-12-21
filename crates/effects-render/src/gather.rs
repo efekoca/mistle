@@ -1,7 +1,7 @@
 //! The pointer and a roller take turns using the same cumulative scoop counter.
 use super::*;
 use effects_core::ObjectLayer;
-use effects_core::objects::{Desk, HitArea, HitKind, NEW_RADIUS, SNOWBALL_AREA, shelf};
+use effects_core::objects::{Desk, HitArea, HitKind, NEW_RADIUS, SNOWBALL_AREA, TOUCH, shelf};
 
 const MIN_SPEED: f64 = 15.;
 const MAX_SPEED: f64 = 900.;
@@ -10,6 +10,10 @@ const MIN_TRAVEL: f64 = 60.;
 const HOLD: f64 = 1.0;
 const OUT_OF_BAND: f64 = 0.25;
 const BACKTRACK: f64 = 10.;
+/// Seconds an abandoned clump takes to fall apart.
+const CRUMBLE: f64 = 0.3;
+/// Fastest a finished ball rolls on from the pointer that pushed it.
+const PUSH_MAX: f64 = 240.;
 const FLOOR_BAND: f32 = 36.;
 const DOCK_BAND: f32 = 18.;
 
@@ -38,6 +42,7 @@ fn in_band(p: &Params, dock: Option<Rect>, slot: usize, pt: [f64; 2], stable_doc
 #[derive(Default)]
 pub(super) struct Gather {
     stroke: Option<Stroke>,
+    crumble: Option<Crumble>,
     pub waiting: bool,
     pub quiet: bool,
 }
@@ -58,11 +63,67 @@ struct Stroke {
     finished: bool,
 }
 
+/// A clump let go too early. Its snow goes back to the pile over a few frames.
+struct Crumble {
+    slot: usize,
+    units: u32,
+    returned: u32,
+    ball: Ball,
+    ride: f64,
+    age: f64,
+}
+
+impl Crumble {
+    fn gone(&self) -> f64 {
+        smooth(self.age / CRUMBLE)
+    }
+
+    /// The part still packed; the mound swallows it from below.
+    fn preview(&self) -> Preview {
+        let gone = self.gone();
+        let mut ball = self.ball;
+        ball.r *= (1. - gone).sqrt();
+        ball.y += self.ball.r - ball.r;
+        Preview {
+            ball,
+            ride: self.ride * (1. - gone),
+            cover: self.ride + (1. - self.ride) * gone.sqrt(),
+            slot: self.slot,
+        }
+    }
+}
+
+/// The ball in the making, as drawn.
+struct Preview {
+    ball: Ball,
+    ride: f64,
+    cover: f64,
+    slot: usize,
+}
+
+fn smooth(t: f64) -> f64 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 impl Gather {
     pub fn cancel(&mut self) {
         if let Some(s) = &mut self.stroke {
             s.cancelled = true;
         }
+    }
+
+    fn preview(&self) -> Option<Preview> {
+        if let Some(c) = &self.crumble {
+            return Some(c.preview());
+        }
+        let s = self.stroke.as_ref().filter(|s| !s.cancelled)?;
+        Some(Preview {
+            ball: s.ball?,
+            ride: s.ride(),
+            cover: s.ride(),
+            slot: s.slot,
+        })
     }
 }
 
@@ -72,9 +133,23 @@ impl Stroke {
             .min((self.end[1] - self.start[1]).abs() / MIN_TRAVEL)
     }
 
-    fn x(&self) -> f64 {
-        self.end[1] + self.direction * (NEW_RADIUS + f64::from(REACH))
+    fn tip(&self) -> [f64; 2] {
+        [self.end[1], self.base]
     }
+
+    /// Where the finished ball would stand.
+    fn x(&self) -> f64 {
+        ahead(self.end[1], self.direction)
+    }
+
+    /// How much the gathered snow still rides on the pile: none once it is packed into a ball.
+    fn ride(&self) -> f64 {
+        1. - self.ball.map_or(0., |b| smooth((b.r / NEW_RADIUS).powi(2)))
+    }
+}
+
+fn ahead(tip: f64, direction: f64) -> f64 {
+    tip + direction * (NEW_RADIUS - TOUCH)
 }
 
 /// Returns true when `[x, y]` lies inside a fully faded window-drag region.
@@ -148,7 +223,7 @@ impl Snow {
             desk.set_shatter_windows(Some(windows));
         }
         let (changed, paws) = match play {
-            Some(play) => play.step(self, desk, windows, visible, now),
+            Some(play) => play.step(self, desk, windows, layer, now),
             None => (
                 desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
                 cat::PawPrints::default(),
@@ -165,6 +240,9 @@ impl Snow {
         }
         for event in desk.take_shatters() {
             self.shatter.enqueue(event, self.snowman_style, layer);
+        }
+        for splat in desk.take_splats() {
+            self.shatter.splat(splat, layer, self.reduce_motion);
         }
         self.pending_paws = paws;
         self.set_desktop(desk, layer);
@@ -185,14 +263,23 @@ impl Snow {
         } else {
             (desk.take_scoop(), desk.take_dock_scoop())
         };
-        let preview = self
-            .gather
-            .stroke
-            .as_ref()
-            .filter(|s| !s.cancelled)
-            .and_then(|s| s.ball);
-        self.set_objects(desk.balls().chain(preview), floor);
+        let preview = self.gather.preview();
+        self.set_objects(desk.balls().chain(preview.as_ref().map(|p| p.ball)), floor);
         self.set_dock_scoop(dock);
+        if let Some(p) = preview {
+            let index = desk.count() as f32;
+            self.params.clump = [index, p.ride as f32, p.slot as f32, p.cover as f32];
+        }
+        for (out, g) in self.params.grooves.iter_mut().zip(desk.take_grooves()) {
+            // Only a window over the desktop layer can hide the ball.
+            let radius = if layer == ObjectLayer::Behind {
+                g.radius as f32
+            } else {
+                0.
+            };
+            let slot = if g.on_dock { DOCK } else { 0 };
+            *out = [g.path[0] as f32, g.path[1] as f32, radius, slot as f32];
+        }
         let grasp = desk.grasp_index().map_or(0, |i| 1 << i);
         self.set_foreground(balls & !grasp, tree);
         if layer == ObjectLayer::Behind {
@@ -211,6 +298,10 @@ impl Snow {
         let pending = state.stroke.as_ref().is_some_and(|s| s.pending);
         if !pending && let Some(units) = scooped {
             desk.gain(scooped_area(units));
+        }
+        if state.crumble.is_some() {
+            self.crumble();
+            return;
         }
         let path = self.pointer_last.zip(self.pointer);
         if state.stroke.is_none() && path.is_none_or(|((_, a), (_, b))| a == b) {
@@ -260,7 +351,7 @@ impl Snow {
                     s.units += cut;
                     let area = f64::from(s.units) * f64::from(p.surface[s.slot].col_w) / FIXED;
                     if s.units > 0 {
-                        s.ball = Some(desk.clump(s.x(), s.base, area, s.ball.map(Ball::seed)));
+                        s.ball = Some(desk.clump(s.tip(), s.direction, area, s.ball));
                     }
                     landed = true;
                 } else if !s.contacted {
@@ -276,7 +367,10 @@ impl Snow {
             if landed && !s.cancelled && !s.finished && s.progress() >= 1. {
                 let area = f64::from(s.units) * f64::from(p.surface[s.slot].col_w) / FIXED;
                 if area >= SNOWBALL_AREA {
-                    if desk.finish_clump(s.ball.unwrap()) {
+                    let push = path.map_or(0., |((t, a), (seen, b))| {
+                        ((b[0] - a[0]) * s.direction / (seen - t)).clamp(0., PUSH_MAX)
+                    });
+                    if desk.finish_clump(s.ball.unwrap(), push * s.direction) {
                         s.ball = None;
                         s.units = 0;
                         s.finished = true;
@@ -319,7 +413,7 @@ impl Snow {
                     .iter()
                     .any(|w| w.frame.contains([x, base - NEW_RADIUS]))
         };
-        let (slot, direction, x) = if let Some(s) = &mut state.stroke {
+        let (slot, direction) = if let Some(s) = &mut state.stroke {
             let back = (s.end[1] - b[0]) * s.direction;
             if s.finished {
                 if !allowed
@@ -353,8 +447,7 @@ impl Snow {
                 state.quiet = true;
                 return;
             }
-            let x = b[0] + s.direction * (NEW_RADIUS + f64::from(REACH));
-            if !clump_clear(s.slot, x) {
+            if !clump_clear(s.slot, ahead(b[0], s.direction)) {
                 self.return_clump();
                 return;
             }
@@ -362,7 +455,7 @@ impl Snow {
                 state.waiting = true;
                 return;
             }
-            (s.slot, s.direction, x)
+            (s.slot, s.direction)
         } else {
             if !allowed
                 || span > PAUSE
@@ -372,7 +465,7 @@ impl Snow {
                 return;
             }
             let direction = dx.signum();
-            let x = b[0] + direction * (NEW_RADIUS + f64::from(REACH));
+            let x = ahead(b[0], direction);
             let Some(slot) = [DOCK, 0].into_iter().find(|&slot| {
                 in_band(p, self.dock, slot, a, stable_dock)
                     && in_band(p, self.dock, slot, b, stable_dock)
@@ -383,7 +476,7 @@ impl Snow {
             if scooped.is_none() {
                 return;
             }
-            (slot, direction, x)
+            (slot, direction)
         };
         let surf = p.surface[slot];
         let stroke = state.stroke.get_or_insert(Stroke {
@@ -408,7 +501,7 @@ impl Snow {
         };
         stroke.end = [seen, b[0]];
         if let Some(ball) = &mut stroke.ball {
-            ball.x = x;
+            ball.push(b[0], direction);
         }
         stroke.pending = true;
         let column =
@@ -428,25 +521,49 @@ impl Snow {
             return;
         };
         let Some(ball) = s.ball else { return };
+        self.gather.crumble = Some(Crumble {
+            slot: s.slot,
+            units: s.units,
+            returned: 0,
+            ball,
+            ride: s.ride(),
+            age: 0.,
+        });
+        self.crumble();
+    }
+
+    fn crumble(&mut self) {
+        let Some(c) = &mut self.gather.crumble else {
+            return;
+        };
         let p = &mut self.params;
-        let slot = if s.slot == DOCK
+        c.age += f64::from(p.dt);
+        let returned = (f64::from(c.units) * c.gone()).round() as u32;
+        let units = returned - c.returned;
+        c.returned = returned;
+        let slot = if c.slot == DOCK
             && shelf(self.dock, f64::from(p.screen[1]))
-                .is_some_and(|d| (d.x..d.x + d.width).contains(&ball.x))
+                .is_some_and(|d| (d.x..d.x + d.width).contains(&c.ball.x))
         {
             DOCK
         } else {
             0
         };
         self.gather.quiet = true;
-        p.gather_slot = slot as u32;
-        p.return_x = ball.x as f32;
-        p.return_radius = (2.8 * ball.r) as f32;
-        p.return_units = if slot == s.slot {
-            s.units
-        } else {
-            ((s.units as f32 * p.surface[s.slot].col_w / p.surface[slot].col_w).round() as u32)
-                .max(1)
-        };
+        if units > 0 {
+            p.gather_slot = slot as u32;
+            p.return_x = c.ball.x as f32;
+            p.return_radius = (2.8 * c.ball.r) as f32;
+            p.return_units = if slot == c.slot {
+                units
+            } else {
+                let scale = p.surface[c.slot].col_w / p.surface[slot].col_w;
+                ((units as f32 * scale).round() as u32).max(1)
+            };
+        }
+        if c.age >= CRUMBLE {
+            self.gather.crumble = None;
+        }
     }
 }
 
@@ -473,6 +590,25 @@ mod tests {
         snow.set_pointer(t, [x, y]);
         snow.step_objects(desk, ObjectLayer::Behind, &[], t, delta);
         *snow.step(&[], &[])
+    }
+
+    /// Everything the crumbling clump gives back, starting with the frame in `first`.
+    fn crumbled(snow: &mut Snow, desk: &mut Desk, first: &Params) -> u32 {
+        let mut total = first.return_units;
+        for i in 0..12 {
+            snow.step_objects(
+                desk,
+                ObjectLayer::Behind,
+                &[],
+                100. + f64::from(i) / 30.,
+                None,
+            );
+            let p = snow.step(&[], &[]);
+            assert!(p.return_units == 0 || p.return_x == first.return_x);
+            total += p.return_units;
+        }
+        assert_eq!(snow.params().ball_count as usize, desk.count());
+        total
     }
 
     #[test]
@@ -515,6 +651,28 @@ mod tests {
     }
 
     #[test]
+    fn a_free_ball_presses_each_stretch_of_snow_it_rolls_over_once() {
+        let (mut snow, mut desk) = setup();
+        let ball = desk.clump([200., 500.], 1., SNOWBALL_AREA, None);
+        assert!(desk.finish_clump(ball, 200.));
+        let mut reached = 200. - 4.;
+        for i in 0..30 {
+            let now = 1. + f64::from(i) / 30.;
+            snow.step_objects(&mut desk, ObjectLayer::Behind, &[], now, Some(0));
+            let [from, to, radius, slot] = snow.params().grooves[0];
+            if from < to {
+                assert!((from - reached).abs() < 1e-3, "{from} after {reached}");
+                assert_eq!([radius, slot], [ball.r as f32, 0.]);
+                reached = to;
+            }
+            assert_eq!(snow.params().grooves[1], [0.; 4]);
+        }
+        assert!(!desk.has_flights());
+        assert_eq!(reached, desk.balls().next().unwrap().x as f32);
+        assert!(reached > 215.);
+    }
+
+    #[test]
     fn slow_jitter_flicks_vertical_and_stale_paths_cannot_start() {
         for (t, x, y) in [
             (0.1, 101., 499.),
@@ -535,9 +693,11 @@ mod tests {
             let (mut snow, mut desk) = setup();
             sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
             let p = sample(&mut snow, &mut desk, t, x, y, Some(1025));
-            assert_eq!(p.return_units, 1024);
-            assert_eq!(p.return_x, 132.);
-            assert_eq!(p.ball_count, 0);
+            assert!((1..200).contains(&p.return_units), "it must not pop");
+            assert_eq!(p.ball_count, 1);
+            assert_eq!(crumbled(&mut snow, &mut desk, &p), 1024);
+            // The snow falls back where the clump was, touching the pointer.
+            assert!((p.return_x - 120.).abs() < 7.01, "{}", p.return_x);
             assert!(desk.saved().is_empty());
         }
 
@@ -566,8 +726,7 @@ mod tests {
         let p = sample(&mut snow, &mut desk, 0.3, 130., 450., Some(0));
         assert_eq!((p.return_units, p.ball_count), (0, 1));
         let p = sample(&mut snow, &mut desk, 0.4, 135., 450., Some(0));
-        assert_eq!(p.return_units, 1024);
-        assert_eq!(p.ball_count, 0);
+        assert_eq!(crumbled(&mut snow, &mut desk, &p), 1024);
         assert!(desk.saved().is_empty());
     }
 
@@ -717,7 +876,7 @@ mod tests {
         }
         // Final timeout returns any remaining clump.
         let p = sample(&mut snow, &mut desk, 2.5, x, 499., Some(delta));
-        returned += p.return_units;
+        returned += crumbled(&mut snow, &mut desk, &p);
         assert_eq!(desk.count(), 0);
         assert_eq!(cut, returned);
 
@@ -790,9 +949,10 @@ mod tests {
             returned += p.return_units;
             if i <= 12 {
                 assert_eq!(p.return_units, 0, "collapsed early at t={t}");
-                assert_eq!(p.ball_count, 1);
-            } else {
-                assert_eq!(p.ball_count, 0);
+            }
+            assert_eq!(p.ball_count, 1);
+            if i == 14 {
+                returned += crumbled(&mut snow, &mut desk, &p) - p.return_units;
             }
         }
         assert_eq!(desk.count(), 0);
@@ -817,8 +977,8 @@ mod tests {
         let p = sample(&mut snow, &mut desk, 0.13, 330., 492., None);
         assert_eq!(p.scoop, [0.; 2]);
         let p = sample(&mut snow, &mut desk, 0.16, 330., 492., Some(1001));
-        assert_eq!(p.return_units, 1000);
         assert!(p.scoop[0] < p.scoop[1]);
+        assert_eq!(crumbled(&mut snow, &mut desk, &p), 1000);
         assert_eq!(desk.balls().next().unwrap().r, NEW_RADIUS);
     }
 
@@ -851,7 +1011,7 @@ mod tests {
             }
         }
         let p = sample(&mut snow, &mut desk, 2.5, x, 499., Some(delta));
-        returned += p.return_units;
+        returned += crumbled(&mut snow, &mut desk, &p);
         assert_eq!(desk.count(), 0);
         assert_eq!(cut, returned);
 
@@ -884,7 +1044,7 @@ mod tests {
         let p = sample(&mut snow, &mut desk, 1.6, 130., 495., None);
         assert_eq!(p.return_units, 0);
         let p = sample(&mut snow, &mut desk, 1.65, 130., 495., Some(delta));
-        returned += p.return_units;
+        returned += crumbled(&mut snow, &mut desk, &p);
         assert_eq!(desk.count(), 0);
         assert_eq!(cut, returned);
 
@@ -897,7 +1057,7 @@ mod tests {
         let p = sample(&mut snow, &mut desk, 0.5, 140., 499., Some(1));
         assert_eq!((p.return_units, p.ball_count), (0, 1));
         let p = sample(&mut snow, &mut desk, 1.3, 140., 499., Some(0));
-        assert_eq!(p.return_units, full);
+        assert_eq!(crumbled(&mut snow, &mut desk, &p), full);
         assert_eq!(desk.count(), 0);
 
         // Hiding the pointer (pause) mid-stroke waits for an in-flight read and returns it all.
@@ -907,7 +1067,8 @@ mod tests {
         snow.step_objects(&mut desk, ObjectLayer::Behind, &[], 0.12, None);
         assert_eq!(snow.step(&[], &[]).return_units, 0);
         snow.step_objects(&mut desk, ObjectLayer::Behind, &[], 0.15, Some(2001));
-        assert_eq!(snow.step(&[], &[]).return_units, 2000);
+        let p = *snow.step(&[], &[]);
+        assert_eq!(crumbled(&mut snow, &mut desk, &p), 2000);
 
         // Reaching the 24-ball cap mid-stroke or during a hold returns the clump.
         let (mut snow, mut desk) = setup();
@@ -917,7 +1078,7 @@ mod tests {
         sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
         assert!(desk.add(300.));
         let p = sample(&mut snow, &mut desk, 0.2, 140., 499., Some(1501));
-        assert_eq!(p.return_units, 1500);
+        assert_eq!(crumbled(&mut snow, &mut desk, &p), 1500);
         assert_eq!(desk.count(), BALLS);
 
         let (mut snow, mut desk) = setup();
@@ -928,7 +1089,7 @@ mod tests {
         sample(&mut snow, &mut desk, 0.2, 120., 499., Some(1501));
         assert!(desk.add(300.));
         let p = sample(&mut snow, &mut desk, 0.3, 120., 499., Some(0));
-        assert_eq!(p.return_units, 1500);
+        assert_eq!(crumbled(&mut snow, &mut desk, &p), 1500);
         assert_eq!(desk.count(), BALLS);
 
         // Reduce Motion keeps normal non-stroke flicks while gathering stays particle-free.

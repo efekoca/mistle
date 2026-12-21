@@ -149,7 +149,7 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
                 g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
             }
             let anchor_x = f64::from(g.cat.drawing.uniforms.anchor[0]);
-            roll_on_floor(&mut g, 65., -235.);
+            roll_on_floor(&mut g, 55., -235.);
             let mut saw_crouch = false;
             let mut saw_bat = false;
             let mut saw_bat_track = false;
@@ -241,7 +241,7 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
             return;
         };
         g.snow.set_reduce_motion(true);
-        roll_on_floor(&mut g, 65., -235.);
+        roll_on_floor(&mut g, 55., -235.);
         let mut saw_crouch = false;
         let mut saw_bat = false;
         let mut saw_pounce = false;
@@ -387,5 +387,58 @@ fn walking_cat_startles_at_fast_ball_and_stops_to_play_with_slow_ball() {
             saw_startled && saw_flinch && rebounded,
             "walk+startle {fps}: startled={saw_startled} flinch={saw_flinch} rebounded={rebounded}"
         );
+    }
+}
+
+#[test]
+fn a_thrown_ball_is_always_touched_wherever_it_stops() {
+    for (d, sign) in (18..160).step_by(7).flat_map(|d| [(d, 1.), (d, -1.)]) {
+        let Some(mut g) = real_game(30, CatTiming::default()) else {
+            return;
+        };
+        // Keep room for the walk on the left as well.
+        let anchor = f64::from(g.cat.drawing.uniforms.anchor[0]);
+        if sign < 0. && f64::from(d) + 60. > anchor - NEW_RADIUS {
+            continue;
+        }
+        roll_on_floor(&mut g, sign * (f64::from(d) + 16.), sign * -140.);
+        let mut touched = false;
+        for _ in 0..25 * 30 {
+            let rest = !g.desk.has_flights();
+            step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]);
+            touched |= g.desk.grasp_id().is_some() || rest && g.desk.has_flights();
+        }
+        assert!(touched, "the cat missed a ball {d} pt away on side {sign}");
+        assert_eq!(g.cat.state, State::Sit, "{d}");
+    }
+}
+
+#[test]
+fn a_ball_on_the_dock_is_out_of_reach_of_the_cat_on_the_floor() {
+    let dock = Some(Rect::new(300., 260., 200., 64.));
+    for resting in [false, true] {
+        let Some(mut g) = real_game(30, CatTiming::default()) else {
+            return;
+        };
+        g.snow.set_dock(dock);
+        let anchor = f64::from(g.cat.drawing.uniforms.anchor[0]);
+        let x = 330.;
+        assert!(x - anchor < 160. + 40.);
+        assert!(g.desk.add(x));
+        assert!(g.desk.grab([x, 324. - NEW_RADIUS], 0.));
+        let [vx, y] = if resting { [0., 240.] } else { [30., 200.] };
+        g.desk.drag([x - vx * 0.07, y], 0.10);
+        g.desk.drag([x, y], 0.17);
+        g.desk.release(0.17);
+        for _ in 0..20 * 30 {
+            let state = step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]);
+            assert!(
+                !matches!(state, State::Bat | State::Pounce | State::Walk),
+                "{state:?}"
+            );
+        }
+        let b = g.desk.balls().next().unwrap();
+        assert!((b.y + b.r - 260.).abs() < 1., "{b:?}");
+        assert_eq!(g.cat.state, State::Sit);
     }
 }

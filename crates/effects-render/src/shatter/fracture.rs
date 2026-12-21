@@ -24,17 +24,6 @@ struct Chunk {
     fraction: f64,
 }
 
-struct Grain {
-    x: f64,
-    y: f64,
-    vx: f64,
-    vy: f64,
-    radius: f64,
-    age: f64,
-    life: f64,
-    mist: bool,
-}
-
 pub(super) struct Burst {
     pub(super) id: u64,
     surface: ShatterSurface,
@@ -180,15 +169,7 @@ impl Burst {
                     }
                 }
                 self.chunks.retain(|c| c.fraction < 1.);
-                self.powder.retain_mut(|p| {
-                    p.age += STEP;
-                    let drag = if p.mist { 0.966 } else { 0.979 };
-                    p.vx *= drag;
-                    p.vy = p.vy * drag + GRAVITY * STEP * if p.mist { 0.09 } else { 0.76 };
-                    p.x += p.vx * STEP;
-                    p.y += p.vy * STEP;
-                    p.age < p.life && p.y < self.y
-                });
+                self.powder.retain_mut(|p| p.fly(self.y));
             }
             for a in acc.iter_mut().filter(|a| a.id == self.id) {
                 if a.resting.is_some() {
@@ -391,21 +372,7 @@ impl Burst {
             );
         }
         for p in &self.powder {
-            let Some(out) = powder.items.get_mut(powder.count as usize) else {
-                break;
-            };
-            let u = p.age / p.life;
-            let (r, soft, alpha) = if p.mist {
-                (p.radius * (0.5 + u), 0.92, 0.34)
-            } else {
-                (p.radius, 0.38, 0.9)
-            };
-            let opacity = alpha * smooth(p.age / 0.047) * (1. - u).powi(2);
-            *out = PowderGpu {
-                pos_size: [p.x as f32, p.y as f32, r as f32, soft],
-                vis: [opacity as f32, 0.1, slot as f32, fg as f32],
-            };
-            powder.count += 1;
+            p.draw(slot, self.foreground, powder);
         }
     }
 }

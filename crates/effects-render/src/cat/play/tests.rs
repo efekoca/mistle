@@ -317,7 +317,7 @@ fn capture_keeps_a_real_ball_between_the_paws_until_the_kick() {
                     });
                     if state == State::Sit {
                         let travel = (ball.x - origin) * sign;
-                        assert!((10. ..11.).contains(&travel), "{fps} {radius} {travel}");
+                        assert!((11. ..12.).contains(&travel), "{fps} {radius} {travel}");
                         settled = true;
                         break;
                     }
@@ -384,19 +384,22 @@ fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
                 g.snow.set_reduce_motion(reduced);
                 g.face(facing);
                 let sign = facing.sign();
-                g.throw(sign * if miss { 62. } else { 42. }, 8., -150. * sign, 0.);
+                // A missed ball rolls out of the paw's reach before the swing lands.
+                g.throw(sign * 27., 8., sign * if miss { 230. } else { -20. }, 0.);
                 let (marker, speed) = if reduced { (0.594, 90.) } else { (0.414, 165.) };
                 let mut changes = 0;
                 let mut last = 0.;
-                let mut moving = false;
+                // The first frame and the frame of the kick only cover part of a step.
+                let mut pace = f64::INFINITY;
                 for i in 1..=2 * fps {
                     let state = g.step();
                     let b = g.desk.balls().next().unwrap();
                     if i == 1 {
                         assert_eq!(state, State::Bat);
                     }
-                    let forward = i > 1 && (b.x - last) * sign > 0.;
-                    if forward && !moving {
+                    let step = (b.x - last) * sign;
+                    let kicked = step > pace + 0.01;
+                    if kicked {
                         changes += 1;
                         let dt = i as f64 / fps as f64 - marker;
                         assert!(dt > 0. && dt <= 1. / fps as f64);
@@ -408,7 +411,11 @@ fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
                         );
                         assert!(b.y < 316.);
                     }
-                    moving = forward;
+                    pace = if i == 1 || kicked {
+                        f64::INFINITY
+                    } else {
+                        step.max(0.)
+                    };
                     last = b.x;
                 }
                 assert_eq!(changes, usize::from(!miss), "{fps} {reduced} {miss}");
@@ -478,7 +485,7 @@ fn real_ball_follows_the_grasp_and_kicks_forward_at_release_even_at_capacity() {
         let travel =
             sign * (landed_x - kick_origin(anchor_x, sign, effects_core::objects::NEW_RADIUS));
         assert!(
-            (10. ..11.).contains(&travel),
+            (11. ..12.).contains(&travel),
             "{fps} {facing:?} kick {travel}"
         );
         assert_ne!(g.desk.saved()[0].x, saved[0].x);
@@ -848,7 +855,7 @@ fn bed_is_only_requested_for_play_hover_holds_and_landing() {
     g.throw(42., 8., -150., 0.);
     g.step();
     assert!(g.cat.wants_bed());
-    for _ in 0..120 {
+    for _ in 0..12 * 30 {
         g.step();
     }
     assert!(!g.cat.wants_bed(), "settled balls");

@@ -431,6 +431,7 @@ impl Scene {
             enc.setVertexBytes_length_atIndex(bytes, size_of::<Params>(), 0);
             enc.setFragmentBytes_length_atIndex(bytes, size_of::<Params>(), 0);
             enc.setVertexBuffer_offset_atIndex(Some(&self.particles), 0, 4);
+            enc.setVertexBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
             enc.setFragmentBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
             enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
         }
@@ -488,9 +489,6 @@ impl Scene {
         }
         if !shatter.is_empty() {
             let gpu = self.shatter_gpu();
-            unsafe {
-                enc.setVertexBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
-            }
             if let Some(clumps) = &shatter.clumps {
                 gpu.draw_clumps(&enc, clumps);
             }

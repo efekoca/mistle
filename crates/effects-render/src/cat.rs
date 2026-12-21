@@ -799,6 +799,14 @@ impl Cat {
         {
             self.dusting.amount = 0;
         }
+        if frame.state == State::Startled
+            && self.state != State::Startled
+            && signals
+                .iter()
+                .any(|e| matches!(e, Event::BallContact { .. }))
+        {
+            self.dusting.powder();
+        }
         self.state = frame.state;
         self.stage = frame.stage;
         self.petting = frame.state == State::Petted

@@ -603,6 +603,18 @@ fn life_duration(track: &str) -> Option<f64> {
     Some(TIMING.beats[beat as usize].duration[0] as f64)
 }
 
+// A startle is a reflex: the recoil is over within an eighth of a second. The
+// rest of the clip, where the cat works out what happened, takes its time.
+fn startle_phase(ms: f64, duration: f64) -> f64 {
+    const RECOIL: f64 = 0.19;
+    const REFLEX_MS: f64 = 125.;
+    if ms < REFLEX_MS {
+        RECOIL * ms / REFLEX_MS
+    } else {
+        RECOIL + (1. - RECOIL) * (ms - REFLEX_MS) / (duration - REFLEX_MS)
+    }
+}
+
 // Retract a gesture from its last displayed sample. Each optional second
 // clip starts at a matching pose, including the two exits from the roll.
 fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
@@ -1363,7 +1375,8 @@ fn sample(f: &Frame<'_>) -> Pose {
                 (after, (f.local_ms - cut) / (clip.duration[0] as f64 - cut))
             }
         }
-        Startled => (if f.reduced { "quietFlinch" } else { "flinch" }, t),
+        Startled if f.reduced => ("quietFlinch", t),
+        Startled => ("flinch", startle_phase(f.local_ms, clip.duration[0] as f64)),
     }
 }
 

@@ -302,7 +302,9 @@ mod tests {
             desks.clear(SnowballScope::All);
             desks.desk("B", SIZE, |d| {
                 if gather {
-                    assert!(d.finish_clump(d.clump(200., 500., SNOWBALL_AREA * 2., None)));
+                    assert!(
+                        d.finish_clump(d.clump([200., 500.], 1., SNOWBALL_AREA * 2., None), 0.)
+                    );
                 } else {
                     d.make_snowball(200., None, &[], true).unwrap();
                 }

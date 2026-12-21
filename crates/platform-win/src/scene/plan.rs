@@ -1200,6 +1200,12 @@ mod tests {
         check_scalar("gather_columns", offset_of!(Params, gather_columns), 8);
         check_scalar("gather_edge", offset_of!(Params, gather_edge), 4);
         check_scalar("return_radius", offset_of!(Params, return_radius), 4);
+        check_scalar("clump", offset_of!(Params, clump), 16);
+        check_array(
+            "grooves",
+            offset_of!(Params, grooves),
+            size_of::<[f32; 4]>(),
+        );
         check_array(
             "cat_contact",
             offset_of!(Params, cat_contact),

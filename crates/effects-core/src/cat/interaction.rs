@@ -98,9 +98,9 @@ impl CatSchedule {
                 Event::SnowAccumulated => self.snow = true,
                 Event::PlowNear => plow_near = true,
                 Event::BallNear(b) => near = Some(b),
-                Event::BallContact { id, speed } => {
+                Event::BallContact { id, speed, rear } => {
                     if speed >= self.timing.impact_speed && self.impact != Some(id) {
-                        hit = Some(id);
+                        hit = Some((id, rear));
                     }
                 }
                 Event::BallGone(id) => {
@@ -137,9 +137,10 @@ impl CatSchedule {
             self.enter(Land);
             self.ball = None;
         }
-        if hit.is_some() && GROUNDED.contains(&self.state) {
-            self.impact = hit;
+        if let Some((id, rear)) = hit.filter(|_| GROUNDED.contains(&self.state)) {
+            self.impact = Some(id);
             self.enter(Startled);
+            (self.struck, self.rear, self.snow) = (true, rear, true);
             self.ball = None;
         } else if plow_near && !self.plow_reacted {
             if matches!(self.state, Sleep | LieDown) {
@@ -151,6 +152,7 @@ impl CatSchedule {
                 self.plow_reacted = true;
                 self.plow_watch = self.plow;
                 self.enter(Startled);
+                (self.struck, self.rear) = (false, false);
                 self.ball = None;
             }
         } else if pet {
@@ -226,6 +228,55 @@ impl CatSchedule {
             self.enter(Sit);
         }
         self.ball = None;
+        self.chase = None;
+    }
+
+    /// Distance to the ball ahead of the cat, negative behind it.
+    fn ball_ahead(&self) -> Option<(Ball, f64)> {
+        let b = self.ball?;
+        Some((b, (b.x - self.x) * self.facing.sign()))
+    }
+
+    /// Whether the paw lands on the ball without a step.
+    fn within_paw(&self) -> bool {
+        let [near, paw] = self.timing.bat_range;
+        self.ball_ahead()
+            .is_some_and(|(b, dx)| (near..paw + b.radius).contains(&dx))
+    }
+
+    /// Whether a leap from `step` points ahead catches the ball.
+    pub(super) fn within_leap(&self, step: f64) -> bool {
+        let reach = self.timing.captured_grasp + self.timing.max_jump;
+        self.ball_ahead()
+            .is_some_and(|(_, dx)| dx - step <= reach - 2.)
+    }
+
+    fn can_leap(&self) -> bool {
+        !self.reduced
+            && self
+                .ball
+                .is_some_and(|b| b.radius <= self.timing.grasp_radius)
+            && self
+                .ball_ahead()
+                .is_some_and(|(_, dx)| dx >= self.timing.bat_range[0])
+            && self.within_leap(0.)
+            && self.room(self.timing.jump_peak * self.jump_scale())
+    }
+
+    pub(super) fn chasing(&self) -> bool {
+        self.chase.is_some() && self.chase == self.ball.map(|b| b.id)
+    }
+
+    /// A ball thrown for the cat that stopped out of reach is worth getting up for, once.
+    pub(super) fn can_chase(&self) -> bool {
+        self.stage == Stage::Hold
+            && !self.reduced
+            && !self.chasing()
+            && !self.within_leap(0.)
+            && self
+                .ball
+                .is_some_and(|b| b.user_thrown && b.radius <= self.timing.grasp_radius)
+            && self.room(self.timing.stroll_distance())
     }
 
     fn notice(&mut self, b: Ball) {
@@ -245,16 +296,6 @@ impl CatSchedule {
         if b.speed < self.timing.impact_speed
             && (b.x - self.x - self.walk_offset()).abs() <= self.timing.notice_radius
         {
-            // A real throw can land during the 420 ms wind-up. Only keep the
-            // pounce option if we actually saw it move into reach.
-            let sign = if self.state == Turn && self.next_marker().is_some() {
-                -self.facing.sign()
-            } else {
-                self.facing.sign()
-            };
-            let [min, max] = self.timing.bat_range;
-            self.approached = (min..=max).contains(&((b.x - self.x - self.walk_offset()) * sign))
-                && (b.speed >= self.timing.notice_speed || tracking && self.approached);
             self.ball = Some(b);
         } else if tracking {
             self.cancel_play();
@@ -262,12 +303,9 @@ impl CatSchedule {
     }
 
     pub(super) fn pursue(&mut self) {
-        let Some(b) = self.ball else {
+        let Some((_, dx)) = self.ball_ahead() else {
             return;
         };
-        let dx = (b.x - self.x) * self.facing.sign();
-        let [min, max] = self.timing.bat_range;
-        let close = (min..=max).contains(&dx);
         match self.state {
             Sit | Stand if dx < 0. => {
                 if self.can_turn() {
@@ -279,20 +317,26 @@ impl CatSchedule {
                     }
                 }
             }
-            Sit if close => self.enter(Bat),
+            Sit if self.within_paw() => self.enter(Bat),
+            Sit if self.chasing() && !self.within_leap(0.) => self.enter(SitToStand),
+            Stand if self.chasing() && !self.within_leap(0.) => {
+                if self.room(self.timing.stroll_distance()) {
+                    self.enter(Start);
+                } else {
+                    self.cancel_play();
+                    self.enter(StandToSit);
+                }
+            }
             Sit | Stand => self.enter(Crouch),
-            Crouch if self.stage == Stage::Hold && close => {
-                let jump = !self.reduced
-                    && (b.speed >= self.timing.notice_speed || self.approached)
-                    && b.radius <= self.timing.grasp_radius
-                    && self.room(self.timing.jump_peak * self.jump_scale())
-                    && self.choose(Pounce);
-                if jump {
+            Crouch if self.stage == Stage::Hold => {
+                let paw = self.within_paw();
+                // Out of the paw's reach, only a leap can touch the ball.
+                if self.can_leap() && (!paw || self.choose(Pounce)) {
                     self.beats.cancel(self.now, &self.timing);
                     self.stage = Stage::Clip;
                     self.clock.elapsed = CROUCH_HOLD[0] as f64;
                     self.clock.duration = self.timing.clip(Crouch).duration[0];
-                } else {
+                } else if paw {
                     self.enter(Bat);
                 }
             }

@@ -651,3 +651,36 @@ fn apply_peaks_respects_heap_generation_clears_bounds_and_stops_empty_air_sweeps
     assert_eq!(right.params().heap[0][1], 0.0);
     assert_eq!(Ledger::copies(&incoming, &right), vec![("left", 1, 1)]);
 }
+
+#[test]
+fn a_ball_breaking_on_the_cat_sheds_powder_away_from_it_that_dies_out() {
+    let splat = Splat {
+        at: [200., 150.],
+        normal: [1., 0.],
+        speed: 700.,
+        radius: 8.,
+    };
+    for fps in [15., 30., 60.] {
+        let mut snow = Snow::new(400., 200., DENSITIES[0].1, fps);
+        snow.shatter.splat(splat, ObjectLayer::Moving, true);
+        assert!(snow.shatter.is_idle(), "Reduce Motion stays quiet");
+
+        snow.shatter.splat(splat, ObjectLayer::Moving, false);
+        let mut peak = 0;
+        for i in 0..fps as usize {
+            snow.step(&[], &[]);
+            let frame = snow.shatter_frame();
+            assert!(frame.deposits.is_none());
+            let Some(powder) = frame.powder else { continue };
+            let items = &powder.items[..powder.count as usize];
+            peak = peak.max(items.len());
+            if i == 1 {
+                let mean = items.iter().map(|p| p.pos_size[0]).sum::<f32>() / items.len() as f32;
+                assert!(mean > 200., "{mean}");
+            }
+        }
+        assert!(peak >= 20, "{fps} {peak}");
+        assert!(snow.shatter.is_idle(), "{fps}");
+        assert!(snow.shatter_frame().powder.is_none());
+    }
+}

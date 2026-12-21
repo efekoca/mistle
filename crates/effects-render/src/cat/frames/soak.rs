@@ -29,7 +29,7 @@ fn ball(x: f64) -> Event {
 fn throw(cat: &mut CatSchedule, input: Input) {
     assert_eq!(cat.update(0, input, &[ball(840.)]).state, Crouch);
     cat.aim(770.);
-    cat.update(300, input, &[ball(770.)]);
+    cat.update(300, input, &[ball(745.)]);
 }
 
 fn advance(motion: &mut Motion, f: &Frame<'_>) -> (Pose, f32) {
@@ -337,7 +337,11 @@ fn day(set: &mut FrameSet, hz: Ms) -> (Stats, Vec<OneShot>, Vec<Checkpoint>) {
                 0..=120 if hour % 3 == 0 => Some(Event::FallingSnow),
                 121 if hour % 3 == 0 => Some(Event::SnowAccumulated),
                 990 if work => Some(Event::Petted),
-                2160 => Some(Event::BallContact { id: 7, speed: 260. }),
+                2160 => Some(Event::BallContact {
+                    id: 7,
+                    speed: 260.,
+                    rear: false,
+                }),
                 2161 => Some(Event::BallGone(7)),
                 2162 if hour % 3 == 0 => Some(ball(x + direction * 50.)),
                 2162 => Some(ball(x + direction * 120.)),
@@ -457,7 +461,7 @@ fn source(
                 SitFront => Some(Event::HesperStart),
                 Turn => Some(ball(600.)),
                 Crouch => Some(ball(840.)),
-                Bat => Some(ball(770.)),
+                Bat => Some(ball(745.)),
                 Shake => Some(Event::SnowAccumulated),
                 Petted => Some(Event::Petted),
                 Dangle => Some(Event::PickedUp),
@@ -527,7 +531,14 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                             },
                         ),
                         (Some(Event::SupportLowered), Land),
-                        (Some(Event::BallContact { id: 7, speed: 280. }), Startled),
+                        (
+                            Some(Event::BallContact {
+                                id: 7,
+                                speed: 280.,
+                                rear: false,
+                            }),
+                            Startled,
+                        ),
                     ],
                 };
                 if matches!(state, Hug | Bat) {
@@ -541,7 +552,7 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                     actions.extend([
                         (None, Sit),
                         (Some(Event::Pressed), Sit),
-                        (Some(ball(770.)), Bat),
+                        (Some(ball(745.)), Bat),
                         (Some(ball(600.)), Turn),
                         (Some(ball(840.)), Crouch),
                     ]);
@@ -851,9 +862,9 @@ fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
             Some(Beat::Wash),
             18,
             &[
-                (0, Some(ball(770.)), None),
+                (0, Some(ball(745.)), None),
                 (367, Some(Event::Pressed), None),
-                (433, Some(ball(770.)), None),
+                (433, Some(ball(745.)), None),
             ],
         ),
         (
@@ -862,7 +873,7 @@ fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
             Some(Beat::Wash),
             18,
             &[
-                (0, Some(ball(770.)), None),
+                (0, Some(ball(745.)), None),
                 (367, Some(Event::Pressed), None),
                 (433, Some(ball(600.)), None),
             ],
@@ -888,7 +899,7 @@ fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
             &[
                 (0, Some(ball(840.)), None),
                 (33, Some(Event::Pressed), None),
-                (500, Some(ball(770.)), None),
+                (500, Some(ball(745.)), None),
             ],
         ),
         (
@@ -1174,7 +1185,7 @@ fn closing_a_window_during_attention_flinch_or_play_keeps_the_visible_pose() {
         ("slowBlink", Some(0.), None, 525),
         ("flinch", None, Some(Event::PlowNear), 225),
         ("quietFlinch", None, Some(Event::PlowNear), 225),
-        ("swat", None, Some(ball(770.)), 414),
+        ("swat", None, Some(ball(745.)), 414),
     ] {
         let input = Input {
             reduced: track == "quietFlinch",

@@ -191,8 +191,16 @@ fn primary_interactions_lanes_snow_sleep_and_seated_beats_are_never_broken() {
         (WORK, Event::Pressed, Sit),
         (WORK, Event::Petted, Petted),
         (WORK, Event::PickedUp, Carried),
-        (WORK, Event::BallNear(ball(550.)), Bat),
-        (WORK, Event::BallContact { id: 9, speed: 300. }, Startled),
+        (WORK, Event::BallNear(ball(525.)), Bat),
+        (
+            WORK,
+            Event::BallContact {
+                id: 9,
+                speed: 300.,
+                rear: false,
+            },
+            Startled,
+        ),
         (IDLE, Event::HesperStart, SitFront),
         (WORK, Event::HesperStart, Sit),
         (WORK, Event::PlowPassing(true), Sit),
@@ -233,8 +241,15 @@ fn primary_interactions_lanes_snow_sleep_and_seated_beats_are_never_broken() {
     for (event, expected_state) in [
         (Event::Petted, Petted),
         (Event::PickedUp, Carried),
-        (Event::BallNear(ball(550.)), Bat),
-        (Event::BallContact { id: 3, speed: 300. }, Startled),
+        (Event::BallNear(ball(525.)), Bat),
+        (
+            Event::BallContact {
+                id: 3,
+                speed: 300.,
+                rear: false,
+            },
+            Startled,
+        ),
     ] {
         let mut cat = seated_desktop(Facing::Right, 45_000);
         assert_eq!(

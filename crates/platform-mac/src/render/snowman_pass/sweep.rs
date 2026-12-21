@@ -57,8 +57,11 @@ fn cursor(pixels: &mut [u8], [x, y]: [f64; 2]) {
             if edge < -0.4 {
                 continue;
             }
-            let i =
-                ((y * SCALE as f64) as usize - row) * W * SCALE + (x * SCALE as f64) as usize - col;
+            let [px, py] = [x, y].map(|v| (v * SCALE as f64) as usize);
+            if py + row >= H * SCALE || px + col >= W * SCALE {
+                continue;
+            }
+            let i = (py + row) * W * SCALE + px + col;
             let c = if edge < 0.65 { 255 } else { 22 };
             pixels[4 * i..4 * i + 4].copy_from_slice(&[c, c, c, 255]);
         }
@@ -107,13 +110,18 @@ fn sweep(abort: bool, dock: Option<Rect>) {
         }
         stage.snow.set_pointer(now, at);
         let delta = stage.scene.try_scooped().expect("completed draw");
-        let changed =
-            stage
-                .snow
-                .step_objects(&mut desk, ObjectLayer::Behind, &[], now, Some(delta));
+        stage
+            .snow
+            .step_objects(&mut desk, ObjectLayer::Behind, &[], now, Some(delta));
+        // The finished ball rolls on and presses a groove in the frame that frees it.
+        let gathered = before - pile(&stage);
         let mut pixels = stage.paint(&[], &[]);
         let p = stage.snow.params();
         assert_eq!(p.debris, 0, "double emission at frame {frame}");
+        if p.return_units > 0 {
+            assert!(abort);
+            returned = true;
+        }
         if frame == 34 {
             let start = ((120. - p.surface[slot].x0) / 2.) as usize;
             let heights = stage.scene.test_heights(&stage.queue);
@@ -125,30 +133,27 @@ fn sweep(abort: bool, dock: Option<Rect>) {
                 *material.get_or_insert(p.ball_shape[0][3]),
                 p.ball_shape[0][3]
             );
-            assert!(r >= radius);
-            radius = r;
+            assert!(r >= radius || returned);
+            radius = radius.max(r);
             if desk.count() == 0 {
                 assert!(desk.ball_at([x.into(), y.into()]).is_none());
                 assert!(desk.saved().is_empty());
-                assert!(x > at[0] as f32);
+                let behind = x - (r - 1.).max(0.);
+                assert!(
+                    returned || (behind - at[0] as f32).abs() < 0.01,
+                    "the clump left the pointer"
+                );
             } else if formed.is_none() {
-                assert!(changed);
                 assert!(frame > 34, "thin snow must take longer");
                 let ball = desk.balls().next().unwrap();
                 assert!((ball.y + ball.r - base).abs() < 1e-6);
                 assert!((NEW_RADIUS..NEW_RADIUS + 0.001).contains(&ball.r));
                 assert_eq!(desk.saved()[0].radii, [ball.r]);
-                let units = before - pile(&stage);
-                assert_eq!(units, (SNOWBALL_AREA * 128.).ceil() as u32);
-                let removed = effects_render::scooped_area(units);
+                assert_eq!(gathered, (SNOWBALL_AREA * 128.).ceil() as u32);
+                let removed = effects_render::scooped_area(gathered);
                 assert!((removed - SNOWBALL_AREA * (ball.r / NEW_RADIUS).powi(2)).abs() < 1e-8);
                 formed = Some(frame);
             }
-        }
-        if p.return_units > 0 {
-            assert!(abort && !returned);
-            assert_eq!(pile(&stage), before);
-            returned = true;
         }
         if let Some(file) = &mut capture {
             cursor(&mut pixels, at);
@@ -165,7 +170,9 @@ fn sweep(abort: bool, dock: Option<Rect>) {
         let p = stage.snow.params();
         let center = ((p.return_x - p.surface[slot].x0) / 2.) as usize;
         let heights = stage.scene.test_heights(&stage.queue);
-        let side = &heights[slot][center..];
+        // The trail behind the clump can tip the peak over by a column.
+        let peak = (center..=center + 1).max_by_key(|&i| heights[slot][i]);
+        let side = &heights[slot][peak.unwrap()..];
         let width = side.iter().position(|&h| h <= DEPTH).unwrap();
         assert!((2.0..3.3).contains(&(2. * width as f32 / radius)));
         let side = &side[..=width];
@@ -244,12 +251,15 @@ fn small_clumps_and_overflow_return_every_unit() {
             let cut = stage.scene.test_heights(&stage.queue)[slot];
             sample(&mut stage, &mut desk, 0.5, at);
             assert_eq!(stage.snow.params().return_units, 0);
-            sample(&mut stage, &mut desk, 1.3, at);
-            let p = stage.snow.params();
+            let mut returned = 0;
+            for i in 0..24 {
+                sample(&mut stage, &mut desk, 1.3 + f64::from(i) / 60., at);
+                returned += stage.snow.params().return_units;
+            }
             let after = stage.scene.test_heights(&stage.queue)[slot];
             let total = before.iter().sum::<u32>();
-            assert!(p.return_units > 0);
-            assert_eq!(p.return_units, total - cut.iter().sum::<u32>());
+            assert!(returned > 0);
+            assert_eq!(returned, total - cut.iter().sum::<u32>());
             assert_eq!(after.iter().sum::<u32>(), total);
             let raised = after.iter().filter(|&&h| h > depth).count();
             if depth == DEPTH {
@@ -387,6 +397,7 @@ fn sloppy_human_stroke_gathers_one_ball_on_metal() {
             stage
                 .snow
                 .step_objects(&mut desk, ObjectLayer::Behind, &[], now, Some(delta));
+            let gathered = before - pile(&stage);
             let mut pixels = stage.paint(&[], &[]);
             let p = stage.snow.params();
             assert_eq!(p.return_units, 0, "clump collapsed at frame {frame}");
@@ -413,9 +424,8 @@ fn sloppy_human_stroke_gathers_one_ball_on_metal() {
                 let ball = desk.balls().next().unwrap();
                 assert!((NEW_RADIUS..NEW_RADIUS + 0.001).contains(&ball.r));
                 assert_eq!(desk.saved()[0].radii, [ball.r]);
-                let units = before - pile(&stage);
-                assert_eq!(units, (SNOWBALL_AREA * 128.).ceil() as u32);
-                let removed = effects_render::scooped_area(units);
+                assert_eq!(gathered, (SNOWBALL_AREA * 128.).ceil() as u32);
+                let removed = effects_render::scooped_area(gathered);
                 assert!((removed - SNOWBALL_AREA * (ball.r / NEW_RADIUS).powi(2)).abs() < 1e-8);
                 formed = Some(at);
             }

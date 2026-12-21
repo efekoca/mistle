@@ -19,6 +19,8 @@ enum Shot {
     RollBat,
     RollPounce,
     Startled,
+    Behind,
+    Chase,
 }
 
 impl Shot {
@@ -30,9 +32,11 @@ impl Shot {
             "roll-bat" => Self::RollBat,
             "roll-pounce" => Self::RollPounce,
             "startled" => Self::Startled,
+            "behind" => Self::Behind,
+            "chase" => Self::Chase,
             other => {
                 panic!(
-                    "unknown MISTLE_PLAY_SHOT {other:?}; expected bat, quiet-bat, pounce-hug, roll-bat, roll-pounce, or startled"
+                    "unknown MISTLE_PLAY_SHOT {other:?}; expected bat, quiet-bat, pounce-hug, roll-bat, roll-pounce, startled, behind, or chase"
                 )
             }
         }
@@ -41,8 +45,8 @@ impl Shot {
     fn expected(self) -> State {
         match self {
             Self::Bat | Self::QuietBat | Self::RollBat => State::Bat,
-            Self::PounceHug | Self::RollPounce => State::Hug,
-            Self::Startled => State::Startled,
+            Self::PounceHug | Self::RollPounce | Self::Chase => State::Hug,
+            Self::Startled | Self::Behind => State::Startled,
         }
     }
 }
@@ -52,10 +56,11 @@ impl Shot {
 fn approach(desk: &mut Desk, origin: f64, shot: Shot, frame: usize) {
     let rest_y = HEIGHT as f64 - NEW_RADIUS;
     let now = frame as f64 / FPS as f64;
-    if matches!(shot, Shot::RollBat | Shot::RollPounce) {
+    if matches!(shot, Shot::RollBat | Shot::RollPounce | Shot::Chase) {
         let (dx, vx) = match shot {
-            Shot::RollBat => (65., -235.),
+            Shot::RollBat => (55., -235.),
             Shot::RollPounce => (85., -230.),
+            Shot::Chase => (140., -140.),
             _ => unreachable!(),
         };
         let left = (THROW_FRAME - frame) as f64 / FPS as f64;
@@ -72,17 +77,18 @@ fn approach(desk: &mut Desk, origin: f64, shot: Shot, frame: usize) {
         return;
     }
     let (dx, height, vx, vy) = match shot {
-        Shot::Bat | Shot::QuietBat => (42., 8., -150., 0.),
+        Shot::Bat | Shot::QuietBat => (27., 8., -20., 0.),
         Shot::PounceHug => (66., 10., -150., -30.),
         Shot::Startled => (132., 26., -820., -45.),
-        Shot::RollBat | Shot::RollPounce => unreachable!(),
+        Shot::Behind => (-80., 24., 640., -45.),
+        Shot::RollBat | Shot::RollPounce | Shot::Chase => unreachable!(),
     };
     let left = (THROW_FRAME - frame) as f64 / FPS as f64;
     let lead = (left - 2. / FPS as f64).max(0.);
-    let x = origin + dx - vx * left + 275. * lead * lead;
+    let x = origin + dx - vx * left + dx.signum() * 275. * lead * lead;
     let y = rest_y - height - vy * left.min(2. / FPS as f64) - 42. * lead;
     if frame == 1 {
-        let start = x.min(WIDTH as f64 - NEW_RADIUS);
+        let start = x.clamp(NEW_RADIUS, WIDTH as f64 - NEW_RADIUS);
         assert!(desk.add(start));
         assert!(desk.grab([start, rest_y], 0.));
     }
@@ -136,7 +142,8 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
         Shot::PounceHug | Shot::RollPounce => CatCoat::Ginger,
         Shot::Bat | Shot::RollBat => CatCoat::Grey,
         Shot::QuietBat => CatCoat::White,
-        Shot::Startled => CatCoat::Black,
+        Shot::Startled | Shot::Behind => CatCoat::Black,
+        Shot::Chase => CatCoat::Ginger,
     };
     let coat = std::env::var("MISTLE_PLAY_COAT")
         .ok()
@@ -169,7 +176,7 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
         0
     };
     let settle_goal = if recording.is_some() { FPS / 2 } else { 5 };
-    let max_frames = 14 * FPS;
+    let max_frames = if shot == Shot::Chase { 24 } else { 14 } * FPS;
 
     let mut states = Vec::new();
     let mut initial_anchor = 0.;
@@ -360,17 +367,21 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
                 final_ball.x
             );
         }
-        Shot::PounceHug | Shot::RollPounce => {
-            assert_eq!(
-                states,
-                [
-                    State::Sit,
-                    State::Crouch,
-                    State::Pounce,
-                    State::Hug,
-                    State::Sit,
-                ]
-            );
+        Shot::PounceHug | Shot::RollPounce | Shot::Chase => {
+            let catch = [
+                State::Sit,
+                State::Crouch,
+                State::Pounce,
+                State::Hug,
+                State::Sit,
+            ];
+            if shot == Shot::Chase {
+                assert_eq!(states[..2], catch[..2]);
+                assert!(states.contains(&State::Walk));
+                assert_eq!(states[states.len() - 4..], catch[1..]);
+            } else {
+                assert_eq!(states, catch);
+            }
             assert!(
                 (193..=194).contains(&grasp_frames),
                 "expected a 6.44 s grasp, got {grasp_frames} frames"
@@ -385,7 +396,10 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
             );
         }
         Shot::Startled => {
-            assert_eq!(states, [State::Sit, State::Startled, State::Sit]);
+            assert_eq!(
+                states,
+                [State::Sit, State::Startled, State::Shake, State::Sit]
+            );
             assert_eq!(grasp_frames, 0);
             assert!(
                 final_anchor < initial_anchor - 1.,
@@ -396,6 +410,23 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
                 "startled ball did not rebound: anchor={initial_anchor} final={}",
                 final_ball.x
             );
+        }
+        Shot::Behind => {
+            assert_eq!(
+                states,
+                [
+                    State::Sit,
+                    State::Startled,
+                    State::Turn,
+                    State::Shake,
+                    State::Sit,
+                ]
+            );
+            assert!(
+                final_anchor > initial_anchor + 1.,
+                "startled did not recoil: {initial_anchor} -> {final_anchor}"
+            );
+            assert!(final_ball.x < initial_anchor);
         }
     }
 }
@@ -427,6 +458,8 @@ fn production_snowball() {
             Shot::RollBat,
             Shot::RollPounce,
             Shot::Startled,
+            Shot::Behind,
+            Shot::Chase,
         ] {
             run_shot(shot, None);
         }
@@ -441,7 +474,7 @@ fn production_floor_roll() {
     let release_x = 110.0;
     let start_x = 20.0;
 
-    for (speed, drag_frames, expected) in [(300.0, 9usize, 64.29), (900.0, 3usize, 90.0)] {
+    for (speed, drag_frames, expected) in [(300.0, 9usize, 47.94), (900.0, 3usize, 125.73)] {
         let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, FPS, None);
         let mut desk = Desk::new(WIDTH as f64, HEIGHT as f64, &[]);
         stage.snow.set_wind(WINDS[0].1);

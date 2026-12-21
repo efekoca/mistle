@@ -136,6 +136,7 @@ pub struct CatTiming {
     pub notice_radius: f64,
     pub notice_speed: f64,
     pub crouch_hold: Range,
+    /// Nearest ball centre the paw can bat, and how far the paw itself lands.
     pub bat_range: [f64; 2],
     pub impact_speed: f64,
     pub grasp_radius: f64,
@@ -410,7 +411,7 @@ impl Default for CatTiming {
             notice_radius: 160.,
             notice_speed: 8.,
             crouch_hold: [1200, 2200],
-            bat_range: [14., 64.],
+            bat_range: [15., 21.],
             impact_speed: 240.,
             grasp_radius: 10.,
             captured_grasp: 24.,

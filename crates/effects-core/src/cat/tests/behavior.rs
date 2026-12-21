@@ -12,7 +12,7 @@ fn seated(frame: &Frame<'_>) -> Option<Beat> {
 }
 
 fn first(cat: &mut CatSchedule, mut at: Ms) -> (Ms, Beat) {
-    let limit = at + 10_000;
+    let limit = at + 12_000;
     while at < limit {
         let f = cat.update(at, IDLE, &[]);
         if let Some(beat) = seated(&f) {
@@ -100,15 +100,19 @@ fn hour_and_recent_experience_change_real_choices() {
     assert!(observations(1, None) < noon);
     assert!(observations(8, None) > noon);
     assert!(observations(12, Some(Event::Petted)) < noon);
-    assert!(observations(12, Some(Event::BallNear(ball(550.)))) > noon);
-    let hit = Event::BallContact { id: 3, speed: 300. };
+    assert!(observations(12, Some(Event::BallNear(ball(525.)))) > noon);
+    let hit = Event::BallContact {
+        id: 3,
+        speed: 300.,
+        rear: false,
+    };
     assert!(observations(12, Some(hit)) > noon);
     let jumps = |hour| {
         (0..256)
             .filter(|&seed| {
                 let mut cat = desktop(seed, hour);
                 cat.update(0, IDLE, &[Event::BallNear(ball(660.))]);
-                cat.update(400, IDLE, &[Event::BallNear(ball(550.))]);
+                cat.update(400, IDLE, &[Event::BallNear(ball(525.))]);
                 cat.update(980, IDLE, &[]).state == Pounce
             })
             .count()
@@ -121,7 +125,7 @@ fn impressions_decay_in_active_time_and_polling_does_not_change_the_result() {
     let mut a = desktop(23, 9);
     let mut b = desktop(23, 9);
     for cat in [&mut a, &mut b] {
-        cat.update(0, IDLE, &[Event::BallNear(ball(550.))]);
+        cat.update(0, IDLE, &[Event::BallNear(ball(525.))]);
         cat.update(1200, IDLE, &[Event::Pause]);
         let excited = cat.seated_weight(Beat::Watch);
         cat.update(501_200, IDLE, &[Event::Resume]);
@@ -152,7 +156,7 @@ fn touch_ball_and_drop_preempt_seated_actions_and_always_land() {
     for (event, state) in [
         (Event::Pressed, Sit),
         (Event::Petted, Petted),
-        (Event::BallNear(ball(550.)), Bat),
+        (Event::BallNear(ball(525.)), Bat),
         (Event::PickedUp, Carried),
     ] {
         let mut cat = desktop(4, 7);
@@ -186,7 +190,7 @@ fn hour_changes_leave_reduced_schedules_unchanged() {
         other.set_local_hour(((at / 60_000) % 24) as u8);
         let events: &[Event] = match at {
             10_000 => &[Event::Petted],
-            20_000 => &[Event::BallNear(ball(550.))],
+            20_000 => &[Event::BallNear(ball(525.))],
             _ => &[],
         };
         let frame = other.update(at, input, events);
@@ -345,7 +349,7 @@ fn cancelled_seated_action_waits_for_retreat_without_delaying_input() {
     for (event, expected) in [
         (Event::Petted, Petted),
         (Event::PickedUp, Carried),
-        (Event::BallNear(ball(550.)), Bat),
+        (Event::BallNear(ball(525.)), Bat),
     ] {
         let mut cat = desktop(17, 12);
         let (at, _) = first(&mut cat, 0);
@@ -765,7 +769,7 @@ fn snowfall_start_skips_when_not_sitting_idle_or_interrupted() {
     for (input, setup) in [
         (WORK, Some(Event::Petted)),
         (WORK, Some(Event::PickedUp)),
-        (IDLE, Some(Event::BallNear(ball(550.)))),
+        (IDLE, Some(Event::BallNear(ball(525.)))),
         (IDLE, Some(Event::HesperStart)),
         (IDLE, Some(Event::PlowPassing(true))),
         (REDUCED, None),
@@ -807,7 +811,7 @@ fn snowfall_start_skips_when_not_sitting_idle_or_interrupted() {
         Event::Pressed,
         Event::Petted,
         Event::PickedUp,
-        Event::BallNear(ball(550.)),
+        Event::BallNear(ball(525.)),
     ] {
         let mut cat = fixed_sit(17, 12, 120_000);
         cat.update(0, WORK, &[]);

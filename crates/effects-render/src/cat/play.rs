@@ -1,12 +1,16 @@
 use super::*;
+use crate::gather::object_windows;
 use effects_core::{
-    Window,
-    cat::Cue,
+    ObjectLayer, Window,
+    cat::{Ball, Cue},
     objects::{
         Desk,
         play::{CatBody, View},
     },
 };
+
+/// Points between a ball's foot and the cat's within which they stand on the same surface.
+const LEVEL: f64 = 4.;
 
 pub struct Play<'a> {
     pub cat: &'a mut Cat,
@@ -87,9 +91,19 @@ impl Cat {
     }
 
     fn observe(&mut self, desk: &Desk, view: View<'_>, idle: Option<IdleSample>) -> Option<Event> {
+        if self.perch.is_some() {
+            // Balls never rest on a window, so there is nothing up there to play with.
+            return self.schedule.target().map(|b| Event::BallGone(b.id));
+        }
         let [x, y] = self.drawing.uniforms.anchor.map(f64::from);
         let timing = self.schedule.timing();
         let mut balls = desk.play_balls(view);
+        // A ball that ends up on the Dock while the cat is on the floor, or the other way
+        // round, is out of reach. One still in the air above may come down beside the cat.
+        let other_level = |b: &Ball, by: f64| {
+            let above = y - (by + b.radius);
+            above < -LEVEL || above > LEVEL && b.speed == 0.
+        };
         if let Some(target) = self.schedule.target() {
             if self.state == State::Hug {
                 return (self.drawing.contact.insert.is_some()
@@ -100,6 +114,7 @@ impl Cat {
                 return Some(Event::BallGone(target.id));
             };
             if b.speed >= timing.impact_speed
+                || other_level(&b, by)
                 || (b.x - x).hypot(by - y + b.radius) > timing.notice_radius
             {
                 return Some(Event::BallGone(b.id));
@@ -115,6 +130,7 @@ impl Cat {
             .filter(|(b, by)| {
                 (timing.notice_speed..timing.impact_speed).contains(&b.speed)
                     && (b.user_thrown || !working)
+                    && !other_level(b, *by)
                     && (b.x - x).hypot(by - y + b.radius) <= timing.notice_radius
             })
             .min_by(|(a, _), (b, _)| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
@@ -128,7 +144,7 @@ impl Play<'_> {
         snow: &Snow,
         desk: &mut Desk,
         windows: &[Window],
-        obstacles: &[Window],
+        layer: ObjectLayer,
         now: f64,
     ) -> (bool, PawPrints) {
         let Self {
@@ -138,6 +154,8 @@ impl Play<'_> {
             plow,
         } = self;
         let p = snow.params();
+        // Front objects, unlike the cat, are never behind a window or its drag fade.
+        let obstacles = object_windows(layer, windows);
         if cat.drawing.frames.is_none() {
             desk.take_cat_command();
             cat.freeze(desk);
@@ -146,8 +164,6 @@ impl Play<'_> {
         }
         let [x, y, w, h] = p.fade_rect.map(f64::from);
         let fade = (p.fade >= 1.).then_some(Rect::new(x, y, w, h));
-        let front =
-            obstacles.is_empty() && (!windows.is_empty() || p.foreground_balls & (1 << 31) != 0);
         let view = View {
             windows,
             dock: snow.dock(),
@@ -156,13 +172,12 @@ impl Play<'_> {
         let play_view = View {
             windows: obstacles,
             dock: snow.dock(),
-            fade: (!front).then_some(fade).flatten(),
+            fade: fade.filter(|_| layer != ObjectLayer::Front),
         };
         let mut cursor = cat.elapsed_ms;
         let end = cursor + f64::from(p.dt) * 1000.;
         let input = cat.pointer_input(desk, snow, view, now);
         let playing = input.is_none()
-            && cat.perch.is_none()
             && !cat.petting
             && (desk.has_flights()
                 || cat.schedule.target().is_some()
@@ -199,6 +214,7 @@ impl Play<'_> {
                     .map(|_| cat.schedule.timing().impact_speed),
                 view: play_view,
                 hit: None,
+                splat: None,
             };
             if let Some(id) = cat.schedule.impact()
                 && !body.touching(desk, id)
@@ -295,6 +311,7 @@ impl Play<'_> {
                 rebound_speed: captured.then_some(cat.schedule.timing().impact_speed),
                 view: play_view,
                 hit: None,
+                splat: None,
             };
             desk.step_with_cat(
                 (until - cursor) / 1000.,

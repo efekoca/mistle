@@ -1408,7 +1408,7 @@ impl Scene {
         };
         for range in ranges {
             if dressed && let Some(pass) = self.snowman_gpu.as_ref() {
-                pass.draw(&self.shared, self.snowmen, range);
+                pass.draw(&self.shared, next, self.snowmen, range);
             } else if let Some(draw) = snowman::plan_ball_draw(range) {
                 self.shared.with_base_instance(draw.base_instance, || {
                     self.shared.draw_strips(

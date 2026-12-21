@@ -2,21 +2,24 @@
 mod accessories;
 mod fracture;
 mod gpu;
+mod powder;
 #[cfg(test)]
 mod tests;
 
 use accessories::*;
 use fracture::*;
 pub use gpu::*;
+use powder::*;
 
 use effects_core::objects::{
-    GRAVITY, SHATTER_SPEED, ShatterBall, ShatterEvent, ShatterSurface, ball_snow_area,
+    GRAVITY, SHATTER_SPEED, ShatterBall, ShatterEvent, ShatterSurface, Splat, ball_snow_area,
 };
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 
 use crate::{DOCK, FIXED, Owner, Params, SLOTS};
 
 const MAX_BURSTS: usize = 3;
+const MAX_PUFFS: usize = 3;
 const REDUCE_COLLAPSE_SECS: f64 = 0.38;
 
 #[derive(Clone, Copy)]
@@ -196,6 +199,7 @@ impl Bed<'_> {
 #[derive(Default)]
 pub(crate) struct ShatterState {
     bursts: Vec<Burst>,
+    puffs: Vec<Puff>,
     accessories: Vec<Accessory>,
     pending: Vec<(ShatterEvent, SnowmanStyle, bool)>,
     carry: [f64; SLOTS],
@@ -210,11 +214,15 @@ pub(crate) struct ShatterState {
 
 impl ShatterState {
     pub fn is_idle(&self) -> bool {
-        self.bursts.is_empty() && self.accessories.is_empty() && self.pending.is_empty()
+        self.bursts.is_empty()
+            && self.puffs.is_empty()
+            && self.accessories.is_empty()
+            && self.pending.is_empty()
     }
 
     pub fn clear(&mut self) {
         self.bursts.clear();
+        self.puffs.clear();
         self.accessories.clear();
         self.pending.clear();
         self.deposited = 0.;
@@ -235,6 +243,18 @@ impl ShatterState {
             .push((event, style, layer != ObjectLayer::Behind));
     }
 
+    /// Knocks loose snow off a ball. Under Reduce Motion the ball just drops.
+    pub fn splat(&mut self, splat: Splat, layer: ObjectLayer, reduced: bool) {
+        if reduced {
+            return;
+        }
+        if self.puffs.len() == MAX_PUFFS {
+            self.puffs.remove(0);
+        }
+        self.puffs
+            .push(Puff::new(splat, layer != ObjectLayer::Behind));
+    }
+
     pub fn frame(&self) -> ShatterFrame<'_> {
         ShatterFrame {
             deposits: (self.deposits.count > 0).then_some(&self.deposits),
@@ -249,6 +269,7 @@ impl ShatterState {
     }
     pub fn has_active_bursts(&self) -> bool {
         !self.bursts.is_empty()
+            || !self.puffs.is_empty()
             || !self.pending.is_empty()
             || (!self.settled && !self.accessories.is_empty())
     }
@@ -289,6 +310,7 @@ impl ShatterState {
         let dock_scoop = (params.dock_scoop[0] < params.dock_scoop[1])
             .then_some(params.dock_scoop.map(f64::from));
         if self.settled
+            && self.puffs.is_empty()
             && self.pending.is_empty()
             && !surfaces_changed
             && snow == 0.
@@ -345,6 +367,10 @@ impl ShatterState {
             burst.advance(dt, &bed, &mut batch, &mut self.accessories);
             burst.draw(&bed, &mut self.clumps, &mut self.powder);
         }
+        for puff in &mut self.puffs {
+            puff.advance(dt, params, &mut self.powder);
+        }
+        self.puffs.retain(|p| !p.done());
         self.bursts.retain(|b| !b.done());
         self.accessories.retain(|a| !a.buried());
         if pointer_sweep.is_some()

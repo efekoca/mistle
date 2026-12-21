@@ -116,9 +116,11 @@ pub enum Event {
     },
     /// Only single, free balls qualify. Never report a snowman segment.
     BallNear(Ball),
+    /// `rear` is a hit from behind, out of the cat's sight.
     BallContact {
         id: u64,
         speed: f64,
+        rear: bool,
     },
     /// Physics confirmed the catch requested by PounceCatch.
     Caught(u64),
@@ -268,9 +270,14 @@ pub struct CatSchedule {
     plow_reacted: bool,
     plow_watch: bool,
     snow: bool,
+    /// A snowball hit the cat, from behind if `rear`. It shakes itself even beside a busy user,
+    /// who has just thrown it.
+    struck: bool,
+    rear: bool,
     after_snow: Option<AfterSnow>,
     ball: Option<Ball>,
-    approached: bool,
+    /// The thrown ball the cat gets up and walks to.
+    chase: Option<u64>,
     caught: bool,
     attached: bool,
     impact: Option<u64>,
@@ -316,9 +323,11 @@ impl CatSchedule {
             plow_reacted: false,
             plow_watch: false,
             snow: false,
+            struck: false,
+            rear: false,
             after_snow: None,
             ball: None,
-            approached: false,
+            chase: None,
             caught: false,
             attached: false,
             impact: None,
@@ -449,7 +458,8 @@ impl CatSchedule {
             glance: self.beats.glance,
             root_scale: match self.state {
                 Pounce => self.jump_scale() as f32,
-                Startled if !self.room(self.timing.startle_dx) => 0.,
+                Startled if !self.room(self.startle_dx()) => 0.,
+                Startled if self.rear => -1.,
                 _ => 1.,
             },
             on_dock: self.dock,
@@ -474,7 +484,12 @@ impl CatSchedule {
     }
 
     fn blocked(&self) -> bool {
-        self.working || self.visiting || self.plow
+        self.working || self.passed()
+    }
+
+    /// A visitor or the plow is on the cat's lane.
+    fn passed(&self) -> bool {
+        self.visiting || self.plow
     }
 
     fn land_duration(&self) -> Ms {
@@ -678,6 +693,7 @@ impl CatSchedule {
         if !matches!(state, Sit | Loaf | Shake) {
             self.after_snow = None;
         }
+        self.struck &= matches!(state, Startled | Sit | Turn);
         self.gathering = matches!(state, Petted | Carried)
             && matches!(
                 self.state,
@@ -757,6 +773,15 @@ impl CatSchedule {
         )
     }
 
+    /// The cat shies away from what startled it.
+    fn startle_dx(&self) -> f64 {
+        if self.rear {
+            -self.timing.startle_dx
+        } else {
+            self.timing.startle_dx
+        }
+    }
+
     fn can_turn(&self) -> bool {
         fits(
             self.span,
@@ -818,7 +843,7 @@ impl CatSchedule {
             (Start, _) => self.enter(Walk),
             (Walk, _) => {
                 if self.stopping
-                    || self.now >= self.walk_until
+                    || self.now >= self.walk_until && !self.chasing()
                     || !self.room(2. * self.timing.cycle_distance + self.timing.ramp_distance)
                 {
                     self.enter(Stop);
@@ -827,29 +852,47 @@ impl CatSchedule {
                     self.clock.elapsed = 0.;
                 }
             }
-            (Turn, _) => self.enter(if self.ball.is_some() {
-                Crouch
-            } else {
-                self.turn_from
-            }),
+            (Turn, _) => {
+                self.enter(if self.ball.is_some() {
+                    Crouch
+                } else {
+                    self.turn_from
+                });
+                if self.struck {
+                    self.shake_off();
+                }
+            }
             (Pounce, _) => {
                 self.move_by(self.facing.sign() * JUMP * self.jump_scale());
                 self.cancel_play();
             }
+            (Crouch, _) if self.can_chase() => {
+                self.chase = self.ball.map(|b| b.id);
+                self.exit();
+            }
             (Crouch | Bat | Hug, _) => self.cancel_play(),
             (Carried, _) => self.enter(Dangle),
             (Startled, _) => {
-                if !self.reduced && self.room(self.timing.startle_dx) {
-                    self.move_by(self.facing.sign() * self.timing.startle_dx);
+                let dx = self.startle_dx();
+                if !self.reduced && self.room(dx) {
+                    self.move_by(self.facing.sign() * dx);
                 }
-                if self.snow && !self.blocked() && !self.reduced {
-                    self.snow = false;
-                    self.enter(Shake);
+                self.enter(Sit);
+                if std::mem::take(&mut self.rear) && !self.passed() && self.can_turn() {
+                    self.enter(Turn);
                 } else {
-                    self.enter(Sit);
+                    self.shake_off();
                 }
             }
             (StandToSit, _) => self.enter(Sit),
+        }
+    }
+
+    fn shake_off(&mut self) {
+        let free = !self.blocked() || std::mem::take(&mut self.struck) && !self.passed();
+        if self.snow && free && !self.reduced {
+            self.snow = false;
+            self.enter(Shake);
         }
     }
 
@@ -997,7 +1040,11 @@ impl CatSchedule {
             self.lantern = false;
         }
         if self.state == Walk {
-            self.stopping |= self.blocked() || self.snow || self.ball.is_some();
+            self.stopping |= if self.chasing() {
+                self.within_leap(self.timing.ramp_distance)
+            } else {
+                self.blocked() || self.snow || self.ball.is_some()
+            };
             if self.clock.elapsed == 0.
                 && (self.stopping
                     || !self.room(self.timing.cycle_distance + self.timing.ramp_distance))

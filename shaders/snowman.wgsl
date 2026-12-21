@@ -9,6 +9,7 @@ struct SnowmanOut {
     @location(3) @interpolate(flat) shape: vec4f,
     @location(4) uv: vec2f,
     @location(5) @interpolate(flat) seams: vec4f,
+    @location(6) @interpolate(flat) cover: f32,
 }
 
 // Keep the eight accessories immediately after their head. A later ball
@@ -19,7 +20,7 @@ fn snowman_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) ->
     let part = i % 9u;
     if part == 0u {
         let q = ball_quad(v, index);
-        return SnowmanOut(q.pos, q.world, q.ball, q.foreground, q.shape, vec2f(0.0), q.seams);
+        return SnowmanOut(q.pos, q.world, q.ball, q.foreground, q.shape, vec2f(0.0), q.seams, q.cover);
     }
     if index == 0u || (outfit.x & (1u << index)) == 0u {
         return SnowmanOut();
@@ -80,13 +81,14 @@ fn snowman_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) ->
     let world = carrier.xy + offset + mat2x2f(a, b, -b, a) * ((local - anchor) * scale);
     let uv = (tile + local) / vec2f(160.0, 96.0);
     let foreground = params.foreground_balls & (1u << carrier_index);
-    return SnowmanOut(ndc(world), world, vec4f(0.0), foreground, vec4f(0.0), uv, vec4f(0.0));
+    return SnowmanOut(ndc(world), world, vec4f(0.0), foreground, vec4f(0.0), uv, vec4f(0.0), 0.0);
 }
 
 @fragment
 fn snowman_fs(in: SnowmanOut) -> @location(0) vec4f {
     if in.ball.z > 0.0 {
-        return shade_ball(in.world, in.ball, in.foreground, in.shape, in.seams);
+        return shade_ball(in.world, in.ball, in.foreground, in.shape, in.seams)
+            * ball_cover(in.world.x, in.world.y, in.cover);
     }
     let pixel = textureSample(tree_atlas, tree_linear, in.uv);
     return pixel * object_visibility(in.world, in.foreground != 0u);

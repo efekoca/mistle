@@ -48,6 +48,8 @@ pub const DEBRIS: usize = 4096;
 /// Seconds a clump lives at most.
 const DEBRIS_LIFE: f32 = 4.0;
 pub const PARTICLE_BYTES: usize = 32;
+/// Free balls that can press the snow in one frame; mirrors `grooves` in snow.wgsl.
+const GROOVES: usize = 4;
 pub const HEIGHT_BYTES: usize = SLOTS * COLS * 4;
 /// Offset in `u32` elements of the per-slot peak heights trailing the height and slope rows.
 pub const PEAKS_OFFSET: usize = 2 * SLOTS * COLS;
@@ -310,6 +312,11 @@ pub struct Params {
     /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
     pub gather_edge: u32,
     pub return_radius: f32,
+    /// The ball being gathered: index, how much it still rides on the snow, surface, and how
+    /// much of that snow lies in front of it.
+    pub clump: [f32; 4],
+    /// Snow pressed by free balls: from x to x, radius to test against windows, and surface.
+    pub grooves: [[f32; 4]; GROOVES],
     /// Live cat contact spans at the snow crest: `(left_x, right_x, lift_pt, slot + 1)`.
     pub cat_contact: [[f32; 4]; 4],
     /// One-shot cat contacts: (x, slot + 1, near side, 0) for a paw,
@@ -720,6 +727,8 @@ impl Snow {
         p.scoop = scoop.unwrap_or_default().map(|x| x as f32);
         p.dock_scoop = [0.0; 2];
         p.scoop_radii = [0.; 2];
+        p.clump = [0.; 4];
+        p.grooves = [[0.; 4]; GROOVES];
         self.set_foreground(0, false);
     }
 
@@ -2694,6 +2703,8 @@ mod tests {
             gather_columns,
             gather_edge,
             return_radius,
+            clump,
+            grooves,
             cat_contact,
             paw_prints,
             heap

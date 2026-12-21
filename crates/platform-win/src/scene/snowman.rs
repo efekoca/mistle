@@ -197,6 +197,7 @@ mod sys {
     struct SnowmanFrame<'a> {
         shared: &'a Shared,
         pass: &'a Pass,
+        next: usize,
     }
 
     impl BindResources<SnowmanResource> for SnowmanFrame<'_> {
@@ -210,10 +211,9 @@ mod sys {
 
         fn srv(&self, resource: SnowmanResource) -> Option<ID3D11ShaderResourceView> {
             match resource {
+                SnowmanResource::Core(core) => self.shared.core_srv(core, self.next),
                 SnowmanResource::Atlas => Some(self.pass.atlas_srv.clone()),
-                SnowmanResource::Core(_)
-                | SnowmanResource::Outfit
-                | SnowmanResource::LinearSampler => None,
+                SnowmanResource::Outfit | SnowmanResource::LinearSampler => None,
             }
         }
 
@@ -260,14 +260,24 @@ mod sys {
             &self.atlas_srv
         }
 
-        pub(crate) fn draw(&self, shared: &Shared, outfit: Outfit, range: Range<usize>) {
+        pub(crate) fn draw(
+            &self,
+            shared: &Shared,
+            next: usize,
+            outfit: Outfit,
+            range: Range<usize>,
+        ) {
             let Some(draw) = plan_draw(range) else {
                 return;
             };
             if !upload_cbuffer(&shared.context, &self.uniforms, &outfit, "Outfit") {
                 return;
             }
-            let bindings = SnowmanFrame { shared, pass: self };
+            let bindings = SnowmanFrame {
+                shared,
+                pass: self,
+                next,
+            };
             shared.with_base_instance(draw.base_instance, || {
                 shared.draw_strips(
                     &self.pipeline,
@@ -530,8 +540,13 @@ mod tests {
             + plan.snowman_fs.uavs.len()
             + plan.snowman_fs.samplers.len();
         assert_eq!(fs_planned, fs.bindings.len());
-        assert_eq!(plan.vs_srv_slots, 0);
-        assert_eq!(plan.ps_srv_slots, 1);
+        // Both stages read the pile under a ball that is still being gathered.
+        let heights = SnowmanResource::Core(ResourceId::HeightsRelaxed);
+        for stage in [&plan.snowman_vs, &plan.snowman_fs] {
+            assert!(stage.srvs.iter().any(|b| b.resource == heights));
+        }
+        assert_eq!(plan.vs_srv_slots, 1);
+        assert_eq!(plan.ps_srv_slots, 2);
 
         assert_eq!(
             snowman_resource(0, 0),

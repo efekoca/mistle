@@ -31,6 +31,8 @@ const BALLS: u32 = 24u;
 // bit, but bit 31 lies outside the ball slots and still identifies the layer.
 const FRONT_LAYER: u32 = 0x80000000u;
 const SCOOP_KEEP: f32 = 0.15;
+const GROOVE_KEEP: f32 = 0.6;
+const GROOVE_HOLD: f32 = 8.0;
 // Spread of clump velocities, low and high corners as x, y, x, y: thrown snow is kicked up to clear
 // the pile, spilled snow just drops, swept snow sprays up a little.
 const THROWN: vec4f = vec4f(-40.0, -100.0, 40.0, -300.0);
@@ -143,6 +145,12 @@ struct Params {
     gather_columns: vec2i,
     gather_edge: u32,
     return_radius: f32,
+    // The ball being gathered: its index, how much it still rides on the snow, its surface, and
+    // how much of that snow lies in front of it.
+    clump: vec4f,
+    // Where free balls pressed the snow this frame: from x to x, the ball's radius if a window can
+    // hide it, and the surface. Unlike a scoop, the snow stays, packed under the track.
+    grooves: array<vec4f, 4>,
     // Up to four live cat contact spans at the snow crest: (left_x, right_x, lift_pt, slot + 1).
     cat_contact: array<vec4f, 4>,
     // Cat contact: (x, slot + 1, near side or body depth, body radius or 0).
@@ -576,6 +584,20 @@ fn slope_limits(s: u32, c: u32, n: u32, clear: bool) -> vec2i {
     return max(loose, vec2i(slopes));
 }
 
+// The rolling ball itself holds up the snow around its contact until it has passed.
+fn groove_held(s: u32, x: f32) -> bool {
+    for (var i = 0u; i < 4u; i++) {
+        let g = params.grooves[i];
+        if g.x >= g.y {
+            break;
+        }
+        if u32(g.w) == s && min(abs(x - g.x), abs(x - g.y)) < GROOVE_HOLD {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     let surf = params.surface[s];
     let h = stored_height(s, i32(c));
@@ -602,8 +624,11 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     let l = stored_height(s, i32(c) - 1);
     let r = stored_height(s, i32(c) + 1);
     let idx = s * COLS + c;
-    let left = select(select(0, h, wall), select(l, h, c == blade || idx == params.gather_edge), c > 0u);
-    let right = select(select(0, h, wall), select(r, h, c + 1u == blade || idx + 1u == params.gather_edge), c + 1u < n);
+    let half_w = 0.5 * surf.col_w;
+    let stop_l = c == blade || idx == params.gather_edge || groove_held(s, x - half_w);
+    let stop_r = c + 1u == blade || idx + 1u == params.gather_edge || groove_held(s, x + half_w);
+    let left = select(select(0, h, wall), select(l, h, stop_l), c > 0u);
+    let right = select(select(0, h, wall), select(r, h, stop_r), c + 1u < n);
     let inflow = select(0, slide(left, h, repose.x), c > 0u) + select(0, slide(right, h, repose.y), c + 1u < n);
     var out = max(h - slide(h, left, repose.x) - slide(h, right, repose.y) + inflow, 0);
     let scoop = select(params.scoop, params.dock_scoop, s == DOCK);
@@ -616,6 +641,18 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
         let keep = i32(f32(out) * SCOOP_KEEP);
         atomicAdd(&scooped, u32(round(f32(out - keep) * (surf.col_w / COL_W))));
         out = keep;
+    }
+    if wall || s == DOCK {
+        for (var i = 0u; i < 4u; i++) {
+            let g = params.grooves[i];
+            if g.x >= g.y {
+                break;
+            }
+            if u32(g.w) == s && x >= g.x && x < g.y
+                && (g.z == 0.0 || object_visibility(vec2f(x, surf.y - g.z), false) > 0.0) {
+                out = i32(f32(out) * GROOVE_KEEP);
+            }
+        }
     }
     return out;
 }
@@ -752,7 +789,6 @@ fn return_clump(slot: u32, surf: Surface) {
     let ceiling = u32((max_height(slot) + 1.25) * FIXED);
     var left = params.return_units;
     var assigned = 0u;
-    var previous = 0;
     for (var c = lo; c < hi; c++) {
         // Integrate a raised cosine at column boundaries so rounding never accumulates.
         let t = clamp((f32(c + 1) - centre) / radius, -1.0, 1.0);
@@ -760,11 +796,12 @@ fn return_clump(slot: u32, surf: Surface) {
         let total = clamp(u32(round(f32(params.return_units) * fraction)), assigned, params.return_units);
         let add = add_to_pile(slot * COLS + u32(c), total - assigned, ceiling);
         if c > lo {
-            let j = (SLOTS + slot) * COLS + u32(c);
-            let slope = min(u32(abs(i32(add) - previous)), u32(PACKED_REPOSE * FIXED * surf.col_w));
-            atomicStore(&relaxed[j], slope);
+            // The mound grows over several frames; hold the slope it has reached so far.
+            let i = slot * COLS + u32(c);
+            let drop = i32(atomicLoad(&relaxed[i])) - i32(atomicLoad(&relaxed[i - 1u]));
+            let slope = min(u32(abs(drop)), u32(PACKED_REPOSE * FIXED * surf.col_w));
+            atomicStore(&relaxed[(SLOTS + slot) * COLS + u32(c)], slope);
         }
-        previous = i32(add);
         assigned = total;
         left -= add;
     }
@@ -941,6 +978,8 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
     return vec4f(encode(color) * a + encode(SHADE) * under, a + under) * visible;
 }
 
+// Share of its radius a ball being gathered sinks into the snow it rides on.
+const SUNK: f32 = 0.35;
 // Light falls on a ball from the upper left and in front.
 const BALL_LIGHT: vec3f = vec3f(-0.45, -0.6, 0.66);
 
@@ -951,6 +990,7 @@ struct BallOut {
     @location(2) @interpolate(flat) foreground: u32,
     @location(3) @interpolate(flat) shape: vec4f,
     @location(4) @interpolate(flat) seams: vec4f,
+    @location(5) @interpolate(flat) cover: f32,
 }
 
 @vertex
@@ -974,7 +1014,12 @@ fn ball_relief_scale(radius: f32) -> f32 {
 }
 
 fn ball_quad(v: u32, i: u32) -> BallOut {
-    let b = params.balls[i];
+    var b = params.balls[i];
+    var cover = 0.0;
+    if i == u32(params.clump.x) && params.clump.w > 0.0 {
+        cover = params.clump.w;
+        b.y -= params.clump.y * max(pile_height(u32(params.clump.z), b.x).x - SUNK * b.z, 0.0);
+    }
     let shape = vec4f(ball_axes(i), params.ball_shape[i].zw);
     let seams = params.ball_seams[i];
     let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
@@ -989,7 +1034,17 @@ fn ball_quad(v: u32, i: u32) -> BallOut {
         world.y = b.y + seams.z;
     }
     let foreground = params.foreground_balls & ((1u << i) | FRONT_LAYER);
-    return BallOut(ndc(world), world, b, foreground, shape, seams);
+    return BallOut(ndc(world), world, b, foreground, shape, seams, cover);
+}
+
+// The snow a gathered ball still sinks into covers its foot.
+fn ball_cover(x: f32, y: f32, cover: f32) -> f32 {
+    if cover <= 0.0 {
+        return 1.0;
+    }
+    let slot = u32(params.clump.z);
+    let line = params.surface[slot].y - cover * pile_height(slot, x).x;
+    return 1.0 - smoothstep(line - 0.75, line + 0.75, y);
 }
 
 fn hash2(p: vec2f) -> f32 {
@@ -1032,7 +1087,8 @@ fn ball_foot(x: f32, contact: f32) -> vec2f {
 
 @fragment
 fn ball_fs(in: BallOut) -> @location(0) vec4f {
-    return shade_ball(in.world, in.ball, in.foreground, in.shape, in.seams);
+    return shade_ball(in.world, in.ball, in.foreground, in.shape, in.seams)
+        * ball_cover(in.world.x, in.world.y, in.cover);
 }
 
 fn shade_ball(world: vec2f, b: vec4f, foreground: u32, shape: vec4f, seams: vec4f) -> vec4f {

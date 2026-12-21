@@ -21,6 +21,11 @@ impl Dusting {
         }
     }
 
+    /// A snowball leaves part of a coat behind.
+    pub(super) fn powder(&mut self) {
+        self.amount = (self.amount + self.full * 2 / 5).min(self.full);
+    }
+
     pub(super) fn fraction(&self) -> f32 {
         if self.amount == 0 {
             return 0.;

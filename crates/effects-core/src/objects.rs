@@ -4,6 +4,7 @@
 mod cat;
 mod packing;
 pub mod play;
+mod roll;
 #[cfg(test)]
 mod soft_tests;
 mod tree;
@@ -12,6 +13,9 @@ mod undo;
 pub use cat::{CAT_DRAG_THRESHOLD, CatCarry, CatCommand, CatPart, CatTarget, SNOW_BINS};
 use packing::{Joint, Packing};
 use play::CatBody;
+pub use play::Splat;
+pub use roll::Groove;
+use roll::ROLL_MIN;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -58,17 +62,13 @@ fn packed_radius(radius: f64, area: f64) -> f64 {
         .min(MAX_RADIUS)
 }
 
+/// How far the pointer reaches into the ball it pushes, in points.
+pub const TOUCH: f64 = 1.0;
 /// A rolling ball picks up the snow this far either side of where it touches the floor, as a share
 /// of its radius.
 const CONTACT: f64 = 0.3;
 /// Points per second squared, as for thrown clumps of snow.
 pub const GRAVITY: f64 = 1800.0;
-/// Ground-roll deceleration on snow, in points per second squared.
-const ROLL_DECEL: f64 = 700.0;
-/// Slowest horizontal release or landing roll speed that keeps rolling.
-const ROLL_MIN: f64 = 8.0;
-/// Furthest a single free roll can travel on snow, in points.
-const ROLL_MAX_DISTANCE: f64 = 90.0;
 /// Share of horizontal throw speed kept as a brief snow roll on landing, capped below impact speed.
 const LAND_ROLL: f64 = 0.35;
 const LAND_ROLL_MAX: f64 = 235.0;
@@ -172,6 +172,13 @@ impl Ball {
             .wrapping_mul(STACK as u32)
             .wrapping_add(index as u32 + 1);
         f64::from(key.wrapping_mul(0x9e3779b9)) / 4294967296.
+    }
+
+    /// Rolls the ball to touch a pointer at `x` that pushes it in `direction`.
+    pub fn push(&mut self, x: f64, direction: f64) {
+        let x = x + direction * (self.r - TOUCH).max(0.);
+        self.spin += (x - self.x) / self.r.max(0.5 * NEW_RADIUS);
+        self.x = x;
     }
 
     pub fn center_y(self) -> f64 {
@@ -487,6 +494,8 @@ pub struct Desk {
     scoop: Option<Scoop>,
     dock_scoop: Option<Scoop>,
     roller: Option<u64>,
+    grooves: Vec<Groove>,
+    splats: Vec<Splat>,
     /// Something changed that is kept and has come to rest since `saved` was last taken.
     unsaved: bool,
     snowballs_edited: bool,
@@ -520,6 +529,8 @@ impl Desk {
             scoop: None,
             dock_scoop: None,
             roller: None,
+            grooves: Vec::new(),
+            splats: Vec::new(),
             unsaved: false,
             snowballs_edited: false,
             new_snowman: 0,
@@ -626,6 +637,8 @@ impl Desk {
         self.scoop = None;
         self.dock_scoop = None;
         self.roller = None;
+        self.grooves.clear();
+        self.splats.clear();
     }
 
     pub fn count(&self) -> usize {
@@ -642,25 +655,42 @@ impl Desk {
         true
     }
 
-    /// A preview has no object id, hit target or saved state.
-    pub fn clump(&self, x: f64, base: f64, area: f64, seed: Option<f64>) -> Ball {
+    /// The snow gathered ahead of a pointer at `tip`, or the `last` one grown to `area`. This
+    /// preview has no object id, hit target or saved state.
+    pub fn clump(&self, tip: [f64; 2], direction: f64, area: f64, last: Option<Ball>) -> Ball {
         let r = packed_radius(0., area);
-        let mut ball = Ball::new(x, r);
-        ball.seed = seed.unwrap_or_else(|| Ball::material(self.next_id, 0));
-        ball.y = base - r;
+        let mut ball = last.unwrap_or_else(|| {
+            let mut ball = Ball::new(tip[0], r);
+            ball.seed = Ball::material(self.next_id, 0);
+            ball
+        });
+        ball.r = r;
+        ball.y = tip[1] - r;
+        ball.push(tip[0], direction);
         ball.grounded = true;
         ball.pack(0., self.width, 0., true, true);
         ball
     }
 
-    pub fn finish_clump(&mut self, ball: Ball) -> bool {
+    /// Lets the finished ball go; it rolls on at the speed `vx` it was pushed with.
+    pub fn finish_clump(&mut self, ball: Ball, vx: f64) -> bool {
         if self.holding() || self.count() >= BALLS || ball.r < NEW_RADIUS {
             return false;
+        }
+        if vx != 0. {
+            // The lip the pointer left behind the ball goes down with it.
+            let lip = ball.x - vx.signum() * (ball.r + 3.);
+            let on_dock = ball.y + ball.r < self.floor;
+            self.press(self.next_id, [lip, ball.x], ball.r, on_dock);
         }
         self.objects.push(Object {
             id: self.next_id,
             balls: vec![ball],
-            flight: None,
+            flight: (vx.abs() >= roll::ROLL_MIN).then_some(Flight {
+                vel: [vx, 0.],
+                rolling: true,
+                ..Flight::default()
+            }),
         });
         self.next_id += 1;
         self.snowballs_edited = true;
@@ -810,7 +840,11 @@ impl Desk {
                 }
             }
         }
-        self.advance(dt, windows, cat)
+        let Some(cat) = cat else {
+            return self.advance(dt, windows, None);
+        };
+        self.advance(dt, windows, Some(cat));
+        self.splats.extend(cat.splat.take());
     }
 
     /// A window alone is no reason to move a stack if there is no clear spot for it.
@@ -1104,6 +1138,8 @@ impl Desk {
         self.scoop = None;
         self.dock_scoop = None;
         self.roller = None;
+        self.grooves.clear();
+        self.splats.clear();
         self.pending_shatters.clear();
         self.pending_shatter_undo = None;
         self.cleared_shatters = true;
@@ -1397,10 +1433,9 @@ impl Desk {
             let base = surface_at(shelf(self.last_dock, floor), floor, b.x);
             let grounded = b.y >= base - b.r && vel[1] >= 0.0;
             let rolling = grounded && user && object.balls.len() == 1 && vel[0].abs() >= ROLL_MIN;
-            let max_roll = (2.0 * ROLL_DECEL * ROLL_MAX_DISTANCE).sqrt();
             object.flight = Some(Flight {
                 vel: if rolling {
-                    [vel[0].clamp(-max_roll, max_roll), 0.0]
+                    [vel[0], 0.0]
                 } else if grounded {
                     [0.0; 2]
                 } else {
@@ -1652,127 +1687,6 @@ impl Desk {
         best
     }
 
-    /// Advances a rolling single ball along the floor or Dock; returns whether it came to rest.
-    fn roll(
-        &mut self,
-        i: usize,
-        dt: f64,
-        flight: Flight,
-        ledge: Option<Rect>,
-        cat: Option<&mut CatBody>,
-    ) -> bool {
-        let (width, floor) = (self.width, self.floor);
-        let start = self.objects[i].bottom();
-        let r = self.objects[i].widest();
-        let vx = flight.vel[0];
-        let speed = vx.abs();
-        if speed < 1e-6 {
-            self.objects[i].flight = None;
-            self.objects[i].stack();
-            return true;
-        }
-        if dt <= 0.0 {
-            return false;
-        }
-        let base = surface_at(ledge, floor, start.x);
-        if start.y < base - start.r - 0.01 {
-            let next = Flight {
-                vel: [vx, 0.0],
-                rolling: false,
-                ..flight
-            };
-            self.objects[i].flight = Some(next);
-            return self.fly(i, dt, next, &[], cat);
-        }
-        let sign = vx.signum();
-        let stop_t = speed / ROLL_DECEL;
-        let move_t = dt.min(stop_t);
-        let next_speed = (speed - ROLL_DECEL * move_t).max(0.0);
-        let raw_end = start.x + sign * 0.5 * (speed + next_speed) * move_t;
-        let min_x = r;
-        let max_x = (width - r).max(r);
-        let mut end_x = raw_end.clamp(min_x, max_x);
-        let mut stopped = end_x != raw_end;
-        let mut drop_off = false;
-
-        if let Some(d) = ledge {
-            if base == floor {
-                if sign > 0.0 && start.x <= d.x && end_x + r > d.x {
-                    end_x = (d.x - r).max(start.x);
-                    stopped = true;
-                } else if sign < 0.0 && start.x >= d.x + d.width && end_x - r < d.x + d.width {
-                    end_x = (d.x + d.width + r).min(start.x);
-                    stopped = true;
-                }
-            } else if end_x < d.x {
-                end_x = d.x - 1e-4;
-                drop_off = true;
-                stopped = false;
-            } else if end_x >= d.x + d.width {
-                end_x = d.x + d.width;
-                drop_off = true;
-                stopped = false;
-            }
-        }
-
-        for (k, o) in self.objects.iter().enumerate() {
-            if k == i || o.flight.is_some() || self.holding_balls(o.id) {
-                continue;
-            }
-            let other = o.bottom();
-            if (other.y + other.r - base).abs() > 0.5 {
-                continue;
-            }
-            let gap = other.r + r;
-            if sign > 0.0 && other.x > start.x && end_x > other.x - gap {
-                end_x = (other.x - gap).max(start.x);
-                stopped = true;
-                drop_off = false;
-            } else if sign < 0.0 && other.x < start.x && end_x < other.x + gap {
-                end_x = (other.x + gap).min(start.x);
-                stopped = true;
-                drop_off = false;
-            }
-        }
-
-        let dist = (end_x - start.x).abs();
-        let disc = (speed * speed - 2.0 * ROLL_DECEL * dist).max(0.0);
-        let step_t = ((speed - disc.sqrt()) / ROLL_DECEL).clamp(0.0, move_t);
-        if let Some(cat) = cat
-            && step_t > 0.0
-        {
-            let object = &mut self.objects[i];
-            if cat.sweep(object, start, flight, step_t, width) {
-                return false;
-            }
-        }
-        let end_speed = (speed - ROLL_DECEL * step_t).max(0.0);
-        let object = &mut self.objects[i];
-        object.balls[0].x = end_x.clamp(min_x, max_x);
-        object.balls[0].y = base - start.r;
-        object.balls[0].spin += (object.balls[0].x - start.x) / start.r;
-        if drop_off {
-            object.flight = Some(Flight {
-                vel: [sign * end_speed, 0.0],
-                rolling: false,
-                ..flight
-            });
-            object.stack();
-            return false;
-        }
-        if stopped || end_speed < 0.01 || move_t < dt {
-            object.flight = None;
-            object.stack();
-            return true;
-        }
-        object.flight = Some(Flight {
-            vel: [sign * end_speed, 0.0],
-            ..flight
-        });
-        object.stack();
-        false
-    }
-
     /// Moves object `i` if it flies; returns whether it landed. Landing on a ball at least as large,
     /// with room in the stack, it joins that snowman; otherwise it falls past.
     fn fly(
@@ -1991,8 +1905,7 @@ impl Desk {
         object.balls[0].packing.impact(speed);
         object.balls[0].y = base - falling.r;
         let roll_vx = (vel[0] * LAND_ROLL).clamp(-LAND_ROLL_MAX, LAND_ROLL_MAX);
-        if size == 1 && hit.is_none() && flight.dragged_from.is_some() && roll_vx.abs() >= ROLL_MIN
-        {
+        if size == 1 && hit.is_none() && roll_vx.abs() >= ROLL_MIN {
             let roll_flight = Flight {
                 vel: [roll_vx, 0.0],
                 rolling: true,
@@ -2287,17 +2200,26 @@ mod tests {
     #[test]
     fn a_clump_becomes_the_same_grabbable_saved_ball_at_scoop_mass() {
         let mut desk = desk();
-        let small = desk.clump(140., 500., SNOWBALL_AREA / 4., None);
+        let small = desk.clump([140., 500.], 1., SNOWBALL_AREA / 4., None);
         assert_eq!(small.r, NEW_RADIUS / 2.);
-        assert!(!desk.finish_clump(small));
+        assert_eq!(small.x - small.r, 140. - TOUCH);
+        assert!(!desk.finish_clump(small, 0.));
         assert!(!desk.grab([140., 496.], 0.));
         assert!(desk.saved().is_empty());
-        let full = desk.clump(240., 500., SNOWBALL_AREA, Some(small.seed()));
-        assert!(desk.finish_clump(full));
+        let full = desk.clump([240., 500.], 1., SNOWBALL_AREA, Some(small));
+        assert_eq!(full.x - full.r, 240. - TOUCH);
+        assert_eq!(full.seed(), small.seed());
+        assert!(full.spin > small.spin);
+        assert!(desk.finish_clump(full, 200.));
         assert_eq!(desk.balls().next(), Some(full));
-        assert!(desk.take_saved());
+        assert!(
+            settle(&mut desk),
+            "it rolls on, then saves where it stopped"
+        );
+        let b = desk.balls().next().unwrap();
+        assert!((15. ..40.).contains(&(b.x - full.x)), "{}", b.x - full.x);
         assert_eq!(desk.saved()[0].radii, [NEW_RADIUS]);
-        assert!(desk.grab([240., 492.], 0.1));
+        assert!(desk.grab([b.x, 492.], 0.1));
     }
 
     fn with_snowman() -> Desk {
@@ -2419,76 +2341,6 @@ mod tests {
         assert_eq!(desk.foreground_balls(), 0b100);
         assert!(desk.take_scoop().is_some());
         assert_eq!(desk.foreground_balls(), 0);
-    }
-
-    #[test]
-    fn a_floor_released_ball_rolls_with_spin_and_stops_at_other_balls() {
-        for (speed, expected) in [
-            (120.0, 120.0_f64.powi(2) / (2.0 * ROLL_DECEL)),
-            (300.0, 300.0_f64.powi(2) / (2.0 * ROLL_DECEL)),
-            (600.0, ROLL_MAX_DISTANCE),
-            (1500.0, ROLL_MAX_DISTANCE),
-        ] {
-            for dt in [1.0 / 30.0, 1.0 / 60.0] {
-                let mut desk = desk();
-                desk.add(100.0);
-                let end_x = 100.0 + speed * 0.2;
-                drag(&mut desk, [100.0, 492.0], [end_x, 492.0], 0.2);
-                let start = desk.balls().next().unwrap();
-                assert!(!desk.step(dt));
-                for _ in 0..120 {
-                    if desk.step(dt) {
-                        break;
-                    }
-                }
-                let end = desk.balls().next().unwrap();
-                let travel = end.x - start.x;
-                assert!(
-                    (travel - expected).abs() < 1e-4,
-                    "speed={speed} dt={dt}: travel={travel} expected={expected}"
-                );
-                assert_eq!(end.y, 492.0);
-                assert!(end.spin > start.spin);
-            }
-        }
-
-        // Stopping flush against another resting ball on the floor.
-        {
-            let mut desk = desk();
-            desk.add(100.0);
-            desk.add(200.0);
-            drag(&mut desk, [100.0, 492.0], [160.0, 492.0], 0.2);
-            let start = desk.balls().last().unwrap();
-            assert!(!desk.step(DT));
-            assert!(settle(&mut desk));
-            let end = desk.balls().last().unwrap();
-            assert!((end.x - (200.0 - 2.0 * NEW_RADIUS)).abs() < 1e-6);
-            assert_eq!(end.y, 492.0);
-            assert!(end.spin > start.spin);
-        }
-
-        // An airborne user throw lands with a short snow roll capped below 40 pt.
-        for (vx, expected) in [
-            (300.0, (300.0 * LAND_ROLL).powi(2) / (2.0 * ROLL_DECEL)),
-            (1000.0, LAND_ROLL_MAX.powi(2) / (2.0 * ROLL_DECEL)),
-        ] {
-            let mut desk = desk();
-            desk.add(100.0);
-            assert!(desk.grab([100.0, 492.0], 0.0));
-            desk.drag([100.0, 460.0], 0.05);
-            desk.drag([100.0 + vx * 0.1, 460.0], 0.15);
-            desk.release(0.15);
-            let start_x = desk.balls().next().unwrap().x;
-            let air_t = (2.0 * (492.0 - 460.0) / GRAVITY).sqrt();
-            let land_x = start_x + vx * air_t;
-            assert!(settle(&mut desk));
-            let end_x = desk.balls().next().unwrap().x;
-            let roll = end_x - land_x;
-            assert!(
-                (roll - expected).abs() < 1.0 && roll < 40.0,
-                "vx={vx}: roll={roll} expected={expected}"
-            );
-        }
     }
 
     #[test]

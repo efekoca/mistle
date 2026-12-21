@@ -322,6 +322,32 @@ fn a_window_does_not_share_visitors_or_ball_targets_with_the_ground() {
 }
 
 #[test]
+fn a_snowball_thrown_at_a_cat_on_a_window_startles_it_and_falls_away() {
+    let Some(bytes) = captures() else { return };
+    for (side, reduced) in [(1., false), (-1., false), (1., true)] {
+        let mut g = game(&bytes, None);
+        g.snow.set_reduce_motion(reduced);
+        release(&mut g, [260., 152.], &[EDGE]);
+        seated(&mut g, &[EDGE]);
+        g.throw(90. * side, 200., -700. * side, -60.);
+        let mut states = vec![State::Sit];
+        for _ in 0..8 * 30 {
+            let state = tick(&mut g, &[EDGE], None);
+            if states.last() != Some(&state) {
+                states.push(state);
+            }
+            assert_eq!(g.cat.drawing.uniforms.anchor[1], 152.);
+            assert!(g.cat.schedule.target().is_none());
+        }
+        assert_eq!(states[1], State::Startled, "{side} {states:?}");
+        assert_eq!(states.last(), Some(&State::Sit), "{side} {states:?}");
+        assert_eq!(states.contains(&State::Turn), side < 0. && !reduced);
+        let b = g.desk.balls().next().unwrap();
+        assert!((b.y + b.r - 324.).abs() < 1., "{b:?}");
+    }
+}
+
+#[test]
 fn a_falling_cat_can_be_caught_mid_reach_at_each_display_rate() {
     let Some(bytes) = captures() else { return };
     for hz in [15, 30, 60] {

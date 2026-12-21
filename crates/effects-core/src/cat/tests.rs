@@ -66,7 +66,7 @@ fn catch_flake_yields_to_touch_but_finishes_before_shaking_or_watching() {
     for (event, state) in [
         (Event::PickedUp, Carried),
         (Event::Petted, Petted),
-        (Event::BallNear(ball(550.)), Bat),
+        (Event::BallNear(ball(525.)), Bat),
         (Event::SnowAccumulated, Shake),
         (Event::HesperStart, SitFront),
     ] {
@@ -311,7 +311,7 @@ fn reduced_motion_preserves_walk_and_beat_phase() {
 #[test]
 fn retiming_never_repeats_or_loses_a_crossed_marker() {
     let mut c = cat();
-    c.update(1000, IDLE, &[Event::BallNear(ball(550.))]);
+    c.update(1000, IDLE, &[Event::BallNear(ball(525.))]);
     let f = c.update(1414, IDLE, &[]);
     assert_eq!(
         f.events,
@@ -326,7 +326,7 @@ fn retiming_never_repeats_or_loses_a_crossed_marker() {
     assert!(f.events.is_empty());
     assert!(c.update(2000, REDUCED, &[]).events.is_empty());
     let mut c = cat();
-    c.update(0, REDUCED, &[Event::BallNear(ball(550.))]);
+    c.update(0, REDUCED, &[Event::BallNear(ball(525.))]);
     let f = c.update(558, IDLE, &[]);
     assert_eq!(f.events[0].cue, Cue::BallContact);
     assert!(c.update(850, IDLE, &[]).events.is_empty());
@@ -417,7 +417,7 @@ fn edge_turn_requires_swept_room_and_must_not_extend_the_stroll_forever() {
 #[test]
 fn direct_events_preempt_autonomy_and_early_release_lands_once() {
     let mut c = stroll(500., WORK);
-    let f = c.update(45000, WORK, &[Event::Petted, Event::BallNear(ball(550.))]);
+    let f = c.update(45000, WORK, &[Event::Petted, Event::BallNear(ball(525.))]);
     assert_eq!(f.state, Petted);
     let f = c.update(
         45010,
@@ -425,7 +425,11 @@ fn direct_events_preempt_autonomy_and_early_release_lands_once() {
         &[
             Event::PickedUp,
             Event::Petted,
-            Event::BallContact { id: 1, speed: 300. },
+            Event::BallContact {
+                id: 1,
+                speed: 300.,
+                rear: false,
+            },
         ],
     );
     assert_eq!(f.state, Carried);
@@ -495,7 +499,7 @@ fn lane_events_watch_once_and_never_wake_a_sleeping_cat() {
     c.update(
         wake_at(0) - 10000,
         IDLE,
-        &[Event::HesperStart, Event::BallNear(ball(550.))],
+        &[Event::HesperStart, Event::BallNear(ball(525.))],
     );
     assert_eq!(c.update(wake_at(0), IDLE, &[]).state, Sleep);
     assert_eq!(
@@ -520,16 +524,67 @@ fn sleeping_pet_sighs_but_a_fast_impact_startles_once_until_separation() {
     let asleep = wake_at(0) - 180000;
     let f = c.update(asleep, WORK, &[Event::Petted]);
     assert_eq!((f.state, f.beat), (Sleep, Some((Beat::SleepSigh, 0.))));
-    let hit = Event::BallContact { id: 2, speed: 240. };
+    let hit = Event::BallContact {
+        id: 2,
+        speed: 240.,
+        rear: false,
+    };
     assert_eq!(c.update(asleep + 10, WORK, &[hit]).state, Startled);
     let f = c.update(asleep + 1160, WORK, &[hit]);
-    assert_eq!((f.state, f.x), (Sit, 495.));
-    assert_eq!(c.update(asleep + 1170, WORK, &[hit]).state, Sit);
+    assert_eq!((f.state, f.x), (Shake, 495.));
+    assert_eq!(c.update(asleep + 1170, WORK, &[hit]).state, Shake);
     assert_eq!(
         c.update(asleep + 1180, WORK, &[Event::BallGone(2), hit])
             .state,
         Startled
     );
+}
+
+#[test]
+fn a_snowball_from_behind_turns_the_cat_around_before_it_shakes() {
+    for (rear, reduced) in [(false, false), (true, false), (true, true)] {
+        let mut c = cat();
+        let input = if reduced { REDUCED } else { WORK };
+        let facing = c.update(0, input, &[]).facing;
+        let hit = Event::BallContact {
+            id: 2,
+            speed: 400.,
+            rear,
+        };
+        assert_eq!(c.update(100, input, &[hit]).state, Startled);
+        let mut states = vec![Startled];
+        let mut t = 100;
+        while states.last() != Some(&Sit) {
+            t += 10;
+            assert!(t < 10_000);
+            let f = c.update(t, input, &[Event::BallGone(2)]);
+            if states.last() != Some(&f.state) {
+                states.push(f.state);
+            }
+        }
+        let f = c.update(t, input, &[]);
+        assert_eq!(f.facing == facing, !rear);
+        // It shies away from the ball, whichever end was hit.
+        assert_eq!(f.x < 500., !rear && !reduced);
+        let expected: &[State] = match (rear, reduced) {
+            (false, _) => &[Startled, Shake, Sit],
+            (true, false) => &[Startled, Turn, Shake, Sit],
+            (true, true) => &[Startled, Turn, Sit],
+        };
+        assert_eq!(states, expected);
+    }
+
+    // The plow keeps it quiet.
+    let mut c = cat();
+    c.update(0, WORK, &[]);
+    let hit = Event::BallContact {
+        id: 2,
+        speed: 400.,
+        rear: true,
+    };
+    c.update(100, WORK, &[hit]);
+    c.update(200, WORK, &[Event::BallGone(2), Event::PlowPassing(true)]);
+    assert_eq!(c.update(2000, WORK, &[]).state, Sit);
 }
 
 fn play(input: Input, radius: f64) -> CatSchedule {
@@ -544,7 +599,7 @@ fn play(input: Input, radius: f64) -> CatSchedule {
         input,
         &[Event::BallNear(Ball {
             radius,
-            ..ball(550.)
+            ..ball(525.)
         })],
     );
     c
@@ -555,7 +610,7 @@ fn only_direct_throws_override_work_and_oversized_or_reduced_balls_only_get_batt
     let mut c = cat();
     let ambient = Ball {
         user_thrown: false,
-        ..ball(550.)
+        ..ball(525.)
     };
     assert_eq!(c.update(0, WORK, &[Event::BallNear(ambient)]).state, Sit);
     for (input, radius, contact) in [(REDUCED, 8., 650 + 594), (WORK, 60., 420 + 414)] {
@@ -630,7 +685,7 @@ fn quiet_snow_clearing_never_emits_a_puff() {
 #[test]
 fn pause_freezes_clip_and_does_not_replay_missed_time() {
     let mut c = cat();
-    c.update(100, IDLE, &[Event::BallNear(ball(550.))]);
+    c.update(100, IDLE, &[Event::BallNear(ball(525.))]);
     let f = c.update(300, IDLE, &[Event::Pause]);
     assert_eq!(f.next_change_ms, None);
     assert_eq!(c.update(100000, IDLE, &[]).local_ms, 200.);
@@ -775,9 +830,73 @@ fn a_new_ball_must_move_but_a_tracked_ball_can_stop_in_reach() {
         assert_eq!(c.update(0, IDLE, &[near(550., speed)]).state, Sit);
     }
     assert_eq!(c.update(0, IDLE, &[near(570., 8.)]).state, Crouch);
-    assert_eq!(c.update(980, IDLE, &[near(550., 0.)]).state, Bat);
-    assert_eq!(c.update(2132, IDLE, &[near(550., 0.)]).state, Sit);
-    assert_eq!(c.update(2133, IDLE, &[near(550., 0.)]).state, Sit);
+    // Beyond the paw, but within a leap.
+    assert_eq!(c.update(980, IDLE, &[near(550., 0.)]).state, Crouch);
+    assert_eq!(c.update(1541, IDLE, &[near(550., 0.)]).state, Pounce);
+    assert_eq!(c.update(2640, IDLE, &[near(550., 0.)]).state, Sit);
+    assert_eq!(c.update(2641, IDLE, &[near(550., 0.)]).state, Sit);
+}
+
+#[test]
+fn the_paw_only_swings_at_a_ball_it_can_touch() {
+    for (dx, state) in [(20., Bat), (28., Bat), (30., Crouch), (60., Crouch)] {
+        let mut c = cat();
+        c.timing.pounce_percent = 0;
+        let near = [Event::BallNear(ball(500. + dx))];
+        assert_eq!(c.update(0, IDLE, &near).state, state, "{dx}");
+        let mut t = 0;
+        while c.update(t, IDLE, &near).state == Crouch {
+            t += 10;
+        }
+        assert_eq!(c.update(t, IDLE, &near).state == Pounce, state == Crouch);
+
+        // Reduce Motion never leaps, and never swings at the air.
+        let mut c = cat();
+        for t in (0..6000).step_by(20) {
+            let f = c.update(t, REDUCED, &near);
+            assert!(
+                f.state != Pounce && (f.state != Bat || state == Bat),
+                "{dx}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_cat_walks_to_a_thrown_ball_that_stops_out_of_reach() {
+    for (x, input) in [(580., IDLE), (650., WORK), (350., IDLE)] {
+        let mut c = cat();
+        let near = |speed| [Event::BallNear(Ball { speed, ..ball(x) })];
+        c.update(0, input, &near(80.));
+        let mut states = vec![];
+        let mut t = 0;
+        while !states.contains(&Pounce) {
+            t += 10;
+            assert!(t < 20_000, "{x}: {states:?}");
+            let state = c.update(t, input, &near(0.)).state;
+            if states.last() != Some(&state) {
+                states.push(state);
+            }
+        }
+        let away = (x - c.update(t, input, &[]).x).abs();
+        assert!((24. ..=68.).contains(&away), "{x}: {away}");
+        states.retain(|s| *s != Walk);
+        assert!(states.ends_with(&[SitToStand, Start, Stop, Crouch, Pounce]));
+        // Taken away on the way, it is forgotten without a jump.
+        let mut c = cat();
+        c.update(0, input, &near(80.));
+        let mut t = 0;
+        while c.update(t, input, &near(0.)).state != Start {
+            t += 10;
+        }
+        c.update(t, input, &[Event::BallGone(7)]);
+        for t in (t..t + 4000).step_by(20) {
+            assert!(!matches!(
+                c.update(t, input, &[]).state,
+                Crouch | Pounce | Bat
+            ));
+        }
+    }
 }
 
 #[test]
@@ -785,11 +904,15 @@ fn a_stalled_ball_cannot_renew_the_crouch_until_it_moves_again() {
     // At 80 pt/s the 96 pt approach from notice to bat range takes 1.2 s.
     // Allow up to one extra second for a slower ball, then lose interest.
     let mut c = cat();
-    let stopped = Event::BallNear(Ball {
-        speed: 0.,
-        ..ball(650.)
-    });
-    c.update(0, IDLE, &[Event::BallNear(ball(660.))]);
+    let ambient = |x, speed| {
+        Event::BallNear(Ball {
+            speed,
+            user_thrown: false,
+            ..ball(x)
+        })
+    };
+    let stopped = ambient(650., 0.);
+    c.update(0, IDLE, &[ambient(660., 80.)]);
     let hold = c.update(420, IDLE, &[stopped]);
     let end = hold.next_change_ms.unwrap();
     assert!((1200..=2200).contains(&(end - 420)));
