@@ -147,6 +147,7 @@ struct HitTarget {
     key: Arc<str>,
     monitor: Monitor,
     kind: HitKind,
+    layer: ObjectLayer,
 }
 
 struct HitState {
@@ -271,17 +272,14 @@ impl HitWindow {
     /// Repositions and shows the hit window over `area`, or hides it when `area` is `None`.
     ///
     /// Ignored while a drag gesture is active so the grabbed object keeps capture until button up.
-    pub fn hover(&mut self, key: Arc<str>, monitor: Monitor, area: Option<HitArea>) {
+    pub fn hover(&mut self, key: Arc<str>, monitor: Monitor, area: Option<(HitArea, ObjectLayer)>) {
         if self.is_pressed() {
             return;
         }
         match area {
-            Some(HitArea { rect, kind }) => {
+            Some((HitArea { rect, kind }, layer)) => {
                 // Drop stale hover notifications queued before the user changed the object layer.
-                let front_layer = self.context.store.layer() == ObjectLayer::Front;
-                if let HitKind::Object { front } = kind
-                    && front != front_layer
-                {
+                if layer != self.context.store.layer() {
                     return;
                 }
                 let Some(px) = hit_area_to_pixel_rect(&monitor, rect).filter(|r| !r.is_empty())
@@ -293,13 +291,15 @@ impl HitWindow {
                     self.showing_cat = kind == HitKind::Cat;
                     self.update_label();
                 }
-                let want_topmost = match kind {
-                    HitKind::Object { front } => front,
-                    HitKind::Cat => front_layer,
-                };
+                let want_topmost = layer == ObjectLayer::Front;
                 let was_topmost = {
                     let mut state = self.context.state.borrow_mut();
-                    state.target = Some(HitTarget { key, monitor, kind });
+                    state.target = Some(HitTarget {
+                        key,
+                        monitor,
+                        kind,
+                        layer,
+                    });
                     std::mem::replace(&mut state.topmost, want_topmost)
                 };
                 if want_topmost {
@@ -552,9 +552,9 @@ fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Opt
                 &target.key,
                 target.monitor.size_points(),
                 |d, _, layer, _| {
-                    let grabbed = d
-                        .hit_area(local, &[], None, layer, false)
-                        .is_some_and(|a| a.kind == target.kind)
+                    let grabbed = target.layer == layer
+                        && d.hit_area(local, &[], None, layer, false)
+                            .is_some_and(|a| a.kind == target.kind)
                         && d.grab(local, now);
                     let check_undo = grabbed && d.holding_ball();
                     (grabbed, check_undo)
@@ -766,30 +766,27 @@ mod tests {
         let expected = hit_area_to_pixel_rect(&monitor, area_rect).expect("valid pixel rect");
 
         // Stale hover for the opposite layer must not show the window.
-        let matching_front = store.layer() == ObjectLayer::Front;
-        window.hover(
-            Arc::clone(&key),
-            monitor,
-            Some(HitArea {
-                rect: area_rect,
-                kind: HitKind::Object {
-                    front: !matching_front,
+        let area = |layer| {
+            Some((
+                HitArea {
+                    rect: area_rect,
+                    kind: HitKind::Object {
+                        front: layer == ObjectLayer::Front,
+                    },
                 },
-            }),
-        );
+                layer,
+            ))
+        };
+        let stale = if store.layer() == ObjectLayer::Front {
+            ObjectLayer::Behind
+        } else {
+            ObjectLayer::Front
+        };
+        window.hover(Arc::clone(&key), monitor, area(stale));
         assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
 
         // Matching hover positions and shows the window without activating it.
-        window.hover(
-            Arc::clone(&key),
-            monitor,
-            Some(HitArea {
-                rect: area_rect,
-                kind: HitKind::Object {
-                    front: matching_front,
-                },
-            }),
-        );
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         assert!(unsafe { IsWindowVisible(hwnd) }.as_bool());
         assert_ne!(unsafe { GetForegroundWindow() }, hwnd);
         assert_ne!(unsafe { GetActiveWindow() }, hwnd);
@@ -808,14 +805,7 @@ mod tests {
             ObjectLayer::Front,
             SnowmanStyle::default(),
         );
-        window.hover(
-            Arc::clone(&key),
-            monitor,
-            Some(HitArea {
-                rect: area_rect,
-                kind: HitKind::Object { front: true },
-            }),
-        );
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         let front_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_ne!(front_ex_style & WS_EX_TOPMOST.0, 0);
 
@@ -825,14 +815,7 @@ mod tests {
             ObjectLayer::Behind,
             SnowmanStyle::default(),
         );
-        window.hover(
-            Arc::clone(&key),
-            monitor,
-            Some(HitArea {
-                rect: area_rect,
-                kind: HitKind::Object { front: false },
-            }),
-        );
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         let behind_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_eq!(behind_ex_style & WS_EX_TOPMOST.0, 0);
 
@@ -860,10 +843,15 @@ mod tests {
         let hwnd = window.hwnd();
         let monitor = sample_monitor();
         let key: Arc<str> = Arc::from("primary");
-        let area = Some(HitArea {
-            rect: Rect::new(100.0, 200.0, 48.0, 64.0),
-            kind: HitKind::Cat,
-        });
+        let area = |layer| {
+            Some((
+                HitArea {
+                    rect: Rect::new(100.0, 200.0, 48.0, 64.0),
+                    kind: HitKind::Cat,
+                },
+                layer,
+            ))
+        };
 
         // Front layer promotes the cat hit window to WS_EX_TOPMOST without activating it.
         store.set_objects(
@@ -872,7 +860,9 @@ mod tests {
             ObjectLayer::Front,
             SnowmanStyle::default(),
         );
-        window.hover(Arc::clone(&key), monitor, area);
+        window.hover(Arc::clone(&key), monitor, area(ObjectLayer::Behind));
+        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         assert!(unsafe { IsWindowVisible(hwnd) }.as_bool());
         assert_ne!(unsafe { GetForegroundWindow() }, hwnd);
         assert_ne!(unsafe { GetActiveWindow() }, hwnd);
@@ -896,7 +886,7 @@ mod tests {
             ObjectLayer::Behind,
             SnowmanStyle::default(),
         );
-        window.hover(Arc::clone(&key), monitor, area);
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         assert!(unsafe { IsWindowVisible(hwnd) }.as_bool());
         let behind_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_eq!(behind_ex_style & WS_EX_TOPMOST.0, 0);
@@ -908,7 +898,7 @@ mod tests {
             ObjectLayer::Moving,
             SnowmanStyle::default(),
         );
-        window.hover(Arc::clone(&key), monitor, area);
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         let moving_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_eq!(moving_ex_style & WS_EX_TOPMOST.0, 0);
 
@@ -918,7 +908,7 @@ mod tests {
             ObjectLayer::Front,
             SnowmanStyle::default(),
         );
-        window.hover(Arc::clone(&key), monitor, area);
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         let re_front_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_ne!(re_front_ex_style & WS_EX_TOPMOST.0, 0);
 

@@ -44,7 +44,7 @@ use super::{
 };
 use crate::geometry::{Monitor, PixelSnapshot};
 use crate::gpu::Gpu;
-use crate::objects::{DesktopStore, HitArea, HitKind, hover_due, system_idle_duration};
+use crate::objects::{DesktopStore, HitArea, hover_due, system_idle_duration};
 use crate::overlay::paint::PaintCheck;
 use crate::overlay::replacement::PendingLayout;
 use crate::overlay::shutdown::{Wake, wait_for_exit};
@@ -123,7 +123,7 @@ pub(super) enum RenderEvent {
     Hover {
         key: Arc<str>,
         monitor: Monitor,
-        area: Option<HitArea>,
+        area: Option<(HitArea, ObjectLayer)>,
     },
     ObjectsChanged {
         save_now: bool,
@@ -1713,10 +1713,7 @@ impl RenderState {
 
             let layer_changed = mon.last_layer != hover_layer;
             mon.last_layer = hover_layer;
-            let cat_layer_changed = layer_changed
-                && (under.is_some_and(|area| area.kind == HitKind::Cat)
-                    || mon.hover.is_some_and(|(area, _)| area.kind == HitKind::Cat));
-            if cat_layer_changed || hover_due(mon.hover, under, now_secs) {
+            if (layer_changed && under.is_some()) || hover_due(mon.hover, under, now_secs) {
                 mon.hover = under.map(|area| (area, now_secs));
                 emit_event(
                     &self.event_tx,
@@ -1725,7 +1722,7 @@ impl RenderState {
                     RenderEvent::Hover {
                         key: Arc::clone(&mon.key),
                         monitor: mon.monitor,
-                        area: under,
+                        area: under.map(|area| (area, hover_layer)),
                     },
                 );
             }
