@@ -450,10 +450,15 @@ pub(crate) fn set_rate(rate: Rate) {
 }
 
 /// Identical signals on a different Space must pass the report filter again.
-pub(crate) fn poll_space() {
-    if POLLING.lock().unwrap().space_changed() {
+pub(crate) fn poll_space() -> Polling {
+    let (wake, poll) = {
+        let mut polling = POLLING.lock().unwrap();
+        (polling.space_changed(), *polling)
+    };
+    if wake {
         poll_now();
     }
+    poll
 }
 
 /// Reads the full list without waiting out the interval.

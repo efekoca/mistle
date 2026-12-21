@@ -84,6 +84,7 @@ mod reason {
 use reason::*;
 
 const FADE: f64 = 0.3;
+const FAST_FADE: f64 = 0.15;
 /// Leaving full screen and closing an overview list transitional windows for a few hundred ms.
 const SETTLE: Duration = Duration::from_millis(350);
 /// How long after the window-list signals change to keep re-reading occlusion on every poll; the
@@ -119,6 +120,10 @@ pub(crate) struct Screen {
     reasons: Cell<u16>,
     /// `None` until the first poll after launch, a polling stop or a Space transition.
     signals: Cell<Option<Signals>>,
+    /// Poll queued by the latest Space change, until it delivers signals.
+    space_poll: Cell<Option<Polling>>,
+    /// True only while evaluating signals from `space_poll`.
+    signals_after_space_change: Cell<bool>,
     /// Since when the sentinel has been visible.
     visible_since: Cell<Option<Instant>>,
     /// Bumped on every change of reasons, so a resume scheduled before it is dropped.
@@ -153,6 +158,8 @@ impl Screen {
             fade: Cell::new(0),
             reasons: Cell::new(STARTING),
             signals: Cell::new(None),
+            space_poll: Cell::new(None),
+            signals_after_space_change: Cell::new(false),
             visible_since: Cell::new(None),
             generation: Cell::new(0),
             paused_at: Cell::new(since_start()),
@@ -236,7 +243,7 @@ impl Screen {
         ));
     }
 
-    fn resume(&self, i: usize) {
+    fn resume(&self, i: usize, fade: f64) {
         if !self.pausing.swap(false, Relaxed) {
             return;
         }
@@ -257,7 +264,7 @@ impl Screen {
             let link = self.link.clone();
             on_render_thread(move || link.setPaused(false));
         }
-        set_alpha(&self.panel, 1.0, FADE, None);
+        set_alpha(&self.panel, 1.0, fade, None);
         crate::render::hesper::active(true);
         crate::control::event_changed();
         refresh_motion();
@@ -342,6 +349,27 @@ fn overlay_reasons(reasons: u16, paused: bool, concealed: bool, visible: bool) -
     if visible { 0 } else { OCCLUDED }
 }
 
+fn sentinel_changed(screens: &[Screen], i: usize) {
+    let visible = screens[i]
+        .sentinel
+        .occlusionState()
+        .contains(NSWindowOcclusionState::Visible);
+    log(format!(
+        "screen {i} sentinel occlusion · visible {visible} · desktop {}",
+        screens[i].sentinel.isOnActiveSpace()
+    ));
+    evaluate(screens, i);
+}
+
+fn panel_changed(screens: &[Screen], i: usize) {
+    let visible = screens[i]
+        .panel
+        .occlusionState()
+        .contains(NSWindowOcclusionState::Visible);
+    log(format!("screen {i} overlay occlusion · visible {visible}"));
+    overlay_changed(screens, i);
+}
+
 fn overlay_changed(screens: &[Screen], i: usize) {
     let s = &screens[i];
     let visible = s
@@ -355,6 +383,7 @@ fn overlay_changed(screens: &[Screen], i: usize) {
         // a new list before uncovering the view, even if the old list was clear.
         if visible {
             s.signals.set(None);
+            s.space_poll.set(None);
         }
         set(screens, i, next);
         windows::poll_space();
@@ -363,11 +392,14 @@ fn overlay_changed(screens: &[Screen], i: usize) {
 
 fn space_changed() {
     with(|screens| {
+        let mut invalidated = Vec::new();
         for (i, s) in screens.iter().enumerate() {
+            s.space_poll.set(None);
             // A workspace notification has no display ID. Invalidate a pending
             // return, but leave a running desktop on another display alone.
             if s.pausing.load(Relaxed) && s.reasons.get() & (IDLE | OCCLUDED) == 0 {
                 s.signals.set(None);
+                invalidated.push(i);
             }
             evaluate(screens, i);
             overlay_changed(screens, i);
@@ -378,8 +410,34 @@ fn space_changed() {
                 COUNTERS.frames.load(Relaxed)
             ));
         }
+        let poll = windows::poll_space();
+        for i in invalidated {
+            screens[i].space_poll.set(Some(poll));
+        }
     });
-    windows::poll_space();
+}
+
+/// Fast-resumes when returning from a full-screen Space to an uncovered desktop confirmed by a
+/// fresh post-Space-change poll; every other resume waits `SETTLE`.
+fn resume_delay(
+    was: u16,
+    signals: Option<Signals>,
+    now_on_desktop: bool,
+    sentinel_visible: bool,
+    signals_fresh_after_space_change: bool,
+) -> Option<Duration> {
+    let from_full_screen = was & FULL_SCREEN != 0 && was & !(FULL_SCREEN | STARTING) == 0;
+    let clear = signals.is_some_and(|s| !s.covered && !s.overview);
+    if from_full_screen
+        && clear
+        && now_on_desktop
+        && sentinel_visible
+        && signals_fresh_after_space_change
+    {
+        None
+    } else {
+        Some(SETTLE)
+    }
 }
 
 /// Clearing the last idle reason cannot resume a screen until its first fresh poll.
@@ -490,8 +548,13 @@ fn watch_panels(screens: &[Screen]) -> Vec<Observer> {
         .iter()
         .flat_map(|s| {
             [
-                observe(&default, name, Some(&s.sentinel), s.callback(evaluate)),
-                observe(&default, name, Some(&s.panel), s.callback(overlay_changed)),
+                observe(
+                    &default,
+                    name,
+                    Some(&s.sentinel),
+                    s.callback(sentinel_changed),
+                ),
+                observe(&default, name, Some(&s.panel), s.callback(panel_changed)),
             ]
         })
         .collect()
@@ -661,8 +724,12 @@ pub(crate) fn report() -> impl FnMut(u64, Polling, Vec<Signals>) + Send {
                     return;
                 };
                 for (i, s) in signals.into_iter().enumerate().take(c.screens.len()) {
-                    let old = c.screens[i].signals.replace(Some(s));
+                    let screen = &c.screens[i];
+                    let old = screen.signals.replace(Some(s));
+                    let fresh = screen.space_poll.take() == Some(poll);
+                    screen.signals_after_space_change.set(fresh);
                     evaluate(&c.screens, i);
+                    screen.signals_after_space_change.set(false);
                     if old.is_some_and(|old| old.covered != s.covered) {
                         refresh_motion();
                     }
@@ -726,27 +793,36 @@ fn set(screens: &[Screen], i: usize, reasons: u16) {
     let s = &screens[i];
     let visible_for = s.visible_since.get().map(|t| t.elapsed());
     let on_desktop = s.sentinel.isOnActiveSpace();
-    let reasons = window_reasons(reasons, s.signals.get(), visible_for, on_desktop);
-    if s.reasons.replace(reasons) == reasons {
+    let signals = s.signals.get();
+    let reasons = window_reasons(reasons, signals, visible_for, on_desktop);
+    let was = s.reasons.replace(reasons);
+    if was == reasons {
         return;
     }
     s.enabled.store(reasons & OFF == 0, Relaxed);
     let generation = s.generation.get() + 1;
     s.generation.set(generation);
+    let sentinel_visible = s
+        .sentinel
+        .occlusionState()
+        .contains(NSWindowOcclusionState::Visible);
     // Frames so far: a pause's count must match the next resume's, give or take the frame in flight.
     log(format!(
-        "screen {i} reasons: {} · signals {:?} · desktop {on_desktop} · sentinel visible {} · frames {}",
+        "screen {i} reasons: {} · signals {signals:?} · desktop {on_desktop} · sentinel visible {sentinel_visible} · frames {}",
         describe(reasons),
-        s.signals.get(),
-        s.sentinel
-            .occlusionState()
-            .contains(NSWindowOcclusionState::Visible),
         COUNTERS.frames.load(Relaxed)
     ));
     if reasons != 0 {
         s.pause(i, reasons & AT_ONCE != 0);
     } else {
-        let when = DispatchTime::try_from(SETTLE).expect("short delay");
+        let delay = resume_delay(
+            was,
+            signals,
+            on_desktop,
+            sentinel_visible,
+            s.signals_after_space_change.get(),
+        );
+        let fade = if delay.is_none() { FAST_FADE } else { FADE };
         let resume = s.callback(move |screens, i| {
             let s = &screens[i];
             if s.generation.get() != generation {
@@ -759,10 +835,16 @@ fn set(screens: &[Screen], i: usize, reasons: u16) {
                 overlay_changed(screens, i);
             }
             if s.generation.get() == generation && s.reasons.get() == 0 {
-                s.resume(i);
+                s.resume(i, fade);
             }
         });
-        let _ = DispatchQueue::main().after(when, resume);
+        match delay {
+            Some(delay) => {
+                let when = DispatchTime::try_from(delay).expect("short delay");
+                let _ = DispatchQueue::main().after(when, resume);
+            }
+            None => DispatchQueue::main().exec_async(resume),
+        }
     }
     settle(screens);
 }
@@ -779,6 +861,7 @@ fn settle(screens: &[Screen]) {
         // Each screen must wait for a new list, including those enabled later in the same turn.
         for s in screens {
             s.signals.set(None);
+            s.space_poll.set(None);
         }
         Rate::Off
     } else if reasons().all(|r| r != 0 && r & WATCHED == 0) {
@@ -1168,5 +1251,123 @@ mod tests {
         for idle in [SYSTEM_SLEEP, DISPLAY_SLEEP, SESSION, LOCKED] {
             assert_eq!(screen_reason(idle), Some("Paused."));
         }
+    }
+
+    #[test]
+    fn returning_from_full_screen_to_a_confirmed_desktop_resumes_without_settling() {
+        let clear = Some(Signals::default());
+        for was in [FULL_SCREEN, FULL_SCREEN | STARTING] {
+            assert_eq!(resume_delay(was, clear, true, true, true), None);
+        }
+        // Every individual safety guard must hold.
+        assert_eq!(
+            resume_delay(FULL_SCREEN | STARTING, clear, false, true, true),
+            Some(SETTLE)
+        );
+        assert_eq!(
+            resume_delay(FULL_SCREEN | STARTING, clear, true, false, true),
+            Some(SETTLE)
+        );
+        assert_eq!(
+            resume_delay(FULL_SCREEN | STARTING, clear, true, true, false),
+            Some(SETTLE)
+        );
+        assert_eq!(
+            resume_delay(FULL_SCREEN | STARTING, None, true, true, true),
+            Some(SETTLE)
+        );
+        let covered = Some(Signals {
+            covered: true,
+            overview: false,
+        });
+        let overview = Some(Signals {
+            covered: false,
+            overview: true,
+        });
+        assert_eq!(
+            resume_delay(FULL_SCREEN | STARTING, covered, true, true, true),
+            Some(SETTLE)
+        );
+        assert_eq!(
+            resume_delay(FULL_SCREEN | STARTING, overview, true, true, true),
+            Some(SETTLE)
+        );
+    }
+
+    #[test]
+    fn non_full_screen_and_idle_returns_keep_the_settle_delay() {
+        let clear = Some(Signals::default());
+        // Start-up, Mission Control / Show Desktop, cancelled swipes, and already-clear states.
+        for was in [
+            0,
+            STARTING,
+            OVERVIEW,
+            OVERVIEW | STARTING,
+            FULL_SCREEN | OVERVIEW,
+            OCCLUDED,
+            OCCLUDED | STARTING,
+            OCCLUDED | FULL_SCREEN,
+        ] {
+            assert_eq!(resume_delay(was, clear, true, true, true), Some(SETTLE));
+        }
+        // Cancelled swipe transitions OCCLUDED -> STARTING -> 0, so it always waits SETTLE.
+        let hidden = overlay_reasons(0, false, false, false);
+        let visible = overlay_reasons(hidden, true, true, true);
+        let waiting = window_reasons(visible, None, Some(Duration::ZERO), true);
+        assert_eq!(waiting, STARTING);
+        assert_eq!(
+            window_reasons(waiting, clear, Some(Duration::ZERO), true),
+            0
+        );
+        assert_eq!(resume_delay(waiting, clear, true, true, true), Some(SETTLE));
+
+        // Any IDLE reason prevents both clearing to 0 and taking the fast path.
+        for idle in [
+            USER,
+            BREAK,
+            SYSTEM_SLEEP,
+            DISPLAY_SLEEP,
+            SESSION,
+            OFF,
+            GAME,
+            THERMAL,
+            LOCKED,
+        ] {
+            assert_eq!(
+                window_reasons(idle | FULL_SCREEN | STARTING, clear, Some(HOLD), true),
+                idle
+            );
+            for was in [idle, idle | FULL_SCREEN, idle | FULL_SCREEN | STARTING] {
+                assert_eq!(resume_delay(was, clear, true, true, true), Some(SETTLE));
+            }
+        }
+    }
+
+    #[test]
+    fn zoomed_window_and_full_screen_to_full_screen_swipes_stay_guarded() {
+        let clear = Some(Signals::default());
+        let covered = Some(Signals {
+            covered: true,
+            overview: false,
+        });
+        // Swiping between two full-screen apps never leaves FULL_SCREEN.
+        assert_eq!(
+            window_reasons(FULL_SCREEN | STARTING, clear, Some(HOLD), false),
+            FULL_SCREEN
+        );
+        assert_eq!(
+            resume_delay(FULL_SCREEN | STARTING, clear, false, true, true),
+            Some(SETTLE)
+        );
+        // A zoomed window covering the desktop after HOLD clears reasons to 0, but still waits SETTLE.
+        assert_eq!(
+            window_reasons(FULL_SCREEN, covered, Some(Duration::from_secs(9)), true),
+            FULL_SCREEN
+        );
+        assert_eq!(window_reasons(FULL_SCREEN, covered, Some(HOLD), true), 0);
+        assert_eq!(
+            resume_delay(FULL_SCREEN, covered, true, true, true),
+            Some(SETTLE)
+        );
     }
 }
