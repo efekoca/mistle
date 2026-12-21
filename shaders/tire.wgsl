@@ -14,7 +14,9 @@ fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> v
         return vec3f(0.0);
     }
     let bed = mark & PRESSED;
-    let cover = f32((mark >> 16u) - bed) / f32(COVER);
+    let paw_code = mark >> 29u;
+    let cover_limit = select(COVER, PAW_COVER, paw_code != 0u);
+    let cover = f32(((mark >> 16u) & PRESSED) - bed) / f32(cover_limit);
     var exposed = (1.0 - smoothstep(0.0, 1.0, cover)) * smoothstep(0.15, 1.1, f32(bed) / FIXED);
 
     // Feather the ends inside the pressed columns, never into untouched snow.
@@ -22,9 +24,38 @@ fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> v
     let next = clamp(i32(c) + select(-1, 1, offset > 0.0), 0, i32(COLS) - 1);
     let neighbour = tracks_ro[track_index(slot, u32(next))];
     let sole = f32((mark >> 13u) & 7u);
+    if paw_code > 0u {
+        let u_snap = f32(c) + 0.5 - (f32(paw_code) - 4.0) * 0.5;
+        let dx = (u - u_snap) * surf.col_w;
+        let pressure = sole * exposed / 7.0;
+        let scale_y = smoothstep(0.75, 2.5, height);
+        let rx = 2.15;
+        let ry = mix(0.50, 0.92, scale_y);
+        let cy = mix(0.35, 0.65, scale_y);
+        let p = vec2f(dx / rx, (depth - cy) / ry);
+        let dist = length(p);
+        let bowl = 1.0 - smoothstep(0.20, 1.0 + 0.35 * px, dist);
+        // Upper-left light shadows the upper-left wall and catches the lower-right rim.
+        let cup = clamp(0.88 - 0.30 * (p.x * 0.65 + p.y * 0.75), 0.52, 1.15);
+        // Only add a gentle pad-and-toes hint at Retina where sub-point detail reads cleanly.
+        let retina = 1.0 - smoothstep(0.55, 0.85, px);
+        let pad = 1.0 - smoothstep(0.12, 0.50, length(p - vec2f(0.0, 0.24)));
+        let t0 = 1.0 - smoothstep(0.08, 0.28, length(p - vec2f(-0.46, -0.32)));
+        let t1 = 1.0 - smoothstep(0.08, 0.28, length(p - vec2f(0.0, -0.44)));
+        let t2 = 1.0 - smoothstep(0.08, 0.28, length(p - vec2f(0.46, -0.32)));
+        let imprint = 1.0 + 0.22 * retina * max(pad * 0.85, max(t0, max(t1, t2)));
+        let rim = 1.0 - smoothstep(0.0, 0.36 + 0.35 * px, abs(dist - 1.08));
+        let rim_light = rim * smoothstep(-0.35, 0.75, p.x * 0.45 + p.y * 0.85);
+        let fade = 1.0 - smoothstep(0.65 * reach, reach, depth);
+        return fade * vec3f(
+            0.0,
+            0.42 * pressure * bowl * cup * imprint,
+            0.24 * pressure * rim_light,
+        );
+    }
     if sole > 0.0 {
         // The displaced bed already supplies the hollow. Only tint the packed snow.
-        let adjacent = f32((neighbour >> 13u) & 7u);
+        let adjacent = select(0.0, f32((neighbour >> 13u) & 7u), (neighbour >> 29u) == 0u);
         let blend = smoothstep(0.0, select(1.0, 0.5, adjacent == 0.0), abs(offset));
         let pressure = mix(sole, adjacent, blend) * exposed / 7.0;
         let shade = 1.0 - smoothstep(0.0, 1.1 + 0.5 * px, abs(depth - 0.25));

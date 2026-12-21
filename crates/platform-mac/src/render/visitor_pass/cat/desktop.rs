@@ -7,6 +7,7 @@ mod curiosity;
 mod displays;
 mod drops;
 mod life;
+mod paw_prints;
 mod play;
 mod reactions;
 mod turns;

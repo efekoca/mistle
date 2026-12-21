@@ -80,10 +80,14 @@ impl Snow {
             windows
         };
         self.collect(desk, visible, now, scooped);
-        let changed = match play {
+        let (changed, paws) = match play {
             Some(play) => play.step(self, desk, windows, visible, now),
-            None => desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
+            None => (
+                desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
+                cat::PawPrints::default(),
+            ),
         };
+        self.set_paw_prints(paws);
         self.set_desktop(desk, layer);
         changed
     }

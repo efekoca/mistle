@@ -87,6 +87,9 @@ impl Cat {
     pub fn freeze(&mut self, desk: &mut Desk) {
         self.needs_bed = false;
         self.drawing.contact.ball = None;
+        self.drawing.clear_footfalls();
+        self.footfall_support = None;
+        self.pending_paws.clear();
         self.attention.freeze();
         desk.release_grasp();
     }
@@ -133,7 +136,7 @@ impl Play<'_> {
         windows: &[Window],
         obstacles: &[Window],
         now: f64,
-    ) -> bool {
+    ) -> (bool, PawPrints) {
         let Self {
             cat,
             idle,
@@ -169,7 +172,11 @@ impl Play<'_> {
             cat.step_at(snow, idle, (visit, plow), end.floor() as u64, signals, view);
             cat.elapsed_ms = end;
             cat.finish_frame(snow, desk.holding_cat());
-            return desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
+            let paws = cat.take_paw_prints();
+            return (
+                desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles),
+                paws,
+            );
         }
         let mut hit = None;
         let mut caught = None;
@@ -295,7 +302,8 @@ impl Play<'_> {
         }
         cat.elapsed_ms = end;
         cat.finish_frame(snow, true);
-        desk.take_saved()
+        let paws = cat.take_paw_prints();
+        (desk.take_saved(), paws)
     }
 }
 

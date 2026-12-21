@@ -143,6 +143,8 @@ struct Params {
     gather_columns: vec2i,
     gather_edge: u32,
     return_radius: f32,
+    // Up to four cat footfalls this frame: (x, slot + 1, 0, 0).
+    paw_prints: array<vec4f, 4>,
 }
 
 struct Particle {
@@ -165,12 +167,12 @@ const BED_SIZE: u32 = (SLOTS + 2u) * COLS;
 // Rolling deltas use standard columns. A pointer cut uses native heights
 // so an aborted stroke can restore every unit, even on wide screens.
 @group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
-// Floor and Dock heights are capped at 22 and 12 pt. Store up to 32 pt
-// in 13 bits, 3 bits of sole pressure (0 for tires), and the peak cover
-// in the top 16 bits so an old mark cannot reappear after a sweep.
+// Snow heights are capped at 22 and 12 pt. Store up to 32 pt in 13 bits,
+// 3 bits of sole/paw strength (0 for tires), 13 bits of peak cover, and
+// 3 bits of paw column code (0 for tires/boots, 1..=7 for cat paws).
 const PRESSED: u32 = 8191u;
-@group(0) @binding(10) var<storage, read_write> tracks: array<u32, 2048>;
-@group(0) @binding(11) var<storage, read> tracks_ro: array<u32, 2048>;
+@group(0) @binding(10) var<storage, read_write> tracks: array<u32, 16384>;
+@group(0) @binding(11) var<storage, read> tracks_ro: array<u32, 16384>;
 
 fn pcg(v: u32) -> u32 {
     let s = v * 747796405u + 2891336453u;
@@ -307,7 +309,7 @@ fn ndc(p: vec2f) -> vec4f {
 
 @compute @workgroup_size(64)
 fn init(@builtin(global_invocation_id) id: vec3u) {
-    if id.x < 2u * COLS {
+    if id.x < SLOTS * COLS {
         tracks[id.x] = 0u;
     }
     if id.x < MAX_PARTICLES {
@@ -545,7 +547,7 @@ fn slope_limits(s: u32, c: u32, n: u32, clear: bool) -> vec2i {
         return loose;
     }
     // Each edge belongs to the column on its right. Worn slopes can't stiffen again.
-    let j = SLOTS * COLS + track_index(s, c);
+    let j = SLOTS * COLS + slope_index(s, c);
     var slopes = vec2u(0u);
     let stable = !clear && surf.had == 0u && c < n;
     if stable && c > 0u {
@@ -607,14 +609,20 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     return out;
 }
 
-fn track_index(s: u32, c: u32) -> u32 {
+fn slope_index(s: u32, c: u32) -> u32 {
     return select(0u, COLS, s == DOCK) + c;
 }
 
+fn track_index(s: u32, c: u32) -> u32 {
+    return s * COLS + c;
+}
+
 const COVER: u32 = 640u; // 2.5 pt of fresh snow, in fixed point.
+const PAW_COVER: u32 = 448u; // 1.75 pt of fresh snow fills a shallow cat print.
 // Share the visitor's scale between the boot pressure, support and artwork.
 const VISITOR_SCALE: f32 = 0.92;
 const SOLE_RADIUS: f32 = 4.5 * VISITOR_SCALE;
+const PAW_RADIUS: f32 = 2.7;
 
 fn press_track(s: u32, c: u32, height: u32) {
     let j = track_index(s, c);
@@ -629,11 +637,13 @@ fn press_track(s: u32, c: u32, height: u32) {
         return;
     }
     let pressed = mark & PRESSED;
-    let peak = max(mark >> 16u, height);
-    if height + 96u < pressed || peak >= pressed + COVER || surf.had != 0u {
+    let prev_peak = (mark >> 16u) & PRESSED;
+    let peak = max(prev_peak, min(height, PRESSED));
+    let cover = select(COVER, PAW_COVER, (mark >> 29u) != 0u);
+    if height < 64u || height + 96u < pressed || peak >= pressed + cover || surf.had != 0u {
         tracks[j] = 0u;
-    } else if peak > (mark >> 16u) {
-        tracks[j] = (peak << 16u) | (mark & 65535u);
+    } else if peak > prev_peak {
+        tracks[j] = (mark & 0xe000ffffu) | (peak << 16u);
     }
 }
 
@@ -710,7 +720,7 @@ fn return_clump(slot: u32, surf: Surface) {
         let total = clamp(u32(round(f32(params.return_units) * fraction)), assigned, params.return_units);
         let add = add_to_pile(slot * COLS + u32(c), total - assigned, ceiling);
         if c > lo {
-            let j = SLOTS * COLS + track_index(slot, u32(c));
+            let j = SLOTS * COLS + slope_index(slot, u32(c));
             let slope = min(u32(abs(i32(add) - previous)), u32(PACKED_REPOSE * FIXED * surf.col_w));
             atomicStore(&relaxed[j], slope);
         }

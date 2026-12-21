@@ -521,6 +521,7 @@ pub struct Scene {
     relax: ID3D11ComputeShader,
     gather: ID3D11ComputeShader,
     press_boot: ID3D11ComputeShader,
+    press_paw: ID3D11ComputeShader,
     snow: GraphicsPipeline,
     balls: GraphicsPipeline,
     flakes: GraphicsPipeline,
@@ -555,6 +556,7 @@ impl Scene {
         let relax = compile_compute(device, "relax")?;
         let gather = compile_compute(device, "gather")?;
         let press_boot = compile_compute(device, "press_boot")?;
+        let press_paw = compile_compute(device, "press_paw")?;
         let snow = compile_graphics(device, "snow_vs", "snow_fs")?;
         let balls = compile_graphics_with_base_instance(device, "ball_vs", "ball_fs")?;
         let flakes = compile_graphics(device, "flake_vs", "flake_fs")?;
@@ -614,6 +616,7 @@ impl Scene {
             relax,
             gather,
             press_boot,
+            press_paw,
             snow,
             balls,
             flakes,
@@ -1061,6 +1064,10 @@ impl Scene {
             if params.foot_load > 0.0 {
                 self.shared
                     .dispatch_compute(&self.press_boot, &self.plan.press_boot, &core, 1);
+            }
+            if params.has_paw_prints() {
+                self.shared
+                    .dispatch_compute(&self.press_paw, &self.plan.press_paw, &core, 1);
             }
         }
 

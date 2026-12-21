@@ -165,6 +165,7 @@ mod tests {
         ("relax", Stage::Compute),
         ("gather", Stage::Compute),
         ("press_boot", Stage::Compute),
+        ("press_paw", Stage::Compute),
         ("snow_vs", Stage::Vertex),
         ("snow_fs", Stage::Fragment),
         ("ball_vs", Stage::Vertex),

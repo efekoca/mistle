@@ -299,6 +299,14 @@ pub struct Params {
     /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
     pub gather_edge: u32,
     pub return_radius: f32,
+    /// Up to four cat footfalls this frame: `(x, slot + 1, 0, 0)`.
+    pub paw_prints: [[f32; 4]; 4],
+}
+
+impl Params {
+    pub fn has_paw_prints(&self) -> bool {
+        self.paw_prints[0][1] > 0.0
+    }
 }
 
 /// The shader reports scooped height in units of a standard-width column.
@@ -406,6 +414,8 @@ pub struct Snow {
     clean: bool,
     /// Window slots that may hold snow, including held and adopted piles.
     piled: u32,
+    /// Cat footfalls waiting to be resolved onto live surface slots in `step`.
+    pending_paws: cat::PawPrints,
 }
 
 fn corner_profile(radius: f32) -> [f32; 4] {
@@ -461,6 +471,7 @@ impl Snow {
             gather: Default::default(),
             clean: false,
             piled: 0,
+            pending_paws: cat::PawPrints::default(),
         };
         snow.set_window_corner_radius(10.0);
         snow.set_dock_corner_radius(10.0);
@@ -715,6 +726,14 @@ impl Snow {
         }
     }
 
+    /// Queue cat footfalls for the upcoming `step`, resolved against live surface slots.
+    pub fn set_paw_prints(&mut self, prints: impl IntoIterator<Item = cat::PawPrint>) {
+        self.pending_paws.clear();
+        for print in prints {
+            self.pending_paws.push(print);
+        }
+    }
+
     /// Advances one frame. `windows` are front to back, in this screen's coordinates; `held` are
     /// windows that still exist off screen. A window keeps its slot and pile while it is in
     /// either; a newly assigned slot starts empty, and a held one is given up only when a visible
@@ -894,6 +913,27 @@ impl Snow {
         p.hold_mask = (1..DOCK)
             .filter(|&s| self.owners[s].is_some_and(|o| o.live_at != frame))
             .fold(u32::from(dock_gone) << DOCK, |mask, s| mask | 1 << s);
+        p.paw_prints = [[0.0; 4]; 4];
+        let mut paw_out = 0usize;
+        let blocked = p.clear_mask | p.hold_mask | p.clean_mask;
+        for print in self.pending_paws.take() {
+            if !print.x.is_finite() || paw_out >= p.paw_prints.len() {
+                continue;
+            }
+            let slot = match print.slot {
+                cat::PawSlot::Floor => Some(0),
+                cat::PawSlot::Dock => self.dock.map(|_| DOCK),
+                cat::PawSlot::Window(id) => (1..DOCK)
+                    .find(|&s| self.owners[s].is_some_and(|o| o.id == id && o.live_at == frame)),
+            };
+            let Some(slot) = slot else { continue };
+            if blocked & (1 << slot) != 0 || p.surface[slot].width <= 0.0 {
+                continue;
+            }
+            p.paw_prints[paw_out] = [print.x, (slot + 1) as f32, 0.0, 0.0];
+            p.track_mask |= 1 << slot;
+            paw_out += 1;
+        }
         if let Some(s) = p.surface.get(p.plow_slot as usize) {
             if s.width == 0.0 || p.plow[1] <= s.x0 || p.plow[0] >= s.x0 + s.width + BLADE_RUNOUT {
                 p.plow_slot = SLOTS as u32;
@@ -2513,7 +2553,8 @@ mod tests {
             return_units,
             gather_columns,
             gather_edge,
-            return_radius
+            return_radius,
+            paw_prints
         );
         assert_eq!(members, rust);
         let (members, span) = wgsl_layout("Surface");

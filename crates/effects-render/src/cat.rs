@@ -113,6 +113,87 @@ impl Default for Uniforms {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PawSlot {
+    Floor,
+    Dock,
+    Window(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PawPrint {
+    pub x: f32,
+    pub slot: PawSlot,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PawPrints {
+    items: [Option<PawPrint>; 4],
+    len: usize,
+}
+
+impl PawPrints {
+    pub fn push(&mut self, print: PawPrint) {
+        if self.len < self.items.len() {
+            self.items[self.len] = Some(print);
+            self.len += 1;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.items = [None; 4];
+        self.len = 0;
+    }
+
+    pub fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl IntoIterator for PawPrints {
+    type Item = PawPrint;
+    type IntoIter = std::iter::Flatten<std::array::IntoIter<Option<PawPrint>, 4>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter().flatten()
+    }
+}
+
+#[derive(Default)]
+struct Footfalls {
+    lifted: [bool; 4],
+    facing: Option<Facing>,
+    recent: [f32; 4],
+    recent_len: usize,
+}
+
+impl Footfalls {
+    fn clear_state(&mut self) {
+        self.lifted = [false; 4];
+        self.facing = None;
+    }
+
+    fn clear_all(&mut self) {
+        self.clear_state();
+        self.recent_len = 0;
+    }
+
+    fn record(&mut self, x: f32) {
+        if self.recent_len < self.recent.len() {
+            self.recent[self.recent_len] = x;
+            self.recent_len += 1;
+        }
+    }
+}
+
 pub struct Drawing {
     pub uniforms: Uniforms,
     count: usize,
@@ -120,6 +201,7 @@ pub struct Drawing {
     player: art::Player,
     frames: Option<FrameSet>,
     carried_paws: [Option<[f32; 2]>; 4],
+    footfalls: Footfalls,
     contact: play::Contact,
     held: Option<(State, Facing, bool, u64)>,
     snow_bounds: [Rect; 2],
@@ -140,6 +222,7 @@ impl Default for Drawing {
             player: art::Player::default(),
             frames: None,
             carried_paws: [None; 4],
+            footfalls: Footfalls::default(),
             contact: play::Contact::default(),
             held: None,
             snow_bounds: [Rect::default(); 2],
@@ -151,6 +234,14 @@ impl Default for Drawing {
 }
 
 impl Drawing {
+    pub(super) fn clear_footfalls(&mut self) {
+        self.footfalls.clear_all();
+    }
+
+    pub(super) fn take_footfalls(&mut self) -> ([f32; 4], usize) {
+        let len = std::mem::take(&mut self.footfalls.recent_len);
+        (self.footfalls.recent, len)
+    }
     pub fn count(&self) -> usize {
         self.count
     }
@@ -385,6 +476,8 @@ pub struct Cat {
     grip_y: f64,
     petting: bool,
     attention: attention::Attention,
+    footfall_support: Option<PawSlot>,
+    pending_paws: PawPrints,
 }
 
 impl Cat {
@@ -417,8 +510,14 @@ impl Cat {
             grip_y: 0.,
             petting: false,
             attention: attention::Attention::default(),
+            footfall_support: None,
+            pending_paws: PawPrints::default(),
             drawing,
         }
+    }
+
+    pub fn take_paw_prints(&mut self) -> PawPrints {
+        self.pending_paws.take()
     }
 
     pub fn set_local_hour(&mut self, hour: u8) {
@@ -721,8 +820,28 @@ impl Cat {
         } else {
             0.
         };
+        let slot = if let Some(edge) = self.perch {
+            PawSlot::Window(edge.id)
+        } else if frame.on_dock {
+            PawSlot::Dock
+        } else {
+            PawSlot::Floor
+        };
+        let support = (!carried && !self.hidden && self.landing.is_none()).then_some(slot);
+        if support != self.footfall_support {
+            self.drawing.clear_footfalls();
+            self.footfall_support = support;
+        }
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
+        if let Some(slot) = support {
+            let (xs, count) = self.drawing.take_footfalls();
+            for &x in &xs[..count] {
+                self.pending_paws.push(PawPrint { x, slot });
+            }
+        } else {
+            self.drawing.clear_footfalls();
+        }
         let window_slot = self.perch.map(|edge| edge.slot(snow));
         if let Some(slot) = window_slot {
             self.drawing.window_slot(slot, self.landing.is_some());

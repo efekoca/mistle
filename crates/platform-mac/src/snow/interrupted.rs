@@ -46,6 +46,7 @@ fn resuming_keeps_old_tracks_and_replays_only_the_scoop_and_window_copy() {
     step.boots = [156.2, 170., 0.5, 1.];
     step.foot_load = 1.;
     step.foot_x = 170.;
+    step.paw_prints[0] = [184., 1., 0., 0.];
     let copies = vec![(pile, 0, snow.adopted()[0].1)];
     assert!(!target.present_if(|texture| scene.render_while(
         &queue,

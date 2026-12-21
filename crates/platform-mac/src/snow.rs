@@ -67,6 +67,7 @@ pub(crate) struct Scene {
     visitor_opacity: Cell<f32>,
     visitor_gpu: OnceCell<visitor::Resources>,
     press_boot: OnceCell<Compute>,
+    press_paw: OnceCell<Compute>,
     gather: OnceCell<Compute>,
     granular: OnceCell<granular::Solver>,
     snowmen: Cell<[u32; 2]>,
@@ -85,7 +86,7 @@ pub(crate) struct Scene {
     scoop_writer: Cell<Option<Commands>>,
     /// Heights before and after the relaxation pass, swapped every frame.
     heights: [Buffer; 2],
-    /// A compressed-snow impression and its cover, once per floor and Dock column.
+    /// A compressed-snow impression and its cover, once per column across every surface slot.
     tracks: Buffer,
     current: Cell<usize>,
     #[cfg(test)]
@@ -133,6 +134,7 @@ impl Scene {
             visitor_opacity: Cell::new(1.),
             visitor_gpu: OnceCell::new(),
             press_boot: OnceCell::new(),
+            press_paw: OnceCell::new(),
             gather: OnceCell::new(),
             granular: OnceCell::new(),
             snowmen: Cell::default(),
@@ -151,7 +153,7 @@ impl Scene {
             scooped_read: Cell::new(0),
             scoop_writer: Cell::default(),
             heights: [bed(), bed()],
-            tracks: buffer(2 * COLS * size_of::<u32>()),
+            tracks: buffer(SLOTS * COLS * size_of::<u32>()),
             current: Cell::new(0),
             #[cfg(test)]
             submissions: Cell::default(),
@@ -430,6 +432,7 @@ impl Scene {
         step.plow_slot = SLOTS as u32;
         step.tire_slot = SLOTS as u32;
         step.foot_load = 0.;
+        step.paw_prints = [[0.; 4]; 4];
         // Another display can reuse a source slot before we resume.
         for (_, _, slot) in copies {
             step.clear_mask |= 1 << slot;
@@ -503,6 +506,9 @@ impl Scene {
         }
         if params.foot_load > 0. {
             contact(&self.press_boot, "press_boot");
+        }
+        if params.has_paw_prints() {
+            contact(&self.press_paw, "press_paw");
         }
         if params.plow_slot < SLOTS as u32 {
             self.granular().advance(&enc);
