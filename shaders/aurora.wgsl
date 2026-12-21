@@ -51,13 +51,13 @@ fn aurora_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) strip: u32)
     if strip == 0u {
         let flash = clamp(aurora.beacon, 0.0, 1.0);
         out.uv = 2.0 * vec2f(t, h) - 1.0;
-        let extent = vec2f(152.0, 132.0) * (0.66 + 0.34 * flash);
+        let extent = vec2f(196.0, 166.0) * (0.55 + 0.45 * flash);
         out.point = vec2f(1012.0 - 148.0 * wide, 1029.0) + extent * out.uv;
         out.weight = flash;
     } else if strip == 5u {
         let flash = clamp(aurora.beacon, 0.0, 1.0);
         out.uv = 2.0 * vec2f(t, h) - 1.0;
-        let width = 72.0 + 10.0 * flash;
+        let width = 75.0 + 14.0 * flash;
         out.point = vec2f(1012.0 - 148.0 * wide, 1586.0) + vec2f(width, 96.0) * out.uv;
         out.weight = flash;
     } else {
@@ -116,14 +116,14 @@ fn aurora_fs(in: AuroraOut) -> @location(0) vec4f {
         let dim = select(1.0, 0.85 + 0.15 * aurora.strength, aurora.strength > 0.0);
         let r = length(in.uv);
         let outer = 1.0 - smoothstep(0.0, 1.0, r);
-        let inner = 1.0 - smoothstep(0.0, 0.52, r);
-        let core = 1.0 - smoothstep(0.0, 0.24, r);
-        let halo_a = (0.020 + 0.15 * flash) * outer * outer
-                   + (0.025 + 0.15 * flash) * inner * inner;
-        let core_a = (0.015 + 0.11 * flash) * core * core;
-        let a = clamp((halo_a + core_a) * dim, 0.0, 0.50);
+        let inner = 1.0 - smoothstep(0.0, 0.50, r);
+        let core = 1.0 - smoothstep(0.0, 0.22, r);
+        let halo_a = (0.020 + 0.22 * flash) * outer * outer
+                   + (0.025 + 0.22 * flash) * inner * inner;
+        let core_a = (0.015 + 0.18 * flash) * core * core;
+        let a = clamp((halo_a + core_a) * dim, 0.0, 0.72);
         let warm = mix(BEACON_HALO, BEACON_WARM, inner);
-        let tint = mix(warm, BEACON_CORE, core * (0.25 + 0.45 * flash));
+        let tint = mix(warm, BEACON_CORE, core * (0.35 + 0.50 * flash));
         return vec4f(tint * a, a);
     }
     if in.strip == 5u {
@@ -139,7 +139,7 @@ fn aurora_fs(in: AuroraOut) -> @location(0) vec4f {
         let half_w = mix(0.62, 0.95, v);
         let horiz = 1.0 - smoothstep(0.08, half_w, abs(in.uv.x));
         let vert = smoothstep(0.0, 0.14, v) * (1.0 - smoothstep(0.55, 1.0, v));
-        let a = (0.14 * flash) * aurora.strength * horiz * vert * shimmer;
+        let a = (0.20 * flash) * aurora.strength * horiz * vert * shimmer;
         let tint = mix(BEACON_HALO, BEACON_WARM, ripple * flash);
         return vec4f(tint * a, a);
     }

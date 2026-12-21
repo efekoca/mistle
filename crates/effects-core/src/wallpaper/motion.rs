@@ -25,15 +25,15 @@ pub const UNIFORM_FLOATS: usize = 12;
 
 /// Smooth periodic lighthouse breathing envelope in `0.0..=1.0`.
 ///
-/// Uses a gentle `c^2` swell on a 6-second cycle (roughly 2 s rise, 2 s fall, and a calm rest
-/// between breaths). Under Reduce Motion it holds a steady, gentle light with no flashing.
+/// Uses a `c^3` swell on a 6-second cycle (clear pulse with ~2.5 s of calm between flashes).
+/// Under Reduce Motion it holds a steady, gentle light with no flashing.
 pub fn lighthouse_flash(seconds: f64, reduce_motion: bool) -> f32 {
     if reduce_motion {
         return LIGHTHOUSE_REDUCED_LEVEL;
     }
     let phase = seconds.rem_euclid(LIGHTHOUSE_PERIOD) / LIGHTHOUSE_PERIOD;
     let c = 0.5 + 0.5 * (TAU * phase).cos();
-    (c * c) as f32
+    (c * c * c) as f32
 }
 
 /// Target frame period in seconds (15 fps normal, 7.5 fps in power saving).
@@ -164,16 +164,15 @@ mod tests {
             let next = samples[(i + 1) % steps];
             assert!((0.0..=1.0).contains(&curr));
             let jump = (next - curr).abs();
-            assert!(jump <= 0.05, "step {i}: {curr} -> {next} (jump {jump})");
+            assert!(jump <= 0.06, "step {i}: {curr} -> {next} (jump {jump})");
         }
 
-        // Gentle breathing swell: roughly 2 s rise and 2 s fall (~2.2 s above 0.5)
-        // with ~1.9 s of calm (below 0.05) between breaths.
+        // Clear, smooth pulse: ~1.8 s above 0.5 with ~2.5 s of calm (below 0.05) between flashes.
         let bright = samples.iter().filter(|&&v| v >= 0.5).count();
         let quiet = samples.iter().filter(|&&v| v < 0.05).count();
-        assert!((28..=38).contains(&bright), "bright frames: {bright}");
+        assert!((22..=32).contains(&bright), "bright frames: {bright}");
         assert!(
-            (24..=36).contains(&quiet),
+            (32..=42).contains(&quiet),
             "quiet frames: {quiet} of {steps}"
         );
     }

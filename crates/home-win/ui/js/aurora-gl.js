@@ -63,13 +63,13 @@ void main() {
   if (strip == 0u) {
     float flash = clamp(u_view.z, 0.0, 1.0);
     v_uv = 2.0 * vec2(t, h) - 1.0;
-    vec2 extent = vec2(152.0, 132.0) * (0.66 + 0.34 * flash);
+    vec2 extent = vec2(196.0, 166.0) * (0.55 + 0.45 * flash);
     v_point = vec2(1012.0 - 148.0 * wide, 1029.0) + extent * v_uv;
     v_weight = flash;
   } else if (strip == 5u) {
     float flash = clamp(u_view.z, 0.0, 1.0);
     v_uv = 2.0 * vec2(t, h) - 1.0;
-    float width = 72.0 + 10.0 * flash;
+    float width = 75.0 + 14.0 * flash;
     v_point = vec2(1012.0 - 148.0 * wide, 1586.0) + vec2(width, 96.0) * v_uv;
     v_weight = flash;
   } else {
@@ -131,14 +131,14 @@ void main() {
     float dim = u_view.w > 0.0 ? (0.85 + 0.15 * u_view.w) : 1.0;
     float r = length(v_uv);
     float outer = 1.0 - smoothstep(0.0, 1.0, r);
-    float inner = 1.0 - smoothstep(0.0, 0.52, r);
-    float core = 1.0 - smoothstep(0.0, 0.24, r);
-    float haloA = (0.020 + 0.15 * flash) * outer * outer
-                + (0.025 + 0.15 * flash) * inner * inner;
-    float coreA = (0.015 + 0.11 * flash) * core * core;
-    float a = clamp((haloA + coreA) * dim, 0.0, 0.50);
+    float inner = 1.0 - smoothstep(0.0, 0.50, r);
+    float core = 1.0 - smoothstep(0.0, 0.22, r);
+    float haloA = (0.020 + 0.22 * flash) * outer * outer
+                + (0.025 + 0.22 * flash) * inner * inner;
+    float coreA = (0.015 + 0.18 * flash) * core * core;
+    float a = clamp((haloA + coreA) * dim, 0.0, 0.72);
     vec3 warm = mix(BEACON_HALO, BEACON_WARM, inner);
-    vec3 tint = mix(warm, BEACON_CORE, core * (0.25 + 0.45 * flash));
+    vec3 tint = mix(warm, BEACON_CORE, core * (0.35 + 0.50 * flash));
     fragColor = vec4(tint * a, a);
     return;
   }
@@ -156,7 +156,7 @@ void main() {
     float halfW = mix(0.62, 0.95, v);
     float horiz = 1.0 - smoothstep(0.08, halfW, abs(v_uv.x));
     float vert = smoothstep(0.0, 0.14, v) * (1.0 - smoothstep(0.55, 1.0, v));
-    float a = (0.14 * flash) * u_view.w * horiz * vert * shimmer;
+    float a = (0.20 * flash) * u_view.w * horiz * vert * shimmer;
     vec3 tint = mix(BEACON_HALO, BEACON_WARM, ripple * flash);
     fragColor = vec4(tint * a, a);
     return;
@@ -453,7 +453,7 @@ void main() {
     point = centre + sway * (0.32 + 0.56 * motion + 0.12 * wind)
           + v_uv * vec2(mark.z * (0.72 + 0.38 * shine), 10.0);
     v_flow = vec2(0.42 * ripple, 0.24 + 0.06 * shine);
-    float pulse = 0.32 + 0.56 * clamp(u_view.z, 0.0, 1.0);
+    float pulse = 0.32 + 0.62 * clamp(u_view.z, 0.0, 1.0);
     float fade = 1.0 - 0.60 * smoothstep(1610.0, 1690.0, mark.y);
     v_opacity = (0.34 + 0.38 * motion) * pulse * (0.4 + 0.6 * shine) * fade;
   } else {
@@ -690,7 +690,7 @@ export function lighthouseFlash(seconds, reduceMotion = false) {
   const wrapped = ((seconds % LIGHTHOUSE_PERIOD) + LIGHTHOUSE_PERIOD) % LIGHTHOUSE_PERIOD;
   const phase = wrapped / LIGHTHOUSE_PERIOD;
   const c = 0.5 + 0.5 * Math.cos(Math.PI * 2 * phase);
-  return c * c;
+  return c * c * c;
 }
 
 export function windDrift(windName) {
