@@ -22,7 +22,7 @@ mod perch;
 mod rest;
 pub use frames::FrameSet;
 mod play;
-use bed::Bed;
+pub(crate) use bed::Bed;
 pub use bed::BedFrame;
 pub use play::Play;
 
@@ -290,6 +290,7 @@ pub struct Drawing {
     footfalls: Footfalls,
     contact: play::Contact,
     snow_bounds: [Rect; 2],
+    release: dusting::Release,
     parts: [Option<effects_core::objects::CatPart>; 3],
 }
 

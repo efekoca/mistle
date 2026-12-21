@@ -1134,9 +1134,15 @@ fn a_full_coat_waits_for_quiet_then_clears_once_with_or_without_a_puff() {
         let mut puff = false;
         for _ in 0..60 {
             g.tick(&[], idle);
-            puff |= g.cat.drawing.uniforms.dusting > 0. && g.cat.state == State::Shake;
+            puff |= g.snow.has_active_shatter();
+            g.snow.step(&[], &[]);
         }
-        assert_eq!(puff, !reduced);
+        assert_eq!(
+            puff,
+            !reduced && crate::cat::captures().join("ginger.mcat").exists()
+        );
+        assert_eq!(g.snow.shatter_deposited_area() > 0., puff);
+        assert!(!g.snow.has_active_shatter());
         assert_eq!((g.cat.state, g.cat.stage), (State::Sit, Stage::Hold));
         assert_eq!(g.cat.dusting.amount, 0);
         assert_eq!(g.cat.drawing.uniforms.dusting, 0.);
@@ -1233,6 +1239,7 @@ fn captured_hug_sheds_snow_monotonically_before_first_empty_mask_across_rates() 
 
         for _ in 0..13 * fps {
             let state = g.step();
+            g.snow.step(&[], &[]);
             if state == State::Hug {
                 let start = *hug_start.get_or_insert(g.cat.elapsed_ms);
                 let hug_ms = g.cat.elapsed_ms - start;
@@ -1301,6 +1308,10 @@ fn captured_hug_sheds_snow_monotonically_before_first_empty_mask_across_rates() 
 
         assert!(settled && held > 0, "{fps} hug did not complete");
         assert!(
+            g.snow.shatter_deposited_area() > 0.,
+            "{fps} no grains landed"
+        );
+        assert!(
             before_roll_dusting.is_some_and(|d| d > 0.4),
             "{fps} coat cleared too early before roll: {before_roll_dusting:?}"
         );
@@ -1355,4 +1366,32 @@ fn constant_timestamp_does_not_shed() {
         assert!(g.cat.collect_snow(start + ms, &g.snow, CLEAR).is_none());
         assert_eq!(g.cat.dusting.fraction(), expected);
     }
+}
+
+#[test]
+fn a_snowball_coats_a_dry_cat_until_the_replying_shake() {
+    if !crate::cat::captures().join("ginger.mcat").exists() {
+        return;
+    }
+    let mut g = Game::new(30, CatTiming::default());
+    g.snow.set_power_scale(0.);
+    g.step();
+    g.throw(150., 30., -750., -40.);
+    let mut coated = false;
+    let mut shaken = false;
+    for _ in 0..120 {
+        let state = g.step();
+        if state == State::Startled {
+            coated |= g.cat.dusting.fraction() > 0.;
+            assert_eq!(g.snow.shatter_deposited_area(), 0.);
+        }
+        if state == State::Shake {
+            shaken |= g.snow.shatter.coat_motion().next().is_some();
+        }
+        g.snow.step(&[], &[]);
+    }
+    assert!(coated && shaken);
+    assert_eq!(g.cat.coat().0, 0.);
+    assert!(g.snow.shatter_deposited_area() > 0.);
+    assert!(g.snow.shatter.is_idle());
 }

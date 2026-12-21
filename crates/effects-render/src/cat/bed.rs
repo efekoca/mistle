@@ -33,7 +33,8 @@ impl BedFrame {
     }
 }
 
-pub(super) struct Bed {
+#[derive(Clone)]
+pub(crate) struct Bed {
     pub(super) rows: [[u32; COLS]; 2],
     frame: Option<BedFrame>,
 }
@@ -73,13 +74,12 @@ impl Bed {
         [0, self.frame.map_or(DOCK, BedFrame::upper_slot)]
     }
 
-    pub(super) fn fresh(&self, snow: &Snow, slot: usize) -> bool {
-        let p = snow.params();
+    fn matches(&self, p: &Params, slot: usize, age: f32, owns: impl FnOnce(u32) -> bool) -> bool {
         let Some(frame) = self.frame else {
             return false;
         };
         if slot >= SLOTS
-            || !(0. ..=2.5 * p.dt).contains(&(p.time - frame.time))
+            || !(0. ..=age * p.dt).contains(&(p.time - frame.time))
             || frame.screen != p.screen
             || p.clear_mask & (1 << slot) != 0
         {
@@ -91,10 +91,25 @@ impl Bed {
         let s = p.surface[slot];
         slot == frame.upper_slot()
             && frame.upper == [s.x0, s.y, s.width]
-            && frame.window.is_none_or(|(id, _)| {
-                p.clean_mask & (1 << slot) == 0
-                    && snow.piles().any(|owner| owner == (id, slot, true))
-            })
+            && frame
+                .window
+                .is_none_or(|(id, _)| p.clean_mask & (1 << slot) == 0 && owns(id))
+    }
+
+    pub(super) fn fresh(&self, snow: &Snow, slot: usize) -> bool {
+        self.matches(snow.params(), slot, 2.5, |id| {
+            snow.piles().any(|owner| owner == (id, slot, true))
+        })
+    }
+
+    pub(crate) fn catch_height(&self, p: &Params, slot: usize, x: f32, owner: Option<u32>) -> f32 {
+        // The shatter pass runs one snow tick after the cat sampled its paws.
+        let y = p.surface[slot].y;
+        if self.matches(p, slot, 3.5, |id| Some(id) == owner) {
+            self.snow_top(p, slot, x).min(y)
+        } else {
+            y
+        }
     }
 
     fn row(&self, slot: usize, surface: Surface, p: &Params) -> Row<'_> {

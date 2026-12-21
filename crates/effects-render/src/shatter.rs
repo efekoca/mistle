@@ -153,6 +153,7 @@ fn smooth(t: f64) -> f64 {
 }
 
 struct Bed<'a> {
+    coat_bed: Option<&'a crate::cat::Bed>,
     params: &'a Params,
     owners: &'a [Option<Owner>; SLOTS],
     clean: bool,
@@ -200,6 +201,9 @@ impl Bed<'_> {
 pub(crate) struct ShatterState {
     bursts: Vec<Burst>,
     puffs: Vec<Puff>,
+    // Throws overlap and must never displace a ball impact.
+    coat: Puff,
+    coat_bed: Option<Box<crate::cat::Bed>>,
     accessories: Vec<Accessory>,
     pending: Vec<(ShatterEvent, SnowmanStyle, bool)>,
     carry: [f64; SLOTS],
@@ -216,6 +220,7 @@ impl ShatterState {
     pub fn is_idle(&self) -> bool {
         self.bursts.is_empty()
             && self.puffs.is_empty()
+            && self.coat.done()
             && self.accessories.is_empty()
             && self.pending.is_empty()
     }
@@ -223,6 +228,7 @@ impl ShatterState {
     pub fn clear(&mut self) {
         self.bursts.clear();
         self.puffs.clear();
+        self.coat.grains.clear();
         self.accessories.clear();
         self.pending.clear();
         self.deposited = 0.;
@@ -270,6 +276,7 @@ impl ShatterState {
     pub fn has_active_bursts(&self) -> bool {
         !self.bursts.is_empty()
             || !self.puffs.is_empty()
+            || !self.coat.done()
             || !self.pending.is_empty()
             || (!self.settled && !self.accessories.is_empty())
     }
@@ -298,11 +305,6 @@ impl ShatterState {
         pointer_sweep: Option<([f64; 2], [f64; 2])>,
         surfaces_changed: bool,
     ) {
-        let bed = Bed {
-            params,
-            owners,
-            clean,
-        };
         let dt = f64::from(params.dt).min(0.1);
         let snow = f64::from(params.count) * f64::from(params.deposit) * dt;
         let floor_scoop =
@@ -311,6 +313,7 @@ impl ShatterState {
             .then_some(params.dock_scoop.map(f64::from));
         if self.settled
             && self.puffs.is_empty()
+            && self.coat.done()
             && self.pending.is_empty()
             && !surfaces_changed
             && snow == 0.
@@ -320,9 +323,16 @@ impl ShatterState {
             && params.plow_slot >= SLOTS as u32
         {
             self.deposits.count = 0;
+            self.powder.count = 0;
             return;
         }
         self.clear_frame_buffers();
+        let bed = Bed {
+            coat_bed: self.coat_bed.as_deref(),
+            params,
+            owners,
+            clean,
+        };
         let mut batch = Batch {
             first: 0,
             deposits: &mut self.deposits,
@@ -365,10 +375,14 @@ impl ShatterState {
         }
         for burst in &mut self.bursts {
             burst.advance(dt, &bed, &mut batch, &mut self.accessories);
-            burst.draw(&bed, &mut self.clumps, &mut self.powder);
         }
-        for puff in &mut self.puffs {
-            puff.advance(dt, params, &mut self.powder);
+        // Keep the material that has to reach the bed visible. Short-lived
+        // decorative powder can use the remaining instances.
+        for puff in std::iter::once(&mut self.coat).chain(&mut self.puffs) {
+            puff.advance(dt, &bed, &mut batch, &mut self.powder, &mut self.clumps);
+        }
+        for burst in &self.bursts {
+            burst.draw(&bed, &mut self.clumps, &mut self.powder);
         }
         self.puffs.retain(|p| !p.done());
         self.bursts.retain(|b| !b.done());
@@ -388,7 +402,7 @@ impl ShatterState {
                 dock_scoop,
             );
         }
-        self.settled = self.bursts.is_empty();
+        self.settled = self.bursts.is_empty() && self.coat.done() && self.puffs.is_empty();
         for acc in &self.accessories {
             self.settled &= acc.resting.is_some();
             self.acc_gpu.items[self.acc_gpu.count as usize] = acc.draw(&bed);
