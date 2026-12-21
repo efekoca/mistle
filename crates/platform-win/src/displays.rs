@@ -55,6 +55,7 @@ struct TargetPath {
     /// Raw `(edidManufactureId, edidProductCodeId)` when `edidIdsValid` is set.
     edid_ids: Option<(u16, u16)>,
     internal: bool,
+    adapter: (i32, u32),
     /// WDDM VidPN target ID (`DISPLAYCONFIG_PATH_TARGET_INFO::id`).
     target_id: u32,
     monitor_device_path: String,
@@ -62,7 +63,46 @@ struct TargetPath {
 }
 
 #[cfg(any(windows, test))]
+fn update_targets(active: &mut Vec<TargetPath>, next: Option<Vec<TargetPath>>) {
+    if let Some(mut paths) = next {
+        for path in &mut paths {
+            path.recover_identity(active);
+        }
+        *active = paths;
+    }
+}
+
+#[cfg(any(windows, test))]
 impl TargetPath {
+    // A blank PnP path loses both the serial and the path hash used to split twins.
+    fn recover_identity(&mut self, previous: &[Self]) {
+        if self.edid.is_some() {
+            return;
+        }
+        let Some(old) = previous
+            .iter()
+            .find(|p| p.adapter == self.adapter && p.target_id == self.target_id)
+        else {
+            return;
+        };
+        let old_ids = old
+            .edid_ids
+            .or_else(|| old.edid.as_ref().map(|e| (e.vendor.to_be(), e.model)));
+        if self.edid_ids.zip(old_ids).is_some_and(|(a, b)| a != b)
+            || (!self.monitor_device_path.is_empty()
+                && normalize_device_path(&self.monitor_device_path)
+                    != normalize_device_path(&old.monitor_device_path))
+        {
+            return;
+        }
+        self.edid.clone_from(&old.edid);
+        self.edid_ids = self.edid_ids.or(old.edid_ids);
+        if self.monitor_device_path.is_empty() {
+            self.monitor_device_path
+                .clone_from(&old.monitor_device_path);
+        }
+    }
+
     fn to_display(&self, fallback_handle: u64) -> Display {
         let stable_path = [&self.monitor_device_path, &self.gdi_device_name]
             .into_iter()
@@ -253,6 +293,7 @@ mod tests {
             name_from_edid: false,
             edid_ids: Some((info.vendor.to_be(), info.model)),
             internal: false,
+            adapter: (0, 0),
             target_id,
             monitor_device_path: format!(r"\\?\DISPLAY#{:04X}#UID{target_id}", info.vendor),
             edid: Some(info),
@@ -264,6 +305,58 @@ mod tests {
             Some(p) => resolve_monitor_keys(&p.display_keys, &p.displays(), mons),
             None => resolve_monitor_keys(&DisplayKeys::default(), &[], mons),
         }
+    }
+
+    #[test]
+    fn missing_edid_keeps_each_active_targets_serial_and_path_hash() {
+        let mut a = path("A", 1, edid(0x6b3, 0x2401, 0, Some(b"AAA")));
+        let mut b = path("B", 1, edid(0x6b3, 0x2401, 0, Some(b"BBB")));
+        b.adapter = (0, 1);
+        b.monitor_device_path.push_str("#B");
+        let original = [a.clone(), b.clone()];
+        let displays = |paths: &[TargetPath]| {
+            [
+                mon(10, 0, 1920, 1080, "A", paths),
+                mon(20, 1920, 1920, 1080, "B", paths),
+            ]
+        };
+        let before = resolve(None, &displays(&original));
+        assert_ne!(before.keys()[0], before.keys()[1]);
+        a.edid = None;
+        a.monitor_device_path.clear();
+        b.edid = None;
+        b.edid_ids = None;
+        let mut active = Vec::from(original);
+        update_targets(&mut active, Some(vec![b.clone(), a.clone()]));
+        update_targets(&mut active, None);
+        update_targets(&mut active, Some(vec![a, b]));
+        assert_eq!(resolve(Some(&before), &displays(&active)), before);
+    }
+
+    #[test]
+    fn a_swap_unplug_or_valid_serialless_edid_supersedes_the_old_identity() {
+        let old = path("A", 1, edid(1, 2, 123, None));
+        let previous = std::slice::from_ref(&old);
+        for serial in [456, 0] {
+            let mut replacement = path("A", 1, edid(1, 2, serial, None));
+            replacement.recover_identity(previous);
+            assert_eq!(replacement.to_display(10).serial, serial);
+        }
+        let mut blank = old.clone();
+        blank.edid = None;
+        blank.monitor_device_path.clear();
+        let mut swapped = blank.clone();
+        swapped.edid_ids = Some((1u16.to_be(), 3));
+        swapped.recover_identity(previous);
+        assert_eq!(swapped.to_display(10).serial, 0);
+        let mut changed_path = blank.clone();
+        changed_path.monitor_device_path = "new".into();
+        changed_path.recover_identity(previous);
+        assert_eq!(changed_path.to_display(10).serial, 0);
+        let mut active = vec![old];
+        update_targets(&mut active, Some(vec![]));
+        update_targets(&mut active, Some(vec![blank]));
+        assert_eq!(active[0].to_display(10).serial, 0);
     }
 
     #[test]

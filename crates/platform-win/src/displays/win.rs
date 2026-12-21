@@ -52,7 +52,14 @@ pub fn monitors() -> Vec<Monitor> {
 }
 
 fn monitors_with_names() -> (Vec<Monitor>, Vec<String>) {
-    let paths = query_target_paths();
+    thread_local! {
+        static ACTIVE: std::cell::RefCell<Vec<TargetPath>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let next = query_target_paths();
+    let paths = ACTIVE.with_borrow_mut(|previous| {
+        super::update_targets(previous, next);
+        previous.clone()
+    });
     let mut handles: Vec<HMONITOR> = Vec::new();
     // SAFETY: `handles` outlives the synchronous `EnumDisplayMonitors` call.
     if !unsafe {
@@ -196,9 +203,9 @@ fn appbar_msg(msg: u32, hwnd: HWND) -> (usize, APPBARDATA) {
     (unsafe { SHAppBarMessage(msg, &mut data) }, data)
 }
 
-fn query_target_paths() -> Vec<TargetPath> {
+fn query_target_paths() -> Option<Vec<TargetPath>> {
     use dc::*;
-    let paths = active_display_paths();
+    let paths = active_display_paths()?;
     let mut out = Vec::with_capacity(paths.len());
     for path in &paths {
         let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
@@ -210,9 +217,14 @@ fn query_target_paths() -> Vec<TargetPath> {
             },
             ..Default::default()
         };
+        let adapter = (
+            path.targetInfo.adapterId.HighPart,
+            path.targetInfo.adapterId.LowPart,
+        );
+        let target_id = path.targetInfo.id;
         // SAFETY: `header` begins `#[repr(C)] DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
         if !unsafe { get_device_info(&raw mut source.header, "GET_SOURCE_NAME") } {
-            continue;
+            return None;
         }
         let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
             header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
@@ -225,6 +237,12 @@ fn query_target_paths() -> Vec<TargetPath> {
         };
         // SAFETY: `header` begins `#[repr(C)] DISPLAYCONFIG_TARGET_DEVICE_NAME`.
         if !unsafe { get_device_info(&raw mut target.header, "GET_TARGET_NAME") } {
+            out.push(TargetPath {
+                adapter,
+                target_id,
+                gdi_device_name: utf16z_to_string(&source.viewGdiDeviceName),
+                ..Default::default()
+            });
             continue;
         }
 
@@ -246,15 +264,16 @@ fn query_target_paths() -> Vec<TargetPath> {
             name_from_edid: flags & 1 != 0,
             edid_ids: edid_valid.then_some((target.edidManufactureId, target.edidProductCodeId)),
             internal,
-            target_id: path.targetInfo.id,
+            adapter,
+            target_id,
             monitor_device_path,
             edid,
         });
     }
-    out
+    Some(out)
 }
 
-fn active_display_paths() -> Vec<dc::DISPLAYCONFIG_PATH_INFO> {
+fn active_display_paths() -> Option<Vec<dc::DISPLAYCONFIG_PATH_INFO>> {
     use dc::*;
     for _ in 0..4 {
         let (mut p_len, mut m_len) = (0u32, 0u32);
@@ -263,7 +282,7 @@ fn active_display_paths() -> Vec<dc::DISPLAYCONFIG_PATH_INFO> {
             unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut p_len, &mut m_len) };
         if err != ERROR_SUCCESS {
             eprintln!("GetDisplayConfigBufferSizes failed: error {}", err.0);
-            return Vec::new();
+            return None;
         }
         let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); p_len as usize];
         let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); m_len as usize];
@@ -282,16 +301,16 @@ fn active_display_paths() -> Vec<dc::DISPLAYCONFIG_PATH_INFO> {
             ERROR_INSUFFICIENT_BUFFER => continue,
             ERROR_SUCCESS => {
                 paths.truncate(p_len as usize);
-                return paths;
+                return Some(paths);
             }
             _ => {
                 eprintln!("QueryDisplayConfig failed: error {}", err.0);
-                return Vec::new();
+                return None;
             }
         }
     }
     eprintln!("QueryDisplayConfig failed: buffer kept resizing");
-    Vec::new()
+    None
 }
 
 unsafe fn get_device_info(header: *mut dc::DISPLAYCONFIG_DEVICE_INFO_HEADER, label: &str) -> bool {
