@@ -144,7 +144,7 @@ pub struct Signals {
     pub covered: bool,
     /// Mission Control or Show Desktop is up.
     pub overview: bool,
-    /// One departing full-screen window has nearly finished sliding off this screen.
+    /// The full-screen window over this screen has all but finished sliding off it.
     pub leaving: bool,
 }
 

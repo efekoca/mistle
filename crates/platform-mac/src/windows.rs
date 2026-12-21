@@ -25,6 +25,9 @@ use objc2_core_graphics::{
     kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
 
+mod slide;
+use slide::Slides;
+
 pub(crate) type Windows = Arc<Mutex<WindowList>>;
 
 #[derive(Default)]
@@ -461,95 +464,20 @@ pub(crate) fn poll_space() -> Polling {
     poll
 }
 
-/// One screen's signals from a poll, plus the departing window's offset for diagnostics.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct ScreenSignals {
-    pub signals: Signals,
-    pub leaving_offset: Option<f64>,
-}
-
-/// Until when to poll at `RETURN_INTERVAL` while a full-screen Space may be sliding off.
+/// Until when a full-screen app may be sliding off a screen, polled every `RETURN_INTERVAL`.
 static RETURN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
-/// Poll interval during a possible return from a full-screen Space.
 const RETURN_INTERVAL: Duration = Duration::from_millis(40);
-/// Tolerance for matching a full-screen window's size and vertical alignment to a screen.
-const SCREEN_SIZE_TOL: f64 = 4.0;
-/// A departing full-screen window must be at least `width - LEAVE_MARGIN` pt off the screen.
-const LEAVE_MARGIN: f64 = 30.0;
-/// Maximum off-screen distance beyond the screen width for a departing Space (~64 pt gap).
-const LEAVE_GAP_MAX: f64 = 200.0;
-/// Maximum offset change and speed between consecutive fast polls for the slide to count as
-/// settling (150 pt/s stays well below `STICK = 250 pt/s` in the snow follower).
-const LEAVE_STEP: f64 = 6.0;
-const LEAVE_MAX_SPEED: f64 = 150.0;
-const LEAVE_MIN_DT: Duration = Duration::from_millis(20);
-const LEAVE_MAX_DT: Duration = Duration::from_millis(200);
-
-#[derive(Clone, Copy)]
-struct Departing {
-    id: u32,
-    dx: f64,
-    at: Instant,
-}
-
-#[derive(Default)]
-struct LeaveTracker {
-    arrangement: u64,
-    prev: Vec<Option<Departing>>,
-}
-
-impl LeaveTracker {
-    fn clear(&mut self) {
-        self.prev.clear();
-    }
-
-    fn signals(
-        &mut self,
-        arrangement: u64,
-        areas: &[Area],
-        list: &[Listed],
-        now: Instant,
-    ) -> Vec<ScreenSignals> {
-        if self.arrangement != arrangement || self.prev.len() != areas.len() {
-            self.arrangement = arrangement;
-            self.prev = vec![None; areas.len()];
-        }
-        areas
-            .iter()
-            .enumerate()
-            .map(|(i, area)| {
-                let mut base = signals(area, list);
-                let offset = leaving_offset(areas, i, list, base.overview, &mut self.prev[i], now);
-                base.leaving = offset.is_some();
-                ScreenSignals {
-                    signals: base,
-                    leaving_offset: offset,
-                }
-            })
-            .collect()
-    }
-}
 
 pub(crate) fn set_return_watch(until: Option<Instant>) {
-    let wake = {
-        let mut slot = RETURN_UNTIL.lock().unwrap();
-        let old = *slot;
-        *slot = until;
-        until.is_some() && until != old
-    };
-    if wake && polling().rate != Rate::Off {
+    let old = std::mem::replace(&mut *RETURN_UNTIL.lock().unwrap(), until);
+    if until.is_some() && until != old && polling().rate != Rate::Off {
         poll_now();
     }
 }
 
-fn return_watching(now: Instant) -> bool {
-    let mut slot = RETURN_UNTIL.lock().unwrap();
-    if slot.is_some_and(|until| now < until) {
-        true
-    } else {
-        *slot = None;
-        false
-    }
+fn return_watching() -> bool {
+    let until = *RETURN_UNTIL.lock().unwrap();
+    until.is_some_and(|until| Instant::now() < until)
 }
 
 /// Reads the full list without waiting out the interval.
@@ -578,7 +506,7 @@ pub(crate) fn set_areas(number: u64, areas: Vec<Area>) {
 /// the number of the arrangement they were read for.
 pub(crate) fn poll(
     shared: Windows,
-    mut report: impl FnMut(u64, Polling, Instant, Vec<ScreenSignals>) + Send + 'static,
+    mut report: impl FnMut(u64, Polling, Vec<Signals>) + Send + 'static,
 ) {
     let thread = std::thread::spawn(move || {
         crate::stats::name_thread(c"windows");
@@ -587,28 +515,28 @@ pub(crate) fn poll(
         let mut press = Press::default();
         let mut exact = crate::dock::Exact::default();
         let mut dock = crate::dock::Watch::default();
-        let mut departures = Departures::default();
+        let mut slides = Slides::default();
         let mut minimised: Vec<(u32, Instant)> = Vec::new();
         let mut last_ids: Vec<(u32, i32, Rect)> = Vec::new();
         let mut still: Vec<(u32, Rect)> = Vec::new();
         let mut cadence = Cadence::default();
-        let mut leaving = LeaveTracker::default();
+        let mut departures = Departures::default();
         let mut next_visit_check = Instant::now();
         let mut idle = crate::render::hesper::Idle::default();
         loop {
             let poll = polling();
             if poll.rate == Rate::Off {
-                leaving.clear();
+                slides.clear();
                 std::thread::park();
                 continue;
             }
             let fast = poll.rate == Rate::Fast;
-            let returning = return_watching(Instant::now());
+            let returning = return_watching();
             let (fresh, urgent) = cadence.begin(poll, URGENT.swap(false, Relaxed));
             if fresh {
                 press = Press::default();
                 exact.stop();
-                leaving.clear();
+                slides.clear();
             }
             let at = PRESSED.lock().unwrap().filter(|_| fast);
             // After a release, this full poll picks up the new order at once.
@@ -641,7 +569,7 @@ pub(crate) fn poll(
                 poll.publish(&POLLING, &shared, |state| state.record(poll, read_at, None));
                 crate::render::check_visit_path();
                 cadence.saw(true);
-                std::thread::park_timeout(if return_watching(Instant::now()) {
+                std::thread::park_timeout(if return_watching() {
                     RETURN_INTERVAL
                 } else if fast {
                     INTERVAL
@@ -660,31 +588,30 @@ pub(crate) fn poll(
             if let Some(w) = followed {
                 press.saw(w.frame);
             }
-            let signals = leaving.signals(number, &areas, &list, read_at);
-            let overview = signals.iter().any(|s| s.signals.overview);
+            let signals: Vec<Signals> = areas
+                .iter()
+                .enumerate()
+                .map(|(i, area)| Signals {
+                    leaving: slides.leaving(&areas, i, &list, read_at),
+                    ..signals(area, &list)
+                })
+                .collect();
+            let overview = signals.iter().any(|s| s.overview);
             // Pausing needs only the list, not the potentially slow AX replies.
-            report(number, poll, read_at, signals);
+            report(number, poll, signals);
             // Overviews list windows at thumbnail and off-screen positions: keep the real ones.
             if overview {
                 poll.publish(&POLLING, &shared, |state| state.record(poll, read_at, None));
                 crate::render::check_visit_path();
             } else if !fast && returning {
-                // Keep snapshot windows fresh for an early resume without paying for presence
-                // queries or Accessibility IPC during the 40 ms swipe burst.
-                let windows: Vec<Window> = list
-                    .iter()
-                    .filter(|w| w.app_window())
-                    .map(|w| w.window)
-                    .collect();
+                // An early resume needs fresh windows, but presence and Accessibility queries
+                // would hold up the polls watching for it.
+                let windows = app_windows(&list);
                 poll.publish(&POLLING, &shared, |state| {
                     state.record(poll, read_at, Some(windows));
                 });
             } else {
-                let windows: Vec<Window> = list
-                    .iter()
-                    .filter(|w| w.app_window())
-                    .map(|w| w.window)
-                    .collect();
+                let windows = app_windows(&list);
                 // Only windows that can own a pile are worth holding.
                 let catching: Vec<(u32, i32, Rect)> = list
                     .iter()
@@ -765,7 +692,7 @@ pub(crate) fn poll(
             }
             std::thread::park_timeout(if press.fast() {
                 PRESS_INTERVAL
-            } else if return_watching(Instant::now()) {
+            } else if return_watching() {
                 RETURN_INTERVAL
             } else if polling().rate == Rate::Slow {
                 Duration::from_millis(500)
@@ -777,97 +704,17 @@ pub(crate) fn poll(
     THREAD.set(thread.thread().clone()).expect("one poller");
 }
 
+fn app_windows(list: &[Listed]) -> Vec<Window> {
+    let apps = list.iter().filter(|w| w.app_window());
+    apps.map(|w| w.window).collect()
+}
+
 fn spans(area: &Area, r: Rect, top: f64) -> bool {
     let s = area.frame;
     r.x <= s.x
         && r.x + r.width >= s.x + s.width
         && r.y <= s.y + top
         && r.y + r.height >= s.y + s.height
-}
-
-fn screen_sized(area: &Area, r: Rect) -> bool {
-    let s = area.frame;
-    if (r.width - s.width).abs() > SCREEN_SIZE_TOL {
-        return false;
-    }
-    let full =
-        (r.y - s.y).abs() <= SCREEN_SIZE_TOL && (r.height - s.height).abs() <= SCREEN_SIZE_TOL;
-    let below_bar = (r.y - (s.y + area.menu_bar)).abs() <= SCREEN_SIZE_TOL
-        && (r.height - (s.height - area.menu_bar)).abs() <= SCREEN_SIZE_TOL;
-    full || below_bar
-}
-
-/// The single screen-sized app window departing `areas[index]` (ignoring windows that span
-/// another display), if it is at least `width - LEAVE_MARGIN` pt off the screen horizontally and
-/// no other screen-sized app window overlaps or sits in this screen's Space-slide range.
-fn departing_window(areas: &[Area], index: usize, list: &[Listed]) -> Option<(u32, f64)> {
-    let area = &areas[index];
-    let s = area.frame;
-    let mut found = None;
-    for w in list {
-        if !w.app_window() {
-            continue;
-        }
-        let r = w.window.frame;
-        if !screen_sized(area, r)
-            || areas
-                .iter()
-                .enumerate()
-                .any(|(j, other)| j != index && spans(other, r, other.menu_bar))
-        {
-            continue;
-        }
-        let dx = r.x - s.x;
-        if dx.abs() > s.width + LEAVE_GAP_MAX {
-            continue;
-        }
-        if found.is_some() {
-            return None;
-        }
-        found = Some((w.window.id, dx));
-    }
-    let (id, dx) = found?;
-    (dx.abs() >= s.width - LEAVE_MARGIN).then_some((id, dx))
-}
-
-/// Updates `prev` for one poll at `now` and returns the departing window's offset once two
-/// consecutive fast polls show it settling off-screen.
-fn leaving_offset(
-    areas: &[Area],
-    index: usize,
-    list: &[Listed],
-    overview: bool,
-    prev: &mut Option<Departing>,
-    now: Instant,
-) -> Option<f64> {
-    if overview {
-        *prev = None;
-        return None;
-    }
-    let Some((id, dx)) = departing_window(areas, index, list) else {
-        *prev = None;
-        return None;
-    };
-    let Some(last) = *prev else {
-        *prev = Some(Departing { id, dx, at: now });
-        return None;
-    };
-    if last.id != id {
-        *prev = Some(Departing { id, dx, at: now });
-        return None;
-    }
-    let dt = now.saturating_duration_since(last.at);
-    if dt < LEAVE_MIN_DT {
-        return None;
-    }
-    *prev = Some(Departing { id, dx, at: now });
-    if dt > LEAVE_MAX_DT {
-        return None;
-    }
-    let step = (dx - last.dx).abs();
-    let speed = step / dt.as_secs_f64();
-    let moving_away = dx.signum() == last.dx.signum() && dx.abs() + 1.0 >= last.dx.abs();
-    (moving_away && step <= LEAVE_STEP && speed <= LEAVE_MAX_SPEED).then_some(dx)
 }
 
 fn signals(area: &Area, list: &[Listed]) -> Signals {
@@ -1610,315 +1457,5 @@ mod tests {
             ..listed(18, AREA.frame)
         };
         assert!(signals(&AREA, &[overview]).overview);
-    }
-
-    fn full_screen_window(id: u32, x: f64) -> Listed {
-        Listed {
-            window: Window {
-                id,
-                frame: Rect::new(x, 33.0, 1512.0, 949.0),
-                seen: 0.0,
-            },
-            layer: 0,
-            pid: 1,
-        }
-    }
-
-    fn title_strip(id: u32, x: f64) -> Listed {
-        Listed {
-            window: Window {
-                id,
-                frame: Rect::new(x, 0.0, 1512.0, 32.0),
-                seen: 0.0,
-            },
-            layer: 0,
-            pid: 1,
-        }
-    }
-
-    #[test]
-    fn leaving_signal_matches_measured_fullscreen_return_frames() {
-        let t0 = Instant::now();
-        let t1 = t0 + RETURN_INTERVAL;
-        let areas = [AREA];
-
-        // Departing full-screen window at x=1560 (with its 1512x32 title strip) -> true.
-        let mut tracker = LeaveTracker::default();
-        let poll0 = [full_screen_window(10, 1556.0), title_strip(11, 1556.0)];
-        let poll1 = [full_screen_window(10, 1560.0), title_strip(11, 1560.0)];
-        assert!(!tracker.signals(0, &areas, &poll0, t0)[0].signals.leaving);
-        let r = tracker.signals(0, &areas, &poll1, t1)[0];
-        assert!(r.signals.leaving);
-        assert!(!r.signals.covered && !r.signals.overview);
-        assert_eq!(r.leaving_offset, Some(1560.0));
-
-        // Sliding desktop Chrome window (1512x882 at y=34, x=-13) does not block leaving.
-        let chrome = |x| Listed {
-            window: Window {
-                id: 20,
-                frame: Rect::new(x, 34.0, 1512.0, 882.0),
-                seen: 0.0,
-            },
-            layer: 0,
-            pid: 2,
-        };
-        let mut prev = None;
-        assert_eq!(
-            leaving_offset(
-                &areas,
-                0,
-                &[full_screen_window(10, 1558.0), chrome(-13.0)],
-                false,
-                &mut prev,
-                t0
-            ),
-            None
-        );
-        assert_eq!(
-            leaving_offset(
-                &areas,
-                0,
-                &[
-                    full_screen_window(10, 1560.0),
-                    title_strip(11, 1560.0),
-                    chrome(-11.0),
-                ],
-                false,
-                &mut prev,
-                t1
-            ),
-            Some(1560.0)
-        );
-
-        // Sliding off to the left (-1560) also counts as leaving.
-        let mut prev = None;
-        let _ = leaving_offset(
-            &areas,
-            0,
-            &[full_screen_window(10, -1556.0)],
-            false,
-            &mut prev,
-            t0,
-        );
-        assert_eq!(
-            leaving_offset(
-                &areas,
-                0,
-                &[full_screen_window(10, -1560.0)],
-                false,
-                &mut prev,
-                t1
-            ),
-            Some(-1560.0)
-        );
-
-        // Mid-slide at x=900 -> false (even if stationary).
-        let mut prev = None;
-        let mid = [full_screen_window(10, 900.0), title_strip(11, 900.0)];
-        assert_eq!(leaving_offset(&areas, 0, &mid, false, &mut prev, t0), None);
-        assert_eq!(leaving_offset(&areas, 0, &mid, false, &mut prev, t1), None);
-
-        // Departing window at x=1560 plus arriving screen-sized window at x=-60 -> false.
-        let mut prev = None;
-        let fs_to_fs = [
-            full_screen_window(10, 1560.0),
-            full_screen_window(12, -60.0),
-        ];
-        assert_eq!(
-            leaving_offset(&areas, 0, &fs_to_fs, false, &mut prev, t0),
-            None
-        );
-        assert_eq!(
-            leaving_offset(&areas, 0, &fs_to_fs, false, &mut prev, t1),
-            None
-        );
-
-        // Overview (Mission Control / Show Desktop) -> false.
-        let mut prev = None;
-        let _ = leaving_offset(&areas, 0, &poll0, false, &mut prev, t0);
-        assert_eq!(leaving_offset(&areas, 0, &poll1, true, &mut prev, t1), None);
-
-        // Normal desktop with no screen-sized window -> false.
-        let mut prev = None;
-        let desktop = [chrome(0.0)];
-        assert_eq!(
-            leaving_offset(&areas, 0, &desktop, false, &mut prev, t0),
-            None
-        );
-        assert_eq!(
-            leaving_offset(&areas, 0, &desktop, false, &mut prev, t1),
-            None
-        );
-        assert_eq!(leaving_offset(&areas, 0, &[], false, &mut prev, t1), None);
-
-        // Twin adjacent display's own full-screen window neither falsifies nor blocks leaving.
-        let twin = [
-            AREA,
-            Area {
-                frame: Rect::new(1512.0, 0.0, 1512.0, 982.0),
-                menu_bar: 33.0,
-            },
-        ];
-        let twin_fs = || full_screen_window(30, 1512.0);
-        let mut prev = None;
-        assert_eq!(
-            leaving_offset(&twin, 0, &[twin_fs()], false, &mut prev, t0),
-            None
-        );
-        assert_eq!(
-            leaving_offset(&twin, 0, &[twin_fs()], false, &mut prev, t1),
-            None
-        );
-        let _ = leaving_offset(
-            &twin,
-            0,
-            &[full_screen_window(10, 1556.0), twin_fs()],
-            false,
-            &mut prev,
-            t0,
-        );
-        assert_eq!(
-            leaving_offset(
-                &twin,
-                0,
-                &[full_screen_window(10, 1560.0), twin_fs()],
-                false,
-                &mut prev,
-                t1
-            ),
-            Some(1560.0)
-        );
-    }
-
-    #[test]
-    fn leaving_stability_rejects_fast_motion_pullback_and_out_of_band_polls() {
-        let t0 = Instant::now();
-        let areas = [AREA];
-
-        // Ease-out trajectory modeled on the real 40 ms probe logs: stays false while moving
-        // fast past width-30 and flips true once the step drops to <= LEAVE_STEP.
-        let mut prev = None;
-        let trajectory = [
-            (0, 1450.0, false),
-            (40, 1507.0, false),
-            (80, 1535.0, false),
-            (120, 1552.0, false),
-            (160, 1560.0, false),
-            (200, 1565.0, true),
-            (240, 1569.0, true),
-            (280, 1572.0, true),
-        ];
-        for (ms, x, expected) in trajectory {
-            let t = t0 + Duration::from_millis(ms);
-            let got = leaving_offset(
-                &areas,
-                0,
-                &[full_screen_window(10, x), title_strip(11, x)],
-                false,
-                &mut prev,
-                t,
-            );
-            assert_eq!(got.is_some(), expected, "at +{ms} ms, x={x}");
-        }
-
-        // Pulling the window back toward the screen (cancelled swipe) is rejected.
-        let mut prev = None;
-        let _ = leaving_offset(
-            &areas,
-            0,
-            &[full_screen_window(10, 1565.0)],
-            false,
-            &mut prev,
-            t0,
-        );
-        assert_eq!(
-            leaving_offset(
-                &areas,
-                0,
-                &[full_screen_window(10, 1560.0)],
-                false,
-                &mut prev,
-                t0 + RETURN_INTERVAL
-            ),
-            None
-        );
-
-        // An immediate wakeup (< LEAVE_MIN_DT) cannot fake stability on a fast swipe and keeps
-        // the earlier baseline for the next full interval.
-        let mut prev = None;
-        let _ = leaving_offset(
-            &areas,
-            0,
-            &[full_screen_window(10, 1490.0)],
-            false,
-            &mut prev,
-            t0,
-        );
-        assert_eq!(
-            leaving_offset(
-                &areas,
-                0,
-                &[full_screen_window(10, 1493.0)],
-                false,
-                &mut prev,
-                t0 + Duration::from_millis(5)
-            ),
-            None
-        );
-        assert_eq!(
-            leaving_offset(
-                &areas,
-                0,
-                &[full_screen_window(10, 1520.0)],
-                false,
-                &mut prev,
-                t0 + RETURN_INTERVAL
-            ),
-            None
-        );
-
-        // A slow poll gap (> LEAVE_MAX_DT) resets the baseline instead of reporting leaving.
-        let mut prev = None;
-        let _ = leaving_offset(
-            &areas,
-            0,
-            &[full_screen_window(10, 1560.0)],
-            false,
-            &mut prev,
-            t0,
-        );
-        assert_eq!(
-            leaving_offset(
-                &areas,
-                0,
-                &[full_screen_window(10, 1562.0)],
-                false,
-                &mut prev,
-                t0 + Duration::from_millis(500)
-            ),
-            None
-        );
-
-        // A different window ID at the same offset resets the baseline.
-        let mut prev = None;
-        let _ = leaving_offset(
-            &areas,
-            0,
-            &[full_screen_window(10, 1560.0)],
-            false,
-            &mut prev,
-            t0,
-        );
-        assert_eq!(
-            leaving_offset(
-                &areas,
-                0,
-                &[full_screen_window(99, 1560.0)],
-                false,
-                &mut prev,
-                t0 + RETURN_INTERVAL
-            ),
-            None
-        );
     }
 }

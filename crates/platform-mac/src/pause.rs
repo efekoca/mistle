@@ -31,7 +31,7 @@ use objc2_quartz_core::CADisplayLink;
 
 use crate::render::on_render_thread;
 use crate::stats::{COUNTERS, event as log, since_start};
-use crate::windows::{self, Polling, Rate, ScreenSignals};
+use crate::windows::{self, Polling, Rate};
 
 /// Why a screen is paused; several can hold at once.
 mod reason {
@@ -92,10 +92,10 @@ const SETTLE: Duration = Duration::from_millis(350);
 const RECHECK: Duration = Duration::from_secs(3);
 /// How long the sentinel of a covered screen must stay visible to end a full-screen pause.
 const HOLD: Duration = Duration::from_secs(15);
-/// How long to poll fast after a full-screen sentinel becomes visible, hoping for a return.
-const RETURN_POLL: Duration = Duration::from_millis(1500);
-/// How long a provisional early resume may run before Space-change confirmation arrives.
-const PROVISIONAL_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long to look for a return to the desktop once a full-screen app uncovers the sentinel.
+const RETURN: Duration = Duration::from_millis(1500);
+/// How long a screen may run before the desktop it resumed for becomes the active Space.
+const EARLY: Duration = Duration::from_millis(1500);
 
 /// Render-thread gates shared between `pause::Screen` and `render::ScreenRender`.
 pub(crate) struct Gates {
@@ -124,20 +124,16 @@ pub(crate) struct Screen {
     reasons: Cell<u16>,
     /// `None` until the first poll after launch, a polling stop or a Space transition.
     signals: Cell<Option<Signals>>,
-    /// Horizontal offset (pt) of the departing full-screen window from the latest poll, for logs.
-    leaving_offset: Cell<Option<f64>>,
-    /// When the latest `signals` were read from the window server.
-    signals_read_at: Cell<Option<Instant>>,
     /// Poll queued by the latest Space change, until it delivers signals.
     space_poll: Cell<Option<Polling>>,
     /// True only while evaluating signals from `space_poll`.
     signals_after_space_change: Cell<bool>,
     /// Since when the sentinel has been visible.
     visible_since: Cell<Option<Instant>>,
-    /// Deadline of the 40 ms poll burst started when a full-screen sentinel became visible.
+    /// Until when the screen looks for a return from a full-screen app.
     return_until: Cell<Option<Instant>>,
-    /// Deadline of a provisional early resume awaiting Space-change confirmation.
-    provisional: Cell<Option<Instant>>,
+    /// Until when the screen may run ahead of its Space change; `None` when it doesn't.
+    early_until: Cell<Option<Instant>>,
     /// Bumped on every change of reasons, so a resume scheduled before it is dropped.
     generation: Cell<u64>,
     paused_at: Cell<f64>,
@@ -170,13 +166,11 @@ impl Screen {
             fade: Cell::new(0),
             reasons: Cell::new(STARTING),
             signals: Cell::new(None),
-            leaving_offset: Cell::new(None),
-            signals_read_at: Cell::new(None),
             space_poll: Cell::new(None),
             signals_after_space_change: Cell::new(false),
             visible_since: Cell::new(None),
             return_until: Cell::new(None),
-            provisional: Cell::new(None),
+            early_until: Cell::new(None),
             generation: Cell::new(0),
             paused_at: Cell::new(since_start()),
         }
@@ -305,25 +299,17 @@ impl Screen {
             let now = Instant::now();
             self.visible_since.set(Some(now));
             if self.reasons.get() == FULL_SCREEN {
-                self.return_until.set(Some(now + RETURN_POLL));
+                self.return_until.set(Some(now + RETURN));
             }
             let when = DispatchTime::try_from(HOLD).expect("short delay");
             let _ = DispatchQueue::main().after(when, self.callback(evaluate));
         }
     }
 
-    fn active_return_until(&self, now: Instant) -> Option<Instant> {
-        if self.reasons.get() != FULL_SCREEN || self.visible_since.get().is_none() {
-            self.return_until.set(None);
-            return None;
-        }
-        let until = self.return_until.get()?;
-        if now < until {
-            Some(until)
-        } else {
-            self.return_until.set(None);
-            None
-        }
+    fn awaits_return(&self) -> Option<Instant> {
+        self.return_until
+            .get()
+            .filter(|until| self.reasons.get() == FULL_SCREEN && Instant::now() < *until)
     }
 }
 
@@ -334,28 +320,16 @@ fn screen_index<'a>(
     gates.position(|g| Arc::ptr_eq(g, gate))
 }
 
-fn sync_return_watch(screens: &[Screen]) {
-    let now = Instant::now();
-    let until = screens
-        .iter()
-        .filter_map(|s| s.active_return_until(now))
-        .max();
-    windows::set_return_watch(until);
+fn watch_return(screens: &[Screen]) {
+    windows::set_return_watch(screens.iter().filter_map(Screen::awaits_return).max());
 }
 
 fn evaluate(screens: &[Screen], i: usize) {
-    evaluate_inner(screens, i, false);
-}
-
-fn evaluate_inner(screens: &[Screen], i: usize, from_space_change: bool) {
     let visible = screens[i].visible_since.get().is_some();
-    let before_return = screens[i].return_until.get();
     screens[i].update_visibility();
-    set_inner(screens, i, screens[i].reasons.get(), from_space_change);
-    if screens[i].return_until.get() != before_return {
-        sync_return_watch(screens);
-    }
+    set(screens, i, screens[i].reasons.get());
     if visible != screens[i].visible_since.get().is_some() {
+        watch_return(screens);
         refresh_motion();
     }
 }
@@ -435,7 +409,6 @@ fn overlay_changed(screens: &[Screen], i: usize) {
         // a new list before uncovering the view, even if the old list was clear.
         if visible {
             s.signals.set(None);
-            s.signals_read_at.set(None);
             s.space_poll.set(None);
         }
         set(screens, i, next);
@@ -448,25 +421,20 @@ fn space_changed() {
         let mut invalidated = Vec::new();
         for (i, s) in screens.iter().enumerate() {
             s.space_poll.set(None);
-            let was_provisional = s.provisional.get().is_some();
-            let confirming = was_provisional && s.sentinel.isOnActiveSpace();
+            // Landing on another Space than the desktop ends an early resume.
+            let early = s.early_until.get().is_some();
+            let landed = early && s.sentinel.isOnActiveSpace();
+            s.early_until.set(None);
             // A workspace notification has no display ID. Invalidate a pending
             // return, but leave a running desktop on another display alone.
-            if !confirming && s.pausing.load(Relaxed) && s.reasons.get() & (IDLE | OCCLUDED) == 0 {
-                s.signals.set(None);
-                s.signals_read_at.set(None);
-                invalidated.push(i);
-            }
-            evaluate_inner(screens, i, true);
-            if was_provisional
-                && !confirming
+            if (early || s.pausing.load(Relaxed))
+                && !landed
                 && s.reasons.get() & (IDLE | OCCLUDED) == 0
-                && !invalidated.contains(&i)
             {
                 s.signals.set(None);
-                s.signals_read_at.set(None);
                 invalidated.push(i);
             }
+            evaluate(screens, i);
             overlay_changed(screens, i);
             log(format!(
                 "screen {i} Space changed · desktop {} · reasons {} · frames {}",
@@ -482,63 +450,23 @@ fn space_changed() {
     });
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Provisional {
-    Keep,
-    Confirm,
-    Rollback(&'static str),
-}
-
-/// Whether a screen paused solely for `FULL_SCREEN` can provisionally resume as the departing
-/// full-screen Space settles off-screen.
-fn can_early_resume(
+/// Whether a screen can resume before macOS announces its desktop: the full-screen app that alone
+/// paused it has all but slid off.
+fn resumes_early(
     was: u16,
     signals: Option<Signals>,
     on_desktop: bool,
     sentinel_visible: bool,
-    fresh_poll: bool,
 ) -> bool {
     was == FULL_SCREEN
         && !on_desktop
         && sentinel_visible
-        && fresh_poll
         && signals.is_some_and(|s| s.leaving && !s.covered && !s.overview)
 }
 
-/// Whether a provisionally resumed screen stays running, confirms on desktop, or pauses at once.
-fn provisional_decision(
-    reasons: u16,
-    signals: Option<Signals>,
-    on_desktop: bool,
-    sentinel_visible: bool,
-    space_changed: bool,
-    timed_out: bool,
-) -> Provisional {
-    if on_desktop {
-        return Provisional::Confirm;
-    }
-    if reasons & OCCLUDED != 0 {
-        return Provisional::Rollback("overlay occluded");
-    }
-    if reasons & !FULL_SCREEN != 0 {
-        return Provisional::Rollback("another pause reason");
-    }
-    if space_changed {
-        return Provisional::Rollback("Space change not on desktop");
-    }
-    if !sentinel_visible {
-        return Provisional::Rollback("sentinel occluded");
-    }
-    if signals.is_some_and(|s| s.covered) {
-        return Provisional::Rollback("screen covered again");
-    }
-    if signals.is_some_and(|s| s.overview) {
-        return Provisional::Rollback("overview active");
-    }
-    if timed_out {
-        return Provisional::Rollback("confirmation timed out");
-    }
-    Provisional::Keep
+/// Whether a screen that resumed early may go on until its desktop is the active Space.
+fn stays_early(reasons: u16, signals: Option<Signals>, sentinel_visible: bool) -> bool {
+    reasons == 0 && sentinel_visible && signals.is_none_or(|s| !s.covered && !s.overview)
 }
 
 /// Fast-resumes when returning from a full-screen Space to an uncovered desktop confirmed by a
@@ -824,7 +752,7 @@ fn should_report() -> impl FnMut(u64, Polling, &[Signals]) -> bool {
             && previous == poll
             && old == signals
         {
-            return signals.iter().any(|s| s.covered || s.leaving) && changed.elapsed() < RECHECK;
+            return signals.iter().any(|s| s.covered) && changed.elapsed() < RECHECK;
         }
         last = Some((arrangement, poll, signals.to_vec()));
         changed = Instant::now();
@@ -832,10 +760,9 @@ fn should_report() -> impl FnMut(u64, Polling, &[Signals]) -> bool {
     }
 }
 
-pub(crate) fn report() -> impl FnMut(u64, Polling, Instant, Vec<ScreenSignals>) + Send {
+pub(crate) fn report() -> impl FnMut(u64, Polling, Vec<Signals>) + Send {
     let mut forward = should_report();
-    move |arrangement, poll, read_at, reports| {
-        let signals: Vec<Signals> = reports.iter().map(|r| r.signals).collect();
+    move |arrangement, poll, signals| {
         if !forward(arrangement, poll, &signals) {
             return;
         }
@@ -848,16 +775,14 @@ pub(crate) fn report() -> impl FnMut(u64, Polling, Instant, Vec<ScreenSignals>) 
                 else {
                     return;
                 };
-                for (i, r) in reports.into_iter().enumerate().take(c.screens.len()) {
+                for (i, s) in signals.into_iter().enumerate().take(c.screens.len()) {
                     let screen = &c.screens[i];
-                    let old = screen.signals.replace(Some(r.signals));
-                    screen.leaving_offset.set(r.leaving_offset);
-                    screen.signals_read_at.set(Some(read_at));
+                    let old = screen.signals.replace(Some(s));
                     let fresh = screen.space_poll.take() == Some(poll);
                     screen.signals_after_space_change.set(fresh);
                     evaluate(&c.screens, i);
                     screen.signals_after_space_change.set(false);
-                    if old.is_some_and(|old| old.covered != r.signals.covered) {
+                    if old.is_some_and(|old| old.covered != s.covered) {
                         refresh_motion();
                     }
                 }
@@ -917,77 +842,33 @@ fn replace_reasons(screens: &[Screen], mask: u16, reasons: u16) {
 }
 
 fn set(screens: &[Screen], i: usize, reasons: u16) {
-    set_inner(screens, i, reasons, false);
-}
-
-fn set_inner(screens: &[Screen], i: usize, reasons: u16, from_space_change: bool) {
     let s = &screens[i];
     let now = Instant::now();
-    let visible_for = s
-        .visible_since
-        .get()
-        .map(|t| now.saturating_duration_since(t));
+    let visible_for = s.visible_since.get().map(|t| t.elapsed());
     let on_desktop = s.sentinel.isOnActiveSpace();
     let sentinel_visible = s
         .sentinel
         .occlusionState()
         .contains(NSWindowOcclusionState::Visible);
     let signals = s.signals.get();
-
-    let mut provisional_keep = false;
-    if let Some(deadline) = s.provisional.get() {
-        match provisional_decision(
-            reasons,
-            signals,
-            on_desktop,
-            sentinel_visible,
-            from_space_change,
-            now >= deadline,
-        ) {
-            Provisional::Confirm => s.provisional.set(None),
-            Provisional::Keep => provisional_keep = true,
-            Provisional::Rollback(why) => {
-                s.provisional.set(None);
-                log(format!(
-                    "screen {i} provisional resume rolled back · {why} · signals {signals:?} · desktop {on_desktop} · sentinel visible {sentinel_visible}"
-                ));
-            }
-        }
+    let resumes = s.awaits_return().is_some()
+        && resumes_early(reasons, signals, on_desktop, sentinel_visible);
+    let early = resumes
+        || s.early_until.get().is_some_and(|until| now < until)
+            && !on_desktop
+            && stays_early(reasons, signals, sentinel_visible);
+    if resumes {
+        s.early_until.set(Some(now + EARLY));
+        let when = DispatchTime::try_from(EARLY).expect("short delay");
+        let _ = DispatchQueue::main().after(when, s.callback(evaluate));
+    } else if !early {
+        s.early_until.set(None);
     }
-
-    let fresh_return_poll = s
-        .visible_since
-        .get()
-        .zip(s.signals_read_at.get())
-        .is_some_and(|(vis, read)| read >= vis)
-        && s.return_until.get().is_some_and(|until| now < until);
-    let early = !provisional_keep
-        && can_early_resume(
-            reasons,
-            signals,
-            on_desktop,
-            sentinel_visible,
-            fresh_return_poll,
-        );
-
-    let reasons = if provisional_keep || early {
+    let reasons = if early {
         0
     } else {
         window_reasons(reasons, signals, visible_for, on_desktop)
     };
-
-    if early {
-        s.provisional.set(Some(now + PROVISIONAL_TIMEOUT));
-        s.return_until.set(None);
-        let when = DispatchTime::try_from(PROVISIONAL_TIMEOUT).expect("short delay");
-        let _ = DispatchQueue::main().after(when, s.callback(evaluate));
-        let offset = s.leaving_offset.get().unwrap_or(0.0);
-        let since_visible_ms = visible_for.map_or(0, |d| d.as_millis());
-        log(format!(
-            "screen {i} early resume · offset {offset:.0} pt · {since_visible_ms} ms since sentinel visible"
-        ));
-    }
-
     let was = s.reasons.replace(reasons);
     if was == reasons {
         return;
@@ -997,24 +878,21 @@ fn set_inner(screens: &[Screen], i: usize, reasons: u16, from_space_change: bool
     s.generation.set(generation);
     // Frames so far: a pause's count must match the next resume's, give or take the frame in flight.
     log(format!(
-        "screen {i} reasons: {} · signals {signals:?} · desktop {on_desktop} · sentinel visible {sentinel_visible} · frames {}",
+        "screen {i} reasons: {} · early {early} · signals {signals:?} · desktop {on_desktop} · sentinel visible {sentinel_visible} · frames {}",
         describe(reasons),
         COUNTERS.frames.load(Relaxed)
     ));
     if reasons != 0 {
         s.pause(i, reasons & AT_ONCE != 0);
     } else {
-        let delay = if early {
-            None
-        } else {
-            resume_delay(
-                was,
-                signals,
-                on_desktop,
-                sentinel_visible,
-                s.signals_after_space_change.get(),
-            )
-        };
+        let delay = resume_delay(
+            was,
+            signals,
+            on_desktop,
+            sentinel_visible,
+            s.signals_after_space_change.get(),
+        )
+        .filter(|_| !early);
         let fade = if delay.is_none() { FAST_FADE } else { FADE };
         let resume = s.callback(move |screens, i| {
             let s = &screens[i];
@@ -1054,9 +932,7 @@ fn settle(screens: &[Screen]) {
         // Each screen must wait for a new list, including those enabled later in the same turn.
         for s in screens {
             s.signals.set(None);
-            s.signals_read_at.set(None);
             s.space_poll.set(None);
-            s.return_until.set(None);
         }
         Rate::Off
     } else if reasons().all(|r| r != 0 && r & WATCHED == 0) {
@@ -1065,7 +941,7 @@ fn settle(screens: &[Screen]) {
     } else {
         Rate::Fast
     });
-    sync_return_watch(screens);
+    watch_return(screens);
     let per_screen: Vec<(String, Option<&'static str>)> = screens
         .iter()
         .map(|s| (s.key.clone(), screen_reason(s.reasons.get())))
@@ -1569,80 +1445,36 @@ mod tests {
     }
 
     #[test]
-    fn early_resume_requires_full_screen_only_fresh_poll_visible_sentinel_and_leaving() {
-        let leaving = Some(Signals {
+    fn a_full_screen_app_almost_off_the_screen_resumes_it_early() {
+        let leaving = Signals {
             leaving: true,
             ..Signals::default()
-        });
-        assert!(can_early_resume(FULL_SCREEN, leaving, false, true, true));
-
-        // Every individual guard must hold.
-        assert!(!can_early_resume(FULL_SCREEN, leaving, true, true, true));
-        assert!(!can_early_resume(FULL_SCREEN, leaving, false, false, true));
-        assert!(!can_early_resume(FULL_SCREEN, leaving, false, true, false));
-        assert!(!can_early_resume(FULL_SCREEN, None, false, true, true));
-        assert!(!can_early_resume(
-            FULL_SCREEN,
+        };
+        assert!(resumes_early(FULL_SCREEN, Some(leaving), false, true));
+        assert!(!resumes_early(FULL_SCREEN, Some(leaving), true, true));
+        assert!(!resumes_early(FULL_SCREEN, Some(leaving), false, false));
+        for signals in [
+            None,
             Some(Signals::default()),
-            false,
-            true,
-            true
-        ));
-        assert!(!can_early_resume(
-            FULL_SCREEN,
             Some(Signals {
                 covered: true,
-                leaving: true,
-                overview: false,
+                ..leaving
             }),
-            false,
-            true,
-            true
-        ));
-        assert!(!can_early_resume(
-            FULL_SCREEN,
             Some(Signals {
-                covered: false,
                 overview: true,
-                leaving: true,
+                ..leaving
             }),
-            false,
-            true,
-            true
-        ));
-
-        // Non-full-screen and IDLE combinations never resume early.
-        for was in [
-            0,
-            STARTING,
-            FULL_SCREEN | STARTING,
-            OVERVIEW,
-            FULL_SCREEN | OVERVIEW,
-            OCCLUDED,
-            OCCLUDED | FULL_SCREEN,
-            USER | FULL_SCREEN,
-            BREAK | FULL_SCREEN,
-            SYSTEM_SLEEP | FULL_SCREEN,
-            DISPLAY_SLEEP | FULL_SCREEN,
-            SESSION | FULL_SCREEN,
-            OFF | FULL_SCREEN,
-            GAME | FULL_SCREEN,
-            THERMAL | FULL_SCREEN,
-            LOCKED | FULL_SCREEN,
         ] {
-            assert!(
-                !can_early_resume(was, leaving, false, true, true),
-                "was = {was:#x}"
-            );
+            assert!(!resumes_early(FULL_SCREEN, signals, false, true));
+        }
+        for other in [STARTING, OVERVIEW, OCCLUDED, USER, BREAK, OFF, GAME, LOCKED] {
+            let was = FULL_SCREEN | other;
+            assert!(!resumes_early(was, Some(leaving), false, true), "{was:#x}");
         }
     }
 
     #[test]
-    fn provisional_resume_confirms_on_desktop_and_rolls_back_on_cancel_or_wrong_space() {
-        let leaving = Some(Signals {
-            leaving: true,
-            ..Signals::default()
-        });
+    fn an_early_resume_ends_once_anything_else_would_pause_the_screen() {
         let clear = Some(Signals::default());
         let covered = Some(Signals {
             covered: true,
@@ -1652,73 +1484,12 @@ mod tests {
             overview: true,
             ..Signals::default()
         });
-
-        // Stays provisional while waiting for the Space-change notification, even if the
-        // departing window drops from the list just before the notification arrives.
-        assert_eq!(
-            provisional_decision(0, leaving, false, true, false, false),
-            Provisional::Keep
-        );
-        assert_eq!(
-            provisional_decision(0, clear, false, true, false, false),
-            Provisional::Keep
-        );
-
-        // Space change confirms desktop (or on_desktop flips early).
-        assert_eq!(
-            provisional_decision(0, clear, true, true, true, false),
-            Provisional::Confirm
-        );
-        assert_eq!(
-            provisional_decision(0, leaving, true, true, false, false),
-            Provisional::Confirm
-        );
-
-        // Full-screen to full-screen Space change: rolls back at once.
-        assert!(matches!(
-            provisional_decision(0, clear, false, true, true, false),
-            Provisional::Rollback(_)
-        ));
-        // Cancelled swipe: sentinel occluded or screen covered again.
-        assert!(matches!(
-            provisional_decision(0, leaving, false, false, false, false),
-            Provisional::Rollback(_)
-        ));
-        assert!(matches!(
-            provisional_decision(0, covered, false, true, false, false),
-            Provisional::Rollback(_)
-        ));
-        // Overview, timeout, overlay occlusion, or any other pause reason.
-        assert!(matches!(
-            provisional_decision(0, overview, false, true, false, false),
-            Provisional::Rollback(_)
-        ));
-        assert!(matches!(
-            provisional_decision(0, leaving, false, true, false, true),
-            Provisional::Rollback(_)
-        ));
-        assert!(matches!(
-            provisional_decision(OCCLUDED, leaving, false, true, false, false),
-            Provisional::Rollback(_)
-        ));
-        assert!(matches!(
-            provisional_decision(USER, leaving, false, true, false, false),
-            Provisional::Rollback(_)
-        ));
-    }
-
-    #[test]
-    fn repeated_leaving_polls_keep_forwarding_within_recheck_window() {
-        let mut forward = should_report();
-        let poll = windows::polling();
-        let leaving = [Signals {
-            leaving: true,
-            ..Signals::default()
-        }];
-        assert!(forward(0, poll, &leaving));
-        assert!(forward(0, poll, &leaving));
-        let clear = [Signals::default()];
-        assert!(forward(0, poll, &clear));
-        assert!(!forward(0, poll, &clear));
+        assert!(stays_early(0, clear, true));
+        assert!(stays_early(0, None, true));
+        assert!(!stays_early(0, clear, false));
+        assert!(!stays_early(0, covered, true));
+        assert!(!stays_early(0, overview, true));
+        assert!(!stays_early(OCCLUDED, clear, true));
+        assert!(!stays_early(USER, clear, true));
     }
 }
