@@ -130,8 +130,7 @@ fn land_surface(
 
 fn occluded_surface_point(x: f64, y: f64, order: u32, params: &Params) -> bool {
     let limit = (order.min(params.rects)) as usize;
-    for r in 0..limit {
-        let rect = params.rect[r];
+    for &rect in &params.rect[..limit] {
         let r_rect = Rect::new(
             f64::from(rect[0]),
             f64::from(rect[1]),
