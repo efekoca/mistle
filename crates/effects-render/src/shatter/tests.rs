@@ -434,6 +434,42 @@ fn shatter_stability_and_volume_conservation_at_15_30_60_hz() {
 }
 
 #[test]
+fn a_sweep_across_ambient_snow_clears_the_coal_and_carrot_but_empty_air_stays_idle() {
+    for dock in [None, Some(Rect::new(0., 460., 800., 40.))] {
+        let (mut snow, _, _, _, _) = run_shatter(
+            800.,
+            500.,
+            400.,
+            &[26., 18., 12.],
+            250.,
+            dock,
+            &[],
+            SnowmanStyle::TopHat,
+            false,
+            30,
+        );
+        let (slot, y) = dock.map_or((0, 500.), |d| (DOCK, d.y));
+        assert_eq!(snow.shatter_settled_accessory_count(), 8);
+        snow.params.heap[slot / 4][slot % 4] = 0.;
+        snow.set_pointer(5., [40., 50.]);
+        snow.step(&[], &[]);
+        let before = snow.shatter.airborne_time;
+        snow.set_pointer(5.05, [760., 50.]);
+        snow.step(&[], &[]);
+        assert_eq!(snow.shatter.airborne_time, before);
+        assert_eq!(snow.shatter_accessory_count(), 8);
+        snow.hide_pointer();
+        let height = y - f64::from(crate::max_height(slot));
+        snow.set_pointer(6., [40., height]);
+        snow.step(&[], &[]);
+        snow.set_pointer(6.05, [760., height]);
+        snow.step(&[], &[]);
+        assert_eq!(snow.shatter_accessory_count(), 0);
+        assert!(snow.shatter_frame().accessories.is_none());
+    }
+}
+
+#[test]
 fn dry_outfit_stays_put_and_snowfall_resumes_without_a_jump() {
     let (mut snow, _, _, _, _) = run_shatter(
         800.,
