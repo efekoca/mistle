@@ -12,7 +12,10 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::System::Registry::{HKEY, KEY_READ, RRF_RT_REG_BINARY, RegGetValueW};
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{
+    AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor,
+    GetThreadDpiAwarenessContext, MDT_EFFECTIVE_DPI,
+};
 use windows::Win32::UI::Shell::{
     ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE,
     APPBARDATA, SHAppBarMessage,
@@ -65,6 +68,14 @@ fn monitors_with_names() -> (Vec<Monitor>, Vec<String>) {
         eprintln!("EnumDisplayMonitors failed");
     }
 
+    // SAFETY: Both contexts are supplied by the OS.
+    let per_monitor = unsafe {
+        AreDpiAwarenessContextsEqual(
+            GetThreadDpiAwarenessContext(),
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        )
+    }
+    .as_bool();
     let mut list = Vec::with_capacity(handles.len());
     for hmonitor in handles {
         let mut info = MONITORINFOEXW::default();
@@ -80,7 +91,7 @@ fn monitors_with_names() -> (Vec<Monitor>, Vec<String>) {
             unsafe { GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }
         {
             eprintln!("GetDpiForMonitor failed for {:?}: {err}", hmonitor.0);
-            dpi_x = 96;
+            dpi_x = 0;
         }
         let handle = hmonitor.0 as usize as u64;
         let device_name = utf16z_to_string(&info.szDevice);
@@ -90,6 +101,7 @@ fn monitors_with_names() -> (Vec<Monitor>, Vec<String>) {
             frame: pixel_rect(info.monitorInfo.rcMonitor),
             work_area: pixel_rect(info.monitorInfo.rcWork),
             scale: scale_from_dpi(dpi_x),
+            dpi_confirmed: per_monitor && dpi_x != 0 && dpi_x == dpi_y,
             primary: (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0,
             display,
         };

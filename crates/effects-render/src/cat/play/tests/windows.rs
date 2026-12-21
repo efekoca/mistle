@@ -260,6 +260,33 @@ fn a_perch_needs_headroom_and_a_full_visible_footprint_even_in_front_mode() {
 }
 
 #[test]
+fn perches_respect_every_work_area_edge_and_keep_excluded_windows_as_masks() {
+    let Some(bytes) = captures() else { return };
+    let mut g = game(&bytes, None);
+    g.cat
+        .limit_window_perches(Rect::new(40., 36., 496., 256.), &[7]);
+    let accepts = |x, y, id, cover| {
+        let window = Window {
+            id,
+            frame: Rect::new(0., y, 576., 160.),
+            ..EDGE
+        };
+        let pair = [Window { id: 7, ..window }, window];
+        let windows = if cover { &pair[..] } else { &pair[1..] };
+        let view = View { windows, ..CLEAR };
+        g.cat.drop_edge(&g.snow, view, [x, y]).is_some()
+    };
+    assert!(accepts(88., 88., 1, false));
+    assert!(accepts(488., 291., 1, false));
+    assert!(!accepts(87., 152., 1, false));
+    assert!(!accepts(489., 152., 1, false));
+    assert!(!accepts(224., 87., 1, false));
+    assert!(!accepts(224., 292., 1, false));
+    assert!(!accepts(224., 152., 7, false));
+    assert!(!accepts(224., 152., 1, true));
+}
+
+#[test]
 fn a_window_does_not_share_visitors_or_ball_targets_with_the_ground() {
     let Some(bytes) = captures() else { return };
     let mut g = game(&bytes, None);

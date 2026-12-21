@@ -2,7 +2,7 @@
 //!
 //! Draws indexed triangles from a dynamic raw vertex SRV (`ByteAddressBuffer`) and a dynamic `u16`
 //! index buffer, optionally splitting the draw around a snowball held in the cat's paws, and copies
-//! the floor and taskbar snow rows back to CPU staging buffers on demand for hit testing and play.
+//! the floor and upper snow rows back to CPU staging buffers on demand for hit testing and play.
 
 use effects_core::objects::{BALLS, CatTarget};
 use effects_core::plow::Plow;
@@ -11,11 +11,13 @@ use effects_core::visit::Visit;
 use effects_core::{CatCoat, Rect, Window};
 use effects_render::cat::{BedFrame, Cat, Drawing, Uniforms};
 use effects_render::cat::{CAT_MAX_INDICES, CAT_MAX_VERTICES, Captures, Vertex};
-use effects_render::{COLS, DOCK, Snow};
+use effects_render::{COLS, Snow};
 
 use super::plan::{PILE_SLOT_BYTES, ResourceId, StageBindings, core_resource, stage_bindings};
 use crate::shaders::{RegisterClass, Stage};
 
+#[cfg(test)]
+mod perches;
 #[cfg(windows)]
 mod texture;
 
@@ -91,7 +93,8 @@ pub struct Resident {
 }
 
 impl Resident {
-    pub fn new(coat: CatCoat, cat: Cat) -> Self {
+    pub fn new(coat: CatCoat, mut cat: Cat) -> Self {
+        cat.enable_window_perches();
         Self {
             cat,
             coat,
@@ -211,12 +214,11 @@ pub const fn index_upload_bytes(index_count: u32) -> usize {
     index_count as usize * INDEX_BYTES
 }
 
-/// Byte boxes `(src_left, src_right, dst_offset)` for copying floor (slot 0) and taskbar
-/// (`DOCK`) height rows into the 2-row cat snow-bed staging buffer.
-pub const fn bed_copy_boxes() -> [(u32, u32, u32); BED_ROWS] {
+/// Byte boxes for the floor and the supporting window or taskbar.
+pub fn bed_copy_boxes(frame: BedFrame) -> [(u32, u32, u32); BED_ROWS] {
     let row = BED_ROW_BYTES as u32;
-    let dock_left = (DOCK * BED_ROW_BYTES) as u32;
-    [(0, row, 0), (dock_left, dock_left + row, row)]
+    let upper_left = (frame.upper_slot() * BED_ROW_BYTES) as u32;
+    [(0, row, 0), (upper_left, upper_left + row, row)]
 }
 
 /// Outcome of a non-blocking `Map(..., D3D11_MAP_FLAG_DO_NOT_WAIT)` on a snow-bed staging slot.
@@ -234,7 +236,7 @@ struct PendingBed {
     discard: bool,
 }
 
-/// Non-blocking ring state machine for reading back the floor and taskbar snow-bed rows.
+/// Non-blocking ring state machine for reading back the two snow-bed rows.
 #[derive(Clone)]
 pub struct BedRing {
     slots: [Option<PendingBed>; BED_RING],
@@ -606,7 +608,7 @@ mod sys {
                 return;
             };
             let dst = &self.bed_staging[slot];
-            for (left, right, dst_offset) in bed_copy_boxes() {
+            for (left, right, dst_offset) in bed_copy_boxes(frame) {
                 let src_box = D3D11_BOX {
                     left,
                     top: 0,
@@ -890,6 +892,7 @@ mod tests {
 
     use effects_core::cat::{CatTiming, IdleSample, State};
     use effects_core::{DENSITIES, Rect};
+    use effects_render::DOCK;
 
     use super::*;
     use crate::scene::plan::{ball_ranges, raw_buffer_elements};
@@ -926,7 +929,7 @@ mod tests {
         assert_eq!(BED_ROW_BYTES, 4096);
         assert_eq!(BED_BUFFER_BYTES, 8192);
         assert_eq!(
-            bed_copy_boxes(),
+            bed_copy_boxes(base_snow(None).params().into()),
             [
                 (0, 4096, 0),
                 ((DOCK * 4096) as u32, ((DOCK + 1) * 4096) as u32, 4096),

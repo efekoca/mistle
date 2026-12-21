@@ -771,6 +771,12 @@ impl Scene {
         }
     }
 
+    pub fn sync_cat_window(&mut self, snow: &effects_render::Snow) {
+        if let Some(resident) = &mut self.cat {
+            resident.cat.sync_window_surface(snow);
+        }
+    }
+
     /// Polls any completed snow-bed readback into the resident cat and passes it to `f`.
     pub fn with_cat<R>(&mut self, f: impl FnOnce(Option<&mut effects_render::cat::Cat>) -> R) -> R {
         let Some(resident) = self.cat.as_mut() else {
@@ -1146,7 +1152,7 @@ impl Scene {
         pass.copy_bed(
             &self.shared.context,
             &self.shared.heights[1 - next].buffer,
-            params.into(),
+            resident.cat.bed_frame(params),
         );
     }
 

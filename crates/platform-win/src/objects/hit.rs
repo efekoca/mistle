@@ -691,6 +691,7 @@ mod tests {
             frame: PixelRect::new(0, 0, 1920, 1080),
             work_area: PixelRect::new(0, 0, 1920, 1040),
             scale: 1.0,
+            dpi_confirmed: true,
             primary: true,
             display: Display {
                 vendor: 0,

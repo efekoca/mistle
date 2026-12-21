@@ -898,21 +898,24 @@ fn plan_monitor_specs(
         .collect()
 }
 
-fn effective_taskbars(
-    specs: &[MonitorSpec],
-    overlay_keys: &[String],
-    dock_support: bool,
-) -> Vec<Option<Rect>> {
-    if !dock_support {
-        return vec![None; overlay_keys.len()];
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct TaskbarLayout {
+    work_area: crate::geometry::PixelRect,
+    surface: Option<Rect>,
+}
+
+fn effective_taskbars(specs: &[MonitorSpec], overlay_keys: &[String]) -> Vec<TaskbarLayout> {
     overlay_keys
         .iter()
         .map(|key| {
             specs
                 .iter()
                 .find(|spec| &spec.key == key)
-                .and_then(|spec| spec.taskbar)
+                .map(|spec| TaskbarLayout {
+                    work_area: spec.monitor.work_area,
+                    surface: spec.taskbar,
+                })
+                .unwrap_or_default()
         })
         .collect()
 }
@@ -948,11 +951,14 @@ fn plan_layout_change(before: &DisplayLayout, after: &DisplayLayout) -> LayoutAc
             a.handle == b.handle
                 && a.frame == b.frame
                 && a.scale.to_bits() == b.scale.to_bits()
+                && a.dpi_confirmed == b.dpi_confirmed
                 && a.display == b.display
         });
     if !same_monitors {
         LayoutAction::RebuildAll
-    } else if before.taskbar_surfaces() == after.taskbar_surfaces() {
+    } else if before.monitors == after.monitors
+        && before.taskbar_surfaces() == after.taskbar_surfaces()
+    {
         LayoutAction::Noop
     } else {
         LayoutAction::UpdateTaskbars
@@ -2175,6 +2181,7 @@ mod tests {
             frame,
             work_area,
             scale: scale_from_dpi(dpi),
+            dpi_confirmed: true,
             primary: frame.left == 0 && frame.top == 0,
             display: Display {
                 vendor: 0x10ac,
@@ -3678,29 +3685,16 @@ mod tests {
         assert_eq!(specs_off.len(), 3);
         assert!(specs_off.iter().all(|s| s.taskbar.is_none()));
 
-        // `effective_taskbars` aligns surfaces to surviving overlays and gates by `dock_support`.
-        let all_keys: Vec<String> = specs.iter().map(|s| s.key.clone()).collect();
-        assert_eq!(
-            effective_taskbars(&specs, &all_keys, true),
-            vec![
-                Some(Rect::new(0.0, 1032.0, 1920.0, 48.0)),
-                Some(Rect::new(0.0, 1032.0, 1920.0, 48.0)),
-                None,
-            ]
-        );
-        assert_eq!(
-            effective_taskbars(&specs, &all_keys, false),
-            vec![None, None, None]
-        );
-        let partial_keys = vec![specs[0].key.clone(), specs[2].key.clone()];
-        assert_eq!(
-            effective_taskbars(&specs, &partial_keys, true),
-            vec![Some(Rect::new(0.0, 1032.0, 1920.0, 48.0)), None]
-        );
-        assert_eq!(
-            effective_taskbars(&specs, &partial_keys, false),
-            vec![None, None]
-        );
+        // Surviving overlays always receive work areas, even without taskbar snow.
+        let keys = vec![specs[1].key.clone(), specs[2].key.clone()];
+        for source in [&specs, &specs_off] {
+            let bars = effective_taskbars(source, &keys);
+            assert_eq!(bars.len(), 2);
+            for (bar, spec) in bars.iter().zip(&source[1..]) {
+                assert_eq!(bar.surface, spec.taskbar);
+                assert_eq!(bar.work_area, spec.monitor.work_area);
+            }
+        }
     }
 
     #[test]
@@ -3808,6 +3802,13 @@ mod tests {
         };
         assert_eq!(
             plan_layout_change(&base, &hidden_bar),
+            LayoutAction::UpdateTaskbars
+        );
+
+        let mut side = hidden_bar.clone();
+        side.monitors[0].work_area = PixelRect::new(48, 0, 1920, 1080);
+        assert_eq!(
+            plan_layout_change(&hidden_bar, &side),
             LayoutAction::UpdateTaskbars
         );
 

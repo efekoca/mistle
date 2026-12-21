@@ -1824,6 +1824,7 @@ mod tests {
             frame,
             work_area: frame,
             scale: 1.0,
+            dpi_confirmed: true,
             primary: handle == 1,
             display: Display {
                 vendor: 0x10ac,

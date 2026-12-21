@@ -908,7 +908,6 @@ impl App {
             .send(RenderCommand::UpdateTaskbars(effective_taskbars(
                 &specs,
                 &self.monitor_keys,
-                dock_support,
             )));
     }
 
@@ -985,7 +984,6 @@ impl App {
                             .send(RenderCommand::UpdateTaskbars(effective_taskbars(
                                 &specs,
                                 &self.monitor_keys,
-                                dock_support,
                             )));
                         return false;
                     }
