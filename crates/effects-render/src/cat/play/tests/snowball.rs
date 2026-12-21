@@ -83,7 +83,7 @@ fn fast_thrown_snowball_startles_flinches_and_rebounds_including_front_layer_and
                 }
                 let anchor_x = f64::from(g.cat.drawing.uniforms.anchor[0]);
                 if floor_flick {
-                    roll_on_floor(&mut g, 120., -600.);
+                    roll_on_floor(&mut g, 60., -600.);
                 } else {
                     g.throw(150., 30., -750., -40.);
                 }
@@ -149,7 +149,7 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
                 g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
             }
             let anchor_x = f64::from(g.cat.drawing.uniforms.anchor[0]);
-            roll_on_floor(&mut g, 105., -160.);
+            roll_on_floor(&mut g, 65., -235.);
             let mut saw_crouch = false;
             let mut saw_bat = false;
             let mut saw_bat_track = false;
@@ -175,7 +175,7 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
         }
 
         // Rolled from ahead and from behind -> (Turn) -> Crouch -> Pounce -> Hug.
-        for (dx, vx, expect_turn) in [(120., -150., false), (-110., 150., true)] {
+        for (dx, vx, expect_turn) in [(85., -230., false), (-85., 230., true)] {
             let Some(mut g) = real_game(
                 fps,
                 CatTiming {
@@ -217,7 +217,7 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
         ) else {
             return;
         };
-        g.throw(100., 25., -200., -30.);
+        g.throw(95., 25., -200., -30.);
         let mut saw_crouch = false;
         let mut saw_pounce = false;
         let mut saw_hug = false;
@@ -241,7 +241,7 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
             return;
         };
         g.snow.set_reduce_motion(true);
-        roll_on_floor(&mut g, 115., -165.);
+        roll_on_floor(&mut g, 65., -235.);
         let mut saw_crouch = false;
         let mut saw_bat = false;
         let mut saw_pounce = false;
@@ -274,7 +274,7 @@ fn working_user_throws_still_trigger_play_while_non_user_balls_are_ignored() {
             ) else {
                 return;
             };
-            roll_on_floor(&mut g, 120., -150.);
+            roll_on_floor(&mut g, 85., -230.);
             let mut saw_crouch = false;
             let mut saw_pounce = false;
             let mut saw_hug = false;
@@ -336,7 +336,7 @@ fn walking_cat_startles_at_fast_ball_and_stops_to_play_with_slow_ball() {
             }
         }
         assert_eq!(g.cat.state, State::Walk, "{fps}");
-        roll_on_floor(&mut g, 130., -140.);
+        roll_on_floor(&mut g, 95., -220.);
         let mut saw_stop = false;
         let mut saw_crouch = false;
         let mut saw_pounce = false;

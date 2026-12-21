@@ -54,8 +54,8 @@ fn approach(desk: &mut Desk, origin: f64, shot: Shot, frame: usize) {
     let now = frame as f64 / FPS as f64;
     if matches!(shot, Shot::RollBat | Shot::RollPounce) {
         let (dx, vx) = match shot {
-            Shot::RollBat => (105., -160.),
-            Shot::RollPounce => (120., -150.),
+            Shot::RollBat => (65., -235.),
+            Shot::RollPounce => (85., -230.),
             _ => unreachable!(),
         };
         let left = (THROW_FRAME - frame) as f64 / FPS as f64;
@@ -430,5 +430,72 @@ fn production_snowball() {
         ] {
             run_shot(shot, None);
         }
+    }
+}
+
+#[test]
+fn production_floor_roll() {
+    let path = std::env::var_os("MISTLE_ROLL_BGRA").filter(|v| !v.is_empty());
+    let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
+    let rest_y = HEIGHT as f64 - NEW_RADIUS;
+    let release_x = 110.0;
+    let start_x = 20.0;
+
+    for (speed, drag_frames, expected) in [(300.0, 9usize, 64.29), (900.0, 3usize, 90.0)] {
+        let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, FPS, None);
+        let mut desk = Desk::new(WIDTH as f64, HEIGHT as f64, &[]);
+        stage.snow.set_wind(WINDS[0].1);
+        stage.snow.set_power_scale(0.6);
+        let pile = [stage.pile(std::array::from_fn(|i| {
+            ((3.2 + 0.45 * (i as f32 * 0.14).cos()) * 256.) as u32
+        }))];
+
+        let pause = 8usize;
+        let release_frame = pause + drag_frames;
+        let total = release_frame + 42;
+        assert!(desk.add(start_x));
+        let mut released_at = 0.0;
+        let mut settled_at = 0.0;
+
+        for i in 0..total {
+            let now = i as f64 / FPS as f64;
+            if i == pause {
+                assert!(desk.grab([start_x, rest_y], now));
+            }
+            if i > pause && i <= release_frame {
+                let t = (i - pause) as f64 / drag_frames as f64;
+                let x = start_x + (release_x - start_x) * t;
+                desk.drag([x, rest_y], now);
+                let _ = desk.take_scoop();
+                if i == release_frame {
+                    desk.release(now);
+                    released_at = desk.balls().next().unwrap().x;
+                }
+            }
+            stage
+                .snow
+                .step_objects(&mut desk, ObjectLayer::Moving, &[], now, Some(0));
+            if i > release_frame && !desk.has_flights() && settled_at == 0.0 {
+                settled_at = desk.balls().next().unwrap().x;
+            }
+            if recording.is_some() || i == 0 || i == release_frame || i + 1 == total {
+                stage.draw(if i == 0 { &pile } else { &[] });
+                let (w, pixels) = stage.target.front_pixels();
+                assert_eq!((w, pixels.len()), (OUT_WIDTH, OUT_BYTES));
+                assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
+                if let Some(out) = &mut recording {
+                    out.write_all(&pixels).unwrap();
+                }
+            }
+        }
+        assert!(!desk.has_flights(), "speed={speed}: roll did not settle");
+        let travel = settled_at - released_at;
+        assert!(
+            (travel - expected).abs() < 0.25,
+            "speed={speed}: travel={travel} expected={expected}"
+        );
+    }
+    if let Some(mut out) = recording {
+        out.flush().unwrap();
     }
 }

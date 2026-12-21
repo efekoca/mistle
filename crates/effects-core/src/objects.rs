@@ -64,12 +64,14 @@ const CONTACT: f64 = 0.3;
 /// Points per second squared, as for thrown clumps of snow.
 pub const GRAVITY: f64 = 1800.0;
 /// Ground-roll deceleration on snow, in points per second squared.
-const ROLL_DECEL: f64 = 140.0;
+const ROLL_DECEL: f64 = 700.0;
 /// Slowest horizontal release or landing roll speed that keeps rolling.
 const ROLL_MIN: f64 = 8.0;
+/// Furthest a single free roll can travel on snow, in points.
+const ROLL_MAX_DISTANCE: f64 = 90.0;
 /// Share of horizontal throw speed kept as a brief snow roll on landing, capped below impact speed.
-const LAND_ROLL: f64 = 0.25;
-const LAND_ROLL_MAX: f64 = 220.0;
+const LAND_ROLL: f64 = 0.35;
+const LAND_ROLL_MAX: f64 = 235.0;
 /// A throw's speed is measured over this many seconds of the pointer's path, and is at most
 /// `THROW_MAX`; a pointer still for `THROW_STILL` throws nothing.
 const THROW_SPAN: f64 = 0.06;
@@ -1395,9 +1397,10 @@ impl Desk {
             let base = surface_at(shelf(self.last_dock, floor), floor, b.x);
             let grounded = b.y >= base - b.r && vel[1] >= 0.0;
             let rolling = grounded && user && object.balls.len() == 1 && vel[0].abs() >= ROLL_MIN;
+            let max_roll = (2.0 * ROLL_DECEL * ROLL_MAX_DISTANCE).sqrt();
             object.flight = Some(Flight {
                 vel: if rolling {
-                    [vel[0], 0.0]
+                    [vel[0].clamp(-max_roll, max_roll), 0.0]
                 } else if grounded {
                     [0.0; 2]
                 } else {
@@ -2420,17 +2423,72 @@ mod tests {
 
     #[test]
     fn a_floor_released_ball_rolls_with_spin_and_stops_at_other_balls() {
-        let mut desk = desk();
-        desk.add(100.0);
-        desk.add(210.0);
-        drag(&mut desk, [100.0, 492.0], [130.0, 492.0], 0.2);
-        let start = desk.balls().last().unwrap();
-        assert!(!desk.step(DT));
-        assert!(settle(&mut desk));
-        let end = desk.balls().last().unwrap();
-        assert!((end.x - (210.0 - 2.0 * NEW_RADIUS)).abs() < 1e-6);
-        assert_eq!(end.y, 492.0);
-        assert!(end.spin > start.spin);
+        for (speed, expected) in [
+            (120.0, 120.0_f64.powi(2) / (2.0 * ROLL_DECEL)),
+            (300.0, 300.0_f64.powi(2) / (2.0 * ROLL_DECEL)),
+            (600.0, ROLL_MAX_DISTANCE),
+            (1500.0, ROLL_MAX_DISTANCE),
+        ] {
+            for dt in [1.0 / 30.0, 1.0 / 60.0] {
+                let mut desk = desk();
+                desk.add(100.0);
+                let end_x = 100.0 + speed * 0.2;
+                drag(&mut desk, [100.0, 492.0], [end_x, 492.0], 0.2);
+                let start = desk.balls().next().unwrap();
+                assert!(!desk.step(dt));
+                for _ in 0..120 {
+                    if desk.step(dt) {
+                        break;
+                    }
+                }
+                let end = desk.balls().next().unwrap();
+                let travel = end.x - start.x;
+                assert!(
+                    (travel - expected).abs() < 1e-4,
+                    "speed={speed} dt={dt}: travel={travel} expected={expected}"
+                );
+                assert_eq!(end.y, 492.0);
+                assert!(end.spin > start.spin);
+            }
+        }
+
+        // Stopping flush against another resting ball on the floor.
+        {
+            let mut desk = desk();
+            desk.add(100.0);
+            desk.add(200.0);
+            drag(&mut desk, [100.0, 492.0], [160.0, 492.0], 0.2);
+            let start = desk.balls().last().unwrap();
+            assert!(!desk.step(DT));
+            assert!(settle(&mut desk));
+            let end = desk.balls().last().unwrap();
+            assert!((end.x - (200.0 - 2.0 * NEW_RADIUS)).abs() < 1e-6);
+            assert_eq!(end.y, 492.0);
+            assert!(end.spin > start.spin);
+        }
+
+        // An airborne user throw lands with a short snow roll capped below 40 pt.
+        for (vx, expected) in [
+            (300.0, (300.0 * LAND_ROLL).powi(2) / (2.0 * ROLL_DECEL)),
+            (1000.0, LAND_ROLL_MAX.powi(2) / (2.0 * ROLL_DECEL)),
+        ] {
+            let mut desk = desk();
+            desk.add(100.0);
+            assert!(desk.grab([100.0, 492.0], 0.0));
+            desk.drag([100.0, 460.0], 0.05);
+            desk.drag([100.0 + vx * 0.1, 460.0], 0.15);
+            desk.release(0.15);
+            let start_x = desk.balls().next().unwrap().x;
+            let air_t = (2.0 * (492.0 - 460.0) / GRAVITY).sqrt();
+            let land_x = start_x + vx * air_t;
+            assert!(settle(&mut desk));
+            let end_x = desk.balls().next().unwrap().x;
+            let roll = end_x - land_x;
+            assert!(
+                (roll - expected).abs() < 1.0 && roll < 40.0,
+                "vx={vx}: roll={roll} expected={expected}"
+            );
+        }
     }
 
     #[test]
