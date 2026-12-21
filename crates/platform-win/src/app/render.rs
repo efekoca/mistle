@@ -557,6 +557,7 @@ struct RenderState {
     paint: PaintCheck,
     config: SnowConfig,
     wind: WindState,
+    cat_hour: cat::HourCache,
     window_corner_radius: f32,
     clock: Clock,
     shared_snapshot: SharedSnapshot,
@@ -610,6 +611,7 @@ impl RenderState {
             paint,
             config,
             wind: WindState::new(),
+            cat_hour: cat::HourCache::new(),
             window_corner_radius,
             clock,
             shared_snapshot,
@@ -1550,6 +1552,10 @@ impl RenderState {
                                         resident_cat.freeze(desk);
                                         return None;
                                     }
+                                    let hour = self.cat_hour.hour(now_secs, || {
+                                        crate::wallpaper::local_time_now().hour()
+                                    });
+                                    resident_cat.set_local_hour(hour);
                                     resident_cat.limit_window_perches(
                                         mon.monitor.perch_area(),
                                         &self.global_snapshot.no_perch,
