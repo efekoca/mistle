@@ -37,8 +37,12 @@ impl CatSchedule {
         let blocked = self.blocked();
         for &event in events {
             match event {
-                Event::Pause => self.paused = true,
+                Event::Pause => {
+                    self.paused = true;
+                    self.beats.cancel_snow_watch_pending();
+                }
                 Event::Resume => self.paused = false,
+                Event::SnowfallStopped => self.beats.cancel_snow_watch_pending(),
                 Event::HesperStart => {
                     self.visiting = true;
                     self.watch =
@@ -85,6 +89,7 @@ impl CatSchedule {
             match event {
                 Event::Pressed => {
                     self.cancel_play();
+                    self.beats.stop_snow_watch(self.now, &self.timing);
                     self.beats.stop_seated(self.now, &self.timing);
                     self.plan_seated();
                 }

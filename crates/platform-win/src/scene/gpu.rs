@@ -727,6 +727,12 @@ impl Scene {
         }
     }
 
+    pub(crate) fn notify_cat_snowfall_stopped(&mut self) {
+        if let Some(resident) = self.cat.as_mut() {
+            resident.cat.notify_snowfall_stopped();
+        }
+    }
+
     /// Current screen-point bounds of the resident cat, if present.
     pub fn cat_space(&self) -> Option<effects_core::Rect> {
         self.cat.as_deref().map(cat::Resident::space)

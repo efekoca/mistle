@@ -478,6 +478,8 @@ pub struct Cat {
     attention: attention::Attention,
     footfall_support: Option<PawSlot>,
     pending_paws: PawPrints,
+    snowing: Option<bool>,
+    snowfall_stopped: bool,
 }
 
 impl Cat {
@@ -512,8 +514,16 @@ impl Cat {
             attention: attention::Attention::default(),
             footfall_support: None,
             pending_paws: PawPrints::default(),
+            snowing: None,
+            snowfall_stopped: false,
             drawing,
         }
+    }
+
+    pub fn notify_snowfall_stopped(&mut self) {
+        self.snowing = Some(false);
+        self.snowfall_stopped = true;
+        self.schedule.cancel_pending_snow_watch();
     }
 
     pub fn take_paw_prints(&mut self) -> PawPrints {
@@ -710,10 +720,20 @@ impl Cat {
             idle,
             reduced: snow.reduce_motion,
         };
-        let mut events = [Event::HesperEnd; 12];
+        let mut events = [Event::HesperEnd; 16];
         let cat_x = f64::from(self.drawing.uniforms.anchor[0]);
         let lane = self.perch.is_none().then_some(self.dock_y.is_some());
         let mut n = self.passing.events(lane, cat_x, visit, plow, &mut events);
+        let now_snowing = p.count > 0;
+        let was_snowing = self.snowing.replace(now_snowing);
+        let stopped = std::mem::take(&mut self.snowfall_stopped);
+        if was_snowing == Some(false) && now_snowing {
+            events[n] = Event::SnowfallStarted;
+            n += 1;
+        } else if (was_snowing == Some(true) || stopped) && !now_snowing {
+            events[n] = Event::SnowfallStopped;
+            n += 1;
+        }
         if let Some(d) = d
             && let Some(prev_y) = self.dock_y
             && d.y > prev_y

@@ -428,3 +428,97 @@ fn walking_prints_in_metal_match_across_15_30_and_60_hz() {
     }
     assert_eq!(totals, [23, 23, 23], "footfall counts across 15/30/60 Hz");
 }
+
+#[test]
+fn snowfall_start_plays_3d_watch_on_metal_after_delay() {
+    if !source().is_dir() {
+        return;
+    }
+    let mut stage = Stage::new([320, 180], 2, 30, None);
+    let mut desk = Desk::new(320.0, 180.0, &[]);
+    stage.snow.set_power_scale(0.0);
+    resident(&stage, CatCoat::Ginger, CatTiming::desktop());
+
+    let working = Some(IdleSample {
+        idle_ms: 0,
+        stale: false,
+    });
+    let step = |stage: &mut Stage, desk: &mut Desk, now: f64| {
+        let index = stage.scene.with_cat(|resident| {
+            let cat = resident.unwrap();
+            stage.snow.step_objects_with_cat(
+                desk,
+                ObjectLayer::Moving,
+                &[],
+                now,
+                Some(0),
+                Some(effects_render::cat::Play {
+                    cat,
+                    idle: working,
+                    visit: &stage.visit,
+                    plow: &Plow::default(),
+                }),
+            );
+            cat.drawing.preview_frame().unwrap().0
+        });
+        render_once(stage, &[], &[]);
+        index
+    };
+
+    // Measure the Sit idle breathing span and the `watch` clip range from the live FrameSet.
+    let (sit_max, watch_range) = {
+        let probe = Stage::new([320, 180], 2, 30, None);
+        resident(&probe, CatCoat::Ginger, CatTiming::desktop());
+        let put = |ms: f64, beat: Option<(Beat, f64)>| {
+            let mut f = video::frame(State::Sit, Facing::Right);
+            f.stage = effects_core::cat::Stage::Hold;
+            f.x = 160.;
+            f.local_ms = ms;
+            f.beat = beat;
+            probe.scene.with_cat(|c| {
+                let d = &mut c.unwrap().drawing;
+                d.update(&f, 180.);
+                d.preview_frame().unwrap().0
+            })
+        };
+        let sit_end = put(3199., None);
+        let watch_start = put(0., Some((Beat::Watch, 0.)));
+        let watch_end = put(0., Some((Beat::Watch, 5200.)));
+        assert!(watch_start > sit_end && watch_end > watch_start + 100);
+        (sit_end, watch_start..=watch_end)
+    };
+
+    for i in 0..10 {
+        assert!(step(&mut stage, &mut desk, f64::from(i) / 30.0) <= sit_max);
+    }
+
+    // Snowfall starts: after 0.6-1.5 s delay, the cat plays the full 5.2 s `watch` clip once.
+    stage.snow.set_power_scale(0.8);
+    let mut indices = Vec::new();
+    for i in 10..260 {
+        let idx = step(&mut stage, &mut desk, f64::from(i) / 30.0);
+        if i % 10 == 0 {
+            let (_, pixels) = stage.target.front_pixels();
+            assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
+        }
+        indices.push(idx);
+    }
+    let first_watch = indices
+        .iter()
+        .position(|idx| watch_range.contains(idx))
+        .expect("expected watch clip frames after snowfall start");
+    let last_watch = indices
+        .iter()
+        .rposition(|idx| watch_range.contains(idx))
+        .unwrap();
+    assert!(
+        (18..=46).contains(&first_watch),
+        "first_watch={first_watch}"
+    );
+    assert!(
+        (150..=162).contains(&(last_watch - first_watch)),
+        "watch span={}",
+        last_watch - first_watch
+    );
+    assert!(indices[last_watch + 1..].iter().all(|&idx| idx <= sit_max));
+}

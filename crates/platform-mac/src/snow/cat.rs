@@ -254,6 +254,12 @@ impl Scene {
         }
     }
 
+    pub(crate) fn notify_cat_snowfall_stopped(&self) {
+        if let Some(r) = self.cat.borrow_mut().as_mut() {
+            r.cat.notify_snowfall_stopped();
+        }
+    }
+
     pub(super) fn copy_cat_bed(&self, commands: &Commands, bed: &Buffer, params: &Params) {
         let mut resident = self.cat.borrow_mut();
         let Some(r) = resident.as_mut() else { return };

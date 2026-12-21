@@ -923,3 +923,64 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
     }]);
     assert!(!snow.step(&[], &[]).has_paw_prints());
 }
+
+#[test]
+fn snowfall_start_transition_triggers_3d_watch_and_respects_pause_resume_and_cooldown() {
+    let capture = captures().join("ginger.mcat");
+    if !capture.exists() {
+        return;
+    }
+    let bytes = std::fs::read(&capture).unwrap();
+    let visit = Visit::default();
+    let plow = Plow::default();
+    let working = Some(IdleSample {
+        idle_ms: 0,
+        stale: false,
+    });
+
+    // Startup with snow already falling does not falsely trigger the start glance.
+    let mut snow_on = Snow::new(320., 180., DENSITIES[0].1, 30.);
+    snow_on.set_power_scale(1.0);
+    let mut cat_on = Cat::new(17, &snow_on, CatTiming::desktop());
+    cat_on.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+    for _ in 0..90 {
+        let f = cat_on.step(&snow_on, working, &visit, &plow);
+        assert_ne!(f.beat.map(|(b, _)| b), Some(Beat::Watch));
+    }
+
+    // Transitioning from no snowfall (count == 0) to falling snow triggers Watch after 0.6-1.5 s.
+    let mut snow = Snow::new(320., 180., DENSITIES[0].1, 30.);
+    snow.set_power_scale(0.0);
+    let mut cat = Cat::new(17, &snow, CatTiming::desktop());
+    cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    for _ in 0..10 {
+        assert_eq!(cat.step(&snow, working, &visit, &plow).beat, None);
+    }
+    snow.set_power_scale(1.0);
+    let mut saw_watch_at = None;
+    let mut watch_frames = 0usize;
+    for i in 0..240 {
+        let f = cat.step(&snow, working, &visit, &plow);
+        if let Some((Beat::Watch, _)) = f.beat {
+            saw_watch_at.get_or_insert(i);
+            watch_frames += 1;
+        }
+    }
+    let start_frame = saw_watch_at.expect("expected Watch after snowfall started");
+    // 0.6..=1.5 s at 30 Hz = frames 18..=46.
+    assert!(
+        (18..=46).contains(&start_frame),
+        "start_frame={start_frame}"
+    );
+    assert!(
+        (150..=160).contains(&watch_frames),
+        "watch_frames={watch_frames}"
+    );
+
+    // Pausing snow and resuming immediately hits the 5-minute cooldown and does not replay.
+    cat.notify_snowfall_stopped();
+    for _ in 0..90 {
+        let f = cat.step(&snow, working, &visit, &plow);
+        assert_ne!(f.beat.map(|(b, _)| b), Some(Beat::Watch));
+    }
+}

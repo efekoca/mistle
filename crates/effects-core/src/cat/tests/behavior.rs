@@ -594,3 +594,286 @@ fn seated_memory_decays_in_active_time_and_ignores_pauses_and_polling() {
     let (short, faded) = (third_repeats(0), third_repeats(95_000));
     assert!(short + 15 < faded, "90s decay: {short} vs {faded}");
 }
+
+#[test]
+fn snowfall_start_triggers_watch_after_delay_once_with_five_minute_cooldown() {
+    let watch_ms = CatTiming::desktop().beats[Beat::Watch as usize].duration[0];
+    assert_eq!(watch_ms, 5200);
+
+    // Works both when idle (app logic) and while working (user toggle click), with exact deadline jumps.
+    for input in [IDLE, WORK] {
+        let mut delays = Vec::new();
+        for seed in 0..32u64 {
+            let mut cat = fixed_sit(seed, 12, 600_000);
+            let mut control = fixed_sit(seed, 12, 600_000);
+            cat.update(0, input, &[]);
+            control.update(0, input, &[]);
+            let start = 1000;
+            let triggered = cat.update(start, input, &[Event::SnowfallStarted]);
+            control.update(start, input, &[Event::SnowfallStarted]);
+            assert_eq!(triggered.beat, None);
+            let due = triggered
+                .next_change_ms
+                .expect("pending snow glance deadline");
+            let delay = due - start;
+            assert!(
+                (SNOW_START_DELAY[0]..=SNOW_START_DELAY[1]).contains(&delay),
+                "seed {seed} delay {delay} outside 600..=1500 ms"
+            );
+            delays.push(delay);
+
+            // Repeated SnowfallStarted during the delay does not reschedule or double-play.
+            let mid = cat.update(start + 200, input, &[Event::SnowfallStarted]);
+            control.update(start + 200, input, &[]);
+            assert_eq!(mid.beat, None);
+            assert_eq!(mid.next_change_ms, Some(due));
+
+            assert_eq!(cat.update(due - 1, input, &[]).beat, None);
+            control.update(due - 1, input, &[]);
+            let f = cat.update(due, input, &[]);
+            control.update(due, input, &[]);
+            assert_eq!(
+                (f.state, f.stage, f.beat),
+                (Sit, Stage::Hold, Some((Beat::Watch, 0.)))
+            );
+            assert_eq!(f.next_change_ms, Some(due + watch_ms));
+
+            // Duplicate start while already watching does not re-trigger.
+            assert_eq!(
+                cat.update(due + 1000, input, &[Event::SnowfallStarted])
+                    .beat,
+                Some((Beat::Watch, 1000.))
+            );
+            control.update(due + 1000, input, &[]);
+            assert_eq!(cat.update(due + watch_ms, input, &[]).beat, None);
+            control.update(due + watch_ms, input, &[]);
+
+            let is_working = input.working(&cat.timing);
+            // Toggling snow during the 5-minute cooldown has zero effect compared to control.
+            for probe in [
+                due + watch_ms + 1000,
+                due + 60_000,
+                due + SNOW_START_COOLDOWN_MS - 1,
+            ] {
+                cat.update(probe - 500, input, &[Event::SnowfallStopped]);
+                control.update(probe - 500, input, &[]);
+                cat.update(probe, input, &[Event::SnowfallStarted]);
+                control.update(probe, input, &[]);
+                for dt in [0, 600, 1000, 1500, 2000] {
+                    let a = cat.update(probe + dt, input, &[]);
+                    let b = control.update(probe + dt, input, &[]);
+                    assert_eq!(
+                        (a.state, a.stage, a.beat, a.next_change_ms),
+                        (b.state, b.stage, b.beat, b.next_change_ms),
+                        "seed {seed}: cooldown toggle changed schedule at {probe}+{dt}"
+                    );
+                    if is_working {
+                        assert_ne!(a.beat.map(|(beat, _)| beat), Some(Beat::Watch));
+                    }
+                }
+            }
+
+            // Once the 5-minute cooldown elapses, a new snowfall start triggers once again
+            // when the cat is sitting idle (no active beat).
+            let mut again = due + SNOW_START_COOLDOWN_MS + 10_000;
+            cat.update(again - 500, input, &[Event::SnowfallStopped]);
+            while cat.update(again, input, &[]).beat.is_some() {
+                again += 500;
+            }
+            let rearmed = cat.update(again, input, &[Event::SnowfallStarted]);
+            let next_due = rearmed.next_change_ms.unwrap();
+            assert!(
+                (SNOW_START_DELAY[0]..=SNOW_START_DELAY[1]).contains(&(next_due - again)),
+                "seed {seed} rearmed delay {} outside 600..=1500 ms (beat={:?})",
+                next_due - again,
+                rearmed.beat
+            );
+            // Incoming snowflakes during the delay do not hijack the glance into CatchFlake.
+            assert_eq!(
+                cat.update(again + 300, input, &[Event::FallingSnow]).beat,
+                None
+            );
+            assert_eq!(
+                cat.update(next_due, input, &[]).beat,
+                Some((Beat::Watch, 0.))
+            );
+            assert_eq!(cat.update(next_due + watch_ms, input, &[]).beat, None);
+        }
+        assert!(
+            delays.iter().min() < delays.iter().max(),
+            "delay should vary naturally across seeds"
+        );
+    }
+
+    // Deterministic across identical seeds and frame-rate polling (15/30/60 Hz).
+    let mut reference = fixed_sit(17, 12, 120_000);
+    reference.update(0, WORK, &[]);
+    let due = reference
+        .update(1000, WORK, &[Event::SnowfallStarted])
+        .next_change_ms
+        .unwrap();
+    for hz in [15u64, 30, 60] {
+        let mut polled = fixed_sit(17, 12, 120_000);
+        let mut started_at = None;
+        for step in 0..(10 * hz) {
+            let t = step * 1000 / hz;
+            let events: &[Event] =
+                if t >= 1000 && started_at.is_none() && (step.saturating_sub(1) * 1000 / hz) < 1000
+                {
+                    &[Event::SnowfallStarted]
+                } else {
+                    &[]
+                };
+            let f = polled.update(t, WORK, events);
+            if let Some((Beat::Watch, elapsed)) = f.beat
+                && started_at.is_none()
+            {
+                started_at = Some(t - elapsed.round() as Ms);
+            }
+        }
+        assert_eq!(started_at, Some(due), "{hz} Hz drifted");
+    }
+}
+
+#[test]
+fn snowfall_start_skips_when_not_sitting_idle_or_interrupted() {
+    // 1. Non-Sit states skip and never queue a deferred glance when returning to Sit.
+    let make_timing = || CatTiming {
+        sit_to_loaf: [500; 2],
+        loaf_to_lie_down: [500; 2],
+        sleep_to_wake: [500; 2],
+        walk_stroll: [2000; 2],
+        rise_percent: 100,
+        stroll_percent: 100,
+        ..CatTiming::desktop()
+    };
+    let mut states_checked = 0usize;
+    let mut probe = CatSchedule::new(17, 500., make_timing());
+    let mut at = 0;
+    while at < 40_000 {
+        let f = probe.update(at, IDLE, &[]);
+        if matches!(
+            f.state,
+            Loaf | LieDown | Sleep | WakeUp | Stand | Start | Walk | Stop
+        ) {
+            let mut copy = CatSchedule::new(17, 500., make_timing());
+            let mut t = 0;
+            while t < at {
+                let step = copy.update(t, IDLE, &[]);
+                t = step.next_change_ms.unwrap().min(at);
+            }
+            assert_eq!(
+                copy.update(at, IDLE, &[Event::SnowfallStarted]).state,
+                f.state
+            );
+            for dt in [600, 1000, 1500, 2000] {
+                assert_ne!(
+                    copy.update(at + dt, IDLE, &[]).beat.map(|(b, _)| b),
+                    Some(Beat::Watch),
+                    "should skip in {:?}",
+                    f.state
+                );
+            }
+            states_checked += 1;
+        }
+        at = f.next_change_ms.unwrap();
+    }
+    assert!(states_checked >= 5);
+
+    // 2. Petted, carried, playing with a ball, Hesper, plow, Reduce Motion, and classic 2D skip.
+    for (input, classic, setup) in [
+        (WORK, false, Some(Event::Petted)),
+        (WORK, false, Some(Event::PickedUp)),
+        (IDLE, false, Some(Event::BallNear(ball(550.)))),
+        (IDLE, false, Some(Event::HesperStart)),
+        (IDLE, false, Some(Event::PlowPassing(true))),
+        (REDUCED, false, None),
+        (IDLE, true, None),
+    ] {
+        let mut cat = fixed_sit(17, 12, 120_000);
+        if classic {
+            cat.set_desktop_motion(false);
+        }
+        cat.update(0, input, &[]);
+        if let Some(ev) = setup {
+            cat.update(500, input, &[ev]);
+        }
+        cat.update(1000, input, &[Event::SnowfallStarted]);
+        for dt in [600, 900, 1200, 1500, 2000] {
+            assert_ne!(
+                cat.update(1000 + dt, input, &[]).beat.map(|(b, _)| b),
+                Some(Beat::Watch),
+                "unexpected watch for setup={setup:?} classic={classic} reduced={}",
+                input.reduced
+            );
+        }
+    }
+
+    // 3. Already playing a seated life gesture skips.
+    let mut busy = desktop(17, 12);
+    let (beat_at, beat) = first(&mut busy, 0);
+    let end = beat_at + busy.timing.beats[beat as usize].duration[0];
+    busy.update(beat_at + 500, IDLE, &[Event::SnowfallStarted]);
+    for dt in [0, 600, 1000, 1500, 2000] {
+        let f = busy.update(end + dt, IDLE, &[]);
+        assert_ne!(
+            f.beat.map(|(b, _)| b),
+            Some(Beat::Watch),
+            "skipped start must not fire after {beat:?} finishes"
+        );
+    }
+
+    // 4. Interruptions during the 0.6-1.5 s delay cancel the pending glance.
+    for interrupt in [
+        Event::SnowfallStopped,
+        Event::Pause,
+        Event::Pressed,
+        Event::Petted,
+        Event::PickedUp,
+        Event::BallNear(ball(550.)),
+    ] {
+        let mut cat = fixed_sit(17, 12, 120_000);
+        cat.update(0, WORK, &[]);
+        let due = cat
+            .update(1000, WORK, &[Event::SnowfallStarted])
+            .next_change_ms
+            .unwrap();
+        cat.update(1200, WORK, &[interrupt]);
+        if matches!(interrupt, Event::Pause) {
+            cat.update(1300, WORK, &[Event::Resume]);
+        }
+        assert_ne!(
+            cat.update(due, WORK, &[]).beat.map(|(b, _)| b),
+            Some(Beat::Watch),
+            "interrupt {interrupt:?} failed to cancel pending glance"
+        );
+    }
+}
+
+#[test]
+fn twenty_four_hour_desktop_schedule_runs_deterministically_without_snowfall_start() {
+    let run = |seed| {
+        let mut cat = desktop(seed, 12);
+        let mut at = 0;
+        let end = 24 * 3_600_000;
+        let mut states = 0u64;
+        let mut watches = 0u64;
+        let mut hash = 0u64;
+        while at < end {
+            let f = cat.update(at, IDLE, &[]);
+            let next = f.next_change_ms.unwrap();
+            assert!(next > at);
+            states += 1;
+            watches += u64::from(f.beat == Some((Beat::Watch, 0.)));
+            hash = hash
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                .wrapping_add((f.state as u64) << 32 | (next - at));
+            at = next;
+        }
+        (states, watches, hash)
+    };
+    let a = run(17);
+    let b = run(17);
+    assert_eq!(a, b);
+    assert!(a.0 > 1000 && a.1 > 50);
+}

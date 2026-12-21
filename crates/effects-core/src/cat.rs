@@ -10,6 +10,7 @@ mod timing;
 
 use State::*;
 use beats::Beats;
+pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
 use behavior::Mood;
 pub use timing::*;
 
@@ -130,6 +131,10 @@ pub enum Event {
     SnowAccumulated,
     /// Unobstructed snowfall at the seated cat's position.
     FallingSnow,
+    /// Snowfall transitioned from off to falling snow.
+    SnowfallStarted,
+    /// Snowfall stopped before a delayed start glance played.
+    SnowfallStopped,
     /// The supporting Dock dropped enough to require a landing onto its new top.
     SupportLowered,
     Pause,
@@ -226,6 +231,7 @@ enum AfterSnow {
 
 pub struct CatSchedule {
     timing: CatTiming,
+    seed: u64,
     rng: Random,
     local_hour: u8,
     mood: Mood,
@@ -273,6 +279,7 @@ impl CatSchedule {
     pub fn new(seed: u64, x: f64, timing: CatTiming) -> Self {
         Self {
             timing,
+            seed,
             rng: Random(seed),
             local_hour: 12,
             mood: Mood::default(),
@@ -320,6 +327,10 @@ impl CatSchedule {
     /// The host supplies local wall time. The active clock stays monotonic.
     pub fn set_local_hour(&mut self, hour: u8) {
         self.local_hour = hour % 24;
+    }
+
+    pub fn cancel_pending_snow_watch(&mut self) {
+        self.beats.cancel_snow_watch_pending();
     }
 
     /// The first update starts the clock. Later inputs take priority at their timestamp.
@@ -402,11 +413,19 @@ impl CatSchedule {
                 && !self.blocked()
                 && !self.snow
                 && self.ball.is_none()
+                && !self.beats.snow_watch_pending()
                 && self.clock.elapsed >= 3250.
                 && events.iter().any(|e| matches!(e, Event::FallingSnow))
             {
                 self.beats
                     .catch_flake(self.now, &self.timing, self.state_delay());
+            }
+            if events.iter().any(|e| matches!(e, Event::SnowfallStarted))
+                && !events
+                    .iter()
+                    .any(|e| matches!(e, Event::SnowfallStopped | Event::Pause))
+            {
+                self.schedule_snow_watch(events);
             }
             if let Some(direction) = attention {
                 self.attend(direction, events);

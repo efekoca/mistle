@@ -2,12 +2,24 @@ use super::*;
 
 const SEATED_RECENCY_MS: Ms = 90_000;
 const ATTENTION_CENTER: f32 = 0.22;
+pub const SNOW_START_DELAY: Range = [600, 1500];
+pub const SNOW_START_COOLDOWN_MS: Ms = 300_000;
+
+fn snow_start_delay(seed: u64, now: Ms) -> Ms {
+    let mut z = seed ^ now.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    SNOW_START_DELAY[0] + (z ^ (z >> 31)) % (SNOW_START_DELAY[1] - SNOW_START_DELAY[0] + 1)
+}
 
 pub(super) struct Beats {
     due: [Ms; BEAT_COUNT],
     intervals: [Option<Range>; BEAT_COUNT],
     active: Option<Beat>,
     attention: bool,
+    snow_watch: bool,
+    snow_watch_due: Ms,
+    snow_watch_ready: Ms,
     clock: Clock,
     ready: Ms,
     flake_ready: Ms,
@@ -24,6 +36,9 @@ impl Default for Beats {
             intervals: [None; BEAT_COUNT],
             active: None,
             attention: false,
+            snow_watch: false,
+            snow_watch_due: Ms::MAX,
+            snow_watch_ready: 0,
             clock: Clock::default(),
             ready: 0,
             flake_ready: 0,
@@ -50,9 +65,33 @@ impl Beats {
             self.ready = now + timing.beat_gap;
         }
         self.attention = false;
+        self.snow_watch = false;
+        self.snow_watch_due = Ms::MAX;
         self.intervals.fill(None);
         self.due.fill(Ms::MAX);
         self.seated_due = Ms::MAX;
+    }
+
+    pub fn cancel_snow_watch_pending(&mut self) {
+        self.snow_watch_due = Ms::MAX;
+    }
+
+    pub fn snow_watch_pending(&self) -> bool {
+        self.snow_watch_due != Ms::MAX
+    }
+
+    pub fn stop_snow_watch(&mut self, now: Ms, timing: &CatTiming) {
+        self.snow_watch_due = Ms::MAX;
+        if self.snow_watch {
+            self.snow_watch = false;
+            if self.active == Some(Beat::Watch) {
+                self.active = None;
+                self.ready = self.ready.max(now + timing.beat_gap.max(SEATED_RETREAT_MS));
+                self.flake_ready = self
+                    .flake_ready
+                    .max(now + 4000.min(timing.beats[Beat::Watch as usize].interval[0]));
+            }
+        }
     }
 
     pub fn plan(
@@ -193,7 +232,7 @@ impl Beats {
     }
 
     pub fn finishing_sit_action(&self) -> bool {
-        self.seated() || self.active == Some(Beat::CatchFlake)
+        self.seated() || self.snow_watch || self.active == Some(Beat::CatchFlake)
     }
 
     pub fn stop_seated(&mut self, now: Ms, timing: &CatTiming) {
@@ -213,6 +252,9 @@ impl Beats {
         if self.active.is_some() {
             return now + self.clock.until(self.clock.duration);
         }
+        if self.snow_watch_due != Ms::MAX {
+            return self.snow_watch_due.max(self.ready).max(now);
+        }
         (*self.due.iter().min().unwrap())
             .min(self.seated_due)
             .max(self.ready)
@@ -222,10 +264,13 @@ impl Beats {
     fn step(&mut self, now: Ms, timing: &CatTiming, rng: &mut Random) {
         if let Some(beat) = self.active.take() {
             let attention = std::mem::take(&mut self.attention);
+            let snow_watch = std::mem::take(&mut self.snow_watch);
             let i = beat as usize;
-            if Some(beat) == self.last_seated() {
+            if Some(beat) == self.last_seated() && !snow_watch {
                 self.finish_seated(beat, now);
                 self.seated_due = now + rng.draw(timing.beats[i].interval);
+                self.flake_ready = self.flake_ready.max(now + timing.beats[i].interval[0]);
+            } else if snow_watch {
                 self.flake_ready = self.flake_ready.max(now + timing.beats[i].interval[0]);
             } else if attention {
                 if let Some(range) = self.intervals[i]
@@ -272,6 +317,9 @@ impl CatSchedule {
         if self.state != Sit || self.stage != Stage::Hold {
             return;
         }
+        if self.visiting || self.plow || self.reduced || !self.desktop_motion() {
+            self.beats.stop_snow_watch(self.now, &self.timing);
+        }
         if self.blocked() || self.reduced || !self.desktop_motion() {
             self.beats.stop_seated(self.now, &self.timing);
         } else if self.beats.seated_due == Ms::MAX && !self.beats.finishing_sit_action() {
@@ -285,11 +333,69 @@ impl CatSchedule {
         }
     }
 
+    fn can_snow_watch(&self) -> bool {
+        self.desktop_motion()
+            && !self.reduced
+            && !self.paused
+            && self.state == Sit
+            && self.stage == Stage::Hold
+            && !self.visiting
+            && !self.plow
+            && self.ball.is_none()
+            && !(self.snow && !self.working)
+    }
+
+    pub(super) fn schedule_snow_watch(&mut self, events: &[Event]) {
+        let duration = self.timing.beats[Beat::Watch as usize].duration[0];
+        if duration == 0
+            || !self.can_snow_watch()
+            || self.beats.finishing_sit_action()
+            || self.beats.snow_watch_due != Ms::MAX
+            || self.now < self.beats.snow_watch_ready
+            || events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Pressed
+                        | Event::Petted
+                        | Event::PickedUp
+                        | Event::Dropped { .. }
+                        | Event::BallNear(_)
+                        | Event::BallContact { .. }
+                        | Event::BallGone(_)
+                        | Event::HesperStart
+                        | Event::PlowNear
+                        | Event::SupportLowered
+                        | Event::SnowAccumulated
+                )
+            })
+        {
+            return;
+        }
+        let earliest = if self.beats.active.is_some() {
+            self.now
+                .saturating_add(self.beats.clock.until(self.beats.clock.duration))
+                .saturating_add(self.timing.beat_gap)
+        } else {
+            self.beats.ready
+        };
+        let latest = self.now.saturating_add(SNOW_START_DELAY[1]);
+        if earliest > latest {
+            return;
+        }
+        let due = (self.now + snow_start_delay(self.seed, self.now)).max(earliest);
+        let delay = due - self.now;
+        if self.state_delay() < delay.saturating_add(duration) {
+            return;
+        }
+        self.beats.snow_watch_due = due;
+    }
+
     pub(super) fn attend(&mut self, direction: f32, events: &[Event]) {
         if !direction.is_finite()
             || !self.desktop_motion()
             || self.reduced
             || self.paused
+            || self.beats.snow_watch_due != Ms::MAX
             || !matches!(self.state, Sit | Loaf)
             || self.stage != Stage::Hold
             || self.visiting
@@ -323,6 +429,28 @@ impl CatSchedule {
     }
 
     pub(super) fn step_beat(&mut self) {
+        if self.beats.active.is_none() && self.beats.snow_watch_due <= self.now {
+            self.beats.snow_watch_due = Ms::MAX;
+            let duration = self.timing.beats[Beat::Watch as usize].duration[0];
+            if duration > 0
+                && self.can_snow_watch()
+                && self.now >= self.beats.snow_watch_ready
+                && self.now >= self.beats.ready
+                && self.state_delay() >= duration
+            {
+                self.beats.active = Some(Beat::Watch);
+                self.beats.snow_watch = true;
+                self.beats.clock.reset(duration);
+                self.beats.snow_watch_ready = self.now.saturating_add(SNOW_START_COOLDOWN_MS);
+                let interval = self.timing.beats[Beat::Watch as usize].interval[0];
+                let after = self.now.saturating_add(duration).saturating_add(interval);
+                self.beats.flake_ready = self.beats.flake_ready.max(after);
+                if self.beats.seated_due != Ms::MAX {
+                    self.beats.seated_due = self.beats.seated_due.max(after);
+                }
+            }
+            return;
+        }
         if self.beats.active.is_some() || self.beats.seated_due > self.now {
             let finishing = self.beats.finishing_sit_action();
             let flake = self.beats.active == Some(Beat::CatchFlake);

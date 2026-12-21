@@ -1188,6 +1188,7 @@ impl RenderState {
                 mon.snow.hide_pointer();
                 mon.last_commit_ns = None;
                 if let Some(scene) = mon.scene.as_mut() {
+                    scene.notify_cat_snowfall_stopped();
                     scene.poll_gpu_time();
                 }
             }
