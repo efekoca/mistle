@@ -49,8 +49,8 @@ pub const DEBRIS: usize = 4096;
 const DEBRIS_LIFE: f32 = 4.0;
 pub const PARTICLE_BYTES: usize = 32;
 pub const HEIGHT_BYTES: usize = SLOTS * COLS * 4;
-/// Heights followed by one row of packed slopes each for the floor and Dock.
-pub const BED_SIZE: usize = (SLOTS + 2) * COLS;
+/// Heights followed by the packed slope limit at each column boundary.
+pub const BED_SIZE: usize = 2 * SLOTS * COLS;
 /// Pile heights are stored in fixed point, this many to a point.
 const FIXED: f64 = 256.0;
 pub const WORKGROUP: usize = 64;
@@ -301,6 +301,8 @@ pub struct Params {
     /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
     pub gather_edge: u32,
     pub return_radius: f32,
+    /// Extra vertical draw bounds for packed snow above the ambient snowfall cap.
+    pub heap: [[f32; 4]; SLOTS / 4],
 }
 
 /// The shader reports scooped height in units of a standard-width column.
@@ -398,7 +400,7 @@ pub struct Snow {
     spilling: Vec<u32>,
     /// Windows whose pile another screen takes over or hands over, for the next step, and the
     /// slots the taken piles got in the last one.
-    adopting: Vec<u32>,
+    adopting: Vec<(u32, f32)>,
     handing: Vec<u32>,
     adopted: Vec<(u32, usize)>,
     /// The pointer's latest reading and the one its path starts from: when, and where.
@@ -599,7 +601,7 @@ impl Snow {
     /// Window `id`, if it gets a slot at the next step, keeps what is in it: its pile is being
     /// copied there from another screen. `adopted` then says which slot.
     pub fn adopt(&mut self, id: u32) {
-        self.adopting.push(id);
+        self.adopting.push((id, 0.));
     }
 
     /// Windows given a slot at the last step whose pile was adopted, with the slot.
@@ -851,7 +853,8 @@ impl Snow {
                     let Some(slot) = free.or(held_slot) else {
                         continue;
                     };
-                    if self.adopting.contains(&w.id) {
+                    if let Some(&(_, height)) = self.adopting.iter().find(|(id, _)| *id == w.id) {
+                        p.heap[slot / 4][slot % 4] = height;
                         self.adopted.push((w.id, slot));
                         self.piled |= 1 << slot;
                     } else {
@@ -920,6 +923,12 @@ impl Snow {
         p.rects = order;
         p.surface[0].order = order;
         p.clear_mask = clear;
+        let mut reset = clear;
+        while reset != 0 {
+            let i = reset.trailing_zeros() as usize;
+            p.heap[i / 4][i % 4] = 0.;
+            reset &= reset - 1;
+        }
         p.clean_mask = if self.clean { WINDOW_SLOTS } else { 0 };
         let dock_gone = self.dock.is_none() && self.placement[DOCK].at.is_some();
         p.hold_mask = (1..DOCK)
@@ -954,23 +963,24 @@ impl Snow {
         self.fade(&masks);
         self.masks = masks;
         if !self.shatter.is_idle() {
-            let floor_scoop = (self.params.scoop[0] < self.params.scoop[1]).then_some([
-                f64::from(self.params.scoop[0]),
-                f64::from(self.params.scoop[1]),
-            ]);
-            let dock_scoop = (self.params.dock_scoop[0] < self.params.dock_scoop[1]).then_some([
-                f64::from(self.params.dock_scoop[0]),
-                f64::from(self.params.dock_scoop[1]),
-            ]);
+            let p = &mut self.params;
             self.shatter.step(
-                f64::from(self.params.dt),
-                &self.params,
+                p,
                 &self.owners,
                 self.clean,
                 pointer_sweep,
-                floor_scoop,
-                dock_scoop,
+                last != p.surface || clear != 0,
             );
+            if let Some(deposits) = self.shatter.frame().deposits {
+                for item in &deposits.items[..deposits.count as usize] {
+                    let slot = item.slot as usize;
+                    let surf = p.surface[slot];
+                    let area = item.units as f32 * surf.col_w / FIXED as f32;
+                    let peak = 1.18 * area / item.radius.min(surf.width * 0.5).max(1.);
+                    let bound = &mut p.heap[slot / 4][slot % 4];
+                    *bound = (*bound + peak).min(p.screen[1]);
+                }
+            }
         } else if !self.shatter.frame().is_empty() {
             self.shatter.clear_frame_buffers();
         }
@@ -1023,7 +1033,7 @@ impl Snow {
                 || surf.had != 0
                 || (surf.x0, surf.y, surf.width) != (was.x0, was.y, was.width);
             let y = f64::from(surf.y);
-            let limit = if s == 0 { 22.0 } else { 12.0 };
+            let limit = if s == 0 { 22.0 } else { 12.0 } + f64::from(p.heap[s / 4][s % 4]);
             // The pointer reaches a pile only from above the surface's edge.
             if surf.width == 0.0 || busy || a[1].min(b[1]) > y || a[1].max(b[1]) + reach < y - limit
             {
@@ -2570,7 +2580,8 @@ mod tests {
             return_units,
             gather_columns,
             gather_edge,
-            return_radius
+            return_radius,
+            heap
         );
         assert_eq!(members, rust);
         let (members, span) = wgsl_layout("Surface");

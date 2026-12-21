@@ -1652,7 +1652,9 @@ impl Desk {
                 object.balls[0].x = impact.x;
                 object.balls[0].y = impact.surface_y - object.balls[0].r;
                 object.flight = None;
-                object.stack();
+                // Finish unloading up to the exact contact time, including
+                // the fraction of the last airborne frame.
+                object.pack(impact.t, width, false, self.reduced_motion);
                 let shatter_id = self.next_shatter_id;
                 self.next_shatter_id += 1;
                 let mut shatter_balls = Vec::with_capacity(object.balls.len());

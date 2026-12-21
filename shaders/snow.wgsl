@@ -143,6 +143,7 @@ struct Params {
     gather_columns: vec2i,
     gather_edge: u32,
     return_radius: f32,
+    heap: array<vec4f, 4>,
 }
 
 struct Particle {
@@ -156,8 +157,8 @@ struct Particle {
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle, PARTICLES>;
-// The last two rows hold the packed slopes of returned clumps on the floor and Dock.
-const BED_SIZE: u32 = (SLOTS + 2u) * COLS;
+// The second half stores the slopes of compacted snow.
+const BED_SIZE: u32 = 2u * SLOTS * COLS;
 @group(0) @binding(2) var<storage, read_write> heights: array<atomic<u32>, BED_SIZE>;
 @group(0) @binding(3) var<storage, read_write> relaxed: array<atomic<u32>, BED_SIZE>;
 @group(0) @binding(4) var<storage, read> particles_ro: array<Particle, PARTICLES>;
@@ -541,11 +542,11 @@ fn slide(a: i32, b: i32, repose: i32) -> i32 {
 fn slope_limits(s: u32, c: u32, n: u32, clear: bool) -> vec2i {
     let surf = params.surface[s];
     let loose = vec2i(i32(round(REPOSE * FIXED * surf.col_w)));
-    if s != 0u && s != DOCK {
+    if s != 0u && s != DOCK && params.heap[s / 4u][s % 4u] == 0.0 {
         return loose;
     }
     // Each edge belongs to the column on its right. Worn slopes can't stiffen again.
-    let j = SLOTS * COLS + track_index(s, c);
+    let j = (SLOTS + s) * COLS + c;
     var slopes = vec2u(0u);
     let stable = !clear && surf.had == 0u && c < n;
     if stable && c > 0u {
@@ -710,7 +711,7 @@ fn return_clump(slot: u32, surf: Surface) {
         let total = clamp(u32(round(f32(params.return_units) * fraction)), assigned, params.return_units);
         let add = add_to_pile(slot * COLS + u32(c), total - assigned, ceiling);
         if c > lo {
-            let j = SLOTS * COLS + track_index(slot, u32(c));
+            let j = (SLOTS + slot) * COLS + u32(c);
             let slope = min(u32(abs(i32(add) - previous)), u32(PACKED_REPOSE * FIXED * surf.col_w));
             atomicStore(&relaxed[j], slope);
         }
@@ -798,7 +799,7 @@ struct SnowOut {
 fn snow_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) slot: u32) -> SnowOut {
     let surf = params.surface[slot];
     let corner = vec2f(f32(v & 1u), f32(v >> 1u));
-    let top = surf.y - max_height(slot) - 2.0;
+    let top = surf.y - max_height(slot) - params.heap[slot / 4u][slot % 4u] - 2.0;
     let drop = surface_corner(slot).y;
     let bottom = surf.y + select(0.0, drop + SHADOW, slot != 0u);
     let world = vec2f(surf.x0 + corner.x * surf.width, mix(top, bottom, corner.y));

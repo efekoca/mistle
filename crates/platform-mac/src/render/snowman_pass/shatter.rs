@@ -312,7 +312,61 @@ fn gpu_shatter_conserves_heightfield_snow_is_premultiplied_and_rollable_again() 
     );
 }
 
-/// Renders all five requested shatter review clips at 60 fps (`1440×900` premultiplied BGRA) when
+#[test]
+fn gpu_shatter_builds_the_same_packed_heap_at_all_frame_rates() {
+    let run = |fps: u32| {
+        let radii = vec![26., 18., 12.];
+        let expected = radii.iter().map(|&r| ball_snow_area(r)).sum::<f64>();
+        let mut stage = ShatterStage::new(fps as f32);
+        let mut desk = Desk::new(
+            SHATTER_W as f64,
+            SHATTER_H as f64,
+            &[Saved { x: 360., radii }],
+        );
+        let render = |stage: &mut ShatterStage, desk: &mut Desk, t| {
+            stage.step_and_render(desk, SnowmanStyle::TopHat, ObjectLayer::Moving, &[], t);
+        };
+        render(&mut stage, &mut desk, 0.);
+        let base = desk.balls().next().unwrap();
+        assert!(desk.grab([base.x, base.y], 0.));
+        desk.drag([base.x, base.y - 250.], 0.1);
+        desk.release(0.5);
+        let mut history = Vec::new();
+        for i in 1..=fps * 2 {
+            render(&mut stage, &mut desk, 0.5 + f64::from(i) / f64::from(fps));
+            if i % (fps / 15) == 0 {
+                history.push(stage.scene.test_heights(&stage.queue)[0]);
+            }
+        }
+        let area = stage.slot_area(0);
+        assert!(
+            (area - expected).abs() < 0.01,
+            "{fps} Hz: {area} vs {expected}"
+        );
+        let last = history.last().unwrap();
+        let peak = *last.iter().max().unwrap();
+        assert!(peak > 30 * 256 && last[179] > peak * 9 / 10);
+        assert!(last.windows(2).all(|p| p[0].abs_diff(p[1]) <= 370));
+        assert!(
+            history
+                .iter()
+                .filter(|row| row[179] > 0 && row[179] < peak)
+                .count()
+                >= 5
+        );
+        history
+    };
+    let reference = run(60);
+    for fps in [15, 30] {
+        for (i, (got, want)) in run(fps).iter().zip(&reference).enumerate() {
+            if let Some(x) = got.iter().zip(want).position(|(a, b)| a != b) {
+                panic!("{fps} Hz frame {i} column {x}: {} vs {}", got[x], want[x]);
+            }
+        }
+    }
+}
+
+/// Renders the impact clips and a 20× snowfall time lapse at 60 fps (`1440×900` premultiplied BGRA) when
 /// `MISTLE_SHATTER_FRAMES` is set to a file or FIFO path.
 #[test]
 #[ignore = "headless 60 fps video capture driven by MISTLE_SHATTER_FRAMES"]
@@ -321,7 +375,6 @@ fn capture_shatter_showcase_frames() {
     let mut out = std::fs::File::create(path).expect("open capture output");
     let ease = |u: f64| u * u * (3.0 - 2.0 * u);
 
-    // Helper: write one 180-frame (3.0 s) clip with a clean visual lift/throw and full settle.
     let mut record_clip = |name: &str,
                            frames: u32,
                            radii: &[f64],
@@ -392,7 +445,7 @@ fn capture_shatter_showcase_frames() {
     assert_eq!(s1_stage.snow.shatter_deposited_area(), 0.0);
 
     // Scene 2 (frames 180..390, 3.5s): High throw onto the floor.
-    let (s2_stage, s2_desk) = record_clip(
+    let (mut s2_stage, mut s2_desk) = record_clip(
         "high_floor",
         210,
         &[26.0, 18.0, 12.0],
@@ -521,4 +574,25 @@ fn capture_shatter_showcase_frames() {
     );
     assert!(s5_desk.saved().is_empty());
     assert!(s5_stage.slot_area(0) > 4000.0);
+
+    // Sample the settled floor at 20×. Five ordinary 15 Hz steps per
+    // output frame retain flake collisions throughout the time lapse.
+    s2_stage.snow.set_fps(15.);
+    s2_stage.snow.set_density(DENSITIES[1].1);
+    s2_stage.snow.set_power_scale(1.);
+    assert_eq!(s2_stage.snow.shatter_settled_accessory_count(), 8);
+    for tick in 1..=1350 {
+        let px = s2_stage.step_and_render(
+            &mut s2_desk,
+            SnowmanStyle::TopHat,
+            ObjectLayer::Moving,
+            &[],
+            4.5 + f64::from(tick) / 15.,
+        );
+        if tick % 5 == 0 {
+            assert_eq!(premultiplied_check(&px).1, 0);
+            out.write_all(&px).expect("write snowfall");
+        }
+    }
+    assert!(s2_stage.snow.shatter_frame().is_empty());
 }

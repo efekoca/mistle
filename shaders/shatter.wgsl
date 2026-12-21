@@ -49,22 +49,19 @@ struct ShatterAccessories {
 @group(0) @binding(23) var<uniform> shatter_powder: ShatterPowders;
 @group(0) @binding(24) var<uniform> shatter_acc: ShatterAccessories;
 
-fn deposit_bell(slot: u32, n: i32, centre: f32, radius: f32, units: u32, ceiling: u32) -> u32 {
-    let r = clamp(radius, 1.0, 0.5 * f32(n));
-    let c0 = clamp(centre, r, f32(n) - r);
-    let lo = max(0, i32(floor(c0 - r)));
-    let hi = min(n, i32(ceil(c0 + r)));
-    var left = units;
-    var assigned = 0u;
-    for (var c = lo; c < hi; c++) {
-        let t = clamp((f32(c + 1) - c0) / r, -1.0, 1.0);
-        let fraction = 0.5 * (1.0 + t + sin(PI * t) / PI);
-        let total = clamp(u32(round(f32(units) * fraction)), assigned, units);
-        let add = add_to_pile(slot * COLS + u32(c), total - assigned, ceiling);
-        assigned = total;
-        left -= add;
-    }
-    return left;
+// Integrate the profile at column boundaries. Rounding the running total
+// leaves the last column with the exact balance, even on a narrow ledge.
+fn heap_area(t: f32) -> f32 {
+    // Loose shoulders, a few compacted lobes and a rounded crown. Integrate
+    // the linear segments so the same profile fits any surface resolution.
+    let height = array<f32, 31>(
+        0.0, 2.0, 7.0, 16.0, 15.0, 26.0, 37.0, 40.0, 49.0, 62.0, 64.0, 75.0, 87.0, 85.0, 94.0, 100.0, 95.0, 85.0, 87.0, 78.0, 65.0, 54.0, 56.0, 46.0, 33.0, 24.0, 22.0, 12.0, 4.0, 1.0, 0.0);
+    let area = array<f32, 31>(
+        0.0, 2.0, 11.0, 34.0, 65.0, 106.0, 169.0, 246.0, 335.0, 446.0, 572.0, 711.0, 873.0, 1045.0, 1224.0, 1418.0, 1613.0, 1793.0, 1965.0, 2130.0, 2273.0, 2392.0, 2502.0, 2604.0, 2683.0, 2740.0, 2786.0, 2820.0, 2836.0, 2841.0, 2842.0);
+    let u = (t + 1.0) * 15.0;
+    let i = min(u32(u), 29u);
+    let f = u - f32(i);
+    return (area[i] + f * (height[i] + mix(height[i], height[i + 1u], f))) / area[30];
 }
 
 @compute @workgroup_size(1)
@@ -72,34 +69,29 @@ fn deposit_shatter() {
     let count = min(shatter_deposits.header.x, MAX_SHATTER_DEPOSITS);
     for (var k = 0u; k < count; k++) {
         let item = shatter_deposits.items[k];
-        let x = bitcast<f32>(item.x);
-        let spread = bitcast<f32>(item.y);
-        let units = item.z;
         let slot = item.w;
-        if units == 0u || slot >= SLOTS {
-            continue;
-        }
-        let surf = params.surface[slot];
         let n = i32(surface_columns(slot));
-        if n <= 0 {
-            continue;
-        }
-        let radius = clamp(spread * surf.inv_col_w, 1.0, 0.5 * f32(n));
-        let centre = (x - surf.x0) * surf.inv_col_w;
-        let ceiling = u32((max_height(slot) + 1.0) * FIXED);
-        // Cascade overflow through wider smooth bells so deposits never flat-top into cliffs.
-        var left = deposit_bell(slot, n, centre, radius, units, ceiling);
-        if left > 0u {
-            left = deposit_bell(slot, n, centre, radius * 1.9, left, ceiling);
-        }
-        if left > 0u {
-            left = deposit_bell(slot, n, centre, 0.5 * f32(n), left, ceiling);
-        }
-        for (var i = 0; i < 2 * n && left > 0u; i++) {
-            let step = (i + 1) / 2;
-            let c = i32(clamp(centre, 0.0, f32(n - 1))) + select(-step, step, i % 2 == 0);
-            if c < 0 || c >= n { continue; }
-            left -= add_to_pile(slot * COLS + u32(c), left, ceiling);
+        if n <= 0 { continue; }
+        let surf = params.surface[slot];
+        let r = min(bitcast<f32>(item.y) * surf.inv_col_w, 0.5 * f32(n));
+        let x = (bitcast<f32>(item.x) - surf.x0) * surf.inv_col_w;
+        let middle = clamp(x, r, f32(n) - r);
+        let lo = max(0, i32(floor(middle - r)));
+        let hi = min(n, i32(ceil(middle + r)));
+        var assigned = 0u;
+        var previous = 0i;
+        let limit = u32(PACKED_REPOSE * FIXED * surf.col_w);
+        for (var c = lo; c < hi; c++) {
+            let t = clamp((f32(c + 1) - middle) / r, -1.0, 1.0);
+            let total = clamp(u32(round(f32(item.z) * heap_area(t))), assigned, item.z);
+            let idx = slot * COLS + u32(c);
+            let added = total - assigned;
+            let h = i32(atomicAdd(&relaxed[idx], added) + added);
+            if c > lo {
+                atomicStore(&relaxed[SLOTS * COLS + idx], min(limit, u32(abs(h - previous))));
+            }
+            previous = h;
+            assigned = total;
         }
     }
 }
@@ -120,7 +112,7 @@ struct ShatterClumpOut {
     @location(0) world: vec2f,
     @location(1) @interpolate(flat) pos_axes: vec4f,
     @location(2) @interpolate(flat) shape: vec4f,
-    @location(3) @interpolate(flat) flags: vec2u,
+    @location(3) @interpolate(flat) flags: vec4u,
 }
 
 @vertex
@@ -133,8 +125,12 @@ fn shatter_clump_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u
     let rough = c.shape.z;
     let swell = 1.0 + 0.62 * rough + 0.12;
     let extent = max(c.pos_axes.z, c.pos_axes.w) * swell + RIM + 1.5;
-    let world = c.pos_axes.xy + corner * extent;
-    return ShatterClumpOut(ndc(world), world, c.pos_axes, c.shape, c.flags.xy);
+    var axes = c.pos_axes;
+    if c.flags.z != 0u {
+        axes.y -= bitcast<f32>(c.flags.z) * pile_height(c.flags.x, axes.x).x;
+    }
+    let world = axes.xy + corner * extent;
+    return ShatterClumpOut(ndc(world), world, axes, c.shape, c.flags);
 }
 
 @fragment
@@ -163,22 +159,8 @@ fn shatter_clump_fs(in: ShatterClumpOut) -> @location(0) vec4f {
         relief = (0.14 * (pack.x - 0.5) + 0.035 * (clump.x - 0.5)) * scale;
         relief_grad = (0.14 * 1.65 * pack.yz + 0.035 * 4.4 * clump.yz) * scale;
     } else {
-        let s = in.shape.y;
-        let theta = atan2(q.y, q.x);
-        let q2 = max(dot(q, q), 1e-4);
-        let dtheta = vec2f(-q.y, q.x) / q2;
-        let p2 = s * 19.3;
-        let p3 = s * 37.1 + 1.2;
-        let p5 = s * 61.7 + 2.4;
-        let lobes = 0.24 * cos(2.0 * theta + p2)
-            + 0.20 * cos(3.0 * theta + p3)
-            + 0.11 * cos(5.0 * theta + p5);
-        let dlobes = -0.48 * sin(2.0 * theta + p2)
-            - 0.60 * sin(3.0 * theta + p3)
-            - 0.55 * sin(5.0 * theta + p5);
-        let crag = noise_gradient(q * 1.35 + seed * 1.37 + 19.0);
-        relief = rough * (lobes + 1.15 * (crag.x - 0.5) + 0.65 * (pack.x - 0.5) + 0.25 * (clump.x - 0.5));
-        relief_grad = rough * (dlobes * dtheta + 1.15 * 1.35 * crag.yz + 0.65 * 1.65 * pack.yz + 0.25 * 4.4 * clump.yz);
+        relief = rough * (0.85 * (pack.x - 0.5) + 0.32 * (clump.x - 0.5));
+        relief_grad = rough * (0.85 * 1.65 * pack.yz + 0.32 * 4.4 * clump.yz);
     }
 
     let px = max(fwidth(in.world.y), 1e-3);
@@ -195,13 +177,23 @@ fn shatter_clump_fs(in: ShatterClumpOut) -> @location(0) vec4f {
     if shown <= 0.0 {
         return vec4f(0.0);
     }
-    let a = clamp(0.5 - edge / px, 0.0, 1.0) * shown;
+    let base = params.surface[in.flags.x].y;
+    let bed = base - pile_height(in.flags.x, in.world.x).x;
+    let mask = 1.0 - smoothstep(bed - 0.2, bed + 2.0, in.world.y);
+    let a = clamp(0.5 - edge / px, 0.0, 1.0) * shown * mask;
     let n = normalize(vec3f(slope, sqrt(max(-field, 0.0))));
     let lit = clamp(dot(n, normalize(BALL_LIGHT)), 0.0, 1.0);
     let grain = noise(q * max(7.0, 0.72 * r) + seed) - 0.5;
     let albedo = min(1.0, 0.98 + 0.055 * (clump.x - 0.5) + 0.065 * grain);
-    let color = mix(SKY, vec3f(1.0), smoothstep(0.05, 0.85, lit)) * albedo;
-    let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, edge)) * clamp(edge / px + 0.5, 0.0, 1.0) * shown;
+    var color = mix(SKY, vec3f(1.0), smoothstep(0.05, 0.85, lit)) * albedo;
+    if in.flags.w != 0u {
+        let load = bitcast<f32>(in.flags.w);
+        let seam = q.x + (clump.x - 0.5) * 0.22 + (pack.x - 0.5) * 0.26;
+        let split = abs(seam) - 0.3 * max(0.0, 0.22 - q.y);
+        let crack = (1.0 - smoothstep(0.0, 1.2, r * abs(split))) * smoothstep(0.0, 0.42, q.y + 2.1 * load - 0.95);
+        color = mix(color, vec3f(0.31, 0.43, 0.57), crack * 0.68);
+    }
+    let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, edge)) * clamp(edge / px + 0.5, 0.0, 1.0) * shown * mask;
     let under = rim * (1.0 - a);
     return vec4f(encode(color) * a + encode(SHADE) * under, a + under);
 }
@@ -283,10 +275,27 @@ fn shatter_acc_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32
     }
     let acc = shatter_acc.items[i];
     let local = vec2f(f32(v & 1u), f32(v >> 1u)) * acc.atlas.zw;
-    let a = cos(acc.pose.z);
-    let b = sin(acc.pose.z);
-    let world = acc.world_scale.xy
+    let slot = acc.flags.x;
+    let contact = bitcast<f32>(acc.flags.z);
+    var origin = acc.world_scale.xy;
+    var angle = acc.pose.z;
+    let cloth = acc.flags.w != 0u;
+    if contact > 0.0 && !cloth {
+        let span = acc.atlas.z * acc.world_scale.z;
+        let half_width = max(span * 0.38, 2.0);
+        let left = pile_height(slot, origin.x - half_width).x;
+        let right = pile_height(slot, origin.x + half_width).x;
+        let slope = (left - right) / (2.0 * half_width);
+        angle += contact * atan(slope);
+        origin.y -= contact * pile_height(slot, origin.x).x;
+    }
+    let a = cos(angle);
+    let b = sin(angle);
+    var world = origin
         + mat2x2f(a, b, -b, a) * ((local - acc.pose.xy) * acc.world_scale.zw);
+    if cloth && contact > 0.0 {
+        world.y -= contact * pile_height(slot, world.x).x;
+    }
     let uv = (acc.atlas.xy + local) / vec2f(160.0, 96.0);
     return ShatterAccOut(ndc(world), world, uv, acc.pose.w, acc.flags.xy);
 }
@@ -301,5 +310,8 @@ fn shatter_acc_fs(in: ShatterAccOut) -> @location(0) vec4f {
     if shown <= 0.0 {
         return vec4f(0.0);
     }
-    return textureSample(tree_atlas, tree_linear, in.uv) * shown;
+    let base = params.surface[in.flags.x].y;
+    let depth = in.world.y - base + pile_height(in.flags.x, in.world.x).x;
+    let exposed = 1.0 - smoothstep(0.0, 0.9, depth);
+    return textureSample(tree_atlas, tree_linear, in.uv) * shown * exposed;
 }

@@ -1043,26 +1043,31 @@ impl Scene {
                     );
                     continue;
                 };
-                let src_box = D3D11_BOX {
-                    left,
-                    top: 0,
-                    front: 0,
-                    right,
-                    bottom: 1,
-                    back: 1,
-                };
-                // SAFETY: Both buffers cover at least `SLOTS * PILE_SLOT_BYTES` bytes.
-                unsafe {
-                    self.shared.context.CopySubresourceRegion(
-                        &self.shared.heights[next].buffer,
-                        0,
-                        dst_offset,
-                        0,
-                        0,
-                        copy.source,
-                        0,
-                        Some(&src_box),
-                    );
+                let slot = copy.dst_slot;
+                let packed = params.heap[slot / 4][slot % 4] > 0.;
+                for row in 0..=u32::from(packed) {
+                    let offset = row * effects_render::HEIGHT_BYTES as u32;
+                    let src_box = D3D11_BOX {
+                        left: left + offset,
+                        top: 0,
+                        front: 0,
+                        right: right + offset,
+                        bottom: 1,
+                        back: 1,
+                    };
+                    // SAFETY: Both height and slope rows have SLOTS entries.
+                    unsafe {
+                        self.shared.context.CopySubresourceRegion(
+                            &self.shared.heights[next].buffer,
+                            0,
+                            dst_offset + offset,
+                            0,
+                            0,
+                            copy.source,
+                            0,
+                            Some(&src_box),
+                        );
+                    }
                 }
             }
 

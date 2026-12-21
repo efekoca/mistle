@@ -408,6 +408,9 @@ impl Scene {
         }
         if !shatter.is_empty() {
             let gpu = self.shatter_gpu();
+            unsafe {
+                enc.setVertexBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
+            }
             if let Some(clumps) = &shatter.clumps {
                 gpu.draw_clumps(&enc, clumps);
             }
@@ -503,15 +506,18 @@ impl Scene {
             let blit = commands.blitCommandEncoder()?;
             let slot = COLS * 4;
             for (from, there, here) in copies {
-                unsafe {
-                    blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                        from,
-                        there * slot,
-                        &self.heights[current],
-                        here * slot,
-                        slot,
-                    )
-                };
+                let packed = params.heap[here / 4][here % 4] > 0.;
+                for row in 0..=usize::from(packed) {
+                    unsafe {
+                        blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                            from,
+                            (row * SLOTS + there) * slot,
+                            &self.heights[current],
+                            (row * SLOTS + here) * slot,
+                            slot,
+                        )
+                    };
+                }
             }
             blit.endEncoding();
         }

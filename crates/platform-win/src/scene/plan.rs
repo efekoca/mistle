@@ -958,13 +958,13 @@ mod tests {
     fn buffer_and_dispatch_arithmetic_matches_effects_render() {
         assert_params_layout();
         assert_eq!(PARTICLE_BUFFER_BYTES, 24_096 * 32);
-        assert_eq!(HEIGHT_BUFFER_BYTES, 18 * 1024 * 4);
+        assert_eq!(HEIGHT_BUFFER_BYTES, 32 * 1024 * 4);
         assert_eq!(TRACK_BUFFER_BYTES, 2 * 1024 * 4);
         assert_eq!(SCOOPED_BUFFER_BYTES, 4);
         assert_eq!(PILE_SLOT_BYTES, 4096);
 
         assert_eq!(raw_buffer_elements(PARTICLE_BUFFER_BYTES), 192_768);
-        assert_eq!(raw_buffer_elements(HEIGHT_BUFFER_BYTES), 18_432);
+        assert_eq!(raw_buffer_elements(HEIGHT_BUFFER_BYTES), 32_768);
         assert_eq!(raw_buffer_elements(TRACK_BUFFER_BYTES), 2048);
         assert_eq!(raw_buffer_elements(SCOOPED_BUFFER_BYTES), 1);
 
@@ -972,8 +972,8 @@ mod tests {
         assert_eq!(dispatch_groups(1), 1);
         assert_eq!(dispatch_groups(WORKGROUP), 1);
         assert_eq!(dispatch_groups(WORKGROUP + 1), 2);
-        assert_eq!(init_threads(), MAX_PARTICLES + DEBRIS);
-        assert_eq!(dispatch_groups(init_threads()), 377);
+        assert_eq!(init_threads(), BED_SIZE);
+        assert_eq!(dispatch_groups(init_threads()), 512);
         assert_eq!(relax_threads(), SLOTS * COLS);
         assert_eq!(dispatch_groups(relax_threads()), 256);
 
@@ -1035,7 +1035,6 @@ mod tests {
         check_scalar("Surface::col_w", 40, 4);
         check_scalar("Surface::inv_col_w", 44, 4);
 
-        // Params (2464 bytes = 154 x float4 registers).
         assert_eq!(size_of::<Params>(), PARAMS_WGSL_BYTES);
         assert_eq!(size_of::<Params>() % 16, 0);
         check_scalar("screen", offset_of!(Params, screen), 8);
@@ -1100,7 +1099,8 @@ mod tests {
         check_scalar("gather_columns", offset_of!(Params, gather_columns), 8);
         check_scalar("gather_edge", offset_of!(Params, gather_edge), 4);
         check_scalar("return_radius", offset_of!(Params, return_radius), 4);
-        assert_eq!(offset_of!(Params, return_radius) + 4, size_of::<Params>());
+        check_array("heap", offset_of!(Params, heap), size_of::<[f32; 4]>());
+        assert_eq!(offset_of!(Params, heap) + 64, size_of::<Params>());
     }
 
     #[test]

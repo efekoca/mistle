@@ -1,0 +1,568 @@
+use super::*;
+use crate::piles::Ledger;
+use crate::{COL_W, Snow};
+use effects_core::objects::{Desk, Desks, Saved};
+use effects_core::{DENSITIES, Window};
+
+#[allow(clippy::too_many_arguments)]
+fn run_shatter(
+    width: f32,
+    height: f32,
+    x: f64,
+    radii: &[f64],
+    lift: f64,
+    dock: Option<Rect>,
+    windows: &[Window],
+    style: SnowmanStyle,
+    reduce_motion: bool,
+    fps: u32,
+) -> (Snow, Desk, usize, usize, Vec<(u32, f64)>) {
+    let mut snow = Snow::new(width, height, DENSITIES[0].1, fps as f32);
+    snow.set_power_scale(0.0);
+    snow.set_dock(dock);
+    snow.set_reduce_motion(reduce_motion);
+    snow.set_snowman_style(style);
+    let mut desk = Desk::new(
+        f64::from(width),
+        f64::from(height),
+        &[Saved {
+            x,
+            radii: radii.to_vec(),
+        }],
+    );
+    let dt = 1.0 / f64::from(fps);
+    snow.step_objects(&mut desk, ObjectLayer::Moving, windows, 0.0, None);
+    snow.step(windows, &[]);
+    let base = desk.balls().next().unwrap();
+    assert!(desk.grab([base.x, base.y], 0.0));
+    desk.drag([x, base.y - lift], 0.1);
+    desk.release(0.5);
+
+    let mut max_clumps = 0usize;
+    let mut max_powder = 0usize;
+    let mut per_slot: Vec<(u32, f64)> = Vec::new();
+    for frame in 1..=(3 * fps) {
+        let now = 0.5 + f64::from(frame) * dt;
+        snow.step_objects(&mut desk, ObjectLayer::Moving, windows, now, None);
+        snow.step(windows, &[]);
+        let f = snow.shatter_frame();
+        if let Some(c) = f.clumps {
+            max_clumps = max_clumps.max(c.count as usize);
+        }
+        if let Some(p) = f.powder {
+            max_powder = max_powder.max(p.count as usize);
+        }
+        if let Some(d) = f.deposits {
+            for item in &d.items[..d.count as usize] {
+                let col_w = f64::from(snow.params().surface[item.slot as usize].col_w.max(COL_W));
+                let area = f64::from(item.units) * col_w / FIXED;
+                if let Some(entry) = per_slot.iter_mut().find(|(s, _)| *s == item.slot) {
+                    entry.1 += area;
+                } else {
+                    per_slot.push((item.slot, area));
+                }
+            }
+        }
+        if desk.saved().is_empty()
+            && !snow.has_active_shatter()
+            && snow.shatter_settled_accessory_count() == snow.shatter_accessory_count()
+        {
+            break;
+        }
+    }
+    (snow, desk, max_clumps, max_powder, per_slot)
+}
+
+#[test]
+fn normal_and_reduce_motion_shatter_conserve_snow_volume() {
+    let radii = [28.0, 20.0, 13.0];
+    let expected: f64 = radii.iter().map(|&r| ball_snow_area(r)).sum();
+
+    let (normal, desk, clumps, powder, slots) = run_shatter(
+        800.0,
+        500.0,
+        400.0,
+        &radii,
+        240.0,
+        None,
+        &[],
+        SnowmanStyle::TopHat,
+        false,
+        60,
+    );
+    assert!(desk.saved().is_empty());
+    assert!(!normal.has_active_shatter());
+    assert!(clumps >= 8, "expected irregular clumps, got {clumps}");
+    assert!(powder >= 20, "expected fine powder burst, got {powder}");
+    let ratio = normal.shatter_deposited_area() / expected;
+    assert!(
+        (0.98..=1.02).contains(&ratio),
+        "normal snow volume drift: deposited={} expected={} ratio={ratio}",
+        normal.shatter_deposited_area(),
+        expected
+    );
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].0, 0);
+    assert_eq!(normal.shatter_accessory_count(), 8);
+    assert_eq!(normal.shatter_settled_accessory_count(), 8);
+
+    let (reduced, r_desk, r_clumps, r_powder, _) = run_shatter(
+        800.0,
+        500.0,
+        400.0,
+        &radii,
+        240.0,
+        None,
+        &[],
+        SnowmanStyle::Beanie,
+        true,
+        60,
+    );
+    assert!(r_desk.saved().is_empty());
+    assert!(!reduced.has_active_shatter());
+    assert!(r_clumps >= 3);
+    assert_eq!(r_powder, 0, "Reduce Motion must emit zero powder");
+    let r_ratio = reduced.shatter_deposited_area() / expected;
+    assert!(
+        (0.98..=1.02).contains(&r_ratio),
+        "Reduce Motion snow volume drift: ratio={r_ratio}"
+    );
+    assert_eq!(reduced.shatter_accessory_count(), 8);
+    assert_eq!(reduced.shatter_settled_accessory_count(), 8);
+}
+
+#[test]
+fn dock_window_top_and_window_closing_mid_burst_preserve_snow_and_accessories() {
+    let radii = [22.0, 15.0, 10.0];
+    let expected: f64 = radii.iter().map(|&r| ball_snow_area(r)).sum();
+
+    // Horizontal Dock landing.
+    let dock = Some(Rect::new(150.0, 440.0, 500.0, 60.0));
+    let (dock_snow, _, _, _, dock_slots) = run_shatter(
+        800.0,
+        500.0,
+        400.0,
+        &radii,
+        235.0,
+        dock,
+        &[],
+        SnowmanStyle::TopHat,
+        false,
+        60,
+    );
+    assert!(
+        dock_slots.iter().any(|&(s, a)| s == DOCK as u32 && a > 0.0),
+        "expected snow on Dock slot {DOCK}: {dock_slots:?}"
+    );
+    assert!((0.98..=1.02).contains(&(dock_snow.shatter_deposited_area() / expected)));
+
+    // Window top landing, then window closes mid-burst!
+    let window = Window {
+        id: 77,
+        frame: Rect::new(220.0, 300.0, 360.0, 140.0),
+        seen: 0.0,
+    };
+    let mut snow = Snow::new(800.0, 500.0, DENSITIES[0].1, 60.0);
+    snow.set_power_scale(0.0);
+    snow.set_snowman_style(SnowmanStyle::TopHat);
+    let mut desk = Desk::new(
+        800.0,
+        500.0,
+        &[Saved {
+            x: 400.0,
+            radii: radii.to_vec(),
+        }],
+    );
+    snow.step_objects(&mut desk, ObjectLayer::Moving, &[window], 0.0, None);
+    snow.step(&[window], &[]);
+    let base = desk.balls().next().unwrap();
+    assert!(desk.grab([base.x, base.y], 0.0));
+    desk.drag([400.0, 40.0], 0.1);
+    desk.release(0.5);
+
+    let mut shattered_frame = None;
+    let mut on_window = 0.0;
+    let mut on_floor = 0.0;
+    for frame in 1..=240 {
+        let now = 0.5 + f64::from(frame) / 60.0;
+        let closed = shattered_frame.is_some_and(|at| frame >= at + 5);
+        let live: &[Window] = if closed { &[] } else { &[window] };
+        snow.step_objects(&mut desk, ObjectLayer::Moving, live, now, None);
+        snow.step(live, &[]);
+        if shattered_frame.is_none() && desk.saved().is_empty() {
+            shattered_frame = Some(frame);
+        }
+        if let Some(d) = snow.shatter_frame().deposits {
+            for item in &d.items[..d.count as usize] {
+                let col_w = f64::from(snow.params().surface[item.slot as usize].col_w.max(COL_W));
+                let area = f64::from(item.units) * col_w / FIXED;
+                if item.slot == 0 {
+                    on_floor += area;
+                } else if item.slot == 1 {
+                    on_window += area;
+                }
+            }
+        }
+    }
+    assert!(shattered_frame.is_some());
+    assert!(on_window > 0.0, "initial shatter should hit window slot 1");
+    assert!(
+        on_floor > 0.0,
+        "closing window mid-burst must drop remaining snow to floor"
+    );
+    assert!(
+        (0.98..=1.02).contains(&(snow.shatter_deposited_area() / expected)),
+        "mid-burst window close must still conserve snow: ratio={}",
+        snow.shatter_deposited_area() / expected
+    );
+    assert_eq!(snow.shatter_accessory_count(), 8);
+    assert_eq!(snow.shatter_settled_accessory_count(), 8);
+}
+
+#[test]
+fn display_edges_and_cross_display_window_pile_transfer() {
+    let radii = [22.0, 15.0, 10.0];
+    let expected: f64 = radii.iter().map(|&r| ball_snow_area(r)).sum();
+
+    for x in [24.0, 776.0] {
+        let (snow, _, _, _, _) = run_shatter(
+            800.0,
+            500.0,
+            x,
+            &radii,
+            235.0,
+            None,
+            &[],
+            SnowmanStyle::TopHat,
+            false,
+            60,
+        );
+        let ratio = snow.shatter_deposited_area() / expected;
+        assert!(
+            (0.98..=1.02).contains(&ratio),
+            "display edge x={x} lost snow: ratio={ratio}"
+        );
+    }
+
+    // Shatter onto a window on Display A, then move that window to Display B via Ledger.
+    let window = Window {
+        id: 55,
+        frame: Rect::new(200.0, 300.0, 360.0, 140.0),
+        seen: 0.0,
+    };
+    let (left, _, _, _, left_slots) = run_shatter(
+        800.0,
+        500.0,
+        380.0,
+        &radii,
+        420.0,
+        None,
+        &[window],
+        SnowmanStyle::Plain,
+        false,
+        60,
+    );
+    assert!(left_slots.iter().any(|&(s, a)| s == 1 && a > 0.0));
+    let mut right = Snow::new(800.0, 500.0, DENSITIES[0].1, 60.0);
+    let mut ledger = Ledger::default();
+    ledger.after(0, &left, "display-a-heights", 1.0);
+    let incoming = ledger.before(1, &mut right, &[55]);
+    right.step(&[window], &[]);
+    assert!(left.params().heap[0][1] > 0.);
+    assert_eq!(right.params().heap[0][1], left.params().heap[0][1]);
+    assert_eq!(
+        Ledger::copies(&incoming, &right),
+        vec![("display-a-heights", 1, 1)]
+    );
+}
+
+#[test]
+fn accessories_plain_style_sweep_dismiss_undo_and_idle_zero_work() {
+    let radii = [22.0, 15.0, 10.0];
+    // Fresh Snow is completely idle.
+    let idle = Snow::new(800.0, 500.0, DENSITIES[0].1, 60.0);
+    assert!(idle.shatter_frame().is_empty());
+    assert!(!idle.has_active_shatter());
+
+    // Plain style spawns zero accessories.
+    let (mut plain, _, _, _, _) = run_shatter(
+        800.0,
+        500.0,
+        400.0,
+        &radii,
+        235.0,
+        None,
+        &[],
+        SnowmanStyle::Plain,
+        false,
+        60,
+    );
+    assert_eq!(plain.shatter_accessory_count(), 0);
+    // One idle frame after the final closing deposit must emit zero GPU work.
+    plain.step(&[], &[]);
+    assert!(plain.shatter_frame().is_empty());
+
+    // TopHat settles 8 accessories; sweeping across them dismisses them cleanly.
+    let (mut dressed, mut desk, _, _, _) = run_shatter(
+        800.0,
+        500.0,
+        400.0,
+        &radii,
+        235.0,
+        None,
+        &[],
+        SnowmanStyle::TopHat,
+        false,
+        60,
+    );
+    assert_eq!(dressed.shatter_settled_accessory_count(), 8);
+    dressed.set_pointer(10.0, [100.0, 490.0]);
+    dressed.step(&[], &[]);
+    dressed.set_pointer(10.05, [700.0, 490.0]);
+    dressed.step(&[], &[]);
+    assert!(
+        dressed.shatter_accessory_count() < 8,
+        "sweeping over resting accessories should clear them"
+    );
+    desk.clear();
+    dressed.step_objects(&mut desk, ObjectLayer::Moving, &[], 10.1, None);
+    dressed.step(&[], &[]);
+    assert_eq!(dressed.shatter_accessory_count(), 0);
+    assert!(dressed.shatter_frame().is_empty());
+
+    // Undo clears active burst & accessories immediately.
+    let mut desks = Desks::default();
+    let mut snow = Snow::new(800.0, 500.0, DENSITIES[0].1, 60.0);
+    snow.set_power_scale(0.0);
+    snow.set_snowman_style(SnowmanStyle::TopHat);
+    desks.desk("A", [800.0, 500.0], |d| {
+        *d = Desk::new(
+            800.0,
+            500.0,
+            &[Saved {
+                x: 400.0,
+                radii: radii.to_vec(),
+            }],
+        );
+        let b = d.balls().next().unwrap();
+        assert!(d.grab([b.x, b.y], 0.0));
+        d.drag([400.0, b.y - 240.0], 0.1);
+        d.release(0.5);
+    });
+    for frame in 1..=60 {
+        let now = 0.5 + f64::from(frame) / 60.0;
+        desks.desk("A", [800.0, 500.0], |d| {
+            snow.step_objects(d, ObjectLayer::Moving, &[], now, None);
+        });
+        snow.step(&[], &[]);
+        if snow.has_active_shatter() {
+            break;
+        }
+    }
+    assert!(snow.has_active_shatter());
+    assert_eq!(snow.shatter_accessory_count(), 8);
+    // Set a dummy path via load/temp so undo_removal can commit via closure.
+    let mut saved_desks = Desks::load(Some(std::env::temp_dir().join("mistle-shatter-undo.json")));
+    saved_desks.desk("A", [800.0, 500.0], |d| {
+        *d = Desk::new(
+            800.0,
+            500.0,
+            &[Saved {
+                x: 400.0,
+                radii: radii.to_vec(),
+            }],
+        );
+        let b = d.balls().next().unwrap();
+        assert!(d.grab([b.x, b.y], 0.0));
+        d.drag([400.0, b.y - 240.0], 0.1);
+        d.release(0.5);
+    });
+    let mut snow2 = Snow::new(800.0, 500.0, DENSITIES[0].1, 60.0);
+    snow2.set_power_scale(0.0);
+    snow2.set_snowman_style(SnowmanStyle::TopHat);
+    for frame in 1..=60 {
+        let now = 0.5 + f64::from(frame) / 60.0;
+        saved_desks.desk("A", [800.0, 500.0], |d| {
+            snow2.step_objects(d, ObjectLayer::Moving, &[], now, None);
+        });
+        snow2.step(&[], &[]);
+        if snow2.has_active_shatter() {
+            break;
+        }
+    }
+    saved_desks
+        .undo_removal(&[("A".into(), [800.0, 500.0])], |_| Ok(()))
+        .unwrap();
+    saved_desks.desk("A", [800.0, 500.0], |d| {
+        snow2.step_objects(d, ObjectLayer::Moving, &[], 2.0, None);
+        assert_eq!(d.snowballs().snowmen, 1);
+    });
+    snow2.step(&[], &[]);
+    assert!(!snow2.has_active_shatter());
+    assert_eq!(snow2.shatter_accessory_count(), 0);
+    assert!(snow2.shatter_frame().is_empty());
+}
+
+#[test]
+fn shatter_stability_and_volume_conservation_at_15_30_60_hz() {
+    let radii = [26.0, 18.0, 12.0];
+    let expected: f64 = radii.iter().map(|&r| ball_snow_area(r)).sum();
+    for fps in [15, 30, 60] {
+        let (snow, desk, clumps, powder, _) = run_shatter(
+            800.0,
+            500.0,
+            400.0,
+            &radii,
+            240.0,
+            None,
+            &[],
+            SnowmanStyle::TopHat,
+            false,
+            fps,
+        );
+        assert!(desk.saved().is_empty(), "{fps} Hz");
+        assert!(!snow.has_active_shatter(), "{fps} Hz did not settle");
+        assert!(clumps >= 6, "{fps} Hz clumps={clumps}");
+        assert!(powder >= 16, "{fps} Hz powder={powder}");
+        assert_eq!(snow.shatter_settled_accessory_count(), 8, "{fps} Hz");
+        let ratio = snow.shatter_deposited_area() / expected;
+        assert!(
+            (0.98..=1.02).contains(&ratio),
+            "{fps} Hz volume drift: ratio={ratio}"
+        );
+    }
+}
+
+#[test]
+fn dry_outfit_stays_put_and_snowfall_resumes_without_a_jump() {
+    let (mut snow, _, _, _, _) = run_shatter(
+        800.,
+        500.,
+        400.,
+        &[26., 18., 12.],
+        250.,
+        None,
+        &[],
+        SnowmanStyle::TopHat,
+        false,
+        60,
+    );
+    let snapshot = |s: &Snow| *s.shatter_frame().accessories.unwrap();
+    let dry = snapshot(&snow);
+    for _ in 0..600 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snapshot(&snow), dry);
+    assert!(!snow.has_active_shatter());
+    snow.set_density(DENSITIES[1].1);
+    snow.set_power_scale(1.);
+    for _ in 0..900 {
+        snow.step(&[], &[]);
+    }
+    let dusted = snapshot(&snow);
+    assert_eq!(dusted.count, 8);
+    for (before, after) in dry.items[..8].iter().zip(&dusted.items) {
+        assert!(after.world_scale[1] > before.world_scale[1]);
+        assert!((0. ..1.).contains(&after.pose[3]));
+    }
+    snow.set_power_scale(0.);
+    for _ in 0..120 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snapshot(&snow), dusted);
+    snow.set_power_scale(1.);
+    let mut alpha = dusted.items[7].pose[3];
+    for _ in 0..(70 * 60) {
+        snow.step(&[], &[]);
+        let next = snow
+            .shatter_frame()
+            .accessories
+            .map_or(0., |a| a.items[a.count as usize - 1].pose[3]);
+        assert!((0. ..0.001).contains(&(alpha - next)));
+        alpha = next;
+    }
+    assert!(snow.shatter_frame().is_empty());
+    assert!(snow.shatter.is_idle());
+}
+
+#[test]
+fn plow_and_roller_clear_settled_outfits_without_snowfall() {
+    for roller in [true, false] {
+        let (mut snow, _, _, _, _) = run_shatter(
+            800.,
+            500.,
+            400.,
+            &[26., 18.],
+            250.,
+            None,
+            &[],
+            SnowmanStyle::Beanie,
+            false,
+            30,
+        );
+        assert_eq!(snow.shatter_settled_accessory_count(), 8);
+        if roller {
+            snow.set_objects(std::iter::empty(), Some([200., 600.]));
+        } else {
+            snow.set_plow(Some([200., 600.]), false);
+        }
+        snow.step(&[], &[]);
+        assert!(snow.shatter_frame().is_empty());
+    }
+}
+
+#[test]
+fn matched_instants_have_the_same_chunks_outfit_and_deposit_ticks() {
+    let trajectory = |fps: u32| {
+        let mut snow = Snow::new(800., 500., DENSITIES[0].1, fps as f32);
+        snow.set_power_scale(0.);
+        snow.set_snowman_style(SnowmanStyle::TopHat);
+        let mut desk = Desk::new(
+            800.,
+            500.,
+            &[Saved {
+                x: 400.,
+                radii: vec![26., 18., 12.],
+            }],
+        );
+        snow.step_objects(&mut desk, ObjectLayer::Moving, &[], 0., None);
+        snow.step(&[], &[]);
+        let b = desk.balls().next().unwrap();
+        assert!(desk.grab([b.x, b.y], 0.));
+        desk.drag([400., b.y - 250.], 0.1);
+        desk.release(0.5);
+        let mut trajectory = Vec::new();
+        let mut deposits = Vec::new();
+        for frame in 1..=fps * 2 {
+            snow.step_objects(
+                &mut desk,
+                ObjectLayer::Moving,
+                &[],
+                0.5 + f64::from(frame) / f64::from(fps),
+                None,
+            );
+            snow.step(&[], &[]);
+            let f = snow.shatter_frame();
+            if let Some(d) = f.deposits {
+                deposits.extend_from_slice(&d.items[..d.count as usize]);
+            }
+            if frame % (fps / 15) == 0 {
+                let clumps = f.clumps.map(|c| c.items[..c.count as usize].to_vec());
+                let accessories = f.accessories.map(|a| a.items[..a.count as usize].to_vec());
+                trajectory.push((clumps, accessories, std::mem::take(&mut deposits)));
+            }
+        }
+        trajectory
+    };
+    let reference = trajectory(60);
+    assert!(
+        reference
+            .iter()
+            .any(|(c, _, d)| c.is_some() && !d.is_empty())
+    );
+    for fps in [15, 30] {
+        for (i, (actual, expected)) in trajectory(fps).iter().zip(&reference).enumerate() {
+            assert_eq!(actual, expected, "frame {i} at {fps} Hz");
+        }
+    }
+}

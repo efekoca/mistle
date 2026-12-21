@@ -8,6 +8,7 @@ struct Screen<B> {
     piles: Vec<Pile>,
     /// Clean windows still take part in handovers, but have no snow to copy.
     piled: u32,
+    heap: [[f32; 4]; crate::SLOTS / 4],
     buffer: B,
 }
 
@@ -24,8 +25,8 @@ impl<B> Default for Ledger<B> {
     }
 }
 
-/// Piles a screen takes this frame: window, the buffer they are in and the slot there.
-pub type Incoming<B> = Vec<(u32, B, usize)>;
+/// Piles a screen takes this frame: window, source buffer, slot and extra height.
+pub type Incoming<B> = Vec<(u32, B, usize, f32)>;
 
 impl<B: Clone> Ledger<B> {
     /// Before `screen` steps with `visible` windows on it: which piles its snow adopts, and which
@@ -35,8 +36,8 @@ impl<B: Clone> Ledger<B> {
         for id in release {
             snow.hand_over(id);
         }
-        for &(id, _, _) in &incoming {
-            snow.adopt(id);
+        for &(id, _, _, height) in &incoming {
+            snow.adopting.push((id, height));
         }
         incoming
     }
@@ -72,7 +73,7 @@ impl<B: Clone> Ledger<B> {
                 if from.piled & 1 << slot == 0 {
                     return None;
                 }
-                Some((id, from.buffer.clone(), slot))
+                Some((id, from.buffer.clone(), slot, from.heap[slot / 4][slot % 4]))
             })
             .collect();
         (incoming, release)
@@ -83,7 +84,7 @@ impl<B: Clone> Ledger<B> {
         snow.adopted()
             .iter()
             .filter_map(|&(id, here)| {
-                let (_, from, there) = incoming.iter().find(|i| i.0 == id)?;
+                let (_, from, there, _) = incoming.iter().find(|i| i.0 == id)?;
                 Some((from.clone(), *there, here))
             })
             .collect()
@@ -116,6 +117,7 @@ impl<B: Clone> Ledger<B> {
             screen,
             piles,
             piled: snow.piled,
+            heap: snow.params.heap,
             buffer,
         });
     }

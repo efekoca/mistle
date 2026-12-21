@@ -257,7 +257,7 @@ impl Snow {
         let slot = [DOCK, 0].into_iter().find(|&slot| {
             let surf = p.surface[slot];
             let base = f64::from(surf.y);
-            let height = if slot == 0 { 22. } else { 12. };
+            let height = if slot == 0 { 22. } else { 12. } + f64::from(p.heap[slot / 4][slot % 4]);
             let left = f64::from(surf.x0);
             let right = left + f64::from(surf.width);
             (slot == 0 || stable_dock)
