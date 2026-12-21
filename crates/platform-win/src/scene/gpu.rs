@@ -695,13 +695,6 @@ impl Scene {
     }
 
     #[cfg(test)]
-    pub(super) fn has_cat_coat_atlas(&self, coat: effects_core::CatCoat) -> bool {
-        self.cat_gpu
-            .as_ref()
-            .is_some_and(|pass| pass.has_coat_atlas(coat))
-    }
-
-    #[cfg(test)]
     pub(super) fn copying_cat_bed(&self) -> bool {
         self.cat.is_some()
             && self
@@ -720,7 +713,7 @@ impl Scene {
         self.cat = None;
         if let LazyPass::Ready(pass) = &mut self.cat_gpu {
             pass.discard_pending_beds();
-            pass.clear_coat_atlas();
+            pass.clear_texture();
         }
     }
 
@@ -742,7 +735,7 @@ impl Scene {
             .hit_target(snow, windows, visit, plow, self.stage)
     }
 
-    /// Creates the resident cat on first call (or updates its coat) and runs `step`.
+    #[cfg(test)]
     pub fn update_cat(
         &mut self,
         coat: effects_core::CatCoat,
@@ -756,14 +749,25 @@ impl Scene {
         step(&mut resident.cat);
     }
 
-    /// Poll captures after selecting the resident and before the same frame's Play step.
-    pub(crate) fn set_cat_preview(&mut self, enabled: bool) {
-        if let Some(resident) = &mut self.cat
-            && resident.set_preview(enabled)
-            && let LazyPass::Ready(pass) = &mut self.cat_gpu
-        {
-            // Release the old texture even if the cat is currently hidden.
-            pass.clear_coat_atlas();
+    pub(crate) fn load_cat(
+        &mut self,
+        coat: effects_core::CatCoat,
+        create: impl FnOnce() -> effects_render::cat::Cat,
+    ) -> bool {
+        use effects_render::cat::Load;
+        let r = self
+            .cat
+            .get_or_insert_with(|| Box::new(cat::Resident::new(coat, create())));
+        match r.loader.update(&mut r.cat, coat, &cat::CAPTURES) {
+            Load::Unchanged => true,
+            Load::Unavailable => false,
+            Load::Installed => {
+                r.coat = coat;
+                if let LazyPass::Ready(pass) = &mut self.cat_gpu {
+                    pass.clear_texture();
+                }
+                true
+            }
         }
     }
 

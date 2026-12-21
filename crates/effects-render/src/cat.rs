@@ -2,16 +2,16 @@
 use crate::{COL_W, COLS, DOCK, SLOTS, Snow};
 use effects_core::{
     Rect,
-    cat::{
-        CatSchedule, CatTiming, Event, Facing, Frame, IdleSample, Input, Stage, State, Surface, art,
-    },
+    cat::{CatSchedule, CatTiming, Event, Frame, IdleSample, Input, REACH, Stage, State, Surface},
     objects::{play::View, shelf, support_moved},
     plow::Plow,
-    rig::puppet::{DeformedVertex, MeshBuffer},
     visit::Visit,
 };
 
-pub mod atlas;
+mod assets;
+pub use assets::{Captures, Load, Loader};
+#[cfg(test)]
+use effects_core::cat::Facing;
 mod attention;
 mod bed;
 mod carry;
@@ -75,7 +75,7 @@ fn ledge(snow: &Snow) -> Option<Rect> {
     let right = (d.x + d.width).min(width);
     d.x = d.x.max(0.);
     d.width = right - d.x;
-    (d.width >= 2. * art::REACH && (52. ..=height).contains(&d.y)).then_some(d)
+    (d.width >= 2. * REACH && (52. ..=height).contains(&d.y)).then_some(d)
 }
 
 fn dock_surface(snow: &Snow) -> [f32; 2] {
@@ -113,41 +113,28 @@ impl Default for Uniforms {
     }
 }
 
+pub const CAT_MAX_VERTICES: usize = 12;
+pub const CAT_MAX_INDICES: usize = 18;
+
+#[derive(Clone, Copy, Default, Debug)]
+#[repr(C)]
+pub struct Vertex {
+    pub world: [f32; 2],
+    pub atlas: [f32; 2],
+    pub opacity: f32,
+    pub feather: f32,
+}
+
+#[derive(Default)]
 pub struct Drawing {
     pub uniforms: Uniforms,
     count: usize,
-    mesh: MeshBuffer,
-    player: art::Player,
+    vertices: [Vertex; CAT_MAX_VERTICES],
     frames: Option<FrameSet>,
     carried_paws: [Option<[f32; 2]>; 4],
     contact: play::Contact,
-    held: Option<(State, Facing, bool, u64)>,
     snow_bounds: [Rect; 2],
-    #[cfg(test)]
-    samples: usize,
     parts: [Option<effects_core::objects::CatPart>; 3],
-}
-
-impl Default for Drawing {
-    fn default() -> Self {
-        Self {
-            uniforms: Uniforms::default(),
-            count: 0,
-            mesh: MeshBuffer::with_capacity(
-                art::puppet::CAT_MAX_VERTICES,
-                art::puppet::CAT_MAX_INDICES,
-            ),
-            player: art::Player::default(),
-            frames: None,
-            carried_paws: [None; 4],
-            contact: play::Contact::default(),
-            held: None,
-            snow_bounds: [Rect::default(); 2],
-            #[cfg(test)]
-            samples: 0,
-            parts: [None; 3],
-        }
-    }
 }
 
 impl Drawing {
@@ -155,12 +142,14 @@ impl Drawing {
         self.count
     }
 
-    pub fn vertices(&self) -> &[DeformedVertex] {
-        &self.mesh.vertices
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices[..self.count * 4]
     }
 
     pub fn indices(&self) -> &[u16] {
-        &self.mesh.indices
+        const INDICES: [u16; CAT_MAX_INDICES] =
+            [0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7, 8, 9, 10, 10, 9, 11];
+        &INDICES[..self.count * 6]
     }
 
     pub fn update(&mut self, frame: &Frame<'_>, y: f32) {
@@ -196,92 +185,7 @@ impl Drawing {
         u.from_slot = landing.map_or(u.slot, |l| l.from_slot);
         u.land_t = landing.map_or(1., |l| l.progress);
         [u.from_dock_x0, u.from_dock_width] = landing.map_or([0.; 2], |l| l.from_dock);
-        if self.frames.is_some() && self.sample_frame(frame, swing, landing) {
-            return;
-        }
-        let held = (frame.stage == Stage::Hold
-            && swing == 0.
-            && frame.beat.is_none()
-            && !matches!(frame.state, State::Petted | State::Stand))
-        .then(|| {
-            // Quiet breathing moves the back by a fraction of a point. Reuse
-            // the mesh between small steps even on high-refresh displays.
-            let tick = if frame.state == State::Sleep && !frame.reduced {
-                frame.local_ms as u64 / 80
-            } else {
-                0
-            };
-            (frame.state, frame.facing, frame.reduced, tick)
-        });
-        if held.is_some() && held == self.held {
-            return;
-        }
-        self.held = held;
-        #[cfg(test)]
-        {
-            self.samples += 1;
-        }
-        // Only the authored envelope belongs to the pose. The live coverage
-        // changes even when every joint (and the cached blend source) is still.
-        let fall_ms = landing.map_or(160.0, |l| l.fall_ms);
-        let Some(pose) = self.player.sample_with_fall(frame, 1., fall_ms) else {
-            self.count = 0;
-            self.mesh.clear();
-            return;
-        };
-        if frame.stage == Stage::Hold {
-            self.snow_bounds = dusting::bounds(&pose);
-        }
-        self.contact = play::Contact::new(&pose, frame.state);
-        self.parts = carry::parts(&pose);
-        let rotate = carry::Swing::new(&pose, swing);
-        let swing_arg =
-            (swing != 0.).then(|| (pose.sockets("carry").next().expect("lift grip"), swing));
-        let split = pose.deform(swing_arg, &mut self.mesh);
-        self.player.record_swing(swing_arg);
-        self.count = pose.parts().len();
-        if self.contact.insert.is_some() {
-            self.contact.insert = split;
-        }
-        if frame.state == State::Shake {
-            let emitted = art::Pose::append_shake_snow_meshes(
-                frame.facing,
-                frame.local_ms as f32,
-                amount,
-                frame.reduced,
-                &mut self.mesh,
-            );
-            self.count += emitted;
-        }
-        debug_assert!(self.mesh.vertices.len() <= art::puppet::CAT_MAX_VERTICES);
-        debug_assert!(self.mesh.indices.len() <= art::puppet::CAT_MAX_INDICES);
-        let u = &mut self.uniforms;
-        u.weights = [0.; 4];
-        self.carried_paws.fill(None);
-        if u.slot != SLOTS as u32
-            && let Some(support) = pose.resting_support()
-        {
-            // Keep the GPU and the CPU hit / snow tests on the same snow columns.
-            for (i, (x, load)) in support.into_iter().enumerate() {
-                u.paws[i] = x;
-                u.weights[i] = load;
-            }
-            return;
-        }
-        for (i, [x, y]) in pose.contacts().enumerate() {
-            if u.slot == SLOTS as u32 {
-                self.carried_paws[i] = Some(rotate.point([x, y]));
-            }
-            u.paws[i] = x;
-            u.weights[i] = (1. + y).clamp(0., 1.);
-        }
-        let total: f32 = u.weights.iter().sum();
-        if total > 0. {
-            u.weights = u.weights.map(|w| w / total);
-        } else {
-            u.paws[0] = 0.;
-            u.weights[0] = 1.;
-        }
+        self.sample_frame(frame, swing, landing);
     }
 }
 
@@ -432,7 +336,7 @@ impl Cat {
     pub fn space(&self) -> Rect {
         let [x, y] = self.drawing.uniforms.anchor.map(f64::from);
         let timing = self.schedule.timing();
-        let reach = art::REACH
+        let reach = REACH
             + match self.state {
                 State::Walk => timing.cycle_distance,
                 State::Start | State::Stop => timing.ramp_distance,
@@ -604,7 +508,7 @@ impl Cat {
         let surface = Surface {
             floor: self.perch.map_or([0., width], |edge| edge.span),
             dock: d.map(|d| [d.x, d.x + d.width]),
-            turn_margin: art::REACH,
+            turn_margin: REACH,
         };
         let input = Input {
             surface,
@@ -655,11 +559,7 @@ impl Cat {
         let target_y = d.filter(|_| frame.on_dock).map_or(floor, |d| d.y) as f32;
         let carried = matches!(frame.state, State::Carried | State::Dangle);
         if frame.state == State::Land {
-            let contact = if frame.reduced && self.drawing.frames.is_none() {
-                clip.duration[1] as f32
-            } else {
-                clip.markers[0].0[frame.reduced as usize] as f32
-            };
+            let contact = clip.markers[0].0[frame.reduced as usize] as f32;
             let land = self.landing.get_or_insert(Landing {
                 from,
                 from_slot: prev_slot,
@@ -691,7 +591,7 @@ impl Cat {
         } else {
             target
         };
-        let reach = art::reach(frame.facing);
+        let reach = REACH;
         self.hidden = !carried
             && self.passing.visit
             && visit
@@ -714,9 +614,7 @@ impl Cat {
         self.petting = frame.state == State::Petted
             || (self.petting || signals.iter().any(|e| matches!(e, Event::Petted)))
                 && matches!(frame.beat, Some((effects_core::cat::Beat::SleepSigh, _)));
-        let swing = if frame.state == State::Dangle
-            || frame.state == State::Carried && self.drawing.frames.is_some()
-        {
+        let swing = if carried {
             self.pendulum.angle_deg() as f32
         } else {
             0.

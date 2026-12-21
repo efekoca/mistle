@@ -41,7 +41,6 @@ pub(crate) static CLEAN: AtomicBool = AtomicBool::new(false);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
 static CAT_ENABLED: AtomicBool = AtomicBool::new(false);
 static CAT_COAT: AtomicU8 = AtomicU8::new(CatCoat::Ginger as u8);
-static CAT_PREVIEW: AtomicBool = AtomicBool::new(false);
 /// The saved profile never picked a wind, so the default breeze rests over the day.
 pub(crate) static RESTING_WIND: AtomicBool = AtomicBool::new(false);
 /// The share of a wind that doesn't rest, as `f32` bits.
@@ -57,8 +56,12 @@ pub(crate) fn cat_settings() -> (bool, CatCoat) {
     (CAT_ENABLED.load(Relaxed), coat)
 }
 
-pub(crate) fn cat_preview_enabled() -> bool {
-    CAT_PREVIEW.load(Relaxed)
+pub(crate) fn cat_unavailable() {
+    if CAT_ENABLED.swap(false, Relaxed) {
+        crate::hit::cancel_cat(None);
+        crate::render::remove_cat();
+        publish();
+    }
 }
 
 /// How often, and how many times, to look whether Accessibility was granted after asking.
@@ -304,11 +307,6 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     match command {
         Command::SetCatEnabled { enabled } if enabled == cat_settings().0 => return Ok(()),
         Command::SetCatCoat { coat } if coat == cat_settings().1 => return Ok(()),
-        Command::SetCatPreview { enabled }
-            if with(|c| c.settings.cat_preview()) == Some(enabled) =>
-        {
-            return Ok(());
-        }
         Command::MakeSnowball { screen } => {
             let (key, x) = target(screen)?;
             crate::render::add_snowball(key, x, from);
@@ -763,10 +761,6 @@ pub(crate) fn remember_displays(keys: effects_core::screens::DisplayKeys) {
     }
 }
 
-fn cat_3d_active(settings: &Settings, available: bool) -> bool {
-    settings.cat_enabled() && settings.cat_preview() && available
-}
-
 /// Puts the settings, or a preview, on screen and in the panel.
 fn show() {
     let Some((settings, preview, saving)) =
@@ -783,14 +777,12 @@ fn show() {
     CLEAN.store(settings.keep_windows_clean, Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
-    CAT_PREVIEW.store(
-        cat_3d_active(&settings, crate::snow::cat_preview_available()),
-        Relaxed,
-    );
-    if CAT_ENABLED.swap(settings.cat_enabled(), Relaxed) && !settings.cat_enabled() {
+    let enabled = settings.cat_enabled() && crate::snow::cat_available();
+    if CAT_ENABLED.swap(enabled, Relaxed) && !enabled {
         crate::hit::cancel_cat(None);
         crate::render::remove_cat();
     }
+    crate::hit::update_cat_label(&settings);
     crate::hit::set_objects(
         settings.tree(),
         settings.tree_size(),
@@ -922,6 +914,7 @@ fn state(c: &mut Control) -> State {
         snowmen: c.snowballs.iter().map(|(_, counts)| counts.snowmen).sum(),
     };
     let s = &c.settings;
+    let cat_available = crate::snow::cat_available();
     let login = crate::login::current();
     let event = crate::render::event();
     let available = crate::pause::event_available();
@@ -959,9 +952,11 @@ fn state(c: &mut Control) -> State {
         snowplow_auto: Some(s.snowplow_auto.unwrap_or(false)),
         snowplow_running: Some(event == DesktopEvent::Plow),
         snowplow_available: Some(available && event != DesktopEvent::Hesper),
-        cat_enabled: Some(s.cat_enabled()),
-        cat_coat: Some(s.cat_coat()),
-        cat_preview: crate::snow::cat_preview_available().then_some(s.cat_preview()),
+        cat_enabled: cat_available.then(|| s.cat_enabled()),
+        cat_coat: cat_available.then(|| s.cat_coat()),
+        cat_name: cat_available.then(|| s.cat_name().to_owned()),
+        cat_default_name: cat_available.then(|| effects_core::cat::DEFAULT_CAT_NAME.to_owned()),
+        cat_name_limit: cat_available.then_some(effects_core::cat::CAT_NAME_LIMIT),
         hesper_auto: Some(s.hesper_auto()),
         hesper_running: Some(event == DesktopEvent::Hesper),
         hesper_available: Some(available && event != DesktopEvent::Plow),
@@ -1495,27 +1490,12 @@ mod tests {
     }
 
     #[test]
-    fn cat_3d_defaults_on_when_available_and_enabled_while_preserving_opt_out() {
-        let mut s = Settings::default();
-        assert!(!s.cat_enabled());
-        assert!(s.cat_preview());
-        assert!(!cat_3d_active(&s, true));
-        assert!(!cat_3d_active(&s, false));
-
-        s.cat_enabled = Some(true);
-        assert!(cat_3d_active(&s, true));
-        assert!(!cat_3d_active(&s, false));
-
-        s.cat_preview = Some(false);
-        assert!(!cat_3d_active(&s, true));
-        assert!(!cat_3d_active(&s, false));
-
+    fn the_saved_coat_survives_edits_while_the_cat_is_off() {
         let dir = PathBuf::from("/tmp").join(format!("mistle-cat-3d-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("settings.json");
         let mut disk = Settings {
             cat_coat: Some(CatCoat::Black),
-            cat_preview: Some(false),
             ..Settings::default()
         };
         disk.set_fps(20);
@@ -1523,14 +1503,10 @@ mod tests {
         install(Settings::load(&path), Some(path.clone())).unwrap();
         assert!(!settings().cat_enabled());
         assert_eq!(settings().cat_coat(), CatCoat::Black);
-        assert!(!settings().cat_preview());
-        assert!(!cat_preview_enabled());
         save(|saved| saved.set_density(3)).unwrap();
         let reloaded = Settings::load(&path);
         assert_eq!(reloaded.cat_enabled, None);
         assert_eq!(reloaded.cat_coat, Some(CatCoat::Black));
-        assert_eq!(reloaded.cat_preview, Some(false));
-        assert!(!reloaded.cat_preview());
         assert_eq!((reloaded.fps(), reloaded.density()), (20, 3));
         std::fs::remove_dir_all(dir).unwrap();
     }

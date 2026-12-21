@@ -222,6 +222,49 @@ mod tests {
     }
 
     #[test]
+    fn legacy_profile_and_renamed_cat_round_trip() {
+        use crate::{cat::DEFAULT_CAT_NAME, ipc::Command};
+        let path = profile("cat-name");
+        fs::write(&path, r#"{"fps":20,"cat_enabled":true}"#).unwrap();
+        let mut settings = Settings::recover(&path).unwrap();
+        assert_eq!(settings.cat_name(), DEFAULT_CAT_NAME);
+        assert_eq!(settings.cat_label(), format!("{DEFAULT_CAT_NAME}, cat"));
+        for (name, expected) in [("  Çiğdem 🐈‍⬛  ", "Çiğdem 🐈‍⬛"), ("   ", DEFAULT_CAT_NAME)]
+        {
+            let command = serde_json::json!({"type":"set_cat_name", "name":name});
+            settings
+                .apply(&Command::parse(&command.to_string()).unwrap())
+                .unwrap();
+            save(&path, &settings).unwrap();
+            settings = Settings::recover(&path).unwrap();
+            assert_eq!(settings.cat_name(), expected);
+            assert_eq!(settings.cat_label(), format!("{expected}, cat"));
+            assert!(settings.cat_enabled());
+            assert_eq!(settings.fps, Some(20));
+        }
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn old_cat_styles_are_ignored_without_losing_the_coat_or_other_settings() {
+        let path = profile("legacy-cat");
+        for preview in [true, false] {
+            let old = serde_json::json!({
+                "schema": 1, "wallpaper_before": [], "fps": 20,
+                "cat_enabled": true, "cat_coat": "grey", "cat_preview": preview,
+            });
+            fs::write(&path, old.to_string()).unwrap();
+            let settings = Settings::recover(&path).unwrap();
+            assert!(settings.cat_enabled());
+            assert_eq!(settings.cat_coat(), crate::CatCoat::Grey);
+            assert_eq!(settings.fps, Some(20));
+            save(&path, &settings).unwrap();
+            assert!(!fs::read_to_string(&path).unwrap().contains("cat_preview"));
+        }
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn the_first_locked_load_protects_an_unedited_legacy_profile() {
         let path = profile("legacy");
         let legacy = br#"{"density":"Heavy","fps":20}"#;

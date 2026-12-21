@@ -422,38 +422,21 @@ fn hold_remaining_time_deadlines_overlap_deferral_and_rng_are_preserved() {
 }
 
 #[test]
-fn reduced_motion_classic_2d_pause_and_work_idle_switches_preserve_invariants() {
+fn reduced_motion_pause_and_work_idle_switches_preserve_invariants() {
     let work_reduced = Input {
         reduced: true,
         ..WORK
     };
 
-    // 2D classic and Reduce Motion completely ignore attention (including RNG and glance).
-    for (desktop_motion, input) in [
-        (false, WORK),
-        (false, IDLE),
-        (true, REDUCED),
-        (true, work_reduced),
-    ] {
-        let timing = if desktop_motion {
-            CatTiming::desktop()
-        } else {
-            CatTiming::default()
-        };
+    for input in [REDUCED, work_reduced] {
+        let timing = CatTiming::desktop();
         let mut reference = CatSchedule::new(42, 500., CatTiming::default());
         let mut probed = CatSchedule::new(42, 500., timing);
-        if desktop_motion {
-            reference.set_desktop_motion(true);
-        }
         for t in (0..=60_000).step_by(250) {
             let dir = (t % 1000 == 0).then_some(if (t / 1000) % 2 == 0 { 0.8 } else { 0.0 });
             let left = reference.update_with_drop(t, input, &[], None);
             let right = probed.update_with_attention(t, input, &[], None, dir);
-            assert_eq!(
-                left, right,
-                "desktop={desktop_motion} reduced={}",
-                input.reduced
-            );
+            assert_eq!(left, right);
             assert_eq!(reference.rng.0, probed.rng.0);
         }
     }
@@ -471,28 +454,6 @@ fn reduced_motion_classic_2d_pause_and_work_idle_switches_preserve_invariants() 
         assert_eq!((f.state, f.beat), (Sit, None));
         assert!(f.next_change_ms.unwrap() >= 1300 + cat.timing.beat_gap);
     }
-
-    // Switching from 3D to 2D mid-attention cancels working HeadGlance and Loaf SlowBlink cleanly.
-    let mut to_2d = seated_desktop(Facing::Right, 45_000);
-    assert_eq!(
-        to_2d
-            .update_with_attention(1000, WORK, &[], None, Some(0.8))
-            .beat,
-        Some((Beat::HeadGlance, 0.))
-    );
-    to_2d.set_desktop_motion(false);
-    let f = to_2d.update(1200, WORK, &[]);
-    assert_eq!((f.state, f.beat), (Sit, None));
-
-    let (mut loaf_2d, hold_at) = loaf_desktop(Facing::Left, 60_000);
-    assert_eq!(
-        loaf_2d
-            .update_with_attention(hold_at + 500, WORK, &[], None, Some(0.8))
-            .beat,
-        Some((Beat::SlowBlink, 0.))
-    );
-    loaf_2d.set_desktop_motion(false);
-    assert_eq!(loaf_2d.update(hold_at + 700, WORK, &[]).beat, None);
 
     // IDLE -> WORK mid-attention-HeadGlance keeps the glance running, then never leaks auto HeadGlance into WORK.
     let mut idle_to_work = CatSchedule::new(17, 500., CatTiming::desktop());

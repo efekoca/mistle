@@ -417,20 +417,21 @@ struct GeneralSection: View {
 }
 
 struct PrivacySection: View {
-    static let items: [(icon: String, title: String, detail: String)] = [
+    let cat: String
+    var items: [(icon: String, title: String, detail: String)] { [
         ("layout", "Window layout", "Positions, sizes, and owner process names—never window titles or contents."),
         ("pointer", "Pointer position", "Used to brush snow piles and grab desktop objects."),
         ("mouse", "Mouse button timing", "Left mouse button presses in other apps are observed passively to follow dragged windows—never captured or blocked."),
         ("window", "Frontmost app", "Used to pause automatically for games and full-screen apps."),
         ("battery", "Power and thermal state", "Used to reduce snowfall on battery, Low Power Mode, or high temperature."),
         ("timer", "Local time", "Used for time-of-day winter scenes."),
-        ("idle", "Idle time", "Used to time Hesper’s visits and keep the cat calm while you work."),
-    ]
+        ("idle", "Idle time", "Used to time Hesper’s visits and keep \(cat) calm while you work."),
+    ] }
 
     var body: some View {
         Card(spacing: 0) {
             Heading("What Mistle Uses").padding(.bottom, 4)
-            ForEach(Self.items, id: \.title) { item in
+            ForEach(items, id: \.title) { item in
                 HStack(alignment: .top, spacing: 8) {
                     HomeIcon(item.icon).foregroundStyle(Color.soft).frame(width: 20, height: 20)
                     VStack(alignment: .leading, spacing: 4) {
@@ -441,7 +442,7 @@ struct PrivacySection: View {
                 .accessibilityElement(children: .combine)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 12)
-                .topRule(item.title != Self.items.first?.title)
+                .topRule(item.title != items.first?.title)
             }
             HStack(alignment: .top, spacing: 8) {
                 HomeIcon("privacy").foregroundStyle(Color.accent).frame(width: 20, height: 20)

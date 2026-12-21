@@ -27,12 +27,12 @@ fn head_of(s: &Stage) -> [f64; 2] {
 }
 
 fn put(s: &Stage, facing: Facing, ms: f64, g: f32, beat: Option<(Beat, f64)>) -> usize {
-    let mut f = video::frame(State::Sit, facing);
+    let mut f = frame(State::Sit, facing);
     (f.stage, f.x, f.local_ms, f.glance, f.beat) = (Phase::Hold, 120., ms, g, beat);
     s.scene.with_cat(|c| {
         let d = &mut c.unwrap().drawing;
         d.update(&f, SIZE[1] as f32);
-        d.preview_frame().expect("3D preview").0
+        d.preview_frame().expect("cat frame").0
     })
 }
 

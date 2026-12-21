@@ -1,42 +1,59 @@
-//! Resident desktop cat pass (2D puppet or 3D captures, in front of passing plow/Hesper and behind snow).
+//! Resident cat pass between passing visitors and the snow.
 //!
 //! Draws indexed triangles from a dynamic raw vertex SRV (`ByteAddressBuffer`) and a dynamic `u16`
 //! index buffer, optionally splitting the draw around a snowball held in the cat's paws, and copies
 //! the floor and taskbar snow rows back to CPU staging buffers on demand for hit testing and play.
 
-use effects_core::cat::art::TEXTURE_SIZE;
-use effects_core::cat::art::puppet::{CAT_MAX_INDICES, CAT_MAX_VERTICES};
 use effects_core::objects::{BALLS, CatTarget};
 use effects_core::plow::Plow;
-use effects_core::rig::puppet::DeformedVertex;
 use effects_core::star_path::Stage as PathStage;
 use effects_core::visit::Visit;
 use effects_core::{CatCoat, Rect, Window};
-use effects_render::atlas::CAT_COATS;
 use effects_render::cat::{BedFrame, Cat, Drawing, Uniforms};
+use effects_render::cat::{CAT_MAX_INDICES, CAT_MAX_VERTICES, Captures, Vertex};
 use effects_render::{COLS, DOCK, Snow};
 
-use super::plan::{
-    PILE_SLOT_BYTES, ResourceId, StageBindings, bgra_atlas_bytes, core_resource, stage_bindings,
-};
+use super::plan::{PILE_SLOT_BYTES, ResourceId, StageBindings, core_resource, stage_bindings};
 use crate::shaders::{RegisterClass, Stage};
 
-mod preview;
 #[cfg(windows)]
 mod texture;
 
-pub(crate) fn preview_available() -> bool {
-    preview::folder().is_some()
+pub(super) static CAPTURES: std::sync::LazyLock<Captures> = std::sync::LazyLock::new(|| {
+    let dir = std::env::var_os("MISTLE_CAT_CAPTURES")
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("Cat3D")))
+        .unwrap_or_default();
+    Captures::new(dir, |reason| {
+        crate::stats::event(format!("Cat unavailable: {reason}"))
+    })
+});
+
+pub(crate) fn available() -> bool {
+    CAPTURES.available()
 }
 
-pub const ATLAS_WIDTH: usize = TEXTURE_SIZE[0];
-pub const ATLAS_HEIGHT: usize = TEXTURE_SIZE[1];
-pub const ATLAS_BYTES: usize = bgra_atlas_bytes(ATLAS_WIDTH, ATLAS_HEIGHT);
-pub const ATLAS_MIP_LEVELS: u32 = 1;
-/// Hard ceiling enforced by `effects_render::bake` and `effects_render::cat::atlas`.
-pub const MAX_ATLAS_BYTES: usize = 3_850_000;
+#[cfg(test)]
+fn captures() -> Option<std::path::PathBuf> {
+    let dir = std::env::var_os("MISTLE_CAT_CAPTURES").map_or_else(
+        || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/art/cat-3d"),
+        Into::into,
+    );
+    dir.is_dir().then_some(dir)
+}
 
-pub const VERTEX_BYTES: usize = size_of::<DeformedVertex>();
+#[cfg(test)]
+fn ginger() -> Option<effects_render::cat::FrameSet> {
+    Some(
+        effects_render::cat::FrameSet::parse(
+            std::fs::read(captures()?.join("ginger.mcat")).unwrap(),
+        )
+        .unwrap(),
+    )
+}
+
+pub const VERTEX_BYTES: usize = size_of::<Vertex>();
 pub const INDEX_BYTES: usize = size_of::<u16>();
 pub const UNIFORM_BUFFER_BYTES: usize = size_of::<Uniforms>();
 pub const VERTEX_BUFFER_BYTES: usize = CAT_MAX_VERTICES * VERTEX_BYTES;
@@ -48,38 +65,6 @@ pub const BED_BUFFER_BYTES: usize = size_of::<[[u32; COLS]; BED_ROWS]>();
 /// Number of 8 KiB staging buffers kept in flight for non-blocking snow-bed readback.
 pub const BED_RING: usize = 4;
 
-pub const COATS: [CatCoat; 4] = [
-    CatCoat::Ginger,
-    CatCoat::Grey,
-    CatCoat::Black,
-    CatCoat::White,
-];
-
-#[cfg(any(windows, test))]
-pub(crate) fn compressed(coat: CatCoat) -> &'static [u8] {
-    match coat {
-        CatCoat::Ginger => include_bytes!(concat!(env!("OUT_DIR"), "/cat-ginger.deflate")),
-        CatCoat::Grey => include_bytes!(concat!(env!("OUT_DIR"), "/cat-grey.deflate")),
-        CatCoat::Black => include_bytes!(concat!(env!("OUT_DIR"), "/cat-black.deflate")),
-        CatCoat::White => include_bytes!(concat!(env!("OUT_DIR"), "/cat-white.deflate")),
-    }
-}
-
-pub const fn coat_index(coat: CatCoat) -> usize {
-    match coat {
-        CatCoat::Ginger => 0,
-        CatCoat::Grey => 1,
-        CatCoat::Black => 2,
-        CatCoat::White => 3,
-    }
-}
-
-pub const fn coat_name(coat: CatCoat) -> &'static str {
-    CAT_COATS[coat_index(coat)]
-}
-
-/// Compile-time check that cat uniform, vertex, index, bed and atlas layouts satisfy D3D11 SM 5.0
-/// rules. Dimensions derive from `effects_core` constants so pose refinements flow through untouched.
 pub const fn assert_cat_layout() {
     const {
         assert!(UNIFORM_BUFFER_BYTES == 64);
@@ -94,9 +79,6 @@ pub const fn assert_cat_layout() {
         assert!(VERTEX_BUFFER_BYTES % 4 == 0);
         assert!(BED_ROW_BYTES == PILE_SLOT_BYTES);
         assert!(BED_BUFFER_BYTES == BED_ROWS * BED_ROW_BYTES);
-        assert!(ATLAS_WIDTH > 0 && ATLAS_HEIGHT > 0);
-        assert!(ATLAS_BYTES <= MAX_ATLAS_BYTES);
-        assert!(COATS.len() == CAT_COATS.len());
     }
 }
 
@@ -105,7 +87,7 @@ pub struct Resident {
     pub cat: Cat,
     pub coat: CatCoat,
     #[cfg(windows)]
-    preview: preview::Preview,
+    pub(super) loader: effects_render::cat::Loader,
 }
 
 impl Resident {
@@ -114,17 +96,8 @@ impl Resident {
             cat,
             coat,
             #[cfg(windows)]
-            preview: preview::Preview::default(),
+            loader: effects_render::cat::Loader::default(),
         }
-    }
-
-    #[cfg(windows)]
-    /// Returns whether the currently bound atlas needs to be released.
-    pub(super) fn set_preview(&mut self, enabled: bool) -> bool {
-        let was_active = self.preview.active();
-        let dir = if enabled { preview::folder() } else { None };
-        self.preview.update(&mut self.cat, self.coat, dir);
-        self.preview.active() != was_active
     }
 
     pub fn space(&self) -> Rect {
@@ -215,23 +188,17 @@ pub fn plan_draw(
 
 /// Plans draws for a visible [`Drawing`], or returns `None` when empty or out of fixed GPU bounds.
 pub fn plan_drawing(drawing: &Drawing) -> Option<DrawPlan> {
-    if drawing.preview_frame().is_some() {
-        // Captures have two base quads (body and snow mask). The third is the near
-        // paws and is only composited over an actual grasp, as in the Metal pass.
-        let layer = drawing
-            .ball_layer()
-            .filter(|&(i, split)| i < BALLS && split == 12);
-        let quads = if layer.is_some() { 3 } else { 2 };
-        if drawing.vertices().len() < quads * 4 || drawing.indices().len() < quads * 6 {
-            return None;
-        }
-        return plan_draw(quads * 4, quads * 6, layer);
+    drawing.preview_frame()?;
+    // Captures have two base quads (body and snow mask). The third is the near
+    // paws and is only composited over an actual grasp, as in the Metal pass.
+    let layer = drawing
+        .ball_layer()
+        .filter(|&(i, split)| i < BALLS && split == 12);
+    let quads = if layer.is_some() { 3 } else { 2 };
+    if drawing.vertices().len() < quads * 4 || drawing.indices().len() < quads * 6 {
+        return None;
     }
-    plan_draw(
-        drawing.vertices().len(),
-        drawing.indices().len(),
-        drawing.ball_layer(),
-    )
+    plan_draw(quads * 4, quads * 6, layer)
 }
 
 /// Byte width of the active vertex prefix uploaded into the dynamic raw vertex buffer.
@@ -353,92 +320,15 @@ impl BedRing {
     }
 }
 
-/// Single-slot lazy cache keeping at most one coat atlas resident at a time.
-///
-/// Failed loads latch for the requested coat so a broken upload does not retry every frame,
-/// while switching coats drops any previous entry before loading the replacement.
-#[derive(Debug)]
-pub struct CoatCache<T> {
-    state: CoatState<T>,
-}
-
-#[derive(Debug)]
-enum CoatState<T> {
-    Empty,
-    Ready { coat: CatCoat, value: T },
-    Failed(CatCoat),
-}
-
-impl<T> Default for CoatCache<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<T> CoatCache<T> {
-    pub const fn new() -> Self {
-        Self {
-            state: CoatState::Empty,
-        }
-    }
-
-    pub const fn active_coat(&self) -> Option<CatCoat> {
-        match self.state {
-            CoatState::Ready { coat, .. } => Some(coat),
-            CoatState::Empty | CoatState::Failed(_) => None,
-        }
-    }
-
-    pub fn has_coat(&self, coat: CatCoat) -> bool {
-        self.active_coat() == Some(coat)
-    }
-
-    pub fn clear(&mut self) {
-        self.state = CoatState::Empty;
-    }
-
-    const fn requested_coat(&self) -> Option<CatCoat> {
-        match self.state {
-            CoatState::Ready { coat, .. } | CoatState::Failed(coat) => Some(coat),
-            CoatState::Empty => None,
-        }
-    }
-
-    pub fn get_or_init(
-        &mut self,
-        coat: CatCoat,
-        init: impl FnOnce() -> Result<T, String>,
-    ) -> Option<&T> {
-        if self.requested_coat() != Some(coat) {
-            // Drop the previous coat before creating the replacement so only one atlas stays live.
-            self.state = CoatState::Empty;
-            match init() {
-                Ok(value) => self.state = CoatState::Ready { coat, value },
-                Err(err) => {
-                    eprintln!(
-                        "platform-win: {} coat atlas disabled: {err}",
-                        coat_name(coat)
-                    );
-                    self.state = CoatState::Failed(coat);
-                }
-            }
-        }
-        match &self.state {
-            CoatState::Ready { value, .. } => Some(value),
-            CoatState::Empty | CoatState::Failed(_) => None,
-        }
-    }
-}
-
 /// Logical GPU resources bound by `cat_vs` and `cat_fs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CatResource {
     Core(ResourceId),
     /// Per-frame cat uniform block (`@group(0) @binding(18)`).
     Uniforms,
-    /// Per-frame deformed puppet vertex buffer (`@group(0) @binding(19)`).
+    /// Per-frame capture vertex buffer (`@group(0) @binding(19)`).
     Vertices,
-    /// Packed coat texture atlas (`@group(1) @binding(0)`).
+    /// Capture texture (`@group(1) @binding(0)`).
     Atlas,
     LinearSampler,
 }
@@ -505,26 +395,20 @@ mod sys {
     use windows::Win32::Graphics::Direct3D11::{
         D3D11_BOX, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
         ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11SamplerState,
-        ID3D11ShaderResourceView, ID3D11Texture2D,
+        ID3D11ShaderResourceView,
     };
     use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 
     use super::{
-        ATLAS_HEIGHT, ATLAS_MIP_LEVELS, ATLAS_WIDTH, BED_BUFFER_BYTES, BED_RING, BED_ROWS, BedPoll,
-        BedRing, BindPlan, CatResource, CoatCache, DrawPlan, INDEX_BUFFER_BYTES, Resident,
-        UNIFORM_BUFFER_BYTES, VERTEX_BUFFER_BYTES, assert_cat_layout, bed_copy_boxes, coat_name,
-        compressed, texture::CaptureTexture,
+        BED_BUFFER_BYTES, BED_RING, BED_ROWS, BedPoll, BedRing, BindPlan, CatResource, DrawPlan,
+        INDEX_BUFFER_BYTES, Resident, UNIFORM_BUFFER_BYTES, VERTEX_BUFFER_BYTES, assert_cat_layout,
+        bed_copy_boxes, texture::CaptureTexture,
     };
     use crate::scene::gpu::{
-        BindResources, GraphicsPipeline, Shared, compile_graphics, create_bgra_atlas,
-        create_dynamic_cbuffer, create_dynamic_index_buffer, create_dynamic_raw_srv_buffer,
-        create_staging_buffer, upload_cbuffer, upload_dynamic_slice,
+        BindResources, GraphicsPipeline, Shared, compile_graphics, create_dynamic_cbuffer,
+        create_dynamic_index_buffer, create_dynamic_raw_srv_buffer, create_staging_buffer,
+        upload_cbuffer, upload_dynamic_slice,
     };
-
-    struct CoatAtlas {
-        srv: ID3D11ShaderResourceView,
-        _texture: ID3D11Texture2D,
-    }
 
     pub(crate) struct Pass {
         plan: BindPlan,
@@ -533,8 +417,7 @@ mod sys {
         vertices: ID3D11Buffer,
         vertices_srv: ID3D11ShaderResourceView,
         indices: ID3D11Buffer,
-        atlas: CoatCache<CoatAtlas>,
-        preview: Option<CaptureTexture>,
+        texture: Option<CaptureTexture>,
         bed_staging: [ID3D11Buffer; BED_RING],
         bed_ring: BedRing,
         bed_scratch: Box<[[u32; COLS]; BED_ROWS]>,
@@ -598,8 +481,7 @@ mod sys {
                 vertices,
                 vertices_srv,
                 indices,
-                atlas: CoatCache::new(),
-                preview: None,
+                texture: None,
                 bed_staging,
                 bed_ring: BedRing::new(),
                 bed_scratch: Box::new([[0u32; COLS]; BED_ROWS]),
@@ -611,11 +493,6 @@ mod sys {
         }
 
         #[cfg(test)]
-        pub(crate) fn has_coat_atlas(&self, coat: CatCoat) -> bool {
-            self.atlas.has_coat(coat)
-        }
-
-        #[cfg(test)]
         pub(crate) fn has_pending_bed(&self) -> bool {
             self.bed_ring.has_pending()
         }
@@ -624,9 +501,8 @@ mod sys {
             self.bed_ring.discard_all();
         }
 
-        pub(crate) fn clear_coat_atlas(&mut self) {
-            self.atlas.clear();
-            self.preview = None;
+        pub(crate) fn clear_texture(&mut self) {
+            self.texture = None;
         }
 
         fn capture_srv(
@@ -636,9 +512,9 @@ mod sys {
             index: usize,
             pixels: &[u8],
         ) -> Result<ID3D11ShaderResourceView, String> {
-            let texture = match &mut self.preview {
+            let texture = match &mut self.texture {
                 Some(texture) => texture,
-                None => self.preview.insert(CaptureTexture::new(&shared.device)?),
+                None => self.texture.insert(CaptureTexture::new(&shared.device)?),
             };
             texture.frame(&shared.context, coat, index, pixels)
         }
@@ -655,42 +531,17 @@ mod sys {
             // after the prior frame, and D3D11 defers destruction until in-flight GPU work ends.
             let coat = resident.coat;
             let drawing = &resident.cat.drawing;
-            let atlas_srv = if let Some((index, pixels)) = drawing.preview_frame() {
-                self.atlas.clear();
-                match self.capture_srv(shared, coat, index, pixels) {
-                    Ok(srv) => srv,
-                    Err(err) => {
-                        eprintln!("platform-win: 3D cat disabled: {err}");
-                        resident.preview.fail(&mut resident.cat);
-                        return false;
-                    }
-                }
-            } else {
-                // A damaged stream can fail on first use, after the header parsed.
-                // The shared player has already sampled its 2D fallback for this pose.
-                resident.preview.fail(&mut resident.cat);
-                self.preview = None;
-                let Some(atlas) = self.atlas.get_or_init(coat, || {
-                    let (texture, srv) = create_bgra_atlas(
-                        &shared.device,
-                        &shared.context,
-                        ATLAS_WIDTH,
-                        ATLAS_HEIGHT,
-                        compressed(coat),
-                        ATLAS_MIP_LEVELS,
-                        coat_name(coat),
-                    )?;
-                    Ok(CoatAtlas {
-                        srv,
-                        _texture: texture,
-                    })
-                }) else {
-                    return false;
-                };
-                atlas.srv.clone()
+            let Some((index, pixels)) = drawing.preview_frame() else {
+                return false;
             };
-
-            let drawing = &resident.cat.drawing;
+            let atlas_srv = match self.capture_srv(shared, coat, index, pixels) {
+                Ok(srv) => srv,
+                Err(err) => {
+                    super::CAPTURES.fail(&err);
+                    resident.cat.set_frames(None);
+                    return false;
+                }
+            };
             if !upload_cbuffer(&shared.context, &self.uniforms, &drawing.uniforms, "Cat") {
                 return false;
             }
@@ -853,10 +704,10 @@ mod sys {
         });
 
         #[test]
-        fn warp_real_captures_render_the_right_coat_and_snow_mask_before_returning_to_2d() {
+        fn warp_real_captures_render_the_right_coat_and_snow_mask() {
             use effects_core::cat::{Frame, Stage};
             use effects_render::cat::FrameSet;
-            let Some(dir) = super::super::preview::captures() else {
+            let Some(dir) = super::super::captures() else {
                 return;
             };
             let (device, context, _debug) = create_warp_device();
@@ -888,7 +739,6 @@ mod sys {
                     },
                 );
                 let pixels = render(&mut scene);
-                assert!(!scene.has_cat_coat_atlas(coat));
                 if let Some(before) = previous {
                     assert_ne!(pixels, before, "stale capture from the previous coat");
                 } else {
@@ -913,13 +763,6 @@ mod sys {
                 assert_eq!(render(&mut scene), snowy);
                 previous = Some(pixels);
             }
-            scene.with_cat(|resident| {
-                let cat = resident.unwrap();
-                cat.set_frames(None);
-                cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
-            });
-            render(&mut scene);
-            assert!(scene.has_cat_coat_atlas(CatCoat::Black));
         }
 
         #[test]
@@ -934,6 +777,9 @@ mod sys {
             let visit = Visit::default();
             let plow = Plow::default();
 
+            let Some(frames) = super::super::ginger() else {
+                return;
+            };
             // Absent cat and unstepped cat (zero vertices) submit no GPU work and stay lazy.
             assert!(!scene.has_cat());
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
@@ -950,19 +796,17 @@ mod sys {
             let blank = readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
             assert!(blank.iter().all(|&b| b == 0));
 
-            // Stepping into Sit draws Ginger premultiplied and loads only the Ginger atlas.
             scene.update_cat(
                 CatCoat::Ginger,
                 || unreachable!(),
                 |cat| {
+                    cat.set_frames(Some(frames));
                     let frame = cat.step(&snow, IDLE, &visit, &plow);
                     assert_eq!(frame.state, State::Sit);
                 },
             );
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
             assert!(scene.has_cat_gpu());
-            assert!(scene.has_cat_coat_atlas(CatCoat::Ginger));
-            assert!(!scene.has_cat_coat_atlas(CatCoat::Grey));
             let ginger =
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
             assert_ne!(ginger, blank, "cat pass did not change the image");
@@ -970,19 +814,8 @@ mod sys {
             assert!(translucent > 100, "expected antialiased cat edges");
             assert_eq!(over, 0, "found {over} non-premultiplied cat pixels");
 
-            // Switching to Grey uploads Grey lazily, releases Ginger, and changes the rendered coat.
-            scene.update_cat(CatCoat::Grey, || unreachable!(), |_| {});
-            assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
-            assert!(scene.has_cat_coat_atlas(CatCoat::Grey));
-            assert!(!scene.has_cat_coat_atlas(CatCoat::Ginger));
-            let grey = readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
-            assert_ne!(grey, ginger);
-            assert_eq!(effects_render::premultiplied_check(&grey).1, 0);
-
-            // Removing the cat releases the coat atlas, clears state, and restores a blank frame.
             scene.remove_cat();
             assert!(!scene.has_cat());
-            assert!(!scene.has_cat_coat_atlas(CatCoat::Grey));
             assert!(scene.cat_space().is_none());
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
             let cleared =
@@ -995,10 +828,10 @@ mod sys {
                 CatCoat::Ginger,
                 || Cat::new(17, &snow, CatTiming::default()),
                 |cat| {
+                    cat.set_frames(super::super::ginger());
                     cat.step(&snow, IDLE, &visit, &plow);
                 },
             );
-            assert!(!scene.has_cat_coat_atlas(CatCoat::Ginger));
             let mut desk = Desk::new(f64::from(WIDTH), f64::from(HEIGHT), &[]);
             let space = scene.cat_space().expect("cat space");
             snow.set_pointer(0.1, [space.x + space.width * 0.5, space.y + 30.0]);
@@ -1027,8 +860,6 @@ mod sys {
                 dst_slot: 0,
             }];
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &snowy_params, &seed_copy));
-            assert!(scene.has_cat_coat_atlas(CatCoat::Ginger));
-            assert!(!scene.has_cat_coat_atlas(CatCoat::Grey));
             assert!(scene.copying_cat_bed());
             let snowy = readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
             assert_eq!(effects_render::premultiplied_check(&snowy).1, 0);
@@ -1081,12 +912,12 @@ mod tests {
     fn cat_layout_and_hlsl_cbuffer_packing_match_wgsl() {
         assert_cat_layout();
 
-        // DeformedVertex must match `cat_vertices.Load*(v*24+...)` in `cat_vs.hlsl`.
+        // Vertex must match `cat_vertices.Load*(v*24+...)` in `cat_vs.hlsl`.
         assert_eq!(VERTEX_BYTES, 24);
-        assert_eq!(offset_of!(DeformedVertex, world), 0);
-        assert_eq!(offset_of!(DeformedVertex, atlas), 8);
-        assert_eq!(offset_of!(DeformedVertex, opacity), 16);
-        assert_eq!(offset_of!(DeformedVertex, feather), 20);
+        assert_eq!(offset_of!(Vertex, world), 0);
+        assert_eq!(offset_of!(Vertex, atlas), 8);
+        assert_eq!(offset_of!(Vertex, opacity), 16);
+        assert_eq!(offset_of!(Vertex, feather), 20);
         assert_eq!(INDEX_BYTES, 2);
         assert_eq!(
             raw_buffer_elements(VERTEX_BUFFER_BYTES),
@@ -1119,36 +950,18 @@ mod tests {
         assert_eq!(&def_f32[8..12], &[0.0; 4]); // paws @ 32..48 (reg 2)
         assert_eq!(&def_f32[12..16], &[0.0; 4]); // weights @ 48..64 (reg 3)
 
-        let dock = Rect::new(32.0, 96.0, 192.0, 48.0);
-        let snow = base_snow(Some(dock));
-        let mut cat = Cat::new(17, &snow, CatTiming::default());
-        cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
-        let posed_f32: [f32; 16] =
-            unsafe { std::ptr::read((&raw const cat.drawing.uniforms).cast::<[f32; 16]>()) };
-        let posed_u32: [u32; 16] = posed_f32.map(f32::to_bits);
-        assert_eq!(&posed_f32[0..2], &cat.drawing.uniforms.anchor);
-        assert_eq!(posed_u32[2], DOCK as u32);
-        assert_eq!(posed_u32[3], DOCK as u32);
-        assert_eq!(posed_f32[4], 1.0);
-        let weight_sum: f32 = posed_f32[12..16].iter().sum();
-        assert!((weight_sum - 1.0).abs() < 1e-4, "weight sum {weight_sum}");
-
-        // Every embedded coat atlas decompresses to exact packed BGRA dimensions and is distinct.
-        let mut decoded = Vec::with_capacity(COATS.len());
-        for (i, coat) in COATS.into_iter().enumerate() {
-            assert_eq!(coat_index(coat), i);
-            assert_eq!(coat_name(coat), CAT_COATS[i]);
-            let pixels = effects_render::atlas::decompress(compressed(coat), ATLAS_BYTES);
-            assert_eq!(pixels.len(), ATLAS_BYTES);
-            assert!(pixels.len() <= MAX_ATLAS_BYTES);
-            assert!(pixels.iter().any(|&b| b != 0), "{coat:?} atlas is empty");
-            for (prev_coat, prev_pixels) in &decoded {
-                assert!(
-                    pixels != *prev_pixels,
-                    "{coat:?} atlas duplicates {prev_coat:?}"
-                );
-            }
-            decoded.push((coat, pixels));
+        if let Some(frames) = ginger() {
+            let snow = base_snow(Some(Rect::new(32.0, 96.0, 192.0, 48.0)));
+            let mut cat = Cat::new(17, &snow, CatTiming::desktop());
+            cat.set_frames(Some(frames));
+            cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+            let posed: [f32; 16] =
+                unsafe { std::ptr::read((&raw const cat.drawing.uniforms).cast()) };
+            assert_eq!(&posed[..2], &cat.drawing.uniforms.anchor);
+            assert_eq!(posed[2].to_bits(), DOCK as u32);
+            assert_eq!(posed[3].to_bits(), DOCK as u32);
+            assert_eq!(posed[4], 1.);
+            assert!((posed[12..].iter().sum::<f32>() - 1.).abs() < 1e-4);
         }
 
         // Verify Naga's translated SM 5.0 HLSL matches our register and byte-stride expectations.
@@ -1222,58 +1035,22 @@ mod tests {
         assert_eq!(index_upload_bytes(max_plan.index_count), INDEX_BUFFER_BYTES);
 
         // Held snowball splits indices into [0..split] + ball + [split..total] and feeds skip_ball.
-        let split = plan_draw(240, 600, Some((2, 360))).expect("split plan");
+        let split = plan_draw(12, 18, Some((2, 12))).unwrap();
+        assert_eq!(split.before.unwrap().index_count, 12);
         assert_eq!(
-            split.before,
-            Some(IndexedSlice {
-                index_count: 360,
-                start_index: 0,
-            })
-        );
-        assert_eq!(split.held_ball, Some(2));
-        assert_eq!(split.grasp(), Some(2));
-        assert_eq!(
-            split.after,
-            Some(IndexedSlice {
-                index_count: 240,
-                start_index: 360,
-            })
+            split.after.unwrap(),
+            IndexedSlice {
+                index_count: 6,
+                start_index: 12
+            }
         );
         assert_eq!(ball_ranges(5, split.grasp()), [0..2, 3..5]);
-
-        // Edge splits: all indices after the ball (split == 0) or all before (split == total).
-        let at_start = plan_draw(100, 300, Some((0, 0))).expect("split at 0");
-        assert_eq!(at_start.before, None);
-        assert_eq!(at_start.held_ball, Some(0));
-        assert_eq!(
-            at_start.after,
-            Some(IndexedSlice {
-                index_count: 300,
-                start_index: 0,
-            })
-        );
-
-        let at_end = plan_draw(100, 300, Some((3, 300))).expect("split at end");
-        assert_eq!(
-            at_end.before,
-            Some(IndexedSlice {
-                index_count: 300,
-                start_index: 0,
-            })
-        );
-        assert_eq!(at_end.held_ball, Some(3));
-        assert_eq!(at_end.after, None);
-
-        // Invalid ball index or split offset safely falls back to an unsplit cat draw.
-        let bad_ball = plan_draw(100, 300, Some((BALLS, 120))).expect("bad ball fallback");
-        assert_eq!(bad_ball.held_ball, None);
-        assert_eq!(bad_ball.before.unwrap().index_count, 300);
-        assert_eq!(bad_ball.after, None);
-
-        let bad_split = plan_draw(100, 300, Some((1, 301))).expect("bad split fallback");
-        assert_eq!(bad_split.held_ball, None);
-        assert_eq!(bad_split.before.unwrap().index_count, 300);
-        assert_eq!(bad_split.after, None);
+        for bad in [(BALLS, 12), (1, 19)] {
+            let plan = plan_draw(12, 18, Some(bad)).unwrap();
+            assert_eq!(plan.grasp(), None);
+            assert_eq!(plan.before.unwrap().index_count, 18);
+            assert_eq!(plan.after, None);
+        }
 
         // Real Resident lifecycle: unstepped cat is skipped; stepped cat produces valid mesh;
         // pointer-near guard gates hit_target; Hesper greeting hides the cat.
@@ -1289,6 +1066,12 @@ mod tests {
                 .is_none()
         );
 
+        resident.cat.step(&snow, IDLE, &visit, &plow);
+        assert!(resident.cat.visible().is_none());
+        let Some(frames) = ginger() else {
+            return;
+        };
+        resident.cat.set_frames(Some(frames));
         let frame = resident.cat.step(&snow, IDLE, &visit, &plow);
         assert_eq!(frame.state, State::Sit);
         let drawing = resident.cat.visible().expect("visible sitting cat");
@@ -1405,155 +1188,6 @@ mod tests {
     }
 
     #[test]
-    fn cat_coat_cache_keeps_one_coat_drops_before_replace_and_latches_errors() {
-        use std::cell::{Cell, RefCell};
-        use std::rc::Rc;
-
-        struct FakeAtlas {
-            coat: CatCoat,
-            live: Rc<Cell<usize>>,
-            dropped: Rc<RefCell<Vec<CatCoat>>>,
-        }
-
-        impl Drop for FakeAtlas {
-            fn drop(&mut self) {
-                self.live.set(self.live.get() - 1);
-                self.dropped.borrow_mut().push(self.coat);
-            }
-        }
-
-        let live = Rc::new(Cell::new(0usize));
-        let peak = Rc::new(Cell::new(0usize));
-        let dropped = Rc::new(RefCell::new(Vec::<CatCoat>::new()));
-        let mut cache = CoatCache::<FakeAtlas>::default();
-
-        let make = |coat: CatCoat| {
-            // Previous coat must already be dropped before allocating the new one.
-            assert_eq!(
-                live.get(),
-                0,
-                "expected previous coat dropped before {coat:?}"
-            );
-            let next = live.get() + 1;
-            live.set(next);
-            peak.set(peak.get().max(next));
-            Ok(FakeAtlas {
-                coat,
-                live: Rc::clone(&live),
-                dropped: Rc::clone(&dropped),
-            })
-        };
-
-        assert_eq!(cache.active_coat(), None);
-        for coat in COATS {
-            assert!(!cache.has_coat(coat));
-        }
-
-        // First load is lazy and subsequent draws with the same coat reuse it.
-        let mut loads = 0;
-        let first = cache
-            .get_or_init(CatCoat::Ginger, || {
-                loads += 1;
-                make(CatCoat::Ginger)
-            })
-            .expect("ginger atlas");
-        assert_eq!(first.coat, CatCoat::Ginger);
-        assert_eq!(loads, 1);
-        assert_eq!(live.get(), 1);
-        assert_eq!(cache.active_coat(), Some(CatCoat::Ginger));
-        assert!(cache.has_coat(CatCoat::Ginger));
-        assert!(!cache.has_coat(CatCoat::Grey));
-
-        let reused = cache
-            .get_or_init(CatCoat::Ginger, || unreachable!("must reuse cached coat"))
-            .expect("reused ginger atlas");
-        assert_eq!(reused.coat, CatCoat::Ginger);
-        assert_eq!(live.get(), 1);
-
-        // Switching across every coat keeps at most one atlas live and drops the previous coat.
-        for coat in [
-            CatCoat::Grey,
-            CatCoat::Black,
-            CatCoat::White,
-            CatCoat::Ginger,
-        ] {
-            let loaded = cache
-                .get_or_init(coat, || {
-                    loads += 1;
-                    make(coat)
-                })
-                .expect("switched coat");
-            assert_eq!(loaded.coat, coat);
-            assert_eq!(live.get(), 1);
-            assert_eq!(cache.active_coat(), Some(coat));
-            for other in COATS {
-                assert_eq!(cache.has_coat(other), other == coat);
-            }
-        }
-        assert_eq!(loads, 5);
-        assert_eq!(peak.get(), 1);
-        assert_eq!(
-            *dropped.borrow(),
-            vec![
-                CatCoat::Ginger,
-                CatCoat::Grey,
-                CatCoat::Black,
-                CatCoat::White,
-            ]
-        );
-
-        // A failed switch drops the old coat and latches the error for the requested coat only.
-        let mut fail_attempts = 0;
-        assert!(
-            cache
-                .get_or_init(CatCoat::Grey, || {
-                    fail_attempts += 1;
-                    Err("simulated upload failure".to_owned())
-                })
-                .is_none()
-        );
-        assert_eq!(fail_attempts, 1);
-        assert_eq!(live.get(), 0);
-        assert_eq!(cache.active_coat(), None);
-        assert!(!cache.has_coat(CatCoat::Ginger));
-        assert!(!cache.has_coat(CatCoat::Grey));
-
-        assert!(
-            cache
-                .get_or_init(CatCoat::Grey, || unreachable!(
-                    "failed coat must stay latched"
-                ))
-                .is_none()
-        );
-
-        // Switching away from a failed coat attempts a fresh load.
-        let recovered = cache
-            .get_or_init(CatCoat::Black, || make(CatCoat::Black))
-            .expect("black after grey failure");
-        assert_eq!(recovered.coat, CatCoat::Black);
-        assert_eq!(live.get(), 1);
-
-        // Clearing releases the active coat (and also clears latched failures).
-        cache.clear();
-        assert_eq!(live.get(), 0);
-        assert_eq!(cache.active_coat(), None);
-        assert!(!cache.has_coat(CatCoat::Black));
-
-        assert!(
-            cache
-                .get_or_init(CatCoat::White, || Err("transient failure".to_owned()))
-                .is_none()
-        );
-        cache.clear();
-        let retried = cache
-            .get_or_init(CatCoat::White, || make(CatCoat::White))
-            .expect("white after clear");
-        assert_eq!(retried.coat, CatCoat::White);
-        assert_eq!(live.get(), 1);
-        assert_eq!(peak.get(), 1);
-    }
-
-    #[test]
     fn cat_bind_plan_satisfies_every_entry_point_binding() {
         let plan = BindPlan::build().expect("cat bind plan");
         for (name, stage) in [("cat_vs", &plan.cat_vs), ("cat_fs", &plan.cat_fs)] {
@@ -1625,5 +1259,119 @@ mod tests {
         assert!(!CatResource::Atlas.supports(RegisterClass::Cbv));
         assert!(CatResource::LinearSampler.supports(RegisterClass::Sampler));
         assert!(!CatResource::LinearSampler.supports(RegisterClass::Srv));
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    use crate::scene::{cat::plan_drawing, plan::ball_ranges};
+    use effects_core::{
+        DENSITIES, ObjectLayer,
+        cat::{CatTiming, State},
+        objects::Desk,
+        plow::Plow,
+        visit::Visit,
+    };
+    use effects_render::cat::FrameSet;
+    use effects_render::{Snow, cat::Play};
+
+    #[test]
+    fn real_coats_have_distinct_pixels_and_support_the_same_draw_plan() {
+        let Some(dir) = captures() else { return };
+        let snow = Snow::new(256., 144., DENSITIES[0].1, 30.);
+        let mut cat = Cat::new(17, &snow, CatTiming::desktop());
+        let mut bodies = Vec::new();
+        assert_eq!(FrameSet::SIZE, [224, 432]);
+        for name in ["ginger", "grey", "black", "white"] {
+            cat.set_frames(FrameSet::parse(
+                std::fs::read(dir.join(format!("{name}.mcat"))).unwrap(),
+            ));
+            cat.step(&snow, None, &Visit::default(), &Plow::default());
+            let drawing = cat.visible().unwrap();
+            let (_, pixels) = drawing.preview_frame().unwrap();
+            assert_eq!(pixels.len(), 224 * 144 * 4 * 2);
+            let (body, mask) = pixels.split_at(pixels.len() / 2);
+            let (edges, over) = effects_render::premultiplied_check(body);
+            assert!(edges > 0 && over == 0);
+            assert!(!bodies.iter().any(|prev| prev == body));
+            bodies.push(body.to_vec());
+            assert!(mask.chunks_exact(4).any(|p| p[3] > 0));
+            assert!(drawing.vertices()[4..8].iter().all(|v| v.feather == 1.));
+            let plan = plan_drawing(drawing).unwrap();
+            assert_eq!(
+                (plan.vertex_count, plan.index_count, plan.grasp()),
+                (8, 12, None)
+            );
+        }
+        cat.set_frames(None);
+        assert!(cat.visible().is_none());
+    }
+
+    #[test]
+    fn real_catch_uses_desktop_timing_and_sandwiches_one_ball_between_the_quads() {
+        let Some(frames) = ginger() else { return };
+        let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
+        let timing = CatTiming {
+            pounce_percent: 100,
+            ..CatTiming::default()
+        };
+        let mut cat = Cat::new(17, &snow, timing);
+        cat.set_frames(Some(frames));
+        let mut desk = Desk::new(576., 324., &[]);
+        let mut held = 0;
+        for tick in 0..360 {
+            if tick == 1 {
+                let x = f64::from(cat.drawing.uniforms.anchor[0]) + 66.;
+                desk.add(x);
+                assert!(desk.grab([x, 316.], 0.));
+                desk.drag([x + 10.5, 308.1], 0.1);
+                desk.drag([x, 306.], 0.17);
+                desk.release(0.17);
+            }
+            snow.step_objects_with_cat(
+                &mut desk,
+                ObjectLayer::Moving,
+                &[],
+                f64::from(tick) / 30.,
+                Some(0),
+                Some(Play {
+                    cat: &mut cat,
+                    idle: None,
+                    visit: &Visit::default(),
+                    plow: &Plow::default(),
+                }),
+            );
+            let drawing = cat.visible().unwrap();
+            let plan = plan_drawing(drawing).unwrap();
+            assert_eq!(plan.grasp(), desk.grasp_index());
+            if plan.grasp().is_some() {
+                held += 1;
+                assert_eq!(cat.state(), State::Hug);
+                assert_eq!(drawing.preview_frame().unwrap().1.len(), 224 * 432 * 4);
+                assert_eq!(plan.before.unwrap().index_count, 12);
+                let paws = plan.after.unwrap();
+                assert_eq!((paws.start_index, paws.index_count), (12, 6));
+                assert_eq!(snow.params().ball_count, 1);
+                assert!(
+                    ball_ranges(1, plan.grasp())
+                        .into_iter()
+                        .all(|range| range.is_empty())
+                );
+            } else if held > 0 {
+                assert_eq!(plan.index_count, 12);
+                break;
+            }
+        }
+        let release_ms = CatTiming::desktop()
+            .clip(State::Hug)
+            .markers
+            .last()
+            .unwrap()
+            .0[0];
+        assert!(
+            (held as f64 * 1000. / 30. - release_ms as f64).abs() < 34.,
+            "held for {held} ticks"
+        );
     }
 }

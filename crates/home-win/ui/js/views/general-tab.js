@@ -22,7 +22,7 @@ import {
 } from "../dom.js";
 import { openRemovalWizardModal } from "./removal-modal.js";
 
-const PRIVACY_ITEMS = [
+const privacyItems = (cat) => [
   {
     icon: "layout",
     title: "Window & taskbar layout",
@@ -58,7 +58,7 @@ const PRIVACY_ITEMS = [
   {
     icon: "idle",
     title: "Idle time",
-    detail: "Used to time Hesper’s visits and keep the cat calm while you work.",
+    detail: `Used to time Hesper’s visits and keep ${cat} calm while you work.`,
   },
 ];
 
@@ -233,7 +233,7 @@ export function renderGeneralTab({
   );
 
   // 4. Privacy / What Mistle Uses
-  const privacyRows = PRIVACY_ITEMS.map((item) =>
+  const privacyRows = privacyItems(state.cat_name ?? "the cat").map((item) =>
     h(
       "div",
       { className: "privacy-item" },
@@ -330,7 +330,7 @@ export function renderGeneralTab({
                       { className: "confirm-list" },
                       h("li", { text: "Your tree, snowballs, snowmen, and memories" }),
                       h("li", {
-                        text: "The desktop cat, tree gifts, and wallpaper time-of-day setting",
+                        text: `${state.cat_name ?? "The desktop cat"}, tree gifts, and wallpaper time-of-day setting`,
                       }),
                       h("li", { text: "Displays, wallpaper and scene, and the motion switch" }),
                       h("li", {

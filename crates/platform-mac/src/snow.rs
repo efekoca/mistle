@@ -25,7 +25,7 @@ use crate::stats::COUNTERS;
 
 mod aurora;
 mod cat;
-pub(crate) use cat::cat_preview_available;
+pub(crate) use cat::cat_available;
 #[cfg(test)]
 mod crystals;
 mod granular;
@@ -62,7 +62,6 @@ pub(crate) struct Scene {
     #[cfg(test)]
     cat_quad: RefCell<Option<cat::Quad>>,
     cat_pipeline: OnceCell<Render>,
-    cat_quad_pipeline: OnceCell<Render>,
     visitor: Cell<Option<visitor::Frame>>,
     visitor_opacity: Cell<f32>,
     visitor_gpu: OnceCell<visitor::Resources>,
@@ -128,7 +127,6 @@ impl Scene {
             #[cfg(test)]
             cat_quad: RefCell::default(),
             cat_pipeline: OnceCell::new(),
-            cat_quad_pipeline: OnceCell::new(),
             visitor: Cell::default(),
             visitor_opacity: Cell::new(1.),
             visitor_gpu: OnceCell::new(),

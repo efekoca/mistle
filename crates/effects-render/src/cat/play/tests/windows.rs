@@ -12,7 +12,7 @@ const IDLE: Option<IdleSample> = Some(IdleSample {
 });
 
 fn game(bytes: &[u8], dock: Option<Rect>) -> Game {
-    let mut g = Game::new(
+    let mut g = Game::empty(
         30,
         CatTiming {
             stroll_percent: 100,
@@ -54,38 +54,19 @@ fn seated(g: &mut Game, windows: &[Window]) {
 #[test]
 fn only_an_opted_in_capture_can_be_left_on_a_window() {
     let Some(bytes) = captures() else { return };
-    for (opt_in, captured, dock) in [
-        (false, true, None),
-        (true, false, Some(DOCK_RECT)),
-        (true, true, Some(DOCK_RECT)),
-    ] {
-        let mut g = Game::new(30, CatTiming::default());
+    for (opt_in, dock) in [(false, None), (true, Some(DOCK_RECT))] {
+        let mut g = Game::empty(30, CatTiming::default());
         g.snow.set_dock(dock);
         if opt_in {
             g.cat.enable_window_perches();
         }
-        if captured {
-            g.cat.set_frames(FrameSet::parse(bytes.clone()));
-        }
+        g.cat.set_frames(FrameSet::parse(bytes.clone()));
         g.step();
         // The whole drag can arrive between frames, even from the Dock.
         release(&mut g, [224., 148.], &[EDGE]);
         seated(&mut g, &[EDGE]);
-        let y = if opt_in && captured {
-            152.
-        } else if dock.is_some() {
-            260.
-        } else {
-            324.
-        };
+        let y = if opt_in { 152. } else { 324. };
         assert_eq!(g.cat.drawing.uniforms.anchor, [224., y]);
-        if opt_in && captured {
-            g.cat.set_frames(None);
-            assert_eq!(tick(&mut g, &[EDGE], None), State::Land);
-            assert_eq!(g.cat.drawing.uniforms.anchor[1], 152.);
-            seated(&mut g, &[EDGE]);
-            assert_eq!(g.cat.drawing.uniforms.anchor[1], 260.);
-        }
     }
 }
 
@@ -149,8 +130,8 @@ fn walking_and_turning_stay_inside_the_uncovered_part_as_the_window_moves() {
             (next - x - shift as f32).abs() < 1.5,
             "{state:?} {x} -> {next}"
         );
-        assert!(f64::from(next) >= windows[1].frame.x + art::REACH);
-        assert!(f64::from(next) <= windows[0].frame.x - art::REACH);
+        assert!(f64::from(next) >= windows[1].frame.x + REACH);
+        assert!(f64::from(next) <= windows[0].frame.x - REACH);
         assert_eq!(g.cat.drawing.uniforms.slot, 2);
         if i > 10 {
             assert_eq!(y, 152.);
@@ -250,9 +231,9 @@ fn a_perch_needs_headroom_and_a_full_visible_footprint_even_in_front_mode() {
         frame: Rect::new(-100., 140., 260., 100.),
         ..EDGE
     };
-    assert!(accepts(&[clipped], None, art::REACH));
-    assert!(!accepts(&[clipped], None, art::REACH - 1.));
-    assert!(!accepts(&[clipped], None, 160. - art::REACH + 1.));
+    assert!(accepts(&[clipped], None, REACH));
+    assert!(!accepts(&[clipped], None, REACH - 1.));
+    assert!(!accepts(&[clipped], None, 160. - REACH + 1.));
     let high = Window {
         frame: Rect::new(0., 51., 300., 100.),
         ..EDGE
@@ -318,7 +299,7 @@ fn a_falling_cat_can_be_caught_mid_reach_at_each_display_rate() {
     let Some(bytes) = captures() else { return };
     for hz in [15, 30, 60] {
         for reduced in [false, true] {
-            let mut g = Game::new(hz, CatTiming::desktop());
+            let mut g = Game::empty(hz, CatTiming::desktop());
             g.cat.enable_window_perches();
             g.cat
                 .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));

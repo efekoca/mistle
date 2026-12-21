@@ -476,6 +476,29 @@ mod tests {
     }
 
     #[test]
+    fn cat_name_commands_use_agent_validation() {
+        for (input, expected) in [
+            (" Patik 🐈‍⬛ ", "Patik 🐈‍⬛"),
+            ("", effects_core::cat::DEFAULT_CAT_NAME),
+        ] {
+            let request = serde_json::json!({"type":"send_command","command":{"type":"set_cat_name","name":input}});
+            let UiToHost::SendCommand { command } = parse_ui_message(&request.to_string()).unwrap()
+            else {
+                panic!("expected cat command");
+            };
+            let line = format_command_line(&command).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&line).unwrap()["name"],
+                expected
+            );
+        }
+        for name in ["cat\n", &"🐾".repeat(25)] {
+            let request = serde_json::json!({"type":"send_command","command":{"type":"set_cat_name","name":name}});
+            assert!(parse_ui_message(&request.to_string()).is_err());
+        }
+    }
+
+    #[test]
     fn detects_version_mismatch_even_when_payload_differs_from_v3() {
         let future = br#"{"type":"state","version":4,"completely_new_schema":true}"#;
         assert_eq!(
@@ -861,60 +884,15 @@ mod tests {
             }
         }
         assert!(
-            emitted_commands.contains("set_cat_preview"),
-            "expected UI to emit set_cat_preview"
+            emitted_commands.contains("set_cat_enabled")
+                && emitted_commands.contains("set_cat_coat")
+                && emitted_commands.contains("set_cat_name")
         );
         assert!(
             emitted_commands.len() >= 30,
             "expected views to emit core agent commands, found only {}",
             emitted_commands.len()
         );
-    }
-
-    #[test]
-    fn cat_preview_command_and_state_round_trip_with_legacy_omission() {
-        for enabled in [true, false] {
-            let ui_json = format!(
-                r#"{{"type":"send_command","command":{{"type":"set_cat_preview","enabled":{enabled}}}}}"#
-            );
-            let ui = parse_ui_message(&ui_json).expect("parse SetCatPreview UI message");
-            assert_eq!(
-                ui,
-                UiToHost::SendCommand {
-                    command: Command::SetCatPreview { enabled },
-                }
-            );
-            let wire = format_command_line(&Command::SetCatPreview { enabled }).unwrap();
-            assert_eq!(
-                wire,
-                format!("{{\"type\":\"set_cat_preview\",\"enabled\":{enabled}}}\n").into_bytes()
-            );
-        }
-
-        let base = r#"{"type":"state","version":3,"densities":["Light"],"winds":["Breeze"],"frame_rates":[30],"density":"Light","wind":"Breeze","fps":30,"paused":false,"status":"Snowing","dock_support":"exact","keep_windows_clean":false,"cat_enabled":true,"cat_coat":"ginger","screens":[],"previewing":false,"wallpaper":false,"wallpaper_available":false,"launch_at_login":false,"launch_at_login_available":false,"power_saving":false"#;
-
-        for (suffix, expected) in [
-            ("}", None),
-            (r#","cat_preview":null}"#, None),
-            (r#","cat_preview":true}"#, Some(true)),
-            (r#","cat_preview":false}"#, Some(false)),
-        ] {
-            let line = format!("{base}{suffix}");
-            let msg = parse_agent_line(line.as_bytes()).expect(&line);
-            let Message::State(state) = &msg else {
-                panic!("expected state");
-            };
-            assert_eq!(state.cat_preview, expected, "{line}");
-            let encoded = serialize_host_message(&HostToUi::AgentMessage {
-                message: Box::new(msg),
-            })
-            .unwrap();
-            let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-            match expected {
-                None => assert!(value["message"].get("cat_preview").is_none(), "{line}"),
-                Some(flag) => assert_eq!(value["message"]["cat_preview"], flag, "{line}"),
-            }
-        }
     }
 
     #[test]

@@ -41,7 +41,7 @@ impl Perch {
                 right = right.min(r.x);
             }
         }
-        (left + art::REACH <= x && x <= right - art::REACH).then_some(Self {
+        (left + REACH <= x && x <= right - REACH).then_some(Self {
             id,
             frame,
             span: [left, right],

@@ -84,16 +84,6 @@ fn main() {
     assert_premultiplied("gifts", &gifts);
     write_atlas("gifts", &gifts);
 
-    println!("cargo::rerun-if-changed=../../assets/art/cat-parts.json");
-    for coat in effects_render::atlas::CAT_COATS {
-        println!("cargo::rerun-if-changed=../../assets/art/Cat-{coat}.png");
-    }
-    for (coat, packed) in bake::cats_in(&art, TargetColorSpace::Srgb).expect("bake cat atlases") {
-        let name = format!("cat-{coat}");
-        assert_premultiplied(&name, &packed);
-        write_atlas(&name, &packed);
-    }
-
     println!("cargo::rerun-if-changed=../../assets/art/baked/star-fir.deflate");
     let star_fir_deflated =
         fs::read(art.join("baked").join("star-fir.deflate")).expect("read baked/star-fir.deflate");

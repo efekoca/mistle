@@ -1,4 +1,5 @@
 use super::*;
+use objc2_metal::MTLIndexType;
 
 /// Mirrors WGSL `struct Cat` in `shaders/visitor.wgsl` for test-only quad proof rendering.
 #[repr(C)]
@@ -58,25 +59,25 @@ impl Scene {
         let atlas_w = width as f32 / 3.0;
         let atlas_h = height as f32 / 3.0;
         let verts = [
-            DeformedVertex {
+            Vertex {
                 world: [left, top],
                 atlas: [0.0, 0.0],
                 opacity: 1.0,
                 feather: 0.0,
             },
-            DeformedVertex {
+            Vertex {
                 world: [right, top],
                 atlas: [atlas_w, 0.0],
                 opacity: 1.0,
                 feather: 0.0,
             },
-            DeformedVertex {
+            Vertex {
                 world: [left, bottom],
                 atlas: [0.0, atlas_h],
                 opacity: 1.0,
                 feather: 0.0,
             },
-            DeformedVertex {
+            Vertex {
                 world: [right, bottom],
                 atlas: [atlas_w, atlas_h],
                 opacity: 1.0,
@@ -109,7 +110,7 @@ impl Scene {
             let texture = allocate_atlas(&self.library, &desc);
             let vertices = device
                 .newBufferWithLength_options(
-                    CAT_MAX_VERTICES * size_of::<DeformedVertex>(),
+                    CAT_MAX_VERTICES * size_of::<Vertex>(),
                     MTLResourceOptions::StorageModeShared,
                 )
                 .expect("cat quad vertices");
@@ -141,7 +142,7 @@ impl Scene {
         unsafe {
             std::ptr::copy_nonoverlapping(
                 verts.as_ptr(),
-                quad.vertices.contents().cast::<DeformedVertex>().as_ptr(),
+                quad.vertices.contents().cast::<Vertex>().as_ptr(),
                 verts.len(),
             );
             quad.texture

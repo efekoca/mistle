@@ -1,9 +1,9 @@
 //! One cat on a monotonic active clock. Positions and spans are in screen points.
 
-pub mod art;
 mod beats;
 mod behavior;
 mod interaction;
+mod name;
 #[cfg(test)]
 mod tests;
 mod timing;
@@ -11,6 +11,7 @@ mod timing;
 use State::*;
 use beats::Beats;
 use behavior::Mood;
+pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
 pub use timing::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,7 +439,7 @@ impl CatSchedule {
                 (self.state == Crouch
                     && self.stage == Stage::Hold
                     && !self.reduced
-                    && self.clock.elapsed < art::TAIL_TIP as f64)
+                    && self.clock.elapsed < TAIL_TIP as f64)
                     .then_some((Beat::TailTip, self.clock.elapsed))
             }),
             next_change_ms: (!self.paused && next != Ms::MAX).then(|| now_ms + (next - self.now)),
@@ -633,7 +634,7 @@ impl CatSchedule {
         debug_assert!(
             clip.from.contains(&self.state)
                 || state == Petted && GROUNDED.contains(&self.state)
-                || state == Land && self.state == Startled && self.desktop_motion()
+                || state == Land && self.state == Startled
                 || state == Carried && self.catching_fall(),
             "{:?} -> {state:?}",
             self.state
@@ -685,14 +686,14 @@ impl CatSchedule {
                 }
                 self.stopping = false;
             }
-            Crouch => self.clock.reset(art::CROUCH_HOLD[self.reduced as usize]),
+            Crouch => self.clock.reset(CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
             _ => {}
         }
     }
 
     fn jump_scale(&self) -> f64 {
-        self.timing.jump_distance.clamp(0., self.timing.max_jump) / art::JUMP
+        self.timing.jump_distance.clamp(0., self.timing.max_jump) / JUMP
     }
 
     fn walk_offset(&self) -> f64 {
@@ -718,7 +719,7 @@ impl CatSchedule {
             Stop => self.timing.ramp_distance,
             _ => 0.,
         };
-        let margin = self.timing.edge_margin.max(art::REACH);
+        let margin = self.timing.edge_margin.max(REACH);
         if !fits(span, x + self.walk_offset(), margin)
             || !fits(span, x + self.facing.sign() * stop, margin)
         {
@@ -754,9 +755,7 @@ impl CatSchedule {
                 self.enter(if loaf { Loaf } else { Sit });
             }
             (Sit, _) => self.enter(Loaf),
-            (Crouch, Stage::Clip)
-                if self.clock.duration > art::CROUCH_HOLD[self.reduced as usize] =>
-            {
+            (Crouch, Stage::Clip) if self.clock.duration > CROUCH_HOLD[self.reduced as usize] => {
                 self.enter(Pounce)
             }
             (SitFront | Loaf | Crouch, Stage::Clip) | (Dangle, _) => self.hold(),
@@ -815,7 +814,7 @@ impl CatSchedule {
                 self.turn_from
             }),
             (Pounce, _) => {
-                self.move_by(self.facing.sign() * art::JUMP * self.jump_scale());
+                self.move_by(self.facing.sign() * JUMP * self.jump_scale());
                 self.cancel_play();
             }
             (Crouch | Bat | Hug, _) => self.cancel_play(),
@@ -944,14 +943,12 @@ impl CatSchedule {
             Stage::Exit => self.clock.retime(clip.exit[mode]),
             Stage::ClearSnow => {}
             Stage::Clip if self.state == Crouch => {
-                if self.clock.duration > art::CROUCH_HOLD[0]
-                    && self.clock.duration == clip.duration[0]
-                {
+                if self.clock.duration > CROUCH_HOLD[0] && self.clock.duration == clip.duration[0] {
                     if self.reduced {
                         self.enter(Bat);
                     }
                 } else {
-                    self.clock.retime(art::CROUCH_HOLD[mode]);
+                    self.clock.retime(CROUCH_HOLD[mode]);
                 }
             }
             Stage::Clip if self.reduced && self.state == Shake => {

@@ -181,7 +181,6 @@ mod tests {
         ("visitor_vs", Stage::Vertex),
         ("visitor_fs", Stage::Fragment),
         ("cat_vs", Stage::Vertex),
-        ("cat_quad_vs", Stage::Vertex),
         ("cat_fs", Stage::Fragment),
         ("path_vs", Stage::Vertex),
         ("path_fs", Stage::Fragment),
@@ -525,14 +524,13 @@ mod tests {
     fn embedded_color_atlases_satisfy_premultiplied_srgb_invariant() {
         use std::path::Path;
 
-        use effects_core::cat::art::TEXTURE_SIZE as CAT_TEXTURE_SIZE;
         use effects_render::atlas::{
             self, PLOW_SIZE, SNOWMAN_SIZE, STAR_FIR_SIZE, TREE_SIZE, VISITOR_SIZE,
         };
 
         let star_fir_embedded: &[u8] =
             include_bytes!(concat!(env!("OUT_DIR"), "/star-fir.deflate"));
-        let atlases: [(&str, &[u8], [usize; 2]); 9] = [
+        let atlases: [(&str, &[u8], [usize; 2]); 5] = [
             (
                 "tree",
                 include_bytes!(concat!(env!("OUT_DIR"), "/tree.deflate")),
@@ -552,26 +550,6 @@ mod tests {
                 "snowman",
                 include_bytes!(concat!(env!("OUT_DIR"), "/snowman.deflate")),
                 SNOWMAN_SIZE,
-            ),
-            (
-                "cat-ginger",
-                include_bytes!(concat!(env!("OUT_DIR"), "/cat-ginger.deflate")),
-                CAT_TEXTURE_SIZE,
-            ),
-            (
-                "cat-grey",
-                include_bytes!(concat!(env!("OUT_DIR"), "/cat-grey.deflate")),
-                CAT_TEXTURE_SIZE,
-            ),
-            (
-                "cat-black",
-                include_bytes!(concat!(env!("OUT_DIR"), "/cat-black.deflate")),
-                CAT_TEXTURE_SIZE,
-            ),
-            (
-                "cat-white",
-                include_bytes!(concat!(env!("OUT_DIR"), "/cat-white.deflate")),
-                CAT_TEXTURE_SIZE,
             ),
             ("star-fir", star_fir_embedded, STAR_FIR_SIZE),
         ];

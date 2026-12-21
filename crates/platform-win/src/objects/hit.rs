@@ -29,12 +29,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND,
     MB_TOPMOST, MB_YESNO, MessageBoxW, RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SetCursor, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
-    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_SETCURSOR, WNDCLASS_STYLES, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CANCELMODE,
+    WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_SETCURSOR, WNDCLASS_STYLES, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use super::{DesktopStore, HitArea, HitKind, format_remove_prompt, hit_area_to_pixel_rect};
 use crate::geometry::Monitor;
@@ -169,6 +169,8 @@ struct HitContext {
 pub struct HitWindow {
     hwnd: HWND,
     context: Rc<HitContext>,
+    cat_label: HSTRING,
+    showing_cat: bool,
     _ui_thread_only: PhantomData<*mut ()>,
 }
 
@@ -176,6 +178,7 @@ impl HitWindow {
     /// Creates a hidden, non-activating, layered hit-target window on the calling UI thread.
     pub fn new(
         store: Arc<DesktopStore>,
+        cat_label: &str,
         on_undo_discarded: Box<dyn Fn()>,
         on_toy: Box<dyn Fn(String)>,
     ) -> Result<Self, String> {
@@ -229,6 +232,8 @@ impl HitWindow {
         Ok(Self {
             hwnd,
             context,
+            cat_label: HSTRING::from(cat_label),
+            showing_cat: false,
             _ui_thread_only: PhantomData,
         })
     }
@@ -236,6 +241,25 @@ impl HitWindow {
     #[cfg(test)]
     pub fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    pub fn set_cat_label(&mut self, label: &str) {
+        self.cat_label = HSTRING::from(label);
+        if self.showing_cat {
+            self.update_label();
+        }
+    }
+
+    fn update_label(&self) {
+        // The standard Win32 accessibility provider reads the popup's title.
+        let label = if self.showing_cat {
+            PCWSTR(self.cat_label.as_ptr())
+        } else {
+            w!("Mistle Hit Target")
+        };
+        if let Err(err) = unsafe { SetWindowTextW(self.hwnd, label) } {
+            eprintln!("SetWindowTextW failed for hit window: {err}");
+        }
     }
 
     pub fn is_pressed(&self) -> bool {
@@ -263,6 +287,10 @@ impl HitWindow {
                     self.hide_if_key(&key);
                     return;
                 };
+                if self.showing_cat != (kind == HitKind::Cat) {
+                    self.showing_cat = kind == HitKind::Cat;
+                    self.update_label();
+                }
                 let want_topmost = match kind {
                     HitKind::Object { front } => front,
                     HitKind::Cat => front_layer,
@@ -682,8 +710,13 @@ mod tests {
     #[test]
     fn hit_window_styles_hover_stopped_and_drop() {
         let store = DesktopStore::open(None, false, None, 0, || {});
-        let mut window = HitWindow::new(Arc::clone(&store), Box::new(|| {}), Box::new(|_| {}))
-            .expect("create hit window");
+        let mut window = HitWindow::new(
+            Arc::clone(&store),
+            &effects_core::Settings::default().cat_label(),
+            Box::new(|| {}),
+            Box::new(|_| {}),
+        )
+        .expect("create hit window");
         let hwnd = window.hwnd();
 
         assert!(unsafe { IsWindow(Some(hwnd)) }.as_bool());
@@ -806,8 +839,13 @@ mod tests {
     #[test]
     fn hit_window_cat_topmost_follows_object_layer() {
         let store = DesktopStore::open(None, false, None, 0, || {});
-        let mut window = HitWindow::new(Arc::clone(&store), Box::new(|| {}), Box::new(|_| {}))
-            .expect("create hit window");
+        let mut window = HitWindow::new(
+            Arc::clone(&store),
+            &effects_core::Settings::default().cat_label(),
+            Box::new(|| {}),
+            Box::new(|_| {}),
+        )
+        .expect("create hit window");
         let hwnd = window.hwnd();
         let monitor = sample_monitor();
         let key: Arc<str> = Arc::from("primary");
@@ -829,6 +867,16 @@ mod tests {
         assert_ne!(unsafe { GetActiveWindow() }, hwnd);
         let front_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_ne!(front_ex_style & WS_EX_TOPMOST.0, 0);
+
+        let title = || {
+            let mut buf = [0u16; 128];
+            let n =
+                unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(hwnd, &mut buf) };
+            String::from_utf16_lossy(&buf[..n as usize])
+        };
+        assert_eq!(title(), effects_core::Settings::default().cat_label());
+        window.set_cat_label("Patik 🐾, cat");
+        assert_eq!(title(), "Patik 🐾, cat");
 
         // Switching to Behind demotes the cat hit window back out of topmost (HWND_BOTTOM).
         store.set_objects(

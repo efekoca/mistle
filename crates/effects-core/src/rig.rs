@@ -1,8 +1,5 @@
 //! Local channels in art units. Solve parents first and emit parts in paint order.
 
-pub mod clip;
-pub mod puppet;
-
 #[derive(Clone, Copy)]
 pub struct Joint {
     /// Paint index, or the part count for a child of the root.
@@ -99,15 +96,10 @@ impl<const N: usize> Rig<N> {
     }
 
     /// An upright joint cancels the entire parent rotation at its pivot.
-    pub fn solve(&self, channels: Channels<N>, upright: Option<usize>) -> [Part; N] {
-        self.solve_active(channels, upright, N)
-    }
-
-    pub(crate) fn solve_active(
+    pub fn solve(
         &self,
         Channels { root, mut angles }: Channels<N>,
         upright: Option<usize>,
-        count: usize,
     ) -> [Part; N] {
         let root = Part {
             origin: delta(root, self.anchor),
@@ -116,7 +108,7 @@ impl<const N: usize> Rig<N> {
             opacity: 1.,
         };
         let mut parts = [root; N];
-        for &i in &self.order[..count] {
+        for &i in &self.order {
             let j = &self.joints[i];
             let pivot = if j.parent == N {
                 transform(root.origin, root.rotation, j.pivot)

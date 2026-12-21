@@ -595,7 +595,7 @@ export function renderObjectsTab({
   // 4. Cat
   const cat = computeCatControls(state);
   if (cat) {
-    objectCards.push(renderCatCard({ cat, send }));
+    objectCards.push(renderCatCard({ cat, uiState, send }));
   }
 
   // 5. Hesper
@@ -993,12 +993,13 @@ function renderMemoryCard({ state, uiState, send, requestRender }) {
 
 function renderDesktopLayerCard({ state, send }) {
   const layer = state.object_layer;
+  const cat = state.cat_name ?? "the cat";
   const layerNoteMap = {
     behind: "The tree, snowballs, and snowmen stay behind app windows.",
     moving:
       "Dragging the tree, a snowball, or a snowman brings it in front of windows. Thrown snowballs stay there until they land.",
     front:
-      "The tree, snowballs, snowmen, and cat stay in front of app windows. Click one to grab or pet it.",
+      `The tree, snowballs, snowmen, and ${cat} stay in front of app windows. Click one to grab or pet it.`,
   };
 
   return createCard(
@@ -1010,7 +1011,7 @@ function renderDesktopLayerCard({ state, send }) {
       value: layer,
       focusPrefix: "obj-layer",
       title:
-        "Sets when the tree, snowballs, snowmen, and cat appear in front of windows on every display.",
+        `Sets when the tree, snowballs, snowmen, and ${cat} appear in front of windows on every display.`,
       onChange: (next) => {
         if (next !== layer) send({ type: "set_object_layer", layer: next });
       },
@@ -1789,7 +1790,74 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
   );
 }
 
-function renderCatCard({ cat, send }) {
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function renderCatName(cat, uiState, send) {
+  const counter = h("span", { className: "cat-name-count", id: "cat-name-count" });
+  const error = h("p", { className: "field-hint-error", id: "cat-name-error", role: "alert" });
+  const input = h("input", {
+    id: "cat-name",
+    type: "text",
+    className: "text-input",
+    dataset: { focusId: "cat-name" },
+    placeholder: cat.placeholder,
+    disabled: !cat.enabled,
+    value: uiState.catNameDraft ?? (cat.name === cat.placeholder ? "" : cat.name),
+    "aria-label": "Cat Name",
+    "aria-describedby": "cat-name-count cat-name-error",
+    onInput() {
+      uiState.catNameDraft = input.value;
+      validate();
+    },
+    onKeyDown(event) {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        commit();
+      }
+    },
+    onBlur() {
+      // A state refresh replaces the input and restores focus in the same turn.
+      queueMicrotask(() => {
+        if (!input.isConnected && document.activeElement?.id === "cat-name") return;
+        commit();
+      });
+    },
+  });
+
+  function validate() {
+    const value = input.value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+    const count = Array.from(graphemes.segment(value)).length;
+    counter.textContent = `${count}/${cat.limit}`;
+    const message = /[\p{Cc}\p{Zl}\p{Zp}]/u.test(input.value)
+      ? "Use a single line without control characters."
+      : count > cat.limit ? `Use up to ${cat.limit} characters.` : "";
+    error.hidden = !message;
+    error.textContent = message;
+    input.setAttribute("aria-invalid", String(Boolean(message)));
+    return message ? null : value;
+  }
+
+  function commit() {
+    if (uiState.catNameDraft == null) return;
+    const name = validate();
+    if (name == null) return;
+    uiState.catNameDraft = null;
+    input.value = name === cat.placeholder ? "" : name;
+    validate();
+    if ((name || cat.placeholder) !== cat.name) send({ type: "set_cat_name", name });
+  }
+
+  validate();
+  return h("div", { className: "col" },
+    h("div", { className: `choice-row${cat.enabled ? "" : " disabled"}` },
+      h("label", { className: "choice-row-label", for: "cat-name", text: "Name" }),
+      h("div", { className: "choice-row-picker cat-name-input" }, input, counter)
+    ),
+    error
+  );
+}
+
+function renderCatCard({ cat, uiState, send }) {
   const children = [
     h(
       "div",
@@ -1817,7 +1885,8 @@ function renderCatCard({ cat, send }) {
     createNote(cat.note, "activity-description"),
     h(
       "div",
-      { className: "top-rule" },
+      { className: "top-rule col gap-8" },
+      cat.name != null && cat.placeholder && cat.limit ? renderCatName(cat, uiState, send) : null,
       createChoiceRow({
         label: "Coat",
         choices: CAT_COATS,
@@ -1833,30 +1902,6 @@ function renderCatCard({ cat, send }) {
       })
     ),
   ];
-
-  if (cat.preview3D !== null) {
-    const previewNoteId = "cat-preview-note";
-    children.push(
-      h(
-        "div",
-        { className: "col top-rule", style: { gap: "4px" } },
-        createSwitch({
-          label: "3D Cat",
-          checked: cat.preview3D,
-          disabled: !cat.enabled,
-          ariaLabel: "3D Cat",
-          ariaDescribedBy: previewNoteId,
-          title: cat.previewNote,
-          focusId: "cat-preview",
-          onChange: (enabled) => {
-            const command = cat.selectPreview3D(enabled);
-            if (command) send(command);
-          },
-        }),
-        h("p", { id: previewNoteId, className: "note", text: cat.previewNote })
-      )
-    );
-  }
 
   return createCard("gap-8", ...children);
 }

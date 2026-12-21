@@ -121,6 +121,7 @@ pub(super) struct FormedSnowman {
 }
 
 pub(super) enum RenderEvent {
+    CatUnavailable,
     Hover {
         key: Arc<str>,
         monitor: Monitor,
@@ -1482,13 +1483,21 @@ impl RenderState {
                     apply_plow(scene, &mut mon.snow, pass);
                 }
 
-                if self.config.cat_enabled && cat_owner == Some(screen_index) && !pausing {
-                    scene.update_cat(
-                        self.config.cat_coat,
-                        || cat::Cat::new(now_secs.to_bits(), &mon.snow, CatTiming::default()),
-                        |_| {},
+                if self.config.cat_enabled
+                    && cat_owner == Some(screen_index)
+                    && !pausing
+                    && !scene.load_cat(self.config.cat_coat, || {
+                        cat::Cat::new(now_secs.to_bits(), &mon.snow, CatTiming::default())
+                    })
+                {
+                    self.config.cat_enabled = false;
+                    scene.remove_cat();
+                    emit_event(
+                        &self.event_tx,
+                        self.ui_window,
+                        self.msg_render_event,
+                        RenderEvent::CatUnavailable,
                     );
-                    scene.set_cat_preview(self.config.cat_preview);
                 }
 
                 let cat_enabled = self.config.cat_enabled;

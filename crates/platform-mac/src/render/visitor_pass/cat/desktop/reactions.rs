@@ -38,7 +38,7 @@ fn sample(coat: CatCoat, ms: u64, timing: &CatTiming) -> CatFrame<'static> {
     let entry = if posture == Sleep { LieDown } else { posture };
     let lead = timing.clip(entry).duration[0];
     let exit = 8000 - timing.clip(posture).exit[0];
-    let mut f = video::frame(posture, Facing::Right);
+    let mut f = frame(posture, Facing::Right);
     f.x = 160.;
     f.glance = if posture == Sit { -0.94 } else { 0.88 };
     if ms < lead {

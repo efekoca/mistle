@@ -632,7 +632,7 @@ mod tests {
         }
         assert!(second.is_some());
 
-        // Ineligible mid-dwell (e.g. Reduce Motion / Hesper / Plow / 2D) cancels and disarms.
+        // Ineligible mid-dwell (e.g. Reduce Motion / Hesper / Plow) cancels and disarms.
         let mut att = Attention::default();
         assert_eq!(att.step(sample(0, Some(OUTSIDE))), None);
         for i in 1..=8u64 {
@@ -727,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn cat_step_respects_snow_bed_lift_2d_reduce_motion_hesper_and_plow() {
+    fn cat_step_respects_snow_bed_lift_loading_reduce_motion_hesper_and_plow() {
         let Some(bytes) = capture_bytes() else { return };
 
         // Fresh snow bed lifts head center upward; hovering at the lifted y triggers, while
@@ -757,7 +757,7 @@ mod tests {
             "hover relative to snow-lifted head should trigger"
         );
 
-        // 2D mode, Reduce Motion, Hesper, and Plow all suppress attention.
+        // Missing frames, Reduce Motion, Hesper, and Plow all suppress attention.
         for case in 0..4 {
             let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
             let mut cat = Cat::new(17, &snow, quiet_timing());

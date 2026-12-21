@@ -18,6 +18,16 @@ final class PictureTests: XCTestCase {
         ], previewing: false, wallpaper: false, wallpaperAvailable: true,
         launchAtLogin: false, launchAtLoginAvailable: true, powerSaving: false)
 
+    static func addCatName(to state: inout AgentState, name: String? = nil) throws {
+        let example = try XCTUnwrap(ProtocolTests.examples.first {
+            (try JSONSerialization.jsonObject(with: $0) as? [String: Any])?["cat_default_name"] != nil
+        })
+        let agent = try Wire.decoder().decode(AgentState.self, from: example)
+        state.catName = name ?? agent.catName
+        state.catDefaultName = agent.catDefaultName
+        state.catNameLimit = agent.catNameLimit
+    }
+
     static let stills = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("../../target/stills").standardized
@@ -106,6 +116,7 @@ final class PictureTests: XCTestCase {
             }
             state.memory = Memory(style: .topHat, balls: 2, wind: "Breeze", density: "Moderate",
                                   light: .evening, kept: dark)
+            try Self.addCatName(to: &state, name: dark ? "Pati 🐾" : nil)
             state.catEnabled = true
             state.catCoat = dark ? .grey : .ginger
             state.hesperRunning = dark

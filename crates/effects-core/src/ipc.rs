@@ -85,8 +85,8 @@ pub enum Command {
     SetCatCoat {
         coat: CatCoat,
     },
-    SetCatPreview {
-        enabled: bool,
+    SetCatName {
+        name: crate::cat::CatName,
     },
     SetHesperAuto {
         enabled: bool,
@@ -228,9 +228,12 @@ pub struct State {
     pub cat_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_coat: Option<CatCoat>,
-    /// Omitted when the agent has no 3D cat assets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cat_preview: Option<bool>,
+    pub cat_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_default_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_name_limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hesper_auto: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -475,7 +478,7 @@ impl Settings {
             Command::SetFlakeSize { size } => self.flake_size = Some(*size),
             Command::SetCatEnabled { enabled } => self.cat_enabled = Some(*enabled),
             Command::SetCatCoat { coat } => self.cat_coat = Some(*coat),
-            Command::SetCatPreview { enabled } => self.cat_preview = Some(*enabled),
+            Command::SetCatName { name } => self.cat_name = Some(name.clone()),
             Command::SetHesperAuto { enabled } => self.hesper_auto = Some(*enabled),
             Command::SetSnowplowAuto { on } => self.snowplow_auto = Some(*on),
             // Desktop actions never edit settings.json.
@@ -584,7 +587,7 @@ mod tests {
             "end_hesper_visit",
             "set_cat_enabled",
             "set_cat_coat",
-            "set_cat_preview",
+            "set_cat_name",
             "set_hesper_auto",
             "make_snowball",
             "stack_snowballs",
@@ -662,7 +665,7 @@ mod tests {
             snowplow_auto: Some(true),
             cat_enabled: Some(true),
             cat_coat: Some(CatCoat::Black),
-            cat_preview: Some(true),
+            cat_name: Some(crate::cat::CatName::try_from("Pati".to_owned()).unwrap()),
             hesper_auto: Some(false),
             ..Settings::default()
         };
@@ -713,7 +716,12 @@ mod tests {
         assert_eq!(state.snowplow_available, Some(true));
         assert_eq!(state.cat_enabled, Some(false));
         assert_eq!(state.cat_coat, Some(CatCoat::Ginger));
-        assert_eq!(state.cat_preview, Some(false));
+        assert_eq!(
+            state.cat_name.as_deref(),
+            Some(crate::cat::DEFAULT_CAT_NAME)
+        );
+        assert_eq!(state.cat_default_name, state.cat_name);
+        assert_eq!(state.cat_name_limit, Some(crate::cat::CAT_NAME_LIMIT));
         assert_eq!(state.hesper_auto, Some(true));
         assert_eq!(state.hesper_available, Some(true));
         assert_eq!(state.hesper_running, Some(false));
@@ -751,9 +759,11 @@ mod tests {
             "snowplow_auto",
             "snowplow_running",
             "snowplow_available",
-            "cat_preview",
             "cat_enabled",
             "cat_coat",
+            "cat_name",
+            "cat_default_name",
+            "cat_name_limit",
             "hesper_auto",
             "hesper_running",
             "hesper_available",
@@ -860,48 +870,12 @@ mod tests {
         assert_eq!(s.cat_coat(), CatCoat::Ginger);
         for line in [
             r#"{"type":"set_cat_enabled","enabled":1}"#,
-            r#"{"type":"set_cat_preview","enabled":1}"#,
-            r#"{"type":"set_cat_preview"}"#,
             r#"{"type":"set_cat_coat","coat":"gray"}"#,
             r#"{"type":"set_cat_coat","coat":{"grey":null}}"#,
             r#"{"type":"set_cat_coat","coat":0}"#,
         ] {
             assert!(Command::parse(line).is_err());
         }
-    }
-
-    #[test]
-    fn missing_or_invalid_cat_preview_defaults_to_3d_while_preserving_2d_opt_out() {
-        for profile in [
-            r#"{"cat_enabled":true,"cat_coat":"grey"}"#,
-            r#"{"cat_enabled":true,"cat_coat":"grey","cat_preview":"true"}"#,
-        ] {
-            let s: Settings = serde_json::from_str(profile).unwrap();
-            assert!(s.cat_enabled());
-            assert_eq!(s.cat_coat(), CatCoat::Grey);
-            assert!(s.cat_preview());
-            assert!(
-                serde_json::to_value(s)
-                    .unwrap()
-                    .get("cat_preview")
-                    .is_none()
-            );
-        }
-        let fresh: Settings = serde_json::from_str(r#"{"fps":20}"#).unwrap();
-        assert!(!fresh.cat_enabled());
-        assert!(fresh.cat_preview());
-        assert_eq!(fresh.fps(), 20);
-
-        let opted_out: Settings =
-            serde_json::from_str(r#"{"cat_enabled":true,"cat_coat":"grey","cat_preview":false}"#)
-                .unwrap();
-        assert!(opted_out.cat_enabled());
-        assert_eq!(opted_out.cat_coat(), CatCoat::Grey);
-        assert!(!opted_out.cat_preview());
-        assert_eq!(
-            serde_json::to_value(opted_out).unwrap()["cat_preview"],
-            false
-        );
     }
 
     #[test]
@@ -915,28 +889,19 @@ mod tests {
         ] {
             let command = Command::SetCatCoat { coat };
             s.apply(&command).unwrap();
-            for cat_preview in [true, false] {
-                let mode = Command::SetCatPreview {
-                    enabled: cat_preview,
-                };
-                s.apply(&mode).unwrap();
-                assert!(!s.cat_enabled());
-                for enabled in [true, false] {
-                    let toggle = Command::SetCatEnabled { enabled };
-                    s.apply(&toggle).unwrap();
-                    let saved = serde_json::to_value(&s).unwrap();
-                    assert_eq!(saved["cat_enabled"], enabled);
-                    assert_eq!(saved["cat_coat"], token);
-                    assert_eq!(saved["cat_preview"], cat_preview);
-                    let loaded: Settings = serde_json::from_value(saved).unwrap();
-                    assert_eq!(loaded.cat_enabled(), enabled);
-                    assert_eq!(loaded.cat_coat(), coat);
-                    assert_eq!(loaded.cat_preview(), cat_preview);
-                    s.apply(&toggle).unwrap();
-                    s.apply(&command).unwrap();
-                    s.apply(&mode).unwrap();
-                    assert_eq!(s, loaded);
-                }
+            assert!(!s.cat_enabled());
+            for enabled in [true, false] {
+                let toggle = Command::SetCatEnabled { enabled };
+                s.apply(&toggle).unwrap();
+                let saved = serde_json::to_value(&s).unwrap();
+                assert_eq!(saved["cat_enabled"], enabled);
+                assert_eq!(saved["cat_coat"], token);
+                let loaded: Settings = serde_json::from_value(saved).unwrap();
+                assert_eq!(loaded.cat_enabled(), enabled);
+                assert_eq!(loaded.cat_coat(), coat);
+                s.apply(&toggle).unwrap();
+                s.apply(&command).unwrap();
+                assert_eq!(s, loaded);
             }
         }
     }
