@@ -16,6 +16,8 @@ enum Shot {
     Bat,
     QuietBat,
     PounceHug,
+    RollBat,
+    RollPounce,
     Startled,
 }
 
@@ -25,10 +27,12 @@ impl Shot {
             "bat" => Self::Bat,
             "quiet-bat" => Self::QuietBat,
             "pounce-hug" => Self::PounceHug,
+            "roll-bat" => Self::RollBat,
+            "roll-pounce" => Self::RollPounce,
             "startled" => Self::Startled,
             other => {
                 panic!(
-                    "unknown MISTLE_PLAY_SHOT {other:?}; expected bat, quiet-bat, pounce-hug, or startled"
+                    "unknown MISTLE_PLAY_SHOT {other:?}; expected bat, quiet-bat, pounce-hug, roll-bat, roll-pounce, or startled"
                 )
             }
         }
@@ -36,8 +40,8 @@ impl Shot {
 
     fn expected(self) -> State {
         match self {
-            Self::Bat | Self::QuietBat => State::Bat,
-            Self::PounceHug => State::Hug,
+            Self::Bat | Self::QuietBat | Self::RollBat => State::Bat,
+            Self::PounceHug | Self::RollPounce => State::Hug,
             Self::Startled => State::Startled,
         }
     }
@@ -46,13 +50,33 @@ impl Shot {
 // Bring a real ball in from the edge of the desktop. Keep the final
 // pointer samples linear so release and the first physics step agree.
 fn approach(desk: &mut Desk, origin: f64, shot: Shot, frame: usize) {
+    let rest_y = HEIGHT as f64 - NEW_RADIUS;
+    let now = frame as f64 / FPS as f64;
+    if matches!(shot, Shot::RollBat | Shot::RollPounce) {
+        let (dx, vx) = match shot {
+            Shot::RollBat => (65., -235.),
+            Shot::RollPounce => (85., -230.),
+            _ => unreachable!(),
+        };
+        let left = (THROW_FRAME - frame) as f64 / FPS as f64;
+        let x = (origin + dx - vx * left).min(WIDTH as f64 - NEW_RADIUS);
+        if frame == 1 {
+            assert!(desk.add(x));
+            assert!(desk.grab([x, rest_y], 0.));
+        }
+        desk.drag([x, rest_y], now);
+        let _ = desk.take_scoop();
+        if frame == THROW_FRAME {
+            desk.release(now);
+        }
+        return;
+    }
     let (dx, height, vx, vy) = match shot {
         Shot::Bat | Shot::QuietBat => (42., 8., -150., 0.),
         Shot::PounceHug => (66., 10., -150., -30.),
         Shot::Startled => (132., 26., -820., -45.),
+        Shot::RollBat | Shot::RollPounce => unreachable!(),
     };
-    let rest_y = HEIGHT as f64 - NEW_RADIUS;
-    let now = frame as f64 / FPS as f64;
     let left = (THROW_FRAME - frame) as f64 / FPS as f64;
     let lead = (left - 2. / FPS as f64).max(0.);
     let x = origin + dx - vx * left + 275. * lead * lead;
@@ -108,23 +132,35 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
     let pile = [stage.pile(std::array::from_fn(|i| {
         ((3.2 + 0.45 * (i as f32 * 0.14).cos()) * 256.) as u32
     }))];
+    let default_coat = match shot {
+        Shot::PounceHug | Shot::RollPounce => CatCoat::Ginger,
+        Shot::Bat | Shot::RollBat => CatCoat::Grey,
+        Shot::QuietBat => CatCoat::White,
+        Shot::Startled => CatCoat::Black,
+    };
+    let coat = std::env::var("MISTLE_PLAY_COAT")
+        .ok()
+        .as_deref()
+        .and_then(|name| match name {
+            "ginger" => Some(CatCoat::Ginger),
+            "grey" => Some(CatCoat::Grey),
+            "white" => Some(CatCoat::White),
+            "black" => Some(CatCoat::Black),
+            _ => None,
+        })
+        .unwrap_or(default_coat);
     resident(
         &stage,
-        match shot {
-            Shot::PounceHug => CatCoat::Ginger,
-            Shot::Bat => CatCoat::Grey,
-            Shot::QuietBat => CatCoat::White,
-            Shot::Startled => CatCoat::Black,
-        },
+        coat,
         CatTiming {
-            pounce_percent: 100,
+            pounce_percent: if shot == Shot::RollBat { 0 } else { 100 },
             ..Default::default()
         },
     );
 
     let expected = shot.expected();
     let min_frames = if recording.is_some() {
-        if shot == Shot::PounceHug {
+        if matches!(shot, Shot::PounceHug | Shot::RollPounce) {
             6 * FPS
         } else {
             3 * FPS
@@ -306,13 +342,17 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
         .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms.anchor[0]));
     let final_ball = desk.balls().next().unwrap();
     match shot {
-        Shot::Bat | Shot::QuietBat => {
-            assert_eq!(states, [State::Sit, State::Bat, State::Sit]);
+        Shot::Bat | Shot::QuietBat | Shot::RollBat => {
+            if shot == Shot::RollBat {
+                assert_eq!(states, [State::Sit, State::Crouch, State::Bat, State::Sit]);
+            } else {
+                assert_eq!(states, [State::Sit, State::Bat, State::Sit]);
+            }
             assert_eq!(grasp_frames, 0);
             let (reach, travel) = if shot == Shot::QuietBat {
                 (24., 6.)
             } else {
-                (42., 17.)
+                (38., 17.)
             };
             assert!(
                 final_ball.x > initial_anchor + reach && final_ball.x > min_ball_x + travel,
@@ -320,7 +360,7 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
                 final_ball.x
             );
         }
-        Shot::PounceHug => {
+        Shot::PounceHug | Shot::RollPounce => {
             assert_eq!(
                 states,
                 [
@@ -380,8 +420,82 @@ fn production_snowball() {
     if let Some(shot) = selected {
         run_shot(shot, None);
     } else {
-        for shot in [Shot::Bat, Shot::QuietBat, Shot::PounceHug, Shot::Startled] {
+        for shot in [
+            Shot::Bat,
+            Shot::QuietBat,
+            Shot::PounceHug,
+            Shot::RollBat,
+            Shot::RollPounce,
+            Shot::Startled,
+        ] {
             run_shot(shot, None);
         }
+    }
+}
+
+#[test]
+fn production_floor_roll() {
+    let path = std::env::var_os("MISTLE_ROLL_BGRA").filter(|v| !v.is_empty());
+    let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
+    let rest_y = HEIGHT as f64 - NEW_RADIUS;
+    let release_x = 110.0;
+    let start_x = 20.0;
+
+    for (speed, drag_frames, expected) in [(300.0, 9usize, 64.29), (900.0, 3usize, 90.0)] {
+        let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, FPS, None);
+        let mut desk = Desk::new(WIDTH as f64, HEIGHT as f64, &[]);
+        stage.snow.set_wind(WINDS[0].1);
+        stage.snow.set_power_scale(0.6);
+        let pile = [stage.pile(std::array::from_fn(|i| {
+            ((3.2 + 0.45 * (i as f32 * 0.14).cos()) * 256.) as u32
+        }))];
+
+        let pause = 8usize;
+        let release_frame = pause + drag_frames;
+        let total = release_frame + 42;
+        assert!(desk.add(start_x));
+        let mut released_at = 0.0;
+        let mut settled_at = 0.0;
+
+        for i in 0..total {
+            let now = i as f64 / FPS as f64;
+            if i == pause {
+                assert!(desk.grab([start_x, rest_y], now));
+            }
+            if i > pause && i <= release_frame {
+                let t = (i - pause) as f64 / drag_frames as f64;
+                let x = start_x + (release_x - start_x) * t;
+                desk.drag([x, rest_y], now);
+                let _ = desk.take_scoop();
+                if i == release_frame {
+                    desk.release(now);
+                    released_at = desk.balls().next().unwrap().x;
+                }
+            }
+            stage
+                .snow
+                .step_objects(&mut desk, ObjectLayer::Moving, &[], now, Some(0));
+            if i > release_frame && !desk.has_flights() && settled_at == 0.0 {
+                settled_at = desk.balls().next().unwrap().x;
+            }
+            if recording.is_some() || i == 0 || i == release_frame || i + 1 == total {
+                stage.draw(if i == 0 { &pile } else { &[] });
+                let (w, pixels) = stage.target.front_pixels();
+                assert_eq!((w, pixels.len()), (OUT_WIDTH, OUT_BYTES));
+                assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
+                if let Some(out) = &mut recording {
+                    out.write_all(&pixels).unwrap();
+                }
+            }
+        }
+        assert!(!desk.has_flights(), "speed={speed}: roll did not settle");
+        let travel = settled_at - released_at;
+        assert!(
+            (travel - expected).abs() < 0.25,
+            "speed={speed}: travel={travel} expected={expected}"
+        );
+    }
+    if let Some(mut out) = recording {
+        out.flush().unwrap();
     }
 }

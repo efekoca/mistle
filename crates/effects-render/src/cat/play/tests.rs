@@ -5,6 +5,7 @@ use effects_core::{
     objects::{BALLS, Saved},
 };
 
+mod snowball;
 mod windows;
 
 const CLEAR: View<'static> = View {

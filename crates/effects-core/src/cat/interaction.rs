@@ -14,16 +14,19 @@ impl CatSchedule {
     }
 
     pub fn aim(&mut self, x: f64) {
-        if self.state == Crouch
-            && (self.stage == Stage::Hold
-                || self.clock.duration == CROUCH_HOLD[self.reduced as usize])
-        {
+        if self.state == Crouch && self.stage != Stage::Exit {
             let extra = self.ball.map_or(0., |b| {
                 (b.radius - crate::objects::NEW_RADIUS).clamp(0., 2.)
             });
             let reach = (self.timing.captured_grasp + 1.5 * extra) * self.facing.sign();
+            let edge = match self.facing {
+                Facing::Right => self.span[1] - self.x,
+                Facing::Left => self.x - self.span[0],
+            };
+            let room = ((edge - self.timing.edge_margin).max(0.)) * JUMP / self.timing.jump_peak;
+            let limit = self.timing.max_jump.min(room);
             self.timing.jump_distance =
-                ((x - self.x - reach) * self.facing.sign()).clamp(0., self.timing.max_jump);
+                ((x - self.x - reach) * self.facing.sign()).clamp(0., limit);
         }
     }
 
@@ -244,8 +247,13 @@ impl CatSchedule {
         {
             // A real throw can land during the 420 ms wind-up. Only keep the
             // pounce option if we actually saw it move into reach.
+            let sign = if self.state == Turn && self.next_marker().is_some() {
+                -self.facing.sign()
+            } else {
+                self.facing.sign()
+            };
             let [min, max] = self.timing.bat_range;
-            self.approached = (min..=max).contains(&((b.x - self.x) * self.facing.sign()))
+            self.approached = (min..=max).contains(&((b.x - self.x - self.walk_offset()) * sign))
                 && (b.speed >= self.timing.notice_speed || tracking && self.approached);
             self.ball = Some(b);
         } else if tracking {

@@ -410,7 +410,7 @@ impl Default for CatTiming {
             notice_radius: 160.,
             notice_speed: 8.,
             crouch_hold: [1200, 2200],
-            bat_range: [36., 64.],
+            bat_range: [14., 64.],
             impact_speed: 240.,
             grasp_radius: 10.,
             captured_grasp: 24.,

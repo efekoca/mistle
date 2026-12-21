@@ -69,10 +69,20 @@ impl CatBody<'_> {
         next.touching_cat = false;
         let [vx, vy] = flight.vel;
         let position = |t: f64| {
-            [
-                (b.x + t * vx).clamp(b.r, (width - b.r).max(b.r)),
-                b.center_y() + (vy + GRAVITY * t * 0.5) * t,
-            ]
+            if flight.rolling {
+                let speed = vx.abs();
+                let s = t.min(speed / ROLL_DECEL);
+                let dist = vx.signum() * (speed * s - 0.5 * ROLL_DECEL * s * s);
+                [
+                    (b.x + dist).clamp(b.r, (width - b.r).max(b.r)),
+                    b.center_y(),
+                ]
+            } else {
+                [
+                    (b.x + t * vx).clamp(b.r, (width - b.r).max(b.r)),
+                    b.center_y() + (vy + GRAVITY * t * 0.5) * t,
+                ]
+            }
         };
         // Chord error under gravity stays below 0.016 pt, even across the apex.
         let steps = ((dt * 120.).ceil() as usize).max(1);
@@ -107,8 +117,16 @@ impl CatBody<'_> {
                 next.touching_cat = true;
                 let at = dt * ((i - 1) as f64 + t) / steps as f64;
                 let p = position(at);
-                let horizontal = if p[0] == b.x + at * vx { vx } else { 0. };
-                let speed = horizontal.hypot(vy + at * GRAVITY);
+                let (horizontal, vertical) = if flight.rolling {
+                    let speed = (vx.abs() - ROLL_DECEL * at).max(0.);
+                    (vx.signum() * speed, 0.)
+                } else {
+                    (
+                        if p[0] == b.x + at * vx { vx } else { 0. },
+                        vy + at * GRAVITY,
+                    )
+                };
+                let speed = horizontal.hypot(vertical);
                 if (at == 0. && flight.touching_cat) || !self.view.visible(p) {
                     return false;
                 }
@@ -126,12 +144,14 @@ impl CatBody<'_> {
                     let [rx, ry] = self.reach(b, k == 0);
                     let nx = (p[0] - self.spine[k][0]) / rx.powi(2);
                     let ny = (p[1] - self.spine[k][1]) / ry.powi(2);
-                    let closing = -(horizontal * nx + (vy + at * GRAVITY) * ny);
+                    let ny = if flight.rolling { ny.min(0.) } else { ny };
+                    let closing = -(horizontal * nx + vertical * ny);
                     if closing > 0. {
                         let length = nx.hypot(ny);
                         let rebound = (0.2 * closing / length).min(165.);
                         object.balls[0].x = p[0];
                         object.balls[0].y = b.y + (p[1] - b.center_y());
+                        next.rolling = false;
                         next.vel = [nx / length * rebound, ny / length * rebound - 32.];
                         return true;
                     }
@@ -175,17 +195,42 @@ impl Desk {
                 return None;
             }
             let flight = o.flight.unwrap_or_default();
+            // Gravity accelerates any airborne drop past impact_speed within 16 pt;
+            // track horizontal travel for play while still letting vertical drops register.
+            let speed = if o.flight.is_some() {
+                let vx = flight.vel[0].abs();
+                if flight.rolling {
+                    vx
+                } else {
+                    vx.max(flight.vel[1].abs().min(16.))
+                }
+            } else {
+                0.
+            };
             Some((
                 cat::Ball {
                     id: o.id,
                     x: b.x,
                     radius: b.r,
-                    speed: flight.vel[0].hypot(flight.vel[1]),
+                    speed,
                     user_thrown: flight.dragged_from.is_some(),
                 },
                 b.center_y(),
             ))
         })
+    }
+
+    /// Predicted horizontal position of ball `id` after `dt` seconds of rolling.
+    pub fn predict_play_x(&self, id: u64, dt: f64) -> Option<f64> {
+        let o = self.objects.iter().find(|o| o.id == id)?;
+        let b = o.bottom();
+        let Some(flight) = o.flight.filter(|f| f.rolling) else {
+            return Some(b.x);
+        };
+        let speed = flight.vel[0].abs();
+        let t = dt.max(0.).min(speed / ROLL_DECEL);
+        let dx = flight.vel[0].signum() * (speed * t - 0.5 * ROLL_DECEL * t * t);
+        Some((b.x + dx).clamp(b.r, (self.width - b.r).max(b.r)))
     }
 
     fn touched(&self, id: u64, point: [f64; 2], view: View<'_>) -> Option<usize> {

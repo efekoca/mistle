@@ -105,7 +105,9 @@ impl Cat {
                 return Some(Event::BallGone(b.id));
             }
             b.user_thrown |= target.user_thrown;
-            self.schedule.aim(b.x);
+            let lead = timing.clip(State::Pounce).markers[0].0[0] as f64 / 1000.;
+            let aim_x = desk.predict_play_x(b.id, lead).unwrap_or(b.x);
+            self.schedule.aim(aim_x);
             return Some(Event::BallNear(b));
         }
         let working = idle.is_none_or(|s| s.stale || s.idle_ms < timing.quiet_ms);
@@ -143,10 +145,18 @@ impl Play<'_> {
             return (changed, PawPrints::default());
         }
         let [x, y, w, h] = p.fade_rect.map(f64::from);
+        let fade = (p.fade >= 1.).then_some(Rect::new(x, y, w, h));
+        let front =
+            obstacles.is_empty() && (!windows.is_empty() || p.foreground_balls & (1 << 31) != 0);
         let view = View {
             windows,
             dock: snow.dock(),
-            fade: (p.fade >= 1.).then_some(Rect::new(x, y, w, h)),
+            fade,
+        };
+        let play_view = View {
+            windows: obstacles,
+            dock: snow.dock(),
+            fade: (!front).then_some(fade).flatten(),
         };
         let mut cursor = cat.elapsed_ms;
         let end = cursor + f64::from(p.dt) * 1000.;
@@ -169,7 +179,7 @@ impl Play<'_> {
             };
             cat.step_at(snow, idle, (visit, plow), end.floor() as u64, signals, view);
             cat.elapsed_ms = end;
-            cat.finish_frame(snow, desk.holding_cat());
+            cat.finish_frame(snow, desk.holding_cat() || desk.holding_ball());
             let paws = cat.snow_contacts(p.track_mask);
             return (
                 desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles),
@@ -187,7 +197,7 @@ impl Play<'_> {
                     .drawing
                     .preview_frame()
                     .map(|_| cat.schedule.timing().impact_speed),
-                view,
+                view: play_view,
                 hit: None,
             };
             if let Some(id) = cat.schedule.impact()
@@ -196,9 +206,13 @@ impl Play<'_> {
                 signals[n] = Event::BallGone(id);
                 n += 1;
             }
-            for e in [hit.take(), caught.take(), cat.observe(desk, view, idle)]
-                .into_iter()
-                .flatten()
+            for e in [
+                hit.take(),
+                caught.take(),
+                cat.observe(desk, play_view, idle),
+            ]
+            .into_iter()
+            .flatten()
             {
                 signals[n] = e;
                 n += 1;
@@ -245,16 +259,16 @@ impl Play<'_> {
                 match event.cue {
                     Cue::BallContact => {
                         let [x, y] = if reduced { [90., -62.] } else { [165., -112.] };
-                        desk.bat_with_velocity(id, point, [x * facing.sign(), y], view);
+                        desk.bat_with_velocity(id, point, [x * facing.sign(), y], play_view);
                     }
-                    Cue::PounceCatch if desk.can_catch(id, point, radius, view) => {
+                    Cue::PounceCatch if desk.can_catch(id, point, radius, play_view) => {
                         caught = Some(Event::Caught(id))
                     }
                     Cue::BallRelease if cat.state == State::Hug => {
                         desk.move_grasp(point);
                         desk.release_grasp_with_velocity([92. * facing.sign(), -66.]);
                     }
-                    Cue::BallAttach if !desk.grasp(id, point, radius, view) => {
+                    Cue::BallAttach if !desk.grasp(id, point, radius, play_view) => {
                         caught = Some(Event::BallGone(id));
                     }
                     _ => {}
@@ -279,7 +293,7 @@ impl Play<'_> {
             let mut body = CatBody {
                 spine: drawing.contact.spine.map(|s| drawing.world(s)),
                 rebound_speed: captured.then_some(cat.schedule.timing().impact_speed),
-                view,
+                view: play_view,
                 hit: None,
             };
             desk.step_with_cat(
