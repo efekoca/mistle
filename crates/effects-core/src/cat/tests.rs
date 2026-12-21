@@ -453,7 +453,7 @@ fn direct_events_preempt_autonomy_and_early_release_lands_once() {
 }
 
 #[test]
-fn only_a_long_desktop_support_loss_can_be_caught_before_contact() {
+fn only_long_falls_can_be_caught_before_contact() {
     for input in [IDLE, REDUCED] {
         for (height, ms) in [(45.5, 225), (45.6, 226)] {
             assert_eq!(CatTiming::fall_ms(height), ms);
@@ -462,6 +462,15 @@ fn only_a_long_desktop_support_loss_can_be_caught_before_contact() {
             c.leave_edge(500., input.surface, [height; 2]);
             let expected = if ms > 225 { Carried } else { Land };
             assert_eq!(c.update(100, input, &[Event::PickedUp]).state, expected);
+            let mut hand = cat();
+            hand.update_with_drop(
+                0,
+                input,
+                &[Event::PickedUp, Event::Dropped { x: 500. }],
+                Some([height; 2]),
+            );
+            assert_eq!(hand.update(100, input, &[Event::PickedUp]).state, expected);
+            assert!(!hand.catching_fall());
         }
     }
 }

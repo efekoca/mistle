@@ -247,8 +247,7 @@ impl Cat {
             self.state,
             State::Pounce | State::Carried | State::Dangle | State::Startled
         ) || self.state == State::Land
-            && !(drawing.uniforms.land_t < 1.
-                && drawing.frames.as_ref().is_some_and(FrameSet::reaching))
+            && !(drawing.uniforms.land_t < 1. && self.schedule.catching_fall())
         {
             return None;
         }
@@ -262,6 +261,7 @@ impl Cat {
         };
         let anchor = [u.anchor[0], u.anchor[1] - lift].map(f64::from);
         let mut target = CatTarget::new(anchor, params.screen.map(f64::from));
+        target.falling = self.state == State::Land;
         for mut part in drawing.parts.iter().flatten().copied() {
             part.center[0] += anchor[0];
             part.center[1] += anchor[1];

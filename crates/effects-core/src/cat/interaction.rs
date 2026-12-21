@@ -77,8 +77,8 @@ impl CatSchedule {
         }
     }
 
-    pub(super) fn catching_fall(&self) -> bool {
-        self.state == Land && self.support_lost && self.marker == 0 && self.fall_ms > 225
+    pub fn catching_fall(&self) -> bool {
+        self.state == Land && self.marker == 0 && self.fall_ms > 225
     }
 
     pub(super) fn direct(&mut self, events: &[Event], surface: Surface) {
@@ -219,7 +219,6 @@ impl CatSchedule {
     /// during the previous landing's descent or recovery.
     pub fn leave_edge(&mut self, x: f64, surface: Surface, distances: [f64; 2]) {
         if self.state == Land {
-            self.support_lost = true;
             self.marker = 0;
         } else {
             self.enter(Land);

@@ -81,6 +81,7 @@ pub struct CatTarget {
     /// Visual ground anchor `[x, y - lift]` so carrying starts without a vertical jump.
     pub anchor: [f64; 2],
     pub screen: [f64; 2],
+    pub falling: bool,
     parts: [CatPart; 3],
     part_count: u8,
     bounds: Rect,
@@ -102,6 +103,7 @@ impl CatTarget {
         Self {
             anchor,
             screen,
+            falling: false,
             parts: [empty_part; 3],
             part_count: 0,
             bounds: Rect::new(anchor[0], anchor[1], 0.0, 0.0),
@@ -397,7 +399,13 @@ impl Desk {
         if target.hit_rect(at).is_none() {
             return false;
         }
-        self.hold = Some(Hold::Cat(Drag::new(at, seen, target.anchor)));
+        let mut drag = Drag::new(at, seen, target.anchor);
+        // Waiting for cursor travel can let the last airborne frame land under a stationary press.
+        if target.falling {
+            drag.dragging = true;
+            self.cat.pending = Some(CatCommand::PickUp);
+        }
+        self.hold = Some(Hold::Cat(drag));
         true
     }
 

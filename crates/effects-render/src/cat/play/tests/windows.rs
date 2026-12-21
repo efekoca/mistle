@@ -388,3 +388,47 @@ fn a_falling_cat_can_be_caught_mid_reach_at_each_display_rate() {
         }
     }
 }
+
+#[test]
+fn a_hand_drop_can_be_caught_through_the_last_airborne_frame() {
+    let Some(bytes) = captures() else { return };
+    for hz in [15, 30, 60] {
+        for reduced in [false, true] {
+            let mut g = Game::empty(hz, CatTiming::desktop());
+            g.cat.enable_window_perches();
+            g.cat
+                .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+            g.snow.set_reduce_motion(reduced);
+            g.step();
+            let flight = if reduced {
+                g.cat.schedule.timing().clip(State::Land).markers[0].0[1]
+            } else {
+                CatTiming::fall_ms(244.)
+            };
+            let last = (flight as usize * hz).div_ceil(1000) - 1;
+            for cut in [1, last / 2, last] {
+                let offset = g.press();
+                g.drag(offset, 224., 80.);
+                for _ in 0..hz {
+                    g.step();
+                }
+                assert_eq!(g.cat.state, State::Dangle);
+                g.desk.release(g.cat.elapsed_ms / 1000.);
+                for _ in 0..=cut {
+                    assert_eq!(g.step(), State::Land);
+                }
+                let before = g.cat.drawing.preview_frame().unwrap().0;
+                let anchor = g.cat.drawing.uniforms.anchor;
+                let offset = g.press();
+                assert_eq!(g.step(), State::Carried);
+                assert_eq!(g.cat.drawing.preview_frame().unwrap().0, before);
+                assert_eq!(g.cat.drawing.uniforms.anchor, anchor);
+                g.drag(offset, 224., 80.);
+                g.step();
+                g.desk.release(g.cat.elapsed_ms / 1000.);
+                assert_eq!(g.step(), State::Land);
+                g.settle();
+            }
+        }
+    }
+}
