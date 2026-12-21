@@ -4,9 +4,25 @@ use super::*;
 pub(super) struct Removed {
     saved: Vec<Saved>,
     material: Vec<(f64, f64)>,
+    /// True for a whole-screen `clear()`, false for an additive single-snowman shatter restore.
+    replace: bool,
+    shatter_id: Option<u64>,
 }
 
 impl Desks {
+    pub(super) fn record_shatter_undo(&mut self, key: &str, shatter: ShatterUndo) {
+        self.removed.clear();
+        self.removed.insert(
+            key.to_owned(),
+            Removed {
+                saved: vec![shatter.saved],
+                material: shatter.material,
+                replace: false,
+                shatter_id: Some(shatter.shatter_id),
+            },
+        );
+    }
+
     /// Apply a removal that has already been saved, without queuing a second write.
     pub fn clear(&mut self, scope: SnowballScope<'_>) {
         self.removed.clear();
@@ -20,6 +36,8 @@ impl Desks {
                     Removed {
                         saved: std::mem::take(saved),
                         material: Vec::new(),
+                        replace: true,
+                        shatter_id: None,
                     },
                 );
             }
@@ -32,6 +50,8 @@ impl Desks {
                     Removed {
                         saved: desk.saved(),
                         material: desk.balls().map(|b| (b.seed, b.spin)).collect(),
+                        replace: true,
+                        shatter_id: None,
                     },
                 );
                 desk.clear();
@@ -91,13 +111,39 @@ impl Desks {
                 continue;
             };
             let removed = &self.removed[&key];
-            if objects.screens.contains_key(&key)
-                || removed.saved.iter().any(|s| s.radii.len() > STACK)
-                || removed.saved.iter().map(|s| s.radii.len()).sum::<usize>() > BALLS
+            let add_balls: usize = removed.saved.iter().map(|s| s.radii.len()).sum();
+            let existing = if removed.replace {
+                if objects.screens.contains_key(&key) {
+                    return Err("These snowballs no longer fit on this display.".into());
+                }
+                Vec::new()
+            } else {
+                objects.screens.get(&key).cloned().unwrap_or_default()
+            };
+            let existing_balls: usize = existing.iter().map(|s| s.radii.len()).sum();
+            if removed.saved.iter().any(|s| s.radii.len() > STACK)
+                || existing_balls + add_balls > BALLS
             {
                 return Err("These snowballs no longer fit on this display.".into());
             }
-            let mut desk = Desk::new(size[0], size[1], &removed.saved);
+            let mut restored_saved = removed.saved.clone();
+            if !removed.replace && !existing.is_empty() {
+                let probe = Desk::new(size[0], size[1], &existing);
+                for saved in &mut restored_saved {
+                    let widest = saved.radii.iter().copied().fold(0.0, f64::max);
+                    let height: f64 = saved.radii.iter().map(|r| 2.0 * r).sum();
+                    let overlaps = probe
+                        .objects
+                        .iter()
+                        .any(|o| (o.bottom().x - saved.x).abs() + 0.01 < o.widest() + widest);
+                    if overlaps
+                        && let Some([x, _]) = probe.spot(saved.x, widest, height, None, None, &[])
+                    {
+                        saved.x = x;
+                    }
+                }
+            }
+            let mut desk = Desk::new(size[0], size[1], &restored_saved);
             for (ball, &(seed, spin)) in desk
                 .objects
                 .iter_mut()
@@ -107,8 +153,10 @@ impl Desks {
                 ball.seed = seed;
                 ball.spin = spin;
             }
-            objects.screens.insert(key.clone(), desk.saved());
-            prepared.push((key, *size, desk));
+            let mut merged = existing;
+            merged.extend(desk.saved());
+            objects.screens.insert(key.clone(), merged);
+            prepared.push((key, *size, desk, removed.replace, removed.shatter_id));
             restored.loose += count.loose;
             restored.snowmen += count.snowmen;
         }
@@ -116,10 +164,21 @@ impl Desks {
             return Err("Reconnect or turn on a display with removed snowballs first.".into());
         }
         save((path, objects))?;
-        for (key, size, restored) in prepared {
+        for (key, size, restored, replace, shatter_id) in prepared {
             self.desk(&key, size, |desk| {
-                desk.objects = restored.objects;
-                desk.next_id = desk.next_id.max(restored.next_id);
+                if replace {
+                    desk.objects = restored.objects;
+                    desk.next_id = desk.next_id.max(restored.next_id);
+                } else {
+                    for mut object in restored.objects {
+                        object.id = desk.next_id;
+                        desk.next_id += 1;
+                        desk.objects.push(object);
+                    }
+                    if let Some(id) = shatter_id {
+                        desk.undone_shatters.push(id);
+                    }
+                }
                 desk.last_dock = None;
                 desk.snowballs_edited = false;
             });
@@ -327,5 +386,139 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn shattering_a_snowman_is_undoable_and_restores_material_alongside_other_balls() {
+        let mut desks = desks();
+        let before = desks.to_save().unwrap();
+        let shattered_id = desks.desk("A", SIZE, |d| {
+            let base = d.balls().next().unwrap();
+            assert!(d.grab([base.x, base.y], 0.0));
+            d.drag([base.x, base.y - 240.0], 0.1);
+            d.release(0.5);
+            let mut id = None;
+            for _ in 0..120 {
+                d.step_on_desktop(1.0 / 60.0, None, &[]);
+                if let Some(ev) = d.take_shatters().into_iter().next() {
+                    id = Some(ev.id);
+                    break;
+                }
+            }
+            id.expect("snowman shattered")
+        });
+
+        let counts = desks.undo_counts();
+        assert_eq!(
+            counts["A"],
+            Snowballs {
+                loose: 0,
+                snowmen: 1
+            }
+        );
+        // Loose balls on screen A stay intact while the snowman is gone.
+        assert_eq!(desks.desk("A", SIZE, |d| d.snowballs().loose), 2);
+        assert_eq!(desks.desk("A", SIZE, |d| d.snowballs().snowmen), 0);
+
+        // A failed save keeps both desktop and undo state unchanged.
+        assert_eq!(
+            desks.undo_removal(&[("A".into(), SIZE)], |_| Err("disk full".into())),
+            Err("disk full".into())
+        );
+        assert_eq!(desks.undo_counts(), counts);
+
+        // Successful undo restores the snowman with exact material and signals shatter cleanup.
+        let restored = undo(&mut desks, "A");
+        assert_eq!(
+            restored,
+            Snowballs {
+                loose: 0,
+                snowmen: 1
+            }
+        );
+        assert!(desks.undo_counts().is_empty());
+        let (undone, seed_spin, heads) = desks.desk("A", SIZE, |d| {
+            let head = d.balls().last().unwrap();
+            (
+                d.take_undone_shatters(),
+                (head.seed(), head.spin),
+                d.snowman_heads(),
+            )
+        });
+        assert_eq!(undone, vec![shattered_id]);
+        assert_eq!(seed_spin, (0.87, 1.72));
+        assert_ne!(heads, 0);
+        assert_eq!(
+            desks.desk("A", SIZE, |d| d.snowballs()),
+            Snowballs {
+                loose: 2,
+                snowmen: 1
+            }
+        );
+        // Same balls as before (order of objects may differ because snowman was appended).
+        let mut after_a = desks.to_save().unwrap().1.screens["A"].clone();
+        let mut before_a = before.1.screens["A"].clone();
+        after_a.sort_by(|a, b| a.x.total_cmp(&b.x));
+        before_a.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(after_a, before_a);
+    }
+
+    #[test]
+    fn editing_after_shatter_cancels_undo_and_split_undo_avoids_overlap() {
+        let mut desks = desks();
+        // Shatter the top two balls split off from the 3-ball snowman at x=80.
+        desks.desk("A", SIZE, |d| {
+            let mid = d.balls().nth(1).unwrap();
+            assert!(d.grab([mid.x, mid.y], 0.0));
+            d.drag([mid.x + 120.0, mid.y - 250.0], 0.1);
+            d.release(0.5);
+            for _ in 0..120 {
+                d.step_on_desktop(1.0 / 60.0, None, &[]);
+                if !d.take_shatters().is_empty() {
+                    break;
+                }
+            }
+        });
+        assert_eq!(desks.undo_counts()["A"].snowmen, 1);
+        undo(&mut desks, "A");
+        // The restored 2-ball snowman must not overlap the base ball left at x=80.
+        let xs: Vec<(f64, f64)> = desks.desk("A", SIZE, |d| {
+            d.objects
+                .iter()
+                .map(|o| (o.bottom().x, o.widest()))
+                .collect()
+        });
+        for i in 0..xs.len() {
+            for j in (i + 1)..xs.len() {
+                assert!(
+                    (xs[i].0 - xs[j].0).abs() + 0.05 >= xs[i].1 + xs[j].1,
+                    "restored objects overlap: {xs:?}"
+                );
+            }
+        }
+
+        // Shatter again, then make a new snowball -> cancels undo.
+        desks.desk("A", SIZE, |d| {
+            let base = d
+                .objects
+                .iter()
+                .find(|o| o.balls.len() >= 2)
+                .unwrap()
+                .bottom();
+            assert!(d.grab([base.x, base.y], 0.0));
+            d.drag([base.x, base.y - 250.0], 0.1);
+            d.release(0.5);
+            for _ in 0..120 {
+                d.step_on_desktop(1.0 / 60.0, None, &[]);
+                if !d.take_shatters().is_empty() {
+                    break;
+                }
+            }
+        });
+        assert_eq!(desks.undo_counts()["A"].snowmen, 1);
+        desks.desk("A", SIZE, |d| {
+            d.make_snowball(700.0, None, &[], true).unwrap();
+        });
+        assert!(desks.undo_counts().is_empty());
     }
 }

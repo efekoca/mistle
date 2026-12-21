@@ -8,6 +8,7 @@ use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLCommandBuffer, MTLCreateSystemDefaultDevice, MTLDevice};
 
 mod press;
+mod shatter;
 mod soft;
 mod sweep;
 
@@ -114,13 +115,16 @@ impl Stage {
         layer: ObjectLayer,
         windows: &[Window],
     ) -> Vec<u8> {
+        self.snow.set_snowman_style(style);
         self.snow.set_desktop(desk, layer);
         self.scene.set_snowmen(desk.snowman_heads(), style);
         self.paint(windows, &[])
     }
 
     fn paint(&mut self, windows: &[Window], copies: &[(Buffer, usize, usize)]) -> Vec<u8> {
-        let p = self.snow.step(windows, &[]);
+        self.snow.step(windows, &[]);
+        self.scene.set_shatter(self.snow.shatter_frame());
+        let p = self.snow.params();
         assert!(
             self.target
                 .present(|texture| self.scene.render(&self.queue, texture, p, copies))

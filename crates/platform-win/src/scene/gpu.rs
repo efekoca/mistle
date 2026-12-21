@@ -50,7 +50,8 @@ use super::plan::{
     mip_levels, pile_copy_range, raw_buffer_elements, relax_threads, subresource_index,
 };
 use super::{
-    FLAKE_ATLAS_DEFLATE, aurora, cat, granular, plow, snowman, star_path, timer, tree, visitor,
+    FLAKE_ATLAS_DEFLATE, aurora, cat, granular, plow, shatter, snowman, star_path, timer, tree,
+    visitor,
 };
 use crate::shaders::{self, Stage};
 
@@ -537,6 +538,8 @@ pub struct Scene {
     visitor_gpu: LazyPass<visitor::Pass>,
     snowmen: snowman::Outfit,
     snowman_gpu: LazyPass<snowman::Pass>,
+    shatter: shatter::FrameData,
+    shatter_gpu: LazyPass<shatter::Pass>,
     tree: Option<tree::Frame>,
     tree_gpu: LazyPass<tree::Pass>,
     scoop_staging: [ID3D11Buffer; SCOOP_RING],
@@ -630,6 +633,8 @@ impl Scene {
             visitor_gpu: LazyPass::default(),
             snowmen: snowman::Outfit::default(),
             snowman_gpu: LazyPass::default(),
+            shatter: shatter::FrameData::default(),
+            shatter_gpu: LazyPass::default(),
             tree: None,
             tree_gpu: LazyPass::default(),
             scoop_staging,
@@ -832,6 +837,17 @@ impl Scene {
     /// Sets the snowman head bitmask and outfit style for subsequent frames.
     pub fn set_snowmen(&mut self, heads: u32, style: effects_core::SnowmanStyle) {
         self.snowmen = snowman::outfit(heads, style);
+    }
+
+    /// Stages snowman shatter deposits and draws for the next frame; empty when idle.
+    pub fn set_shatter(&mut self, frame: effects_render::shatter::ShatterFrame<'_>) {
+        if frame.is_empty() {
+            if !self.shatter.is_empty() {
+                self.shatter = shatter::FrameData::default();
+            }
+            return;
+        }
+        self.shatter = shatter::FrameData::from_frame(frame);
     }
 
     /// Sets the decorated desktop tree for subsequent frames. Scale is about the bottom centre in
@@ -1074,6 +1090,17 @@ impl Scene {
             }
         }
 
+        if let Some(deposits) = self.shatter.deposits.take()
+            && deposits.count > 0
+            && let Some(pass) = self
+                .shatter_gpu
+                .get_or_init("shatter", || shatter::Pass::new(&self.shared.device))
+        {
+            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+            pass.deposit(&self.shared, next, &deposits);
+        }
+
         let mut ran_granular = false;
         if granular::is_active(params)
             && let Some(pass) = self
@@ -1294,6 +1321,29 @@ impl Scene {
                         draw.instances,
                     );
                 });
+            }
+        }
+        if self.shatter.has_draws()
+            && let Some(pass) = self
+                .shatter_gpu
+                .get_or_init("shatter", || shatter::Pass::new(&self.shared.device))
+        {
+            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+            if let Some(clumps) = &self.shatter.clumps {
+                pass.draw_clumps(&self.shared, next, clumps);
+            }
+            if let Some(accessories) = &self.shatter.accessories
+                && let Some(snowman_pass) = self.snowman_gpu.get_or_init("snowman", || {
+                    snowman::Pass::new(&self.shared.device, &self.shared.context)
+                })
+            {
+                let (s_uavs, s_vs_srvs, s_ps_srvs) = snowman_pass.slot_counts();
+                self.shared.widen_unbind_slots(s_uavs, s_vs_srvs, s_ps_srvs);
+                pass.draw_accessories(&self.shared, next, accessories, snowman_pass.atlas_srv());
+            }
+            if let Some(powder) = &self.shatter.powder {
+                pass.draw_powder(&self.shared, next, powder);
             }
         }
         if particles > 0 {

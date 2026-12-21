@@ -32,6 +32,7 @@ mod granular;
 #[cfg(test)]
 mod interrupted;
 mod plow;
+mod shatter;
 mod snowman;
 mod star_path;
 mod tree;
@@ -70,6 +71,9 @@ pub(crate) struct Scene {
     granular: OnceCell<granular::Solver>,
     snowmen: Cell<[u32; 2]>,
     snowman_gpu: OnceCell<snowman::Resources>,
+    shatter: RefCell<shatter::FrameData>,
+    shatter_gpu: OnceCell<shatter::Resources>,
+    pending_shatter_deposits: Cell<Option<Box<effects_render::shatter::ShatterDeposits>>>,
     tree: Cell<Option<tree::Frame>>,
     tree_gpu: OnceCell<tree::Resources>,
     aurora: Render,
@@ -135,6 +139,9 @@ impl Scene {
             granular: OnceCell::new(),
             snowmen: Cell::default(),
             snowman_gpu: OnceCell::new(),
+            shatter: RefCell::default(),
+            shatter_gpu: OnceCell::new(),
+            pending_shatter_deposits: Cell::default(),
             tree: Cell::default(),
             tree_gpu: OnceCell::new(),
             aurora: render("aurora_vs", "aurora_fs"),
@@ -266,17 +273,20 @@ impl Scene {
                 step.clear_mask &= !(1 << slot);
             }
             let init = self.init.take();
+            let pending_deposits = self.pending_shatter_deposits.take();
             if let Some(commands) = self.simulate(
                 queue.commandBuffer(),
                 init.as_ref(),
                 &step,
                 current,
                 &copies,
+                pending_deposits.as_deref(),
             ) && active()
             {
                 self.commit(&commands, current, &step);
             } else {
                 self.init.set(init);
+                self.pending_shatter_deposits.set(pending_deposits);
                 self.pending.set(Some(params));
                 return false;
             }
@@ -314,14 +324,27 @@ impl Scene {
     ) -> bool {
         let current = 1 - self.current.get();
         let init = self.init.take();
-        let Some(commands) = self.simulate(commands, init.as_ref(), params, current, copies) else {
-            return self.defer(init, params, copies);
+        let shatter = self.shatter.borrow();
+        let Some(commands) = self.simulate(
+            commands,
+            init.as_ref(),
+            params,
+            current,
+            copies,
+            shatter.deposits.as_ref(),
+        ) else {
+            return self.defer(init, params, copies, shatter.deposits.as_ref());
         };
         let particles = (params.count + params.debris) as usize;
         let snowmen = self.prepare_snowmen(&commands, params.ball_count);
+        let acc_atlas = if shatter.accessories.is_some() {
+            snowmen.or_else(|| self.prepare_snowman_atlas(&commands))
+        } else {
+            None
+        };
 
         let Some(enc) = transparent_pass(&commands, target) else {
-            return self.defer(init, params, copies);
+            return self.defer(init, params, copies, shatter.deposits.as_ref());
         };
         let bytes = NonNull::from(params).cast::<c_void>();
         unsafe {
@@ -383,6 +406,20 @@ impl Scene {
         } else {
             draw(0..count);
         }
+        if !shatter.is_empty() {
+            let gpu = self.shatter_gpu();
+            if let Some(clumps) = &shatter.clumps {
+                gpu.draw_clumps(&enc, clumps);
+            }
+            if let Some(accessories) = &shatter.accessories
+                && let Some(snowman_gpu) = acc_atlas
+            {
+                gpu.draw_accessories(&enc, accessories, snowman_gpu.atlas());
+            }
+            if let Some(powder) = &shatter.powder {
+                gpu.draw_powder(&enc, powder);
+            }
+        }
         if particles > 0 {
             enc.setRenderPipelineState(&self.flakes);
             unsafe {
@@ -397,7 +434,7 @@ impl Scene {
         }
         enc.endEncoding();
         if !active() {
-            return self.defer(init, params, copies);
+            return self.defer(init, params, copies, shatter.deposits.as_ref());
         }
         if drew_cat {
             self.copy_cat_bed(&commands, &self.heights[1 - current], params);
@@ -406,7 +443,7 @@ impl Scene {
         if drew_cat {
             self.cat.borrow_mut().as_mut().unwrap().submitted(&commands);
         }
-        if let Some(gpu) = snowmen {
+        if let Some(gpu) = snowmen.or(acc_atlas) {
             gpu.ready.set(true);
         }
         commands.waitUntilScheduled();
@@ -421,8 +458,11 @@ impl Scene {
         init: Option<Compute>,
         params: &Params,
         copies: &[(Buffer, usize, usize)],
+        shatter_deposits: Option<&effects_render::shatter::ShatterDeposits>,
     ) -> bool {
         self.init.set(init);
+        self.pending_shatter_deposits
+            .set(shatter_deposits.copied().map(Box::new));
         let mut step = Box::new(*params);
         // Don't replay a cancelled event. Keep track_mask so existing marks still age.
         step.plow_slot = SLOTS as u32;
@@ -445,6 +485,7 @@ impl Scene {
         params: &Params,
         current: usize,
         copies: &[(Buffer, usize, usize)],
+        shatter_deposits: Option<&effects_render::shatter::ShatterDeposits>,
     ) -> Option<Commands> {
         let commands = commands?;
         if let Some(pipeline) = init {
@@ -501,6 +542,11 @@ impl Scene {
         }
         if params.foot_load > 0. {
             contact(&self.press_boot, "press_boot");
+        }
+        if let Some(deposits) = shatter_deposits
+            && deposits.count > 0
+        {
+            self.shatter_gpu().deposit(&enc, deposits);
         }
         if params.plow_slot < SLOTS as u32 {
             self.granular().advance(&enc);

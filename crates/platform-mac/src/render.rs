@@ -297,6 +297,7 @@ impl Ticker {
             }
             let (tree, base, tree_scale, layer) =
                 crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
+                    snow.set_snowman_style(style);
                     let changed = s.scene.with_cat(|resident| {
                         let visit = s.visit.borrow();
                         let plow = s.plow.borrow();
@@ -342,6 +343,7 @@ impl Ticker {
                 .set_tree(tree, base, tree_scale, now, reduce || scale < 1.0);
             snow.track(trail.make_contiguous());
             snow.step(windows, held);
+            s.scene.set_shatter(snow.shatter_frame());
             s.scene.sync_cat_window(&snow);
             let copies = Ledger::copies(&incoming, &snow);
             if !s

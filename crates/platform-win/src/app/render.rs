@@ -1507,6 +1507,7 @@ impl RenderState {
                 let (tree, base, tree_scale, changed_event) =
                     self.desktop
                         .desk(&mon.key, desk_size, |desk, tree, layer, style| {
+                            mon.snow.set_snowman_style(style);
                             let scooped = scene.try_scooped();
                             let changed = scene.with_cat(|resident| {
                                 let play = resident.and_then(|resident_cat| {
@@ -1567,6 +1568,7 @@ impl RenderState {
             mon.snow.track(mon.local.trail.make_contiguous());
             mon.snow.step(&mon.local.windows, &mon.local.held);
             if let Some(scene) = &mut mon.scene {
+                scene.set_shatter(mon.snow.shatter_frame());
                 scene.sync_cat_window(&mon.snow);
             }
 

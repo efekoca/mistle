@@ -12,12 +12,16 @@ pub mod flake_atlas;
 mod gather;
 pub use gather::{faded_at, object_windows};
 pub mod piles;
+pub mod shatter;
 
 use bytemuck::{Pod, Zeroable};
+pub use effects_core::catches_snow;
 use effects_core::objects::{BALLS, Ball};
 use effects_core::plow::BLADE_RUNOUT;
 use effects_core::star_path::Stage;
-use effects_core::{DEFAULT_WIND, Density, FlakeMode, FlakeSize, Rect, WINDS, Wind, Window};
+use effects_core::{
+    DEFAULT_WIND, Density, FlakeMode, FlakeSize, Rect, SnowmanStyle, WINDS, Wind, Window,
+};
 
 pub const SNOW_WGSL: &str = concat!(
     include_str!("../../../shaders/snow.wgsl"),
@@ -26,6 +30,8 @@ pub const SNOW_WGSL: &str = concat!(
     "\n",
     include_str!("../../../shaders/footprint.wgsl"),
 );
+
+pub const SHATTER_WGSL: &str = include_str!("../../../shaders/shatter.wgsl");
 
 /// Accumulation surfaces: slot 0 is the screen bottom, `DOCK` the Dock, the others belong to
 /// windows.
@@ -104,11 +110,6 @@ const REACH: f32 = 4.0;
 const STIR: f64 = 0.5;
 const PAUSE: f64 = 0.25;
 const SWEEP_MAX: f64 = 1500.0;
-
-/// Whether a window this size gets a pile; tooltips, palettes and the like don't.
-pub fn catches_snow(frame: &Rect) -> bool {
-    frame.width >= 120.0 && frame.height >= 60.0
-}
 
 /// Mirrors `Surface` in snow.wgsl.
 #[repr(C)]
@@ -407,6 +408,8 @@ pub struct Snow {
     clean: bool,
     /// Window slots that may hold snow, including held and adopted piles.
     piled: u32,
+    snowman_style: SnowmanStyle,
+    shatter: shatter::ShatterState,
 }
 
 fn corner_profile(radius: f32) -> [f32; 4] {
@@ -462,6 +465,8 @@ impl Snow {
             gather: Default::default(),
             clean: false,
             piled: 0,
+            snowman_style: SnowmanStyle::default(),
+            shatter: shatter::ShatterState::default(),
         };
         snow.set_window_corner_radius(10.0);
         snow.set_dock_corner_radius(10.0);
@@ -514,6 +519,31 @@ impl Snow {
     pub fn set_reduce_motion(&mut self, reduce: bool) {
         self.reduce_motion = reduce;
         self.apply();
+    }
+
+    pub fn set_snowman_style(&mut self, style: SnowmanStyle) {
+        self.snowman_style = style;
+    }
+
+    /// Per-frame shatter GPU payloads. Empty (`is_empty() == true`) whenever idle.
+    pub fn shatter_frame(&self) -> shatter::ShatterFrame<'_> {
+        self.shatter.frame()
+    }
+
+    pub fn has_active_shatter(&self) -> bool {
+        self.shatter.has_active_bursts()
+    }
+
+    pub fn shatter_deposited_area(&self) -> f64 {
+        self.shatter.cumulative_deposited_area()
+    }
+
+    pub fn shatter_accessory_count(&self) -> usize {
+        self.shatter.accessory_count()
+    }
+
+    pub fn shatter_settled_accessory_count(&self) -> usize {
+        self.shatter.settled_accessory_count()
     }
 
     fn apply(&mut self) {
@@ -906,6 +936,11 @@ impl Snow {
                 };
             }
         }
+        let pointer_sweep = self
+            .pointer_last
+            .zip(self.pointer)
+            .filter(|&((_, a), (_, b))| a != b)
+            .map(|((_, a), (_, b))| (a, b));
         self.sweep(&last);
         let p = &mut self.params;
         if fell || p.sweep_mask != 0 || p.surface.iter().any(|s| s.shed > 0.0) {
@@ -918,6 +953,27 @@ impl Snow {
         };
         self.fade(&masks);
         self.masks = masks;
+        if !self.shatter.is_idle() {
+            let floor_scoop = (self.params.scoop[0] < self.params.scoop[1]).then_some([
+                f64::from(self.params.scoop[0]),
+                f64::from(self.params.scoop[1]),
+            ]);
+            let dock_scoop = (self.params.dock_scoop[0] < self.params.dock_scoop[1]).then_some([
+                f64::from(self.params.dock_scoop[0]),
+                f64::from(self.params.dock_scoop[1]),
+            ]);
+            self.shatter.step(
+                f64::from(self.params.dt),
+                &self.params,
+                &self.owners,
+                self.clean,
+                pointer_sweep,
+                floor_scoop,
+                dock_scoop,
+            );
+        } else if !self.shatter.frame().is_empty() {
+            self.shatter.clear_frame_buffers();
+        }
         &self.params
     }
 
@@ -2523,6 +2579,50 @@ mod tests {
             offsets!(Surface: x0, y, width, order, vel, shed, debris, shift, had, col_w, inv_col_w);
         assert_eq!(members, rust);
         assert_eq!(wgsl_layout("Particle").1 as usize, PARTICLE_BYTES);
+
+        let full = format!(
+            "{SNOW_WGSL}\n{}\n{SHATTER_WGSL}",
+            include_str!("../../../shaders/tree.wgsl")
+        );
+        let module = naga::front::wgsl::parse_str(&full)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
+        let span = |name: &str| {
+            module
+                .types
+                .iter()
+                .find_map(|(_, ty)| match &ty.inner {
+                    naga::TypeInner::Struct { span, .. } if ty.name.as_deref() == Some(name) => {
+                        Some(*span as usize)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing WGSL struct {name}"))
+        };
+        assert_eq!(
+            span("ShatterDeposits"),
+            size_of::<shatter::ShatterDeposits>()
+        );
+        assert_eq!(span("ShatterClumps"), size_of::<shatter::ShatterClumps>());
+        assert_eq!(span("ShatterPowders"), size_of::<shatter::ShatterPowders>());
+        assert_eq!(
+            span("ShatterAccessories"),
+            size_of::<shatter::ShatterAccessories>()
+        );
+        for bytes in [
+            size_of::<shatter::ShatterDeposits>(),
+            size_of::<shatter::ShatterClumps>(),
+            size_of::<shatter::ShatterPowders>(),
+            size_of::<shatter::ShatterAccessories>(),
+        ] {
+            assert_eq!(bytes % 16, 0);
+            assert!(bytes <= 4096, "exceeds Metal setBytes limit: {bytes}");
+        }
     }
 
     #[test]

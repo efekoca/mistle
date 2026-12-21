@@ -51,6 +51,7 @@ fn main() {
         effects_render::SNOW_WGSL,
         include_str!("../../shaders/tree.wgsl"),
         include_str!("../../shaders/snowman.wgsl"),
+        include_str!("../../shaders/shatter.wgsl"),
         include_str!("../../shaders/star-gate.wgsl"),
         include_str!("../../shaders/star-path.wgsl"),
         include_str!("../../shaders/plow.wgsl"),
