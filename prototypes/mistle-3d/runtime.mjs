@@ -38,6 +38,9 @@ export async function withCanvas(run, contextOptions = {}) {
     await run(page, async (code) => page.addScriptTag({ content: await bundle(code) }));
     if (errors.length) throw new Error(errors.join('\n'));
   } finally {
-    await engine.close();
+    // Chrome sometimes exits without Playwright noticing.
+    let timer;
+    await Promise.race([engine.close(), new Promise((done) => (timer = setTimeout(done, 5000)))]);
+    clearTimeout(timer);
   }
 }

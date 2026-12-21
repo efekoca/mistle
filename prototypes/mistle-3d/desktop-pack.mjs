@@ -140,3 +140,4 @@ for (const coat of Object.keys(coats)) {
   await rename(file + '.tmp', file);
   console.log(coat, data.length, 'bytes');
 }
+process.exit();
