@@ -72,8 +72,7 @@ struct AuroraClock {
         let wrapped = seconds.truncatingRemainder(dividingBy: lighthousePeriod)
         let phase = (wrapped < 0 ? wrapped + lighthousePeriod : wrapped) / lighthousePeriod
         let c = 0.5 + 0.5 * cos(2 * .pi * phase)
-        let c3 = c * c * c
-        return 0.25 * c3 + 0.75 * c3 * c3 * c3
+        return c * c
     }
 
     init(at now: Double, level: MotionLevel, drift: Double = 0, details: Bool = false,

@@ -23,19 +23,17 @@ pub const LIGHTHOUSE_REDUCED_LEVEL: f32 = 0.22;
 /// Number of `f32` lanes in the `Aurora` shader uniform buffer.
 pub const UNIFORM_FLOATS: usize = 12;
 
-/// Smooth periodic lighthouse flash envelope in `0.0..=1.0`.
+/// Smooth periodic lighthouse breathing envelope in `0.0..=1.0`.
 ///
-/// Combines a wide atmospheric scatter swell (`c^3`) with a brief luminous optical peak (`c^9`)
-/// on a 6-second cycle. Under Reduce Motion it holds a steady, gentle light with no flashing.
+/// Uses a gentle `c^2` swell on a 6-second cycle (roughly 2 s rise, 2 s fall, and a calm rest
+/// between breaths). Under Reduce Motion it holds a steady, gentle light with no flashing.
 pub fn lighthouse_flash(seconds: f64, reduce_motion: bool) -> f32 {
     if reduce_motion {
         return LIGHTHOUSE_REDUCED_LEVEL;
     }
     let phase = seconds.rem_euclid(LIGHTHOUSE_PERIOD) / LIGHTHOUSE_PERIOD;
     let c = 0.5 + 0.5 * (TAU * phase).cos();
-    let c3 = c * c * c;
-    let c9 = c3 * c3 * c3;
-    (0.25 * c3 + 0.75 * c9) as f32
+    (c * c) as f32
 }
 
 /// Target frame period in seconds (15 fps normal, 7.5 fps in power saving).
@@ -166,15 +164,18 @@ mod tests {
             let next = samples[(i + 1) % steps];
             assert!((0.0..=1.0).contains(&curr));
             let jump = (next - curr).abs();
-            assert!(jump <= 0.10, "step {i}: {curr} -> {next} (jump {jump})");
+            assert!(jump <= 0.05, "step {i}: {curr} -> {next} (jump {jump})");
         }
 
-        // Brief bright peak: above 0.5 for ~1.1 s (less than a quarter of the 6 s cycle),
-        // and quiet (below 0.05) for over half of each cycle.
+        // Gentle breathing swell: roughly 2 s rise and 2 s fall (~2.2 s above 0.5)
+        // with ~1.9 s of calm (below 0.05) between breaths.
         let bright = samples.iter().filter(|&&v| v >= 0.5).count();
         let quiet = samples.iter().filter(|&&v| v < 0.05).count();
-        assert!((12..=24).contains(&bright), "bright frames: {bright}");
-        assert!(quiet >= steps / 2, "quiet frames: {quiet} of {steps}");
+        assert!((28..=38).contains(&bright), "bright frames: {bright}");
+        assert!(
+            (24..=36).contains(&quiet),
+            "quiet frames: {quiet} of {steps}"
+        );
     }
 
     #[test]

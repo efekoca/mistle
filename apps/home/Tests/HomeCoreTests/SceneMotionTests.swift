@@ -33,9 +33,16 @@ final class SceneMotionTests: XCTestCase {
 
     func testLighthouseFlashMatchesDesktopPeriodAndReduceMotion() {
         XCTAssertEqual(AuroraClock.lighthouseFlash(at: 0), 1, accuracy: 1e-6)
+        XCTAssertEqual(AuroraClock.lighthouseFlash(at: 1.5), 0.25, accuracy: 1e-6)
         XCTAssertEqual(AuroraClock.lighthouseFlash(at: 6), 1, accuracy: 1e-6)
         XCTAssertLessThan(AuroraClock.lighthouseFlash(at: 3), 1e-6)
         XCTAssertEqual(AuroraClock.lighthouseFlash(at: -0.5), AuroraClock.lighthouseFlash(at: 5.5), accuracy: 1e-6)
+        let steps = Int(AuroraClock.lighthousePeriod * 15)
+        for i in 0..<steps {
+            let curr = AuroraClock.lighthouseFlash(at: Double(i) / 15)
+            let next = AuroraClock.lighthouseFlash(at: Double((i + 1) % steps) / 15)
+            XCTAssertLessThanOrEqual(abs(next - curr), 0.05)
+        }
         for t in [0.0, 1.5, 3.0, 4.5, 6.0] {
             XCTAssertEqual(AuroraClock.lighthouseFlash(at: t, reduceMotion: true), AuroraClock.lighthouseReducedLevel)
         }

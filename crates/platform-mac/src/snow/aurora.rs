@@ -221,25 +221,25 @@ mod tests {
             let centre = (220 * 521 + 260) * 4;
             let [b, g, r, a]: [u8; 4] = peak[centre..centre + 4].try_into().unwrap();
             assert!(
-                b < g && g < r && r == a && (225..=236).contains(&a),
+                b < g && g < r && r == a && (115..=125).contains(&a),
                 "{name}: [{b},{g},{r},{a}]"
             );
-            // Soft outer halo and subtle horizontal beam remain visible well past the inner lens.
-            let halo_a = peak[centre + 80 * 4 + 3];
+            // Soft outer halo fades gently past the lantern glass without a harsh flare.
+            let halo_a = peak[centre + 60 * 4 + 3];
             assert!(
-                (55..=145).contains(&halo_a),
-                "{name}: horizontal halo at r=80 is {halo_a}"
+                (12..=32).contains(&halo_a),
+                "{name}: horizontal halo at r=60 is {halo_a}"
             );
             for (n, pixel) in peak.chunks_exact(4).enumerate() {
                 let dx = (n % 521) as f64 - 260.;
                 let dy = (n / 521) as f64 - 220.;
-                if (dx / 241.).hypot(dy / 201.) >= 1.0 && (dx.abs() > 241. || dy.abs() > 201.) {
+                if (dx / 153.).hypot(dy / 133.) >= 1.0 && (dx.abs() > 153. || dy.abs() > 133.) {
                     assert_eq!(pixel, [0; 4]);
                 }
             }
             let low = draw(LIGHTHOUSE_PERIOD as f32 * 0.5, 0, false);
-            assert!(low[centre + 3] <= 32, "{name}: trough {}", low[centre + 3]);
-            assert_eq!(low[centre + 110 * 4 + 3], 0);
+            assert!(low[centre + 3] <= 20, "{name}: trough {}", low[centre + 3]);
+            assert_eq!(low[centre + 105 * 4 + 3], 0);
             for level in 0..3 {
                 assert!(low == draw(LIGHTHOUSE_PERIOD as f32 * 0.5, level, false));
                 assert!(peak == draw(LIGHTHOUSE_PERIOD as f32, level, false));
@@ -290,8 +290,8 @@ mod tests {
                         let y = 4 * (n / (width / 4)) + 2 - top;
                         match (x, y) {
                             (735..=1900, 30..=810) | (1901..=2550, 30..=350) => sky = sky.max(a),
-                            (624..=1252, 829..=1229) => assert!(a <= 236),
-                            (768..=1108, 1490..=1682) => shimmer = shimmer.max(a),
+                            (712..=1164, 897..=1161) => assert!(a <= 128),
+                            (782..=1094, 1490..=1682) => shimmer = shimmer.max(a),
                             (1430..=1900, 1400..=1720) => water = water.max(a),
                             _ => panic!("unexpected light at {x}, {y}"),
                         }
@@ -308,7 +308,7 @@ mod tests {
                         assert!((1..=9).contains(&water), "level {level}, water {water}");
                         if lighthouse_flash(f64::from(t), false) > 0.9 {
                             assert!(
-                                (20..=76).contains(&shimmer),
+                                (10..=38).contains(&shimmer),
                                 "level {level}, shimmer {shimmer}, strength {strength}"
                             );
                         }

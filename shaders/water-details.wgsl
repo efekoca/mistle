@@ -49,7 +49,7 @@ fn water_detail_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u3
         out.flow = vec2f(0.42 * ripple, 0.24 + 0.06 * shine);
 
         // Separate the lighthouse flash envelope from the speed of the water.
-        let pulse = 0.32 + 0.68 * clamp(aurora.beacon, 0.0, 1.0);
+        let pulse = 0.32 + 0.56 * clamp(aurora.beacon, 0.0, 1.0);
         let fade = 1.0 - 0.60 * smoothstep(1610.0, 1690.0, mark.y);
         out.opacity = (0.34 + 0.38 * motion) * pulse * (0.4 + 0.6 * shine) * fade;
     } else {
