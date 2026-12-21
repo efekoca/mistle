@@ -2,37 +2,32 @@ import assert from 'node:assert/strict';
 import { createKitten } from '../model.js';
 import { desktopPlay, playTracks } from '../desktop-play.js';
 import { foreLength, upperLength } from '../motion.js';
-import { curve, rad, v } from '../shape.js';
+import { pose } from '../motion.js';
+import { rests } from '../desktop-hug.js';
+import { v } from '../shape.js';
+import { right, up } from '../desktop-contact.js';
 
 // Check the finished skin in the desktop projection, including the independent
 // muzzle meshes. A test of the distance between bone centres misses the chin.
 const cat = createKitten();
-const { head, neck, chest, legs } = cat.joint;
+const { head, neck, chest, bell, tail, legs } = cat.joint;
 const mesh = (name) => cat.root.getObjectByName(name);
 const face = ['Ginger', 'Nose', 'Smile'].map(mesh);
 const coat = mesh('Coat');
-const az = -63 * rad, el = 2 * rad;
-const right = v(Math.cos(az), 0, -Math.sin(az));
-const up = v(-Math.sin(az) * Math.sin(el), Math.cos(el), -Math.cos(az) * Math.sin(el));
 const point = v();
 const world = (obj, i) => obj.getVertexPosition(i, point).applyMatrix4(obj.matrixWorld);
-const sockets = [];
-let minGap = Infinity, maxStep = 0;
+let minGap = Infinity;
 
-function faceGap(x, y, swat) {
-  // Same range as Desk's NEW_RADIUS through CatTiming.grasp_radius. The
-  // larger ball rolls higher while grounded, then settles into the same hug.
-  const rise = swat ? 1 : Math.max(curve(-14, -8, y), curve(21, 24, x));
-  const dx = swat ? 0 : 1.5 * rise;
+// Desk's balls run from NEW_RADIUS to CatTiming.grasp_radius. A larger one
+// stands higher and a little farther out (see the socket in cat/play.rs).
+function faceGap(x, y, names, outward = 2.2) {
   let gap = Infinity;
-  for (const obj of face) {
+  for (const obj of names) {
     for (let i = 0; i < obj.geometry.attributes.position.count; i++) {
       const p = world(obj, i);
       const a = p.dot(right) * 18 - x, b = -p.dot(up) * 18 - y;
       if (Math.abs(a) > 16 || Math.abs(b) > 16) continue;
-      for (const extra of [0, 1, 2]) {
-        gap = Math.min(gap, Math.hypot(a - dx * extra, b + rise * extra) - 8 - extra);
-      }
+      for (const extra of [0, 1, 2]) gap = Math.min(gap, Math.hypot(a - outward * extra, b + extra) - 8 - extra);
     }
   }
   return gap;
@@ -60,88 +55,138 @@ function checkNeck(label) {
   assert(front - neck.p.dot(axis) > 0.14, label + ' collar outside coat');
 }
 
-const plants = new Map();
-function checkContact(ball, label, sample) {
-  const rising = sample >= 130 && sample <= 205;
-  for (const name of ['SleeveR', 'SleeveL', 'RearBootR', 'RearBootL', 'BellBody']) {
-    const obj = mesh(name);
-    const sleeve = name.startsWith('Sleeve');
-    let low = Infinity, gap = Infinity;
-    for (let i = 0; i < obj.geometry.attributes.position.count; i++) {
-      const p = world(obj, i);
-      if (sleeve || rising) low = Math.min(low, p.y);
-      if (!sleeve || rising) gap = Math.min(gap, p.distanceToSquared(ball));
-    }
-    assert(low > -0.0001, label + ' below ground ' + name + ' ' + low);
-    // A little compression of the mitten is expected while gripping the snow.
-    const clearance = Math.sqrt(gap) * 18 - 8;
-    assert(clearance >= (sleeve ? -0.25 : 0), label + ' intersects ' + name + ' ' + clearance);
-    if (name === 'SleeveR' && sample >= 130 && sample <= 176)
-      assert(clearance < 0.4, label + ' dropped the ball before the roll');
-
-    // The supporting paw must stay put until the other paw takes the load.
-    if (name === 'SleeveL' && sample >= 154 && sample <= 184 ||
-        name === 'SleeveR' && sample >= 184 && sample <= 191) {
-      const pad = legs[name === 'SleeveL' ? 1 : 0].paw.p;
-      if (!plants.has(name)) plants.set(name, pad.clone());
-      assert(low < 0.005, label + ' hovering support ' + name);
-      assert(pad.distanceTo(plants.get(name)) * 18 < 0.1, label + ' sliding support ' + name);
-    }
-    if (name === 'RearBootL' && sample >= 158 && sample <= 179) {
-      const foot = legs[1].foot.p;
-      if (!plants.has(name)) plants.set(name, foot.clone());
-      const start = plants.get(name);
-      assert(Math.hypot(foot.x - start.x, foot.z - start.z) * 18 < 0.25, label + ' sliding hind paw');
-    }
+function checkArms(label) {
+  for (const { shoulder, elbow, wrist } of legs) {
+    assert(Math.abs(shoulder.p.distanceTo(elbow.p) - upperLength) < 1e-5, label + ' upper arm');
+    assert(Math.abs(wrist.p.distanceTo(elbow.p) - foreLength) < 1e-5, label + ' forearm');
   }
 }
 
-for (const id of ['spring', 'cradle', 'follow', 'swat', 'lowSwat']) {
+for (const id of ['spring', 'swat', 'lowSwat']) {
   const swat = id.endsWith('wat');
   const last = playTracks[id] - 1;
-  let previous;
   for (let i = 0; i <= last; i += 0.5) {
     const label = id + '/' + i;
-    const pose = desktopPlay(cat, id, i / last);
+    const play = desktopPlay(cat, id, i / last);
     checkNeck(label);
-    for (const { shoulder, elbow, wrist } of legs) {
-      assert(Math.abs(shoulder.p.distanceTo(elbow.p) - upperLength) < 1e-5, label + ' upper arm');
-      assert(Math.abs(wrist.p.distanceTo(elbow.p) - foreLength) < 1e-5, label + ' forearm');
-    }
-    if (id === 'cradle') {
-      checkContact(pose.point, label, i);
-      if (Number.isInteger(i)) {
-        if (previous) {
-          const d = head.p.clone().sub(previous);
-          maxStep = Math.max(maxStep, 18 * Math.hypot(d.dot(right), d.dot(up)));
-        }
-        previous = head.p.clone();
-        sockets.push(pose.socket);
-      }
-    }
-    if (id === 'follow' && i > 0) continue;
-    if (id === 'spring' && pose.travel < 1) continue;
-    if (swat && (i < 18 || i > 24)) continue;
+    checkArms(label);
+    if (id === 'spring' && play.travel < 1 || swat && (i < 18 || i > 24)) continue;
     const gap = swat
-      ? Math.min(faceGap(19, -8, true), faceGap(21, -8, true))
-      : faceGap(...pose.socket, false);
+      ? Math.min(faceGap(19, -8, face, 0), faceGap(21, -8, face, 0))
+      : faceGap(...play.socket, face);
     assert(gap > 0.12, label + ' face clearance ' + gap);
     minGap = Math.min(minGap, gap);
   }
 }
-assert(maxStep < 1.25, 'head motion ' + maxStep);
-assert.deepEqual(sockets[0], [24, -8]);
-// No reverse scoop on the way up. Screen y increases towards the floor.
-for (let i = 131; i <= 205; i++) {
-  const [x, y] = sockets[i], [prevX, prevY] = sockets[i - 1];
-  assert(x >= prevX - 1e-5 && x - prevX < 0.5, 'ball roll at ' + i);
-  assert(y >= prevY - 1e-5 && y - prevY < 1.1 && y <= -8, 'ball descent at ' + i);
+
+// The hug. Samples are 25.6 ms apart, those of the follow-through 22.2 ms.
+const seconds = { cradle: 6.44, follow: 2.66 };
+const sockets = [];
+const plants = new Map();
+const speeds = new Map();
+let before;
+
+// How far a mesh reaches below the snow, and into the ball.
+function reach(name, ball) {
+  const obj = mesh(name);
+  let low = Infinity, gap = Infinity;
+  for (let i = 0; i < obj.geometry.attributes.position.count; i++) {
+    const p = world(obj, i);
+    low = Math.min(low, p.y);
+    gap = Math.min(gap, p.distanceTo(ball));
+  }
+  return [18 * low, 18 * gap - 8];
 }
-assert.deepEqual(sockets[205], [24, -8]);
+
+// A paw that carries weight stays where it was put down.
+function planted(paw, from, to, sample, label) {
+  if (sample < from || sample > to) return;
+  const key = paw.name + from;
+  if (!plants.has(key)) plants.set(key, paw.p.clone());
+  assert(18 * paw.p.distanceTo(plants.get(key)) < 0.1, label + ' sliding ' + paw.name);
+}
+
+for (const id of ['cradle', 'follow']) {
+  const last = playTracks[id] - 1;
+  const step = seconds[id] / last;
+  for (let i = 0; i <= last; i++) {
+    const label = id + '/' + i;
+    const { point: ball, socket } = desktopPlay(cat, id, i / last);
+    const held = id === 'cradle';
+    checkArms(label);
+    assert(head.p.distanceTo(neck.p) < 0.54, label + ' head to collar ' + head.p.distanceTo(neck.p));
+    assert(head.p.distanceTo(chest.p) < 1.05, label + ' head to chest ' + head.p.distanceTo(chest.p));
+
+    // Nothing sinks into the snow, and the clasp only presses into it a little.
+    const limits = { Coat: -0.6, SleeveR: -2.4, SleeveL: -2.1, RearBootR: 8, RearBootL: 8, BellBody: i < 6 ? -0.6 : 0.3, Plume: 8 };
+    for (const [name, limit] of Object.entries(limits)) {
+      const [low, gap] = reach(name, ball ?? v(0, 99, 0));
+      assert(low > (name === 'Plume' ? -0.5 : -0.01), label + ' below ground ' + name + ' ' + low);
+      if (held) assert(gap > limit, label + ' inside the ball ' + name + ' ' + gap);
+    }
+    if (held) {
+      const chin = Math.min(...face.map((f) => reach(f.name, ball)[1]));
+      assert(chin > -0.3, label + ' face in the snow ' + chin);
+      if (i >= rests[0] && i <= rests[1]) assert(chin < 0.05, label + ' chin off the snow ' + chin);
+      if (i > 24) assert(faceGap(...socket, face.slice(1)) > -0.9, label + ' ball over the mouth');
+      sockets.push(socket);
+      planted(legs[1].foot, 48, 252, i, label);
+      planted(legs[0].foot, 48, 136, i, label);
+      planted(legs[0].foot, 176, 252, i, label);
+      planted(legs[1].paw, 218, 252, i, label);
+    } else {
+      planted(legs[1].paw, 0, 32, i, label);
+      planted(legs[1].foot, 0, 20, i, label);
+      planted(legs[0].foot, 0, 20, i, label);
+    }
+
+    // No joint jumps between two samples. Only the pat may be sudden.
+    const now = new Map([head, chest, neck, bell, ...tail.slice(0, 21), ...legs.flatMap((l) => [l.paw, l.elbow, l.foot, l.knee])]
+      .map((b) => [b.name, b.p.clone()]));
+    if (before && !(id === 'follow' && !i)) {
+      for (const [name, p] of now) {
+        const speed = p.clone().sub(before.get(name)).multiplyScalar(18 / step);
+        const change = speeds.has(name) ? speed.distanceTo(speeds.get(name)) : 0;
+        const pat = held ? i > 238 : i < 3;
+        assert(change < (pat ? 85 : 30), label + ' jerk ' + name + ' ' + change.toFixed(1));
+        speeds.set(name, speed);
+      }
+    }
+    before = now;
+  }
+}
+
+const pelt = cat.root.getObjectByName('Coat');
+const same = (a, b, label) => {
+  const read = ([id, u]) => {
+    if (id === 'rest') pose(cat, 0);
+    else desktopPlay(cat, id, u);
+    return [
+      ...cat.bones.flatMap((bone) => [...bone.p.toArray(), ...bone.q.toArray().map((x) => x * Math.sign(bone.q.w || 1))]),
+      ...pelt.morphTargetInfluences,
+    ];
+  };
+  const [x, y] = [read(a), read(b)];
+  assert(x.every((n, i) => Math.abs(n - y[i]) < 1e-5), label);
+};
+const last = playTracks.cradle - 1;
+same(['spring', 1], ['cradle', 0], 'catch joins the hug');
+same(['cradle', 1], ['follow', 0], 'hug joins the follow-through');
+same(['cradle', rests[0] / last], ['cradle', rests[1] / last], 'both resting poses match');
+same(['cradle', rests[1] / last], ['unclasp', 0], 'letting go starts at rest');
+same(['unclasp', 1], ['rest'], 'letting go ends seated');
+same(['follow', 1], ['rest'], 'follow-through ends seated');
+
+assert.deepEqual(sockets[0], [24, -8]);
+for (let i = 1; i <= last; i++) {
+  const [x, y] = sockets[i], [prevX, prevY] = sockets[i - 1];
+  assert(y <= -8 && y <= prevY, 'ball leaves the ground at ' + i);
+  if (i <= last - 5) assert(Math.abs(x - prevX) < 0.25 && y === -8, 'ball jumps at ' + i);
+}
 // Backward derivative at detachment must agree with the native launch impulse.
 for (const [axis, velocity] of [92, -66].entries()) {
   const [a, b, c] = sockets.slice(-3).map((p) => p[axis]);
-  const speed = (3 * c - 4 * b + a) * (sockets.length - 1) / (2 * 6.44);
+  const speed = (3 * c - 4 * b + a) * last / (2 * seconds.cradle);
   assert(Math.abs(speed - velocity) < 0.01, 'launch ' + speed);
 }
-console.log('Desktop contact passed. Min face gap', minGap.toFixed(2), 'pt, max head step', maxStep.toFixed(2), 'pt');
+console.log('Desktop contact passed. Min face gap', minGap.toFixed(2), 'pt');

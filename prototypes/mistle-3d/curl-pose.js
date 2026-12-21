@@ -245,8 +245,9 @@ export function curlPose(cat, f, { calm = 0, pet = 0, restTime = 0, nesting = fa
     (pulse(dream, 388, 399) - 0.37 * pulse(dream, 397, 407) + 0.49 * pulse(dream, 405, 419)) * (1 - calm);
   const a = spine(cat, f, breath);
   // The film starts in its tailored seated pose. In the garden keep the
-  // existing haunches until the spine actually begins to descend.
-  fit(a.down, a.round, nesting ? a.down : 1);
+  // existing haunches until the spine actually begins to descend. A
+  // fractional nesting eases the pelt in after a pose that has no folds.
+  fit(a.down, a.round, nesting === false ? 1 : a.down * nesting);
   for (const leg of cat.joint.legs) {
     hind(leg, f, a.down, a.round);
     mitten(leg, f, a, breath, twitch);
