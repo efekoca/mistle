@@ -156,15 +156,15 @@ final class PictureTests: XCTestCase {
                 )
                 .environment(\.timeZone, .gmt)
                 .environment(\.windowVisible, false)
-                .frame(width: 460)
+                .frame(width: 520)
                 .fixedSize(horizontal: false, vertical: true)
                 let name = "cards_\(tab.rawValue.lowercased())_\(dark ? "dark" : "light")"
                 let size = try draw(view, name, scheme: scheme)
-                XCTAssertEqual(size.width, 460)
+                XCTAssertEqual(size.width, 520)
                 XCTAssertGreaterThan(size.height, 1000, "Expected the entire tab, including cards below the fold")
                 if !dark {
                     let large = try draw(view.environment(\.homeTextScale, 1.4), name + "_large")
-                    XCTAssertEqual(large.width, 460)
+                    XCTAssertEqual(large.width, 520)
                     XCTAssertGreaterThan(large.height, size.height)
                 }
             }
@@ -189,7 +189,7 @@ final class PictureTests: XCTestCase {
                 WallpaperSection(state: state, send: { _ in XCTFail("Preview sent a command") },
                                  previewURL: preview, time: time)
             }
-            .padding(16).frame(width: time == .day ? 460 : 340).homeStyle()
+            .padding(16).frame(width: time == .day ? 520 : 340).homeStyle()
             try draw(gallery, "wallpaper_\(time.rawValue)")
         }
     }
@@ -283,9 +283,9 @@ final class PictureTests: XCTestCase {
         let section = VStack(spacing: 12) {
             TreeSection(tree: tree, treeSize: nil, paused: true) { _ in XCTFail("Preview sent a command") }
         }
-        .padding(16).frame(width: 460).homeStyle()
+        .padding(16).frame(width: 520).homeStyle()
         try draw(section, "tree_settings")
-        for (width, size) in [(340, 150), (460, 100), (340, 60)] {
+        for (width, size) in [(340, 150), (520, 100), (340, 60)] {
             let settings = VStack(spacing: 12) {
                 TreeSection(tree: tree, treeSize: size, paused: true) { _ in XCTFail("Preview sent a command") }
             }
@@ -315,7 +315,7 @@ final class PictureTests: XCTestCase {
             let settings = VStack(spacing: 12) {
                 SnowplowSection(state: state) { _ in XCTFail("Preview sent a command") }
             }
-            .padding(16).frame(width: mode == "idle" ? 460 : 340).homeStyle()
+            .padding(16).frame(width: mode == "idle" ? 520 : 340).homeStyle()
             try draw(settings, "snowplow_\(mode)")
         }
     }
@@ -333,12 +333,12 @@ final class PictureTests: XCTestCase {
         state.snowplowAvailable = true
         try draw(
             SettingsView(agent: Agent(showing: state), showTour: true)
-                .frame(height: 640),
+                .frame(height: 760),
             "settings_tour"
         )
         try draw(
             SettingsView(agent: Agent(showing: state), showTour: true)
-                .frame(height: 640),
+                .frame(height: 760),
             "settings_tour_dark",
             scheme: .dark
         )
@@ -364,7 +364,7 @@ final class PictureTests: XCTestCase {
 
     func testTheSettingsWithoutAnAgent() throws {
         try draw(VersionMismatch(agentVersion: protocolVersion + 1)
-            .frame(width: 460, height: 420).homeStyle(), "version_mismatch")
+            .frame(width: 520, height: 420).homeStyle(), "version_mismatch")
         try draw(
             SettingsView(agent: Agent(path: ""))
                 .frame(height: 420),
@@ -387,13 +387,13 @@ final class PictureTests: XCTestCase {
         for page in 0..<TourView.count {
             let card = TourView(startingAt: page, canExploreObjects: true, finish: {}, exploreObjects: {})
                 .padding(16)
-                .frame(width: 460)
+                .frame(width: 520)
                 .homeStyle()
             try draw(card, "tour_\(page)")
         }
         let darkFinal = TourView(startingAt: TourView.count - 1, canExploreObjects: true, finish: {}, exploreObjects: {})
             .padding(16)
-            .frame(width: 460)
+            .frame(width: 520)
             .homeStyle()
         try draw(darkFinal, "tour_2_dark", scheme: .dark)
     }

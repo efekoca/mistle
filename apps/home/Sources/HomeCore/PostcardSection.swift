@@ -105,23 +105,22 @@ struct PostcardSection: View {
     }
 
     private func thumbnail(_ card: Postcard) -> some View {
-        Group {
-            if let image {
-                Image(decorative: image, scale: 2)
-                    .resizable().interpolation(.high).scaledToFit()
-                    .clipShape(.rect(cornerRadius: job.aspect == .portrait ? 8 : 12))
-            } else if loadError != nil {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-            } else {
-                ProgressView().controlSize(.small)
+        Color.well.aspectRatio(16 / 9, contentMode: .fit)
+            .clipShape(.rect(cornerRadius: 12))
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 2)
+                        .resizable().interpolation(.high).scaledToFit()
+                        .clipShape(.rect(cornerRadius: job.aspect == .portrait ? 8 : 12))
+                } else if loadError != nil {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
             }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 223)
-        .background(Color.well, in: .rect(cornerRadius: 12))
-        .accessibilityElement()
-        .accessibilityLabel("Postcard preview")
-        .accessibilityValue(card.scene?.title ?? "Unavailable")
+            .accessibilityElement()
+            .accessibilityLabel("Postcard preview")
+            .accessibilityValue(card.scene?.title ?? "Unavailable")
     }
 
     private var options: some View {

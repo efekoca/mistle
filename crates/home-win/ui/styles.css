@@ -2096,7 +2096,7 @@ body {
 
 .modal-dialog {
   width: 100%;
-  max-width: 432px;
+  max-width: 492px;
   max-height: calc(100vh - 28px);
   background: var(--canvas);
   color: var(--ink);
@@ -2137,8 +2137,8 @@ body {
 }
 
 .modal-dialog.tree-editor-dialog {
-  width: min(444px, calc(100vw - 16px));
-  max-width: 444px;
+  width: min(504px, calc(100vw - 16px));
+  max-width: 504px;
 }
 
 .modal-scroll {

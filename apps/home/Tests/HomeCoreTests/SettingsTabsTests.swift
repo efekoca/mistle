@@ -12,7 +12,7 @@ final class SettingsTabsTests: XCTestCase {
                 let view = SettingsView(agent: agent).environment(\.colorScheme, scheme)
                 let host = NSHostingView(rootView: view)
                 let window = NSWindow(
-                    contentRect: CGRect(x: 0, y: 0, width: 460, height: 420),
+                    contentRect: CGRect(x: 0, y: 0, width: 520, height: 420),
                     styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                     backing: .buffered, defer: false
                 )
@@ -20,8 +20,8 @@ final class SettingsTabsTests: XCTestCase {
                 window.titlebarAppearsTransparent = true
                 window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 window.contentView = host
-                for height: CGFloat in [420, 445, 640, 800, 445] {
-                    window.setFrame(CGRect(x: 0, y: 0, width: 460, height: height), display: false)
+                for height: CGFloat in [420, 445, 760, 800, 445] {
+                    window.setFrame(CGRect(x: 0, y: 0, width: 520, height: height), display: false)
                     host.layoutSubtreeIfNeeded()
                     XCTAssertFalse(window.isVisible)
                     XCTAssertEqual(host.bounds.height, height)
@@ -651,7 +651,7 @@ final class SettingsTabsTests: XCTestCase {
         let modes = ["Natural", "Subtle", "Rich"]
         let sizes = ["Small", "Medium"]
         var sent: [Command] = []
-        func snow(_ width: CGFloat = 460) -> NSView {
+        func snow(_ width: CGFloat = 520) -> NSView {
             host(.snow, state: state, width: width, height: 560, scheme: .light) { sent.append($0) }
         }
 
@@ -757,7 +757,7 @@ final class SettingsTabsTests: XCTestCase {
         state.objectLayer = .moving
         state.tree = TreeDesign()
         let titles = SnowmanStyle.allCases.map(\.title)
-        for (width, scheme) in [(CGFloat(340), ColorScheme.dark), (460, .light)] {
+        for (width, scheme) in [(CGFloat(340), ColorScheme.dark), (520, .light)] {
             state.snowmanStyle = nil
             let legacy = host(.objects, state: state, width: width, height: 420, scheme: scheme)
             XCTAssertNil(picker(titles, in: legacy))
@@ -802,7 +802,7 @@ final class SettingsTabsTests: XCTestCase {
         return host
     }
 
-    private func render(_ tab: SettingsTab, state: AgentState, width: CGFloat = 460, height: CGFloat, name: String,
+    private func render(_ tab: SettingsTab, state: AgentState, width: CGFloat = 520, height: CGFloat, name: String,
                         problem: String? = nil) throws {
         try FileManager.default.createDirectory(at: PictureTests.stills, withIntermediateDirectories: true)
         for scheme in [ColorScheme.light, .dark] {
@@ -833,7 +833,7 @@ final class SettingsTabsTests: XCTestCase {
     }
 
     private func snapshot(
-        _ tab: SettingsTab, state: AgentState, width: CGFloat = 460, height: CGFloat, scheme: ColorScheme = .light
+        _ tab: SettingsTab, state: AgentState, width: CGFloat = 520, height: CGFloat, scheme: ColorScheme = .light
     ) throws -> Data {
         let view = host(tab, state: state, width: width, height: height, scheme: scheme)
         let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))

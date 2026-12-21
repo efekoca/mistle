@@ -3,16 +3,18 @@
 
 use crate::protocol::PreviewMode;
 
-/// Default logical width in DIPs, matching Mac Home (`460`).
-pub const DEFAULT_WIDTH_DIP: i32 = 460;
+/// Default logical width in DIPs, matching Mac Home (`520`).
+pub const DEFAULT_WIDTH_DIP: i32 = 520;
 /// Minimum logical width in DIPs.
-pub const MIN_WIDTH_DIP: i32 = 460;
+pub const MIN_WIDTH_DIP: i32 = 520;
 /// Maximum logical width in DIPs (locked width, vertical resize, matching Mac Home).
-pub const MAX_WIDTH_DIP: i32 = 460;
+pub const MAX_WIDTH_DIP: i32 = 520;
 /// Minimum logical height in DIPs, matching Mac Home (`420`).
 pub const MIN_HEIGHT_DIP: i32 = 420;
-/// Ideal startup logical height in DIPs, matching Mac Home (`640`).
-pub const IDEAL_HEIGHT_DIP: i32 = 640;
+/// Ideal startup logical height in DIPs, matching Mac Home (`760`).
+pub const IDEAL_HEIGHT_DIP: i32 = 760;
+/// Top and bottom work-area margin in DIPs for the opening window height, matching Mac Home (`24`).
+pub const WORK_AREA_MARGIN_Y_DIP: i32 = 24;
 /// Maximum logical viewport width in DIPs for the expanded wallpaper preview, matching Mac Home.
 pub const PREVIEW_MAX_WIDTH_DIP: i32 = 1280;
 /// Horizontal work-area margin in DIPs for the expanded wallpaper preview.
@@ -139,8 +141,22 @@ pub fn scale_dip(dip: i32, dpi: u32) -> i32 {
     scaled.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+fn usable_vertical_bounds(work_top: i32, work_bottom: i32, margin_y: i32) -> (i32, i32, i32) {
+    let raw_h = (work_bottom - work_top).max(1);
+    let margin = margin_y.max(0);
+    let inset = if i64::from(raw_h) > i64::from(margin) * 2 {
+        margin
+    } else {
+        0
+    };
+    let top = work_top + inset;
+    let bottom = work_bottom - inset;
+    (top, bottom, (bottom - top).max(1))
+}
+
 /// Centers a `(width, height)` window rectangle inside a monitor work area `(left, top, right,
-/// bottom)`, clamping dimensions if the monitor is smaller than the ideal window height.
+/// bottom)` inset vertically by `margin_y` at top and bottom, clamping dimensions if the usable
+/// area is smaller than the target window size.
 pub fn centered_in_work_area(
     width: i32,
     height: i32,
@@ -148,38 +164,43 @@ pub fn centered_in_work_area(
     work_top: i32,
     work_right: i32,
     work_bottom: i32,
+    margin_y: i32,
 ) -> (i32, i32, i32, i32) {
     let avail_w = (work_right - work_left).max(1);
-    let avail_h = (work_bottom - work_top).max(1);
+    let (usable_top, _, usable_h) = usable_vertical_bounds(work_top, work_bottom, margin_y);
     let w = width.min(avail_w).max(1);
-    let h = height.min(avail_h).max(1);
+    let h = height.min(usable_h).max(1);
     let x = work_left + (avail_w - w) / 2;
-    let y = work_top + (avail_h - h) / 2;
+    let y = usable_top + (usable_h - h) / 2;
     (x, y, w, h)
 }
 
-/// Clamps a saved normal window rectangle into a target monitor work area while enforcing the
-/// DPI-scaled locked normal width (`target_w`) and minimum height (`min_h`).
+/// Clamps a saved normal window rectangle into a target monitor work area inset vertically by
+/// `margin_y` at top and bottom, enforcing the DPI-scaled locked normal width (`target_w`) and at
+/// least the DPI-scaled ideal outer height (`ideal_h`) capped to the usable height. Keeps the
+/// saved top edge where possible before clamping fully inside the usable area.
 #[allow(clippy::too_many_arguments)]
 pub fn clamp_restored_normal_rect(
     saved_left: i32,
     saved_top: i32,
     saved_h: i32,
     target_w: i32,
-    min_h: i32,
+    ideal_h: i32,
     work_left: i32,
     work_top: i32,
     work_right: i32,
     work_bottom: i32,
+    margin_y: i32,
 ) -> (i32, i32, i32, i32) {
     let avail_w = (work_right - work_left).max(1);
-    let avail_h = (work_bottom - work_top).max(1);
+    let (usable_top, usable_bottom, usable_h) =
+        usable_vertical_bounds(work_top, work_bottom, margin_y);
     let w = target_w.clamp(1, avail_w);
-    let h = saved_h.max(min_h).clamp(1, avail_h);
+    let h = saved_h.max(ideal_h).clamp(1, usable_h);
     let max_x = (work_right - w).max(work_left);
-    let max_y = (work_bottom - h).max(work_top);
+    let max_y = (usable_bottom - h).max(usable_top);
     let x = saved_left.clamp(work_left, max_x);
-    let y = saved_top.clamp(work_top, max_y);
+    let y = saved_top.clamp(usable_top, max_y);
     (x, y, w, h)
 }
 
@@ -254,9 +275,9 @@ mod win {
 
     use super::{
         DEFAULT_WIDTH_DIP, IDEAL_HEIGHT_DIP, MAX_WIDTH_DIP, MIN_HEIGHT_DIP, MIN_WIDTH_DIP,
-        PREVIEW_MIN_HEIGHT_DIP, ThemeSignals, centered_in_work_area, clamp_restored_normal_rect,
-        effective_canvas_rgb, effective_titlebar_dark, expanded_preview_client_size,
-        rgb_to_colorref, scale_dip, titlebar_caption_color,
+        PREVIEW_MIN_HEIGHT_DIP, ThemeSignals, WORK_AREA_MARGIN_Y_DIP, centered_in_work_area,
+        clamp_restored_normal_rect, effective_canvas_rgb, effective_titlebar_dark,
+        expanded_preview_client_size, rgb_to_colorref, scale_dip, titlebar_caption_color,
     };
     use crate::args::LaunchArgs;
     use crate::bridge::{self, SaveOutcome};
@@ -885,21 +906,23 @@ mod win {
                         } else {
                             unsafe { GetDpiForWindow(self.hwnd) }.max(96)
                         };
-                        let (target_w, min_h) = window_frame_size_for_client(
+                        let (target_w, ideal_h) = window_frame_size_for_client(
                             scale_dip(DEFAULT_WIDTH_DIP, dpi),
-                            scale_dip(MIN_HEIGHT_DIP, dpi),
+                            scale_dip(IDEAL_HEIGHT_DIP, dpi),
                             dpi,
                         );
+                        let margin_y = scale_dip(WORK_AREA_MARGIN_Y_DIP, dpi);
                         clamp_restored_normal_rect(
                             saved.left,
                             saved.top,
                             saved.bottom - saved.top,
                             target_w,
-                            min_h,
+                            ideal_h,
                             work.left,
                             work.top,
                             work.right,
                             work.bottom,
+                            margin_y,
                         )
                     } else {
                         let work = monitor_info_for_window(self.hwnd).rcWork;
@@ -910,6 +933,7 @@ mod win {
                             scale_dip(IDEAL_HEIGHT_DIP, dpi),
                             dpi,
                         );
+                        let margin_y = scale_dip(WORK_AREA_MARGIN_Y_DIP, dpi);
                         centered_in_work_area(
                             outer_w,
                             outer_h,
@@ -917,6 +941,7 @@ mod win {
                             work.top,
                             work.right,
                             work.bottom,
+                            margin_y,
                         )
                     };
                     // SAFETY: Restores normal window geometry and refreshes non-client frame.
@@ -950,6 +975,7 @@ mod win {
                         work.top,
                         work.right,
                         work.bottom,
+                        0,
                     );
                     // SAFETY: Resizes and centers our window on the current monitor work area.
                     let _ = unsafe {
@@ -1665,6 +1691,7 @@ mod win {
             work.top,
             work.right,
             work.bottom,
+            WORK_AREA_MARGIN_Y_DIP,
         );
 
         // Create window initially hidden; reveal as soon as WebView2 paints (`Ready` or timeout).
@@ -1700,8 +1727,16 @@ mod win {
             scale_dip(IDEAL_HEIGHT_DIP, dpi),
             dpi,
         );
-        let (x, y, w, h) =
-            centered_in_work_area(dpi_w, dpi_h, work.left, work.top, work.right, work.bottom);
+        let margin_y = scale_dip(WORK_AREA_MARGIN_Y_DIP, dpi);
+        let (x, y, w, h) = centered_in_work_area(
+            dpi_w,
+            dpi_h,
+            work.left,
+            work.top,
+            work.right,
+            work.bottom,
+            margin_y,
+        );
         // SAFETY: Moves hidden window to exact DPI-scaled centered rectangle.
         let _ = unsafe { SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
         apply_dwm_dark_mode(hwnd, initial_theme, PreviewMode::Normal);
@@ -2213,42 +2248,77 @@ mod tests {
     }
 
     #[test]
-    fn restored_normal_rect_clamps_to_work_area_and_rescales_width() {
+    fn restored_normal_rect_grows_to_ideal_and_clamps_to_usable_work_area() {
+        // Saved short frame (448) grows to ideal (760) while preserving its top edge.
+        assert_eq!(
+            clamp_restored_normal_rect(60, 112, 448, 520, 760, 0, 0, 1512, 949, 24),
+            (60, 112, 520, 760)
+        );
+        // Saved short frame near bottom slides up into the bottom margin.
+        assert_eq!(
+            clamp_restored_normal_rect(60, 401, 448, 520, 760, 0, 0, 1512, 949, 24),
+            (60, 165, 520, 760)
+        );
+        // Saved tall frame within usable height (901) is kept; taller frames are capped.
+        assert_eq!(
+            clamp_restored_normal_rect(60, 40, 850, 520, 760, 0, 0, 1512, 949, 24),
+            (60, 40, 520, 850)
+        );
+        assert_eq!(
+            clamp_restored_normal_rect(60, 10, 940, 520, 760, 0, 0, 1512, 949, 24),
+            (60, 24, 520, 901)
+        );
+        // 900px saved frame on an 879px work area (949 minus 70px taskbar) caps to 831px.
+        assert_eq!(
+            clamp_restored_normal_rect(60, 10, 900, 520, 760, 0, 0, 1512, 879, 24),
+            (60, 24, 520, 831)
+        );
+        // Small screen (usable height 652 < 760) caps to the usable height inside margins.
+        assert_eq!(
+            clamp_restored_normal_rect(100, 150, 448, 520, 760, 0, 0, 1280, 700, 24),
+            (100, 24, 520, 652)
+        );
         // Unplugged secondary monitor at x = 2200 clamps onto primary 1920x1040 work area.
         assert_eq!(
-            clamp_restored_normal_rect(2200, 120, 680, 476, 460, 0, 0, 1920, 1040),
-            (1444, 120, 476, 680)
+            clamp_restored_normal_rect(2200, 120, 680, 536, 799, 0, 0, 1920, 1040, 24),
+            (1384, 120, 536, 799)
         );
-        // Saved rect above/left of work area clamps to origin and respects target DPI width.
+        // Saved rect above/left of work area clamps inside top margin and uses target DPI width.
         assert_eq!(
-            clamp_restored_normal_rect(-300, -100, 300, 690, 460, 0, 0, 1920, 1040),
-            (0, 0, 690, 460)
+            clamp_restored_normal_rect(-300, -100, 300, 780, 760, 0, 0, 1920, 1040, 24),
+            (0, 24, 780, 760)
         );
-        // Short display clamps height safely without exceeding work area.
+        // Very short display clamps height safely inside top/bottom margins.
         assert_eq!(
-            clamp_restored_normal_rect(100, 200, 800, 476, 460, 0, 0, 1366, 400),
-            (100, 0, 476, 400)
+            clamp_restored_normal_rect(100, 200, 800, 536, 799, 0, 0, 1366, 400, 24),
+            (100, 24, 536, 352)
         );
     }
 
     #[test]
     fn dpi_scaling_and_work_area_centering_stay_in_bounds() {
-        assert_eq!(scale_dip(460, 96), 460);
-        assert_eq!(scale_dip(460, 144), 690);
-        assert_eq!(scale_dip(460, 192), 920);
-        assert_eq!(scale_dip(640, 120), 800);
+        assert_eq!(scale_dip(520, 96), 520);
+        assert_eq!(scale_dip(520, 144), 780);
+        assert_eq!(scale_dip(520, 192), 1040);
+        assert_eq!(scale_dip(760, 120), 950);
+        assert_eq!(scale_dip(24, 144), 36);
         // Bogus low DPI clamps safely to 96.
-        assert_eq!(scale_dip(460, 0), 460);
+        assert_eq!(scale_dip(520, 0), 520);
 
-        // Normal desktop centers cleanly.
+        // Normal desktop centers cleanly at ideal height within top/bottom margins.
         assert_eq!(
-            centered_in_work_area(460, 640, 0, 0, 1920, 1040),
-            (730, 200, 460, 640)
+            centered_in_work_area(520, 760, 0, 0, 1920, 1040, 24),
+            (700, 140, 520, 760)
         );
-        // Short display clamps height instead of pushing title bar off screen.
+        // Small display caps height to usable height (728 - 48 = 680) inside top/bottom margins.
         assert_eq!(
-            centered_in_work_area(460, 800, 0, 0, 1366, 728),
-            (453, 0, 460, 728)
+            centered_in_work_area(520, 760, 0, 0, 1366, 728, 24),
+            (423, 24, 520, 680)
+        );
+        // Expanded preview centering with zero extra margin keeps full work area height.
+        assert_eq!(
+            centered_in_work_area(520, 800, 0, 0, 1366, 728, 0),
+            (423, 0, 520, 728)
         );
     }
 
@@ -2264,7 +2334,7 @@ mod tests {
         assert_eq!(expanded_preview_client_size(3840, 2080, 192), (2560, 1592));
         // Narrow work area is width-limited: 900 - 80 = 820.
         assert_eq!(expanded_preview_client_size(900, 900, 96), (820, 537));
-        // Tiny display never shrinks below the 460 DIP minimum width.
-        assert_eq!(expanded_preview_client_size(400, 300, 96), (460, 334));
+        // Tiny display never shrinks below the 520 DIP minimum width.
+        assert_eq!(expanded_preview_client_size(400, 300, 96), (520, 368));
     }
 }

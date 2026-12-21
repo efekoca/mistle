@@ -44,9 +44,50 @@ struct Root: View {
         )
         // Read in a view's body, so that a change redraws it.
         .environment(\.windowVisible, delegate.visible)
+        .background(
+            WindowSizer { delegate.applyOpeningFrame(to: $0) }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        )
         .onAppear { agent.connect() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             agent.refreshLoginStatus()
+        }
+    }
+}
+
+private struct WindowSizer: NSViewRepresentable {
+    let onWindow: @MainActor (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> SizerView {
+        SizerView(onWindow: onWindow)
+    }
+
+    func updateNSView(_ view: SizerView, context: Context) {}
+
+    final class SizerView: NSView {
+        let onWindow: @MainActor (NSWindow) -> Void
+        private var scheduled = false
+
+        init(onWindow: @escaping @MainActor (NSWindow) -> Void) {
+            self.onWindow = onWindow
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard !scheduled, window != nil else { return }
+            scheduled = true
+            // Wait one main-queue turn so SwiftUI finishes restoring the autosaved frame.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window else { return }
+                    self.onWindow(window)
+                }
+            }
         }
     }
 }
@@ -56,6 +97,17 @@ struct Root: View {
 final class Delegate: NSObject, NSApplicationDelegate {
     private(set) var visible = true
     @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored private var sizedOpeningWindow = false
+
+    func applyOpeningFrame(to window: NSWindow) {
+        guard !sizedOpeningWindow else { return }
+        sizedOpeningWindow = true
+        guard let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
+        let target = HomeWindow.openingFrame(saved: window.frame, visible: visible)
+        if target != window.frame {
+            window.setFrame(target, display: true)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         observer = NotificationCenter.default.addObserver(

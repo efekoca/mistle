@@ -20,7 +20,7 @@ extension PictureTests {
             let view = VStack(spacing: 12) {
                 MemorySection(memory: card) { _ in XCTFail("Drawing sent a command") }
             }
-            .padding(16).frame(width: card.style == .topHat ? 460 : 340).homeStyle()
+            .padding(16).frame(width: card.style == .topHat ? 520 : 340).homeStyle()
             try draw(view, "memory_\(card.style.rawValue)\(card.balls == 3 ? "_three" : "")",
                      scheme: card.kept ? .dark : .light)
         }

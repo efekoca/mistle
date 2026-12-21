@@ -294,7 +294,7 @@ extension PictureTests {
             .environment(\.windowVisible, false)
             try draw(section, "postcard_section_\(name)", scheme: width < 400 ? .dark : .light)
         }
-        try render("picture", 460)
+        try render("picture", 520)
         XCTAssertFalse(job.animatesPreview(reduceMotion: false, visible: true))
         job.progress = 0
         try render("preparing", 340)
@@ -306,7 +306,7 @@ extension PictureTests {
         job.aspect = .portrait
         try render("clip", 340)
         job.progress = 0.48
-        try render("saving", 460)
+        try render("saving", 520)
         job.progress = nil
         try render("missing", 340, problem: PostcardError.artwork("scene").localizedDescription)
     }
