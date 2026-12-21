@@ -1,5 +1,8 @@
 use super::*;
 
+/// The longest way from a hug back to sitting.
+pub(super) const RISE_MS: Ms = 900;
+
 impl Ball {
     /// How much further out and higher the paws hold a ball larger than the
     /// captured one, so that it rests on the snow and clears the chin.

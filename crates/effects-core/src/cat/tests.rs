@@ -754,8 +754,16 @@ fn a_stroke_waits_for_the_cat_to_sit_up_from_an_interrupted_hug() {
         c.clock.duration - clip
     };
     let gather = CatTiming::default().gather[0];
-    assert_eq!(stroke(3520, 3650), gather);
-    assert_eq!(stroke(3520, 3520 + RISE_MS), 0);
+    // A quick tap can press and stroke within one frame.
+    let mut c = play(IDLE, 8.);
+    c.update(1610, IDLE, &[]);
+    c.update(1700, IDLE, &[Event::Caught(7)]);
+    c.update(3520, IDLE, &[Event::Petted]);
+    assert_eq!(c.gather_ms(), gather);
+    assert_eq!(stroke(3520, 3520), gather);
+    assert_eq!(stroke(3520, 3970), gather);
+    assert_eq!(stroke(3520, 4195), gather / 2);
+    assert_eq!(stroke(3520, 4420), 0);
     // The clip has already brought it back up.
     assert_eq!(stroke(11_500, 11_600), 0);
 }

@@ -12,11 +12,9 @@ use State::*;
 use beats::Beats;
 pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
 use behavior::Mood;
+use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
 pub use timing::*;
-
-/// How long the cat takes to sit up after it lets go of a ball.
-pub const RISE_MS: Ms = 1_280;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Facing {
@@ -264,8 +262,9 @@ pub struct CatSchedule {
     support_lost: bool,
     walk_until: Ms,
     pet_until: Ms,
-    gathering: bool,
-    /// Until then the cat is still sitting up from a hug it let go of.
+    /// The share of the extra time a pickup or a stroke takes from another posture.
+    gathering: f64,
+    /// Until then the cat may still be sitting up from a hug it let go of.
     rising_until: Ms,
     stopping: bool,
     visiting: bool,
@@ -319,7 +318,7 @@ impl CatSchedule {
             support_lost: false,
             walk_until: 0,
             pet_until: 0,
-            gathering: false,
+            gathering: 0.,
             rising_until: 0,
             stopping: false,
             visiting: false,
@@ -531,10 +530,7 @@ impl CatSchedule {
     }
 
     fn gather_ms(&self) -> Ms {
-        if !self.gathering {
-            return 0;
-        }
-        let extra = self.timing.gather[self.reduced as usize];
+        let extra = (self.timing.gather[self.reduced as usize] as f64 * self.gathering) as Ms;
         // The pointer takes the weight immediately during a pickup.
         if self.state == Carried {
             extra / 2
@@ -700,20 +696,13 @@ impl CatSchedule {
             self.after_snow = None;
         }
         self.struck &= matches!(state, Startled | Sit | Turn);
-        self.gathering = matches!(state, Petted | Carried)
-            && (self.now < self.rising_until
-                || matches!(
-                    self.state,
-                    SitToStand
-                        | Stand
-                        | StandToSit
-                        | Stretch
-                        | Start
-                        | Walk
-                        | Stop
-                        | Turn
-                        | SitFront
-                ));
+        self.gathering = match self.state {
+            _ if !matches!(state, Petted | Carried) => 0.,
+            SitToStand | Stand | StandToSit | Stretch | Start | Walk | Stop | Turn | SitFront
+            | Hug => 1.,
+            // Most of the way is over by half time, then a stroke needs less and less.
+            _ => (self.rising_until.saturating_sub(self.now) as f64 * 2. / RISE_MS as f64).min(1.),
+        };
         self.state = state;
         self.mood.enter(state, self.now);
         self.stage = Stage::Clip;

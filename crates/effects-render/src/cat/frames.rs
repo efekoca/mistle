@@ -2,7 +2,7 @@
 //! clock, selects the pose. Each capture includes its own support and hit data.
 use super::*;
 use effects_core::{
-    cat::{Beat, Cue, RISE_MS},
+    cat::{Beat, Cue},
     objects::CatPart,
 };
 use std::{collections::BTreeMap, ops::Range, sync::LazyLock};
@@ -687,7 +687,7 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
         "cradle" if at < 28. / 252. => (0., 1.45, Some(("miss", 0.)), 0.19),
         "cradle" if at < 222. / 252. => {
             // A cat with nowhere to go takes its time to sit up.
-            let span = if next == "rest" { 0.5 } else { 0.38 };
+            let span = if next == "rest" { 0.5 } else { 0.42 };
             let sample = [56., 127., 198.]
                 .into_iter()
                 .min_by(|a, b| (at * 252. - a).abs().total_cmp(&(at * 252. - b).abs()))?;
@@ -695,7 +695,7 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
         }
         "cradle" => (1., 1.0, Some(("follow", 0.)), 0.49),
         "follow" => (1., 0.49, None, 0.),
-        "unclasp" => (1., 0.38, None, 0.),
+        "unclasp" => (1., 0.42, None, 0.),
         "miss" => (1., 0.19, None, 0.),
         _ => return None,
     };
@@ -1017,15 +1017,14 @@ impl Motion {
             ) => {
                 pose = unfold(source, pose);
             }
-            (State::Sit, Stage::Hold, Some(source)) if f.local_ms < RISE_MS as f64 => {
+            (State::Sit, Stage::Hold, Some(source)) if f.local_ms < 1280. => {
                 // Mouse-down cancels play before the drag threshold. Restore
                 // balance while the now independent ball drops to the snow.
                 if matches!(
                     source.0,
                     "cradle" | "follow" | "swat" | "lowSwat" | "miss" | "unclasp"
                 ) {
-                    pose = settle_gesture(source, ("rest", f.local_ms / RISE_MS as f64))
-                        .unwrap_or(pose);
+                    pose = settle_gesture(source, ("rest", f.local_ms / 1280.)).unwrap_or(pose);
                 }
             }
             (

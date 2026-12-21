@@ -967,20 +967,30 @@ fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
     ];
 
     let calm: &[Step] = &[(0, None, Some(true))];
-    let click: &[Step] = &[
-        (0, Some(Event::Pressed), None),
-        (133, Some(Event::Petted), None),
-        (533, Some(Event::Petted), None),
-    ];
+    let clicks = [133, 433, 667, 833].map(|ms| {
+        [
+            (0, Some(Event::Pressed), None),
+            (ms, Some(Event::Petted), None),
+            (ms + 400, Some(Event::Petted), None),
+        ]
+    });
+    let tap: &[Step] = &[(0, Some(Event::Petted), None)];
+    let grab: &[Step] = &[(0, Some(Event::PickedUp), None)];
     let pickup: &[Step] = &[
         (0, Some(Event::Pressed), None),
         (100, Some(Event::PickedUp), None),
     ];
     let hugs = [4, 12, 25, 32, 40, 50, 60, 67, 75, 90].map(|pct| {
+        let [quick, slow, late, last] = clicks.each_ref().map(|c| ("hug_click", c.as_slice()));
         [
             ("hug_reduced_in_place", calm),
-            ("hug_click", click),
+            ("hug_tap", tap),
+            ("hug_grab", grab),
             ("hug_pickup", pickup),
+            quick,
+            slow,
+            late,
+            last,
         ]
         .map(|(name, script)| -> Case<'_> { (name, Hug, None, pct, script) })
     });
