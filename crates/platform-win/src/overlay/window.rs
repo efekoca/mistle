@@ -33,9 +33,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HTTRANSPARENT, HWND_TOPMOST, LWA_ALPHA,
     MA_NOACTIVATE, RegisterClassExW, RemovePropW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_NOOWNERZORDER, SetLayeredWindowAttributes, SetPropW, SetWindowPos, ShowWindow,
-    WINDOW_EX_STYLE, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
-    WNDCLASS_STYLES, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WINDOW_EX_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_PAINT, WNDCLASS_STYLES, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -47,6 +47,7 @@ use super::{
 
 const _: () = {
     assert!(WM_PAINT_RAW == WM_PAINT);
+    assert!(super::WM_DPICHANGED_RAW == WM_DPICHANGED);
     assert!(WM_NCHITTEST_RAW == WM_NCHITTEST);
     assert!(WM_MOUSEACTIVATE_RAW == WM_MOUSEACTIVATE);
     assert!(WM_ERASEBKGND_RAW == WM_ERASEBKGND);
@@ -160,6 +161,11 @@ unsafe extern "system" fn wnd_proc(
                     notify();
                 }
             });
+            LRESULT(0)
+        }
+        WindowMessageAction::DpiChanged => {
+            // A watcher on the primary display can miss a secondary display's DPI change.
+            crate::app::on_watcher_change(crate::system::Change::ScreensChanged);
             LRESULT(0)
         }
         WindowMessageAction::Return(value) => LRESULT(value),

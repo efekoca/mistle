@@ -1860,7 +1860,7 @@ fn drain_login() {
     }
 }
 
-fn on_watcher_change(change: Change) {
+pub(crate) fn on_watcher_change(change: Change) {
     match try_with_app(|app| app.on_system_change(change)) {
         BorrowApp::Ran(true) => advance_wallpaper_due(),
         BorrowApp::Ran(false) | BorrowApp::Absent => {}

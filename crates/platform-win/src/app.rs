@@ -44,9 +44,9 @@ use crate::tracking::TrackingStats;
 use crate::wallpaper::{self, MonitorTarget, WallpaperTime};
 
 #[cfg(windows)]
-pub(crate) use win::windows_build_number;
-#[cfg(windows)]
 pub use win::{attach_parent_console, run};
+#[cfg(windows)]
+pub(crate) use win::{on_watcher_change, windows_build_number};
 
 /// First Windows 11 release build (`22000`, 21H2), where DWM rounds top-level window corners by
 /// 8 logical points (DIPs). Windows 10 and the Windows taskbar on both OS versions are square.
