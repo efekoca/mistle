@@ -143,7 +143,7 @@ struct Params {
     gather_columns: vec2i,
     gather_edge: u32,
     return_radius: f32,
-    // Up to four cat footfalls this frame: (x, slot + 1, 0, 0).
+    // Up to four cat footfalls this frame: (x, slot + 1, facing sign, near side).
     paw_prints: array<vec4f, 4>,
 }
 
@@ -167,9 +167,13 @@ const BED_SIZE: u32 = (SLOTS + 2u) * COLS;
 // Rolling deltas use standard columns. A pointer cut uses native heights
 // so an aborted stroke can restore every unit, even on wide screens.
 @group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
-// Snow heights are capped at 22 and 12 pt. Store up to 32 pt in 13 bits,
-// 3 bits of sole/paw strength (0 for tires), 13 bits of peak cover, and
-// 3 bits of paw column code (0 for tires/boots, 1..=7 for cat paws).
+// Tires and boots store 13 bits of bed, 3 of sole pressure, 13 of peak height.
+// Paws use 10 bits of bed (1/32 pt), 3 of half-column offset, zero sole
+// pressure (fresh_share), 9 of cover, 4 of contact progress and 3 flags.
+const PAW: u32 = 1u << 31u;
+const PAW_LEFT: u32 = 1u << 30u;
+const PAW_NEAR: u32 = 1u << 29u;
+const PAW_MIN: u32 = 384u; // 1.5 pt
 const PRESSED: u32 = 8191u;
 @group(0) @binding(10) var<storage, read_write> tracks: array<u32, 16384>;
 @group(0) @binding(11) var<storage, read> tracks_ro: array<u32, 16384>;
@@ -402,7 +406,7 @@ fn land_on(s: u32, prev: vec2f, p: Particle, area: f32) -> bool {
         let right = select(idx, idx + 1u, c + 1 < n && stored(s, c + 1) >= 0);
         var a = q;
         var b = q;
-        if (params.track_mask & (1u << s)) != 0u {
+        if (params.track_mask & (1u << (SLOTS + s))) != 0u {
             a = fresh_share(s, idx, left, units, q);
             b = fresh_share(s, idx, right, units, q);
         }
@@ -622,7 +626,6 @@ const PAW_COVER: u32 = 448u; // 1.75 pt of fresh snow fills a shallow cat print.
 // Share the visitor's scale between the boot pressure, support and artwork.
 const VISITOR_SCALE: f32 = 0.92;
 const SOLE_RADIUS: f32 = 4.5 * VISITOR_SCALE;
-const PAW_RADIUS: f32 = 2.7;
 
 fn press_track(s: u32, c: u32, height: u32) {
     let j = track_index(s, c);
@@ -636,11 +639,33 @@ fn press_track(s: u32, c: u32, height: u32) {
     if mark == 0u {
         return;
     }
+    if (mark & PAW) != 0u {
+        let bed = (mark & 1023u) << 3u;
+        let old = (mark >> 16u) & 511u;
+        // Both fresh cover and loss of the pressed layer erase a mark for good.
+        var fill = max(old, max(height, bed) - bed);
+        fill = max(fill, 2u * (max(height, bed) - height));
+        // At the pile ceiling new flakes disappear without raising the bed.
+        // Integrate the mean incoming area there, only on exposed columns.
+        if height >= u32(max_height(s) * FIXED) && params.count > 0u
+            && !snow_hidden(vec2f(x, surf.y - 0.5), surf.order) {
+            let flux = f32(params.count) * (depth(s, x) - BACK) * params.deposit
+                * (1.45 * COL_W * 30.0 * FIXED) / (params.screen.x * (params.screen.y + 30.0));
+            fill += u32(floor(params.time * flux) - floor((params.time - params.dt) * flux));
+        }
+        if height < PAW_MIN || fill >= PAW_COVER || surf.had != 0u {
+            tracks[j] = 0u;
+            return;
+        }
+        let age = min(15u, ((mark >> 25u) & 15u) + u32(round(params.dt * 120.0)));
+        let next = (mark & 0xe000ffffu) | (age << 25u) | (fill << 16u);
+        if next != mark { tracks[j] = next; }
+        return;
+    }
     let pressed = mark & PRESSED;
     let prev_peak = (mark >> 16u) & PRESSED;
     let peak = max(prev_peak, min(height, PRESSED));
-    let cover = select(COVER, PAW_COVER, (mark >> 29u) != 0u);
-    if height < 64u || height + 96u < pressed || peak >= pressed + cover || surf.had != 0u {
+    if height < 64u || height + 96u < pressed || peak >= pressed + COVER || surf.had != 0u {
         tracks[j] = 0u;
     } else if peak > prev_peak {
         tracks[j] = (mark & 0xe000ffffu) | (peak << 16u);

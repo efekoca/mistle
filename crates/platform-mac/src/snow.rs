@@ -201,6 +201,28 @@ impl Scene {
     }
 
     #[cfg(test)]
+    /// Draw the resident and its contact shadow against transparency on the live bed.
+    pub(crate) fn test_cat_layer(
+        &self,
+        queue: &ProtocolObject<dyn MTLCommandQueue>,
+        target: &Texture,
+        params: &Params,
+    ) {
+        let commands = queue.commandBuffer().unwrap();
+        let enc = transparent_pass(&commands, target).unwrap();
+        let bytes = NonNull::from(params).cast::<c_void>();
+        unsafe {
+            enc.setVertexBytes_length_atIndex(bytes, size_of::<Params>(), 0);
+            enc.setFragmentBytes_length_atIndex(bytes, size_of::<Params>(), 0);
+        }
+        assert!(self.draw_cat(&enc, &self.piles()).0);
+        enc.endEncoding();
+        commands.commit();
+        commands.waitUntilCompleted();
+        assert_eq!(commands.status(), MTLCommandBufferStatus::Completed);
+    }
+
+    #[cfg(test)]
     pub fn test_heights(
         &self,
         queue: &ProtocolObject<dyn MTLCommandQueue>,

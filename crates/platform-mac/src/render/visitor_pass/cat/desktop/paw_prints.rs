@@ -91,105 +91,105 @@ fn pixel_diff(a: &[u8], b: &[u8]) -> u64 {
         .sum()
 }
 
+fn stamp_floor(stage: &mut Stage) {
+    stage.snow.set_paw_prints([PawPrint {
+        x: 180.,
+        slot: PawSlot::Floor,
+        facing: Facing::Right,
+        near: true,
+    }]);
+    render_once(stage, &[], &[]);
+}
+
 #[test]
-fn paw_prints_respect_snow_depth_and_leave_none_on_bare_or_thin_snow() {
+fn paw_prints_develop_only_inside_sufficient_snow_without_changing_the_silhouette() {
     for scale in [1usize, 2] {
         let mut stage = Stage::new([384, 160], scale, 30, None);
-        stage.snow.set_power_scale(0.0);
-        render_once(&mut stage, &[], &[]);
-
-        // Bare ground (0 pt): no dent, no pixels.
-        stage.snow.set_paw_prints([PawPrint {
-            x: 160.0,
-            slot: PawSlot::Floor,
-        }]);
-        render_once(&mut stage, &[], &[]);
-        assert!(stage.target.front_pixels().1.iter().all(|&v| v == 0));
-
-        // Very thin snow (0.5 pt < 0.75 pt threshold): untouched height and pixels.
-        let thin = flat_pile(&stage, 0, 384, 0.5);
-        render_once(&mut stage, &[], &[thin]);
-        let before_h = stage.scene.test_heights(&stage.queue)[0];
-        let before_px = stage.target.front_pixels().1;
-        stage.snow.set_paw_prints([PawPrint {
-            x: 160.0,
-            slot: PawSlot::Floor,
-        }]);
-        render_once(&mut stage, &[], &[]);
-        assert_eq!(stage.scene.test_heights(&stage.queue)[0], before_h);
-        assert_eq!(stage.target.front_pixels().1, before_px);
-
-        // Shallow (1.2 pt) vs medium (4.0 pt) vs deep (10.0 pt):
-        // dent depth is strictly bounded by snow depth, leaves snow underneath, and adds subtle shading.
-        let mut dips = Vec::new();
-        for depth in [1.2f32, 4.0, 10.0] {
+        for depth in [0., 0.5, 1.25, 4., 6., 10.] {
             let pile = flat_pile(&stage, 0, 384, depth);
             render_once(&mut stage, &[], &[pile]);
             let plain_h = stage.scene.test_heights(&stage.queue)[0];
-            let plain_px = stage.target.front_pixels().1;
-
-            stage.snow.set_paw_prints([PawPrint {
-                x: 180.0,
-                slot: PawSlot::Floor,
-            }]);
-            render_once(&mut stage, &[], &[]);
-            let marked_h = stage.scene.test_heights(&stage.queue)[0];
-            let marked_px = stage.target.front_pixels().1;
-            assert_eq!(effects_render::premultiplied_check(&marked_px).1, 0);
-
-            let c = 90usize;
-            let dip = plain_h[c].saturating_sub(marked_h[c]);
-            assert!(dip > 0, "scale={scale} depth={depth}: expected height dent");
-            assert!(
-                marked_h[c] >= 64,
-                "scale={scale} depth={depth}: print dug through snow ({})",
-                marked_h[c]
-            );
-            assert!(
-                f32::from(dip as u16) / 256.0 <= depth.min(1.2),
-                "scale={scale} depth={depth}: dip too deep ({dip})"
-            );
-            // Adjacent bank columns receive displaced rim snow (mass conservation).
-            let before_sum: u64 = plain_h[c - 5..=c + 5].iter().map(|&v| u64::from(v)).sum();
-            let after_sum: u64 = marked_h[c - 5..=c + 5].iter().map(|&v| u64::from(v)).sum();
-            assert_eq!(before_sum, after_sum, "snow mass not conserved");
-            assert!(
-                marked_h[c - 2] > plain_h[c - 2] || marked_h[c + 2] > plain_h[c + 2],
-                "expected raised rim on bank columns"
-            );
-
-            // Visual check: subtle cool tint (no dark holes), strictly localized around x=180.
-            let mut max_red_drop = 0u8;
-            let mut changed = 0usize;
-            let width = 384 * scale;
-            for (idx, (a, b)) in plain_px
+            let (width, plain) = stage.target.front_pixels();
+            stamp_floor(&mut stage);
+            let mut diff = 0;
+            for _ in 0..4 {
+                let current = pixel_diff(&plain, &stage.target.front_pixels().1);
+                if depth < 1.5 {
+                    assert_eq!(current, 0);
+                } else {
+                    assert!(current >= diff);
+                }
+                diff = current;
+                render_once(&mut stage, &[], &[]);
+            }
+            assert_eq!(stage.scene.test_heights(&stage.queue)[0], plain_h);
+            let marked = stage.target.front_pixels().1;
+            if depth < 1.5 {
+                assert_eq!(pixel_diff(&plain, &marked), 0);
+                continue;
+            }
+            assert!(diff > 0 && diff < pixel_diff(&plain, &marked));
+            assert_eq!(effects_render::premultiplied_check(&marked).1, 0);
+            let mut contrast = 0;
+            for (i, (a, b)) in plain
                 .chunks_exact(4)
-                .zip(marked_px.chunks_exact(4))
+                .zip(marked.chunks_exact(4))
                 .enumerate()
             {
-                if a == b {
-                    continue;
-                }
-                let px_x = idx % width;
-                assert!(
-                    (170 * scale..=190 * scale).contains(&px_x),
-                    "print leaked outside footprint at x={px_x}"
-                );
-                changed += 1;
-                // Measure shading tint on interior snow pixels below the depressed crest.
-                if a[3] > 200 && b[3] > 200 {
-                    max_red_drop = max_red_drop.max(a[2].saturating_sub(b[2]));
-                    assert!(b[0] > 140 && b[1] > 130 && b[2] > 120, "dark hole {b:?}");
+                if a != b {
+                    assert_eq!(a[3], b[3]);
+                    assert!((177 * scale..183 * scale).contains(&(i % width)));
+                    assert!(b[2] > 120);
+                    contrast = contrast.max(a[2].saturating_sub(b[2]));
                 }
             }
             assert!(
-                changed > 0 && (10..=80).contains(&max_red_drop),
-                "scale={scale} depth={depth} drop={max_red_drop}"
+                (40..=105).contains(&contrast),
+                "{scale}x {depth} pt: {contrast}"
             );
-            dips.push(dip);
+            if scale == 2 && depth == 6. {
+                // Sample the palm and four separated toes, then the gaps between them.
+                let drop = |x: usize, y: usize| {
+                    let i = ((308 + y) * width + 354 + x) * 4 + 2;
+                    plain[i].saturating_sub(marked[i])
+                };
+                for (x, y) in [(3, 6), (7, 3), (9, 5), (9, 8), (6, 10)] {
+                    assert!(drop(x, y) > 30);
+                }
+                for (x, y) in [(6, 5), (8, 4), (9, 7), (7, 9)] {
+                    assert!(drop(x, y) < 15);
+                }
+            }
+            // Melted prints must not return when the pile builds back up.
+            let clear = flat_pile(&stage, 0, 384, 0.);
+            render_once(&mut stage, &[], &[clear]);
+            let reset = flat_pile(&stage, 0, 384, depth);
+            render_once(&mut stage, &[], &[reset]);
+            assert_eq!(pixel_diff(&plain, &stage.target.front_pixels().1), 0);
         }
-        assert!(dips[0] < dips[1] && dips[1] <= dips[2], "dips={dips:?}");
     }
+}
+
+#[test]
+fn snow_also_fills_paw_prints_at_the_height_limit() {
+    let mut stage = Stage::new([384, 160], 2, 30, None);
+    let full = flat_pile(&stage, 0, 384, 22.);
+    render_once(&mut stage, &[], &[full]);
+    let plain = stage.target.front_pixels().1;
+    stamp_floor(&mut stage);
+    for _ in 0..30 {
+        render_once(&mut stage, &[], &[]);
+    }
+    assert!(pixel_diff(&plain, &stage.target.front_pixels().1) > 0);
+    stage.snow.set_density(DENSITIES[2].1);
+    stage.snow.set_power_scale(1.);
+    for _ in 0..300 {
+        render_once(&mut stage, &[], &[]);
+    }
+    stage.snow.set_power_scale(0.);
+    let full = flat_pile(&stage, 0, 384, 22.);
+    render_once(&mut stage, &[], &[full]);
+    assert_eq!(pixel_diff(&plain, &stage.target.front_pixels().1), 0);
 }
 
 #[test]
@@ -200,11 +200,10 @@ fn paw_prints_fill_in_naturally_under_snowfall() {
     render_once(&mut stage, &[], &[base]);
     let plain = stage.target.front_pixels().1;
 
-    stage.snow.set_paw_prints([PawPrint {
-        x: 180.0,
-        slot: PawSlot::Floor,
-    }]);
-    render_once(&mut stage, &[], &[]);
+    stamp_floor(&mut stage);
+    for _ in 0..4 {
+        render_once(&mut stage, &[], &[]);
+    }
     let fresh_print = stage.target.front_pixels().1;
     let initial_diff = pixel_diff(&plain, &fresh_print);
     assert!(initial_diff > 0);
@@ -240,6 +239,28 @@ fn paw_prints_fill_in_naturally_under_snowfall() {
         stage.target.front_pixels().1,
         plain,
         "filled-in print reappeared"
+    );
+}
+
+fn check_trail(stage: &mut Stage, windows: &[Window], slot: usize, width: usize, depth: f32) {
+    stage.scene.remove_cat();
+    render_once(stage, windows, &[]);
+    let marked = stage.target.front_pixels().1;
+    let [w, h] = stage.snow.params().screen;
+    let mut reference = Stage::new([w as usize, h as usize], 2, 30, stage.dock);
+    render_once(&mut reference, windows, &[]);
+    let pile = flat_pile(&reference, slot, width, depth);
+    render_once(&mut reference, windows, &[pile]);
+    let plain = reference.target.front_pixels().1;
+    assert!(
+        pixel_diff(&plain, &marked) > 5000,
+        "missing trail on {slot}"
+    );
+    assert!(
+        plain
+            .chunks_exact(4)
+            .zip(marked.chunks_exact(4))
+            .all(|(a, b)| a[3] == b[3])
     );
 }
 
@@ -281,12 +302,8 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
             "slot={slot} stamped={stamped_frames}"
         );
         let after = stage.scene.test_heights(&stage.queue)[slot];
-        let dented_cols = before
-            .iter()
-            .zip(after.iter())
-            .filter(|&(&a, &b)| b + 20 < a)
-            .count();
-        assert!(dented_cols >= 12, "slot={slot} dented_cols={dented_cols}");
+        assert_eq!(before, after);
+        check_trail(&mut stage, &[], slot, width_pt, 4.5);
     }
 
     // 2. Window top walking, then closing the window removes its prints with its pile.
@@ -341,16 +358,10 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
     }
     assert!(walked && win_stamps >= 10, "window stamps={win_stamps}");
     let after_win = stage.scene.test_heights(&stage.queue)[1];
-    assert!(
-        before_win
-            .iter()
-            .zip(after_win.iter())
-            .any(|(&a, &b)| b + 20 < a),
-        "expected paw dents on window snow pile"
-    );
+    assert_eq!(before_win, after_win);
+    check_trail(&mut stage, &windows, 1, 360, 4.5);
 
     // Close the window: its pile spills and its prints are cleared.
-    stage.scene.remove_cat();
     render_once(&mut stage, &[], &[]);
     render_once(&mut stage, &[], &[]);
     assert!(
@@ -418,12 +429,8 @@ fn walking_prints_in_metal_match_across_15_30_and_60_hz() {
         }
         assert!(walked);
         let after = stage.scene.test_heights(&stage.queue)[0];
-        let dented = before
-            .iter()
-            .zip(after.iter())
-            .filter(|&(&a, &b)| b + 20 < a)
-            .count();
-        assert!(dented >= 12, "{hz} Hz dented={dented}");
+        assert_eq!(before, after);
+        check_trail(&mut stage, &[], 0, 480, 4.5);
         totals.push(stamps);
     }
     assert_eq!(totals, [23, 23, 23], "footfall counts across 15/30/60 Hz");
@@ -521,4 +528,85 @@ fn snowfall_start_plays_3d_watch_on_metal_after_delay() {
         last_watch - first_watch
     );
     assert!(indices[last_watch + 1..].iter().all(|&idx| idx <= sit_max));
+}
+
+#[test]
+fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
+    if !source().is_dir() {
+        return;
+    }
+    const WIDTH: usize = 480;
+    const HEIGHT: usize = 180;
+    const DEPTH: usize = 6;
+    const SCALE: usize = 2;
+    let snow_start = WIDTH * SCALE * (HEIGHT - DEPTH) * SCALE;
+    let setup = || {
+        let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, 30, None);
+        let mut desk = Desk::new(480., 180., &[]);
+        resident(&stage, CatCoat::Ginger, walk_timing(1500));
+        let pile = flat_pile(&stage, 0, WIDTH, DEPTH as f32);
+        tick_cat(&mut stage, &mut desk, &[], 0., &[pile]);
+        (stage, desk)
+    };
+    let (mut plain, mut desk_a) = setup();
+    let (mut printed, mut desk_b) = setup();
+    let mut walked = false;
+    let mut count = 0;
+    let mut marked = 0;
+    for i in 1..750 {
+        let now = f64::from(i) / 30.;
+        let state = plain.step_cat_with_idle(&mut desk_a, now, IDLE);
+        plain.snow.set_paw_prints([]);
+        render_once(&mut plain, &[], &[]);
+        assert_eq!(state, tick_cat(&mut printed, &mut desk_b, &[], now, &[]));
+        walked |= state == State::Walk;
+        if !matches!(state, State::Start | State::Walk | State::Stop) {
+            if walked {
+                break;
+            }
+            continue;
+        }
+        count += 1;
+        let inspect = |stage: &Stage| {
+            let bed = stage.scene.test_heights(&stage.queue);
+            // Use this exact GPU frame for the hit target, even with the pointer away.
+            let anchor = stage.scene.with_cat(|resident| {
+                let cat = resident.unwrap();
+                cat.set_bed(&[bed[0], bed[DOCK]], cat.bed_frame(stage.snow.params()));
+                cat.hit_target(&stage.snow, &[], &stage.visit, &Plow::default(), None)
+                    .unwrap()
+                    .anchor
+            });
+            let composite = stage.target.front_pixels().1;
+            assert!(stage.target.present(|texture| stage.scene.test_cat_layer(
+                &stage.queue,
+                texture,
+                stage.snow.params()
+            )));
+            (bed[0], anchor, stage.target.front_pixels().1, composite)
+        };
+        plain.scene.with_cat(|ra| {
+            printed.scene.with_cat(|rb| {
+                let d = &ra.unwrap().drawing;
+                let e = &rb.unwrap().drawing;
+                assert_eq!(d.preview_frame().unwrap().0, e.preview_frame().unwrap().0);
+                assert_eq!(d.uniforms, e.uniforms);
+            })
+        });
+        let (ha, aa, pa, ca) = inspect(&plain);
+        let (hb, ab, pb, cb) = inspect(&printed);
+        assert_eq!(ha, hb, "bed at frame {i}");
+        assert_eq!(aa, ab, "lifted anchor at frame {i}");
+        assert!(pa == pb, "cat or shadow at frame {i}");
+        assert!(
+            ca.chunks_exact(4)
+                .zip(cb.chunks_exact(4))
+                .enumerate()
+                .all(|(j, (x, y))| x == y || (j >= snow_start && x[3] == y[3])),
+            "difference outside snow at frame {i}"
+        );
+        marked += usize::from(ca != cb);
+    }
+    assert_eq!(count, 120);
+    assert!(marked > 100);
 }

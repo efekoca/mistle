@@ -595,6 +595,7 @@ fn footfalls_emit_one_print_per_plant_across_15_30_60_hz_and_none_in_air_or_rest
         let mut cat = Cat::new(17, &snow, stroll_timing(1500));
         cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
         let mut prints = Vec::new();
+        let mut stride = Vec::new();
         let mut walked = false;
         let mut stopped = false;
         for _ in 0..(20 * hz) {
@@ -621,6 +622,9 @@ fn footfalls_emit_one_print_per_plant_across_15_30_60_hz_and_none_in_air_or_rest
             for print in emitted {
                 assert_eq!(print.slot, PawSlot::Floor);
                 assert!(print.x > 100. && print.x < 540., "out of bounds: {print:?}");
+                if state == State::Walk {
+                    stride.push(print);
+                }
                 prints.push(print.x);
             }
             walked |= state == State::Walk;
@@ -637,6 +641,12 @@ fn footfalls_emit_one_print_per_plant_across_15_30_60_hz_and_none_in_air_or_rest
             "{hz} Hz expected 23 footfalls, got {}: {prints:?}",
             prints.len()
         );
+        // The near and far forepaws alternate, each followed by its own hind paw.
+        for plants in stride.chunks_exact(4) {
+            assert_ne!(plants[0].near, plants[2].near);
+            assert_ne!(plants[1].near, plants[3].near);
+            assert!((6.0..=10.0).contains(&(plants[0].x - plants[2].x).abs()));
+        }
         counts.push(prints.len());
         all_positions.push(prints);
     }
@@ -739,24 +749,31 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
 
     snow.set_paw_prints([
         PawPrint {
+            facing: Facing::Right,
+            near: true,
             x: 150.,
             slot: PawSlot::Floor,
         },
         PawPrint {
+            facing: Facing::Left,
+            near: false,
             x: 220.,
             slot: PawSlot::Dock,
         },
         PawPrint {
+            facing: Facing::Right,
+            near: true,
             x: 180.,
             slot: PawSlot::Window(42),
         },
     ]);
     let p = snow.step(&[win], &[]);
     assert!(p.has_paw_prints());
-    assert_eq!(p.paw_prints[0], [150., 1., 0., 0.]);
-    assert_eq!(p.paw_prints[1], [220., (DOCK + 1) as f32, 0., 0.]);
-    assert_eq!(p.paw_prints[2], [180., 2., 0., 0.]);
+    assert_eq!(p.paw_prints[0], [150., 1., 1., 1.]);
+    assert_eq!(p.paw_prints[1], [220., (DOCK + 1) as f32, -1., 0.]);
+    assert_eq!(p.paw_prints[2], [180., 2., 1., 1.]);
     assert_eq!(p.paw_prints[3], [0.; 4]);
+    assert_eq!(p.track_mask >> SLOTS, 0, "paws must not steer falling snow");
     assert_ne!(p.track_mask & 1, 0);
     assert_ne!(p.track_mask & (1 << DOCK), 0);
     assert_ne!(p.track_mask & (1 << 1), 0);
@@ -766,6 +783,8 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
 
     // A print queued for a window that closes on the same step is dropped.
     snow.set_paw_prints([PawPrint {
+        facing: Facing::Right,
+        near: true,
         x: 180.,
         slot: PawSlot::Window(42),
     }]);

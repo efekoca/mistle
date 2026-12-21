@@ -1521,7 +1521,8 @@ impl Drawing {
                         self.footfalls.lifted[i] = true;
                     } else if self.footfalls.lifted[i] && c.weights[i] >= PLANT_WEIGHT {
                         self.footfalls.lifted[i] = false;
-                        self.footfalls.record(self.uniforms.anchor[0] + paw_x);
+                        self.footfalls
+                            .record(self.uniforms.anchor[0] + paw_x, i, sign);
                     }
                 }
             } else if pose.0 == "stand"
@@ -1531,7 +1532,8 @@ impl Drawing {
                 // At 15 Hz, the final hind-paw plant of `stop` can land right on the cut to `stand`.
                 for (i, &[paw_x, _]) in paws.iter().enumerate() {
                     if self.footfalls.lifted[i] && c.weights[i] >= PLANT_WEIGHT {
-                        self.footfalls.record(self.uniforms.anchor[0] + paw_x);
+                        self.footfalls
+                            .record(self.uniforms.anchor[0] + paw_x, i, sign);
                     }
                 }
                 self.footfalls.clear_state();

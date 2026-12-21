@@ -86,6 +86,7 @@ fn dock_surface(snow: &Snow) -> [f32; 2] {
 }
 
 #[repr(C)]
+#[derive(Debug, PartialEq)]
 pub struct Uniforms {
     pub anchor: [f32; 2],
     slot: u32,
@@ -125,6 +126,8 @@ pub enum PawSlot {
 pub struct PawPrint {
     pub x: f32,
     pub slot: PawSlot,
+    pub facing: Facing,
+    pub near: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -172,7 +175,7 @@ impl IntoIterator for PawPrints {
 struct Footfalls {
     lifted: [bool; 4],
     facing: Option<Facing>,
-    recent: [f32; 4],
+    recent: [(f32, bool); 4],
     recent_len: usize,
 }
 
@@ -187,9 +190,15 @@ impl Footfalls {
         self.recent_len = 0;
     }
 
-    fn record(&mut self, x: f32) {
+    fn record(&mut self, x: f32, foot: usize, sign: f32) {
         if self.recent_len < self.recent.len() {
-            self.recent[self.recent_len] = x;
+            // Captures interleave fore/hind on each side. Undo the 63° camera's
+            // lateral projection (0.32 × 18 pt × cos 63°) on the snow plane.
+            // Centre the fore/hind pair on their shared track at cruising speed.
+            let near = foot < 2;
+            let lateral = if near { 2.6 } else { -2.6 };
+            let register = if foot % 2 == 0 { -1.4 } else { 1.4 };
+            self.recent[self.recent_len] = (x + sign * (lateral + register), near);
             self.recent_len += 1;
         }
     }
@@ -225,7 +234,7 @@ impl Drawing {
         self.footfalls.clear_all();
     }
 
-    pub(super) fn take_footfalls(&mut self) -> ([f32; 4], usize) {
+    pub(super) fn take_footfalls(&mut self) -> ([(f32, bool); 4], usize) {
         let len = std::mem::take(&mut self.footfalls.recent_len);
         (self.footfalls.recent, len)
     }
@@ -753,9 +762,14 @@ impl Cat {
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
         if let Some(slot) = support {
-            let (xs, count) = self.drawing.take_footfalls();
-            for &x in &xs[..count] {
-                self.pending_paws.push(PawPrint { x, slot });
+            let (plants, count) = self.drawing.take_footfalls();
+            for &(x, near) in &plants[..count] {
+                self.pending_paws.push(PawPrint {
+                    x,
+                    slot,
+                    near,
+                    facing: frame.facing,
+                });
             }
         } else {
             self.drawing.clear_footfalls();
