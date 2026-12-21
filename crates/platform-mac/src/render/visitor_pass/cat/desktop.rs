@@ -10,6 +10,7 @@ mod life;
 mod paw_prints;
 mod play;
 mod reactions;
+mod shedding;
 mod turns;
 mod windows;
 

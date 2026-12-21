@@ -1666,13 +1666,14 @@ impl Drawing {
         self.snow_bounds = [centers[0], centers[2]]
             .map(|[x, y]| Rect::new(f64::from(x) - 12., f64::from(y) - 16., 24., 12.));
 
-        let dusting = match (frame.state, frame.stage) {
-            (_, Stage::ClearSnow) => 1. - frame.local_ms / TIMING.snow_clear as f64,
-            (State::Shake, _) => 1. - frame.local_ms / 490.,
-            (State::Carried, _) => 1. - frame.local_ms / 550.,
-            _ => 1.,
-        }
-        .clamp(0., 1.) as f32;
+        self.release = dusting::Release::new(
+            frame,
+            &TIMING,
+            self.uniforms.dusting,
+            [c.centers[0], c.centers[2]]
+                .map(|[x, y]| [WIDTH as f32 * 0.5 + 2. * x, 2. * (BASE + y)]),
+        );
+        let dusting = self.release.remaining;
         let layers = if pose.0 == "cradle" { 3 } else { 2 };
         for layer in 0..layers {
             let first = layer * 4;

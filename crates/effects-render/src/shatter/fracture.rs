@@ -276,6 +276,7 @@ impl Burst {
             let mist = n < 4;
             let side = if n % 2 == 0 { 1. } else { -1. };
             self.powder.push(Grain {
+                area: 0.,
                 x: l.x + side * r * self.rng.range(0.2, 0.93),
                 y: l.y + self.rng.range(-0.25, 0.55) * r,
                 vx: side * self.rng.range(75., 210.) + self.carry * 0.46,

@@ -684,3 +684,145 @@ fn a_ball_breaking_on_the_cat_sheds_powder_away_from_it_that_dies_out() {
         assert!(snow.shatter_frame().powder.is_none());
     }
 }
+
+impl ShatterState {
+    pub(crate) fn coat_motion(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.coat
+            .grains
+            .iter()
+            .filter(|g| !g.mist)
+            .map(|g| (g.vx, g.radius))
+    }
+}
+
+#[test]
+fn shed_snow_crosses_only_surfaces_under_its_flight() {
+    let windows = [Window {
+        id: 7,
+        frame: Rect::new(100., 80., 140., 85.),
+        seen: 0.,
+    }];
+    for fps in [15., 30., 60.] {
+        let mut snow = Snow::new(500., 240., DENSITIES[0].1, fps);
+        snow.set_power_scale(0.);
+        snow.set_dock(Some(Rect::new(300., 180., 140., 60.)));
+        snow.step(&windows, &[]);
+        snow.shatter.settled = true;
+        // The last two leave the right edges before they reach the lip.
+        for (i, (x, speed)) in [
+            (150., 0.),
+            (350., 0.),
+            (55., 0.),
+            (238., 180.),
+            (438., 180.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            snow.shatter
+                .shed([x, 40.], [0., 0.], speed, 0., 0.45, i as u64);
+        }
+        assert!(snow.has_active_shatter());
+        let mut area = [0.; SLOTS];
+        for _ in 0..2 * fps as usize {
+            snow.step(&windows, &[]);
+            if let Some(d) = snow.shatter_frame().deposits {
+                for item in &d.items[..d.count as usize] {
+                    assert!(item.units > 0);
+                    let slot = item.slot as usize;
+                    area[slot] += f64::from(item.units)
+                        * f64::from(snow.params().surface[slot].col_w)
+                        / FIXED;
+                }
+            }
+        }
+        for (slot, expected) in [(0, 1.35), (1, 0.45), (DOCK, 0.45)] {
+            assert!((area[slot] - expected).abs() < 0.01, "{fps}: {area:?}");
+        }
+        assert!(snow.shatter.is_idle() && snow.shatter.settled);
+        assert!(!snow.has_active_shatter());
+        assert!(snow.shatter_frame().is_empty());
+    }
+}
+
+#[test]
+fn overlapping_coat_throws_keep_splats_and_fit_beside_a_burst() {
+    let mut snow = Snow::new(800., 500., DENSITIES[0].1, 60.);
+    snow.set_power_scale(0.);
+    snow.step(&[], &[]);
+    let splat = Splat {
+        at: [200., 100.],
+        normal: [1., 0.],
+        speed: 700.,
+        radius: 8.,
+    };
+    for _ in 0..MAX_PUFFS {
+        snow.shatter.splat(splat, ObjectLayer::Moving, false);
+    }
+    let balls = [28., 20., 13.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| ShatterBall {
+            x: 550.,
+            y: 472. - i as f64 * 44.,
+            r,
+            axes: [r, r],
+            spin: 0.,
+            seed: i as f64,
+            seam_below: None,
+        })
+        .collect();
+    snow.shatter.enqueue(
+        ShatterEvent {
+            id: 1,
+            surface: ShatterSurface::Floor,
+            surface_y: 500.,
+            impact_x: 550.,
+            velocity: [0., 850.],
+            impact_speed: 850.,
+            remaining_dt: 0.,
+            balls,
+            reduce_motion: false,
+        },
+        SnowmanStyle::Plain,
+        ObjectLayer::Moving,
+    );
+    let mut peak = 0;
+    for i in 0..120 {
+        if i < 30 && i % 5 == 0 {
+            for j in 0..10 {
+                snow.shatter.shed(
+                    [350., 90.],
+                    [0.; 2],
+                    150.,
+                    0.,
+                    if j == 0 { 1.05 } else { 0.39 },
+                    i * 10 + j,
+                );
+            }
+            assert_eq!(snow.shatter.puffs.len(), MAX_PUFFS);
+            assert_eq!(
+                snow.shatter.coat_motion().count(),
+                (i as usize / 5 + 1) * 10
+            );
+        }
+        snow.step(&[], &[]);
+        let frame = snow.shatter_frame();
+        if let Some(p) = frame.powder {
+            assert!(p.count as usize <= p.items.len());
+            peak = peak.max(p.count);
+            if i == 15 {
+                assert!(
+                    p.items[..p.count as usize]
+                        .iter()
+                        .any(|g| g.pos_size[0] < 280.)
+                );
+            }
+        }
+        if let Some(c) = frame.clumps {
+            assert!(c.count as usize <= c.items.len());
+        }
+    }
+    assert_eq!(peak as usize, MAX_SHATTER_POWDER);
+    assert!(snow.shatter.is_idle());
+}

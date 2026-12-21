@@ -223,7 +223,12 @@ impl Snow {
             desk.set_shatter_windows(Some(windows));
         }
         let (changed, paws) = match play {
-            Some(play) => play.step(self, desk, windows, layer, now),
+            Some(mut play) => {
+                let before = play.cat.coat();
+                let result = play.step(self, desk, windows, layer, now);
+                play.cat.shed(self, before, layer);
+                result
+            }
             None => (
                 desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
                 cat::PawPrints::default(),

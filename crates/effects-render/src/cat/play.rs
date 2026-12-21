@@ -140,7 +140,7 @@ impl Cat {
 
 impl Play<'_> {
     pub(crate) fn step(
-        self,
+        &mut self,
         snow: &Snow,
         desk: &mut Desk,
         windows: &[Window],
@@ -148,11 +148,11 @@ impl Play<'_> {
         now: f64,
     ) -> (bool, PawPrints) {
         let Self {
-            cat,
+            ref mut cat,
             idle,
             visit,
             plow,
-        } = self;
+        } = *self;
         let p = snow.params();
         // Front objects, unlike the cat, are never behind a window or its drag fade.
         let obstacles = object_windows(layer, windows);
