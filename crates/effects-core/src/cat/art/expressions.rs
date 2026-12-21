@@ -540,12 +540,11 @@ fn clip_expressions(state: State, stage: Stage, ms: f32, reduced: bool) -> Expre
             } else if ms < 1450.0 {
                 (1.0, 0.0)
             } else if ms < 1680.0 {
+                // Enjoy the cuddle, then open the eyes to track the launch.
                 let s = ramp(ms, 1450.0, 1680.0);
                 (1.0 - s, s)
-            } else if ms < 2050.0 {
-                (0.0, 1.0)
             } else {
-                (0.0, 1.0 - ramp(ms, 2050.0, 2280.0))
+                (0.0, 1.0 - ramp(ms, 1680.0, 1930.0))
             };
             Expressions {
                 happy,

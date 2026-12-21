@@ -1,5 +1,12 @@
 //! Lossless storage for embedded texture atlases.
 
+pub const TREE_SIZE: [usize; 2] = [1200, 732];
+pub const PLOW_SIZE: [usize; 2] = [660, 309];
+pub const VISITOR_SIZE: [usize; 2] = [468, 240];
+pub const SNOWMAN_SIZE: [usize; 2] = [960, 576];
+pub const STAR_FIR_SIZE: [usize; 2] = [480, 348];
+pub const CAT_COATS: [&str; 4] = ["ginger", "grey", "black", "white"];
+
 /// Encode the finished pixels at build time as a raw DEFLATE stream.
 pub fn compress(pixels: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec(pixels, 10)

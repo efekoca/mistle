@@ -6,6 +6,37 @@ import XCTest
 
 @MainActor
 final class SettingsTabsTests: XCTestCase {
+    func testStatusScreensFillTheWindowBelowTheHiddenTitleBar() throws {
+        for scheme in [ColorScheme.dark, .light] {
+            for agent in [Agent(path: ""), Agent(path: "/tmp/mistle-window-layout-test.sock")] {
+                let view = SettingsView(agent: agent).environment(\.colorScheme, scheme)
+                let host = NSHostingView(rootView: view)
+                let window = NSWindow(
+                    contentRect: CGRect(x: 0, y: 0, width: 460, height: 420),
+                    styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                    backing: .buffered, defer: false
+                )
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                window.contentView = host
+                for height: CGFloat in [420, 445, 640, 800, 445] {
+                    window.setFrame(CGRect(x: 0, y: 0, width: 460, height: height), display: false)
+                    host.layoutSubtreeIfNeeded()
+                    XCTAssertFalse(window.isVisible)
+                    XCTAssertEqual(host.bounds.height, height)
+                    let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: image)
+                    let x = image.pixelsWide / 5
+                    let canvas = try XCTUnwrap(image.colorAt(x: x, y: image.pixelsHigh / 5))
+                    XCTAssertEqual(canvas.alphaComponent, 1, accuracy: 0.01)
+                    XCTAssertEqual(image.colorAt(x: x, y: image.pixelsHigh - 1), canvas,
+                                   "Exposed window background at height \(height) in \(scheme)")
+                }
+            }
+        }
+    }
+
     func testBreakPresetsAndCustomMinutesRespectTheAgentLimit() throws {
         var state = PictureTests.state
         XCTAssertNil(BreakControls(state))
@@ -58,6 +89,7 @@ final class SettingsTabsTests: XCTestCase {
 
     func testCatNeedsBothPreferencesToShowObjects() throws {
         var state = PictureTests.state
+        state.catPreview = true
         state.catEnabled = false
         XCTAssertFalse(SettingsTab.available(in: state).contains(.objects))
         state.catCoat = .white
@@ -67,6 +99,24 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertEqual(controls.coat, .white)
         state.catEnabled = nil
         XCTAssertFalse(SettingsTab.available(in: state).contains(.objects))
+    }
+
+    func testCat3DPreviewRequiresAnEnabledCatAndAChange() throws {
+        var state = PictureTests.state
+        state.catCoat = .white
+        for preview in [false, true] {
+            state.catPreview = preview
+            state.catEnabled = false
+            let disabled = try XCTUnwrap(CatControls(state))
+            XCTAssertEqual(disabled.preview3D, preview)
+            XCTAssertNil(disabled.selectPreview3D(!preview))
+
+            state.catEnabled = true
+            let enabled = try XCTUnwrap(CatControls(state))
+            XCTAssertNil(enabled.selectPreview3D(preview))
+            XCTAssertEqual(enabled.selectPreview3D(!preview), .setCatPreview(!preview))
+            XCTAssertEqual(enabled.preview3D, preview)
+        }
     }
 
     func testVisitorCapabilityAppearsAndDisappears() {
@@ -672,6 +722,7 @@ final class SettingsTabsTests: XCTestCase {
         _ = NSApplication.shared
         var state = PictureTests.state
         state.catCoat = .ginger
+        state.catPreview = true
         state.hesperRunning = false
         state.hesperAvailable = true
         let titles = CatCoat.allCases.map(\.title)

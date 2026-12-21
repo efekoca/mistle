@@ -2,7 +2,13 @@
 # not on every push, so the private repository's Actions allowance lasts.
 name: Windows
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Build and upload an unsigned MSIX bundle (x64 + ARM64)
+        type: boolean
+        default: false
 
 jobs:
   windows:
@@ -11,11 +17,87 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
-      - run: rustup toolchain install stable --profile minimal --component clippy --target aarch64-pc-windows-msvc
+      - name: Add Windows SDK tools to PATH
+        shell: pwsh
+        # link.exe /MANIFEST:EMBED invokes mt.exe and rc.exe from PATH; avoid vcvarsall so
+        # LIB stays unset and rustc resolves x64 and ARM64 MSVC libraries per target.
+        run: |
+          $kitsBin = "C:\Program Files (x86)\Windows Kits\10\bin"
+          $sdkDir = Get-ChildItem -Path $kitsBin -Directory |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName "x64" } |
+            Where-Object { (Test-Path (Join-Path $_ "mt.exe")) -and (Test-Path (Join-Path $_ "rc.exe")) } |
+            Select-Object -First 1
+          if (-not $sdkDir) { throw "Windows SDK tools (mt.exe, rc.exe) not found under $kitsBin" }
+          Add-Content -Path $env:GITHUB_PATH -Value $sdkDir
+      - name: Install Rust toolchain
+        shell: pwsh
+        run: rustup toolchain install stable --no-self-update --profile minimal --component clippy --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc && rustup default stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - name: Test (x64)
-        run: cargo test -p effects-core -p effects-render
+        shell: pwsh
+        run: cargo test -p effects-core -p effects-render -p agent -p home-win && cargo test -p platform-win -- --show-output
+      - name: Build binaries (x64)
+        run: cargo build -p agent -p home-win
       - name: Lint (x64)
-        run: cargo clippy -p effects-core -p effects-render --all-targets -- -D warnings
+        run: cargo clippy -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets -- -D warnings
       - name: Build (ARM64)
-        run: cargo build -p effects-core -p effects-render --all-targets --target aarch64-pc-windows-msvc
+        run: cargo build -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets --target aarch64-pc-windows-msvc
+
+  export-wallpapers:
+    if: ${{ inputs.package }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Export Windows wallpapers
+        run: ./scripts/export-windows-wallpapers.sh target/windows-wallpapers
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-wallpapers
+          path: target/windows-wallpapers
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    if: ${{ inputs.package }}
+    needs: export-wallpapers
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - name: Add Windows SDK tools to PATH
+        shell: pwsh
+        run: |
+          $kitsBin = "C:\Program Files (x86)\Windows Kits\10\bin"
+          $sdkDir = Get-ChildItem -Path $kitsBin -Directory |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName "x64" } |
+            Where-Object { (Test-Path (Join-Path $_ "mt.exe")) -and (Test-Path (Join-Path $_ "rc.exe")) } |
+            Select-Object -First 1
+          if (-not $sdkDir) { throw "Windows SDK tools (mt.exe, rc.exe) not found under $kitsBin" }
+          Add-Content -Path $env:GITHUB_PATH -Value $sdkDir
+      - name: Install Rust toolchain
+        shell: pwsh
+        run: rustup toolchain install stable --no-self-update --profile minimal --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Download Windows wallpapers
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-wallpapers
+          path: target/windows-wallpapers
+      - name: Package MSIX bundle
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mistle-msixbundle
+          path: target/msix/*.msixbundle
+          if-no-files-found: error

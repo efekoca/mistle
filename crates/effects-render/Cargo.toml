@@ -8,10 +8,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+bake = ["dep:png", "dep:serde", "dep:serde_json"]
+
 [dependencies]
 effects-core = { path = "../effects-core" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 miniz_oxide = "0.9.1"
+png = { version = "0.18", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
 
 [dev-dependencies]
 naga = { version = "31.0.1", features = ["wgsl-in"] }

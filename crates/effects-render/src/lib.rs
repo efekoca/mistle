@@ -4,6 +4,8 @@
 use std::collections::VecDeque;
 
 pub mod atlas;
+#[cfg(feature = "bake")]
+pub mod bake;
 pub mod cat;
 pub mod character;
 pub mod flake_atlas;
@@ -375,6 +377,8 @@ pub struct Snow {
     reduce_motion: bool,
     /// Last step's mask rectangles by window.
     masks: Vec<(u32, [f32; 4])>,
+    /// Sole owner of the current drag fade, including its hold and release.
+    fade_window: Option<u32>,
     last_move: f32,
     motion: [Motion; SLOTS],
     /// Throws seen in readings between frames, for the next step.
@@ -439,6 +443,7 @@ impl Snow {
             wind: WINDS[DEFAULT_WIND].1,
             reduce_motion: false,
             masks: Vec::new(),
+            fade_window: None,
             last_move: f32::NEG_INFINITY,
             motion: Default::default(),
             pending: [None; SLOTS],
@@ -1007,9 +1012,11 @@ impl Snow {
         let moved = masks.iter().filter_map(|&(id, new)| {
             let &(_, old) = self.masks.iter().find(|m| m.0 == id && m.1 != new)?;
             let shift = (new[0] - old[0]).abs().max((new[1] - old[1]).abs());
-            Some(grow(union(old, new), FADE_MARGIN.max(2.0 * shift)))
+            let region = grow(union(old, new), FADE_MARGIN.max(2.0 * shift));
+            Some((Some(id), region))
         });
-        if let Some(region) = moved.reduce(union) {
+        if let Some((owner, region)) = moved.reduce(|(_, a), (_, b)| (None, union(a, b))) {
+            self.fade_window = owner;
             p.fade_rect = region;
             self.last_move = p.time;
         }
@@ -1018,6 +1025,9 @@ impl Snow {
         } else {
             (p.fade - p.dt / FADE_OUT).max(0.0)
         };
+        if p.fade == 0.0 {
+            self.fade_window = None;
+        }
     }
 }
 

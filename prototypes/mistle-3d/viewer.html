@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mistle · Sarman</title>
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:dark;--mint:#a4efd6;--ink:#102437;--muted:#b4c6de;--rule:#d6efff25}
+*{box-sizing:border-box}
+body{margin:0;background:#112039;color:#f4f9ff;letter-spacing:-.012em}
+button{font:inherit;font-weight:550;color:inherit;border:0;background:none;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;border-radius:10px;transition:background .18s,color .18s}
+button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
+button:hover{background:#d9f4ff14}
+button[aria-pressed=true],button.primary{color:var(--ink);background:var(--mint)}
+button.primary:hover{background:#d0ffed}
+[hidden]{display:none!important}
+svg{display:block;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.65;width:20px;height:20px}
+#app{background:linear-gradient(180deg,#112039,#253c5e 78%,#10203a);isolation:isolate;position:relative;display:flex;flex-direction:column;min-height:458px;height:100vh;height:100dvh;align-items:center;overflow:hidden}
+#sky{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+header{width:100%;display:flex;align-items:center;justify-content:space-between;padding:clamp(16px,3.6vh,36px) clamp(18px,4vw,68px) 10px}
+.brand{display:flex;gap:10px;align-items:center;font-size:23px;letter-spacing:-.045em;font-weight:660}
+.brand svg{width:33px;height:33px;color:var(--mint)}
+.brand span{border-left:1px solid var(--rule);margin-left:7px;padding-left:16px;font-size:14px;font-weight:500;color:var(--muted);letter-spacing:0}
+.group{display:flex;align-items:center;background:#0c1a3170;border:1px solid var(--rule);border-radius:14px;padding:4px;gap:3px;font-size:14px}
+.group button{height:35px;padding:0 14px;color:#ccdaed}
+#modes button[aria-pressed=true]{color:var(--ink)}
+.close #cat{mask-image:linear-gradient(to bottom,#000 78%,transparent),linear-gradient(to right,transparent,#000 11% 89%,transparent);mask-composite:intersect}
+.group button svg{height:17px;width:17px}
+.viewport{flex:1;width:min(98%,1750px);min-height:0;display:flex;justify-content:center;align-items:stretch;position:relative}
+.figure{display:flex;align-items:center;justify-content:center;position:relative;min-width:0;flex:1;min-height:0}
+.pair .figure+.figure:before{content:"";position:absolute;left:0;top:15%;bottom:10%;width:1px;background:linear-gradient(transparent,var(--rule) 15% 85%,transparent)}
+.figure canvas{display:block;position:absolute;touch-action:none;object-fit:contain}
+#cat{cursor:grab}
+#cat:active{cursor:grabbing}
+.label{position:absolute;top:6%;font-size:14px;font-weight:550;color:#d3e2f3;display:none}
+.pair .label{display:block}
+#new .label{color:var(--mint)}
+#error{margin:auto;color:#ffe2bd;max-width:360px;text-align:center;line-height:1.55}
+#dock{width:min(94%,868px);padding-bottom:max(20px,3.5vh,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px;align-items:center}
+#tools{display:flex;align-items:center;justify-content:center;gap:12px}
+#tools .group, #bones{background:#0e213c99}
+#tools .group button[aria-pressed=true],#bones[aria-pressed=true]{background:#e5f3ff20;color:var(--mint)}
+#bones{border:1px solid var(--rule);border-radius:14px;height:45px;padding:0 16px;font-size:14px}
+#bones:hover{background:#d9f4ff20}
+#player{background:linear-gradient(105deg,#0e1e38e8,#12243fef);border:1px solid var(--rule);border-radius:23px;width:100%;padding:19px 24px 14px;display:grid;grid-template-columns:auto 1fr auto;gap:12px 22px;align-items:center;box-shadow:0 10px 40px #0916252e}
+#play{width:50px;height:50px;border-radius:50%}
+#play svg{width:23px;height:23px;fill:currentColor;stroke:none}
+#timeline{min-width:0;align-self:center}
+#readout{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px}
+#phase{font-weight:600}
+#clock{font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px}
+input{display:block;-webkit-appearance:none;appearance:none;cursor:pointer;margin:5px 0 0;width:100%;height:20px;background:transparent;--line:linear-gradient(to right,var(--mint) 0 var(--t,0%),#b9dbff38 var(--t,0%) 100%)}
+input::-webkit-slider-runnable-track{height:5px;border-radius:8px;background:var(--line)}
+input::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin-top:-4.5px;background:#edfff9;border-radius:50%;box-shadow:0 0 0 4px #a6ffdf27}
+input::-moz-range-track{height:5px;border-radius:8px;background:var(--line)}
+input::-moz-range-thumb{width:14px;height:14px;background:#edfff9;border:0;border-radius:50%}
+#speed{width:60px;height:37px;background:#e4f3ff0c;border:1px solid var(--rule);font-size:14px;font-variant-numeric:tabular-nums}
+#speed:hover{background:#d9f4ff1c}
+nav{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:4px;padding-top:10px;border-top:1px solid var(--rule)}
+nav button{color:var(--muted);height:32px;font-size:13px;flex:1}
+nav button[aria-current=true]{color:var(--mint);background:#a4efd610}
+@media(max-width:620px){
+.brand{font-size:20px;gap:6px}.brand span{display:none}.brand svg{width:28px}
+header{padding:16px 14px 4px}
+.group,.label,#tools .group,#bones{font-size:12px}
+.group button{padding:0 10px;height:31px}#tools{gap:7px}
+#bones{height:41px;padding:0 11px}#bones svg{width:17px}
+#dock{padding-bottom:max(12px,env(safe-area-inset-bottom));gap:11px}
+#player{border-radius:17px;padding:14px 12px 10px;gap:9px 13px}#play{height:40px;width:40px}#play svg{width:19px;height:19px}
+#speed{width:46px;height:32px;font-size:12px}
+#phase{font-size:13px}#clock{font-size:11px}nav{gap:2px;padding-top:8px}nav button{font-size:11px;height:27px}
+}
+@media(max-width:368px){
+#tools .group button{padding:0 7px}#bones{padding:0 8px;gap:4px}
+nav{display:grid;grid-template-columns:repeat(3,1fr)}
+}
+@media(max-width:620px) and (orientation:portrait){
+.pair .viewport{flex-direction:column}
+.pair .figure+.figure:before{top:0;left:10%;width:80%;height:1px;background:linear-gradient(90deg,transparent,var(--rule),transparent)}
+.pair .label{top:5%;left:14px}
+}
+@media(max-height:580px){
+#app{min-height:340px}header{padding:8px 16px 0}#dock{gap:6px;padding-bottom:7px}
+#player{padding:8px 15px;border-radius:15px}nav{display:none}
+#play{width:37px;height:37px}.group button{height:26px;font-size:12px}
+#bones{height:36px;font-size:12px}#tools{gap:6px}
+}
+</style>
+</head>
+<body>
+<main id="app">
+<canvas id="sky" aria-hidden="true"></canvas>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" stroke="none" d="M15 15C7 15 3 11 3 3c8 0 12 4 12 12ZM17 15C17 7 21 3 29 3c0 8-4 12-12 12ZM15 17C15 25 11 29 3 29c0-8 4-12 12-12ZM17 17c8 0 12 4 12 12-8 0-12-4-12-12Z"/><circle cx="16" cy="16" r="2.3" fill="#fff"/></svg>
+    Mistle<span>Sarman</span>
+  </div>
+  <div class="group" id="modes" role="group" aria-label="Görünüm" hidden>
+    <button id="solo" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10"/></svg>3D</button>
+    <button id="compare" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="8" height="14" rx="2"/><rect x="14" y="5" width="8" height="14" rx="2"/></svg>Karşılaştır</button>
+  </div>
+</header>
+<div class="viewport">
+  <div class="figure" id="old" hidden><canvas id="original" aria-label="Orijinal 2D kedi"></canvas><span class="label">Mevcut · 2D</span></div>
+  <div class="figure" id="new"><canvas id="cat" aria-label="3D sarman. Bakış açısını değiştirmek için sürükle." title="Döndürmek için sürükle"></canvas><span class="label">Prototip · 3D</span></div>
+  <div id="error" hidden>Bu model WebGL 2 gerektiriyor. Aynı klasördeki Mistle-3D.mp4 dosyasından da izleyebilirsin.</div>
+</div>
+<div id="dock">
+  <div id="tools">
+    <div class="group" id="views" role="group" aria-label="Kamera">
+      <button data-angle="-63" aria-pressed="true">Çapraz</button>
+      <button data-angle="-90" aria-pressed="false" title="Gövdeyi yandan göster">Yandan</button>
+      <button data-angle="-45" data-close aria-pressed="false" title="Yüze yaklaş">Yüz</button>
+      <button data-angle="-130" data-close aria-pressed="false" title="Yüzü yandan yakından göster">Profil</button>
+    </div>
+    <button id="bones" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="5" cy="16" r="2.5"/><circle cx="13" cy="6" r="2.5"/><circle cx="19" cy="17" r="2.5"/><path d="m7 14 4-6m3.5 0 3.5 6.5"/></svg>İskelet</button>
+  </div>
+  <div id="player">
+    <button id="play" class="primary" aria-label="Oynat"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button>
+    <div id="timeline">
+      <div id="readout"><span id="phase"></span><span id="clock"></span></div>
+      <input type="range" id="frame" min="0" max="519" value="0" step="1" aria-label="Kare">
+    </div>
+    <button id="speed" aria-label="Oynatma hızını değiştir" title="Oynatma hızını değiştir">1×</button>
+    <nav aria-label="Pozlar">
+      <button data-frame="0">Oturuş</button><button data-frame="64">Alçalma</button><button data-frame="110">Dinlenme</button>
+      <button data-frame="166">Yatış</button><button data-frame="242">Uyku</button><button data-frame="446">Uyanış</button>
+    </nav>
+  </div>
+</div>
+</main>
+<script id="ref" type="application/json"><!--OLD--></script>
+<!--THREE-->
+<script><!--CODE--></script>
+</body>
+</html>

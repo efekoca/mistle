@@ -1,0 +1,124 @@
+#interaction {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: flex-end;
+}
+#hint {
+  flex: 1;
+  color: #cae1f0;
+  text-align: center;
+  text-wrap: balance;
+}
+#touches {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+#touches button {
+  height: 44px;
+  min-width: 98px;
+  padding: 0 14px;
+  font-weight: 590;
+  border: 1px solid #bbdefb42;
+  border-radius: 15px;
+  white-space: nowrap;
+}
+#touches button:disabled {
+  opacity: 0.5;
+  background: none;
+  cursor: default;
+}
+#touches #pet {
+  color: #ffd3d2;
+  border-color: #ffb1b54d;
+  background-color: #ff93a210;
+}
+#pet svg {
+  fill: #ff9ca8;
+  stroke: #ffb7be;
+}
+#pet:hover:enabled {
+  background: #fa8c9830;
+}
+#roll svg {
+  color: var(--mint);
+}
+#sleep svg {
+  color: #ffdb95;
+}
+#touches #sleep {
+  min-width: 110px;
+}
+#interaction:not([data-mode='sleep']) .sun,
+#interaction[data-mode='sleep'] .moon {
+  display: none;
+}
+@media (max-width: 1040px) {
+  #hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+}
+@media (max-width: 690px) and (min-height: 565px) and (max-aspect-ratio: 4/5) {
+  #hint {
+    clip-path: none;
+    width: auto;
+    height: auto;
+    top: 117px;
+    inset-inline: 12px;
+    color: var(--snow);
+    text-shadow: 0 1px 4px #0a203c;
+    pointer-events: none;
+    font-size: 13px;
+  }
+}
+@media (max-width: 690px) {
+  nav button {
+    padding-inline: 10px;
+  }
+  #interaction {
+    justify-content: center;
+  }
+}
+@media (max-width: 380px), (max-height: 510px) and (min-width: 510px) {
+  nav button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  #touches {
+    gap: 6px;
+  }
+  #touches button,
+  #touches #sleep {
+    min-width: 0;
+    padding-inline: 10px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  #touches svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+@media (max-height: 510px) and (min-width: 510px) {
+  #interaction {
+    justify-content: flex-end;
+  }
+  #touches button {
+    height: 36px;
+    border-radius: 11px;
+  }
+}
+@media (max-width: 585px) and (max-height: 510px) and (min-width: 510px) {
+  header {
+    grid-template-columns: auto 1fr auto;
+  }
+  nav {
+    justify-self: center;
+  }
+}

@@ -9,16 +9,10 @@ const ALL_STATES: &[State] = &[
     Startled,
 ];
 
-/// Max visible topmost-layer pixels allowed to change at a single 30 Hz frame where
-/// `before_head_order` switches (`0.25 pt/px` => `1 pt^2 = 16 px`):
-/// - Standalone clips (`Turn`, `SitFront`, `Carried`, `WakeUp`, etc.): `<= 64 px` (`4.0 pt^2`,
-///   `< 0.3%` of the ~22,000 px body area; measured max is `52 px` on seated `Turn` L->R where
-///   `haunch-l` crosses `bib` at `hips_yaw = -41 deg`).
-/// - Fast Player-driven joins (including 15 deg/frame airborne `Land` righting flips): `<= 200 px`
-///   (`12.5 pt^2`, `< 0.9%` of body area; measured max is `194 px` on `SitFront->Land` Left
-///   Normal where same-color orange `chest-l` and `haunch-l` overlap in the landing arch).
+// At four pixels per point, limit isolated layer swaps to 4 pt² and
+// faster transitions (including airborne righting) to 8 pt².
 const MAX_CLIP_SWITCH_POP_PX: usize = 64;
-const MAX_JOIN_SWITCH_POP_PX: usize = 200;
+const MAX_JOIN_SWITCH_POP_PX: usize = 128;
 
 /// Reusable scratch rasterizer at `0.25 pt/px` for per-pixel occlusion and order-switch pop gates.
 struct LayerRaster {
@@ -398,7 +392,7 @@ fn rest_poses_are_pixel_identical_to_canonical_order() {
     }
 }
 
-/// Guards facing-aware paint depth and zero-pop order switches at 30 Hz (`0.25 pt/px`)
+/// Guards facing-aware paint depth and bounded order switches at 30 Hz (`0.25 pt/px`)
 /// across EVERY clip and EVERY Player-driven join in `GROUNDED` + `Carried`, `Dangle`, `Land`,
 /// in both facings and both reduced-motion modes.
 #[test]
@@ -576,6 +570,46 @@ fn every_clip_and_join_obeys_facing_aware_layer_order() {
     }
 
     report.finish();
+}
+
+/// A lift can begin between two refreshes at the lowest animation rate.
+/// The first rendered profile should already have cleared the chest before
+/// the hip moves behind it.
+#[test]
+fn side_on_pickup_keeps_the_layer_change_small_at_15_hz() {
+    let t = CatTiming::default();
+    let mut shown = LayerRaster::new(300);
+    let mut previous = LayerRaster::new(300);
+    for facing in [Facing::Left, Facing::Right] {
+        for reduced in [false, true] {
+            let mut player = Player::default();
+            let stand = frame(*t.clip(Stand), facing, reduced, false, Stage::Hold, 0.);
+            let start = player.sample(&stand, 0.).unwrap();
+            let mut order = start.before_head_order().unwrap();
+            for i in 0..=5 {
+                let f = frame(
+                    *t.clip(Carried),
+                    facing,
+                    reduced,
+                    false,
+                    Stage::Clip,
+                    f64::from(i) * 1000. / 15.,
+                );
+                let pose = player.sample(&f, 0.).unwrap();
+                let current = pose.before_head_order().unwrap();
+                if current != order {
+                    let center = shown.rasterize_order(&pose, &current, 0.25, None);
+                    previous.rasterize_order(&pose, &order, 0.25, Some(center));
+                    let changed = count_visible_top_diffs(&previous, &shown);
+                    assert!(
+                        changed <= MAX_JOIN_SWITCH_POP_PX,
+                        "{facing:?} pickup reduced={reduced} frame {i}: {changed} pixels changed order"
+                    );
+                }
+                order = current;
+            }
+        }
+    }
 }
 
 /// Prints the full per-clip and per-join before/after wrong-occlusion and pop table.

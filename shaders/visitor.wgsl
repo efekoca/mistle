@@ -16,7 +16,8 @@ struct VisitorOut {
     @location(1) atlas: vec2f,
     @location(2) @interpolate(flat) clip: vec2f,
     @location(3) @interpolate(flat) opacity: f32,
-    @location(4) @interpolate(flat) feather: f32,
+    // Constant on sprites and snow, interpolated across a folding paw.
+    @location(4) feather: f32,
 }
 
 // The nine-point sole spans at most five column centres. Fade their weights
@@ -114,8 +115,11 @@ struct CatVertex {
     feather: f32,
 }
 
+const CAT_QUAD_VERTICES: u32 = 12u;
+
 @group(0) @binding(18) var<uniform> cat: Cat;
 @group(0) @binding(19) var<storage, read> cat_vertices: array<CatVertex, CAT_MAX_VERTICES>;
+@group(0) @binding(20) var<storage, read> cat_quad_vertices: array<CatVertex, CAT_QUAD_VERTICES>;
 
 fn cat_sole_height(slot: u32, x: f32) -> f32 {
     let surf = params.surface[slot];
@@ -168,13 +172,13 @@ fn cat_lift(slot: u32) -> f32 {
     return height - clamp(height * 0.3, 0.0, 6.0);
 }
 
-@vertex
-fn cat_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
-    let vert = cat_vertices[v];
+fn cat_vertex(vert: CatVertex) -> VisitorOut {
     var out: VisitorOut;
     out.world = vert.world;
     out.atlas = vert.atlas;
-    out.clip = vec2f(0.0, 0.0);
+    // SLOTS + 1 is a closed support whose drag fade is still active.
+    let skip_fade = (cat.slot > 0u && cat.slot < DOCK) || cat.from_slot == SLOTS + 1u;
+    out.clip = vec2f(select(0.0, 1.0, skip_fade), 0.0);
     out.opacity = vert.opacity;
     out.feather = vert.feather;
     if out.feather > 0.0 {
@@ -198,6 +202,16 @@ fn cat_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
     return out;
 }
 
+@vertex
+fn cat_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
+    return cat_vertex(cat_vertices[v]);
+}
+
+@vertex
+fn cat_quad_vs(@builtin(vertex_index) v: u32) -> VisitorOut {
+    return cat_vertex(cat_quad_vertices[v]);
+}
+
 // RG carry the arrival of the grain and its lower facet, weighted by the
 // painted silhouette. Only the moving boundary gets one pixel of antialiasing.
 fn cat_snow(mask: vec4f, front: f32, pixel: f32) -> vec4f {
@@ -211,17 +225,62 @@ fn cat_snow(mask: vec4f, front: f32, pixel: f32) -> vec4f {
     return vec4f(rgb, a);
 }
 
+// On the curled back a single texel can span several screen pixels.
+// Reconstruct only magnified, translucent edges with a cubic B-spline.
+// Pair the four weights on each axis into two hardware linear samples.
+fn cat_sample(at: vec2f, pixel: f32) -> vec4f {
+    let color = tree_sample(at, pixel);
+    let edge = min(color.a, 1.0 - color.a);
+    if pixel >= 1.0 || edge <= 0.0 {
+        return color;
+    }
+    let p = 3.0 * at - 0.5;
+    let f = fract(p);
+    let g = 1.0 - f;
+    let w0 = g * g * g / 6.0;
+    let w1 = (4.0 + f * f * (3.0 * f - 6.0)) / 6.0;
+    let w2 = (4.0 + g * g * (3.0 * g - 6.0)) / 6.0;
+    let w3 = f * f * f / 6.0;
+    let size = vec2f(textureDimensions(tree_atlas));
+    let lo = (floor(p) - 0.5 + w1 / (w0 + w1)) / size;
+    let hi = (floor(p) + 1.5 + w3 / (w2 + w3)) / size;
+    let w = w2 + w3;
+    let top = mix(tree_tap(lo), tree_tap(vec2f(hi.x, lo.y)), w.x);
+    let bottom = mix(tree_tap(vec2f(lo.x, hi.y)), tree_tap(hi), w.x);
+    let filtered = mix(top, bottom, w.y);
+    // Recover the edge contrast without changing premultiplied fur hues.
+    let crisp = filtered * (filtered.a * (3.0 - 2.0 * filtered.a));
+    let weight = smoothstep(0.0, 0.08, edge) * (1.0 - smoothstep(0.6, 1.0, pixel));
+    return mix(color, crisp, weight);
+}
+
 @fragment
 fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
     // Cap filter width to 3 atlas texels so narrowed silhouette meshes never sample across gutters.
     let pixel = min(3.0 * max(length(dpdx(in.atlas)), length(dpdy(in.atlas))), 3.0);
-    let shown = object_visibility(in.world, false);
+    let edge_width = max(0.001, fwidth(in.feather));
+    let front = (params.foreground_balls & FRONT_LAYER) != 0u;
+    var shown: f32;
+    if !front && in.clip.x > 0.0 {
+        // The supporting window's fade never replaces real occluders.
+        shown = uncovered(in.world, params.rects, 0.0, 0.0);
+    } else {
+        shown = object_visibility(in.world, front);
+    }
     if shown == 0.0 || in.opacity <= 0.0 {
         return vec4f(0.0);
     }
-    let color = tree_sample(in.atlas, pixel);
     if in.feather > 0.0 {
-        return cat_snow(color, in.feather, pixel) * shown;
+        return cat_snow(tree_sample(in.atlas, pixel), in.feather, pixel) * shown;
+    }
+    let color = cat_sample(in.atlas, pixel);
+    if in.feather < 0.0 {
+        // The paw is occluded by the haunch. Antialias the cut over one
+        // screen pixel and shade only the narrow strip under the fur.
+        let d = -in.feather;
+        let coverage = smoothstep(0.0, edge_width, d);
+        let light = mix(vec3f(0.81, 0.85, 0.91), vec3f(1.0), smoothstep(0.0, 1.2, d));
+        return color * vec4f(light, 1.0) * (coverage * in.opacity * shown);
     }
     return color * (in.opacity * shown);
 }

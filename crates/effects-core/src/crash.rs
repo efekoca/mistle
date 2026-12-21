@@ -1,6 +1,7 @@
 //! Local crash reports. Only the process owning the profile may start a session.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -29,28 +30,143 @@ impl System {
         )
     }
 
-    fn redact(&self, text: String) -> String {
-        let text = match self.home.is_empty() {
-            true => text,
-            false => text.replace(&self.home, "~"),
-        };
-        if self.user.is_empty() {
-            return text;
-        }
-        // Whole words only: a short user name must not garble symbols that contain it.
-        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text.as_str();
-        while let Some(i) = rest.find(&self.user) {
-            let end = i + self.user.len();
-            let bounded = !word(rest[..i].chars().next_back()) && !word(rest[end..].chars().next());
-            out.push_str(&rest[..i]);
-            out.push_str(if bounded { "[…]" } else { &rest[i..end] });
-            rest = &rest[end..];
-        }
-        out.push_str(rest);
-        out
+    fn is_windows(&self) -> bool {
+        self.home.contains('\\') || is_windows_drive(&self.home) || self.os.starts_with("Windows")
     }
+
+    fn redact(&self, text: String) -> String {
+        let windows = self.is_windows();
+        let text = redact_home(text, &self.home, windows);
+        redact_user(text, &self.user, windows)
+    }
+}
+
+fn is_windows_drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', ..])
+}
+
+fn verbatim_unc_prefix_len(path: &str) -> Option<usize> {
+    let bytes = path.as_bytes();
+    if bytes.len() < 8 {
+        return None;
+    }
+    let verbatim = matches!(&bytes[..4], b"\\\\?\\" | b"//?/");
+    let unc = bytes[4..7].eq_ignore_ascii_case(b"UNC") && matches!(bytes[7], b'\\' | b'/');
+    (verbatim && unc).then_some(8)
+}
+
+fn strip_verbatim(path: &str) -> Cow<'_, str> {
+    if let Some(prefix_len) = verbatim_unc_prefix_len(path) {
+        return Cow::Owned(format!(r"\\{}", &path[prefix_len..]));
+    }
+    match path
+        .strip_prefix(r"\\?\")
+        .or_else(|| path.strip_prefix("//?/"))
+    {
+        Some(rest) if is_windows_drive(rest) => Cow::Borrowed(rest),
+        _ => Cow::Borrowed(path),
+    }
+}
+
+fn lowercase_chars(text: &str, path_sep: bool) -> Vec<char> {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if path_sep && c == '\\' { '/' } else { c })
+        .collect()
+}
+
+fn match_prefix_ci(haystack: &str, needle: &[char], path_sep: bool) -> Option<usize> {
+    if needle.is_empty() {
+        return None;
+    }
+    let mut matched = 0;
+    for (idx, ch) in haystack.char_indices() {
+        for lc in ch.to_lowercase() {
+            let lc = if path_sep && lc == '\\' { '/' } else { lc };
+            if matched >= needle.len() || needle[matched] != lc {
+                return None;
+            }
+            matched += 1;
+        }
+        if matched == needle.len() {
+            return Some(idx + ch.len_utf8());
+        }
+    }
+    None
+}
+
+fn redact_home(text: String, home: &str, windows: bool) -> String {
+    if home.is_empty() {
+        return text;
+    }
+    if !windows {
+        return text.replace(home, "~");
+    }
+    let home = strip_verbatim(home);
+    let home = home.trim_end_matches(['/', '\\']);
+    let drive_home = is_windows_drive(home);
+    let unc_home = home.starts_with(r"\\") || home.starts_with("//");
+    if home.is_empty() || (drive_home && home.len() == 2) {
+        return text;
+    }
+    let needle = lowercase_chars(home, true);
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0;
+    while pos < text.len() {
+        if let Some(len) = match_prefix_ci(&text[pos..], &needle, true) {
+            if drive_home && (out.ends_with(r"\\?\") || out.ends_with("//?/")) {
+                out.truncate(out.len() - 4);
+            }
+            out.push('~');
+            pos += len;
+            continue;
+        }
+        if unc_home
+            && let Some(prefix_len) = verbatim_unc_prefix_len(&text[pos..])
+            && let Some(len) = match_prefix_ci(&text[pos + prefix_len..], &needle[2..], true)
+        {
+            out.push('~');
+            pos += prefix_len + len;
+            continue;
+        }
+        let Some(ch) = text[pos..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    out
+}
+
+fn redact_user(text: String, user: &str, case_insensitive: bool) -> String {
+    if user.is_empty() {
+        return text;
+    }
+    // Whole words only: a short user name must not garble symbols that contain it.
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let needle = case_insensitive.then(|| lowercase_chars(user, false));
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0;
+    while pos < text.len() {
+        let matched = match &needle {
+            Some(chars) => match_prefix_ci(&text[pos..], chars, false),
+            None => text[pos..].starts_with(user).then_some(user.len()),
+        };
+        if let Some(len) = matched {
+            let end = pos + len;
+            if !word(text[..pos].chars().next_back()) && !word(text[end..].chars().next()) {
+                out.push_str("[…]");
+                pos = end;
+                continue;
+            }
+        }
+        let Some(ch) = text[pos..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    out
 }
 
 // Formatted panic payloads can contain arbitrary Debug output, including desktop data.
@@ -358,5 +474,160 @@ mod tests {
         assert_eq!(reports(&dir).unwrap(), [104, 105, 106, 107, 250]);
         assert_eq!(fs::read_to_string(dir.join("notes.txt")).unwrap(), "keep");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn windows_paths_are_scrubbed_across_case_separators_and_verbatim_prefixes() {
+        let dir = directory("windows-redact");
+        let _ = fs::remove_dir_all(&dir);
+        let win = System {
+            version: "1.2.3".into(),
+            build: "1.2.3.4".into(),
+            os: "Windows 10.0.22631".into(),
+            home: r"C:\Users\Alice".into(),
+            user: "Alice".into(),
+        };
+        let session = Reports::start(Some(dir.clone()), win, now(100))
+            .unwrap()
+            .unwrap();
+        session
+            .panic(
+                now(101),
+                Panic {
+                    thread: "render",
+                    payload: &"missing surface",
+                    location: Some((r"c:\users\alice\project\src\lib.rs", 42, 3)),
+                    backtrace: Some(
+                        &"0: render::draw\n\
+                          1: C:\\Users\\Alice\\src\\alice.rs\n\
+                          2: C:/Users/ALICE/src/Alice.rs\n\
+                          3: \\\\?\\c:\\Users\\alice\\src\\main.rs\n\
+                          4: D:\\repos\\alice\\malice\\alice_x\\ALICE\\mod.rs",
+                    ),
+                },
+            )
+            .unwrap();
+        let text = fs::read_to_string(report_path(&dir, 101)).unwrap();
+        for part in [
+            "Mistle 1.2.3 (1.2.3.4)",
+            "OS: Windows 10.0.22631",
+            r"Location: ~\project\src\lib.rs:42:3",
+            r"1: ~\src\[…].rs",
+            "2: ~/src/[…].rs",
+            r"3: ~\src\main.rs",
+            r"4: D:\repos\[…]\malice\alice_x\[…]\mod.rs",
+        ] {
+            assert!(text.contains(part), "{part} missing in {text}");
+        }
+        assert!(!text.contains("Alice"));
+        assert!(!text.contains("ALICE"));
+        assert!(!text.contains(r"\alice\"));
+        assert!(!text.contains(r"Users\"));
+        assert!(!text.contains("Users/"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn windows_redaction_handles_unicode_case_expansion_and_trailing_slashes() {
+        let win = System {
+            version: "1.0.0".into(),
+            build: "dev".into(),
+            os: "Windows 10.0.26100".into(),
+            home: r"C:\Users\Ömer Kaya\".into(),
+            user: "Ömer".into(),
+        };
+        let input = "İnfo: c:\\users\\ömer kaya\\mistle\\src\\lib.rs D:\\ÖMER\\ömer_x\\lib.rs";
+        assert_eq!(
+            win.redact(input.into()),
+            "İnfo: ~\\mistle\\src\\lib.rs D:\\[…]\\ömer_x\\lib.rs"
+        );
+
+        let root_only = System {
+            home: r"C:\".into(),
+            ..win
+        };
+        assert_eq!(
+            root_only.redact(r"C:\Windows\System32\ntdll.dll".into()),
+            r"C:\Windows\System32\ntdll.dll"
+        );
+    }
+
+    #[test]
+    fn windows_unc_and_verbatim_unc_paths_redact_cleanly_while_mac_is_unchanged() {
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\server\share\alice"),
+            r"\\server\share\alice"
+        );
+        assert_eq!(
+            strip_verbatim(r"\\?\unc\server\share\alice"),
+            r"\\server\share\alice"
+        );
+        assert_eq!(
+            strip_verbatim(r"\\?\Unc\server\share\alice"),
+            r"\\server\share\alice"
+        );
+        assert_eq!(
+            strip_verbatim("//?/UNC/server/share/alice"),
+            r"\\server/share/alice"
+        );
+        assert_eq!(strip_verbatim(r"\\?\C:\Users\Alice"), r"C:\Users\Alice");
+        assert_eq!(strip_verbatim("/Users/alice"), "/Users/alice");
+
+        for home in [
+            r"\\server\share\Alice",
+            r"\\?\UNC\server\share\Alice\",
+            r"\\?\unc\server\share\Alice",
+        ] {
+            let win = System {
+                version: "1.0.0".into(),
+                build: "dev".into(),
+                os: "Windows 10.0.26100".into(),
+                home: home.into(),
+                user: "Alice".into(),
+            };
+            let input = "\
+                0: \\\\?\\UNC\\server\\share\\Alice\\src\\main.rs\n\
+                1: \\\\?\\unc\\SERVER\\Share\\alice\\src\\Alice.rs\n\
+                2: //?/Unc/server/share/ALICE/lib.rs\n\
+                3: \\\\server\\share\\alice\\mod.rs\n\
+                4: //server/share/ALICE/other.rs\n\
+                5: \\\\?\\UNC\\other\\share\\bob\\keep.rs";
+            assert_eq!(
+                win.redact(input.into()),
+                "\
+                0: ~\\src\\main.rs\n\
+                1: ~\\src\\[…].rs\n\
+                2: ~/lib.rs\n\
+                3: ~\\mod.rs\n\
+                4: ~/other.rs\n\
+                5: \\\\?\\UNC\\other\\share\\bob\\keep.rs",
+                "home={home:?}"
+            );
+        }
+
+        let empty_unc = System {
+            version: "1.0.0".into(),
+            build: "dev".into(),
+            os: "Windows 10.0.26100".into(),
+            home: r"\\?\UNC\".into(),
+            user: String::new(),
+        };
+        assert_eq!(
+            empty_unc.redact(r"\\server\share\file.rs".into()),
+            r"\\server\share\file.rs"
+        );
+
+        // macOS redaction stays case-sensitive and POSIX-only.
+        let mac = System {
+            version: "1.0.0".into(),
+            build: "42".into(),
+            os: "macOS 15.0".into(),
+            home: "/Users/alice".into(),
+            user: "alice".into(),
+        };
+        assert_eq!(
+            mac.redact("/Users/alice/app /Users/Alice/app Alice alice".into()),
+            "~/app /Users/Alice/app Alice […]"
+        );
     }
 }

@@ -18,8 +18,10 @@ stop_agent() {
 }
 trap 'stop_agent; rm -rf "$work"' EXIT
 mkdir -p "$profile"
-swiftc -swift-version 6 -parse-as-library "$root"/apps/home/Sources/HomeCore/{Agent,Protocol,TreeDesign}.swift \
+swiftc -swift-version 6 -parse-as-library "$root"/apps/home/Sources/HomeCore/{Agent,Protocol,RemovalFlow,TreeDesign}.swift \
     "$root/scripts/test-bundle-events.swift" -o "$work/client"
+preview=0
+if [[ -d "$1/Contents/Resources/Cat3D" ]]; then preview=1; fi
 cat > "$profile/settings.json" <<'JSON'
 {"paused":true,"toured":true,"wallpaper":false,"fps":20,"wallpaper_scene":"pine-valley","wallpaper_motion_level":"vivid"}
 JSON
@@ -30,7 +32,7 @@ cp "$profile/objects.json" "$work/objects.before"
 for pass in initial restart; do
     HOME="$work" CFFIXED_USER_HOME="$work" "$1/Contents/MacOS/Mistle" >"$work/agent.log" 2>&1 &
     agent_pid=$!
-    if ! "$work/client" "$profile" "$pass"; then
+    if ! MISTLE_EXPECT_CAT_PREVIEW="$preview" "$work/client" "$profile" "$pass"; then
         cat "$work/agent.log" >&2
         exit 1
     fi

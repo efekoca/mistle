@@ -18,7 +18,7 @@ fn throw(desk: &mut Desk, origin: f64, shot: &str) {
     desk.release(0.17);
 }
 
-fn frame(state: State, facing: Facing) -> CatFrame<'static> {
+pub(super) fn frame(state: State, facing: Facing) -> CatFrame<'static> {
     CatFrame {
         state,
         stage: Phase::Clip,

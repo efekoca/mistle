@@ -1,0 +1,356 @@
+use super::*;
+
+const EDGE: Window = Window {
+    id: 42,
+    frame: Rect::new(84., 152., 360., 140.),
+    seen: 0.,
+};
+const DOCK_RECT: Rect = Rect::new(100., 260., 320., 64.);
+const IDLE: Option<IdleSample> = Some(IdleSample {
+    idle_ms: 40_000,
+    stale: false,
+});
+
+fn game(bytes: &[u8], dock: Option<Rect>) -> Game {
+    let mut g = Game::new(
+        30,
+        CatTiming {
+            stroll_percent: 100,
+            walk_stroll: [16_000; 2],
+            ..Default::default()
+        },
+    );
+    g.snow.set_dock(dock);
+    g.cat.enable_window_perches();
+    g.cat
+        .set_frames(Some(FrameSet::parse(bytes.to_vec()).unwrap()));
+    g.step();
+    g
+}
+
+fn tick(g: &mut Game, windows: &[Window], idle: Option<IdleSample>) -> State {
+    let state = g.tick(windows, idle);
+    g.snow.step(windows, &[]);
+    g.cat.sync_window_surface(&g.snow);
+    state
+}
+
+fn release(g: &mut Game, at: [f64; 2], windows: &[Window]) {
+    let offset = g.press();
+    g.drag(offset, at[0], at[1]);
+    g.desk.release(g.cat.elapsed_ms / 1000.);
+    assert_eq!(tick(g, windows, None), State::Land);
+}
+
+fn seated(g: &mut Game, windows: &[Window]) {
+    for _ in 0..(4. / g.snow.params().dt).ceil() as usize {
+        if tick(g, windows, None) == State::Sit {
+            return;
+        }
+    }
+    panic!("did not sit: {:?}", g.cat.state);
+}
+
+#[test]
+fn only_an_opted_in_capture_can_be_left_on_a_window() {
+    let Some(bytes) = captures() else { return };
+    for (opt_in, captured, dock) in [
+        (false, true, None),
+        (true, false, Some(DOCK_RECT)),
+        (true, true, Some(DOCK_RECT)),
+    ] {
+        let mut g = Game::new(30, CatTiming::default());
+        g.snow.set_dock(dock);
+        if opt_in {
+            g.cat.enable_window_perches();
+        }
+        if captured {
+            g.cat.set_frames(FrameSet::parse(bytes.clone()));
+        }
+        g.step();
+        // The whole drag can arrive between frames, even from the Dock.
+        release(&mut g, [224., 148.], &[EDGE]);
+        seated(&mut g, &[EDGE]);
+        let y = if opt_in && captured {
+            152.
+        } else if dock.is_some() {
+            260.
+        } else {
+            324.
+        };
+        assert_eq!(g.cat.drawing.uniforms.anchor, [224., y]);
+        if opt_in && captured {
+            g.cat.set_frames(None);
+            assert_eq!(tick(&mut g, &[EDGE], None), State::Land);
+            assert_eq!(g.cat.drawing.uniforms.anchor[1], 152.);
+            seated(&mut g, &[EDGE]);
+            assert_eq!(g.cat.drawing.uniforms.anchor[1], 260.);
+        }
+    }
+}
+
+#[test]
+fn dangling_toes_select_the_edge_only_on_release_and_can_be_lifted_off_again() {
+    let Some(bytes) = captures() else { return };
+    let mut g = game(&bytes, Some(DOCK_RECT));
+    let offset = g.press();
+    g.drag(offset, 224., 133.);
+    for _ in 0..48 {
+        assert!(matches!(
+            tick(&mut g, &[EDGE], None),
+            State::Carried | State::Dangle
+        ));
+        assert!(g.cat.perch.is_none() && g.desk.dragging_cat());
+    }
+    assert_eq!(g.cat.state, State::Dangle);
+    g.desk.release(2.);
+    assert_eq!(tick(&mut g, &[EDGE], None), State::Land);
+    seated(&mut g, &[EDGE]);
+    assert_eq!(g.cat.drawing.uniforms.anchor, [224., 152.]);
+    assert_eq!(g.cat.drawing.uniforms.slot, 1);
+    assert!(g.cat.dock_y.is_none());
+    let offset = g.press();
+    g.drag(offset, 244., 92.);
+    assert_eq!(tick(&mut g, &[EDGE], None), State::Carried);
+    assert!(g.cat.perch.is_none());
+    g.desk.release(4.);
+    assert_eq!(tick(&mut g, &[EDGE], None), State::Land);
+    seated(&mut g, &[EDGE]);
+    assert_eq!(g.cat.drawing.uniforms.anchor, [244., 260.]);
+    assert_eq!(g.cat.drawing.uniforms.slot, DOCK as u32);
+    release(&mut g, [500., 100.], &[EDGE]);
+    seated(&mut g, &[EDGE]);
+    assert_eq!(g.cat.drawing.uniforms.anchor, [500., 324.]);
+    assert_eq!(g.cat.drawing.uniforms.slot, 0);
+}
+
+#[test]
+fn walking_and_turning_stay_inside_the_uncovered_part_as_the_window_moves() {
+    let Some(bytes) = captures() else { return };
+    let mut g = game(&bytes, None);
+    let mut windows = [
+        Window {
+            id: 9,
+            frame: Rect::new(360., 50., 152., 140.),
+            seen: 0.,
+        },
+        EDGE,
+    ];
+    release(&mut g, [192., 150.], &windows);
+    let mut walked = false;
+    let mut turned = false;
+    for i in 0..460 {
+        let [x, _] = g.cat.drawing.uniforms.anchor;
+        let shift = if i == 94 { 30. } else { 0. };
+        windows[1].frame.x += shift;
+        let state = tick(&mut g, &windows, IDLE);
+        let [next, y] = g.cat.drawing.uniforms.anchor;
+        assert!(
+            (next - x - shift as f32).abs() < 1.5,
+            "{state:?} {x} -> {next}"
+        );
+        assert!(f64::from(next) >= windows[1].frame.x + art::REACH);
+        assert!(f64::from(next) <= windows[0].frame.x - art::REACH);
+        assert_eq!(g.cat.drawing.uniforms.slot, 2);
+        if i > 10 {
+            assert_eq!(y, 152.);
+        }
+        walked |= state == State::Walk;
+        turned |= state == State::Turn;
+    }
+    assert!(walked && turned);
+}
+
+#[test]
+fn losing_an_edge_even_during_touchdown_starts_a_fresh_fall_from_the_visible_position() {
+    let Some(bytes) = captures() else { return };
+    let cover = Window {
+        id: 7,
+        frame: Rect::new(175., 50., 160., 140.),
+        seen: 0.,
+    };
+    let narrow = Window {
+        frame: Rect::new(84., 152., 155., 140.),
+        ..EDGE
+    };
+    let replacement = Window { id: 3, ..EDGE };
+    for (windows, reduced, delay, dock) in [
+        (&[][..], false, 2, None),
+        (&[replacement][..], true, 18, Some(DOCK_RECT)),
+        (&[cover, EDGE][..], false, 84, Some(DOCK_RECT)),
+        (&[narrow][..], false, 72, None),
+    ] {
+        let mut g = game(&bytes, dock);
+        g.snow.set_reduce_motion(reduced);
+        release(&mut g, [224., 142.], &[EDGE]);
+        for _ in 0..delay {
+            tick(&mut g, &[EDGE], IDLE);
+        }
+        let before = g.cat.drawing.uniforms.anchor;
+        assert_eq!(tick(&mut g, windows, None), State::Land);
+        assert_eq!(g.cat.drawing.uniforms.anchor, before);
+        assert!(g.cat.perch.is_none());
+        let mut y = before[1];
+        let floor = dock.map_or(324., |d| d.y as f32);
+        for _ in 0..48 {
+            tick(&mut g, windows, None);
+            let next = g.cat.drawing.uniforms.anchor[1];
+            assert!(
+                (y..=floor).contains(&next) && next - y < 42.,
+                "{y} -> {next}"
+            );
+            y = next;
+        }
+        assert_eq!(y, floor);
+    }
+}
+
+#[test]
+fn readback_requires_the_same_live_owner_even_at_identical_geometry() {
+    let Some(bytes) = captures() else { return };
+    let mut g = game(&bytes, Some(DOCK_RECT));
+    release(&mut g, [224., 152.], &[EDGE]);
+    seated(&mut g, &[EDGE]);
+    let frame = g.cat.bed_frame(g.snow.params());
+    assert_eq!(frame.upper_slot(), 1);
+    let rows = [[0; COLS], [2560; COLS]];
+    g.cat.set_bed(&rows, frame);
+    assert!(g.cat.bed.fresh(&g.snow, 1));
+    assert!(!g.cat.bed.fresh(&g.snow, DOCK));
+    assert_eq!(g.cat.bed.cat_lift(&g.cat.drawing.uniforms, &g.snow), 7.);
+    let other = Window { id: 17, ..EDGE };
+    g.snow.hand_over(EDGE.id);
+    g.snow.adopt(other.id);
+    g.snow.step(&[other], &[]);
+    assert_eq!(g.snow.adopted(), &[(other.id, 1)]);
+    g.cat.set_bed(&rows, frame);
+    assert!(!g.cat.bed.fresh(&g.snow, 1));
+    assert_eq!(g.cat.bed.cat_lift(&g.cat.drawing.uniforms, &g.snow), 0.);
+    g.snow.step(&[other, EDGE], &[]);
+    g.cat.sync_window_surface(&g.snow);
+    assert_eq!(g.cat.drawing.uniforms.slot, 2);
+    assert!(!g.cat.bed.fresh(&g.snow, 2));
+}
+
+#[test]
+fn a_perch_needs_headroom_and_a_full_visible_footprint_even_in_front_mode() {
+    let Some(bytes) = captures() else { return };
+    let mut g = game(&bytes, None);
+    g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
+    let accepts = |windows: &[Window], dock, x| {
+        let view = View {
+            windows,
+            dock,
+            fade: None,
+        };
+        let y = windows.last().unwrap().frame.y;
+        g.cat.drop_edge(&g.snow, view, [x, y]).is_some()
+    };
+    let clipped = Window {
+        frame: Rect::new(-100., 140., 260., 100.),
+        ..EDGE
+    };
+    assert!(accepts(&[clipped], None, art::REACH));
+    assert!(!accepts(&[clipped], None, art::REACH - 1.));
+    assert!(!accepts(&[clipped], None, 160. - art::REACH + 1.));
+    let high = Window {
+        frame: Rect::new(0., 51., 300., 100.),
+        ..EDGE
+    };
+    assert!(!accepts(&[high], None, 144.));
+    let near = Window {
+        id: 9,
+        frame: Rect::new(265., 80., 140., 90.),
+        seen: 0.,
+    };
+    assert!(!accepts(&[near, EDGE], None, 224.));
+    assert!(accepts(&[near, EDGE], None, 210.));
+    let view = View {
+        windows: &[EDGE, near],
+        ..CLEAR
+    };
+    assert!(g.cat.drop_edge(&g.snow, view, [224., 152.]).is_some());
+    assert!(!accepts(&[EDGE], Some(near.frame), 224.));
+    let low = Window {
+        frame: Rect::new(0., 280., 300., 100.),
+        ..EDGE
+    };
+    assert!(!accepts(&[low], Some(DOCK_RECT), 224.));
+}
+
+#[test]
+fn a_window_does_not_share_visitors_or_ball_targets_with_the_ground() {
+    let Some(bytes) = captures() else { return };
+    let mut g = game(&bytes, None);
+    release(&mut g, [224., 152.], &[EDGE]);
+    seated(&mut g, &[EDGE]);
+    g.throw(42., 190., 90., -10.);
+    assert!(g.desk.has_flights());
+    assert_eq!(tick(&mut g, &[EDGE], IDLE), State::Sit);
+    assert!(g.cat.schedule.target().is_none());
+    for dock in [None, Some(DOCK_RECT)] {
+        g.snow.set_dock(dock);
+        let mut visit = Visit::default();
+        let mut plow = Plow::default();
+        visit.start([576., 324.], dock, &[]);
+        plow.start([576., 324.], dock);
+        assert!(visit.running() && plow.running());
+        g.snow.step_objects_with_cat(
+            &mut g.desk,
+            ObjectLayer::Moving,
+            &[EDGE],
+            4.,
+            Some(0),
+            Some(Play {
+                cat: &mut g.cat,
+                idle: IDLE,
+                visit: &visit,
+                plow: &plow,
+            }),
+        );
+        assert!(!g.cat.passing.visit && !g.cat.passing.plow && !g.cat.hidden);
+        assert_eq!(g.cat.drawing.uniforms.anchor, [224., 152.]);
+    }
+}
+
+#[test]
+fn a_falling_cat_can_be_caught_mid_reach_at_each_display_rate() {
+    let Some(bytes) = captures() else { return };
+    for hz in [15, 30, 60] {
+        for reduced in [false, true] {
+            let mut g = Game::new(hz, CatTiming::desktop());
+            g.cat.enable_window_perches();
+            g.cat
+                .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+            g.snow.set_reduce_motion(reduced);
+            g.step();
+            release(&mut g, [224., 148.], &[EDGE]);
+            seated(&mut g, &[EDGE]);
+            let first = g.cat.drawing.preview_frame().unwrap().0;
+            assert_eq!(tick(&mut g, &[], None), State::Land);
+            assert_eq!(g.cat.drawing.preview_frame().unwrap().0, first);
+            let mut y = g.cat.drawing.uniforms.anchor[1];
+            for i in 0..hz / 5 {
+                if i == hz / 10 {
+                    g.snow.set_reduce_motion(!reduced);
+                }
+                assert_eq!(tick(&mut g, &[], None), State::Land);
+                let next = g.cat.drawing.uniforms.anchor[1];
+                assert!(next >= y && next < 324.);
+                y = next;
+            }
+            let before = g.cat.drawing.preview_frame().unwrap().0;
+            let offset = g.press();
+            g.drag(offset, 224., f64::from(y) - 10.);
+            assert_eq!(g.step(), State::Carried);
+            assert_eq!(g.cat.drawing.preview_frame().unwrap().0, before);
+            for _ in 0..hz * 2 {
+                g.step();
+            }
+            assert_eq!(g.cat.state, State::Dangle);
+            g.desk.release(g.cat.elapsed_ms / 1000.);
+            assert_eq!(g.step(), State::Land);
+            g.settle();
+        }
+    }
+}

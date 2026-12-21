@@ -25,6 +25,7 @@ use crate::stats::COUNTERS;
 
 mod aurora;
 mod cat;
+pub(crate) use cat::cat_preview_available;
 #[cfg(test)]
 mod crystals;
 mod granular;
@@ -58,7 +59,10 @@ pub(crate) struct Scene {
     plow: Cell<Option<effects_core::plow::Pose>>,
     plow_gpu: OnceCell<plow::Resources>,
     cat: RefCell<Option<Box<cat::Resident>>>,
+    #[cfg(test)]
+    cat_quad: RefCell<Option<cat::Quad>>,
     cat_pipeline: OnceCell<Render>,
+    cat_quad_pipeline: OnceCell<Render>,
     visitor: Cell<Option<visitor::Frame>>,
     visitor_opacity: Cell<f32>,
     visitor_gpu: OnceCell<visitor::Resources>,
@@ -121,7 +125,10 @@ impl Scene {
             plow: Cell::default(),
             plow_gpu: OnceCell::new(),
             cat: RefCell::default(),
+            #[cfg(test)]
+            cat_quad: RefCell::default(),
             cat_pipeline: OnceCell::new(),
+            cat_quad_pipeline: OnceCell::new(),
             visitor: Cell::default(),
             visitor_opacity: Cell::new(1.),
             visitor_gpu: OnceCell::new(),
@@ -326,13 +333,14 @@ impl Scene {
             enc.setFragmentBuffer_offset_atIndex(Some(&self.heights[1 - current]), 0, 5);
             enc.setFragmentBuffer_offset_atIndex(Some(&self.tracks), 0, 11);
         }
-        let (drew_cat, grasp) = self.draw_cat(&enc, &self.heights[1 - current]);
         let stage = self.stage.get();
         if let Some(path) = stage {
             self.draw_star_path(&enc, path, false);
         }
         self.draw_plow(&enc);
         self.draw_visitor(&enc, &self.heights[1 - current], params);
+        // Hesper and the plow pass behind the cat. The pile still covers its paws.
+        let (drew_cat, grasp) = self.draw_cat(&enc, &self.heights[1 - current]);
         enc.setRenderPipelineState(&self.accumulation);
         unsafe {
             enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
@@ -398,7 +406,7 @@ impl Scene {
         }
         self.commit(&commands, current, params);
         if drew_cat {
-            self.cat.borrow_mut().as_mut().unwrap().reader = Some(commands.clone());
+            self.cat.borrow_mut().as_mut().unwrap().submitted(&commands);
         }
         if let Some(gpu) = snowmen {
             gpu.ready.set(true);

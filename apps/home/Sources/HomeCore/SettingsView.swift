@@ -121,8 +121,12 @@ public struct SettingsView: View {
             RemovalSheet(flow: flow, agent: agent)
         }
         .frame(width: 460)
-        .frame(minHeight: 420, idealHeight: 640)
+        // Fill the title-bar area before applying the window's minimum height.
+        // Otherwise a short status view leaves the window background exposed.
+        .frame(maxHeight: .infinity)
         .homeStyle()
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minHeight: 420, idealHeight: 640, maxHeight: .infinity)
     }
 }
 

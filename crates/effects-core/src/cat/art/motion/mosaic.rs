@@ -126,6 +126,18 @@ impl BodyRaster {
                 let dw2_dx = (p1[1] - p0[1]) * PT_PER_PX;
                 let dw2_dy = -(p1[0] - p0[0]) * PT_PER_PX;
 
+                // Match the moving cut in cat_fs. Its distance varies across
+                // a triangle even though the fur is at full opacity.
+                let depth = |a: f32, b: f32, c: f32| {
+                    -(a * v0.feather + b * v1.feather + c * v2.feather) * inv_area
+                };
+                let edge_width = if v0.feather < 0.0 {
+                    (depth(dw0_dx, dw1_dx, dw2_dx).abs() + depth(dw0_dy, dw1_dy, dw2_dy).abs())
+                        .max(0.001)
+                } else {
+                    0.0
+                };
+
                 let wx0 = center[0] + (ix0 as f32 + 0.5 - half) * PT_PER_PX;
                 let wy0 = center[1] + (iy0 as f32 + 0.5 - half) * PT_PER_PX;
                 let mut row_w0 = edge_fn(p1, p2, [wx0, wy0]);
@@ -156,7 +168,11 @@ impl BodyRaster {
                                 let vy = av as usize;
                                 if ux < atlas_w && vy < atlas_h {
                                     let k = 4 * (vy * atlas_w + ux);
-                                    let alpha = f32::from(pixels[k + 3]) / 255.0 * v0.opacity;
+                                    let mut alpha = f32::from(pixels[k + 3]) / 255.0 * v0.opacity;
+                                    if edge_width > 0.0 {
+                                        let t = (depth(w0, w1, w2) / edge_width).clamp(0., 1.);
+                                        alpha *= t * t * (3. - 2. * t);
+                                    }
                                     if alpha > 0.0 {
                                         let idx = row + i;
                                         let inv_a = 1.0 - alpha;
@@ -644,6 +660,296 @@ fn left_carried_tucks_neck_inside_collar() {
                     "Carried Left reduced={reduced} ms={ms:.0} yaw={yaw:.1}: visible neck-l={vis} px > 50"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn hind_pads_turn_into_view_and_back_without_a_flash() {
+    let clip = *CatTiming::default().clip(Hug);
+    let mut raster = BodyRaster::new(384);
+    for facing in [Facing::Left, Facing::Right] {
+        let mut last = [0.0_f32; 2];
+        let mut shown = [false; 2];
+        for i in 0..=(clip.duration[0] * 60).div_ceil(1000) {
+            let ms = (i as f64 * 1000. / 60.).min(clip.duration[0] as f64);
+            let f = frame(clip, facing, false, false, Stage::Clip, ms);
+            let pose = sample(&f, 0.).unwrap();
+            let order = pose.before_head_order().unwrap();
+            pose.deform_with_order(None, TILES, &order, &mut raster.buf, &mut raster.spans);
+            for (j, pad) in ["puppet:hug-pad-near", "puppet:hug-pad-far"]
+                .iter()
+                .enumerate()
+            {
+                let alpha = raster
+                    .spans
+                    .iter()
+                    .find(|&&(name, _, _)| name == *pad)
+                    .map_or(0., |&(_, start, _)| {
+                        raster.buf.vertices[raster.buf.indices[start] as usize].opacity
+                    });
+                assert!(
+                    (alpha - last[j]).abs() < 0.4,
+                    "{pad} {facing:?} jumped at {ms} ms from {} to {alpha}",
+                    last[j]
+                );
+                shown[j] |= alpha == 1.;
+                last[j] = alpha;
+            }
+        }
+        assert_eq!(shown, [true; 2]);
+        assert_eq!(last, [0.; 2]);
+    }
+}
+
+#[test]
+fn kicked_ball_clears_the_ears_in_both_directions() {
+    let timing = CatTiming::default();
+    let radius = timing.grasp_radius as f32;
+    let mut raster = BodyRaster::new(384);
+    for facing in [Facing::Left, Facing::Right] {
+        let mut f = frame(
+            *timing.clip(Hug),
+            facing,
+            false,
+            false,
+            Stage::Clip,
+            RELEASE as f64,
+        );
+        let [x0, y0] = sample(&f, 0.)
+            .unwrap()
+            .sockets("chest-grasp")
+            .next()
+            .unwrap();
+        let [vx, vy] = hug_release_velocity(facing);
+        for ms in (0..=300).step_by(5) {
+            let t = f64::from(ms) / 1000.;
+            let bx = x0 + (vx * t) as f32;
+            let by = y0 + ((vy + 0.5 * crate::objects::GRAVITY * t) * t) as f32;
+            if by >= -radius {
+                break;
+            }
+            f.local_ms = RELEASE as f64 + f64::from(ms);
+            let center = raster.rasterize(&sample(&f, 0.).unwrap());
+            let coord = |i: usize| (i as f32 + 0.5 - raster.side as f32 * 0.5) * PT_PER_PX;
+            for (i, &name) in raster.top_layer.iter().enumerate() {
+                if name == "head-group" {
+                    let dx = center[0] + coord(i % raster.side) - bx;
+                    let dy = center[1] + coord(i / raster.side) - by;
+                    assert!(
+                        dx * dx + dy * dy >= radius * radius,
+                        "{facing:?} head inside ball {ms} ms after kick at {bx},{by}, gap {}",
+                        dx.hypot(dy)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn seated_hind_paw_stays_planted_and_is_uncovered_gradually() {
+    const PAW: &str = "puppet:hind-near-paw";
+    let timing = CatTiming::default();
+    let mut raster = BodyRaster::new(RASTER_SIDE);
+    for facing in [Facing::Left, Facing::Right] {
+        for reduced in [false, true] {
+            for (state, stage) in [
+                (Loaf, Stage::Clip),
+                (Loaf, Stage::Exit),
+                (WakeUp, Stage::Clip),
+            ] {
+                let clip = *timing.clip(state);
+                let duration = if stage == Stage::Exit {
+                    clip.exit
+                } else {
+                    clip.duration
+                }[reduced as usize];
+                let frames = (duration * 60).div_ceil(1000);
+                let mut areas = Vec::new();
+                let mut origin = None;
+                for i in 0..=frames {
+                    let ms = (i as f64 * 1000. / 60.).min(duration as f64);
+                    let pose = sample(&frame(clip, facing, reduced, false, stage, ms), 0.).unwrap();
+                    raster.rasterize(&pose);
+                    areas.push(raster.visible_layer_pixels(PAW));
+
+                    // The crop can remove part of the foot, but a given point
+                    // on its texture must not move, stretch or fade into view.
+                    for &(_, start, end) in raster.spans.iter().filter(|s| s.0 == PAW) {
+                        for &index in &raster.buf.indices[start..end] {
+                            let v = raster.buf.vertices[index as usize];
+                            let offset = [v.world[0] - v.atlas[0], v.world[1] - v.atlas[1]];
+                            let [x, y] = *origin.get_or_insert(offset);
+                            assert_eq!(v.opacity, 1.);
+                            assert!(
+                                (offset[0] - x).hypot(offset[1] - y) < 0.02,
+                                "{state:?} {stage:?} {facing:?} {ms}ms: hind foot slipped"
+                            );
+                        }
+                    }
+                }
+                if state == Loaf && stage == Stage::Clip {
+                    areas.reverse();
+                }
+                let full = *areas.last().unwrap();
+                assert!(full > 0 && areas[0] == 0);
+                // The foot emerges with the torso, before the final settle.
+                assert!(areas[areas.len() * 2 / 3] > full / 3);
+                for (stride, percent) in [(1, 12), (2, 21), (4, 36)] {
+                    for (i, pair) in areas.windows(stride + 1).enumerate() {
+                        assert!(
+                            pair[0].abs_diff(pair[stride]) * 100 <= full * percent,
+                            "{state:?} {stage:?} {facing:?} reduced={reduced} frame {i}: hind paw {pair:?} of {full}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn resting_tail_stays_visible_and_forepaws_stay_apart() {
+    let t = CatTiming::default();
+    let mut raster = BodyRaster::new(384);
+    for facing in [Facing::Left, Facing::Right] {
+        let suffix = if facing == Facing::Left { "l" } else { "r" };
+        let tip = format!("puppet:tail-3-{suffix}");
+        for reduced in [false, true] {
+            for (state, stage) in [
+                (Loaf, Stage::Clip),
+                (Loaf, Stage::Exit),
+                (LieDown, Stage::Clip),
+                (Sleep, Stage::Hold),
+                (WakeUp, Stage::Clip),
+            ] {
+                let clip = *t.clip(state);
+                let duration = match stage {
+                    Stage::Exit => clip.exit,
+                    Stage::Hold => t.beats[crate::cat::Beat::SleepSigh as usize].duration,
+                    _ => clip.duration,
+                }[reduced as usize];
+                let frames = (duration * 60).div_ceil(1000);
+                let mut last_tip: Option<[f32; 2]> = None;
+                for i in 0..=frames {
+                    let ms = (i as f64 * 1000. / 60.).min(duration as f64);
+                    let mut f = frame(clip, facing, reduced, false, stage, ms);
+                    if state == Sleep {
+                        f.beat = Some((crate::cat::Beat::SleepSigh, ms));
+                    }
+                    let pose = sample(&f, 0.).unwrap();
+                    let center = raster.rasterize(&pose);
+                    // A subpixel mesh on the hidden flank can light up one
+                    // pixel when a half-pixel alignment lands on the sample.
+                    let hidden = if facing == Facing::Left {
+                        "puppet:haunch-r"
+                    } else {
+                        "puppet:haunch-l"
+                    };
+                    assert!(!raster.spans.iter().any(|&(name, _, _)| name == hidden));
+                    let mut area = 0;
+                    let mut front = f32::NEG_INFINITY;
+                    let mut back = f32::INFINITY;
+                    let mut tip_sum = [0.; 2];
+                    let mut visible = 0;
+                    let mut paws = [(0., 0); 2];
+                    for (i, &name) in raster.top_layer.iter().enumerate() {
+                        if matches!(name, "puppet:fore-far-paw" | "puppet:fore-near-paw") {
+                            let paw = &mut paws[usize::from(name == "puppet:fore-far-paw")];
+                            paw.0 += (i % raster.side) as f32;
+                            paw.1 += 1;
+                        } else if name.starts_with("puppet:tail-") {
+                            let x = (i % raster.side) as f32 + 0.5 - raster.side as f32 * 0.5;
+                            let forward = (center[0] + x * PT_PER_PX) * facing.sign() as f32;
+                            front = front.max(forward);
+                            back = back.min(forward);
+                            area += 1;
+                            if name == tip {
+                                let y = (i / raster.side) as f32 + 0.5 - raster.side as f32 * 0.5;
+                                tip_sum[0] += forward;
+                                tip_sum[1] += center[1] + y * PT_PER_PX;
+                                visible += 1;
+                            }
+                        }
+                    }
+                    // The tip must be independently readable and the whole tail
+                    // must clear the forepaws, including during the return to Sit.
+                    assert!(
+                        visible >= 400
+                            && area >= 1200
+                            && front < -11.
+                            && back >= -(super::REACH as f32),
+                        "{state:?} {stage:?} {facing:?} reduced={reduced} {ms}ms: visible tip {visible}, area {area}, extent {back}..{front}"
+                    );
+                    let tip_center = tip_sum.map(|p| p / visible as f32);
+                    if let Some([x, y]) = last_tip {
+                        let step = (tip_center[0] - x).hypot(tip_center[1] - y);
+                        assert!(
+                            step < 2.5,
+                            "{state:?} {stage:?} {facing:?} {ms}ms: tail tip jumped {step} pt"
+                        );
+                    }
+                    last_tip = Some(tip_center);
+                    if matches!(state, LieDown | Sleep | WakeUp) {
+                        // A sleeping pose shares its source tiles across facings.
+                        // Measure the visible paw centres after skinning and occlusion.
+                        assert!(
+                            paws.iter().all(|&(_, n)| n >= 100),
+                            "{state:?} {facing:?} {ms}ms: obscured paw {paws:?}"
+                        );
+                        let [near, far] = paws.map(|(sum, n)| sum / n as f32);
+                        let span = (far - near) * PT_PER_PX * facing.sign() as f32;
+                        assert!(
+                            span > 4.,
+                            "{state:?} {facing:?} {ms}ms: front paw span {span} pt"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn standing_turn_keeps_the_exposed_tail_tip_round() {
+    let timing = CatTiming::default();
+    let clip = *timing.clip(Turn);
+    let mut raster = BodyRaster::new(RASTER_SIDE);
+    for from in [Facing::Right, Facing::Left] {
+        for reduced in [false, true] {
+            let duration = clip.duration[reduced as usize];
+            let mut seen = [false; 2];
+            for i in 0..=(duration * 60).div_ceil(1000) {
+                let ms = (i as f64 * 1000. / 60.).min(duration as f64);
+                let f = frame(clip, from, reduced, false, Stage::Clip, ms);
+                let pose = sample(&f, 0.).unwrap();
+                let yaw = pose.puppet.unwrap().tail_yaw;
+                // Check the foreshortened sections either side of the occlusion.
+                // Close to head-on the ears can mask even a full-width tip.
+                if !(25.0..=50.0).contains(&yaw.abs()) {
+                    continue;
+                }
+                raster.rasterize(&pose);
+                let tip = if yaw > 0. {
+                    "puppet:tail-3-r"
+                } else {
+                    "puppet:tail-3-l"
+                };
+                let width = raster
+                    .top_layer
+                    .chunks_exact(raster.side)
+                    .map(|row| row.iter().filter(|&&name| name == tip).count())
+                    .max()
+                    .unwrap() as f32
+                    * PT_PER_PX;
+                seen[(yaw > 0.) as usize] = true;
+                assert!(
+                    width >= 3.,
+                    "{from:?} reduced={reduced} at {ms} ms: tip width {width} pt at yaw {yaw}"
+                );
+            }
+            assert_eq!(seen, [true, true]);
         }
     }
 }

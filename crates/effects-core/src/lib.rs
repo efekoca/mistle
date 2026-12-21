@@ -381,6 +381,12 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub cat_coat: Option<CatCoat>,
+    /// 3D cat is enabled when assets are available until the user opts out.
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cat_preview: Option<bool>,
 }
 
 fn preset<T>(name: Option<&str>, presets: &[(&str, T)], default: usize) -> usize {
@@ -391,17 +397,38 @@ fn preset<T>(name: Option<&str>, presets: &[(&str, T)], default: usize) -> usize
 impl Settings {
     /// A writer needs to distinguish a new profile from an unreadable one.
     pub fn try_load(path: &std::path::Path) -> std::io::Result<Self> {
-        persistence::load(path, false)
+        Self::try_load_with_dock_default(path, false)
+    }
+
+    pub fn try_load_with_dock_default(
+        path: &std::path::Path,
+        dock_default: bool,
+    ) -> std::io::Result<Self> {
+        persistence::load_settings(path, false, dock_default)
     }
 
     /// Once the agent owns the profile, restore a verified backup and archive a bad original.
     pub fn recover(path: &std::path::Path) -> std::io::Result<Self> {
-        persistence::load(path, true)
+        Self::recover_with_dock_default(path, false)
+    }
+
+    pub fn recover_with_dock_default(
+        path: &std::path::Path,
+        dock_default: bool,
+    ) -> std::io::Result<Self> {
+        persistence::load_settings(path, true, dock_default)
     }
 
     /// Use defaults only if neither copy is usable.
     pub fn load(path: &std::path::Path) -> Self {
-        Self::try_load(path).unwrap_or_default()
+        Self::load_with_dock_default(path, false)
+    }
+
+    pub fn load_with_dock_default(path: &std::path::Path, dock_default: bool) -> Self {
+        Self::try_load_with_dock_default(path, dock_default).unwrap_or_else(|_| Self {
+            dock_support: dock_default,
+            ..Self::default()
+        })
     }
 
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
@@ -440,6 +467,10 @@ impl Settings {
 
     pub fn cat_coat(&self) -> CatCoat {
         self.cat_coat.unwrap_or_default()
+    }
+
+    pub fn cat_preview(&self) -> bool {
+        self.cat_preview.unwrap_or(true)
     }
 
     pub fn hesper_auto(&self) -> bool {
@@ -571,6 +602,7 @@ mod tests {
             "snowman_style",
             "flake_mode",
             "flake_size",
+            "cat_preview",
             "toured",
             "wallpaper_scene",
             "wallpaper_motion",

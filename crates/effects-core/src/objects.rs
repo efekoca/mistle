@@ -1404,8 +1404,7 @@ impl Desk {
             if size == 1
                 && let Some(cat) = cat
             {
-                object.flight.as_mut().unwrap().touching_cat =
-                    cat.sweep(object.id, start, flight, dt, width);
+                cat.sweep(object, start, flight, dt, width);
             }
             return false;
         }
@@ -1444,13 +1443,25 @@ impl Desk {
                 - flight.vel[1])
                 / GRAVITY;
             let object = &mut self.objects[i];
-            object.flight.as_mut().unwrap().touching_cat = cat.sweep(
-                object.id,
+            if cat.sweep(
+                object,
                 start,
                 flight,
                 (dt * stop).min(floor_time.max(0.)),
                 width,
-            );
+            ) {
+                return false;
+            }
+            // Use the swept landing time for the captured game as well.
+            // Finishing the whole step at 15 Hz can push the centre several
+            // points through the waiting paw before the swat even starts.
+            if cat.rebound_speed.is_some() && hit.is_none() && contact.is_none() && floor_time < dt
+            {
+                let x = (start.x + flight.vel[0] * floor_time).clamp(r, (width - r).max(r));
+                if surface_at(ledge, floor, x) == floor {
+                    object.balls[0].x = x;
+                }
+            }
         }
         if let Some((t, k, top)) = hit {
             if self.objects[k].balls.len() + size <= STACK && falling.r <= top.r {

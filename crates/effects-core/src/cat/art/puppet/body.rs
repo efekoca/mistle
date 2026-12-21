@@ -1,10 +1,9 @@
 //! Unified continuous body puppet skeleton and clip solvers for standing `Turn`,
 //! `StandToSit`, and `SitToStand` (plus shared rest endpoints `Stand`, `Walk`, `Sit`, `Yawn`).
 //!
-//! All clips on the unified body puppet draw the exact same fixed list of body meshes
-//! in one fixed paint order with zero tile swaps and zero opacity crossfades. Surfaces
-//! hide or emerge solely by narrowing smoothly at silhouette edges via `"yaw"` and `"sit"`
-//! shape keys.
+//! A fixed set of body meshes follows the joints. Facing and pose determine
+//! occlusion. During a roll the two painted faces of a hind paw share its
+//! ankle and turn into view together.
 
 use super::{BOUND_MESHES, HEAD_PUPPET_JOINT, HEAD_PUPPET_LAYERS, TILE_MESHES, is_head_part};
 use std::sync::LazyLock;
@@ -29,7 +28,7 @@ const fn str_eq(a: &str, b: &str) -> bool {
     true
 }
 
-pub(super) const fn joint_id(name: &str) -> usize {
+pub(in crate::cat::art) const fn joint_id(name: &str) -> usize {
     let mut i = 0;
     while i < NAMES.len() {
         if str_eq(NAMES[i], name) {
@@ -121,10 +120,11 @@ enum RestSide {
     TailWrapL,
 }
 
-const CURL_TAIL_FRONT: f32 = 0.353;
 const CURL_CHEST_COLLAPSE_END: f32 = 0.34;
-const CURL_HIND_PAW_END: f32 = 0.28;
-const CURL_HIND_THIGH_END: f32 = 0.44;
+const CURL_HIND_PAW_START: f32 = 0.10;
+pub(super) const CURL_HIND_PAW_END: f32 = 0.83;
+pub(super) const CURL_HIND_SHIN_END: f32 = 0.16;
+pub(super) const CURL_HIND_THIGH_END: f32 = 0.44;
 const CURL_CHEST_END: f32 = 0.42;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,8 +134,8 @@ enum YawRegion {
     Tail,
 }
 
-const HUG_PAD_NEAR_FLIP: f32 = 0.76;
-const HUG_PAD_FAR_FLIP: f32 = 0.86;
+const HUG_PAD_TURN_START: f32 = 0.61;
+const HUG_PAD_TURN_END: f32 = 0.89;
 const HUG_FG_FORE_THRESHOLD: f32 = 0.72;
 
 struct BodyLayer {
@@ -648,15 +648,11 @@ fn body_layer_depth(layer: &BodyLayer, state: &PuppetBody) -> f32 {
             }
         }
         HIND_NEAR_HIP | HIND_NEAR_THIGH | HAUNCH | HIND_NEAR_SHIN | HIND_NEAR_PAW => {
-            // Compact postures (`Sit`, `Crouch`, `Bat`, `Startled`, `Petted`, `Shake`, `Hug`)
-            // sit upright at ±45 deg, airborne `Dangle`/`Carried` rest at +30 deg, and extended
-            // standing/lying postures span ±90 deg. Crossing the forebody plane at `cross_deg`
-            // puts hind legs & haunch strictly behind `fore-far`, `chest`, and `bib` near front
-            // view during transitions while keeping every rest pose (`!state.is_transition` or
-            // `|hips_yaw| >= cross_deg`) in exact canonical order `[0..48]` with zero pixel drift.
+            // Cross while the chest and haunch overlap least, near the
+            // side-on extremes of the standing, seated and lifted poses.
             let compact = (state.sit + state.crouch.abs() + state.bat.abs() + state.hug.abs())
                 .clamp(0.0, 1.0);
-            let cross_deg = lerp(lerp(87.0, 41.0, compact), 28.0, state.carry.clamp(0.0, 1.0));
+            let cross_deg = lerp(lerp(89.5, 44.0, compact), 29.0, state.carry.clamp(0.0, 1.0));
             let eff_yaw = match layer.side {
                 RestSide::Right => state.hips_yaw,
                 RestSide::Left => -state.hips_yaw,
@@ -668,10 +664,9 @@ fn body_layer_depth(layer: &BodyLayer, state: &PuppetBody) -> f32 {
                 } else {
                     2.0 + (eff_yaw.abs() - cross_deg).clamp(0.0, 15.0)
                 }
-            } else if eff_yaw < 0.0 {
-                // Opposite-side flank turned away from the camera sits behind the forebody
-                // and near hind leg, while staying in front of `hips`/`tuck-back` (`-30.0`)
-                // so fast yaw reversals out of curled states never pop against the back.
+            } else if eff_yaw < -16.0 {
+                // The head-on view uses one stable order for both thighs.
+                // Switch sides outside it, before they overlap in projection.
                 -25.0
             } else {
                 (eff_yaw - cross_deg).clamp(-20.0, -0.5)
@@ -681,6 +676,14 @@ fn body_layer_depth(layer: &BodyLayer, state: &PuppetBody) -> f32 {
         NECK | COLLAR | BELL => 40.0,
         _ => 0.0,
     }
+}
+
+/// Preserve the round cross-section of the upright tail as it passes behind
+/// the head. The width and joint offsets use the same elliptical projection.
+#[inline]
+fn upright_tail_yaw(yaw: f32) -> f32 {
+    let side = yaw / 90.;
+    yaw / (side * side + (1. - side * side) / 9.).sqrt()
 }
 
 /// Horizontal foreshortening scale for seated/carried `tail-1/2/3` as `|tail_yaw|` sweeps
@@ -1073,15 +1076,22 @@ impl PuppetBody {
         let chest_center_r = rest_pivot_for(rig_r, CHEST, paint_r);
 
         let emit_layer = |layer: &BodyLayer, mesh: &Mesh, out: &mut MeshBuffer| {
-            let opacity = if layer.is_snow { state.snow_back } else { 1.0 };
-            if opacity <= 0.0 {
-                return;
-            }
             let yaw = match layer.yaw_region {
                 YawRegion::Chest => state.chest_yaw,
                 YawRegion::Hips => state.hips_yaw,
                 YawRegion::Tail => state.tail_yaw,
             };
+            // The opposite haunch is authored as a single point beyond
+            // 15 degrees. Rounded offsets leave subpixel triangles there
+            // which can flash through the fur at half-pixel alignments.
+            if layer.joint == HAUNCH
+                && state.front == 0.0
+                && state.carry == 0.0
+                && ((layer.side == RestSide::Left && yaw >= 15.0)
+                    || (layer.side == RestSide::Right && yaw <= -15.0))
+            {
+                return;
+            }
             // Gate flank tracks so a yaw-collapsed opposite flank never un-collapses.
             let flank_sit_scale = if layer.yaw_region == YawRegion::Tail {
                 1.0
@@ -1089,8 +1099,6 @@ impl PuppetBody {
                 1.0 - state.front
             };
             let hug_a = state.hug.abs();
-            let show_hug_pad_near = hug_a >= HUG_PAD_NEAR_FLIP;
-            let show_hug_pad_far = hug_a >= HUG_PAD_FAR_FLIP;
             let flank_gate = |value: f32| match layer.side {
                 RestSide::Right => value.max(0.0) * (yaw / 30.0).clamp(0.0, 1.0),
                 RestSide::Left => value.min(0.0) * (-yaw / 30.0).clamp(0.0, 1.0),
@@ -1120,16 +1128,27 @@ impl PuppetBody {
             };
             let mut eval_yaw = yaw;
             let mut tail_scale_x = 1.0f32;
+            // Both faces rotate on the same ankle. Reveal the sole as the
+            // paw rolls, keeping the dorsal surface solid beneath it. The
+            // far paw turns out of sight behind the haunch before it folds.
+            let opacity = if layer.is_hug_pad() {
+                if layer.joint == HIND_NEAR_PAW {
+                    smoothstep(ramp(hug_a, HUG_PAD_TURN_START, HUG_PAD_TURN_END))
+                } else {
+                    smoothstep(ramp(hug_a, 0.49, 0.68))
+                }
+            } else if layer.joint == HIND_NEAR_PAW && hug_a > HUG_PAD_TURN_START {
+                1.0 - smoothstep(ramp(hug_a, 0.77, HUG_PAD_TURN_END))
+            } else if layer.is_snow {
+                state.snow_back
+            } else {
+                1.0
+            };
+            if opacity <= 0.0 {
+                return;
+            }
             let (sit, front, carry, crouch, bat, hug, curl) = if layer.is_hug_layer() {
-                // Only `hug-pad-near` and `hug-pad-far` (pinned 1:1 to the real hind paws at
-                // exact 1.0x rest size to display pink plantar toe-beans when supine) are ever
-                // emitted; all 14 retired legacy `puppet:hug-*` part-swap meshes never emit.
-                let pad_visible = match layer.joint {
-                    HIND_NEAR_PAW => show_hug_pad_near,
-                    HIND_FAR_PAW => show_hug_pad_far,
-                    _ => false,
-                };
-                if !layer.is_hug_pad() || !pad_visible {
+                if !layer.is_hug_pad() {
                     return;
                 }
                 (0.0, 0.0, 0.0, 0.0, 0.0, state.hug.signum(), 0.0)
@@ -1151,19 +1170,11 @@ impl PuppetBody {
                 // of `Sit <-> Loaf <-> Sleep <-> WakeUp` with zero layer transitions.
                 return;
             } else {
-                // When the supine hind paws turn palm-up to show pink plantar pads (`hug-pad-*`),
-                // hide the white dorsal paw tile on that exact ankle; also keep `hind-far-paw`
-                // hidden while `crouch` or `sit` collapses it behind the opaque torso so no paw
-                // ever shrinks below rigid rest bounds.
-                if state.hug != 0.0 {
-                    if layer.joint == HIND_NEAR_PAW && show_hug_pad_near {
-                        return;
-                    }
-                    if layer.joint == HIND_FAR_PAW
-                        && (show_hug_pad_far || state.sit > 0.01 || state.crouch.abs() > 0.01)
-                    {
-                        return;
-                    }
+                if layer.joint == HIND_FAR_PAW
+                    && hug_a > 0.0
+                    && (hug_a > 0.49 || state.sit > 0.01 || state.crouch.abs() > 0.01)
+                {
+                    return;
                 }
                 // Release limb and chest curl-hides slightly ahead of `curl_eff` during drops so
                 // shins, forearms, and chest stay attached to every extending paw.
@@ -1190,7 +1201,7 @@ impl PuppetBody {
                         }
                         (RestSide::Right | RestSide::Left, CHEST) => limb_curl >= CURL_CHEST_END,
                         (RestSide::Right | RestSide::Left, HIND_FAR_THIGH) => state.sit >= 0.99,
-                        (RestSide::Bilateral, HIND_NEAR_SHIN) => limb_curl >= 0.16,
+                        (RestSide::Bilateral, HIND_NEAR_SHIN) => limb_curl >= CURL_HIND_SHIN_END,
                         (RestSide::Bilateral, HIND_NEAR_PAW) => limb_curl >= CURL_HIND_PAW_END,
                         (_, NECK | COLLAR | BELL) => limb_curl >= 1.94,
                         _ => false,
@@ -1231,6 +1242,16 @@ impl PuppetBody {
                         // prevents negative-width triangle inversion as the tail sweeps behind hips.
                         eval_yaw = lerp(signed_yaw, 45.0, pose_w) * sign;
                         tail_scale_x = seated_tail_foreshorten(signed_yaw, pose_w);
+                    }
+                    if signed_yaw > 0. && signed_yaw < 90. {
+                        let upright = (1.
+                            - state.sit
+                            - state.carry
+                            - state.crouch.abs()
+                            - state.bat.abs()
+                            - state.hug.abs())
+                        .clamp(0., 1.);
+                        eval_yaw = lerp(eval_yaw, upright_tail_yaw(yaw), upright);
                     }
                 }
                 let (sit, curl) = match layer.side {
@@ -1329,7 +1350,7 @@ impl PuppetBody {
                 }
                 _ => unreachable!(),
             };
-            let [u, v, _, _] = tiles[mesh.tile];
+            let [u, v, width, height] = tiles[mesh.tile];
             let feather = if layer.is_snow { 1.0 } else { 0.0 };
             let start = out.vertices.len();
             let stretch = if pose.stretch == 0.0 {
@@ -1364,6 +1385,45 @@ impl PuppetBody {
                 feather,
                 out,
             );
+            // Crop the planted foot under the haunch. Move the texture
+            // coordinates by the same amount as the edge, so the markings
+            // keep their size and the sole stays still. The ankle is covered
+            // first, then the toe, in either facing.
+            if layer.joint == HIND_NEAR_PAW && curl > CURL_HIND_PAW_START {
+                let cover = cruise(ramp(curl, CURL_HIND_PAW_START, CURL_HIND_PAW_END));
+                let joint = tf_r[HIND_NEAR_PAW];
+                for vertex in &mut out.vertices[start..] {
+                    let x =
+                        yaw.signum() * (2.0 * (vertex.atlas[0] - u) / width - 1.0).clamp(-1.0, 1.0);
+                    let fold = cover + cover * (1.0 - cover) * x * (0.35 * x - 0.48);
+                    let y = vertex.atlas[1] - v;
+                    let dy = fold * (height - y);
+                    // The mesh includes a half-point transparent border.
+                    // Keep the moving edge soft even after the crop has
+                    // passed through that border into opaque fur.
+                    let inset = (y + 0.5) * (1.0 - fold);
+                    let clearance = 1.0 - smoothstep(ramp(fold, 0.0, 0.18));
+                    vertex.feather = -(inset + clearance).max(0.001);
+                    vertex.atlas[1] += dy;
+                    vertex.world[0] -= joint.sin * dy;
+                    vertex.world[1] += joint.cos * dy;
+                }
+            }
+            // When rolling from the back onto the haunch, the two high
+            // points of the back overlap in projection. Compress just the
+            // raised fur in the pelvis frame, leaving the belly grounded.
+            if layer.joint == HIPS && hug != 0.0 && sit > 0.0 {
+                let joint = tf_r[HIPS];
+                let center = joint.apply(rest_pivot_for(rig_r, HIPS, paint_r));
+                let weight = 4.0 * hug.abs() * sit;
+                for v in &mut out.vertices[start..] {
+                    let [dx, dy] = sub(v.world, center);
+                    let height = joint.sin * dx - joint.cos * dy;
+                    let press = weight * smoothstep(ramp(height, 7.0, 11.5));
+                    v.world[0] -= joint.sin * press;
+                    v.world[1] += joint.cos * press;
+                }
+            }
             // Smoothly foreshorten seated/carried tail segments along local X around their
             // joint pivot as the tail sweeps behind the rump through `tail_yaw = 0`.
             if tail_scale_x < 1.0 {
@@ -1448,23 +1508,11 @@ impl PuppetBody {
             }
         };
         let hug_a = state.hug.abs();
-        let hug_fg_hind = want_ball || hug_a >= HUG_PAD_NEAR_FLIP;
+        let hug_fg_hind = want_ball || hug_a >= HUG_PAD_TURN_START;
         let hug_fg_fore = want_ball || hug_a >= HUG_FG_FORE_THRESHOLD;
-
-        // Once the living 3-segment tail clears the rump edge (`curl_eff >= CURL_TAIL_FRONT`,
-        // where tail has 0 px overlap with rump interior or head), paint `tail-1/2/3` after
-        // head (right before `snow-back`) so the exact same tail wraps seamlessly across the
-        // lower flank and over the sleeping muzzle with zero depth pop.
-        let tail_in_front = tail_curl_eff >= CURL_TAIL_FRONT;
 
         for &li in before_order {
             let layer = &BODY_LAYERS_BEFORE_HEAD[li];
-            if tail_in_front
-                && matches!(layer.joint, TAIL_1 | TAIL_2 | TAIL_3)
-                && !layer.is_hug_layer()
-            {
-                continue;
-            }
             if hug_fg_hind && layer.is_hug_fg_hind() {
                 continue;
             }
@@ -1541,7 +1589,7 @@ impl PuppetBody {
                     if let Some((pivot, rad)) = flap
                         && rad != 0.0
                     {
-                        rotate_vertices_about(&mut out.vertices[start..], pivot, rad);
+                        bend_ear(&mut out.vertices[start..], pivot, head_up, rad);
                     }
                 }
             }
@@ -1572,18 +1620,6 @@ impl PuppetBody {
         }
 
         for (layer, mesh) in BODY_LAYERS_AFTER_HEAD.iter().zip(after) {
-            if tail_in_front && layer.mesh_id == "puppet:snow-back" {
-                for ti in 0..6 {
-                    let tl = &BODY_LAYERS_BEFORE_HEAD[ti];
-                    let tm = before[ti];
-                    let i0 = out.indices.len();
-                    emit_layer(tl, tm, out);
-                    let i1 = out.indices.len();
-                    if i1 > i0 {
-                        on_layer(tl.mesh_id, i0, i1);
-                    }
-                }
-            }
             let i0 = out.indices.len();
             emit_layer(layer, mesh, out);
             let i1 = out.indices.len();
@@ -1628,13 +1664,17 @@ impl PuppetBody {
 }
 
 #[inline]
-fn rotate_vertices_about(verts: &mut [DeformedVertex], pivot: [f32; 2], rad: f32) {
+fn bend_ear(verts: &mut [DeformedVertex], pivot: [f32; 2], down: [f32; 2], rad: f32) {
     let (sa, ca) = rad.sin_cos();
     for v in verts.iter_mut() {
         let dx = v.world[0] - pivot[0];
         let dy = v.world[1] - pivot[1];
-        v.world[0] = pivot[0] + ca * dx - sa * dy;
-        v.world[1] = pivot[1] + sa * dx + ca * dy;
+        // Keep the ear attached at the skull. The inner and outer fur share
+        // the same bend in head space even while the head tilts.
+        let height = -(dx * down[0] + dy * down[1]);
+        let flex = smoothstep(ramp(height, 0.0, 4.0));
+        v.world[0] += flex * ((ca - 1.) * dx - sa * dy);
+        v.world[1] += flex * (sa * dx + (ca - 1.) * dy);
     }
 }
 
@@ -1917,18 +1957,18 @@ pub(super) fn step_sole(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn two_step_sole(
     s: f32,
-    x0: f32,
+    s0: [f32; 2],
     xm: f32,
-    x1: f32,
+    s1: [f32; 2],
     w1: (f32, f32),
     w2: (f32, f32),
     lift1: f32,
     lift2: f32,
 ) -> [f32; 2] {
     if s < w2.0 {
-        step_sole(s, x0, 0.0, xm, 0.0, w1.0, w1.1, lift1)
+        step_sole(s, s0[0], s0[1], xm, 0.0, w1.0, w1.1, lift1)
     } else {
-        step_sole(s, xm, 0.0, x1, 0.0, w2.0, w2.1, lift2)
+        step_sole(s, xm, 0.0, s1[0], s1[1], w2.0, w2.1, lift2)
     }
 }
 
@@ -2429,12 +2469,12 @@ pub(in crate::cat::art) fn solve_standing_turn(
         return p;
     }
 
-    // Per-region continuous yaw wave with a flatter cruise (e=0.12) across the full 1200 ms span
-    // so head muzzle, torso flanks, and emerging tail stay smoothly within ~1.8 pt/frame.
-    let head_u = cruise_e(ramp(s, 0.00, 0.97), 0.12);
-    let chest_u = cruise_e(ramp(s, 0.01, 0.98), 0.12);
-    let hips_u = cruise_e(ramp(s, 0.03, 0.99), 0.12);
-    let tail_u = cruise_e(ramp(s, 0.00, 1.00), 0.12);
+    // Natural feline turn wave: head leads the turn, chest and hips follow in sequence,
+    // and the tail trails softly behind the rump instead of rotating as a rigid block.
+    let head_u = cruise_e(ramp(s, 0.00, 0.90), 0.13);
+    let chest_u = cruise_e(ramp(s, 0.02, 0.93), 0.13);
+    let hips_u = cruise_e(ramp(s, 0.04, 0.965), 0.13);
+    let tail_u = cruise_e(ramp(s, 0.10, 1.00), 0.13);
 
     let head_yaw = lerp(dir * 90.0, -dir * 90.0, head_u);
     let chest_yaw = lerp(dir * 90.0, -dir * 90.0, chest_u);
@@ -2491,17 +2531,26 @@ pub(in crate::cat::art) fn solve_standing_turn(
     body.world_angle[HAUNCH] = -4.0f32.to_radians() * lin_h;
     body.world_pivot[NECK] = neck_c;
     body.world_pivot[HEAD] = [19.0 * (head_yaw / 90.0), -23.0 + dip];
-    body.world_angle[HEAD] = (head_yaw - chest_yaw).to_radians() * 0.05;
+    body.world_angle[HEAD] = (head_yaw - chest_yaw).to_radians() * 0.06;
     body.world_pivot[COLLAR] = collar_c;
     body.world_pivot[BELL] = bell_p;
     body.world_pivot[SNOW_BACK] = [-17.0 * lin_h, -30.0 + 1.0 * cos_h + dip];
 
-    let bend_tilt = (chest_yaw - hips_yaw).to_radians() * 0.08;
+    let bend_tilt = (chest_yaw - hips_yaw).to_radians() * 0.06;
     body.world_angle[CHEST] = bend_tilt;
-    body.world_angle[HIPS] = -bend_tilt * 0.7;
+    body.world_angle[HIPS] = -bend_tilt * 0.6;
 
-    body.world_pivot[FORE_NEAR_SHOULDER] = [-3.5 * lin_c, -22.56 + dip];
-    body.world_pivot[FORE_FAR_SHOULDER] = [-7.1 * lin_c, -22.91 + dip];
+    // Keep bilateral shoulder undercoat caps tucked strictly inside `chest-l` while their
+    // negative-yaw shape keys un-collapse between -65 and -90 deg, preventing dark specks
+    // from drifting across `haunch-l` near the end of an R->L standing turn.
+    let left_cap_tuck = if chest_yaw < 0.0 {
+        let neg = (-chest_yaw / 90.0).clamp(0.0, 1.0);
+        smoothstep(ramp(neg, 0.30, 0.72)) * (1.0 - smoothstep(ramp(neg, 0.74, 1.00)))
+    } else {
+        0.0
+    };
+    body.world_pivot[FORE_NEAR_SHOULDER] = [-3.5 * lin_c - 5.5 * left_cap_tuck, -22.56 + dip];
+    body.world_pivot[FORE_FAR_SHOULDER] = [-7.1 * lin_c - 7.5 * left_cap_tuck, -22.91 + dip];
     body.world_pivot[HIND_NEAR_HIP] = [-16.0 * lin_h, -22.16 + dip];
     body.world_pivot[HIND_FAR_HIP] = [-13.7 * lin_h, -22.37 + dip];
 
@@ -2514,7 +2563,13 @@ pub(in crate::cat::art) fn solve_standing_turn(
             end_body.world_pivot[FORE_NEAR_UPPER][0],
             chest_u,
         ) - 5.6 * dir * cos_c,
-        -22.45 + 1.2 * cos_c + dip + 0.6 * reach_drop,
+        lerp(
+            start_body.world_pivot[FORE_NEAR_UPPER][1],
+            end_body.world_pivot[FORE_NEAR_UPPER][1],
+            chest_u,
+        ) + 1.2 * cos_c
+            + dip
+            + 0.6 * reach_drop,
     ];
     let ff_hip = [
         lerp(
@@ -2522,7 +2577,13 @@ pub(in crate::cat::art) fn solve_standing_turn(
             end_body.world_pivot[FORE_FAR_UPPER][0],
             chest_u,
         ) + 5.6 * dir * cos_c,
-        -22.52 + 1.2 * cos_c + dip + 0.6 * reach_drop,
+        lerp(
+            start_body.world_pivot[FORE_FAR_UPPER][1],
+            end_body.world_pivot[FORE_FAR_UPPER][1],
+            chest_u,
+        ) + 1.2 * cos_c
+            + dip
+            + 0.6 * reach_drop,
     ];
     let hn_hip = [
         lerp(
@@ -2530,7 +2591,13 @@ pub(in crate::cat::art) fn solve_standing_turn(
             end_body.world_pivot[HIND_NEAR_THIGH][0],
             hips_u,
         ) - 3.2 * dir * cos_h,
-        -22.07 + 1.2 * cos_h + dip + reach_drop,
+        lerp(
+            start_body.world_pivot[HIND_NEAR_THIGH][1],
+            end_body.world_pivot[HIND_NEAR_THIGH][1],
+            hips_u,
+        ) + 1.2 * cos_h
+            + dip
+            + reach_drop,
     ];
     let hf_hip = [
         lerp(
@@ -2538,139 +2605,180 @@ pub(in crate::cat::art) fn solve_standing_turn(
             end_body.world_pivot[HIND_FAR_THIGH][0],
             hips_u,
         ) + 3.2 * dir * cos_h,
-        -22.29 + 1.2 * cos_h + dip + reach_drop,
+        lerp(
+            start_body.world_pivot[HIND_FAR_THIGH][1],
+            end_body.world_pivot[HIND_FAR_THIGH][1],
+            hips_u,
+        ) + 1.2 * cos_h
+            + dip
+            + reach_drop,
     ];
 
-    let fn_x0 =
-        start_body.world_pivot[FORE_NEAR_PAW][0] + paw_sole_offset(FORE_NEAR_PAW, dir * 90.0)[0];
-    let fn_x1 =
-        end_body.world_pivot[FORE_NEAR_PAW][0] + paw_sole_offset(FORE_NEAR_PAW, -dir * 90.0)[0];
-    let ff_x0 =
-        start_body.world_pivot[FORE_FAR_PAW][0] + paw_sole_offset(FORE_FAR_PAW, dir * 90.0)[0];
-    let ff_x1 =
-        end_body.world_pivot[FORE_FAR_PAW][0] + paw_sole_offset(FORE_FAR_PAW, -dir * 90.0)[0];
-    let hn_x0 =
-        start_body.world_pivot[HIND_NEAR_PAW][0] + paw_sole_offset(HIND_NEAR_PAW, dir * 90.0)[0];
-    let hn_x1 =
-        end_body.world_pivot[HIND_NEAR_PAW][0] + paw_sole_offset(HIND_NEAR_PAW, -dir * 90.0)[0];
-    let hf_x0 =
-        start_body.world_pivot[HIND_FAR_PAW][0] + paw_sole_offset(HIND_FAR_PAW, dir * 90.0)[0];
-    let hf_x1 =
-        end_body.world_pivot[HIND_FAR_PAW][0] + paw_sole_offset(HIND_FAR_PAW, -dir * 90.0)[0];
+    let fn_s0 = add(
+        start_body.world_pivot[FORE_NEAR_PAW],
+        paw_sole_offset(FORE_NEAR_PAW, dir * 90.0),
+    );
+    let fn_s1 = add(
+        end_body.world_pivot[FORE_NEAR_PAW],
+        paw_sole_offset(FORE_NEAR_PAW, -dir * 90.0),
+    );
+    let ff_s0 = add(
+        start_body.world_pivot[FORE_FAR_PAW],
+        paw_sole_offset(FORE_FAR_PAW, dir * 90.0),
+    );
+    let ff_s1 = add(
+        end_body.world_pivot[FORE_FAR_PAW],
+        paw_sole_offset(FORE_FAR_PAW, -dir * 90.0),
+    );
+    let hn_s0 = add(
+        start_body.world_pivot[HIND_NEAR_PAW],
+        paw_sole_offset(HIND_NEAR_PAW, dir * 90.0),
+    );
+    let hn_s1 = add(
+        end_body.world_pivot[HIND_NEAR_PAW],
+        paw_sole_offset(HIND_NEAR_PAW, -dir * 90.0),
+    );
+    let hf_s0 = add(
+        start_body.world_pivot[HIND_FAR_PAW],
+        paw_sole_offset(HIND_FAR_PAW, dir * 90.0),
+    );
+    let hf_s1 = add(
+        end_body.world_pivot[HIND_FAR_PAW],
+        paw_sole_offset(HIND_FAR_PAW, -dir * 90.0),
+    );
 
-    let fn_xm = -2.0 * dir;
-    let hn_xm = 3.5 * dir;
-    let hf_xm = 6.0 * dir;
+    // Separated mid-turn waypoints so front and hind paws never stack on top of each other
+    // (`fn_xm = -4.2` stays cleanly apart from `ff_x1 = -2.1` while `hn_xm` and `hf_xm`
+    // hold distinct hind-support spacing through front view and Half 2).
+    let fn_xm = -4.2 * dir;
+    let hn_xm = 3.8 * dir;
+    let hf_xm = 5.6 * dir;
 
-    // Two disjoint stepping slots sized to each paw's turn travel so every step stays
-    // <= 1.9 pt/frame peak and 3 of 4 paws stay planted while the tail emerges behind the ear
-    // (`s in [0.50..0.60]`), keeping min_support >= 2 and >= 1 forepaw always planted.
-    // Slot 1: HF1 [0.01..0.49], FF [0.50..0.62] (single step), HF2 [0.63..0.98]
-    // Slot 2: FN1 [0.01..0.25], HN1 [0.26..0.49], FN2 [0.64..0.83], HN2 [0.84..0.98]
+    // Two disjoint stepping slots keeping min_support >= 2 at every millisecond and >= 1
+    // forepaw planted at all times, sized to each paw's travel so shin angles stay gentle
+    // and 30 Hz motion continuity stays comfortably within budget.
+    // Slot 1: HF1 [0.01..0.48], FF [0.49..0.62] (single step), HF2 [0.63..0.98]
+    // Slot 2: FN1 [0.01..0.25], HN1 [0.27..0.48], FN2 [0.63..0.83], HN2 [0.84..0.98]
     let lift_scale = if frame.reduced { 0.82 } else { 1.0 };
     let fn_sole = two_step_sole(
         s,
-        fn_x0,
+        fn_s0,
         fn_xm,
-        fn_x1,
+        fn_s1,
         (0.01, 0.25),
-        (0.64, 0.83),
+        (0.63, 0.83),
         2.0 * lift_scale,
         2.0 * lift_scale,
     );
     let hn_sole = two_step_sole(
         s,
-        hn_x0,
+        hn_s0,
         hn_xm,
-        hn_x1,
-        (0.26, 0.49),
+        hn_s1,
+        (0.27, 0.48),
         (0.84, 0.98),
         2.0 * lift_scale,
         2.0 * lift_scale,
     );
     let hf_sole = two_step_sole(
         s,
-        hf_x0,
+        hf_s0,
         hf_xm,
-        hf_x1,
-        (0.01, 0.49),
+        hf_s1,
+        (0.01, 0.48),
         (0.63, 0.98),
-        2.0 * lift_scale,
-        2.0 * lift_scale,
+        1.88 * lift_scale,
+        1.95 * lift_scale,
     );
-    let ff_sole = step_sole(s, ff_x0, 0.0, ff_x1, 0.0, 0.50, 0.62, 1.9 * lift_scale);
-
-    // Continuous smooth bend strength (`sin(yaw)`): zero snap across yaw = 0, exact Stand convergence!
-    write_leg(
-        &mut body,
-        FORE_NEAR_UPPER,
-        FORE_NEAR_FORE,
-        FORE_NEAR_PAW,
-        fn_hip,
-        fn_sole,
-        chest_yaw,
-        12.90,
-        6.32,
-        -sin_c,
-        0.0,
-    );
-    write_leg(
-        &mut body,
-        FORE_FAR_UPPER,
-        FORE_FAR_FORE,
-        FORE_FAR_PAW,
-        ff_hip,
-        ff_sole,
-        chest_yaw,
-        12.91,
-        6.32,
-        -sin_c,
-        0.0,
-    );
-    write_leg(
-        &mut body,
-        HIND_NEAR_THIGH,
-        HIND_NEAR_SHIN,
-        HIND_NEAR_PAW,
-        hn_hip,
-        hn_sole,
-        hips_yaw,
-        13.10,
-        7.07,
-        -sin_h,
-        0.0,
-    );
-    write_leg(
-        &mut body,
-        HIND_FAR_THIGH,
-        HIND_FAR_SHIN,
-        HIND_FAR_PAW,
-        hf_hip,
-        hf_sole,
-        hips_yaw,
-        13.10,
-        7.07,
-        -sin_h,
-        0.0,
+    let ff_sole = step_sole(
+        s,
+        ff_s0[0],
+        ff_s0[1],
+        ff_s1[0],
+        ff_s1[1],
+        0.49,
+        0.62,
+        1.9 * lift_scale,
     );
 
-    // Tail via exact FK: narrow hidden crossing behind the skull with progressive outward
-    // C-curve (`tail_drop`) so the white tip, mid-shaft, and base emerge gradually across
-    // multiple frames instead of clearing the ear edge all at once.
+    // Continuous smooth bend strength (`sin(yaw)`): zero snap across yaw = 0, plus decaying
+    // Stand endpoint leg calibration at both ends (`s -> 0` and `s -> 1`) so knees and elbows
+    // enter and exit `Stand` with zero 1-frame snap.
+    let start_cal = 1.0 - smootherstep(ramp(s, 0.00, 0.14));
+    let end_cal = smootherstep(ramp(s, 0.86, 1.00));
+    for ([upper, lower, paw], hip, sole, yaw, l1, l2, bend) in [
+        (
+            [FORE_NEAR_UPPER, FORE_NEAR_FORE, FORE_NEAR_PAW],
+            fn_hip,
+            fn_sole,
+            chest_yaw,
+            12.90,
+            6.32,
+            -sin_c,
+        ),
+        (
+            [FORE_FAR_UPPER, FORE_FAR_FORE, FORE_FAR_PAW],
+            ff_hip,
+            ff_sole,
+            chest_yaw,
+            12.91,
+            6.32,
+            -sin_c,
+        ),
+        (
+            [HIND_NEAR_THIGH, HIND_NEAR_SHIN, HIND_NEAR_PAW],
+            hn_hip,
+            hn_sole,
+            hips_yaw,
+            13.10,
+            7.07,
+            -sin_h,
+        ),
+        (
+            [HIND_FAR_THIGH, HIND_FAR_SHIN, HIND_FAR_PAW],
+            hf_hip,
+            hf_sole,
+            hips_yaw,
+            13.10,
+            7.07,
+            -sin_h,
+        ),
+    ] {
+        write_leg(
+            &mut body, upper, lower, paw, hip, sole, yaw, l1, l2, bend, 0.0,
+        );
+        for (stand, weight) in [(&start_body, start_cal), (&end_body, end_cal)] {
+            apply_stand_leg_calibration(&mut body, stand, upper, lower, paw, l1, l2, weight);
+        }
+    }
+
+    // Tail via exact FK: trails softly behind the turning rump with a gentle C-curve and
+    // vertical tuck through yaw = 0 so the white tip stays hidden behind the head crown
+    // instead of peeking between the ears.
     let tail_x_curve = lin_t + 0.03 * (lin_t / 0.065).tanh() * (1.0 - lin_t * lin_t);
-    let tail_tuck = 3.6 * cos_t * cos_t * cos_t * cos_t;
-    let tail_base = [-23.0 * tail_x_curve, -24.0 + tail_tuck + dip];
-    let tail_lag = (hips_yaw - tail_yaw).to_radians() * 0.08;
-    let tail_drop = -16.0f32.to_radians() * sin_t * cos_t;
-    write_tail_fk(
-        &mut body,
-        tail_base,
-        tail_lag + tail_drop * 0.4,
-        tail_lag * 1.1 + tail_drop * 0.8,
-        tail_lag * 1.2 + tail_drop * 1.15,
-        tail_yaw,
-        0.0,
-    );
+    let tail_tuck = 6.8 * cos_t * cos_t * cos_t * cos_t;
+    let profile = upright_tail_yaw(tail_yaw);
+    let base = [-23.0 * tail_x_curve, -24.0 + tail_tuck + dip];
+    let tail_lag = (hips_yaw - tail_yaw).to_radians() * 0.10;
+    let tail_drop = -6.0f32.to_radians() * sin_t * cos_t;
+    let mut place = |yaw| {
+        write_tail_fk(
+            &mut body,
+            base,
+            tail_lag + tail_drop * 0.4,
+            tail_lag * 1.1 + tail_drop * 0.8,
+            tail_lag * 1.2 + tail_drop * 1.15,
+            yaw,
+            0.0,
+        );
+        body.world_pivot[TAIL_3]
+    };
+    // Keep the tip joint on its original arc and absorb the projected length
+    // difference at the hidden root. All three segments share the same projection.
+    let shift = sub(place(tail_yaw), place(profile));
+    for joint in [TAIL_1, TAIL_2, TAIL_3] {
+        body.world_pivot[joint] = add(body.world_pivot[joint], shift);
+    }
 
     let mut pose = art_active.solve_stand(frame.facing, frame.reduced, snow);
     let _ = base_pose;
@@ -2858,12 +2966,12 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
         paw_sole_offset(FORE_FAR_PAW, dir * 45.0),
     );
 
-    let lift = if frame.reduced { 1.6 } else { 2.0 };
-    let mut ff_sole = step_sole(s, ff_s0[0], ff_s0[1], ff_s1[0], -0.45, 0.02, 0.30, lift);
-    if s > 0.70 {
-        ff_sole[1] = lerp(-0.45, ff_s1[1], smootherstep(ramp(s, 0.70, 0.92)));
+    let lift = if frame.reduced { 1.5 } else { 1.85 };
+    let mut ff_sole = step_sole(s, ff_s0[0], ff_s0[1], ff_s1[0], -0.45, 0.06, 0.35, lift);
+    if s > 0.74 {
+        ff_sole[1] = lerp(-0.45, ff_s1[1], smootherstep(ramp(s, 0.74, 0.94)));
     }
-    let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.34, 0.68, lift);
+    let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.37, 0.72, lift);
 
     let fn_hip = add(
         lerp2(
@@ -2991,17 +3099,17 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
     body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
     body.world_angle[HIND_NEAR_PAW] = 0.0;
 
-    // Far hind leg: stays planted until s=0.18, lifts vertically ABOVE GROUND before moving X
-    // (0.00 slip!), and steps/folds smoothly behind the opaque haunch (NEVER floating under the belly!).
+    // Far hind leg: steps forward LOW along the snow (`s = 0.04..0.38`) straight under the
+    // lowering haunch before the rump descends, then tucks quietly out of sight behind the
+    // opaque haunch (`s = 0.38..0.72`) so the far paw never floats in mid-air behind the rump.
     let hf_s0 = add(
         stand.world_pivot[HIND_FAR_PAW],
         paw_sole_offset(HIND_FAR_PAW, dir * 90.0),
     );
-    let hf_tuck = smootherstep(ramp(s, 0.18, 0.66));
-    let hf_tuck_hip = [-13.0 * dir, -17.5];
-    let hf_tuck_sole = [-13.5 * dir, -7.5];
+    let hf_tuck = smootherstep(ramp(s, 0.04, 0.68));
+    let hf_tuck_hip = [-9.5 * dir, -15.5];
     let hf_hip = lerp2(stand.world_pivot[HIND_FAR_THIGH], hf_tuck_hip, hf_tuck);
-    if hf_tuck <= 0.001 {
+    if s <= 0.04 {
         write_leg(
             &mut body,
             HIND_FAR_THIGH,
@@ -3026,24 +3134,15 @@ pub(in crate::cat::art) fn solve_stand_to_sit(
             1.0,
         );
     } else {
-        // Lift off ground quickly (y < -1.5) before X moves so zero ground slip is ever recorded,
-        // folding forward behind the haunch while `sit_u` collapses it out of sight.
-        let hf_sole = step_sole(
-            s,
-            hf_s0[0],
-            hf_s0[1],
-            hf_tuck_sole[0],
-            hf_tuck_sole[1],
-            0.18,
-            0.66,
-            2.2,
-        );
+        let hf_step = step_sole(s, hf_s0[0], hf_s0[1], -9.8 * dir, -1.6, 0.04, 0.38, 1.45);
+        let hf_hide = smootherstep(ramp(s, 0.38, 0.72));
+        let hf_sole = lerp2(hf_step, [-7.2 * dir, -4.8], hf_hide);
         let hf_ankle = sub(hf_sole, paw_sole_offset(HIND_FAR_PAW, hips_yaw));
         let far_yaw_sy = lerp(0.65, 1.0, yaw_frac);
         let hf_shin_len = 7.07 * far_yaw_sy * unfold;
         let hf_shin_ang = lerp(
             stand.world_angle[HIND_FAR_SHIN],
-            8.0f32.to_radians() * dir,
+            6.0f32.to_radians() * dir,
             hf_tuck,
         );
         let hf_shin = [
@@ -3287,11 +3386,11 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         paw_sole_offset(FORE_FAR_PAW, dir * 90.0),
     );
 
-    let lift = if frame.reduced { 1.6 } else { 2.0 };
-    let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.08, 0.48, lift);
-    let ff_y_brace = lerp(ff_s0[1], -0.45, smootherstep(ramp(s, 0.00, 0.08)));
+    let lift = if frame.reduced { 1.5 } else { 1.85 };
+    let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.07, 0.50, lift);
+    let ff_y_brace = lerp(ff_s0[1], -0.45, smootherstep(ramp(s, 0.00, 0.07)));
     let ff_sole = step_sole(
-        s, ff_s0[0], ff_y_brace, ff_s1[0], ff_s1[1], 0.54, 0.96, lift,
+        s, ff_s0[0], ff_y_brace, ff_s1[0], ff_s1[1], 0.52, 0.90, lift,
     );
 
     let fn_hip = add(
@@ -3310,9 +3409,12 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
         ),
         [weight_dx * 0.85, -0.10 * spine_bell],
     );
-    let fn_l1 = lerp(12.90, 6.7, sit_u);
+    // Give the unfolding forelegs a subtle mid-rise reach bonus so the newly planted
+    // `fore-near-paw` stays firmly on the snow in Reduced Motion (where lean is smaller).
+    let fore_reach_arc = 0.85 * spine_bell;
+    let fn_l1 = lerp(12.90, 6.7, sit_u) + fore_reach_arc;
     let fn_l2 = lerp(6.32, 7.0, sit_u);
-    let ff_l1 = lerp(12.91, 6.7, sit_u);
+    let ff_l1 = lerp(12.91, 6.7, sit_u) + fore_reach_arc;
     let ff_l2 = lerp(6.32, 6.7, sit_u);
     let fore_bend = smoothstep(1.0 - sit_u);
     let stand_w = smootherstep(ramp(s, 0.84, 1.00));
@@ -3419,17 +3521,17 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
     body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
     body.world_angle[HIND_NEAR_PAW] = 0.0;
 
-    // Far hind leg stays tucked quietly behind the opaque haunch while small, then steps
-    // organically backward out from behind the near hind leg onto its standing stance.
+    // Far hind leg stays tucked cleanly inside the opaque haunch while small (`s < 0.40`),
+    // then steps smoothly and LOW along the snow (`s = 0.40..0.90`) onto its standing stance
+    // so the far paw never shoots out in mid-air behind the rump.
     let hf_s1 = add(
         stand.world_pivot[HIND_FAR_PAW],
         paw_sole_offset(HIND_FAR_PAW, dir * 90.0),
     );
-    let hf_unfold = cruise(ramp(s, 0.34, 0.90));
-    let hf_tuck_hip = [-13.0 * dir, -17.5];
-    let hf_tuck_sole = [-13.5 * dir, -7.5];
+    let hf_unfold = cruise(ramp(s, 0.40, 0.90));
+    let hf_tuck_hip = [-9.5 * dir, -15.5];
     let hf_hip = lerp2(hf_tuck_hip, stand.world_pivot[HIND_FAR_THIGH], hf_unfold);
-    if hf_unfold >= 0.999 {
+    if s >= 0.90 {
         write_leg(
             &mut body,
             HIND_FAR_THIGH,
@@ -3454,21 +3556,23 @@ pub(in crate::cat::art) fn solve_sit_to_stand(
             1.0,
         );
     } else {
+        let hf_emerge = smootherstep(ramp(s, 0.20, 0.40));
+        let hf_start = lerp2([-7.2 * dir, -4.8], [-9.8 * dir, -1.6], hf_emerge);
         let hf_sole = step_sole(
             s,
-            hf_tuck_sole[0],
-            hf_tuck_sole[1],
+            hf_start[0],
+            hf_start[1],
             hf_s1[0],
             hf_s1[1],
-            0.34,
+            0.40,
             0.90,
-            1.8,
+            1.4,
         );
         let hf_ankle = sub(hf_sole, paw_sole_offset(HIND_FAR_PAW, hips_yaw));
         let far_yaw_sy = lerp(0.65, 1.0, yaw_frac);
         let hf_shin_len = 7.07 * far_yaw_sy * unfold;
         let hf_shin_ang = lerp(
-            8.0f32.to_radians() * dir,
+            6.0f32.to_radians() * dir,
             stand.world_angle[HIND_FAR_SHIN],
             hf_unfold,
         );

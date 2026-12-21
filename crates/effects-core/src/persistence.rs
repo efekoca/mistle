@@ -80,7 +80,7 @@ fn read<T: Profile>(path: &Path) -> io::Result<Option<(T, Vec<u8>)>> {
 }
 
 /// The initial settings read precedes the single-writer lock. Only its owner may repair files.
-pub(super) fn load<T: Profile>(path: &Path, repair: bool) -> io::Result<T> {
+fn load_raw<T: Profile>(path: &Path, repair: bool) -> io::Result<Option<(T, Vec<u8>)>> {
     let backup = path.with_extension("bak");
     let error = match read(path) {
         Ok(Some((value, bytes))) => {
@@ -88,7 +88,7 @@ pub(super) fn load<T: Profile>(path: &Path, repair: bool) -> io::Result<T> {
             if repair && !backup.try_exists()? {
                 replace(&backup, &bytes)?;
             }
-            return Ok(value);
+            return Ok(Some((value, bytes)));
         }
         Ok(None) => None,
         Err(e) if e.kind() == ErrorKind::Unsupported => return Err(e),
@@ -96,7 +96,7 @@ pub(super) fn load<T: Profile>(path: &Path, repair: bool) -> io::Result<T> {
         Err(e) => Some(e),
     };
     let Some((value, bytes)) = read(&backup)? else {
-        return error.map_or_else(|| Ok(T::default()), Err);
+        return error.map_or(Ok(None), Err);
     };
     if repair {
         if error.is_some() {
@@ -112,7 +112,37 @@ pub(super) fn load<T: Profile>(path: &Path, repair: bool) -> io::Result<T> {
         }
         replace(path, &bytes)?;
     }
-    Ok(value)
+    Ok(Some((value, bytes)))
+}
+
+pub(super) fn load<T: Profile>(path: &Path, repair: bool) -> io::Result<T> {
+    Ok(load_raw(path, repair)?.map_or_else(T::default, |(value, _)| value))
+}
+
+pub(super) fn load_settings(
+    path: &Path,
+    repair: bool,
+    dock_default: bool,
+) -> io::Result<crate::Settings> {
+    let Some((mut settings, bytes)) = load_raw::<crate::Settings>(path, repair)? else {
+        return Ok(crate::Settings {
+            dock_support: dock_default,
+            ..crate::Settings::default()
+        });
+    };
+    if dock_default {
+        let has_valid_dock_support = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|json| {
+                json.get("dock_support")
+                    .and_then(serde_json::Value::as_bool)
+            })
+            .is_some();
+        if !has_valid_dock_support {
+            settings.dock_support = true;
+        }
+    }
+    Ok(settings)
 }
 
 pub(super) fn save<T: Profile>(path: &Path, value: &T) -> io::Result<()> {
@@ -329,6 +359,156 @@ mod tests {
         assert!(Settings::default().save(&path).is_err());
         assert_eq!(fs::read(&path).unwrap(), old);
         assert!(!path.with_extension("partial").exists());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn dock_default_applies_to_fresh_omitted_and_invalid_profiles_but_honors_explicit_opt_out() {
+        let path = profile("dock-default");
+        let backup = path.with_extension("bak");
+
+        // Fresh nonexistent profile uses `dock_default`.
+        assert_eq!(
+            Settings::try_load_with_dock_default(&path, false).unwrap(),
+            Settings::default()
+        );
+        assert_eq!(
+            Settings::recover_with_dock_default(&path, false).unwrap(),
+            Settings::default()
+        );
+        assert_eq!(
+            Settings::load_with_dock_default(&path, false),
+            Settings::default()
+        );
+        let default_on = Settings {
+            dock_support: true,
+            ..Settings::default()
+        };
+        assert_eq!(
+            Settings::try_load_with_dock_default(&path, true).unwrap(),
+            default_on
+        );
+        assert_eq!(
+            Settings::recover_with_dock_default(&path, true).unwrap(),
+            default_on
+        );
+        assert_eq!(Settings::load_with_dock_default(&path, true), default_on);
+        assert!(!path.exists() && !backup.exists());
+
+        // Explicit `"dock_support": false` is always honored even with `dock_default = true`.
+        let opt_out = br#"{"fps":20,"dock_support":false,"wallpaper_before":[]}"#;
+        fs::write(&path, opt_out).unwrap();
+        assert!(
+            !Settings::try_load_with_dock_default(&path, true)
+                .unwrap()
+                .dock_support
+        );
+        assert!(
+            !Settings::recover_with_dock_default(&path, true)
+                .unwrap()
+                .dock_support
+        );
+        assert!(!Settings::load_with_dock_default(&path, true).dock_support);
+        assert_eq!(
+            Settings::try_load_with_dock_default(&path, true)
+                .unwrap()
+                .fps(),
+            20
+        );
+
+        // Corrupt primary recovering from a backup with `"dock_support": false` still honors opt-out.
+        fs::write(&path, b"{").unwrap();
+        assert!(
+            !Settings::try_load_with_dock_default(&path, true)
+                .unwrap()
+                .dock_support
+        );
+        assert!(
+            !Settings::recover_with_dock_default(&path, true)
+                .unwrap()
+                .dock_support
+        );
+        fs::remove_file(&backup).unwrap();
+
+        // Explicit `"dock_support": true` stays true regardless of `dock_default`.
+        fs::write(&path, br#"{"fps":60,"dock_support":true}"#).unwrap();
+        assert!(
+            Settings::try_load_with_dock_default(&path, false)
+                .unwrap()
+                .dock_support
+        );
+        assert!(
+            Settings::try_load_with_dock_default(&path, true)
+                .unwrap()
+                .dock_support
+        );
+        assert!(Settings::load_with_dock_default(&path, true).dock_support);
+
+        // Omitted `"dock_support"` defaults to `dock_default`.
+        fs::write(&path, br#"{"fps":20}"#).unwrap();
+        assert!(
+            !Settings::try_load_with_dock_default(&path, false)
+                .unwrap()
+                .dock_support
+        );
+        assert!(
+            Settings::try_load_with_dock_default(&path, true)
+                .unwrap()
+                .dock_support
+        );
+        assert!(Settings::load_with_dock_default(&path, true).dock_support);
+        assert!(
+            Settings::recover_with_dock_default(&path, true)
+                .unwrap()
+                .dock_support
+        );
+        assert_eq!(fs::read(&backup).unwrap(), br#"{"fps":20}"#);
+        fs::remove_file(&backup).unwrap();
+
+        // Invalid non-boolean `"dock_support"` falls back to `dock_default` without dropping backups.
+        for bad in [
+            br#"{"fps":20,"dock_support":null,"wallpaper_before":[["A","file:///a.jpg"]]}"#
+                .as_slice(),
+            br#"{"fps":20,"dock_support":1,"wallpaper_before":[["A","file:///a.jpg"]]}"#,
+            br#"{"fps":20,"dock_support":"false","wallpaper_before":[["A","file:///a.jpg"]]}"#,
+            br#"{"fps":20,"dock_support":{"bad":true},"wallpaper_before":[["A","file:///a.jpg"]]}"#,
+        ] {
+            fs::write(&path, bad).unwrap();
+            let off = Settings::try_load_with_dock_default(&path, false).unwrap();
+            assert!(!off.dock_support);
+            assert_eq!(off.fps(), 20);
+            assert_eq!(off.wallpaper_before.get("A"), Some("file:///a.jpg"));
+
+            let on = Settings::try_load_with_dock_default(&path, true).unwrap();
+            assert!(on.dock_support);
+            assert_eq!(on.fps(), 20);
+            assert_eq!(on.wallpaper_before.get("A"), Some("file:///a.jpg"));
+        }
+
+        // Corrupt/unreadable or unsupported profiles still return errors from `try_load` / `recover`.
+        fs::write(&path, b"not json").unwrap();
+        assert!(Settings::try_load_with_dock_default(&path, true).is_err());
+        assert!(Settings::recover_with_dock_default(&path, true).is_err());
+        assert_eq!(Settings::load_with_dock_default(&path, true), default_on);
+        assert_eq!(
+            Settings::load_with_dock_default(&path, false),
+            Settings::default()
+        );
+
+        fs::write(&path, br#"{"schema":99,"fps":20}"#).unwrap();
+        assert_eq!(
+            Settings::try_load_with_dock_default(&path, true)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
+            Settings::recover_with_dock_default(&path, true)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

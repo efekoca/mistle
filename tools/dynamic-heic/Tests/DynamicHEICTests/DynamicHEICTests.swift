@@ -173,6 +173,68 @@ final class DynamicHEICTests: XCTestCase {
         let fail = try runCLI(cliURL, args: [badURL.path, dir.appendingPathComponent("fail.heic").path])
         XCTAssertNotEqual(fail.status, 0)
         XCTAssertTrue(fail.stderr.contains("at least one frame"), fail.stderr)
+
+        // Exercise the `export` subcommand on a synthetic winter directory.
+        let winterDir = dir.appendingPathComponent("winter", isDirectory: true)
+        let sceneDir = winterDir.appendingPathComponent("aurora-fjord", isDirectory: true)
+        try FileManager.default.createDirectory(at: sceneDir, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: outputURL, to: sceneDir.appendingPathComponent("16x9.heic"))
+        let winterManifest = """
+        {"season":"winter","scenes":[{"id":"aurora-fjord","files":{"landscape":"aurora-fjord/16x9.heic","previewDay":"aurora-fjord/preview-day.jpg"}}]}
+        """
+        try Data(winterManifest.utf8).write(to: winterDir.appendingPathComponent("manifest.json"))
+        let exportOut = dir.appendingPathComponent("exported", isDirectory: true)
+        let exported = try runCLI(cliURL, args: ["export", winterDir.path, exportOut.path, "--quality", "0.9"])
+        XCTAssertEqual(exported.status, 0, exported.stderr)
+        XCTAssertTrue(exported.stderr.isEmpty, exported.stderr)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportOut.appendingPathComponent("aurora-fjord-32x20.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportOut.appendingPathComponent("aurora-fjord-32x20-0.jpg").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportOut.appendingPathComponent("aurora-fjord-32x20-1.jpg").path))
+    }
+
+    func testExportFramesConvertsDisplayP3ToSRGBJPEGAndWritesSchedule() throws {
+        let dir = try makeTempDir()
+        let specs: [(String, String, [CGFloat], [CGFloat])] = [
+            ("dawn.png", "06:30", [0.95, 0.55, 0.25, 1], [0.35, 0.25, 0.55, 1]),
+            ("day.png", "12:00", [0.20, 0.65, 0.98, 1], [0.75, 0.90, 1.00, 1]),
+            ("dusk.png", "17:30", [0.90, 0.30, 0.35, 1], [0.20, 0.15, 0.40, 1]),
+            ("night.png", "22:00", [0.05, 0.08, 0.22, 1], [0.01, 0.02, 0.08, 1]),
+        ]
+        for (name, _, start, end) in specs {
+            try writeP3PNG(to: dir.appendingPathComponent(name), width: 64, height: 40, start: start, end: end)
+        }
+        let heicURL = dir.appendingPathComponent("16x10.heic")
+        let manifest = Manifest(frames: specs.map { .init(image: $0.0, time: $0.1) }, light: 1, dark: 3)
+        try DynamicHEIC.write(manifest: manifest, baseDirectory: dir, to: heicURL)
+
+        let outDir = dir.appendingPathComponent("out", isDirectory: true)
+        let result = try DynamicHEIC.exportFrames(from: heicURL, scene: "aurora-fjord", to: outDir, quality: 0.92)
+        XCTAssertEqual(result.scene, "aurora-fjord")
+        XCTAssertEqual([result.width, result.height], [64, 40])
+        XCTAssertEqual(result.frameURLs.count, 4)
+
+        let schedule = try JSONDecoder().decode(ExportedSchedule.self, from: Data(contentsOf: result.scheduleURL))
+        XCTAssertEqual(schedule, ExportedSchedule(
+            scene: "aurora-fjord",
+            width: 64,
+            height: 40,
+            frames: [
+                .init(file: "aurora-fjord-64x40-0.jpg", from: "06:30"),
+                .init(file: "aurora-fjord-64x40-1.jpg", from: "12:00"),
+                .init(file: "aurora-fjord-64x40-2.jpg", from: "17:30"),
+                .init(file: "aurora-fjord-64x40-3.jpg", from: "22:00"),
+            ]
+        ))
+
+        for url in result.frameURLs {
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            XCTAssertEqual(CGImageSourceGetType(source) as String?, UTType.jpeg.identifier)
+            XCTAssertEqual(CGImageSourceGetCount(source), 1)
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual([image.width, image.height], [64, 40])
+            XCTAssertEqual(image.bitsPerComponent, 8)
+            XCTAssertEqual(image.colorSpace?.name, CGColorSpace.sRGB)
+        }
     }
 
     private func runCLI(_ executableURL: URL, args: [String]) throws -> (status: Int32, stderr: String) {

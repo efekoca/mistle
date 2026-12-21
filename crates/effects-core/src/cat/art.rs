@@ -352,7 +352,7 @@ pub fn reach(facing: Facing) -> f64 {
 /// hugged snowball off its paws at `Cue::BallRelease` (continues the final kick
 /// path tangent cleanly into real Desk flight without triggering `Startled`).
 pub fn hug_release_velocity(facing: Facing) -> [f64; 2] {
-    [facing.sign() * 165.0, -90.0]
+    [facing.sign() * 160.0, -118.0]
 }
 
 pub(super) fn grasp_offset(facing: Facing) -> f64 {
@@ -484,6 +484,38 @@ impl Art {
                 }
             }
         };
+        if let Some((
+            beat @ (Beat::EarTwitch | Beat::DreamTwitch | Beat::SlowBlink | Beat::HeadGlance),
+            _,
+        )) = frame.beat
+            && let Some(base) = self.local(&Frame {
+                beat: None,
+                ..*frame
+            })
+        {
+            // The sculpted head is one mesh group. Transfer the additive beat
+            // without applying the registration angles of the old ear tiles.
+            use puppet::body::joint_id;
+            let delta = |i: usize| local.channels.angles[i] - base.channels.angles[i];
+            const NEAR: usize = joint_id("ear-near");
+            const FAR: usize = joint_id("ear-far");
+            const HEAD: usize = joint_id("head");
+            // Sleep shares the same local drawing in both directions.
+            let mirror = if beat == Beat::DreamTwitch {
+                frame.facing.sign() as f32
+            } else {
+                1.
+            };
+            let near = mirror * delta(NEAR).to_radians();
+            let far = mirror * delta(FAR).to_radians();
+            pose.ear_flap = match frame.facing {
+                Facing::Right => [near, far],
+                Facing::Left => [far, near],
+            };
+            if beat == Beat::HeadGlance && matches!(frame.state, State::Sit | State::SitFront) {
+                pose.head_yaw += 1.5 * delta(HEAD);
+            }
+        }
         pose.expr = expr;
         pose
     }
@@ -703,7 +735,16 @@ impl Player {
                             snow,
                         );
                         let raw_u = (frame.local_ms as f32 / duration).clamp(0.0, 1.0);
-                        let t = puppet::body::cruise_e(raw_u, 0.16);
+                        // Ease into a lift from the side more gradually. Otherwise at
+                        // 15 Hz the haunch sweeps across the chest in the first step.
+                        let mut ease_in = 0.16;
+                        if frame.state == State::Carried
+                            && let Some(body) = &held_pose.puppet
+                        {
+                            ease_in +=
+                                0.21 * expressions::smootherstep((body.hips_yaw.abs() - 60.) / 30.);
+                        }
+                        let t = puppet::body::cruise_e(raw_u, ease_in);
                         let mut blended = puppet::body::blend_puppet_pose(&held_pose, &end_pose, t);
                         blended.expr = expr;
                         self.previous =

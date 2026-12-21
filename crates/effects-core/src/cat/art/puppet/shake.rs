@@ -459,8 +459,8 @@ fn clump_spec(idx: usize, reduced: bool) -> ClumpSpec {
     //  21..23 -> Wave 4 (342..382 ms, fourth fine whip toward +s)
     //  23..26 -> Back/shoulder shudder flakes (228..340 ms)
     let (release_ms, from_back, wave) = match idx {
-        0..=7 => (166.0 + (idx as f32) * 4.4 + h(1) * 5.0, false, 0),
-        8..=15 => (220.0 + ((idx - 8) as f32) * 4.6 + h(1) * 5.0, false, 1),
+        0..=7 => (164.0 + (idx as f32) * 5.2 + h(1) * 5.0, false, 0),
+        8..=15 => (218.0 + ((idx - 8) as f32) * 5.2 + h(1) * 5.0, false, 1),
         16..=20 => (280.0 + ((idx - 16) as f32) * 7.5 + h(1) * 6.0, false, 2),
         21..=22 => (342.0 + ((idx - 21) as f32) * 18.0 + h(1) * 8.0, false, 3),
         _ => (228.0 + ((idx - 23) as f32) * 48.0 + h(1) * 14.0, true, 4),
@@ -528,7 +528,7 @@ fn clump_spec(idx: usize, reduced: bool) -> ClumpSpec {
             _ => 3.0,
         };
         let rx = (side_bias + (h(3) - 0.5) * 10.5).clamp(-8.0, 8.0);
-        let ry = -13.6 - h(4) * 2.2 + 0.025 * rx * rx;
+        let ry = -14.1 - h(4) * 2.0 + 0.020 * rx * rx;
         [rx, ry]
     };
 
@@ -540,7 +540,7 @@ fn clump_spec(idx: usize, reduced: bool) -> ClumpSpec {
         scale,
         aspect,
         speed_mul,
-        scatter_rad: (h(13) - 0.5) * 0.44,
+        scatter_rad: (h(13) - 0.5) * 0.52,
         up_loft,
         drag,
         gravity,
@@ -559,6 +559,57 @@ fn flake_tiles() -> [usize; 4] {
     [f[4].0, f[2].0, f[1].0, f[0].0]
 }
 
+/// Position and velocity at detachment, in the same coordinates as the head and back.
+fn launch(sp: &ClumpSpec, facing: Facing, reduced: bool) -> ([f32; 2], [f32; 2]) {
+    let s = facing.sign() as f32;
+    if sp.from_back {
+        let p = [sp.local_pos[0] * s, sp.local_pos[1]];
+        let (_, dw, _) = shake_wave(sp.release_ms, 28.0);
+        let dir = if dw >= 0.0 { 1.0 } else { -1.0 };
+        let vx = s * dir * (28.0 + 28.0 * sp.speed_mul);
+        let vy = -sp.up_loft * 0.85;
+        (p, [vx, vy])
+    } else {
+        let hk = head_kinematics(facing, sp.release_ms, reduced);
+        let local = [sp.local_pos[0] * s, sp.local_pos[1]];
+        let r_world = rot(local, hk.roll_rad);
+        // Tangential velocity from 2D head roll (omega x r) + 3D axial yaw whip, with
+        // gentle outward centrifugal lift so clumps fling wide laterally (~10-30 deg above
+        // horizontal) instead of diving into the ears or shooting straight upward.
+        let tan_vx = -hk.omega_roll * r_world[1] + 0.085 * hk.omega_yaw;
+        let tan_vy = hk.omega_roll * r_world[0];
+        let tan_speed = tan_vx.hypot(tan_vy);
+        let raw_vy = if reduced {
+            tan_vy.min(0.0) * 0.25
+        } else {
+            tan_vy.min(0.0) * 0.35 - 0.12 * tan_speed
+        };
+        // Realistic crisp fling speed (~68..152 pt/s Normal, ~18..28 pt/s RM) so clumps
+        // peel cleanly off the crown and scatter wide laterally.
+        let (speed_min, speed_max, gain) = if reduced {
+            (14.0, 34.0, 0.50)
+        } else {
+            (64.0, 152.0, 0.98)
+        };
+        let speed = tan_vx.hypot(raw_vy).clamp(speed_min, speed_max) * gain * sp.speed_mul;
+        let base_dir = raw_vy.atan2(tan_vx) + sp.scatter_rad;
+        let (ds, dc) = base_dir.sin_cos();
+        let vy = if reduced {
+            speed * ds - sp.up_loft
+        } else {
+            (speed * ds - sp.up_loft * 0.65).min(-14.0)
+        };
+        let v = [speed * dc, vy];
+        // Clean tangential peel offset on Normal mode so newly released chunks clear the ears.
+        let peel = if reduced { 0.0 } else { 0.022 };
+        let p = [
+            hk.pivot[0] + r_world[0] + v[0] * peel,
+            hk.pivot[1] + r_world[1] + v[1] * peel,
+        ];
+        (p, v)
+    }
+}
+
 /// Evaluates all live tangential snow clumps & fine powder at `local_ms` in `State::Shake`
 /// and appends their transformed triangle meshes directly into `out` with zero heap allocation.
 ///
@@ -574,7 +625,6 @@ pub(in crate::cat::art) fn append_shake_snow_meshes(
     if amount <= 0.0 || local_ms < 0.0 {
         return 0;
     }
-    let s = facing.sign() as f32;
     let tiles = flake_tiles();
     let count = if reduced { 6 } else { 26 };
     let mut emitted = 0usize;
@@ -593,40 +643,7 @@ pub(in crate::cat::art) fn append_shake_snow_meshes(
             continue;
         }
 
-        // Compute world launch point and exact tangential velocity at `sp.release_ms`.
-        let (p0, v0) = if sp.from_back {
-            let p = [sp.local_pos[0] * s, sp.local_pos[1]];
-            let (_, dw, _) = shake_wave(sp.release_ms, 28.0);
-            let dir = if dw >= 0.0 { 1.0 } else { -1.0 };
-            let vx = s * dir * (28.0 + 28.0 * sp.speed_mul);
-            let vy = -sp.up_loft * 0.85;
-            (p, [vx, vy])
-        } else {
-            let hk = head_kinematics(facing, sp.release_ms, reduced);
-            let local = [sp.local_pos[0] * s, sp.local_pos[1]];
-            let r_world = rot(local, hk.roll_rad);
-            // Tangential velocity from 2D head roll (omega x r) + 3D axial yaw whip.
-            let raw_vx = -hk.omega_roll * r_world[1] + 0.085 * hk.omega_yaw;
-            let raw_vy = hk.omega_roll * r_world[0];
-            // Realistic crisp fling speed (~68..148 pt/s Normal, ~18..28 pt/s RM) so clumps
-            // peel immediately off the crown and scatter wide rather than bunching on the ears.
-            let (speed_min, speed_max, gain) = if reduced {
-                (14.0, 34.0, 0.50)
-            } else {
-                (58.0, 148.0, 0.96)
-            };
-            let speed = raw_vx.hypot(raw_vy).clamp(speed_min, speed_max) * gain * sp.speed_mul;
-            let base_dir = raw_vy.atan2(raw_vx) + sp.scatter_rad;
-            let (ds, dc) = base_dir.sin_cos();
-            let v = [speed * dc, speed * ds - sp.up_loft];
-            // Tiny tangential peel offset on Normal mode so newly released chunks clear the ear tips.
-            let peel = if reduced { 0.0 } else { 0.018 };
-            let p = [
-                hk.pivot[0] + r_world[0] + v[0] * peel,
-                hk.pivot[1] + r_world[1] + v[1] * peel,
-            ];
-            (p, v)
-        };
+        let (p0, v0) = launch(&sp, facing, reduced);
 
         // Exact closed-form ballistic trajectory with linear air drag + gravity.
         let k = sp.drag;
@@ -1019,6 +1036,31 @@ mod tests {
             append_shake_snow_meshes(Facing::Right, SHAKE_DUR_MS, 1.0, false, &mut buf_a),
             0
         );
+    }
+
+    #[test]
+    fn crown_snow_clears_the_ears_and_flies_sideways() {
+        for facing in [Facing::Right, Facing::Left] {
+            for idx in 0..23 {
+                let sp = clump_spec(idx, false);
+                assert!(!sp.from_back);
+                let hk = head_kinematics(facing, sp.release_ms, false);
+                let ([_, launch_y], [vx, vy]) = launch(&sp, facing, false);
+                assert!(
+                    vy <= -14.0,
+                    "{facing:?} clump #{idx} should lift cleanly off crown, got vy={vy:.2}"
+                );
+                assert!(
+                    vx.abs() > vy.abs() * 0.9,
+                    "{facing:?} clump #{idx} should fling laterally rather than vertically: vx={vx:.1}, vy={vy:.1}"
+                );
+                assert!(
+                    launch_y < hk.pivot[1] - 11.0,
+                    "{facing:?} clump #{idx} launched too low on skull: y={launch_y:.2} vs head={:.2}",
+                    hk.pivot[1]
+                );
+            }
+        }
     }
 
     #[test]

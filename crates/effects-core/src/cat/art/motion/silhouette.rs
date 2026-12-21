@@ -172,9 +172,10 @@ fn is_lying(state: State) -> bool {
 
 /// Verifies that the lying family (`Loaf`, `LieDown`, `Sleep`, `WakeUp`), its live sub-beats,
 /// and all allowed joins touching the lying family (including `Player` blends and dock drops
-/// `Loaf/Sleep -> Land`) stay strictly one 8-connected silhouette on every 30 Hz frame.
+/// `Loaf/Sleep -> Land`) stay strictly one 8-connected silhouette on every 60 Hz frame.
 #[test]
 fn lying_family_and_allowed_joins_stay_in_one_piece() {
+    const HZ: u64 = 60;
     let t = CatTiming::default();
     let mut scanner = IslandScanner::new();
     let mut findings = Vec::new();
@@ -186,17 +187,17 @@ fn lying_family_and_allowed_joins_stay_in_one_piece() {
             let mode = reduced as usize;
             let motion = if reduced { "reduced" } else { "normal" };
 
-            // 1. All stages of Loaf, LieDown, Sleep, WakeUp at 30 Hz.
+            // 1. All stages of Loaf, LieDown, Sleep, WakeUp at 60 Hz.
             for state in [Loaf, LieDown, Sleep, WakeUp] {
                 let clip = *t.clip(state);
                 for (stage, duration) in stages_for(&t, clip, reduced) {
                     if duration == 0 && stage != Stage::Clip {
                         continue;
                     }
-                    let steps = (duration * 30).div_ceil(1000);
+                    let steps = (duration * HZ).div_ceil(1000);
                     let label = format!("{state:?} {facing:?} {motion} {stage:?}");
                     for i in 0..=steps {
-                        let ms = (i as f64 * STEP).min(duration as f64);
+                        let ms = (i as f64 * 1000. / HZ as f64).min(duration as f64);
                         let f = frame(clip, facing, reduced, false, stage, ms);
                         let pose = sample(&f, 0.0).unwrap();
                         check_pose(
@@ -213,34 +214,25 @@ fn lying_family_and_allowed_joins_stay_in_one_piece() {
             }
 
             // 2. Live lying sub-beats in Loaf Hold and Sleep Hold.
-            let beats: &[(State, Stage, Beat, Ms)] = &[
-                (
-                    Loaf,
-                    Stage::Hold,
-                    Beat::SitSigh,
-                    if reduced { 3200 } else { 2200 },
-                ),
-                (
-                    Loaf,
-                    Stage::Hold,
-                    Beat::HeadGlance,
-                    if reduced { 1200 } else { 900 },
-                ),
-                (Loaf, Stage::Hold, Beat::EarTwitch, 240),
-                (
-                    Sleep,
-                    Stage::Clip,
-                    Beat::SleepSigh,
-                    if reduced { 4800 } else { 3200 },
-                ),
-                (Sleep, Stage::Clip, Beat::DreamTwitch, 340),
-            ];
-            for &(state, stage, beat, dur) in beats {
+            for (state, beat) in [
+                (Loaf, Beat::SitSigh),
+                (Loaf, Beat::HeadGlance),
+                (Loaf, Beat::EarTwitch),
+                (Loaf, Beat::SlowBlink),
+                (Sleep, Beat::SleepSigh),
+                (Sleep, Beat::DreamTwitch),
+            ] {
                 let clip = *t.clip(state);
-                let steps = (dur * 30).div_ceil(1000);
+                let dur = t.beats[beat as usize].duration[mode];
+                let stage = if state == Sleep {
+                    Stage::Clip
+                } else {
+                    Stage::Hold
+                };
+                let steps = (dur * HZ).div_ceil(1000);
                 let label = format!("{state:?}+{beat:?} {facing:?} {motion}");
                 for i in 0..=steps {
-                    let ms = (i as f64 * STEP).min(dur as f64);
+                    let ms = (i as f64 * 1000. / HZ as f64).min(dur as f64);
                     let mut f = frame(clip, facing, reduced, false, stage, 0.0);
                     f.beat = Some((beat, ms));
                     if beat == Beat::HeadGlance {
@@ -283,9 +275,9 @@ fn lying_family_and_allowed_joins_stay_in_one_piece() {
                     } else {
                         clip.duration[mode].min(240)
                     };
-                    let steps = (after_dur * 30).div_ceil(1000).max(1);
+                    let steps = (after_dur * HZ).div_ceil(1000).max(1);
                     for i in 0..=steps {
-                        let ms = (i as f64 * STEP).min(clip.duration[mode] as f64);
+                        let ms = (i as f64 * 1000. / HZ as f64).min(clip.duration[mode] as f64);
                         let b = frame(clip, a.facing, reduced, false, Stage::Clip, ms);
                         let p = player.sample(&b, 0.0).unwrap();
                         check_pose(
@@ -338,9 +330,9 @@ fn lying_family_and_allowed_joins_stay_in_one_piece() {
                 let before_f = frame(*t.clip(from), facing, reduced, false, from_stage, from_ms);
                 player.sample(&before_f, 0.0).unwrap();
                 let label = format!("{from:?}->Land({tag}) {facing:?} {motion}");
-                let steps = (total_ms * 30).div_ceil(1000);
+                let steps = (total_ms * HZ).div_ceil(1000);
                 for i in 0..=steps {
-                    let elapsed = (i as f64 * STEP).min(total_ms as f64);
+                    let elapsed = (i as f64 * 1000. / HZ as f64).min(total_ms as f64);
                     let local_ms = if reduced {
                         elapsed
                     } else if elapsed < eff_fall as f64 {

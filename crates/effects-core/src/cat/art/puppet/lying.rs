@@ -4,13 +4,13 @@
 //! the curl cleanly instead of passing through a front view).
 
 use super::body::{
-    BELL, CHEST, COLLAR, FORE_FAR_FORE, FORE_FAR_PAW, FORE_FAR_SHOULDER, FORE_FAR_UPPER,
-    FORE_NEAR_FORE, FORE_NEAR_PAW, FORE_NEAR_SHOULDER, FORE_NEAR_UPPER, HAUNCH, HEAD, HIND_FAR_HIP,
-    HIND_FAR_PAW, HIND_FAR_SHIN, HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN,
-    HIND_NEAR_THIGH, HIPS, NECK, PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add,
-    canonical_sit_body, cruise, cruise_e, head_puppet_pivot_from_pose, lerp, lerp2,
-    paw_sole_offset, ramp, rot, smootherstep, smoothstep, step_sole, sub,
-    sync_pose_parts_from_puppet, write_leg,
+    BELL, CHEST, COLLAR, CURL_HIND_PAW_END, CURL_HIND_SHIN_END, CURL_HIND_THIGH_END, FORE_FAR_FORE,
+    FORE_FAR_PAW, FORE_FAR_SHOULDER, FORE_FAR_UPPER, FORE_NEAR_FORE, FORE_NEAR_PAW,
+    FORE_NEAR_SHOULDER, FORE_NEAR_UPPER, HAUNCH, HEAD, HIND_FAR_HIP, HIND_FAR_PAW, HIND_FAR_SHIN,
+    HIND_FAR_THIGH, HIND_NEAR_HIP, HIND_NEAR_PAW, HIND_NEAR_SHIN, HIND_NEAR_THIGH, HIPS, NECK,
+    PuppetBody, SNOW_BACK, TAIL_1, TAIL_2, TAIL_3, add, canonical_sit_body, cruise, cruise_e,
+    head_puppet_pivot_from_pose, lerp, lerp2, paw_sole_offset, ramp, rot, smootherstep, smoothstep,
+    step_sole, sync_pose_parts_from_puppet, write_leg,
 };
 use crate::cat::art::{Art, Facing, PARTS, Pose};
 use crate::cat::{Beat, Frame, Stage};
@@ -99,7 +99,7 @@ pub(super) fn canonical_loaf_body(facing: Facing) -> PuppetBody {
     );
 
     let sit = canonical_sit_body(facing);
-    write_lying_tail_and_hind(&mut body, facing, 1.0, &sit);
+    write_lying_tail_and_hind(&mut body, facing, &sit);
     body
 }
 
@@ -117,7 +117,7 @@ pub(super) fn canonical_sleep_body(facing: Facing) -> PuppetBody {
     wp[NECK] = [6.5 * s, -12.0];
     wp[COLLAR] = [6.5 * s, -12.0];
     wp[BELL] = [9.0 * s, -10.5];
-    wp[HEAD] = [8.049_164 * s, -9.601_587];
+    wp[HEAD] = [8.049_164 * s, -9.35];
     wa[HEAD] = 9.0f32.to_radians() * s;
     wp[SNOW_BACK] = [-13.5 * s, -25.2];
 
@@ -149,7 +149,7 @@ pub(super) fn canonical_sleep_body(facing: Facing) -> PuppetBody {
         FORE_NEAR_FORE,
         FORE_NEAR_PAW,
         [10.5 * s, -12.0],
-        [14.75 * s, -1.83],
+        [12.60 * s, -0.25],
         yaw,
         6.7,
         7.0,
@@ -162,7 +162,7 @@ pub(super) fn canonical_sleep_body(facing: Facing) -> PuppetBody {
         FORE_FAR_FORE,
         FORE_FAR_PAW,
         [16.0 * s, -12.0],
-        [20.25 * s, -3.33],
+        [18.75 * s, -1.65],
         yaw,
         6.7,
         6.7,
@@ -171,23 +171,14 @@ pub(super) fn canonical_sleep_body(facing: Facing) -> PuppetBody {
     );
 
     let sit = canonical_sit_body(facing);
-    write_lying_tail_and_hind(&mut body, facing, 2.0, &sit);
+    write_lying_tail_and_hind(&mut body, facing, &sit);
     body
 }
 
-/// Drives the continuous living tail (`TAIL_1/2/3`), tucked near hind leg (`HIND_NEAR_*`), and
-/// seated haunch/thigh pivots continuously from `curl`:
-/// - `HAUNCH`, `HIND_NEAR_THIGH`, and `TAIL_1/2/3` stay locked rigidly to `HIPS` (including any
-///   gentle torso lean/roll) so the continuous `"curl"` ribbon and haunch dome stay 100% glued to
-///   the rump across `Sit <-> Loaf <-> Sleep <-> WakeUp` with zero seam, zero pop, and clean
-///   handoff into `fall.rs` / `blend_puppet_pose`.
-/// - `HIND_NEAR_PAW` stays low along the ground/belly (`y = -1..-2`) while tucking under, with
-///   `HIND_NEAR_SHIN` locked strictly behind it so zero white flecks ever appear.
-fn write_lying_tail_and_hind(body: &mut PuppetBody, facing: Facing, curl: f32, sit: &PuppetBody) {
+/// Anchor the tail and folded hind leg to the same moving pelvis. The
+/// generated curl keys bend the tail in this shared coordinate system.
+fn write_lying_tail_and_hind(body: &mut PuppetBody, facing: Facing, sit: &PuppetBody) {
     let dir = facing.sign() as f32;
-    let yaw = dir * 45.0;
-
-    // Lock haunch, under-haunch cushion, and continuous 3-segment tail rigidly to HIPS.
     let hc = body.world_pivot[HIPS];
     let ha = body.world_angle[HIPS];
     body.world_pivot[HAUNCH] = add(hc, rot([-6.5 * dir, 5.0], ha));
@@ -195,19 +186,16 @@ fn write_lying_tail_and_hind(body: &mut PuppetBody, facing: Facing, curl: f32, s
     body.world_pivot[HIND_NEAR_THIGH] = add(hc, rot([-6.0 * dir, 2.5], ha));
     body.world_angle[HIND_NEAR_THIGH] = ha;
 
-    // Keep near hind paw low under the haunch/belly (never lifting onto the orange flank),
-    // and keep hind-near-shin strictly hidden behind the paw.
-    let hn_s0 = add(
-        sit.world_pivot[HIND_NEAR_PAW],
-        paw_sole_offset(HIND_NEAR_PAW, yaw),
-    );
-    let hn_u = smoothstep(ramp(curl, 0.02, 0.26));
-    let hn_sole = lerp2(hn_s0, [-3.5 * dir, -2.0], hn_u);
-    let hn_ankle = sub(hn_sole, paw_sole_offset(HIND_NEAR_PAW, yaw));
-    body.world_pivot[HIND_NEAR_PAW] = hn_ankle;
-    body.world_angle[HIND_NEAR_PAW] = 0.0;
-    body.world_pivot[HIND_NEAR_SHIN] = [hn_ankle[0], hn_ankle[1] - 0.5];
-    body.world_angle[HIND_NEAR_SHIN] = 0.0;
+    // The rear foot stays planted while the forepaws walk. The folding
+    // haunch covers the foot from the ankle down, then uncovers the toes
+    // first on the way up. Only once fully covered, fold the ankle under
+    // the belly so the leg stays attached if the cat is picked up in bed.
+    let tuck = smoothstep(ramp(body.curl, CURL_HIND_PAW_END, 1.0));
+    let folded = [4.25 * dir * tuck, -1.25 * tuck];
+    for joint in [HIND_NEAR_PAW, HIND_NEAR_SHIN] {
+        body.world_pivot[joint] = add(sit.world_pivot[joint], folded);
+        body.world_angle[joint] = sit.world_angle[joint];
+    }
 
     body.world_pivot[HIND_FAR_THIGH] = sit.world_pivot[HIND_FAR_THIGH];
     body.world_angle[HIND_FAR_THIGH] = 0.0;
@@ -228,21 +216,26 @@ fn sine_in_out(t: f32) -> f32 {
     0.5 * (1.0 - (std::f32::consts::PI * x).cos())
 }
 
-/// Syncs `pose.parts` / `pose.solved` from `body`, hiding far hind leg and (once tucked) near hind leg.
-fn sync_lying_pose_parts(
-    pose: &mut Pose,
-    body: &PuppetBody,
-    head_yaw: f32,
-    include_hind_near: bool,
-) {
+/// Use the same timing as the keyed inhale and longer exhale.
+fn breath_envelope(ms: f32, peak_ms: f32, reduced: bool) -> f32 {
+    let ms = if reduced { ms / 1.5 } else { ms };
+    if ms < peak_ms {
+        sine_in_out(ms / peak_ms)
+    } else {
+        1.0 - sine_in_out((ms - peak_ms) / (3200.0 - peak_ms))
+    }
+}
+
+/// Keep part visibility and contact queries in step with the folded meshes.
+fn sync_lying_pose_parts(pose: &mut Pose, body: &PuppetBody, head_yaw: f32) {
     sync_pose_parts_from_puppet(pose, body, head_yaw, false);
-    if !include_hind_near {
-        for name in [
-            "hind-near-hip",
-            "hind-near-thigh",
-            "hind-near-shin",
-            "hind-near-paw",
-        ] {
+    for (name, hidden_at) in [
+        ("hind-near-hip", 0.06),
+        ("hind-near-thigh", CURL_HIND_THIGH_END),
+        ("hind-near-shin", CURL_HIND_SHIN_END),
+        ("hind-near-paw", CURL_HIND_PAW_END),
+    ] {
+        if body.curl >= hidden_at {
             pose.set_opacity(name, 0.0);
         }
     }
@@ -253,21 +246,19 @@ fn finish_rest_loaf(mut pose: Pose, facing: Facing, frame: &Frame<'_>, snow: f32
     let mut body = canonical_loaf_body(facing);
     body.snow_back = snow.clamp(0.0, 1.0);
 
-    // Apply subtle live sub-beat motion in Loaf Hold (`SitSigh`, `EarTwitch`, `HeadGlance`, blinks).
+    pose.head_yaw = dir * 45.0;
     if let Some((beat, time)) = frame.beat {
         let ms = time as f32;
         match beat {
             Beat::SitSigh => {
-                let dur = if frame.reduced { 3200.0 } else { 2200.0 };
-                let u = (ms / dur).clamp(0.0, 1.0);
-                let swell = (std::f32::consts::PI * u).sin();
+                let swell = breath_envelope(ms, 1350., frame.reduced);
                 let amp = if frame.reduced { 0.04 } else { 0.07 };
                 body.curl = 1.0 + amp * swell;
                 body.world_pivot[SNOW_BACK][1] -= if frame.reduced { 0.25 } else { 0.45 } * swell;
                 body.world_pivot[HEAD][1] -= if frame.reduced { 0.15 } else { 0.30 } * swell;
             }
             Beat::HeadGlance => {
-                let dur = if frame.reduced { 1200.0 } else { 900.0 };
+                let dur = if frame.reduced { 1600.0 } else { 1200.0 };
                 let u = (ms / dur).clamp(0.0, 1.0);
                 let wave = (std::f32::consts::PI * u).sin();
                 let g = frame.glance.clamp(-1.0, 1.0);
@@ -275,26 +266,18 @@ fn finish_rest_loaf(mut pose: Pose, facing: Facing, frame: &Frame<'_>, snow: f32
                 pose.head_yaw = (dir * 45.0 + g * max_yaw * wave).clamp(-75.0, 75.0);
                 body.world_angle[HEAD] += (2.5 * g * wave).to_radians();
             }
-            Beat::EarTwitch if !frame.reduced => {
-                let u = (ms / 240.0).clamp(0.0, 1.0);
-                let w = (std::f32::consts::TAU * u).sin() * (1.0 - u);
-                body.world_angle[HEAD] += (1.2 * w * dir).to_radians();
-            }
             _ => {}
         }
     }
 
     pose.yaw = dir * 45.0;
-    if !matches!(frame.beat, Some((Beat::HeadGlance, _))) {
-        pose.head_yaw = dir * 45.0;
-    }
     pose.sit = 1.0;
     pose.puppet = Some(body);
     pose
 }
 
 /// Computes continuous `Loaf`:
-/// - `Stage::Clip`: `Sit -> Loaf` (forepaws walk forward, chest lowers, hips round, tail sweeps & wraps).
+/// - `Stage::Clip`: `Sit -> Loaf` (forepaws walk forward, chest lowers, hips round, tail settles behind the haunch).
 /// - `Stage::Hold`: resting loaf with continuous beats and drowsy puppet head.
 /// - `Stage::Exit`: `Loaf -> Sit` (eyes open, head lifts, forepaws un-tuck and push torso upright).
 pub(in crate::cat::art) fn solve_loaf(
@@ -441,7 +424,7 @@ pub(in crate::cat::art) fn solve_loaf(
                 s, ff_s0[0], ff_s0[1], ff_s1[0], ff_brace, 0.04, 0.28, lift_f,
             );
             let fn_sole = step_sole(
-                s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.24, 0.56, lift_n,
+                s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.28, 0.58, lift_n,
             );
 
             let fn_hip = lerp2(
@@ -482,10 +465,10 @@ pub(in crate::cat::art) fn solve_loaf(
                 0.0,
             );
 
-            write_lying_tail_and_hind(&mut body, facing, curl_u, &sit);
+            write_lying_tail_and_hind(&mut body, facing, &sit);
 
             let mut pose = art_active.solve_stand(facing, frame.reduced, snow);
-            sync_lying_pose_parts(&mut pose, &body, yaw, curl_u < 0.06);
+            sync_lying_pose_parts(&mut pose, &body, yaw);
             pose.yaw = yaw;
             pose.head_yaw = yaw;
             pose.sit = 1.0;
@@ -651,10 +634,10 @@ pub(in crate::cat::art) fn solve_loaf(
                 0.0,
             );
 
-            write_lying_tail_and_hind(&mut body, facing, curl_u, &sit);
+            write_lying_tail_and_hind(&mut body, facing, &sit);
 
             let mut pose = art_active.solve_stand(facing, frame.reduced, snow);
-            sync_lying_pose_parts(&mut pose, &body, yaw, curl_u < 0.06);
+            sync_lying_pose_parts(&mut pose, &body, yaw);
             pose.yaw = yaw;
             pose.head_yaw = yaw;
             pose.sit = 1.0;
@@ -668,8 +651,8 @@ pub(in crate::cat::art) fn solve_loaf(
 /// Computes continuous `LieDown` (`Loaf -> Sleep`, 1080 ms Normal / 1420 ms RM).
 ///
 /// Both Right (`+45 deg`) and Left (`-45 deg`) stay on their own facing side throughout while
-/// hips roll onto the flank, head settles onto cheek-tucked paws, eyes close, and tail wraps
-/// around the nose.
+/// hips roll onto the flank, head settles onto cheek-tucked paws, eyes close, and the tip
+/// of the tail relaxes onto the ground.
 pub(in crate::cat::art) fn solve_lie_down(
     art_active: &'static Art,
     frame: &Frame<'_>,
@@ -752,7 +735,8 @@ pub(in crate::cat::art) fn solve_lie_down(
         body.world_pivot[cap] = lerp2(loaf.world_pivot[cap], sleep.world_pivot[cap], hips_u);
     }
 
-    // Forepaws lift gently into cheek-pillow spots (torso already rests on floor y = 0).
+    // Place the far paw first and transfer weight onto it before moving the
+    // nearer one. The head only reaches the paws after both steps are done.
     let fn_s0 = add(
         loaf.world_pivot[FORE_NEAR_PAW],
         paw_sole_offset(FORE_NEAR_PAW, yaw),
@@ -770,9 +754,9 @@ pub(in crate::cat::art) fn solve_lie_down(
         paw_sole_offset(FORE_FAR_PAW, yaw),
     );
 
-    let lift = if frame.reduced { 1.0 } else { 1.4 };
-    let ff_sole = step_sole(s, ff_s0[0], ff_s0[1], ff_s1[0], ff_s1[1], 0.36, 0.78, lift);
-    let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.46, 0.88, lift);
+    let lift = if frame.reduced { 1.05 } else { 1.3 };
+    let ff_sole = step_sole(s, ff_s0[0], ff_s0[1], ff_s1[0], ff_s1[1], 0.19, 0.49, lift);
+    let fn_sole = step_sole(s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.50, 0.80, lift);
 
     let fn_hip = lerp2(
         loaf.world_pivot[FORE_NEAR_UPPER],
@@ -811,10 +795,10 @@ pub(in crate::cat::art) fn solve_lie_down(
         0.0,
     );
 
-    write_lying_tail_and_hind(&mut body, facing, curl_u, &sit);
+    write_lying_tail_and_hind(&mut body, facing, &sit);
 
     let mut pose = art_active.solve_stand(facing, frame.reduced, snow);
-    sync_lying_pose_parts(&mut pose, &body, yaw, false);
+    sync_lying_pose_parts(&mut pose, &body, yaw);
 
     pose.yaw = yaw;
     pose.head_yaw = yaw;
@@ -829,47 +813,51 @@ fn finish_rest_sleep(mut pose: Pose, facing: Facing, frame: &Frame<'_>, snow: f3
     let mut body = canonical_sleep_body(facing);
     body.snow_back = snow.clamp(0.0, 1.0);
 
-    if let Some((beat, time)) = frame.beat {
+    // Breathe between the deeper scheduled sighs. Only the rib cage and
+    // the snow it supports rise. The chin and the paws bear weight throughout.
+    let quiet = if frame.stage == Stage::Hold && !frame.reduced {
+        0.42 * breath_envelope((frame.local_ms % 3200.) as f32, 1400., false)
+    } else {
+        0.
+    };
+    let breath = match frame.beat {
+        Some((Beat::SleepSigh, time)) => lerp(
+            quiet,
+            1.,
+            breath_envelope(time as f32, 1400., frame.reduced),
+        ),
+        _ => quiet,
+    };
+    let (curl_amp, snow_lift) = if frame.reduced {
+        (0.085, 0.40)
+    } else {
+        (0.15, 0.70)
+    };
+    body.curl = 2.0 + curl_amp * breath;
+    body.world_pivot[SNOW_BACK][1] -= snow_lift * breath;
+
+    if let Some((Beat::DreamTwitch, time)) = frame.beat
+        && !frame.reduced
+    {
         let ms = time as f32;
-        match beat {
-            Beat::SleepSigh => {
-                let (peak_ms, dur_ms, curl_amp, snow_lift) = if frame.reduced {
-                    (2100.0, 4800.0, 0.085, 0.40)
-                } else {
-                    (1400.0, 3200.0, 0.15, 0.70)
-                };
-                let breath = if ms <= 0.0 || ms >= dur_ms {
-                    0.0
-                } else if ms < peak_ms {
-                    sine_in_out(ms / peak_ms)
-                } else {
-                    1.0 - sine_in_out((ms - peak_ms) / (dur_ms - peak_ms))
-                };
-                body.curl = 2.0 + curl_amp * breath;
-                body.world_pivot[SNOW_BACK][1] -= snow_lift * breath;
+        let env = |ms: f32| -> f32 {
+            if ms <= 0.0 || ms >= 340.0 {
+                0.0
+            } else if ms < 70.0 {
+                smoothstep(ms / 70.0)
+            } else if ms < 150.0 {
+                lerp(1.0, -0.25, smoothstep((ms - 70.0) / 80.0))
+            } else if ms < 240.0 {
+                lerp(-0.25, 0.38, smoothstep((ms - 150.0) / 90.0))
+            } else {
+                lerp(0.38, 0.0, smoothstep((ms - 240.0) / 100.0))
             }
-            Beat::DreamTwitch if !frame.reduced => {
-                let env = |ms: f32| -> f32 {
-                    if ms <= 0.0 || ms >= 340.0 {
-                        0.0
-                    } else if ms < 70.0 {
-                        smoothstep(ms / 70.0)
-                    } else if ms < 150.0 {
-                        lerp(1.0, -0.25, smoothstep((ms - 70.0) / 80.0))
-                    } else if ms < 240.0 {
-                        lerp(-0.25, 0.38, smoothstep((ms - 150.0) / 90.0))
-                    } else {
-                        lerp(0.38, 0.0, smoothstep((ms - 240.0) / 100.0))
-                    }
-                };
-                let w = env(ms);
-                body.world_angle[FORE_NEAR_PAW] += (8.0 * w * dir).to_radians();
-                body.world_pivot[FORE_NEAR_PAW][1] -= 0.45 * w.max(0.0);
-                body.world_angle[HEAD] -= (1.4 * w * dir).to_radians();
-                body.curl = (2.0 + 0.015 * w).clamp(1.98, 2.05);
-            }
-            _ => {}
-        }
+        };
+        let w = env(ms);
+        body.world_angle[FORE_NEAR_PAW] += (8.0 * w * dir).to_radians();
+        body.world_pivot[FORE_NEAR_PAW][1] -= 0.45 * w.max(0.0);
+        body.world_angle[HEAD] -= (1.4 * w * dir).to_radians();
+        body.curl = (body.curl + 0.015 * w).min(2.15);
     }
 
     if facing == Facing::Left {
@@ -942,7 +930,7 @@ pub(in crate::cat::art) fn solve_sleep(frame: &Frame<'_>, base_pose: Pose, snow:
 
 /// Computes continuous `WakeUp` (`Sleep -> Sit`, 1360 ms Normal / 1760 ms RM).
 ///
-/// Eyes open and head lifts first while the torso still rests, tail unwraps along the ground,
+/// Eyes open and head lifts first while the torso still rests, the tail tip lifts,
 /// then forepaws plant without slip and push the torso upright into `Sit`. Symmetric across
 /// Right (`+45 deg`) and Left (`-45 deg`).
 pub(in crate::cat::art) fn solve_wake_up(
@@ -974,9 +962,8 @@ pub(in crate::cat::art) fn solve_wake_up(
     let loaf = canonical_loaf_body(facing);
     let sit = canonical_sit_body(facing);
 
-    // Spend 24% of WakeUp loosening Sleep -> Loaf (10 pt tail travel) while eyes open and head
-    // lifts, then 76% smoothly sweeping the living tail back out & up (`1.0 -> 0.0`) at steady
-    // velocity as the cat pushes upright into `Sit`.
+    // The tip lifts with the head. Match curl speed across the loaf
+    // position as the cat transfers weight to its paws and sits up.
     let u = cruise_e(s, 0.12);
     let curl_u = if u < 0.24 {
         let t = u / 0.24;
@@ -1083,8 +1070,8 @@ pub(in crate::cat::art) fn solve_wake_up(
         body.world_pivot[cap] = lerp2(sleep.world_pivot[cap], sit.world_pivot[cap], chest_u);
     }
 
-    // Pull the extended far cheek-pillow paw back behind the white bib first while the head lifts,
-    // then step the near forepaw back into Sit as the chest rises.
+    // Draw the near paw under the chest first. The far paw bears the head
+    // until then, so the paws stay separated and never pass through each other.
     let fn_s0 = add(
         sleep.world_pivot[FORE_NEAR_PAW],
         paw_sole_offset(FORE_NEAR_PAW, yaw),
@@ -1102,18 +1089,14 @@ pub(in crate::cat::art) fn solve_wake_up(
         paw_sole_offset(FORE_FAR_PAW, yaw),
     );
 
-    let lift_n = if frame.reduced { 1.3 } else { 1.5 };
-    let lift_f = if frame.reduced { 1.0 } else { 1.3 };
+    let lift_n = if frame.reduced { 1.4 } else { 1.8 };
+    let lift_f = if frame.reduced { 1.1 } else { 1.5 };
     let fn_sole = step_sole(
-        s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.28, 0.74, lift_n,
+        s, fn_s0[0], fn_s0[1], fn_s1[0], fn_s1[1], 0.11, 0.41, lift_n,
     );
-    let mut ff_sole = step_sole(
-        s, ff_s0[0], ff_s0[1], ff_s1[0], ff_s1[1], 0.10, 0.46, lift_f,
+    let ff_sole = step_sole(
+        s, ff_s0[0], ff_s0[1], ff_s1[0], ff_s1[1], 0.42, 0.72, lift_f,
     );
-    if s > 0.46 {
-        let brace = smootherstep(ramp(s, 0.46, 0.54)) * (1.0 - smootherstep(ramp(s, 0.68, 0.78)));
-        ff_sole[1] = lerp(ff_s1[1], -0.45, brace);
-    }
 
     let hip_y_u = smoothstep(ramp(s, 0.12, 0.62));
     let fn_hip = [
@@ -1168,10 +1151,10 @@ pub(in crate::cat::art) fn solve_wake_up(
         0.0,
     );
 
-    write_lying_tail_and_hind(&mut body, facing, curl_u, &sit);
+    write_lying_tail_and_hind(&mut body, facing, &sit);
 
     let mut pose = art_active.solve_stand(facing, frame.reduced, snow);
-    sync_lying_pose_parts(&mut pose, &body, yaw, curl_u < 0.06);
+    sync_lying_pose_parts(&mut pose, &body, yaw);
 
     pose.yaw = yaw;
     pose.head_yaw = yaw;
@@ -1211,6 +1194,46 @@ mod tests {
             beat: None,
             next_change_ms: None,
             events: &[],
+        }
+    }
+
+    #[test]
+    fn settling_and_waking_transfer_weight_one_forepaw_at_a_time() {
+        use super::{FORE_FAR_PAW, FORE_NEAR_PAW, add, paw_sole_offset};
+        let timing = CatTiming::default();
+        for facing in [Facing::Left, Facing::Right] {
+            for reduced in [false, true] {
+                for state in [State::Loaf, State::LieDown, State::WakeUp] {
+                    let duration = timing.clip(state).duration[reduced as usize];
+                    let mut last: Option<[f32; 2]> = None;
+                    let mut stepped = [false; 2];
+                    for i in 0..=(duration * 60).div_ceil(1000) {
+                        let ms = (i as f64 * 1000. / 60.).min(duration as f64);
+                        let f = make_frame(state, Stage::Clip, facing, reduced, ms);
+                        let b = art::sample(&f, 0.).unwrap().puppet.unwrap();
+                        let soles = [FORE_NEAR_PAW, FORE_FAR_PAW]
+                            .map(|id| add(b.world_pivot[id], paw_sole_offset(id, b.chest_yaw)));
+                        // The far paw is naturally up to 1.65 pt higher in projection.
+                        assert!(
+                            soles[0][1] >= -0.55 || soles[1][1] >= -1.72,
+                            "{state:?} {facing:?} reduced={reduced} {ms}ms: both paws lifted {soles:?}"
+                        );
+                        let x = soles.map(|v| v[0]);
+                        if let Some([a, b]) = last {
+                            let walking = [(x[0] - a).abs() > 0.04, (x[1] - b).abs() > 0.04];
+                            assert!(
+                                !walking[0] || !walking[1],
+                                "{state:?} {facing:?} {ms}ms: both paws in motion {soles:?}"
+                            );
+                            for j in 0..2 {
+                                stepped[j] |= walking[j];
+                            }
+                        }
+                        last = Some(x);
+                    }
+                    assert_eq!(stepped, [true; 2], "{state:?} {facing:?} reduced={reduced}");
+                }
+            }
         }
     }
 

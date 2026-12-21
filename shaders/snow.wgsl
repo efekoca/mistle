@@ -27,6 +27,9 @@ const SPILL: f32 = 1.0;
 // Balls of desktop objects on one screen at most, and the share of the snow a rolling ball
 // leaves in its track.
 const BALLS: u32 = 24u;
+// Front sets every bit in foreground_balls. A grasp clears the ball's own
+// bit, but bit 31 lies outside the ball slots and still identifies the layer.
+const FRONT_LAYER: u32 = 0x80000000u;
 const SCOOP_KEEP: f32 = 0.15;
 // Spread of clump velocities, low and high corners as x, y, x, y: thrown snow is kicked up to clear
 // the pile, spilled snow just drops, swept snow sprays up a little.
@@ -933,7 +936,8 @@ fn ball_quad(v: u32, i: u32) -> BallOut {
     } else if corner.y > 0.0 && seams.w > 0.0 {
         world.y = b.y + seams.z;
     }
-    return BallOut(ndc(world), world, b, params.foreground_balls & (1u << i), shape, seams);
+    let foreground = params.foreground_balls & ((1u << i) | FRONT_LAYER);
+    return BallOut(ndc(world), world, b, foreground, shape, seams);
 }
 
 fn hash2(p: vec2f) -> f32 {

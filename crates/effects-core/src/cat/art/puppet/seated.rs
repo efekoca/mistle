@@ -422,11 +422,12 @@ pub(in crate::cat::art) fn solve_seated_turn(
     let start_body = canonical_sit_body(from);
     let end_body = canonical_sit_body(to);
 
-    // Head leads the turn; chest, hips, and curled tail follow while hips remain seated.
-    let head_u = cruise_e(ramp(s, 0.00, 0.88), 0.14);
-    let chest_u = cruise_e(ramp(s, 0.06, 0.94), 0.14);
-    let hips_u = cruise_e(ramp(s, 0.10, 0.97), 0.14);
-    let tail_u = cruise_e(ramp(s, 0.12, 0.99), 0.14);
+    // Head leads the turn; chest, hips, and curled tail follow in sync with the forepaw steps
+    // so the head does not stall at the end while the far forepaw is still crossing over.
+    let head_u = cruise_e(ramp(s, 0.00, 0.90), 0.14);
+    let chest_u = cruise_e(ramp(s, 0.07, 0.95), 0.14);
+    let hips_u = cruise_e(ramp(s, 0.11, 0.98), 0.14);
+    let tail_u = cruise_e(ramp(s, 0.13, 1.00), 0.14);
 
     let head_yaw = lerp(dir * 45.0, -dir * 45.0, head_u);
     let chest_yaw = lerp(dir * 45.0, -dir * 45.0, chest_u);
@@ -487,18 +488,20 @@ pub(in crate::cat::art) fn solve_seated_turn(
     }
 
     // Four alternating small front-paw steps (two per half, one paw always planted).
+    // Half 1 opens into a balanced symmetric front stance (-4.4 / +5.0).
     // In Half 2 (`s >= 0.50`), `fore-near` steps first onto the new near side (`+0.75 * dir`)
-    // before `fore-far` steps behind `bib` to the new far side (`-10.25 * dir`), so the two
-    // forelegs never stack on the far side of the chest or stretch diagonally across it.
+    // keeping >= 4.25 pt separation through `s = 0.72` while `chest_u` turns in lockstep,
+    // then `fore-far` steps behind `bib` to the new far side (`-10.25 * dir`) finishing
+    // together with the torso at `s = 0.94` instead of dragging late after the head stops.
     let fn_x0 = -0.75 * dir;
-    let fn_xm = -4.8 * dir;
+    let fn_xm = -4.4 * dir;
     let fn_x1 = 0.75 * dir;
     let ff_x0 = 10.25 * dir;
-    let ff_xm = 5.4 * dir;
+    let ff_xm = 5.0 * dir;
     let ff_x1 = -10.25 * dir;
 
-    let lift_fn = if frame.reduced { 1.45 } else { 2.0 };
-    let lift_ff = if frame.reduced { 1.80 } else { 2.4 };
+    let lift_fn = if frame.reduced { 1.45 } else { 1.95 };
+    let lift_ff = if frame.reduced { 1.80 } else { 2.35 };
 
     let fn_sole = if s < 0.50 {
         step_sole(s, fn_x0, 0.0, fn_xm, 0.0, 0.28, 0.49, lift_fn)
@@ -508,18 +511,29 @@ pub(in crate::cat::art) fn solve_seated_turn(
     let mut ff_sole = if s < 0.50 {
         step_sole(s, ff_x0, -1.0, ff_xm, -0.35, 0.04, 0.26, lift_ff)
     } else {
-        step_sole(s, ff_xm, -0.35, ff_x1, -0.45, 0.72, 0.96, lift_ff)
+        step_sole(s, ff_xm, -0.35, ff_x1, -0.45, 0.72, 0.94, lift_ff)
     };
-    if s > 0.96 {
-        ff_sole[1] = lerp(-0.45, -1.0, smootherstep(ramp(s, 0.96, 1.0)));
+    if s > 0.94 {
+        ff_sole[1] = lerp(-0.45, -1.0, smootherstep(ramp(s, 0.94, 1.0)));
     }
 
-    // Keep each seated foreleg shoulder aligned cleanly above its paw throughout both halves
-    // (matching exact `start_body` / `end_body` offsets at `s = 0` and `s = 1`).
+    // Keep each seated foreleg shoulder aligned cleanly under the turning chest throughout
+    // both halves (matching exact `start_body` / `end_body` offsets at `s = 0` and `s = 1`,
+    // while softly pulling `fore-far`'s shoulder toward the chest center in Half 2 so it
+    // never drifts out past the trailing flank before `fore-far` steps across).
     let fn_hip_off = lerp(-1.25 * dir, 1.25 * dir, chest_u);
     let ff_hip_off = lerp(0.75 * dir, -0.75 * dir, chest_u);
+    let ff_tuck_in = (std::f32::consts::PI * ramp(s, 0.50, 0.92)).sin();
     let fn_hip = [fn_sole[0] + fn_hip_off, lerp(-16.0, -15.5, front)];
-    let ff_hip = [ff_sole[0] + ff_hip_off, lerp(-16.0, -15.5, front)];
+    let ff_hip_raw = ff_sole[0] + ff_hip_off;
+    let ff_hip = [
+        lerp(
+            ff_hip_raw,
+            body.world_pivot[CHEST][0] + 1.5 * dir,
+            0.30 * ff_tuck_in,
+        ),
+        lerp(-16.0, -15.5, front),
+    ];
     write_leg(
         &mut body,
         FORE_NEAR_UPPER,

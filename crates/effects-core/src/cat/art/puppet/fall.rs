@@ -439,8 +439,12 @@ pub(in crate::cat::art) fn solve_drop_fall(
     } else {
         (eff_fall * 0.42).clamp(60.0, 145.0)
     };
+    let drop_scale = smoothstep(ramp(eff_fall, 160.0, 260.0));
     let fall_intensity = if needs_righting {
-        1.0
+        // Low releases (`drop-low`, ~160 ms) already touch or hover right above the snow:
+        // keep a compact grounded righting arc without hopping up into a high-fall arch.
+        // Carry (~310 ms) and high drops (~532 ms) still reach full `1.0` airborne arch.
+        0.15 + 0.85 * drop_scale
     } else {
         // Modest 6 pt Dock lowerings get a compact step-down; full Dock loss gets full fall pose.
         0.45 + 0.55 * smoothstep(ramp(eff_fall, 160.0, 225.0))
@@ -489,9 +493,9 @@ pub(in crate::cat::art) fn solve_drop_fall(
     let hips_yaw = lerp(sb.hips_yaw, target_yaw, hips_u);
     let tail_yaw = lerp(sb.tail_yaw, target_yaw, tail_u);
 
-    // Spread `carry` decay smoothly across the righting arc (collar/neck are yaw-gated
-    // in `emit_layer` so they never flare sideways once the chest turns off front).
-    let carry = sb.carry * (1.0 - cruise_e(ramp(r, 0.05, 0.76), 0.14));
+    // Spread `carry` decay cleanly across the forebody/hindquarter righting arc (collar/neck
+    // are yaw-gated in `emit_layer` so they never flare sideways once the chest turns off front).
+    let carry = sb.carry * (1.0 - cruise_e(ramp(r, 0.08, 0.84), 0.14));
     let sit = sb.sit * (1.0 - hips_u);
     let crouch = sb.crouch * (1.0 - hips_u);
     let bat = sb.bat * (1.0 - hips_u);
@@ -530,16 +534,17 @@ pub(in crate::cat::art) fn solve_drop_fall(
         is_transition: true,
     };
 
-    // Mid-righting dynamic arch and foreleg inertia tuck (calmed in Reduced Motion).
+    // Mid-righting dynamic arch and gentle foreleg clearance (scaled by drop height so low
+    // releases stay close to the snow and calmed in Reduced Motion).
     let dyn_scale = if reduced {
         0.0
     } else if needs_righting {
-        1.0
+        0.20 + 0.80 * drop_scale
     } else {
         0.35
     };
     let arch_pulse = (PI * hips_u).sin() * dyn_scale;
-    let tuck_pulse = (PI * chest_u).sin() * dyn_scale;
+    let tuck_pulse = (PI * chest_u).sin() * dyn_scale * drop_scale;
 
     // Head yaw and pitch lead first while its pivot stays firmly seated on the neck/collar.
     let neck_u = lerp(chest_u, head_u, 0.45);
@@ -653,10 +658,34 @@ pub(in crate::cat::art) fn solve_drop_fall(
                 body.world_angle[j] = lerp_angle(sb.world_angle[j], target.world_angle[j], u);
             }
             if is_fore && tuck_pulse > 1e-4 {
-                // Brief inward foreleg tuck during forebody roll, then downward extension.
-                let shift = [-1.4 * s * tuck_pulse, -1.8 * tuck_pulse];
+                // Subtle upward foreleg clearance during high-drop forebody roll without stalling
+                // the turning near shoulder backward across the white chest.
+                let shift = [0.0, -0.75 * tuck_pulse];
                 for j in joints {
                     body.world_pivot[j] = add(body.world_pivot[j], shift);
+                }
+            }
+            // While unwinding from `Dangle`/`Carried`, steer each upper and lower limb segment
+            // smoothly along its actual `(child - parent)` bone vector so joints stay collinear
+            // across mid-righting instead of crossing the chest at mismatched angles.
+            if sb.carry > 0.05 {
+                let [upper, lower, paw] = joints;
+                let mid_w = (PI * u).sin();
+                if mid_w > 1e-4 {
+                    let v1 = sub(body.world_pivot[lower], body.world_pivot[upper]);
+                    let l1 = v1[0].hypot(v1[1]);
+                    let w1 = mid_w * smoothstep(ramp(l1, 4.0, 8.0));
+                    if w1 > 1e-4 {
+                        let geom_a1 = (-v1[0]).atan2(v1[1]);
+                        body.world_angle[upper] = lerp_angle(body.world_angle[upper], geom_a1, w1);
+                    }
+                    let v2 = sub(body.world_pivot[paw], body.world_pivot[lower]);
+                    let l2 = v2[0].hypot(v2[1]);
+                    let w2 = mid_w * smoothstep(ramp(l2, 3.0, 6.0));
+                    if w2 > 1e-4 {
+                        let geom_a2 = (-v2[0]).atan2(v2[1]);
+                        body.world_angle[lower] = lerp_angle(body.world_angle[lower], geom_a2, w2);
+                    }
                 }
             }
         }
@@ -1085,6 +1114,74 @@ mod tests {
                     b_iou >= min_body_iou && b_rgb <= max_body_rgb,
                     "{label} {facing:?} body mismatch: iou={b_iou:.5} rgb={b_rgb:.3}/255"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn low_drop_stays_compact_without_high_fall_hop_and_aligns_mid_righting_limbs() {
+        let t = CatTiming::default();
+        let dangle = *t.clip(State::Dangle);
+        let land = *t.clip(State::Land);
+
+        for facing in [Facing::Right, Facing::Left] {
+            let mut p_low = Player::default();
+            p_low
+                .sample(&frame(dangle, facing, false, Stage::Hold, 0.0), 0.0)
+                .unwrap();
+            let low_mid = p_low
+                .sample_with_fall(
+                    &frame(land, facing, false, Stage::Clip, 0.55 * 147.2),
+                    0.0,
+                    160.0,
+                )
+                .unwrap();
+            let bl = low_mid.puppet.unwrap();
+
+            let mut p_high = Player::default();
+            p_high
+                .sample(&frame(dangle, facing, false, Stage::Hold, 0.0), 0.0)
+                .unwrap();
+            let high_local = (0.55 * TARGET_RIGHTING_MS) * LAND_CONTACT_MS / 532.0;
+            let high_mid = p_high
+                .sample_with_fall(
+                    &frame(land, facing, false, Stage::Clip, f64::from(high_local)),
+                    0.0,
+                    532.0,
+                )
+                .unwrap();
+            let bh = high_mid.puppet.unwrap();
+
+            assert!(
+                bl.world_angle[CHEST].to_degrees().abs() < 6.0
+                    && bl.world_angle[HIPS].to_degrees().abs() < 6.0,
+                "{facing:?} drop-low arched too strongly: chest={:.2} deg hips={:.2} deg",
+                bl.world_angle[CHEST].to_degrees(),
+                bl.world_angle[HIPS].to_degrees()
+            );
+            assert!(
+                bl.world_pivot[HIPS][1] > bh.world_pivot[HIPS][1] + 2.0,
+                "{facing:?} drop-low hopped too high: low hips.y={:.2} vs high hips.y={:.2}",
+                bl.world_pivot[HIPS][1],
+                bh.world_pivot[HIPS][1]
+            );
+
+            for (label, b) in [("low", bl), ("high", bh)] {
+                let v = sub(
+                    b.world_pivot[FORE_NEAR_FORE],
+                    b.world_pivot[FORE_NEAR_UPPER],
+                );
+                if v[0].hypot(v[1]) >= 8.0 {
+                    let geom = (-v[0]).atan2(v[1]);
+                    let diff = (lerp_angle(b.world_angle[FORE_NEAR_UPPER], geom, 1.0)
+                        - b.world_angle[FORE_NEAR_UPPER])
+                        .abs()
+                        .to_degrees();
+                    assert!(
+                        diff <= 6.0,
+                        "{facing:?} {label} mid-righting fore-near upper misaligned by {diff:.2} deg"
+                    );
+                }
             }
         }
     }

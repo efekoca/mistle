@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 48, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 49, "one or more examples of each kind")
     }
 
     func testMaintenanceCommandsAndRestoreRecords() throws {
@@ -257,10 +257,12 @@ final class ProtocolTests: XCTestCase {
         let state = try Wire.decoder().decode(AgentState.self, from: stateExample())
         XCTAssertEqual(state.catEnabled, false)
         XCTAssertEqual(state.catCoat, .ginger)
+        XCTAssertEqual(state.catPreview, false)
         let old = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
         let legacy = try Wire.decoder().decode(AgentState.self, from: old)
         XCTAssertNil(legacy.catEnabled)
         XCTAssertNil(legacy.catCoat)
+        XCTAssertNil(legacy.catPreview)
         for enabled in [true, false] {
             let line = Wire.line(.setCatEnabled(enabled))
             XCTAssertEqual(try json(line), ["type": "set_cat_enabled", "enabled": enabled])
@@ -281,6 +283,49 @@ final class ProtocolTests: XCTestCase {
         let future = try Wire.decoder().decode(AgentState.self, from: data)
         XCTAssertNil(future.catCoat)
         XCTAssertEqual(future.tree, state.tree)
+    }
+
+    func testCat3DWireFormat() throws {
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        for enabled in [false, true] {
+            let command = Command.setCatPreview(enabled)
+            let line = Wire.line(command)
+            XCTAssertEqual(try json(line), ["type": "set_cat_preview", "enabled": enabled])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), command)
+
+            fields["cat_preview"] = enabled
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            guard case .state(let state) = try Wire.decoder().decode(Message.self, from: data) else {
+                return XCTFail("expected a state")
+            }
+            XCTAssertEqual(state.catPreview, enabled)
+            XCTAssertEqual(try json(Wire.encoder().encode(Message.state(state))), try json(data))
+        }
+        for bad in [#"{"type":"set_cat_preview"}"#, #"{"type":"set_cat_preview","enabled":1}"#,
+                    #"{"type":"set_cat_preview","enabled":"true"}"#] {
+            XCTAssertThrowsError(try Wire.decoder().decode(Command.self, from: Data(bad.utf8)))
+        }
+    }
+
+    func testMissingOrMalformedCat3DHidesOnlyThePreview() throws {
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields["cat_enabled"] = true
+        fields.removeValue(forKey: "cat_preview")
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        let legacy = try Wire.decoder().decode(AgentState.self, from: data)
+        XCTAssertNil(legacy.catPreview)
+        XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
+        let controls = try XCTUnwrap(CatControls(legacy))
+        XCTAssertTrue(controls.enabled)
+        XCTAssertEqual(controls.coat, .ginger)
+        XCTAssertNil(controls.preview3D)
+        XCTAssertNil(controls.selectPreview3D(true))
+
+        for invalid: Any in [NSNull(), "true", 1, ["enabled": true], [false]] {
+            fields["cat_preview"] = invalid
+            let line = try JSONSerialization.data(withJSONObject: fields)
+            XCTAssertEqual(try Wire.decoder().decode(Message.self, from: line), .state(legacy))
+        }
     }
 
     func testHesperCommandAndLegacyState() throws {

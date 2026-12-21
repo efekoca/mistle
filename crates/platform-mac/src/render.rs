@@ -87,6 +87,40 @@ pub(crate) fn local_minutes(time: SystemTime) -> f64 {
     (now + tm.tm_gmtoff) as f64 / 60.0
 }
 
+const LOCAL_HOUR_REFRESH: f64 = 60.0;
+
+/// Local wall-clock hour (0..24), derived from `local_minutes`.
+fn local_hour_of(time: SystemTime) -> u8 {
+    local_minutes(time).div_euclid(60.0).rem_euclid(24.0) as u8
+}
+
+/// Caches the local hour on the render thread so advancing frames avoid per-frame clock queries.
+struct HourCache {
+    hour: u8,
+    due: Option<f64>,
+}
+
+impl HourCache {
+    const fn new() -> Self {
+        Self {
+            hour: 12,
+            due: None,
+        }
+    }
+
+    fn hour(&mut self, now: f64, read: impl FnOnce() -> u8) -> u8 {
+        if self.due.is_none_or(|due| now >= due) {
+            self.hour = read() % 24;
+            self.due = Some(now + LOCAL_HOUR_REFRESH);
+        }
+        self.hour
+    }
+}
+
+fn cat_local_hour(now: f64) -> u8 {
+    CAT_HOUR.with_borrow_mut(|cache| cache.hour(now, || local_hour_of(SystemTime::now())))
+}
+
 pub(crate) struct ScreenRender {
     pub queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pub target: Target,
@@ -252,14 +286,14 @@ impl Ticker {
                 apply_plow(&s.scene, &mut snow, pass);
             }
             if cat_enabled {
-                s.update_cat(&snow, dock, coat);
+                s.update_cat(&snow, dock, coat, now);
             }
             if let Some(at) = pointer.filter(|_| !s.pausing.load(Relaxed)) {
                 snow.set_pointer(now, at);
             } else {
                 snow.hide_pointer();
             }
-            let (tree, base, tree_scale) =
+            let (tree, base, tree_scale, layer) =
                 crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
                     let changed = s.scene.with_cat(|resident| {
                         let visit = s.visit.borrow();
@@ -300,12 +334,13 @@ impl Ticker {
                         });
                     }
                     s.scene.set_snowmen(desk.snowman_heads(), style);
-                    (tree, desk.tree_base(), desk.tree_scale())
+                    (tree, desk.tree_base(), desk.tree_scale(), layer)
                 });
             s.scene
                 .set_tree(tree, base, tree_scale, now, reduce || scale < 1.0);
             snow.track(trail.make_contiguous());
             snow.step(windows, held);
+            s.scene.sync_cat_window(&snow);
             let copies = Ledger::copies(&incoming, &snow);
             if !s
                 .scene
@@ -319,11 +354,9 @@ impl Ticker {
             } else {
                 None
             };
-            let under = crate::hit::desk(&s.key, size, |desk, _, layer, _| {
+            let under = crate::hit::desk(&s.key, size, |desk, _, _, _| {
                 desk.set_cat(cat_target);
-                pointer.and_then(|at| {
-                    desk.hit_area(at, windows, dock, layer, faded_at(snow.params(), at))
-                })
+                pointer.and_then(|at| desktop_hover(desk, at, windows, dock, layer, snow.params()))
             });
             tell_hover(s, under, frame, now);
             if shared {
@@ -388,6 +421,29 @@ fn faded_at(p: &effects_render::Params, [x, y]: [f64; 2]) -> bool {
     p.fade >= 1. && (left..=left + w).contains(&(x as f32)) && (top..=top + h).contains(&(y as f32))
 }
 
+fn desktop_hover(
+    desk: &Desk,
+    at: [f64; 2],
+    windows: &[Window],
+    dock: Option<Rect>,
+    layer: ObjectLayer,
+    params: &effects_render::Params,
+) -> Option<Area> {
+    let front = layer == ObjectLayer::Front;
+    let faded = !front && faded_at(params, at);
+    // CatTarget already clips the fade, except when the window itself
+    // carries the cat. Keep the desktop mask for trees and snowballs.
+    let area = desk.hit_area(at, object_windows(layer, windows), dock, layer, false)?;
+    if faded && area.kind != crate::hit::HitKind::Cat {
+        return None;
+    }
+    Some(Area {
+        rect: area.rect,
+        kind: area.kind,
+        front,
+    })
+}
+
 fn tell_hover(s: &ScreenRender, area: Option<Area>, screen: Rect, now: f64) {
     if hover_due(s.hover.get(), area, now) {
         s.hover.set(area.map(|b| (b, now)));
@@ -430,6 +486,7 @@ thread_local! {
     /// The render thread's display links, one per screen.
     static LINKS: RefCell<Vec<Link>> = const { RefCell::new(Vec::new()) };
     static LEDGER: RefCell<Ledger<Buffer>> = RefCell::new(Ledger::default());
+    static CAT_HOUR: RefCell<HourCache> = const { RefCell::new(HourCache::new()) };
 }
 
 pub(crate) fn frame_rate(fps: f32) -> CAFrameRateRange {
@@ -536,18 +593,36 @@ pub(crate) fn prune_cat() {
 }
 
 impl ScreenRender {
-    fn update_cat(&self, snow: &Snow, dock: Option<Rect>, coat: effects_core::CatCoat) {
+    fn update_cat(&self, snow: &Snow, dock: Option<Rect>, coat: effects_core::CatCoat, now: f64) {
         LINKS.with_borrow(|links| {
-            self.update_cat_in(links.iter().map(|(_, t)| t.ivars()), snow, dock, coat);
+            self.update_cat_in_at(
+                links.iter().map(|(_, t)| t.ivars()),
+                snow,
+                dock,
+                coat,
+                Some(now),
+            );
         });
     }
 
+    #[cfg(test)]
     fn update_cat_in<'a>(
         &self,
         screens: impl Iterator<Item = &'a ScreenRender> + Clone,
         snow: &Snow,
         dock: Option<Rect>,
         coat: effects_core::CatCoat,
+    ) {
+        self.update_cat_in_at(screens, snow, dock, coat, None);
+    }
+
+    fn update_cat_in_at<'a>(
+        &self,
+        screens: impl Iterator<Item = &'a ScreenRender> + Clone,
+        snow: &Snow,
+        dock: Option<Rect>,
+        coat: effects_core::CatCoat,
+        now: Option<f64>,
     ) {
         let current = screens.clone().position(|s| s.scene.has_cat());
         let owner = cat::display(
@@ -569,6 +644,7 @@ impl ScreenRender {
             match cat::action(owner == Some(i), s.pausing.load(Relaxed)) {
                 cat::Action::Remove => s.scene.remove_cat(),
                 cat::Action::Advance if s.screen.get() == self.screen.get() => {
+                    let hour = now.map(cat_local_hour);
                     s.scene.update_cat(
                         coat,
                         || {
@@ -578,7 +654,11 @@ impl ScreenRender {
                                 CatTiming::default(),
                             )
                         },
-                        |_| {},
+                        |cat| {
+                            if let Some(hour) = hour {
+                                cat.set_local_hour(hour);
+                            }
+                        },
                     );
                 }
                 _ => {}
@@ -1141,25 +1221,29 @@ mod tests {
         let ball = Area {
             rect: Rect::new(10.0, 10.0, 20.0, 20.0),
             kind: HitKind::Object { front: false },
+            front: false,
         };
         let moved = Area {
             rect: Rect::new(11.0, 10.0, 20.0, 20.0),
-            kind: HitKind::Object { front: false },
+            ..ball
+        };
+        let cat = Area {
+            kind: HitKind::Cat,
+            ..ball
         };
         assert!(hover_due(
             Some((ball, 5.0)),
             Some(Area {
                 kind: HitKind::Object { front: true },
+                front: true,
                 ..ball
             }),
             5.1
         ));
+        assert!(hover_due(Some((ball, 5.0)), Some(cat), 5.1));
         assert!(hover_due(
-            Some((ball, 5.0)),
-            Some(Area {
-                kind: HitKind::Cat,
-                ..ball
-            }),
+            Some((cat, 5.0)),
+            Some(Area { front: true, ..cat }),
             5.1
         ));
         assert!(!hover_due(None, None, 5.0));
@@ -1168,5 +1252,27 @@ mod tests {
         assert!(hover_due(Some((ball, 5.0)), Some(ball), 6.1));
         assert!(hover_due(Some((ball, 5.0)), Some(moved), 5.1));
         assert!(hover_due(Some((ball, 5.0)), None, 5.1));
+    }
+
+    #[test]
+    fn local_hour_cache_refreshes_once_per_minute_and_matches_wall_clock() {
+        let mut cache = HourCache::new();
+        let reads = Cell::new(0);
+        let read = |value| {
+            reads.set(reads.get() + 1);
+            value
+        };
+        assert_eq!(cache.hour(10.0, || read(23)), 23);
+        assert_eq!(reads.get(), 1);
+        for frame in 1..1800 {
+            let now = 10.0 + f64::from(frame) / 30.0;
+            if now < 70.0 {
+                assert_eq!(cache.hour(now, || read(0)), 23);
+            }
+        }
+        assert_eq!(reads.get(), 1);
+        assert_eq!(cache.hour(70.0, || read(24)), 0);
+        assert_eq!(reads.get(), 2);
+        assert!(local_hour_of(SystemTime::now()) < 24);
     }
 }

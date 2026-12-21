@@ -163,6 +163,8 @@ pub struct DeformedVertex {
     /// Fixed rest position in packed atlas point coordinates.
     pub atlas: [f32; 2],
     pub opacity: f32,
+    /// Cat layers use positive values for snow masks and negative values
+    /// for the distance in points inside a moving occlusion edge.
     pub feather: f32,
 }
 

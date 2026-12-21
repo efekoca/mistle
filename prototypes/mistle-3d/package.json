@@ -1,0 +1,53 @@
+{
+  "name": "mistle-cat-rig",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:desktop": "node desktop-pack.mjs",
+    "test:desktop": "node tests/desktop-idle.mjs && node tests/desktop-visibility.mjs && node tests/desktop-walk.mjs --subframes && node tests/desktop-turn.mjs && node tests/desktop-carry.mjs && node tests/desktop-fall.mjs && node tests/desktop-snow.mjs && node tests/desktop-startle.mjs && node tests/desktop-contact.mjs && node tests/reach.mjs --desktop --subframes && node tests/life.mjs && node tests/desktop-pack.mjs",
+    "test": "node test.mjs",
+    "render": "node render.mjs",
+    "film": "node film.mjs",
+    "glb": "node render.mjs --glb",
+    "test:viewer": "node check-viewer.mjs",
+    "build:winter": "node build-winter.mjs",
+    "build:live": "node build-winter.mjs --live",
+    "build:curl": "node build-winter.mjs --curl",
+    "test:curl": "node tests/curl-back.mjs && node tests/curl.mjs --subframes && node check-curl.mjs",
+    "film:curl": "node live-film.mjs --curl",
+    "build:hug": "node build-winter.mjs --hug",
+    "test:hug": "node tests/hug.mjs --subframes && node check-hug.mjs",
+    "film:hug": "node live-film.mjs --hug",
+    "build:pounce": "node build-winter.mjs --pounce",
+    "test:pounce": "node tests/pounce-pose.mjs --subframes && node tests/pounce.mjs && node check-pounce.mjs",
+    "film:pounce": "node live-film.mjs --pounce",
+    "build:yawn": "node build-winter.mjs --yawn",
+    "test:yawn": "node tests/yawn-pose.mjs --subframes && node tests/yawn.mjs && node check-yawn.mjs",
+    "film:yawn": "node live-film.mjs --yawn",
+    "build:carry": "node build-winter.mjs --carry",
+    "test:carry": "node tests/carry-pose.mjs && node tests/carry.mjs && node check-carry.mjs",
+    "film:carry": "node live-film.mjs --carry",
+    "build:flurry": "node build-winter.mjs --flurry",
+    "test:flurry": "node tests/reach.mjs --subframes && node tests/shake.mjs --subframes && node tests/flurry.mjs && node check-flurry.mjs",
+    "film:flurry": "node live-film.mjs --flurry",
+    "build:garden": "node build-winter.mjs --garden",
+    "test:garden": "node tests/stretch.mjs --subframes && node tests/garden.mjs && node check-garden.mjs",
+    "film:garden": "node live-film.mjs --garden",
+    "test:live": "node tests/affection.mjs && node tests/interaction.mjs && node check-live.mjs",
+    "film:live": "node live-film.mjs",
+    "film:winter": "node winter-film.mjs",
+    "glb:coats": "node variants.mjs",
+    "metal": "bash metal.sh",
+    "test:winter": "node tests/coats.mjs && node tests/play.mjs && node tests/walk.mjs && node tests/framing.mjs && node check-winter.mjs",
+    "test:motion": "node test.mjs --subframes && node tests/play.mjs --subframes && node tests/walk.mjs --subframes"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.2",
+    "playwright-core": "1.56.1"
+  }
+}

@@ -1,6 +1,7 @@
 //! Which wallpaper file suits a screen, and what each screen showed before ours.
 
 pub mod change;
+pub mod schedule;
 
 use std::path::Path;
 
@@ -59,15 +60,28 @@ pub struct Variant {
 }
 
 impl Variant {
-    fn belongs_to(&self, scene: &str) -> bool {
+    pub fn belongs_to(&self, scene: &str) -> bool {
         self.file
             .rsplit_once('-')
             .is_some_and(|(stem, _)| stem == scene)
     }
 
-    /// Parses `<stem>-<width>x<height>.heic`; anything else is `None`.
+    /// Parses `<stem>-<width>x<height>.heic` or `.jpg`; anything else is `None`.
     pub fn parse(file_name: &str) -> Option<Self> {
-        let (stem, size) = file_name.strip_suffix(".heic")?.rsplit_once('-')?;
+        let base = file_name
+            .strip_suffix(".heic")
+            .or_else(|| file_name.strip_suffix(".jpg"))?;
+        Self::parse_base(file_name, base)
+    }
+
+    /// Parses `<stem>-<width>x<height>.json` for a multi-frame wallpaper schedule.
+    pub fn parse_schedule(file_name: &str) -> Option<Self> {
+        let base = file_name.strip_suffix(".json")?;
+        Self::parse_base(file_name, base)
+    }
+
+    fn parse_base(file_name: &str, base: &str) -> Option<Self> {
+        let (stem, size) = base.rsplit_once('-')?;
         if stem.is_empty() {
             return None;
         }
@@ -137,16 +151,47 @@ pub fn pick(width: u32, height: u32, variants: &[Variant]) -> Option<&Variant> {
         .map(aspect)
         .min_by(|a, b| (a - screen).abs().total_cmp(&(b - screen).abs()))?;
     let shape = || usable().filter(move |v| (aspect(v) - closest).abs() <= ASPECT_TOLERANCE);
-    let area = |v: &&Variant| u64::from(v.width) * u64::from(v.height);
+    let area = |v: &Variant| u64::from(v.width) * u64::from(v.height);
+    let is_heic = |v: &Variant| v.file.ends_with(".heic");
     shape()
         .filter(|v| v.width >= width && v.height >= height)
-        .min_by_key(area)
-        .or_else(|| shape().max_by_key(area))
+        .min_by_key(|v| (area(v), !is_heic(v)))
+        .or_else(|| shape().max_by_key(|v| (area(v), is_heic(v))))
 }
 
-/// What each screen showed before ours: screen key and file URL string.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Previous(pub Vec<(String, String)>);
+/// Original pictures by screen key and, on Windows, the shared desktop position.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Previous(pub Vec<(String, String)>, pub Option<u32>);
+
+// Keep the bare list for macOS and Windows records without a known position.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum SavedPrevious<T> {
+    Paths(T),
+    Windows { paths: T, position: u32 },
+}
+
+impl serde::Serialize for Previous {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.1 {
+            Some(position) => SavedPrevious::Windows {
+                paths: &self.0,
+                position,
+            },
+            None => SavedPrevious::Paths(&self.0),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Previous {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match SavedPrevious::deserialize(deserializer)? {
+            SavedPrevious::Paths(paths) => Self(paths, None),
+            SavedPrevious::Windows { paths, position } => Self(paths, Some(position)),
+        })
+    }
+}
 
 impl Previous {
     /// Records `url` for `key` unless one is already recorded or the screen already shows ours:
@@ -261,12 +306,33 @@ mod tests {
                 height: 1964,
             })
         );
+        assert_eq!(
+            Variant::parse("winter-5120x2880.jpg"),
+            Some(Variant {
+                file: "winter-5120x2880.jpg".into(),
+                width: 5120,
+                height: 2880,
+            })
+        );
+        assert_eq!(
+            Variant::parse("winter-night-3024x1964.jpg"),
+            Some(Variant {
+                file: "winter-night-3024x1964.jpg".into(),
+                width: 3024,
+                height: 1964,
+            })
+        );
         for bad in [
             // Wrong extension.
             "winter-5120x2880.png",
-            "winter-5120x2880.jpg",
+            "winter-5120x2880.jpeg",
             "winter-5120x2880.HEIC",
+            "winter-5120x2880.JPG",
+            "winter-5120x2880.json",
             "winter-5120x2880",
+            // Frame-indexed JPEGs belong to a schedule, not standalone variants.
+            "aurora-fjord-3840x2160-0.jpg",
+            "aurora-fjord-day.jpg",
             // Missing stem or size.
             "winter.heic",
             "winter-.heic",
@@ -372,6 +438,38 @@ mod tests {
     }
 
     #[test]
+    fn settings_preserve_legacy_wallpaper_lists_and_windows_position() {
+        use crate::Settings;
+        use serde_json::json;
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("mistle-wallpaper-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let paths = json!([["A", "file:///Users/me/first.heic"]]);
+        fs::write(&path, json!({"wallpaper_before": paths}).to_string()).unwrap();
+        let mut settings = Settings::try_load(&path).unwrap();
+        assert_eq!(
+            settings.wallpaper_before.get("A"),
+            Some("file:///Users/me/first.heic")
+        );
+        assert_eq!(settings.wallpaper_before.1, None);
+        let saved =
+            || serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap();
+        settings.save(&path).unwrap();
+        assert_eq!(saved()["wallpaper_before"], paths);
+
+        settings.wallpaper_before.1 = Some(0);
+        settings.save(&path).unwrap();
+        assert_eq!(
+            saved()["wallpaper_before"],
+            json!({"paths": paths, "position": 0})
+        );
+        assert_eq!(Settings::try_load(&path).unwrap(), settings);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn previous_remembers_first_user_picture_and_ignores_ours() {
         let mut prev = Previous::default();
         prev.remember("a", "file:///bundle/winter-3024x1964.heic", true);
@@ -418,5 +516,41 @@ mod tests {
         let names: Vec<String> = variants(&dir).into_iter().map(|v| v.file).collect();
         assert_eq!(names, ["winter-3024x1964.heic", "winter-5120x2880.heic"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn jpg_variants_parse_and_pick_without_displacing_heic_on_ties() {
+        let mixed = [
+            "aurora-fjord-3840x2160.jpg",
+            "aurora-fjord-3840x2160.heic",
+            "aurora-fjord-3840x2400.jpg",
+            "aurora-fjord-5120x2160.jpg",
+        ]
+        .map(|name| Variant::parse(name).unwrap());
+        assert_eq!(scenes(&mixed), ["aurora-fjord"]);
+        // Both covering and fallback-largest branches prefer .heic over equal-sized .jpg.
+        assert_eq!(
+            pick(1920, 1080, &mixed).unwrap().file,
+            "aurora-fjord-3840x2160.heic"
+        );
+        assert_eq!(
+            pick(5120, 2880, &mixed).unwrap().file,
+            "aurora-fjord-3840x2160.heic"
+        );
+        // When only .jpg exists for an aspect class, .jpg is picked normally.
+        assert_eq!(
+            pick(3440, 1440, &mixed).unwrap().file,
+            "aurora-fjord-5120x2160.jpg"
+        );
+
+        assert_eq!(
+            Variant::parse_schedule("aurora-fjord-3840x2160.json"),
+            Some(Variant {
+                file: "aurora-fjord-3840x2160.json".into(),
+                width: 3840,
+                height: 2160,
+            })
+        );
+        assert_eq!(Variant::parse_schedule("aurora-fjord-3840x2160.jpg"), None);
     }
 }

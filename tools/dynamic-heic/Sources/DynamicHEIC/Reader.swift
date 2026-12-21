@@ -44,7 +44,7 @@ public func read(_ url: URL) throws -> HEICInfo {
     return HEICInfo(frames: frames, metadata: try readDesktopMetadata(from: source))
 }
 
-private func readDesktopMetadata(from source: CGImageSource) throws -> DesktopMetadata? {
+func readDesktopMetadata(from source: CGImageSource) throws -> DesktopMetadata? {
     guard let meta = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else { return nil }
     if let raw = CGImageMetadataCopyStringValueWithPath(meta, nil, "\(appleDesktopPrefix):h24" as CFString) as String? {
         return .h24(try decodePlist(H24Metadata.self, base64: raw, tag: "h24"))

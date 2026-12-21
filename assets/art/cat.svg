@@ -560,7 +560,7 @@
         <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M22 32L23 27L26 24L31 22L37 21.5L44 22.5L50.5 21L55 20.5L48 26L36 27L29 26Z"/>
         <path style="fill:var(--cat-crest,#FFF1D6)" d="M23 27L26 24L31 22L37 21.5L29 24Z"/>
         <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M29 26L36 27L48 26L55 20.5L51 31L44 34L37 33Z"/>
-        <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M33 21.9L37 21.5L38 26.8L37 32L34.5 28ZM42 22.2L45.5 22.2L46.5 26L45 33L42.5 29Z"/>
+        <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M26.3 24L29.3 22.9L31.4 26.1L31.6 29.4L28.5 27ZM33 21.9L37 21.5L38 26.8L37 32L34.5 28ZM42 22.2L45.5 22.2L46.5 26L45 33L42.5 29Z"/>
         <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M24 37L29 33L37 33L44 34L51 31L59 26L62 39L58 42L52 43L46 42L39 39.5L35 39L29 40Z"/>
         <path style="fill:var(--cat-bib,url(#cat-ginger-bib))" d="M32 37L39 36L46 37L54 33L59 26L64.5 28L65 34L62 39L58 42L52 43L46 42L39 39.5L35 39Z"/>
         <path style="fill:var(--cat-tuft,#F3F9FF)" d="M39 36L46 37L54 33L52 39L46 40Z"/>
@@ -584,6 +584,7 @@
         <path style="fill:var(--cat-under,url(#cat-ginger-under))" d="M14.5 27L17.5 24L20 22L23 25L28 26L29 34L23 33.5L18 31Z"/>
         <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M14.5 27L17.5 24L20 22L23 25L28 26L21 28L18 31Z"/>
         <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M11.3 14.5L14 12L17.1 10.8L18 14L14.5 15L11.6 17.5ZM12.8 23.5L16 20.5L19 19.5L20 22L17.5 24L14.5 27Z"/>
+        <path style="fill:var(--cat-side,url(#cat-ginger-side))" fill-opacity="0.58" d="M8 4L12.5 5L16 8L16.9 10.3L14.1 10.8L11 8L8 7Z"/>
         <path style="fill:var(--cat-tip,url(#cat-ginger-tip))" d="M9 10L5.5 9.5L4 7L5 5L8 4L9.5 4.3L10.5 7Z"/>
         <path style="fill:var(--cat-tip-lit,#F3F9FF)" d="M4 7L5 5L8 4L9.5 4.3L7.5 7.5Z"/>
     </g>
@@ -698,10 +699,11 @@
       <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M31 34L31.6 28L35.3 23L41 20.5L45.5 21L52 22.5L59 21.5L65.2 22.1L70 24L73 27L74 32L72.2 37L67 40L61 39L57.1 39.5L50 42L44 43L38 42L34 39Z"/>
       <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M31.6 28L35.3 23L41 20.5L45.5 21L52 22.5L59 21.5L65.2 22.1L70 24L58 26L44.5 25L38 30Z"/>
       <path style="fill:var(--cat-crest,#FFF1D6)" d="M35.3 23L41 20.5L45.5 21L52 22.5L43 22.5Z"/>
-      <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M38 30L44.5 25L58 26L70 24L59 33L51 34L42 31Z"/>
-      <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M70 24L73 27L74 32L72.2 37L67 40L61 39L57.1 39.5L50 42L40 38L42 31L51 34L59 33Z"/>
+      <path style="fill:var(--cat-light,url(#cat-ginger-light))" d="M38 30L44.5 25L58 26L70 24L66 29L61 33L51 34L42 31Z"/>
+      <path style="fill:var(--cat-side,url(#cat-ginger-side))" d="M70 24L73 27L74 32L72.2 37L67 40L61 39L57.1 39.5L50 42L40 38L42 31L51 34L61 33L66 29Z"/>
       <path style="fill:var(--cat-crest,#FFF1D6)" d="M45.5 21L52 22.5L59 21.5L65.2 22.1L70 24L62 23.4L53 24.1Z"/>
-      <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M50.4 22.2L54 22.3L53 29L50.2 33L49.3 26ZM59.3 21.6L63.3 22L61 28.3L58.5 32.1L57.9 26.9Z"/>
+      <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M43 21L46.7 21.4L48.6 28.3L46.6 32L45 26.9ZM50.4 22.2L54 22.3L53 29L50.2 33L49.3 26ZM59.3 21.6L63.3 22L61.7 28.3L59 32.1L58.2 26.9Z"/>
+      <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" fill-opacity=".84" d="M66.3 22.6L69.3 23.8L67.1 26.3L64.5 28.6L65 25.2Z"/>
       <path style="fill:var(--cat-bib,url(#cat-ginger-bib))" d="M31 34L31.6 28L37 26L42 33L50 37L57.1 36L64 37L61 39L57.1 39.5L50 42L44 43L38 42L34 39Z"/>
       <path style="fill:var(--cat-tuft,#F3F9FF)" d="M31 34L31.6 28L37 26L42 33L38 42L34 39Z"/>
       <path style="fill:var(--cat-breast,url(#cat-ginger-breast))" d="M38 42L42 33L50 37L46 39Z"/>
@@ -2555,8 +2557,9 @@
   <symbol id="cat-left-haunch" viewBox="56 26 18 17">
       <path style="fill:var(--cat-fur,url(#cat-ginger-fur))" d="M56.7 35.7L57.2 31.4L61.8 27L67.5 26.3L72 29.1L73.9 33.3L72.7 38L71.4 41.2L65.5 43L59.2 38.5Z"/>
       <path style="fill:var(--cat-plane,url(#cat-ginger-plane))" d="M56.7 35.7L57.2 31.4L61.8 27L67.5 26.3L72 29.1L64 31Z"/>
-      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M64 31L72 29.1L73.9 33.3L72.7 38L71.4 41.2L65.5 43L59.2 38.5L66.5 36Z"/>
-      <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M66.6 29L72.6 30.4L73.9 33.3L69 31.7ZM65 33.1L73.4 35L72.8 37.4L67.4 35.4Z"/>
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" d="M72.7 38L71.4 41.2L65.5 43L59.2 38.5L66.5 36Z"/>
+      <path style="fill:var(--cat-leg,url(#cat-ginger-leg))" fill-opacity=".51" d="M64 31L72 29.1L73.9 33.3L72.7 38L66.5 36Z"/>
+      <path style="fill:var(--cat-bands,url(#cat-ginger-rings))" d="M66 29.1L72.45 30.4L73.6 33L68.5 31.7ZM64.3 33L73.3 35L72.7 37.1L67.2 35.6Z"/>
   </symbol>
   <symbol id="cat-left-hind-near-thigh" viewBox="63 30 10 16">
     <g transform="translate(69.74 42.94)">
@@ -5440,10 +5443,10 @@
   </symbol>
   <symbol id="cat-puppet-cheek-stripes-right" viewBox="0 0 14 12">
     <g transform="translate(-15.2 -9.3)">
-      <path style="fill:var(--cat-bands,url(#cat-ginger-bands))" d="M16.7 12.9L21 10.8L26 11L28 14L22.9 13.2Z"/>
+      <path style="fill:var(--cat-bands,url(#cat-ginger-rings))" d="M16.7 12.9L21 10.8L26 11L28 14L22.9 13.2Z"/>
     </g>
     <g transform="translate(-15.5 -8.4)">
-      <path style="fill:var(--cat-rings,url(#cat-ginger-rings))" d="M17 16.7L22.2 15.4L25 16L27 17.4L23.8 19L21 19Z"/>
+      <path style="fill:var(--cat-rings,url(#cat-ginger-shade))" d="M17 16.7L22.2 15.4L25 16L27 17.4L23.8 19L21 19Z"/>
     </g>
   </symbol>
   <symbol id="cat-puppet-cheek" viewBox="0 0 7 5">

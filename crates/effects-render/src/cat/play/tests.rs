@@ -5,17 +5,24 @@ use effects_core::{
     objects::{BALLS, Saved},
 };
 
+mod windows;
+
 const CLEAR: View<'static> = View {
     windows: &[],
     dock: None,
     fade: None,
 };
-const RATES: [usize; 4] = [15, 20, 30, 60];
+const RATES: [usize; 5] = [15, 20, 30, 60, 120];
 
 fn cases() -> impl Iterator<Item = (usize, Facing)> {
     RATES
         .into_iter()
         .flat_map(|fps| [Facing::Right, Facing::Left].map(move |f| (fps, f)))
+}
+
+fn captures() -> Option<Vec<u8>> {
+    let path = crate::cat::captures().join("ginger.mcat");
+    path.exists().then(|| std::fs::read(path).unwrap())
 }
 
 struct Game {
@@ -124,21 +131,255 @@ impl Game {
 }
 
 #[test]
+fn captured_paws_stay_on_one_snow_column_for_each_stance() {
+    let Some(bytes) = captures() else { return };
+    let idle = Some(IdleSample {
+        idle_ms: 30_000,
+        stale: false,
+    });
+    for (fps, facing) in cases() {
+        for reduced in [false, true] {
+            let mut g = Game::new(
+                fps,
+                CatTiming {
+                    sit_to_loaf: [500; 2],
+                    loaf_to_lie_down: [50; 2],
+                    sleep_to_wake: [100; 2],
+                    walk_stroll: [2200; 2],
+                    rise_percent: 100,
+                    stroll_percent: 100,
+                    ..Default::default()
+                },
+            );
+            g.snow.set_reduce_motion(reduced);
+            g.cat
+                .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+            g.face(facing);
+            let origin = g.cat.drawing.uniforms.anchor[0];
+            let mut plants = [None; 4];
+            let mut count = [0; 4];
+            let mut visited = Vec::new();
+            let mut worst = 0f32;
+            let mut last = origin;
+            for _ in 0..40 * fps {
+                let state = g.tick(&[], idle);
+                if !matches!(state, State::Start | State::Walk | State::Stop) {
+                    if visited.last() == Some(&State::Stop) {
+                        assert_eq!(state, State::Stand);
+                        break;
+                    }
+                    continue;
+                }
+                if visited.last() != Some(&state) {
+                    visited.push(state);
+                }
+                let drawing = &g.cat.drawing;
+                assert!(drawing.preview_frame().is_some());
+                let u = &drawing.uniforms;
+                let dx = (u.anchor[0] - last) * facing.sign() as f32;
+                assert!(
+                    (-0.0001..=24. / fps as f32 + 0.401).contains(&dx),
+                    "{state:?} {dx}"
+                );
+                last = u.anchor[0];
+                // A fully planted paw carries the maximum load. Track the
+                // first contact through clip boundaries, including loop wraps.
+                let full = u.weights.into_iter().fold(0., f32::max);
+                for i in 0..4 {
+                    if u.weights[i] < full - 1e-6 {
+                        plants[i] = None;
+                        continue;
+                    }
+                    let x = u.anchor[0] + u.paws[i];
+                    let first = plants[i].get_or_insert_with(|| {
+                        count[i] += 1;
+                        x
+                    });
+                    worst = worst.max((x - *first).abs());
+                }
+            }
+            assert_eq!(visited, [State::Start, State::Walk, State::Stop]);
+            assert!(count.iter().all(|&n| n >= 5), "{count:?}");
+            assert!(
+                worst < 0.001,
+                "{fps} {facing:?} reduced={reduced} slip={worst}"
+            );
+            let end = g.cat.drawing.uniforms.anchor[0];
+            assert_eq!(end, origin + 80. * facing.sign() as f32);
+        }
+    }
+}
+
+#[test]
+fn preview_keeps_a_real_ball_between_the_paws_until_the_kick() {
+    let Some(bytes) = captures() else { return };
+    for (fps, facing) in cases() {
+        for radius in [8., 9., 10.] {
+            let mut g = Game::new(
+                fps,
+                CatTiming {
+                    pounce_percent: 100,
+                    ..Default::default()
+                },
+            );
+            g.cat
+                .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+            g.face(facing);
+            g.step();
+            assert!(g.cat.drawing.preview_frame().is_some());
+            let sign = facing.sign();
+            let x = f64::from(g.cat.drawing.uniforms.anchor[0]) + 66. * sign;
+            g.desk = Desk::new(
+                576.,
+                324.,
+                &[Saved {
+                    x,
+                    radii: vec![radius],
+                }],
+            );
+            let y = 324. - radius;
+            assert!(g.desk.grab([x, y], 0.));
+            g.desk.drag([x + sign * 10.5, y - 7.9], 0.1);
+            g.desk.drag([x, y - 10.], 0.17);
+            g.desk.release(0.17);
+            let mut previous = x;
+            let mut pounced = false;
+            let mut held = 0;
+            let mut peak = 0f64;
+            let mut released = None;
+            let mut settled = false;
+            for _ in 0..13 * fps {
+                let state = g.step();
+                let drawing = &g.cat.drawing;
+                assert!(
+                    drawing.preview_frame().is_some(),
+                    "{fps} {facing:?} {state:?}"
+                );
+                assert_eq!(g.desk.count(), 1);
+                pounced |= state == State::Pounce;
+                let ball = g.desk.balls().next().unwrap();
+                if g.desk.grasp_id().is_some() {
+                    assert!(released.is_none());
+                    if held == 0 {
+                        assert!(
+                            (ball.x - previous).abs() < 0.01,
+                            "{fps} {radius} {previous} {}",
+                            ball.x
+                        );
+                    }
+                    assert_eq!(state, State::Hug);
+                    assert_eq!(drawing.ball_layer(), Some((0, 12)));
+                    assert_eq!(
+                        [ball.x, ball.center_y()],
+                        drawing.world(drawing.contact.socket.unwrap())
+                    );
+                    peak = peak.max(324. - ball.center_y());
+                    held += 1;
+                } else if held > 0 {
+                    assert!(drawing.ball_layer().is_none());
+                    assert_ne!(state, State::Startled);
+                    // The first rendered free-flight frame can already be 67 ms
+                    // past release. Measure from the actual end of the paw stroke.
+                    let origin = *released.get_or_insert_with(|| {
+                        let start = f64::from(drawing.uniforms.anchor[0])
+                            + sign * (24. + 1.5 * (radius - 8.) + 92. * 6.44 * 2.5 / 252.);
+                        let travel = (ball.x - start) * sign;
+                        assert!(
+                            (-0.001..=92. / fps as f64 + 0.1).contains(&travel),
+                            "{fps} {travel}"
+                        );
+                        start
+                    });
+                    if state == State::Sit {
+                        let travel = (ball.x - origin) * sign;
+                        assert!((10. ..11.).contains(&travel), "{fps} {radius} {travel}");
+                        settled = true;
+                        break;
+                    }
+                }
+                previous = ball.x;
+            }
+            assert!(
+                pounced && settled && peak > 24.,
+                "{fps} {facing:?} {peak} {:?}",
+                g.cat.state
+            );
+            assert!(
+                (held as f64 - 6.44 * fps as f64).abs() < 1.,
+                "{fps}: {held}"
+            );
+        }
+    }
+}
+
+#[test]
+fn removing_the_target_mid_jump_lands_without_inventing_a_ball() {
+    let Some(bytes) = captures() else { return };
+    for (fps, facing) in cases() {
+        let mut g = Game::new(
+            fps,
+            CatTiming {
+                pounce_percent: 100,
+                ..Default::default()
+            },
+        );
+        g.cat
+            .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        g.face(facing);
+        let sign = facing.sign();
+        g.throw(66. * sign, 10., -150. * sign, -30.);
+        for _ in 0..2 * fps {
+            if g.step() == State::Pounce {
+                break;
+            }
+        }
+        assert_eq!(g.cat.state, State::Pounce);
+        let origin = g.cat.drawing.uniforms.anchor[0];
+        g.desk.clear();
+        for _ in 0..2 * fps {
+            assert!(matches!(g.step(), State::Pounce | State::Sit));
+            assert!(g.cat.drawing.preview_frame().is_some());
+            assert!(g.cat.drawing.ball_layer().is_none());
+            assert_eq!(g.desk.count(), 0);
+        }
+        assert_eq!(g.cat.state, State::Sit);
+        assert!((g.cat.drawing.uniforms.anchor[0] - origin) * sign as f32 > 0.);
+    }
+}
+
+#[test]
 fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
+    check_swats(None);
+    if let Some(bytes) = captures() {
+        check_swats(Some(&bytes));
+    }
+}
+
+fn check_swats(captures: Option<&[u8]>) {
     for (fps, facing) in cases() {
         for reduced in [false, true] {
             for miss in [false, true] {
                 let mut g = Game::new(fps, CatTiming::default());
+                if let Some(bytes) = captures {
+                    g.cat
+                        .set_frames(Some(FrameSet::parse(bytes.to_vec()).unwrap()));
+                }
                 g.snow.set_reduce_motion(reduced);
                 g.face(facing);
                 let sign = facing.sign();
                 g.throw(sign * if miss { 62. } else { 42. }, 8., -150. * sign, 0.);
-                let marker = if reduced { 0.33 } else { 0.23 };
+                let (marker, speed) = match (captures.is_some(), reduced) {
+                    (false, false) => (0.23, 300.),
+                    (false, true) => (0.33, 125.),
+                    (true, false) => (0.414, 165.),
+                    (true, true) => (0.594, 90.),
+                };
                 let mut changes = 0;
                 let mut last = 0.;
                 let mut moving = false;
-                for i in 1..=fps {
+                for i in 1..=2 * fps {
                     let state = g.step();
+                    assert_eq!(g.cat.drawing.preview_frame().is_some(), captures.is_some());
                     let b = g.desk.balls().next().unwrap();
                     if i == 1 {
                         assert_eq!(state, State::Bat);
@@ -148,7 +389,7 @@ fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
                         changes += 1;
                         let dt = i as f64 / fps as f64 - marker;
                         assert!(dt > 0. && dt <= 1. / fps as f64);
-                        let expected = sign * if reduced { 125. } else { 300. };
+                        let expected = sign * speed;
                         assert!(
                             (b.x - last - expected * dt).abs() < 0.001,
                             "{fps} {reduced} {dt} {}",
@@ -270,6 +511,13 @@ fn deletion_and_interrupts_never_recreate_the_ball() {
 
 #[test]
 fn fast_horizontal_and_rising_throws_startle_a_sleeping_cat_once() {
+    check_startle(None);
+    if let Some(bytes) = captures() {
+        check_startle(Some(&bytes));
+    }
+}
+
+fn check_startle(captures: Option<&[u8]>) {
     for (fps, facing) in cases() {
         for vy in [0., -240.] {
             let mut g = Game::new(
@@ -280,8 +528,13 @@ fn fast_horizontal_and_rising_throws_startle_a_sleeping_cat_once() {
                     ..CatTiming::default()
                 },
             );
+            if let Some(bytes) = captures {
+                g.cat
+                    .set_frames(Some(FrameSet::parse(bytes.to_vec()).unwrap()));
+            }
             g.face(facing);
-            for _ in 0..3 * fps {
+            let wait = if captures.is_some() { 6 } else { 3 };
+            for _ in 0..wait * fps {
                 g.step();
             }
             assert_eq!(g.cat.state, State::Sleep);
@@ -290,7 +543,16 @@ fn fast_horizontal_and_rising_throws_startle_a_sleeping_cat_once() {
             let mut starts = 0;
             for _ in 0..2 * fps {
                 let previous = g.cat.state;
-                if g.step() == State::Startled && previous != State::Startled {
+                let state = g.step();
+                assert_eq!(g.cat.drawing.preview_frame().is_some(), captures.is_some());
+                if captures.is_some() {
+                    let ball = g.desk.balls().next().unwrap();
+                    assert!(
+                        (ball.x - f64::from(anchor)) * facing.sign() > 0.,
+                        "{fps} {vy}"
+                    );
+                }
+                if state == State::Startled && previous != State::Startled {
                     starts += 1;
                 }
             }
@@ -942,6 +1204,31 @@ fn a_full_coat_waits_for_quiet_then_clears_once_with_or_without_a_puff() {
 }
 
 #[test]
+fn snow_fades_with_the_lift_before_the_coat_is_cleared() {
+    let mut g = dusting_game(60);
+    g.snow.set_density(DENSITIES[4].1);
+    for _ in 0..180 {
+        g.step();
+    }
+    let amount = g.cat.dusting.fraction();
+    assert!(amount > 0.);
+    let offset = g.press();
+    g.drag(offset, 130., 90.);
+    assert_eq!(g.step(), State::Carried);
+    // Collection ticks once more on the previous seated frame before pickup.
+    let carried_amount = g.cat.drawing.uniforms.dusting;
+    assert!(carried_amount >= amount);
+    for _ in 0..90 {
+        if g.step() == State::Dangle {
+            assert_eq!(g.cat.drawing.uniforms.dusting, 0.);
+            return;
+        }
+        assert_eq!(g.cat.drawing.uniforms.dusting, carried_amount);
+    }
+    panic!("lift never finished");
+}
+
+#[test]
 fn pickup_drops_even_a_pending_full_coat() {
     let mut g = dusting_game(30);
     g.snow.set_density(DENSITIES[4].1);
@@ -966,4 +1253,198 @@ fn pickup_drops_even_a_pending_full_coat() {
         ),
         State::Sit
     );
+}
+
+#[test]
+fn captured_hug_sheds_snow_monotonically_before_first_empty_mask_across_rates() {
+    let Some(bytes) = captures() else { return };
+    let layer = FrameSet::SIZE[0] * (FrameSet::SIZE[1] / 3) * 4;
+    for fps in [15, 30, 60] {
+        let mut g = Game::new(
+            fps,
+            CatTiming {
+                sit_to_loaf: [180_000; 2],
+                pounce_percent: 100,
+                ..Default::default()
+            },
+        );
+        g.cat
+            .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        g.snow.set_density(DENSITIES[4].1);
+        for _ in 0..8 * fps {
+            assert_eq!(g.step(), State::Sit);
+            if g.cat.dusting.fraction() == 1. {
+                break;
+            }
+        }
+        assert_eq!(g.cat.dusting.fraction(), 1., "{fps}");
+
+        g.throw(66., 10., -150., -30.);
+        let mut hug_start = None;
+        let mut prev_amount = g.cat.dusting.amount;
+        let mut prev_dusting = g.cat.drawing.uniforms.dusting;
+        let mut partial_steps = 0usize;
+        let mut before_roll_dusting = None;
+        let mut zero_at = None;
+        let mut first_empty_mask_at = None;
+        let mut saw_post_empty_mask = false;
+        let mut held = 0usize;
+        let mut settled = false;
+
+        for _ in 0..13 * fps {
+            let state = g.step();
+            if state == State::Hug {
+                let start = *hug_start.get_or_insert(g.cat.elapsed_ms);
+                let hug_ms = g.cat.elapsed_ms - start;
+                let amount = g.cat.dusting.amount;
+                let dusting = g.cat.drawing.uniforms.dusting;
+                assert_eq!(dusting, g.cat.dusting.fraction(), "{fps}");
+                assert!(
+                    amount <= prev_amount,
+                    "{fps} {hug_ms}: {amount} > {prev_amount}"
+                );
+                assert!(
+                    dusting <= prev_dusting,
+                    "{fps} {hug_ms}: {dusting} > {prev_dusting}"
+                );
+                if hug_ms == 0. {
+                    // Entering Hug must not wipe the coat all at once before the roll starts.
+                    assert!(dusting > 0.9, "{fps} first hug frame dusting={dusting}");
+                }
+                if hug_ms <= 950. {
+                    before_roll_dusting = Some(dusting);
+                }
+                if dusting > 0. && dusting < prev_dusting {
+                    partial_steps += 1;
+                }
+                if amount == 0 && zero_at.is_none() {
+                    zero_at = Some(hug_ms);
+                }
+                if g.desk.grasp_id().is_some() {
+                    held += 1;
+                }
+                let (_, pixels) = g.cat.drawing.preview_frame().unwrap();
+                let snow_px = pixels[layer..layer * 2]
+                    .chunks_exact(4)
+                    .filter(|p| p[3] >= 8)
+                    .count();
+                if snow_px == 0 && first_empty_mask_at.is_none() {
+                    first_empty_mask_at = Some(hug_ms);
+                    assert_eq!(
+                        dusting, 0.,
+                        "{fps} still dusted at first empty mask ({hug_ms}ms)"
+                    );
+                } else if first_empty_mask_at.is_some() && snow_px > 0 {
+                    saw_post_empty_mask = true;
+                    assert_eq!(dusting, 0., "{fps} snow reappeared at {hug_ms}ms");
+                }
+                if zero_at.is_some() {
+                    assert_eq!(
+                        amount, 0,
+                        "{fps} snow increased after clearing at {hug_ms}ms"
+                    );
+                    assert_eq!(
+                        dusting, 0.,
+                        "{fps} uniform non-zero after clearing at {hug_ms}ms"
+                    );
+                }
+                prev_amount = amount;
+                prev_dusting = dusting;
+            } else if hug_start.is_some() && state == State::Sit {
+                settled = true;
+                break;
+            } else {
+                // Other play states (Crouch/Pounce) neither shed nor add snow.
+                assert_eq!(g.cat.dusting.amount, prev_amount, "{fps} {state:?}");
+            }
+        }
+
+        assert!(settled && held > 0, "{fps} hug did not complete");
+        assert!(
+            before_roll_dusting.is_some_and(|d| d > 0.4),
+            "{fps} coat cleared too early before roll: {before_roll_dusting:?}"
+        );
+        assert!(
+            partial_steps >= 10,
+            "{fps} expected gradual shedding, got {partial_steps}"
+        );
+        let zero_ms = zero_at.expect("hug must shed full snow to zero");
+        let empty_ms = first_empty_mask_at.expect("cradle must reach empty snow mask");
+        assert!(
+            zero_ms < empty_ms,
+            "{fps} expected snow cleared ({zero_ms}ms) before first empty mask ({empty_ms}ms)"
+        );
+        assert!(
+            saw_post_empty_mask,
+            "{fps} expected later non-empty snow masks in cradle/follow"
+        );
+    }
+}
+
+#[test]
+fn two_d_hug_preserves_dusting_and_constant_timestamp_does_not_shed() {
+    for fps in [15, 30, 60] {
+        let mut g = Game::new(
+            fps,
+            CatTiming {
+                sit_to_loaf: [180_000; 2],
+                pounce_percent: 100,
+                ..Default::default()
+            },
+        );
+        g.snow.set_density(DENSITIES[4].1);
+        for _ in 0..3 * fps {
+            assert_eq!(g.step(), State::Sit);
+        }
+        let amount = g.cat.dusting.amount;
+        assert!(amount > 0 && g.cat.dusting.fraction() < 1., "{fps}");
+
+        g.throw(66., 10., -150., -30.);
+        let mut saw_hug = false;
+        for _ in 0..6 * fps {
+            let state = g.step();
+            if state == State::Hug {
+                saw_hug = true;
+                assert_eq!(g.cat.dusting.amount, amount, "{fps} 2D hug changed dusting");
+            } else if saw_hug && state == State::Sit {
+                break;
+            }
+        }
+        assert!(saw_hug, "{fps} 2D cat never entered Hug");
+    }
+
+    let Some(bytes) = captures() else { return };
+    let mut g = dusting_game(30);
+    g.cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    g.snow.set_density(DENSITIES[4].1);
+    let start = g.cat.elapsed_ms as u64;
+    assert!(matches!(
+        g.cat.collect_snow(start + 7_500, &g.snow, CLEAR),
+        Some(Event::SnowAccumulated)
+    ));
+    assert_eq!(g.cat.dusting.fraction(), 1.);
+
+    g.cat.state = State::Hug;
+    g.cat.stage = Stage::Clip;
+    assert!(g.cat.collect_snow(start + 7_500, &g.snow, CLEAR).is_none());
+    assert_eq!(g.cat.dusting.fraction(), 1.);
+
+    assert!(g.cat.collect_snow(start + 8_000, &g.snow, CLEAR).is_none());
+    let quarter_shed = g.cat.dusting.amount;
+    assert_eq!(g.cat.dusting.fraction(), 0.75);
+    for _ in 0..4 {
+        assert!(g.cat.collect_snow(start + 8_000, &g.snow, CLEAR).is_none());
+        assert_eq!(g.cat.dusting.amount, quarter_shed);
+    }
+
+    // Other play movements neither shed nor add snow.
+    g.cat.state = State::Pounce;
+    assert!(g.cat.collect_snow(start + 8_500, &g.snow, CLEAR).is_none());
+    assert_eq!(g.cat.dusting.amount, quarter_shed);
+
+    g.cat.state = State::Hug;
+    for (ms, expected) in [(9_000, 0.5), (9_500, 0.25), (10_000, 0.), (11_000, 0.)] {
+        assert!(g.cat.collect_snow(start + ms, &g.snow, CLEAR).is_none());
+        assert_eq!(g.cat.dusting.fraction(), expected);
+    }
 }

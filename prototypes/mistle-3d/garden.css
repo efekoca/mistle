@@ -1,0 +1,252 @@
+footer.garden-open {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 4px 14px;
+}
+.garden-open #interaction {
+  display: contents;
+}
+.garden-open #skins {
+  grid-area: 1/1/3;
+}
+.garden-open #touches {
+  grid-area: 1/3/3;
+}
+.garden-open #hint {
+  grid-area: 2/2;
+  font-size: 13px;
+  color: var(--ice);
+}
+#auto {
+  grid-area: 1/2;
+  justify-self: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 8px;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 590;
+}
+#auto .track {
+  width: 34px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 12px;
+  display: block;
+  background: #5a708c;
+}
+.track::after {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--snow);
+}
+#auto[aria-pressed='true'] .track {
+  background: var(--mint);
+}
+#auto[aria-pressed='true'] .track::after {
+  transform: translateX(14px);
+  background: var(--ink);
+}
+#auto:disabled {
+  cursor: default;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .track::after {
+    transition: transform 0.18s ease;
+  }
+}
+#roam svg {
+  color: #abd4ff;
+  stroke-width: 1.55;
+}
+#roam.walking .toe,
+#roam:not(.walking) .wait {
+  display: none;
+}
+#stretch svg {
+  color: #dac2ff;
+}
+#touches button,
+#touches #sleep {
+  padding-inline: 14px;
+  min-width: 88px;
+}
+#touches #sleep {
+  min-width: 108px;
+}
+#touches #roam {
+  min-width: 102px;
+}
+#touches button:disabled {
+  opacity: 0.45;
+}
+@media (max-width: 1180px) {
+  .garden-open {
+    padding-inline: 22px;
+  }
+  .garden-open #hint {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .garden-open #skins,
+  .garden-open #touches {
+    grid-row: 1;
+  }
+  .garden-open #coat {
+    display: none;
+  }
+  #auto {
+    height: 42px;
+  }
+  #touches button,
+  #touches #roam,
+  #touches #sleep {
+    min-width: 0;
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 960px) {
+  footer.garden-open {
+    gap: 8px;
+    padding-inline: 16px;
+  }
+  .garden-open #skins {
+    gap: 2px;
+  }
+  .garden-open #skins button {
+    min-width: 36px;
+    width: 36px;
+    height: 36px;
+  }
+  .garden-open #skins svg {
+    width: 31px;
+    height: 31px;
+  }
+  #touches {
+    gap: 5px;
+  }
+  #touches button,
+  #touches #roam,
+  #touches #sleep {
+    padding-inline: 9px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  #auto {
+    font-size: 13px;
+    gap: 6px;
+  }
+}
+@media (max-width: 806px) {
+  #touches button,
+  #touches #roam,
+  #touches #sleep {
+    flex-direction: column;
+    border-radius: 12px;
+    width: 62px;
+    padding: 0;
+    font-size: 12px;
+    gap: 3px;
+    height: 52px;
+  }
+  #touches svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+@media (max-width: 690px) {
+  footer.garden-open {
+    padding: 10px 12px max(12px, env(safe-area-inset-bottom));
+    grid-template-columns: 1fr auto;
+    row-gap: 9px;
+  }
+  #auto {
+    grid-area: 1/2;
+    justify-self: end;
+    padding: 0 2px;
+  }
+  .garden-open #skins {
+    justify-content: flex-start;
+    gap: 5px;
+  }
+  .garden-open #touches {
+    grid-area: 2/1/3/3;
+    justify-content: stretch;
+  }
+  #touches button,
+  #touches #roam,
+  #touches #sleep {
+    flex: 1;
+    width: auto;
+  }
+}
+@media (max-width: 690px) and (min-height: 565px) and (max-aspect-ratio: 4/5) {
+  .garden-open #hint {
+    clip-path: none;
+    width: auto;
+    height: auto;
+    inset: 114px 12px auto;
+    grid-area: auto;
+    color: var(--snow);
+  }
+}
+@media (max-width: 354px) {
+  .garden-open #skins {
+    gap: 2px;
+  }
+  #auto {
+    font-size: 12px;
+  }
+  #touches button,
+  #touches #roam,
+  #touches #sleep {
+    font-size: 11px;
+  }
+}
+@media (max-height: 510px) and (min-width: 510px) {
+  footer.garden-open {
+    padding: 6px 9px;
+    grid-template-columns: auto 1fr auto;
+    gap: 6px;
+  }
+  .garden-open #skins {
+    grid-area: 1/1;
+  }
+  #auto {
+    justify-self: center;
+  }
+  .garden-open #touches {
+    grid-area: 1/3;
+    gap: 4px;
+  }
+  #touches button,
+  #touches #roam,
+  #touches #sleep {
+    width: 60px;
+    flex: none;
+    height: 45px;
+    font-size: 11px;
+  }
+  .garden-open #skins button {
+    min-width: 33px;
+    width: 33px;
+    height: 33px;
+  }
+}
+@media (max-height: 510px) and (min-width: 510px) and (max-width: 644px) {
+  #auto .title {
+    display: none;
+  }
+  #touches button,
+  #touches #roam,
+  #touches #sleep {
+    width: 54px;
+  }
+}

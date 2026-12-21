@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IgnorableNamespaces lets older Windows parsers skip extension namespaces safely. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap desktop rescap">
+
+  <!-- Identity placeholders are filled from Partner Center (name/publisher) and the build (4-part version, x64/arm64). -->
+  <Identity
+    Name="{{IDENTITY_NAME}}"
+    Publisher="{{PUBLISHER}}"
+    Version="{{VERSION}}"
+    ProcessorArchitecture="{{ARCH}}" />
+
+  <Properties>
+    <DisplayName>Mistle</DisplayName>
+    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
+    <!-- Base path resolved by resources.pri to StoreLogo.scale-*.png. -->
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <!-- 10.0.19041.0 is the Windows 10 22H2 SDK baseline (covers 22H2 and Windows 11); 10.0.26100.0 is Windows 11 24H2. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <!-- Explicit language tag because MakeAppx does not expand Visual Studio's x-generate token. -->
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <!-- Windows.FullTrustApplication launches the native Win32 agent binary renamed to Mistle.exe at packaging time. -->
+    <Application Id="Mistle" Executable="Mistle.exe" EntryPoint="Windows.FullTrustApplication">
+      <!-- Transparent background avoids a solid plate behind the rounded app icon; logos resolve via resources.pri. -->
+      <uap:VisualElements
+        DisplayName="Mistle"
+        Description="Gentle seasonal snow falling across your desktop."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <!-- Small Start tile so users who shrink the tile on Windows 10/11 get a dedicated icon. -->
+        <uap:DefaultTile Square71x71Logo="Assets\Square71x71Logo.png" />
+      </uap:VisualElements>
+
+      <Extensions>
+        <!-- Packaged sign-in launch: disabled by default so the user opts in; TaskId matches login::STARTUP_TASK_ID. -->
+        <desktop:Extension Category="windows.startupTask" Executable="Mistle.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="MistleStartup" Enabled="false" DisplayName="Mistle" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- Required for Win32 desktop binaries packaged as MSIX; declare and justify in Partner Center on submission. -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

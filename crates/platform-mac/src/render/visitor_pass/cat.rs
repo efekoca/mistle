@@ -3,6 +3,8 @@ use effects_core::cat::{Beat, CatTiming, Facing, Frame as CatFrame, IdleSample, 
 use effects_core::{CatCoat, plow::Plow};
 use effects_render::cat::Cat;
 
+mod desktop;
+mod three;
 mod video;
 
 const IDLE: Option<IdleSample> = Some(IdleSample {
@@ -45,7 +47,7 @@ fn sit(stage: &Stage, coat: CatCoat) {
 }
 
 #[test]
-fn coats_are_premultiplied_at_native_size_and_always_behind_windows() {
+fn coats_are_premultiplied_at_native_size_and_follow_the_object_layer() {
     for scale in [1, 2, 3] {
         let mut stage = Stage::new([192, 144], scale, 30, None);
         let mut previous = Vec::new();
@@ -68,17 +70,107 @@ fn coats_are_premultiplied_at_native_size_and_always_behind_windows() {
             assert!(image == stage.target.front_pixels().1);
             previous = image;
         }
-        stage.draw_with_windows(
-            &[],
-            &[Window {
-                id: 1,
-                frame: Rect::new(0., 0., 192., 144.),
-                seen: 0.,
-            }],
-        );
-        assert!(stage.target.front_pixels().1.iter().all(|&c| c == 0));
+        let mut desk = Desk::new(192., 144., &[]);
+        let mut windows = [Window {
+            id: 1,
+            frame: Rect::new(0., 0., 192., 144.),
+            seen: 0.,
+        }];
+        stage.snow.set_pointer(0.1, [88., 112.]);
+        // Include the full drag fade as well as the covering app window.
+        stage.draw_with_windows(&[], &windows);
+        windows[0].frame.x -= 1.;
+        for _ in 0..3 {
+            stage.draw_with_windows(&[], &windows);
+        }
+        for layer in [ObjectLayer::Moving, ObjectLayer::Front, ObjectLayer::Behind] {
+            stage.snow.set_desktop(&mut desk, layer);
+            stage.draw_with_windows(&[], &windows);
+            let pixels = stage.target.front_pixels().1;
+            let target = stage
+                .scene
+                .cat_hit_target(&stage.snow, &windows, &stage.visit, &Plow::default())
+                .unwrap();
+            let head = target.parts()[0].center;
+            assert!(faded_at(stage.snow.params(), head));
+            desk.set_cat(Some(target));
+            let hover = desktop_hover(&desk, head, &windows, None, layer, stage.snow.params());
+            if layer == ObjectLayer::Front {
+                assert!(pixels == previous);
+                let hit = hover.unwrap();
+                assert!(hit.front && hit.kind == crate::hit::HitKind::Cat);
+                assert!(desk.grab(head, 0.1));
+                desk.release(0.2);
+            } else {
+                assert!(pixels.iter().all(|&c| c == 0));
+                assert!(hover.is_none() && !desk.grab(head, 0.3));
+            }
+        }
         stage.scene.remove_cat();
         assert!(stage.scene.cat_space().is_none());
+    }
+}
+
+#[test]
+fn a_grasped_ball_follows_the_cat_through_layer_changes() {
+    check_grasp_layer(None);
+    if let Some(dir) = std::env::var_os("MISTLE_CAT_CAPTURES") {
+        let bytes = std::fs::read(std::path::Path::new(&dir).join("ginger.mcat")).unwrap();
+        check_grasp_layer(Some(effects_render::cat::FrameSet::parse(bytes).unwrap()));
+    }
+}
+
+fn check_grasp_layer(frames: Option<effects_render::cat::FrameSet>) {
+    let mut stage = Stage::new([576, 324], 2, 30, None);
+    let mut desk = Desk::new(576., 324., &[]);
+    let captured = frames.is_some();
+    let timing = CatTiming {
+        pounce_percent: 100,
+        ..CatTiming::default()
+    };
+    stage.scene.update_cat(
+        CatCoat::Ginger,
+        || Cat::new(17, &stage.snow, timing),
+        |cat| cat.set_frames(frames),
+    );
+    stage.step_cat(&mut desk, 0.);
+    let x = stage
+        .scene
+        .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms.anchor[0]))
+        + 66.;
+    assert!(desk.add(x) && desk.grab([x, 316.], 0.));
+    desk.drag([x + 10.5, 308.1], 0.1);
+    desk.drag([x, 306.], 0.17);
+    desk.release(0.17);
+    for i in 0..60 {
+        stage.step_cat(&mut desk, 0.17 + f64::from(i) / 30.);
+        if desk.grasp_id().is_some() {
+            break;
+        }
+    }
+    assert_eq!(desk.grasp_index(), Some(0));
+    stage.scene.with_cat(|cat| {
+        let drawing = &cat.unwrap().drawing;
+        assert_eq!(drawing.preview_frame().is_some(), captured);
+        assert!(drawing.ball_layer().is_some());
+    });
+    stage.draw(&[]);
+    let clear = stage.target.front_pixels().1;
+    let windows = [Window {
+        id: 1,
+        frame: Rect::new(0., 0., 576., 324.),
+        seen: 0.,
+    }];
+    for layer in [ObjectLayer::Behind, ObjectLayer::Front, ObjectLayer::Moving] {
+        stage.snow.set_desktop(&mut desk, layer);
+        assert_eq!(stage.snow.params().foreground_balls & 1, 0);
+        stage.draw_with_windows(&[], &windows);
+        let pixels = stage.target.front_pixels().1;
+        if layer == ObjectLayer::Front {
+            assert!(pixels == clear);
+        } else {
+            assert!(pixels.iter().all(|&c| c == 0));
+        }
     }
 }
 
@@ -169,14 +261,15 @@ fn dock_turn_keeps_clearance_and_loss_starts_landing_on_the_next_frame() {
 }
 
 #[test]
-fn hesper_and_plow_cross_in_front_of_the_cat() {
+fn hesper_and_plow_cross_behind_the_visible_clickable_cat() {
     for scale in [1, 2, 3] {
         for visiting in [false, true] {
             let size = [256., 144.];
             let mut stage = Stage::new([256, 144], scale, 30, None);
             sit(&stage, CatCoat::Ginger);
+            stage.snow.set_pointer(0.1, [88., 112.]);
             stage.draw(&[]);
-            let back = stage.target.front_pixels().1;
+            let front = stage.target.front_pixels().1;
             let mut plow = Plow::default();
             if visiting {
                 stage.visit.start(size, None, &[]);
@@ -193,26 +286,20 @@ fn hesper_and_plow_cross_in_front_of_the_cat() {
                 let frame = plow.step(1.55, size, None, false, false).unwrap();
                 stage.scene.set_plow(Some(frame.pose));
             }
-            stage.scene.update_cat(
-                CatCoat::Ginger,
-                || unreachable!(),
-                |cat| {
-                    let f = cat.step(&stage.snow, IDLE, &stage.visit, &plow);
-                    assert_eq!(
-                        f.state,
-                        if visiting {
-                            State::SitFront
-                        } else {
-                            State::Sit
-                        }
-                    );
-                },
-            );
+            // Keep the exact same pose for the single and combined images.
             stage.draw(&[]);
             let both = stage.target.front_pixels().1;
+            let target = stage
+                .scene
+                .cat_hit_target(&stage.snow, &[], &stage.visit, &plow)
+                .unwrap();
+            let bounds = stage.visit.bounds().or_else(|| plow.bounds()).unwrap();
+            assert!(target.parts().iter().any(|part| {
+                bounds.contains(part.center) && target.hit_rect(part.center).is_some()
+            }));
             stage.scene.remove_cat();
             stage.draw(&[]);
-            let front = stage.target.front_pixels().1;
+            let back = stage.target.front_pixels().1;
             let mut overlap = 0;
             for ((a, b), p) in front
                 .chunks_exact(4)

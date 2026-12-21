@@ -13,7 +13,6 @@ struct HomeApp: App {
     var body: some Scene {
         Window("Mistle", id: "home") {
             Root(agent: agent, delegate: delegate)
-                .ignoresSafeArea(.container, edges: .top)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)

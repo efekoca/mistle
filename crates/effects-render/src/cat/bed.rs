@@ -7,17 +7,29 @@ use effects_core::objects::SNOW_BINS;
 pub struct BedFrame {
     time: f32,
     screen: [f32; 2],
-    dock: [f32; 3],
+    upper: [f32; 3],
+    window: Option<(u32, usize)>,
 }
 
 impl From<&Params> for BedFrame {
     fn from(p: &Params) -> Self {
-        let d = p.surface[DOCK];
+        Self::new(p, None)
+    }
+}
+
+impl BedFrame {
+    fn new(p: &Params, window: Option<(u32, usize)>) -> Self {
+        let d = p.surface[window.map_or(DOCK, |(_, slot)| slot)];
         Self {
             time: p.time,
             screen: p.screen,
-            dock: [d.x0, d.y, d.width],
+            upper: [d.x0, d.y, d.width],
+            window,
         }
+    }
+
+    pub fn upper_slot(self) -> usize {
+        self.window.map_or(DOCK, |(_, slot)| slot)
     }
 }
 
@@ -36,6 +48,16 @@ impl Default for Bed {
 }
 
 impl Cat {
+    /// The second row follows the supporting window instead of the Dock.
+    pub fn bed_frame(&self, p: &Params) -> BedFrame {
+        let slot = self.drawing.uniforms.slot as usize;
+        let window = self
+            .perch
+            .filter(|_| (1..DOCK).contains(&slot))
+            .map(|w| (w.id, slot));
+        BedFrame::new(p, window)
+    }
+
     pub fn set_bed(&mut self, rows: &[[u32; COLS]; 2], frame: BedFrame) {
         self.bed.rows.copy_from_slice(rows);
         self.bed.frame = Some(frame);
@@ -47,29 +69,52 @@ impl Cat {
 }
 
 impl Bed {
-    pub(super) fn fresh(&self, p: &Params, slot: usize) -> bool {
-        self.frame.is_some_and(|frame| {
-            let age = p.time - frame.time;
-            (0. ..=2.5 * p.dt).contains(&age)
-                && frame.screen == p.screen
-                && p.clear_mask & (1 << slot) == 0
-                && (slot != DOCK || frame.dock == BedFrame::from(p).dock)
-        })
+    pub(super) fn slots(&self) -> [usize; 2] {
+        [0, self.frame.map_or(DOCK, BedFrame::upper_slot)]
+    }
+
+    pub(super) fn fresh(&self, snow: &Snow, slot: usize) -> bool {
+        let p = snow.params();
+        let Some(frame) = self.frame else {
+            return false;
+        };
+        if slot >= SLOTS
+            || !(0. ..=2.5 * p.dt).contains(&(p.time - frame.time))
+            || frame.screen != p.screen
+            || p.clear_mask & (1 << slot) != 0
+        {
+            return false;
+        }
+        if slot == 0 {
+            return true;
+        }
+        let s = p.surface[slot];
+        slot == frame.upper_slot()
+            && frame.upper == [s.x0, s.y, s.width]
+            && frame.window.is_none_or(|(id, _)| {
+                p.clean_mask & (1 << slot) == 0
+                    && snow.piles().any(|owner| owner == (id, slot, true))
+            })
     }
 
     fn row(&self, slot: usize, surface: Surface, p: &Params) -> Row<'_> {
         Row {
-            heights: &self.rows[usize::from(slot == DOCK)],
+            heights: &self.rows[usize::from(slot != 0)],
             surface,
             corner: (slot == DOCK).then_some(p.dock_corner),
         }
     }
 
-    fn lift(&self, u: &Uniforms, snow: &Snow, slot: u32) -> f32 {
+    pub(super) fn lift(&self, u: &Uniforms, snow: &Snow, slot: u32) -> f32 {
         if slot >= SLOTS as u32 {
             return 0.;
         }
         let p = snow.params();
+        if slot == DOCK as u32 && self.frame.is_some_and(|frame| frame.window.is_some())
+            || (1..DOCK as u32).contains(&slot) && !self.fresh(snow, slot as usize)
+        {
+            return 0.;
+        }
         // During Dock loss the GPU keeps its row but clears the surface uniform.
         let surface = if slot == DOCK as u32 {
             let [x0, width] = if snow.dock().is_some() {
@@ -82,7 +127,7 @@ impl Bed {
                 ..Surface::with_width(width)
             }
         } else {
-            p.surface[0]
+            p.surface[slot as usize]
         };
         let row = self.row(slot as usize, surface, p);
         let mut height = 0.;
@@ -108,12 +153,13 @@ impl Bed {
         self.row(slot, p.surface[slot], p).snow_top(x)
     }
 
-    pub(super) fn crests(&self, p: &Params, x0: f64, width: f64) -> [f64; SNOW_BINS] {
+    pub(super) fn crests(&self, snow: &Snow, x0: f64, width: f64) -> [f64; SNOW_BINS] {
+        let p = snow.params();
         let mut tops = [f64::INFINITY; SNOW_BINS];
         let step = width / SNOW_BINS as f64;
-        for slot in [0, DOCK] {
+        for slot in self.slots() {
             let surface = p.surface[slot];
-            if surface.width <= 0. || !self.fresh(p, slot) {
+            if surface.width <= 0. || !self.fresh(snow, slot) {
                 continue;
             }
             let row = self.row(slot, surface, p);

@@ -25,32 +25,49 @@ impl View<'_> {
 
 pub struct CatBody<'a> {
     pub spine: [[f64; 2]; 2],
+    /// Captures have a head socket and can rebound a fast incoming ball.
+    /// Vector art only has spine sockets and keeps its original hit response.
+    pub rebound_speed: Option<f64>,
     pub view: View<'a>,
     pub hit: Option<Event>,
 }
 
 impl CatBody<'_> {
     // Each spine socket sits inside a roughly 22 pt wide chest or haunch.
-    fn reach(b: Ball) -> [f64; 2] {
+    fn reach(&self, b: Ball, head: bool) -> [f64; 2] {
         let [x, y] = b.axes();
-        [x + 11., y + 11.]
+        if head && self.rebound_speed.is_some() {
+            [x + 14., y + 12.]
+        } else {
+            [x + 11., y + 11.]
+        }
     }
 
     pub fn touching(&self, desk: &Desk, id: u64) -> bool {
         desk.objects.iter().any(|o| {
             let b = o.bottom();
-            let [rx, ry] = Self::reach(b);
             o.id == id
                 && o.balls.len() == 1
-                && self.spine.iter().any(|[x, y]| {
+                && self.spine.iter().enumerate().any(|(i, [x, y])| {
+                    let [rx, ry] = self.reach(b, i == 0);
                     ((b.x - x) / rx).powi(2) + ((b.center_y() - y) / ry).powi(2) <= 1.
                 })
         })
     }
 
-    pub(super) fn sweep(&mut self, id: u64, b: Ball, flight: Flight, dt: f64, width: f64) -> bool {
+    // Return true if the cat intercepted this segment before the next landing.
+    pub(super) fn sweep(
+        &mut self,
+        object: &mut Object,
+        b: Ball,
+        flight: Flight,
+        dt: f64,
+        width: f64,
+    ) -> bool {
+        let id = object.id;
+        let next = object.flight.as_mut().unwrap();
+        next.touching_cat = false;
         let [vx, vy] = flight.vel;
-        let [rx, ry] = Self::reach(b);
         let position = |t: f64| {
             [
                 (b.x + t * vx).clamp(b.r, (width - b.r).max(b.r)),
@@ -62,18 +79,20 @@ impl CatBody<'_> {
         let mut a = position(0.);
         for i in 1..=steps {
             let end = position(dt * i as f64 / steps as f64);
-            let dx = (end[0] - a[0]) / rx;
-            let dy = (end[1] - a[1]) / ry;
-            let travel = dx * dx + dy * dy;
             let first = self
                 .spine
                 .iter()
-                .filter_map(|[cx, cy]| {
+                .enumerate()
+                .filter_map(|(k, &[cx, cy])| {
+                    let [rx, ry] = self.reach(b, k == 0);
+                    let dx = (end[0] - a[0]) / rx;
+                    let dy = (end[1] - a[1]) / ry;
+                    let travel = dx * dx + dy * dy;
                     let x = (a[0] - cx) / rx;
                     let y = (a[1] - cy) / ry;
                     let gap = x * x + y * y - 1.;
                     if gap <= 0. {
-                        return Some(0.);
+                        return Some((0., k));
                     }
                     let approach = -(x * dx + y * dy);
                     let d = approach * approach - travel * gap;
@@ -81,21 +100,43 @@ impl CatBody<'_> {
                         return None;
                     }
                     let t = (approach - d.sqrt()) / travel;
-                    (t <= 1.).then_some(t)
+                    (t <= 1.).then_some((t, k))
                 })
-                .min_by(f64::total_cmp);
-            if let Some(t) = first {
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((t, k)) = first {
+                next.touching_cat = true;
                 let at = dt * ((i - 1) as f64 + t) / steps as f64;
                 let p = position(at);
                 let horizontal = if p[0] == b.x + at * vx { vx } else { 0. };
                 let speed = horizontal.hypot(vy + at * GRAVITY);
-                if !(at == 0. && flight.touching_cat)
-                    && self.view.visible(p)
-                    && !matches!(self.hit, Some(Event::BallContact{speed: previous,..}) if previous >= speed)
+                if (at == 0. && flight.touching_cat) || !self.view.visible(p) {
+                    return false;
+                }
+                if !matches!(self.hit, Some(Event::BallContact{speed: previous,..}) if previous >= speed)
                 {
                     self.hit = Some(Event::BallContact { id, speed });
                 }
-                return true;
+                if self
+                    .rebound_speed
+                    .is_some_and(|threshold| speed >= threshold)
+                {
+                    // Use the normal at first contact, before even a low-rate
+                    // frame can carry the ball past the face. Soft snow loses
+                    // most of its energy and falls on the incoming side.
+                    let [rx, ry] = self.reach(b, k == 0);
+                    let nx = (p[0] - self.spine[k][0]) / rx.powi(2);
+                    let ny = (p[1] - self.spine[k][1]) / ry.powi(2);
+                    let closing = -(horizontal * nx + (vy + at * GRAVITY) * ny);
+                    if closing > 0. {
+                        let length = nx.hypot(ny);
+                        let rebound = (0.2 * closing / length).min(165.);
+                        object.balls[0].x = p[0];
+                        object.balls[0].y = b.y + (p[1] - b.center_y());
+                        next.vel = [nx / length * rebound, ny / length * rebound - 32.];
+                        return true;
+                    }
+                }
+                return false;
             }
             a = end;
         }
@@ -160,14 +201,18 @@ impl Desk {
     }
 
     pub fn bat(&mut self, id: u64, paw: [f64; 2], direction: f64, view: View<'_>) {
+        let [x, y] = if self.reduced_motion {
+            [125., -80.]
+        } else {
+            [300., -165.]
+        };
+        self.bat_with_velocity(id, paw, [direction * x, y], view);
+    }
+
+    pub fn bat_with_velocity(&mut self, id: u64, paw: [f64; 2], vel: [f64; 2], view: View<'_>) {
         if let Some(i) = self.touched(id, paw, view) {
-            let [x, y] = if self.reduced_motion {
-                [125., -80.]
-            } else {
-                [300., -165.]
-            };
             self.objects[i].flight = Some(Flight {
-                vel: [direction * x, y],
+                vel,
                 touching_cat: true,
                 ..Flight::default()
             });

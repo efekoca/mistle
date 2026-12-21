@@ -1229,6 +1229,43 @@ pub(in crate::cat::art) fn render_rigid_at(
     render_rigid_inner(pose, side, pt_per_px, false)
 }
 
+// The legacy resting drawings put the tail across the muzzle. Keep the original
+// body reference and give the new rear silhouette an independent tapered outline.
+fn resting_tail_outline(img: &mut [[f32; 4]], sign: f32, asleep: bool) {
+    let points = if asleep {
+        [
+            [-19., -5., 3.8],
+            [-31., -4., 3.6],
+            [-39., -5., 3.2],
+            [-42.5, -5.5, 2.6],
+        ]
+    } else {
+        [
+            [-19., -6., 3.8],
+            [-30., -4., 3.6],
+            [-38., -5.5, 3.2],
+            [-42., -9., 2.6],
+        ]
+    };
+    for (i, pixel) in img.iter_mut().enumerate() {
+        let x = sign * ((i % 512) as f32 - 255.5) * 0.25;
+        let y = ((i / 512) as f32 - 255.5) * 0.25;
+        if x > -15. || y < -14. || y > 0. {
+            continue;
+        }
+        for link in points.windows(2) {
+            let [ax, ay, a] = link[0];
+            let [bx, by, b] = link[1];
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+            if (x - ax - t * dx).hypot(y - ay - t * dy) <= a + t * (b - a) {
+                pixel[3] = 1.;
+                break;
+            }
+        }
+    }
+}
+
 #[test]
 fn rest_poses_match_rigid_quad_reference() {
     let t = CatTiming::default();
@@ -1298,17 +1335,21 @@ fn rest_poses_match_rigid_quad_reference() {
                 full
             };
             let rigid_for = |pose: &Pose| {
-                if sleep_left {
-                    render_rigid_inner(pose, 512, 0.25, true)
-                } else {
-                    let mut img = render_rigid_at(pose, 512, 0.25);
-                    if state == SitFront && facing == Facing::Left {
-                        for row in img.chunks_exact_mut(512) {
-                            row.reverse();
-                        }
-                    }
-                    img
+                let mut reference = *pose;
+                let resting = matches!(state, Loaf | Sleep);
+                if resting {
+                    assert!(reference.set_opacity("tail-1", 0.));
                 }
+                let mut img = render_rigid_inner(&reference, 512, 0.25, sleep_left);
+                if state == SitFront && facing == Facing::Left {
+                    for row in img.chunks_exact_mut(512) {
+                        row.reverse();
+                    }
+                }
+                if resting {
+                    resting_tail_outline(&mut img, facing.sign() as f32, state == Sleep);
+                }
+                img
             };
             let sign = facing.sign() as f32;
             let (full_iou, full_bin, full_rgb, full_inner, _, full_max) = measure(
@@ -1327,9 +1368,16 @@ fn rest_poses_match_rigid_quad_reference() {
                 &render_mesh_at(&body_only, 512, 0.25),
                 sign,
             );
-            println!(
-                "rest overlap {state:?} {facing:?}: full(alpha_iou={full_iou:.5} bin_iou={full_bin:.5} mean_rgb={full_rgb:.3}/255 inner_rgb={full_inner:.3}/255 max_ch={full_max:.1}) body(alpha_iou={body_iou:.5} bin_iou={body_bin:.5} mean_rgb={body_rgb:.3}/255 inner_rgb={body_inner:.3}/255 back_rgb={back_inner:.3}/255)"
-            );
+            if matches!(state, Loaf | Sleep) {
+                // The rear tail reference specifies coverage only.
+                println!(
+                    "rest overlap {state:?} {facing:?}: full_iou={full_iou:.5} body_iou={body_iou:.5}"
+                );
+            } else {
+                println!(
+                    "rest overlap {state:?} {facing:?}: full(alpha_iou={full_iou:.5} bin_iou={full_bin:.5} mean_rgb={full_rgb:.3}/255 inner_rgb={full_inner:.3}/255 max_ch={full_max:.1}) body(alpha_iou={body_iou:.5} bin_iou={body_bin:.5} mean_rgb={body_rgb:.3}/255 inner_rgb={body_inner:.3}/255 back_rgb={back_inner:.3}/255)"
+                );
+            }
             if matches!(state, Stand | Walk) {
                 assert!(
                     body_iou >= 0.998 && body_rgb <= 0.5 && body_inner <= 0.5,

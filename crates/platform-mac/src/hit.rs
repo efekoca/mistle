@@ -8,8 +8,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use dispatch2::{DispatchQueue, DispatchRetained};
 use effects_core::ipc::Snowballs;
+pub(crate) use effects_core::objects::HitKind;
 use effects_core::objects::{Desk, Desks, Objects, SnowballScope};
-pub(crate) use effects_core::objects::{HitArea as Area, HitKind};
 use effects_core::tree::Tree;
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
@@ -21,6 +21,15 @@ use objc2_foundation::{NSString, ns_string};
 use objc2_quartz_core::CACurrentMediaTime;
 
 use crate::overlay;
+
+/// Cat hits have no layer in the shared desk. Keep the presented layer with
+/// the area so changing it also refreshes a stationary pointer's panel.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Area {
+    pub rect: Rect,
+    pub kind: HitKind,
+    pub front: bool,
+}
 
 #[derive(Default)]
 struct Desktop {
@@ -302,6 +311,7 @@ struct Target {
     key: Arc<str>,
     screen: Rect,
     kind: HitKind,
+    front: bool,
 }
 
 struct Hit {
@@ -342,14 +352,16 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
             return;
         }
         match area {
-            Some(Area { rect: area, kind }) => {
+            Some(Area {
+                rect: area,
+                kind,
+                front,
+            }) => {
                 // A queued hover may arrive after the user changed the layer.
-                if let HitKind::Object { front } = kind
-                    && front != (DESKTOP.lock().unwrap().layer == ObjectLayer::Front)
-                {
+                if front != (DESKTOP.lock().unwrap().layer == ObjectLayer::Front) {
                     return;
                 }
-                let level = if kind == (HitKind::Object { front: true }) {
+                let level = if front {
                     CGWindowLevelForKey(CGWindowLevelKey::NormalWindowLevelKey) + 1
                 } else {
                     CGWindowLevelForKey(CGWindowLevelKey::DesktopIconWindowLevelKey) + 2
@@ -368,7 +380,12 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
                     hit.panel.setIgnoresMouseEvents(false);
                     hit.panel.orderFrontRegardless();
                 }
-                hit.target = Some(Target { key, screen, kind });
+                hit.target = Some(Target {
+                    key,
+                    screen,
+                    kind,
+                    front,
+                });
             }
             None if hit.target.as_ref().is_some_and(|t| t.key == key) => hide(hit),
             None => {}
@@ -454,9 +471,9 @@ fn pointer(phase: Phase) {
             [s.width, s.height],
             |d, _, layer, _| match phase {
                 Phase::Down => {
-                    hit.pressed = d
-                        .hit_area(local, &[], None, layer, false)
-                        .is_some_and(|area| area.kind == target.kind)
+                    hit.pressed = target.front == (layer == ObjectLayer::Front)
+                        && d.hit_area(local, &[], None, layer, false)
+                            .is_some_and(|area| area.kind == target.kind)
                         && d.grab(local, now);
                     check_undo = hit.pressed && d.holding_ball();
                 }

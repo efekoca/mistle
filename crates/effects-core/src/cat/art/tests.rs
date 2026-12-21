@@ -814,13 +814,26 @@ fn ball_rolls_into_the_chest_and_is_released_on_the_marker() {
         }
         let [x0, y0] = previous.unwrap();
         let [vx, vy] = hug_release_velocity(facing);
+        // The free flight must continue the last tangent of the actual
+        // grasp. A velocity jump makes the ball appear to launch itself.
+        f.local_ms = (RELEASE - 1) as f64;
+        let [x, y] = sample(&f, 0.)
+            .unwrap()
+            .sockets("chest-grasp")
+            .next()
+            .unwrap();
+        let dv = (f64::from(x0 - x) * 1000. - vx).hypot(f64::from(y0 - y) * 1000. - vy);
+        assert!(
+            dv < 0.01,
+            "{facing:?} release velocity changed by {dv} pt/s"
+        );
         assert!(f64::from(sign) * vx > 0. && vy <= 0.);
         assert!(vx.hypot(vy) < 240.);
         let nominal_r = f64::from(number(
             &data["states"]["hug"]["ballSocket"]["nominalRadiusPt"],
         ));
         let drop = (-nominal_r - f64::from(y0)).max(0.);
-        let g = 1800.0_f64;
+        let g = crate::objects::GRAVITY;
         let t_land = (-vy + (vy * vy + 2.0 * g * drop).sqrt()) / g;
         let x_land = (f64::from(x0) + vx * t_land) as f32;
         let sit = sample(&frame(State::Sit, facing, false), 0.).unwrap();
@@ -1097,4 +1110,62 @@ fn left_profile_uses_its_own_tiles_and_joint_positions() {
             .zip(right.contacts())
             .any(|(l, r)| (l[0] + r[0]).abs() > 0.01)
     );
+}
+
+#[test]
+fn keyed_ear_motion_reaches_the_rendered_tips_and_settles() {
+    use crate::rig::puppet::MeshBuffer;
+    for facing in [Facing::Right, Facing::Left] {
+        for reduced in [false, true] {
+            for state in [
+                State::Sit,
+                State::SitFront,
+                State::Loaf,
+                State::Crouch,
+                State::Sleep,
+            ] {
+                let mut f = frame(state, facing, reduced);
+                f.stage = Stage::Hold;
+                let (beat, peak) = if state == State::Sleep {
+                    (Beat::DreamTwitch, 70.)
+                } else {
+                    (Beat::EarTwitch, if reduced { 155. } else { 75. })
+                };
+                let duration = CatTiming::default().beats[beat as usize].duration[reduced as usize];
+                f.beat = Some((beat, peak));
+                let mut pose = sample(&f, 0.).unwrap();
+                let near = usize::from(facing == Facing::Left);
+                let angle = pose.ear_flap[near].to_degrees() * facing.sign() as f32;
+                if reduced && state == State::Sleep {
+                    assert_eq!(angle, 0.);
+                    continue;
+                }
+                close(
+                    angle,
+                    if state == State::Sleep || reduced {
+                        -7.
+                    } else {
+                        -13.
+                    },
+                );
+                let mut moved = MeshBuffer::default();
+                pose.deform(None, &mut moved);
+                pose.ear_flap = [0.; 2];
+                let mut still = MeshBuffer::default();
+                pose.deform(None, &mut still);
+                let travel = moved
+                    .vertices
+                    .iter()
+                    .zip(&still.vertices)
+                    .map(|(a, b)| (a.world[0] - b.world[0]).hypot(a.world[1] - b.world[1]))
+                    .fold(0.0_f32, f32::max);
+                assert!(
+                    (0.3..3.0).contains(&travel),
+                    "{state:?} {facing:?} {reduced}: {travel}"
+                );
+                f.beat = Some((beat, duration as f64));
+                assert_eq!(sample(&f, 0.).unwrap().ear_flap, [0.; 2]);
+            }
+        }
+    }
 }

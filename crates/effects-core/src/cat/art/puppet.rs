@@ -114,6 +114,24 @@ impl Pose {
         self.puppet.is_some()
     }
 
+    /// Horizontal support points and loads on the snow as the forelegs fold.
+    /// A curled cat rests on the haunch and brisket even when the pose has no
+    /// exposed paws. Fade the last supporting paw out before it steps in.
+    pub fn resting_support(&self) -> Option<[(f32, f32); 3]> {
+        use body::{CHEST, FORE_NEAR_PAW, HAUNCH, paw_sole_offset, smoothstep};
+        let b = self.puppet.as_ref()?;
+        if b.curl <= 0. {
+            return None;
+        }
+        let folded = smoothstep(b.curl / 0.24);
+        let paw = b.world_pivot[FORE_NEAR_PAW][0] + paw_sole_offset(FORE_NEAR_PAW, b.chest_yaw)[0];
+        Some([
+            (paw, 1. - folded),
+            (b.world_pivot[HAUNCH][0], 0.45 * folded),
+            (b.world_pivot[CHEST][0], 0.55 * folded),
+        ])
+    }
+
     /// Returns true if this pose renders its head through `cat-puppet-head.json`.
     pub fn uses_head_puppet(&self) -> bool {
         self.puppet.is_some() && has_head_puppet()

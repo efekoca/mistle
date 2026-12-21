@@ -1,0 +1,4154 @@
+/* Mistle Home for Windows — winter palette matching assets/art/tokens.json & HomeStyle.swift */
+
+:root {
+  color-scheme: light dark;
+  --canvas: #F1F4F9;
+  --card: #FFFFFF;
+  --ink: #081F38;
+  --soft: #3F5F7C;
+  --accent: #4364CD;
+  --on-accent: #FFFFFF;
+  --well: #EFF5F9;
+  --track: #6C89A3;
+  --active-track: #4364CD;
+  --header-tint: #EEF2FE;
+  --wash: linear-gradient(135deg, var(--header-tint), var(--card));
+  --hair: rgba(8, 31, 56, 0.10);
+  --edge: rgba(8, 31, 56, 0.16);
+  --ctrl-border: rgba(8, 31, 56, 0.42);
+  --shade: rgba(8, 31, 56, 0.07);
+  --shade-btn: rgba(8, 31, 56, 0.05);
+  --shade-primary: rgba(8, 31, 56, 0.12);
+  --shade-thumb: rgba(8, 31, 56, 0.23);
+  --removal: #A83355;
+  --danger: #A83355;
+  --danger-bg: rgba(168, 51, 85, 0.10);
+  --resume-time: #4364CD;
+  --backdrop: rgba(8, 31, 56, 0.45);
+  --btn-primary-disabled-bg: #E4ECF4;
+  --btn-primary-disabled-fg: #4B6580;
+  --radius-card: 12px;
+  --radius-ctrl: 8px;
+  --radius-pill: 999px;
+  --focus-ring: 2px solid var(--accent);
+  --focus-glow: rgba(67, 100, 205, 0.22);
+  --swatch-border: rgba(63, 95, 124, 0.72);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --canvas: #122135;
+    --card: #203146;
+    --ink: #F3F9FF;
+    --soft: #ADCADF;
+    --accent: #8FA8FC;
+    --on-accent: #081F38;
+    --well: #304257;
+    --track: #6F879D;
+    --active-track: var(--accent);
+    --header-tint: #253858;
+    --wash: linear-gradient(135deg, var(--header-tint), var(--card));
+    --hair: rgba(173, 202, 223, 0.14);
+    --edge: rgba(173, 202, 223, 0.23);
+    --ctrl-border: rgba(173, 202, 223, 0.46);
+    --shade: rgba(0, 6, 16, 0.22);
+    --shade-btn: rgba(0, 6, 16, 0.16);
+    --shade-primary: rgba(0, 6, 16, 0.28);
+    --shade-thumb: rgba(0, 6, 16, 0.40);
+    --removal: #F39FB4;
+    --danger: #F39FB4;
+    --danger-bg: rgba(243, 159, 180, 0.14);
+    --resume-time: #FFE49A;
+    --backdrop: rgba(0, 6, 16, 0.68);
+    --btn-primary-disabled-bg: #293B50;
+    --btn-primary-disabled-fg: #93ADC4;
+    --focus-glow: rgba(143, 168, 252, 0.32);
+    --swatch-border: rgba(173, 202, 223, 0.62);
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #F1F4F9;
+  --card: #FFFFFF;
+  --ink: #081F38;
+  --soft: #3F5F7C;
+  --accent: #4364CD;
+  --on-accent: #FFFFFF;
+  --well: #EFF5F9;
+  --track: #6C89A3;
+  --active-track: #4364CD;
+  --header-tint: #EEF2FE;
+  --wash: linear-gradient(135deg, var(--header-tint), var(--card));
+  --hair: rgba(8, 31, 56, 0.10);
+  --edge: rgba(8, 31, 56, 0.16);
+  --ctrl-border: rgba(8, 31, 56, 0.42);
+  --shade: rgba(8, 31, 56, 0.07);
+  --shade-btn: rgba(8, 31, 56, 0.05);
+  --shade-primary: rgba(8, 31, 56, 0.12);
+  --shade-thumb: rgba(8, 31, 56, 0.23);
+  --removal: #A83355;
+  --danger: #A83355;
+  --danger-bg: rgba(168, 51, 85, 0.10);
+  --resume-time: #4364CD;
+  --backdrop: rgba(8, 31, 56, 0.45);
+  --btn-primary-disabled-bg: #E4ECF4;
+  --btn-primary-disabled-fg: #4B6580;
+  --focus-glow: rgba(67, 100, 205, 0.22);
+  --swatch-border: rgba(63, 95, 124, 0.72);
+}
+
+:root[data-theme="dark"],
+.modal-dialog.dark-surface {
+  color-scheme: dark;
+  --canvas: #122135;
+  --card: #203146;
+  --ink: #F3F9FF;
+  --soft: #ADCADF;
+  --accent: #8FA8FC;
+  --on-accent: #081F38;
+  --well: #304257;
+  --track: #6F879D;
+  --active-track: var(--accent);
+  --header-tint: #253858;
+  --wash: linear-gradient(135deg, var(--header-tint), var(--card));
+  --hair: rgba(173, 202, 223, 0.14);
+  --edge: rgba(173, 202, 223, 0.23);
+  --ctrl-border: rgba(173, 202, 223, 0.46);
+  --shade: rgba(0, 6, 16, 0.22);
+  --shade-btn: rgba(0, 6, 16, 0.16);
+  --shade-primary: rgba(0, 6, 16, 0.28);
+  --shade-thumb: rgba(0, 6, 16, 0.40);
+  --removal: #F39FB4;
+  --danger: #F39FB4;
+  --danger-bg: rgba(243, 159, 180, 0.14);
+  --resume-time: #FFE49A;
+  --backdrop: rgba(0, 6, 16, 0.68);
+  --btn-primary-disabled-bg: #293B50;
+  --btn-primary-disabled-fg: #93ADC4;
+  --focus-glow: rgba(143, 168, 252, 0.32);
+  --swatch-border: rgba(173, 202, 223, 0.62);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.42;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.selectable {
+  user-select: text;
+}
+
+/* Focus outline */
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* App Shell */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--canvas);
+}
+
+.app-chrome {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.12s ease;
+  z-index: 2;
+}
+
+.app-chrome.is-scrolled {
+  border-bottom-color: var(--hair);
+}
+
+.tabs-wrap {
+  padding: 10px 16px 10px;
+}
+
+.scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 8px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-gutter: stable;
+}
+
+.scroll-body > * {
+  flex: 0 0 auto;
+}
+
+.tab-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tab-panel-body > * {
+  flex: 0 0 auto;
+}
+
+/* Subtle custom scrollbar matching winter theme */
+.scroll-body::-webkit-scrollbar,
+.modal-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.scroll-body::-webkit-scrollbar-track,
+.modal-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scroll-body::-webkit-scrollbar-thumb,
+.modal-scroll::-webkit-scrollbar-thumb {
+  background: var(--edge);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Icons */
+.icon-mask {
+  display: inline-block;
+  flex: 0 0 auto;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  forced-color-adjust: none;
+}
+
+.icon-img {
+  display: inline-block;
+  flex: 0 0 auto;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.icon-img.muted {
+  opacity: 0.5;
+  filter: saturate(0.55);
+}
+
+/* Cards & Typography */
+.card {
+  flex: 0 0 auto;
+  background: var(--card);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 2px var(--shade);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card.gap-12 {
+  gap: 12px;
+}
+
+.card.gap-8 {
+  gap: 8px;
+}
+
+.card.gap-4 {
+  gap: 4px;
+}
+
+.card.flush {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.card-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--soft);
+  padding: 6px 4px 0;
+}
+
+.section-label:first-child {
+  padding-top: 0;
+}
+
+.heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 20px;
+  color: var(--ink);
+}
+
+.subheading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--ink);
+}
+
+.field-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ink);
+}
+
+.note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--soft);
+}
+
+.note-indented {
+  padding-left: 26px;
+}
+
+.field-hint-error {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--danger);
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  background: var(--well);
+  color: var(--soft);
+  border: 1px solid var(--hair);
+  white-space: nowrap;
+}
+
+.top-rule {
+  border-top: 1px solid var(--hair);
+  padding-top: 12px;
+  margin-top: 0;
+}
+
+.card.gap-8 > .top-rule {
+  margin-top: 2px;
+  padding-top: 10px;
+}
+
+.card.gap-4 > .top-rule {
+  margin-top: 6px;
+  padding-top: 10px;
+}
+
+.top-rule-tight {
+  border-top: 1px solid var(--hair);
+  padding-top: 10px;
+}
+
+.card.gap-4 > .top-rule-tight {
+  margin-top: 4px;
+}
+
+.header-wash {
+  background: linear-gradient(135deg, var(--header-tint), var(--card));
+}
+
+.header-wash-well {
+  background: linear-gradient(135deg, var(--well), var(--card));
+}
+
+/* Rows & Flex utilities */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.row-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.row-start {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Error & Warning Banners */
+.error-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 16px 6px;
+}
+
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-ctrl);
+  background: var(--card);
+  border: 1px solid var(--removal);
+  color: var(--removal);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.error-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.error-banner-close {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--removal);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 0;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.error-banner-close svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.error-banner-close:hover {
+  background: var(--well);
+}
+
+.inline-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--removal);
+  line-height: 1.4;
+  padding: 4px 0;
+}
+
+.inline-warning.soft {
+  color: var(--soft);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--ctrl-border);
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 1px 1px var(--shade-btn);
+  transition: opacity 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.btn:not(.primary):not(.link):hover:not(:disabled) {
+  background: var(--well);
+}
+
+.btn.active:not(.primary):not(.link) {
+  border-color: var(--accent);
+  background: var(--well);
+  color: var(--ink);
+}
+
+.btn:active:not(:disabled) {
+  opacity: 0.72;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  color: var(--soft);
+  cursor: default;
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--hair);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px var(--shade-primary);
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+  filter: brightness(1.06);
+}
+
+.btn.primary:disabled {
+  opacity: 1;
+  background: var(--btn-primary-disabled-bg);
+  color: var(--btn-primary-disabled-fg);
+  border-color: var(--edge);
+  box-shadow: none;
+  filter: none;
+}
+
+.btn.destructive {
+  color: var(--removal);
+}
+
+.btn.destructive:disabled {
+  color: var(--soft);
+}
+
+.btn.wide {
+  width: 100%;
+}
+
+.btn.tall {
+  min-height: 36px;
+}
+
+.btn.tile {
+  min-height: 80px;
+  border-radius: var(--radius-ctrl);
+  border-color: var(--ctrl-border);
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+}
+
+.btn.tile-wide {
+  border-radius: var(--radius-ctrl);
+  border-color: var(--ctrl-border);
+  min-height: 54px;
+  padding: 4px 12px;
+  gap: 10px;
+}
+
+.btn.ghost {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--soft);
+  min-height: 28px;
+  padding: 4px 8px;
+}
+
+.btn.ghost:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--well);
+}
+
+.btn.link {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent);
+  padding: 2px 4px;
+  min-height: 26px;
+  font-weight: 500;
+}
+
+.btn.link:hover:not(:disabled) {
+  text-decoration: underline;
+  background: transparent;
+}
+
+.link-flush {
+  margin-left: -4px;
+}
+
+.btn.compact {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.btn.icon-only,
+.btn.compact.icon-only {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.btn svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+/* Switch (Toggle) */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.switch-row:disabled {
+  cursor: default;
+}
+
+.switch-row:disabled .switch-track {
+  opacity: 0.5;
+}
+
+.switch-row:disabled .switch-label {
+  opacity: 0.65;
+}
+
+.switch-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.switch-track {
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+  border: 1px solid var(--hair);
+  transition: background-color 0.14s ease, filter 0.14s ease;
+}
+
+.switch-row:hover:not(:disabled) .switch-track {
+  filter: brightness(1.08);
+}
+
+.switch-row[aria-checked="true"] .switch-track,
+.switch-inline[aria-checked="true"] .switch-track,
+.switch-compact[aria-checked="true"] .switch-track {
+  background: var(--active-track);
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px var(--shade-thumb);
+  transition: transform 0.14s ease, background-color 0.14s ease;
+}
+
+.switch-row[aria-checked="true"] .switch-thumb,
+.switch-inline[aria-checked="true"] .switch-thumb,
+.switch-compact[aria-checked="true"] .switch-thumb {
+  transform: translateX(16px);
+  background: var(--on-accent);
+}
+
+.switch-inline {
+  flex: 0 0 auto;
+  width: auto;
+  gap: 8px;
+}
+
+.switch-compact {
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 24px;
+  padding: 2px 0;
+  gap: 0;
+  border-radius: var(--radius-pill);
+}
+
+.switch-compact:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Segmented Controls & Tabs */
+.segments {
+  display: grid;
+  padding: 4px;
+  border-radius: var(--radius-card);
+  background: var(--well);
+  gap: 3px;
+  width: 100%;
+}
+
+.segments.tabs {
+  background: var(--canvas);
+  padding: 0;
+  gap: 4px;
+}
+
+.segments.tabs:has(> :nth-child(4):last-child) {
+  grid-template-columns: 86fr 98fr 136fr 102fr !important;
+}
+
+.segments.disabled {
+  opacity: 0.52;
+  pointer-events: none;
+}
+
+.seg-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 28px;
+  padding: 4px 4px;
+  border: none;
+  border-radius: var(--radius-ctrl);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.segments.tabs .seg-btn {
+  flex-direction: row;
+  gap: 4px;
+  min-height: 36px;
+  font-size: 12px;
+  padding: 4px 5px;
+}
+
+.segments.tabs .seg-btn:not(.active) {
+  color: var(--soft);
+}
+
+.segments.density .seg-btn,
+.segments.wind .seg-btn {
+  min-height: 44px;
+  gap: 4px;
+}
+
+.seg-btn:hover:not(.active):not(:disabled) {
+  background: rgba(128, 150, 180, 0.12);
+}
+
+.segments.tabs .seg-btn:hover:not(.active):not(:disabled) {
+  color: var(--ink);
+}
+
+.seg-btn:disabled {
+  cursor: default;
+}
+
+.seg-btn.active,
+.segments .seg-btn.active,
+.segments.tabs .seg-btn.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px var(--shade-primary);
+}
+
+.seg-btn.active .icon-mask,
+.segments .seg-btn.active .icon-mask,
+.segments.tabs .seg-btn.active .icon-mask {
+  color: var(--on-accent);
+}
+
+.segments.density .seg-btn:not(.active) .icon-mask,
+.segments.wind .seg-btn:not(.active) .icon-mask {
+  color: var(--soft);
+}
+
+.seg-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--swatch-border);
+  flex: 0 0 auto;
+}
+
+.seg-btn.active .seg-swatch {
+  border-color: var(--on-accent);
+}
+
+/* Choice Row */
+.choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.choice-row.disabled {
+  opacity: 0.54;
+}
+
+.choice-row.disabled .segments.disabled {
+  opacity: 1;
+}
+
+.choice-row-label {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.choice-row-picker {
+  flex: 1 1 248px;
+  min-width: 180px;
+  max-width: 100%;
+}
+
+/* Connection Screens */
+.connection-screen {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 28px;
+  gap: 12px;
+}
+
+.connection-icon {
+  color: var(--accent);
+}
+
+.connection-icon.soft {
+  color: var(--soft);
+}
+
+.connection-icon.warn {
+  color: var(--removal);
+}
+
+.connection-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.connection-detail {
+  margin: 0;
+  max-width: 320px;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.connection-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--soft);
+}
+
+.connection-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.connection-error-banner {
+  width: 100%;
+  max-width: 360px;
+  text-align: left;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--edge);
+  border-top-color: var(--accent);
+  animation: mistle-spin 0.85s linear infinite;
+}
+
+@keyframes mistle-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Effects Status Card */
+.effects-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px 6px 8px;
+}
+
+.effects-eolin {
+  width: 68px;
+  height: 68px;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+
+.effects-status-group {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.effects-status-text {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.effects-toggle-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.effects-toggle-label {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--soft);
+  letter-spacing: 0.01em;
+}
+
+.effects-body {
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--hair);
+}
+
+.break-row-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.break-preset-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  width: 100%;
+}
+
+.break-preset-row .btn {
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: nowrap;
+}
+
+.break-time-accent {
+  color: var(--resume-time);
+  font-weight: 700;
+}
+
+.break-custom-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-ctrl);
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+
+.recipe-try-row .btn.compact,
+.break-custom-panel .btn.compact {
+  min-height: 32px;
+}
+
+/* Text inputs & selects */
+.text-input,
+.select-input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--ctrl-border);
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.text-input:focus:not(:focus-visible),
+.select-input:focus:not(:focus-visible) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus-glow);
+}
+
+.text-input:focus-visible,
+.select-input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+.select-input option {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.text-input::placeholder {
+  color: var(--soft);
+  opacity: 0.85;
+}
+
+.text-input.mono {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+/* Range slider */
+.slider-input {
+  flex: 1 1 auto;
+  min-width: 80px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.slider-input:disabled,
+.tree-gift-slider:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Screens list */
+.screen-row {
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.screen-row + .screen-row {
+  border-top: 1px solid var(--hair);
+  padding-top: 10px;
+}
+
+.screen-icon {
+  width: 40px;
+  height: 30px;
+  flex: 0 0 auto;
+}
+
+.display-paused-note {
+  padding-left: 52px;
+  margin-top: -2px;
+}
+
+/* Tour Banner */
+.tour-wrap {
+  padding: 0;
+  margin-bottom: 2px;
+}
+
+.tour-card {
+  background: var(--card);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 2px var(--shade);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tour-card-featured {
+  background: var(--wash, var(--card));
+  border-color: var(--edge);
+  box-shadow: inset 0 2px 0 var(--accent), 0 1px 2px var(--shade);
+}
+
+.tour-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tour-icon {
+  color: var(--accent);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+
+.tour-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tour-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.tour-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tour-dot-btn {
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.tour-dot-btn:disabled {
+  cursor: default;
+}
+
+.tour-dot-btn:hover:not(:disabled) {
+  background: rgba(128, 150, 180, 0.14);
+}
+
+.tour-dot-btn:hover:not(:disabled) .tour-dot:not(.active) {
+  background: var(--accent);
+}
+
+.tour-dot-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tour-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--track);
+  transition: background-color 0.15s ease, width 0.15s ease;
+}
+
+.tour-dot.done {
+  background: var(--soft);
+}
+
+.tour-dot.active {
+  width: 14px;
+  background: var(--accent);
+}
+
+.tour-step {
+  font-size: 12px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+.tour-visual {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  padding: 10px;
+  border-radius: var(--radius-ctrl);
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+
+.tour-visual-media {
+  width: 78px;
+  min-width: 78px;
+  height: 84px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--hair);
+  background: linear-gradient(180deg, #102542 0%, #19385d 100%);
+  color: #dbeafe;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  flex: 0 0 auto;
+}
+
+.tour-visual-wallpaper .tour-visual-media {
+  width: 104px;
+  min-width: 104px;
+  height: 78px;
+  align-self: center;
+}
+
+.tour-eolin-badge {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #dbeafe;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(143, 168, 252, 0.34) 0%, rgba(43, 105, 130, 0.22) 48%, rgba(16, 37, 66, 0) 78%),
+    linear-gradient(180deg, #102542 0%, #19385d 100%);
+}
+
+.tour-eolin-badge svg,
+.tour-eolin-badge img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.tour-tree-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tour-wp-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tour-visual-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.tour-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.tour-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tour-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--soft);
+  background: var(--card);
+  border: 1px solid var(--hair);
+  white-space: nowrap;
+}
+
+.tour-try-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tour-try-btn,
+.btn.tour-try-btn,
+.btn.compact.tour-try-btn {
+  font-size: 12px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+}
+
+.tour-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+}
+
+/* Objects: Snowballs, Memory, Tree, Postcard, Recipe, Activity */
+.snowball-screen-picker {
+  width: 100%;
+}
+
+.snowball-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.snowball-stack-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.memory-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.memory-canvas {
+  width: 96px;
+  height: 92px;
+  border-radius: var(--radius-ctrl);
+  flex: 0 0 auto;
+  display: block;
+}
+
+.btn.memory-preview-active {
+  box-shadow: 0 0 0 2px var(--focus-glow), 0 1px 2px var(--shade-primary);
+}
+
+.tree-card-layout {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.tree-thumb-wrap {
+  width: 96px;
+  height: auto;
+  min-height: 160px;
+  align-self: stretch;
+  border-radius: var(--radius-ctrl);
+  flex: 0 0 auto;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 45% 46%, #2B6982 0%, #0B1730 78%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tree-thumb-canvas {
+  width: 96px;
+  height: 160px;
+  display: block;
+}
+
+.tree-controls-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tree-control-row {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tree-control-row + .tree-control-row {
+  border-top: 1px solid var(--hair);
+}
+
+.tree-gifts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tree-gifts-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.tree-gifts-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.tree-gifts-summary {
+  font-size: 12px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+.tree-footer-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tree-reset-feedback {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.tree-size-val {
+  min-width: 36px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+/* Postcard */
+.postcard-stage {
+  flex: 0 0 auto;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  border-radius: var(--radius-card);
+  background: var(--well);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  margin: 6px 0;
+  position: relative;
+}
+
+.postcard-stage:has(.postcard-canvas.portrait) {
+  aspect-ratio: auto;
+  height: 240px;
+}
+
+.postcard-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  display: block;
+  border-radius: var(--radius-card);
+}
+
+.postcard-canvas.portrait {
+  height: 100%;
+  width: auto;
+  border-radius: var(--radius-ctrl);
+}
+
+.postcard-motion-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  background: rgba(11, 23, 48, 0.78);
+  color: #F1F4F9;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+
+.postcard-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.postcard-lighting-row {
+  margin-top: 4px;
+}
+
+.postcard-clip-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.postcard-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.postcard-action-btn {
+  flex: 1 1 0;
+  min-width: 110px;
+  justify-content: center;
+}
+
+.postcard-export-status {
+  font-size: 12px;
+  color: var(--soft);
+  padding: 4px 0;
+}
+
+.postcard-saved-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.progress-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+}
+
+.progress-track {
+  flex: 1 1 auto;
+  min-width: 80px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--well);
+  overflow: hidden;
+  border: 1px solid var(--hair);
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+  width: 0%;
+  transition: width 0.1s linear;
+}
+
+/* Recipe */
+.recipe-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.recipe-row-label {
+  flex: 0 0 82px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.recipe-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recipe-copy-btn {
+  min-width: 76px;
+  justify-content: center;
+}
+
+.recipe-try-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.recipe-try-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.recipe-try-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.recipe-code-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+}
+
+.recipe-feedback-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.recipe-feedback-wrap:empty {
+  display: none;
+}
+
+.recipe-feedback {
+  font-size: 12px;
+  color: var(--danger);
+  line-height: 1.4;
+}
+
+.note.recipe-feedback {
+  color: var(--soft);
+}
+
+.recipe-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.recipe-tree-canvas {
+  width: 56px;
+  height: 64px;
+  border-radius: var(--radius-ctrl);
+  flex: 0 0 auto;
+  display: block;
+}
+
+/* Activity Header (Cat, Visitor, Snowplow) */
+.activity-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 52px;
+}
+
+.activity-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.activity-tile-icon {
+  width: 68px;
+  height: 46px;
+  flex: 0 0 auto;
+}
+
+.activity-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.activity-description {
+  font-size: 12px;
+  color: var(--soft);
+  line-height: 1.45;
+  margin-top: 4px;
+}
+
+/* Wallpaper Tab */
+.wp-preview-caption {
+  margin-top: -2px;
+}
+
+.wp-hero {
+  flex: 0 0 auto;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--well);
+}
+
+.wp-hero-clickable {
+  cursor: pointer;
+}
+
+.wp-hero img,
+.wp-tile-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wp-hero-img {
+  cursor: pointer;
+  transition: transform 0.2s ease;
+}
+
+.wp-hero-clickable:hover .wp-hero-img {
+  transform: scale(1.015);
+}
+
+.wp-hero-img:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.wp-hero:has(.wp-hero-img:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wp-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.wp-expand-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(8, 31, 56, 0.76);
+  color: #F3F9FF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.wp-expand-btn.small {
+  width: 26px;
+  height: 26px;
+  top: 6px;
+  right: 6px;
+}
+
+.wp-expand-btn:hover {
+  background: rgba(8, 31, 56, 0.92);
+}
+
+.wp-expand-btn:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(11, 23, 48, 0.8);
+}
+
+.wp-tile-expand-hover {
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.wp-tile-wrap:hover .wp-tile-expand-hover,
+.wp-tile-wrap:focus-within .wp-tile-expand-hover,
+.wp-tile-expand-hover:focus-visible {
+  opacity: 1;
+}
+
+@media (pointer: coarse), (hover: none) {
+  .wp-tile-expand-hover {
+    opacity: 1;
+  }
+}
+
+.wp-gallery {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-card);
+  background: var(--well);
+}
+
+.wp-gallery.disabled {
+  opacity: 0.56;
+}
+
+.wp-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px 9px;
+  border-radius: var(--radius-ctrl);
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: center;
+}
+
+.wp-tile:hover:not(.active):not(:disabled) {
+  background: rgba(128, 150, 180, 0.12);
+}
+
+.wp-tile:disabled {
+  cursor: default;
+}
+
+.wp-tile.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 1px 2px var(--shade-primary);
+}
+
+.wp-tile-thumb {
+  flex: 0 0 auto;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--card);
+}
+
+.wp-tile-title {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.wp-tile.active .wp-tile-title {
+  font-weight: 600;
+}
+
+.wp-tile-wrap {
+  position: relative;
+}
+
+.wp-tile-wrap .wp-expand-btn {
+  top: 14px;
+  right: 16px;
+}
+
+/* Privacy Section & General Tab */
+.crash-report-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.crash-report-icon {
+  color: var(--danger);
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.privacy-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.privacy-item + .privacy-item {
+  border-top: 1px solid var(--hair);
+  padding-top: 12px;
+}
+
+.privacy-icon {
+  color: var(--soft);
+  margin-top: 1px;
+}
+
+.privacy-footer {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  margin: 0 -16px -16px;
+  border-top: 1px solid var(--hair);
+  border-radius: 0 0 calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px);
+}
+
+.privacy-footer-icon {
+  color: var(--accent);
+  margin-top: 1px;
+}
+
+.privacy-footer-title {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* Tour Promo & Maintenance in General */
+.tour-promo-card {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 8px 8px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--hair);
+  box-shadow: 0 1px 2px var(--shade);
+}
+
+.tour-promo-eolin {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+}
+
+.tour-promo-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.maintenance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.maintenance-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+/* Modals */
+.modal-root {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  pointer-events: auto;
+}
+
+.modal-dialog {
+  width: 100%;
+  max-width: 432px;
+  max-height: calc(100vh - 28px);
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 6, 16, 0.35);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-dialog.dark-surface {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.modal-backdrop.preview-backdrop {
+  padding: 0;
+  background: #122135;
+}
+
+.modal-backdrop.tree-editor-backdrop {
+  padding: 8px;
+}
+
+.modal-dialog:focus {
+  outline: none;
+}
+
+.modal-dialog.preview-wide {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.modal-dialog.tree-editor-dialog {
+  width: min(444px, calc(100vw - 16px));
+  max-width: 444px;
+}
+
+.modal-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-gutter: stable;
+}
+
+.modal-scroll > * {
+  flex: 0 0 auto;
+}
+
+.modal-footer {
+  flex: 0 0 auto;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--hair);
+  background: var(--card);
+  margin-top: 0;
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.modal-footer .modal-actions {
+  margin-top: 0;
+}
+
+.modal-dialog.tree-editor-dialog > .modal-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tree-discard-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-ctrl);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger);
+}
+
+.tree-discard-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.tree-reconnect-notice {
+  font-size: 12px;
+  color: var(--soft);
+  margin: 0;
+}
+
+.modal-actions.spread {
+  justify-content: space-between;
+}
+
+.modal-actions-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.modal-actions-stacked .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+/* Confirm Dialog Sections */
+.confirm-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.confirm-section-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+
+.confirm-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.confirm-list li + li {
+  margin-top: 3px;
+}
+
+/* Tree Editor & Gifts Editor Modal */
+.tree-editor-grid {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.tree-editor-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tree-mode-switcher {
+  width: 100%;
+}
+
+.tree-plain-notice {
+  font-size: 12px;
+  color: var(--soft);
+  padding: 10px;
+  border-radius: var(--radius-ctrl);
+  background: var(--well);
+  border: 1px solid var(--hair);
+  line-height: 1.45;
+}
+
+.tree-ornaments-panel,
+.tree-presets-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tree-spot-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 2px 0;
+}
+
+.tree-editor-stage {
+  position: relative;
+  width: 168px;
+  height: 248px;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: #0B1730;
+}
+
+.tree-editor-canvas {
+  width: 168px;
+  height: 248px;
+  display: block;
+}
+
+.tree-slot-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.tree-slot-btn {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.tree-slot-plus {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  pointer-events: none;
+}
+
+.tree-slot-plus svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.tree-slot-btn:hover:not(.selected-guide):not(:disabled) {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.72);
+}
+
+.tree-slot-btn.selected-guide {
+  box-shadow: inset 0 0 0 2px #FFFFFF, 0 0 4px rgba(0, 0, 0, 0.75);
+}
+
+.tree-guides-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(0, 0, 0, 0.56);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  line-height: 0;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.tree-guides-btn:hover {
+  background: rgba(0, 0, 0, 0.76);
+}
+
+.tree-guides-btn:active {
+  opacity: 0.78;
+}
+
+.tree-guides-btn svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.tree-palette {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.tree-palette.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.ornament-btn {
+  height: 42px;
+  border-radius: var(--radius-ctrl);
+  border: 2px solid transparent;
+  background: var(--well);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 2px;
+}
+
+.ornament-btn:hover:not(.active):not(:disabled) {
+  border-color: var(--edge);
+}
+
+.ornament-btn:disabled {
+  cursor: default;
+}
+
+.ornament-btn.active {
+  border-color: var(--accent);
+}
+
+.ornament-btn canvas {
+  width: 24px;
+  height: 30px;
+  display: block;
+}
+
+.tree-toggles-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Tree Gifts Mode */
+.tree-gifts-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tree-gifts-count-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tree-gifts-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-gifts-count-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-gifts-empty-note,
+.tree-gifts-hint {
+  font-size: 12px;
+  color: var(--soft);
+  line-height: 1.4;
+}
+
+.tree-gift-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tree-gift-handle {
+  position: absolute;
+  pointer-events: auto;
+  cursor: grab;
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+  padding: 0;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+  touch-action: none;
+}
+
+.tree-gift-handle:hover {
+  border-color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tree-gift-handle.selected {
+  border: 2px solid #FFFFFF;
+  background: rgba(143, 168, 252, 0.18);
+  box-shadow: 0 0 0 2px rgba(11, 23, 48, 0.65);
+}
+
+.tree-gift-handle.dragging {
+  cursor: grabbing;
+  background: rgba(143, 168, 252, 0.28);
+}
+
+.tree-slot-btn:focus-visible,
+.tree-guides-btn:focus-visible,
+.tree-gift-handle:focus-visible,
+.tree-gift-handle.selected:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px rgba(11, 23, 48, 0.85);
+}
+
+.tree-gift-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-ctrl);
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+
+.tree-gift-selected-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.tree-gift-styles-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tree-gift-styles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tree-gift-style-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 3px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--ctrl-border);
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.tree-gift-style-btn:hover:not(.active):not(:disabled) {
+  background: var(--well);
+}
+
+.tree-gift-style-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tree-gift-style-btn.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--card);
+}
+
+.tree-gift-style-canvas {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+.tree-gift-pos-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tree-gift-pos-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-gift-pos-val {
+  font-size: 11px;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-gift-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.tree-gift-order-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Expanded Wallpaper Preview Modal */
+.wp-preview-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  width: 100%;
+  background: #000000;
+  overflow: hidden;
+  cursor: default;
+  touch-action: none;
+}
+
+.wp-preview-viewport.zoomed {
+  cursor: grab;
+}
+
+.wp-preview-viewport.dragging {
+  cursor: grabbing;
+}
+
+.wp-preview-layer {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.wp-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+  pointer-events: none;
+}
+
+.wp-preview-gl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.wp-motion-pill {
+  position: absolute;
+  left: auto;
+  right: 14px;
+  bottom: 14px;
+  width: auto;
+  max-width: calc(100% - 28px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: default;
+}
+
+.wp-motion-pill .segments {
+  width: 184px;
+  background: rgba(48, 66, 87, 0.85);
+}
+
+.wp-motion-pill .segments .seg-btn:not(.active) {
+  color: #F3F9FF;
+}
+
+.wp-motion-pill .segments .seg-btn:hover:not(.active):not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
+
+.wp-motion-pill .segments .seg-btn.active {
+  background: #8FA8FC;
+  color: #081F38;
+}
+
+.wp-pill-icon-btn {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  line-height: 0;
+  transition: background-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.wp-pill-icon-btn svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.wp-pill-icon-btn:hover:not(.active):not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.wp-pill-icon-btn:active:not(:disabled) {
+  opacity: 0.78;
+}
+
+.wp-pill-icon-btn.active {
+  background: #FFFFFF;
+  color: #081F38;
+}
+
+.wp-pill-icon-btn.active:hover:not(:disabled) {
+  background: #FFFFFF;
+  opacity: 0.92;
+}
+
+.wp-preview-controls {
+  flex: 0 0 auto;
+  min-height: 76px;
+  max-height: 45%;
+  overflow-y: auto;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  border-top: 1px solid var(--hair);
+}
+
+.wp-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+}
+
+.wp-preview-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wp-zoom-group,
+.wp-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wp-zoom-fit-btn {
+  min-width: 48px;
+}
+
+.wp-scene-title {
+  font-weight: 600;
+  font-size: 13px;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.wp-selected-badge {
+  font-size: 12px;
+  color: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.modal-dialog.preview-wide.is-fullscreen {
+  border: none;
+  border-radius: 0;
+  background: #000000;
+  position: relative;
+}
+
+.modal-dialog.preview-wide.is-fullscreen .wp-preview-viewport {
+  width: 100%;
+  height: 100%;
+}
+
+.modal-dialog.preview-wide.is-fullscreen .wp-preview-controls {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  min-height: 0;
+  max-height: none;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-card);
+  background: rgba(12, 22, 38, 0.80);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 6, 16, 0.45);
+  z-index: 4;
+}
+
+.modal-dialog.preview-wide.is-fullscreen .wp-motion-pill {
+  bottom: calc(var(--controls-h, 60px) + 28px);
+  right: 16px;
+  z-index: 5;
+}
+
+/* Removal Wizard */
+.removal-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.removal-step + .removal-step {
+  border-top: 1px solid var(--hair);
+  padding-top: 12px;
+}
+
+.removal-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.removal-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.removal-step-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--edge);
+  background: var(--well);
+  color: var(--soft);
+  margin-top: 1px;
+}
+
+.removal-step-badge.is-done {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.removal-step-badge.is-active,
+.removal-step-badge.is-working {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--card);
+}
+
+.removal-step-badge.is-pending,
+.removal-step-badge.is-failed {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-bg, var(--well));
+}
+
+.removal-step-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.removal-step-badge.is-working .removal-step-dot {
+  animation: mistle-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes mistle-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
+
+.removal-step-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.removal-step.is-done .removal-step-title {
+  color: var(--soft);
+}
+
+.removal-step.is-current .removal-step-title {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.removal-step.is-failed .removal-step-title {
+  color: var(--danger);
+}
+
+.removal-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger);
+  line-height: 1.4;
+}
+
+.removal-complete {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-ctrl);
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+
+.removal-complete-icon {
+  color: var(--accent);
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 1px;
+}
+
+.removal-complete-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .wp-hero-clickable:hover .wp-hero-img {
+    transform: none;
+  }
+}
+
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-reduce-motion="true"] .wp-hero-clickable:hover .wp-hero-img {
+  transform: none;
+}
+
+/* Windows High Contrast (Forced Colors & host_info.high_contrast) */
+@media (forced-colors: active) {
+  :root,
+  :root[data-theme="light"],
+  :root[data-theme="dark"],
+  .modal-dialog.dark-surface {
+    --canvas: Canvas;
+    --card: Canvas;
+    --ink: CanvasText;
+    --soft: CanvasText;
+    --accent: Highlight;
+    --on-accent: HighlightText;
+    --well: Canvas;
+    --track: ButtonFace;
+    --active-track: Highlight;
+    --header-tint: Canvas;
+    --wash: Canvas;
+    --hair: CanvasText;
+    --edge: CanvasText;
+    --ctrl-border: ButtonText;
+    --removal: Highlight;
+    --danger: Highlight;
+    --danger-bg: Canvas;
+    --resume-time: Highlight;
+    --btn-primary-disabled-bg: ButtonFace;
+    --btn-primary-disabled-fg: GrayText;
+    --swatch-border: CanvasText;
+  }
+
+  .icon-img.muted {
+    opacity: 1;
+    filter: none;
+  }
+
+  .wp-tile-expand-hover {
+    opacity: 1;
+  }
+
+  .card,
+  .tour-card,
+  .tour-card-featured,
+  .tour-promo-card,
+  .modal-dialog,
+  .modal-dialog.dark-surface,
+  .segments,
+  .segments.tabs,
+  .wp-gallery,
+  .wp-motion-pill,
+  .wp-motion-pill .segments,
+  .break-custom-panel,
+  .removal-complete,
+  .tree-plain-notice,
+  .tree-gift-editor,
+  .status-pill,
+  .error-banner {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .tree-discard-banner {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid Highlight;
+    box-shadow: none;
+  }
+
+  .segments.tabs {
+    padding: 4px;
+  }
+
+  .modal-footer {
+    background: Canvas;
+    border-top: 1px solid CanvasText;
+  }
+
+  .modal-backdrop.preview-backdrop {
+    background: Canvas;
+  }
+
+  .modal-dialog.preview-wide,
+  .modal-dialog.preview-wide.is-fullscreen {
+    border: none;
+    background: Canvas;
+  }
+
+  .modal-dialog.preview-wide.is-fullscreen .wp-preview-controls {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  .header-wash,
+  .header-wash-well {
+    background: Canvas;
+  }
+
+  .tour-visual {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    color: CanvasText;
+  }
+
+  .tour-visual-media,
+  .tour-chip {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .tour-eolin-badge {
+    background: Canvas;
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .tour-footer {
+    border-top-color: CanvasText;
+  }
+
+  .tour-dot-btn {
+    background: transparent;
+    border: none;
+  }
+
+  .tour-dot-btn:hover:not(:disabled) {
+    background: transparent;
+  }
+
+  .tour-dot-btn:hover:not(:disabled) .tour-dot:not(.active) {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .tour-dot-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+    box-shadow: none;
+  }
+
+  .tour-dot {
+    background: ButtonFace;
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .tour-dot.done {
+    background: CanvasText;
+  }
+
+  .tour-dot.active {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .removal-step-badge {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+    forced-color-adjust: none;
+  }
+
+  .removal-step-badge.is-done {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  .removal-step-badge.is-active,
+  .removal-step-badge.is-working,
+  .removal-step-badge.is-pending,
+  .removal-step-badge.is-failed {
+    background: Canvas;
+    color: Highlight;
+    border: 2px solid Highlight;
+  }
+
+  .removal-step.is-failed .removal-step-title {
+    color: Highlight;
+  }
+
+  .postcard-motion-badge {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .segments.disabled,
+  .choice-row.disabled,
+  .wp-gallery.disabled,
+  .tree-palette.disabled {
+    opacity: 1;
+  }
+
+  .choice-row.disabled .choice-row-label {
+    color: GrayText;
+  }
+
+  .btn,
+  .btn.destructive,
+  .btn.tile,
+  .btn.tile-wide {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+
+  .btn:not(.primary):not(.link):not(.active):hover:not(:disabled) {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: Highlight;
+  }
+
+  .btn.active:not(.primary):not(.link):not(:disabled),
+  .btn.active:not(.primary):not(.link):hover:not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .btn.primary,
+  .btn.primary:hover:not(:disabled),
+  .btn.memory-preview-active {
+    background: Highlight;
+    color: HighlightText;
+    border: 1px solid Highlight;
+    box-shadow: none;
+    filter: none;
+    forced-color-adjust: none;
+  }
+
+  .btn.ghost {
+    background: transparent;
+    color: ButtonText;
+    border: 1px solid transparent;
+  }
+
+  .btn.ghost:hover:not(:disabled) {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: Highlight;
+  }
+
+  .btn.link,
+  .btn.link:hover:not(:disabled) {
+    background: transparent;
+    color: LinkText;
+    border: none;
+  }
+
+  .btn:disabled,
+  .btn.active:not(.primary):not(.link):disabled,
+  .btn.tile:disabled,
+  .btn.tile-wide:disabled,
+  .btn.primary:disabled,
+  .btn.destructive:disabled {
+    background: ButtonFace;
+    color: GrayText;
+    border-color: GrayText;
+    opacity: 1;
+  }
+
+  .btn.ghost:disabled,
+  .btn.link:disabled {
+    background: transparent;
+    color: GrayText;
+    border-color: transparent;
+    opacity: 1;
+  }
+
+  .error-banner-close {
+    color: ButtonText;
+    border: 1px solid transparent;
+  }
+
+  .error-banner-close:hover {
+    background: ButtonFace;
+    border-color: Highlight;
+  }
+
+  .seg-btn,
+  .segments .seg-btn:not(.active),
+  .segments.tabs .seg-btn:not(.active),
+  .wp-motion-pill .segments .seg-btn:not(.active),
+  .wp-tile {
+    background: transparent;
+    color: ButtonText;
+    border: 1px solid transparent;
+  }
+
+  .seg-btn:hover:not(.active):not(:disabled),
+  .segments.tabs .seg-btn:hover:not(.active):not(:disabled),
+  .wp-motion-pill .segments .seg-btn:hover:not(.active):not(:disabled),
+  .wp-tile:hover:not(.active):not(:disabled) {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: Highlight;
+  }
+
+  .seg-btn.active,
+  .segments .seg-btn.active,
+  .segments.tabs .seg-btn.active,
+  .wp-motion-pill .segments .seg-btn.active,
+  .wp-tile.active {
+    background: Highlight;
+    color: HighlightText;
+    border: 1px solid HighlightText;
+    box-shadow: none;
+    forced-color-adjust: none;
+  }
+
+  .seg-btn.active .icon-mask,
+  .segments .seg-btn.active .icon-mask,
+  .segments.tabs .seg-btn.active .icon-mask {
+    color: HighlightText;
+  }
+
+  .segments.density .seg-btn:not(.active) .icon-mask,
+  .segments.wind .seg-btn:not(.active) .icon-mask {
+    color: ButtonText;
+  }
+
+  .seg-btn:disabled,
+  .segments .seg-btn:not(.active):disabled,
+  .segments.tabs .seg-btn:not(.active):disabled,
+  .wp-motion-pill .segments .seg-btn:not(.active):disabled,
+  .wp-tile:disabled {
+    background: transparent;
+    color: GrayText;
+    border-color: transparent;
+  }
+
+  .seg-btn.active:disabled,
+  .segments .seg-btn.active:disabled,
+  .segments.tabs .seg-btn.active:disabled,
+  .wp-motion-pill .segments .seg-btn.active:disabled,
+  .wp-tile.active:disabled {
+    background: ButtonFace;
+    color: GrayText;
+    border: 1px solid GrayText;
+    forced-color-adjust: none;
+  }
+
+  .seg-btn:disabled .icon-mask,
+  .segments .seg-btn.active:disabled .icon-mask,
+  .segments.tabs .seg-btn.active:disabled .icon-mask,
+  .segments.density .seg-btn:not(.active):disabled .icon-mask,
+  .segments.wind .seg-btn:not(.active):disabled .icon-mask {
+    color: GrayText;
+  }
+
+  .seg-swatch {
+    border-color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .seg-btn.active .seg-swatch {
+    border-color: HighlightText;
+  }
+
+  .wp-expand-btn,
+  .tree-guides-btn,
+  .wp-pill-icon-btn {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+    forced-color-adjust: none;
+  }
+
+  .wp-expand-btn:hover,
+  .tree-guides-btn:hover,
+  .wp-pill-icon-btn:hover:not(.active):not(:disabled) {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: Highlight;
+  }
+
+  .wp-pill-icon-btn.active,
+  .wp-pill-icon-btn.active:hover:not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    border: 1px solid HighlightText;
+    opacity: 1;
+    forced-color-adjust: none;
+  }
+
+  .switch-row,
+  .switch-inline,
+  .switch-compact {
+    background: transparent;
+    color: CanvasText;
+    border: none;
+  }
+
+  .switch-row:disabled,
+  .switch-inline:disabled,
+  .switch-compact:disabled {
+    background: transparent;
+    color: GrayText;
+    border: none;
+    opacity: 1;
+  }
+
+  .switch-row:disabled .switch-label,
+  .switch-row:disabled .switch-track {
+    opacity: 1;
+  }
+
+  .switch-track {
+    background: ButtonFace;
+    border: 2px solid ButtonText;
+    forced-color-adjust: none;
+  }
+
+  .switch-row:hover:not(:disabled) .switch-track {
+    filter: none;
+    border-color: Highlight;
+  }
+
+  .switch-row[aria-checked="true"] .switch-track,
+  .switch-inline[aria-checked="true"] .switch-track,
+  .switch-compact[aria-checked="true"] .switch-track {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .switch-thumb {
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    background: ButtonText;
+    box-shadow: none;
+  }
+
+  .switch-row[aria-checked="true"] .switch-thumb,
+  .switch-inline[aria-checked="true"] .switch-thumb,
+  .switch-compact[aria-checked="true"] .switch-thumb {
+    background: HighlightText;
+  }
+
+  .switch-row:disabled .switch-track,
+  .switch-row[aria-checked="true"]:disabled .switch-track,
+  .switch-inline:disabled .switch-track,
+  .switch-inline[aria-checked="true"]:disabled .switch-track,
+  .switch-compact:disabled .switch-track,
+  .switch-compact[aria-checked="true"]:disabled .switch-track {
+    background: ButtonFace;
+    border-color: GrayText;
+  }
+
+  .switch-row:disabled .switch-thumb,
+  .switch-row[aria-checked="true"]:disabled .switch-thumb,
+  .switch-inline:disabled .switch-thumb,
+  .switch-inline[aria-checked="true"]:disabled .switch-thumb,
+  .switch-compact:disabled .switch-thumb,
+  .switch-compact[aria-checked="true"]:disabled .switch-thumb {
+    background: GrayText;
+  }
+
+  .text-input,
+  .select-input,
+  .select-input option {
+    background: Field;
+    color: FieldText;
+  }
+
+  .text-input,
+  .select-input {
+    border: 1px solid FieldText;
+  }
+
+  .text-input::placeholder {
+    color: GrayText;
+    opacity: 1;
+  }
+
+  .text-input:focus,
+  .text-input:focus:not(:focus-visible),
+  .select-input:focus,
+  .select-input:focus:not(:focus-visible) {
+    border-color: Highlight;
+    box-shadow: none;
+  }
+
+  .slider-input,
+  .tree-gift-slider {
+    accent-color: Highlight;
+  }
+
+  .slider-input:disabled,
+  .tree-gift-slider:disabled {
+    accent-color: GrayText;
+    opacity: 1;
+  }
+
+  .tree-thumb-wrap,
+  .tree-editor-stage {
+    border: 1px solid CanvasText;
+  }
+
+  .tree-slot-plus {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+    forced-color-adjust: none;
+  }
+
+  .tree-slot-btn:hover:not(.selected-guide):not(:disabled) {
+    outline: 1px solid Highlight;
+    outline-offset: 0;
+    box-shadow: none;
+  }
+
+  .tree-slot-btn.selected-guide {
+    outline: 2px solid Highlight;
+    outline-offset: 0;
+    box-shadow: none;
+  }
+
+  .tree-gift-handle {
+    border-color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .tree-gift-handle.selected {
+    border: 2px solid Highlight;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .ornament-btn,
+  .tree-gift-style-btn {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+    box-shadow: none;
+  }
+
+  .ornament-btn:hover:not(.active):not(:disabled),
+  .tree-gift-style-btn:hover:not(.active):not(:disabled) {
+    border-color: Highlight;
+    background: ButtonFace;
+  }
+
+  .ornament-btn.active:not(:disabled),
+  .tree-gift-style-btn.active:not(:disabled) {
+    border: 2px solid Highlight;
+    box-shadow: none;
+  }
+
+  .tree-gift-style-btn.active:not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .ornament-btn:disabled,
+  .ornament-btn.active:disabled,
+  .tree-gift-style-btn:disabled,
+  .tree-gift-style-btn.active:disabled {
+    background: ButtonFace;
+    color: GrayText;
+    border: 1px solid GrayText;
+    box-shadow: none;
+    opacity: 1;
+  }
+
+  .progress-track {
+    border: 1px solid CanvasText;
+  }
+
+  .progress-fill {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .icon-mask {
+    background-color: currentColor;
+    forced-color-adjust: none;
+  }
+
+  :focus-visible,
+  .text-input:focus-visible,
+  .select-input:focus-visible,
+  .tree-slot-btn:focus-visible,
+  .tree-guides-btn:focus-visible,
+  .tree-gift-handle:focus-visible,
+  .tree-gift-handle.selected:focus-visible,
+  .wp-expand-btn:focus-visible,
+  .wp-hero:has(.wp-hero-img:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+
+  .wp-hero-img:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+}
+
+/* High Contrast parity when host_info.high_contrast sets data-high-contrast="true" */
+:root[data-high-contrast="true"],
+:root[data-high-contrast="true"][data-theme="light"],
+:root[data-high-contrast="true"][data-theme="dark"],
+:root[data-high-contrast="true"] .modal-dialog.dark-surface {
+  --canvas: Canvas;
+  --card: Canvas;
+  --ink: CanvasText;
+  --soft: CanvasText;
+  --accent: Highlight;
+  --on-accent: HighlightText;
+  --well: Canvas;
+  --track: ButtonFace;
+  --active-track: Highlight;
+  --header-tint: Canvas;
+  --wash: Canvas;
+  --hair: CanvasText;
+  --edge: CanvasText;
+  --ctrl-border: ButtonText;
+  --removal: Highlight;
+  --danger: Highlight;
+  --danger-bg: Canvas;
+  --resume-time: Highlight;
+  --btn-primary-disabled-bg: ButtonFace;
+  --btn-primary-disabled-fg: GrayText;
+  --swatch-border: CanvasText;
+}
+
+:root[data-high-contrast="true"] .icon-img.muted {
+  opacity: 1;
+  filter: none;
+}
+
+:root[data-high-contrast="true"] .wp-tile-expand-hover {
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .card,
+:root[data-high-contrast="true"] .tour-card,
+:root[data-high-contrast="true"] .tour-card-featured,
+:root[data-high-contrast="true"] .tour-promo-card,
+:root[data-high-contrast="true"] .modal-dialog,
+:root[data-high-contrast="true"] .modal-dialog.dark-surface,
+:root[data-high-contrast="true"] .segments,
+:root[data-high-contrast="true"] .segments.tabs,
+:root[data-high-contrast="true"] .wp-gallery,
+:root[data-high-contrast="true"] .wp-motion-pill,
+:root[data-high-contrast="true"] .wp-motion-pill .segments,
+:root[data-high-contrast="true"] .break-custom-panel,
+:root[data-high-contrast="true"] .removal-complete,
+:root[data-high-contrast="true"] .tree-plain-notice,
+:root[data-high-contrast="true"] .tree-gift-editor,
+:root[data-high-contrast="true"] .status-pill,
+:root[data-high-contrast="true"] .error-banner {
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid CanvasText;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .tree-discard-banner {
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid Highlight;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .segments.tabs {
+  padding: 4px;
+}
+
+:root[data-high-contrast="true"] .modal-footer {
+  background: Canvas;
+  border-top: 1px solid CanvasText;
+}
+
+:root[data-high-contrast="true"] .header-wash,
+:root[data-high-contrast="true"] .header-wash-well {
+  background: Canvas;
+}
+
+:root[data-high-contrast="true"] .modal-backdrop.preview-backdrop {
+  background: Canvas;
+}
+
+:root[data-high-contrast="true"] .modal-dialog.preview-wide,
+:root[data-high-contrast="true"] .modal-dialog.preview-wide.is-fullscreen {
+  border: none;
+  background: Canvas;
+}
+
+:root[data-high-contrast="true"] .modal-dialog.preview-wide.is-fullscreen .wp-preview-controls {
+  background: Canvas;
+  border: 1px solid CanvasText;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .segments.disabled,
+:root[data-high-contrast="true"] .choice-row.disabled,
+:root[data-high-contrast="true"] .wp-gallery.disabled,
+:root[data-high-contrast="true"] .tree-palette.disabled {
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .choice-row.disabled .choice-row-label {
+  color: GrayText;
+}
+
+:root[data-high-contrast="true"] .btn,
+:root[data-high-contrast="true"] .btn.destructive,
+:root[data-high-contrast="true"] .btn.tile,
+:root[data-high-contrast="true"] .btn.tile-wide {
+  background: ButtonFace;
+  color: ButtonText;
+  border: 1px solid ButtonText;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .btn:not(.primary):not(.link):not(.active):hover:not(:disabled) {
+  background: ButtonFace;
+  color: ButtonText;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .btn.active:not(.primary):not(.link):not(:disabled),
+:root[data-high-contrast="true"] .btn.active:not(.primary):not(.link):hover:not(:disabled) {
+  background: Highlight;
+  color: HighlightText;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .btn.primary,
+:root[data-high-contrast="true"] .btn.primary:hover:not(:disabled),
+:root[data-high-contrast="true"] .btn.memory-preview-active {
+  background: Highlight;
+  color: HighlightText;
+  border: 1px solid Highlight;
+  box-shadow: none;
+  filter: none;
+}
+
+:root[data-high-contrast="true"] .btn.ghost {
+  background: transparent;
+  color: ButtonText;
+  border: 1px solid transparent;
+}
+
+:root[data-high-contrast="true"] .btn.ghost:hover:not(:disabled) {
+  background: ButtonFace;
+  color: ButtonText;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .btn.link,
+:root[data-high-contrast="true"] .btn.link:hover:not(:disabled) {
+  background: transparent;
+  color: LinkText;
+  border: none;
+}
+
+:root[data-high-contrast="true"] .btn:disabled,
+:root[data-high-contrast="true"] .btn.active:not(.primary):not(.link):disabled,
+:root[data-high-contrast="true"] .btn.tile:disabled,
+:root[data-high-contrast="true"] .btn.tile-wide:disabled,
+:root[data-high-contrast="true"] .btn.primary:disabled,
+:root[data-high-contrast="true"] .btn.destructive:disabled {
+  background: ButtonFace;
+  color: GrayText;
+  border-color: GrayText;
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .btn.ghost:disabled,
+:root[data-high-contrast="true"] .btn.link:disabled {
+  background: transparent;
+  color: GrayText;
+  border-color: transparent;
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .error-banner-close {
+  color: ButtonText;
+  border: 1px solid transparent;
+}
+
+:root[data-high-contrast="true"] .error-banner-close:hover {
+  background: ButtonFace;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .seg-btn,
+:root[data-high-contrast="true"] .segments .seg-btn:not(.active),
+:root[data-high-contrast="true"] .segments.tabs .seg-btn:not(.active),
+:root[data-high-contrast="true"] .wp-motion-pill .segments .seg-btn:not(.active),
+:root[data-high-contrast="true"] .wp-tile {
+  background: transparent;
+  color: ButtonText;
+  border: 1px solid transparent;
+}
+
+:root[data-high-contrast="true"] .seg-btn:hover:not(.active):not(:disabled),
+:root[data-high-contrast="true"] .segments.tabs .seg-btn:hover:not(.active):not(:disabled),
+:root[data-high-contrast="true"] .wp-motion-pill .segments .seg-btn:hover:not(.active):not(:disabled),
+:root[data-high-contrast="true"] .wp-tile:hover:not(.active):not(:disabled) {
+  background: ButtonFace;
+  color: ButtonText;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .seg-btn.active,
+:root[data-high-contrast="true"] .segments .seg-btn.active,
+:root[data-high-contrast="true"] .segments.tabs .seg-btn.active,
+:root[data-high-contrast="true"] .wp-motion-pill .segments .seg-btn.active,
+:root[data-high-contrast="true"] .wp-tile.active {
+  background: Highlight;
+  color: HighlightText;
+  border: 1px solid HighlightText;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .seg-btn.active .icon-mask,
+:root[data-high-contrast="true"] .segments .seg-btn.active .icon-mask,
+:root[data-high-contrast="true"] .segments.tabs .seg-btn.active .icon-mask {
+  color: HighlightText;
+}
+
+:root[data-high-contrast="true"] .segments.density .seg-btn:not(.active) .icon-mask,
+:root[data-high-contrast="true"] .segments.wind .seg-btn:not(.active) .icon-mask {
+  color: ButtonText;
+}
+
+:root[data-high-contrast="true"] .seg-btn:disabled,
+:root[data-high-contrast="true"] .segments .seg-btn:not(.active):disabled,
+:root[data-high-contrast="true"] .segments.tabs .seg-btn:not(.active):disabled,
+:root[data-high-contrast="true"] .wp-motion-pill .segments .seg-btn:not(.active):disabled,
+:root[data-high-contrast="true"] .wp-tile:disabled {
+  background: transparent;
+  color: GrayText;
+  border-color: transparent;
+}
+
+:root[data-high-contrast="true"] .seg-btn.active:disabled,
+:root[data-high-contrast="true"] .segments .seg-btn.active:disabled,
+:root[data-high-contrast="true"] .segments.tabs .seg-btn.active:disabled,
+:root[data-high-contrast="true"] .wp-motion-pill .segments .seg-btn.active:disabled,
+:root[data-high-contrast="true"] .wp-tile.active:disabled {
+  background: ButtonFace;
+  color: GrayText;
+  border: 1px solid GrayText;
+}
+
+:root[data-high-contrast="true"] .seg-btn:disabled .icon-mask,
+:root[data-high-contrast="true"] .segments .seg-btn.active:disabled .icon-mask,
+:root[data-high-contrast="true"] .segments.tabs .seg-btn.active:disabled .icon-mask,
+:root[data-high-contrast="true"] .segments.density .seg-btn:not(.active):disabled .icon-mask,
+:root[data-high-contrast="true"] .segments.wind .seg-btn:not(.active):disabled .icon-mask {
+  color: GrayText;
+}
+
+:root[data-high-contrast="true"] .seg-swatch {
+  border-color: CanvasText;
+}
+
+:root[data-high-contrast="true"] .seg-btn.active .seg-swatch {
+  border-color: HighlightText;
+}
+
+:root[data-high-contrast="true"] .switch-row,
+:root[data-high-contrast="true"] .switch-inline,
+:root[data-high-contrast="true"] .switch-compact {
+  background: transparent;
+  color: CanvasText;
+  border: none;
+}
+
+:root[data-high-contrast="true"] .switch-track {
+  background: ButtonFace;
+  border: 2px solid ButtonText;
+}
+
+:root[data-high-contrast="true"] .switch-row:hover:not(:disabled) .switch-track {
+  filter: none;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .switch-row[aria-checked="true"] .switch-track,
+:root[data-high-contrast="true"] .switch-inline[aria-checked="true"] .switch-track,
+:root[data-high-contrast="true"] .switch-compact[aria-checked="true"] .switch-track {
+  background: Highlight;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .switch-thumb {
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: ButtonText;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .switch-row[aria-checked="true"] .switch-thumb,
+:root[data-high-contrast="true"] .switch-inline[aria-checked="true"] .switch-thumb,
+:root[data-high-contrast="true"] .switch-compact[aria-checked="true"] .switch-thumb {
+  background: HighlightText;
+}
+
+:root[data-high-contrast="true"] .switch-row:disabled,
+:root[data-high-contrast="true"] .switch-inline:disabled,
+:root[data-high-contrast="true"] .switch-compact:disabled,
+:root[data-high-contrast="true"] .switch-row:disabled .switch-label,
+:root[data-high-contrast="true"] .switch-row:disabled .switch-track {
+  color: GrayText;
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .switch-row:disabled .switch-track,
+:root[data-high-contrast="true"] .switch-row[aria-checked="true"]:disabled .switch-track,
+:root[data-high-contrast="true"] .switch-inline:disabled .switch-track,
+:root[data-high-contrast="true"] .switch-inline[aria-checked="true"]:disabled .switch-track,
+:root[data-high-contrast="true"] .switch-compact:disabled .switch-track,
+:root[data-high-contrast="true"] .switch-compact[aria-checked="true"]:disabled .switch-track {
+  background: ButtonFace;
+  border-color: GrayText;
+}
+
+:root[data-high-contrast="true"] .switch-row:disabled .switch-thumb,
+:root[data-high-contrast="true"] .switch-row[aria-checked="true"]:disabled .switch-thumb,
+:root[data-high-contrast="true"] .switch-inline:disabled .switch-thumb,
+:root[data-high-contrast="true"] .switch-inline[aria-checked="true"]:disabled .switch-thumb,
+:root[data-high-contrast="true"] .switch-compact:disabled .switch-thumb,
+:root[data-high-contrast="true"] .switch-compact[aria-checked="true"]:disabled .switch-thumb {
+  background: GrayText;
+}
+
+:root[data-high-contrast="true"] .text-input,
+:root[data-high-contrast="true"] .select-input,
+:root[data-high-contrast="true"] .select-input option {
+  background: Field;
+  color: FieldText;
+}
+
+:root[data-high-contrast="true"] .text-input,
+:root[data-high-contrast="true"] .select-input {
+  border: 1px solid FieldText;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .text-input::placeholder {
+  color: GrayText;
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .text-input:focus,
+:root[data-high-contrast="true"] .text-input:focus:not(:focus-visible),
+:root[data-high-contrast="true"] .select-input:focus,
+:root[data-high-contrast="true"] .select-input:focus:not(:focus-visible) {
+  border-color: Highlight;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .slider-input,
+:root[data-high-contrast="true"] .tree-gift-slider {
+  accent-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .slider-input:disabled,
+:root[data-high-contrast="true"] .tree-gift-slider:disabled {
+  accent-color: GrayText;
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .tour-visual,
+:root[data-high-contrast="true"] .tour-visual-media,
+:root[data-high-contrast="true"] .tour-chip {
+  background: Canvas;
+  border: 1px solid CanvasText;
+  color: CanvasText;
+}
+
+:root[data-high-contrast="true"] .tour-eolin-badge {
+  background: Canvas;
+  color: CanvasText;
+}
+
+:root[data-high-contrast="true"] .tour-footer {
+  border-top-color: CanvasText;
+}
+
+:root[data-high-contrast="true"] .tour-dot-btn {
+  background: transparent;
+  border: none;
+}
+
+:root[data-high-contrast="true"] .tour-dot-btn:hover:not(:disabled) {
+  background: transparent;
+}
+
+:root[data-high-contrast="true"] .tour-dot-btn:hover:not(:disabled) .tour-dot:not(.active) {
+  background: Highlight;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .tour-dot-btn:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .tour-dot {
+  background: ButtonFace;
+  border: 1px solid CanvasText;
+}
+
+:root[data-high-contrast="true"] .tour-dot.done {
+  background: CanvasText;
+}
+
+:root[data-high-contrast="true"] .tour-dot.active {
+  background: Highlight;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .removal-step-badge {
+  background: ButtonFace;
+  color: ButtonText;
+  border: 1px solid ButtonText;
+}
+
+:root[data-high-contrast="true"] .removal-step-badge.is-done {
+  background: Highlight;
+  color: HighlightText;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .removal-step-badge.is-active,
+:root[data-high-contrast="true"] .removal-step-badge.is-working,
+:root[data-high-contrast="true"] .removal-step-badge.is-pending,
+:root[data-high-contrast="true"] .removal-step-badge.is-failed {
+  background: Canvas;
+  color: Highlight;
+  border: 2px solid Highlight;
+}
+
+:root[data-high-contrast="true"] .removal-step.is-failed .removal-step-title {
+  color: Highlight;
+}
+
+:root[data-high-contrast="true"] .postcard-motion-badge {
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid CanvasText;
+}
+
+:root[data-high-contrast="true"] .wp-expand-btn,
+:root[data-high-contrast="true"] .tree-guides-btn,
+:root[data-high-contrast="true"] .wp-pill-icon-btn {
+  background: ButtonFace;
+  color: ButtonText;
+  border: 1px solid ButtonText;
+}
+
+:root[data-high-contrast="true"] .wp-expand-btn:hover,
+:root[data-high-contrast="true"] .tree-guides-btn:hover,
+:root[data-high-contrast="true"] .wp-pill-icon-btn:hover:not(.active):not(:disabled) {
+  background: ButtonFace;
+  color: ButtonText;
+  border-color: Highlight;
+}
+
+:root[data-high-contrast="true"] .wp-pill-icon-btn.active,
+:root[data-high-contrast="true"] .wp-pill-icon-btn.active:hover:not(:disabled) {
+  background: Highlight;
+  color: HighlightText;
+  border: 1px solid HighlightText;
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .tree-thumb-wrap,
+:root[data-high-contrast="true"] .tree-editor-stage {
+  border: 1px solid CanvasText;
+}
+
+:root[data-high-contrast="true"] .tree-slot-plus {
+  background: ButtonFace;
+  color: ButtonText;
+  border: 1px solid ButtonText;
+}
+
+:root[data-high-contrast="true"] .tree-slot-btn:hover:not(.selected-guide):not(:disabled) {
+  outline: 1px solid Highlight;
+  outline-offset: 0;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .tree-slot-btn.selected-guide {
+  outline: 2px solid Highlight;
+  outline-offset: 0;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .tree-gift-handle {
+  border-color: CanvasText;
+}
+
+:root[data-high-contrast="true"] .tree-gift-handle.selected {
+  border: 2px solid Highlight;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .ornament-btn,
+:root[data-high-contrast="true"] .tree-gift-style-btn {
+  background: ButtonFace;
+  color: ButtonText;
+  border: 1px solid ButtonText;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .ornament-btn:hover:not(.active):not(:disabled),
+:root[data-high-contrast="true"] .tree-gift-style-btn:hover:not(.active):not(:disabled) {
+  border-color: Highlight;
+  background: ButtonFace;
+}
+
+:root[data-high-contrast="true"] .ornament-btn.active:not(:disabled),
+:root[data-high-contrast="true"] .tree-gift-style-btn.active:not(:disabled) {
+  border: 2px solid Highlight;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .tree-gift-style-btn.active:not(:disabled) {
+  background: Highlight;
+  color: HighlightText;
+}
+
+:root[data-high-contrast="true"] .ornament-btn:disabled,
+:root[data-high-contrast="true"] .ornament-btn.active:disabled,
+:root[data-high-contrast="true"] .tree-gift-style-btn:disabled,
+:root[data-high-contrast="true"] .tree-gift-style-btn.active:disabled {
+  background: ButtonFace;
+  color: GrayText;
+  border: 1px solid GrayText;
+  box-shadow: none;
+  opacity: 1;
+}
+
+:root[data-high-contrast="true"] .progress-track {
+  border: 1px solid CanvasText;
+}
+
+:root[data-high-contrast="true"] .progress-fill {
+  background: Highlight;
+}
+
+:root[data-high-contrast="true"] :focus-visible,
+:root[data-high-contrast="true"] .text-input:focus-visible,
+:root[data-high-contrast="true"] .select-input:focus-visible,
+:root[data-high-contrast="true"] .tree-slot-btn:focus-visible,
+:root[data-high-contrast="true"] .tree-guides-btn:focus-visible,
+:root[data-high-contrast="true"] .tree-gift-handle:focus-visible,
+:root[data-high-contrast="true"] .tree-gift-handle.selected:focus-visible,
+:root[data-high-contrast="true"] .wp-expand-btn:focus-visible,
+:root[data-high-contrast="true"] .wp-hero:has(.wp-hero-img:focus-visible) {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+:root[data-high-contrast="true"] .wp-hero-img:focus-visible {
+  outline: none;
+  box-shadow: none;
+}

@@ -1,0 +1,2899 @@
+//! Transparent captures from the 3D rig. The live schedule, not a video
+//! clock, selects the pose. Each capture includes its own support and hit data.
+use super::*;
+use effects_core::{
+    cat::{Beat, Cue},
+    objects::CatPart,
+};
+use std::{collections::BTreeMap, ops::Range, sync::LazyLock};
+
+mod codec;
+mod fall;
+#[cfg(test)]
+mod inspect;
+mod life;
+#[cfg(test)]
+mod soak;
+
+static TIMING: LazyLock<CatTiming> = LazyLock::new(CatTiming::desktop);
+const WIDTH: usize = 224;
+const HEIGHT: usize = 144;
+const BASE: f32 = 55.;
+const BYTES: usize = WIDTH * HEIGHT * 8;
+const WITH_FOREGROUND: usize = WIDTH * HEIGHT * 12;
+const TRACKS: &[&str] = &[
+    "rest",
+    "front",
+    "pet",
+    "loaf",
+    "curl",
+    "sleep",
+    "dream",
+    "wake",
+    "yawn",
+    "quietYawn",
+    "shake",
+    "rise",
+    "stand",
+    "stretch",
+    "start",
+    "walk",
+    "stop",
+    "sit",
+    "turn",
+    "turnOut",
+    "sitTurn",
+    "sitTurnOut",
+    "lift",
+    "hang",
+    "hangHalf",
+    "hangShut",
+    "lower",
+    "fallHang",
+    "fallLift",
+    "absorb",
+    "softLand",
+    "scoop",
+    "extend",
+    "cushion",
+    "land",
+    "stalk",
+    "standStalk",
+    "ready",
+    "spring",
+    "miss",
+    "swat",
+    "lowSwat",
+    "cradle",
+    "follow",
+    "unclasp",
+    "flinch",
+    "quietFlinch",
+    "flake",
+    "flakeLift",
+    "blink",
+    "slowBlink",
+    "twitch",
+    "swish",
+    "lookLeft",
+    "lookRight",
+    "sitSigh",
+    "frontBlink",
+    "frontSlow",
+    "frontTwitch",
+    "frontSwish",
+    "frontLeft",
+    "frontRight",
+    "loafBlink",
+    "loafSlow",
+    "loafTwitch",
+    "loafSigh",
+    "sleepSigh",
+    "tailTip",
+    "stalkTwitch",
+    "frontRest",
+    "loafRest",
+    "standRest",
+    "petLean",
+    "quietSwish",
+    "quietFront",
+    "quietSigh",
+    "quietLoaf",
+    "quietSleep",
+    "plantStart",
+    "plantWalk",
+    "plantStop",
+    "wash",
+    "scratch",
+    "preen",
+    "watch",
+    "reachWalk",
+    "reachStep",
+    "reachBody",
+    "reachTurn",
+    "reachPivot",
+    "reachRest",
+    "reachLife",
+    "brace",
+];
+
+struct Capture {
+    phase: f64,
+    feet: [[f32; 2]; 4],
+    weights: [f32; 4],
+    centers: [[f32; 2]; 3],
+    fit: [f32; 3],
+    shift: f32,
+    travel: f32,
+    socket: [f32; 2],
+    reference: usize,
+    stream: Range<usize>,
+}
+
+pub struct FrameSet {
+    bytes: Vec<u8>,
+    tracks: BTreeMap<&'static str, Range<usize>>,
+    poses: Vec<Capture>,
+    decoder: codec::Decoder,
+    pixels: Vec<u8>,
+    current: Option<usize>,
+    motion: Motion,
+}
+
+fn take<'a>(input: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
+    let (item, tail) = input.split_at_checked(count)?;
+    *input = tail;
+    Some(item)
+}
+
+fn uint(input: &mut &[u8]) -> Option<usize> {
+    Some(u32::from_le_bytes(take(input, 4)?.try_into().ok()?) as usize)
+}
+
+impl FrameSet {
+    pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D11";
+
+    /// Index one coat without inflating it. Each seek needs at most one
+    /// independent reference and one delta, even when playing backwards.
+    pub fn parse(bytes: Vec<u8>) -> Option<Self> {
+        if bytes.len() > 64 * 1024 * 1024 {
+            return None;
+        }
+        let mut input = bytes.strip_prefix(Self::SIGNATURE)?;
+        let mut tracks = BTreeMap::new();
+        let mut poses = Vec::new();
+        for &name in TRACKS {
+            let label = take(&mut input, 12)?;
+            let count = uint(&mut input)?;
+            if !label.starts_with(name.as_bytes())
+                || label[name.len()..].iter().any(|&b| b != 0)
+                || !(1..=256).contains(&count)
+            {
+                return None;
+            }
+            let first = poses.len();
+            tracks.insert(name, first..first + count);
+            for index in 0..count {
+                let mut m = [0f32; 25];
+                for v in &mut m {
+                    *v = f32::from_le_bytes(take(&mut input, 4)?.try_into().ok()?);
+                    if !v.is_finite() || v.abs() > 64. {
+                        return None;
+                    }
+                }
+                let weights: [f32; 4] = m[8..12].try_into().ok()?;
+                let fit: [f32; 3] = m[18..21].try_into().ok()?;
+                let n = uint(&mut input)?;
+                let load = if fall::airborne(name) { 0. } else { 1. };
+                if weights.iter().any(|&v| v < 0.)
+                    || (weights.iter().sum::<f32>() - load).abs() > 1e-5
+                    || fit.iter().any(|v| !(0.5..=1.).contains(v))
+                    || !(0. ..=9.).contains(&m[21])
+                    || !(0. ..=1.).contains(&m[22])
+                    || !(codec::MIN_STREAM..=Self::decoded_size(name)).contains(&n)
+                {
+                    return None;
+                }
+                let start = bytes.len() - input.len();
+                let reference = usize::from(take(&mut input, n)?[0]);
+                if reference >= count {
+                    return None;
+                }
+                poses.push(Capture {
+                    phase: index as f64 / (count - 1).max(1) as f64,
+                    feet: std::array::from_fn(|i| [m[2 * i], m[2 * i + 1]]),
+                    weights,
+                    centers: std::array::from_fn(|i| [m[12 + 2 * i], m[13 + 2 * i]]),
+                    fit,
+                    shift: m[21],
+                    travel: m[22],
+                    socket: [m[23], m[24]],
+                    reference: first + reference,
+                    stream: start..start + n,
+                });
+            }
+            // A group may refer forward to its middle frame, but chains
+            // and cycles would invalidate the constant-time seek bound.
+            for pose in &poses[first..] {
+                if poses[pose.reference].reference != pose.reference {
+                    return None;
+                }
+            }
+        }
+        if !input.is_empty() {
+            return None;
+        }
+        poses.shrink_to_fit();
+        Some(Self {
+            bytes,
+            tracks,
+            poses,
+            decoder: codec::Decoder::new(),
+            pixels: Vec::with_capacity(WITH_FOREGROUND),
+            current: None,
+            motion: Motion::default(),
+        })
+    }
+
+    fn decoded_size(track: &str) -> usize {
+        if track == "cradle" {
+            WITH_FOREGROUND
+        } else {
+            BYTES
+        }
+    }
+
+    // The painted pose already contains the weight shift. Over a drift,
+    // applying the instantaneous load again to the entire rigid image
+    // would lift the head by half the height of the drift in one frame.
+    // Move four ground probes between the two support footprints instead.
+    // Sort in ground order so a crossing leg cannot drag a probe back.
+    fn support(&self, (track, t): Pose) -> Option<([f32; 4], [f32; 4])> {
+        let (from, to, t) = match track {
+            _ if fall::airborne(track)
+                || matches!(
+                    track,
+                    "absorb" | "softLand" | "fallHang" | "fallLift" | "lower" | "extend"
+                ) =>
+            {
+                // Sample the final footprint for the entire descent. The
+                // shader blends into it as gravity brings the paws down.
+                let stand = &self.poses[self.tracks["stand"].start];
+                return Some((stand.feet.map(|p| p[0]), stand.weights));
+            }
+            "wash" | "scratch" | "preen" | "watch" => {
+                // Lifting a forepaw (wash) or hind paw (scratch) shifts the
+                // captured contact weights without moving the grounded seat.
+                // Keep the stationary sitting footprint so snow drifts never
+                // bounce the body mid-gesture.
+                let rest = &self.poses[self.tracks["rest"].start];
+                return Some((rest.feet.map(|p| p[0] - rest.shift), rest.weights));
+            }
+            "plantStart" | "plantWalk" | "plantStop" => {
+                // A foot in the air must not raise the body before landing.
+                // Use the actual last stride, including unequal loads, across
+                // a second interruption (e.g. a pickup and immediate drop).
+                let i = self.index((track, t)) - self.tracks[track].start;
+                let u = (i % PLANT_SAMPLES + 1) as f64 / (PLANT_SAMPLES + 1) as f64;
+                (
+                    &self.poses[self.index(self.motion.last_stride?)],
+                    &self.poses[self.tracks["stand"].start],
+                    u,
+                )
+            }
+            "front" | "turn" | "turnOut" | "sitTurn" | "sitTurnOut" | "rise" | "sit"
+            | "stretch" | "loaf" | "curl" | "wake" | "dream" | "scoop" | "land" => {
+                let range = &self.tracks[track];
+                (&self.poses[range.start], &self.poses[range.end - 1], t)
+            }
+            _ => return None,
+        };
+        let footprint = |p: &Capture| {
+            let mut probes: [_; 4] =
+                std::array::from_fn(|i| (p.feet[i][0] - p.shift, p.weights[i]));
+            probes.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            probes
+        };
+        let start = footprint(from);
+        let end = footprint(to);
+        let t = t.clamp(0., 1.) as f32;
+        let u = t * t * (3. - 2. * t);
+        let mix = |a: f32, b: f32| a + (b - a) * u;
+        Some((
+            std::array::from_fn(|i| mix(start[i].0, end[i].0)),
+            std::array::from_fn(|i| mix(start[i].1, end[i].1)),
+        ))
+    }
+
+    fn index(&self, (track, t): Pose) -> usize {
+        let range = &self.tracks[track];
+        range.start + ((range.len() - 1) as f64 * t.clamp(0., 1.)).round() as usize
+    }
+
+    fn select(&mut self, pose @ (track, _): Pose, raised: bool) -> Option<&Capture> {
+        let index = self.index(pose);
+        let capture = &self.poses[index];
+        // A grounded pose can also be the first part of an interrupted
+        // stride in the air. Give it a separate key in the Metal ring.
+        let lift_shadow = raised
+            && !fall::airborne(track)
+            && !matches!(
+                track,
+                "lift"
+                    | "hang"
+                    | "hangHalf"
+                    | "hangShut"
+                    | "lower"
+                    | "fallHang"
+                    | "fallLift"
+                    | "scoop"
+                    | "extend"
+            );
+        let key = if lift_shadow {
+            index + self.poses.len()
+        } else {
+            index
+        };
+        if self.current != Some(key) {
+            self.current = None;
+            self.pixels.resize(Self::decoded_size(track), 0);
+            self.decoder
+                .decode(&self.bytes, &self.poses, index, &mut self.pixels)?;
+            if lift_shadow {
+                // scene.js paints the contact pads as a black alpha matte
+                // at the floor. Even the black coat has coloured soles.
+                const FLOOR: usize = BASE as usize * 2;
+                let strip = (FLOOR - 4) * WIDTH * 4..(FLOOR + 4) * WIDTH * 4;
+                for texel in self.pixels[strip].chunks_exact_mut(4) {
+                    if texel[..3] == [0; 3] {
+                        texel[3] = 0;
+                    }
+                }
+            }
+            self.current = Some(key);
+        }
+        Some(capture)
+    }
+}
+
+type Pose = (&'static str, f64);
+
+// Leave the snow behind on a direct interaction. Before contact the empty
+// reach can unwind. After contact follow the lowering wrist forward so the
+// ice never re-forms or flies up. Keep the real ball impact at phase 0.4.
+fn withdraw_flake((track, at): Pose, (next, t): Pose) -> Pose {
+    const TOUCH: f64 = 202. / 512.;
+    const LOWER: f64 = 438. / 512.;
+    let (budget, end) = match next {
+        "swat" => (0.16, 0.4),
+        "rest" => (0.90, 1.),
+        "pet" | "lift" | "land" | "flinch" | "quietFlinch" | "stalk" | "front" | "sitTurn"
+        | "loaf" | "yawn" | "quietYawn" | "rise" | "shake" => (0.38, 1.),
+        _ => return (next, t),
+    };
+    if t <= 0. {
+        return (track, at);
+    }
+    if t >= end {
+        return (next, if next == "rest" { 0. } else { t.clamp(0., 1.) });
+    }
+    let (clip, start, finish, amount) = if track == "flakeLift" || at < TOUCH {
+        let raised = if track == "flakeLift" { at } else { at / TOUCH };
+        ("flakeLift", raised, 0., raised)
+    } else {
+        let start = at.max(LOWER);
+        ("flake", start, 1., (1. - start) / (1. - LOWER))
+    };
+    let split = budget * amount;
+    if t < split {
+        (clip, start + (finish - start) * t / split)
+    } else if next == "rest" {
+        ("rest", 0.)
+    } else {
+        (next, end * (t - split) / (end - split))
+    }
+}
+
+// desktop-carry.js stores only the interior samples of each fall.
+// The source is the actual grip at release. All rows arrive on the
+// same two forepaws and the weight transfers to the heels afterwards.
+fn release(source: Pose, t: f64) -> Pose {
+    const HANG: usize = 12;
+    const LIFT: usize = 22;
+    let (track, phase) = source;
+    let (id, row, count, steps) = if track == "lift" && phase < 1. - 0.5 / LIFT as f64 {
+        ("fallLift", (phase * LIFT as f64).round() as usize, LIFT, 10)
+    } else {
+        let start = if track == "lift" {
+            0
+        } else {
+            (phase * HANG as f64).round() as usize % HANG
+        };
+        ("fallHang", start, HANG, 13)
+    };
+    let step = (t * (steps + 1) as f64).round() as usize;
+    if step == 0 {
+        return source;
+    }
+    if step > steps {
+        return ("lower", 1.);
+    }
+    // The zero sway phase doubles as the complete reference descent.
+    let skip = usize::from(id == "fallHang");
+    if row < skip {
+        return ("lower", t);
+    }
+    let index = (row - skip) * steps + step - 1;
+    (id, index as f64 / ((count - skip) * steps - 1) as f64)
+}
+
+// A quick release or a moving Dock can start a fall before the legs
+// are out. Never insert the dangling pose into that short descent.
+fn grounded_target((next, u): Pose) -> Pose {
+    const TOUCHDOWN: f64 = 0.24;
+    match next {
+        "lower" => ("land", TOUCHDOWN * u),
+        "land" => ("land", TOUCHDOWN + (1. - TOUCHDOWN) * u),
+        _ => (next, u),
+    }
+}
+
+// Start a lift from standing without passing through a seated pose in
+// midair. "scoop" and "extend" meet with the hind toes just off the floor.
+fn standing_action(target: Pose, u: f64) -> Option<Pose> {
+    match target {
+        ("lift", _) if u < 0.44 => Some(("scoop", u / 0.44)),
+        ("lift", _) if u < 1. => Some(("extend", (u - 0.44) / 0.56)),
+        ("lift", _) => Some(("lift", 1.)),
+        ("lower", _) => Some(("stand", 0.)),
+        ("land", t) => Some(("cushion", t.min(u))),
+        _ => None,
+    }
+}
+
+// Return to the support on the current side of the swap. Before the
+// marker this unwinds the pivot. After it the last steps continue forward.
+fn settle_turn((track, at): Pose, target: Pose) -> Pose {
+    let (next, t) = grounded_target(target);
+    if t <= 0. {
+        return (track, at);
+    }
+    let standing = matches!(track, "turn" | "turnOut");
+    let at = at.clamp(0., 1.);
+    let pivot = if standing { 0.35 } else { 0.59 };
+    let end = pivot * at;
+    if t < end {
+        return (track, at - t / pivot);
+    }
+    if standing && let Some(action) = standing_action(target, (t - end) / (1. - end)) {
+        return action;
+    }
+    let sit = if standing { 0.36 } else { 0. };
+    if t < end + sit {
+        return ("sit", (t - end) / sit);
+    }
+    (next, (t - (end + sit)) / (1. - (end + sit)))
+}
+
+const PLANT_SAMPLES: usize = 7;
+
+// Each row of seven in-betweens in desktop-walk.js links one gait phase
+// to standing. The first frame is the exact last frame on screen. A
+// quick release during that handoff continues along the very same row.
+fn gather_step(source: Pose, target: Pose) -> Pose {
+    const STEP: f64 = 0.26 / (PLANT_SAMPLES + 1) as f64;
+    let (track, at) = source;
+    let (next, t) = grounded_target(target);
+    if t <= 0. {
+        return source;
+    }
+    if t >= 1. {
+        return (next, 1.);
+    }
+    let at = at.clamp(0., 1.);
+    let mut lead = 0.;
+    let mut seated = 0.;
+    match track {
+        "stand" | "standRest" => {}
+        "land" | "cushion" | "absorb" | "softLand" => {
+            lead = 0.25 * (1. - at);
+            if t < lead {
+                return (track, at + (1. - at) * t / lead);
+            }
+        }
+        "sit" => seated = at,
+        "stretch" => {
+            // The paws reach their furthest point in the middle of the
+            // stretch. Return to the nearer of its two standing endpoints.
+            let end = if at < 0.5 { 0. } else { 1. };
+            lead = 0.76 * (end - at).abs();
+            if t < lead {
+                return (track, at + (end - at) * t / lead);
+            }
+        }
+        _ => {
+            let (plant, rows) = match track {
+                "start" | "plantStart" => ("plantStart", 12),
+                "walk" | "plantWalk" => ("plantWalk", 24),
+                "stop" | "plantStop" => ("plantStop", 12),
+                _ => unreachable!(),
+            };
+            let last = rows * PLANT_SAMPLES - 1;
+            let (row, done) = if track == plant {
+                let index = (at * last as f64).round() as usize;
+                (index / PLANT_SAMPLES, index % PLANT_SAMPLES + 1)
+            } else {
+                let row = (at * rows as f64).floor() as usize;
+                (row.min(rows - 1), 0)
+            };
+            lead = (PLANT_SAMPLES + 1 - done) as f64 * STEP;
+            if t < lead {
+                let step = done + (t / STEP).round() as usize;
+                if step == 0 {
+                    return source;
+                }
+                if step <= PLANT_SAMPLES {
+                    let index = row * PLANT_SAMPLES + step - 1;
+                    return (plant, index as f64 / last as f64);
+                }
+                return ("stand", 0.);
+            }
+        }
+    }
+    if seated == 0.
+        && let Some(action) = standing_action(target, (t - lead) / (1. - lead))
+    {
+        return action;
+    }
+    let end = lead + 0.39 * (1. - seated);
+    if t < end {
+        ("sit", seated + (t - lead) / 0.39)
+    } else {
+        (next, (t - end) / (1. - end))
+    }
+}
+
+// Both paths pass through the seated rest pose. If the cheek isn't down
+// yet, retrace only the turn already made, then unfold the forelegs. Once
+// asleep use the authored forward wake instead, so the eyes open first.
+fn unfold((track, at): Pose, target: Pose) -> Pose {
+    const TURN: f64 = 0.43;
+    const FOLD: f64 = 0.28;
+    const WAKE: f64 = 0.67;
+    let (next, t) = grounded_target(target);
+    let at = at.clamp(0., 1.);
+    let (turn, fold, start) = match track {
+        "loaf" => (0., at, 1.),
+        "curl" => (at, 1., 1.),
+        "wake" => (0., 0., at),
+        "sleep" => (0., 0., 0.),
+        _ => unreachable!(),
+    };
+    // Divide the available time in proportion to the remaining travel.
+    // A tiny interruption should not take as long as a complete unroll.
+    let lead = TURN * turn;
+    let end = lead + FOLD * fold + WAKE * (1. - start);
+    if t < lead {
+        ("curl", turn - t / TURN)
+    } else if t < end && fold > 0. {
+        ("loaf", fold - (t - lead) / FOLD)
+    } else if t < end {
+        ("wake", start + t / WAKE)
+    } else {
+        (next, (t - end) / (1. - end))
+    }
+}
+
+fn life_duration(track: &str) -> Option<f64> {
+    let beat = match track {
+        "wash" => Beat::Wash,
+        "scratch" => Beat::Scratch,
+        "preen" => Beat::Preen,
+        "watch" => Beat::Watch,
+        _ => return None,
+    };
+    Some(TIMING.beats[beat as usize].duration[0] as f64)
+}
+
+// Retract a gesture from its last displayed sample. Each optional second
+// clip starts at a matching pose, including the two exits from the roll.
+fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
+    let (track, at) = source;
+    let (next, t) = grounded_target(target);
+    let nearest = if at < 0.5 { 0. } else { 1. };
+    if life_duration(track).is_some() {
+        // Reserve the rest of the clip for the new action, including its
+        // contact or facing cue. A small movement needs less of this budget.
+        let (budget, limit) = match next {
+            "swat" => (0.50, 0.4),
+            "pet" => (0.60, 1.),
+            "stalk" | "land" => (0.46, 1.),
+            "rest" => (0.90, 1.),
+            "loaf" | "yawn" | "quietYawn" => (0.22, 1.),
+            "lift" | "flinch" | "quietFlinch" | "front" | "sitTurn" | "rise" | "shake" => {
+                (0.38, 1.)
+            }
+            _ => return None,
+        };
+        if t <= 0. {
+            return Some(source);
+        }
+        if t >= limit {
+            return Some((next, if next == "rest" { 0. } else { t.clamp(0., 1.) }));
+        }
+        let retreat = life::Retreat::new(source);
+        let duration = retreat.duration();
+        let first = limit * budget * (duration / life::MAX_MS).min(1.).sqrt();
+        return Some(if t < first {
+            retreat.sample(duration * t / first)
+        } else if next == "rest" {
+            ("rest", 0.)
+        } else {
+            (next, limit * (t - first) / (limit - first))
+        });
+    }
+    if track == "pet" && next == "pet" {
+        return Some(("pet", at + (1. - at) * t.clamp(0., 1.)));
+    }
+    if track == "swat" && next == "swat" {
+        if t <= 0. {
+            return Some(source);
+        }
+        if t >= 0.4 {
+            return Some(("swat", t.clamp(0., 1.)));
+        }
+        if at <= 0.4 {
+            return Some(("swat", at + (0.4 - at) * t / 0.4));
+        }
+        let split = 0.2 * ((1. - at) / 0.6);
+        return Some(if t < split {
+            ("swat", at + (1. - at) * t / split)
+        } else {
+            ("swat", 0.4 * (t - split) / (0.4 - split))
+        });
+    }
+    let (end, rate, via, span) = match track {
+        "flinch" | "quietFlinch" | "slowBlink" if next == "lift" => (nearest, 0.25, None, 0.),
+        "pet" => (0., 0.27, None, 0.),
+        "petLean" => (nearest, 0.23, Some(("pet", 1.)), 0.27),
+        "shake" | "yawn" | "quietYawn" => (nearest, 0.66, None, 0.),
+        "stalk" => (0., 0.55, None, 0.),
+        "ready" => (0., 0.21, Some(("stalk", 1.)), 0.52),
+        "standStalk" if at < 0.6 => (0., 0.54, Some(("sit", 0.)), 0.37),
+        "standStalk" => (1., 0.53, Some(("stalk", 1.)), 0.52),
+        "swat" => (nearest, 0.77, None, 0.),
+        "lowSwat" if at < 0.25 => (0., 0.8, Some(("stalk", 1.)), 0.53),
+        "lowSwat" => (1., 0.8, None, 0.),
+        "cradle" if at < 0.36 => (0., 1.45, Some(("miss", 0.)), 0.19),
+        "cradle" if at < 0.84 => (184. / 252., 1.47, Some(("unclasp", 0.)), 0.18),
+        "cradle" => (1., 1.0, Some(("follow", 0.)), 0.49),
+        "follow" => (1., 0.49, None, 0.),
+        "unclasp" | "miss" => (1., 0.19, None, 0.),
+        _ => return None,
+    };
+    if t <= 0. {
+        return Some(source);
+    }
+    let first = (at - end).abs() * rate;
+    let exit = first + span;
+    let limit = if next == "swat" && exit < 0.32 {
+        0.4
+    } else {
+        1.
+    };
+    if t >= limit {
+        return Some((next, if next == "rest" { 0. } else { t.clamp(0., 1.) }));
+    }
+    if t < first {
+        return Some((track, at + (end - at) * t / first));
+    }
+    if let Some((id, start)) = via
+        && t < exit
+    {
+        let phase = (t - first) / span;
+        return Some((id, if start == 0. { phase } else { 1. - phase }));
+    }
+    Some(if next == "rest" {
+        ("rest", 0.)
+    } else {
+        (next, limit * (t - exit) / (limit - exit))
+    })
+}
+
+#[derive(Default)]
+struct Motion {
+    last: Option<(State, Stage, Pose)>,
+    last_ms: Option<f64>,
+    last_reduced: bool,
+    last_stride: Option<Pose>,
+    from: Option<Pose>,
+    interrupted_look: Option<Pose>,
+    seated_unwind: Option<(Pose, f64)>,
+    tilt: f32,
+    gentle_drop: bool,
+    reach: Option<fall::Reach>,
+    pending_sigh: bool,
+    breath_origin: f64,
+}
+
+impl Motion {
+    fn entering(&self, f: &Frame<'_>) -> bool {
+        // A new stroke or landing can arrive before a single exit frame
+        // is drawn. The clock also retimes in place on Reduce Motion changes.
+        let raw_ms = f.local_ms;
+        let restarted = f.stage == Stage::Clip
+            && !matches!(f.state, State::Walk | State::Dangle)
+            && f.reduced == self.last_reduced
+            && self.last_ms.is_some_and(|ms| raw_ms + 1e-6 < ms);
+        self.last
+            .is_none_or(|(state, stage, _)| state != f.state || stage != f.stage || restarted)
+    }
+
+    // Hold the interrupted pose fixed as a source. Recomputing it on each
+    // sample would make a quick pickup or a stroke depend on display rate.
+    fn advance(&mut self, f: &Frame<'_>, swing: f32) -> (Pose, f32) {
+        let raw_ms = f.local_ms;
+        let entering = self.entering(f);
+        self.last_reduced = f.reduced;
+        if entering {
+            if f.state != State::Land {
+                self.reach = None;
+            }
+            self.pending_sigh = false;
+            self.breath_origin = 0.;
+            self.seated_unwind = None;
+            self.interrupted_look = self.last.and_then(|(_, _, pose)| match pose.0 {
+                "lookLeft" | "lookRight" | "frontLeft" | "frontRight" => Some(pose),
+                _ => None,
+            });
+            // A local gesture changes neither the support pose nor the
+            // height from which a swat, pickup or startled rise begins.
+            self.from = self
+                .last
+                .map(|(state, stage, pose)| match (state, stage, pose.0) {
+                    // A pickup can be the first draw after the scheduler flipped
+                    // the basis. Anchor the interruption at the shared crossing.
+                    (State::Turn, _, "turn")
+                        if f.events.iter().any(|e| e.cue == Cue::SwapFacing) =>
+                    {
+                        ("turnOut", 1.)
+                    }
+                    (State::Turn, _, "sitTurn")
+                        if f.events.iter().any(|e| e.cue == Cue::SwapFacing) =>
+                    {
+                        ("sitTurnOut", 1.)
+                    }
+                    (_, _, "frontLeft" | "frontRight") => ("front", 1.),
+                    (_, _, "lookLeft" | "lookRight") => ("rest", 0.),
+                    (State::Loaf, Stage::Hold, _) => ("loaf", 1.),
+                    (State::SitFront, Stage::Hold, _) => ("front", 1.),
+                    (State::Crouch, Stage::Hold, _) => ("stalk", 1.),
+                    (State::Sleep, Stage::Hold, _) if pose.0 != "curl" => ("sleep", 0.),
+                    (State::Stand, Stage::Hold, _) => ("stand", 0.),
+                    _ => pose,
+                });
+        }
+        // Settle a turned head before changing posture. Catch up to the
+        // schedule before the first contact or facing change, never after it.
+        let mut local = *f;
+        if self.reach.is_none()
+            && let Some((look, amount)) = self.interrupted_look
+            && (matches!(f.stage, Stage::Clip | Stage::Exit | Stage::ClearSnow)
+                || f.state == State::Sit
+                    && f.stage == Stage::Hold
+                    && matches!(look, "lookLeft" | "lookRight"))
+        {
+            let end = match f.state {
+                State::Turn => {
+                    TIMING.clip(f.state).for_posture(f.seated_turn).duration[f.reduced as usize]
+                        as f64
+                        / 2.
+                }
+                State::Land => TIMING.clip(State::Land).markers[0].0[f.reduced as usize] as f64,
+                State::Sit if f.stage == Stage::ClearSnow => TIMING.snow_clear as f64,
+                _ => 320.,
+            };
+            let settle = (end * 0.36).min(118.) * amount;
+            if f.local_ms < settle {
+                let pose = (look, amount * (1. - f.local_ms / settle));
+                self.last = Some((f.state, f.stage, pose));
+                self.last_ms = Some(f.local_ms);
+                let angle = if f.state == State::Land {
+                    let contact = TIMING.clip(State::Land).markers[0].0[f.reduced as usize];
+                    let u = (f.local_ms / contact as f64).clamp(0., 1.) as f32;
+                    self.tilt * (1. - u * u * (3. - 2. * u))
+                } else {
+                    self.tilt = if f.state == State::Carried { 0. } else { swing };
+                    self.tilt
+                };
+                return (pose, angle);
+            }
+            if f.stage != Stage::Hold && f.local_ms < end {
+                local.local_ms = end * (f.local_ms - settle) / (end - settle);
+            }
+        }
+        let f = &local;
+        let mut pose = sample(f);
+        let mut angle = swing;
+
+        // A seated life gesture or flake reach can be cancelled without leaving
+        // Sit/Hold (pointer press, work activity, Reduce Motion, or a passing plow).
+        // Use the same route as a direct interaction, at an unhurried pace.
+        if f.state == State::Sit && f.stage == Stage::Hold {
+            if self.seated_unwind.is_none()
+                && let Some((prev_state, prev_stage, (track, at))) = self.last
+                && pose.0 != track
+                && let Some(clip_ms) = life_duration(track).or_else(|| {
+                    matches!(track, "flake" | "flakeLift")
+                        .then_some(TIMING.beats[Beat::CatchFlake as usize].duration[0] as f64)
+                })
+            {
+                let at = at.clamp(0., 1.);
+                let finished = prev_state == State::Sit
+                    && prev_stage == Stage::Hold
+                    && track != "flakeLift"
+                    && at >= 0.5
+                    && self.last_ms.is_some_and(|prev| {
+                        (1. - at) * clip_ms <= (f.local_ms - prev).max(0.) + 1e-6
+                    });
+                if !finished && at > 0. && at < 1. {
+                    self.seated_unwind = Some(((track, at), f.local_ms));
+                }
+            }
+            if let Some((source, origin)) = self.seated_unwind {
+                let origin = origin.min(f.local_ms);
+                self.seated_unwind = Some((source, origin));
+                let elapsed = f.local_ms - origin;
+                if matches!(source.0, "flake" | "flakeLift") {
+                    const FLAKE_UNWIND_MS: f64 = 450.;
+                    if elapsed == 0. || elapsed < FLAKE_UNWIND_MS {
+                        pose = withdraw_flake(source, ("rest", elapsed / FLAKE_UNWIND_MS));
+                        if pose.0 == "rest" {
+                            self.seated_unwind = None;
+                        }
+                    } else {
+                        self.seated_unwind = None;
+                    }
+                } else {
+                    let retreat = life::Retreat::new(source);
+                    if elapsed == 0. || elapsed < retreat.duration() {
+                        pose = retreat.sample(elapsed);
+                    } else {
+                        self.seated_unwind = None;
+                    }
+                }
+            }
+        } else {
+            self.seated_unwind = None;
+        }
+
+        match (f.state, f.stage, self.from) {
+            _ if self.seated_unwind.is_some() => {}
+            (State::Land, _, _) if self.reach.is_some() => {
+                pose = self.reach.as_mut().unwrap().sample(pose, f.reduced);
+            }
+            (State::Carried | State::Land, _, Some(source)) if fall::airborne(source.0) => {
+                let t = pose.1;
+                pose = match pose.0 {
+                    "land" => ("absorb", t),
+                    "lift" if t >= 0.4 => ("extend", (t - 0.4) / 0.6),
+                    _ => fall::interrupt(source, if pose.0 == "lift" { t / 0.4 } else { t }),
+                };
+            }
+            (_, Stage::Clip, Some(source @ ("flake" | "flakeLift", _)))
+                if f.state != State::Turn
+                    || f.local_ms
+                        < TIMING.clip(State::Turn).for_posture(true).duration[f.reduced as usize]
+                            as f64
+                            / 2. =>
+            {
+                pose = withdraw_flake(source, grounded_target(pose));
+            }
+            (_, Stage::Clip, Some(source)) if life_duration(source.0).is_some() => {
+                pose = settle_gesture(source, pose).unwrap_or(pose);
+            }
+            (State::Sit, Stage::ClearSnow, Some(source @ ("flake" | "flakeLift", _))) => {
+                let t = (f.local_ms / TIMING.snow_clear.max(1) as f64).clamp(0., 1.);
+                pose = withdraw_flake(source, ("rest", t));
+            }
+            (State::Sit, Stage::ClearSnow, Some(source)) if life_duration(source.0).is_some() => {
+                let t = (f.local_ms / TIMING.snow_clear.max(1) as f64).clamp(0., 1.);
+                pose = settle_gesture(source, ("rest", t)).unwrap_or(pose);
+            }
+            (
+                State::Crouch,
+                Stage::Clip,
+                Some((
+                    "stand" | "standRest" | "turn" | "turnOut" | "stop" | "land" | "cushion"
+                    | "absorb" | "softLand",
+                    _,
+                )),
+            ) if pose.0 == "stalk" => {
+                pose.0 = "standStalk";
+            }
+            // Losing the target mid-fold must not complete the entire
+            // crouch in one frame. Unwind only the part already played.
+            (
+                State::Loaf | State::SitFront | State::Crouch | State::Petted,
+                Stage::Exit,
+                Some((track, amount)),
+            ) if track == pose.0 => {
+                pose.1 *= amount;
+            }
+            (State::Crouch, Stage::Exit, Some(("standStalk", amount))) if amount < 0.82 => {
+                let t = 1. - pose.1;
+                let split = 0.45 * amount;
+                pose = if t < split {
+                    ("standStalk", amount * (1. - t / split))
+                } else {
+                    ("sit", (t - split) / (1. - split))
+                };
+            }
+            (State::Crouch, Stage::Exit, Some(("ready", amount))) => {
+                let t = 1. - pose.1;
+                let split = 0.35 * amount;
+                pose = if t < split {
+                    ("ready", amount * (1. - t / split))
+                } else {
+                    ("stalk", (1. - t) / (1. - split))
+                };
+            }
+            (
+                State::Loaf | State::SitFront | State::Crouch | State::Petted,
+                Stage::Exit,
+                Some(source),
+            ) if life_duration(source.0).is_some()
+                || matches!(source.0, "flake" | "flakeLift" | "pet")
+                || (source.0 == "rest" && self.interrupted_look.is_some()) =>
+            {
+                // Only rewind an unfinished gesture. A fresh draw during a
+                // normal exit must yield the scheduled pose, even from rest.
+                let t = (1. - pose.1).clamp(0., 1.);
+                pose = match source.0 {
+                    "flake" | "flakeLift" => withdraw_flake(source, ("rest", t)),
+                    "rest" => ("rest", 0.),
+                    _ => settle_gesture(source, ("rest", t)).unwrap_or(pose),
+                };
+            }
+            (State::Bat, _, Some(("stalk" | "standStalk", at))) if at >= 0.82 => {
+                pose.0 = "lowSwat";
+            }
+            (State::Bat, _, Some(("ready", _))) => {
+                pose.0 = "lowSwat";
+            }
+            (
+                State::Startled | State::Carried | State::Petted | State::Land,
+                Stage::Clip,
+                Some(source @ ("sitTurn" | "sitTurnOut" | "turn" | "turnOut" | "front", _)),
+            ) => {
+                pose = settle_turn(source, pose);
+            }
+            (
+                State::Startled | State::Carried | State::Petted | State::Land,
+                Stage::Clip,
+                Some(
+                    source @ (
+                        "stand" | "standRest" | "start" | "walk" | "stop" | "plantStart"
+                        | "plantWalk" | "plantStop" | "sit" | "stretch" | "land" | "cushion"
+                        | "absorb" | "softLand",
+                        _,
+                    ),
+                ),
+            ) => {
+                pose = gather_step(source, pose);
+            }
+            (
+                State::Startled | State::Carried | State::Petted | State::Land,
+                Stage::Clip,
+                Some(source @ ("loaf" | "curl" | "sleep" | "wake", _)),
+            ) => {
+                pose = unfold(source, pose);
+            }
+            (State::Sit, Stage::Hold, Some(source)) if f.local_ms < 1280. => {
+                // Mouse-down cancels play before the drag threshold. Restore
+                // balance while the now independent ball drops to the snow.
+                if matches!(
+                    source.0,
+                    "cradle" | "follow" | "swat" | "lowSwat" | "miss" | "unclasp"
+                ) {
+                    pose = settle_gesture(source, ("rest", f.local_ms / 1280.)).unwrap_or(pose);
+                }
+            }
+            (
+                State::Petted | State::Carried | State::Startled,
+                Stage::Clip,
+                Some(("rise", amount)),
+            ) => {
+                let split = 0.55 * amount;
+                if pose.1 < split {
+                    pose = ("rise", amount * (1. - pose.1 / split));
+                } else {
+                    pose.1 = (pose.1 - split) / (1. - split);
+                }
+            }
+            (State::Petted | State::Carried | State::Startled, Stage::Clip, Some(source)) => {
+                pose = settle_gesture(source, pose).unwrap_or(pose);
+            }
+            (
+                State::Bat
+                | State::Turn
+                | State::Crouch
+                | State::SitFront
+                | State::Shake
+                | State::Loaf,
+                Stage::Clip,
+                Some(source),
+            ) if matches!(
+                pose.0,
+                "swat" | "sitTurn" | "stalk" | "front" | "shake" | "loaf"
+            ) =>
+            {
+                pose = settle_gesture(source, pose).unwrap_or(pose);
+            }
+            // A stroke can signal Sleep before the cheek reaches the paw.
+            // Finish the fold, then play the whole sigh from its first sample.
+            (State::Sleep, _, Some(("curl", start))) => {
+                let duration = TIMING.clip(State::LieDown).duration[f.reduced as usize] as f64;
+                let settled = f.local_ms - (1. - start) * duration;
+                if settled < 0. {
+                    self.pending_sigh |= matches!(f.beat, Some((Beat::SleepSigh, _)));
+                    pose = ("curl", start + f.local_ms / duration);
+                } else if self.pending_sigh {
+                    let sigh = TIMING.beats[Beat::SleepSigh as usize].duration[f.reduced as usize];
+                    if settled < sigh as f64 && matches!(f.beat, None | Some((Beat::SleepSigh, _)))
+                    {
+                        pose = (
+                            if f.reduced { "quietSleep" } else { "sleepSigh" },
+                            settled / sigh as f64,
+                        );
+                    } else {
+                        self.pending_sigh = false;
+                    }
+                }
+            }
+            (State::Land, _, Some(("rise", amount))) => {
+                let (_, t) = grounded_target(pose);
+                let split = 0.43 * amount;
+                pose = if t < split {
+                    ("rise", amount - t / 0.43)
+                } else {
+                    ("land", (t - split) / (1. - split))
+                };
+            }
+            (State::Land, _, Some((part @ ("scoop" | "extend"), at))) => {
+                // A short tug can end on either side of the common pose.
+                let planted = part == "scoop" && at < 0.5;
+                let t = pose.1;
+                pose = if pose.0 == "lower" {
+                    let end = if planted || part == "extend" { 0. } else { 1. };
+                    (part, at + (end - at) * t)
+                } else if planted {
+                    ("cushion", t)
+                } else {
+                    ("absorb", t)
+                };
+            }
+            (State::Land, _, Some(("rest", _)) | None) => {
+                // A grab and release can fit between draws. There was no
+                // visible lift, so rise from sitting after touching down.
+                if pose.0 == "lower" {
+                    pose = ("rest", 0.);
+                }
+            }
+            (State::Land, _, Some(grip @ ("lift" | "hang" | "hangHalf" | "hangShut", _))) => {
+                pose = if pose.0 == "lower" {
+                    release(grip, pose.1)
+                } else {
+                    ("absorb", pose.1)
+                };
+            }
+            (State::Land, _, Some(source)) => {
+                pose = settle_gesture(source, pose).unwrap_or_else(|| grounded_target(pose));
+            }
+            _ => {}
+        }
+        if f.state == State::Carried {
+            // The pointer may already be moving when the paws leave the
+            // ground. Take up the swing during the lift, not in one frame.
+            let u = match pose {
+                ("lift", t) => t,
+                ("scoop", t) => t * 0.44,
+                ("extend", t) => 0.44 + 0.56 * t,
+                _ => 0.,
+            } as f32;
+            angle *= u * u * (3. - 2. * u);
+        }
+        if f.state == State::Land {
+            let contact = TIMING.clip(State::Land).markers[0].0[f.reduced as usize];
+            let u = (f.local_ms / contact as f64).clamp(0., 1.) as f32;
+            angle = self.tilt * (1. - u * u * (3. - 2. * u));
+            if pose.0 == "absorb" {
+                // Once the paws have touched, finish the same bend even
+                // if Reduce Motion changes during the recovery.
+                pose.0 = match self.last {
+                    Some((State::Land, _, (id @ ("softLand" | "absorb"), _))) => id,
+                    _ if self.gentle_drop || f.reduced => "softLand",
+                    _ => "absorb",
+                };
+            }
+        } else {
+            self.tilt = angle;
+        }
+        // All of the local gestures settle on the same neutral breath. Resume
+        // there, even if a stroke arrived halfway through an earlier cycle.
+        if self.reach.is_none()
+            && matches!(
+                pose.0,
+                "rest" | "sleep" | "loafRest" | "frontRest" | "standRest"
+            )
+            && !f.reduced
+        {
+            if self.last.is_some_and(|(state, stage, previous)| {
+                state == f.state && stage == f.stage && previous.0 != pose.0
+            }) {
+                self.breath_origin = f.local_ms;
+            }
+            pose.1 = ((f.local_ms - self.breath_origin).max(0.) % 3200.) / 3200.;
+        }
+        if matches!(pose.0, "start" | "walk" | "stop") {
+            self.last_stride = Some(pose);
+        }
+        self.last = Some((f.state, f.stage, pose));
+        self.last_ms = Some(raw_ms);
+        (pose, angle)
+    }
+}
+
+fn hang_phase(f: &Frame<'_>) -> f64 {
+    if f.reduced {
+        return 0.;
+    }
+    let lead = if f.stage == Stage::Hold {
+        TIMING.clip(State::Dangle).duration[0] as f64
+    } else {
+        0.
+    };
+    ((f.local_ms + lead) % 5370.) / 5370.
+}
+
+fn reaction(f: &Frame<'_>) -> Option<Pose> {
+    use State::*;
+    let (beat, ms) = f.beat?;
+    let duration = TIMING.beats[beat as usize].duration[f.reduced as usize];
+    if f.stage != Stage::Hold || duration == 0 {
+        return None;
+    }
+    let mut u = (ms / duration as f64).clamp(0., 1.);
+    if f.reduced && beat == Beat::EarTwitch {
+        // Only the shallow first half of the flick, without the rebound.
+        u = 0.145 * (1. - (2. * u - 1.).abs());
+    }
+    let track = match (f.state, beat) {
+        (Sit, Beat::CatchFlake) => "flake",
+        (Sit, Beat::Wash) if !f.reduced => "wash",
+        (Sit, Beat::Scratch) if !f.reduced => "scratch",
+        (Sit, Beat::Preen) if !f.reduced => "preen",
+        (Sit, Beat::Watch) if !f.reduced => "watch",
+        (Sit, Beat::Blink) => "blink",
+        (Sit, Beat::SlowBlink) => "slowBlink",
+        (Sit, Beat::EarTwitch) => "twitch",
+        (Sit, Beat::TailSwish) => {
+            if f.reduced {
+                "quietSwish"
+            } else {
+                "swish"
+            }
+        }
+        (Sit, Beat::SitSigh) => {
+            if f.reduced {
+                "quietSigh"
+            } else {
+                "sitSigh"
+            }
+        }
+        (SitFront, Beat::Blink) => "frontBlink",
+        (SitFront, Beat::SlowBlink) => "frontSlow",
+        (SitFront, Beat::EarTwitch) => "frontTwitch",
+        (SitFront, Beat::TailSwish) => {
+            if f.reduced {
+                "quietFront"
+            } else {
+                "frontSwish"
+            }
+        }
+        (Sit | SitFront, Beat::HeadGlance) => {
+            let side = match (f.state == SitFront, f.glance < 0.) {
+                (false, true) => "lookLeft",
+                (false, false) => "lookRight",
+                (true, true) => "frontLeft",
+                (true, false) => "frontRight",
+            };
+            // Lead with the eyes, watch briefly, then ease back a little slower.
+            let t = (u / 0.36).min((1. - u) / 0.48).min(1.);
+            let range = if f.reduced { 0.5 } else { 1. };
+            return Some((side, t * range * f64::from(f.glance.abs().min(1.))));
+        }
+        (Loaf, Beat::Blink) => "loafBlink",
+        (Loaf, Beat::SlowBlink) => "loafSlow",
+        (Loaf, Beat::EarTwitch) => "loafTwitch",
+        (Loaf, Beat::SitSigh) => {
+            if f.reduced {
+                "quietLoaf"
+            } else {
+                "loafSigh"
+            }
+        }
+        (Sleep, Beat::SleepSigh) => {
+            if f.reduced {
+                "quietSleep"
+            } else {
+                "sleepSigh"
+            }
+        }
+        (Sleep, Beat::DreamTwitch) => "dream",
+        (Crouch, Beat::TailTip) => "tailTip",
+        (Crouch, Beat::EarTwitch) => "stalkTwitch",
+        (Dangle, Beat::Blink) => {
+            // Each lid position has the same body samples. Follow the sway
+            // clock even when a blink spans the end of the hanging loop.
+            let track = if (0.20..0.65).contains(&u) {
+                "hangShut"
+            } else if (0.1..0.84).contains(&u) {
+                "hangHalf"
+            } else {
+                "hang"
+            };
+            return Some((track, hang_phase(f)));
+        }
+        _ => return None,
+    };
+    Some((track, u))
+}
+
+fn sample(f: &Frame<'_>) -> Pose {
+    use State::*;
+    if let Some(pose) = reaction(f) {
+        return pose;
+    }
+    let clip = TIMING.clip(f.state).for_posture(f.seated_turn);
+    let mode = f.reduced as usize;
+    let t = f.local_ms / clip.duration[mode].max(1) as f64;
+    let envelope = || match f.stage {
+        Stage::Clip => t,
+        Stage::Exit => 1. - f.local_ms / clip.exit[mode].max(1) as f64,
+        _ => 1.,
+    };
+    match f.state {
+        Sit => ("rest", 0.),
+        SitFront if f.stage == Stage::Hold => ("frontRest", 0.),
+        SitFront => ("front", envelope()),
+        Petted if f.stage == Stage::Hold && !f.reduced => {
+            ("petLean", (f.local_ms / TIMING.pet_sway as f64) % 1.)
+        }
+        Petted => ("pet", envelope()),
+        Loaf if f.stage == Stage::Hold => ("loafRest", 0.),
+        Loaf => ("loaf", envelope()),
+        LieDown => ("curl", t),
+        Sleep => ("sleep", 0.),
+        WakeUp => ("wake", t),
+        Yawn => (if f.reduced { "quietYawn" } else { "yawn" }, t),
+        Shake => ("shake", t),
+        SitToStand => ("rise", t),
+        Stand => ("standRest", 0.),
+        Stretch => ("stretch", t),
+        Start => ("start", t),
+        Walk => ("walk", t),
+        Stop => ("stop", t),
+        StandToSit => ("sit", t),
+        Turn => {
+            // Each half is indexed from the corresponding rest pose to
+            // the swap. The outgoing take has its own footfalls and lag.
+            let swap = clip.markers[0].0[mode] as f64;
+            if f.local_ms < swap {
+                (
+                    if f.seated_turn { "sitTurn" } else { "turn" },
+                    f.local_ms / swap,
+                )
+            } else {
+                let left = clip.duration[mode] as f64 - f.local_ms;
+                (
+                    if f.seated_turn {
+                        "sitTurnOut"
+                    } else {
+                        "turnOut"
+                    },
+                    left / (clip.duration[mode] as f64 - swap),
+                )
+            }
+        }
+        Carried => ("lift", t),
+        Dangle => ("hang", hang_phase(f)),
+        Land => {
+            let contact = clip.markers[0].0[mode] as f64;
+            if f.local_ms < contact {
+                ("lower", f.local_ms / contact)
+            } else {
+                (
+                    "land",
+                    (f.local_ms - contact) / (clip.duration[mode] as f64 - contact),
+                )
+            }
+        }
+        Crouch => {
+            let down = clip.exit[mode] as f64;
+            match f.stage {
+                Stage::Exit => ("stalk", envelope()),
+                Stage::Clip if f.local_ms > down && !f.reduced => (
+                    "ready",
+                    (f.local_ms - down) / (clip.duration[mode] as f64 - down),
+                ),
+                Stage::Clip => ("stalk", f.local_ms / down),
+                _ => ("stalk", 1.),
+            }
+        }
+        Bat => {
+            let hit = clip.markers[0].0[mode] as f64;
+            let phase = if f.local_ms <= hit {
+                0.4 * f.local_ms / hit
+            } else {
+                0.4 + 0.6 * (f.local_ms - hit) / (clip.duration[mode] as f64 - hit)
+            };
+            ("swat", phase)
+        }
+        Pounce | Hug => {
+            // Either action can be interrupted. Only the scheduler decides
+            // whether the real ball is close enough for the hug branch.
+            let (before, after) = if f.state == Pounce {
+                ("spring", "miss")
+            } else {
+                ("cradle", "follow")
+            };
+            let cut = clip.markers.last().unwrap().0[0] as f64;
+            if f.local_ms <= cut {
+                (before, f.local_ms / cut)
+            } else {
+                (after, (f.local_ms - cut) / (clip.duration[0] as f64 - cut))
+            }
+        }
+        Startled => (if f.reduced { "quietFlinch" } else { "flinch" }, t),
+    }
+}
+
+impl Cat {
+    pub fn set_frames(&mut self, mut frames: Option<FrameSet>) {
+        if let (Some(old), Some(new)) = (&mut self.drawing.frames, &mut frames) {
+            // A coat can finish loading halfway through a gesture. Transfer
+            // clip phases, never the old coat's texture index or pixels.
+            new.motion = std::mem::take(&mut old.motion);
+        } else if frames.is_some() != self.drawing.frames.is_some() {
+            self.schedule.set_desktop_motion(frames.is_some());
+        }
+        self.drawing.frames = frames;
+        self.drawing.held = None;
+        self.drawing.player = art::Player::default();
+    }
+}
+
+impl Drawing {
+    // A paw can uncurl beneath a stationary grip. Use the actual projected
+    // outline (including swing) instead of clamping a joint inside the fur.
+    // Only the downhill end of each scanline can set a new low point.
+    pub(super) fn keep_paws_above(&mut self, floor: f32) {
+        let Some((_, pixels)) = self.preview_frame() else {
+            return;
+        };
+        let quad = self.vertices();
+        let top = quad[0].world[1];
+        let dx = (quad[1].world[1] - top) / WIDTH as f32;
+        let dy = (quad[2].world[1] - top) / HEIGHT as f32;
+        let clearance = floor - self.uniforms.anchor[1];
+        let mut low = clearance;
+        let edge = dx.max(0.) * WIDTH as f32;
+        for (y, row) in pixels[..WIDTH * HEIGHT * 4]
+            .chunks_exact(WIDTH * 4)
+            .enumerate()
+            .rev()
+        {
+            let line = top + (y + 1) as f32 * dy;
+            if line + edge <= low {
+                break;
+            }
+            let mut texels = row.chunks_exact(4);
+            let covered = |p: &[u8]| p[3] >= 128 && p[..3] != [0; 3];
+            let x = if dx > 0. {
+                texels.rposition(covered).map(|i| i + 1)
+            } else {
+                texels.position(covered)
+            };
+            if let Some(x) = x {
+                low = low.max(line + dx * x as f32);
+            }
+        }
+        if low > clearance {
+            self.uniforms.anchor[1] = floor - low;
+        }
+    }
+
+    /// An index is stable only for the lifetime of its coat.
+    pub fn preview_frame(&self) -> Option<(usize, &[u8])> {
+        let frames = self.frames.as_ref()?;
+        Some((frames.current?, &frames.pixels))
+    }
+
+    pub(super) fn sample_frame(
+        &mut self,
+        frame: &Frame<'_>,
+        swing: f32,
+        landing: Option<Landing>,
+    ) -> bool {
+        let frames = self.frames.as_mut().unwrap();
+        let was_preview = frames.current.is_some();
+        if let Some(land) = landing
+            && frames.motion.entering(frame)
+        {
+            frames.motion.reach = None;
+            if land.support_lost {
+                frames.start_reach(frame, land.fall_ms);
+            }
+        }
+        frames.motion.gentle_drop = landing.is_some_and(|l| l.fall_ms <= 225.);
+        let (pose, swing) = frames.motion.advance(frame, swing);
+        let support = frames.support(pose);
+        let raised = matches!(frame.state, State::Carried | State::Dangle)
+            || landing.is_some_and(|l| {
+                l.progress < 1.
+                    && l.from_slot == SLOTS as u32
+                    && (l.progress > 0. || !frames.reaching())
+            });
+        let Some(c) = frames.select(pose, raised) else {
+            if was_preview {
+                // A damaged stream can fall back to the vector player.
+                self.player = art::Player::default();
+            }
+            return false;
+        };
+        self.held = None;
+        let sign = frame.facing.sign() as f32;
+        // Snap the visual root to the same instant as the feet. The scheduler
+        // still advances continuously between captures at every display rate.
+        if matches!(frame.state, State::Start | State::Walk | State::Stop) {
+            let shown = TIMING.gait_distance(frame.state, c.phase);
+            self.uniforms.anchor[0] += sign * (shown - frame.stride) as f32;
+        }
+        if frame.state == State::Pounce {
+            self.uniforms.anchor[0] += sign * c.travel * TIMING.branch_dx as f32 * frame.root_scale;
+        }
+        if frame.state == State::Startled && pose.0 == "flinch" {
+            let t = (c.phase as f32 / 0.3).min(1.);
+            self.uniforms.anchor[0] +=
+                sign * TIMING.startle_dx as f32 * frame.root_scale * t * t * (3. - 2. * t);
+        }
+        let (sin, cos) = swing.to_radians().sin_cos();
+        let [px, py] = c.centers[1];
+        let world = |[x, y]: [f32; 2]| {
+            let dx = (x - px) * sign;
+            let dy = y - py;
+            // Undo the camera's tail clearance locally. Changing the actual
+            // anchor here would also move the target detection radius.
+            [
+                (px - c.shift) * sign + cos * dx - sin * dy,
+                py + sin * dx + cos * dy,
+            ]
+        };
+        let centers = c.centers.map(world);
+        self.parts = std::array::from_fn(|i| {
+            Some(CatPart {
+                center: centers[i].map(f64::from),
+                axes: [[12., 9.], [7., 7.], [8., 7.]][i].map(|r| r * f64::from(c.fit[i])),
+                rotation: [f64::from(cos), f64::from(sin)],
+            })
+        });
+        self.contact = play::Contact::from_centers(centers);
+        if matches!(pose.0, "swat" | "lowSwat" | "spring" | "miss" | "cradle") {
+            self.contact.socket = Some(world(c.socket));
+        }
+        if frame.state == State::Hug && pose.0 == "cradle" && pose.1 < 1. {
+            self.contact.insert = Some(12);
+        }
+        let paws = c.feet.map(world);
+        // The tips of the curled boots extend below the seated sole.
+        let curled = match pose {
+            ("hang" | "hangHalf" | "hangShut", _) => 1.,
+            ("lift" | "extend", phase) => phase as f32,
+            _ => 0.,
+        };
+        self.carried_paws = paws.map(|[x, y]| {
+            matches!(frame.state, State::Carried | State::Dangle)
+                .then_some([x, y + 2.1 + 1.7 * curled])
+        });
+        if let Some((probes, weights)) = support {
+            self.uniforms.paws = probes.map(|x| sign * x);
+            self.uniforms.weights = weights;
+        } else {
+            self.uniforms.paws = paws.map(|p| p[0]);
+            self.uniforms.weights = c.weights;
+        }
+        self.snow_bounds = [centers[0], centers[2]]
+            .map(|[x, y]| Rect::new(f64::from(x) - 12., f64::from(y) - 16., 24., 12.));
+
+        self.mesh.clear();
+        let dusting = match (frame.state, frame.stage) {
+            (_, Stage::ClearSnow) => 1. - frame.local_ms / TIMING.snow_clear as f64,
+            (State::Shake, _) => 1. - frame.local_ms / 490.,
+            (State::Carried, _) => 1. - frame.local_ms / 550.,
+            _ => 1.,
+        }
+        .clamp(0., 1.) as f32;
+        let layers = if pose.0 == "cradle" { 3 } else { 2 };
+        for layer in 0..layers {
+            let first = layer * 4;
+            for [x, y] in [
+                [0., 0.],
+                [WIDTH as f32, 0.],
+                [0., HEIGHT as f32],
+                [WIDTH as f32, HEIGHT as f32],
+            ] {
+                self.mesh.vertices.push(DeformedVertex {
+                    world: world([x * 0.5 - WIDTH as f32 * 0.25, y * 0.5 - BASE]),
+                    // The shared cat shader addresses the atlas in thirds of a texel.
+                    atlas: [x / 3., (y + layer as f32 * HEIGHT as f32) / 3.],
+                    opacity: if layer == 1 { dusting } else { 1. },
+                    feather: if layer == 1 { 1. } else { 0. },
+                });
+            }
+            self.mesh
+                .indices
+                .extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+        }
+        self.count = layers as usize;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(state: State) -> Frame<'static> {
+        Frame {
+            state,
+            stage: Stage::Hold,
+            local_ms: 0.,
+            facing: Facing::Right,
+            seated_turn: false,
+            travel: 0.,
+            stride: 0.,
+            root_scale: 1.,
+            glance: 1.,
+            x: 96.,
+            on_dock: false,
+            reduced: false,
+            beat: None,
+            next_change_ms: None,
+            events: &[],
+        }
+    }
+
+    #[test]
+    fn all_scheduled_gestures_have_captures_for_their_posture() {
+        for b in TIMING.beats {
+            for &state in b.states.iter().chain(b.working_states) {
+                let mut f = held(state);
+                for (mode, duration) in b.duration.into_iter().enumerate() {
+                    f.reduced = mode == 1;
+                    f.beat = Some((b.beat, duration as f64 / 2.));
+                    if duration == 0 {
+                        assert!(reaction(&f).is_none());
+                    } else {
+                        let (track, u) = reaction(&f).unwrap();
+                        assert!(TRACKS.contains(&track) && (0. ..=1.).contains(&u));
+                        f.stage = Stage::Exit;
+                        assert_eq!(reaction(&f), None);
+                        f.stage = Stage::Hold;
+                    }
+                }
+            }
+        }
+        for state in [State::Sit, State::SitFront] {
+            let mut f = held(state);
+            f.beat = Some((Beat::HeadGlance, 510.));
+            f.glance = -0.75;
+            let (left, turn) = sample(&f);
+            assert!(left.ends_with("Left"));
+            assert_eq!(turn, 0.75);
+            f.glance = 0.5;
+            let (right, turn) = sample(&f);
+            assert!(right.ends_with("Right"));
+            assert_eq!(turn, 0.5);
+        }
+    }
+
+    #[test]
+    fn carried_blink_keeps_sway_phase_even_at_low_refresh_rates() {
+        let mut f = held(State::Dangle);
+        for reduced in [false, true] {
+            f.reduced = reduced;
+            let duration = TIMING.beats[Beat::Blink as usize].duration[reduced as usize];
+            for fps in [15, 20, 30, 60] {
+                let tick = 1000. / fps as f64;
+                for offset in 0..tick.ceil() as u32 {
+                    let mut ms = f64::from(offset);
+                    let mut closed = false;
+                    while ms < duration as f64 {
+                        f.local_ms = 4700. + ms;
+                        f.beat = None;
+                        let plain = sample(&f);
+                        f.beat = Some((Beat::Blink, ms));
+                        let (track, phase) = sample(&f);
+                        assert_eq!(phase, plain.1);
+                        closed |= track == "hangShut";
+                        ms += tick;
+                    }
+                    assert!(closed, "{fps} Hz, offset {offset}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interruption_uses_the_body_under_the_gesture() {
+        use State::*;
+        for (state, beat, next, expected) in [
+            (Loaf, Beat::Blink, Petted, "loaf"),
+            (SitFront, Beat::EarTwitch, Carried, "front"),
+            (Crouch, Beat::TailTip, Bat, "lowSwat"),
+            (Sleep, Beat::SleepSigh, Startled, "wake"),
+            (Sleep, Beat::SleepSigh, Carried, "wake"),
+            (Stand, Beat::Blink, Crouch, "standStalk"),
+        ] {
+            let mut f = held(state);
+            f.beat = Some((beat, 100.));
+            let mut motion = Motion::default();
+            motion.advance(&f, 0.);
+            f.state = next;
+            f.stage = Stage::Clip;
+            f.beat = None;
+            assert_eq!(motion.advance(&f, 0.).0.0, expected);
+        }
+    }
+
+    #[test]
+    fn looking_away_does_not_snap_the_head_or_delay_a_swat() {
+        let mut motion = Motion::default();
+        let mut f = held(State::Sit);
+        f.beat = Some((Beat::HeadGlance, 530.));
+        let looking = motion.advance(&f, 0.).0;
+        f.state = State::Bat;
+        f.stage = Stage::Clip;
+        f.beat = None;
+        assert_eq!(motion.advance(&f, 0.).0, looking);
+        f.local_ms = 65.;
+        let (clip, level) = motion.advance(&f, 0.).0;
+        assert_eq!(clip, looking.0);
+        assert!(level > 0. && level < looking.1);
+        f.local_ms = TIMING.clip(State::Bat).markers[0].0[0] as f64;
+        let contact = motion.advance(&f, 0.).0;
+        assert_eq!(contact, sample(&f));
+        assert_eq!(contact.0, "swat");
+        assert!((contact.1 - 0.4).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn pivot_keeps_its_side_at_the_cue_and_on_interruption() {
+        use State::*;
+        for seated in [false, true] {
+            let (incoming, outgoing) = if seated {
+                ("sitTurn", "sitTurnOut")
+            } else {
+                ("turn", "turnOut")
+            };
+            for mode in 0..2 {
+                let clip = TIMING.clip(Turn).for_posture(seated);
+                let swap = clip.markers[0].0[mode] as f64;
+                let mut f = held(Turn);
+                f.seated_turn = seated;
+                f.stage = Stage::Clip;
+                f.reduced = mode == 1;
+                for (when, part) in [
+                    (0., incoming),
+                    (swap - 1., incoming),
+                    (swap, outgoing),
+                    (swap + 1., outgoing),
+                    (swap * 1.6, outgoing),
+                ] {
+                    f.local_ms = when;
+                    let pose = sample(&f);
+                    assert_eq!(pose.0, part);
+                    if (when - swap).abs() < 2. {
+                        assert!(pose.1 >= 0.998);
+                    }
+                    for state in [Carried, Petted, Startled, Land] {
+                        let mut motion = Motion::default();
+                        let shown = motion.advance(&f, 0.);
+                        let mut next = Frame {
+                            state,
+                            local_ms: 0.,
+                            ..f
+                        };
+                        assert_eq!(motion.advance(&next, 0.), shown, "{pose:?} -> {state:?}");
+                        let duration = TIMING.clip(state).duration[mode] as f64;
+                        for step in 1..=60 {
+                            next.local_ms = duration * step as f64 / 60.;
+                            let (track, amount) = motion.advance(&next, 0.).0;
+                            assert!((0. ..=1.).contains(&amount));
+                            assert!(
+                                !matches!(track, "turn" | "turnOut" | "sitTurn" | "sitTurnOut")
+                                    || track == part
+                            );
+                        }
+                        let expected = if !seated && state == Land {
+                            ("cushion", 1.)
+                        } else {
+                            sample(&next)
+                        };
+                        assert_eq!(motion.advance(&next, 0.).0, expected);
+                    }
+                }
+                let mut motion = Motion::default();
+                f.local_ms = clip.duration[mode] as f64 - 1.;
+                motion.advance(&f, 0.);
+                f.state = Crouch;
+                f.local_ms = 0.;
+                assert_eq!(
+                    motion.advance(&f, 0.).0.0,
+                    if seated { "stalk" } else { "standStalk" }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pickup_between_the_facing_marker_and_the_next_draw_keeps_the_new_side() {
+        use effects_core::cat::OneShot;
+        for seated in [false, true] {
+            let mut f = held(State::Turn);
+            f.stage = Stage::Clip;
+            f.seated_turn = seated;
+            let marker = TIMING.clip(State::Turn).for_posture(seated).markers[0].0[0];
+            f.local_ms = marker as f64 - 30.;
+            let mut motion = Motion::default();
+            motion.advance(&f, 0.);
+            let swaps = [OneShot {
+                at_ms: marker,
+                cue: Cue::SwapFacing,
+                ball: None,
+            }];
+            let pickup = Frame {
+                state: State::Carried,
+                local_ms: 0.,
+                facing: f.facing.reverse(),
+                seated_turn: false,
+                events: &swaps,
+                ..f
+            };
+            let outgoing = if seated { "sitTurnOut" } else { "turnOut" };
+            assert_eq!(motion.advance(&pickup, 0.).0, (outgoing, 1.));
+            let next = Frame {
+                local_ms: 50.,
+                events: &[],
+                ..pickup
+            };
+            let (id, amount) = motion.advance(&next, 0.).0;
+            assert_eq!(id, outgoing);
+            assert!(amount < 1.);
+        }
+    }
+
+    #[test]
+    fn interrupted_look_or_flake_reaches_the_pivot_on_time() {
+        for beat in [Beat::HeadGlance, Beat::CatchFlake] {
+            let mut motion = Motion::default();
+            let mut f = held(State::Sit);
+            f.beat = Some((beat, TIMING.beats[beat as usize].duration[0] as f64 * 0.42));
+            let first = motion.advance(&f, 0.);
+            f.beat = None;
+            f.state = State::Turn;
+            f.seated_turn = true;
+            f.stage = Stage::Clip;
+            assert_eq!(motion.advance(&f, 0.), first);
+            let swap = TIMING.clip(f.state).for_posture(true).markers[0].0[0] as f64;
+            f.local_ms = swap - 1.;
+            let (track, at) = motion.advance(&f, 0.).0;
+            assert_eq!(track, "sitTurn");
+            assert!(at > 0.997);
+            f.local_ms = swap;
+            assert_eq!(motion.advance(&f, 0.).0, ("sitTurnOut", 1.));
+        }
+    }
+
+    #[test]
+    fn turning_back_mid_fold_does_not_jump_to_the_last_frame() {
+        for state in [State::Loaf, State::SitFront] {
+            for mode in 0..2 {
+                let clip = TIMING.clip(state);
+                for at in [0.1, 0.47, 0.95] {
+                    let mut motion = Motion::default();
+                    let mut f = held(state);
+                    f.reduced = mode == 1;
+                    f.stage = Stage::Clip;
+                    f.local_ms = clip.duration[mode] as f64 * at;
+                    let (track, mut position) = motion.advance(&f, 0.).0;
+                    f.stage = Stage::Exit;
+                    for tick in 0..=60 {
+                        f.local_ms = tick as f64 * clip.exit[mode] as f64 / 60.;
+                        let (name, next) = motion.advance(&f, 0.).0;
+                        assert_eq!(track, name);
+                        assert!(
+                            (0.0..=0.017).contains(&(position - next)),
+                            "{state:?} {position} to {next}"
+                        );
+                        position = next;
+                    }
+                    assert_eq!(position, 0.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_steps_keep_the_same_support_until_the_seat_takes_over() {
+        use State::*;
+        for (state, track) in [
+            (Start, "plantStart"),
+            (Walk, "plantWalk"),
+            (Stop, "plantStop"),
+            (StandToSit, "sit"),
+            (Stretch, "stretch"),
+        ] {
+            for mode in 0..2 {
+                for at in [0.01, 0.23, 0.5, 0.73, 0.99] {
+                    let mut f = held(state);
+                    f.stage = Stage::Clip;
+                    f.local_ms = TIMING.clip(state).duration[mode] as f64 * at;
+                    f.reduced = mode == 1;
+                    for next in [Petted, Carried, Startled, Land] {
+                        let mut motion = Motion::default();
+                        let first = motion.advance(&f, 0.);
+                        let mut target = Frame {
+                            state: next,
+                            local_ms: 0.,
+                            ..f
+                        };
+                        assert_eq!(motion.advance(&target, 0.), first);
+                        let mut seen = false;
+                        for i in 1..=100 {
+                            target.local_ms =
+                                TIMING.clip(next).duration[mode] as f64 * i as f64 / 100.;
+                            let (pose, _) = motion.advance(&target, 0.);
+                            assert!((0. ..=1.).contains(&pose.1));
+                            seen |= pose.0 == track;
+                            if next == Carried && i == 14 {
+                                let mut drop = Frame {
+                                    state: Land,
+                                    local_ms: 0.,
+                                    ..target
+                                };
+                                let mut release = Motion {
+                                    last: motion.last,
+                                    ..Motion::default()
+                                };
+                                assert_eq!(release.advance(&drop, 0.).0, pose);
+                                drop.local_ms = TIMING.clip(Land).duration[mode] as f64;
+                                let (end, u) = release.advance(&drop, 0.).0;
+                                assert!(matches!(end, "land" | "cushion" | "absorb" | "softLand"));
+                                assert_eq!(u, 1.);
+                            }
+                        }
+                        assert!(seen || at > 0.95 || at < 0.05, "{state:?} {at} {next:?}");
+                        assert_eq!(motion.advance(&target, 0.).0, sample(&target));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn picking_up_or_releasing_a_curl_starts_from_the_visible_frame() {
+        use State::*;
+        for mode in 0..2 {
+            for (from, next) in [
+                (LieDown, Carried),
+                (LieDown, Startled),
+                (LieDown, Land),
+                (WakeUp, Petted),
+                (WakeUp, Land),
+                (Loaf, Land),
+            ] {
+                for progress in [0.1, 0.5, 0.95] {
+                    let mut motion = Motion::default();
+                    let mut f = held(from);
+                    f.stage = Stage::Clip;
+                    f.reduced = mode == 1;
+                    f.local_ms = TIMING.clip(from).duration[mode] as f64 * progress;
+                    let start = motion.advance(&f, 0.);
+                    f.state = next;
+                    f.local_ms = 0.;
+                    assert_eq!(motion.advance(&f, 0.), start, "{from:?} to {next:?}");
+                    if next == Carried {
+                        f.local_ms = 40.;
+                        let held = motion.advance(&f, 0.);
+                        f.state = Land;
+                        f.local_ms = 0.;
+                        assert_eq!(motion.advance(&f, 0.), held, "quick release");
+                    }
+                    f.local_ms = TIMING.clip(f.state).duration[mode] as f64;
+                    assert_eq!(motion.advance(&f, 0.).0, sample(&f));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stroke_during_the_fold_waits_for_cheek_contact() {
+        let mut motion = Motion::default();
+        let mut f = held(State::LieDown);
+        f.stage = Stage::Clip;
+        let delay = TIMING.clip(State::LieDown).duration[0] as f64 / 2.;
+        f.local_ms = delay;
+        motion.advance(&f, 0.);
+        let mut sleep = held(State::Sleep);
+        for ms in [0., delay, delay + 1600., delay + 3200.] {
+            sleep.local_ms = ms;
+            sleep.beat = (ms < 3200.).then_some((Beat::SleepSigh, ms));
+            let result = motion.advance(&sleep, 0.).0;
+            assert_eq!(
+                result,
+                if ms < delay {
+                    ("curl", 0.5)
+                } else if ms < delay + 3200. {
+                    ("sleepSigh", (ms - delay) / 3200.)
+                } else {
+                    ("sleep", 0.)
+                }
+            );
+        }
+    }
+
+    fn fixture() -> Vec<u8> {
+        let mut data = FrameSet::SIGNATURE.to_vec();
+        for &track in TRACKS {
+            let mut id = [0; 12];
+            id[..track.len()].copy_from_slice(track.as_bytes());
+            data.extend(id);
+            let count = if track == "rest" { 3u32 } else { 1 };
+            data.extend(count.to_le_bytes());
+            for i in 0..count {
+                let weight = if fall::airborne(track) { 0. } else { 0.5 };
+                for n in [
+                    11f32, -2., -4., -2., 13., -2., -5., -2., weight, 0., weight, 0., 10., -26.,
+                    5., -18., -7., -11., 0.75, 1., 1., 0., 0., 21., -8.,
+                ] {
+                    data.extend(n.to_le_bytes());
+                }
+                let mut raw = vec![0; FrameSet::decoded_size(track) / (WIDTH * 2)];
+                raw[1] = 1;
+                let reference = count / 2;
+                if i == reference {
+                    // One grey pixel plus a black contact shadow.
+                    raw[2 * (BASE as usize * 2) + 1] = 1;
+                    raw.extend([0, 0, 93, 0, 0, 0, 93, 80]);
+                } else {
+                    let delta = if i == 0 { 0 } else { 255 };
+                    raw.extend([0, delta, 0, delta]);
+                }
+                let image = codec::fixture_stream(reference as u8, &raw);
+                data.extend((image.len() as u32).to_le_bytes());
+                data.extend(image);
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn random_seeks_use_one_clean_reference_for_both_shadow_keys() {
+        let mut set = FrameSet::parse(fixture()).unwrap();
+        let shadow = 2 * BASE as usize * WIDTH * 4 + 3;
+        for (t, raised, value) in [
+            (1., false, 92),
+            (0., true, 93),
+            (0.5, false, 93),
+            (1., true, 92),
+            (1., false, 92),
+        ] {
+            set.select(("rest", t), raised).unwrap();
+            let key = set.index(("rest", t)) + usize::from(raised) * set.poses.len();
+            assert_eq!(set.current, Some(key));
+            assert_eq!(set.pixels[..4], [value; 4]);
+            assert_eq!(set.pixels[shadow], if raised { 0 } else { 80 });
+        }
+        set.select(("cradle", 0.), false).unwrap();
+        assert_eq!(set.pixels.len(), WITH_FOREGROUND);
+        set.select(("rest", 1.), false).unwrap();
+        assert_eq!(set.pixels.len(), BYTES);
+        assert_eq!(set.pixels[0], 92);
+    }
+
+    #[test]
+    fn changing_coat_retains_the_step_and_its_support() {
+        let dir = captures();
+        if !dir.is_dir() {
+            return;
+        }
+        let coat = |name: &str| {
+            let data = std::fs::read(dir.join(format!("{name}.mcat"))).unwrap();
+            Some(FrameSet::parse(data).unwrap())
+        };
+        let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 60.);
+        let mut cat = Cat::new(17, &snow, CatTiming::default());
+        cat.set_frames(coat("black"));
+        let mut f = held(State::Walk);
+        f.stage = Stage::Clip;
+        f.local_ms = 392.;
+        cat.drawing.update(&f, 144.);
+        f.state = State::Petted;
+        for (name, elapsed) in [("white", 41.), ("ginger", 85.), ("grey", 185.)] {
+            f.local_ms = elapsed;
+            cat.drawing.update(&f, 144.);
+            let (index, pixels) = cat.drawing.preview_frame().unwrap();
+            let pixels = pixels.to_vec();
+            let u = &cat.drawing.uniforms;
+            let contact = (u.paws, u.weights);
+            cat.set_frames(coat(name));
+            assert!(cat.drawing.preview_frame().is_none());
+            cat.drawing.update(&f, 144.);
+            let (next, fresh) = cat.drawing.preview_frame().unwrap();
+            assert_eq!(index, next, "{name} changed the pose");
+            assert!(pixels != fresh, "still showing the previous coat");
+            let u = &cat.drawing.uniforms;
+            assert_eq!((u.paws, u.weights), contact);
+        }
+    }
+
+    #[test]
+    fn captured_steps_keep_the_body_level_over_a_snow_ridge() {
+        let dir = captures();
+        if !dir.is_dir() {
+            return;
+        }
+        let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 60.);
+        let mut drawing = Drawing {
+            frames: Some(FrameSet::parse(std::fs::read(dir.join("black.mcat")).unwrap()).unwrap()),
+            ..Drawing::default()
+        };
+        let banks: Vec<_> = (0..21)
+            .map(|j| {
+                let mut bed = Bed::default();
+                let edge = (108. / COL_W) as usize + j;
+                bed.rows[0][edge..].fill(10 * crate::FIXED as u32);
+                bed
+            })
+            .collect();
+        let heights = |drawing: &Drawing| -> [f32; 21] {
+            std::array::from_fn(|j| banks[j].cat_lift(&drawing.uniforms, &snow))
+        };
+        let vertical_step = |a: [f32; 21], b: [f32; 21]| {
+            a.into_iter()
+                .zip(b)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0_f32, f32::max)
+        };
+        // The rear paws gain weight after the front paws touch. A ridge
+        // under one heel must not kick the whole body back into the air.
+        for reduced in [false, true] {
+            let mode = reduced as usize;
+            let clip = TIMING.clip(State::Land);
+            let mut f = Frame {
+                x: 128.,
+                reduced,
+                ..held(State::Dangle)
+            };
+            drawing.update(&f, 144.);
+            f.state = State::Land;
+            f.stage = Stage::Clip;
+            let contact = clip.markers[0].0[mode] as f64;
+            let mut last = None;
+            for i in 0..=30 {
+                f.local_ms = contact + (clip.duration[mode] as f64 - contact) * f64::from(i) / 30.;
+                drawing.update(&f, 144.);
+                let current = heights(&drawing);
+                if let Some(previous) = last.replace(current) {
+                    assert!(
+                        vertical_step(previous, current) < 0.01,
+                        "contact {reduced} {i}"
+                    );
+                }
+            }
+            drawing.update(
+                &Frame {
+                    x: 128.,
+                    reduced,
+                    ..held(State::Stand)
+                },
+                144.,
+            );
+            assert!(vertical_step(last.unwrap(), heights(&drawing)) < 0.01);
+        }
+        for state in [
+            State::Turn,
+            State::SitFront,
+            State::SitToStand,
+            State::StandToSit,
+            State::Loaf,
+            State::LieDown,
+            State::WakeUp,
+        ] {
+            let mut worst = 0.0_f32;
+            for seated in [true, false] {
+                if state != State::Turn && !seated {
+                    continue;
+                }
+                let clip = TIMING.clip(state).for_posture(seated);
+                for mode in 0..2 {
+                    let duration = clip.duration[mode] as f64;
+                    let mut f = held(state);
+                    f.stage = Stage::Clip;
+                    f.seated_turn = seated;
+                    f.x = 128.;
+                    f.reduced = mode == 1;
+                    let mut last = None;
+                    for n in 0..=(duration * 0.06).ceil() as usize {
+                        f.local_ms = (n as f64 * 1000. / 60.).min(duration);
+                        f.facing = if state == State::Turn
+                            && f.local_ms >= clip.markers[0].0[mode] as f64
+                        {
+                            Facing::Left
+                        } else {
+                            Facing::Right
+                        };
+                        drawing.update(&f, 144.);
+                        let current = heights(&drawing);
+                        if let Some(previous) = last.replace(current) {
+                            worst = worst.max(vertical_step(previous, current));
+                        }
+                    }
+                }
+            }
+            println!("{state:?} peak vertical step {worst:.3} pt");
+            assert!(worst < 0.75, "{state:?} {worst}");
+        }
+
+        // Stop the root at every gait frame and check the weight transfer
+        // to the four-paw stance. No screen displacement during a stroke.
+        let mut peak = 0_f32;
+        for (state, samples) in [(State::Start, 40), (State::Walk, 80), (State::Stop, 40)] {
+            for i in 0..=samples {
+                let mut f = held(state);
+                f.stage = Stage::Clip;
+                f.x = 128.;
+                let t = i as f64 / samples as f64;
+                f.local_ms = TIMING.clip(state).duration[0] as f64 * t;
+                f.stride = TIMING.gait_distance(state, t);
+                drawing.update(&f, 144.);
+                let mut last = heights(&drawing);
+                f.state = State::Petted;
+                f.stride = 0.;
+                for j in 0..=9 {
+                    f.local_ms = TIMING.clip(State::Petted).duration[0] as f64 * j as f64 * 0.0325;
+                    drawing.update(&f, 144.);
+                    let current = heights(&drawing);
+                    peak = peak.max(vertical_step(last, current));
+                    last = current;
+                }
+            }
+        }
+        println!("Gather peak vertical step {peak:.3} pt");
+        assert!(peak < 0.75, "interrupted stride {peak}");
+    }
+
+    #[test]
+    fn invalid_captures_cannot_escape_a_frame_or_introduce_nan_contacts() {
+        let data = fixture();
+        assert!(FrameSet::parse(data.clone()).is_some());
+        for n in [0, 8, 23, 24, 96, 108, 124, data.len() - 1] {
+            assert!(FrameSet::parse(data[..n].to_vec()).is_none());
+        }
+        for offset in [0, 8, 20, 24, 56, 96, 108, 112, 116, 124, 128] {
+            let mut bad = data.clone();
+            bad[offset..offset + 4].fill(255);
+            assert!(FrameSet::parse(bad).is_none());
+        }
+        let mut oversized = data.clone();
+        oversized[96..100].copy_from_slice(&1.5f32.to_le_bytes());
+        assert!(FrameSet::parse(oversized).is_none());
+        let set = FrameSet::parse(data.clone()).unwrap();
+        let key = set.poses[1].stream.start;
+        let mut cycle = data.clone();
+        cycle[key] = 0;
+        assert!(FrameSet::parse(cycle).is_none());
+        for start in [set.poses[0].stream.start, key] {
+            let mut broken = data.clone();
+            broken[start + 19] ^= 1;
+            let mut set = FrameSet::parse(broken).unwrap();
+            assert!(set.select(("wake", 0.), false).is_some());
+            assert!(set.select(("rest", 0.), false).is_none());
+            assert!(set.current.is_none());
+            assert!(set.select(("wake", 0.), false).is_some());
+            assert_eq!(set.select(("rest", 1.), false).is_none(), start == key);
+        }
+    }
+
+    #[test]
+    fn interrupted_flake_retracts_without_rewinding_snow_or_delaying_ball_contact() {
+        for from in [
+            ("flake", 0.32),
+            ("flakeLift", 0.67),
+            ("flake", 0.6),
+            ("flake", 0.91),
+        ] {
+            assert_eq!(withdraw_flake(from, ("pet", 0.)), from);
+            let first = withdraw_flake(from, ("pet", 0.03));
+            let second = withdraw_flake(from, ("pet", 0.12));
+            if from.0 == "flake" && from.1 > 0.4 {
+                assert_eq!(first.0, "flake");
+                assert!(from.1 <= first.1 && first.1 < second.1);
+            } else {
+                assert_eq!(first.0, "flakeLift");
+                assert!(first.1 > second.1);
+            }
+            for target in [("swat", 0.4), ("lift", 1.), ("pet", 1.), ("flinch", 1.)] {
+                assert_eq!(withdraw_flake(from, target), target);
+            }
+        }
+    }
+
+    #[test]
+    fn interruption_in_the_air_leaves_the_contact_shadow_on_the_ground() {
+        let dir = captures();
+        if !dir.is_dir() {
+            return;
+        }
+        let mut frames = FrameSet::parse(std::fs::read(dir.join("black.mcat")).unwrap()).unwrap();
+        for pose in [
+            ("walk", 0.3),
+            ("plantWalk", 0.4),
+            ("curl", 0.6),
+            ("rest", 0.),
+        ] {
+            frames.select(pose, false).unwrap();
+            let ground = frames.pixels.clone();
+            let index = frames.current;
+            frames.select(pose, true).unwrap();
+            assert_ne!(index, frames.current);
+            let mut removed = 0;
+            for (from, to) in ground.chunks_exact(4).zip(frames.pixels.chunks_exact(4)) {
+                if from != to {
+                    assert_eq!(from[..3], [0; 3]);
+                    assert_eq!(to, [0; 4]);
+                    removed += 1;
+                }
+            }
+            assert!(removed > 100);
+            frames.select(pose, false).unwrap();
+            assert_eq!(index, frames.current);
+            assert!(ground == frames.pixels);
+        }
+    }
+
+    #[test]
+    fn every_grip_descends_from_its_own_sample_and_commits_at_contact() {
+        let clip = TIMING.clip(State::Land);
+        for (id, count) in [
+            ("lift", 22),
+            ("hang", 54),
+            ("hangHalf", 54),
+            ("hangShut", 54),
+        ] {
+            for i in 0..=count {
+                let grip = (id, f64::from(i) / f64::from(count));
+                let state = if id == "lift" {
+                    State::Carried
+                } else {
+                    State::Dangle
+                };
+                for reduced in [false, true] {
+                    let mut motion = Motion {
+                        last: Some((state, Stage::Clip, grip)),
+                        tilt: -3.,
+                        ..Motion::default()
+                    };
+                    let mut f = Frame {
+                        stage: Stage::Clip,
+                        reduced,
+                        ..held(State::Land)
+                    };
+                    assert_eq!(motion.advance(&f, 0.), (grip, -3.));
+                    let contact = clip.markers[0].0[reduced as usize] as f64;
+                    for k in 1..=15 {
+                        f.local_ms = f64::from(k) * contact / 16.;
+                        let ((id, t), angle) = motion.advance(&f, 0.);
+                        assert!(matches!(id, "lower" | "fallLift" | "fallHang"));
+                        assert!((0. ..=1.).contains(&t) && (-3. ..=0.).contains(&angle));
+                    }
+                    let landing = if reduced { "softLand" } else { "absorb" };
+                    f.local_ms = contact;
+                    assert_eq!(motion.advance(&f, 0.), ((landing, 0.), 0.));
+                    f.reduced = !reduced;
+                    f.local_ms = clip.duration[f.reduced as usize] as f64;
+                    assert_eq!(motion.advance(&f, 0.), ((landing, 1.), 0.));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn picking_up_mid_gesture_starts_from_the_displayed_pose() {
+        for id in [
+            "petLean",
+            "yawn",
+            "ready",
+            "shake",
+            "swat",
+            "lowSwat",
+            "cradle",
+            "follow",
+            "unclasp",
+            "flinch",
+            "quietFlinch",
+            "slowBlink",
+        ] {
+            for i in 0..=20 {
+                let source = (id, f64::from(i) / 20.);
+                let mut motion = Motion {
+                    last: Some((State::Sit, Stage::Hold, source)),
+                    ..Motion::default()
+                };
+                let mut f = Frame {
+                    stage: Stage::Clip,
+                    ..held(State::Carried)
+                };
+                assert_eq!(motion.advance(&f, 8.), (source, 0.));
+                for n in 1..=60 {
+                    f.local_ms = TIMING.clip(f.state).duration[0] as f64 * f64::from(n) / 60.;
+                    let ((clip, t), _) = motion.advance(&f, 8.);
+                    assert!((0. ..=1.).contains(&t), "{source:?} {clip} {t}");
+                }
+                assert_eq!(motion.advance(&f, 8.), (("lift", 1.), 8.));
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_clips_keep_the_pose_and_release_swing() {
+        let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 30.);
+        let mut cat = Cat::new(17, &snow, CatTiming::default());
+        let mut f = Frame {
+            events: &[],
+            ..cat.step(&snow, None, &Visit::default(), &Plow::default())
+        };
+        for reduced in [false, true] {
+            let mut motion = Motion::default();
+            f.reduced = reduced;
+            f.stage = Stage::Clip;
+            for (from, to) in [
+                (State::Loaf, State::Petted),
+                (State::SitFront, State::Carried),
+                (State::LieDown, State::Sleep),
+                (State::Carried, State::Land),
+            ] {
+                f.state = from;
+                f.local_ms = TIMING.clip(from).duration[reduced as usize] as f64 / 2.;
+                let before = motion.advance(&f, 0.);
+                f.state = to;
+                f.local_ms = 0.;
+                assert_eq!(motion.advance(&f, 0.), before, "{from:?} -> {to:?}");
+            }
+            f.state = State::Sit;
+            motion.advance(&f, 0.);
+            f.state = State::Crouch;
+            f.local_ms = TIMING.clip(State::Crouch).exit[reduced as usize] as f64 / 3.;
+            let before = motion.advance(&f, 0.);
+            f.stage = Stage::Exit;
+            f.local_ms = 0.;
+            assert_eq!(motion.advance(&f, 0.), before);
+            f.stage = Stage::Clip;
+            f.state = State::Sleep;
+            motion.advance(&f, 0.);
+            f.state = State::Startled;
+            assert_eq!(motion.advance(&f, 0.).0, ("wake", 0.));
+            f.state = State::Dangle;
+            motion.advance(&f, -4.);
+            f.state = State::Land;
+            assert_eq!(motion.advance(&f, 0.).1, -4.);
+            let contact = TIMING.clip(State::Land).markers[0].0[reduced as usize];
+            f.local_ms = contact as f64 / 2.;
+            assert_eq!(motion.advance(&f, 0.).1, -2.);
+            f.local_ms = contact as f64;
+            assert_eq!(motion.advance(&f, 0.).1, 0.);
+        }
+    }
+
+    #[test]
+    fn feet_hit_regions_and_pixels_turn_together_through_play() {
+        let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 30.);
+        let mut cat = Cat::new(17, &snow, CatTiming::default());
+        let mut f = Frame {
+            events: &[],
+            ..cat.step(&snow, None, &Visit::default(), &Plow::default())
+        };
+        let mut drawing = Drawing {
+            frames: FrameSet::parse(fixture()),
+            ..Drawing::default()
+        };
+        for facing in [Facing::Right, Facing::Left] {
+            f.facing = facing;
+            drawing.update(&f, 144.);
+            let sign = facing.sign();
+            assert_eq!(drawing.parts[0].unwrap().center, [sign * 10., -26.]);
+            assert_eq!(drawing.parts[0].unwrap().axes, [9., 6.75]);
+            assert_eq!(drawing.uniforms.paws[0], sign as f32 * 11.);
+            assert_eq!(drawing.uniforms.weights, [0.5, 0., 0.5, 0.]);
+            assert_eq!(drawing.vertices()[0].world[0], -56. * sign as f32);
+            assert_eq!(drawing.preview_frame().unwrap().1.len(), BYTES);
+            assert_eq!(drawing.preview_frame().unwrap().1[0], 93);
+            assert_eq!(drawing.vertices().len(), 8);
+        }
+        f.state = State::Bat;
+        f.stage = Stage::Clip;
+        drawing.update(&f, 144.);
+        assert_eq!(drawing.preview_frame().unwrap().1.len(), BYTES);
+        assert_eq!(drawing.contact.socket, Some([-21., -8.]));
+        f.state = State::Hug;
+        drawing.update(&f, 144.);
+        assert_eq!(drawing.preview_frame().unwrap().1.len(), WITH_FOREGROUND);
+        assert_eq!(drawing.vertices().len(), 12);
+        assert_eq!(drawing.contact.insert, Some(12));
+        f.local_ms = 6440.;
+        drawing.update(&f, 144.);
+        assert_eq!(drawing.contact.socket, Some([-21., -8.]));
+        assert!(drawing.contact.insert.is_none());
+        f.local_ms += 1.;
+        drawing.update(&f, 144.);
+        assert_eq!(drawing.preview_frame().unwrap().1.len(), BYTES);
+        assert!(drawing.contact.socket.is_none());
+    }
+
+    #[test]
+    fn seated_life_beats_select_full_clips_and_skip_reduced_motion() {
+        let cases = [
+            (Beat::Wash, "wash", 7600.),
+            (Beat::Scratch, "scratch", 4400.),
+            (Beat::Preen, "preen", 4800.),
+            (Beat::Watch, "watch", 5200.),
+        ];
+        for (beat, track, duration) in cases {
+            assert_eq!(TIMING.beats[beat as usize].duration, [duration as u64, 0]);
+            for fraction in [0., 0.25, 0.5, 0.75, 1.] {
+                let mut f = held(State::Sit);
+                f.beat = Some((beat, duration * fraction));
+                assert_eq!(reaction(&f), Some((track, fraction)));
+                assert_eq!(sample(&f), (track, fraction));
+                f.reduced = true;
+                assert_eq!(reaction(&f), None);
+                assert_eq!(sample(&f), ("rest", 0.));
+            }
+            for stage in [Stage::Clip, Stage::Exit, Stage::ClearSnow] {
+                let mut f = held(State::Sit);
+                f.stage = stage;
+                f.beat = Some((beat, duration * 0.5));
+                assert_eq!(reaction(&f), None);
+            }
+            for state in [
+                State::SitFront,
+                State::Loaf,
+                State::Stand,
+                State::Sleep,
+                State::Crouch,
+                State::Dangle,
+            ] {
+                let mut f = held(state);
+                f.beat = Some((beat, duration * 0.5));
+                assert_eq!(reaction(&f), None);
+            }
+        }
+    }
+
+    #[test]
+    fn seated_life_clips_keep_fixed_sitting_support_over_a_snow_ridge() {
+        let mut set = FrameSet::parse(fixture()).unwrap();
+        let rest = &set.poses[set.tracks["rest"].start];
+        let expected = (rest.feet.map(|p| p[0] - rest.shift), rest.weights);
+        // Simulate lifted forepaw (wash), lifted hind paw (scratch), and shifted
+        // contact weights in the captured metadata.
+        for (track, feet, weights) in [
+            (
+                "wash",
+                [[24., -16.], [-4., -2.], [13., -2.], [-5., -2.]],
+                [0., 0.34, 0.33, 0.33],
+            ),
+            (
+                "scratch",
+                [[11., -2.], [-18., -19.], [13., -2.], [-5., -2.]],
+                [0.33, 0., 0.34, 0.33],
+            ),
+            (
+                "preen",
+                [[16., -2.], [-8., -2.], [15., -2.], [-9., -2.]],
+                [0.15, 0.35, 0.15, 0.35],
+            ),
+            (
+                "watch",
+                [[14., -2.], [-6., -2.], [14., -2.], [-6., -2.]],
+                [0.2, 0.3, 0.2, 0.3],
+            ),
+        ] {
+            for index in set.tracks[track].clone() {
+                set.poses[index].feet = feet;
+                set.poses[index].weights = weights;
+            }
+            for t in [0., 0.25, 0.5, 0.75, 1.] {
+                assert_eq!(set.support((track, t)), Some(expected), "{track} {t}");
+            }
+        }
+        let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 60.);
+        let mut bed = Bed::default();
+        bed.rows[0][(128. / COL_W) as usize..].fill(10 * crate::FIXED as u32);
+        let mut drawing = Drawing {
+            frames: Some(set),
+            ..Drawing::default()
+        };
+        for facing in [Facing::Right, Facing::Left] {
+            let mut f = Frame {
+                x: 128.,
+                facing,
+                ..held(State::Sit)
+            };
+            drawing.update(&f, 144.);
+            let rest_paws = drawing.uniforms.paws;
+            let rest_weights = drawing.uniforms.weights;
+            let rest_lift = bed.cat_lift(&drawing.uniforms, &snow);
+            for (beat, track, ms) in [
+                (Beat::Wash, "wash", 3800.),
+                (Beat::Scratch, "scratch", 2200.),
+                (Beat::Preen, "preen", 2400.),
+                (Beat::Watch, "watch", 2600.),
+            ] {
+                drawing.frames.as_mut().unwrap().motion = Motion::default();
+                f.beat = Some((beat, ms));
+                drawing.update(&f, 144.);
+                assert_eq!(
+                    drawing.frames.as_ref().unwrap().motion.last.unwrap().2.0,
+                    track
+                );
+                assert_eq!(drawing.uniforms.paws, rest_paws, "{beat:?} {facing:?}");
+                assert_eq!(
+                    drawing.uniforms.weights, rest_weights,
+                    "{beat:?} {facing:?}"
+                );
+                let lift = bed.cat_lift(&drawing.uniforms, &snow);
+                assert!(
+                    (lift - rest_lift).abs() < 1e-5,
+                    "{beat:?} {facing:?}: {rest_lift} -> {lift}"
+                );
+            }
+        }
+    }
+
+    // An interruption of the retreat must have no farther to go. Raw
+    // clip phase can cross a skipped stroke in either direction.
+    fn check_retreat(track: &'static str, prev: &mut f64, at: f64) {
+        let remaining = |t| life::Retreat::new((track, t)).duration();
+        assert!(remaining(at) <= remaining(*prev), "{track}: {prev} -> {at}");
+        *prev = at;
+    }
+
+    #[test]
+    fn interrupted_seated_life_unwinds_from_its_pose_without_fast_forwarding() {
+        use State::*;
+        for (beat, track) in [
+            (Beat::Wash, "wash"),
+            (Beat::Scratch, "scratch"),
+            (Beat::Preen, "preen"),
+            (Beat::Watch, "watch"),
+        ] {
+            let clip_ms = TIMING.beats[beat as usize].duration[0] as f64;
+            for fraction in [0.15, 0.42, 0.58, 0.85] {
+                for reduced in [false, true] {
+                    let mode = usize::from(reduced);
+                    for next_state in [Carried, Petted, Startled, Land, Bat, Crouch, SitFront] {
+                        let mut f = held(Sit);
+                        f.local_ms = 9000.;
+                        f.beat = Some((beat, clip_ms * fraction));
+                        let mut motion = Motion::default();
+                        let shown = motion.advance(&f, 0.);
+                        assert_eq!(shown.0.0, track);
+                        assert!((shown.0.1 - fraction).abs() < 1e-12);
+                        let at = shown.0.1;
+
+                        let swing = if next_state == Carried { 8. } else { 0. };
+                        let mut next = Frame {
+                            state: next_state,
+                            stage: Stage::Clip,
+                            local_ms: 0.,
+                            reduced,
+                            beat: None,
+                            ..f
+                        };
+                        assert_eq!(
+                            motion.advance(&next, swing),
+                            (shown.0, 0.),
+                            "{track}@{at} -> {next_state:?} reduced={reduced}"
+                        );
+
+                        let span_ms = match next_state {
+                            Crouch => TIMING.clip(Crouch).exit[mode] as f64,
+                            _ => TIMING.clip(next_state).duration[mode] as f64,
+                        };
+                        let mut prev_life = at;
+                        let mut left_life = false;
+                        let mut saw_unwind = false;
+                        for step in 1..=60 {
+                            next.local_ms = span_ms * f64::from(step) / 60.;
+                            let ((id, u), angle) = motion.advance(&next, swing);
+                            assert!(
+                                (0. ..=1.).contains(&u),
+                                "{track}@{at} -> {next_state:?}: {id} {u}"
+                            );
+                            if id == track {
+                                assert!(!left_life, "{track} re-entered during {next_state:?}");
+                                saw_unwind = true;
+                                check_retreat(track, &mut prev_life, u);
+                                if next_state == Carried {
+                                    assert_eq!(angle, 0.);
+                                }
+                                // A quick drop mid-unwind continues from the visible sample.
+                                if next_state == Carried && step == 4 {
+                                    let mut drop_motion = Motion {
+                                        last: motion.last,
+                                        last_ms: motion.last_ms,
+                                        ..Motion::default()
+                                    };
+                                    let mut drop = Frame {
+                                        state: Land,
+                                        stage: Stage::Clip,
+                                        local_ms: 0.,
+                                        ..next
+                                    };
+                                    assert_eq!(drop_motion.advance(&drop, 0.).0, (track, u));
+                                    let land_ms = TIMING.clip(Land).duration[mode] as f64;
+                                    let mut drop_prev = u;
+                                    for k in 1..=30 {
+                                        drop.local_ms = land_ms * f64::from(k) / 30.;
+                                        let (pose, _) = drop_motion.advance(&drop, 0.);
+                                        assert!((0. ..=1.).contains(&pose.1));
+                                        if pose.0 == track {
+                                            check_retreat(track, &mut drop_prev, pose.1);
+                                        }
+                                    }
+                                    assert_eq!(drop_motion.advance(&drop, 0.).0, sample(&drop));
+                                }
+                                // Cancelling Crouch before stalk starts unwinds cleanly to rest.
+                                if next_state == Crouch && step == 4 {
+                                    let mut exit_motion = Motion {
+                                        last: motion.last,
+                                        last_ms: motion.last_ms,
+                                        ..Motion::default()
+                                    };
+                                    let mut exit = Frame {
+                                        stage: Stage::Exit,
+                                        local_ms: 0.,
+                                        ..next
+                                    };
+                                    assert_eq!(exit_motion.advance(&exit, 0.).0, (track, u));
+                                    let exit_ms = TIMING.clip(Crouch).exit[mode] as f64;
+                                    exit.local_ms = exit_ms;
+                                    assert_eq!(exit_motion.advance(&exit, 0.).0.0, "rest");
+                                }
+                            } else {
+                                left_life = true;
+                            }
+                        }
+                        assert!(saw_unwind, "{track}@{at} skipped unwind for {next_state:?}");
+                        assert!(left_life, "{track}@{at} never reached {next_state:?}");
+                        if next_state == Bat {
+                            let hit = TIMING.clip(Bat).markers[0].0[mode] as f64;
+                            next.local_ms = hit;
+                            let contact = motion.advance(&next, 0.).0;
+                            assert_eq!(contact.0, "swat");
+                            assert!((contact.1 - 0.4).abs() < 1e-12);
+                        } else {
+                            next.local_ms = span_ms;
+                            let (end_pose, end_angle) = motion.advance(&next, swing);
+                            assert_eq!(end_pose, sample(&next));
+                            assert_eq!(end_angle, swing);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_seated_life_turn_reaches_facing_swap_on_time() {
+        for (beat, track) in [
+            (Beat::Wash, "wash"),
+            (Beat::Scratch, "scratch"),
+            (Beat::Preen, "preen"),
+            (Beat::Watch, "watch"),
+        ] {
+            let clip_ms = TIMING.beats[beat as usize].duration[0] as f64;
+            for facing in [Facing::Right, Facing::Left] {
+                for reduced in [false, true] {
+                    let mode = usize::from(reduced);
+                    let clip = TIMING.clip(State::Turn).for_posture(true);
+                    let swap = clip.markers[0].0[mode] as f64;
+                    let duration = clip.duration[mode] as f64;
+                    for at in [0.25, 0.75] {
+                        let mut f = held(State::Sit);
+                        f.facing = facing;
+                        f.beat = Some((beat, clip_ms * at));
+                        let mut motion = Motion::default();
+                        let shown = motion.advance(&f, 0.);
+                        assert_eq!(shown.0, (track, at));
+
+                        let mut turn = Frame {
+                            state: State::Turn,
+                            stage: Stage::Clip,
+                            local_ms: 0.,
+                            seated_turn: true,
+                            reduced,
+                            beat: None,
+                            ..f
+                        };
+                        assert_eq!(motion.advance(&turn, 0.), shown);
+
+                        let mut prev_life = at;
+                        let mut entered_turn = false;
+                        let mut interrupted_turn = false;
+                        for step in 1..=30 {
+                            turn.local_ms = (swap - 1.) * f64::from(step) / 30.;
+                            let (id, u) = motion.advance(&turn, 0.).0;
+                            assert!((0. ..=1.).contains(&u));
+                            if id == track {
+                                assert!(!entered_turn);
+                                check_retreat(track, &mut prev_life, u);
+                                if step == 2 {
+                                    let mut pickup_motion = Motion {
+                                        last: motion.last,
+                                        last_ms: motion.last_ms,
+                                        ..Motion::default()
+                                    };
+                                    let pickup = Frame {
+                                        state: State::Carried,
+                                        stage: Stage::Clip,
+                                        local_ms: 0.,
+                                        seated_turn: false,
+                                        ..turn
+                                    };
+                                    assert_eq!(pickup_motion.advance(&pickup, 6.).0, (track, u));
+                                    interrupted_turn = true;
+                                }
+                            } else {
+                                assert_eq!(id, "sitTurn");
+                                entered_turn = true;
+                            }
+                        }
+                        assert!(interrupted_turn && entered_turn);
+                        turn.local_ms = swap - 1.;
+                        let (before_swap, pivot) = motion.advance(&turn, 0.).0;
+                        assert_eq!(before_swap, "sitTurn");
+                        assert!(pivot > 0.997, "{track}@{at}: {pivot}");
+
+                        turn.facing = facing.reverse();
+                        turn.local_ms = swap;
+                        assert_eq!(motion.advance(&turn, 0.).0, ("sitTurnOut", 1.));
+                        let mut prev_out = 1.;
+                        for step in 1..=30 {
+                            turn.local_ms = swap + (duration - swap) * f64::from(step) / 30.;
+                            let (id, u) = motion.advance(&turn, 0.).0;
+                            assert_eq!(id, "sitTurnOut");
+                            assert!((0. ..=prev_out).contains(&u));
+                            prev_out = u;
+                        }
+                        assert_eq!(prev_out, 0.);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_seated_life_in_place_unwinds_smoothly_and_natural_end_resumes_rest() {
+        for (beat, track) in [
+            (Beat::Wash, "wash"),
+            (Beat::Scratch, "scratch"),
+            (Beat::Preen, "preen"),
+            (Beat::Watch, "watch"),
+        ] {
+            let clip_ms = TIMING.beats[beat as usize].duration[0] as f64;
+            for fraction in [0.35, 0.7] {
+                for reduced in [false, true] {
+                    let mut f = held(State::Sit);
+                    f.local_ms = 12_000.;
+                    f.beat = Some((beat, clip_ms * fraction));
+                    let mut motion = Motion::default();
+                    let shown = motion.advance(&f, 0.);
+                    assert_eq!(shown.0.0, track);
+                    assert!((shown.0.1 - fraction).abs() < 1e-12);
+                    let at = shown.0.1;
+
+                    // Cancelling while remaining in Sit/Hold (e.g. Pressed, WORK, Reduce Motion).
+                    f.beat = None;
+                    f.reduced = reduced;
+                    assert_eq!(motion.advance(&f, 0.).0, (track, at));
+                    let mut prev = at;
+                    let mut settled = false;
+                    let mut carried_mid = false;
+                    for step in 1..=40 {
+                        f.local_ms = 12_000. + f64::from(step) * 33.;
+                        let (id, u) = motion.advance(&f, 0.).0;
+                        assert!((0. ..=1.).contains(&u));
+                        if id == track {
+                            assert!(!settled, "{track} resumed after settling");
+                            check_retreat(track, &mut prev, u);
+                            if step == 3 {
+                                let mut pickup_motion = Motion {
+                                    last: motion.last,
+                                    last_ms: motion.last_ms,
+                                    seated_unwind: motion.seated_unwind,
+                                    ..Motion::default()
+                                };
+                                let pickup = Frame {
+                                    state: State::Carried,
+                                    stage: Stage::Clip,
+                                    local_ms: 0.,
+                                    ..f
+                                };
+                                assert_eq!(pickup_motion.advance(&pickup, 6.).0, (track, u));
+                                carried_mid = true;
+                            }
+                        } else {
+                            assert_eq!(id, "rest");
+                            if !settled {
+                                assert_eq!(u, 0.);
+                            }
+                            settled = true;
+                        }
+                    }
+                    assert!(carried_mid && settled, "{track}@{at} reduced={reduced}");
+                }
+            }
+
+            // Natural completion on the next tick returns straight to rest without stalling.
+            let mut motion = Motion::default();
+            let mut f = held(State::Sit);
+            f.local_ms = 15_967.;
+            f.beat = Some((beat, clip_ms - 33.));
+            motion.advance(&f, 0.);
+            f.local_ms = 16_000.;
+            f.beat = None;
+            assert_eq!(motion.advance(&f, 0.).0, ("rest", 0.));
+
+            // Entering ClearSnow in reduced mode unwinds the life gesture before resting.
+            let mut motion = Motion::default();
+            let mut f = held(State::Sit);
+            f.local_ms = 8_000.;
+            f.beat = Some((beat, clip_ms * 0.4));
+            let shown = motion.advance(&f, 0.);
+            assert_eq!(shown.0.0, track);
+            let at = shown.0.1;
+            let mut clear = Frame {
+                stage: Stage::ClearSnow,
+                local_ms: 0.,
+                reduced: true,
+                beat: None,
+                ..f
+            };
+            assert_eq!(motion.advance(&clear, 0.).0, (track, at));
+            clear.local_ms = TIMING.snow_clear as f64 * 0.2;
+            let (mid_id, mid_u) = motion.advance(&clear, 0.).0;
+            assert_eq!(mid_id, track);
+            assert!(
+                life::Retreat::new((track, mid_u)).duration()
+                    < life::Retreat::new(shown.0).duration()
+            );
+            clear.local_ms = TIMING.snow_clear as f64;
+            assert_eq!(motion.advance(&clear, 0.).0, ("rest", 0.));
+        }
+    }
+}

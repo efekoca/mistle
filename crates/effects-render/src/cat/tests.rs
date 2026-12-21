@@ -373,8 +373,10 @@ fn snow_on(dock: Option<Rect>) -> Snow {
 }
 
 #[test]
-fn hit_target_occluded_by_window_dock_snow_hesper_plow_and_drag_fade() {
+fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_and_plow() {
     let mut snow = snow_on(None);
+    let mut desk = effects_core::objects::Desk::new(SIZE[0], SIZE[1], &[]);
+    snow.set_desktop(&mut desk, effects_core::ObjectLayer::Behind);
     let mut visit = Visit::default();
     let mut plow = Plow::default();
     let mut cat = Cat::new(13, &snow, CatTiming::default());
@@ -403,7 +405,8 @@ fn hit_target_occluded_by_window_dock_snow_hesper_plow_and_drag_fade() {
     );
 
     // Dock covering the cat blocks clicks.
-    let with_dock = snow_on(Some(cover));
+    let mut with_dock = snow_on(Some(cover));
+    with_dock.set_desktop(&mut desk, effects_core::ObjectLayer::Behind);
     cat.set_bed(&rows(0), with_dock.params().into());
     assert!(
         cat.hit_target(&with_dock, &[], &visit, &plow, None)
@@ -453,9 +456,9 @@ fn hit_target_occluded_by_window_dock_snow_hesper_plow_and_drag_fade() {
     );
     snow.params.fade = 0.0;
 
-    // Passing Hesper masks the cat when their bounds overlap.
+    // Passing Hesper stays behind the cat, so clicks on the cat still hit.
     visit.start(SIZE, None, &[]);
-    let mut hesper_masked = false;
+    let mut hesper_overlapped = false;
     for _ in 0..400 {
         visit.step(1.0 / 30.0, SIZE, None, false);
         if let Some(b) = visit.bounds()
@@ -465,17 +468,17 @@ fn hit_target_occluded_by_window_dock_snow_hesper_plow_and_drag_fade() {
                 cat.hit_target(&snow, &[], &visit, &plow, None)
                     .unwrap()
                     .hit_rect(head)
-                    .is_none()
+                    .is_some()
             );
-            hesper_masked = true;
+            hesper_overlapped = true;
             break;
         }
     }
-    assert!(hesper_masked, "Hesper should pass over the cat");
+    assert!(hesper_overlapped, "Hesper should pass behind the cat");
 
-    // Passing snowplow masks the cat when their bounds overlap.
+    // Passing snowplow stays behind the cat, so clicks on the cat still hit.
     plow.start(SIZE, None);
-    let mut plow_masked = false;
+    let mut plow_overlapped = false;
     for _ in 0..300 {
         plow.step(1.0 / 30.0, SIZE, None, false, false);
         if let Some(b) = plow.bounds()
@@ -485,11 +488,228 @@ fn hit_target_occluded_by_window_dock_snow_hesper_plow_and_drag_fade() {
                 cat.hit_target(&snow, &[], &Visit::default(), &plow, None)
                     .unwrap()
                     .hit_rect(head)
-                    .is_none()
+                    .is_some()
             );
-            plow_masked = true;
+            plow_overlapped = true;
             break;
         }
     }
-    assert!(plow_masked, "snowplow should pass over the cat");
+    assert!(plow_overlapped, "snowplow should pass behind the cat");
+}
+
+#[test]
+fn a_sleeping_cat_breathes_between_sighs_without_resampling_every_frame() {
+    let snow = snow();
+    let mut cat = Cat::new(17, &snow, CatTiming::default());
+    for reduced in [false, true] {
+        let mut f = Frame {
+            state: State::Sleep,
+            stage: Stage::Hold,
+            local_ms: 0.,
+            beat: None,
+            reduced,
+            ..cat.step(&snow, IDLE, &Visit::default(), &Plow::default())
+        };
+        let mut drawing = Drawing::default();
+        drawing.update(&f, 136.);
+        let rest = drawing.vertices().to_vec();
+        f.local_ms = 33.;
+        drawing.update(&f, 136.);
+        assert_eq!(drawing.samples, 1);
+        f.local_ms = 1400.;
+        drawing.update(&f, 136.);
+        let lift = rest
+            .iter()
+            .zip(drawing.vertices())
+            .map(|(a, b)| a.world[1] - b.world[1])
+            .fold(0.0_f32, f32::max);
+        if reduced {
+            assert_eq!(drawing.samples, 1);
+            assert_eq!(lift, 0.);
+        } else {
+            assert!((0.1..0.5).contains(&lift), "quiet inhale {lift}");
+        }
+        f.local_ms = 3200.;
+        drawing.update(&f, 136.);
+        assert!(
+            rest.iter()
+                .zip(drawing.vertices())
+                .all(|(a, b)| a.world == b.world)
+        );
+    }
+}
+
+#[test]
+fn folding_the_paws_keeps_support_on_the_same_snowbank() {
+    use State::*;
+    let snow = snow();
+    let t = CatTiming::default();
+    let mut cat = Cat::new(17, &snow, CatTiming::default());
+    let base = cat.step(&snow, IDLE, &Visit::default(), &Plow::default());
+    // A drift under one side turns an abrupt contact swap into a visible hop.
+    let mut bed = Bed::default();
+    bed.rows[0][(128. / COL_W) as usize..].fill(10 * crate::FIXED as u32);
+    for facing in [Facing::Right, Facing::Left] {
+        for reduced in [false, true] {
+            let mut draw = Drawing::default();
+            let mut prev: Option<(f32, f32)> = None;
+            for (state, stage) in [
+                (Sit, Stage::Hold),
+                (Loaf, Stage::Clip),
+                (Loaf, Stage::Hold),
+                (LieDown, Stage::Clip),
+                (Sleep, Stage::Hold),
+                (WakeUp, Stage::Clip),
+                (Sit, Stage::Hold),
+                (Loaf, Stage::Clip),
+                (Loaf, Stage::Exit),
+                (Sit, Stage::Hold),
+            ] {
+                let clip = t.clip(state);
+                let dur = match stage {
+                    Stage::Clip => clip.duration[reduced as usize],
+                    Stage::Exit => clip.exit[reduced as usize],
+                    _ => 0,
+                };
+                for i in 0..=(dur * 60).div_ceil(1000) {
+                    let ms = (i as f64 * 1000. / 60.).min(dur as f64);
+                    draw.update(
+                        &Frame {
+                            state,
+                            stage,
+                            local_ms: ms,
+                            beat: None,
+                            reduced,
+                            facing,
+                            x: 128.,
+                            ..base
+                        },
+                        144.,
+                    );
+                    let u = &draw.uniforms;
+                    let x: f32 = u.paws.into_iter().zip(u.weights).map(|(x, w)| x * w).sum();
+                    let height = bed.cat_lift(u, &snow);
+                    assert!((u.weights.iter().sum::<f32>() - 1.).abs() < 1e-5);
+                    if let Some((px, ph)) = prev {
+                        assert!(
+                            (px - x).abs() < 0.5 && (ph - height).abs() < 0.75,
+                            "{state:?} {stage:?} {facing:?} {ms}ms: support {px}->{x}, lift {ph}->{height}"
+                        );
+                    }
+                    prev = Some((x, height));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn approaching_plow_triggers_startle_watch_and_recovery_on_same_lane() {
+    let snow = snow();
+    let mut cat = Cat::new(7, &snow, CatTiming::default());
+    let visit = Visit::default();
+    let mut plow = Plow::default();
+    let working = Some(IdleSample {
+        idle_ms: 0,
+        stale: false,
+    });
+
+    cat.step(&snow, working, &visit, &plow);
+    plow.start(SIZE, snow.dock());
+
+    let mut saw_startled = false;
+    let mut saw_watch = false;
+    let mut saw_exit = false;
+    let mut recovered = false;
+
+    for _ in 0..420 {
+        plow.step(1.0 / 30.0, SIZE, snow.dock(), false, false);
+        let f = cat.step(&snow, working, &visit, &plow);
+        if f.state == State::Startled {
+            saw_startled = true;
+        }
+        if saw_startled && f.state == State::SitFront {
+            saw_watch = true;
+            if f.stage == Stage::Exit {
+                saw_exit = true;
+            }
+        }
+        if saw_exit && f.state == State::Sit {
+            recovered = true;
+            break;
+        }
+    }
+
+    assert!(
+        saw_startled,
+        "cat should startle as the snowplow approaches"
+    );
+    assert!(saw_watch, "cat should watch the snowplow pass in SitFront");
+    assert!(
+        saw_exit && recovered,
+        "cat should relax back to Sit after the snowplow clears"
+    );
+}
+
+#[test]
+fn approaching_plow_with_desktop_timing_triggers_3d_startle_watch_and_recovery() {
+    let snow = snow();
+    let mut cat = Cat::new(7, &snow, CatTiming::desktop());
+    let capture = captures().join("ginger.mcat");
+    let has_frames = capture.exists();
+    if has_frames {
+        let bytes = std::fs::read(&capture).unwrap();
+        cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    }
+    let visit = Visit::default();
+    let mut plow = Plow::default();
+    let working = Some(IdleSample {
+        idle_ms: 0,
+        stale: false,
+    });
+
+    cat.step(&snow, working, &visit, &plow);
+    if has_frames {
+        assert!(cat.drawing.preview_frame().is_some());
+    }
+    plow.start(SIZE, snow.dock());
+
+    let mut saw_startled = false;
+    let mut saw_watch_clip = false;
+    let mut saw_watch_hold = false;
+    let mut saw_exit = false;
+    let mut recovered = false;
+
+    for _ in 0..420 {
+        plow.step(1.0 / 30.0, SIZE, snow.dock(), false, false);
+        let f = cat.step(&snow, working, &visit, &plow);
+        if f.state == State::Startled {
+            saw_startled = true;
+        }
+        if saw_startled && f.state == State::SitFront {
+            match f.stage {
+                Stage::Clip => saw_watch_clip = true,
+                Stage::Hold => saw_watch_hold = true,
+                Stage::Exit => saw_exit = true,
+                Stage::ClearSnow => {}
+            }
+        }
+        if saw_exit && f.state == State::Sit {
+            recovered = true;
+            break;
+        }
+    }
+
+    assert!(
+        saw_startled,
+        "3D cat should startle as the snowplow approaches"
+    );
+    assert!(
+        saw_watch_clip && saw_watch_hold,
+        "3D cat should enter and hold SitFront while the snowplow passes"
+    );
+    assert!(
+        saw_exit && recovered,
+        "3D cat should exit SitFront back to Sit after the snowplow clears"
+    );
 }

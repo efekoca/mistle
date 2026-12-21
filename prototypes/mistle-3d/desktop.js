@@ -1,0 +1,217 @@
+// Offline capture for the desktop resident. The agent owns the clock, direction,
+// translation, snow coverage and contact with the floor. No scenery is baked in.
+import { createStage } from './scene.js';
+import { curve, rad } from './shape.js';
+import { pose, syncBones } from './motion.js';
+import { affectionPose } from './affection.js';
+import { breatheSeated, react, reactions } from './desktop-idle.js';
+import { curlPose, asleepAt, wakeAt, curlFrames } from './curl-pose.js';
+import { curlContact } from './curl-film.js';
+import { yawnPose, yawnFrames } from './yawn-pose.js';
+import { yawnJaw } from './yawn-jaw.js';
+import { shakePose, shakeFrames } from './shake.js';
+import { desktopTurn, turnTracks } from './desktop-turn.js';
+import { desktopPlant, desktopWalk, plants } from './desktop-walk.js';
+import { clearCarry, desktopCarry, dropTracks } from './desktop-carry.js';
+import { fallEntry, fallTracks } from './desktop-fall.js';
+import { brace, openInAir } from './desktop-landing.js';
+import { stockings } from './carry-fur.js';
+import { desktopPlay, playTracks } from './desktop-play.js';
+import { desktopStartle } from './desktop-startle.js';
+import { desktopReach, reachFrames, reachPose, touchFrame } from './reach.js';
+import { SnowScene } from './snow-scene.js';
+import { clearLife, desktopLife, lifeTracks } from './life.js';
+
+// Inclusive endpoints. Loaf, sleep and wake are three cuts of the same take.
+// The scheduler can hold the middle poses indefinitely without moving the feet.
+export const tracks = {
+  rest: 41, front: 49, pet: 17,
+  loaf: 57, curl: 87, sleep: 41, dream: 17, wake: 133,
+  yawn: 64, quietYawn: 52, shake: 49,
+  rise: 26, stand: 1, stretch: 110, start: 41, walk: 81, stop: 41, sit: 34,
+  ...turnTracks, lift: 23, hang: 55, hangHalf: 55, hangShut: 55, ...dropTracks, land: 29,
+  ...playTracks,
+  flake: 256,
+  flakeLift: 69,
+  ...Object.fromEntries(Object.entries(reactions).map(([id, [, count]]) => [id, count])),
+  ...plants,
+  ...lifeTracks,
+  ...fallTracks,
+};
+export const width = 224, height = 144, floor = 110;
+const scale = 36;
+
+export function desktopCapture(canvas, coat) {
+  return captureStage(createStage(canvas, coat));
+}
+
+export function captureStage(stage) {
+  const { cat, camera } = stage;
+  const contact = curlContact(stage);
+  const jaw = yawnJaw(cat);
+  // The walking hocks are shorter than the unfolded ones used while carried.
+  // Bind this surface in standing coordinates, independently of the lift.
+  let socks, mittens, flake;
+  pose(cat, 0);
+  const plume = cat.joint.tail.map((b) => ({ p: b.p.clone(), q: b.q.clone() }));
+  stage.size(width, height);
+  const gl = stage.renderer.getContext();
+  if (!gl.getContextAttributes().premultipliedAlpha) throw Error('Capture requires premultiplied alpha');
+  const raw = new Uint8Array(width * height * 4);
+  const project = (b) => {
+    const p = (b.p ?? b).clone().project(camera);
+    return [(p.x * width) / 2, ((1 - p.y) * height) / 2 - floor].map((n) => n / 2);
+  };
+  function read() {
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    let bytes = '';
+    for (let y = height - 1; y >= 0; y--)
+      bytes += String.fromCharCode(...raw.subarray(y * width * 4, (y + 1) * width * 4));
+    return btoa(bytes);
+  }
+  return (track, i) => {
+    const phase = i / Math.max(1, tracks[track] - 1);
+    const reaction = reactions[track];
+    const entry = fallEntry(track, i);
+    const reaching = Object.hasOwn(fallTracks, track);
+    const id = entry?.id ?? reaction?.[0] ?? track;
+    const u = reaction ? Number(id !== 'rest' && id !== 'sleep') : entry?.phase ?? phase;
+    let az = -63;
+    const airborne = reaching || ['lift', 'hang', 'hangHalf', 'hangShut', 'lower', 'fallHang', 'fallLift', 'scoop', 'extend'].includes(id);
+    const moving = id === 'start' || id === 'walk' || id === 'stop' || Object.hasOwn(plants, id);
+    if (!moving) socks?.(0, true);
+    mittens?.(0, true);
+    if (flake) flake.layer.visible = false;
+    let play, turnLoad;
+    stage.shade.visible = !airborne;
+    if (!airborne || reaching) clearCarry(cat);
+    clearLife(cat);
+    jaw();
+    const f = {
+      loaf: 110 * u, curl: 110 + (asleepAt - 110) * u,
+      sleep: asleepAt, dream: asleepAt, wake: wakeAt + (curlFrames - wakeAt) * u,
+    }[id];
+    if (f !== undefined) {
+      // A seamless 192-frame breath. A twitch is a separate scheduled beat.
+      const restTime = id === 'sleep' ? 192 * (1 + u) : id === 'wake' ? 90 * curve(0.76, 0, u) : 0;
+      const dreamTime = id === 'dream' ? 386 + 36 * u : undefined;
+      curlPose(cat, f, { nesting: true, restTime, dreamTime });
+      // The original curl tucks the root a little closer to the hips.
+      // Ease it out of the shared seated pose at both ends of the take.
+      const seated = 1 - curve(0, 27, f) * curve(curlFrames, 810, f);
+      if (seated > 0) {
+        for (const [j, b] of cat.joint.tail.entries()) {
+          b.p.lerp(plume[j].p, seated);
+          b.q.slerp(plume[j].q, seated);
+        }
+        syncBones(cat);
+      }
+      contact(f);
+      az -= 35 * curve(162, 275, f) * curve(715, 592, f);
+    } else {
+      contact();
+      switch (id) {
+        case 'brace': brace(cat, u); break;
+        case 'yawn': case 'quietYawn':
+          jaw(yawnPose(cat, u * yawnFrames, Number(id === 'quietYawn')), u * yawnFrames);
+          break;
+        case 'flake': {
+          flake ??= new SnowScene(stage, { desktop: true });
+          const actionFrame = (reachFrames - 1) * u;
+          const crystal = reachPose(cat, actionFrame, null, desktopReach);
+          flake.update({ mode: 'reach', actionFrame, crystal });
+          break;
+        }
+        case 'flakeLift':
+          // If interrupted before contact, retract only the raised paw.
+          // The snowflake must never be played backwards into the sky.
+          reachPose(cat, touchFrame * u, null, desktopReach);
+          break;
+        case 'shake': shakePose(cat, u * shakeFrames); break;
+        case 'plantStart': case 'plantWalk': case 'plantStop': {
+          const cuff = desktopPlant(cat, id, i);
+          socks ??= stockings(cat);
+          socks(0.16 * cuff, true);
+          break;
+        }
+        case 'start': case 'walk': case 'stop': {
+          desktopWalk(cat, id, u);
+          socks ??= stockings(cat);
+          const progress = id === 'start' ? u : id === 'stop' ? 1 - u : 1;
+          socks(0.16 * curve(0, 0.50, progress), true);
+          break;
+        }
+        case 'rise': case 'stand': case 'sit': case 'stretch':
+          desktopWalk(cat, id, u); break;
+        case 'turn': case 'turnOut': case 'sitTurn': case 'sitTurnOut': case 'front':
+          turnLoad = [];
+          az = desktopTurn(cat, id, u, turnLoad);
+          break;
+        case 'lift': case 'hang': case 'hangHalf': case 'hangShut': case 'lower': case 'fallHang': case 'fallLift':
+        case 'scoop': case 'extend': case 'cushion': case 'absorb': case 'softLand': case 'land':
+          desktopCarry(cat, id, u); break;
+        case 'flinch': case 'quietFlinch': desktopStartle(cat, u, id === 'quietFlinch'); break;
+        case 'wash': case 'scratch': case 'preen': case 'watch': desktopLife(cat, id, u); break;
+        case 'rest':
+          pose(cat, 0);
+          breatheSeated(cat, u);
+          break;
+        case 'pet': affectionPose(cat, { pet: curve(0, 1, u), side: -0.4 }); break;
+        default:
+          if (!Object.hasOwn(playTracks, id)) throw Error('Unknown capture ' + id);
+          play = desktopPlay(cat, id, u);
+          if (play.cuff) {
+            mittens ??= stockings(cat);
+            mittens(play.cuff, true);
+          }
+      }
+    }
+    if (reaction) react(cat, track, phase);
+    let lightSide = Object.hasOwn(turnTracks, id) ? curve(1, 0.42, u) : 1;
+    if (entry) {
+      clearLife(cat);
+      contact();
+      const eased = openInAir(cat, entry.t);
+      az += (-63 - az) * eased;
+      lightSide += (1 - lightSide) * eased;
+      if (moving) socks(0.16 * (1 - eased), true);
+    }
+    const el = 2;
+    const shift = play?.shift ?? 0;
+    const offset = 2 * shift / scale;
+    stage.display({ height: height / scale, el, az,
+      lightSide,
+      x: -offset * Math.cos(az * rad), z: offset * Math.sin(az * rad),
+      focus: (floor - height / 2) / (scale * Math.cos(el * rad)), followLight: true });
+    const image = read();
+    let silhouette;
+    if (id === 'flake' && (flake.ice.visible || flake.water.visible)) {
+      // A falling crystal must not receive a second cap of live snow or
+      // enlarge the clickable area when it passes close to the whiskers.
+      flake.layer.visible = false;
+      stage.renderer.render(stage.scene, camera);
+      silhouette = read();
+    }
+    const { legs, head, chest, hips } = cat.joint;
+    const feet = legs.flatMap(({ paw, foot }) => [paw, foot]);
+    const load = turnLoad ?? feet.map((b) => Math.max(0, Math.min(1, 1 - 18 * (b.p.y - 0.1173))));
+    const total = load.reduce((sum, n) => sum + n, 0);
+    if (!total && !airborne && !play) throw Error('No support: ' + id + ' ' + i);
+    let socket = [0, 0], front = null;
+    if (id === 'swat' || id === 'lowSwat') socket = project(legs[0].paw);
+    if (id === 'spring' || id === 'cradle') socket = play.socket;
+    if (id === 'cradle') {
+      // A second depth cut keeps the visible parts of the clasp in front
+      // of the independent ball drawn by Metal, including during the roll.
+      const far = camera.far;
+      camera.far = -play.point.clone().applyMatrix4(camera.matrixWorldInverse).z - 0.12;
+      camera.updateProjectionMatrix();
+      stage.renderer.render(stage.scene, camera);
+      front = read();
+      camera.far = far;
+      camera.updateProjectionMatrix();
+    }
+    return [image, ...feet.map(project), reaching ? [0, 0, 0, 0] : load.map((w) => total ? w / total : 0.25),
+      ...[head, chest, hips].map(project), [shift, play?.travel ?? 0, ...socket], front, silhouette];
+  };
+}

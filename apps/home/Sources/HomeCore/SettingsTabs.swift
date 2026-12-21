@@ -394,11 +394,11 @@ private struct ObjectLayerSection: View {
     private var note: String {
         switch layer {
         case .behind:
-            "The tree, snowballs and snowmen stay behind app windows."
+            "The tree, snowballs, snowmen and cat stay behind app windows."
         case .moving:
             "Dragging the tree, a snowball or a snowman brings it in front of windows. Thrown snowballs stay there until they land."
         case .front:
-            "The tree, snowballs and snowmen stay in front of app windows. Click one to grab it."
+            "The tree, snowballs, snowmen and cat stay in front of app windows. Click to grab an object or pet the cat."
         }
     }
 
@@ -407,7 +407,7 @@ private struct ObjectLayerSection: View {
             ChoiceRow(label: "Window Layer", choices: ObjectLayer.allCases, title: \.title, selection: Binding(
                 get: { layer }, set: { if $0 != layer { send(.setObjectLayer($0)) } }
             ))
-            .accessibilityHint("Sets when the tree, snowballs and snowmen appear in front of windows on every screen.")
+            .accessibilityHint("Sets when the tree, snowballs, snowmen and cat appear in front of windows on every screen.")
 
             Note("\(note) Dock icons stay on top. Hesper and the snowplow pass over windows without blocking clicks.")
         }

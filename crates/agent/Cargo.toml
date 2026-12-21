@@ -10,4 +10,9 @@ workspace = true
 
 [dependencies]
 effects-core = { path = "../effects-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 platform-mac = { path = "../platform-mac" }
+
+[target.'cfg(windows)'.dependencies]
+platform-win = { path = "../platform-win" }

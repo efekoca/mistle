@@ -18,13 +18,20 @@ pub struct Play<'a> {
 #[derive(Default)]
 pub(super) struct Contact {
     spine: [[f32; 2]; 2],
-    socket: Option<[f32; 2]>,
+    pub(super) socket: Option<[f32; 2]>,
     pub(super) insert: Option<usize>,
     ball: Option<usize>,
     lift: f32,
 }
 
 impl Contact {
+    pub(super) fn from_centers([head, _, hips]: [[f32; 2]; 3]) -> Self {
+        Self {
+            spine: [head, hips],
+            ..Self::default()
+        }
+    }
+
     pub(super) fn new(pose: &art::Pose, state: State) -> Self {
         let mut spine = pose.sockets("spine");
         let a = spine.next().unwrap_or([0., -12.]);
@@ -57,6 +64,19 @@ impl Drawing {
     fn ground(&mut self, bed: &Bed, snow: &Snow) {
         self.contact.lift = bed.cat_lift(&self.uniforms, snow);
     }
+
+    /// Real 3D head center in screen points, including the fresh snow bed lift.
+    pub(super) fn head_center(&self, bed: &Bed, snow: &Snow) -> Option<[f64; 2]> {
+        self.preview_frame()?;
+        let u = &self.uniforms;
+        let lift = if u.slot < SLOTS as u32 && bed.fresh(snow, u.slot as usize) {
+            bed.cat_lift(u, snow)
+        } else {
+            0.
+        };
+        let [x, y] = self.contact.spine[0];
+        Some([u.anchor[0] + x, u.anchor[1] + y - lift].map(f64::from))
+    }
 }
 
 impl Cat {
@@ -67,6 +87,7 @@ impl Cat {
     pub fn freeze(&mut self, desk: &mut Desk) {
         self.needs_bed = false;
         self.drawing.contact.ball = None;
+        self.attention.freeze();
         desk.release_grasp();
     }
 
@@ -128,8 +149,9 @@ impl Play<'_> {
         };
         let mut cursor = cat.elapsed_ms;
         let end = cursor + f64::from(p.dt) * 1000.;
-        let input = cat.pointer_input(desk, snow, now);
+        let input = cat.pointer_input(desk, snow, view, now);
         let playing = input.is_none()
+            && cat.perch.is_none()
             && !cat.petting
             && (desk.has_flights()
                 || cat.schedule.target().is_some()
@@ -156,6 +178,10 @@ impl Play<'_> {
             let mut n = 0;
             let body = CatBody {
                 spine: cat.drawing.contact.spine.map(|s| cat.drawing.world(s)),
+                rebound_speed: cat
+                    .drawing
+                    .preview_frame()
+                    .map(|_| cat.schedule.timing().impact_speed),
                 view,
                 hit: None,
             };
@@ -181,6 +207,7 @@ impl Play<'_> {
                 view,
             );
             let facing = frame.facing;
+            let reduced = frame.reduced;
             let next = frame.next_change_ms;
             let action = frame
                 .events
@@ -190,6 +217,20 @@ impl Play<'_> {
                 .copied();
             let drawing = &mut cat.drawing;
             drawing.ground(&cat.bed, snow);
+            let captured = drawing.preview_frame().is_some();
+            if captured
+                && matches!(cat.state, State::Hug | State::Pounce)
+                && let Some(ball) = cat.schedule.target()
+                && let Some([x, y]) = &mut drawing.contact.socket
+            {
+                // A larger ball sits higher. Taper the ground correction out
+                // as the paws roll the ball up over the chest.
+                let extra = (ball.radius - effects_core::objects::NEW_RADIUS).clamp(0., 2.) as f32;
+                let t = ((*y + 14.) / 6.).max((x.abs() - 21.) / 3.).clamp(0., 1.);
+                let rise = extra * t * t * (3. - 2. * t);
+                *x += facing.sign() as f32 * 1.5 * rise;
+                *y -= rise;
+            }
             let socket = drawing.contact.socket.map(|s| drawing.world(s));
             if let Some(event) = action
                 && let Some(id) = event.ball
@@ -197,13 +238,23 @@ impl Play<'_> {
             {
                 let radius = cat.schedule.timing().grasp_radius;
                 match event.cue {
+                    Cue::BallContact if captured => {
+                        let [x, y] = if reduced { [90., -62.] } else { [165., -112.] };
+                        desk.bat_with_velocity(id, point, [x * facing.sign(), y], view);
+                    }
                     Cue::BallContact => desk.bat(id, point, facing.sign(), view),
                     Cue::PounceCatch if desk.can_catch(id, point, radius, view) => {
                         caught = Some(Event::Caught(id))
                     }
                     Cue::BallRelease if cat.state == State::Hug => {
                         desk.move_grasp(point);
-                        desk.release_grasp_with_velocity(art::hug_release_velocity(facing));
+                        let velocity = if captured {
+                            // Match the end tangent of desktop-contact.js.
+                            [92. * facing.sign(), -66.]
+                        } else {
+                            art::hug_release_velocity(facing)
+                        };
+                        desk.release_grasp_with_velocity(velocity);
                     }
                     Cue::BallAttach if !desk.grasp(id, point, radius, view) => {
                         caught = Some(Event::BallGone(id));
@@ -229,6 +280,7 @@ impl Play<'_> {
             let until = next.map_or(end, |n| (n as f64).min(end));
             let mut body = CatBody {
                 spine: drawing.contact.spine.map(|s| drawing.world(s)),
+                rebound_speed: captured.then_some(cat.schedule.timing().impact_speed),
                 view,
                 hit: None,
             };

@@ -2,6 +2,8 @@ use super::*;
 use effects_core::{DEFAULT_DENSITY, DENSITIES};
 
 const SHED_MS: u64 = 4_000;
+// Shed even a full coat during the 3D cradle roll before the first empty snow mask (~frame 85 / 2159 ms).
+const HUG_SHED_MS: u64 = 2_000;
 
 pub(super) struct Dusting {
     last_ms: u64,
@@ -35,8 +37,15 @@ impl Cat {
         if dt == 0 {
             return None;
         }
-        if matches!(self.state, State::Start | State::Walk | State::Stop) {
-            d.amount = d.amount.saturating_sub(dt * d.full / SHED_MS);
+        if let Some(shed_ms) = match self.state {
+            State::Start | State::Walk | State::Stop => Some(SHED_MS),
+            State::Hug if self.drawing.frames.is_some() => Some(HUG_SHED_MS),
+            _ => None,
+        } {
+            let shed = (u128::from(dt) * u128::from(d.full)).div_ceil(u128::from(shed_ms));
+            d.amount = d
+                .amount
+                .saturating_sub(u64::try_from(shed).unwrap_or(u64::MAX));
             return None;
         }
         let flakes = snow.params().count;
@@ -53,7 +62,13 @@ impl Cat {
             return None;
         }
         d.amount = (d.amount + dt * u64::from(flakes)).min(d.full);
-        (d.amount == d.full).then_some(Event::SnowAccumulated)
+        if d.amount == d.full {
+            Some(Event::SnowAccumulated)
+        } else if self.state == State::Sit && self.drawing.frames.is_some() {
+            Some(Event::FallingSnow)
+        } else {
+            None
+        }
     }
 }
 
@@ -69,7 +84,7 @@ impl Drawing {
         let [x, y] = u.anchor.map(f64::from);
         // Never request a readback just for exposure. Without one, include the
         // whole possible lift above the floor (22 - 6) or Dock (12 - 3.6).
-        let (lift, margin) = if bed.fresh(snow.params(), u.slot as usize) {
+        let (lift, margin) = if bed.fresh(snow, u.slot as usize) {
             (f64::from(bed.cat_lift(u, snow)), 0.)
         } else {
             (0., if u.slot == 0 { 16. } else { 8.4 })
