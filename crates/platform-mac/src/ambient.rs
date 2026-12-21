@@ -5,8 +5,9 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 
+use effects_core::MotionLevel;
 use effects_core::wallpaper::MotionScene;
-use effects_core::{MotionLevel, WINDS};
+use effects_core::wallpaper::motion::{MotionClock, due, motion_uniforms};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -164,55 +165,16 @@ pub(crate) struct Frame {
     active: Arc<AtomicBool>,
 }
 
-/// Integrate the phase instead of multiplying uptime by a new speed on every switch.
-/// Home runs the same clock in AuroraPreview.swift.
-#[derive(Clone, Copy)]
-struct MotionClock {
-    last: f64,
-    seconds: f64,
-    amount: f64,
-    rate: f64,
-    drift: f64,
-    detail_mix: f64,
-}
-
-impl MotionClock {
-    fn sample(previous: Option<Self>, now: f64, level: u8, wind: usize, details: bool) -> Self {
-        let drift = wind as f64 / (WINDS.len() - 1) as f64;
-        let period = [20.0, 14.0, 10.0][usize::from(level)];
-        let rate = 20.0 / period;
-        let amount = f64::from(level);
-        let Some(old) = previous else {
-            return Self {
-                last: now,
-                seconds: now.rem_euclid(period) * rate,
-                amount,
-                rate,
-                drift,
-                detail_mix: if details { 1. } else { 0. },
-            };
-        };
-        let dt = (now - old.last).max(0.);
-        let blend = 1. - (-dt / 0.2).exp();
-        let fade = dt / 0.35;
-        Self {
-            last: now,
-            seconds: (old.seconds + dt * old.rate).rem_euclid(20.),
-            amount: old.amount + blend * (amount - old.amount),
-            rate: old.rate + blend * (rate - old.rate),
-            drift: old.drift + (1. - (-dt / 0.8).exp()) * (drift - old.drift),
-            detail_mix: if details {
-                (old.detail_mix + fade).min(1.)
-            } else {
-                (old.detail_mix - fade).max(0.)
-            },
-        }
+fn level_from_u8(value: u8) -> MotionLevel {
+    match value {
+        0 => MotionLevel::Gentle,
+        2 => MotionLevel::Vivid,
+        _ => MotionLevel::Natural,
     }
 }
 
-fn due(last: Option<f64>, now: f64, saving: bool) -> bool {
-    let period = if saving { 2.0 / 15.0 } else { 1.0 / 15.0 };
-    last.is_none_or(|t| now - t >= period - 0.001)
+fn motion_enabled(active: bool, paused: bool, reduce_motion: bool) -> bool {
+    active && !paused && !reduce_motion
 }
 
 impl Frame {
@@ -225,33 +187,31 @@ impl Frame {
         power: f32,
     ) {
         let enabled = || {
-            self.active.load(Relaxed)
-                && !paused.load(Relaxed)
-                && !render::REDUCE_MOTION.load(Relaxed)
+            motion_enabled(
+                self.active.load(Relaxed),
+                paused.load(Relaxed),
+                render::REDUCE_MOTION.load(Relaxed),
+            )
         };
         if !enabled() || !due(self.clock.map(|c| c.last), now, power < 1.0) {
             return;
         }
-        let level = MOTION_LEVEL.load(Relaxed);
+        let level_code = MOTION_LEVEL.load(Relaxed);
         let clock = MotionClock::sample(
             self.clock,
             now,
-            level,
+            level_from_u8(level_code),
             crate::control::WIND.load(Relaxed),
             EXTRA_DETAILS.load(Relaxed),
         );
-        let mut params = [0.; 12];
-        params[..8].copy_from_slice(&self.artwork.params);
-        params[6] = now.rem_euclid(7.0) as f32;
-        params[8] = clock.amount as f32;
-        params[9] = clock.seconds as f32;
-        params[10] = f32::from(self.artwork.scene as u8);
-        params[11] = clock.drift as f32;
+        let params = motion_uniforms(self.artwork.params, self.artwork.scene, now, &clock, false);
         if self.target.present_if(|surface| {
             scene.draw_motion(queue, surface, params, clock.detail_mix as f32, enabled) && enabled()
         }) {
             if self.clock.is_none() {
-                stats::event(format!("scene motion first frame · motion level {level}"));
+                stats::event(format!(
+                    "scene motion first frame · motion level {level_code}"
+                ));
             }
             self.clock = Some(clock);
         }
@@ -261,22 +221,31 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use effects_core::WINDS;
 
     #[test]
     fn changing_details_fades_only_the_extra_light() {
-        let off = MotionClock::sample(None, 0., 1, 1, false);
-        let partial = MotionClock::sample(Some(off), 0.175, 1, 1, true);
+        let off = MotionClock::sample(None, 0., MotionLevel::Natural, 1, false);
+        let partial = MotionClock::sample(Some(off), 0.175, MotionLevel::Natural, 1, true);
         assert_eq!(partial.detail_mix, 0.5);
-        let back = MotionClock::sample(Some(partial), 0.35, 1, 1, false);
+        let back = MotionClock::sample(Some(partial), 0.35, MotionLevel::Natural, 1, false);
         assert_eq!(back.detail_mix, 0.);
-        let full = MotionClock::sample(Some(back), 1., 1, 1, true);
+        let full = MotionClock::sample(Some(back), 1., MotionLevel::Natural, 1, true);
         assert_eq!(full.detail_mix, 1.);
-        assert!((full.seconds - MotionClock::sample(None, 1., 1, 1, false).seconds).abs() < 1e-6);
+        assert!(
+            (full.seconds - MotionClock::sample(None, 1., MotionLevel::Natural, 1, false).seconds)
+                .abs()
+                < 1e-6
+        );
     }
 
     #[test]
     fn all_three_speeds_are_independent_of_frame_rate() {
-        for (level, period) in [(0, 20), (1, 14), (2, 10)] {
+        for (level, period) in [
+            (MotionLevel::Gentle, 20),
+            (MotionLevel::Natural, 14),
+            (MotionLevel::Vivid, 10),
+        ] {
             for fps in [7, 10, 15] {
                 let start = 140_002.;
                 let initial = MotionClock::sample(None, start, level, 1, false);
@@ -300,8 +269,13 @@ mod tests {
 
     #[test]
     fn changing_level_mid_wave_keeps_the_phase_and_eases_the_height() {
-        let mut clock = MotionClock::sample(None, 19.98, 0, 1, false);
-        for level in [2, 0, 1, 2] {
+        let mut clock = MotionClock::sample(None, 19.98, MotionLevel::Gentle, 1, false);
+        for (level, expected) in [
+            (MotionLevel::Vivid, 2.0),
+            (MotionLevel::Gentle, 0.0),
+            (MotionLevel::Natural, 1.0),
+            (MotionLevel::Vivid, 2.0),
+        ] {
             let previous = clock;
             clock = MotionClock::sample(Some(clock), clock.last, level, 1, false);
             assert_eq!(previous.seconds, clock.seconds);
@@ -313,21 +287,26 @@ mod tests {
                 assert!((next.amount - clock.amount).abs() < 0.57);
                 clock = next;
             }
-            assert!((clock.amount - f64::from(level)).abs() < 0.001);
+            assert!((clock.amount - expected).abs() < 0.001);
         }
     }
 
     #[test]
     fn chimney_smoke_eases_into_a_wind_change_without_restarting_the_cycle() {
-        let calm = MotionClock::sample(None, 1., 1, 0, false);
+        let calm = MotionClock::sample(None, 1., MotionLevel::Natural, 0, false);
         let blizzard = WINDS.len() - 1;
-        let same = MotionClock::sample(Some(calm), 1., 1, blizzard, false);
+        let same = MotionClock::sample(Some(calm), 1., MotionLevel::Natural, blizzard, false);
         assert_eq!(same.drift, 0.);
-        let turning = MotionClock::sample(Some(same), 1.8, 1, blizzard, false);
+        let turning = MotionClock::sample(Some(same), 1.8, MotionLevel::Natural, blizzard, false);
         assert!((turning.drift - 0.63212).abs() < 0.001);
-        let steady = MotionClock::sample(Some(turning), 9., 1, blizzard, false);
+        let steady = MotionClock::sample(Some(turning), 9., MotionLevel::Natural, blizzard, false);
         assert!((steady.drift - 1.).abs() < 0.001);
-        assert!((steady.seconds - MotionClock::sample(None, 9., 1, 0, false).seconds).abs() < 1e-6);
+        assert!(
+            (steady.seconds
+                - MotionClock::sample(None, 9., MotionLevel::Natural, 0, false).seconds)
+                .abs()
+                < 1e-6
+        );
     }
 
     #[test]
@@ -371,5 +350,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn reduce_motion_and_pause_suppress_all_motion_draws() {
+        assert!(motion_enabled(true, false, false));
+        assert!(!motion_enabled(false, false, false));
+        assert!(!motion_enabled(true, true, false));
+        assert!(!motion_enabled(true, false, true));
+        assert!(!motion_enabled(true, true, true));
     }
 }

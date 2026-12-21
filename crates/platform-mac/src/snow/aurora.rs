@@ -3,7 +3,7 @@
 use super::*;
 
 impl Scene {
-    /// Visible HEIC rect, full size, lamp seconds, strength, motion level,
+    /// Visible HEIC rect, full size, lighthouse flash envelope, strength, motion level,
     /// motion seconds, scene and wind (see Aurora in aurora.wgsl).
     pub(crate) fn draw_motion(
         &self,
@@ -20,11 +20,11 @@ impl Scene {
             return false;
         };
         let (pipeline, vertices, strips) = if params[10] == 0.0 {
-            // At dawn only the lighthouse remains.
+            // Strips: 0 lantern flash, 1..4 aurora curtains + reflection, 5 water shimmer.
             (
                 &self.aurora,
                 2 * (64 + 1),
-                if params[7] > 0.0 { 5 } else { 1 },
+                if params[7] > 0.0 { 6 } else { 1 },
             )
         } else if params[10] == 3.0 && params[4] == 5120.0 {
             // Lantern Bridge has two extra lights in the ultrawide drawing.
@@ -84,6 +84,7 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::overlay::Target;
+    use effects_core::wallpaper::motion::{LIGHTHOUSE_PERIOD, lighthouse_flash};
     use objc2_core_foundation::CGSize;
     use objc2_metal::MTLCreateSystemDefaultDevice;
 
@@ -147,7 +148,7 @@ mod tests {
         level: usize,
     ) -> [f32; 12] {
         let period = PERIODS[level];
-        let lamp = time.rem_euclid(7.);
+        let beacon = lighthouse_flash(f64::from(time), false);
         let curtain = time.rem_euclid(period) * (20. / period);
         [
             x,
@@ -156,7 +157,7 @@ mod tests {
             h,
             width,
             height,
-            lamp,
+            beacon,
             strength,
             level as f32,
             curtain,
@@ -191,12 +192,12 @@ mod tests {
     }
 
     #[test]
-    fn dawn_breathes_only_in_the_cropped_lens_on_each_heic() {
+    fn lighthouse_flashes_in_the_lantern_halo_and_holds_steady_under_reduce_motion() {
         let meta: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../assets/art/wallpapers/winter/aurora-fjord/scene-meta.json"
         ))
         .unwrap();
-        let canvas = Canvas::new(201, 201);
+        let canvas = Canvas::new(521, 441);
         for (name, w, h) in [
             ("landscape", 3840., 2160.),
             ("laptop", 3840., 2400.),
@@ -205,32 +206,50 @@ mod tests {
             let lens = &meta["lighthouse"][name];
             let x = lens["x"].as_f64().unwrap() * w;
             let y = lens["y"].as_f64().unwrap() * h;
-            let radius = lens["radius"].as_f64().unwrap() * h;
-            let draw = |t, level| {
-                canvas.draw(params(
-                    [x as f32 - 100.5, y as f32 - 100.5, 201., 201.],
+            let draw = |t, level, reduced| {
+                let mut p = params(
+                    [x as f32 - 260.5, y as f32 - 220.5, 521., 441.],
                     [w as f32, h as f32],
                     t,
                     0.,
                     level,
-                ))
+                );
+                p[6] = lighthouse_flash(f64::from(t), reduced);
+                canvas.draw(p)
             };
-            let peak = draw(0., 0);
-            let centre = (100 * 201 + 100) * 4;
+            let peak = draw(0., 0, false);
+            let centre = (220 * 521 + 260) * 4;
             let [b, g, r, a]: [u8; 4] = peak[centre..centre + 4].try_into().unwrap();
-            assert!(b < g && g < r && r == a && (19..=21).contains(&a));
+            assert!(
+                b < g && g < r && r == a && (225..=236).contains(&a),
+                "{name}: [{b},{g},{r},{a}]"
+            );
+            // Soft outer halo and subtle horizontal beam remain visible well past the inner lens.
+            let halo_a = peak[centre + 80 * 4 + 3];
+            assert!(
+                (55..=145).contains(&halo_a),
+                "{name}: horizontal halo at r=80 is {halo_a}"
+            );
             for (n, pixel) in peak.chunks_exact(4).enumerate() {
-                let distance = ((n % 201) as f64 - 100.).hypot((n / 201) as f64 - 100.);
-                if distance >= radius {
+                let dx = (n % 521) as f64 - 260.;
+                let dy = (n / 521) as f64 - 220.;
+                if (dx / 241.).hypot(dy / 201.) >= 1.0 && (dx.abs() > 241. || dy.abs() > 201.) {
                     assert_eq!(pixel, [0; 4]);
                 }
             }
-            assert!((9..=11).contains(&peak[centre + 40 * 4 + 3]));
-            let low = draw(3.5, 0);
-            assert!(low[centre + 3] < 4);
+            let low = draw(LIGHTHOUSE_PERIOD as f32 * 0.5, 0, false);
+            assert!(low[centre + 3] <= 32, "{name}: trough {}", low[centre + 3]);
+            assert_eq!(low[centre + 110 * 4 + 3], 0);
             for level in 0..3 {
-                assert!(low == draw(3.5, level));
-                assert!(peak == draw(7., level));
+                assert!(low == draw(LIGHTHOUSE_PERIOD as f32 * 0.5, level, false));
+                assert!(peak == draw(LIGHTHOUSE_PERIOD as f32, level, false));
+            }
+            // Reduce Motion keeps a steady, gentle light with no flashing.
+            let steady = draw(0., 1, true);
+            let steady_a = steady[centre + 3];
+            assert!(steady_a > low[centre + 3] && steady_a < peak[centre + 3]);
+            for t in [0.5, 1.5, 3.0, 4.5, 6.0] {
+                assert!(steady == draw(t, 1, true), "{name} at {t}s");
             }
         }
     }
@@ -254,15 +273,11 @@ mod tests {
                     (0.625, 0.75),
                     (0.75, 0.75),
                 ] {
-                    let pixels = canvas.draw(params(
-                        [0., 0., w, h],
-                        [w, h],
-                        phase * period,
-                        strength,
-                        level,
-                    ));
+                    let t = phase * period;
+                    let pixels = canvas.draw(params([0., 0., w, h], [w, h], t, strength, level));
                     let mut sky = 0;
                     let mut water = 0;
+                    let mut shimmer = 0;
                     let mut total = 0usize;
                     for (n, px) in pixels.chunks_exact(4).enumerate() {
                         let a = px[3];
@@ -275,14 +290,15 @@ mod tests {
                         let y = 4 * (n / (width / 4)) + 2 - top;
                         match (x, y) {
                             (735..=1900, 30..=810) | (1901..=2550, 30..=350) => sky = sky.max(a),
-                            (780..=1093, 948..=1110) => assert!(a <= 21),
+                            (624..=1252, 829..=1229) => assert!(a <= 236),
+                            (768..=1108, 1490..=1682) => shimmer = shimmer.max(a),
                             (1430..=1900, 1400..=1720) => water = water.max(a),
                             _ => panic!("unexpected light at {x}, {y}"),
                         }
                     }
                     assert!(total < pixels.len() / 2, "mean alpha above 2/255");
                     if strength == 0. {
-                        assert_eq!((sky, water), (0, 0));
+                        assert_eq!((sky, water, shimmer), (0, 0, 0));
                     } else {
                         let peak = [67.0..=98.0, 76.0..=122.0, 90.0..=146.0];
                         assert!(
@@ -290,6 +306,12 @@ mod tests {
                             "level {level}, sky {sky}, strength {strength}"
                         );
                         assert!((1..=9).contains(&water), "level {level}, water {water}");
+                        if lighthouse_flash(f64::from(t), false) > 0.9 {
+                            assert!(
+                                (20..=76).contains(&shimmer),
+                                "level {level}, shimmer {shimmer}, strength {strength}"
+                            );
+                        }
                     }
                 }
             }
@@ -394,7 +416,7 @@ mod tests {
                     frame
                         .iter()
                         .zip(adjacent)
-                        .all(|(&a, b)| a.abs_diff(b) <= max_jump),
+                        .all(|(&a, b)| a.abs_diff(b) <= max_jump.max(20)),
                     "jump at level {level}, {t}s"
                 );
             }
@@ -410,12 +432,16 @@ mod tests {
             let first = canvas.draw(values);
             values[9] = 20.;
             assert!(first == canvas.draw(values));
-            values[6] = 3.5;
+            values[6] = lighthouse_flash(3.0, false);
             let low = canvas.draw(values);
-            let lamp = 960 * 235 * 4..960 * 280 * 4;
-            assert!(first[..lamp.start] == low[..lamp.start]);
-            assert!(first[lamp.end..] == low[lamp.end..]);
+            let sky = 960 * 204 * 4;
+            let lamp = 960 * 207 * 4..960 * 308 * 4;
+            let shimmer = 960 * 372 * 4..960 * 421 * 4;
+            assert!(first[..sky] == low[..sky]);
+            assert!(first[lamp.end..shimmer.start] == low[lamp.end..shimmer.start]);
+            assert!(first[shimmer.end..] == low[shimmer.end..]);
             assert!(first[lamp.clone()] != low[lamp]);
+            assert!(first[shimmer.clone()] != low[shimmer]);
         }
 
         let at = |amount| {
@@ -436,11 +462,16 @@ mod tests {
         let canvas = Canvas::new(960, 540);
         let params = |t| params([0., 0., 3840., 2160.], [3840., 2160.], t, 1., 0);
         let first = canvas.draw(params(0.));
-        for t in [1. / 12., 140. - 1. / 15.] {
+        for t in [1. / 15., 60. - 1. / 15.] {
             let adjacent = canvas.draw(params(t));
-            assert!(first.iter().zip(adjacent).all(|(&a, b)| a.abs_diff(b) <= 8));
+            assert!(
+                first
+                    .iter()
+                    .zip(adjacent)
+                    .all(|(&a, b)| a.abs_diff(b) <= 20)
+            );
         }
-        let sky = 960 * 210 * 4;
+        let sky = 960 * 204 * 4;
         let later = canvas.draw(params(5.));
         let changed = first[..sky]
             .chunks_exact(4)
@@ -449,10 +480,18 @@ mod tests {
             .count();
         assert!(changed > 5000);
         let looped = canvas.draw(params(20.));
-        let water = 960 * 350 * 4;
+        let aurora_water_start = 960 * 350 * 4;
         assert!(first[..sky] == looped[..sky]);
-        assert!(first[water..] == looped[water..]);
-        assert!(first == canvas.draw(params(140.)));
+        // At t = 20 s the 6 s lighthouse cycle is at phase 2/6 (quiet), while the 20 s aurora loops.
+        assert!(
+            first[aurora_water_start..]
+                .chunks_exact(4)
+                .enumerate()
+                .filter(|(n, _)| (n % 960) >= 357)
+                .all(|(n, px)| px == &looped[aurora_water_start + n * 4..][..4])
+        );
+        // lcm(20, 6) = 60 s closes both clocks simultaneously.
+        assert!(first == canvas.draw(params(60.)));
 
         // Reuse the very same texture so an accidental commit would overwrite the first frame.
         let scene = &canvas.scene;

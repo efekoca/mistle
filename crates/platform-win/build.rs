@@ -573,6 +573,8 @@ fn build_srgb_wgsl() -> String {
         include_str!("../../shaders/aurora.wgsl").to_owned(),
         &[
             ("vec3f(1.0, 0.82, 0.50)", [1.0, 0.82, 0.50], 1),
+            ("vec3f(1.0, 0.95, 0.73)", [1.0, 0.95, 0.73], 1),
+            ("vec3f(1.0, 0.99, 0.90)", [1.0, 0.99, 0.90], 1),
             ("vec3f(0.64, 1.0, 0.84)", [0.64, 1.0, 0.84], 1),
             ("vec3f(0.40, 1.0, 0.68)", [0.40, 1.0, 0.68], 1),
             ("vec3f(0.38, 0.78, 1.0)", [0.38, 0.78, 1.0], 1),
@@ -639,8 +641,8 @@ fn build_srgb_wgsl() -> String {
     );
 
     assert_eq!(
-        converted_total, 66,
-        "expected 66 converted Display P3 WGSL color constants, got {converted_total}"
+        converted_total, 68,
+        "expected 68 converted Display P3 WGSL color constants, got {converted_total}"
     );
 
     [

@@ -171,7 +171,7 @@ export const WINTER_SCENES = [
     title: "Aurora Fjord",
     motionCode: 0,
     motionDescription:
-      "The aurora moves at sunset and at night. The lighthouse also shines at dawn.",
+      "At sunset and at night, the aurora moves and the lighthouse flashes.",
     detailsDescription:
       "The lighthouse casts a golden reflection on the water at sunset and at night.",
   },

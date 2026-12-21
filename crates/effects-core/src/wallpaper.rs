@@ -1,6 +1,7 @@
 //! Which wallpaper file suits a screen, and what each screen showed before ours.
 
 pub mod change;
+pub mod motion;
 pub mod schedule;
 
 use std::path::Path;
@@ -35,10 +36,10 @@ impl MotionScene {
         }
     }
 
-    /// Local HEIC schedule. At dawn only the lighthouse is lit.
+    /// Local HEIC dusk-to-dawn schedule: dusk (`17:30–22:00`) at 0.75, night (`22:00–06:30`)
+    /// at 1.0, and off during bright dawn/daylight frames (`06:30–17:30`).
     pub fn strength(self, minute: u16) -> Option<f32> {
         match minute {
-            390..720 if self == Self::AuroraFjord => Some(0.0),
             390..1050 => None,
             1050..1320 => Some(0.75),
             _ => Some(1.0),
@@ -215,18 +216,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_fjord_has_motion_outside_dusk_and_night() {
+    fn motion_runs_only_from_dusk_to_dawn_and_never_in_bright_daylight() {
         assert_eq!(MotionScene::from_id("pine-valley-special"), None);
         for (id, code) in SCENES.into_iter().zip([1, 2, 0, 3]) {
             let scene = MotionScene::from_id(id).unwrap();
             assert_eq!(scene as u8, code);
-            let dawn = (scene == MotionScene::AuroraFjord).then_some(0.0);
             for (minute, expected) in [
                 (0, Some(1.0)),
                 (389, Some(1.0)),
-                (390, dawn),
-                (719, dawn),
+                (390, None),
+                (540, None),
+                (719, None),
                 (720, None),
+                (900, None),
                 (1049, None),
                 (1050, Some(0.75)),
                 (1319, Some(0.75)),

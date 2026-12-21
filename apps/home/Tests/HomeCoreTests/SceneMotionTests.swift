@@ -27,7 +27,17 @@ final class SceneMotionTests: XCTestCase {
             XCTAssertEqual(WinterScene.alpineVillage.lightGeometry(width: width).instances, 16)
             XCTAssertEqual(WinterScene.pineValley.lightGeometry(width: width).instances, 16)
             XCTAssertEqual(WinterScene.lanternBridge.lightGeometry(width: width).instances, width == 5120 ? 18 : 16)
-            XCTAssertEqual(WinterScene.auroraFjord.lightGeometry(width: width).instances, 5)
+            XCTAssertEqual(WinterScene.auroraFjord.lightGeometry(width: width).instances, 6)
+        }
+    }
+
+    func testLighthouseFlashMatchesDesktopPeriodAndReduceMotion() {
+        XCTAssertEqual(AuroraClock.lighthouseFlash(at: 0), 1, accuracy: 1e-6)
+        XCTAssertEqual(AuroraClock.lighthouseFlash(at: 6), 1, accuracy: 1e-6)
+        XCTAssertLessThan(AuroraClock.lighthouseFlash(at: 3), 1e-6)
+        XCTAssertEqual(AuroraClock.lighthouseFlash(at: -0.5), AuroraClock.lighthouseFlash(at: 5.5), accuracy: 1e-6)
+        for t in [0.0, 1.5, 3.0, 4.5, 6.0] {
+            XCTAssertEqual(AuroraClock.lighthouseFlash(at: t, reduceMotion: true), AuroraClock.lighthouseReducedLevel)
         }
     }
 
