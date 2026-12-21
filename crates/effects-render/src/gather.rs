@@ -3,10 +3,37 @@ use super::*;
 use effects_core::ObjectLayer;
 use effects_core::objects::{Desk, HitArea, HitKind, NEW_RADIUS, SNOWBALL_AREA, shelf};
 
-const MIN_SPEED: f64 = 40.;
+const MIN_SPEED: f64 = 15.;
 const MAX_SPEED: f64 = 900.;
-const MIN_TIME: f64 = 0.5;
-const MIN_TRAVEL: f64 = 100.;
+const MIN_TIME: f64 = 0.3;
+const MIN_TRAVEL: f64 = 60.;
+const HOLD: f64 = 1.0;
+const OUT_OF_BAND: f64 = 0.25;
+const BACKTRACK: f64 = 10.;
+const FLOOR_BAND: f32 = 36.;
+const DOCK_BAND: f32 = 18.;
+
+fn band_height(slot: usize) -> f32 {
+    if slot == 0 { FLOOR_BAND } else { DOCK_BAND }
+}
+
+fn in_dock(d: Rect, pt: [f64; 2]) -> bool {
+    pt[0] >= d.x && pt[0] < d.x + d.width && pt[1] >= d.y && pt[1] <= d.y + d.height
+}
+
+fn in_band(p: &Params, dock: Option<Rect>, slot: usize, pt: [f64; 2], stable_dock: bool) -> bool {
+    if slot == DOCK && !stable_dock {
+        return false;
+    }
+    let surf = p.surface[slot];
+    let base = f64::from(surf.y);
+    let height = f64::from(band_height(slot)) + f64::from(p.heap[slot / 4][slot % 4]);
+    let left = f64::from(surf.x0);
+    let right = left + f64::from(surf.width);
+    (left..right).contains(&pt[0])
+        && (base - height..=base).contains(&pt[1])
+        && !(slot == 0 && dock.is_some_and(|d| in_dock(d, pt)))
+}
 
 #[derive(Default)]
 pub(super) struct Gather {
@@ -21,8 +48,11 @@ struct Stroke {
     direction: f64,
     start: [f64; 2],
     end: [f64; 2],
+    progress_at: f64,
+    last_in_band: f64,
     units: u32,
     ball: Option<Ball>,
+    contacted: bool,
     pending: bool,
     cancelled: bool,
     finished: bool,
@@ -201,8 +231,13 @@ impl Snow {
                     + p.gather_columns[1] as u32
                     + u32::from(s.direction < 0.);
             }
+            if self
+                .pointer
+                .is_some_and(|(_, pt)| in_band(p, self.dock, s.slot, pt, stable_dock))
+            {
+                s.last_in_band = now;
+            }
             s.cancelled |= !allowed
-                || now - s.end[0] > PAUSE
                 || s.slot == DOCK && !stable_dock
                 || self
                     .dock
@@ -210,6 +245,7 @@ impl Snow {
                 || windows
                     .iter()
                     .any(|w| w.frame.contains([s.x(), s.base - NEW_RADIUS]));
+            let mut landed = false;
             if s.pending {
                 let Some(delta) = scooped else {
                     state.waiting = true;
@@ -219,23 +255,35 @@ impl Snow {
                 // A successful contact contributes one extra unit, even on a
                 // sub-column step or when the clump has reached its budget.
                 if let Some(cut) = delta.checked_sub(1) {
+                    s.contacted = true;
+                    s.progress_at = s.end[0];
                     s.units += cut;
                     let area = f64::from(s.units) * f64::from(p.surface[s.slot].col_w) / FIXED;
                     if s.units > 0 {
                         s.ball = Some(desk.clump(s.x(), s.base, area, s.ball.map(Ball::seed)));
                     }
-                    if !s.cancelled && s.progress() >= 1. && area >= SNOWBALL_AREA {
-                        if desk.finish_clump(s.ball.unwrap()) {
-                            s.ball = None;
-                            s.units = 0;
-                            s.finished = true;
-                            state.quiet = true;
-                        } else {
-                            s.cancelled = true;
-                        }
-                    }
-                } else {
+                    landed = true;
+                } else if !s.contacted {
                     s.cancelled = true;
+                }
+            }
+            let timed_out = if s.finished {
+                now - s.end[0] > PAUSE
+            } else {
+                now - s.progress_at > HOLD || now - s.last_in_band > OUT_OF_BAND
+            };
+            s.cancelled |= timed_out;
+            if landed && !s.cancelled && !s.finished && s.progress() >= 1. {
+                let area = f64::from(s.units) * f64::from(p.surface[s.slot].col_w) / FIXED;
+                if area >= SNOWBALL_AREA {
+                    if desk.finish_clump(s.ball.unwrap()) {
+                        s.ball = None;
+                        s.units = 0;
+                        s.finished = true;
+                        state.quiet = true;
+                    } else {
+                        s.cancelled = true;
+                    }
                 }
             }
             if s.cancelled {
@@ -256,72 +304,116 @@ impl Snow {
         if distance < STIR || span <= 0. {
             return;
         }
-        let direction = dx.signum();
-        let x = b[0] + direction * (NEW_RADIUS + f64::from(REACH));
-        let slot = [DOCK, 0].into_iter().find(|&slot| {
+        let speed = distance / span;
+        let clump_clear = |slot: usize, x: f64| {
             let surf = p.surface[slot];
             let base = f64::from(surf.y);
-            let height = f64::from(max_height(slot)) + f64::from(p.heap[slot / 4][slot % 4]);
             let left = f64::from(surf.x0);
             let right = left + f64::from(surf.width);
-            (slot == 0 || stable_dock)
-                && (left..right).contains(&a[0])
-                && (left..right).contains(&b[0])
-                && x - NEW_RADIUS >= left
+            x - NEW_RADIUS >= left
                 && x + NEW_RADIUS <= right
-                && (base - height..=base).contains(&a[1])
-                && (base - height..=base).contains(&b[1])
                 && !self
                     .dock
                     .is_some_and(|d| d.contains([x, base - NEW_RADIUS]))
                 && !windows
                     .iter()
                     .any(|w| w.frame.contains([x, base - NEW_RADIUS]))
-        });
-        let valid = allowed
-            && span <= PAUSE
-            && dx.abs() > dy.abs()
-            && (MIN_SPEED..=MAX_SPEED).contains(&(distance / span));
-        let Some(slot) = slot.filter(|_| valid) else {
-            self.return_clump();
-            return;
         };
-        if state
-            .stroke
-            .as_ref()
-            .is_some_and(|s| s.direction != direction || s.slot != slot)
-        {
-            self.return_clump();
-            return;
-        }
-        if scooped.is_none() {
-            return;
-        }
+        let (slot, direction, x) = if let Some(s) = &mut state.stroke {
+            let back = (s.end[1] - b[0]) * s.direction;
+            if s.finished {
+                if !allowed
+                    || span > PAUSE
+                    || speed > MAX_SPEED
+                    || !in_band(p, self.dock, s.slot, b, stable_dock)
+                    || back > BACKTRACK
+                {
+                    state.stroke = None;
+                    return;
+                }
+                s.end[0] = seen;
+                if (b[0] - s.end[1]) * s.direction > 0. {
+                    s.end[1] = b[0];
+                }
+                state.quiet |= self.reduce_motion;
+                return;
+            }
+            if speed > MAX_SPEED || back > BACKTRACK {
+                self.return_clump();
+                return;
+            }
+            if span > PAUSE
+                || speed < MIN_SPEED
+                || dx * s.direction <= 0.
+                || dx.abs() <= dy.abs()
+                || (b[0] - s.end[1]) * s.direction <= 0.
+                || !in_band(p, self.dock, s.slot, a, stable_dock)
+                || !in_band(p, self.dock, s.slot, b, stable_dock)
+            {
+                state.quiet = true;
+                return;
+            }
+            let x = b[0] + s.direction * (NEW_RADIUS + f64::from(REACH));
+            if !clump_clear(s.slot, x) {
+                self.return_clump();
+                return;
+            }
+            if scooped.is_none() {
+                state.waiting = true;
+                return;
+            }
+            (s.slot, s.direction, x)
+        } else {
+            if !allowed
+                || span > PAUSE
+                || dx.abs() <= dy.abs()
+                || !(MIN_SPEED..=MAX_SPEED).contains(&speed)
+            {
+                return;
+            }
+            let direction = dx.signum();
+            let x = b[0] + direction * (NEW_RADIUS + f64::from(REACH));
+            let Some(slot) = [DOCK, 0].into_iter().find(|&slot| {
+                in_band(p, self.dock, slot, a, stable_dock)
+                    && in_band(p, self.dock, slot, b, stable_dock)
+                    && clump_clear(slot, x)
+            }) else {
+                return;
+            };
+            if scooped.is_none() {
+                return;
+            }
+            (slot, direction, x)
+        };
         let surf = p.surface[slot];
         let stroke = state.stroke.get_or_insert(Stroke {
             slot,
             base: f64::from(surf.y),
             direction,
             start: [t, a[0]],
-            end: [seen, b[0]],
+            end: [t, a[0]],
+            progress_at: seen,
+            last_in_band: now,
             units: 0,
             ball: None,
+            contacted: false,
             pending: false,
             cancelled: false,
             finished: false,
         });
+        let cut_from = if direction > 0. {
+            a[0].max(stroke.end[1])
+        } else {
+            a[0].min(stroke.end[1])
+        };
         stroke.end = [seen, b[0]];
-        if stroke.finished {
-            state.quiet |= self.reduce_motion;
-            return;
-        }
         if let Some(ball) = &mut stroke.ball {
             ball.x = x;
         }
         stroke.pending = true;
         let column =
             |x: f64| (((x as f32 - surf.x0) * surf.inv_col_w) as i32).clamp(0, surf.columns() - 1);
-        p.gather_columns = [column(a[0]), column(b[0])];
+        p.gather_columns = [column(cut_from), column(b[0])];
         // Meter by completed columns so fractional steps don't alternate deep and shallow cuts.
         let crossed = p.gather_columns[1].abs_diff(column(stroke.start[1]));
         let width = f64::from(surf.col_w);
@@ -394,7 +486,7 @@ mod tests {
             for i in 1..=13 {
                 let t = f64::from(i) * 0.1;
                 let p = sample(&mut snow, &mut desk, t, 100. + 200. * t, 499., Some(delta));
-                if i <= 5 {
+                if i <= 3 {
                     assert_eq!(desk.count(), 0);
                     assert_eq!(p.gather_slot, 0);
                     assert_eq!(p.sweep_mask, 0);
@@ -439,13 +531,7 @@ mod tests {
 
     #[test]
     fn short_strokes_return_every_unit_on_pause_reversal_or_loss_of_contact() {
-        for (t, x, y) in [
-            (0.4, 120., 499.),
-            (0.2, 110., 499.),
-            (0.2, 140., 470.),
-            (0.2, 123., 490.),
-            (0.2, 240., 499.),
-        ] {
+        for (t, x, y) in [(1.2, 120., 499.), (0.2, 109., 499.), (0.2, 240., 499.)] {
             let (mut snow, mut desk) = setup();
             sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
             let p = sample(&mut snow, &mut desk, t, x, y, Some(1025));
@@ -454,6 +540,263 @@ mod tests {
             assert_eq!(p.ball_count, 0);
             assert!(desk.saved().is_empty());
         }
+
+        // Neutral jitter, slow moments, small back-steps, and brief band exits preserve the clump.
+        for (t, x, y) in [
+            (0.4, 120., 499.),
+            (0.2, 110., 499.),
+            (0.2, 121., 499.),
+            (0.2, 123., 490.),
+            (0.2, 140., 470.),
+            (0.2, 140., 450.),
+        ] {
+            let (mut snow, mut desk) = setup();
+            sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
+            let p = sample(&mut snow, &mut desk, t, x, y, Some(1025));
+            assert_eq!(p.return_units, 0, "unexpected return at ({t}, {x}, {y})");
+            assert_eq!(p.sweep_mask, 0, "unexpected sweep at ({t}, {x}, {y})");
+            assert_eq!(p.ball_count, 1, "clump lost at ({t}, {x}, {y})");
+        }
+
+        // Leaving the band for more than 0.25 s returns every unit.
+        let (mut snow, mut desk) = setup();
+        sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
+        let p = sample(&mut snow, &mut desk, 0.2, 125., 450., Some(1025));
+        assert_eq!((p.return_units, p.ball_count), (0, 1));
+        let p = sample(&mut snow, &mut desk, 0.3, 130., 450., Some(0));
+        assert_eq!((p.return_units, p.ball_count), (0, 1));
+        let p = sample(&mut snow, &mut desk, 0.4, 135., 450., Some(0));
+        assert_eq!(p.return_units, 1024);
+        assert_eq!(p.ball_count, 0);
+        assert!(desk.saved().is_empty());
+    }
+
+    #[test]
+    fn sloppy_human_stroke_makes_one_ball_and_conserves_area() {
+        // 0.1 s samples with +-3 pt jitter, 15..300 pt/s speeds, a 0.6 s hesitation,
+        // a 5 pt back-step, and a drift up to 30 pt above the floor (above 10 pt snow).
+        let path: &[(f64, f64)] = &[
+            (115.0, 493.0), // 153 pt/s, -3 pt
+            (116.5, 493.0), // 15 pt/s
+            (118.5, 496.0), // +3 pt vertical jitter (neutral)
+            (138.5, 493.0), // 202 pt/s, -3 pt
+            (138.5, 493.0), // hesitation 0.1 s
+            (138.5, 493.0), // 0.2 s
+            (138.5, 493.0), // 0.3 s
+            (138.5, 493.0), // 0.4 s
+            (138.5, 493.0), // 0.5 s
+            (138.5, 493.0), // 0.6 s
+            (153.5, 496.0), // resume after hesitation, +3 pt
+            (148.5, 493.0), // 5 pt back-step (neutral)
+            (178.5, 493.0), // 300 pt/s
+            (188.5, 470.0), // drift up to 30 pt above floor (neutral vertical)
+            (203.5, 470.0), // horizontal at 30 pt above floor (in 36 pt band, above snow -> delta 0)
+            (213.5, 496.0), // dip back into snow (neutral vertical)
+            (233.5, 493.0), // 202 pt/s, -3 pt
+            (253.5, 496.0), // 202 pt/s, +3 pt
+            (273.5, 493.0), // finish & continue sweeping
+            (293.5, 496.0),
+        ];
+        const SNOW_TOP: f64 = 490.0;
+        const PER_COL: u32 = 800; // moderate snow (~3.1 pt cut per column)
+
+        for reduced in [false, true] {
+            let mut snow = Snow::new(800., 500., DENSITIES[0].1, 30.);
+            snow.set_reduce_motion(reduced);
+            snow.set_pointer(0., [100., 496.]);
+            snow.step(&[], &[]);
+            let mut desk = Desk::new(800., 500., &[]);
+            let mut prev = [100., 496.];
+            let mut delta = 0u32;
+            let mut total = 0u32;
+            let mut saw_drift = false;
+
+            for (idx, &(x, y)) in path.iter().enumerate() {
+                let t = f64::from((idx + 1) as u32) * 0.1;
+                let p = sample(&mut snow, &mut desk, t, x, y, Some(delta));
+                assert_eq!(p.return_units, 0, "clump collapsed at step {idx}");
+                if reduced {
+                    assert_eq!(p.debris, 0);
+                }
+                if p.gather_slot == 0 {
+                    if prev[1] > SNOW_TOP && y > SNOW_TOP {
+                        let cols = p.gather_columns[1].abs_diff(p.gather_columns[0]);
+                        let cut = p.gather_limit.min(cols * PER_COL);
+                        total += cut;
+                        delta = 1 + cut;
+                    } else {
+                        saw_drift = true;
+                        delta = 0;
+                    }
+                } else {
+                    delta = 0;
+                }
+                // During hesitation (steps 4..=9) and back-step (step 11), clump stays parked.
+                if (4..=9).contains(&idx) || idx == 11 {
+                    assert_eq!(p.ball_count, 1, "clump not parked at step {idx}");
+                    assert_eq!(p.gather_slot, SLOTS as u32);
+                    assert_eq!(p.sweep_mask, 0);
+                }
+                prev = [x, y];
+            }
+            assert!(saw_drift, "30 pt drift sample must enter the 36 pt band");
+            assert_eq!(desk.count(), 1);
+            let ball = desk.balls().next().unwrap();
+            assert!(
+                (ball.r.powi(2) * std::f64::consts::PI - 0.7 * scooped_area(total)).abs() < 1e-9
+            );
+            assert!(
+                scooped_area(total - 1) < SNOWBALL_AREA && scooped_area(total) >= SNOWBALL_AREA
+            );
+        }
+    }
+
+    #[test]
+    fn accidental_movement_makes_no_ball_and_loses_no_snow() {
+        // Crossing the band diagonally or vertically.
+        for &(dx, dy) in &[(0., 15.), (10., 15.), (15., 15.), (-12., 15.)] {
+            let mut snow = Snow::new(800., 500., DENSITIES[0].1, 30.);
+            snow.set_pointer(0., [200., 455.]);
+            snow.step(&[], &[]);
+            let mut desk = Desk::new(800., 500., &[]);
+            for i in 1..=3 {
+                let t = f64::from(i) * 0.1;
+                let y = 455. + dy * f64::from(i);
+                let p = sample(
+                    &mut snow,
+                    &mut desk,
+                    t,
+                    200. + dx * f64::from(i),
+                    y,
+                    Some(0),
+                );
+                assert_eq!(p.gather_slot, SLOTS as u32);
+                assert_eq!(p.return_units, 0);
+            }
+            assert_eq!(desk.count(), 0);
+        }
+
+        // Quick flicks faster than 900 pt/s sweep snow instead of gathering.
+        let (mut snow, mut desk) = setup();
+        for i in 1..=6 {
+            let t = f64::from(i) * 0.1;
+            let p = sample(
+                &mut snow,
+                &mut desk,
+                t,
+                100. + 100. * f64::from(i),
+                499.,
+                Some(0),
+            );
+            assert_eq!(p.gather_slot, SLOTS as u32);
+            assert_eq!(p.sweep_mask, 1);
+        }
+        assert_eq!(desk.count(), 0);
+
+        // Moving left and right along the bottom (real reversals) returns every cut unit.
+        let (mut snow, mut desk) = setup();
+        let mut x = 200.;
+        let mut delta = 0u32;
+        let mut cut = 0u32;
+        let mut returned = 0u32;
+        for (i, &step) in [30., -15., 30., -15., 30., -15., 30., -15., 0., 0.]
+            .iter()
+            .enumerate()
+        {
+            let t = f64::from((i + 1) as u32) * 0.1;
+            x += step;
+            let p = sample(&mut snow, &mut desk, t, x, 499., Some(delta));
+            returned += p.return_units;
+            if p.gather_slot == 0 && p.return_units == 0 {
+                let c = p.gather_limit.min(2000);
+                cut += c;
+                delta = 1 + c;
+            } else {
+                delta = 0;
+            }
+        }
+        // Final timeout returns any remaining clump.
+        let p = sample(&mut snow, &mut desk, 2.5, x, 499., Some(delta));
+        returned += p.return_units;
+        assert_eq!(desk.count(), 0);
+        assert_eq!(cut, returned);
+
+        // Moving across Dock icons below the Dock's top band never gathers.
+        let dock = Rect::new(150., 430., 500., 70.);
+        for &(start_x, y) in &[(200., 431.), (200., 465.), (200., 495.), (580., 480.)] {
+            let mut snow = Snow::new(800., 500., DENSITIES[0].1, 30.);
+            snow.set_dock(Some(dock));
+            snow.set_pointer(0., [start_x, y]);
+            snow.step(&[], &[]);
+            let mut desk = Desk::new(800., 500., &[]);
+            for i in 1..=5 {
+                let t = f64::from(i) * 0.1;
+                let p = sample(
+                    &mut snow,
+                    &mut desk,
+                    t,
+                    start_x + 15. * f64::from(i),
+                    y,
+                    Some(0),
+                );
+                assert_eq!(
+                    p.gather_slot, SLOTS as u32,
+                    "gathered on Dock icons at y={y}"
+                );
+            }
+            assert_eq!(desk.count(), 0);
+        }
+
+        // Sweeping inside the 18 pt Dock band above the Dock's top edge gathers on DOCK.
+        let mut snow = Snow::new(800., 500., DENSITIES[0].1, 30.);
+        snow.set_dock(Some(dock));
+        snow.set_pointer(0., [200., 414.]);
+        snow.step(&[], &[]);
+        let mut desk = Desk::new(800., 500., &[]);
+        let p = sample(&mut snow, &mut desk, 0.1, 220., 414., Some(0));
+        assert_eq!(p.gather_slot, DOCK as u32);
+        // Above 18 pt on the Dock cannot start.
+        let mut snow = Snow::new(800., 500., DENSITIES[0].1, 30.);
+        snow.set_dock(Some(dock));
+        snow.set_pointer(0., [200., 411.]);
+        snow.step(&[], &[]);
+        let p = sample(&mut snow, &mut desk, 0.1, 220., 411., Some(0));
+        assert_eq!(p.gather_slot, SLOTS as u32);
+
+        // A stroke that stops for 1.2 s collapses back with no snow lost.
+        let (mut snow, mut desk) = setup();
+        let mut delta = 0u32;
+        let mut cut = 0u32;
+        let mut returned = 0u32;
+        for i in 1..=2 {
+            let t = f64::from(i) / 10.;
+            let p = sample(
+                &mut snow,
+                &mut desk,
+                t,
+                100. + 20. * f64::from(i),
+                499.,
+                Some(delta),
+            );
+            assert_eq!(p.gather_slot, 0);
+            let c = p.gather_limit.min(3000);
+            cut += c;
+            delta = 1 + c;
+        }
+        for i in 3..=14 {
+            let t = f64::from(i) / 10.;
+            let p = sample(&mut snow, &mut desk, t, 140., 499., Some(delta));
+            delta = 0;
+            returned += p.return_units;
+            if i <= 12 {
+                assert_eq!(p.return_units, 0, "collapsed early at t={t}");
+                assert_eq!(p.ball_count, 1);
+            } else {
+                assert_eq!(p.ball_count, 0);
+            }
+        }
+        assert_eq!(desk.count(), 0);
+        assert_eq!(cut, returned);
     }
 
     #[test]
@@ -481,11 +824,13 @@ mod tests {
 
     #[test]
     fn jitter_short_strokes_pauses_and_mid_stroke_cap_never_create_or_lose_snow() {
-        // Back-and-forth jitter at sweeping speed over more than 0.5 s.
+        // Back-and-forth reversals over more than MIN_TIME never form a ball or lose snow.
         let (mut snow, mut desk) = setup();
         let mut x = 100.;
         let mut dir = 1.;
-        let mut delta = 0;
+        let mut delta = 0u32;
+        let mut cut = 0u32;
+        let mut returned = 0u32;
         for i in 1..=12 {
             x += dir * 20.;
             dir = -dir;
@@ -497,21 +842,61 @@ mod tests {
                 499.,
                 Some(delta),
             );
-            delta = if p.gather_slot == 0 && p.return_units == 0 {
-                1001
+            returned += p.return_units;
+            if p.gather_slot == 0 && p.return_units == 0 {
+                cut += 1000;
+                delta = 1001;
             } else {
-                0
-            };
+                delta = 0;
+            }
         }
+        let p = sample(&mut snow, &mut desk, 2.5, x, 499., Some(delta));
+        returned += p.return_units;
         assert_eq!(desk.count(), 0);
+        assert_eq!(cut, returned);
 
-        // Short stroke (< 0.5 s and < 100 pt) cannot form a ball even with full area.
+        // Neutral jitter, small back-steps, and holds followed by hold expiry return every unit.
+        let (mut snow, mut desk) = setup();
+        let mut delta = 0u32;
+        let mut cut = 0u32;
+        let mut returned = 0u32;
+        for (i, &(x, y)) in [
+            (120., 499.), // cut
+            (122., 495.), // vertical jitter (neutral)
+            (114., 495.), // 6 pt back-step from far=120 (neutral)
+            (118., 495.), // catching up, still <= far=120 (neutral)
+            (130., 495.), // advances past far=120 (cut)
+        ]
+        .iter()
+        .enumerate()
+        {
+            let t = f64::from((i + 1) as u32) * 0.1;
+            let p = sample(&mut snow, &mut desk, t, x, y, Some(delta));
+            returned += p.return_units;
+            if p.gather_slot == 0 && p.return_units == 0 {
+                cut += 1500;
+                delta = 1501;
+            } else {
+                delta = 0;
+            }
+        }
+        // In-flight GPU read across hold expiry waits for delta and returns all units.
+        let p = sample(&mut snow, &mut desk, 1.6, 130., 495., None);
+        assert_eq!(p.return_units, 0);
+        let p = sample(&mut snow, &mut desk, 1.65, 130., 495., Some(delta));
+        returned += p.return_units;
+        assert_eq!(desk.count(), 0);
+        assert_eq!(cut, returned);
+
+        // Short stroke (< MIN_TIME and < MIN_TRAVEL) cannot form a ball even with full area.
         let (mut snow, mut desk) = setup();
         let full = (SNOWBALL_AREA * FIXED / f64::from(COL_W)).ceil() as u32;
         sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
         sample(&mut snow, &mut desk, 0.2, 140., 499., Some(1 + full));
         assert_eq!(desk.count(), 0);
         let p = sample(&mut snow, &mut desk, 0.5, 140., 499., Some(1));
+        assert_eq!((p.return_units, p.ball_count), (0, 1));
+        let p = sample(&mut snow, &mut desk, 1.3, 140., 499., Some(0));
         assert_eq!(p.return_units, full);
         assert_eq!(desk.count(), 0);
 
@@ -524,7 +909,7 @@ mod tests {
         snow.step_objects(&mut desk, ObjectLayer::Behind, &[], 0.15, Some(2001));
         assert_eq!(snow.step(&[], &[]).return_units, 2000);
 
-        // Reaching the 24-ball cap mid-stroke returns the clump.
+        // Reaching the 24-ball cap mid-stroke or during a hold returns the clump.
         let (mut snow, mut desk) = setup();
         for _ in 0..BALLS - 1 {
             assert!(desk.add(300.));
@@ -532,6 +917,17 @@ mod tests {
         sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
         assert!(desk.add(300.));
         let p = sample(&mut snow, &mut desk, 0.2, 140., 499., Some(1501));
+        assert_eq!(p.return_units, 1500);
+        assert_eq!(desk.count(), BALLS);
+
+        let (mut snow, mut desk) = setup();
+        for _ in 0..BALLS - 1 {
+            assert!(desk.add(300.));
+        }
+        sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
+        sample(&mut snow, &mut desk, 0.2, 120., 499., Some(1501));
+        assert!(desk.add(300.));
+        let p = sample(&mut snow, &mut desk, 0.3, 120., 499., Some(0));
         assert_eq!(p.return_units, 1500);
         assert_eq!(desk.count(), BALLS);
 

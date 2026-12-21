@@ -205,11 +205,11 @@ fn metered_sweep_to_the_left() {
     let depth = 8 * 256;
     stage.snow.set_pointer(0., [240., 269.]);
     stage.paint(&[], &[seed(&stage, 0, depth)]);
-    for i in 1..=30 {
+    for i in 1..=20 {
         let now = f64::from(i) / 60.;
         sample(&mut stage, &mut desk, now, [240. - 3. * f64::from(i), 269.]);
     }
-    check_trail(&stage.scene.test_heights(&stage.queue)[0][78..116], depth);
+    check_trail(&stage.scene.test_heights(&stage.queue)[0][93..116], depth);
 }
 
 #[test]
@@ -243,6 +243,8 @@ fn small_clumps_and_overflow_return_every_unit() {
             sample(&mut stage, &mut desk, travel / 200., at);
             let cut = stage.scene.test_heights(&stage.queue)[slot];
             sample(&mut stage, &mut desk, 0.5, at);
+            assert_eq!(stage.snow.params().return_units, 0);
+            sample(&mut stage, &mut desk, 1.3, at);
             let p = stage.snow.params();
             let after = stage.scene.test_heights(&stage.queue)[slot];
             let total = before.iter().sum::<u32>();
@@ -261,4 +263,252 @@ fn small_clumps_and_overflow_return_every_unit() {
             }
         }
     }
+}
+
+fn sloppy_stroke_waypoints() -> Vec<[f64; 2]> {
+    let base = H as f64;
+    let mut pts = Vec::new();
+    // 30 fps frames: warmup, jittered start, slow 18..24 pt/s crawl, 0.6 s hesitation,
+    // resume, 5 pt back-step, drift to 30 pt above floor (above 10 pt snow), finish, settle.
+    let push_lerp = |pts: &mut Vec<[f64; 2]>, from: [f64; 2], to: [f64; 2], n: usize| {
+        for i in 1..=n {
+            let u = i as f64 / n as f64;
+            pts.push([
+                from[0] + (to[0] - from[0]) * u,
+                from[1] + (to[1] - from[1]) * u,
+            ]);
+        }
+    };
+    let start = [110., base - 4.];
+    for _ in 0..8 {
+        pts.push(start);
+    }
+    // Sweep right with +-3 pt vertical jitter (110 -> 130, ~100 pt/s).
+    let mut cur = start;
+    for &(dx, dy) in &[
+        (3.5, -1.5),
+        (3.5, -1.5),
+        (3.5, 1.5),
+        (3.5, 1.5),
+        (3.0, -1.5),
+        (3.0, -1.5),
+    ] {
+        cur = [cur[0] + dx, cur[1] + dy];
+        pts.push(cur);
+    }
+    // Slow deliberate stretch (~18 pt/s = 0.6 pt/frame at 30 fps, 130 -> 135.4).
+    for _ in 0..9 {
+        cur = [cur[0] + 0.6, cur[1]];
+        pts.push(cur);
+    }
+    // 0.6 s hesitation (18 frames at 30 fps): clump parks in front of cursor.
+    for _ in 0..18 {
+        pts.push(cur);
+    }
+    // Resume sweeping with +-3 pt vertical jitter (135.4 -> 147.4, ~120 pt/s).
+    for &(dx, dy) in &[(4.0, 1.5), (4.0, 1.5), (4.0, -1.5)] {
+        cur = [cur[0] + dx, cur[1] + dy];
+        pts.push(cur);
+    }
+    // 5 pt back-step (147.4 -> 142.4) over 4 frames: clump stays parked.
+    let back = [cur[0] - 5.0, cur[1] - 1.5];
+    push_lerp(&mut pts, cur, back, 4);
+    cur = back;
+    // Drift up to 30 pt above the floor (y = 240, well above 7 pt snow), glide, dip back down.
+    let high_a = [cur[0] + 6.0, base - 30.];
+    push_lerp(&mut pts, cur, high_a, 4);
+    let high_b = [high_a[0] + 12.0, base - 30.];
+    push_lerp(&mut pts, high_a, high_b, 4);
+    let dipped = [high_b[0] + 6.0, base - 3.];
+    push_lerp(&mut pts, high_b, dipped, 4);
+    cur = dipped;
+    // Finish in snow at ~180..270 pt/s with +-3 pt jitter until the 8 pt ball forms.
+    for &(dx, dy) in &[
+        (6.0, -1.5),
+        (6.0, -1.5),
+        (7.5, 1.5),
+        (7.5, 1.5),
+        (8.5, -1.5),
+        (8.5, -1.5),
+        (8.5, 1.5),
+        (8.5, 1.5),
+        (7.0, -1.5),
+        (7.0, -1.5),
+    ] {
+        cur = [cur[0] + dx, cur[1] + dy];
+        pts.push(cur);
+    }
+    // Hold briefly so the finished 8 pt snowball is clearly visible.
+    for _ in 0..24 {
+        pts.push(cur);
+    }
+    pts
+}
+
+#[test]
+fn sloppy_human_stroke_gathers_one_ball_on_metal() {
+    let mut capture =
+        std::env::var_os("MISTLE_SLOPPY_FRAMES").map(|path| std::fs::File::create(path).unwrap());
+    let depth = 7 * 256;
+    let waypoints = sloppy_stroke_waypoints();
+    let cases: &[bool] = if capture.is_some() {
+        &[false]
+    } else {
+        &[false, true]
+    };
+    for &reduced in cases {
+        let mut stage = Stage::new(if capture.is_some() { SCALE } else { 1 });
+        stage.snow.set_fps(30.);
+        stage.snow.set_reduce_motion(reduced);
+        let mut desk = Desk::new(W as f64, H as f64, &[]);
+        stage.snow.set_pointer(0., waypoints[0]);
+        stage.snow.step(&[], &[]);
+        stage.paint(&[], &[seed(&stage, 0, depth)]);
+        let pile = |stage: &Stage| {
+            stage.scene.test_heights(&stage.queue)[0]
+                .iter()
+                .sum::<u32>()
+        };
+        let before = pile(&stage);
+        let mut parked_x = None;
+        let mut parked_r = None;
+        let mut saw_high_drift = false;
+        let mut formed = None;
+
+        for (frame, &raw_at) in waypoints.iter().enumerate() {
+            let at = if let Some(stop_at) = formed {
+                stop_at
+            } else {
+                raw_at
+            };
+            let now = f64::from((frame + 1) as u32) / 30.;
+            stage.snow.set_pointer(now, at);
+            let delta = stage.scene.try_scooped().expect("completed draw");
+            stage
+                .snow
+                .step_objects(&mut desk, ObjectLayer::Behind, &[], now, Some(delta));
+            let mut pixels = stage.paint(&[], &[]);
+            let p = stage.snow.params();
+            assert_eq!(p.return_units, 0, "clump collapsed at frame {frame}");
+            if desk.count() == 0 || reduced {
+                assert_eq!(p.debris, 0, "unexpected debris at frame {frame}");
+            }
+            // Hesitation frames (23..41): clump must stay parked with no growth.
+            if (25..40).contains(&frame) {
+                assert_eq!(
+                    p.ball_count, 1,
+                    "clump missing during hesitation at {frame}"
+                );
+                assert_eq!(desk.count(), 0, "formed too early at {frame}");
+                let [bx, _, br, _] = p.balls[0];
+                assert_eq!(*parked_x.get_or_insert(bx), bx);
+                assert_eq!(*parked_r.get_or_insert(br), br);
+            }
+            if at[1] <= H as f64 - 29.5 {
+                assert_eq!(p.ball_count, 1, "clump lost during 30 pt drift at {frame}");
+                assert_eq!(desk.count(), 0, "formed before drift finished at {frame}");
+                saw_high_drift = true;
+            }
+            if desk.count() == 1 && formed.is_none() {
+                let ball = desk.balls().next().unwrap();
+                assert!((NEW_RADIUS..NEW_RADIUS + 0.001).contains(&ball.r));
+                assert_eq!(desk.saved()[0].radii, [ball.r]);
+                let units = before - pile(&stage);
+                assert_eq!(units, (SNOWBALL_AREA * 128.).ceil() as u32);
+                let removed = effects_render::scooped_area(units);
+                assert!((removed - SNOWBALL_AREA * (ball.r / NEW_RADIUS).powi(2)).abs() < 1e-8);
+                formed = Some(at);
+            }
+            if let Some(file) = &mut capture {
+                cursor(&mut pixels, at);
+                file.write_all(&pixels).unwrap();
+            }
+        }
+        assert!(parked_x.is_some());
+        assert!(saw_high_drift);
+        assert!(formed.is_some());
+        assert_eq!(desk.count(), 1);
+    }
+}
+
+#[test]
+fn accidental_crossing_and_flick_make_no_ball_on_metal() {
+    let mut capture = std::env::var_os("MISTLE_ACCIDENTAL_FRAMES")
+        .map(|path| std::fs::File::create(path).unwrap());
+    let depth = 10 * 256;
+    let base = H as f64;
+    let mut stage = Stage::new(if capture.is_some() { SCALE } else { 1 });
+    stage.snow.set_fps(30.);
+    let mut desk = Desk::new(W as f64, H as f64, &[]);
+    stage.snow.step(&[], &[]);
+    stage.paint(&[], &[seed(&stage, 0, depth)]);
+
+    let mut frame = 0u32;
+    let mut saw_flick_debris = false;
+    let mut step_frame = |stage: &mut Stage, desk: &mut Desk, at: Option<[f64; 2]>| {
+        frame += 1;
+        let now = f64::from(frame) / 30.;
+        if let Some(pt) = at {
+            stage.snow.set_pointer(now, pt);
+        } else {
+            stage.snow.hide_pointer();
+        }
+        let delta = stage.scene.try_scooped().expect("completed draw");
+        stage
+            .snow
+            .step_objects(desk, ObjectLayer::Behind, &[], now, Some(delta));
+        let mut pixels = stage.paint(&[], &[]);
+        let p = stage.snow.params();
+        assert_eq!(p.gather_slot, effects_render::SLOTS as u32);
+        assert_eq!(p.ball_count, 0);
+        assert_eq!(desk.count(), 0);
+        saw_flick_debris |= p.debris > 0;
+        if let Some(file) = &mut capture {
+            if let Some(pt) = at {
+                cursor(&mut pixels, pt);
+            }
+            file.write_all(&pixels).unwrap();
+        }
+    };
+
+    // Part 1: diagonal crossing down through the snow band and back up.
+    for i in 0..=24 {
+        let u = f64::from(i) / 24.;
+        step_frame(
+            &mut stage,
+            &mut desk,
+            Some([90. + 96. * u, 110. + 158. * u]),
+        );
+    }
+    for _ in 0..6 {
+        step_frame(&mut stage, &mut desk, Some([186., base - 2.]));
+    }
+    for i in 1..=22 {
+        let u = f64::from(i) / 22.;
+        step_frame(
+            &mut stage,
+            &mut desk,
+            Some([186. + 88. * u, 268. - 148. * u]),
+        );
+    }
+
+    // Brief reset off-path so the cursor repositions cleanly for the fast flick.
+    for _ in 0..8 {
+        step_frame(&mut stage, &mut desk, None);
+    }
+    for _ in 0..8 {
+        step_frame(&mut stage, &mut desk, Some([60., base - 3.]));
+    }
+
+    // Part 2: fast flick (> 900 pt/s: 360 pt in 9 frames = 1200 pt/s) flings snow, makes no ball.
+    for i in 1..=9 {
+        let u = f64::from(i) / 9.;
+        step_frame(&mut stage, &mut desk, Some([60. + 360. * u, base - 3.]));
+    }
+    // Let the thrown snow clumps arc and settle back onto the snow bed.
+    for _ in 0..36 {
+        step_frame(&mut stage, &mut desk, Some([420., base - 3.]));
+    }
+    assert!(saw_flick_debris);
+    assert_eq!(desk.count(), 0);
 }

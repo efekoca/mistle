@@ -1113,7 +1113,7 @@ impl Snow {
         let d = [b[0] - a[0], b[1] - a[1]];
         let moved = d[0].hypot(d[1]);
         let span = t1 - t0;
-        if span > PAUSE {
+        if span > PAUSE || (span > 0.0 && a == b) {
             self.pointer_last = self.pointer;
         }
         // A slow pointer's path grows over several frames, so that it sweeps at any frame rate.
