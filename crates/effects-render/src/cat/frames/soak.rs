@@ -343,10 +343,12 @@ fn day(set: &mut FrameSet, hz: Ms) -> (Stats, Vec<OneShot>, Vec<Checkpoint>) {
                     rear: false,
                 }),
                 2161 => Some(Event::BallGone(7)),
-                2162 if hour % 3 == 0 => Some(ball(x + direction * 50.)),
-                2162 => Some(ball(x + direction * 120.)),
+                2162 if hour % 3 != 0 => Some(ball(x + direction * 120.)),
+                2164 if hour % 3 == 0 => Some(ball(x + direction * 18.)),
                 2163 if hour % 3 != 0 => {
-                    let target = x + direction * 50.;
+                    // A cat with reduced motion crouches, but never leaps.
+                    let ahead = if input.reduced { 18. } else { 50. };
+                    let target = x + direction * ahead;
                     cat.aim(target);
                     Some(ball(target))
                 }

@@ -1,4 +1,4 @@
-//! 4-coat × 93-track (25,448-frame) visual & metadata audit for MCAT3D11.
+//! 4-coat × 93-track (25,488-frame) visual & metadata audit for MCAT3D11.
 use super::*;
 use std::{cmp::Reverse, fs, path::PathBuf};
 
@@ -21,7 +21,9 @@ const SEAMS: &[(&str, isize, &str, isize, bool)] = &[
     ("curl", -1, "sleep", 0, false),
     ("spring", -1, "cradle", 0, false),
     ("cradle", -1, "follow", 0, false),
-    ("cradle", 184, "unclasp", 0, false),
+    ("cradle", 56, "unclasp", 0, false),
+    ("cradle", 127, "unclasp", 0, false),
+    ("cradle", 198, "unclasp", 0, false),
     ("lower", -1, "absorb", 0, false),
     ("flakeLift", -1, "flake", 101, false),
     ("turn", -1, "turnOut", -1, true),

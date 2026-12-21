@@ -232,7 +232,7 @@ fn captured_paws_stay_on_one_snow_column_for_each_stance() {
 
 // End of the paw stroke, before the first free-flight step.
 fn kick_origin(anchor_x: f64, sign: f64, radius: f64) -> f64 {
-    anchor_x + sign * (24. + 1.5 * (radius - 8.) + 92. * 6.44 * 2.5 / 252.)
+    anchor_x + sign * (22.4 + 2.2 * (radius - 8.) + 92. * 6.44 * 2.5 / 252.)
 }
 
 #[test]
@@ -325,7 +325,7 @@ fn capture_keeps_a_real_ball_between_the_paws_until_the_kick() {
                 previous = ball.x;
             }
             assert!(
-                pounced && settled && peak > 24.,
+                pounced && settled && (radius..radius + 4.4).contains(&peak),
                 "{fps} {facing:?} {peak} {:?}",
                 g.cat.state
             );
@@ -1202,7 +1202,7 @@ fn pickup_drops_even_a_pending_full_coat() {
 }
 
 #[test]
-fn captured_hug_sheds_snow_monotonically_before_first_empty_mask_across_rates() {
+fn captured_hug_sheds_snow_monotonically_across_rates() {
     let Some(bytes) = captures() else { return };
     let layer = FrameSet::SIZE[0] * (FrameSet::SIZE[1] / 3) * 4;
     for fps in [15, 30, 60] {
@@ -1230,10 +1230,8 @@ fn captured_hug_sheds_snow_monotonically_before_first_empty_mask_across_rates() 
         let mut prev_amount = g.cat.dusting.amount;
         let mut prev_dusting = g.cat.drawing.uniforms.dusting;
         let mut partial_steps = 0usize;
-        let mut before_roll_dusting = None;
+        let mut lying_dusting = None;
         let mut zero_at = None;
-        let mut first_empty_mask_at = None;
-        let mut saw_post_empty_mask = false;
         let mut held = 0usize;
         let mut settled = false;
 
@@ -1255,11 +1253,11 @@ fn captured_hug_sheds_snow_monotonically_before_first_empty_mask_across_rates() 
                     "{fps} {hug_ms}: {dusting} > {prev_dusting}"
                 );
                 if hug_ms == 0. {
-                    // Entering Hug must not wipe the coat all at once before the roll starts.
+                    // Entering Hug must not wipe the coat all at once before the cat lies down.
                     assert!(dusting > 0.9, "{fps} first hug frame dusting={dusting}");
                 }
                 if hug_ms <= 950. {
-                    before_roll_dusting = Some(dusting);
+                    lying_dusting = Some(dusting);
                 }
                 if dusting > 0. && dusting < prev_dusting {
                     partial_steps += 1;
@@ -1275,16 +1273,10 @@ fn captured_hug_sheds_snow_monotonically_before_first_empty_mask_across_rates() 
                     .chunks_exact(4)
                     .filter(|p| p[3] >= 8)
                     .count();
-                if snow_px == 0 && first_empty_mask_at.is_none() {
-                    first_empty_mask_at = Some(hug_ms);
-                    assert_eq!(
-                        dusting, 0.,
-                        "{fps} still dusted at first empty mask ({hug_ms}ms)"
-                    );
-                } else if first_empty_mask_at.is_some() && snow_px > 0 {
-                    saw_post_empty_mask = true;
-                    assert_eq!(dusting, 0., "{fps} snow reappeared at {hug_ms}ms");
-                }
+                assert!(
+                    snow_px > 100,
+                    "{fps} the coat has nowhere to lie at {hug_ms}ms: {snow_px}"
+                );
                 if zero_at.is_some() {
                     assert_eq!(
                         amount, 0,
@@ -1312,22 +1304,17 @@ fn captured_hug_sheds_snow_monotonically_before_first_empty_mask_across_rates() 
             "{fps} no grains landed"
         );
         assert!(
-            before_roll_dusting.is_some_and(|d| d > 0.4),
-            "{fps} coat cleared too early before roll: {before_roll_dusting:?}"
+            lying_dusting.is_some_and(|d| d > 0.6),
+            "{fps} coat cleared too early: {lying_dusting:?}"
         );
         assert!(
             partial_steps >= 10,
             "{fps} expected gradual shedding, got {partial_steps}"
         );
         let zero_ms = zero_at.expect("hug must shed full snow to zero");
-        let empty_ms = first_empty_mask_at.expect("cradle must reach empty snow mask");
         assert!(
-            zero_ms < empty_ms,
-            "{fps} expected snow cleared ({zero_ms}ms) before first empty mask ({empty_ms}ms)"
-        );
-        assert!(
-            saw_post_empty_mask,
-            "{fps} expected later non-empty snow masks in cradle/follow"
+            (2_900. ..3_200.).contains(&zero_ms),
+            "{fps} coat cleared at {zero_ms}ms"
         );
     }
 }
@@ -1348,11 +1335,11 @@ fn constant_timestamp_does_not_shed() {
     assert!(g.cat.collect_snow(start + 7_500, &g.snow, CLEAR).is_none());
     assert_eq!(g.cat.dusting.fraction(), 1.);
 
-    assert!(g.cat.collect_snow(start + 8_000, &g.snow, CLEAR).is_none());
+    assert!(g.cat.collect_snow(start + 8_250, &g.snow, CLEAR).is_none());
     let quarter_shed = g.cat.dusting.amount;
     assert_eq!(g.cat.dusting.fraction(), 0.75);
     for _ in 0..4 {
-        assert!(g.cat.collect_snow(start + 8_000, &g.snow, CLEAR).is_none());
+        assert!(g.cat.collect_snow(start + 8_250, &g.snow, CLEAR).is_none());
         assert_eq!(g.cat.dusting.amount, quarter_shed);
     }
 
@@ -1362,7 +1349,7 @@ fn constant_timestamp_does_not_shed() {
     assert_eq!(g.cat.dusting.amount, quarter_shed);
 
     g.cat.state = State::Hug;
-    for (ms, expected) in [(9_000, 0.5), (9_500, 0.25), (10_000, 0.), (11_000, 0.)] {
+    for (ms, expected) in [(9_250, 0.5), (10_000, 0.25), (10_750, 0.), (11_500, 0.)] {
         assert!(g.cat.collect_snow(start + ms, &g.snow, CLEAR).is_none());
         assert_eq!(g.cat.dusting.fraction(), expected);
     }

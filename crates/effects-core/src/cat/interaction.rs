@@ -1,5 +1,14 @@
 use super::*;
 
+impl Ball {
+    /// How much further out and higher the paws hold a ball larger than the
+    /// captured one, so that it rests on the snow and clears the chin.
+    pub fn grasp_offset(&self) -> [f64; 2] {
+        let extra = (self.radius - crate::objects::NEW_RADIUS).clamp(0., 2.);
+        [2.2 * extra, extra]
+    }
+}
+
 impl CatSchedule {
     pub fn target(&self) -> Option<Ball> {
         self.ball
@@ -15,10 +24,8 @@ impl CatSchedule {
 
     pub fn aim(&mut self, x: f64) {
         if self.state == Crouch && self.stage != Stage::Exit {
-            let extra = self.ball.map_or(0., |b| {
-                (b.radius - crate::objects::NEW_RADIUS).clamp(0., 2.)
-            });
-            let reach = (self.timing.captured_grasp + 1.5 * extra) * self.facing.sign();
+            let further = self.ball.map_or(0., |b| b.grasp_offset()[0]);
+            let reach = (self.timing.captured_grasp + further) * self.facing.sign();
             let edge = match self.facing {
                 Facing::Right => self.span[1] - self.x,
                 Facing::Left => self.x - self.span[0],

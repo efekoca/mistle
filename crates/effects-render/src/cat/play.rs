@@ -258,13 +258,9 @@ impl Play<'_> {
                 && let Some(ball) = cat.schedule.target()
                 && let Some([x, y]) = &mut drawing.contact.socket
             {
-                // A larger ball sits higher. Taper the ground correction out
-                // as the paws roll the ball up over the chest.
-                let extra = (ball.radius - effects_core::objects::NEW_RADIUS).clamp(0., 2.) as f32;
-                let t = ((*y + 14.) / 6.).max((x.abs() - 21.) / 3.).clamp(0., 1.);
-                let rise = extra * t * t * (3. - 2. * t);
-                *x += facing.sign() as f32 * 1.5 * rise;
-                *y -= rise;
+                let [further, higher] = ball.grasp_offset();
+                *x += (facing.sign() * further) as f32;
+                *y -= higher as f32;
             }
             let socket = drawing.contact.socket.map(|s| drawing.world(s));
             if let Some(event) = action

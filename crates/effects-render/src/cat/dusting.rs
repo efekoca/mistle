@@ -2,8 +2,8 @@ use super::*;
 use effects_core::{DEFAULT_DENSITY, DENSITIES};
 
 const SHED_MS: u64 = 4_000;
-// Shed even a full coat during the 3D cradle roll before the first empty snow mask (~frame 85 / 2159 ms).
-const HUG_SHED_MS: u64 = 2_000;
+// The last of a full coat comes off as the cat rubs its cheek on the ball.
+const HUG_SHED_MS: u64 = 3_000;
 
 pub(super) struct Dusting {
     last_ms: u64,

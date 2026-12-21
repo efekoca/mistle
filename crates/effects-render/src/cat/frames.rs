@@ -616,7 +616,7 @@ fn startle_phase(ms: f64, duration: f64) -> f64 {
 }
 
 // Retract a gesture from its last displayed sample. Each optional second
-// clip starts at a matching pose, including the two exits from the roll.
+// clip starts at a matching pose, including the quiet ones of the hug.
 fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
     let (track, at) = source;
     let (next, t) = grounded_target(target);
@@ -684,8 +684,15 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
         "swat" => (nearest, 0.77, None, 0.),
         "lowSwat" if at < 0.25 => (0., 0.8, Some(("stalk", 1.)), 0.53),
         "lowSwat" => (1., 0.8, None, 0.),
-        "cradle" if at < 0.36 => (0., 1.45, Some(("miss", 0.)), 0.19),
-        "cradle" if at < 0.84 => (184. / 252., 1.47, Some(("unclasp", 0.)), 0.18),
+        "cradle" if at < 28. / 252. => (0., 1.45, Some(("miss", 0.)), 0.19),
+        "cradle" if at < 222. / 252. => {
+            // A cat with nowhere to go takes its time to sit up.
+            let span = if next == "rest" { 0.5 } else { 0.28 };
+            let sample = [56., 127., 198.]
+                .into_iter()
+                .min_by(|a, b| (at * 252. - a).abs().total_cmp(&(at * 252. - b).abs()))?;
+            (sample / 252., 1.47, Some(("unclasp", 0.)), span)
+        }
         "cradle" => (1., 1.0, Some(("follow", 0.)), 0.49),
         "follow" => (1., 0.49, None, 0.),
         "unclasp" | "miss" => (1., 0.19, None, 0.),
