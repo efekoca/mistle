@@ -4,6 +4,7 @@
 //! (`screencapture`) while the probe runs. Patch centres in screen pixels go to stdout.
 //! Usage: quality_probe <backdrop-grey 0-255> <seconds> [none|srgb|p3]
 
+#[path = "../common/mod.rs"]
 mod common;
 
 use std::ffi::c_void;
@@ -94,7 +95,7 @@ fn tag(surface: Ref, name: &str) {
     }
 }
 
-fn main() {
+pub(super) fn run() {
     let args: Vec<String> = std::env::args().collect();
     let grey: f64 = args
         .get(1)

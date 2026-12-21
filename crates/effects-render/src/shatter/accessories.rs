@@ -40,7 +40,9 @@ pub(super) fn dismiss_touched_accessories(
             let min_x = a[0].min(b[0]) - half_w;
             let max_x = a[0].max(b[0]) + half_w;
             let min_y = a[1].min(b[1]) - half_h;
-            let max_y = a[1].max(b[1]) + half_h + f64::from(params.heap[slot / 4][slot % 4]);
+            // The shader lifts the sprite by the local pile. Only its upper bound is on the CPU.
+            let lift = crate::max_height(slot) + params.heap[slot / 4][slot % 4];
+            let max_y = a[1].max(b[1]) + half_h + f64::from(lift);
             if acc.x >= min_x && acc.x <= max_x && acc.y >= min_y && acc.y <= max_y {
                 return false;
             }

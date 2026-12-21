@@ -17,17 +17,17 @@ use windows::Win32::Foundation::{
     COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
     WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, ClientToScreen, GetStockObject, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetLastInputInfo, LASTINPUTINFO, ReleaseCapture, SetCapture,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW,
-    HTCLIENT, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IDC_HAND, IDC_SIZEALL, IDYES, IsWindow,
-    LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND,
-    MB_TOPMOST, MB_YESNO, MessageBoxW, RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, HTCLIENT,
+    HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IDC_HAND, IDC_SIZEALL, IDYES, IsWindow, LWA_ALPHA,
+    LoadCursorW, MA_NOACTIVATE, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST,
+    MB_YESNO, MessageBoxW, RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SetCursor, SetLayeredWindowAttributes,
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CANCELMODE,
     WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
@@ -147,12 +147,14 @@ struct HitTarget {
     key: Arc<str>,
     monitor: Monitor,
     kind: HitKind,
+    layer: ObjectLayer,
 }
 
 struct HitState {
     target: Option<HitTarget>,
     pressed: bool,
     topmost: bool,
+    last_drag: [f64; 2],
 }
 
 struct HitContext {
@@ -223,6 +225,7 @@ impl HitWindow {
                 target: None,
                 pressed: false,
                 topmost: false,
+                last_drag: [0.; 2],
             }),
         });
         let raw = Rc::into_raw(Rc::clone(&context)) as isize;
@@ -269,17 +272,14 @@ impl HitWindow {
     /// Repositions and shows the hit window over `area`, or hides it when `area` is `None`.
     ///
     /// Ignored while a drag gesture is active so the grabbed object keeps capture until button up.
-    pub fn hover(&mut self, key: Arc<str>, monitor: Monitor, area: Option<HitArea>) {
+    pub fn hover(&mut self, key: Arc<str>, monitor: Monitor, area: Option<(HitArea, ObjectLayer)>) {
         if self.is_pressed() {
             return;
         }
         match area {
-            Some(HitArea { rect, kind }) => {
+            Some((HitArea { rect, kind }, layer)) => {
                 // Drop stale hover notifications queued before the user changed the object layer.
-                let front_layer = self.context.store.layer() == ObjectLayer::Front;
-                if let HitKind::Object { front } = kind
-                    && front != front_layer
-                {
+                if layer != self.context.store.layer() {
                     return;
                 }
                 let Some(px) = hit_area_to_pixel_rect(&monitor, rect).filter(|r| !r.is_empty())
@@ -291,13 +291,15 @@ impl HitWindow {
                     self.showing_cat = kind == HitKind::Cat;
                     self.update_label();
                 }
-                let want_topmost = match kind {
-                    HitKind::Object { front } => front,
-                    HitKind::Cat => front_layer,
-                };
+                let want_topmost = layer == ObjectLayer::Front;
                 let was_topmost = {
                     let mut state = self.context.state.borrow_mut();
-                    state.target = Some(HitTarget { key, monitor, kind });
+                    state.target = Some(HitTarget {
+                        key,
+                        monitor,
+                        kind,
+                        layer,
+                    });
                     std::mem::replace(&mut state.topmost, want_topmost)
                 };
                 if want_topmost {
@@ -510,6 +512,15 @@ unsafe extern "system" fn wnd_proc(
     })
 }
 
+fn mouse_position(hwnd: HWND, lparam: LPARAM, monitor: Monitor) -> Option<[f64; 2]> {
+    let [x, y] = super::message_point(lparam.0);
+    let mut pt = POINT { x, y };
+    // Capture can deliver negative client coordinates. Convert before hiding the window.
+    unsafe { ClientToScreen(hwnd, &mut pt) }
+        .as_bool()
+        .then(|| monitor.pixel_point_to_local(pt.x, pt.y))
+}
+
 fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Option<LRESULT> {
     match msg {
         WM_SETCURSOR => {
@@ -530,30 +541,31 @@ fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Opt
                 let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
                 return Some(LRESULT(0));
             };
-            let mut pt = POINT::default();
-            // SAFETY: `pt` is a valid writable `POINT`.
-            if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            let Some(local) = mouse_position(hwnd, lparam, target.monitor) else {
                 ctx.state.borrow_mut().target = None;
                 // SAFETY: `RefCell` borrow is dropped.
                 let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
                 return Some(LRESULT(0));
-            }
-            let local = target.monitor.pixel_point_to_local(pt.x, pt.y);
+            };
             let now = since_start();
             let (grabbed, check_undo) = ctx.store.desk(
                 &target.key,
                 target.monitor.size_points(),
                 |d, _, layer, _| {
-                    let grabbed = d
-                        .hit_area(local, &[], None, layer, false)
-                        .is_some_and(|a| a.kind == target.kind)
+                    let grabbed = target.layer == layer
+                        && d.hit_area(local, &[], None, layer, false)
+                            .is_some_and(|a| a.kind == target.kind)
                         && d.grab(local, now);
                     let check_undo = grabbed && d.holding_ball();
                     (grabbed, check_undo)
                 },
             );
             if grabbed {
-                ctx.state.borrow_mut().pressed = true;
+                {
+                    let mut state = ctx.state.borrow_mut();
+                    state.last_drag = local;
+                    state.pressed = true;
+                }
                 // SAFETY: `RefCell` borrow is dropped before `SetCapture` and callbacks.
                 unsafe { SetCapture(hwnd) };
                 apply_cursor(true);
@@ -578,12 +590,10 @@ fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Opt
             let Some(target) = target else {
                 return Some(LRESULT(0));
             };
-            let mut pt = POINT::default();
-            // SAFETY: `pt` is a valid writable `POINT`.
-            if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            let Some(local) = mouse_position(hwnd, lparam, target.monitor) else {
                 return Some(LRESULT(0));
-            }
-            let local = target.monitor.pixel_point_to_local(pt.x, pt.y);
+            };
+            ctx.state.borrow_mut().last_drag = local;
             let now = since_start();
             let check_undo =
                 ctx.store
@@ -598,14 +608,17 @@ fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Opt
             Some(LRESULT(0))
         }
         WM_LBUTTONUP => {
-            let target = {
+            let (target, last) = {
                 let mut state = ctx.state.borrow_mut();
                 if !state.pressed {
                     return Some(LRESULT(0));
                 }
                 state.pressed = false;
-                state.target.take()
+                (state.target.take(), state.last_drag)
             };
+            let local = target
+                .as_ref()
+                .and_then(|t| mouse_position(hwnd, lparam, t.monitor));
             // Release capture and hide before calling into the desk or user callbacks;
             // `pressed` is already false so the synchronous `WM_CAPTURECHANGED` is a no-op.
             // SAFETY: `RefCell` borrow is dropped.
@@ -616,24 +629,21 @@ fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Opt
             let Some(target) = target else {
                 return Some(LRESULT(0));
             };
-            let mut pt = POINT::default();
-            // SAFETY: `pt` is a valid writable `POINT`.
-            let local = unsafe { GetCursorPos(&mut pt) }
-                .ok()
-                .map(|()| target.monitor.pixel_point_to_local(pt.x, pt.y));
             let now = since_start();
-            let toy = ctx
-                .store
-                .desk(&target.key, target.monitor.size_points(), |d, _, _, _| {
-                    let toy = d.moved_balls();
-                    if let Some(local) = local
-                        && d.holding_cat()
-                    {
-                        d.drag(local, now);
-                    }
-                    d.release(now);
-                    toy
-                });
+            let (toy, check_undo) =
+                ctx.store
+                    .desk(&target.key, target.monitor.size_points(), |d, _, _, _| {
+                        let moved = d.moved_balls();
+                        if let Some(at) = local.filter(|&at| at != last) {
+                            d.drag(at, now);
+                        }
+                        let toy = d.moved_balls();
+                        d.release(now);
+                        (toy, toy && !moved)
+                    });
+            if check_undo && ctx.store.discard_edited_removal() {
+                (ctx.on_undo_discarded)();
+            }
             if toy {
                 (ctx.on_toy)(target.key.to_string());
             }
@@ -756,30 +766,27 @@ mod tests {
         let expected = hit_area_to_pixel_rect(&monitor, area_rect).expect("valid pixel rect");
 
         // Stale hover for the opposite layer must not show the window.
-        let matching_front = store.layer() == ObjectLayer::Front;
-        window.hover(
-            Arc::clone(&key),
-            monitor,
-            Some(HitArea {
-                rect: area_rect,
-                kind: HitKind::Object {
-                    front: !matching_front,
+        let area = |layer| {
+            Some((
+                HitArea {
+                    rect: area_rect,
+                    kind: HitKind::Object {
+                        front: layer == ObjectLayer::Front,
+                    },
                 },
-            }),
-        );
+                layer,
+            ))
+        };
+        let stale = if store.layer() == ObjectLayer::Front {
+            ObjectLayer::Behind
+        } else {
+            ObjectLayer::Front
+        };
+        window.hover(Arc::clone(&key), monitor, area(stale));
         assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
 
         // Matching hover positions and shows the window without activating it.
-        window.hover(
-            Arc::clone(&key),
-            monitor,
-            Some(HitArea {
-                rect: area_rect,
-                kind: HitKind::Object {
-                    front: matching_front,
-                },
-            }),
-        );
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         assert!(unsafe { IsWindowVisible(hwnd) }.as_bool());
         assert_ne!(unsafe { GetForegroundWindow() }, hwnd);
         assert_ne!(unsafe { GetActiveWindow() }, hwnd);
@@ -798,14 +805,7 @@ mod tests {
             ObjectLayer::Front,
             SnowmanStyle::default(),
         );
-        window.hover(
-            Arc::clone(&key),
-            monitor,
-            Some(HitArea {
-                rect: area_rect,
-                kind: HitKind::Object { front: true },
-            }),
-        );
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         let front_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_ne!(front_ex_style & WS_EX_TOPMOST.0, 0);
 
@@ -815,14 +815,7 @@ mod tests {
             ObjectLayer::Behind,
             SnowmanStyle::default(),
         );
-        window.hover(
-            Arc::clone(&key),
-            monitor,
-            Some(HitArea {
-                rect: area_rect,
-                kind: HitKind::Object { front: false },
-            }),
-        );
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         let behind_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_eq!(behind_ex_style & WS_EX_TOPMOST.0, 0);
 
@@ -850,10 +843,15 @@ mod tests {
         let hwnd = window.hwnd();
         let monitor = sample_monitor();
         let key: Arc<str> = Arc::from("primary");
-        let area = Some(HitArea {
-            rect: Rect::new(100.0, 200.0, 48.0, 64.0),
-            kind: HitKind::Cat,
-        });
+        let area = |layer| {
+            Some((
+                HitArea {
+                    rect: Rect::new(100.0, 200.0, 48.0, 64.0),
+                    kind: HitKind::Cat,
+                },
+                layer,
+            ))
+        };
 
         // Front layer promotes the cat hit window to WS_EX_TOPMOST without activating it.
         store.set_objects(
@@ -862,7 +860,9 @@ mod tests {
             ObjectLayer::Front,
             SnowmanStyle::default(),
         );
-        window.hover(Arc::clone(&key), monitor, area);
+        window.hover(Arc::clone(&key), monitor, area(ObjectLayer::Behind));
+        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         assert!(unsafe { IsWindowVisible(hwnd) }.as_bool());
         assert_ne!(unsafe { GetForegroundWindow() }, hwnd);
         assert_ne!(unsafe { GetActiveWindow() }, hwnd);
@@ -886,7 +886,7 @@ mod tests {
             ObjectLayer::Behind,
             SnowmanStyle::default(),
         );
-        window.hover(Arc::clone(&key), monitor, area);
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         assert!(unsafe { IsWindowVisible(hwnd) }.as_bool());
         let behind_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_eq!(behind_ex_style & WS_EX_TOPMOST.0, 0);
@@ -898,7 +898,7 @@ mod tests {
             ObjectLayer::Moving,
             SnowmanStyle::default(),
         );
-        window.hover(Arc::clone(&key), monitor, area);
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         let moving_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_eq!(moving_ex_style & WS_EX_TOPMOST.0, 0);
 
@@ -908,7 +908,7 @@ mod tests {
             ObjectLayer::Front,
             SnowmanStyle::default(),
         );
-        window.hover(Arc::clone(&key), monitor, area);
+        window.hover(Arc::clone(&key), monitor, area(store.layer()));
         let re_front_ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         assert_ne!(re_front_ex_style & WS_EX_TOPMOST.0, 0);
 

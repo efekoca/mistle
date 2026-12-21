@@ -529,7 +529,7 @@ pub struct Scene {
     flakes: GraphicsPipeline,
     aurora: LazyPass<aurora::Pass>,
     granular: LazyPass<granular::Pass>,
-    cat: Option<Box<cat::Resident>>,
+    pub(crate) cat: Option<Box<cat::Resident>>,
     cat_gpu: LazyPass<cat::Pass>,
     stage: Option<effects_core::star_path::Stage>,
     stage_gpu: LazyPass<star_path::Pass>,

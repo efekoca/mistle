@@ -36,6 +36,10 @@ use effects_render::{faded_at, object_windows};
 use crate::displays::KeyedMonitor;
 use crate::geometry::{Monitor, PixelRect};
 
+fn message_point(lparam: isize) -> [i32; 2] {
+    [i32::from(lparam as i16), i32::from((lparam >> 16) as i16)]
+}
+
 /// Converts a monitor-local DIP `area` into global virtual-screen physical pixels, clipped to
 /// `monitor.frame`. Returns `None` for non-finite, empty, or out-of-bounds rectangles.
 pub fn hit_area_to_pixel_rect(monitor: &Monitor, area: Rect) -> Option<PixelRect> {
@@ -861,6 +865,18 @@ mod tests {
             monitor: monitor(handle, left, top, width, height, scale),
             key: key.to_owned(),
         }
+    }
+
+    #[test]
+    fn captured_mouse_messages_can_leave_the_client_on_a_scaled_negative_display() {
+        let screen = monitor(2, -1920, -1080, 1920, 1080, 1.5);
+        let [x, y] = message_point(0xffa6_ffd3);
+        assert_eq!([x, y], [-45, -90]);
+        assert_eq!(
+            screen.pixel_point_to_local(-1500 + x, -600 + y),
+            [250., 260.]
+        );
+        assert_eq!(message_point(0x7fff_8000), [-32768, 32767]);
     }
 
     #[test]

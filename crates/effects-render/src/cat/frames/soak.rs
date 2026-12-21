@@ -726,7 +726,7 @@ fn pose_step(set: &FrameSet, a: Pose, b: Pose) -> (f32, f32) {
 }
 
 #[test]
-fn a_pickup_during_a_carry_drop_leaves_the_fall_uninterrupted() {
+fn catching_a_hand_drop_starts_from_the_visible_pose_and_swing() {
     let path = captures().join("black.mcat");
     if !path.exists() {
         return;
@@ -741,29 +741,55 @@ fn a_pickup_during_a_carry_drop_leaves_the_fall_uninterrupted() {
                 (lift, "lower"),
                 (lift + 500, if reduced { "lower" } else { "fallHang" }),
             ] {
-                let mut cat = CatSchedule::new(17, 720., CatTiming::desktop());
-                let mut motion = Motion::default();
-                motion.advance(&cat.update(0, input, &[Event::PickedUp]), 0.);
-                motion.advance(&cat.update(at, input, &[]), 0.);
-                let drop =
-                    cat.update_with_drop(at, input, &[Event::Dropped { x: 720. }], Some([144.; 2]));
-                motion.advance(&drop, 0.);
-                for tick in 1..=hz / 5 {
-                    let f = cat.update(at + tick * 1000 / hz, input, &[]);
-                    motion.advance(&f, 0.);
+                let flight = if reduced {
+                    TIMING.clip(Land).markers[0].0[1]
+                } else {
+                    CatTiming::fall_ms(144.)
+                };
+                let last = (flight * hz).div_ceil(1000) - 1;
+                let (paw_limit, center_limit, pixels) = jump_limits(hz);
+                for cut in [0, 1, last / 2, last] {
+                    let mut cat = CatSchedule::new(17, 720., CatTiming::desktop());
+                    let mut motion = Motion::default();
+                    motion.advance(&cat.update(0, input, &[Event::PickedUp]), 0.);
+                    motion.advance(&cat.update(at, input, &[]), 6.);
+                    let drop = cat.update_with_drop(
+                        at,
+                        input,
+                        &[Event::Dropped { x: 720. }],
+                        Some([144.; 2]),
+                    );
+                    let mut before = motion.advance(&drop, 0.);
+                    for tick in 1..=cut {
+                        before = motion.advance(&cat.update(at + tick * 1000 / hz, input, &[]), 0.);
+                    }
+                    if cut == last / 2 {
+                        assert_eq!(before.0.0, track);
+                    }
+                    let now = at + cut * 1000 / hz;
+                    let f = cat.update(now, input, &[Event::PickedUp]);
+                    assert_eq!(f.state, Carried);
+                    let (mut prev, angle) = motion.advance(&f, 0.);
+                    assert_eq!(angle, before.1);
+                    assert_eq!(pose_step(&set, before.0, prev), (0., 0.));
+                    assert_eq!(pixel_delta(&mut set, before.0, prev), 0);
+                    for tick in 1..=(lift * hz).div_ceil(1000) {
+                        let f = cat.update(now + tick * 1000 / hz, input, &[]);
+                        let pose = motion.advance(&f, 0.).0;
+                        let (paw, center) = pose_step(&set, prev, pose);
+                        let px = if prev.0 != pose.0 {
+                            pixel_delta(&mut set, prev, pose)
+                        } else {
+                            0
+                        };
+                        assert!(
+                            paw <= paw_limit && center <= center_limit && px <= pixels,
+                            "{hz}Hz reduced={reduced} {track} cut={cut} {prev:?} -> {pose:?}: paw={paw} center={center} pixels={px}"
+                        );
+                        prev = pose;
+                    }
+                    assert_eq!(motion.last.unwrap().0, Dangle);
                 }
-                let before = motion.last.unwrap().2;
-                assert_eq!(before.0, track);
-                let f = cat.update(at + 200, input, &[Event::PickedUp]);
-                let after = motion.advance(&f, 0.).0;
-                let (paw, center) = pose_step(&set, before, after);
-                let jump = (paw, center, pixel_delta(&mut set, before, after));
-                assert_eq!(
-                    jump,
-                    (0., 0., 0),
-                    "{hz} Hz reduced={reduced} {before:?} -> {after:?}"
-                );
-                assert_eq!(f.state, Land);
             }
         }
     }

@@ -4,6 +4,8 @@
 //! index buffer, optionally splitting the draw around a snowball held in the cat's paws, and copies
 //! the floor and upper snow rows back to CPU staging buffers on demand for hit testing and play.
 
+use std::path::{Path, PathBuf};
+
 use effects_core::objects::{BALLS, CatTarget};
 use effects_core::plow::Plow;
 use effects_core::star_path::Stage as PathStage;
@@ -21,12 +23,34 @@ mod perches;
 #[cfg(windows)]
 mod texture;
 
-pub(super) static CAPTURES: std::sync::LazyLock<Captures> = std::sync::LazyLock::new(|| {
-    let dir = std::env::var_os("MISTLE_CAT_CAPTURES")
+fn capture_dir(exe_dir: &Path, is_dir: impl Fn(&Path) -> bool) -> PathBuf {
+    let packaged = exe_dir.join("Cat3D");
+    if !is_dir(&packaged)
+        && let Some(root) = exe_dir
+            .ancestors()
+            .find(|p| p.ends_with("target"))
+            .and_then(Path::parent)
+    {
+        return root.join("assets/art/cat-3d");
+    }
+    packaged
+}
+
+fn capture_source() -> PathBuf {
+    std::env::var_os("MISTLE_CAT_CAPTURES")
         .filter(|p| !p.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("Cat3D")))
-        .unwrap_or_default();
+        .map(PathBuf::from)
+        .or_else(|| {
+            Some(capture_dir(
+                std::env::current_exe().ok()?.parent()?,
+                Path::is_dir,
+            ))
+        })
+        .unwrap_or_default()
+}
+
+pub(super) static CAPTURES: std::sync::LazyLock<Captures> = std::sync::LazyLock::new(|| {
+    let dir = capture_source();
     Captures::new(dir, |reason| {
         crate::stats::event(format!("Cat unavailable: {reason}"))
     })
@@ -37,11 +61,8 @@ pub(crate) fn available() -> bool {
 }
 
 #[cfg(test)]
-fn captures() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("MISTLE_CAT_CAPTURES").map_or_else(
-        || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/art/cat-3d"),
-        Into::into,
-    );
+fn captures() -> Option<PathBuf> {
+    let dir = capture_source();
     dir.is_dir().then_some(dir)
 }
 
@@ -90,6 +111,22 @@ pub struct Resident {
     pub coat: CatCoat,
     #[cfg(windows)]
     pub(super) loader: effects_render::cat::Loader,
+}
+
+#[cfg(any(windows, test))]
+pub(crate) struct KeptResident {
+    pub key: std::sync::Arc<str>,
+    pub width: f64,
+    pub resident: Box<Resident>,
+}
+
+#[cfg(any(windows, test))]
+impl KeptResident {
+    pub fn take_for(kept: &mut Option<Self>, key: &str, width: f64) -> Option<Box<Resident>> {
+        let mut kept = kept.take_if(|k| k.key.as_ref() == key)?;
+        kept.resident.cat.rebind_display(kept.width, width);
+        Some(kept.resident)
+    }
 }
 
 impl Resident {
@@ -909,6 +946,25 @@ mod tests {
         snow.set_dock(dock);
         let _ = snow.step(&[], &[]);
         snow
+    }
+
+    #[test]
+    fn cargo_runs_find_source_captures_and_packaged_captures_win() {
+        for dir in [
+            "repo/target/debug",
+            "repo/target/x86_64-pc-windows-msvc/release",
+        ] {
+            let dir = Path::new(dir);
+            assert_eq!(
+                capture_dir(dir, |_| false),
+                Path::new("repo/assets/art/cat-3d")
+            );
+            assert_eq!(capture_dir(dir, |_| true), dir.join("Cat3D"));
+        }
+        assert_eq!(
+            capture_dir(Path::new("app"), |_| false),
+            Path::new("app/Cat3D")
+        );
     }
 
     #[test]

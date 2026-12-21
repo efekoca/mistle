@@ -192,8 +192,15 @@ impl Play<'_> {
                 }
                 _ => input.as_slice(),
             };
-            cat.step_at(snow, idle, (visit, plow), end.floor() as u64, signals, view);
-            cat.elapsed_ms = end;
+            // A catch belongs to the last displayed pose, even if the next tick crosses contact.
+            let caught =
+                cat.schedule.catching_fall() && matches!(signals.first(), Some(Event::PickedUp));
+            let at = if caught { cursor } else { end };
+            if caught {
+                cat.landing = None;
+            }
+            cat.step_at(snow, idle, (visit, plow), at.floor() as u64, signals, view);
+            cat.elapsed_ms = at;
             cat.finish_frame(snow, desk.holding_cat() || desk.holding_ball());
             let paws = cat.snow_contacts(p.track_mask);
             return (

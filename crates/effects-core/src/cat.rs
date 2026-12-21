@@ -259,7 +259,6 @@ pub struct CatSchedule {
     turn_from: State,
     stand_from: State,
     fall_ms: Ms,
-    support_lost: bool,
     walk_until: Ms,
     pet_until: Ms,
     /// The share of the extra time a pickup or a stroke takes from another posture.
@@ -315,7 +314,6 @@ impl CatSchedule {
             turn_from: Sit,
             stand_from: Sit,
             fall_ms: 0,
-            support_lost: false,
             walk_until: 0,
             pet_until: 0,
             gathering: 0.,
@@ -407,7 +405,8 @@ impl CatSchedule {
                 self.drop_at(self.x, input.surface);
             }
         } else {
-            let was_landing = self.state == Land;
+            let was_landing = self.state == Land
+                && !(self.catching_fall() && events.iter().any(|e| matches!(e, Event::PickedUp)));
             self.environment(input, events);
             self.direct(events, input.surface);
             if !was_landing
@@ -682,9 +681,7 @@ impl CatSchedule {
         if matches!(self.state, Start | Walk | Stop) {
             self.move_by(self.walk_offset());
         }
-        if state == Land {
-            self.support_lost = self.state != Dangle;
-        } else if state == Turn {
+        if state == Turn {
             self.turn_from = self.state;
         } else if state == Stand {
             self.stand_from = self.state;
@@ -746,6 +743,13 @@ impl CatSchedule {
     fn move_by(&mut self, dx: f64) {
         self.x += dx;
         self.travel += dx.abs();
+    }
+
+    pub fn resize_floor(&mut self, previous_width: f64, width: f64) {
+        let margin = self.timing.edge_margin.min(width * 0.5);
+        let dx = self.walk_offset();
+        let x = (self.x + dx) * width / previous_width;
+        self.x = x.clamp(margin, width - margin) - dx;
     }
 
     /// Carry the current stride with its support, without counting it as a step.

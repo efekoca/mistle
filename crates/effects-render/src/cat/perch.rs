@@ -9,6 +9,7 @@ const CLOSED_WINDOW: u32 = SLOTS as u32 + 1;
 pub(super) struct Perch {
     pub(super) id: u32,
     frame: Rect,
+    reproject: bool,
     pub(super) span: [f64; 2],
 }
 
@@ -57,6 +58,7 @@ impl Limits {
         (left + REACH <= x && x <= right - REACH).then_some(Perch {
             id,
             frame,
+            reproject: false,
             span: [left, right],
         })
     }
@@ -82,6 +84,20 @@ impl Cat {
     /// Hosts opt in only when they can bind the window pile after Snow::step.
     pub fn enable_window_perches(&mut self) {
         self.window_perches.get_or_insert_default();
+    }
+
+    /// A replacement scene has no valid pile readbacks or paw tracks yet.
+    pub fn rebind_display(&mut self, previous_width: f64, width: f64) {
+        self.bed = Bed::default();
+        self.drawing.clear_footfalls();
+        self.pending_paws.clear();
+        self.rest = None;
+        if let Some(edge) = &mut self.perch {
+            edge.reproject = true;
+        } else if previous_width != width {
+            self.schedule.resize_floor(previous_width, width);
+            self.dock_y = None;
+        }
     }
 
     /// Excluded windows still occlude the cat and collect snow.
@@ -129,12 +145,17 @@ impl Cat {
         };
         let frame = view.windows[i].frame;
         // Resizing from the left keeps the paws fixed on the remaining edge.
-        let dx = if frame.width == old.frame.width {
+        let anchor = f64::from(self.drawing.uniforms.anchor[0]);
+        let dx = if old.reproject {
+            let fraction = (anchor - old.frame.x) / old.frame.width;
+            let margin = REACH.min(frame.width * 0.5);
+            frame.x + (fraction * frame.width).clamp(margin, frame.width - margin) - anchor
+        } else if frame.width == old.frame.width {
             frame.x - old.frame.x
         } else {
             0.
         };
-        let x = f64::from(self.drawing.uniforms.anchor[0]) + dx;
+        let x = anchor + dx;
         let next = self.window_perches.as_ref()?.visible(snow, view, i, x)?;
         if !self.schedule.follow_edge(dx, next.span) {
             return None;

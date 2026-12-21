@@ -5,6 +5,7 @@
 //! the visible frame), full-screen and closed states, then opens Mission Control and Show Desktop.
 //! Usage: pause_probe <report-path>
 
+#[path = "../common/mod.rs"]
 mod common;
 
 use std::cell::RefCell;
@@ -188,7 +189,7 @@ fn panel(
     panel
 }
 
-fn main() {
+pub(super) fn run() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let app = NSApplication::sharedApplication(mtm);
     // Full screen needs a regular app that can own the key window.

@@ -18,6 +18,7 @@ use effects_core::screens::{Slot, Snapshot};
 use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::{self, RestingWind};
 use effects_core::{DENSITIES, FlakeMode, FlakeSize, ObjectLayer, Rect, WINDS, Window};
+use effects_render::cat::HourCache;
 #[cfg(test)]
 use effects_render::faded_at;
 use effects_render::piles::Ledger;
@@ -89,34 +90,9 @@ pub(crate) fn local_minutes(time: SystemTime) -> f64 {
     (now + tm.tm_gmtoff) as f64 / 60.0
 }
 
-const LOCAL_HOUR_REFRESH: f64 = 60.0;
-
 /// Local wall-clock hour (0..24), derived from `local_minutes`.
 fn local_hour_of(time: SystemTime) -> u8 {
     local_minutes(time).div_euclid(60.0).rem_euclid(24.0) as u8
-}
-
-/// Caches the local hour on the render thread so advancing frames avoid per-frame clock queries.
-struct HourCache {
-    hour: u8,
-    due: Option<f64>,
-}
-
-impl HourCache {
-    const fn new() -> Self {
-        Self {
-            hour: 12,
-            due: None,
-        }
-    }
-
-    fn hour(&mut self, now: f64, read: impl FnOnce() -> u8) -> u8 {
-        if self.due.is_none_or(|due| now >= due) {
-            self.hour = read() % 24;
-            self.due = Some(now + LOCAL_HOUR_REFRESH);
-        }
-        self.hour
-    }
 }
 
 fn cat_local_hour(now: f64) -> u8 {

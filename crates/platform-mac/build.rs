@@ -8,7 +8,7 @@ use std::{env, fs};
 use naga::back::msl;
 use naga::back::msl::sampler::{Filter, InlineSampler};
 
-fn main() {
+pub(super) fn run() {
     println!("cargo::rerun-if-changed=../../shaders");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let write_atlas = |name: &str, pixels: &[u8]| {

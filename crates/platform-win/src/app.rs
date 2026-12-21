@@ -44,9 +44,9 @@ use crate::tracking::TrackingStats;
 use crate::wallpaper::{self, MonitorTarget, WallpaperTime};
 
 #[cfg(windows)]
-pub(crate) use win::windows_build_number;
-#[cfg(windows)]
 pub use win::{attach_parent_console, run};
+#[cfg(windows)]
+pub(crate) use win::{on_watcher_change, windows_build_number};
 
 /// First Windows 11 release build (`22000`, 21H2), where DWM rounds top-level window corners by
 /// 8 logical points (DIPs). Windows 10 and the Windows taskbar on both OS versions are square.
@@ -355,6 +355,17 @@ struct PauseDecision {
 }
 
 impl PauseDecision {
+    fn stops_snowfall(&self) -> bool {
+        matches!(
+            self.state,
+            PanelState::Paused
+                | PanelState::Break
+                | PanelState::Game
+                | PanelState::Thermal
+                | PanelState::Off
+        )
+    }
+
     fn paused(count: usize, state: PanelState, poll_fullscreen: bool) -> Self {
         Self {
             active: vec![false; count],
@@ -2659,6 +2670,7 @@ mod tests {
                 monitor_keys: &[],
                 screens_off: &[],
             });
+            assert!(decision.stops_snowfall());
             assert_eq!(
                 decision,
                 PauseDecision {
@@ -2722,6 +2734,7 @@ mod tests {
                 monitor_keys: &[],
                 screens_off: &[],
             });
+            assert!(!decision.stops_snowfall());
             assert_eq!(
                 decision,
                 PauseDecision {
@@ -2765,6 +2778,7 @@ mod tests {
             monitor_keys: &[],
             screens_off: &[],
         });
+        assert!(!single_covered.stops_snowfall());
         assert_eq!(
             single_covered,
             PauseDecision {

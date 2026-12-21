@@ -1,5 +1,6 @@
 [package]
 name = "platform-mac"
+build = "build_main.rs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +9,7 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
 effects-core = { path = "../effects-core" }
 effects-render = { path = "../effects-render" }
 objc2 = "0.6.5"
@@ -23,11 +24,11 @@ dispatch2 = "0.3.1"
 block2 = "0.6.2"
 libc = "0.2.191"
 
-[build-dependencies]
+[target.'cfg(target_os = "macos")'.build-dependencies]
 effects-render = { path = "../effects-render" }
 naga = { version = "31.0.1", features = ["wgsl-in", "msl-out"] }
 
-[dev-dependencies]
+[target.'cfg(target_os = "macos")'.dev-dependencies]
 serde_json = "1"
 # Used only by the measurement spikes in examples/.
 naga = { version = "31.0.1", features = ["wgsl-in", "msl-out"] }
@@ -37,5 +38,5 @@ pollster = "1.0.3"
 # AppKit views must be created on the process main thread, outside libtest's workers.
 [[test]]
 name = "panel_still"
-path = "src/menu/still.rs"
+path = "src/menu/panel_still.rs"
 harness = false

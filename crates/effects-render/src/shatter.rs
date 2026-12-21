@@ -130,8 +130,7 @@ fn land_surface(
 
 fn occluded_surface_point(x: f64, y: f64, order: u32, params: &Params) -> bool {
     let limit = (order.min(params.rects)) as usize;
-    for r in 0..limit {
-        let rect = params.rect[r];
+    for &rect in &params.rect[..limit] {
         let r_rect = Rect::new(
             f64::from(rect[0]),
             f64::from(rect[1]),
@@ -302,7 +301,7 @@ impl ShatterState {
         params: &Params,
         owners: &[Option<Owner>; SLOTS],
         clean: bool,
-        pointer_sweep: Option<([f64; 2], [f64; 2])>,
+        mut pointer_sweep: Option<([f64; 2], [f64; 2])>,
         surfaces_changed: bool,
     ) {
         let dt = f64::from(params.dt).min(0.1);
@@ -317,14 +316,29 @@ impl ShatterState {
             && self.pending.is_empty()
             && !surfaces_changed
             && snow == 0.
-            && pointer_sweep.is_none()
             && floor_scoop.is_none()
             && dock_scoop.is_none()
             && params.plow_slot >= SLOTS as u32
         {
-            self.deposits.count = 0;
-            self.powder.count = 0;
-            return;
+            let before = self.accessories.len();
+            if pointer_sweep.is_some() {
+                dismiss_touched_accessories(
+                    &mut self.accessories,
+                    params,
+                    owners,
+                    clean,
+                    pointer_sweep,
+                    None,
+                    None,
+                );
+            }
+            if self.accessories.len() == before {
+                self.deposits.count = 0;
+                self.powder.count = 0;
+                return;
+            }
+            // Only a removal needs a fresh accessory buffer.
+            pointer_sweep = None;
         }
         self.clear_frame_buffers();
         let bed = Bed {

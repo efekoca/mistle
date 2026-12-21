@@ -35,6 +35,7 @@ pub const HRESULT_WAS_STILL_DRAWING: i32 = 0x887A_000A_u32 as i32;
 /// `D3DDDIERR_DEVICEREMOVED`, documented as a possible `IDXGISwapChain::Present` return.
 pub const HRESULT_D3DDDI_DEVICE_REMOVED: i32 = 0x8876_0870_u32 as i32;
 
+pub(crate) const WM_DPICHANGED_RAW: u32 = 0x02E0;
 pub(crate) const WM_PAINT_RAW: u32 = 0x000F;
 pub(crate) const WM_ERASEBKGND_RAW: u32 = 0x0014;
 pub(crate) const WM_MOUSEACTIVATE_RAW: u32 = 0x0021;
@@ -505,6 +506,7 @@ pub const fn classify_present_with_reason(hr: i32, reason_hr: i32) -> PresentOut
 pub enum WindowMessageAction {
     Return(isize),
     Paint,
+    DpiChanged,
     Default,
 }
 
@@ -513,6 +515,7 @@ pub enum WindowMessageAction {
 pub const fn handle_window_message(msg: u32) -> WindowMessageAction {
     match msg {
         WM_PAINT_RAW => WindowMessageAction::Paint,
+        WM_DPICHANGED_RAW => WindowMessageAction::DpiChanged,
         WM_NCHITTEST_RAW => WindowMessageAction::Return(HTTRANSPARENT_RAW),
         WM_MOUSEACTIVATE_RAW => WindowMessageAction::Return(MA_NOACTIVATE_RAW),
         WM_ERASEBKGND_RAW => WindowMessageAction::Return(1),
@@ -1057,6 +1060,10 @@ mod tests {
         assert_eq!(
             handle_window_message(WM_ERASEBKGND_RAW),
             WindowMessageAction::Return(1)
+        );
+        assert_eq!(
+            handle_window_message(0x02E0),
+            WindowMessageAction::DpiChanged
         );
         assert_eq!(handle_window_message(0x000F), WindowMessageAction::Paint);
         assert_eq!(handle_window_message(0), WindowMessageAction::Default);

@@ -26,6 +26,30 @@ pub(crate) use bed::Bed;
 pub use bed::BedFrame;
 pub use play::Play;
 
+/// Caches the local hour on the render thread so advancing frames avoid per-frame clock queries.
+#[derive(Default)]
+pub struct HourCache {
+    hour: u8,
+    due: Option<f64>,
+}
+
+impl HourCache {
+    pub const fn new() -> Self {
+        Self {
+            hour: 12,
+            due: None,
+        }
+    }
+
+    pub fn hour(&mut self, now: f64, read: impl FnOnce() -> u8) -> u8 {
+        if self.due.is_none_or(|due| now >= due) {
+            self.hour = read() % 24;
+            self.due = Some(now + 60.);
+        }
+        self.hour
+    }
+}
+
 /// A display that may host the resident.
 #[derive(Clone, Copy, Debug)]
 pub struct Display {

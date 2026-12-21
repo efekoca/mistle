@@ -807,6 +807,9 @@ impl App {
     }
 
     fn apply_pause_decision(&mut self, decision: PauseDecision, send_to_render: bool) {
+        if decision.state != self.panel_state && decision.stops_snowfall() {
+            self.render.send(RenderCommand::SnowfallStopped);
+        }
         self.panel_state = decision.state;
         self.pause_events.update(
             &decision.active,
@@ -1860,7 +1863,7 @@ fn drain_login() {
     }
 }
 
-fn on_watcher_change(change: Change) {
+pub(crate) fn on_watcher_change(change: Change) {
     match try_with_app(|app| app.on_system_change(change)) {
         BorrowApp::Ran(true) => advance_wallpaper_due(),
         BorrowApp::Ran(false) | BorrowApp::Absent => {}

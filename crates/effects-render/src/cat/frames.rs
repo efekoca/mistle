@@ -402,22 +402,30 @@ fn withdraw_flake((track, at): Pose, (next, t): Pose) -> Pose {
     }
 }
 
+const LIFT: usize = 22;
+const HANG: usize = 12;
+const LIFT_STEPS: usize = 10;
+const HANG_STEPS: usize = 13;
+
 // desktop-carry.js stores only the interior samples of each fall.
 // The source is the actual grip at release. All rows arrive on the
 // same two forepaws and the weight transfers to the heels afterwards.
 fn release(source: Pose, t: f64) -> Pose {
-    const HANG: usize = 12;
-    const LIFT: usize = 22;
     let (track, phase) = source;
     let (id, row, count, steps) = if track == "lift" && phase < 1. - 0.5 / LIFT as f64 {
-        ("fallLift", (phase * LIFT as f64).round() as usize, LIFT, 10)
+        (
+            "fallLift",
+            (phase * LIFT as f64).round() as usize,
+            LIFT,
+            LIFT_STEPS,
+        )
     } else {
         let start = if track == "lift" {
             0
         } else {
             (phase * HANG as f64).round() as usize % HANG
         };
-        ("fallHang", start, HANG, 13)
+        ("fallHang", start, HANG, HANG_STEPS)
     };
     let step = (t * (steps + 1) as f64).round() as usize;
     if step == 0 {
@@ -433,6 +441,42 @@ fn release(source: Pose, t: f64) -> Pose {
     }
     let index = (row - skip) * steps + step - 1;
     (id, index as f64 / ((count - skip) * steps - 1) as f64)
+}
+
+// The last sample of every descent meets both absorb and extend. Finish
+// only the remaining part of this row before lifting into the new grip.
+fn resume_descent(source: Pose, (next, t): Pose) -> Pose {
+    if next == "land" {
+        return ("absorb", t);
+    }
+    if t == 0. {
+        return source;
+    }
+    let (rows, steps) = match source.0 {
+        "fallLift" => (LIFT, LIFT_STEPS),
+        "fallHang" => (HANG - 1, HANG_STEPS),
+        _ => (1, 1),
+    };
+    let last = (rows * steps - 1) as f64;
+    let index = (source.1 * last).round() as usize;
+    let left = steps - index % steps;
+    let remaining = if source.0 == "lower" {
+        1. - source.1
+    } else {
+        left as f64 / (steps + 1) as f64
+    };
+    let split = if next == "lift" { 0.5 * remaining } else { 1. };
+    if t >= split {
+        return ("extend", (t - split) / (1. - split));
+    }
+    if source.0 == "lower" {
+        return ("lower", source.1 + remaining * t / split);
+    }
+    let step = (left as f64 * t / split).round() as usize;
+    if step >= left {
+        return ("lower", 1.);
+    }
+    (source.0, (index + step) as f64 / last)
 }
 
 // A quick release or a moving Dock can start a fall before the legs
@@ -738,6 +782,7 @@ struct Motion {
     interrupted_look: Option<Pose>,
     seated_unwind: Option<(Pose, f64)>,
     tilt: f32,
+    entry_tilt: f32,
     gentle_drop: bool,
     reach: Option<fall::Reach>,
     pending_sigh: bool,
@@ -764,6 +809,7 @@ impl Motion {
         let entering = self.entering(f);
         self.last_reduced = f.reduced;
         if entering {
+            self.entry_tilt = self.tilt;
             if f.state != State::Land {
                 self.reach = None;
             }
@@ -899,6 +945,28 @@ impl Motion {
             _ if self.seated_unwind.is_some() => {}
             (State::Land, _, _) if self.reach.is_some() => {
                 pose = self.reach.as_mut().unwrap().sample(pose, f.reduced);
+            }
+            (
+                State::Carried | State::Land,
+                _,
+                Some(source @ ("fallLift" | "fallHang" | "lower", _)),
+            ) => {
+                pose = resume_descent(source, pose);
+            }
+            (State::Carried, _, Some(grip @ ("lift" | "hang" | "hangHalf" | "hangShut", _))) => {
+                pose = if pose.1 < 0.5 {
+                    release(grip, pose.1 * 2.)
+                } else {
+                    ("extend", pose.1 * 2. - 1.)
+                };
+            }
+            (State::Carried, _, Some((part @ ("scoop" | "extend"), at))) => {
+                let start = if part == "scoop" {
+                    0.44 * at
+                } else {
+                    0.44 + 0.56 * at
+                };
+                pose = standing_action(pose, start + (1. - start) * pose.1).unwrap();
             }
             (State::Carried | State::Land, _, Some(source)) if fall::airborne(source.0) => {
                 let t = pose.1;
@@ -1130,11 +1198,15 @@ impl Motion {
                 _ => 0.,
             } as f32;
             angle *= u * u * (3. - 2. * u);
+            let t = (f.local_ms / 240.).min(1.) as f32;
+            if self.entry_tilt != 0. {
+                angle = self.entry_tilt + (angle - self.entry_tilt) * t * t * (3. - 2. * t);
+            }
         }
         if f.state == State::Land {
             let contact = TIMING.clip(State::Land).markers[0].0[f.reduced as usize];
             let u = (f.local_ms / contact as f64).clamp(0., 1.) as f32;
-            angle = self.tilt * (1. - u * u * (3. - 2. * u));
+            angle = self.entry_tilt * (1. - u * u * (3. - 2. * u));
             if pose.0 == "absorb" {
                 // Once the paws have touched, finish the same bend even
                 // if Reduce Motion changes during the recovery.
@@ -1144,9 +1216,8 @@ impl Motion {
                     _ => "absorb",
                 };
             }
-        } else {
-            self.tilt = angle;
         }
+        self.tilt = angle;
         // All of the local gestures settle on the same neutral breath. Resume
         // there, even if a stroke arrived halfway through an earlier cycle.
         if self.reach.is_none()
