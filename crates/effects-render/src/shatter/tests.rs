@@ -566,3 +566,88 @@ fn matched_instants_have_the_same_chunks_outfit_and_deposit_ticks() {
         }
     }
 }
+
+#[test]
+fn apply_peaks_respects_heap_generation_clears_bounds_and_stops_empty_air_sweeps() {
+    let radii = [24.0, 16.0, 11.0];
+    let dock = Some(Rect::new(150.0, 440.0, 500.0, 60.0));
+    let window = Window {
+        id: 88,
+        frame: Rect::new(200.0, 260.0, 360.0, 120.0),
+        seen: 0.0,
+    };
+
+    // Shatter on floor and verify stale readbacks cannot shrink newer deposits.
+    let (mut snow, mut desk, _, _, _) = run_shatter(
+        800.0,
+        500.0,
+        400.0,
+        &radii,
+        240.0,
+        None,
+        &[],
+        SnowmanStyle::Plain,
+        false,
+        60,
+    );
+    let inflated = snow.params().heap[0][0];
+    assert!(inflated > 0.0);
+    assert!(crate::has_heap(snow.params()));
+    let generation = snow.heap_generation();
+    assert!(generation > 0);
+
+    // Stale readback from an earlier generation must be ignored for slot 0.
+    snow.apply_peaks(&[0; SLOTS], generation - 1);
+    assert_eq!(snow.params().heap[0][0], inflated);
+
+    // Current-generation readback tightens to exact excess + cushion.
+    let mut peaks = [0u32; SLOTS];
+    peaks[0] = (34.0 * FIXED) as u32;
+    snow.apply_peaks(&peaks, generation);
+    assert!((snow.params().heap[0][0] - (34.0 - 22.0 + 2.0)).abs() < 1e-4);
+
+    // Ambient overshoot within HEAP_THRESHOLD returns heap to exactly 0.0.
+    peaks[0] = (22.25 * FIXED) as u32;
+    snow.apply_peaks(&peaks, generation);
+    assert_eq!(snow.params().heap, [[0.0; 4]; SLOTS / 4]);
+    assert!(!crate::has_heap(snow.params()));
+
+    // Once back to 0.0, pointer motion high in empty air triggers neither gather nor sweep.
+    for (x1, dt) in [(330.0, 0.1), (450.0, 0.1)] {
+        snow.hide_pointer();
+        snow.step(&[], &[]);
+        snow.set_pointer(10.0, [300.0, 460.0]);
+        snow.step_objects(&mut desk, ObjectLayer::Behind, &[], 10.0, Some(0));
+        snow.step(&[], &[]);
+        snow.set_pointer(10.0 + dt, [x1, 460.0]);
+        snow.step_objects(&mut desk, ObjectLayer::Behind, &[], 10.0 + dt, Some(0));
+        let p = snow.step(&[], &[]);
+        assert_eq!(p.sweep_mask, 0);
+        assert_eq!(p.gather_slot, SLOTS as u32);
+    }
+
+    // Cross-display transfer copies heap=0 once the source slot has shrunk back to 0.
+    let (mut win_snow, _, _, _, _) = run_shatter(
+        800.0,
+        500.0,
+        380.0,
+        &radii,
+        420.0,
+        dock,
+        &[window],
+        SnowmanStyle::Plain,
+        false,
+        60,
+    );
+    assert!(win_snow.params().heap[0][1] > 0.0);
+    win_snow.apply_peaks(&[0; SLOTS], win_snow.heap_generation());
+    assert_eq!(win_snow.params().heap[0][1], 0.0);
+
+    let mut right = Snow::new(800.0, 500.0, DENSITIES[0].1, 60.0);
+    let mut ledger = Ledger::default();
+    ledger.after(0, &win_snow, "left", 1.0);
+    let incoming = ledger.before(1, &mut right, &[88]);
+    right.step(&[window], &[]);
+    assert_eq!(right.params().heap[0][1], 0.0);
+    assert_eq!(Ledger::copies(&incoming, &right), vec![("left", 1, 1)]);
+}

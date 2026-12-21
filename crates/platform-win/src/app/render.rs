@@ -1397,6 +1397,7 @@ impl RenderState {
                     continue;
                 }
                 let resumed = mon.scene.as_mut().is_some_and(|scene| {
+                    scene.set_heap_generation(mon.snow.heap_generation());
                     PileCopy::with_ledger(&retry_copies, |copies| scene.resume(&step, copies))
                 });
                 if !resumed {
@@ -1417,6 +1418,10 @@ impl RenderState {
                 drop(frame);
                 mon.cancel_paused_tick();
                 continue;
+            }
+
+            if let Some((peaks, generation)) = mon.scene.as_mut().and_then(Scene::try_peaks) {
+                mon.snow.apply_peaks(&peaks, generation);
             }
 
             self.global_snapshot.project(&mon.monitor, &mut mon.local);
@@ -1569,6 +1574,7 @@ impl RenderState {
             mon.snow.step(&mon.local.windows, &mon.local.held);
             if let Some(scene) = &mut mon.scene {
                 scene.set_shatter(mon.snow.shatter_frame());
+                scene.set_heap_generation(mon.snow.heap_generation());
                 scene.sync_cat_window(&mon.snow);
             }
 

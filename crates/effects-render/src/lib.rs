@@ -49,10 +49,18 @@ pub const DEBRIS: usize = 4096;
 const DEBRIS_LIFE: f32 = 4.0;
 pub const PARTICLE_BYTES: usize = 32;
 pub const HEIGHT_BYTES: usize = SLOTS * COLS * 4;
-/// Heights followed by the packed slope limit at each column boundary.
-pub const BED_SIZE: usize = 2 * SLOTS * COLS;
+/// Offset in `u32` elements of the per-slot peak heights trailing the height and slope rows.
+pub const PEAKS_OFFSET: usize = 2 * SLOTS * COLS;
+/// Heights, packed slope limits, and per-slot peak heights for async readback.
+pub const BED_SIZE: usize = PEAKS_OFFSET + SLOTS;
+/// Byte size of the per-slot peak heights buffer (`[u32; SLOTS]`).
+pub const PEAK_BYTES: usize = SLOTS * size_of::<u32>();
 /// Pile heights are stored in fixed point, this many to a point.
 const FIXED: f64 = 256.0;
+/// Ignore tiny ambient snowfall overshoots when tracking packed snow above the ambient cap.
+const HEAP_THRESHOLD: f32 = 0.375;
+/// Extra vertical draw headroom above a packed peak for steep rims and Catmull-Rom overshoot.
+const HEAP_CUSHION: f32 = 2.0;
 pub const WORKGROUP: usize = 64;
 
 /// Reduce Motion: less wind, never more than a share of the default, and fewer large foreground
@@ -305,6 +313,16 @@ pub struct Params {
     pub heap: [[f32; 4]; SLOTS / 4],
 }
 
+/// Ambient snow height cap in points, matching `max_height` in snow.wgsl.
+pub(crate) fn max_height(slot: usize) -> f32 {
+    if slot == 0 { 22.0 } else { 12.0 }
+}
+
+/// Whether any surface slot currently carries an extra packed-snow draw bound.
+pub fn has_heap(params: &Params) -> bool {
+    params.heap.as_flattened().iter().any(|&h| h > 0.0)
+}
+
 /// The shader reports scooped height in units of a standard-width column.
 pub fn scooped_area(units: u32) -> f64 {
     f64::from(units) / FIXED * f64::from(COL_W)
@@ -412,6 +430,10 @@ pub struct Snow {
     piled: u32,
     snowman_style: SnowmanStyle,
     shatter: shatter::ShatterState,
+    /// Monotonic counter bumped whenever the CPU mutates `params.heap`, and the latest generation
+    /// per slot so stale async GPU peak readbacks cannot shrink newer deposits or adoptions.
+    heap_gen: u64,
+    heap_slot_gen: [u64; SLOTS],
 }
 
 fn corner_profile(radius: f32) -> [f32; 4] {
@@ -469,6 +491,8 @@ impl Snow {
             piled: 0,
             snowman_style: SnowmanStyle::default(),
             shatter: shatter::ShatterState::default(),
+            heap_gen: 0,
+            heap_slot_gen: [0; SLOTS],
         };
         snow.set_window_corner_radius(10.0);
         snow.set_dock_corner_radius(10.0);
@@ -574,6 +598,33 @@ impl Snow {
 
     pub fn params(&self) -> &Params {
         &self.params
+    }
+
+    /// Generation of the most recent CPU mutation to `params.heap` (deposit, adopt or clear).
+    pub fn heap_generation(&self) -> u64 {
+        self.heap_gen
+    }
+
+    /// Updates `params.heap` from an async GPU readback of per-slot peak fixed-point heights.
+    /// Slots mutated on the CPU after `generation` was submitted are left alone.
+    pub fn apply_peaks(&mut self, peaks: &[u32; SLOTS], generation: u64) {
+        let p = &mut self.params;
+        for (slot, &units) in peaks.iter().enumerate() {
+            if generation < self.heap_slot_gen[slot] {
+                continue;
+            }
+            let bound = &mut p.heap[slot / 4][slot % 4];
+            if *bound == 0.0 {
+                continue;
+            }
+            let cap = max_height(slot);
+            let peak = units as f32 / FIXED as f32;
+            *bound = if peak > cap + HEAP_THRESHOLD {
+                (peak - cap + HEAP_CUSHION).min(p.screen[1])
+            } else {
+                0.0
+            };
+        }
     }
 
     /// The Dock and the gap under it, in this screen's coordinates. It stands in front of every
@@ -855,6 +906,8 @@ impl Snow {
                     };
                     if let Some(&(_, height)) = self.adopting.iter().find(|(id, _)| *id == w.id) {
                         p.heap[slot / 4][slot % 4] = height;
+                        self.heap_gen += 1;
+                        self.heap_slot_gen[slot] = self.heap_gen;
                         self.adopted.push((w.id, slot));
                         self.piled |= 1 << slot;
                     } else {
@@ -927,6 +980,8 @@ impl Snow {
         while reset != 0 {
             let i = reset.trailing_zeros() as usize;
             p.heap[i / 4][i % 4] = 0.;
+            self.heap_gen += 1;
+            self.heap_slot_gen[i] = self.heap_gen;
             reset &= reset - 1;
         }
         p.clean_mask = if self.clean { WINDOW_SLOTS } else { 0 };
@@ -979,6 +1034,8 @@ impl Snow {
                     let peak = 1.18 * area / item.radius.min(surf.width * 0.5).max(1.);
                     let bound = &mut p.heap[slot / 4][slot % 4];
                     *bound = (*bound + peak).min(p.screen[1]);
+                    self.heap_gen += 1;
+                    self.heap_slot_gen[slot] = self.heap_gen;
                 }
             }
         } else if !self.shatter.frame().is_empty() {
@@ -1033,7 +1090,7 @@ impl Snow {
                 || surf.had != 0
                 || (surf.x0, surf.y, surf.width) != (was.x0, was.y, was.width);
             let y = f64::from(surf.y);
-            let limit = if s == 0 { 22.0 } else { 12.0 } + f64::from(p.heap[s / 4][s % 4]);
+            let limit = f64::from(max_height(s)) + f64::from(p.heap[s / 4][s % 4]);
             // The pointer reaches a pile only from above the surface's edge.
             if surf.width == 0.0 || busy || a[1].min(b[1]) > y || a[1].max(b[1]) + reach < y - limit
             {
@@ -2501,7 +2558,9 @@ mod tests {
             ("SLOTS", SLOTS as f64),
             ("DOCK", DOCK as f64),
             ("COLS", COLS as f64),
+            ("PEAKS_OFFSET", PEAKS_OFFSET as f64),
             ("BED_SIZE", BED_SIZE as f64),
+            ("HEAP_THRESHOLD", HEAP_THRESHOLD.into()),
             ("COL_W", COL_W.into()),
             ("MAX_PARTICLES", MAX_PARTICLES as f64),
             ("DEBRIS", DEBRIS as f64),

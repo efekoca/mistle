@@ -157,8 +157,11 @@ struct Particle {
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle, PARTICLES>;
-// The second half stores the slopes of compacted snow.
-const BED_SIZE: u32 = 2u * SLOTS * COLS;
+// The second half stores the slopes of compacted snow, followed by per-slot peak heights.
+const PEAKS_OFFSET: u32 = 2u * SLOTS * COLS;
+const BED_SIZE: u32 = PEAKS_OFFSET + SLOTS;
+// Ignore tiny ambient snowfall overshoots when tracking packed snow above the ambient cap.
+const HEAP_THRESHOLD: f32 = 0.375;
 @group(0) @binding(2) var<storage, read_write> heights: array<atomic<u32>, BED_SIZE>;
 @group(0) @binding(3) var<storage, read_write> relaxed: array<atomic<u32>, BED_SIZE>;
 @group(0) @binding(4) var<storage, read> particles_ro: array<Particle, PARTICLES>;
@@ -638,6 +641,12 @@ fn press_track(s: u32, c: u32, height: u32) {
     }
 }
 
+fn record_peak(s: u32, height: u32) {
+    if params.heap[s / 4u][s % 4u] > 0.0 && height > u32((max_height(s) + HEAP_THRESHOLD) * FIXED) {
+        atomicMax(&relaxed[PEAKS_OFFSET + s], height);
+    }
+}
+
 @compute @workgroup_size(64)
 fn relax(@builtin(global_invocation_id) id: vec3u) {
     let idx = id.x;
@@ -646,8 +655,13 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
     }
     let s = idx / COLS;
     let c = idx % COLS;
+    if c == 0u {
+        atomicStore(&heights[PEAKS_OFFSET + s], 0u);
+    }
     if (params.hold_mask & (1u << s)) != 0u {
-        atomicStore(&relaxed[idx], atomicLoad(&heights[idx]));
+        let height = atomicLoad(&heights[idx]);
+        atomicStore(&relaxed[idx], height);
+        record_peak(s, height);
         return;
     }
     let n = surface_columns(s);
@@ -682,6 +696,7 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
         press_track(s, c, height);
     }
     atomicStore(&relaxed[idx], height);
+    record_peak(s, height);
 }
 
 fn add_to_pile(idx: u32, amount: u32, ceiling: u32) -> u32 {
@@ -726,7 +741,8 @@ fn return_clump(slot: u32, surf: Surface) {
         left -= add_to_pile(slot * COLS + u32(c), left, ceiling);
     }
     if left > 0u {
-        atomicAdd(&relaxed[slot * COLS + u32(centre)], left);
+        let h = atomicAdd(&relaxed[slot * COLS + u32(centre)], left) + left;
+        record_peak(slot, h);
     }
 }
 

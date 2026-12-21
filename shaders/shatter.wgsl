@@ -86,11 +86,12 @@ fn deposit_shatter() {
             let total = clamp(u32(round(f32(item.z) * heap_area(t))), assigned, item.z);
             let idx = slot * COLS + u32(c);
             let added = total - assigned;
-            let h = i32(atomicAdd(&relaxed[idx], added) + added);
+            let h = atomicAdd(&relaxed[idx], added) + added;
+            record_peak(slot, h);
             if c > lo {
-                atomicStore(&relaxed[SLOTS * COLS + idx], min(limit, u32(abs(h - previous))));
+                atomicStore(&relaxed[SLOTS * COLS + idx], min(limit, u32(abs(i32(h) - previous))));
             }
-            previous = h;
+            previous = i32(h);
             assigned = total;
         }
     }

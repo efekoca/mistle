@@ -41,11 +41,15 @@ impl ShatterStage {
         now: f64,
     ) -> Vec<u8> {
         self.snow.set_snowman_style(style);
+        if let Some((peaks, generation)) = self.scene.try_peaks() {
+            self.snow.apply_peaks(&peaks, generation);
+        }
         let scooped = self.scene.try_scooped();
         self.snow.step_objects(desk, layer, windows, now, scooped);
         self.scene.set_snowmen(desk.snowman_heads(), style);
         self.snow.step(windows, &[]);
         self.scene.set_shatter(self.snow.shatter_frame());
+        self.scene.set_heap_generation(self.snow.heap_generation());
         let p = self.snow.params();
         assert!(
             self.target
@@ -363,6 +367,194 @@ fn gpu_shatter_builds_the_same_packed_heap_at_all_frame_rates() {
                 panic!("{fps} Hz frame {i} column {x}: {} vs {}", got[x], want[x]);
             }
         }
+    }
+}
+
+#[test]
+fn gpu_shatter_heap_bounds_shrink_to_zero_after_sweeping_floor_dock_and_windows() {
+    use effects_render::SLOTS;
+
+    let dock = Some(Rect::new(410.0, 392.0, 180.0, 58.0));
+    let windows = [
+        Window {
+            id: 301,
+            frame: Rect::new(20.0, 280.0, 180.0, 80.0),
+            seen: 0.0,
+        },
+        Window {
+            id: 302,
+            frame: Rect::new(215.0, 280.0, 180.0, 80.0),
+            seen: 0.0,
+        },
+    ];
+    let mut stage = ShatterStage::new(60.0);
+    stage.snow.set_dock(dock);
+    let mut now = 0.0;
+    let tick = |stage: &mut ShatterStage, desk: &mut Desk, now: &mut f64| {
+        *now += 1.0 / 60.0;
+        let px = stage.step_and_render(
+            desk,
+            SnowmanStyle::TopHat,
+            ObjectLayer::Moving,
+            &windows,
+            *now,
+        );
+        assert_eq!(premultiplied_check(&px).1, 0);
+    };
+
+    // Perform two shatters each on the floor, the Dock and both window tops.
+    let drop_shatter = |stage: &mut ShatterStage, x: f64, release_y: f64, now: &mut f64| {
+        let mut desk = Desk::new(
+            SHATTER_W as f64,
+            SHATTER_H as f64,
+            &[Saved {
+                x,
+                radii: vec![20.0, 14.0, 9.0],
+            }],
+        );
+        *now += 1.0 / 60.0;
+        stage.step_and_render(
+            &mut desk,
+            SnowmanStyle::TopHat,
+            ObjectLayer::Moving,
+            &windows,
+            *now,
+        );
+        let b = desk.balls().next().unwrap();
+        assert!(desk.grab([b.x, b.y], *now));
+        *now += 0.05;
+        desk.drag([x, release_y], *now);
+        *now += 0.1;
+        desk.release(*now);
+        for _ in 0..140 {
+            *now += 1.0 / 60.0;
+            let px = stage.step_and_render(
+                &mut desk,
+                SnowmanStyle::TopHat,
+                ObjectLayer::Moving,
+                &windows,
+                *now,
+            );
+            assert_eq!(premultiplied_check(&px).1, 0);
+        }
+        assert!(desk.saved().is_empty(), "snowman at x={x} should shatter");
+    };
+
+    for _ in 0..2 {
+        drop_shatter(&mut stage, 655.0, 60.0, &mut now);
+        drop_shatter(&mut stage, 500.0, 50.0, &mut now);
+        drop_shatter(&mut stage, 110.0, 30.0, &mut now);
+        drop_shatter(&mut stage, 305.0, 30.0, &mut now);
+    }
+
+    let mut empty_desk = Desk::new(SHATTER_W as f64, SHATTER_H as f64, &[]);
+    tick(&mut stage, &mut empty_desk, &mut now);
+    let heap = |s: &ShatterStage, slot: usize| s.snow.params().heap[slot / 4][slot % 4];
+    for slot in [0, 1, 2, DOCK] {
+        assert!(
+            stage.slot_area(slot) > 500.0,
+            "expected shattered snow on slot {slot}"
+        );
+        assert!(
+            heap(&stage, slot) > 0.0,
+            "expected active heap bound on slot {slot}"
+        );
+    }
+    // Bounds track real GPU peaks rather than accumulating unboundedly to full screen height.
+    for slot in [0, 1, 2, DOCK] {
+        assert!(
+            heap(&stage, slot) < 200.0,
+            "slot {slot} heap did not tighten: {}",
+            heap(&stage, slot)
+        );
+    }
+
+    // Sweep every pile clean in passes until all debris has landed and been cleared.
+    let sweep_surface =
+        |stage: &mut ShatterStage, desk: &mut Desk, x0: f64, x1: f64, y: f64, now: &mut f64| {
+            stage.snow.hide_pointer();
+            *now += 1.0 / 60.0;
+            stage.step_and_render(
+                desk,
+                SnowmanStyle::TopHat,
+                ObjectLayer::Moving,
+                &windows,
+                *now,
+            );
+            stage.snow.set_pointer(*now, [x0, y]);
+            *now += 1.0 / 60.0;
+            stage.step_and_render(
+                desk,
+                SnowmanStyle::TopHat,
+                ObjectLayer::Moving,
+                &windows,
+                *now,
+            );
+            // Fast swipe (> 900 pt/s) triggers sweep rather than snowball gather.
+            let steps = 5;
+            for i in 1..=steps {
+                let t = f64::from(i) / f64::from(steps);
+                let x = x0 + (x1 - x0) * t;
+                *now += 1.0 / 60.0;
+                stage.snow.set_pointer(*now, [x, y]);
+                stage.step_and_render(
+                    desk,
+                    SnowmanStyle::TopHat,
+                    ObjectLayer::Moving,
+                    &windows,
+                    *now,
+                );
+            }
+        };
+
+    for _ in 0..4 {
+        sweep_surface(&mut stage, &mut empty_desk, 10.0, 210.0, 278.0, &mut now);
+        sweep_surface(&mut stage, &mut empty_desk, 205.0, 405.0, 278.0, &mut now);
+        sweep_surface(&mut stage, &mut empty_desk, 400.0, 600.0, 390.0, &mut now);
+        sweep_surface(&mut stage, &mut empty_desk, 0.0, 720.0, 448.0, &mut now);
+        stage.snow.hide_pointer();
+        for _ in 0..45 {
+            tick(&mut stage, &mut empty_desk, &mut now);
+        }
+    }
+
+    // Drain any remaining debris lifetime and let the final async readback settle.
+    for _ in 0..250 {
+        tick(&mut stage, &mut empty_desk, &mut now);
+    }
+    assert_eq!(stage.snow.params().heap, [[0.0; 4]; SLOTS / 4]);
+    // Once all bounds are back to 0, no further peak readbacks are issued on idle frames.
+    tick(&mut stage, &mut empty_desk, &mut now);
+    assert!(stage.scene.try_peaks().is_none());
+    assert_eq!(stage.snow.params().debris, 0);
+
+    // Pointer motion high in empty air above floor, Dock and windows triggers neither sweep nor
+    // gather, at both gather speed (500 pt/s) and fast sweep speed (1400 pt/s).
+    for (x0, x1, y, dt) in [
+        (610.0, 660.0, 410.0, 0.1),  // 40 pt above floor (gather speed)
+        (595.0, 710.0, 410.0, 0.08), // 40 pt above floor (sweep speed)
+        (430.0, 480.0, 365.0, 0.1),  // 27 pt above Dock (gather speed)
+        (420.0, 560.0, 365.0, 0.1),  // 27 pt above Dock (sweep speed)
+        (40.0, 180.0, 252.0, 0.1),   // 28 pt above window 1
+        (230.0, 370.0, 252.0, 0.1),  // 28 pt above window 2
+    ] {
+        stage.snow.hide_pointer();
+        tick(&mut stage, &mut empty_desk, &mut now);
+        stage.snow.set_pointer(now, [x0, y]);
+        tick(&mut stage, &mut empty_desk, &mut now);
+        now += dt;
+        stage.snow.set_pointer(now, [x1, y]);
+        stage.step_and_render(
+            &mut empty_desk,
+            SnowmanStyle::TopHat,
+            ObjectLayer::Moving,
+            &windows,
+            now,
+        );
+        let p = stage.snow.params();
+        assert_eq!(p.sweep_mask, 0, "empty-air sweep at y={y}");
+        assert_eq!(p.gather_slot, SLOTS as u32, "empty-air gather at y={y}");
+        assert_eq!(p.debris, 0, "empty-air debris at y={y}");
     }
 }
 

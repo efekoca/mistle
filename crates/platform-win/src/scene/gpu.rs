@@ -44,10 +44,11 @@ use windows::core::PCSTR;
 use super::plan::{
     CoreBindPlan, DRAW_BASE_BYTES, DrawBase, HEIGHT_BUFFER_BYTES, LazyPass, MAX_CBV_SLOTS,
     MAX_SAMPLER_SLOTS, MAX_SRV_SLOTS, MAX_UAV_SLOTS, PARAMS_BUFFER_BYTES, PARTICLE_BUFFER_BYTES,
-    PollRead, ResourceId, SCOOP_RING, SCOOPED_BUFFER_BYTES, ScoopRing, StageBindings,
-    TRACK_BUFFER_BYTES, active_particles, assert_params_layout, ball_ranges, bgra_atlas_bytes,
-    bgra_row_pitch, dispatch_groups, init_threads, inject_base_instance_hlsl, max_mip_levels,
-    mip_levels, pile_copy_range, raw_buffer_elements, relax_threads, subresource_index,
+    PEAK_BUFFER_BYTES, PEAK_RING, PeakPoll, PeakRing, PollRead, ResourceId, SCOOP_RING,
+    SCOOPED_BUFFER_BYTES, ScoopRing, StageBindings, TRACK_BUFFER_BYTES, active_particles,
+    assert_params_layout, ball_ranges, bgra_atlas_bytes, bgra_row_pitch, dispatch_groups,
+    init_threads, inject_base_instance_hlsl, max_mip_levels, mip_levels, peak_copy_range,
+    pile_copy_range, raw_buffer_elements, relax_threads, subresource_index,
 };
 use super::{
     FLAKE_ATLAS_DEFLATE, aurora, cat, granular, plow, shatter, snowman, star_path, timer, tree,
@@ -544,6 +545,9 @@ pub struct Scene {
     tree_gpu: LazyPass<tree::Pass>,
     scoop_staging: [ID3D11Buffer; SCOOP_RING],
     scoop_ring: ScoopRing,
+    peak_staging: [ID3D11Buffer; PEAK_RING],
+    peak_ring: PeakRing,
+    heap_generation: u64,
     timer: LazyPass<timer::GpuTimer>,
     current: usize,
 }
@@ -585,6 +589,12 @@ impl Scene {
             create_staging_buffer(device, SCOOPED_BUFFER_BYTES, "scoop staging")?,
             create_staging_buffer(device, SCOOPED_BUFFER_BYTES, "scoop staging")?,
             create_staging_buffer(device, SCOOPED_BUFFER_BYTES, "scoop staging")?,
+        ];
+        let peak_staging = [
+            create_staging_buffer(device, PEAK_BUFFER_BYTES, "peak staging")?,
+            create_staging_buffer(device, PEAK_BUFFER_BYTES, "peak staging")?,
+            create_staging_buffer(device, PEAK_BUFFER_BYTES, "peak staging")?,
+            create_staging_buffer(device, PEAK_BUFFER_BYTES, "peak staging")?,
         ];
 
         let shared = Shared {
@@ -639,6 +649,9 @@ impl Scene {
             tree_gpu: LazyPass::default(),
             scoop_staging,
             scoop_ring: ScoopRing::new(),
+            peak_staging,
+            peak_ring: PeakRing::new(),
+            heap_generation: 0,
             timer: LazyPass::default(),
             current: 0,
         })
@@ -872,6 +885,49 @@ impl Scene {
     #[cfg(test)]
     pub(super) fn current_slot(&self) -> usize {
         self.current
+    }
+
+    pub fn set_heap_generation(&mut self, generation: u64) {
+        self.heap_generation = generation;
+    }
+
+    /// Non-blocking readback of per-slot peak snow heights, paired with the heap generation of the
+    /// submission that produced them.
+    pub fn try_peaks(&mut self) -> Option<([u32; SLOTS], u64)> {
+        let context = &self.shared.context;
+        let staging = &self.peak_staging;
+        self.peak_ring.poll(|slot| {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            // SAFETY: `staging[slot]` is a `PEAK_BUFFER_BYTES` CPU-readable staging buffer.
+            let res = unsafe {
+                context.Map(
+                    &staging[slot],
+                    0,
+                    D3D11_MAP_READ,
+                    D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
+                    Some(&mut mapped),
+                )
+            };
+            match res {
+                Ok(()) => {
+                    let result = if mapped.pData.is_null() {
+                        eprintln!("platform-win: peak staging map returned null");
+                        PeakPoll::Error
+                    } else {
+                        // SAFETY: Successful map provides `PEAK_BUFFER_BYTES` (`[u32; SLOTS]`).
+                        let peaks = unsafe { mapped.pData.cast::<[u32; SLOTS]>().read_unaligned() };
+                        PeakPoll::Ready(peaks)
+                    };
+                    unsafe { context.Unmap(&staging[slot], 0) };
+                    result
+                }
+                Err(err) if err.code() == DXGI_ERROR_WAS_STILL_DRAWING => PeakPoll::Busy,
+                Err(err) => {
+                    eprintln!("platform-win: peak staging map failed: {err}");
+                    PeakPoll::Error
+                }
+            }
+        })
     }
 
     /// Non-blocking readback of snow scooped since the previous completed poll.
@@ -1129,6 +1185,34 @@ impl Scene {
                 self.shared
                     .context
                     .CopyResource(&self.scoop_staging[slot], &self.shared.scooped.buffer);
+            }
+        }
+
+        if PeakRing::should_copy(params)
+            && let Some(slot) = self.peak_ring.acquire_copy_slot(self.heap_generation)
+        {
+            let (left, right) = peak_copy_range();
+            let src_box = D3D11_BOX {
+                left,
+                top: 0,
+                front: 0,
+                right,
+                bottom: 1,
+                back: 1,
+            };
+            // SAFETY: `heights[1 - next]` holds `BED_SIZE` u32s and `peak_staging[slot]` holds
+            // `PEAK_BUFFER_BYTES`.
+            unsafe {
+                self.shared.context.CopySubresourceRegion(
+                    &self.peak_staging[slot],
+                    0,
+                    0,
+                    0,
+                    0,
+                    &self.shared.heights[1 - next].buffer,
+                    0,
+                    Some(&src_box),
+                );
             }
         }
 
@@ -2192,6 +2276,69 @@ mod tests {
             "expected positive scooped area, got {units} units"
         );
         assert_eq!(scene.try_scooped(), Some(0));
+    }
+
+    #[test]
+    fn warp_peak_readback_tracks_active_heap_and_stays_idle_at_zero() {
+        const WIDTH: u32 = 256;
+        const HEIGHT: u32 = 128;
+
+        let (device, context, _debug) = create_warp_device();
+        let (_target, rtv, _staging) = create_offscreen_target(&device, WIDTH, HEIGHT);
+        let mut scene = Scene::new(&device, &context).expect("create D3D11 scene");
+
+        let mut snow = Snow::new(WIDTH as f32, HEIGHT as f32, DENSITIES[0].1, 30.0);
+        snow.set_power_scale(0.0);
+        let idle = *snow.step(&[], &[]);
+        assert!(scene.render(&rtv, WIDTH, HEIGHT, &idle, &[]));
+        unsafe { context.Flush() };
+        assert_eq!(scene.try_peaks(), None);
+
+        // Two-row buffer so the packed 2x copy reads valid zeros for the slope row.
+        let mut packed_data = vec![0u32; 2 * SLOTS * effects_render::COLS];
+        packed_data[..effects_render::COLS].fill(30 * 256);
+        let seed_desc = D3D11_BUFFER_DESC {
+            ByteWidth: (packed_data.len() * size_of::<u32>()) as u32,
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+            StructureByteStride: 0,
+        };
+        let init = D3D11_SUBRESOURCE_DATA {
+            pSysMem: packed_data.as_ptr().cast::<c_void>(),
+            SysMemPitch: 0,
+            SysMemSlicePitch: 0,
+        };
+        let mut seed_buf = None;
+        unsafe { device.CreateBuffer(&seed_desc, Some(&init), Some(&mut seed_buf)) }
+            .expect("create packed seed buffer");
+        let seed_buf = seed_buf.unwrap();
+
+        let mut active = idle;
+        active.heap[0][0] = 20.0;
+        scene.set_heap_generation(7);
+        let copies = [PileCopy {
+            source: &seed_buf,
+            src_slot: 0,
+            dst_slot: 0,
+        }];
+        assert!(scene.render(&rtv, WIDTH, HEIGHT, &active, &copies));
+        unsafe { context.Flush() };
+
+        let mut got = None;
+        for _ in 0..500 {
+            if let Some(read) = scene.try_peaks() {
+                got = Some(read);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (peaks, generation) = got.expect("WARP peak readback did not complete");
+        assert_eq!(generation, 7);
+        assert_eq!(peaks[0], 30 * 256);
+        assert!(peaks[1..].iter().all(|&p| p == 0));
+        assert_eq!(scene.try_peaks(), None);
     }
 
     #[test]

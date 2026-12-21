@@ -7,7 +7,8 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use dispatch2::DispatchData;
 use effects_render::{
-    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, Params, SLOTS, WORKGROUP, atlas,
+    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
+    WORKGROUP, atlas, has_heap,
 };
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -86,6 +87,10 @@ pub(crate) struct Scene {
     scooped: Buffer,
     scooped_read: Cell<u32>,
     scoop_writer: Cell<Option<Commands>>,
+    /// Per-slot peak column heights copied back while any `params.heap` entry is active.
+    peaks: Buffer,
+    peak_writer: Cell<Option<(Commands, u64)>>,
+    heap_generation: Cell<u64>,
     /// Heights before and after the relaxation pass, swapped every frame.
     heights: [Buffer; 2],
     /// A compressed-snow impression and its cover, once per floor and Dock column.
@@ -94,7 +99,7 @@ pub(crate) struct Scene {
     #[cfg(test)]
     pub submissions: Cell<usize>,
     /// A pause can cancel a frame after the CPU has already advanced its window slots.
-    pending: Cell<Option<Box<Params>>>,
+    pending: Cell<Option<(Box<Params>, u64)>>,
     last: RefCell<Option<Commands>>,
 }
 
@@ -155,6 +160,11 @@ impl Scene {
                 .expect("buffer"),
             scooped_read: Cell::new(0),
             scoop_writer: Cell::default(),
+            peaks: device
+                .newBufferWithLength_options(PEAK_BYTES, MTLResourceOptions::StorageModeShared)
+                .expect("buffer"),
+            peak_writer: Cell::default(),
+            heap_generation: Cell::new(0),
             heights: [bed(), bed()],
             tracks: buffer(2 * COLS * size_of::<u32>()),
             current: Cell::new(0),
@@ -187,6 +197,51 @@ impl Scene {
         // has completed, so no GPU writer can overlap this four-byte read.
         let total = unsafe { self.scooped.contents().cast::<u32>().read() };
         Some(total.wrapping_sub(self.scooped_read.replace(total)))
+    }
+
+    pub fn set_heap_generation(&self, generation: u64) {
+        self.heap_generation.set(generation);
+    }
+
+    /// Non-blocking readback of per-slot peak heights, paired with the heap generation of the
+    /// submission that produced them.
+    pub fn try_peaks(&self) -> Option<([u32; SLOTS], u64)> {
+        let (writer, generation) = self.peak_writer.take()?;
+        match writer.status() {
+            MTLCommandBufferStatus::Completed => {}
+            MTLCommandBufferStatus::Error => return None,
+            _ => {
+                self.peak_writer.set(Some((writer, generation)));
+                return None;
+            }
+        }
+        // Only the render thread submits work, and the sole GPU writer to `self.peaks` finished.
+        let peaks = unsafe { self.peaks.contents().cast::<[u32; SLOTS]>().read() };
+        Some((peaks, generation))
+    }
+
+    fn copy_peaks(&self, commands: &Commands, bed: &Buffer, params: &Params, generation: u64) {
+        if !has_heap(params) {
+            return;
+        }
+        if let Some(writer) = self.peak_writer.take() {
+            self.peak_writer.set(Some(writer));
+            return;
+        }
+        let Some(blit) = commands.blitCommandEncoder() else {
+            return;
+        };
+        unsafe {
+            blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                bed,
+                PEAKS_OFFSET * size_of::<u32>(),
+                &self.peaks,
+                0,
+                PEAK_BYTES,
+            );
+        }
+        blit.endEncoding();
+        self.peak_writer.set(Some((commands.clone(), generation)));
     }
 
     fn commit(&self, commands: &Commands, current: usize, params: &Params) {
@@ -258,7 +313,7 @@ impl Scene {
         active: impl FnOnce() -> bool,
         retry: impl FnOnce() -> Vec<(Buffer, usize, usize)>,
     ) -> bool {
-        if let Some(params) = self.pending.take() {
+        if let Some((params, generation)) = self.pending.take() {
             let current = 1 - self.current.get();
             let copies = retry();
             // Keep the interrupted window and object work, but respect the settings at wake.
@@ -283,11 +338,12 @@ impl Scene {
                 pending_deposits.as_deref(),
             ) && active()
             {
+                self.copy_peaks(&commands, &self.heights[1 - current], &step, generation);
                 self.commit(&commands, current, &step);
             } else {
                 self.init.set(init);
                 self.pending_shatter_deposits.set(pending_deposits);
-                self.pending.set(Some(params));
+                self.pending.set(Some((params, generation)));
                 return false;
             }
         }
@@ -442,6 +498,12 @@ impl Scene {
         if drew_cat {
             self.copy_cat_bed(&commands, &self.heights[1 - current], params);
         }
+        self.copy_peaks(
+            &commands,
+            &self.heights[1 - current],
+            params,
+            self.heap_generation.get(),
+        );
         self.commit(&commands, current, params);
         if drew_cat {
             self.cat.borrow_mut().as_mut().unwrap().submitted(&commands);
@@ -475,7 +537,7 @@ impl Scene {
         for (_, _, slot) in copies {
             step.clear_mask |= 1 << slot;
         }
-        self.pending.set(Some(step));
+        self.pending.set(Some((step, self.heap_generation.get())));
         false
     }
 
@@ -832,6 +894,49 @@ mod tests {
         commands.waitUntilCompleted();
         assert_eq!(scene.scooped(), 6);
         assert_eq!(scene.scooped(), 0);
+    }
+
+    #[test]
+    fn peak_readback_skips_when_heap_is_zero_and_reads_after_completion() {
+        let device = MTLCreateSystemDefaultDevice().unwrap();
+        let queue = device.newCommandQueue().unwrap();
+        let target = Target::new(&device, CGSize::new(256., 128.), 1.);
+        let scene = Scene::new(&device);
+        let mut snow = Snow::new(256., 128., DENSITIES[0].1, 30.);
+        snow.set_power_scale(0.);
+
+        // Idle frame with heap == 0 must not queue a peak readback.
+        let idle = *snow.step(&[], &[]);
+        assert!(target.present(|tex| scene.render(&queue, tex, &idle, &[])));
+        let fence = queue.commandBuffer().unwrap();
+        fence.commit();
+        fence.waitUntilCompleted();
+        assert!(scene.try_peaks().is_none());
+
+        // Active heap queues one readback tagged with the submitted heap generation.
+        let mut active = idle;
+        active.heap[0][0] = 20.0;
+        let mut slope_bed = vec![0u32; 2 * SLOTS * COLS];
+        slope_bed[..COLS].fill(30 * 256);
+        let packed_seed = unsafe {
+            device
+                .newBufferWithBytes_length_options(
+                    NonNull::from(slope_bed.as_slice()).cast(),
+                    size_of_val(slope_bed.as_slice()),
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap()
+        };
+        scene.set_heap_generation(7);
+        assert!(target.present(|tex| scene.render(&queue, tex, &active, &[(packed_seed, 0, 0)])));
+        let fence = queue.commandBuffer().unwrap();
+        fence.commit();
+        fence.waitUntilCompleted();
+        let (peaks, generation) = scene.try_peaks().expect("completed peak readback");
+        assert_eq!(generation, 7);
+        assert_eq!(peaks[0], 30 * 256);
+        assert!(peaks[1..].iter().all(|&p| p == 0));
+        assert!(scene.try_peaks().is_none());
     }
 
     #[test]

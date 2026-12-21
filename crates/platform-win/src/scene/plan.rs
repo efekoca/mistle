@@ -6,7 +6,8 @@ use std::ops::Range;
 
 use effects_core::objects::BALLS;
 use effects_render::{
-    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, Params, SLOTS, WORKGROUP,
+    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
+    WORKGROUP, has_heap,
 };
 
 use crate::shaders::{self, EntryPoint, PARAMS_WGSL_BYTES, RegisterClass, Stage};
@@ -15,6 +16,7 @@ pub const PARTICLE_BUFFER_BYTES: usize = (MAX_PARTICLES + DEBRIS) * PARTICLE_BYT
 pub const HEIGHT_BUFFER_BYTES: usize = BED_SIZE * size_of::<u32>();
 pub const TRACK_BUFFER_BYTES: usize = 2 * COLS * size_of::<u32>();
 pub const SCOOPED_BUFFER_BYTES: usize = size_of::<u32>();
+pub const PEAK_BUFFER_BYTES: usize = PEAK_BYTES;
 pub const PILE_SLOT_BYTES: usize = COLS * size_of::<u32>();
 pub const PARAMS_BUFFER_BYTES: usize = size_of::<Params>();
 pub const DRAW_BASE_BYTES: usize = size_of::<DrawBase>();
@@ -41,6 +43,8 @@ impl DrawBase {
 
 /// Number of 4-byte staging buffers kept in flight for non-blocking `scooped` readback.
 pub const SCOOP_RING: usize = 4;
+/// Number of 64-byte staging buffers kept in flight for non-blocking peak-height readback.
+pub const PEAK_RING: usize = 4;
 
 /// Stack-array capacities for hot-path D3D11 binding (zero per-frame heap allocation).
 pub const MAX_CBV_SLOTS: usize = 4;
@@ -109,6 +113,12 @@ pub const fn pile_copy_range(src_slot: usize, dst_slot: usize) -> Option<(u32, u
     let src_right = src_left + PILE_SLOT_BYTES as u32;
     let dst_offset = (dst_slot * PILE_SLOT_BYTES) as u32;
     Some((src_left, src_right, dst_offset))
+}
+
+/// Byte box `(src_left, src_right)` for copying per-slot peak heights from a height buffer.
+pub const fn peak_copy_range() -> (u32, u32) {
+    let left = (PEAKS_OFFSET * size_of::<u32>()) as u32;
+    (left, left + PEAK_BUFFER_BYTES as u32)
 }
 
 /// Full mip-chain length for a square power-of-two texture (`side >= 1`).
@@ -715,6 +725,91 @@ impl ScoopRing {
     }
 }
 
+/// Outcome of a non-blocking `Map(..., D3D11_MAP_FLAG_DO_NOT_WAIT)` on a peak staging slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeakPoll {
+    Ready([u32; SLOTS]),
+    Busy,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingPeak {
+    seq: u64,
+    generation: u64,
+}
+
+/// Non-blocking ring state machine for copying and reading back per-slot peak snow heights.
+#[derive(Clone, Debug)]
+pub struct PeakRing {
+    slots: [Option<PendingPeak>; PEAK_RING],
+    next_seq: u64,
+}
+
+impl Default for PeakRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PeakRing {
+    pub const fn new() -> Self {
+        Self {
+            slots: [None; PEAK_RING],
+            next_seq: 1,
+        }
+    }
+
+    pub fn should_copy(params: &Params) -> bool {
+        has_heap(params)
+    }
+
+    pub fn has_pending(&self) -> bool {
+        self.slots.iter().any(Option::is_some)
+    }
+
+    /// Claims a free staging slot for a GPU peak copy, or returns `None` if all slots are busy.
+    pub fn acquire_copy_slot(&mut self, generation: u64) -> Option<usize> {
+        let slot = self.slots.iter().position(Option::is_none)?;
+        self.slots[slot] = Some(PendingPeak {
+            seq: self.next_seq,
+            generation,
+        });
+        self.next_seq += 1;
+        Some(slot)
+    }
+
+    fn oldest_pending(&self) -> Option<(usize, PendingPeak)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.map(|pending| (i, pending)))
+            .min_by_key(|&(_, pending)| pending.seq)
+    }
+
+    /// Polls pending staging slots oldest-first without blocking and returns the newest completed
+    /// peak snapshot, if any.
+    pub fn poll(
+        &mut self,
+        mut try_read: impl FnMut(usize) -> PeakPoll,
+    ) -> Option<([u32; SLOTS], u64)> {
+        let mut latest = None;
+        while let Some((slot, pending)) = self.oldest_pending() {
+            match try_read(slot) {
+                PeakPoll::Ready(peaks) => {
+                    self.slots[slot] = None;
+                    latest = Some((peaks, pending.generation));
+                }
+                PeakPoll::Busy => break,
+                PeakPoll::Error => {
+                    self.slots[slot] = None;
+                }
+            }
+        }
+        latest
+    }
+}
+
 #[cfg(test)]
 pub(crate) struct HazardTracker<P: Copy + Eq + Ord> {
     cs_uavs: [Option<P>; MAX_UAV_SLOTS],
@@ -958,13 +1053,14 @@ mod tests {
     fn buffer_and_dispatch_arithmetic_matches_effects_render() {
         assert_params_layout();
         assert_eq!(PARTICLE_BUFFER_BYTES, 24_096 * 32);
-        assert_eq!(HEIGHT_BUFFER_BYTES, 32 * 1024 * 4);
+        assert_eq!(HEIGHT_BUFFER_BYTES, (32 * 1024 + SLOTS) * 4);
         assert_eq!(TRACK_BUFFER_BYTES, 2 * 1024 * 4);
         assert_eq!(SCOOPED_BUFFER_BYTES, 4);
+        assert_eq!(PEAK_BUFFER_BYTES, SLOTS * 4);
         assert_eq!(PILE_SLOT_BYTES, 4096);
 
         assert_eq!(raw_buffer_elements(PARTICLE_BUFFER_BYTES), 192_768);
-        assert_eq!(raw_buffer_elements(HEIGHT_BUFFER_BYTES), 32_768);
+        assert_eq!(raw_buffer_elements(HEIGHT_BUFFER_BYTES), 32_784);
         assert_eq!(raw_buffer_elements(TRACK_BUFFER_BYTES), 2048);
         assert_eq!(raw_buffer_elements(SCOOPED_BUFFER_BYTES), 1);
 
@@ -973,9 +1069,11 @@ mod tests {
         assert_eq!(dispatch_groups(WORKGROUP), 1);
         assert_eq!(dispatch_groups(WORKGROUP + 1), 2);
         assert_eq!(init_threads(), BED_SIZE);
-        assert_eq!(dispatch_groups(init_threads()), 512);
+        assert_eq!(dispatch_groups(init_threads()), 513);
         assert_eq!(relax_threads(), SLOTS * COLS);
         assert_eq!(dispatch_groups(relax_threads()), 256);
+
+        assert_eq!(peak_copy_range(), (131_072, 131_136));
 
         assert_eq!(pile_copy_range(0, 0), Some((0, 4096, 0)));
         assert_eq!(
@@ -1754,5 +1852,63 @@ mod tests {
         );
         assert!(ring.acquire_copy_slot().is_some());
         assert!(!ring.should_copy(&idle));
+    }
+
+    #[test]
+    fn peak_ring_copies_only_while_heap_is_active_and_polls_without_blocking() {
+        let mut snow = Snow::new(256.0, 128.0, DENSITIES[0].1, 30.0);
+        let idle = *snow.step(&[], &[]);
+        assert!(!PeakRing::should_copy(&idle));
+
+        let mut active = idle;
+        active.heap[3][3] = 12.0;
+        assert!(PeakRing::should_copy(&active));
+
+        let mut ring = PeakRing::new();
+        assert!(!ring.has_pending());
+        assert_eq!(ring.poll(|_| unreachable!("idle should not map")), None);
+
+        let a = ring.acquire_copy_slot(4).unwrap();
+        let b = ring.acquire_copy_slot(5).unwrap();
+        assert_ne!(a, b);
+        assert!(ring.has_pending());
+        assert_eq!(ring.poll(|_| PeakPoll::Busy), None);
+
+        // Draining multiple ready slots in FIFO order returns the newest generation.
+        let mut p1 = [0u32; SLOTS];
+        p1[0] = 9000;
+        let mut p2 = [0u32; SLOTS];
+        p2[0] = 0;
+        let mut visited = Vec::new();
+        let latest = ring.poll(|slot| {
+            visited.push(slot);
+            if slot == a {
+                PeakPoll::Ready(p1)
+            } else {
+                PeakPoll::Ready(p2)
+            }
+        });
+        assert_eq!(visited, vec![a, b]);
+        assert_eq!(latest, Some((p2, 5)));
+        assert!(!ring.has_pending());
+
+        // Saturation skips cleanly without blocking, and errors free the slot.
+        for g in 0..PEAK_RING as u64 {
+            assert!(ring.acquire_copy_slot(g).is_some());
+        }
+        assert!(ring.acquire_copy_slot(99).is_none());
+        let mut freed = false;
+        assert_eq!(
+            ring.poll(|_| {
+                if !freed {
+                    freed = true;
+                    PeakPoll::Error
+                } else {
+                    PeakPoll::Busy
+                }
+            }),
+            None
+        );
+        assert!(ring.acquire_copy_slot(100).is_some());
     }
 }

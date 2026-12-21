@@ -246,6 +246,9 @@ impl Ticker {
             if !active() || !s.scene.resume(&s.queue, snow.params(), active, retry) {
                 return false;
             }
+            if let Some((peaks, generation)) = s.scene.try_peaks() {
+                snow.apply_peaks(&peaks, generation);
+            }
             // Only with more than one screen may a pile change screen.
             let shared = LINKS.with(|l| l.borrow().len() > 1);
             let incoming = if shared {
@@ -344,6 +347,7 @@ impl Ticker {
             snow.track(trail.make_contiguous());
             snow.step(windows, held);
             s.scene.set_shatter(snow.shatter_frame());
+            s.scene.set_heap_generation(snow.heap_generation());
             s.scene.sync_cat_window(&snow);
             let copies = Ledger::copies(&incoming, &snow);
             if !s
