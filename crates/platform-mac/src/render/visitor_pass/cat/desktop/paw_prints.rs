@@ -95,17 +95,16 @@ fn stamp_floor(stage: &mut Stage) {
     stage.snow.set_paw_prints([PawPrint {
         x: 180.,
         slot: PawSlot::Floor,
-        facing: Facing::Right,
         near: true,
     }]);
     render_once(stage, &[], &[]);
 }
 
 #[test]
-fn paw_prints_develop_only_inside_sufficient_snow_without_changing_the_silhouette() {
+fn paw_hollows_soften_only_the_visible_crest_in_deep_snow() {
     for scale in [1usize, 2] {
         let mut stage = Stage::new([384, 160], scale, 30, None);
-        for depth in [0., 0.5, 1.25, 4., 6., 10.] {
+        for depth in [0., 0.5, 1.25, 2.5, 4., 6., 10.] {
             let pile = flat_pile(&stage, 0, 384, depth);
             render_once(&mut stage, &[], &[pile]);
             let plain_h = stage.scene.test_heights(&stage.queue)[0];
@@ -114,7 +113,7 @@ fn paw_prints_develop_only_inside_sufficient_snow_without_changing_the_silhouett
             let mut diff = 0;
             for _ in 0..4 {
                 let current = pixel_diff(&plain, &stage.target.front_pixels().1);
-                if depth < 1.5 {
+                if depth <= 2.5 {
                     assert_eq!(current, 0);
                 } else {
                     assert!(current >= diff);
@@ -124,42 +123,33 @@ fn paw_prints_develop_only_inside_sufficient_snow_without_changing_the_silhouett
             }
             assert_eq!(stage.scene.test_heights(&stage.queue)[0], plain_h);
             let marked = stage.target.front_pixels().1;
-            if depth < 1.5 {
+            if depth <= 2.5 {
                 assert_eq!(pixel_diff(&plain, &marked), 0);
                 continue;
             }
-            assert!(diff > 0 && diff < pixel_diff(&plain, &marked));
+            let full = pixel_diff(&plain, &marked);
+            assert!(
+                diff > 0 && diff <= full,
+                "{scale}x {depth} pt: {diff} of {full}"
+            );
             assert_eq!(effects_render::premultiplied_check(&marked).1, 0);
-            let mut contrast = 0;
+            let mut loss = 0;
+            let crest = (160 - depth as usize) * scale;
             for (i, (a, b)) in plain
                 .chunks_exact(4)
                 .zip(marked.chunks_exact(4))
                 .enumerate()
             {
                 if a != b {
-                    assert_eq!(a[3], b[3]);
                     assert!((177 * scale..183 * scale).contains(&(i % width)));
-                    assert!(b[2] > 120);
-                    contrast = contrast.max(a[2].saturating_sub(b[2]));
+                    assert!((crest - 2 * scale..crest + 4 * scale).contains(&(i / width)));
+                    assert!(a[3] >= b[3], "unexpected raised rim");
+                    loss += u32::from(a[3] - b[3]);
                 }
             }
-            assert!(
-                (40..=105).contains(&contrast),
-                "{scale}x {depth} pt: {contrast}"
-            );
-            if scale == 2 && depth == 6. {
-                // Sample the palm and four separated toes, then the gaps between them.
-                let drop = |x: usize, y: usize| {
-                    let i = ((308 + y) * width + 354 + x) * 4 + 2;
-                    plain[i].saturating_sub(marked[i])
-                };
-                for (x, y) in [(3, 6), (7, 3), (9, 5), (9, 8), (6, 10)] {
-                    assert!(drop(x, y) > 30);
-                }
-                for (x, y) in [(6, 5), (8, 4), (9, 7), (7, 9)] {
-                    assert!(drop(x, y) < 15);
-                }
-            }
+            // The missing area is a shallow hollow, without any raised banks.
+            let area = loss as f32 / (255 * scale * scale) as f32;
+            assert!((0.1..3.0).contains(&area), "{scale}x {depth} pt: {area}");
             // Melted prints must not return when the pile builds back up.
             let clear = flat_pile(&stage, 0, 384, 0.);
             render_once(&mut stage, &[], &[clear]);
@@ -252,16 +242,21 @@ fn check_trail(stage: &mut Stage, windows: &[Window], slot: usize, width: usize,
     let pile = flat_pile(&reference, slot, width, depth);
     render_once(&mut reference, windows, &[pile]);
     let plain = reference.target.front_pixels().1;
-    assert!(
-        pixel_diff(&plain, &marked) > 5000,
-        "missing trail on {slot}"
-    );
-    assert!(
-        plain
-            .chunks_exact(4)
-            .zip(marked.chunks_exact(4))
-            .all(|(a, b)| a[3] == b[3])
-    );
+    let mut cuts = vec![0u32; w as usize * 2];
+    for (i, (a, b)) in plain
+        .chunks_exact(4)
+        .zip(marked.chunks_exact(4))
+        .enumerate()
+    {
+        let column = i % cuts.len();
+        cuts[column] += u32::from(a[3].saturating_sub(b[3]));
+    }
+    let peaks: Vec<_> = cuts
+        .split(|loss| *loss < 6)
+        .filter_map(|span| span.iter().max())
+        .collect();
+    assert!(peaks.len() >= 8, "missing trail on {slot}: {peaks:?}");
+    assert_ne!(peaks.iter().max(), peaks.iter().min(), "identical hollows");
 }
 
 #[test]
@@ -298,7 +293,7 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
             }
         }
         assert!(
-            walked && stamped_frames >= 15,
+            walked && stamped_frames == 9,
             "slot={slot} stamped={stamped_frames}"
         );
         let after = stage.scene.test_heights(&stage.queue)[slot];
@@ -356,7 +351,7 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
             break;
         }
     }
-    assert!(walked && win_stamps >= 10, "window stamps={win_stamps}");
+    assert!(walked && win_stamps >= 8, "window stamps={win_stamps}");
     let after_win = stage.scene.test_heights(&stage.queue)[1];
     assert_eq!(before_win, after_win);
     check_trail(&mut stage, &windows, 1, 360, 4.5);
@@ -433,7 +428,7 @@ fn walking_prints_in_metal_match_across_15_30_and_60_hz() {
         check_trail(&mut stage, &[], 0, 480, 4.5);
         totals.push(stamps);
     }
-    assert_eq!(totals, [23, 23, 23], "footfall counts across 15/30/60 Hz");
+    assert_eq!(totals, [9, 9, 9], "footfall counts across 15/30/60 Hz");
 }
 
 #[test]
@@ -539,7 +534,8 @@ fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
     const HEIGHT: usize = 180;
     const DEPTH: usize = 6;
     const SCALE: usize = 2;
-    let snow_start = WIDTH * SCALE * (HEIGHT - DEPTH) * SCALE;
+    let crest = (HEIGHT - DEPTH) * SCALE;
+    let band = crest - 2 * SCALE..crest + 4 * SCALE;
     let setup = || {
         let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, 30, None);
         let mut desk = Desk::new(480., 180., &[]);
@@ -601,12 +597,15 @@ fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
         assert!(
             ca.chunks_exact(4)
                 .zip(cb.chunks_exact(4))
+                .zip(pa.chunks_exact(4))
                 .enumerate()
-                .all(|(j, (x, y))| x == y || (j >= snow_start && x[3] == y[3])),
-            "difference outside snow at frame {i}"
+                .all(|(j, ((x, y), cat))| x == y
+                    || (band.contains(&(j / (WIDTH * SCALE))) && cat[3] < 128)),
+            "changed a visible paw or a pixel outside the crest at frame {i}"
         );
         marked += usize::from(ca != cb);
     }
     assert_eq!(count, 120);
-    assert!(marked > 100);
+    // The first heel clears the snow on frame 27. Its trace eases in from zero.
+    assert_eq!(marked, 93);
 }

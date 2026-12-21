@@ -86,8 +86,8 @@ fn press_boot() {
     }
 }
 
-// Keep the bed read by cat_lift and flake landing untouched. A paw is
-// relief in the visible snow, never a cut across the whole snow bank.
+// The cat stands on the undisturbed bed. Record only the part of the
+// compressed snow that becomes visible on the skyline after the hind lift.
 @compute @workgroup_size(1)
 fn press_paw() {
     let blocked = params.hold_mask | params.clear_mask | params.clean_mask;
@@ -110,18 +110,22 @@ fn press_paw() {
         let lo = max(0, i32(floor(center - radius)));
         let hi = min(n, i32(ceil(center + radius)));
         let mid = track_index(slot, min(u32(center), COLS - 1u));
-        if atomicLoad(&relaxed[mid]) < PAW_MIN {
+        if atomicLoad(&relaxed[mid]) <= PAW_MIN {
             continue;
         }
-        // A hind paw registers in the forepaw's print. Don't restart its fade.
+        // Crossing an existing trail should not reopen a finished step.
         if (tracks[mid] & PAW) != 0u {
             continue;
         }
-        let flags = PAW | select(0u, PAW_LEFT, stamp.z < 0.0) | select(0u, PAW_NEAR, stamp.w > 0.0);
+        // The front lip hides more of a far step. Vary the visible depth
+        // and width with the local snow, once per step rather than per pixel.
+        let grain = pcg(mid ^ params.seed);
+        let pressure = ((grain >> 8u) % 3u) + select(0u, 1u, stamp.z > 0.0);
+        let flags = PAW | (pressure << 29u);
         for (var c = lo; c < hi; c++) {
             let j = track_index(slot, u32(c));
             let h = atomicLoad(&relaxed[j]);
-            if h < PAW_MIN || h > PRESSED || tracks[j] != 0u {
+            if h <= PAW_MIN || h > PRESSED || tracks[j] != 0u {
                 continue;
             }
             let offset = u32((f32(c) + 0.5 - center) * 2.0 + 3.0);

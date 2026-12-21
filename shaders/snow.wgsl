@@ -143,7 +143,7 @@ struct Params {
     gather_columns: vec2i,
     gather_edge: u32,
     return_radius: f32,
-    // Up to four cat footfalls this frame: (x, slot + 1, facing sign, near side).
+    // Up to four cat footfalls this frame: (x, slot + 1, near side, 0).
     paw_prints: array<vec4f, 4>,
 }
 
@@ -169,11 +169,9 @@ const BED_SIZE: u32 = (SLOTS + 2u) * COLS;
 @group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
 // Tires and boots store 13 bits of bed, 3 of sole pressure, 13 of peak height.
 // Paws use 10 bits of bed (1/32 pt), 3 of half-column offset, zero sole
-// pressure (fresh_share), 9 of cover, 4 of contact progress and 3 flags.
+// pressure (fresh_share), 9 of cover, 4 of progress, 2 of depth and a flag.
 const PAW: u32 = 1u << 31u;
-const PAW_LEFT: u32 = 1u << 30u;
-const PAW_NEAR: u32 = 1u << 29u;
-const PAW_MIN: u32 = 384u; // 1.5 pt
+const PAW_MIN: u32 = 640u; // 2.5 pt
 const PRESSED: u32 = 8191u;
 @group(0) @binding(10) var<storage, read_write> tracks: array<u32, 16384>;
 @group(0) @binding(11) var<storage, read> tracks_ro: array<u32, 16384>;
@@ -653,7 +651,7 @@ fn press_track(s: u32, c: u32, height: u32) {
                 * (1.45 * COL_W * 30.0 * FIXED) / (params.screen.x * (params.screen.y + 30.0));
             fill += u32(floor(params.time * flux) - floor((params.time - params.dt) * flux));
         }
-        if height < PAW_MIN || fill >= PAW_COVER || surf.had != 0u {
+        if height <= PAW_MIN || fill >= PAW_COVER || surf.had != 0u {
             tracks[j] = 0u;
             return;
         }
@@ -889,10 +887,11 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
             pile = pile * profile.y + vec2f(0.0, select(-slope, slope, u < surf.width - u));
         }
     }
-    var trace = vec3f(0.0);
+    var trace = vec4f(0.0);
     if (params.track_mask & (1u << in.slot)) != 0u && pile.x > 0.0 {
         trace = track_imprint(in.slot, x - surf.x0, pile.x, in.world.y - base + pile.x, px);
     }
+    pile.y += trace.w;
     let h = pile.x - trace.x;
     let present = smoothstep(0.15, 0.5, h);
     let depth = in.world.y - (base - h);

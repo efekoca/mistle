@@ -578,7 +578,38 @@ fn stroll_timing(walk_ms: u64) -> CatTiming {
 }
 
 #[test]
-fn footfalls_emit_one_print_per_plant_across_15_30_60_hz_and_none_in_air_or_resting() {
+fn hind_contact_follows_a_moving_ledge_and_waits_for_both_heels_in_either_direction() {
+    for facing in [Facing::Left, Facing::Right] {
+        let mut steps = Footfalls::default();
+        let mut out = PawPrints::default();
+        let mut u = Uniforms {
+            anchor: [100., 120.],
+            ..Uniforms::default()
+        };
+        let sign = facing.sign() as f32;
+        let mut feet = [[0.; 2]; 4];
+        feet[1][0] = -2.69 * sign;
+        steps.sample(facing, 100., feet, [0.; 4]);
+        steps.sample(facing, 100., feet, [0., 0.35, 0., 0.]);
+        steps.translate(10.);
+        steps.sample(facing, 110., feet, [0.; 4]);
+        steps.translate(5.);
+        u.anchor[0] = 115. + 10. * sign;
+        u.paws[3] = -8. * sign;
+        steps.uncover(&u, PawSlot::Window(42), &mut out);
+        assert!(out.is_empty());
+        u.paws[3] = -2. * sign;
+        steps.uncover(&u, PawSlot::Window(42), &mut out);
+        steps.uncover(&u, PawSlot::Window(42), &mut out);
+        assert_eq!(out.len(), 1);
+        let print = out.into_iter().next().unwrap();
+        assert!((print.x - 115.).abs() < 0.001);
+        assert_eq!(print.slot, PawSlot::Window(42));
+    }
+}
+
+#[test]
+fn hind_lifts_uncover_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resting() {
     let capture = captures().join("ginger.mcat");
     if !capture.exists() {
         return;
@@ -595,7 +626,7 @@ fn footfalls_emit_one_print_per_plant_across_15_30_60_hz_and_none_in_air_or_rest
         let mut cat = Cat::new(17, &snow, stroll_timing(1500));
         cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
         let mut prints = Vec::new();
-        let mut stride = Vec::new();
+        let mut sides = Vec::new();
         let mut walked = false;
         let mut stopped = false;
         for _ in 0..(20 * hz) {
@@ -622,9 +653,7 @@ fn footfalls_emit_one_print_per_plant_across_15_30_60_hz_and_none_in_air_or_rest
             for print in emitted {
                 assert_eq!(print.slot, PawSlot::Floor);
                 assert!(print.x > 100. && print.x < 540., "out of bounds: {print:?}");
-                if state == State::Walk {
-                    stride.push(print);
-                }
+                sides.push(print.near);
                 prints.push(print.x);
             }
             walked |= state == State::Walk;
@@ -634,24 +663,20 @@ fn footfalls_emit_one_print_per_plant_across_15_30_60_hz_and_none_in_air_or_rest
             }
         }
         assert!(walked && stopped, "{hz} Hz did not complete stroll");
-        // start (3 plants) + 2 walk cycles (16 plants) + stop (4 plants) = 23 plants.
-        assert_eq!(
-            prints.len(),
-            23,
-            "{hz} Hz expected 23 footfalls, got {}: {prints:?}",
-            prints.len()
-        );
-        // The near and far forepaws alternate, each followed by its own hind paw.
-        for plants in stride.chunks_exact(4) {
-            assert_ne!(plants[0].near, plants[2].near);
-            assert_ne!(plants[1].near, plants[3].near);
-            assert!((6.0..=10.0).contains(&(plants[0].x - plants[2].x).abs()));
+        // The last of ten hind lifts stays behind the other heel as the cat stops.
+        assert_eq!(prints.len(), 9, "{hz} Hz: {prints:?}");
+        assert!(sides.windows(2).all(|s| s[0] != s[1]));
+        for step in prints.windows(2) {
+            assert!(
+                (7.5..=8.5).contains(&(step[1] - step[0])),
+                "{hz} Hz: {prints:?}"
+            );
         }
         counts.push(prints.len());
         all_positions.push(prints);
     }
-    assert_eq!(counts, [23, 23, 23]);
-    for i in 0..23 {
+    assert_eq!(counts, [9, 9, 9]);
+    for i in 0..9 {
         let lo = all_positions
             .iter()
             .map(|v| v[i])
@@ -661,7 +686,7 @@ fn footfalls_emit_one_print_per_plant_across_15_30_60_hz_and_none_in_air_or_rest
             .map(|v| v[i])
             .fold(f32::NEG_INFINITY, f32::max);
         assert!(
-            hi - lo <= 1.2,
+            hi - lo <= 0.2,
             "footfall {i} drifted across refresh rates: {:?}",
             all_positions.iter().map(|v| v[i]).collect::<Vec<_>>()
         );
@@ -749,19 +774,16 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
 
     snow.set_paw_prints([
         PawPrint {
-            facing: Facing::Right,
             near: true,
             x: 150.,
             slot: PawSlot::Floor,
         },
         PawPrint {
-            facing: Facing::Left,
             near: false,
             x: 220.,
             slot: PawSlot::Dock,
         },
         PawPrint {
-            facing: Facing::Right,
             near: true,
             x: 180.,
             slot: PawSlot::Window(42),
@@ -769,9 +791,9 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
     ]);
     let p = snow.step(&[win], &[]);
     assert!(p.has_paw_prints());
-    assert_eq!(p.paw_prints[0], [150., 1., 1., 1.]);
-    assert_eq!(p.paw_prints[1], [220., (DOCK + 1) as f32, -1., 0.]);
-    assert_eq!(p.paw_prints[2], [180., 2., 1., 1.]);
+    assert_eq!(p.paw_prints[0], [150., 1., 1., 0.]);
+    assert_eq!(p.paw_prints[1], [220., (DOCK + 1) as f32, 0., 0.]);
+    assert_eq!(p.paw_prints[2], [180., 2., 1., 0.]);
     assert_eq!(p.paw_prints[3], [0.; 4]);
     assert_eq!(p.track_mask >> SLOTS, 0, "paws must not steer falling snow");
     assert_ne!(p.track_mask & 1, 0);
@@ -783,7 +805,6 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
 
     // A print queued for a window that closes on the same step is dropped.
     snow.set_paw_prints([PawPrint {
-        facing: Facing::Right,
         near: true,
         x: 180.,
         slot: PawSlot::Window(42),

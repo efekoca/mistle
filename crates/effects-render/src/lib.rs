@@ -301,7 +301,7 @@ pub struct Params {
     /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
     pub gather_edge: u32,
     pub return_radius: f32,
-    /// Up to four cat footfalls this frame: `(x, slot + 1, facing sign, near side)`.
+    /// Up to four cat footfalls this frame: `(x, slot + 1, near side, 0)`.
     pub paw_prints: [[f32; 4]; 4],
 }
 
@@ -932,12 +932,7 @@ impl Snow {
             if blocked & (1 << slot) != 0 || p.surface[slot].width <= 0.0 {
                 continue;
             }
-            p.paw_prints[paw_out] = [
-                print.x,
-                (slot + 1) as f32,
-                print.facing.sign() as f32,
-                f32::from(print.near),
-            ];
+            p.paw_prints[paw_out] = [print.x, (slot + 1) as f32, f32::from(print.near), 0.];
             p.track_mask |= 1 << slot;
             paw_out += 1;
         }

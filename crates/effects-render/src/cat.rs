@@ -126,7 +126,6 @@ pub enum PawSlot {
 pub struct PawPrint {
     pub x: f32,
     pub slot: PawSlot,
-    pub facing: Facing,
     pub near: bool,
 }
 
@@ -172,34 +171,75 @@ impl IntoIterator for PawPrints {
 }
 
 #[derive(Default)]
+enum HindPaw {
+    #[default]
+    Rest,
+    Swing,
+    Planted(f32),
+}
+
+#[derive(Default)]
 struct Footfalls {
-    lifted: [bool; 4],
     facing: Option<Facing>,
-    recent: [(f32, bool); 4],
-    recent_len: usize,
+    hind: [HindPaw; 2],
+    released: [Option<f32>; 2],
 }
 
 impl Footfalls {
-    fn clear_state(&mut self) {
-        self.lifted = [false; 4];
-        self.facing = None;
+    fn sample(&mut self, facing: Facing, anchor: f32, paws: [[f32; 2]; 4], weights: [f32; 4]) {
+        if self.facing != Some(facing) {
+            *self = Self {
+                facing: Some(facing),
+                ..Self::default()
+            };
+        }
+        // A hind paw steps in its forepaw's track. Only the hind lift
+        // uncovers the hollow, after the weight has left that spot.
+        for (side, foot) in [1, 3].into_iter().enumerate() {
+            let paw = &mut self.hind[side];
+            let load = weights[foot];
+            if load <= 0.05 {
+                if let HindPaw::Planted(x) = *paw {
+                    self.released[side] = Some(x);
+                }
+                *paw = HindPaw::Swing;
+            } else if load >= 0.30 && !matches!(paw, HindPaw::Rest) {
+                // The capture interleaves near/far pairs. Remove the lateral
+                // offset (0.329 × 18 pt × cos 63°) while the sole is still.
+                let lateral = if side == 0 { 2.69 } else { -2.69 };
+                *paw = HindPaw::Planted(anchor + paws[foot][0] + lateral * facing.sign() as f32);
+            }
+        }
     }
 
-    fn clear_all(&mut self) {
-        self.clear_state();
-        self.recent_len = 0;
+    fn uncover(&mut self, u: &Uniforms, slot: PawSlot, out: &mut PawPrints) {
+        let Some(facing) = self.facing else { return };
+        let sign = facing.sign() as f32;
+        let trailing = (u.paws[1] * sign).min(u.paws[3] * sign);
+        // A lifted far foot may still be hidden by the nearer heel.
+        // Allow 3 pt for the sole and 3 pt for the hollow.
+        for (side, plant) in self.released.iter_mut().enumerate() {
+            if let Some(x) = *plant
+                && (u.anchor[0] - x) * sign + trailing >= 6.
+            {
+                out.push(PawPrint {
+                    x,
+                    slot,
+                    near: side == 0,
+                });
+                *plant = None;
+            }
+        }
     }
 
-    fn record(&mut self, x: f32, foot: usize, sign: f32) {
-        if self.recent_len < self.recent.len() {
-            // Captures interleave fore/hind on each side. Undo the 63° camera's
-            // lateral projection (0.32 × 18 pt × cos 63°) on the snow plane.
-            // Centre the fore/hind pair on their shared track at cruising speed.
-            let near = foot < 2;
-            let lateral = if near { 2.6 } else { -2.6 };
-            let register = if foot % 2 == 0 { -1.4 } else { 1.4 };
-            self.recent[self.recent_len] = (x + sign * (lateral + register), near);
-            self.recent_len += 1;
+    fn translate(&mut self, dx: f32) {
+        for paw in &mut self.hind {
+            if let HindPaw::Planted(x) = paw {
+                *x += dx;
+            }
+        }
+        for x in self.released.iter_mut().flatten() {
+            *x += dx;
         }
     }
 }
@@ -231,13 +271,9 @@ pub struct Drawing {
 
 impl Drawing {
     pub(super) fn clear_footfalls(&mut self) {
-        self.footfalls.clear_all();
+        self.footfalls = Footfalls::default();
     }
 
-    pub(super) fn take_footfalls(&mut self) -> ([(f32, bool); 4], usize) {
-        let len = std::mem::take(&mut self.footfalls.recent_len);
-        (self.footfalls.recent, len)
-    }
     pub fn count(&self) -> usize {
         self.count
     }
@@ -762,15 +798,9 @@ impl Cat {
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
         if let Some(slot) = support {
-            let (plants, count) = self.drawing.take_footfalls();
-            for &(x, near) in &plants[..count] {
-                self.pending_paws.push(PawPrint {
-                    x,
-                    slot,
-                    near,
-                    facing: frame.facing,
-                });
-            }
+            self.drawing
+                .footfalls
+                .uncover(&self.drawing.uniforms, slot, &mut self.pending_paws);
         } else {
             self.drawing.clear_footfalls();
         }

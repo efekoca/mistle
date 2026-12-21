@@ -1,59 +1,54 @@
-// A broad heel with two lobes, and four separate toe wells. Mirror across
-// the walking axis so each pair of toes only needs one distance sample.
-fn paw_imprint(mark: u32, dx: f32, height: f32, depth: f32, px: f32) -> vec3f {
-    let side = select(-1.0, 1.0, (mark & PAW_NEAR) != 0u);
-    let span = min(6.0, height);
-    let cy = 0.5 * span + side * 0.5 * smoothstep(4.0, 6.0, height);
-    let dy = depth - cy;
-    let x = select(dx, -dx, (mark & PAW_LEFT) != 0u);
-    let y = dy * (6.0 / max(span, 1.5));
-    let p = vec2f(x + 0.10 * side * y, abs(y - 0.10 * side * x));
-    let heel = length((p - vec2f(-1.37, 0.65)) * vec2f(1.0, 0.94)) - 0.88;
-    let palm = length((p - vec2f(-0.79, 0.0)) * vec2f(1.0, 0.86)) - 0.97;
-    let pad = min(heel, palm) - 0.10 * saturate(1.0 - 2.5 * abs(heel - palm));
-    let inner = length((p - vec2f(1.61, 0.76)) * vec2f(0.82, 1.0)) - 0.55;
-    let outer = length((p - vec2f(0.48, 1.91)) * vec2f(0.86, 1.0)) - 0.53;
-    let d = min(pad, min(inner, outer));
-    let aa = 0.55 * px + 0.05;
-    let shade = 1.0 - smoothstep(-aa, aa, d);
-    let lip = 1.0 - smoothstep(0.0, aa + 0.18, abs(d - 0.32));
-    let contact = smoothstep(0.0, 15.0, f32((mark >> 25u) & 15u));
-    let fill = smoothstep(0.0, f32(PAW_COVER), f32((mark >> 16u) & 511u));
-    let strength = contact * (1.0 - fill) * smoothstep(1.5, 3.6, height);
-    // Light catches the lower wall of the recessed pad.
-    let light = saturate(0.50 + 0.17 * dx + 0.31 * dy);
-    let wall = smoothstep(-0.95, 0.0, d) * light;
-    return vec3f(0.0, strength * shade * (1.0 - 0.32 * wall), strength * lip * (0.21 + 0.55 * light));
+fn paw_exposure(mark: u32) -> f32 {
+    let age = smoothstep(0.0, 15.0, f32((mark >> 25u) & 15u));
+    let fill = f32((mark >> 16u) & 511u);
+    let soft = smoothstep(2.5, 6.5, f32(mark & 1023u) / 32.0);
+    return soft * age * (1.0 - smoothstep(0.0, f32(PAW_COVER), fill));
+}
+
+// Only the top contour is visible from the side. A compact quartic
+// joins the untouched surface with zero slope at both ends. Its derivative
+// feeds the pile's own lighting, with no separate colour on the snow face.
+fn paw_hollow(mark: u32, neighbour: u32, dx: f32, blend: f32, depth: f32) -> vec4f {
+    let pressure = f32((mark >> 29u) & 3u);
+    let radius = 2.4 + 0.20 * pressure;
+    let t = dx / radius;
+    let shoulder = max(0.0, 1.0 - t * t);
+    if shoulder == 0.0 { return vec4f(0.0); }
+    // Neighbouring columns receive different flakes. Blend the cover
+    // across each boundary so a partly buried hollow has no vertical seam.
+    let adjacent = select(0.0, paw_exposure(neighbour), (neighbour & PAW) != 0u);
+    let exposed = mix(paw_exposure(mark), adjacent, blend);
+    let dent = (0.26 + 0.15 * pressure) * exposed * (1.0 - smoothstep(1.25, 3.5, depth));
+    return vec4f(dent * shoulder * shoulder, 0.0, 0.0, 4.0 * dent * shoulder * t / radius);
 }
 
 // The wheel presses the loose surface. Its outline and both sides of the
 // shallow hollow stay in screen points as the wheel rolls away.
-fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> vec3f {
+fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> vec4f {
     // Keep the Dock's own cast shadow below the pile untouched.
     let reach = min(height, 3.5);
-    if height <= 0.15 || depth < -RIM || depth >= min(height, 6.2) {
-        return vec3f(0.0);
+    if height <= 0.15 || depth < -RIM || depth >= reach {
+        return vec4f(0.0);
     }
     let surf = params.surface[slot];
     let u = max(0.0, local_x * surf.inv_col_w);
     let c = min(u32(u), COLS - 1u);
     let mark = tracks_ro[track_index(slot, c)];
     if mark == 0u {
-        return vec3f(0.0);
+        return vec4f(0.0);
     }
+    let offset = fract(u) - 0.5;
+    let next = clamp(i32(c) + select(-1, 1, offset > 0.0), 0, i32(COLS) - 1);
+    let neighbour = tracks_ro[track_index(slot, u32(next))];
     if (mark & PAW) != 0u {
-        let dx = (fract(u) - 0.5 + 0.5 * (f32((mark >> 10u) & 7u) - 3.0)) * surf.col_w;
-        return paw_imprint(mark, dx, height, depth, px);
+        let dx = (offset + 0.5 * (f32((mark >> 10u) & 7u) - 3.0)) * surf.col_w;
+        return paw_hollow(mark, neighbour, dx, abs(offset), depth);
     }
-    if depth >= reach { return vec3f(0.0); }
     let bed = mark & PRESSED;
     let cover = f32(((mark >> 16u) & PRESSED) - bed) / f32(COVER);
     var exposed = (1.0 - smoothstep(0.0, 1.0, cover)) * smoothstep(0.15, 1.1, f32(bed) / FIXED);
 
     // Feather the ends inside the pressed columns, never into untouched snow.
-    let offset = fract(u) - 0.5;
-    let next = clamp(i32(c) + select(-1, 1, offset > 0.0), 0, i32(COLS) - 1);
-    let neighbour = tracks_ro[track_index(slot, u32(next))];
     let sole = f32((mark >> 13u) & 7u);
     if sole > 0.0 {
         // The displaced bed already supplies the hollow. Only tint the packed snow.
@@ -62,7 +57,7 @@ fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> v
         let pressure = mix(sole, adjacent, blend) * exposed / 7.0;
         let shade = 1.0 - smoothstep(0.0, 1.1 + 0.5 * px, abs(depth - 0.25));
         let lip = 1.0 - smoothstep(0.0, 0.5 + 0.5 * px, abs(depth - 1.45));
-        return vec3f(0.0, 0.30 * pressure * shade, 0.16 * pressure * lip);
+        return vec4f(0.0, 0.30 * pressure * shade, 0.16 * pressure * lip, 0.0);
     }
     if neighbour == 0u || (neighbour & PAW) != 0u {
         exposed *= 1.0 - smoothstep(0.0, 0.5, abs(offset));
@@ -87,5 +82,5 @@ fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> v
     let lip = abs(d - width * (0.94 + 0.4 * grit));
     let light = 1.0 - smoothstep(0.0, 0.38 * width + 0.5 * px, lip);
     let fade = 1.0 - smoothstep(0.6 * reach, reach, depth);
-    return fade * vec3f(recess, cut * pressure * shade, 0.26 * pressure * light * (0.7 + grit));
+    return fade * vec4f(recess, cut * pressure * shade, 0.26 * pressure * light * (0.7 + grit), 0.0);
 }

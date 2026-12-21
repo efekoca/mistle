@@ -1507,41 +1507,14 @@ impl Drawing {
             self.contact.insert = Some(12);
         }
         let paws = c.feet.map(world);
-        const LIFT_WEIGHT: f32 = 0.05;
-        const PLANT_WEIGHT: f32 = 0.15;
-        self.footfalls.recent_len = 0;
-        if self.uniforms.slot < SLOTS as u32 && landing.is_none() {
-            if matches!(pose.0, "start" | "walk" | "stop") {
-                if self.footfalls.facing != Some(frame.facing) {
-                    self.footfalls.lifted = [false; 4];
-                    self.footfalls.facing = Some(frame.facing);
-                }
-                for (i, &[paw_x, _]) in paws.iter().enumerate() {
-                    if c.weights[i] <= LIFT_WEIGHT {
-                        self.footfalls.lifted[i] = true;
-                    } else if self.footfalls.lifted[i] && c.weights[i] >= PLANT_WEIGHT {
-                        self.footfalls.lifted[i] = false;
-                        self.footfalls
-                            .record(self.uniforms.anchor[0] + paw_x, i, sign);
-                    }
-                }
-            } else if pose.0 == "stand"
-                && self.footfalls.facing == Some(frame.facing)
-                && self.footfalls.lifted.iter().any(|&v| v)
-            {
-                // At 15 Hz, the final hind-paw plant of `stop` can land right on the cut to `stand`.
-                for (i, &[paw_x, _]) in paws.iter().enumerate() {
-                    if self.footfalls.lifted[i] && c.weights[i] >= PLANT_WEIGHT {
-                        self.footfalls
-                            .record(self.uniforms.anchor[0] + paw_x, i, sign);
-                    }
-                }
-                self.footfalls.clear_state();
-            } else {
-                self.footfalls.clear_state();
-            }
+        if self.uniforms.slot < SLOTS as u32
+            && landing.is_none()
+            && matches!(pose.0, "start" | "walk" | "stop")
+        {
+            self.footfalls
+                .sample(frame.facing, self.uniforms.anchor[0], paws, c.weights);
         } else {
-            self.footfalls.clear_state();
+            self.footfalls = Footfalls::default();
         }
         // The tips of the curled boots extend below the seated sole.
         let curled = match pose {

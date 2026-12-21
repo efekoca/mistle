@@ -139,6 +139,9 @@ impl Cat {
         if !self.schedule.follow_edge(dx, next.span) {
             return None;
         }
+        if dx != 0. {
+            self.drawing.footfalls.translate(dx as f32);
+        }
         if let Some(land) = &mut self.landing {
             land.from[0] += dx as f32;
             land.from[1] += (next.y() - old.y()) as f32;
