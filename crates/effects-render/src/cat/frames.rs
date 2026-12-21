@@ -1534,6 +1534,17 @@ impl Drawing {
         Some((frames.current?, &frames.pixels))
     }
 
+    #[cfg(test)]
+    pub(super) fn current_track(&self) -> Option<&'static str> {
+        let frames = self.frames.as_ref()?;
+        let index = frames.current?;
+        frames
+            .tracks
+            .iter()
+            .find(|(_, range)| range.contains(&index))
+            .map(|(&name, _)| name)
+    }
+
     fn clear(&mut self) {
         self.count = 0;
         self.contact = play::Contact::default();

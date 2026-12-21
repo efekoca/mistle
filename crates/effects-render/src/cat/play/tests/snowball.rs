@@ -1,0 +1,391 @@
+use super::*;
+use effects_core::objects::NEW_RADIUS;
+
+const WORKING_SAMPLES: [Option<IdleSample>; 3] = [
+    None,
+    Some(IdleSample {
+        idle_ms: 0,
+        stale: false,
+    }),
+    Some(IdleSample {
+        idle_ms: 60_000,
+        stale: true,
+    }),
+];
+
+const IDLE_SAMPLE: Option<IdleSample> = Some(IdleSample {
+    idle_ms: 30_000,
+    stale: false,
+});
+
+const TEST_RATES: [usize; 2] = [30, 60];
+
+fn real_game(fps: usize, timing: CatTiming) -> Option<Game> {
+    let bytes = captures()?;
+    let mut g = Game::empty(fps, timing);
+    g.cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    g.step();
+    Some(g)
+}
+
+fn step_layer(
+    g: &mut Game,
+    layer: ObjectLayer,
+    windows: &[Window],
+    idle: Option<IdleSample>,
+) -> State {
+    g.snow.step_objects_with_cat(
+        &mut g.desk,
+        layer,
+        windows,
+        g.cat.elapsed_ms / 1000.,
+        Some(0),
+        Some(Play {
+            cat: &mut g.cat,
+            idle,
+            visit: &Visit::default(),
+            plow: &Plow::default(),
+        }),
+    );
+    g.cat.state
+}
+
+fn roll_on_floor(g: &mut Game, dx: f64, vx: f64) {
+    let x = f64::from(g.cat.drawing.uniforms.anchor[0]) + dx;
+    let y = 324. - NEW_RADIUS;
+    assert!(g.desk.add(x));
+    assert!(g.desk.grab([x, y], 0.));
+    g.desk.drag([x - vx * 0.07, y], 0.10);
+    g.desk.drag([x, y], 0.17);
+    g.desk.release(0.17);
+}
+
+#[test]
+fn fast_thrown_snowball_startles_flinches_and_rebounds_including_front_layer_and_floor_flicks() {
+    let full_window = [Window {
+        id: 1,
+        frame: Rect::new(0., 0., 576., 324.),
+        seen: 0.,
+    }];
+    for fps in TEST_RATES {
+        for reduced in [false, true] {
+            for (label, layer, windows, floor_flick) in [
+                ("clear-air", ObjectLayer::Moving, &[][..], false),
+                ("front-window", ObjectLayer::Front, &full_window[..], false),
+                ("floor-flick", ObjectLayer::Moving, &[][..], true),
+            ] {
+                let Some(mut g) = real_game(fps, CatTiming::default()) else {
+                    return;
+                };
+                g.snow.set_reduce_motion(reduced);
+                if layer == ObjectLayer::Front {
+                    g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
+                }
+                let anchor_x = f64::from(g.cat.drawing.uniforms.anchor[0]);
+                if floor_flick {
+                    roll_on_floor(&mut g, 120., -600.);
+                } else {
+                    g.throw(150., 30., -750., -40.);
+                }
+                let expected_track = if reduced { "quietFlinch" } else { "flinch" };
+                let mut saw_startled = false;
+                let mut saw_track = false;
+                let mut min_x = f64::INFINITY;
+                let mut rebounded = false;
+                for _ in 0..3 * fps {
+                    let state = step_layer(&mut g, layer, windows, WORKING_SAMPLES[1]);
+                    if state == State::Startled {
+                        saw_startled = true;
+                        if g.cat.drawing.current_track() == Some(expected_track) {
+                            saw_track = true;
+                        }
+                    }
+                    let bx = g.desk.balls().next().unwrap().x;
+                    if bx < min_x {
+                        min_x = bx;
+                    } else if bx > min_x + 0.5 {
+                        rebounded = true;
+                    }
+                }
+                let final_x = g.desk.balls().next().unwrap().x;
+                assert!(saw_startled, "{label} {fps} reduced={reduced}");
+                assert!(
+                    saw_track,
+                    "{label} {fps} reduced={reduced}: expected {expected_track}"
+                );
+                assert!(
+                    rebounded && final_x > anchor_x + 10.,
+                    "{label} {fps} reduced={reduced}: min_x={min_x} final_x={final_x} anchor={anchor_x}"
+                );
+                assert_eq!(g.cat.state, State::Sit, "{label} {fps} reduced={reduced}");
+            }
+        }
+    }
+}
+
+#[test]
+fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_60_fps() {
+    let full_window = [Window {
+        id: 1,
+        frame: Rect::new(0., 0., 576., 324.),
+        seen: 0.,
+    }];
+    for fps in TEST_RATES {
+        // Rolled past from ahead -> Crouch -> Bat (hits ball and sends it forward).
+        for (layer, windows) in [
+            (ObjectLayer::Moving, &[][..]),
+            (ObjectLayer::Front, &full_window[..]),
+        ] {
+            let Some(mut g) = real_game(
+                fps,
+                CatTiming {
+                    pounce_percent: 0,
+                    ..CatTiming::default()
+                },
+            ) else {
+                return;
+            };
+            if layer == ObjectLayer::Front {
+                g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
+            }
+            let anchor_x = f64::from(g.cat.drawing.uniforms.anchor[0]);
+            roll_on_floor(&mut g, 105., -160.);
+            let mut saw_crouch = false;
+            let mut saw_bat = false;
+            let mut saw_bat_track = false;
+            let mut min_x = f64::INFINITY;
+            for _ in 0..4 * fps {
+                let s = step_layer(&mut g, layer, windows, IDLE_SAMPLE);
+                saw_crouch |= s == State::Crouch;
+                if s == State::Bat {
+                    saw_bat = true;
+                    if matches!(g.cat.drawing.current_track(), Some("swat" | "lowSwat")) {
+                        saw_bat_track = true;
+                    }
+                }
+                min_x = min_x.min(g.desk.balls().next().unwrap().x);
+            }
+            let final_x = g.desk.balls().next().unwrap().x;
+            assert!(saw_crouch && saw_bat && saw_bat_track, "{layer:?} {fps}");
+            assert!(
+                final_x > min_x + 15. && final_x > anchor_x + 35.,
+                "{layer:?} {fps}: bat missed (min_x={min_x}, final_x={final_x}, anchor={anchor_x})"
+            );
+            assert_eq!(g.cat.state, State::Sit, "{layer:?} {fps}");
+        }
+
+        // Rolled from ahead and from behind -> (Turn) -> Crouch -> Pounce -> Hug.
+        for (dx, vx, expect_turn) in [(120., -150., false), (-110., 150., true)] {
+            let Some(mut g) = real_game(
+                fps,
+                CatTiming {
+                    pounce_percent: 100,
+                    ..CatTiming::default()
+                },
+            ) else {
+                return;
+            };
+            roll_on_floor(&mut g, dx, vx);
+            let mut saw_turn = false;
+            let mut saw_crouch = false;
+            let mut saw_pounce = false;
+            let mut saw_hug = false;
+            let mut grasped = false;
+            for _ in 0..14 * fps {
+                let s = step_layer(&mut g, ObjectLayer::Moving, &[], IDLE_SAMPLE);
+                saw_turn |= s == State::Turn;
+                saw_crouch |= s == State::Crouch;
+                saw_pounce |= s == State::Pounce;
+                saw_hug |= s == State::Hug;
+                grasped |= g.desk.grasp_id().is_some();
+            }
+            assert_eq!(saw_turn, expect_turn, "{fps} dx={dx}");
+            assert!(
+                saw_crouch && saw_pounce && saw_hug && grasped,
+                "{fps} dx={dx}: crouch={saw_crouch} pounce={saw_pounce} hug={saw_hug} grasped={grasped}"
+            );
+            assert_eq!(g.cat.state, State::Sit, "{fps} dx={dx}");
+        }
+
+        // Gentle airborne toss -> Crouch -> Pounce -> Hug (gravity does not cancel with BallGone).
+        let Some(mut g) = real_game(
+            fps,
+            CatTiming {
+                pounce_percent: 100,
+                ..CatTiming::default()
+            },
+        ) else {
+            return;
+        };
+        g.throw(100., 25., -200., -30.);
+        let mut saw_crouch = false;
+        let mut saw_pounce = false;
+        let mut saw_hug = false;
+        for _ in 0..12 * fps {
+            let s = step_layer(&mut g, ObjectLayer::Moving, &[], IDLE_SAMPLE);
+            saw_crouch |= s == State::Crouch;
+            saw_pounce |= s == State::Pounce;
+            saw_hug |= s == State::Hug;
+        }
+        assert!(saw_crouch && saw_pounce && saw_hug, "{fps}");
+        assert_eq!(g.cat.state, State::Sit, "{fps}");
+
+        // Reduce Motion: rolled ball triggers QuietBat, never Pounce.
+        let Some(mut g) = real_game(
+            fps,
+            CatTiming {
+                pounce_percent: 100,
+                ..CatTiming::default()
+            },
+        ) else {
+            return;
+        };
+        g.snow.set_reduce_motion(true);
+        roll_on_floor(&mut g, 115., -165.);
+        let mut saw_crouch = false;
+        let mut saw_bat = false;
+        let mut saw_pounce = false;
+        let mut min_x = f64::INFINITY;
+        for _ in 0..5 * fps {
+            let s = step_layer(&mut g, ObjectLayer::Moving, &[], IDLE_SAMPLE);
+            saw_crouch |= s == State::Crouch;
+            saw_bat |= s == State::Bat;
+            saw_pounce |= s == State::Pounce;
+            min_x = min_x.min(g.desk.balls().next().unwrap().x);
+        }
+        let final_x = g.desk.balls().next().unwrap().x;
+        assert!(saw_crouch && saw_bat && !saw_pounce, "reduced {fps}");
+        assert!(final_x > min_x + 5., "reduced {fps}: quiet bat missed");
+    }
+}
+
+#[test]
+fn working_user_throws_still_trigger_play_while_non_user_balls_are_ignored() {
+    for fps in TEST_RATES {
+        // Every definition of `working`: idle=None, idle_ms < quiet_ms, stale=true.
+        for working in WORKING_SAMPLES {
+            // User-rolled ball while working -> noticed, crouched, pounced.
+            let Some(mut g) = real_game(
+                fps,
+                CatTiming {
+                    pounce_percent: 100,
+                    ..CatTiming::default()
+                },
+            ) else {
+                return;
+            };
+            roll_on_floor(&mut g, 120., -150.);
+            let mut saw_crouch = false;
+            let mut saw_pounce = false;
+            let mut saw_hug = false;
+            for _ in 0..12 * fps {
+                let s = step_layer(&mut g, ObjectLayer::Moving, &[], working);
+                saw_crouch |= s == State::Crouch;
+                saw_pounce |= s == State::Pounce;
+                saw_hug |= s == State::Hug;
+            }
+            assert!(
+                saw_crouch && saw_pounce && saw_hug,
+                "{fps} {working:?}: user roll ignored while working"
+            );
+
+            // Non-user ball (make_snowball drop) while working -> ignored.
+            let Some(mut g) = real_game(
+                fps,
+                CatTiming {
+                    pounce_percent: 100,
+                    ..CatTiming::default()
+                },
+            ) else {
+                return;
+            };
+            let target_x = f64::from(g.cat.drawing.uniforms.anchor[0]) + 50.;
+            g.desk.make_snowball(target_x, None, &[], false).unwrap();
+            for _ in 0..3 * fps {
+                let s = step_layer(&mut g, ObjectLayer::Moving, &[], working);
+                assert_eq!(
+                    s,
+                    State::Sit,
+                    "{fps} {working:?}: non-user ball should be ignored while working"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn walking_cat_startles_at_fast_ball_and_stops_to_play_with_slow_ball() {
+    let stroll = |pounce_percent| CatTiming {
+        sit_to_loaf: [1; 2],
+        loaf_to_lie_down: [1; 2],
+        sleep_to_wake: [1; 2],
+        walk_stroll: [8000; 2],
+        rise_percent: 100,
+        stroll_percent: 100,
+        pounce_percent,
+        ..CatTiming::default()
+    };
+    for fps in TEST_RATES {
+        // Walking cat + slow ball (while working!) -> stops walking, crouches, pounces & hugs.
+        let Some(mut g) = real_game(fps, stroll(100)) else {
+            return;
+        };
+        for _ in 0..20 * fps {
+            if step_layer(&mut g, ObjectLayer::Moving, &[], IDLE_SAMPLE) == State::Walk {
+                break;
+            }
+        }
+        assert_eq!(g.cat.state, State::Walk, "{fps}");
+        roll_on_floor(&mut g, 130., -140.);
+        let mut saw_stop = false;
+        let mut saw_crouch = false;
+        let mut saw_pounce = false;
+        let mut saw_hug = false;
+        for _ in 0..14 * fps {
+            let s = step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]);
+            saw_stop |= s == State::Stop;
+            saw_crouch |= s == State::Crouch;
+            saw_pounce |= s == State::Pounce;
+            saw_hug |= s == State::Hug;
+        }
+        assert!(
+            saw_stop && saw_crouch && saw_pounce && saw_hug,
+            "walk+play {fps}: stop={saw_stop} crouch={saw_crouch} pounce={saw_pounce} hug={saw_hug}"
+        );
+
+        // Walking cat + fast throw -> startles, flinches, ball rebounds.
+        let Some(mut g) = real_game(fps, stroll(0)) else {
+            return;
+        };
+        for _ in 0..20 * fps {
+            if step_layer(&mut g, ObjectLayer::Moving, &[], IDLE_SAMPLE) == State::Walk {
+                break;
+            }
+        }
+        assert_eq!(g.cat.state, State::Walk, "{fps}");
+        g.throw(140., 30., -800., -40.);
+        let mut saw_startled = false;
+        let mut saw_flinch = false;
+        let mut min_x = f64::INFINITY;
+        let mut rebounded = false;
+        for _ in 0..3 * fps {
+            let s = step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]);
+            if s == State::Startled {
+                saw_startled = true;
+                if g.cat.drawing.current_track() == Some("flinch") {
+                    saw_flinch = true;
+                }
+            }
+            let bx = g.desk.balls().next().unwrap().x;
+            if bx < min_x {
+                min_x = bx;
+            } else if bx > min_x + 0.5 {
+                rebounded = true;
+            }
+        }
+        assert!(
+            saw_startled && saw_flinch && rebounded,
+            "walk+startle {fps}: startled={saw_startled} flinch={saw_flinch} rebounded={rebounded}"
+        );
+    }
+}
