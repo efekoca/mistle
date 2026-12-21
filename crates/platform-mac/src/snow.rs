@@ -68,6 +68,7 @@ pub(crate) struct Scene {
     visitor_opacity: Cell<f32>,
     visitor_gpu: OnceCell<visitor::Resources>,
     press_boot: OnceCell<Compute>,
+    press_paw: OnceCell<Compute>,
     gather: OnceCell<Compute>,
     granular: OnceCell<granular::Solver>,
     snowmen: Cell<[u32; 2]>,
@@ -93,7 +94,7 @@ pub(crate) struct Scene {
     heap_generation: Cell<u64>,
     /// Heights before and after the relaxation pass, swapped every frame.
     heights: [Buffer; 2],
-    /// A compressed-snow impression and its cover, once per floor and Dock column.
+    /// A compressed-snow impression and its cover, once per column across every surface slot.
     tracks: Buffer,
     current: Cell<usize>,
     #[cfg(test)]
@@ -140,6 +141,7 @@ impl Scene {
             visitor_opacity: Cell::new(1.),
             visitor_gpu: OnceCell::new(),
             press_boot: OnceCell::new(),
+            press_paw: OnceCell::new(),
             gather: OnceCell::new(),
             granular: OnceCell::new(),
             snowmen: Cell::default(),
@@ -166,7 +168,7 @@ impl Scene {
             peak_writer: Cell::default(),
             heap_generation: Cell::new(0),
             heights: [bed(), bed()],
-            tracks: buffer(2 * COLS * size_of::<u32>()),
+            tracks: buffer(SLOTS * COLS * size_of::<u32>()),
             current: Cell::new(0),
             #[cfg(test)]
             submissions: Cell::default(),
@@ -258,6 +260,28 @@ impl Scene {
         {
             self.scoop_writer.set(Some(commands.clone()));
         }
+    }
+
+    #[cfg(test)]
+    /// Draw the resident and its contact shadow against transparency on the live bed.
+    pub(crate) fn test_cat_layer(
+        &self,
+        queue: &ProtocolObject<dyn MTLCommandQueue>,
+        target: &Texture,
+        params: &Params,
+    ) {
+        let commands = queue.commandBuffer().unwrap();
+        let enc = transparent_pass(&commands, target).unwrap();
+        let bytes = NonNull::from(params).cast::<c_void>();
+        unsafe {
+            enc.setVertexBytes_length_atIndex(bytes, size_of::<Params>(), 0);
+            enc.setFragmentBytes_length_atIndex(bytes, size_of::<Params>(), 0);
+        }
+        assert!(self.draw_cat(&enc, &self.piles()).0);
+        enc.endEncoding();
+        commands.commit();
+        commands.waitUntilCompleted();
+        assert_eq!(commands.status(), MTLCommandBufferStatus::Completed);
     }
 
     #[cfg(test)]
@@ -533,6 +557,7 @@ impl Scene {
         step.plow_slot = SLOTS as u32;
         step.tire_slot = SLOTS as u32;
         step.foot_load = 0.;
+        step.paw_prints = [[0.; 4]; 4];
         // Another display can reuse a source slot before we resume.
         for (_, _, slot) in copies {
             step.clear_mask |= 1 << slot;
@@ -610,6 +635,9 @@ impl Scene {
         }
         if params.foot_load > 0. {
             contact(&self.press_boot, "press_boot");
+        }
+        if params.has_paw_prints() {
+            contact(&self.press_paw, "press_paw");
         }
         if let Some(deposits) = shatter_deposits
             && deposits.count > 0

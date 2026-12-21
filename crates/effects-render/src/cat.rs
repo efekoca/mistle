@@ -2,7 +2,10 @@
 use crate::{COL_W, COLS, DOCK, SLOTS, Snow};
 use effects_core::{
     Rect,
-    cat::{CatSchedule, CatTiming, Event, Frame, IdleSample, Input, REACH, Stage, State, Surface},
+    cat::{
+        CatSchedule, CatTiming, Event, Facing, Frame, IdleSample, Input, REACH, Stage, State,
+        Surface,
+    },
     objects::{play::View, shelf, support_moved},
     plow::Plow,
     visit::Visit,
@@ -10,14 +13,13 @@ use effects_core::{
 
 mod assets;
 pub use assets::{Captures, Load, Loader};
-#[cfg(test)]
-use effects_core::cat::Facing;
 mod attention;
 mod bed;
 mod carry;
 mod dusting;
 mod frames;
 mod perch;
+mod rest;
 pub use frames::FrameSet;
 mod play;
 use bed::Bed;
@@ -85,6 +87,7 @@ fn dock_surface(snow: &Snow) -> [f32; 2] {
 }
 
 #[repr(C)]
+#[derive(Debug, PartialEq)]
 pub struct Uniforms {
     pub anchor: [f32; 2],
     slot: u32,
@@ -93,8 +96,8 @@ pub struct Uniforms {
     from_dock_x0: f32,
     from_dock_width: f32,
     dusting: f32,
-    paws: [f32; 4],
-    weights: [f32; 4],
+    pub paws: [f32; 4],
+    pub weights: [f32; 4],
 }
 
 impl Default for Uniforms {
@@ -109,6 +112,158 @@ impl Default for Uniforms {
             dusting: 0.,
             paws: [0.; 4],
             weights: [0.; 4],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PawSlot {
+    Floor,
+    Dock,
+    Window(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PawPrint {
+    pub x: f32,
+    pub slot: PawSlot,
+    pub shape: Impression,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Impression {
+    Paw { near: bool },
+    Rest { radius: f32, depth: f32 },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PawPrints {
+    pub(super) contact: [[f32; 4]; 4],
+    items: [Option<PawPrint>; 4],
+    len: usize,
+}
+
+impl PawPrints {
+    pub fn push(&mut self, print: PawPrint) {
+        if self.len < self.items.len() {
+            self.items[self.len] = Some(print);
+            self.len += 1;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl IntoIterator for PawPrints {
+    type Item = PawPrint;
+    type IntoIter = std::iter::Flatten<std::array::IntoIter<Option<PawPrint>, 4>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter().flatten()
+    }
+}
+
+#[derive(Default)]
+enum Paw {
+    #[default]
+    Rest,
+    Swing,
+    Planted(f32),
+}
+
+#[derive(Default)]
+struct Footfalls {
+    facing: Option<Facing>,
+    paws: [Paw; 4],
+    last_fore: [Option<f32>; 2],
+    released: [Option<(f32, bool)>; 4],
+    len: usize,
+}
+
+impl Footfalls {
+    fn push_release(&mut self, x: f32, near: bool) {
+        if self.len < self.released.len() {
+            self.released[self.len] = Some((x, near));
+            self.len += 1;
+        }
+    }
+
+    fn sample(&mut self, facing: Facing, anchor: f32, paws: [[f32; 2]; 4], weights: [f32; 4]) {
+        if self.facing != Some(facing) {
+            *self = Self {
+                facing: Some(facing),
+                ..Self::default()
+            };
+        }
+        let sign = facing.sign() as f32;
+        // Emit a print as soon as the paw lifts off. A hind paw steps into
+        // its forepaw's track, so skip emitting a duplicate when the forepaw
+        // already stamped that spot on the same side.
+        for foot in 0..4 {
+            let side = foot / 2;
+            let fore = foot % 2 == 0;
+            let load = weights[foot];
+            if load <= 0.05 {
+                if let Paw::Planted(x) = self.paws[foot] {
+                    if fore {
+                        self.last_fore[side] = Some(x);
+                        self.push_release(x, side == 0);
+                    } else if self.last_fore[side].is_some_and(|fx| (fx - x).abs() <= 3.0) {
+                        self.last_fore[side] = None;
+                    } else {
+                        self.push_release(x, side == 0);
+                    }
+                }
+                self.paws[foot] = Paw::Swing;
+            } else if load >= 0.30 && !matches!(self.paws[foot], Paw::Rest) {
+                // Undo the 63° camera's lateral projection (0.329 × 18 pt × cos 63°)
+                // and centre each fore/hind pair on their shared direct-register spot.
+                let lateral = if side == 0 { 2.69 } else { -2.69 };
+                let register = if fore { -1.35 } else { 1.35 };
+                self.paws[foot] =
+                    Paw::Planted(anchor + paws[foot][0] + (lateral + register) * sign);
+            }
+        }
+    }
+
+    fn drain(&mut self, slot: PawSlot, out: &mut PawPrints) {
+        let len = std::mem::take(&mut self.len);
+        for item in &mut self.released[..len] {
+            if let Some((x, near)) = item.take() {
+                out.push(PawPrint {
+                    x,
+                    slot,
+                    shape: Impression::Paw { near },
+                });
+            }
+        }
+    }
+
+    fn translate(&mut self, dx: f32) {
+        for paw in &mut self.paws {
+            if let Paw::Planted(x) = paw {
+                *x += dx;
+            }
+        }
+        for x in self.last_fore.iter_mut().flatten() {
+            *x += dx;
+        }
+        for (x, _) in self.released[..self.len].iter_mut().flatten() {
+            *x += dx;
         }
     }
 }
@@ -132,12 +287,17 @@ pub struct Drawing {
     vertices: [Vertex; CAT_MAX_VERTICES],
     frames: Option<FrameSet>,
     carried_paws: [Option<[f32; 2]>; 4],
+    footfalls: Footfalls,
     contact: play::Contact,
     snow_bounds: [Rect; 2],
     parts: [Option<effects_core::objects::CatPart>; 3],
 }
 
 impl Drawing {
+    pub(super) fn clear_footfalls(&mut self) {
+        self.footfalls = Footfalls::default();
+    }
+
     pub fn count(&self) -> usize {
         self.count
     }
@@ -289,6 +449,11 @@ pub struct Cat {
     grip_y: f64,
     petting: bool,
     attention: attention::Attention,
+    rest: Option<rest::Rest>,
+    footfall_support: Option<PawSlot>,
+    pending_paws: PawPrints,
+    snowing: Option<bool>,
+    snowfall_stopped: bool,
 }
 
 impl Cat {
@@ -321,8 +486,23 @@ impl Cat {
             grip_y: 0.,
             petting: false,
             attention: attention::Attention::default(),
+            rest: None,
+            footfall_support: None,
+            pending_paws: PawPrints::default(),
+            snowing: None,
+            snowfall_stopped: false,
             drawing,
         }
+    }
+
+    pub fn notify_snowfall_stopped(&mut self) {
+        self.snowing = Some(false);
+        self.snowfall_stopped = true;
+        self.schedule.cancel_pending_snow_watch();
+    }
+
+    pub fn take_paw_prints(&mut self) -> PawPrints {
+        self.pending_paws.take()
     }
 
     pub fn set_local_hour(&mut self, hour: u8) {
@@ -515,10 +695,20 @@ impl Cat {
             idle,
             reduced: snow.reduce_motion,
         };
-        let mut events = [Event::HesperEnd; 12];
+        let mut events = [Event::HesperEnd; 16];
         let cat_x = f64::from(self.drawing.uniforms.anchor[0]);
         let lane = self.perch.is_none().then_some(self.dock_y.is_some());
         let mut n = self.passing.events(lane, cat_x, visit, plow, &mut events);
+        let now_snowing = p.count > 0;
+        let was_snowing = self.snowing.replace(now_snowing);
+        let stopped = std::mem::take(&mut self.snowfall_stopped);
+        if was_snowing == Some(false) && now_snowing {
+            events[n] = Event::SnowfallStarted;
+            n += 1;
+        } else if (was_snowing == Some(true) || stopped) && !now_snowing {
+            events[n] = Event::SnowfallStopped;
+            n += 1;
+        }
         if let Some(d) = d
             && let Some(prev_y) = self.dock_y
             && d.y > prev_y
@@ -619,8 +809,37 @@ impl Cat {
         } else {
             0.
         };
+        let slot = if let Some(edge) = self.perch {
+            PawSlot::Window(edge.id)
+        } else if frame.on_dock {
+            PawSlot::Dock
+        } else {
+            PawSlot::Floor
+        };
+        let support = (!carried && !self.hidden && self.landing.is_none()).then_some(slot);
+        if support != self.footfall_support {
+            self.drawing.clear_footfalls();
+            self.footfall_support = support;
+        }
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
+        if lost || self.hidden || self.drawing.count() == 0 {
+            self.rest = None;
+        } else {
+            rest::update(
+                &mut self.rest,
+                &frame,
+                now,
+                support,
+                &self.drawing,
+                &mut self.pending_paws,
+            );
+        }
+        if let Some(slot) = support {
+            self.drawing.footfalls.drain(slot, &mut self.pending_paws);
+        } else {
+            self.drawing.clear_footfalls();
+        }
         let window_slot = self.perch.map(|edge| edge.slot(snow));
         if let Some(slot) = window_slot {
             self.drawing.window_slot(slot, self.landing.is_some());

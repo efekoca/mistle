@@ -117,9 +117,12 @@ impl Snow {
         if need_shatter_windows {
             desk.set_shatter_windows(Some(windows));
         }
-        let changed = match play {
+        let (changed, paws) = match play {
             Some(play) => play.step(self, desk, windows, visible, now),
-            None => desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
+            None => (
+                desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
+                cat::PawPrints::default(),
+            ),
         };
         if need_shatter_windows {
             desk.set_shatter_windows(None);
@@ -133,6 +136,7 @@ impl Snow {
         for event in desk.take_shatters() {
             self.shatter.enqueue(event, self.snowman_style, layer);
         }
+        self.pending_paws = paws;
         self.set_desktop(desk, layer);
         changed
     }

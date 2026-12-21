@@ -14,7 +14,7 @@ use crate::shaders::{self, EntryPoint, PARAMS_WGSL_BYTES, RegisterClass, Stage};
 
 pub const PARTICLE_BUFFER_BYTES: usize = (MAX_PARTICLES + DEBRIS) * PARTICLE_BYTES;
 pub const HEIGHT_BUFFER_BYTES: usize = BED_SIZE * size_of::<u32>();
-pub const TRACK_BUFFER_BYTES: usize = 2 * COLS * size_of::<u32>();
+pub const TRACK_BUFFER_BYTES: usize = SLOTS * COLS * size_of::<u32>();
 pub const SCOOPED_BUFFER_BYTES: usize = size_of::<u32>();
 pub const PEAK_BUFFER_BYTES: usize = PEAK_BYTES;
 pub const PILE_SLOT_BYTES: usize = COLS * size_of::<u32>();
@@ -519,6 +519,7 @@ pub struct CoreBindPlan {
     pub relax: StageBindings,
     pub gather: StageBindings,
     pub press_boot: StageBindings,
+    pub press_paw: StageBindings,
     pub snow_vs: StageBindings,
     pub snow_fs: StageBindings,
     pub ball_vs: StageBindings,
@@ -550,6 +551,7 @@ impl CoreBindPlan {
         let relax = stage("relax", Stage::Compute)?;
         let gather = stage("gather", Stage::Compute)?;
         let press_boot = stage("press_boot", Stage::Compute)?;
+        let press_paw = stage("press_paw", Stage::Compute)?;
         let snow_vs = stage("snow_vs", Stage::Vertex)?;
         let snow_fs = stage("snow_fs", Stage::Fragment)?;
         let ball_vs = stage_bindings_with_base_instance(
@@ -562,7 +564,7 @@ impl CoreBindPlan {
         let flake_vs = stage("flake_vs", Stage::Vertex)?;
         let flake_fs = stage("flake_fs", Stage::Fragment)?;
 
-        let compute_passes = [&init, &update, &relax, &gather, &press_boot];
+        let compute_passes = [&init, &update, &relax, &gather, &press_boot, &press_paw];
         let vs_passes = [&snow_vs, &ball_vs, &flake_vs];
         let ps_passes = [&snow_fs, &ball_fs, &flake_fs];
 
@@ -611,6 +613,7 @@ impl CoreBindPlan {
             relax,
             gather,
             press_boot,
+            press_paw,
             snow_vs,
             snow_fs,
             ball_vs,
@@ -1054,14 +1057,14 @@ mod tests {
         assert_params_layout();
         assert_eq!(PARTICLE_BUFFER_BYTES, 24_096 * 32);
         assert_eq!(HEIGHT_BUFFER_BYTES, (32 * 1024 + SLOTS) * 4);
-        assert_eq!(TRACK_BUFFER_BYTES, 2 * 1024 * 4);
+        assert_eq!(TRACK_BUFFER_BYTES, SLOTS * 1024 * 4);
         assert_eq!(SCOOPED_BUFFER_BYTES, 4);
         assert_eq!(PEAK_BUFFER_BYTES, SLOTS * 4);
         assert_eq!(PILE_SLOT_BYTES, 4096);
 
         assert_eq!(raw_buffer_elements(PARTICLE_BUFFER_BYTES), 192_768);
         assert_eq!(raw_buffer_elements(HEIGHT_BUFFER_BYTES), 32_784);
-        assert_eq!(raw_buffer_elements(TRACK_BUFFER_BYTES), 2048);
+        assert_eq!(raw_buffer_elements(TRACK_BUFFER_BYTES), SLOTS as u32 * 1024);
         assert_eq!(raw_buffer_elements(SCOOPED_BUFFER_BYTES), 1);
 
         assert_eq!(dispatch_groups(0), 0);
@@ -1197,6 +1200,16 @@ mod tests {
         check_scalar("gather_columns", offset_of!(Params, gather_columns), 8);
         check_scalar("gather_edge", offset_of!(Params, gather_edge), 4);
         check_scalar("return_radius", offset_of!(Params, return_radius), 4);
+        check_array(
+            "cat_contact",
+            offset_of!(Params, cat_contact),
+            size_of::<[f32; 4]>(),
+        );
+        check_array(
+            "paw_prints",
+            offset_of!(Params, paw_prints),
+            size_of::<[f32; 4]>(),
+        );
         check_array("heap", offset_of!(Params, heap), size_of::<[f32; 4]>());
         assert_eq!(offset_of!(Params, heap) + 64, size_of::<Params>());
     }
@@ -1210,6 +1223,7 @@ mod tests {
             ("relax", &plan.relax),
             ("gather", &plan.gather),
             ("press_boot", &plan.press_boot),
+            ("press_paw", &plan.press_paw),
             ("snow_vs", &plan.snow_vs),
             ("snow_fs", &plan.snow_fs),
             ("ball_vs", &plan.ball_vs),
@@ -1322,7 +1336,13 @@ mod tests {
                     "pile copy target Height({next}) must be unbound before CopySubresourceRegion"
                 );
             }
-            for pass in [&plan.update, &plan.relax, &plan.gather, &plan.press_boot] {
+            for pass in [
+                &plan.update,
+                &plan.relax,
+                &plan.gather,
+                &plan.press_boot,
+                &plan.press_paw,
+            ] {
                 tracker.bind_compute(pass, compute_uavs, compute_srvs, |r| physical(r, next));
                 assert!(tracker.conflicts().is_empty(), "compute conflict");
             }

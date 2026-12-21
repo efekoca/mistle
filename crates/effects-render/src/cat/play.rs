@@ -71,8 +71,19 @@ impl Cat {
     pub fn freeze(&mut self, desk: &mut Desk) {
         self.needs_bed = false;
         self.drawing.contact.ball = None;
+        self.drawing.clear_footfalls();
+        self.footfall_support = None;
+        self.pending_paws.clear();
         self.attention.freeze();
         desk.release_grasp();
+    }
+
+    fn snow_contacts(&mut self, tracked: u32) -> PawPrints {
+        let mut contacts = self.take_paw_prints();
+        if !self.hidden && (tracked != 0 || !contacts.is_empty()) {
+            contacts.contact = self.drawing.crest_contact();
+        }
+        contacts
     }
 
     fn observe(&mut self, desk: &Desk, view: View<'_>, idle: Option<IdleSample>) -> Option<Event> {
@@ -117,7 +128,7 @@ impl Play<'_> {
         windows: &[Window],
         obstacles: &[Window],
         now: f64,
-    ) -> bool {
+    ) -> (bool, PawPrints) {
         let Self {
             cat,
             idle,
@@ -128,7 +139,8 @@ impl Play<'_> {
         if cat.drawing.frames.is_none() {
             desk.take_cat_command();
             cat.freeze(desk);
-            return desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
+            let changed = desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
+            return (changed, PawPrints::default());
         }
         let [x, y, w, h] = p.fade_rect.map(f64::from);
         let view = View {
@@ -158,7 +170,11 @@ impl Play<'_> {
             cat.step_at(snow, idle, (visit, plow), end.floor() as u64, signals, view);
             cat.elapsed_ms = end;
             cat.finish_frame(snow, desk.holding_cat());
-            return desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
+            let paws = cat.snow_contacts(p.track_mask);
+            return (
+                desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles),
+                paws,
+            );
         }
         let mut hit = None;
         let mut caught = None;
@@ -277,7 +293,8 @@ impl Play<'_> {
         }
         cat.elapsed_ms = end;
         cat.finish_frame(snow, true);
-        desk.take_saved()
+        let paws = cat.snow_contacts(p.track_mask);
+        (desk.take_saved(), paws)
     }
 }
 

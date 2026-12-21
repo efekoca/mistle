@@ -274,6 +274,7 @@ pub struct Params {
     /// Rear axle path. Unlike the blade, it keeps touching snow on the way out.
     pub tire: [f32; 2],
     pub tire_slot: u32,
+    /// Low bits select visible tracks. Only boots (upper bits) affect flake settling.
     pub track_mask: u32,
     /// Planted sole centre and this step's share of the landing impulse.
     pub foot_x: f32,
@@ -309,6 +310,11 @@ pub struct Params {
     /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
     pub gather_edge: u32,
     pub return_radius: f32,
+    /// Live cat contact spans at the snow crest: `(left_x, right_x, lift_pt, slot + 1)`.
+    pub cat_contact: [[f32; 4]; 4],
+    /// One-shot cat contacts: (x, slot + 1, near side, 0) for a paw,
+    /// (x, slot + 1, depth, radius) for a resting body.
+    pub paw_prints: [[f32; 4]; 4],
     /// Extra vertical draw bounds for packed snow above the ambient snowfall cap.
     pub heap: [[f32; 4]; SLOTS / 4],
 }
@@ -321,6 +327,12 @@ pub(crate) fn max_height(slot: usize) -> f32 {
 /// Whether any surface slot currently carries an extra packed-snow draw bound.
 pub fn has_heap(params: &Params) -> bool {
     params.heap.as_flattened().iter().any(|&h| h > 0.0)
+}
+
+impl Params {
+    pub fn has_paw_prints(&self) -> bool {
+        self.paw_prints[0][1] > 0.0
+    }
 }
 
 /// The shader reports scooped height in units of a standard-width column.
@@ -434,6 +446,8 @@ pub struct Snow {
     /// per slot so stale async GPU peak readbacks cannot shrink newer deposits or adoptions.
     heap_gen: u64,
     heap_slot_gen: [u64; SLOTS],
+    /// Cat footfalls waiting to be resolved onto live surface slots in `step`.
+    pending_paws: cat::PawPrints,
 }
 
 fn corner_profile(radius: f32) -> [f32; 4] {
@@ -493,6 +507,7 @@ impl Snow {
             shatter: shatter::ShatterState::default(),
             heap_gen: 0,
             heap_slot_gen: [0; SLOTS],
+            pending_paws: cat::PawPrints::default(),
         };
         snow.set_window_corner_radius(10.0);
         snow.set_dock_corner_radius(10.0);
@@ -795,7 +810,15 @@ impl Snow {
         if let Some(x) = frame.footprint {
             p.foot_x = x;
             self.foot_progress = 0.;
-            p.track_mask |= 1 << slot;
+            p.track_mask |= (1 << slot) | (1 << (SLOTS + slot));
+        }
+    }
+
+    /// Queue cat footfalls for the upcoming `step`, resolved against live surface slots.
+    pub fn set_paw_prints(&mut self, prints: impl IntoIterator<Item = cat::PawPrint>) {
+        self.pending_paws.clear();
+        for print in prints {
+            self.pending_paws.push(print);
         }
     }
 
@@ -989,6 +1012,37 @@ impl Snow {
         p.hold_mask = (1..DOCK)
             .filter(|&s| self.owners[s].is_some_and(|o| o.live_at != frame))
             .fold(u32::from(dock_gone) << DOCK, |mask, s| mask | 1 << s);
+        p.cat_contact = self.pending_paws.contact;
+        p.paw_prints = [[0.0; 4]; 4];
+        let mut paw_out = 0usize;
+        let blocked = p.clear_mask | p.hold_mask | p.clean_mask;
+        for print in self.pending_paws.take() {
+            if !print.x.is_finite() || paw_out >= p.paw_prints.len() {
+                continue;
+            }
+            let slot = match print.slot {
+                cat::PawSlot::Floor => Some(0),
+                cat::PawSlot::Dock => self.dock.map(|_| DOCK),
+                cat::PawSlot::Window(id) => (1..DOCK)
+                    .find(|&s| self.owners[s].is_some_and(|o| o.id == id && o.live_at == frame)),
+            };
+            let Some(slot) = slot else { continue };
+            if blocked & (1 << slot) != 0 || p.surface[slot].width <= 0.0 {
+                continue;
+            }
+            let (pressure, radius) = match print.shape {
+                cat::Impression::Paw { near } => (f32::from(near), 0.),
+                cat::Impression::Rest { depth, radius }
+                    if depth.is_finite() && radius.is_finite() && depth > 0. && radius > 0. =>
+                {
+                    (depth, radius)
+                }
+                _ => continue,
+            };
+            p.paw_prints[paw_out] = [print.x, (slot + 1) as f32, pressure, radius];
+            p.track_mask |= 1 << slot;
+            paw_out += 1;
+        }
         if let Some(s) = p.surface.get(p.plow_slot as usize) {
             if s.width == 0.0 || p.plow[1] <= s.x0 || p.plow[0] >= s.x0 + s.width + BLADE_RUNOUT {
                 p.plow_slot = SLOTS as u32;
@@ -2640,6 +2694,8 @@ mod tests {
             gather_columns,
             gather_edge,
             return_radius,
+            cat_contact,
+            paw_prints,
             heap
         );
         assert_eq!(members, rust);

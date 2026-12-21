@@ -883,6 +883,9 @@ pub(crate) fn stop_events(gate: &Arc<AtomicBool>, concealed: bool) {
             let s = ticker.ivars();
             if Arc::ptr_eq(gate, &s.paused) {
                 s.snow.borrow_mut().hide_pointer();
+                if !concealed {
+                    s.scene.notify_cat_snowfall_stopped();
+                }
                 if !concealed || s.visit.borrow().automatic() {
                     s.cancel_events();
                 }

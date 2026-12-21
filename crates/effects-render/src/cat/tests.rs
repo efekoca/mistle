@@ -561,3 +561,342 @@ fn approaching_plow_with_desktop_timing_triggers_3d_startle_watch_and_recovery()
         "3D cat should exit SitFront back to Sit after the snowplow clears"
     );
 }
+
+fn stroll_timing(walk_ms: u64) -> CatTiming {
+    CatTiming {
+        sit_to_loaf: [1; 2],
+        loaf_to_lie_down: [1; 2],
+        sleep_to_wake: [1; 2],
+        stand_hold: [1; 2],
+        after_stop: [1; 2],
+        after_turn: [1; 2],
+        walk_stroll: [walk_ms; 2],
+        rise_percent: 100,
+        stroll_percent: 100,
+        ..CatTiming::desktop()
+    }
+}
+
+#[test]
+fn paw_liftoff_emits_immediately_follows_moving_ledge_and_dedups_direct_register() {
+    for facing in [Facing::Left, Facing::Right] {
+        let mut steps = Footfalls::default();
+        let mut out = PawPrints::default();
+        let sign = facing.sign() as f32;
+
+        // Near forepaw (index 0) plants, ledge translates, and liftoff emits immediately.
+        let mut feet = [[0.; 2]; 4];
+        feet[0][0] = (1.35 - 2.69) * sign;
+        steps.sample(facing, 100., feet, [0.; 4]);
+        steps.sample(facing, 100., feet, [0.35, 0., 0., 0.]);
+        steps.translate(10.);
+        steps.sample(facing, 110., feet, [0.; 4]);
+        steps.translate(5.);
+        steps.drain(PawSlot::Window(42), &mut out);
+        steps.drain(PawSlot::Window(42), &mut out);
+        assert_eq!(out.len(), 1);
+        let print = out.take().into_iter().next().unwrap();
+        assert!((print.x - 115.).abs() < 0.001);
+        assert_eq!(print.slot, PawSlot::Window(42));
+        assert_eq!(print.shape, Impression::Paw { near: true });
+
+        // Near hind paw (index 1) direct-registers into the same print without duplicating.
+        feet[1][0] = (-1.35 - 2.69) * sign;
+        steps.sample(facing, 115., feet, [0., 0.35, 0., 0.]);
+        steps.sample(facing, 115., feet, [0.; 4]);
+        steps.drain(PawSlot::Window(42), &mut out);
+        assert!(out.is_empty());
+
+        // A hind paw lifting from a spot with no prior forepaw print emits immediately.
+        steps.sample(facing, 130., feet, [0., 0.35, 0., 0.]);
+        steps.sample(facing, 130., feet, [0.; 4]);
+        steps.drain(PawSlot::Window(42), &mut out);
+        assert_eq!(out.len(), 1);
+        let hind = out.take().into_iter().next().unwrap();
+        assert!((hind.x - 130.).abs() < 0.001);
+        assert_eq!(hind.shape, Impression::Paw { near: true });
+    }
+}
+
+#[test]
+fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resting() {
+    let capture = captures().join("ginger.mcat");
+    if !capture.exists() {
+        return;
+    }
+    let bytes = std::fs::read(&capture).unwrap();
+    let visit = Visit::default();
+    let plow = Plow::default();
+
+    let mut counts = Vec::new();
+    let mut all_positions = Vec::new();
+    for hz in [15u32, 30, 60] {
+        let snow = Snow::new(640., 180., DENSITIES[0].1, hz as f32);
+        // 1500 ms ensures exactly two full walk cycles (1334 ms each -> stops after 2nd cycle).
+        let mut cat = Cat::new(17, &snow, stroll_timing(1500));
+        cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        let mut prints = Vec::new();
+        let mut hollows = 0;
+        let mut walked = false;
+        let mut stopped = false;
+        let mut saw_ahead_of_trailing = false;
+        for _ in 0..(20 * hz) {
+            let state = cat.step(&snow, IDLE, &visit, &plow).state;
+            let emitted: Vec<_> = cat.take_paw_prints().into_iter().collect();
+            if state == State::WakeUp && !emitted.is_empty() {
+                assert_eq!(emitted.len(), 1);
+                assert!(matches!(emitted[0].shape, Impression::Rest { .. }));
+                assert_eq!(emitted[0].slot, PawSlot::Floor);
+                hollows += 1;
+                continue;
+            }
+            if matches!(
+                state,
+                State::Sit
+                    | State::Loaf
+                    | State::LieDown
+                    | State::Sleep
+                    | State::WakeUp
+                    | State::Yawn
+                    | State::SitToStand
+                    | State::Stretch
+                    | State::Turn
+                    | State::StandToSit
+            ) {
+                assert!(
+                    emitted.is_empty(),
+                    "{hz} Hz emitted paw prints while {state:?}: {emitted:?}"
+                );
+            }
+            let u = &cat.drawing.uniforms;
+            let trailing = u.anchor[0] + u.paws[1].min(u.paws[3]);
+            for print in emitted {
+                assert_eq!(print.slot, PawSlot::Floor);
+                assert!(print.x > 100. && print.x < 540., "out of bounds: {print:?}");
+                let Impression::Paw { near } = print.shape else {
+                    panic!("unexpected rest")
+                };
+                saw_ahead_of_trailing |= print.x > trailing;
+                prints.push((print.x, near));
+            }
+            walked |= state == State::Walk;
+            if walked && state == State::StandToSit {
+                stopped = true;
+                break;
+            }
+        }
+        assert_eq!(hollows, 1);
+        assert!(walked && stopped, "{hz} Hz did not complete stroll");
+        assert!(
+            saw_ahead_of_trailing,
+            "{hz} Hz should emit prints before the trailing hind paw clears them"
+        );
+        prints.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(prints.len(), 11, "{hz} Hz: {prints:?}");
+        assert!(prints.windows(2).all(|s| s[0].1 != s[1].1));
+        for step in prints.windows(2) {
+            assert!(
+                (7.5..=8.5).contains(&(step[1].0 - step[0].0)),
+                "{hz} Hz: {prints:?}"
+            );
+        }
+        counts.push(prints.len());
+        all_positions.push(prints.into_iter().map(|(x, _)| x).collect::<Vec<_>>());
+    }
+    assert_eq!(counts, [11, 11, 11]);
+    for i in 0..11 {
+        let lo = all_positions
+            .iter()
+            .map(|v| v[i])
+            .fold(f32::INFINITY, f32::min);
+        let hi = all_positions
+            .iter()
+            .map(|v| v[i])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            hi - lo <= 0.2,
+            "footfall {i} drifted across refresh rates: {:?}",
+            all_positions.iter().map(|v| v[i]).collect::<Vec<_>>()
+        );
+    }
+
+    // Seated life gestures (wash, scratch, preen, watch) and airborne carry/drop never stamp.
+    let snow = Snow::new(640., 180., DENSITIES[0].1, 30.);
+    let mut cat = Cat::new(17, &snow, CatTiming::desktop());
+    cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    for i in 0..900 {
+        let _ = cat.step(&snow, IDLE, &visit, &plow);
+        assert!(
+            cat.take_paw_prints().is_empty(),
+            "unexpected print while seated/resting on frame {i}"
+        );
+    }
+    let mut desk = effects_core::objects::Desk::new(640., 180., &[]);
+    let mut snow_air = Snow::new(640., 180., DENSITIES[0].1, 30.);
+    let mut cat_air = Cat::new(17, &snow_air, CatTiming::desktop());
+    cat_air.set_frames(Some(
+        FrameSet::parse(std::fs::read(&capture).unwrap()).unwrap(),
+    ));
+    let _ = cat_air.step(&snow_air, IDLE, &visit, &plow);
+    let _ = cat_air.take_paw_prints();
+    let target = cat_air
+        .hit_target(&snow_air, &[], &visit, &plow, None)
+        .unwrap();
+    let head = target.parts()[0].center;
+    desk.set_cat(Some(target));
+    assert!(desk.grab(head, 0.0));
+    desk.drag([head[0] + 40., head[1] - 60.], 0.1);
+    for i in 0..20 {
+        snow_air.step_objects_with_cat(
+            &mut desk,
+            effects_core::ObjectLayer::Moving,
+            &[],
+            0.1 + f64::from(i) / 30.,
+            Some(0),
+            Some(Play {
+                cat: &mut cat_air,
+                idle: IDLE,
+                visit: &visit,
+                plow: &plow,
+            }),
+        );
+        let p = snow_air.step(&[], &[]);
+        assert!(
+            !p.has_paw_prints(),
+            "airborne carry emitted paw prints on frame {i}"
+        );
+    }
+    desk.release(0.8);
+    for i in 0..30 {
+        snow_air.step_objects_with_cat(
+            &mut desk,
+            effects_core::ObjectLayer::Moving,
+            &[],
+            0.8 + f64::from(i) / 30.,
+            Some(0),
+            Some(Play {
+                cat: &mut cat_air,
+                idle: IDLE,
+                visit: &visit,
+                plow: &plow,
+            }),
+        );
+        let p = snow_air.step(&[], &[]);
+        assert!(
+            !p.has_paw_prints(),
+            "landing emitted paw prints on frame {i}"
+        );
+    }
+}
+
+#[test]
+fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows() {
+    let mut snow = Snow::new(640., 240., DENSITIES[0].1, 30.);
+    snow.set_dock(Some(Rect::new(64., 192., 512., 48.)));
+    let win = effects_core::Window {
+        id: 42,
+        frame: Rect::new(80., 96., 300., 80.),
+        seen: 0.,
+    };
+    let _ = snow.step(&[win], &[]);
+
+    snow.set_paw_prints([
+        PawPrint {
+            shape: Impression::Paw { near: true },
+            x: 150.,
+            slot: PawSlot::Floor,
+        },
+        PawPrint {
+            shape: Impression::Paw { near: false },
+            x: 220.,
+            slot: PawSlot::Dock,
+        },
+        PawPrint {
+            shape: Impression::Paw { near: true },
+            x: 180.,
+            slot: PawSlot::Window(42),
+        },
+    ]);
+    let p = snow.step(&[win], &[]);
+    assert!(p.has_paw_prints());
+    assert_eq!(p.paw_prints[0], [150., 1., 1., 0.]);
+    assert_eq!(p.paw_prints[1], [220., (DOCK + 1) as f32, 0., 0.]);
+    assert_eq!(p.paw_prints[2], [180., 2., 1., 0.]);
+    assert_eq!(p.paw_prints[3], [0.; 4]);
+    assert_eq!(p.track_mask >> SLOTS, 0, "paws must not steer falling snow");
+    assert_ne!(p.track_mask & 1, 0);
+    assert_ne!(p.track_mask & (1 << DOCK), 0);
+    assert_ne!(p.track_mask & (1 << 1), 0);
+
+    // Next frame clears one-shot paw stamps.
+    assert!(!snow.step(&[win], &[]).has_paw_prints());
+
+    // A print queued for a window that closes on the same step is dropped.
+    snow.set_paw_prints([PawPrint {
+        shape: Impression::Paw { near: true },
+        x: 180.,
+        slot: PawSlot::Window(42),
+    }]);
+    assert!(!snow.step(&[], &[]).has_paw_prints());
+}
+
+#[test]
+fn snowfall_start_transition_triggers_3d_watch_and_respects_pause_resume_and_cooldown() {
+    let capture = captures().join("ginger.mcat");
+    if !capture.exists() {
+        return;
+    }
+    let bytes = std::fs::read(&capture).unwrap();
+    let visit = Visit::default();
+    let plow = Plow::default();
+    let working = Some(IdleSample {
+        idle_ms: 0,
+        stale: false,
+    });
+
+    // Startup with snow already falling does not falsely trigger the start glance.
+    let mut snow_on = Snow::new(320., 180., DENSITIES[0].1, 30.);
+    snow_on.set_power_scale(1.0);
+    let mut cat_on = Cat::new(17, &snow_on, CatTiming::desktop());
+    cat_on.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+    for _ in 0..90 {
+        let f = cat_on.step(&snow_on, working, &visit, &plow);
+        assert_ne!(f.beat.map(|(b, _)| b), Some(Beat::Watch));
+    }
+
+    // Transitioning from no snowfall (count == 0) to falling snow triggers Watch after 0.6-1.5 s.
+    let mut snow = Snow::new(320., 180., DENSITIES[0].1, 30.);
+    snow.set_power_scale(0.0);
+    let mut cat = Cat::new(17, &snow, CatTiming::desktop());
+    cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    for _ in 0..10 {
+        assert_eq!(cat.step(&snow, working, &visit, &plow).beat, None);
+    }
+    snow.set_power_scale(1.0);
+    let mut saw_watch_at = None;
+    let mut watch_frames = 0usize;
+    for i in 0..240 {
+        let f = cat.step(&snow, working, &visit, &plow);
+        if let Some((Beat::Watch, _)) = f.beat {
+            saw_watch_at.get_or_insert(i);
+            watch_frames += 1;
+        }
+    }
+    let start_frame = saw_watch_at.expect("expected Watch after snowfall started");
+    // 0.6..=1.5 s at 30 Hz = frames 18..=46.
+    assert!(
+        (18..=46).contains(&start_frame),
+        "start_frame={start_frame}"
+    );
+    assert!(
+        (150..=160).contains(&watch_frames),
+        "watch_frames={watch_frames}"
+    );
+
+    // Pausing snow and resuming immediately hits the 5-minute cooldown and does not replay.
+    cat.notify_snowfall_stopped();
+    for _ in 0..90 {
+        let f = cat.step(&snow, working, &visit, &plow);
+        assert_ne!(f.beat.map(|(b, _)| b), Some(Beat::Watch));
+    }
+}

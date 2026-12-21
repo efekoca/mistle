@@ -271,6 +271,7 @@ fn defer_step(params: &Params, copy_dst_slots: impl IntoIterator<Item = usize>) 
     step.plow_slot = SLOTS as u32;
     step.tire_slot = SLOTS as u32;
     step.foot_load = 0.0;
+    step.paw_prints = [[0.0; 4]; 4];
     // Another display can reuse a source slot before we resume.
     for slot in copy_dst_slots {
         if slot < SLOTS {
@@ -3544,6 +3545,7 @@ mod tests {
         right.set_tire(Some([80.0, 110.0]), false);
         let mut cancelled_params = *right.step(&[window], &[]);
         cancelled_params.foot_load = 1.0;
+        cancelled_params.paw_prints[0] = [120.0, 1.0, 0.0, 0.0];
         let copies = Ledger::copies(&incoming, &right);
         assert_eq!(copies, [("left-frame-1", 1, 1)]);
         assert_eq!(cancelled_params.clear_mask & (1 << 1), 0);
@@ -3552,6 +3554,7 @@ mod tests {
         assert_eq!(pending.plow_slot, SLOTS as u32);
         assert_eq!(pending.tire_slot, SLOTS as u32);
         assert_eq!(pending.foot_load, 0.0);
+        assert!(!pending.has_paw_prints());
         // Existing track mask stays set so earlier marks still age, while the adopted slot is
         // guarded with `clear_mask` in case the source reuses its slot before resume.
         assert_eq!(pending.track_mask, cancelled_params.track_mask);

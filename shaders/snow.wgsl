@@ -143,6 +143,10 @@ struct Params {
     gather_columns: vec2i,
     gather_edge: u32,
     return_radius: f32,
+    // Up to four live cat contact spans at the snow crest: (left_x, right_x, lift_pt, slot + 1).
+    cat_contact: array<vec4f, 4>,
+    // Cat contact: (x, slot + 1, near side or body depth, body radius or 0).
+    paw_prints: array<vec4f, 4>,
     heap: array<vec4f, 4>,
 }
 
@@ -169,12 +173,17 @@ const HEAP_THRESHOLD: f32 = 0.375;
 // Rolling deltas use standard columns. A pointer cut uses native heights
 // so an aborted stroke can restore every unit, even on wide screens.
 @group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
-// Floor and Dock heights are capped at 22 and 12 pt. Store up to 32 pt
-// in 13 bits, 3 bits of sole pressure (0 for tires), and the peak cover
-// in the top 16 bits so an old mark cannot reappear after a sweep.
+// Tires and boots store 13 bits of bed, 3 of sole pressure, 13 of peak height.
+// Paws use 9 bits of bed (1/16 pt), a body flag, 3 of offset, zero sole
+// pressure (fresh_share), 9 of cover, 4 of progress, 2 of depth and a flag.
+const PAW: u32 = 1u << 31u;
+// A body contact reuses the three offset and two depth bits for
+// a sampled depth in 1/32 pt. Neither contact has any sole pressure.
+const REST: u32 = 1u << 9u;
+const PAW_MIN: u32 = 640u; // 2.5 pt
 const PRESSED: u32 = 8191u;
-@group(0) @binding(10) var<storage, read_write> tracks: array<u32, 2048>;
-@group(0) @binding(11) var<storage, read> tracks_ro: array<u32, 2048>;
+@group(0) @binding(10) var<storage, read_write> tracks: array<u32, 16384>;
+@group(0) @binding(11) var<storage, read> tracks_ro: array<u32, 16384>;
 
 fn pcg(v: u32) -> u32 {
     let s = v * 747796405u + 2891336453u;
@@ -311,7 +320,7 @@ fn ndc(p: vec2f) -> vec4f {
 
 @compute @workgroup_size(64)
 fn init(@builtin(global_invocation_id) id: vec3u) {
-    if id.x < 2u * COLS {
+    if id.x < SLOTS * COLS {
         tracks[id.x] = 0u;
     }
     if id.x < MAX_PARTICLES {
@@ -404,7 +413,7 @@ fn land_on(s: u32, prev: vec2f, p: Particle, area: f32) -> bool {
         let right = select(idx, idx + 1u, c + 1 < n && stored(s, c + 1) >= 0);
         var a = q;
         var b = q;
-        if (params.track_mask & (1u << s)) != 0u {
+        if (params.track_mask & (1u << (SLOTS + s))) != 0u {
             a = fresh_share(s, idx, left, units, q);
             b = fresh_share(s, idx, right, units, q);
         }
@@ -612,10 +621,11 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
 }
 
 fn track_index(s: u32, c: u32) -> u32 {
-    return select(0u, COLS, s == DOCK) + c;
+    return s * COLS + c;
 }
 
 const COVER: u32 = 640u; // 2.5 pt of fresh snow, in fixed point.
+const PAW_COVER: u32 = 448u; // 1.75 pt of fresh snow fills a shallow cat print.
 // Share the visitor's scale between the boot pressure, support and artwork.
 const VISITOR_SCALE: f32 = 0.92;
 const SOLE_RADIUS: f32 = 4.5 * VISITOR_SCALE;
@@ -632,12 +642,36 @@ fn press_track(s: u32, c: u32, height: u32) {
     if mark == 0u {
         return;
     }
+    if (mark & PAW) != 0u {
+        let bed = (mark & 511u) << 4u;
+        let old = (mark >> 16u) & 511u;
+        // Both fresh cover and loss of the pressed layer erase a mark for good.
+        var fill = max(old, max(height, bed) - bed);
+        fill = max(fill, 2u * (max(height, bed) - height));
+        // At the pile ceiling new flakes disappear without raising the bed.
+        // Integrate the mean incoming area there, only on exposed columns.
+        if height >= u32(max_height(s) * FIXED) && params.count > 0u
+            && !snow_hidden(vec2f(x, surf.y - 0.5), surf.order) {
+            let flux = f32(params.count) * (depth(s, x) - BACK) * params.deposit
+                * (1.45 * COL_W * 30.0 * FIXED) / (params.screen.x * (params.screen.y + 30.0));
+            fill += u32(floor(params.time * flux) - floor((params.time - params.dt) * flux));
+        }
+        if height <= PAW_MIN || fill >= PAW_COVER || surf.had != 0u {
+            tracks[j] = 0u;
+            return;
+        }
+        let age = min(15u, ((mark >> 25u) & 15u) + u32(round(params.dt * 120.0)));
+        let next = (mark & 0xe000ffffu) | (age << 25u) | (fill << 16u);
+        if next != mark { tracks[j] = next; }
+        return;
+    }
     let pressed = mark & PRESSED;
-    let peak = max(mark >> 16u, height);
-    if height + 96u < pressed || peak >= pressed + COVER || surf.had != 0u {
+    let prev_peak = (mark >> 16u) & PRESSED;
+    let peak = max(prev_peak, min(height, PRESSED));
+    if height < 64u || height + 96u < pressed || peak >= pressed + COVER || surf.had != 0u {
         tracks[j] = 0u;
-    } else if peak > (mark >> 16u) {
-        tracks[j] = (peak << 16u) | (mark & 65535u);
+    } else if peak > prev_peak {
+        tracks[j] = (mark & 0xe000ffffu) | (peak << 16u);
     }
 }
 
@@ -871,10 +905,11 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
             pile = pile * profile.y + vec2f(0.0, select(-slope, slope, u < surf.width - u));
         }
     }
-    var trace = vec3f(0.0);
+    var trace = vec4f(0.0);
     if (params.track_mask & (1u << in.slot)) != 0u && pile.x > 0.0 {
         trace = track_imprint(in.slot, x - surf.x0, pile.x, in.world.y - base + pile.x, px);
     }
+    pile.y += trace.w;
     let h = pile.x - trace.x;
     let present = smoothstep(0.15, 0.5, h);
     let depth = in.world.y - (base - h);
