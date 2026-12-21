@@ -128,7 +128,7 @@ struct Capture {
     socket: [f32; 2],
     reference: usize,
     stream: Range<usize>,
-    crest: Option<[u8; 2]>,
+    crest: Option<[[f32; 3]; 4]>,
 }
 
 pub struct FrameSet {
@@ -1425,42 +1425,107 @@ impl Drawing {
         }
     }
 
-    // The snow is drawn over the resident. Keep the unmarked crest in
-    // front of fur and the contact shadow even when revisiting a hollow.
-    // Scan only once per decoded ground pose, down from the deepest
-    // burial (6 pt) plus the antialiased rim. Captures have two texels/pt.
-    pub(super) fn crest_contact(&mut self) -> Option<[f32; 4]> {
+    // The snow is drawn over the resident. Hide hollows only directly under
+    // grounded paws or body segments, never across open snow between legs.
+    // Cache up to four fur spans [left_tx, right_tx, lift_half_pt] per pose.
+    pub(super) fn crest_contact(&mut self) -> [[f32; 4]; 4] {
         let u = &self.uniforms;
-        if u.slot >= SLOTS as u32 || self.count == 0 {
-            return None;
+        if u.slot >= SLOTS as u32 || self.count == 0 || u.land_t < 1. {
+            return [[0.; 4]; 4];
         }
-        let f = self.frames.as_mut()?;
-        let pose = f.poses.get_mut(f.current?)?;
-        let &[left, right] = &*pose.crest.get_or_insert_with(|| {
-            let mut lo = WIDTH;
-            let mut hi = 0;
+        let slot = (u.slot + 1) as f32;
+        let Some(f) = self.frames.as_mut() else {
+            return [[0.; 4]; 4];
+        };
+        let Some(current) = f.current else {
+            return [[0.; 4]; 4];
+        };
+        let Some(pose) = f.poses.get_mut(current) else {
+            return [[0.; 4]; 4];
+        };
+        let spans = *pose.crest.get_or_insert_with(|| {
             let base = 2 * BASE as usize;
-            for row in
-                f.pixels[(base - 16) * WIDTH * 4..(base + 4) * WIDTH * 4].chunks_exact(WIDTH * 4)
-            {
-                // Ignore the diffuse outer penumbra, which can span almost
-                // the entire atlas. The shadow layer itself is unchanged.
-                let solid = |p: &[u8]| p[3] >= 64;
-                if let Some(x) = row.chunks_exact(4).position(solid) {
-                    lo = lo.min(x);
-                    hi = hi.max(row.chunks_exact(4).rposition(solid).unwrap() + 1);
+            let scan = |y0: usize, y1: usize, skip: &[u8; WIDTH]| {
+                let mut low = [0u8; WIDTH];
+                let mut alpha = [0u8; WIDTH];
+                for y in y0..y1 {
+                    let row = &f.pixels[y * WIDTH * 4..(y + 1) * WIDTH * 4];
+                    for (x, p) in row.chunks_exact(4).enumerate() {
+                        if skip[x] == 0 && p[..3] != [0; 3] {
+                            alpha[x] = alpha[x].max(p[3]);
+                            if p[3] >= 64 {
+                                low[x] = y as u8;
+                            }
+                        }
+                    }
                 }
+                let mut out = Vec::new();
+                let mut i = 0;
+                while i < WIDTH {
+                    if low[i] > 0 {
+                        let mut j = i;
+                        let mut max_y = 0u8;
+                        while j < WIDTH && low[j] > 0 {
+                            max_y = max_y.max(low[j]);
+                            j += 1;
+                        }
+                        let left = if i == 0 {
+                            0.
+                        } else {
+                            let a0 = f32::from(alpha[i - 1]);
+                            let a1 = f32::from(alpha[i]);
+                            (i as f32 - 0.5) + (64. - a0) / (a1 - a0).max(1.)
+                        };
+                        let right = if j == WIDTH {
+                            WIDTH as f32
+                        } else {
+                            let a0 = f32::from(alpha[j - 1]);
+                            let a1 = f32::from(alpha[j]);
+                            (j as f32 - 0.5) + (a0 - 64.) / (a0 - a1).max(1.)
+                        };
+                        let bottom = base.saturating_sub(usize::from(max_y) + 1) as f32 * 0.5;
+                        out.push([left, right, bottom]);
+                        i = j;
+                    } else {
+                        i += 1;
+                    }
+                }
+                (low, out)
+            };
+            let (low, mut runs) = scan(base - 7, base + 4, &[0; WIDTH]);
+            let merge = |list: &mut Vec<[f32; 3]>, limit: usize| {
+                while list.len() > limit {
+                    let k = (0..list.len() - 1)
+                        .min_by(|&a, &b| {
+                            (list[a + 1][0] - list[a][1]).total_cmp(&(list[b + 1][0] - list[b][1]))
+                        })
+                        .unwrap();
+                    list[k] = [list[k][0], list[k + 1][1], list[k][2].min(list[k + 1][2])];
+                    list.remove(k + 1);
+                }
+            };
+            merge(&mut runs, 4);
+            if runs.len() < 4 {
+                let (_, mut upper) = scan(base - 15, base - 7, &low);
+                merge(&mut upper, 4 - runs.len());
+                runs.extend(upper);
             }
-            [lo as u8, hi as u8]
+            let mut result = [[0.; 3]; 4];
+            for (dst, src) in result.iter_mut().zip(runs) {
+                *dst = src;
+            }
+            result
         });
-        if left >= right {
-            return None;
-        }
         let start = u.anchor[0] + self.vertices[0].world[0];
         let dx = (self.vertices[1].world[0] - self.vertices[0].world[0]) / WIDTH as f32;
-        let a = start + f32::from(left) * dx;
-        let b = start + f32::from(right) * dx;
-        Some([a.min(b), a.max(b), (u.slot + 1) as f32, 0.])
+        spans.map(|[left, right, bottom]| {
+            if left >= right {
+                return [0.; 4];
+            }
+            let a = start + left * dx;
+            let b = start + right * dx;
+            [a.min(b), a.max(b), bottom, slot]
+        })
     }
 
     /// An index is stable only for the lifetime of its coat.

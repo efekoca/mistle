@@ -578,38 +578,48 @@ fn stroll_timing(walk_ms: u64) -> CatTiming {
 }
 
 #[test]
-fn hind_contact_follows_a_moving_ledge_and_waits_for_both_heels_in_either_direction() {
+fn paw_liftoff_emits_immediately_follows_moving_ledge_and_dedups_direct_register() {
     for facing in [Facing::Left, Facing::Right] {
         let mut steps = Footfalls::default();
         let mut out = PawPrints::default();
-        let mut u = Uniforms {
-            anchor: [100., 120.],
-            ..Uniforms::default()
-        };
         let sign = facing.sign() as f32;
+
+        // Near forepaw (index 0) plants, ledge translates, and liftoff emits immediately.
         let mut feet = [[0.; 2]; 4];
-        feet[1][0] = -2.69 * sign;
+        feet[0][0] = (1.35 - 2.69) * sign;
         steps.sample(facing, 100., feet, [0.; 4]);
-        steps.sample(facing, 100., feet, [0., 0.35, 0., 0.]);
+        steps.sample(facing, 100., feet, [0.35, 0., 0., 0.]);
         steps.translate(10.);
         steps.sample(facing, 110., feet, [0.; 4]);
         steps.translate(5.);
-        u.anchor[0] = 115. + 10. * sign;
-        u.paws[3] = -8. * sign;
-        steps.uncover(&u, PawSlot::Window(42), &mut out);
-        assert!(out.is_empty());
-        u.paws[3] = -2. * sign;
-        steps.uncover(&u, PawSlot::Window(42), &mut out);
-        steps.uncover(&u, PawSlot::Window(42), &mut out);
+        steps.drain(PawSlot::Window(42), &mut out);
+        steps.drain(PawSlot::Window(42), &mut out);
         assert_eq!(out.len(), 1);
-        let print = out.into_iter().next().unwrap();
+        let print = out.take().into_iter().next().unwrap();
         assert!((print.x - 115.).abs() < 0.001);
         assert_eq!(print.slot, PawSlot::Window(42));
+        assert_eq!(print.shape, Impression::Paw { near: true });
+
+        // Near hind paw (index 1) direct-registers into the same print without duplicating.
+        feet[1][0] = (-1.35 - 2.69) * sign;
+        steps.sample(facing, 115., feet, [0., 0.35, 0., 0.]);
+        steps.sample(facing, 115., feet, [0.; 4]);
+        steps.drain(PawSlot::Window(42), &mut out);
+        assert!(out.is_empty());
+
+        // A hind paw lifting from a spot with no prior forepaw print emits immediately.
+        steps.sample(facing, 130., feet, [0., 0.35, 0., 0.]);
+        steps.sample(facing, 130., feet, [0.; 4]);
+        steps.drain(PawSlot::Window(42), &mut out);
+        assert_eq!(out.len(), 1);
+        let hind = out.take().into_iter().next().unwrap();
+        assert!((hind.x - 130.).abs() < 0.001);
+        assert_eq!(hind.shape, Impression::Paw { near: true });
     }
 }
 
 #[test]
-fn hind_lifts_uncover_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resting() {
+fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resting() {
     let capture = captures().join("ginger.mcat");
     if !capture.exists() {
         return;
@@ -626,10 +636,10 @@ fn hind_lifts_uncover_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_r
         let mut cat = Cat::new(17, &snow, stroll_timing(1500));
         cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
         let mut prints = Vec::new();
-        let mut sides = Vec::new();
         let mut hollows = 0;
         let mut walked = false;
         let mut stopped = false;
+        let mut saw_ahead_of_trailing = false;
         for _ in 0..(20 * hz) {
             let state = cat.step(&snow, IDLE, &visit, &plow).state;
             let emitted: Vec<_> = cat.take_paw_prints().into_iter().collect();
@@ -658,14 +668,16 @@ fn hind_lifts_uncover_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_r
                     "{hz} Hz emitted paw prints while {state:?}: {emitted:?}"
                 );
             }
+            let u = &cat.drawing.uniforms;
+            let trailing = u.anchor[0] + u.paws[1].min(u.paws[3]);
             for print in emitted {
                 assert_eq!(print.slot, PawSlot::Floor);
                 assert!(print.x > 100. && print.x < 540., "out of bounds: {print:?}");
                 let Impression::Paw { near } = print.shape else {
                     panic!("unexpected rest")
                 };
-                sides.push(near);
-                prints.push(print.x);
+                saw_ahead_of_trailing |= print.x > trailing;
+                prints.push((print.x, near));
             }
             walked |= state == State::Walk;
             if walked && state == State::StandToSit {
@@ -675,20 +687,24 @@ fn hind_lifts_uncover_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_r
         }
         assert_eq!(hollows, 1);
         assert!(walked && stopped, "{hz} Hz did not complete stroll");
-        // The last of ten hind lifts stays behind the other heel as the cat stops.
-        assert_eq!(prints.len(), 9, "{hz} Hz: {prints:?}");
-        assert!(sides.windows(2).all(|s| s[0] != s[1]));
+        assert!(
+            saw_ahead_of_trailing,
+            "{hz} Hz should emit prints before the trailing hind paw clears them"
+        );
+        prints.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(prints.len(), 11, "{hz} Hz: {prints:?}");
+        assert!(prints.windows(2).all(|s| s[0].1 != s[1].1));
         for step in prints.windows(2) {
             assert!(
-                (7.5..=8.5).contains(&(step[1] - step[0])),
+                (7.5..=8.5).contains(&(step[1].0 - step[0].0)),
                 "{hz} Hz: {prints:?}"
             );
         }
         counts.push(prints.len());
-        all_positions.push(prints);
+        all_positions.push(prints.into_iter().map(|(x, _)| x).collect::<Vec<_>>());
     }
-    assert_eq!(counts, [9, 9, 9]);
-    for i in 0..9 {
+    assert_eq!(counts, [11, 11, 11]);
+    for i in 0..11 {
         let lo = all_positions
             .iter()
             .map(|v| v[i])

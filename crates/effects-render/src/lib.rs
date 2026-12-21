@@ -301,8 +301,8 @@ pub struct Params {
     /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
     pub gather_edge: u32,
     pub return_radius: f32,
-    /// Horizontal extent of the visible resident at the crest and slot plus one.
-    pub cat_contact: [f32; 4],
+    /// Live cat contact spans at the snow crest: `(left_x, right_x, lift_pt, slot + 1)`.
+    pub cat_contact: [[f32; 4]; 4],
     /// One-shot cat contacts: (x, slot + 1, near side, 0) for a paw,
     /// (x, slot + 1, depth, radius) for a resting body.
     pub paw_prints: [[f32; 4]; 4],

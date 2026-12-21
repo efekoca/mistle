@@ -81,7 +81,7 @@ impl Cat {
     fn snow_contacts(&mut self, tracked: u32) -> PawPrints {
         let mut contacts = self.take_paw_prints();
         if !self.hidden && (tracked != 0 || !contacts.is_empty()) {
-            contacts.contact = self.drawing.crest_contact().unwrap_or_default();
+            contacts.contact = self.drawing.crest_contact();
         }
         contacts
     }

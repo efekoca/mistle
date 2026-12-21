@@ -60,12 +60,17 @@ fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> v
     let next = clamp(i32(c) + select(-1, 1, offset > 0.0), 0, i32(COLS) - 1);
     let neighbour = tracks_ro[track_index(slot, u32(next))];
     if (mark & PAW) != 0u {
-        let contact = params.cat_contact;
+        let x = local_x + surf.x0;
+        let sink = clamp(height * 0.3, 0.0, 6.0);
+        let grow = max(0.0, sink - 2.0) * 0.75;
         var visible = 1.0;
-        if contact.z == f32(slot + 1u) {
-            let x = local_x + surf.x0;
-            let gap = max(contact.x - x, x - contact.y);
-            visible = smoothstep(0.5, 3.5, gap);
+        for (var i = 0u; i < 4u; i++) {
+            let span = params.cat_contact[i];
+            if span.w == f32(slot + 1u) {
+                let submerged = 1.0 - smoothstep(sink + RIM, sink + RIM + 1.0, span.z);
+                let gap = max((span.x - grow) - x, x - (span.y + grow));
+                visible = min(visible, mix(1.0, smoothstep(0.0, 1.8, gap), submerged));
+            }
         }
         if (mark & REST) != 0u {
             return visible * rest_hollow(mark, neighbour, offset, depth);

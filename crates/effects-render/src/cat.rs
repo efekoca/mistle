@@ -96,8 +96,8 @@ pub struct Uniforms {
     from_dock_x0: f32,
     from_dock_width: f32,
     dusting: f32,
-    paws: [f32; 4],
-    weights: [f32; 4],
+    pub paws: [f32; 4],
+    pub weights: [f32; 4],
 }
 
 impl Default for Uniforms {
@@ -138,7 +138,7 @@ pub enum Impression {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PawPrints {
-    pub(super) contact: [f32; 4],
+    pub(super) contact: [[f32; 4]; 4],
     items: [Option<PawPrint>; 4],
     len: usize,
 }
@@ -178,7 +178,7 @@ impl IntoIterator for PawPrints {
 }
 
 #[derive(Default)]
-enum HindPaw {
+enum Paw {
     #[default]
     Rest,
     Swing,
@@ -188,11 +188,20 @@ enum HindPaw {
 #[derive(Default)]
 struct Footfalls {
     facing: Option<Facing>,
-    hind: [HindPaw; 2],
-    released: [Option<f32>; 2],
+    paws: [Paw; 4],
+    last_fore: [Option<f32>; 2],
+    released: [Option<(f32, bool)>; 4],
+    len: usize,
 }
 
 impl Footfalls {
+    fn push_release(&mut self, x: f32, near: bool) {
+        if self.len < self.released.len() {
+            self.released[self.len] = Some((x, near));
+            self.len += 1;
+        }
+    }
+
     fn sample(&mut self, facing: Facing, anchor: f32, paws: [[f32; 2]; 4], weights: [f32; 4]) {
         if self.facing != Some(facing) {
             *self = Self {
@@ -200,52 +209,60 @@ impl Footfalls {
                 ..Self::default()
             };
         }
-        // A hind paw steps in its forepaw's track. Only the hind lift
-        // uncovers the hollow, after the weight has left that spot.
-        for (side, foot) in [1, 3].into_iter().enumerate() {
-            let paw = &mut self.hind[side];
+        let sign = facing.sign() as f32;
+        // Emit a print as soon as the paw lifts off. A hind paw steps into
+        // its forepaw's track, so skip emitting a duplicate when the forepaw
+        // already stamped that spot on the same side.
+        for foot in 0..4 {
+            let side = foot / 2;
+            let fore = foot % 2 == 0;
             let load = weights[foot];
             if load <= 0.05 {
-                if let HindPaw::Planted(x) = *paw {
-                    self.released[side] = Some(x);
+                if let Paw::Planted(x) = self.paws[foot] {
+                    if fore {
+                        self.last_fore[side] = Some(x);
+                        self.push_release(x, side == 0);
+                    } else if self.last_fore[side].is_some_and(|fx| (fx - x).abs() <= 3.0) {
+                        self.last_fore[side] = None;
+                    } else {
+                        self.push_release(x, side == 0);
+                    }
                 }
-                *paw = HindPaw::Swing;
-            } else if load >= 0.30 && !matches!(paw, HindPaw::Rest) {
-                // The capture interleaves near/far pairs. Remove the lateral
-                // offset (0.329 × 18 pt × cos 63°) while the sole is still.
+                self.paws[foot] = Paw::Swing;
+            } else if load >= 0.30 && !matches!(self.paws[foot], Paw::Rest) {
+                // Undo the 63° camera's lateral projection (0.329 × 18 pt × cos 63°)
+                // and centre each fore/hind pair on their shared direct-register spot.
                 let lateral = if side == 0 { 2.69 } else { -2.69 };
-                *paw = HindPaw::Planted(anchor + paws[foot][0] + lateral * facing.sign() as f32);
+                let register = if fore { -1.35 } else { 1.35 };
+                self.paws[foot] =
+                    Paw::Planted(anchor + paws[foot][0] + (lateral + register) * sign);
             }
         }
     }
 
-    fn uncover(&mut self, u: &Uniforms, slot: PawSlot, out: &mut PawPrints) {
-        let Some(facing) = self.facing else { return };
-        let sign = facing.sign() as f32;
-        let trailing = (u.paws[1] * sign).min(u.paws[3] * sign);
-        // A lifted far foot may still be hidden by the nearer heel.
-        // Allow 3 pt for the sole and 3 pt for the hollow.
-        for (side, plant) in self.released.iter_mut().enumerate() {
-            if let Some(x) = *plant
-                && (u.anchor[0] - x) * sign + trailing >= 6.
-            {
+    fn drain(&mut self, slot: PawSlot, out: &mut PawPrints) {
+        let len = std::mem::take(&mut self.len);
+        for item in &mut self.released[..len] {
+            if let Some((x, near)) = item.take() {
                 out.push(PawPrint {
                     x,
                     slot,
-                    shape: Impression::Paw { near: side == 0 },
+                    shape: Impression::Paw { near },
                 });
-                *plant = None;
             }
         }
     }
 
     fn translate(&mut self, dx: f32) {
-        for paw in &mut self.hind {
-            if let HindPaw::Planted(x) = paw {
+        for paw in &mut self.paws {
+            if let Paw::Planted(x) = paw {
                 *x += dx;
             }
         }
-        for x in self.released.iter_mut().flatten() {
+        for x in self.last_fore.iter_mut().flatten() {
+            *x += dx;
+        }
+        for (x, _) in self.released[..self.len].iter_mut().flatten() {
             *x += dx;
         }
     }
@@ -819,9 +836,7 @@ impl Cat {
             );
         }
         if let Some(slot) = support {
-            self.drawing
-                .footfalls
-                .uncover(&self.drawing.uniforms, slot, &mut self.pending_paws);
+            self.drawing.footfalls.drain(slot, &mut self.pending_paws);
         } else {
             self.drawing.clear_footfalls();
         }

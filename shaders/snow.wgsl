@@ -143,7 +143,8 @@ struct Params {
     gather_columns: vec2i,
     gather_edge: u32,
     return_radius: f32,
-    cat_contact: vec4f,
+    // Up to four live cat contact spans at the snow crest: (left_x, right_x, lift_pt, slot + 1).
+    cat_contact: array<vec4f, 4>,
     // Cat contact: (x, slot + 1, near side or body depth, body radius or 0).
     paw_prints: array<vec4f, 4>,
 }

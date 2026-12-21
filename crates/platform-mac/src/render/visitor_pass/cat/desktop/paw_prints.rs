@@ -312,7 +312,7 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
         }
         assert_eq!(hollows, 1);
         assert!(
-            walked && stamped_frames == 9,
+            walked && stamped_frames == 11,
             "slot={slot} stamped={stamped_frames}"
         );
         let after = stage.scene.test_heights(&stage.queue)[slot];
@@ -454,7 +454,7 @@ fn walking_prints_in_metal_match_across_15_30_and_60_hz() {
         assert_eq!(hollows, 1);
         totals.push(stamps);
     }
-    assert_eq!(totals, [9, 9, 9], "footfall counts across 15/30/60 Hz");
+    assert_eq!(totals, [11, 11, 11], "footfall counts across 15/30/60 Hz");
 }
 
 #[test]
@@ -637,8 +637,240 @@ fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
         marked += usize::from(ca != cb);
     }
     assert_eq!(count, 120);
-    // The first heel clears the snow on frame 27. Its trace eases in from zero.
-    assert_eq!(marked, 93);
+    // The first print eases in from zero immediately after the first step lifts.
+    assert_eq!(marked, 95);
+}
+
+#[test]
+fn planted_soles_have_no_gap_above_snow_and_liftoff_reveals_prints_under_the_cat() {
+    if !source().is_dir() {
+        return;
+    }
+    const WIDTH: usize = 320;
+    const HEIGHT: usize = 120;
+    const SCALE: usize = 2;
+    let row_px = WIDTH * SCALE;
+
+    for (coat, depth) in [
+        (CatCoat::Ginger, 4.5f32),
+        (CatCoat::Black, 6.0),
+        (CatCoat::Ginger, 10.0),
+    ] {
+        let crest = ((HEIGHT as f32 - depth).round() as usize) * SCALE;
+        let band = crest - 2 * SCALE..crest + 4 * SCALE;
+        let setup = || {
+            let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, 30, None);
+            let mut desk = Desk::new(WIDTH as f64, HEIGHT as f64, &[]);
+            stage.snow.set_power_scale(0.0);
+            resident(&stage, coat, seated_timing(1));
+            let pile = flat_pile(&stage, 0, WIDTH, depth);
+            tick_cat(&mut stage, &mut desk, &[], 0., &[pile]);
+            (stage, desk)
+        };
+        let (mut plain, mut da) = setup();
+        let (mut printed, mut db) = setup();
+        let mut walked = false;
+        let mut planted_checks = 0usize;
+        let mut under_belly_frames = 0usize;
+        for i in 1..400 {
+            let now = f64::from(i) / 30.;
+            let state = plain.step_cat_with_idle(&mut da, now, IDLE);
+            plain.snow.set_paw_prints([]);
+            render_once(&mut plain, &[], &[]);
+            assert_eq!(state, tick_cat(&mut printed, &mut db, &[], now, &[]));
+            walked |= state == State::Walk;
+            if !matches!(state, State::Start | State::Walk | State::Stop) {
+                if walked {
+                    break;
+                }
+                continue;
+            }
+            let (cat, pa, pb) = compare_cat_layers(&plain, &printed, i);
+            // Every opaque cat pixel and every pixel outside the snow crest stays identical.
+            if let Some((j, ((x, y), z))) = pa
+                .chunks_exact(4)
+                .zip(pb.chunks_exact(4))
+                .zip(cat.chunks_exact(4))
+                .enumerate()
+                .find(|&(j, ((x, y), z))| !(x == y || (band.contains(&(j / row_px)) && z[3] < 128)))
+            {
+                panic!(
+                    "depth={depth} frame={i} state={state:?} px=({},{}) cat={z:?} plain={x:?} printed={y:?}",
+                    j % row_px,
+                    j / row_px,
+                );
+            }
+            let (anchor, paws, weights) = printed.scene.with_cat(|r| {
+                let u = &r.unwrap().drawing.uniforms;
+                (u.anchor[0], u.paws, u.weights)
+            });
+            // Directly under every planted sole, the snow crest line must match unmarked snow
+            // with zero hollow dip (no floating paw / visible gap).
+            for foot in 0..4 {
+                if weights[foot] < 0.30 {
+                    continue;
+                }
+                let cx = ((anchor + paws[foot]) * SCALE as f32).round() as isize;
+                let x0 = (cx - 2 * SCALE as isize).max(0) as usize;
+                let x1 = (cx + 2 * SCALE as isize + 1).min(row_px as isize) as usize;
+                for x in x0..x1 {
+                    let has_sole = (crest - 3 * SCALE..crest + SCALE)
+                        .any(|y| cat[(y * row_px + x) * 4 + 3] >= 128);
+                    if !has_sole {
+                        continue;
+                    }
+                    planted_checks += 1;
+                    for y in band.clone() {
+                        let o = (y * row_px + x) * 4;
+                        assert_eq!(
+                            &pa[o..o + 4],
+                            &pb[o..o + 4],
+                            "gap under planted foot {foot} at depth={depth} frame={i} px=({x},{y})"
+                        );
+                    }
+                }
+            }
+            // Check whether a front-paw print is already visible strictly between the
+            // trailing hind paw and the leading front paw (under the cat's belly).
+            if state == State::Walk {
+                let lo = ((anchor + paws.into_iter().fold(f32::INFINITY, f32::min) + 2.0)
+                    * SCALE as f32)
+                    .round()
+                    .max(0.) as usize;
+                let hi = ((anchor + paws.into_iter().fold(f32::NEG_INFINITY, f32::max) - 2.0)
+                    * SCALE as f32)
+                    .round()
+                    .min(row_px as f32) as usize;
+                let under_belly = band.clone().any(|y| {
+                    (lo..hi).any(|x| {
+                        let o = (y * row_px + x) * 4;
+                        pa[o..o + 4] != pb[o..o + 4]
+                    })
+                });
+                under_belly_frames += usize::from(under_belly);
+            }
+        }
+        assert!(walked);
+        assert!(
+            planted_checks > 500,
+            "depth={depth} planted_checks={planted_checks}"
+        );
+        assert!(
+            under_belly_frames >= 10,
+            "depth={depth} expected prints visible under belly during walk, got {under_belly_frames}"
+        );
+    }
+}
+
+#[test]
+fn rest_hollows_reveal_progressively_as_kiri_rises_from_sit_and_sleep() {
+    if !source().is_dir() {
+        return;
+    }
+    const WIDTH: usize = 320;
+    const HEIGHT: usize = 120;
+    const DEPTH: f32 = 6.0;
+    const SCALE: usize = 2;
+    let row_px = WIDTH * SCALE;
+    let crest = (HEIGHT - DEPTH as usize) * SCALE;
+    let band = crest - 2 * SCALE..crest + 4 * SCALE;
+
+    let sit_timing = || seated_timing(1500);
+    let sleep_timing = || {
+        let mut t = walk_timing(1600);
+        t.sleep_to_wake = [1500; 2];
+        t
+    };
+
+    for (label, timing, trigger) in [
+        ("sit", sit_timing as fn() -> CatTiming, State::SitToStand),
+        ("sleep", sleep_timing as fn() -> CatTiming, State::WakeUp),
+    ] {
+        let setup = || {
+            let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, 30, None);
+            let mut desk = Desk::new(WIDTH as f64, HEIGHT as f64, &[]);
+            stage.snow.set_power_scale(0.0);
+            resident(&stage, CatCoat::Ginger, timing());
+            let pile = flat_pile(&stage, 0, WIDTH, DEPTH);
+            tick_cat(&mut stage, &mut desk, &[], 0., &[pile]);
+            (stage, desk)
+        };
+        let (mut plain, mut da) = setup();
+        let (mut printed, mut db) = setup();
+        let mut released = false;
+        let mut rest_anchor = 0f32;
+        let mut visible_before_walk = 0usize;
+        let mut max_before_walk = 0usize;
+        let mut visible_after_clear = 0usize;
+        let mut walked = false;
+        for i in 1..900 {
+            let now = f64::from(i) / 30.;
+            let state = plain.step_cat_with_idle(&mut da, now, IDLE);
+            plain.snow.set_paw_prints([]);
+            render_once(&mut plain, &[], &[]);
+            assert_eq!(state, tick_cat(&mut printed, &mut db, &[], now, &[]));
+            let (cat, pa, pb) = compare_cat_layers(&plain, &printed, i);
+            if let Some((j, ((x, y), z))) = pa
+                .chunks_exact(4)
+                .zip(pb.chunks_exact(4))
+                .zip(cat.chunks_exact(4))
+                .enumerate()
+                .find(|&(j, ((x, y), z))| !(x == y || (band.contains(&(j / row_px)) && z[3] < 128)))
+            {
+                panic!(
+                    "{label} frame={i} state={state:?} px=({},{}) cat={z:?} plain={x:?} printed={y:?}",
+                    j % row_px,
+                    j / row_px,
+                );
+            }
+            if state == trigger && !released {
+                released = true;
+                rest_anchor = printed
+                    .scene
+                    .with_cat(|r| r.unwrap().drawing.uniforms.anchor[0]);
+            }
+            if !released {
+                assert!(pa == pb, "{label} stamped before {trigger:?} at frame {i}");
+                continue;
+            }
+            // Count changed crest columns within the resting zone around `rest_anchor`.
+            let x0 = ((rest_anchor - 20.0) * SCALE as f32).round().max(0.) as usize;
+            let x1 = ((rest_anchor + 20.0) * SCALE as f32)
+                .round()
+                .min(row_px as f32) as usize;
+            let uncovered_cols = (x0..x1)
+                .filter(|&x| {
+                    band.clone().any(|y| {
+                        let o = (y * row_px + x) * 4;
+                        pa[o..o + 4] != pb[o..o + 4]
+                    })
+                })
+                .count();
+            if matches!(
+                state,
+                State::WakeUp | State::Yawn | State::SitToStand | State::Stand
+            ) {
+                if uncovered_cols > 0 {
+                    visible_before_walk += 1;
+                }
+                max_before_walk = max_before_walk.max(uncovered_cols);
+            }
+            walked |= state == State::Walk;
+            if walked && state == State::Stop {
+                visible_after_clear = uncovered_cols;
+                break;
+            }
+        }
+        assert!(released && walked, "{label} did not finish cycle");
+        assert!(
+            visible_before_walk >= 3 && max_before_walk >= 6,
+            "{label} rest hollow waited until walk: frames={visible_before_walk} cols={max_before_walk}"
+        );
+        assert!(
+            visible_after_clear > max_before_walk,
+            "{label} rest hollow should continue revealing as Kiri leaves: before={max_before_walk} after={visible_after_clear}"
+        );
+    }
 }
 
 #[test]
@@ -689,14 +921,23 @@ fn returning_to_the_same_seat_keeps_the_cat_and_shadow_pixel_identical() {
                 }
             }
         }
-        assert!(
-            plain
-                .chunks_exact(4)
-                .zip(marked.chunks_exact(4))
-                .zip(cat.chunks_exact(4))
-                .enumerate()
-                .all(|(j, ((x, y), z))| x == y || ((224..236).contains(&(j / 448)) && z[3] < 128))
-        );
+        if let Some((j, ((x, y), z))) = plain
+            .chunks_exact(4)
+            .zip(marked.chunks_exact(4))
+            .zip(cat.chunks_exact(4))
+            .enumerate()
+            .find(|&(j, ((x, y), z))| !(x == y || ((224..236).contains(&(j / 448)) && z[3] < 128)))
+        {
+            let px = j % 448;
+            let py = j / 448;
+            let contact = b.snow.params().cat_contact;
+            let anchor = b.scene.with_cat(|r| r.unwrap().drawing.uniforms.anchor);
+            panic!(
+                "frame {i} state={state:?} anchor={anchor:?} pixel=({px},{py}) (pt {:.1},{:.1}) cat={z:?} plain={x:?} marked={y:?} contact={contact:?}",
+                px as f32 * 0.5,
+                py as f32 * 0.5,
+            );
+        }
     }
     assert_eq!(seats, [80., 160.]);
     assert_eq!(returned, 10);
@@ -760,5 +1001,110 @@ fn resting_hollows_ease_in_repress_and_fill_without_altering_the_bed() {
         assert!(covered != stage.target.front_pixels().1);
         bed(&mut stage, 6.);
         assert!(covered == bed(&mut stage, 7.));
+    }
+}
+
+#[test]
+fn capture_walk_timing_video() {
+    let Some(path) = std::env::var_os("MISTLE_PAW_TIMING_BGRA") else {
+        return;
+    };
+    if !source().is_dir() {
+        return;
+    }
+    let mut out = BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut stage = Stage::new([320, 120], 2, 60, None);
+    let mut desk = Desk::new(320., 120., &[]);
+    stage.snow.set_power_scale(0.0);
+    let mut timing = seated_timing(1);
+    timing.walk_stroll = [2600; 2];
+    resident(&stage, CatCoat::Ginger, timing);
+    let pile = flat_pile(&stage, 0, 320, 6.0);
+    tick_cat(&mut stage, &mut desk, &[], 0., &[pile]);
+    let mut walked = false;
+    let mut recording = false;
+    let mut tail = 0usize;
+    let mut frames = 0usize;
+    for i in 1..1200 {
+        let state = tick_cat(&mut stage, &mut desk, &[], f64::from(i) / 60., &[]);
+        if state == State::Start {
+            recording = true;
+        }
+        walked |= state == State::Walk;
+        if recording {
+            let (_, pixels) = stage.target.front_pixels();
+            out.write_all(&pixels).unwrap();
+            frames += 1;
+            if walked && !matches!(state, State::Start | State::Walk | State::Stop) {
+                tail += 1;
+                if tail >= 45 {
+                    break;
+                }
+            }
+        }
+    }
+    out.flush().unwrap();
+    eprintln!("capture_walk_timing_video: wrote {frames} frames (640x240 @ 60fps)");
+}
+
+#[test]
+fn capture_rest_imprint_video() {
+    let sit_path = std::env::var_os("MISTLE_PAW_REST_SIT_BGRA");
+    let sleep_path = std::env::var_os("MISTLE_PAW_REST_SLEEP_BGRA");
+    if (sit_path.is_none() && sleep_path.is_none()) || !source().is_dir() {
+        return;
+    }
+    let record = |path: std::ffi::OsString,
+                  timing: CatTiming,
+                  rest_state: State,
+                  hold_frames: usize| {
+        let mut out = BufWriter::new(std::fs::File::create(path).unwrap());
+        let mut stage = Stage::new([320, 120], 2, 60, None);
+        let mut desk = Desk::new(320., 120., &[]);
+        stage.snow.set_power_scale(0.0);
+        resident(&stage, CatCoat::Ginger, timing);
+        let pile = flat_pile(&stage, 0, 320, 6.0);
+        tick_cat(&mut stage, &mut desk, &[], 0., &[pile]);
+        let mut in_rest = 0usize;
+        let mut recording = false;
+        let mut walked = false;
+        let mut tail = 0usize;
+        let mut frames = 0usize;
+        for i in 1..2000 {
+            let state = tick_cat(&mut stage, &mut desk, &[], f64::from(i) / 60., &[]);
+            if state == rest_state {
+                in_rest += 1;
+                if in_rest >= hold_frames {
+                    recording = true;
+                }
+            }
+            walked |= state == State::Walk;
+            if recording {
+                let (_, pixels) = stage.target.front_pixels();
+                out.write_all(&pixels).unwrap();
+                frames += 1;
+                if walked && !matches!(state, State::Start | State::Walk | State::Stop) {
+                    tail += 1;
+                    if tail >= 45 {
+                        break;
+                    }
+                }
+            }
+        }
+        out.flush().unwrap();
+        eprintln!(
+            "capture_rest_imprint_video({rest_state:?}): wrote {frames} frames (640x240 @ 60fps)"
+        );
+    };
+    if let Some(path) = sit_path {
+        let mut timing = seated_timing(2500);
+        timing.walk_stroll = [2600; 2];
+        // Hold for 100 frames (1.67 s) first, then record final ~0.83 s of Sit + rise + walk.
+        record(path, timing, State::Sit, 100);
+    }
+    if let Some(path) = sleep_path {
+        let mut timing = walk_timing(2600);
+        timing.sleep_to_wake = [2500; 2];
+        record(path, timing, State::Sleep, 100);
     }
 }

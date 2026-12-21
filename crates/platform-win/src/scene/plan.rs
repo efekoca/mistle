@@ -1103,7 +1103,11 @@ mod tests {
         check_scalar("gather_columns", offset_of!(Params, gather_columns), 8);
         check_scalar("gather_edge", offset_of!(Params, gather_edge), 4);
         check_scalar("return_radius", offset_of!(Params, return_radius), 4);
-        check_scalar("cat_contact", offset_of!(Params, cat_contact), 16);
+        check_array(
+            "cat_contact",
+            offset_of!(Params, cat_contact),
+            size_of::<[f32; 4]>(),
+        );
         check_array(
             "paw_prints",
             offset_of!(Params, paw_prints),
