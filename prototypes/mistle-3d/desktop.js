@@ -15,7 +15,7 @@ import { desktopPlant, desktopWalk, plants } from './desktop-walk.js';
 import { clearCarry, desktopCarry, dropTracks } from './desktop-carry.js';
 import { fallEntry, fallTracks } from './desktop-fall.js';
 import { brace, openInAir } from './desktop-landing.js';
-import { stockings } from './carry-fur.js';
+import { armholes, stockings } from './carry-fur.js';
 import { desktopPlay, playTracks } from './desktop-play.js';
 import { desktopStartle } from './desktop-startle.js';
 import { desktopReach, reachFrames, reachPose, touchFrame } from './reach.js';
@@ -49,6 +49,7 @@ export function captureStage(stage) {
   const { cat, camera } = stage;
   const contact = curlContact(stage);
   const jaw = yawnJaw(cat);
+  const reach = armholes(cat);
   // The walking hocks are shorter than the unfolded ones used while carried.
   // Bind this surface in standing coordinates, independently of the lift.
   let socks, mittens, flake;
@@ -176,6 +177,7 @@ export function captureStage(stage) {
       lightSide += (1 - lightSide) * eased;
       if (moving) socks(0.16 * (1 - eased), true);
     }
+    reach();
     const el = 2;
     const shift = play?.shift ?? 0;
     const offset = 2 * shift / scale;

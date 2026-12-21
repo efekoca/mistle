@@ -14,8 +14,8 @@ function liftThigh(rest, raised, amount) {
     p.fromBufferAttribute(rest.attributes.position, i);
     const t = Math.min(1, Math.max(0, (p.y + 0.23) / 0.66));
     const lift = amount * t * t * (3 - 2 * t);
-    const width = 1 + 0.095 * lift, depth = 1 - 0.113 * lift;
-    position.setXYZ(i, p.x * width, p.y + 0.088 * lift, p.z * depth + 0.081 * lift);
+    const width = 1 + 0.03 * lift, depth = 1 - 0.113 * lift;
+    position.setXYZ(i, p.x * width, p.y + 0.02 * lift, p.z * depth + 0.081 * lift);
 
     // Carry the welded normals through the same deformation, including
     // the collapsed poles where rebuilding face normals loses the seam.
@@ -23,8 +23,8 @@ function liftThigh(rest, raised, amount) {
     n.fromBufferAttribute(rest.attributes.normal, i);
     n.x /= width;
     n.z /= depth;
-    n.y -= slope * (0.095 * p.x * n.x + (0.081 - 0.113 * p.z) * n.z);
-    n.y /= 1 + 0.088 * slope;
+    n.y -= slope * (0.03 * p.x * n.x + (0.081 - 0.113 * p.z) * n.z);
+    n.y /= 1 + 0.02 * slope;
     n.normalize();
     normal.setXYZ(i, n.x, n.y, n.z);
   }
@@ -89,9 +89,9 @@ function makeLeg(cat, { haunch, hock, suffix }) {
     for (let i = 0; i < position.count; i++) {
       p.fromBufferAttribute(position, i).add(heel.position);
       local.copy(p).applyQuaternion(axis).add(offset);
-      const lift = amount * curve(-0.23, 0.43 + 0.088 * amount, local.y);
-      local.x /= 1 + 0.095 * lift;
-      local.y -= 0.088 * lift;
+      const lift = amount * curve(-0.23, 0.43 + 0.02 * amount, local.y);
+      local.x /= 1 + 0.03 * lift;
+      local.y -= 0.02 * lift;
       local.z = (local.z - 0.081 * lift) / (1 - 0.113 * lift);
       const y = local.y / 0.52;
       const z = (local.z + 0.037 * y) / 0.517;

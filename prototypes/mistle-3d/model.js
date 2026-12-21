@@ -51,7 +51,9 @@ function neckCoat(u, t, colors) {
   // The back of the neck is visible once the chin settles on the paws.
   // Continue the ginger saddle there, leaving cream on the throat.
   const back = -Math.sin(tau * u);
-  const ruff = curve(0.127, 0.57, back) * curve(0.42, 0.656, t);
+  // Above the collar the saddle comes further round, below the ears.
+  const above = curve(0.58, 0.66, t);
+  const ruff = curve(0.127 - 0.4 * above, 0.57 - 0.42 * above, back) * curve(0.42, 0.656, t);
   return shade(colors.throat, shade(colors.coat, colors.nape, curve(0.5, 0.94, t)), ruff);
 }
 
@@ -222,10 +224,11 @@ export function createKitten(coat = 'ginger') {
       (u, t) => {
         const a = (u - 0.5) * tau;
         const k = Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2));
-        // Lean the top of the thigh into the back so the hip has no rim.
+        // Keep the top of the thigh inside the back, so no step or crouch pushes it through the stripes.
         const y = 2 * t - 1;
-        const hip = 1 - 0.3 * curve(0.05, 1, y);
-        return [0.32 * hip * k * Math.sin(a), 0.52 * y, 0.517 * k * Math.cos(a) - 0.037 * y];
+        const hip = 1 - 0.6 * curve(-0.1, 1, y);
+        const top = 0.52 * y - 0.1 * curve(0, 1, y);
+        return [0.32 * hip * k * Math.sin(a), top, 0.517 * k * Math.cos(a) - 0.037 * y];
       },
       false,
       true,

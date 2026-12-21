@@ -1,5 +1,5 @@
 import { Color, Float32BufferAttribute, Mesh } from 'three';
-import { curve, mix, surface, tau, v } from './shape.js';
+import { curve, mix, rad, surface, tau, v } from './shape.js';
 
 // The folded heel and the hind paw normally overlap under the thigh.
 // When they unfold, dress both bones in one surface. It expands from
@@ -54,8 +54,10 @@ function cuff({ hock, foot, suffix }) {
     if (!weight && !mesh.visible) return;
     // Tuck the inner volumes away as the sleeve takes over. The heel
     // otherwise cuts through the ankle as the toes pivot for landing.
-    const tuck = curve(0.68, 1, weight);
+    const tuck = curve(0.35, 0.8, weight);
     heel.scale.setScalar(1 - (grounded ? 0.61 * curve(0.37, 0.95, weight) : 0.35 * tuck));
+    // Its tip would poke through the front of the ankle as the foot pivots.
+    heel.scale.z *= 1 - 0.5 * curve(0, 0.12, weight);
     pad.scale.setScalar(1 - 0.12 * tuck);
     mesh.visible = weight > 0;
     if (!mesh.visible) return;
@@ -71,7 +73,7 @@ function cuff({ hock, foot, suffix }) {
         color.copy(shin.color).lerp(toes.color, curve(0.292, 0.352, edge));
         colors.setXYZ(i, color.r, color.g, color.b);
       }
-      const width = 0.65 + 0.35 * weight;
+      const width = 0.65 + 0.35 * curve(0.12, 0.5, weight);
       p.x *= width;
       p.y *= width;
       if (z > foot.position.z) p.z = mix(foot.position.z, z, width);
@@ -84,6 +86,37 @@ function cuff({ hock, foot, suffix }) {
     coat = id;
     position.needsUpdate = true;
     geometry.computeVertexNormals();
+  };
+}
+
+// A lowered foreleg starts in the ginger of the shoulder. Once it slides down
+// the chest to reach out it lies on the white bib, so the white runs to its top.
+export function armholes(cat) {
+  const { chest } = cat.joint;
+  const sleeves = cat.joint.legs.map(({ shoulder, elbow, s, suffix }) => {
+    const sleeve = cat.root.getObjectByName('Sleeve' + suffix);
+    return { shoulder, elbow, s, sleeve, rest: sleeve.geometry.attributes.uv.clone() };
+  });
+  const a = v(),
+    b = v();
+  return () => {
+    for (const { shoulder, elbow, s, sleeve, rest } of sleeves) {
+      shoulder.getWorldPosition(a);
+      elbow.getWorldPosition(b).sub(a).normalize();
+      const ahead = Math.atan2(b.z, -b.y) / rad;
+      const aside = Math.asin(b.x * s) / rad;
+      const { y, z } = chest.worldToLocal(a);
+      const reach = curve(0, 35, ahead + 1.2 * Math.max(0, aside - 12)) * curve(0.1, 0.18, Math.max(0, z) - y);
+      // Washing wears its own copy of the sleeve.
+      const { uv } = sleeve.geometry.attributes;
+      if (reach === (uv.reach ?? 0)) continue;
+      uv.reach = reach;
+      for (let i = 0; i < uv.count; i++) {
+        const t = rest.getY(i);
+        uv.setY(i, t + 0.34 * reach * curve(0.75, 0, t));
+      }
+      uv.needsUpdate = true;
+    }
   };
 }
 

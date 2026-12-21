@@ -1,13 +1,20 @@
 import { foreleg, playFrames, snowball } from './play.js';
 import { syncBones, tailLength, tailCount } from './motion.js';
 import { pouncePose } from './pounce-pose.js';
-import { curve, mix, pi, q, v } from './shape.js';
+import { curve, mix, pi, q, tau, v } from './shape.js';
 
 export const holdAt = 230;
 export const embrace = 240;
 export const hugFrames = playFrames + embrace;
 const reach = snowball.point(holdAt);
 const axis = v(0, 0, 1);
+// The flank that carries the roll: fuller than the thigh, whose top hides in the back.
+const flank = Array.from({ length: 65 * 41 }, (_, i) => {
+  const a = (tau * (i % 65)) / 64,
+    y = Math.floor(i / 65) / 20 - 1,
+    k = Math.sqrt(1 - y * y);
+  return v(0.32 * (1 - 0.3 * curve(0.05, 1, y)) * k * Math.sin(a), 0.52 * y, 0.517 * k * Math.cos(a) - 0.037 * y);
+});
 const arc = (a, b, t) => Math.sin(pi * curve(a, b, t));
 const span = (t, a, b, c, d) => curve(a, b, t) * curve(d, c, t);
 // Stop the seated catch clock with a linear deceleration, then feed
@@ -242,13 +249,11 @@ export function hugPose(cat, f, center) {
   for (const leg of legs) rearLeg(leg, a);
   const grasp = clasp(legs, a);
   cuddle(cat, a);
-  const { haunch, suffix } = legs[1];
+  const { haunch } = legs[1];
   const n = v(0, 1, 0).applyQuaternion(haunch.q.clone().invert());
-  const { position } = haunch.getObjectByName('Thigh' + suffix).geometry.attributes;
-  let hipBottom = Infinity;
-  for (let i = 0; i < position.count; i++)
-    hipBottom = Math.min(hipBottom, haunch.p.y + n.x * position.getX(i) + n.y * position.getY(i) + n.z * position.getZ(i));
-  const lift = Math.max(0, 0.0045 - hipBottom);
+  const hipBottom = haunch.p.y + Math.min(...flank.map((p) => n.dot(p)));
+  // Tipping over the narrow top of the thigh lets the hip down a little.
+  const lift = Math.max(0, 0.0045 - hipBottom - 0.03 * arc(56, 81, t) - 0.012 * arc(164, 178, t));
   // As the weight passes over the outer thigh, the back sinks into
   // the same bed of snow, shoulder first and hips a beat later.
   const settle = arc(25, 75, t) + arc(172, 217, t);

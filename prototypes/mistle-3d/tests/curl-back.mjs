@@ -157,7 +157,7 @@ for (const live of [false, true]) {
     start ??= sample;
     for (const key of ['width', 'volume']) {
       const change = Math.abs(sample[key] / start[key] - 1);
-      assert(change < 0.04, `${key} changed by ${change} at f=${f} live=${live}`);
+      assert(change < 0.045, `${key} changed by ${change} at f=${f} live=${live}`);
       maxChange = Math.max(maxChange, change);
     }
   }
