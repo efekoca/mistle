@@ -242,10 +242,13 @@ export function hugPose(cat, f, center) {
   for (const leg of legs) rearLeg(leg, a);
   const grasp = clasp(legs, a);
   cuddle(cat, a);
-  const { haunch } = legs[1];
+  const { haunch, suffix } = legs[1];
   const n = v(0, 1, 0).applyQuaternion(haunch.q.clone().invert());
-  const hipBottom = haunch.p.y - Math.hypot(0.32 * n.x, 0.52 * n.y - 0.037 * n.z, 0.517 * n.z);
-  const lift = Math.max(0, 0.002 - hipBottom);
+  const { position } = haunch.getObjectByName('Thigh' + suffix).geometry.attributes;
+  let hipBottom = Infinity;
+  for (let i = 0; i < position.count; i++)
+    hipBottom = Math.min(hipBottom, haunch.p.y + n.x * position.getX(i) + n.y * position.getY(i) + n.z * position.getZ(i));
+  const lift = Math.max(0, 0.0045 - hipBottom);
   // As the weight passes over the outer thigh, the back sinks into
   // the same bed of snow, shoulder first and hips a beat later.
   const settle = arc(25, 75, t) + arc(172, 217, t);

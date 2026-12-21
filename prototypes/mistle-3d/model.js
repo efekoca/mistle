@@ -40,8 +40,10 @@ function spineCoat(u, t, colors) {
           curve(1, 0.87, k),
       );
   }
+  // The shoulder keeps its colour down to the top of the foreleg.
+  const shoulder = 0.15 * Math.exp(-(((t - 0.75) / 0.12) ** 2));
   const white =
-    curve(0.69, 0.73, ang + 0.21 * curve(0.37, 1, t)) + curve(0.75, 0.79, t) * curve(0.41, 0.52, ang);
+    curve(0.69, 0.73, ang + 0.21 * curve(0.37, 1, t) - shoulder) + curve(0.87, 0.91, t) * curve(0.41, 0.52, ang);
   return shade(c, colors.bib, Math.min(1, white) * curve(0.15, 0.425, t));
 }
 
@@ -189,13 +191,19 @@ export function createKitten(coat = 'ginger') {
     spine,
   );
   const hinds = fur('Flank', 768, 512, (u, t) => hindCoat(u, t, colors), legFlow);
-  const stockings = paint('Socks', 256, 256, (u, v) => {
-    const t = v / 0.75;
-    const a =
-      curve(0.407, 0.437, t + 0.045 * Math.cos(tau * u)) +
-      curve(0.47, 0.88, Math.cos(tau * u)) * curve(0.1, 0.29, t);
-    return shade(colors.sleeve, colors.bib, Math.min(1, a));
-  });
+  const stockings = fur(
+    'Socks',
+    512,
+    512,
+    (u, v) => {
+      const t = v / 0.75;
+      const a =
+        curve(0.36, 0.45, t + 0.045 * Math.cos(tau * u)) +
+        curve(0.47, 0.88, Math.cos(tau * u)) * curve(0.1, 0.29, t);
+      return shade(shade(colors.coat, colors.sleeve, 0.3), colors.bib, Math.min(1, a));
+    },
+    legFlow,
+  );
   const feet = ink(colors.feet);
   for (const { s, suffix, shoulder, elbow, wrist, paw, haunch, knee, hock, foot } of legs) {
     // The last arm joint and the elbow point down the same axis.
@@ -214,7 +222,10 @@ export function createKitten(coat = 'ginger') {
       (u, t) => {
         const a = (u - 0.5) * tau;
         const k = Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2));
-        return [0.32 * k * Math.sin(a), 0.52 * (2 * t - 1), 0.517 * k * Math.cos(a) - 0.037 * (2 * t - 1)];
+        // Lean the top of the thigh into the back so the hip has no rim.
+        const y = 2 * t - 1;
+        const hip = 1 - 0.3 * curve(0.05, 1, y);
+        return [0.32 * hip * k * Math.sin(a), 0.52 * y, 0.517 * k * Math.cos(a) - 0.037 * y];
       },
       false,
       true,
