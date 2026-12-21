@@ -143,7 +143,8 @@ struct Params {
     gather_columns: vec2i,
     gather_edge: u32,
     return_radius: f32,
-    // Up to four cat footfalls this frame: (x, slot + 1, near side, 0).
+    cat_contact: vec4f,
+    // Cat contact: (x, slot + 1, near side or body depth, body radius or 0).
     paw_prints: array<vec4f, 4>,
 }
 
@@ -168,9 +169,12 @@ const BED_SIZE: u32 = (SLOTS + 2u) * COLS;
 // so an aborted stroke can restore every unit, even on wide screens.
 @group(0) @binding(6) var<storage, read_write> scooped: atomic<u32>;
 // Tires and boots store 13 bits of bed, 3 of sole pressure, 13 of peak height.
-// Paws use 10 bits of bed (1/32 pt), 3 of half-column offset, zero sole
+// Paws use 9 bits of bed (1/16 pt), a body flag, 3 of offset, zero sole
 // pressure (fresh_share), 9 of cover, 4 of progress, 2 of depth and a flag.
 const PAW: u32 = 1u << 31u;
+// A body contact reuses the three offset and two depth bits for
+// a sampled depth in 1/32 pt. Neither contact has any sole pressure.
+const REST: u32 = 1u << 9u;
 const PAW_MIN: u32 = 640u; // 2.5 pt
 const PRESSED: u32 = 8191u;
 @group(0) @binding(10) var<storage, read_write> tracks: array<u32, 16384>;
@@ -638,7 +642,7 @@ fn press_track(s: u32, c: u32, height: u32) {
         return;
     }
     if (mark & PAW) != 0u {
-        let bed = (mark & 1023u) << 3u;
+        let bed = (mark & 511u) << 4u;
         let old = (mark >> 16u) & 511u;
         // Both fresh cover and loss of the pressed layer erase a mark for good.
         var fill = max(old, max(height, bed) - bed);

@@ -128,6 +128,7 @@ struct Capture {
     socket: [f32; 2],
     reference: usize,
     stream: Range<usize>,
+    crest: Option<[u8; 2]>,
 }
 
 pub struct FrameSet {
@@ -215,6 +216,7 @@ impl FrameSet {
                     socket: [m[23], m[24]],
                     reference: first + reference,
                     stream: start..start + n,
+                    crest: None,
                 });
             }
             // A group may refer forward to its middle frame, but chains
@@ -1373,6 +1375,7 @@ impl Cat {
             new.motion = std::mem::take(&mut old.motion);
         }
         if frames.is_none() {
+            self.rest = None;
             self.drawing.clear();
         }
         self.drawing.frames = frames;
@@ -1420,6 +1423,44 @@ impl Drawing {
         if low > clearance {
             self.uniforms.anchor[1] = floor - low;
         }
+    }
+
+    // The snow is drawn over the resident. Keep the unmarked crest in
+    // front of fur and the contact shadow even when revisiting a hollow.
+    // Scan only once per decoded ground pose, down from the deepest
+    // burial (6 pt) plus the antialiased rim. Captures have two texels/pt.
+    pub(super) fn crest_contact(&mut self) -> Option<[f32; 4]> {
+        let u = &self.uniforms;
+        if u.slot >= SLOTS as u32 || self.count == 0 {
+            return None;
+        }
+        let f = self.frames.as_mut()?;
+        let pose = f.poses.get_mut(f.current?)?;
+        let &[left, right] = &*pose.crest.get_or_insert_with(|| {
+            let mut lo = WIDTH;
+            let mut hi = 0;
+            let base = 2 * BASE as usize;
+            for row in
+                f.pixels[(base - 16) * WIDTH * 4..(base + 4) * WIDTH * 4].chunks_exact(WIDTH * 4)
+            {
+                // Ignore the diffuse outer penumbra, which can span almost
+                // the entire atlas. The shadow layer itself is unchanged.
+                let solid = |p: &[u8]| p[3] >= 64;
+                if let Some(x) = row.chunks_exact(4).position(solid) {
+                    lo = lo.min(x);
+                    hi = hi.max(row.chunks_exact(4).rposition(solid).unwrap() + 1);
+                }
+            }
+            [lo as u8, hi as u8]
+        });
+        if left >= right {
+            return None;
+        }
+        let start = u.anchor[0] + self.vertices[0].world[0];
+        let dx = (self.vertices[1].world[0] - self.vertices[0].world[0]) / WIDTH as f32;
+        let a = start + f32::from(left) * dx;
+        let b = start + f32::from(right) * dx;
+        Some([a.min(b), a.max(b), (u.slot + 1) as f32, 0.])
     }
 
     /// An index is stable only for the lifetime of its coat.
@@ -2036,6 +2077,67 @@ pub(super) mod tests {
         set.select(("rest", 1.), false).unwrap();
         assert_eq!(set.pixels.len(), BYTES);
         assert_eq!(set.pixels[0], 92);
+    }
+
+    #[test]
+    fn resting_contact_follows_the_captured_pose_and_releases_only_once() {
+        let path = captures().join("ginger.mcat");
+        if !path.exists() {
+            return;
+        }
+        let mut drawing = Drawing {
+            frames: FrameSet::parse(std::fs::read(path).unwrap()),
+            ..Drawing::default()
+        };
+        let slot = PawSlot::Window(27);
+        for facing in [Facing::Right, Facing::Left] {
+            let mut seated_width = 0.;
+            for state in [State::Sit, State::SitFront, State::Loaf, State::Sleep] {
+                let mut frame = held(state);
+                frame.facing = facing;
+                drawing.update(&frame, 144.);
+                let mut pending = None;
+                let mut prints = PawPrints::default();
+                for now in [100, 1_000, 10_100] {
+                    rest::update(&mut pending, &frame, now, Some(slot), &drawing, &mut prints);
+                    assert!(prints.is_empty());
+                }
+                let moved = 18.;
+                pending.as_mut().unwrap().anchor += moved;
+                frame.state = State::Carried;
+                for now in [10_200, 10_300] {
+                    rest::update(&mut pending, &frame, now, None, &drawing, &mut prints);
+                }
+                let mut marks = prints.into_iter();
+                let mark = marks.next().unwrap();
+                let Impression::Rest { radius, depth } = mark.shape else {
+                    panic!()
+                };
+                assert_eq!(mark.slot, slot);
+                assert_eq!(depth, 0.9);
+                let anchor = drawing.uniforms.anchor[0] + moved;
+                let covers = |x: f32| (mark.x - anchor - x).abs() <= radius + 0.001;
+                let hip = drawing.parts[2].unwrap();
+                assert!(covers((hip.center[0] - hip.axes[0]) as f32));
+                assert!(covers((hip.center[0] + hip.axes[0]) as f32));
+                if matches!(state, State::Sit | State::SitFront) {
+                    for index in [0, 2] {
+                        let paw = marks.next().unwrap();
+                        assert_eq!(paw.x, anchor + drawing.uniforms.paws[index]);
+                        assert_eq!(paw.slot, slot);
+                    }
+                    if state == State::Sit {
+                        seated_width = radius;
+                    }
+                } else {
+                    let chest = drawing.parts[1].unwrap();
+                    assert!(covers((chest.center[0] - chest.axes[0]) as f32));
+                    assert!(covers((chest.center[0] + chest.axes[0]) as f32));
+                    assert!(radius > seated_width);
+                }
+                assert!(marks.next().is_none());
+            }
+        }
     }
 
     #[test]

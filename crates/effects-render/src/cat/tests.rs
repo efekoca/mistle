@@ -627,11 +627,19 @@ fn hind_lifts_uncover_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_r
         cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
         let mut prints = Vec::new();
         let mut sides = Vec::new();
+        let mut hollows = 0;
         let mut walked = false;
         let mut stopped = false;
         for _ in 0..(20 * hz) {
             let state = cat.step(&snow, IDLE, &visit, &plow).state;
             let emitted: Vec<_> = cat.take_paw_prints().into_iter().collect();
+            if state == State::WakeUp && !emitted.is_empty() {
+                assert_eq!(emitted.len(), 1);
+                assert!(matches!(emitted[0].shape, Impression::Rest { .. }));
+                assert_eq!(emitted[0].slot, PawSlot::Floor);
+                hollows += 1;
+                continue;
+            }
             if matches!(
                 state,
                 State::Sit
@@ -653,7 +661,10 @@ fn hind_lifts_uncover_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_r
             for print in emitted {
                 assert_eq!(print.slot, PawSlot::Floor);
                 assert!(print.x > 100. && print.x < 540., "out of bounds: {print:?}");
-                sides.push(print.near);
+                let Impression::Paw { near } = print.shape else {
+                    panic!("unexpected rest")
+                };
+                sides.push(near);
                 prints.push(print.x);
             }
             walked |= state == State::Walk;
@@ -662,6 +673,7 @@ fn hind_lifts_uncover_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_r
                 break;
             }
         }
+        assert_eq!(hollows, 1);
         assert!(walked && stopped, "{hz} Hz did not complete stroll");
         // The last of ten hind lifts stays behind the other heel as the cat stops.
         assert_eq!(prints.len(), 9, "{hz} Hz: {prints:?}");
@@ -774,17 +786,17 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
 
     snow.set_paw_prints([
         PawPrint {
-            near: true,
+            shape: Impression::Paw { near: true },
             x: 150.,
             slot: PawSlot::Floor,
         },
         PawPrint {
-            near: false,
+            shape: Impression::Paw { near: false },
             x: 220.,
             slot: PawSlot::Dock,
         },
         PawPrint {
-            near: true,
+            shape: Impression::Paw { near: true },
             x: 180.,
             slot: PawSlot::Window(42),
         },
@@ -805,7 +817,7 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
 
     // A print queued for a window that closes on the same step is dropped.
     snow.set_paw_prints([PawPrint {
-        near: true,
+        shape: Impression::Paw { near: true },
         x: 180.,
         slot: PawSlot::Window(42),
     }]);

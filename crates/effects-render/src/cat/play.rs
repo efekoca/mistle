@@ -78,6 +78,14 @@ impl Cat {
         desk.release_grasp();
     }
 
+    fn snow_contacts(&mut self, tracked: u32) -> PawPrints {
+        let mut contacts = self.take_paw_prints();
+        if !self.hidden && (tracked != 0 || !contacts.is_empty()) {
+            contacts.contact = self.drawing.crest_contact().unwrap_or_default();
+        }
+        contacts
+    }
+
     fn observe(&mut self, desk: &Desk, view: View<'_>, idle: Option<IdleSample>) -> Option<Event> {
         let [x, y] = self.drawing.uniforms.anchor.map(f64::from);
         let timing = self.schedule.timing();
@@ -162,7 +170,7 @@ impl Play<'_> {
             cat.step_at(snow, idle, (visit, plow), end.floor() as u64, signals, view);
             cat.elapsed_ms = end;
             cat.finish_frame(snow, desk.holding_cat());
-            let paws = cat.take_paw_prints();
+            let paws = cat.snow_contacts(p.track_mask);
             return (
                 desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles),
                 paws,
@@ -285,7 +293,7 @@ impl Play<'_> {
         }
         cat.elapsed_ms = end;
         cat.finish_frame(snow, true);
-        let paws = cat.take_paw_prints();
+        let paws = cat.snow_contacts(p.track_mask);
         (desk.take_saved(), paws)
     }
 }

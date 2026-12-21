@@ -1,6 +1,6 @@
 //! Headless Metal tests for 3D cat paw prints across floor, Dock, and window piles.
 use super::*;
-use effects_render::cat::{PawPrint, PawSlot};
+use effects_render::cat::{Impression, PawPrint, PawSlot};
 use objc2_metal::MTLResourceOptions;
 use std::ptr::NonNull;
 
@@ -17,6 +17,18 @@ fn walk_timing(walk_ms: u64) -> CatTiming {
         stroll_percent: 100,
         ..CatTiming::desktop()
     }
+}
+
+fn seated_timing(ms: u64) -> CatTiming {
+    let mut timing = walk_timing(1500);
+    // Isolate the seated pose and rise from the intervening sleep cycle.
+    timing.sit_to_loaf = [ms; 2];
+    timing.loaf_to_lie_down = [0; 2];
+    timing.sleep_to_wake = [0; 2];
+    for state in [State::Loaf, State::LieDown, State::WakeUp, State::Yawn] {
+        timing.clips[state as usize].duration = [0; 2];
+    }
+    timing
 }
 
 fn flat_pile(stage: &Stage, slot: usize, width_pt: usize, depth_pt: f32) -> (Buffer, usize, usize) {
@@ -95,7 +107,7 @@ fn stamp_floor(stage: &mut Stage) {
     stage.snow.set_paw_prints([PawPrint {
         x: 180.,
         slot: PawSlot::Floor,
-        near: true,
+        shape: Impression::Paw { near: true },
     }]);
     render_once(stage, &[], &[]);
 }
@@ -280,18 +292,25 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
         let before = stage.scene.test_heights(&stage.queue)[slot];
 
         let mut stamped_frames = 0usize;
+        let mut hollows = 0;
         let mut walked = false;
         for i in 1..750 {
             let state = tick_cat(&mut stage, &mut desk, &[], f64::from(i) / 30.0, &[]);
             if stage.snow.params().has_paw_prints() {
                 assert_eq!(stage.snow.params().paw_prints[0][1], (slot + 1) as f32);
-                stamped_frames += 1;
+                if state == State::WakeUp {
+                    assert!(stage.snow.params().paw_prints[0][3] > 0.);
+                    hollows += 1;
+                } else {
+                    stamped_frames += 1;
+                }
             }
             walked |= state == State::Walk;
             if walked && state == State::StandToSit {
                 break;
             }
         }
+        assert_eq!(hollows, 1);
         assert!(
             walked && stamped_frames == 9,
             "slot={slot} stamped={stamped_frames}"
@@ -411,11 +430,17 @@ fn walking_prints_in_metal_match_across_15_30_and_60_hz() {
         let before = stage.scene.test_heights(&stage.queue)[0];
 
         let mut stamps = 0usize;
+        let mut hollows = 0;
         let mut walked = false;
         for i in 1..(25 * hz) {
             let state = tick_cat(&mut stage, &mut desk, &[], i as f64 / hz as f64, &[]);
             for stamp in stage.snow.params().paw_prints {
-                stamps += usize::from(stamp[1] > 0.0);
+                if stamp[3] > 0. {
+                    assert_eq!(state, State::WakeUp);
+                    hollows += 1;
+                } else {
+                    stamps += usize::from(stamp[1] > 0.0);
+                }
             }
             walked |= state == State::Walk;
             if walked && state == State::StandToSit {
@@ -426,6 +451,7 @@ fn walking_prints_in_metal_match_across_15_30_and_60_hz() {
         let after = stage.scene.test_heights(&stage.queue)[0];
         assert_eq!(before, after);
         check_trail(&mut stage, &[], 0, 480, 4.5);
+        assert_eq!(hollows, 1);
         totals.push(stamps);
     }
     assert_eq!(totals, [9, 9, 9], "footfall counts across 15/30/60 Hz");
@@ -525,6 +551,41 @@ fn snowfall_start_plays_3d_watch_on_metal_after_delay() {
     assert!(indices[last_watch + 1..].iter().all(|&idx| idx <= sit_max));
 }
 
+fn compare_cat_layers(plain: &Stage, printed: &Stage, i: i32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let inspect = |stage: &Stage| {
+        let bed = stage.scene.test_heights(&stage.queue);
+        // Use this exact GPU frame for the hit target, even with the pointer away.
+        let anchor = stage.scene.with_cat(|resident| {
+            let cat = resident.unwrap();
+            cat.set_bed(&[bed[0], bed[DOCK]], cat.bed_frame(stage.snow.params()));
+            cat.hit_target(&stage.snow, &[], &stage.visit, &Plow::default(), None)
+                .unwrap()
+                .anchor
+        });
+        let composite = stage.target.front_pixels().1;
+        assert!(stage.target.present(|texture| stage.scene.test_cat_layer(
+            &stage.queue,
+            texture,
+            stage.snow.params()
+        )));
+        (bed[0], anchor, stage.target.front_pixels().1, composite)
+    };
+    plain.scene.with_cat(|ra| {
+        printed.scene.with_cat(|rb| {
+            let d = &ra.unwrap().drawing;
+            let e = &rb.unwrap().drawing;
+            assert_eq!(d.preview_frame().unwrap().0, e.preview_frame().unwrap().0);
+            assert_eq!(d.uniforms, e.uniforms);
+        })
+    });
+    let (ha, aa, pa, ca) = inspect(plain);
+    let (hb, ab, pb, cb) = inspect(printed);
+    assert_eq!(ha, hb, "bed at frame {i}");
+    assert_eq!(aa, ab, "lifted anchor at frame {i}");
+    assert!(pa == pb, "cat or shadow at frame {i}");
+    (pa, ca, cb)
+}
+
 #[test]
 fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
     if !source().is_dir() {
@@ -539,7 +600,7 @@ fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
     let setup = || {
         let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, 30, None);
         let mut desk = Desk::new(480., 180., &[]);
-        resident(&stage, CatCoat::Ginger, walk_timing(1500));
+        resident(&stage, CatCoat::Ginger, seated_timing(1));
         let pile = flat_pile(&stage, 0, WIDTH, DEPTH as f32);
         tick_cat(&mut stage, &mut desk, &[], 0., &[pile]);
         (stage, desk)
@@ -563,37 +624,7 @@ fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
             continue;
         }
         count += 1;
-        let inspect = |stage: &Stage| {
-            let bed = stage.scene.test_heights(&stage.queue);
-            // Use this exact GPU frame for the hit target, even with the pointer away.
-            let anchor = stage.scene.with_cat(|resident| {
-                let cat = resident.unwrap();
-                cat.set_bed(&[bed[0], bed[DOCK]], cat.bed_frame(stage.snow.params()));
-                cat.hit_target(&stage.snow, &[], &stage.visit, &Plow::default(), None)
-                    .unwrap()
-                    .anchor
-            });
-            let composite = stage.target.front_pixels().1;
-            assert!(stage.target.present(|texture| stage.scene.test_cat_layer(
-                &stage.queue,
-                texture,
-                stage.snow.params()
-            )));
-            (bed[0], anchor, stage.target.front_pixels().1, composite)
-        };
-        plain.scene.with_cat(|ra| {
-            printed.scene.with_cat(|rb| {
-                let d = &ra.unwrap().drawing;
-                let e = &rb.unwrap().drawing;
-                assert_eq!(d.preview_frame().unwrap().0, e.preview_frame().unwrap().0);
-                assert_eq!(d.uniforms, e.uniforms);
-            })
-        });
-        let (ha, aa, pa, ca) = inspect(&plain);
-        let (hb, ab, pb, cb) = inspect(&printed);
-        assert_eq!(ha, hb, "bed at frame {i}");
-        assert_eq!(aa, ab, "lifted anchor at frame {i}");
-        assert!(pa == pb, "cat or shadow at frame {i}");
+        let (pa, ca, cb) = compare_cat_layers(&plain, &printed, i);
         assert!(
             ca.chunks_exact(4)
                 .zip(cb.chunks_exact(4))
@@ -608,4 +639,126 @@ fn walk_on_marked_snow_matches_the_unmarked_cat_layer() {
     assert_eq!(count, 120);
     // The first heel clears the snow on frame 27. Its trace eases in from zero.
     assert_eq!(marked, 93);
+}
+
+#[test]
+fn returning_to_the_same_seat_keeps_the_cat_and_shadow_pixel_identical() {
+    if !source().is_dir() {
+        return;
+    }
+    // One 80 pt stroll fits in each direction. On the second outing Kiri
+    // has to turn, retrace her steps and sit down in her first hollow.
+    let setup = || {
+        let mut stage = Stage::new([224, 120], 2, 15, None);
+        let mut desk = Desk::new(224., 120., &[]);
+        resident(&stage, CatCoat::Ginger, seated_timing(1100));
+        let pile = flat_pile(&stage, 0, 224, 6.);
+        tick_cat(&mut stage, &mut desk, &[], 0., &[pile]);
+        (stage, desk)
+    };
+    let (mut a, mut da) = setup();
+    let (mut b, mut db) = setup();
+    let mut seats = Vec::new();
+    let mut returned = 0;
+    for i in 1..500 {
+        let now = f64::from(i) / 15.;
+        let state = a.step_cat_with_idle(&mut da, now, IDLE);
+        a.snow.set_paw_prints([]);
+        render_once(&mut a, &[], &[]);
+        assert_eq!(state, tick_cat(&mut b, &mut db, &[], now, &[]));
+        let (cat, plain, marked) = compare_cat_layers(&a, &b, i);
+        let stamps = b.snow.params().paw_prints;
+        if stamps[0][3] > 0. {
+            assert_eq!(state, State::SitToStand);
+            assert_eq!(stamps.iter().filter(|s| s[1] > 0.).count(), 3);
+            seats.push(b.scene.with_cat(|r| r.unwrap().drawing.uniforms.anchor[0]));
+        }
+        if state == State::Sit {
+            assert!(!b.snow.params().has_paw_prints());
+            if seats.is_empty() {
+                assert!(plain == marked);
+            } else if seats.len() == 2 {
+                assert_eq!(
+                    b.scene.with_cat(|r| r.unwrap().drawing.uniforms.anchor[0]),
+                    seats[0]
+                );
+                assert!(plain != marked);
+                returned += 1;
+                if returned == 10 {
+                    break;
+                }
+            }
+        }
+        assert!(
+            plain
+                .chunks_exact(4)
+                .zip(marked.chunks_exact(4))
+                .zip(cat.chunks_exact(4))
+                .enumerate()
+                .all(|(j, ((x, y), z))| x == y || ((224..236).contains(&(j / 448)) && z[3] < 128))
+        );
+    }
+    assert_eq!(seats, [80., 160.]);
+    assert_eq!(returned, 10);
+}
+
+#[test]
+fn resting_hollows_ease_in_repress_and_fill_without_altering_the_bed() {
+    for scale in [1, 2] {
+        let mut stage = Stage::new([256, 120], scale, 30, None);
+        let body = PawPrint {
+            slot: PawSlot::Floor,
+            x: 128.,
+            shape: Impression::Rest {
+                radius: 16.,
+                depth: 0.9,
+            },
+        };
+        let press = |stage: &mut Stage| {
+            stage.snow.set_paw_prints([body]);
+            render_once(stage, &[], &[]);
+        };
+        let bed = |stage: &mut Stage, height| {
+            let pile = flat_pile(stage, 0, 256, height);
+            render_once(stage, &[], &[pile]);
+            stage.target.front_pixels().1
+        };
+        let thin = bed(&mut stage, 2.5);
+        press(&mut stage);
+        for _ in 0..5 {
+            render_once(&mut stage, &[], &[]);
+        }
+        assert!(thin == stage.target.front_pixels().1);
+        let covered = bed(&mut stage, 7.);
+        let plain = bed(&mut stage, 6.);
+        let heights = stage.scene.test_heights(&stage.queue)[0];
+        press(&mut stage);
+        assert!(plain == stage.target.front_pixels().1);
+        let mut total = 0;
+        for _ in 0..4 {
+            render_once(&mut stage, &[], &[]);
+            let next = pixel_diff(&plain, &stage.target.front_pixels().1);
+            assert!(next > total);
+            total = next;
+        }
+        assert_eq!(heights, stage.scene.test_heights(&stage.queue)[0]);
+        let partial = bed(&mut stage, 7.);
+        let diff = pixel_diff(&covered, &partial);
+        assert!(diff > 0 && diff < total);
+        press(&mut stage);
+        assert!(pixel_diff(&partial, &stage.target.front_pixels().1) < diff / 3);
+        for _ in 0..4 {
+            render_once(&mut stage, &[], &[]);
+        }
+        assert!(pixel_diff(&covered, &stage.target.front_pixels().1) > diff);
+        bed(&mut stage, 9.);
+        assert!(covered == bed(&mut stage, 7.));
+        press(&mut stage);
+        for _ in 0..4 {
+            render_once(&mut stage, &[], &[]);
+        }
+        assert!(covered != stage.target.front_pixels().1);
+        bed(&mut stage, 6.);
+        assert!(covered == bed(&mut stage, 7.));
+    }
 }

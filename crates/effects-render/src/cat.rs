@@ -19,6 +19,7 @@ mod carry;
 mod dusting;
 mod frames;
 mod perch;
+mod rest;
 pub use frames::FrameSet;
 mod play;
 use bed::Bed;
@@ -126,11 +127,18 @@ pub enum PawSlot {
 pub struct PawPrint {
     pub x: f32,
     pub slot: PawSlot,
-    pub near: bool,
+    pub shape: Impression,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Impression {
+    Paw { near: bool },
+    Rest { radius: f32, depth: f32 },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PawPrints {
+    pub(super) contact: [f32; 4],
     items: [Option<PawPrint>; 4],
     len: usize,
 }
@@ -144,8 +152,7 @@ impl PawPrints {
     }
 
     pub fn clear(&mut self) {
-        self.items = [None; 4];
-        self.len = 0;
+        *self = Self::default();
     }
 
     pub fn take(&mut self) -> Self {
@@ -225,7 +232,7 @@ impl Footfalls {
                 out.push(PawPrint {
                     x,
                     slot,
-                    near: side == 0,
+                    shape: Impression::Paw { near: side == 0 },
                 });
                 *plant = None;
             }
@@ -425,6 +432,7 @@ pub struct Cat {
     grip_y: f64,
     petting: bool,
     attention: attention::Attention,
+    rest: Option<rest::Rest>,
     footfall_support: Option<PawSlot>,
     pending_paws: PawPrints,
     snowing: Option<bool>,
@@ -461,6 +469,7 @@ impl Cat {
             grip_y: 0.,
             petting: false,
             attention: attention::Attention::default(),
+            rest: None,
             footfall_support: None,
             pending_paws: PawPrints::default(),
             snowing: None,
@@ -797,6 +806,18 @@ impl Cat {
         }
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
+        if lost || self.hidden || self.drawing.count() == 0 {
+            self.rest = None;
+        } else {
+            rest::update(
+                &mut self.rest,
+                &frame,
+                now,
+                support,
+                &self.drawing,
+                &mut self.pending_paws,
+            );
+        }
         if let Some(slot) = support {
             self.drawing
                 .footfalls

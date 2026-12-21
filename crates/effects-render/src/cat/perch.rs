@@ -141,6 +141,9 @@ impl Cat {
         }
         if dx != 0. {
             self.drawing.footfalls.translate(dx as f32);
+            if let Some(rest) = &mut self.rest {
+                rest.anchor += dx as f32;
+            }
         }
         if let Some(land) = &mut self.landing {
             land.from[0] += dx as f32;

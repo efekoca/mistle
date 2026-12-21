@@ -301,7 +301,10 @@ pub struct Params {
     /// Buffer index just right of the advancing cut. Zero leaves all slopes free.
     pub gather_edge: u32,
     pub return_radius: f32,
-    /// Up to four cat footfalls this frame: `(x, slot + 1, near side, 0)`.
+    /// Horizontal extent of the visible resident at the crest and slot plus one.
+    pub cat_contact: [f32; 4],
+    /// One-shot cat contacts: (x, slot + 1, near side, 0) for a paw,
+    /// (x, slot + 1, depth, radius) for a resting body.
     pub paw_prints: [[f32; 4]; 4],
 }
 
@@ -915,6 +918,7 @@ impl Snow {
         p.hold_mask = (1..DOCK)
             .filter(|&s| self.owners[s].is_some_and(|o| o.live_at != frame))
             .fold(u32::from(dock_gone) << DOCK, |mask, s| mask | 1 << s);
+        p.cat_contact = self.pending_paws.contact;
         p.paw_prints = [[0.0; 4]; 4];
         let mut paw_out = 0usize;
         let blocked = p.clear_mask | p.hold_mask | p.clean_mask;
@@ -932,7 +936,16 @@ impl Snow {
             if blocked & (1 << slot) != 0 || p.surface[slot].width <= 0.0 {
                 continue;
             }
-            p.paw_prints[paw_out] = [print.x, (slot + 1) as f32, f32::from(print.near), 0.];
+            let (pressure, radius) = match print.shape {
+                cat::Impression::Paw { near } => (f32::from(near), 0.),
+                cat::Impression::Rest { depth, radius }
+                    if depth.is_finite() && radius.is_finite() && depth > 0. && radius > 0. =>
+                {
+                    (depth, radius)
+                }
+                _ => continue,
+            };
+            p.paw_prints[paw_out] = [print.x, (slot + 1) as f32, pressure, radius];
             p.track_mask |= 1 << slot;
             paw_out += 1;
         }
@@ -2556,6 +2569,7 @@ mod tests {
             gather_columns,
             gather_edge,
             return_radius,
+            cat_contact,
             paw_prints
         );
         assert_eq!(members, rust);

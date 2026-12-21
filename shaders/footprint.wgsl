@@ -86,8 +86,41 @@ fn press_boot() {
     }
 }
 
-// The cat stands on the undisturbed bed. Record only the part of the
-// compressed snow that becomes visible on the skyline after the hind lift.
+// Sample the broad contact once, when the body lifts. Keep the same
+// column history as a paw so fresh cover can vary along the hollow.
+fn press_rest(slot: u32, x: f32, radius: f32, depth: f32) {
+    let surf = params.surface[slot];
+    let lo = max(0, i32(floor((x - radius) * surf.inv_col_w)));
+    let hi = min(i32(surface_columns(slot)), i32(ceil((x + radius) * surf.inv_col_w)));
+    for (var c = lo; c < hi; c++) {
+        let j = track_index(slot, u32(c));
+        let h = atomicLoad(&relaxed[j]);
+        let old = tracks[j];
+        if h <= PAW_MIN || h > PRESSED || (old != 0u && (old & (PAW | REST)) != (PAW | REST)) {
+            continue;
+        }
+        let t = ((f32(c) + 0.5) * surf.col_w - x) / radius;
+        let shoulder = max(0.0, 1.0 - t * t);
+        let level = u32(round(min(31.0, depth * shoulder * shoulder * 32.0)));
+        if level == 0u { continue; }
+        let mark = PAW | REST | ((level >> 3u) << 29u) | ((level & 7u) << 10u) | (h >> 4u);
+        // On a second visit continue from the exposed depth instead of
+        // resetting a partly filled impression to zero for one frame.
+        var age = 0u;
+        if old != 0u {
+            let visible = rest_depth(old);
+            let full = rest_depth(mark | (15u << 25u));
+            if visible >= full { continue; }
+            let fraction = visible / full;
+            while age < 15u && smoothstep(0.0, 15.0, f32(age) + 0.5) < fraction {
+                age++;
+            }
+        }
+        tracks[j] = mark | (age << 25u);
+    }
+}
+
+// Keep the bed used by the cat, shadows and falling snow undisturbed.
 @compute @workgroup_size(1)
 fn press_paw() {
     let blocked = params.hold_mask | params.clear_mask | params.clean_mask;
@@ -102,6 +135,10 @@ fn press_paw() {
         let x = stamp.x - surf.x0;
         let end = min(x, surf.width - x);
         if end < 3.0 || (slot != 0u && end < surface_corner(slot).y + 3.0) {
+            continue;
+        }
+        if stamp.w > 0.0 {
+            press_rest(slot, x, stamp.w, stamp.z);
             continue;
         }
         let center = round(x * surf.inv_col_w * 2.0) * 0.5;
@@ -129,7 +166,7 @@ fn press_paw() {
                 continue;
             }
             let offset = u32((f32(c) + 0.5 - center) * 2.0 + 3.0);
-            tracks[j] = flags | (offset << 10u) | (h >> 3u);
+            tracks[j] = flags | (offset << 10u) | (h >> 4u);
         }
     }
 }

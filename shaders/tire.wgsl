@@ -1,8 +1,25 @@
 fn paw_exposure(mark: u32) -> f32 {
     let age = smoothstep(0.0, 15.0, f32((mark >> 25u) & 15u));
     let fill = f32((mark >> 16u) & 511u);
-    let soft = smoothstep(2.5, 6.5, f32(mark & 1023u) / 32.0);
+    let soft = smoothstep(2.5, 6.5, f32(mark & 511u) / 16.0);
     return soft * age * (1.0 - smoothstep(0.0, f32(PAW_COVER), fill));
+}
+
+fn rest_depth(mark: u32) -> f32 {
+    let level = (((mark >> 29u) & 3u) << 3u) | ((mark >> 10u) & 7u);
+    return f32(level) * (1.0 / 32.0) * paw_exposure(mark);
+}
+
+fn rest_hollow(mark: u32, neighbour: u32, offset: f32, depth: f32) -> vec4f {
+    let here = rest_depth(mark);
+    var there = 0.0;
+    var blend = 2.0 * abs(offset);
+    if (neighbour & (PAW | REST)) == (PAW | REST) {
+        there = rest_depth(neighbour);
+        blend = abs(offset);
+    }
+    let dent = mix(here, there, blend) * (1.0 - smoothstep(1.25, 3.5, depth));
+    return vec4f(dent, 0.0, 0.0, 0.0);
 }
 
 // Only the top contour is visible from the side. A compact quartic
@@ -16,8 +33,10 @@ fn paw_hollow(mark: u32, neighbour: u32, dx: f32, blend: f32, depth: f32) -> vec
     if shoulder == 0.0 { return vec4f(0.0); }
     // Neighbouring columns receive different flakes. Blend the cover
     // across each boundary so a partly buried hollow has no vertical seam.
-    let adjacent = select(0.0, paw_exposure(neighbour), (neighbour & PAW) != 0u);
-    let exposed = mix(paw_exposure(mark), adjacent, blend);
+    // A step at the edge of a body hollow must meet it at the crest.
+    let same = (neighbour & (PAW | REST)) == PAW;
+    let adjacent = select(0.0, paw_exposure(neighbour), same);
+    let exposed = mix(paw_exposure(mark), adjacent, select(2.0 * blend, blend, same));
     let dent = (0.26 + 0.15 * pressure) * exposed * (1.0 - smoothstep(1.25, 3.5, depth));
     return vec4f(dent * shoulder * shoulder, 0.0, 0.0, 4.0 * dent * shoulder * t / radius);
 }
@@ -41,8 +60,18 @@ fn track_imprint(slot: u32, local_x: f32, height: f32, depth: f32, px: f32) -> v
     let next = clamp(i32(c) + select(-1, 1, offset > 0.0), 0, i32(COLS) - 1);
     let neighbour = tracks_ro[track_index(slot, u32(next))];
     if (mark & PAW) != 0u {
+        let contact = params.cat_contact;
+        var visible = 1.0;
+        if contact.z == f32(slot + 1u) {
+            let x = local_x + surf.x0;
+            let gap = max(contact.x - x, x - contact.y);
+            visible = smoothstep(0.5, 3.5, gap);
+        }
+        if (mark & REST) != 0u {
+            return visible * rest_hollow(mark, neighbour, offset, depth);
+        }
         let dx = (offset + 0.5 * (f32((mark >> 10u) & 7u) - 3.0)) * surf.col_w;
-        return paw_hollow(mark, neighbour, dx, abs(offset), depth);
+        return visible * paw_hollow(mark, neighbour, dx, abs(offset), depth);
     }
     let bed = mark & PRESSED;
     let cover = f32(((mark >> 16u) & PRESSED) - bed) / f32(COVER);

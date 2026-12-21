@@ -118,7 +118,7 @@ impl Snow {
                 cat::PawPrints::default(),
             ),
         };
-        self.set_paw_prints(paws);
+        self.pending_paws = paws;
         self.set_desktop(desk, layer);
         changed
     }

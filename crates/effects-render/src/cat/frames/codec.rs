@@ -292,6 +292,7 @@ fn shared_key_reuses_base_without_reunpack_extra_ram_or_contamination() {
         socket: [0.; 2],
         reference,
         stream,
+        crest: None,
     };
     let make_raw = |size: usize, row: usize, residual: [u8; 4]| {
         let mut raw = vec![0; size / (WIDTH * 2)];
