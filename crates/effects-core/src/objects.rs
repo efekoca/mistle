@@ -559,16 +559,9 @@ impl Desk {
             undone_shatters: Vec::new(),
             cleared_shatters: false,
         };
-        for s in saved.iter().filter(|s| !s.radii.is_empty()) {
-            let balls = s
-                .radii
-                .iter()
-                .take(STACK)
-                .map(|&r| Ball::new(s.x, r.clamp(1., MAX_RADIUS)));
-            if desk.count() + s.radii.len().min(STACK) > BALLS {
-                break;
-            }
-            desk.place(balls.collect());
+        for (x, radii) in kept_objects(saved) {
+            let balls = radii.into_iter().map(|r| Ball::new(x, r)).collect();
+            desk.place(balls);
         }
         desk.unsaved = false;
         desk
@@ -2186,8 +2179,8 @@ impl Desks {
                     consider(o.balls.iter().map(|b| b.r).collect());
                 }
             } else if let Some(saved) = self.kept.screens.get(key) {
-                for s in saved {
-                    consider(s.radii.clone());
+                for (_, radii) in kept_objects(saved) {
+                    consider(radii);
                 }
             }
         }
@@ -2207,6 +2200,32 @@ impl Desks {
         }
         counts
     }
+}
+
+/// Sanitises kept objects the same way a live desk loads them: up to `BALLS` total, at most
+/// `STACK` finite clamped radii per object.
+fn kept_objects(saved: &[Saved]) -> Vec<(f64, Vec<f64>)> {
+    let mut out = Vec::new();
+    let mut total = 0;
+    for s in saved {
+        let radii: Vec<f64> = s
+            .radii
+            .iter()
+            .copied()
+            .take(STACK)
+            .filter(|r| r.is_finite())
+            .map(|r| r.clamp(1.0, MAX_RADIUS))
+            .collect();
+        if radii.is_empty() {
+            continue;
+        }
+        if total + radii.len() > BALLS {
+            break;
+        }
+        total += radii.len();
+        out.push((s.x, radii));
+    }
+    out
 }
 
 fn count_saved(saved: &[Saved], counts: &mut crate::ipc::Snowballs) {
@@ -3758,6 +3777,77 @@ mod tests {
         let tallest = desks.snowman_on(["A", "B", "offline"]).unwrap();
         assert_eq!(tallest.len(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn snowman_on_sanitises_damaged_kept_radii_the_same_as_a_live_desk() {
+        let mut desks = Desks {
+            kept: Objects {
+                screens: BTreeMap::from([
+                    (
+                        "extreme".into(),
+                        vec![Saved {
+                            x: 100.0,
+                            radii: vec![1e40, -5.0],
+                        }],
+                    ),
+                    (
+                        "nonfinite".into(),
+                        vec![Saved {
+                            x: 100.0,
+                            radii: vec![f64::NAN, 20.0],
+                        }],
+                    ),
+                    (
+                        "many_radii".into(),
+                        vec![Saved {
+                            x: 100.0,
+                            radii: vec![1e40; 5_000],
+                        }],
+                    ),
+                    (
+                        "many_entries".into(),
+                        std::iter::repeat_n(
+                            Saved {
+                                x: 100.0,
+                                radii: vec![10.0],
+                            },
+                            BALLS,
+                        )
+                        .chain(std::iter::repeat_n(
+                            Saved {
+                                x: 200.0,
+                                radii: vec![30.0, 20.0, 12.0],
+                            },
+                            5_000,
+                        ))
+                        .collect(),
+                    ),
+                ]),
+                ..Objects::default()
+            },
+            ..Desks::default()
+        };
+
+        let extreme = desks.snowman_on(["extreme"]).unwrap();
+        assert_eq!(extreme, vec![MAX_RADIUS, 1.0]);
+        let as_f32: Vec<f32> = extreme.iter().map(|&r| r as f32).collect();
+        let json = serde_json::to_string(&as_f32).unwrap();
+        assert!(!json.contains("null"), "{json}");
+
+        assert_eq!(desks.snowman_on(["nonfinite"]), None);
+        assert_eq!(
+            desks.snowman_on(["many_radii"]),
+            Some(vec![MAX_RADIUS; STACK])
+        );
+        assert_eq!(desks.snowman_on(["many_entries"]), None);
+
+        // Matches what loading each screen into a live Desk produces.
+        for key in ["extreme", "nonfinite", "many_radii", "many_entries"] {
+            let before = desks.snowman_on([key]);
+            desks.desk(key, [800.0, 500.0], |_| {});
+            assert_eq!(desks.snowman_on([key]), before, "{key}");
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
