@@ -230,13 +230,14 @@ fn captured_paws_stay_on_one_snow_column_for_each_stance() {
     }
 }
 
-// End of the paw stroke, before the first free-flight step.
-fn kick_origin(anchor_x: f64, sign: f64, radius: f64) -> f64 {
-    anchor_x + sign * (22.4 + 2.2 * (radius - 8.) + 92. * 6.44 * 2.5 / 252.)
+// Where the paw lets go of the ball, before its first free step.
+fn push_origin(anchor_x: f64, sign: f64, radius: f64) -> f64 {
+    let socket = 18. * 0.92 * 21f64.to_radians().sin() + 130. * 6.44 * 3.5 / 252.;
+    anchor_x + sign * (socket + 2.2 * (radius - 8.) * (socket - 6.) / 18.)
 }
 
 #[test]
-fn capture_keeps_a_real_ball_between_the_paws_until_the_kick() {
+fn capture_keeps_a_real_ball_between_the_paws_until_the_push() {
     let Some(bytes) = captures() else { return };
     for (fps, facing) in cases() {
         for radius in [8., 9., 10.] {
@@ -295,10 +296,10 @@ fn capture_keeps_a_real_ball_between_the_paws_until_the_kick() {
                     assert_eq!(state, State::Hug);
                     assert_eq!(drawing.ball_layer(), Some((0, 12)));
                     assert_eq!(
-                        [ball.x, ball.center_y()],
+                        [ball.x, ball.y],
                         drawing.world(drawing.contact.socket.unwrap())
                     );
-                    peak = peak.max(324. - ball.center_y());
+                    peak = peak.max(324. - ball.y);
                     held += 1;
                 } else if held > 0 {
                     assert!(drawing.ball_layer().is_none());
@@ -307,17 +308,17 @@ fn capture_keeps_a_real_ball_between_the_paws_until_the_kick() {
                     // past release. Measure from the actual end of the paw stroke.
                     let origin = *released.get_or_insert_with(|| {
                         let start =
-                            kick_origin(f64::from(drawing.uniforms.anchor[0]), sign, radius);
+                            push_origin(f64::from(drawing.uniforms.anchor[0]), sign, radius);
                         let travel = (ball.x - start) * sign;
                         assert!(
-                            (-0.001..=92. / fps as f64 + 0.1).contains(&travel),
+                            (-0.001..=130. / fps as f64 + 0.1).contains(&travel),
                             "{fps} {travel}"
                         );
                         start
                     });
                     if state == State::Sit {
                         let travel = (ball.x - origin) * sign;
-                        assert!((11. ..12.).contains(&travel), "{fps} {radius} {travel}");
+                        assert!((14. ..14.5).contains(&travel), "{fps} {radius} {travel}");
                         settled = true;
                         break;
                     }
@@ -325,7 +326,7 @@ fn capture_keeps_a_real_ball_between_the_paws_until_the_kick() {
                 previous = ball.x;
             }
             assert!(
-                pounced && settled && (radius..radius + 4.4).contains(&peak),
+                pounced && settled && (peak - radius).abs() < 1e-4,
                 "{fps} {facing:?} {peak} {:?}",
                 g.cat.state
             );
@@ -426,7 +427,7 @@ fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
 }
 
 #[test]
-fn real_ball_follows_the_grasp_and_kicks_forward_at_release_even_at_capacity() {
+fn real_ball_follows_the_grasp_and_rolls_on_at_release_even_at_capacity() {
     if !crate::cat::captures().is_dir() {
         return;
     }
@@ -457,7 +458,7 @@ fn real_ball_follows_the_grasp_and_kicks_forward_at_release_even_at_capacity() {
             assert!(!g.desk.grab([b.x, b.center_y()], 0.));
             assert_eq!(g.cat.drawing.ball_layer().unwrap().0, 0);
             assert_eq!(
-                [b.x, b.center_y()],
+                [b.x, b.y],
                 g.cat.drawing.world(g.cat.drawing.contact.socket.unwrap())
             );
             assert!(!g.desk.take_saved());
@@ -472,20 +473,17 @@ fn real_ball_follows_the_grasp_and_kicks_forward_at_release_even_at_capacity() {
             sign * (release_x - anchor_x) > 0.,
             "{fps} {facing:?} released behind cat: release_x={release_x} anchor_x={anchor_x}"
         );
-        // Playful forward kick keeps flying cleanly in +facing without startling the cat.
+        // The ball rolls on ahead without startling the cat.
         let mut startled = false;
         for _ in 0..fps {
             startled |= g.step() == State::Startled;
         }
-        assert!(
-            !startled,
-            "{fps} {facing:?} cat startled by its own hug kick"
-        );
+        assert!(!startled, "{fps} {facing:?} cat startled by its own push");
         let landed_x = g.desk.balls().next().unwrap().x;
         let travel =
-            sign * (landed_x - kick_origin(anchor_x, sign, effects_core::objects::NEW_RADIUS));
+            sign * (landed_x - push_origin(anchor_x, sign, effects_core::objects::NEW_RADIUS));
         assert!(
-            (11. ..12.).contains(&travel),
+            (14. ..14.5).contains(&travel),
             "{fps} {facing:?} kick {travel}"
         );
         assert_ne!(g.desk.saved()[0].x, saved[0].x);
@@ -1271,7 +1269,7 @@ fn captured_hug_sheds_snow_monotonically_across_rates() {
                     .filter(|p| p[3] >= 8)
                     .count();
                 assert!(
-                    snow_px > 100,
+                    snow_px > 50,
                     "{fps} the coat has nowhere to lie at {hug_ms}ms: {snow_px}"
                 );
                 if zero_at.is_some() {

@@ -3,8 +3,8 @@ import { createKitten } from '../model.js';
 import { desktopPlay, playTracks } from '../desktop-play.js';
 import { foreLength, upperLength } from '../motion.js';
 import { pose } from '../motion.js';
-import { rests } from '../desktop-hug.js';
-import { v } from '../shape.js';
+import { launch, rests } from '../desktop-hug.js';
+import { q, rad, v } from '../shape.js';
 import { right, up } from '../desktop-contact.js';
 
 // Check the finished skin in the desktop projection, including the independent
@@ -80,7 +80,7 @@ for (const id of ['spring', 'swat', 'lowSwat']) {
 }
 
 // The hug. Samples are 25.6 ms apart, those of the follow-through 22.2 ms.
-const seconds = { cradle: 6.44, follow: 2.66 };
+const seconds = { cradle: 6.44, follow: 2.66, unclasp: 0.5 };
 const sockets = [];
 const plants = new Map();
 const speeds = new Map();
@@ -99,26 +99,26 @@ function reach(name, ball) {
 }
 
 // A paw that carries weight stays where it was put down.
-function planted(paw, from, to, sample, label) {
+function planted(name, p, from, to, sample, label) {
   if (sample < from || sample > to) return;
-  const key = paw.name + from;
-  if (!plants.has(key)) plants.set(key, paw.p.clone());
-  assert(18 * paw.p.distanceTo(plants.get(key)) < 0.1, label + ' sliding ' + paw.name);
+  const key = name + from;
+  if (!plants.has(key)) plants.set(key, p.clone());
+  assert(18 * p.distanceTo(plants.get(key)) < 0.1, label + ' sliding ' + name);
 }
 
-for (const id of ['cradle', 'follow']) {
+for (const id of ['cradle', 'follow', 'unclasp']) {
   const last = playTracks[id] - 1;
   const step = seconds[id] / last;
+  const held = id === 'cradle';
   for (let i = 0; i <= last; i++) {
     const label = id + '/' + i;
-    const { point: ball, socket } = desktopPlay(cat, id, i / last);
-    const held = id === 'cradle';
+    const { point: ball, socket, az } = desktopPlay(cat, id, i / last);
     checkArms(label);
     assert(head.p.distanceTo(neck.p) < 0.54, label + ' head to collar ' + head.p.distanceTo(neck.p));
-    assert(head.p.distanceTo(chest.p) < 1.05, label + ' head to chest ' + head.p.distanceTo(chest.p));
+    assert(head.p.distanceTo(chest.p) < 0.72, label + ' head to chest ' + head.p.distanceTo(chest.p));
 
     // Nothing sinks into the snow, and the clasp only presses into it a little.
-    const limits = { Coat: -0.6, SleeveR: -2.4, SleeveL: -2.1, RearBootR: 8, RearBootL: 8, BellBody: i < 6 ? -0.6 : 0.3, Plume: 8 };
+    const limits = { Coat: -2.6, SleeveR: -1.9, SleeveL: -1.9, RearBootR: -0.6, RearBootL: -0.6, BellBody: -1.2, Plume: 8 };
     for (const [name, limit] of Object.entries(limits)) {
       const [low, gap] = reach(name, ball ?? v(0, 99, 0));
       assert(low > (name === 'Plume' ? -0.5 : -0.01), label + ' below ground ' + name + ' ' + low);
@@ -126,64 +126,68 @@ for (const id of ['cradle', 'follow']) {
     }
     if (held) {
       const chin = Math.min(...face.map((f) => reach(f.name, ball)[1]));
-      assert(chin > -0.3, label + ' face in the snow ' + chin);
-      if (i >= rests[0] && i <= rests.at(-1)) assert(chin < 0.05, label + ' chin off the snow ' + chin);
-      if (i > 24) assert(faceGap(...socket, face.slice(1)) > -0.9, label + ' ball over the mouth');
+      assert(chin > -1.1, label + ' face in the snow ' + chin);
+      if (i >= rests[0] && i <= rests.at(-1)) assert(chin < 0, label + ' chin off the snow ' + chin);
       sockets.push(socket);
-      planted(legs[1].foot, 48, 252, i, label);
-      planted(legs[0].foot, 48, 147, i, label);
-      planted(legs[0].foot, 186, 252, i, label);
-      planted(legs[1].paw, 218, 252, i, label);
-    } else {
-      planted(legs[1].paw, 0, 32, i, label);
-      planted(legs[1].foot, 0, 20, i, label);
-      planted(legs[0].foot, 0, 20, i, label);
     }
 
-    // No joint jumps between two samples. Only the pat may be sudden.
+    // The hips turn under the cat, so watch the joints as the viewer does.
+    const facing = q(0, -az * rad);
     const now = new Map([head, chest, neck, bell, ...tail.slice(0, 21), ...legs.flatMap((l) => [l.paw, l.elbow, l.foot, l.knee])]
-      .map((b) => [b.name, b.p.clone()]));
-    if (before && !(id === 'follow' && !i)) {
+      .map((b) => [b.name, b.p.clone().applyQuaternion(facing)]));
+    const sample = held ? i : id === 'follow' ? playTracks.cradle - 1 + i : -1;
+    const [near, far] = legs.map(({ foot }) => now.get(foot.name));
+    planted('near foot', near, 0, 20, sample, label);
+    planted('near paw', now.get(legs[0].paw.name), 306, 372, sample, label);
+    planted('far foot', far, 0, 34, sample, label);
+    planted('far foot', far, 304, 372, sample, label);
+    planted('near foot', near, 322, 372, sample, label);
+
+    // No joint jumps between two samples. Only the push may be sudden.
+    if (i ? before : id === 'follow') {
       for (const [name, p] of now) {
         const speed = p.clone().sub(before.get(name)).multiplyScalar(18 / step);
-        const change = speeds.has(name) ? speed.distanceTo(speeds.get(name)) : 0;
-        const pat = held ? i > 238 : i < 3;
-        assert(change < (pat ? 85 : 30), label + ' jerk ' + name + ' ' + change.toFixed(1));
+        if (i) {
+          const change = speeds.has(name) ? speed.distanceTo(speeds.get(name)) : 0;
+          const [push, quiet] = id === 'unclasp' ? [0, 90] : [held ? i > 238 : i < 3, 30];
+          assert(change < (push ? 85 : quiet), label + ' jerk ' + name + ' ' + change.toFixed(1));
+        }
         speeds.set(name, speed);
       }
-    }
+    } else speeds.clear();
     before = now;
   }
 }
 
-const pelt = cat.root.getObjectByName('Coat');
-const same = (a, b, label) => {
+const same = (a, b, label, slack = 1e-5) => {
   const read = ([id, u]) => {
+    let az;
     if (id === 'rest') pose(cat, 0);
-    else desktopPlay(cat, id, u);
+    else ({ az } = desktopPlay(cat, id, u));
     return [
+      az ?? -63,
       ...cat.bones.flatMap((bone) => [...bone.p.toArray(), ...bone.q.toArray().map((x) => x * Math.sign(bone.q.w || 1))]),
-      ...pelt.morphTargetInfluences,
+      ...cat.mouth.morphTargetInfluences,
     ];
   };
   const [x, y] = [read(a), read(b)];
-  assert(x.every((n, i) => Math.abs(n - y[i]) < 1e-5), label);
+  assert(x.every((n, i) => Math.abs(n - y[i]) < slack), label);
 };
 const last = playTracks.cradle - 1;
 same(['spring', 1], ['cradle', 0], 'catch joins the hug');
 same(['cradle', 1], ['follow', 0], 'hug joins the follow-through');
-for (const rest of rests) same(['cradle', rest / last], ['unclasp', 0], 'letting go starts at rest ' + rest);
+for (const rest of rests) same(['cradle', rest / last], ['unclasp', 0], 'letting go starts at rest ' + rest, 3e-3);
 same(['unclasp', 1], ['rest'], 'letting go ends seated');
 same(['follow', 1], ['rest'], 'follow-through ends seated');
 
 assert.deepEqual(sockets[0], [24, -8]);
 for (let i = 1; i <= last; i++) {
-  const [x, y] = sockets[i], [prevX, prevY] = sockets[i - 1];
-  assert(y <= -8 && y <= prevY, 'ball leaves the ground at ' + i);
-  if (i <= last - 5) assert(Math.abs(x - prevX) < 0.25 && y === -8, 'ball jumps at ' + i);
+  const [x, y] = sockets[i], [prevX] = sockets[i - 1];
+  assert(y === -8, 'ball leaves the ground at ' + i);
+  if (i <= last - 7) assert(Math.abs(x - prevX) < 0.7, 'ball jumps at ' + i + ' ' + (x - prevX));
 }
 // Backward derivative at detachment must agree with the native launch impulse.
-for (const [axis, velocity] of [92, -66].entries()) {
+for (const [axis, velocity] of launch.entries()) {
   const [a, b, c] = sockets.slice(-3).map((p) => p[axis]);
   const speed = (3 * c - 4 * b + a) * last / (2 * seconds.cradle);
   assert(Math.abs(speed - velocity) < 0.01, 'launch ' + speed);

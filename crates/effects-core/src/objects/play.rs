@@ -307,7 +307,7 @@ impl Desk {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
             let b = &mut o.balls[0];
             b.x = x;
-            b.y = y - b.r * b.packing.strain();
+            b.y = y;
         }
     }
 
@@ -319,12 +319,14 @@ impl Desk {
         }
     }
 
-    pub fn release_grasp_with_velocity(&mut self, vel: [f64; 2]) {
+    /// The paws push the held ball away along the ground at `speed`.
+    pub fn roll_grasp(&mut self, speed: f64) {
         if let Some(g) = self.grasp.take()
             && let Some(o) = self.objects.iter_mut().find(|o| o.id == g.id)
         {
             o.flight = Some(Flight {
-                vel,
+                vel: [speed, 0.],
+                rolling: true,
                 touching_cat: true,
                 ..Flight::default()
             });

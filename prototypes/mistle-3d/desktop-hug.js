@@ -1,11 +1,12 @@
-// Kiri lies down around the snowball, rests its chin on it, rubs a cheek
-// against the snow and pats it away. The ball never leaves the ground, so the
-// whole hug is posed around a point that Desk can place on its own.
-import { curlPose } from './curl-pose.js';
+// Kiri hauls the snowball into its lap, sits down facing the viewer and cuddles
+// it like a teddy bear, then nudges it on and watches it roll. The ball never
+// leaves the ground, so Desk can let go of it at any moment.
+import { Line3, Matrix4, Quaternion } from 'three';
+import { lids } from './affection.js';
+import { catchSocket } from './desktop-contact.js';
 import { pose, solveJoint, syncBones, tailCount, tailLength, upperLength, foreLength } from './motion.js';
-import { catchSocket, right, up } from './desktop-contact.js';
-import { bridge, snapshot } from './pose-bridge.js';
-import { curve, mix, pi, q, tau, v } from './shape.js';
+import { bridge } from './pose-bridge.js';
+import { curve, mix, pi, q, rad, tau, v } from './shape.js';
 
 export const holdSamples = 253;
 export const followSamples = 121;
@@ -13,22 +14,14 @@ const holdSeconds = 6.44;
 const last = holdSamples - 1;
 const scale = 18;
 const radius = 8 / scale;
-const pad = 0.1173;
-// The paw drives the ball for five samples and lets go at this speed (pt/s).
-const thrust = 5;
-const launch = [92, -66];
-
-const toCamera = right.clone().cross(up);
+const el = 2 * rad;
+// The paw drives the ball for a few samples and lets go at this speed (pt/s).
+const thrust = 7;
+export const launch = [130, 0];
 const forward = v(0, 0, 1);
 
-// The point on the cat's midline seen at a socket, in points from the anchor.
-function ballPoint([x, y]) {
-  const p = right.clone().multiplyScalar(x / scale).addScaledVector(up, -y / scale);
-  return p.addScaledVector(toCamera, -p.x / toCamera.x);
-}
-
 // Monotone cubic through [sample, value] keys. It never overshoots a key,
-// so a paw or a chin that has arrived stays where it is.
+// so a paw or a cheek that has arrived stays where it is.
 function keyed(...keys) {
   const slope = keys.slice(1).map(([x, y], i) => (y - keys[i][1]) / (x - keys[i][0]));
   const tangent = keys.map((_, i) => {
@@ -52,76 +45,135 @@ const together = (...keys) => {
   const parts = keys[0][1].map((_, i) => keyed(...keys.map(([x, p]) => [x, p[i]])));
   return (x) => parts.map((f) => f(x));
 };
+const arc = (a, b, x) => Math.sin(pi * curve(a, b, x));
 
-// All channels run on the samples of the hold and carry on through the
-// follow-through, where one sample lasts a little less than in the hold.
-// Samples in which the end of the leap turns into the hug.
+// Channels run on the samples of the hold and carry on through the
+// follow-through, where one sample lasts a little less.
+// The leap turns into the hug by this sample.
 export const arrival = 24;
-// The same quiet pose before, between and after the rubs and the roll, eyes
-// closed and chin on the snow. Desk leaves the hug through whichever is closest.
-export const rests = [56, 127, 198];
-const cycle = rests[1] - rests[0];
-const stir = (x) => rests.slice(1).reduce((sum, end) => sum + curve(end - cycle, end - cycle + 14, x) * curve(end, end - 14, x), 0);
-const lie = keyed([0, 0.5], [44, 1], [268, 1], [348, 0]);
-const chestLift = together([0, [0, 0.02, 0]], [48, [0, 0.05, 0.02]], [204, [0, 0.05, 0.02]],
-  [224, [0, 0.14, 0]], [243, [0, 0.09, -0.07]], [252, [0, 0.16, 0.09]], [276, [0, 0.13, 0.02]], [348, [0, 0, 0]]);
-const rub = keyed([60, 0], [73, 1], [90, -0.65], [107, 1], [122, 0]);
-// Flop onto the far hip, wriggle there twice, roll back.
-const flop = keyed([127, 0], [150, 0.38], [161, 0.25], [173, 0.38], [198, 0]);
-const kick = (x) => Math.sin(pi * curve(148, 162, x)) + 0.8 * Math.sin(pi * curve(170, 185, x));
-// The hindquarters wind up just before the pat.
-const wiggle = (x) => curve(218, 226, x) * curve(249, 242, x) * Math.sin(tau * (x - 218) / 10.5);
-// The paw swings from the ball's flank to the back of it as it strikes.
-const swing = keyed([240, 0.95], [252, 0.42]);
-const headAt = together([0, [-0.05, 1.52, 0.9]], [34, [-0.07, 1.47, 0.9]], [56, [-0.05, 1.33, 0.98]],
-  [198, [-0.05, 1.33, 0.98]], [220, [-0.08, 1.48, 0.86]], [243, [-0.08, 1.43, 0.79]], [252, [-0.07, 1.45, 0.92]],
-  [284, [-0.08, 1.47, 0.86]]);
-const look = together([0, [0.16, -0.5, 0]], [34, [0.24, -0.6, 0]], [56, [0.2, -0.62, -0.12]], [127, [0.2, -0.62, -0.12]],
-  [150, [0.16, -0.7, -0.3]], [175, [0.16, -0.7, -0.28]], [198, [0.2, -0.62, -0.12]], [220, [0.2, -0.6, 0.02]], [243, [0.25, -0.52, 0.04]],
-  [252, [0.1, -0.4, 0]], [284, [-0.03, -0.38, 0.03]]);
-const attend = keyed([264, 1], [342, 0]);
-const chin = keyed([30, 0], [56, 1], [198, 1], [216, 0]);
-const drowsy = keyed([38, 0], [56, 1], [198, 1], [210, 0]);
-const smile = keyed([0, 0.3], [50, 1], [202, 1], [230, 0.55], [300, 0.4]);
+// The cheek lies on the ball at one end of the sway, the same pose every time.
+// Desk leaves the hug through whichever is closest.
+export const rests = [90, 150, 210];
+const period = rests[1] - rests[0];
+const cycle = (x) => (tau * (x - rests[0])) / period;
+const cuddling = (x) => curve(72, rests[0], x) * curve(228, rests[2], x);
+// One to the near side at a rest, minus one half a cycle later.
+const sway = (x) => (x < rests[0] || x > rests[2] ? 1 : Math.cos(cycle(x))) * cuddling(x);
+const beat = (x) => (x < rests[0] || x > rests[2] ? 0 : 0.5 - 0.5 * Math.cos(2 * cycle(x)));
 
-export function hugSocket(x) {
-  const push = Math.max(0, x - (last - thrust)) * holdSeconds / last;
-  const travel = push ** 2 / (2 * thrust * holdSeconds / last);
-  return [rolled(x) + launch[0] * travel, catchSocket[1] + launch[1] * travel];
-}
-const rolled = (x) => pull(x) + 0.6 * rub(x) + 3 * flop(x);
-const pull = keyed([0, catchSocket[0]], [10, catchSocket[0]], [46, 22.4], [212, 22.4], [234, 23], [243, 22.4], [247, 22.4]);
+const side = 63, facing = 21;
+const bearing = keyed([10, side], [54, facing], [266, facing], [322, side]);
+const gather = keyed([0, 0], [46, 1], [274, 1], [330, 0]);
+// Each limb is a pair, near side first.
+const both = (fn) => [0, 1].map(fn);
+const lounging = [[20, 38, 300, 322], [34, 54, 282, 304]];
+const letGo = [[278, 306], [272, 300]];
 
-// The collar turns just far enough for the bell to hang beside the snow.
-function clearBell(cat, ball, weight) {
-  if (!weight) return;
-  const { neck, bell } = cat.joint;
-  const hook = bell.p.clone().sub(neck.p), hang = bell.q.clone();
-  const axis = v(0, 1, 0).applyQuaternion(neck.q);
-  const body = bell.getObjectByName('BellBody').position;
-  const place = (angle) => {
-    const turn = q().setFromAxisAngle(axis, -angle);
-    bell.p.copy(hook).applyQuaternion(turn).add(neck.p);
-    bell.q.copy(hang).premultiply(turn);
-    return body.clone().applyQuaternion(bell.q).add(bell.p).distanceTo(ball) - radius - 0.17;
+// Everything that also has to run its course when the hug is cut short.
+function timeline(x) {
+  return {
+    x,
+    angle: bearing(x),
+    lag: (u) => bearing(x - 16 * u),
+    held: gather(x),
+    joy: joy(x),
+    cheek: cheek(x),
+    white: curve(306, 284, x),
+    open: both((i) => curve(lounging[i][0], lounging[i][1], x) * curve(lounging[i][3], lounging[i][2], x)),
+    step: both((i) => arc(lounging[i][0], lounging[i][1], x) + arc(lounging[i][2], lounging[i][3], x)),
+    release: both((i) => curve(...letGo[i], x)),
   };
-  if (place(0) >= 0) return;
-  let a = 0, b = 1.7;
-  for (let i = 0; i < 24; i++) {
-    const m = (a + b) / 2;
-    if (place(m) < 0) a = m; else b = m;
-  }
-  place(b * weight);
 }
 
-// Two rigid links. The elbow folds back and away from the ribs.
-function arm({ s, shoulder, elbow, wrist, paw }, sh, grip, turn, pole) {
-  paw.p.copy(grip);
+// Let go of a ball that has gone, and turn back to the side.
+function leaving(u) {
+  const turn = (t) => mix(facing, side, curve(0.08, 0.84, t));
+  return {
+    ...timeline(rests[0]),
+    angle: turn(u),
+    lag: (w) => turn(u - 0.22 * w * curve(1, 0.7, u)),
+    held: curve(0.94, 0, u),
+    joy: curve(0.4, 0, u),
+    cheek: curve(0.3, 0, u),
+    white: curve(0.7, 0.3, u),
+    open: [curve(0.78, 0.4, u), curve(0.5, 0.1, u)],
+    step: [arc(0.4, 0.78, u), arc(0.1, 0.5, u)],
+    release: [curve(0.1, 0.68, u), curve(0, 0.58, u)],
+  };
+}
+
+// The ball on the cat's midline, from the catch into the lap.
+const reachZ = catchSocket[0] / scale / Math.sin(side * rad);
+const lap = 0.92;
+const haul = keyed([0, reachZ], [8, reachZ], [48, lap]);
+
+const chestAt = together([0, [0, -0.1, 0.1]], [40, [0, -0.02, 0.03]], [68, [0, 0.035, -0.02]], [82, [0, -0.1, 0.07]],
+  [90, [0, -0.08, 0.06]], [210, [0, -0.08, 0.06]], [226, [0, 0.01, 0]], [241, [0, -0.02, -0.04]], [253, [0, -0.05, 0.06]], [280, [0, 0, 0]]);
+// Place of the head, then its pitch, yaw and tilt.
+const headAt = together([0, [0, 1.44, 0.8]], [30, [0, 1.42, 0.74]], [50, [0, 1.45, 0.72]], [68, [0, 1.56, 0.62]], [84, [0, 1.42, 0.74]],
+  [210, [0, 1.42, 0.74]], [228, [0, 1.53, 0.66]], [242, [-0.05, 1.5, 0.68]], [254, [0.03, 1.47, 0.74]], [280, [0, 1.49, 0.64]]);
+const look = together([0, [0.2, -0.55, 0]], [30, [0.34, -0.36, 0.02]], [50, [0.36, -0.1, 0.06]], [68, [-0.1, -0.12, -0.07]], [84, [0.1, -0.14, 0.05]],
+  [210, [0.1, -0.14, 0.05]], [226, [-0.04, -0.3, 0.08]], [242, [0.22, -0.04, -0.06]], [254, [0.24, 0.26, 0]], [276, [0.12, 0.36, 0.04]], [322, [-0.02, -0.42, 0.13]], [362, [-0.075, -0.753, 0.046]]);
+const cheek = keyed([70, 0], [83, 1], [212, 1], [225, 0]);
+const press = keyed([76, 0], [84, 0.055], [90, 0.035], [210, 0.035], [220, 0]);
+const joy = keyed([72, 0], [82, 1], [212, 1], [224, 0]);
+const smile = keyed([0, 0.3], [40, 0.35], [68, 0.9], [82, 1], [212, 1], [240, 0.8], [300, 0.55], [372, 0.18]);
+
+export function projection(degrees) {
+  const az = degrees * rad;
+  return {
+    right: v(Math.cos(az), 0, -Math.sin(az)),
+    up: v(-Math.sin(az) * Math.sin(el), Math.cos(el), -Math.cos(az) * Math.sin(el)),
+  };
+}
+
+function ballAt(x) {
+  const az = -bearing(x);
+  const { right, up } = projection(az);
+  const point = v(0.055 * sway(x), 0, haul(x));
+  // Clear of the far foot. The viewer does not see this depth.
+  point.addScaledVector(right.clone().cross(up), 0.34 * curve(230, 249, x));
+  // Roll with the sway, then away from the pushing paw.
+  const push = (Math.max(0, x - (last - thrust)) * holdSeconds) / last;
+  const travel = push ** 2 / ((2 * thrust * holdSeconds) / last);
+  point.addScaledVector(right, (launch[0] * travel) / scale);
+  point.y = (radius - point.x * up.x - point.z * up.z) / up.y;
+  return { az, point, socket: [point.dot(right) * scale, -radius * scale] };
+}
+
+const frame = (y, z) => {
+  const ahead = z.clone().addScaledVector(y, -z.dot(y)).normalize();
+  return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(y.clone().cross(ahead), y, ahead));
+};
+
+// Sit back with the soles towards the viewer. A foot stays where it
+// stands in the snow while the hips turn, and moves with one small step.
+function hindLeg({ s, haunch, knee, hock, foot }, { x, angle, joy, open: { [s < 0 ? 0 : 1]: open }, step: { [s < 0 ? 0 : 1]: step } }) {
+  const planted = (from) => q(0, (from - angle) * rad);
+  const seat = planted(side), lounge = planted(facing);
+  // Happy toes.
+  const wiggle = joy * (Math.sin(2 * cycle(x) - (s < 0 ? 0 : 1.1)) + 1.3 * arc(74, 90, x));
+  const heel = v(s * 0.52, 0.172, 0.145), toes = v(s * 0.645, 0.232, 0.7);
+  const move = (bone, place, turn) => {
+    bone.p.applyQuaternion(seat).lerp(place.applyQuaternion(lounge), open);
+    bone.q.premultiply(seat).slerp(turn.premultiply(lounge), open);
+  };
+  move(haunch, v(s * 0.42, 0.545, -0.17), q(0.44, s * 0.35, s * 0.1));
+  move(foot, toes, q(-1.13 - 0.14 * wiggle, s * (0.3 + 0.2 * wiggle), -s * 0.06 * wiggle));
+  move(hock, heel, hock.q.clone());
+  for (const bone of [hock, foot]) bone.p.y += 0.07 * step;
+  hock.q.slerp(new Quaternion().setFromUnitVectors(forward, foot.p.clone().sub(hock.p).normalize()), Math.min(1, 4 * open));
+  knee.p.lerp(haunch.p.clone().lerp(hock.p, 0.5).add(v(s * 0.04, 0.1, 0.1)), open);
+}
+
+// Two rigid links. The shoulder gives a little when the ball is out of reach.
+function arm({ shoulder, elbow, wrist, paw }, sh, hand, turn, pole, heel) {
+  paw.p.copy(hand);
   paw.q.copy(turn);
-  wrist.p.copy(grip).add(v(0, 0.0397, -0.099).applyQuaternion(q(0, -s * 0.062)).applyQuaternion(turn));
+  wrist.p.copy(hand).add(heel.applyQuaternion(turn));
   const reach = wrist.p.clone().sub(sh);
   const limit = upperLength + foreLength - 0.03;
-  if (reach.length() > limit) sh = wrist.p.clone().addScaledVector(reach.normalize(), -limit);
+  if (reach.length() > limit) sh.copy(wrist.p).addScaledVector(reach.normalize(), -limit);
   shoulder.p.copy(sh);
   solveJoint(elbow.p, sh, wrist.p, upperLength, foreLength, pole);
   shoulder.q.setFromUnitVectors(forward, elbow.p.clone().sub(sh).normalize());
@@ -129,55 +181,64 @@ function arm({ s, shoulder, elbow, wrist, paw }, sh, grip, turn, pole) {
   wrist.q.copy(elbow.q);
 }
 
-// Roll a bone towards the far side, about a line just above the snow.
-function lean(bone, angle) {
-  const turn = q(0, 0, -angle);
-  bone.p.y -= 0.2;
-  bone.p.applyQuaternion(turn);
-  bone.p.y += 0.2;
-  bone.q.premultiply(turn);
-}
+// Directions from the ball to each paw, in the cat's frame.
+const wrap = together([0, [0.72, 0.6, -0.2]], [22, [0.8, 0.42, 0.12]], [48, [0.82, 0.14, 0.5]], [68, [0.9, 0.12, 0.4]], [83, [0.79, 0.08, 0.62]]);
+const gap = keyed([0, 0.22], [30, 0.2], [48, 0.16], [68, 0.2], [82, 0.13], [90, 0.14]);
+const nudge = together([210, [0.79, 0.08, 0.62]], [234, [0.98, 0.12, 0.12]], [252, [1, 0.12, 0.05]]);
+const windUp = keyed([226, 0], [241, 0.2], [249, 0], [252, 0]);
+// The near paw follows the ball it has pushed. The far one lies down on the leg.
+const farewell = together([252, [0, 0, 0]], [260, [0.3, 0.12, 0.1]], [274, [0.2, 0.05, 0.08]]);
+const onLeg = v(0.47, 0.5, 0.5);
 
-// The flank bulges as it takes the weight. Keep it on top of the snow.
-function restOnGround(cat, tip) {
-  if (!tip) return;
-  syncBones(cat);
-  const coat = cat.root.getObjectByName('Coat');
-  const p = v();
-  let low = 0;
-  for (let i = 0; i < coat.geometry.attributes.position.count; i++)
-    low = Math.min(low, coat.getVertexPosition(i, p).applyMatrix4(coat.matrixWorld).y);
-  const { hips, lumbar, ribs, tail } = cat.joint;
-  for (const b of [hips, lumbar, ...tail]) b.p.y -= low;
-  ribs.p.y -= 0.6 * low;
-}
-
-// The hips roll above planted hind paws. The near one can kick.
-function hindLeg({ s, haunch, knee, hock, foot }, tip, kick) {
-  const thigh = knee.p.distanceTo(haunch.p), shin = hock.p.distanceTo(knee.p);
-  const pole = knee.p.clone().sub(haunch.p);
-  lean(haunch, tip);
-  if (kick) {
-    const toe = foot.p.clone().sub(hock.p);
-    const flick = q(-0.5 * kick);
-    hock.p.add(v(0, 0.02 * kick, 0.12 * kick));
-    foot.p.copy(hock.p).add(toe.applyQuaternion(flick));
-    foot.q.premultiply(flick);
-    hock.q.premultiply(flick);
+function clasp(cat, leg, { x, angle, held, release: { [leg.s < 0 ? 0 : 1]: release } }, ball) {
+  const { s, shoulder, elbow, wrist, paw } = leg;
+  const near = s < 0;
+  const [out, up, ahead] = near && x > rests[2] ? nudge(x) : wrap(x);
+  const dir = v(s * out, up, ahead).normalize();
+  // The far paw swings wide of even the largest ball on its way round.
+  const clear = near ? windUp(x) : 0.09 * arc(16, 46, x);
+  const hand = ball.clone().addScaledVector(dir, radius + gap(x) + clear);
+  const turn = frame(dir, v(-s * ahead, 0.12 + 0.4 * curve(rests[2], 240, x), out));
+  if (near) hand.add(v(...farewell(x)));
+  else {
+    const down = curve(228, 252, x);
+    hand.lerp(onLeg, down);
+    hand.addScaledVector(dir, 0.16 * Math.sin(pi * down)).y += 0.06 * Math.sin(pi * down);
+    turn.slerp(q(0.45, 0.3, 0), down);
   }
-  const reach = haunch.p.distanceTo(hock.p);
-  if (reach < thigh + shin && reach > Math.abs(thigh - shin)) solveJoint(knee.p, haunch.p, hock.p, thigh, shin, pole);
-  knee.q.setFromUnitVectors(forward, hock.p.clone().sub(knee.p).normalize());
+  const ground = q(0, (side - angle) * rad);
+  hand.lerp(paw.p.clone().applyQuaternion(ground), release);
+  hand.y += 0.12 * Math.sin(pi * release);
+  turn.slerp(paw.q.clone().premultiply(ground), release);
+  const rest = elbow.p.clone().sub(shoulder.p).normalize();
+  const pole = v(s * 0.9, -0.5, -0.4).normalize().lerp(rest, release);
+  const { chest } = cat.joint;
+  const sh = v(s * 0.24, -0.07, 0.07).applyQuaternion(q(0, 0, -lean(x))).add(chest.p);
+  const heel = wrist.p.clone().sub(paw.p).applyQuaternion(paw.q.clone().invert());
+  arm(leg, shoulder.p.clone().lerp(sh, held), hand, turn, pole, v(0, 0.0397, -0.099).lerp(heel, release));
+}
+
+const lean = (x) => 0.1 * sway(x);
+
+function torso({ lumbar, ribs, chest }, x, held) {
+  const shift = v(...chestAt(x));
+  const breath = 0.012 * cuddling(x) * Math.sin(cycle(x) + 0.9);
+  shift.y += breath - 0.02 * beat(x) * cuddling(x);
+  shift.multiplyScalar(held);
+  for (const [bone, w] of [[lumbar, 0.3], [ribs, 0.62], [chest, 1]]) {
+    const tip = q(0, 0, -lean(x) * held * w);
+    bone.p.addScaledVector(shift, w).applyQuaternion(tip);
+    bone.q.premultiply(tip);
+  }
 }
 
 // Height at which the face comes to rest on the snow.
-function chinRest(cat, ball) {
+function cheekRest(cat, ball) {
   const { head } = cat.joint;
   const p = v();
   let y = -Infinity;
   for (const name of ['Ginger', 'Nose', 'Smile']) {
-    const mesh = cat.root.getObjectByName(name);
-    const { position } = mesh.geometry.attributes;
+    const { position } = cat.root.getObjectByName(name).geometry.attributes;
     for (let i = 0; i < position.count; i++) {
       p.fromBufferAttribute(position, i).applyQuaternion(head.q);
       const gap = radius ** 2 - (head.p.x + p.x - ball.x) ** 2 - (head.p.z + p.z - ball.z) ** 2;
@@ -187,136 +248,119 @@ function chinRest(cat, ball) {
   return y;
 }
 
-function turnHead({ head, ears }, place, turn) {
+const nod = (x) => {
+  const [hx, hy, hz] = headAt(x), [pitch, yaw, tilt] = look(x);
+  const s = sway(x);
+  return { place: v(hx + 0.13 * s, hy, hz), turn: q(pitch - 0.03 * s, yaw + 0.05 * s, tilt + 0.25 * s) };
+};
+
+function nuzzle(cat, { x, held, joy, cheek: down }, ball) {
+  const { head, ears, neck, bell, chest } = cat.joint;
   const from = head.p.clone(), back = head.q.clone().invert();
-  head.p.copy(place);
-  head.q.copy(turn);
+  const { place, turn } = nod(x);
+  head.p.lerp(place, held);
+  head.q.slerp(turn, held);
+  if (down) head.p.y = mix(head.p.y, cheekRest(cat, ball) - press(x) - 0.02 * beat(x), down);
   const delta = head.q.clone().multiply(back);
-  for (const ear of ears) {
+  // The ears trail the head and fold back in the squeeze.
+  const drag = nod(x - 1.5).turn.invert().multiply(nod(x + 1.5).turn);
+  const fold = 0.3 * joy + 0.35 * arc(74, 90, x) - 0.16 * arc(50, 76, x);
+  for (const [i, ear] of ears.entries()) {
+    const s = i ? 1 : -1;
     ear.p.sub(from).applyQuaternion(delta).add(head.p);
-    ear.q.premultiply(delta);
+    ear.q.premultiply(delta).multiply(q(-0.5 * fold - 2.2 * held * drag.x, s * 0.35 * fold, -s * 0.55 * fold - 2.2 * held * drag.z));
   }
-}
-
-// Lie down and get up as for a nap, one breath to a cycle.
-function nest(cat, f, x, folds = 1) {
-  pose(cat, 0);
-  const seated = cat.joint.tail.map((b) => [b.p.clone(), b.q.clone()]);
-  curlPose(cat, f, { nesting: folds, restTime: 192 * (x / cycle), dreamTime: 0 });
-  const w = curve(27, 0, f);
-  cat.joint.tail.forEach((b, i) => { b.p.lerp(seated[i][0], w); b.q.slerp(seated[i][1], w); });
-}
-
-// Shift the weight from hip to hip over planted feet.
-function roll(cat, x, tip) {
-  const { hips, lumbar, ribs, chest, legs, tail } = cat.joint;
-  lean(hips, tip);
-  lean(lumbar, 0.8 * tip);
-  lean(ribs, 0.5 * tip);
-  lean(chest, 0.3 * tip);
-  tail.forEach((b, i) => lean(b, tip * (1 - i / tailCount)));
-  restOnGround(cat, tip);
-  for (const leg of legs) hindLeg(leg, tip, leg.s < 0 ? kick(x) : 0);
-  const lift = v(...chestLift(x));
-  chest.p.add(lift);
-  ribs.p.addScaledVector(lift, 0.5);
-  lumbar.p.addScaledVector(lift, 0.15);
-}
-
-function nuzzle(cat, x, tip, ball, held) {
-  const { chest, neck, head, ears, bell } = cat.joint;
-  const place = head.p.clone().lerp(v(...headAt(x)), held);
-  place.x += 0.05 * rub(x) + 0.1 * tip;
-  place.z += 0.03 * rub(x);
-  const [pitch, yaw, tilt] = look(x);
-  turnHead(cat.joint, place, head.q.clone().slerp(q(pitch, yaw + 0.06 * rub(x), tilt - 0.17 * rub(x)), held));
-  const settled = chin(x);
-  if (settled) {
-    const drop = settled * (chinRest(cat, ball) - head.p.y);
-    for (const b of [head, ...ears]) b.p.y += drop;
-  }
-
-  const collar = head.p.clone().lerp(chest.p, 0.56).add(v(0, -0.05, 0.08));
-  const from = neck.p.clone(), back = neck.q.clone().invert();
+  const nf = neck.p.clone(), nb = neck.q.clone().invert();
+  // The collar follows the head down until it lies on the shoulders.
+  const collar = head.p.clone().add(v(-0.05 * sway(x), -0.415, -0.11).applyQuaternion(q(0, 0, 0.12 * sway(x))));
+  collar.y = Math.max(collar.y, chest.p.y - 0.03);
   neck.p.lerp(collar, held);
-  neck.q.slerp(q(0.34, -0.5, -0.08), held);
-  bell.p.sub(from).applyQuaternion(back).applyQuaternion(neck.q).add(neck.p);
-  clearBell(cat, ball, curve(last + 26, last, x));
+  neck.q.slerp(q(0.3, -0.05, 0.4 * (look(x)[2] + 0.25 * sway(x)) - 0.5 * lean(x)), held);
+  bell.p.sub(nf).applyQuaternion(nb).applyQuaternion(neck.q).add(neck.p);
+  bell.q.premultiply(nb).premultiply(neck.q);
 }
 
-function clasp(cat, leg, x, tip, ball, held) {
-  const { s, shoulder, elbow, paw } = leg;
-  const near = s < 0;
-  // Knead the snow, one paw after the other.
-  const knead = 0.5 + 0.5 * Math.sin((tau * x * holdSeconds) / last / 0.95 + (near ? 0 : pi));
-  const press = stir(x) * knead;
-  const angle = (near ? 0.24 : 0.1) + 0.2 * press;
-  const gap = radius + 0.125 - 0.02 * press;
-  const grip = ball.clone().add(v(s * gap * Math.cos(angle), gap * Math.sin(angle), -0.06));
-  const palm = q(-0.2, -s * 0.3, -s * (0.45 + angle));
-  if (near) {
-    // Slip behind the ball, draw back and pat it forwards.
-    const behind = curve(206, 228, x);
-    const wind = curve(224, 240, x) * curve(247, 241, x);
-    const carry = 0.2 * (1 - Math.exp(-Math.max(0, x - last) / 4));
-    const side = swing(x);
-    grip.lerp(ball.clone().add(v(-gap * Math.sin(side), -0.08, -gap * Math.cos(side))), behind);
-    grip.add(v(-0.16 * wind, 0.12 * wind, -0.1 * wind)).add(v(0, 0.5 * carry, carry));
-    grip.addScaledVector(toCamera, 0.14 * Math.sin(pi * behind));
-    palm.slerp(q(-0.7 + 0.35 * wind, 0.1, 0.1), behind);
-  } else {
-    // The far leg takes the weight before the near one pushes.
-    const stand = curve(200, 217, x);
-    grip.lerp(v(0.32, pad, 0.8), stand);
-    grip.y += 0.05 * Math.sin(pi * stand);
-    palm.slerp(q(0, 0.062), stand);
+// Swing the bell round the collar until it hangs beside the snow, then let it
+// lie on the arm. The bell keeps its distance from the ring it hangs on.
+function clearBell({ neck, bell, legs }, ball, angle, weight) {
+  if (!weight) return;
+  const hook = bell.p.clone().sub(neck.p), hang = bell.q.clone();
+  const axis = v(0, 1, 0).applyQuaternion(neck.q);
+  const body = bell.getObjectByName('BellBody').position;
+  const place = (angle) => {
+    const turn = q().setFromAxisAngle(axis, -angle);
+    bell.p.copy(hook).applyQuaternion(turn).add(neck.p);
+    bell.q.copy(hang).premultiply(turn);
+    return body.clone().applyQuaternion(bell.q).add(bell.p).distanceTo(ball) - radius - 0.15;
+  };
+  if (place(0) < 0) {
+    let a = 0, b = 1.7;
+    for (let i = 0; i < 24; i++) {
+      const m = (a + b) / 2;
+      if (place(m) < 0) a = m; else b = m;
+    }
+    place(b * weight);
   }
-  const release = near ? curve(258, 284, x) : curve(286, 304, x);
-  grip.lerp(paw.p, release);
-  grip.y = Math.max(pad, grip.y + 0.05 * Math.sin(pi * release));
-  palm.slerp(paw.q, release);
-  const pole = v(s * 0.7, -0.35, -1).normalize();
-  pole.lerp(elbow.p.clone().sub(shoulder.p).normalize(), release);
-  const root = v(s * 0.23, -0.05, 0.02).applyQuaternion(q(0, 0, -0.3 * tip)).add(cat.joint.chest.p);
-  arm(leg, shoulder.p.clone().lerp(root, held), grip, palm, pole);
+  const drop = body.clone().applyQuaternion(bell.q);
+  const swung = drop.clone();
+  const viewer = v(Math.sin(angle * rad), 0, Math.cos(angle * rad));
+  for (let i = 0; i < 6; i++) for (const { shoulder, elbow, wrist } of legs) for (const [from, to] of [[shoulder, elbow], [elbow, wrist]]) {
+    const at = swung.clone().add(bell.p);
+    const near = new Line3(from.p, to.p).closestPointToPoint(at, true, v());
+    const off = at.sub(near), ahead = off.dot(viewer);
+    const side = off.lengthSq() - ahead ** 2, clear = 0.27 ** 2 - side;
+    if (clear > 0 && ahead < Math.sqrt(clear)) swung.addScaledVector(viewer, Math.sqrt(clear) - ahead).setLength(drop.length());
+  }
+  swung.lerp(drop, 1 - weight).normalize();
+  bell.q.premultiply(q().setFromUnitVectors(drop.normalize(), swung));
 }
 
-function expression(cat, x, held) {
+// The plume trails the hips round, then swishes from the root to the tip.
+function swish(tail, { x, angle, lag, joy }) {
+  const link = tailLength / tailCount;
+  for (let i = 0; i <= tailCount; i++) {
+    const u = i / tailCount;
+    const wave = 0.46 * joy * curve(0.2, 1, u) * Math.sin(cycle(x) - 2.1 * u);
+    const curl = joy * curve(0.45, 1, u) * (0.2 * arc(62, 84, x - 6 * u) + 0.3 * Math.sin(cycle(x) - 2.6 * u - 0.7));
+    tail[i].q.premultiply(q(0, (lag(u) - angle) * rad + wave)).multiply(q(-curl));
+    if (i < tailCount) tail[i + 1].p.set(0, 0, link).applyQuaternion(tail[i].q).add(tail[i].p);
+  }
+}
+
+const glance = keyed([0, 0], [30, 1], [54, 1], [66, 0], [226, 0], [240, 1], [262, 0.6], [300, 0]);
+function expression(cat, { x, held, joy }) {
   const face = cat.mouth.morphTargetInfluences;
   face[0] = mix(face[0], smile(x), held);
-  const close = drowsy(x);
-  const shut = curve(0.47, 1, close);
-  for (const [i, group] of cat.eyes.entries()) {
-    for (const eye of group) {
-      const lids = eye.morphTargetInfluences;
-      lids[0] = mix(lids[0], curve(0, 0.67, close) - shut, held);
-      lids[1] = mix(lids[1], shut, held);
-      eye.position.multiplyScalar(1 - close * held);
-    }
-    cat.gaze[i].lerp({ x: 0.02, y: -0.03 }, held).multiplyScalar(1 - close * held);
-  }
+  const blink = arc(296, 306, x);
+  for (const i of [0, 1]) lids(cat, i, Math.max(joy, 0.96 * blink), 0.02 * curve(248, 262, x) * curve(312, 280, x), -0.03 * glance(x));
+}
+
+function settle(cat, now, ball) {
+  pose(cat, 0);
+  const { x, angle, open, white, joy } = now;
+  const { legs, tail } = cat.joint;
+  for (const leg of legs) hindLeg(leg, now);
+  torso(cat.joint, x, now.held);
+  nuzzle(cat, now, ball);
+  for (const leg of legs) clasp(cat, leg, now, ball);
+  clearBell(cat.joint, ball, angle, curve(0, 0.3, now.held));
+  swish(tail, now);
+  expression(cat, now);
+  syncBones(cat);
+  return { az: -angle, cuff: open.map((n) => 0.16 * n), soles: 1, joy: joy > 0, white };
 }
 
 // `leap` is the pose in which the cat caught the ball.
 export function hugPose(cat, x, leap) {
-  const landed = leap ? curve(0, arrival, x) : 1;
-  nest(cat, 110 * lie(x), x, landed);
-  const socket = hugSocket(Math.min(x, last));
-  const ball = ballPoint(socket);
-  const held = attend(x);
-  const tip = flop(x) + 0.03 * rub(x) + 0.06 * wiggle(x);
-  roll(cat, x, tip);
-  nuzzle(cat, x, tip, ball, held);
-  for (const leg of cat.joint.legs) clasp(cat, leg, x, tip, ball, held);
-  wag(cat.joint.tail, x);
-  expression(cat, x, held);
-  syncBones(cat);
-  if (leap) {
-    blend(cat, leap, landed);
-    clearBell(cat, ball, curve(0, 6, x));
-    syncBones(cat);
-  }
-  return { point: ball, socket };
+  const { point, socket } = ballAt(Math.min(x, last));
+  const look = settle(cat, timeline(x), point);
+  if (leap) blend(cat, leap, curve(0, arrival, x));
+  // No shadow is left on the ball by the time the agent draws it alone.
+  return { ...look, point, socket, shade: curve(0, 12, x) * curve(242, 226, x) };
+}
+
+export function unclaspPose(cat, u) {
+  return settle(cat, leaving(u), ballAt(rests[0]).point);
 }
 
 function blend(cat, from, t) {
@@ -333,32 +377,4 @@ function blend(cat, from, t) {
     point(elbow, wrist);
   }
   syncBones(cat);
-}
-
-// A swish that starts at the root and runs out to the tip.
-function wag(tail, x) {
-  const amount = stir(x);
-  if (!amount) return;
-  const link = tailLength / tailCount;
-  const seconds = (x * holdSeconds) / last;
-  const dir = v();
-  for (let i = 5; i <= tailCount; i++) {
-    const u = i / tailCount;
-    const swing = 0.3 * curve(0.25, 1, u) * Math.sin(tau * (seconds / 1.5 - 0.34 * u));
-    tail[i].q.premultiply(q(0, amount * swing, 0));
-    if (i < tailCount) {
-      dir.copy(forward).applyQuaternion(tail[i].q);
-      tail[i + 1].p.copy(tail[i].p).addScaledVector(dir, link);
-    }
-  }
-}
-
-// Let go of a ball that has gone, and sit up.
-export function unclaspPose(cat, u) {
-  hugPose(cat, rests[0]);
-  if (!u) return;
-  const grip = snapshot(cat);
-  nest(cat, 110 * curve(0.92, 0, u), rests[0]);
-  syncBones(cat);
-  blend(cat, grip, curve(0, 0.7, u));
 }

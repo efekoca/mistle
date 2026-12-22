@@ -21,9 +21,9 @@ const SEAMS: &[(&str, isize, &str, isize, bool)] = &[
     ("curl", -1, "sleep", 0, false),
     ("spring", -1, "cradle", 0, false),
     ("cradle", -1, "follow", 0, false),
-    ("cradle", 56, "unclasp", 0, false),
-    ("cradle", 127, "unclasp", 0, false),
-    ("cradle", 198, "unclasp", 0, false),
+    ("cradle", 90, "unclasp", 0, false),
+    ("cradle", 150, "unclasp", 0, false),
+    ("cradle", 210, "unclasp", 0, false),
     ("lower", -1, "absorb", 0, false),
     ("flakeLift", -1, "flake", 101, false),
     ("turn", -1, "turnOut", -1, true),
@@ -212,7 +212,7 @@ fn inspect_all_four_coats() {
                     && f[i * 4 + 3] >= 8
                 {
                     fg_n += 1;
-                    assert!((x as f32 + 0.5 - sx).hypot(y as f32 + 0.5 - sy) <= 24.);
+                    assert!((x as f32 + 0.5 - sx).hypot(y as f32 + 0.5 - sy) <= 29.);
                 }
                 if p[3] > 0 && p[..3] == [0; 3] {
                     sh_n += 1;

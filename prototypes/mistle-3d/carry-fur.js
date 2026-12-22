@@ -1,6 +1,23 @@
 import { Color, Float32BufferAttribute, Mesh } from 'three';
 import { curve, mix, rad, surface, tau, v } from './shape.js';
 
+// The bare soles, painted in paw coordinates before the heel folds.
+const toeBeans = `
+  if(beans>0. && sole.y<-.04){
+    vec2 p=vec2(abs(sole.x),sole.z);
+    float pad=min(length((p-vec2(.033,-.063))/vec2(.054,.059)),
+                  length((p-vec2(0.,-.022))/vec2(.066,.061)));
+    float inner=length((p-vec2(.036,.123))/vec2(.027,.046));
+    float outer=length((p-vec2(.1,.075))/vec2(.025,.041));
+    float d=min(pad,min(inner,outer));
+    float feather=max(.053,fwidth(d));
+    float tint=1.-smoothstep(1.-feather,1.+feather,d);
+    vec3 pink=mix(vec3(.98,.37,.39),vec3(.8,.142,.2),smoothstep(.22,1.,d));
+    pink*=mix(1.,.54,coatTone.x);
+    diffuseColor.rgb=mix(diffuseColor.rgb,pink,beans*tint);
+  }
+`;
+
 // The folded heel and the hind paw normally overlap under the thigh.
 // When they unfold, dress both bones in one surface. It expands from
 // inside the two resting volumes and rolls around the toes as one piece.
@@ -12,8 +29,16 @@ function cuff({ hock, foot, suffix }) {
   const material = shin.clone();
   material.color.setScalar(1);
   material.vertexColors = true;
-  material.onBeforeCompile = shin.onBeforeCompile;
-  material.customProgramCacheKey = shin.customProgramCacheKey;
+  const beans = { value: 0 };
+  material.onBeforeCompile = (shader, renderer) => {
+    shin.onBeforeCompile.call(material, shader, renderer);
+    shader.uniforms.beans = beans;
+    shader.vertexShader = 'attribute vec3 pawRest; varying vec3 sole;\n'
+      + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nsole=pawRest;');
+    shader.fragmentShader = 'uniform float beans; varying vec3 sole;\n'
+      + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + toeBeans);
+  };
+  material.customProgramCacheKey = () => shin.customProgramCacheKey() + '-beans';
   const geometry = surface(
     56,
     56,
@@ -38,6 +63,9 @@ function cuff({ hock, foot, suffix }) {
   const { position, uv } = geometry.attributes;
   const colors = new Float32BufferAttribute(new Float32Array(position.count * 3), 3);
   geometry.setAttribute('color', colors);
+  const sole = position.clone();
+  for (let i = 0; i < sole.count; i++) sole.setZ(i, sole.getZ(i) - foot.position.z);
+  geometry.setAttribute('pawRest', sole);
   const mesh = new Mesh(geometry, material);
   mesh.name = 'Cuff' + suffix;
   mesh.castShadow = mesh.receiveShadow = true;
@@ -49,7 +77,8 @@ function cuff({ hock, foot, suffix }) {
     up = v(),
     color = new Color();
   let coat;
-  return (height, id, grounded) => {
+  return (height, id, grounded, soles) => {
+    beans.value = soles;
     const weight = curve(0.012, 0.16, height);
     if (!weight && !mesh.visible) return;
     // Tuck the inner volumes away as the sleeve takes over. The heel
@@ -99,14 +128,14 @@ export function armholes(cat) {
   });
   const a = v(),
     b = v();
-  return () => {
+  return (white = 0) => {
     for (const { shoulder, elbow, s, sleeve, rest } of sleeves) {
       shoulder.getWorldPosition(a);
       elbow.getWorldPosition(b).sub(a).normalize();
       const ahead = Math.atan2(b.z, -b.y) / rad;
       const aside = Math.asin(b.x * s) / rad;
       const { y, z } = chest.worldToLocal(a);
-      const reach = curve(0, 35, ahead + 1.2 * Math.max(0, aside - 12)) * curve(0.1, 0.18, Math.max(0, z) - y);
+      const reach = Math.max(white, curve(0, 35, ahead + 1.2 * Math.max(0, aside - 12)) * curve(0.1, 0.18, Math.max(0, z) - y));
       // Washing wears its own copy of the sleeve.
       const { uv } = sleeve.geometry.attributes;
       if (reach === (uv.reach ?? 0)) continue;
@@ -122,7 +151,8 @@ export function armholes(cat) {
 
 export function stockings(cat) {
   const cuffs = cat.joint.legs.map(cuff);
-  return (height = 0, grounded = false) => {
-    for (const update of cuffs) update(height, cat.coat, grounded);
+  // One height for both legs, or a pair.
+  return (height = 0, grounded = false, soles = 0) => {
+    for (const [i, update] of cuffs.entries()) update(height[i] ?? height, cat.coat, grounded, soles);
   };
 }

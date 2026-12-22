@@ -728,16 +728,16 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
         "swat" => (nearest, 0.77, None, 0.),
         "lowSwat" if at < 0.25 => (0., 0.8, Some(("stalk", 1.)), 0.53),
         "lowSwat" => (1., 0.8, None, 0.),
-        "cradle" if at < 28. / 252. => (0., 1.45, Some(("miss", 0.)), 0.19),
-        "cradle" if at < 222. / 252. => {
+        "cradle" if at < 60. / 252. => (0., 1.45, Some(("miss", 0.)), 0.19),
+        "cradle" if at < 218. / 252. => {
             // A cat with nowhere to go takes its time to sit up.
             let span = if next == "rest" { 0.5 } else { 0.42 };
-            let sample = [56., 127., 198.]
+            let sample = [90., 150., 210.]
                 .into_iter()
                 .min_by(|a, b| (at * 252. - a).abs().total_cmp(&(at * 252. - b).abs()))?;
             (sample / 252., 1.47, Some(("unclasp", 0.)), span)
         }
-        "cradle" => (1., 1.0, Some(("follow", 0.)), 0.49),
+        "cradle" => (1., 2.6, Some(("follow", 0.)), 0.49),
         "follow" => (1., 0.49, None, 0.),
         "unclasp" => (1., 0.42, None, 0.),
         "miss" => (1., 0.19, None, 0.),

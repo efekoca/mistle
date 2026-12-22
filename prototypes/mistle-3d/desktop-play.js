@@ -20,7 +20,7 @@ const catchEnd = snowball.stopAt;
 const aim = v(-0.12, 0.44, 2.9);
 
 export function desktopPlay(cat, id, u) {
-  let f, socket, travel = 0, shift = 0, cuff = 0;
+  let f, socket, travel = 0, shift = 0, cuff = 0, white = 0;
   if (id === 'cradle') {
     const sample = u * (holdSamples - 1);
     let leap;
@@ -31,12 +31,11 @@ export function desktopPlay(cat, id, u) {
     return hugPose(cat, sample, leap);
   }
   if (id === 'follow') {
-    hugPose(cat, holdSamples - 1 + u * (followSamples - 1));
-    return {};
+    const { point, ...pose } = hugPose(cat, holdSamples - 1 + u * (followSamples - 1));
+    return pose;
   }
   if (id === 'unclasp') {
-    unclaspPose(cat, u);
-    return {};
+    return unclaspPose(cat, u);
   }
   if (id === 'swat' || id === 'lowSwat') {
     // The two clocks (normal/reduced) both reach contact at sample 24.
@@ -68,11 +67,12 @@ export function desktopPlay(cat, id, u) {
   } else if (id === 'miss') {
     pouncePose(cat, catchEnd, aim);
     desktopContact(cat, snowball.point(catchEnd), 1);
-    if (u === 0) return { travel: 1 };
+    if (u === 0) return { travel: 1, white: 1 };
     const from = snapshot(cat);
     pose(cat, 0);
     bridge(cat, from, curve(0, 1, u));
     travel = 1;
+    white = curve(0.4, 0, u);
   } else {
     let from;
     if (id === 'standStalk') {
@@ -93,6 +93,7 @@ export function desktopPlay(cat, id, u) {
     bridge(cat, from, curve(0, 0.82, u));
     if (id === 'spring') {
       socket = catchSocket;
+      white = curve(0.45, 0.7, u);
       if (f > 111) desktopContact(cat, snowball.point(Math.max(touch, f)), curve(111, 131, f));
     }
     // Leave extra space for the outstretched tail. This camera translation
@@ -100,5 +101,5 @@ export function desktopPlay(cat, id, u) {
     shift = 9 * curve(18, 54, f) * curve(138, 118, f);
     cuff = 0.16 * curve(14, 38, f) * curve(138, 127, f);
   }
-  return { socket, travel, shift, cuff };
+  return { socket, travel, shift, cuff, white };
 }

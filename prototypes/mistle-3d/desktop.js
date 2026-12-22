@@ -17,6 +17,7 @@ import { fallEntry, fallTracks } from './desktop-fall.js';
 import { brace, openInAir } from './desktop-landing.js';
 import { armholes, stockings } from './carry-fur.js';
 import { desktopPlay, playTracks } from './desktop-play.js';
+import { lapBall } from './lap-ball.js';
 import { desktopStartle } from './desktop-startle.js';
 import { desktopReach, reachFrames, reachPose, touchFrame } from './reach.js';
 import { SnowScene } from './snow-scene.js';
@@ -50,6 +51,7 @@ export function captureStage(stage) {
   const contact = curlContact(stage);
   const jaw = yawnJaw(cat);
   const reach = armholes(cat);
+  const ball = lapBall(stage, 8 / 18);
   // The walking hocks are shorter than the unfolded ones used while carried.
   // Bind this surface in standing coordinates, independently of the lift.
   let socks, mittens, flake;
@@ -82,6 +84,7 @@ export function captureStage(stage) {
     const moving = id === 'start' || id === 'walk' || id === 'stop' || Object.hasOwn(plants, id);
     if (!moving) socks?.(0, true);
     mittens?.(0, true);
+    ball();
     if (flake) flake.layer.visible = false;
     let play, turnLoad;
     stage.shade.visible = !airborne;
@@ -163,8 +166,12 @@ export function captureStage(stage) {
           play = desktopPlay(cat, id, u);
           if (play.cuff) {
             mittens ??= stockings(cat);
-            mittens(play.cuff, true);
+            mittens(play.cuff, true, play.soles);
           }
+          if (play.joy) jaw(0, 60);
+          az = play.az ?? az;
+          // The leap ends without the ball's shadow.
+          if (i) ball(play.point);
       }
     }
     if (reaction) react(cat, track, phase);
@@ -177,7 +184,7 @@ export function captureStage(stage) {
       lightSide += (1 - lightSide) * eased;
       if (moving) socks(0.16 * (1 - eased), true);
     }
-    reach();
+    reach(play?.white);
     const el = 2;
     const shift = play?.shift ?? 0;
     const offset = 2 * shift / scale;
@@ -206,8 +213,9 @@ export function captureStage(stage) {
       // A second depth cut keeps the visible parts of the clasp in front
       // of the independent ball drawn by Metal, including during the roll.
       const far = camera.far;
-      camera.far = -play.point.clone().applyMatrix4(camera.matrixWorldInverse).z - 0.12;
+      camera.far = -play.point.clone().applyMatrix4(camera.matrixWorldInverse).z - 0.01;
       camera.updateProjectionMatrix();
+      ball(play.point, true, play.shade);
       stage.renderer.render(stage.scene, camera);
       front = read();
       camera.far = far;

@@ -391,7 +391,7 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
             let release_x = release_x.expect("ball release position");
             assert!(
                 final_ball.x > release_x + 8. && final_ball.x > final_anchor + 8.,
-                "hug release did not kick ball forward: anchor={final_anchor} release={release_x} final={}",
+                "hug release did not roll the ball forward: anchor={final_anchor} release={release_x} final={}",
                 final_ball.x
             );
         }

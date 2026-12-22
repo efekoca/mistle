@@ -69,7 +69,7 @@ function packFrame([payload, a, b, c, d, weights, head, chest, hips, play, front
     for (let j = 0; j < cut.length; j += 4) {
       if (!cut[j + 3]) continue;
       const dx = (j / 4) % width + 0.5 - cx, dy = Math.floor(j / 4 / width) + 0.5 - cy;
-      if (dx * dx + dy * dy > 23 ** 2) cut[j + 3] = 0;
+      if (dx * dx + dy * dy > 28 ** 2) cut[j + 3] = 0;
     }
     p3(cut, pixels.subarray(2 * rgba.length));
   }

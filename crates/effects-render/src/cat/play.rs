@@ -11,6 +11,8 @@ use effects_core::{
 
 /// Points between a ball's foot and the cat's within which they stand on the same surface.
 const LEVEL: f64 = 4.;
+/// When the paws let go of the hugged ball.
+const HUG_RELEASE_MS: f64 = 6_440.;
 
 pub struct Play<'a> {
     pub cat: &'a mut Cat,
@@ -250,6 +252,7 @@ impl Play<'_> {
             );
             let facing = frame.facing;
             let reduced = frame.reduced;
+            let hugged = (frame.state == State::Hug).then_some(frame.local_ms);
             let next = frame.next_change_ms;
             let action = frame
                 .events
@@ -266,8 +269,19 @@ impl Play<'_> {
                 && let Some([x, y]) = &mut drawing.contact.socket
             {
                 let [further, higher] = ball.grasp_offset();
-                *x += (facing.sign() * further) as f32;
+                // The lap holds any ball by its middle.
+                let lap = 6.;
+                let out = f64::from(x.abs()) - lap;
+                let out = out / (cat.schedule.timing().captured_grasp - lap);
+                *x += (facing.sign() * further * out.clamp(0., 1.)) as f32;
                 *y -= higher as f32;
+                if let Some(ms) = hugged {
+                    // Out of its dent into the trodden snow of the lap, then
+                    // back down into the fresh snow it will roll through.
+                    let up = (ms / 360.).min((HUG_RELEASE_MS - ms) / 240.).clamp(0., 1.);
+                    let up = (up * up * (3. - 2. * up)) as f32;
+                    *y += drawing.contact.lift * (1. - up);
+                }
             }
             let socket = drawing.contact.socket.map(|s| drawing.world(s));
             if let Some(event) = action
@@ -285,7 +299,7 @@ impl Play<'_> {
                     }
                     Cue::BallRelease if cat.state == State::Hug => {
                         desk.move_grasp(point);
-                        desk.release_grasp_with_velocity([92. * facing.sign(), -66.]);
+                        desk.roll_grasp(130. * facing.sign());
                     }
                     Cue::BallAttach if !desk.grasp(id, point, radius, play_view) => {
                         caught = Some(Event::BallGone(id));
