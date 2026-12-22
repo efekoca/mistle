@@ -49,6 +49,10 @@ pub const MAX_PARTICLES: usize = 20_000;
 pub const DEBRIS: usize = 4096;
 /// Seconds a clump lives at most.
 const DEBRIS_LIFE: f32 = 4.0;
+/// Whole turns for every periodic shader frequency (~63 min), so wrapping `params.time` and
+/// `params.crystal_time` keeps `f32` precision after days of uptime without popping.
+const CLOCK_TURNS: f64 = 600.0;
+pub const CLOCK_PERIOD: f64 = CLOCK_TURNS * std::f64::consts::TAU;
 pub const PARTICLE_BYTES: usize = 32;
 /// Free balls that can press the snow in one frame; mirrors `grooves` in snow.wgsl.
 const GROOVES: usize = 4;
@@ -422,13 +426,13 @@ pub struct Snow {
     masks: Vec<(u32, [f32; 4])>,
     /// Sole owner of the current drag fade, including its hold and release.
     fade_window: Option<u32>,
-    last_move: f32,
+    last_move: f64,
     motion: [Motion; SLOTS],
     /// Throws seen in readings between frames, for the next step.
     pending: [Option<Throw>; SLOTS],
     /// Next free clump particle, and until when one may be flying.
     cursor: u32,
-    debris_until: f32,
+    debris_until: f64,
     /// The Dock and the gap under it, as last set. A Dock gone for now keeps its pile, like a
     /// window.
     dock: Option<Rect>,
@@ -495,11 +499,11 @@ impl Snow {
             reduce_motion: false,
             masks: Vec::new(),
             fade_window: None,
-            last_move: f32::NEG_INFINITY,
+            last_move: f64::NEG_INFINITY,
             motion: Default::default(),
             pending: [None; SLOTS],
             cursor: 0,
-            debris_until: f32::NEG_INFINITY,
+            debris_until: f64::NEG_INFINITY,
             dock: None,
             placement: [Placement::default(); SLOTS],
             shown: [Surface::default(); SLOTS],
@@ -631,6 +635,12 @@ impl Snow {
     /// Generation of the most recent CPU mutation to `params.heap` (deposit, adopt or clear).
     pub fn heap_generation(&self) -> u64 {
         self.heap_gen
+    }
+
+    #[doc(hidden)]
+    pub fn set_clock_for_test(&mut self, seconds: f64) {
+        self.elapsed = seconds;
+        self.crystal_time = seconds;
     }
 
     /// Updates `params.heap` from an async GPU readback of per-slot peak fixed-point heights.
@@ -844,14 +854,15 @@ impl Snow {
     pub fn step(&mut self, windows: &[Window], held: &[u32]) -> &Params {
         let frame = self.frame;
         self.frame += 1;
+        let now = self.elapsed;
         let p = &mut self.params;
-        p.time = self.elapsed as f32;
+        p.time = now.rem_euclid(CLOCK_PERIOD) as f32;
         self.elapsed += f64::from(p.dt);
         // Freeze the last angle, including when Reduce Motion arrives during a cancelled frame.
         if frame != 0 && !self.reduce_motion {
             self.crystal_time += f64::from(p.dt);
         }
-        p.crystal_time = self.crystal_time as f32;
+        p.crystal_time = self.crystal_time.rem_euclid(CLOCK_PERIOD) as f32;
         p.foot_load = 0.;
         if self.foot_progress < 1. {
             // Integrate the same 100 ms contact pulse even across a frame-rate change.
@@ -1077,14 +1088,14 @@ impl Snow {
         self.sweep(&last);
         let p = &mut self.params;
         if fell || p.sweep_mask != 0 || p.surface.iter().any(|s| s.shed > 0.0) {
-            self.debris_until = p.time + DEBRIS_LIFE;
+            self.debris_until = now + f64::from(DEBRIS_LIFE);
         }
-        p.debris = if p.time < self.debris_until {
+        p.debris = if now < self.debris_until {
             DEBRIS as u32
         } else {
             0
         };
-        self.fade(&masks);
+        self.fade(&masks, now);
         self.masks = masks;
         if !self.shatter.is_idle() {
             let p = &mut self.params;
@@ -1201,7 +1212,7 @@ impl Snow {
         }
     }
 
-    fn fade(&mut self, masks: &[(u32, [f32; 4])]) {
+    fn fade(&mut self, masks: &[(u32, [f32; 4])], now: f64) {
         let p = &mut self.params;
         let moved = masks.iter().filter_map(|&(id, new)| {
             let &(_, old) = self.masks.iter().find(|m| m.0 == id && m.1 != new)?;
@@ -1212,9 +1223,9 @@ impl Snow {
         if let Some((owner, region)) = moved.reduce(|(_, a), (_, b)| (None, union(a, b))) {
             self.fade_window = owner;
             p.fade_rect = region;
-            self.last_move = p.time;
+            self.last_move = now;
         }
-        p.fade = if p.time - self.last_move < FADE_HOLD {
+        p.fade = if now - self.last_move < f64::from(FADE_HOLD) {
             (p.fade + p.dt / FADE_IN).min(1.0)
         } else {
             (p.fade - p.dt / FADE_OUT).max(0.0)
@@ -2635,6 +2646,7 @@ mod tests {
             ("MAX_PARTICLES", MAX_PARTICLES as f64),
             ("DEBRIS", DEBRIS as f64),
             ("DEBRIS_LIFE", DEBRIS_LIFE.into()),
+            ("CLOCK_TURNS", CLOCK_TURNS),
             ("SPILL", SPILL.into()),
             ("FIXED", FIXED),
             ("BALLS", BALLS as f64),
@@ -2861,5 +2873,69 @@ mod tests {
             checked > 80,
             "expected all shader smoothsteps, saw {checked}"
         );
+    }
+
+    #[test]
+    fn wrapped_clocks_keep_precision_clumps_and_fade_across_the_wrap_and_after_30_days() {
+        let run = |start: f64| {
+            let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 60.0);
+            snow.set_clock_for_test(start);
+            snow.step(&[window(7, 100.0)], &[]);
+            // Move window 7 so fade holds across the wrap, then close it so debris lives across.
+            let moved = *snow.step(&[window(7, 140.0)], &[]);
+            assert!(moved.fade > 0.0);
+            let spilled = *snow.step(&[], &[]);
+            assert_eq!(spilled.debris, DEBRIS as u32);
+            let mut prev_bits = spilled.time.to_bits();
+            let mut wrapped = false;
+            let mut fade_end = None;
+            let mut debris_end = None;
+            for frame in 1..=300 {
+                let p = *snow.step(&[], &[]);
+                assert!(p.time.is_finite() && p.crystal_time.is_finite());
+                assert!(p.time >= 0.0 && f64::from(p.time) <= CLOCK_PERIOD);
+                assert!(p.crystal_time >= 0.0 && f64::from(p.crystal_time) <= CLOCK_PERIOD);
+                assert_ne!(
+                    p.time.to_bits(),
+                    prev_bits,
+                    "stuck clock seed at frame {frame} from {start}"
+                );
+                if p.time < f32::from_bits(prev_bits) {
+                    wrapped = true;
+                }
+                prev_bits = p.time.to_bits();
+                if fade_end.is_none() && p.fade == 0.0 {
+                    fade_end = Some(frame);
+                }
+                if debris_end.is_none() && p.debris == 0 {
+                    debris_end = Some(frame);
+                }
+            }
+            (wrapped, fade_end, debris_end)
+        };
+        let (fresh_wrap, fresh_fade, fresh_debris) = run(0.0);
+        assert!(!fresh_wrap);
+        assert!(fresh_fade.is_some() && fresh_debris.is_some());
+
+        // Start 0.1 s before the wrap so both fade hold (0.25 s) and debris (4 s) cross it.
+        let (did_wrap, wrap_fade, wrap_debris) = run(CLOCK_PERIOD - 0.1);
+        assert!(did_wrap, "clock should wrap during the run");
+        assert_eq!(wrap_fade, fresh_fade);
+        assert_eq!(wrap_debris, fresh_debris);
+
+        // Start after 30 days of uptime.
+        let (_, late_fade, late_debris) = run(30.0 * 86_400.0);
+        assert_eq!(late_fade, fresh_fade);
+        assert_eq!(late_debris, fresh_debris);
+
+        // Even at 120 Hz after 30 days, adjacent frames have distinct f32 times.
+        let mut fast = Snow::new(1512.0, 982.0, DENSITIES[1].1, 120.0);
+        fast.set_clock_for_test(30.0 * 86_400.0 + CLOCK_PERIOD - 0.05);
+        let mut prev = fast.step(&[], &[]).time.to_bits();
+        for _ in 0..20 {
+            let next = fast.step(&[], &[]).time.to_bits();
+            assert_ne!(next, prev);
+            prev = next;
+        }
     }
 }

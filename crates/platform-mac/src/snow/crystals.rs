@@ -204,3 +204,245 @@ fn a_retina_screen_at_each_snowflake_setting() {
         "{counts:?}"
     );
 }
+
+#[test]
+fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
+    use effects_render::{CLOCK_PERIOD, DEBRIS, MAX_PARTICLES};
+
+    let read_particles = |stage: &Stage, start: usize, count: usize| -> Vec<[f32; 8]> {
+        let bytes = stage.read(&stage.scene.particles, (start + count) * PARTICLE_BYTES);
+        bytes[start * PARTICLE_BYTES..]
+            .chunks_exact(PARTICLE_BYTES)
+            .map(|c| {
+                std::array::from_fn(|k| {
+                    f32::from_le_bytes(c[k * 4..(k + 1) * 4].try_into().unwrap())
+                })
+            })
+            .collect()
+    };
+
+    // 1. Crystal rotation must be seamless across CLOCK_PERIOD (whole turns per period).
+    let seeds = [89u32, 63, 126, 293, 129, 229, 492, 294, 328, 255];
+    let row: [[f32; 8]; 10] = std::array::from_fn(|i| {
+        [
+            16. + i as f32 * 32.,
+            16.,
+            0.,
+            0.,
+            0.93,
+            2.,
+            0.,
+            f32::from_bits(seeds[i]),
+        ]
+    });
+    let stage = Stage::new(320, 32, 2);
+    let mut snow = Snow::new(320., 32., DENSITIES[1].1, 30.);
+    snow.set_flakes(FlakeMode::Rich, FlakeSize::Medium);
+    stage.draw(snow.step(&[], &[]));
+    let data = unsafe {
+        stage
+            .queue
+            .device()
+            .newBufferWithBytes_length_options(
+                NonNull::from(&row).cast(),
+                size_of_val(&row),
+                MTLResourceOptions::StorageModeShared,
+            )
+            .unwrap()
+    };
+    stage.copy(&data, &stage.scene.particles, size_of_val(&row));
+    let render_at = |t: f32| {
+        let mut p = *snow.params();
+        p.dt = 0.;
+        p.count = seeds.len() as u32;
+        p.crystal_time = t;
+        stage.draw(&p);
+        stage.target.front_pixels().1
+    };
+    let at_zero = render_at(0.0);
+    let at_wrap = render_at(CLOCK_PERIOD as f32);
+    let max_diff = at_zero
+        .iter()
+        .zip(&at_wrap)
+        .map(|(&a, &b)| a.abs_diff(b))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_diff <= 1,
+        "crystal popped across wrap: max channel diff {max_diff}"
+    );
+
+    // 2. Compare fresh start, crossing the wrap, and 30 days of uptime on the GPU:
+    // flakes stay finite and smooth, piles accumulate, and spilled clumps fly across
+    // the wrap and end cleanly.
+    let simulate = |start: f64| {
+        let stage = Stage::new(600, 480, 1);
+        let mut snow = Snow::new(600., 480., DENSITIES[3].1, 30.);
+        snow.set_flakes(FlakeMode::Rich, FlakeSize::Medium);
+        snow.set_clock_for_test(start);
+        let win = [Window {
+            id: 1,
+            frame: Rect::new(100., 80., 300., 60.),
+            seen: 0.,
+        }];
+        // Build snow on window 1 for 57 frames, seed a 4 pt pile on slot 1 at frame 56 so
+        // closing window 1 at frame 57 (0.1 s before the wrap when start = CLOCK_PERIOD - 2.0)
+        // tosses real clumps across the wrap, then run 135 more frames (past DEBRIS_LIFE = 4 s).
+        let pile = [4u32 * 256; COLS];
+        let pile_buf = unsafe {
+            stage
+                .queue
+                .device()
+                .newBufferWithBytes_length_options(
+                    NonNull::from(&pile).cast(),
+                    size_of_val(&pile),
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap()
+        };
+        let mut prev_flakes: Vec<[f32; 8]> = Vec::new();
+        let mut max_vel_jump = 0.0_f32;
+        let mut saw_clumps_after_wrap = false;
+        for f in 0..192 {
+            if f == 57 {
+                let commands = stage.queue.commandBuffer().unwrap();
+                let blit = commands.blitCommandEncoder().unwrap();
+                unsafe {
+                    blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                        &pile_buf,
+                        0,
+                        &stage.scene.piles(),
+                        COLS * 4,
+                        COLS * 4,
+                    );
+                }
+                blit.endEncoding();
+                commands.commit();
+                commands.waitUntilCompleted();
+            }
+            let p = if f < 57 {
+                *snow.step(&win, &[])
+            } else {
+                *snow.step(&[], &[])
+            };
+            stage.draw(&p);
+            let flakes = read_particles(&stage, 0, p.count as usize);
+            for (k, fl) in flakes.iter().enumerate() {
+                assert!(
+                    fl[..7].iter().all(|v| v.is_finite()),
+                    "non-finite flake {k} at frame {f} (start {start}): {fl:?}"
+                );
+                if f == 61 && !prev_flakes.is_empty() {
+                    // Right across the wrap (frame 60 -> 61): only non-respawned flakes.
+                    let old = prev_flakes[k];
+                    if (fl[1] - old[1]).abs() < 10.0 && fl[7].to_bits() == old[7].to_bits() {
+                        let dv = (fl[2] - old[2]).hypot(fl[3] - old[3]);
+                        max_vel_jump = max_vel_jump.max(dv);
+                    }
+                }
+            }
+            if f == 60 {
+                prev_flakes = flakes;
+            }
+            if f == 62 {
+                let debris = read_particles(&stage, MAX_PARTICLES, DEBRIS);
+                saw_clumps_after_wrap = debris
+                    .iter()
+                    .any(|d| d[5] > 0.0 && d[6] > 0.0 && d[6] < 4.0);
+                for d in &debris {
+                    assert!(d[..7].iter().all(|v| v.is_finite()));
+                }
+            }
+        }
+        assert_eq!(snow.params().debris, 0);
+        let debris = read_particles(&stage, MAX_PARTICLES, DEBRIS);
+        assert!(
+            debris.iter().all(|d| d[5] == 0.0),
+            "clump survived past DEBRIS_LIFE (start {start})"
+        );
+        let piles = stage.read(&stage.scene.piles(), HEIGHT_BYTES);
+        let floor_sum: u64 = piles[..COLS * 4]
+            .chunks_exact(4)
+            .map(|c| u64::from(u32::from_le_bytes(c.try_into().unwrap())))
+            .sum();
+        assert!(floor_sum > 0, "no floor snow accumulated (start {start})");
+        (max_vel_jump, saw_clumps_after_wrap, floor_sum)
+    };
+
+    let (fresh_dv, fresh_clumps, fresh_floor) = simulate(0.0);
+    let (wrap_dv, wrap_clumps, wrap_floor) = simulate(CLOCK_PERIOD - 2.0);
+    let (late_dv, late_clumps, late_floor) = simulate(30.0 * 86_400.0);
+    assert!(fresh_clumps && wrap_clumps && late_clumps);
+    assert!(
+        wrap_dv < 6.0 && late_dv < 6.0,
+        "velocity jumped: fresh={fresh_dv}, wrap={wrap_dv}, 30d={late_dv}"
+    );
+    let ratio = |a: u64, b: u64| a as f64 / b as f64;
+    assert!(
+        (0.75..=1.25).contains(&ratio(wrap_floor, fresh_floor)),
+        "wrap floor {wrap_floor} vs fresh {fresh_floor}"
+    );
+    assert!(
+        (0.75..=1.25).contains(&ratio(late_floor, fresh_floor)),
+        "30-day floor {late_floor} vs fresh {fresh_floor}"
+    );
+
+    // 3. A clump high above the screen expires by age (DEBRIS_LIFE) right across the wrap.
+    let stage = Stage::new(600, 480, 1);
+    let mut snow = Snow::new(600., 480., DENSITIES[0].1, 30.);
+    snow.set_clock_for_test(CLOCK_PERIOD - 1.0);
+    let win = [Window {
+        id: 1,
+        frame: Rect::new(100., 80., 300., 60.),
+        seen: 0.,
+    }];
+    stage.draw(snow.step(&win, &[]));
+    // Close window to enable params.debris for DEBRIS_LIFE across the wrap.
+    let p = *snow.step(&[], &[]);
+    assert_eq!(p.debris, DEBRIS as u32);
+    stage.draw(&p);
+    // Seed clump 0 high enough that gravity cannot bring it on-screen within 4 s.
+    let high_clump: [f32; 8] = [300.0, -20_000.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0];
+    let clump_buf = unsafe {
+        stage
+            .queue
+            .device()
+            .newBufferWithBytes_length_options(
+                NonNull::from(&high_clump).cast(),
+                PARTICLE_BYTES,
+                MTLResourceOptions::StorageModeShared,
+            )
+            .unwrap()
+    };
+    let commands = stage.queue.commandBuffer().unwrap();
+    let blit = commands.blitCommandEncoder().unwrap();
+    unsafe {
+        blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+            &clump_buf,
+            0,
+            &stage.scene.particles,
+            MAX_PARTICLES * PARTICLE_BYTES,
+            PARTICLE_BYTES,
+        );
+    }
+    blit.endEncoding();
+    commands.commit();
+    commands.waitUntilCompleted();
+    // Run 60 frames (2.0 s, crossing the wrap at 1.0 s): clump must still be alive.
+    for _ in 0..60 {
+        stage.draw(snow.step(&[], &[]));
+    }
+    let mid = read_particles(&stage, MAX_PARTICLES, 1)[0];
+    assert!(mid[5] > 0.0 && mid[6] > 1.9 && mid[6] < 2.1, "mid: {mid:?}");
+    // Keep debris running past DEBRIS_LIFE = 4.0 s: clump must expire and clear size to 0.
+    for _ in 0..65 {
+        let mut p = *snow.step(&[], &[]);
+        p.debris = DEBRIS as u32;
+        stage.draw(&p);
+    }
+    let expired = read_particles(&stage, MAX_PARTICLES, 1)[0];
+    assert_eq!(
+        expired[5], 0.0,
+        "clump did not expire across wrap: {expired:?}"
+    );
+}

@@ -52,6 +52,8 @@ const BEHIND: f32 = 0.5;
 // Flakes wrap around horizontally this far off screen, out of sight.
 const WRAP: f32 = 10.0;
 const TAU: f32 = 6.2831853;
+// Whole turns per clock wrap (~63 min), matching every periodic shader frequency.
+const CLOCK_TURNS: f32 = 600.0;
 
 struct Surface {
     x0: f32,
@@ -470,13 +472,19 @@ fn particle(i: u32) -> u32 {
 }
 
 fn alive(p: Particle) -> bool {
-    return p.size > 0.0 && params.time - p.phase < DEBRIS_LIFE;
+    return p.size > 0.0 && p.phase < DEBRIS_LIFE;
 }
 
 // A clump flies until it lands, which gives back the snow it carries, or leaves the screen.
 fn fly(i: u32) {
     var p = particles[i];
     if !alive(p) {
+        return;
+    }
+    p.phase += params.dt;
+    if p.phase >= DEBRIS_LIFE {
+        p.size = 0.0;
+        particles[i] = p;
         return;
     }
     p.vel.y += GRAVITY * params.dt;
@@ -512,7 +520,7 @@ fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: ve
     p.vel = vel * scale + mix(spread.xy, spread.zw, vec2f(x, y));
     p.z = 0.5;
     p.size = sqrt(h * surf.col_w / PI);
-    p.phase = params.time;
+    p.phase = 0.0;
     p.seed = s;
     particles[MAX_PARTICLES + (surf.debris + clump) % DEBRIS] = p;
 }
@@ -1219,7 +1227,8 @@ fn flake_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> F
             let small = array<u32, 5>(0u, 1u, 2u, 3u, 6u);
             seed = pcg(seed);
             let layer = select(small[seed % 5u], seed % 10u, accent || (rich && size >= 15.5));
-            let angle = p.phase + (rand(&seed) - 0.5) * 0.42 * params.crystal_time;
+            let turns = round((rand(&seed) - 0.5) * (0.42 * CLOCK_TURNS));
+            let angle = p.phase + turns * (params.crystal_time / CLOCK_TURNS);
             let axis = vec2f(cos(angle), sin(angle));
             let offset = (corner.x * axis + corner.y * vec2f(-axis.y, axis.x)) * (0.5 * size);
             // Only a large crystal can still reach the screen when its centre wraps.
