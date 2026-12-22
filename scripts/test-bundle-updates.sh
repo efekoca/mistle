@@ -7,7 +7,7 @@ set -euo pipefail
 }
 work=$(mktemp -d /private/tmp/mistle-updates.XXXXXX)
 id="test.mistle.updates.$(uuidgen)"
-trap 'defaults delete "$id" 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'defaults delete "$id" 2>/dev/null || true; rm -rf "$work" "$HOME/Library/Preferences/$id.plist"' EXIT
 app="$work/Mistle.app"
 ditto "$1" "$app"
 plist="$app/Contents/Info.plist"
