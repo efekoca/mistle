@@ -117,7 +117,7 @@ impl Gather {
         if let Some(c) = &self.crumble {
             return Some(c.preview());
         }
-        let s = self.stroke.as_ref().filter(|s| !s.cancelled)?;
+        let s = self.stroke.as_ref()?;
         Some(Preview {
             ball: s.ball?,
             ride: s.ride(),
@@ -675,6 +675,20 @@ mod tests {
         assert!(!desk.has_flights());
         assert_eq!(reached, desk.balls().next().unwrap().x as f32);
         assert!(reached > 215.);
+    }
+
+    #[test]
+    fn a_clump_let_go_while_its_last_cut_is_counted_stays_in_sight() {
+        let (mut snow, mut desk) = setup();
+        sample(&mut snow, &mut desk, 0.1, 120., 499., Some(0));
+        sample(&mut snow, &mut desk, 0.2, 140., 499., Some(1025));
+        snow.hide_pointer();
+        for (t, reading) in [(0.23, None), (0.27, None), (0.3, Some(1))] {
+            snow.step_objects(&mut desk, ObjectLayer::Behind, &[], t, reading);
+            assert_eq!(snow.step(&[], &[]).ball_count, 1);
+        }
+        let p = *snow.params();
+        assert_eq!(crumbled(&mut snow, &mut desk, &p), 1024);
     }
 
     #[test]
