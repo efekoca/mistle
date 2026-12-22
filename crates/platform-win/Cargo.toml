@@ -16,7 +16,7 @@ effects-core = { path = "../effects-core" }
 effects-render = { path = "../effects-render" }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "ApplicationModel",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
