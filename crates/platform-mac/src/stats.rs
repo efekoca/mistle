@@ -216,6 +216,21 @@ mod tests {
         let slack = 2_000_000;
         assert!(before - slack <= c.cpu_ns && c.cpu_ns <= after + slack);
         assert!(c.p_cpu_ns <= c.cpu_ns && c.p_cycles <= c.cycles);
-        assert!(c.instructions > 0 && c.cycles > 0);
+        // Virtual machines, such as the ones CI runs on, have no hardware counters.
+        assert!(virtual_machine() || (c.instructions > 0 && c.cycles > 0));
+    }
+
+    fn virtual_machine() -> bool {
+        let (mut value, mut size) = (0i32, size_of::<i32>());
+        let found = unsafe {
+            libc::sysctlbyname(
+                c"kern.hv_vmm_present".as_ptr(),
+                (&raw mut value).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        found == 0 && value != 0
     }
 }
