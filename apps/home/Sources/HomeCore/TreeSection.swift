@@ -23,6 +23,7 @@ struct TreeSizeEdit {
 
 struct TreeSection: View {
     let tree: TreeDesign
+    var gifts: TreeGifts?
     let treeSize: Int?
     let paused: Bool
     let send: (Command) -> Void
@@ -69,7 +70,9 @@ struct TreeSection: View {
 
     private var picture: some View {
         // Keep the slider stationary while the tree grows inside the thumbnail.
-        TreePicture(tree: tree, scale: 0.65 + CGFloat(percent - 100) * 0.0015)
+        let scale = 0.65 + CGFloat(percent - 100) * 0.0015
+        let width = tree.plain ? 130 : (gifts?.width ?? 130)
+        return TreePicture(tree: tree, gifts: gifts, scale: min(scale, 94 / width))
             .frame(width: 96, height: 160)
             .background(EllipticalGradient(colors: [Color(rgb: 0x2B6982), Color(rgb: 0x0B1730)],
                                            center: UnitPoint(x: 0.45, y: 0.46), endRadiusFraction: 0.76))
@@ -84,12 +87,14 @@ struct TreeSection: View {
                 Button("Decorate…") { editing = true }
                     .help("Decorate your tree even when it’s hidden.")
                     .sheet(isPresented: $editing) {
-                        TreeEditor(draft: tree) { design in
+                        TreeEditor(draft: tree, gifts: gifts) { design, boxes in
                             // The menu can change visibility while this sheet is open.
                             var updated = design
                             updated.enabled = tree.enabled
-                            send(.setTree(updated))
+                            if updated != tree { send(.setTree(updated)) }
+                            if let boxes, let gifts, boxes != gifts { send(.setTreeGifts(boxes)) }
                         }
+                        .id(gifts != nil)
                     }
             }
             .padding(.bottom, 8)
@@ -142,76 +147,81 @@ struct TreeSection: View {
 }
 
 struct TreeEditor: View {
-    @State var draft: TreeDesign
-    let save: (TreeDesign) -> Void
+    enum Mode { case ornaments, gifts }
+
+    @State private var draft: TreeDesign
+    @State private var edit: GiftEdit
+    @State private var mode: Mode
+    private let supportsGifts: Bool
+    private let save: (TreeDesign, TreeGifts?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var selected = 0
     @State private var showSpots = true
     @State private var layouts = TreeDesign.Layouts()
-    private let scale: CGFloat = 1.8
+    private var scale: CGFloat { supportsGifts ? 1.7 : 1.8 }
+    private var previewWidth: CGFloat { supportsGifts ? 350 : 278 }
+    private var previewHeight: CGFloat { supportsGifts ? 476 : 434 }
+
+    init(draft: TreeDesign, gifts: TreeGifts? = nil, mode: Mode = .ornaments,
+         save: @escaping (TreeDesign, TreeGifts?) -> Void) {
+        _draft = State(initialValue: draft)
+        _edit = State(initialValue: GiftEdit(layout: gifts ?? TreeGifts()))
+        _mode = State(initialValue: gifts == nil ? .ornaments : mode)
+        supportsGifts = gifts != nil
+        self.save = save
+    }
 
     var body: some View {
         VStack(spacing: 18) {
             HStack(spacing: 24) {
                 preview
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text("Decorate Your Tree").font(.title2.bold())
                     Toggle("Plain Tree", isOn: $draft.plain)
-                    Note(draft.plain
-                         ? "Turn off Plain Tree to bring back your decorations."
-                         : "Select a spot on the tree, then choose an ornament.")
-                    palette.disabled(draft.plain)
-                    HStack {
-                        Button("Remove") {
-                            showSpots = true
-                            draft.place(0, at: selected)
+                    if supportsGifts {
+                        Picker("Decorations", selection: $mode) {
+                            Text("Ornaments").tag(Mode.ornaments)
+                            Text("Gifts").tag(Mode.gifts)
                         }
-                            .disabled(draft.ornaments[selected] == 0)
-                            .help("Remove the selected ornament.")
-                        Spacer()
-                        Button("Clear All") {
-                            showSpots = true
-                            draft.clear()
-                        }
-                            .disabled(!draft.ornaments.contains { $0 != 0 })
-                            .help("Remove all ornaments from the tree.")
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("Decorations")
                     }
-                    .disabled(draft.plain)
-                    Divider()
-                    HStack {
-                        Toggle("Star", isOn: $draft.star).disabled(draft.plain).help("Top the tree with a star.")
-                        Spacer()
-                        Toggle("Snow", isOn: $draft.snow).help("Cover the branches with snow.")
+                    if mode == .gifts {
+                        GiftControls(edit: $edit, plain: draft.plain).disabled(draft.plain)
+                    } else {
+                        ornamentControls
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Lights").font(.headline)
-                        Segments(label: "Lights", choices: TreeDesign.Lights.allCases,
-                                 title: { $0.rawValue.capitalized }, selection: $draft.lights)
-                            .help("Choose warm or colorful lights, or turn them off.")
-                    }
-                    .disabled(draft.plain)
                 }
-                .frame(width: 226)
+                .frame(width: 226, alignment: .leading)
+                .frame(minHeight: previewHeight, alignment: .topLeading)
             }
             HStack {
-                Segments(label: "Ornament arrangement", choices: TreeDesign.Arrangement.allCases,
-                         title: \.rawValue, selection: Binding(get: { layouts.selection }, set: { choice in
-                    layouts.select(choice, in: &draft)
-                    showSpots = false
-                }))
-                .frame(width: 278)
-                .disabled(draft.plain)
-                .help("Preview a layout. Mine restores the ornaments you had before trying a layout.")
+                if mode == .ornaments {
+                    Segments(label: "Ornament arrangement", choices: TreeDesign.Arrangement.allCases,
+                             title: \.rawValue, selection: Binding(get: { layouts.selection }, set: { choice in
+                        layouts.select(choice, in: &draft)
+                        showSpots = false
+                    }))
+                    .frame(width: previewWidth)
+                    .disabled(draft.plain)
+                    .help("Preview a layout. Mine restores the ornaments you had before trying a layout.")
+                } else if !draft.plain && edit.layout.enabled && edit.current != nil {
+                    Note("Drag a gift or use the arrow keys. Delete removes it.")
+                        .frame(width: previewWidth, alignment: .leading)
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    save(draft)
+                    save(draft, supportsGifts ? edit.layout : nil)
                     dismiss()
                 }
                 .buttonStyle(HomeButton(primary: true))
                 .keyboardShortcut(.defaultAction)
                 .help("Save this design for all enabled screens.")
             }
+            .frame(minHeight: 36)
             if !draft.enabled { Note("Turn on Show Tree to see your design on the desktop.") }
         }
         .padding(20)
@@ -219,10 +229,46 @@ struct TreeEditor: View {
         .homeStyle()
     }
 
+    @ViewBuilder private var ornamentControls: some View {
+        Note(draft.plain
+             ? "Turn off Plain Tree to bring back your decorations."
+             : "Select a spot on the tree, then choose an ornament.")
+        palette.disabled(draft.plain)
+        HStack {
+            Button("Remove") {
+                showSpots = true
+                draft.place(0, at: selected)
+            }
+                .disabled(draft.ornaments[selected] == 0)
+                .help("Remove the selected ornament.")
+            Spacer()
+            Button("Clear All") {
+                showSpots = true
+                draft.clear()
+            }
+                .disabled(!draft.ornaments.contains { $0 != 0 })
+                .help("Remove all ornaments from the tree.")
+        }
+        .disabled(draft.plain)
+        Divider()
+        HStack {
+            Toggle("Star", isOn: $draft.star).disabled(draft.plain).help("Top the tree with a star.")
+            Spacer()
+            Toggle("Snow", isOn: $draft.snow).help("Cover the branches with snow.")
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Lights").font(.headline)
+            Segments(label: "Lights", choices: TreeDesign.Lights.allCases,
+                     title: { $0.rawValue.capitalized }, selection: $draft.lights)
+                .help("Choose warm or colorful lights, or turn them off.")
+        }
+        .disabled(draft.plain)
+    }
+
     private var preview: some View {
-        TreePicture(tree: draft, scale: scale)
+        TreePicture(tree: draft, gifts: supportsGifts ? edit.layout : nil, scale: scale)
             .overlay(alignment: .topLeading) {
-                if !draft.plain {
+                if !draft.plain && mode == .ornaments {
                     ForEach(TreeArtwork.slots.indices, id: \.self) { index in
                         let (x, y) = TreeArtwork.slots[index]
                         let id = draft.ornaments[index]
@@ -257,10 +303,15 @@ struct TreeEditor: View {
                     }
                 }
             }
-            .frame(width: 278, height: 434)
+            .frame(width: previewWidth, height: previewHeight)
+            .overlay {
+                if mode == .gifts && !draft.plain && edit.layout.enabled {
+                    GiftTargets(edit: $edit, scale: scale)
+                }
+            }
             .background { WinterSky() }
             .overlay(alignment: .topTrailing) {
-                if !draft.plain {
+                if !draft.plain && mode == .ornaments {
                     let label = showSpots ? "Hide Ornament Guides" : "Show Ornament Guides"
                     Button { showSpots.toggle() } label: {
                         Image(systemName: showSpots ? "eye.slash" : "eye")

@@ -137,7 +137,7 @@ struct SettingsTabs: View {
                 }
             }
             if let tree = state.tree {
-                TreeSection(tree: tree, treeSize: state.treeSize, paused: state.paused, send: send)
+                TreeSection(tree: tree, gifts: state.treeGifts, treeSize: state.treeSize, paused: state.paused, send: send)
             }
             postcard(state)
             if let code = state.recipe {

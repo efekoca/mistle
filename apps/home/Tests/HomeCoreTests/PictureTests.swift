@@ -278,11 +278,29 @@ final class PictureTests: XCTestCase {
         XCTAssertEqual(TreeArtwork.gifts?.height, 120)
         XCTAssertTrue(TreeArtwork.ornaments.allSatisfy { $0?.height == 51 })
         var tree = TreeDesign()
-        try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }, "tree_empty")
+        try draw(TreeEditor(draft: tree) { _, _ in XCTFail("Preview saved") }, "tree_empty")
         tree.lights = .color
         tree.enabled = true
         for slot in 0..<12 { tree.place(slot + 1, at: slot) }
-        try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }, "tree_editor")
+        try draw(TreeEditor(draft: tree) { _, _ in XCTFail("Preview saved") }, "tree_editor")
+        for scheme in [ColorScheme.light, .dark] {
+            let theme = scheme == .light ? "light" : "dark"
+            var gifts = TreeGifts()
+            var size: CGSize?
+            for mode in [TreeEditor.Mode.ornaments, .gifts] {
+                let editor = TreeEditor(draft: tree, gifts: gifts, mode: mode) { _, _ in XCTFail("Preview saved") }
+                let measured = try draw(editor, "tree_\(mode)_\(theme)", scheme: scheme)
+                if let size { XCTAssertEqual(measured, size) }
+                size = measured
+            }
+            gifts.enabled = false
+            try draw(TreeEditor(draft: tree, gifts: gifts, mode: .gifts) { _, _ in XCTFail("Preview saved") },
+                     "tree_hidden_\(theme)", scheme: scheme)
+        }
+        var six = TreeGifts()
+        six.items = [-12, 23, 49, 82, 108, 142].map { .init(style: .mint, x: $0) }
+        try draw(TreeEditor(draft: tree, gifts: six, mode: .gifts) { _, _ in XCTFail("Preview saved") },
+                 "tree_gifts_edges")
         let section = VStack(spacing: 12) {
             TreeSection(tree: tree, treeSize: nil, paused: true) { _ in XCTFail("Preview sent a command") }
         }
@@ -299,13 +317,13 @@ final class PictureTests: XCTestCase {
         tree.plain = true
         tree = try JSONDecoder().decode(TreeDesign.self, from: JSONEncoder().encode(tree))
         XCTAssertTrue(tree.plain)
-        try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }, "tree_plain")
+        try draw(TreeEditor(draft: tree) { _, _ in XCTFail("Preview saved") }, "tree_plain")
         tree.plain = false
         XCTAssertEqual(tree, decorated)
         tree.snow = false
         tree.star = false
         tree.lights = .off
-        try draw(TreeEditor(draft: tree) { _ in XCTFail("Preview saved") }
+        try draw(TreeEditor(draft: tree) { _, _ in XCTFail("Preview saved") }
             .environment(\.colorScheme, .dark), "tree_dark")
     }
 

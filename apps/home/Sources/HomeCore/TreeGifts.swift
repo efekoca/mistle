@@ -4,6 +4,14 @@ public struct TreeGifts: Codable, Equatable, Sendable {
     enum Style: Int, Codable, CaseIterable, Sendable {
         case ruby = 1, sapphire, mint
 
+        var shortName: String {
+            switch self {
+            case .ruby: "Ruby"
+            case .sapphire: "Sapphire"
+            case .mint: "Mint"
+            }
+        }
+
         var name: String {
             switch self {
             case .ruby: "Ruby & Gold"
