@@ -41,7 +41,11 @@ pub fn fixture() -> Vec<u8> {
             } else {
                 0.5
             };
-            let travel = if track == "spring" { i as f32 } else { 0. };
+            let travel = match track {
+                "spring" => i as f32,
+                "miss" => 1.,
+                _ => 0.,
+            };
             for n in [
                 front_near, foot_y, -4., foot_y, front_far, foot_y, -5., foot_y, weight, 0.,
                 weight, 0., 10., -26., 5., -18., -7., -11., 0.75, 1., 1., 0., travel, 21., -8.,
