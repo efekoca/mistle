@@ -60,8 +60,7 @@ pub(crate) fn installed(app: &NSApplication) -> bool {
     ));
     alert.addButtonWithTitle(ns_string!("Quit"));
     alert.addButtonWithTitle(ns_string!("Continue Anyway"));
-    app.activate();
-    alert.runModal() != NSAlertFirstButtonReturn
+    crate::run_alert(&alert) != NSAlertFirstButtonReturn
 }
 
 #[cfg(test)]

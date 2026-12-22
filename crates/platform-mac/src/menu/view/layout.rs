@@ -189,6 +189,10 @@ impl Layout {
         {
             return Some(other_row.button.action);
         }
+        let first_tile = items
+            .iter()
+            .find(|c| c.group == Group::Tiles && c.button.enabled())
+            .map(|c| c.button.action);
         for step in 1..=count {
             let i = (start + if reverse { count - step } else { step }) % count;
             let c = items[i];
@@ -199,7 +203,9 @@ impl Layout {
                 Move::Tab(_) => match c.group {
                     Group::Single | Group::Primary => true,
                     Group::Density | Group::Wind => group != Some(c.group) && c.button.checked,
-                    Group::Tiles => group != Some(Group::Tiles) && c.button.action == Action::Make,
+                    Group::Tiles => {
+                        group != Some(Group::Tiles) && Some(c.button.action) == first_tile
+                    }
                 },
                 _ => {
                     group == Some(c.group)

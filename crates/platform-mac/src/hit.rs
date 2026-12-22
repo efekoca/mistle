@@ -228,7 +228,7 @@ pub(crate) fn placement_failed(reason: &str) {
     let alert = NSAlert::new(MainThreadMarker::new().expect("main queue"));
     alert.setMessageText(ns_string!("Can’t Make a Snowball"));
     alert.setInformativeText(&NSString::from_str(reason));
-    alert.runModal();
+    crate::run_alert(&alert);
 }
 
 fn screen_frame(frame: CGRect) -> Rect {

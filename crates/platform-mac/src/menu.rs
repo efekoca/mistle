@@ -176,7 +176,7 @@ fn perform(action: Action) {
                         let alert = NSAlert::new(mtm);
                         alert.setMessageText(ns_string!("No Snowballs Were Restored"));
                         alert.setInformativeText(&NSString::from_str(&reason));
-                        alert.runModal();
+                        crate::run_alert(&alert);
                     }
                     Action::Plow => event_failed(Event::Plow, &reason),
                     Action::Invite => event_failed(Event::Hesper, &reason),
@@ -220,7 +220,7 @@ pub(crate) fn event_failed(request: crate::render::Event, reason: &str) {
         ns_string!("Can’t Run the Snowplow")
     });
     alert.setInformativeText(&NSString::from_str(reason));
-    alert.runModal();
+    crate::run_alert(&alert);
 }
 
 fn removal_description(Snowballs { loose, snowmen }: Snowballs) -> String {
@@ -267,7 +267,7 @@ fn confirm_removal(mtm: MainThreadMarker, key: &str) {
     } else {
         alert.setInformativeText(ns_string!("Your tree stays in place."));
     }
-    let response = alert.runModal();
+    let response = crate::run_alert(&alert);
     let (scope, expected) = if response == NSAlertSecondButtonReturn {
         (SnowballScope::Screen(key), here)
     } else if response == NSAlertThirdButtonReturn && total != here {
@@ -279,7 +279,7 @@ fn confirm_removal(mtm: MainThreadMarker, key: &str) {
         let alert = NSAlert::new(mtm);
         alert.setMessageText(ns_string!("No Snowballs Were Removed"));
         alert.setInformativeText(&NSString::from_str(&reason));
-        alert.runModal();
+        crate::run_alert(&alert);
     }
 }
 

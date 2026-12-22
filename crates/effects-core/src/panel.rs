@@ -288,7 +288,7 @@ impl Panel {
                 Button::new(Tree, "Christmas Tree").checked(settings.tree().enabled),
             ],
             tiles: [
-                Button::new(Make, "Make a Snowball"),
+                Button::new(Make, "Make a Snowball").enabled_if(active),
                 Button::new(Remove, "Remove Snowballs…").enabled_if(context.can_remove),
                 if context.event == Event::Plow {
                     Button {
@@ -364,6 +364,7 @@ mod tests {
         );
         assert_eq!(panel.primary.action, Action::EndBreak);
         assert!(panel.durations().is_none() && panel.end_break.is_none());
+        assert!(!panel.tiles[0].enabled());
         assert!(panel.tiles[2..].iter().all(|b| !b.enabled()));
 
         s.paused = true;
@@ -433,7 +434,9 @@ mod tests {
             [Enabled, Disabled, Disabled, Enabled]
         );
         for event in [Event::Idle, Event::Plow, Event::Hesper] {
-            assert!(panel(event, false).tiles[2..].iter().all(|b| !b.enabled()));
+            let p = panel(event, false);
+            assert!(!p.tiles[0].enabled());
+            assert!(p.tiles[2..].iter().all(|b| !b.enabled()));
         }
     }
 
@@ -442,6 +445,8 @@ mod tests {
         for state in [
             State::Starting,
             State::Off,
+            State::Paused,
+            State::Break,
             State::Game,
             State::Thermal,
             State::FullScreen,
@@ -456,8 +461,16 @@ mod tests {
                 |_| unreachable!(),
             );
             assert_eq!(p.primary.action, Action::Pause);
+            assert!(!p.tiles[0].enabled());
             assert!(p.tiles[2..].iter().all(|b| !b.enabled()));
         }
+        let paused = Settings {
+            paused: true,
+            ..Settings::default()
+        };
+        let p = Panel::new(&paused, context(), |_| unreachable!());
+        assert!(!p.tiles[0].enabled());
+        assert!(p.tiles[2..].iter().all(|b| !b.enabled()));
         assert_eq!(Event::Idle.admits(Event::Plow), Ok(true));
         assert_eq!(Event::Hesper.admits(Event::Hesper), Ok(false));
         assert!(Event::Hesper.admits(Event::Plow).is_err());

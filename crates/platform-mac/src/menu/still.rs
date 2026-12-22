@@ -186,6 +186,26 @@ fn navigation(mtm: MainThreadMarker) {
     assert!(view.update(model(State::Break, Event::Idle, 1, 0)));
     assert_eq!(view.primary(), Action::EndBreak);
     assert_eq!(view.bounds().size.height, 676.);
+    // With Make disabled on a break, Tab and Shift-Tab land on Remove when it is enabled.
+    view.focus(Action::Tree);
+    view.navigate(Move::Tab(false));
+    view.activate(None);
+    assert_eq!(CHOSEN.take(), Some(Action::Remove));
+    view.focus(Action::Settings);
+    view.navigate(Move::Tab(true));
+    view.activate(None);
+    assert_eq!(CHOSEN.take(), Some(Action::Remove));
+    // When every tile is disabled, Tab skips the tile group in both directions.
+    let mut no_tiles = model(State::Break, Event::Idle, 1, 0);
+    no_tiles.tiles[1].availability = effects_core::panel::Availability::Disabled;
+    view.update(no_tiles);
+    view.focus(Action::Tree);
+    view.navigate(Move::Tab(false));
+    view.activate(None);
+    assert_eq!(CHOSEN.take(), Some(Action::Settings));
+    view.navigate(Move::Tab(true));
+    view.activate(None);
+    assert_eq!(CHOSEN.take(), Some(Action::Tree));
 }
 
 fn shortcuts(mtm: MainThreadMarker) {

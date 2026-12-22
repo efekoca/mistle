@@ -41,9 +41,10 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy,
+    NSAlert, NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
     NSApplicationDidChangeScreenParametersNotification, NSApplicationWillTerminateNotification,
-    NSScreen, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSModalResponse, NSScreen, NSWorkspace,
+    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
     NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_core_foundation::CGSize;
@@ -64,6 +65,22 @@ pub struct Options {
     /// Where changes are saved, with the socket Home reaches the agent at beside it; `None` saves
     /// nothing and listens nowhere.
     pub path: Option<PathBuf>,
+}
+
+/// Brings an accessory-app alert to the front, then yields focus back to the prior app.
+pub(crate) fn run_alert(alert: &NSAlert) -> NSModalResponse {
+    let app = NSApplication::sharedApplication(MainThreadMarker::from(alert));
+    let previous = (!app.isActive())
+        .then(|| NSWorkspace::sharedWorkspace().frontmostApplication())
+        .flatten()
+        .filter(|other| other.processIdentifier() != std::process::id() as i32);
+    app.activate();
+    let response = alert.runModal();
+    if let Some(previous) = previous {
+        app.yieldActivationToApplication(&previous);
+        previous.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+    response
 }
 
 /// The settings file in the user's Application Support folder.

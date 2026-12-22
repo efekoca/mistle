@@ -7797,6 +7797,21 @@ mod tests {
         );
         assert!(!plow.tiles[2].enabled());
         assert!(!plow.tiles[3].enabled());
+
+        let unavailable = build_panel_model(
+            &settings,
+            status,
+            Event::Idle,
+            false,
+            true,
+            true,
+            false,
+            |_| unreachable!(),
+        );
+        assert!(!unavailable.tiles[0].enabled());
+        assert!(unavailable.tiles[1].enabled());
+        assert!(!unavailable.tiles[2].enabled());
+        assert!(!unavailable.tiles[3].enabled());
     }
 
     #[test]

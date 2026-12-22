@@ -93,12 +93,8 @@ pub struct MenuModel {
 impl MenuModel {
     pub fn from_panel(panel: &Panel) -> Self {
         let mut actions = Vec::new();
-        let effects_active = matches!(panel.status.state, State::Snowing | State::PowerSaver)
-            && !matches!(panel.primary.action, Action::Resume | Action::EndBreak)
-            && panel.break_line.is_none();
         let mut item = |b: Button, check: Check| {
-            let enabled = b.enabled() && (b.action != Action::Make || effects_active);
-            let id = enabled.then(|| {
+            let id = b.enabled().then(|| {
                 actions.push(b.action);
                 actions.len() as u16
             });
@@ -1262,6 +1258,17 @@ mod tests {
             )
             .unwrap();
         assert!(!has(&build(&break_settings, ctx(), 10), Action::Make));
+        assert!(!has(
+            &build(
+                &running,
+                Context {
+                    event_available: false,
+                    ..ctx()
+                },
+                0,
+            ),
+            Action::Make
+        ));
     }
 
     #[test]
