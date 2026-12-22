@@ -12,4 +12,4 @@ body:
     id: why
     attributes:
       label: When would you notice it?
-      description: Describe a moment at your desk when it would happen. That says more than a feature list.
+      description: Describe a moment at your desk when it would happen.

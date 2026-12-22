@@ -1,6 +1,6 @@
 # Contributing to Mistle
 
-Thanks for being here. Bug reports with a short recording are as useful as code, and small fixes are welcome without asking first. If you have something bigger in mind, open an issue before you write it so we don't both lose an evening.
+Bug reports with a short recording are as useful as code, and small fixes are welcome without asking first. For anything bigger, please open an issue before you start, so we can agree on the approach.
 
 ## Setting up
 
@@ -54,7 +54,7 @@ cargo test -p effects-core -p effects-render
 2. **It has to look right.** Sharp at native resolution, with no sudden jumps. The cat moves at the speed a cat moves.
 3. **It has to be ours.** Names, characters and pictures are made for Mistle. Please don't bring in anyone else's.
 
-A few rules keep the code easy to live with:
+A few rules keep the code easy to maintain:
 
 - Behaviour goes in `effects-core` or `effects-render`, so both platforms get it. System calls and `unsafe` stay in `platform-mac`, `platform-win` and `home-win`. [ARCHITECTURE.md](ARCHITECTURE.md) shows how the crates fit together.
 - AppKit runs on the main thread, and the main thread never waits for the GPU.
@@ -72,6 +72,6 @@ Code you send is published under the [GNU GPL v3](LICENSE), like the rest of Mis
 
 If you add or update a dependency, run `scripts/notices.py`. It writes down whose work we ship.
 
-## Being decent
+## Code of conduct
 
-Our [code of conduct](CODE_OF_CONDUCT.md) is short, and it applies everywhere in the project.
+The [code of conduct](CODE_OF_CONDUCT.md) applies everywhere in the project.

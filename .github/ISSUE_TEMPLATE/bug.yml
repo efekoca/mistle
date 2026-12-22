@@ -1,5 +1,5 @@
 name: Something is broken
-description: Snow where it should not be, a cat stuck in a wall, a crash.
+description: Something looks wrong, behaves unexpectedly or crashes.
 labels: [bug]
 body:
   - type: textarea
