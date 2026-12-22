@@ -1,0 +1,119 @@
+# Architecture
+
+Mistle draws on top of everything you have open, all day. Two rules follow from that, and most of the design follows from the rules: it has to cost almost nothing, and it must never get in the way.
+
+This page shows how the parts fit. The [decisions](decisions) folder has the reasons, with the numbers we measured at the time.
+
+```mermaid
+flowchart LR
+  subgraph home["Home, only while it's open"]
+    ui["Settings window<br/>SwiftUI or WebView2"]
+  end
+  subgraph agent["The agent, always running"]
+    main["Main thread<br/>menu, settings, input"]
+    poll["Window poller"]
+    render["Render thread"]
+    scene["Shared scene<br/>effects-core, effects-render"]
+  end
+  gpu["GPU<br/>flakes and piles"]
+  os["Compositor"]
+  ui <-->|"JSON lines"| main
+  main --> scene
+  poll -->|"window frames"| scene
+  render --> scene
+  render -->|"one submission a frame"| gpu
+  gpu -->|"a finished surface"| os
+```
+
+## Two processes
+
+The agent is a Rust binary and owns every setting. Home is a separate app that you open to change something and close again, and its memory goes with it. They talk over a Unix socket on the Mac and a named pipe on Windows, one JSON object per line.
+
+Home keeps no copy of its own. It sends a command, the agent applies it and sends back the whole state. Commands set a value instead of toggling it, so sending one twice does no harm. [`protocol.jsonl`](crates/effects-core/protocol.jsonl) holds an example of every line, and the Rust, Swift and Windows tests all read that same file.
+
+## Crates
+
+```
+effects-core      objects, the cat's mind, settings, the protocol
+     ▲
+effects-render    flakes, piles, what each frame contains
+     ▲
+platform-mac      AppKit, Metal, window tracking
+platform-win      Win32, Direct3D 11, DirectComposition
+     ▲
+agent             picks the platform and starts it
+
+home-win          Home for Windows, uses effects-core only
+apps/home         Home for the Mac, in Swift
+```
+
+Behaviour goes in the two shared crates. If a snowball needs to weigh something, it weighs the same on both systems because there's only one place to write it down. The shared crates also contain no unsafe code and depend on no system library, not even `libc`.
+
+We don't rely on reviewers to notice when that slips. The compiler refuses unsafe code in `effects-core`, `effects-render` and `agent`, and [`architecture.rs`](crates/effects-core/tests/architecture.rs) reads the resolved dependency graph and fails when an arrow points the wrong way. A new crate is covered from its first build.
+
+## A frame
+
+On the Mac, each display has its own display link on one render thread:
+
+1. The link fires at vsync. A paused display returns here and does nothing else.
+2. The thread waits for a fixed moment after vsync. Committing right at vsync races the compositor, and some frames land early or late.
+3. It takes the newest window positions, moves the objects and Kiri, and fills in the parameters for the GPU.
+4. It picks a free surface from a ring of three. If the compositor still holds all of them, this frame is skipped. Nothing waits.
+5. Compute passes move the flakes, let them land and settle the piles. Render passes draw the result. All of it goes to the GPU in one submission. A wallpaper with moving parts adds a second, smaller one.
+6. The surface becomes the contents of a plain layer.
+
+Windows follows the same order with a DirectComposition swap chain. The shaders are written once, in [WGSL](shaders), and the build turns them into Metal and HLSL.
+
+## Snow
+
+The flakes live on the GPU, and the CPU never sees them. A display has sixteen places where snow can lie: its bottom edge, the Dock and fourteen windows. Each one is a row of up to 1,024 columns. A flake that crosses the top of a column adds its area to it with an atomic add, so thousands can land at once without a lock.
+
+The CPU gets back only what the rules need, such as the highest point of each pile and how much snow you scooped up.
+
+## Windows
+
+Mistle reads where windows are, and that needs no permission. A thread polls the window list ten times a second and does less when nothing has changed. While you hold the mouse button on a window, only that window is followed, at display speed, because it may be about to move.
+
+There's a single overlay above every window. Flakes that should be behind a window are masked by its rectangle.
+
+The overlay never takes a click. Objects you can grab use one small separate panel that follows the pointer.
+
+## When it stops
+
+Full screen, Mission Control, Show Desktop, sleep, a running game, critical heat and the Pause button all stop a display. A stopped display takes no surface and submits nothing to the GPU. The window list is still read twice a second, because that's how Mistle notices that full screen is over. If you paused it yourself, that stops too. Snow continues from where it was.
+
+On battery there are half as many flakes. Reduce Motion calms the wind, the large flakes and the lights.
+
+## The budget
+
+| | |
+|---|---|
+| Scene | one Retina display at 60 Hz, 3,000 flakes (the Moderate setting), 30 frames a second, nobody touching anything |
+| Limit | 50 ms of CPU time per second, over all cores |
+| Measured | 39 to 47 ms with Kiri on screen, about 78 MB of memory (M2 Pro, macOS 27.0.1, 22 December 2026) |
+
+One of the four runs came out at 69 ms while the Mac was busy with something else, so this is a budget for our code and not a promise about your machine. We have no numbers from an M1 or an Intel Mac yet.
+
+`agent --density 2 --measure 60 180` repeats the measurement. There are no timing checks in CI, because shared runners are too noisy to trust. The tests there check causes instead: a paused display submits nothing, and a frame submits once.
+
+## Kiri
+
+Kiri is a 3D model, but the agent doesn't render one. The [rig](tools/cat-rig) draws every pose ahead of time and packs them into one file per coat. The agent maps that file and unpacks the frame it needs.
+
+Those files are too large for Git. Tests that need them say `SKIP` when they're missing, and fail if `MISTLE_REQUIRE_CAT=1` is set. The release script sets it.
+
+## Where to start reading
+
+If you have ten minutes, read these three tests:
+
+- [`crates/effects-render/src/gather.rs`](crates/effects-render/src/gather.rs), `jitter_short_strokes_pauses_and_mid_stroke_cap_never_create_or_lose_snow`: however you roll a snowball, the snow on the ground and in the ball adds up.
+- [`crates/platform-mac/src/render/visitor_pass/submissions.rs`](crates/platform-mac/src/render/visitor_pass/submissions.rs): a paused display gives the GPU nothing to do, and a frame submits once however much is on the desktop.
+- [`crates/effects-render/src/lib.rs`](crates/effects-render/src/lib.rs), `layouts_match_the_shader`: the Rust structs and the WGSL ones have the same bytes in the same places.
+
+Tests with `still` in the name draw a whole scene without a window, check its pixels and leave the picture in `target/stills`.
+
+## What still needs work
+
+- `crates/platform-win/src/app.rs` is almost 8,000 lines and does too many jobs.
+- `effects-core/src/objects.rs` and `effects-render/src/lib.rs` should be split as well.
+- The Windows version has had far less time on real machines than the Mac one.
