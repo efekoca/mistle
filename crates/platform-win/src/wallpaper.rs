@@ -967,8 +967,9 @@ impl<B: Backend> Manager<B> {
             && !pending.0.is_empty()
             && let Some(fit) = pending.1
             && self.current_position() == Some(DWPOS_FILL_VAL)
+            && let Err(err) = self.backend.set_position(fit)
         {
-            self.backend.set_position(fit)?;
+            eprintln!("IDesktopWallpaper::SetPosition restore failed: {err}");
         }
 
         self.save_previous(previous, pending, persist)?;
