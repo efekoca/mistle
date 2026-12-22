@@ -642,6 +642,10 @@ impl Desk {
             return;
         }
         (self.width, self.floor) = (width, height);
+        let interrupted = self.before_drag.take().is_some()
+            || matches!(self.hold, Some(Hold::Balls { .. }))
+            || self.grasp.is_some()
+            || self.objects.iter().any(|o| o.flight.is_some());
         self.grasp = None;
         self.last_dock = None;
         self.cleared_shatters = true;
@@ -650,6 +654,7 @@ impl Desk {
             self.rest(o);
         }
         self.objects = objects;
+        self.unsaved |= interrupted;
         self.cancel_cat();
         self.hold = None;
         self.scoop = None;
@@ -3154,6 +3159,66 @@ mod tests {
         assert_eq!(saved.screens["A"][0].radii, [30., 20.]);
         assert_eq!(saved.screens["A"][1].x, 420.);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn resizing_during_a_drag_or_flight_keeps_the_grounded_balls_on_save() {
+        for released in [false, true] {
+            let mut desks = Desks {
+                path: Some("objects.json".into()),
+                kept: serde_json::from_str(r#"{"screens":{"A":[{"x":200,"radii":[30,20,12]}]}}"#)
+                    .unwrap(),
+                ..Desks::default()
+            };
+            let initial = [800., 500.];
+            let resized = [900., 600.];
+            desks.desk("A", initial, |d| {
+                let top = d.balls().last().unwrap();
+                assert!(d.grab([top.x, top.y], 0.));
+                d.drag([420., 200.], 0.2);
+                if released {
+                    d.release(0.5);
+                    assert!(!d.step(DT));
+                }
+            });
+
+            let expected = vec![
+                Saved {
+                    x: 200.,
+                    radii: vec![30., 20.],
+                },
+                Saved {
+                    x: 420.,
+                    radii: vec![12.],
+                },
+            ];
+            desks.desk("A", resized, |_| {});
+            assert_eq!(
+                desks.to_save().unwrap().1.screens["A"],
+                expected,
+                "released={released} immediately after resize"
+            );
+            assert!(
+                desks.desk("A", resized, |d| d.step(DT)),
+                "released={released}: resize must mark the desk unsaved"
+            );
+            assert_eq!(
+                desks.to_save().unwrap().1.screens["A"],
+                expected,
+                "released={released} after step"
+            );
+
+            // A later save triggered by another screen keeps the resized layout too.
+            desks.desk("B", initial, |d| {
+                d.add(100.);
+                assert!(d.step(DT));
+            });
+            assert_eq!(
+                desks.to_save().unwrap().1.screens["A"],
+                expected,
+                "released={released} after later save"
+            );
+        }
     }
 
     #[test]
