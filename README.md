@@ -19,7 +19,7 @@ It's free, it needs no account and it never asks to record your screen.
 
 Clicks go straight through the snow to the app underneath. Mistle stops drawing in full screen and in Mission Control, uses fewer flakes on battery, and follows Reduce Motion.
 
-![Kiri in ginger, black, white and grey](.github/media/kiri.webp)
+![Kiri in ginger, black, white and gray](.github/media/kiri.webp)
 
 ## Get it
 

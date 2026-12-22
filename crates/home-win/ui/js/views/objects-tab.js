@@ -1827,7 +1827,7 @@ function renderCatName(cat, uiState, send) {
   function validate() {
     const value = input.value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
     const count = Array.from(graphemes.segment(value)).length;
-    counter.textContent = `${count}/${cat.limit}`;
+    counter.textContent = count ? `${count}/${cat.limit}` : "";
     const message = /[\p{Cc}\p{Zl}\p{Zp}]/u.test(input.value)
       ? "Use a single line without control characters."
       : count > cat.limit ? `Use up to ${cat.limit} characters.` : "";
