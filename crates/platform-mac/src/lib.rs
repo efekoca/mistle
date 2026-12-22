@@ -53,8 +53,8 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{
     NSHomeDirectory, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber,
-    NSObjectProtocol, NSSystemClockDidChangeNotification, NSSystemTimeZoneDidChangeNotification,
-    ns_string,
+    NSObjectProtocol, NSString, NSSystemClockDidChangeNotification,
+    NSSystemTimeZoneDidChangeNotification, ns_string,
 };
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
 use windows::Windows;
@@ -149,6 +149,20 @@ fn follow_reduce_motion() -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
     }
 }
 
+fn startup_alert(error: &std::io::Error) -> (&'static str, String) {
+    if error.kind() == std::io::ErrorKind::AddrInUse {
+        (
+            "Mistle Is Already Running",
+            "Look for Mistle in the menu bar.".into(),
+        )
+    } else {
+        (
+            "Mistle Couldn’t Start",
+            format!("Couldn’t access Mistle’s Application Support folder. {error}"),
+        )
+    }
+}
+
 /// Runs the agent until it quits: a status item, and snow over every screen.
 pub fn run(options: Options) {
     let Some(mtm) = MainThreadMarker::new() else {
@@ -165,6 +179,13 @@ pub fn run(options: Options) {
     let settings = options.settings;
     if let Err(error) = control::install(settings.clone(), options.path.clone()) {
         eprintln!("Cannot start Mistle: {error}");
+        if options.path.is_some() && !cfg!(test) {
+            let (title, message) = startup_alert(&error);
+            let alert = NSAlert::new(mtm);
+            alert.setMessageText(&NSString::from_str(title));
+            alert.setInformativeText(&NSString::from_str(&message));
+            run_alert(&alert);
+        }
         return;
     }
     // Only the process holding the socket lock owns the crash marker.
@@ -571,5 +592,19 @@ mod tests {
     #[test]
     fn no_metal_device_prevents_overlay_startup() {
         assert!(Rig::new(None).is_none());
+    }
+
+    #[test]
+    fn startup_alert_distinguishes_an_existing_instance_from_folder_errors() {
+        let running =
+            std::io::Error::new(std::io::ErrorKind::AddrInUse, "another agent is listening");
+        let (title, body) = startup_alert(&running);
+        assert_eq!(title, "Mistle Is Already Running");
+        assert!(body.contains("menu bar"));
+
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
+        let (title, body) = startup_alert(&denied);
+        assert_eq!(title, "Mistle Couldn’t Start");
+        assert!(body.contains("permission denied"));
     }
 }
