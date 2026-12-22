@@ -294,7 +294,7 @@ impl Desk {
         let o = self.objects.iter_mut().find(|o| o.id == id).unwrap();
         self.grasp = Some(Grasp {
             id,
-            saved_x: o.bottom().x,
+            saved_x: o.kept_x(),
         });
         o.flight = None;
         o.pack(0., self.width, false, true);

@@ -363,9 +363,24 @@ struct Object {
     id: u64,
     balls: Vec<Ball>,
     flight: Option<Flight>,
+    /// Where the user left it, and where a narrower screen has put it since.
+    displaced: Option<[f64; 2]>,
 }
 
 impl Object {
+    /// The place to keep. A displaced object goes back once there is room, unless it has moved.
+    fn kept_x(&self) -> f64 {
+        let x = self.balls[0].x;
+        self.displaced
+            .filter(|&[_, put]| put == x)
+            .map_or(x, |[left, _]| left)
+    }
+
+    fn displace(&mut self, left: f64) {
+        let x = self.balls[0].x;
+        self.displaced = (x != left).then_some([left, x]);
+    }
+
     /// Stacks the balls above the bottom one onto it.
     fn stack(&mut self) {
         self.balls[0].settlement = 0.;
@@ -566,6 +581,7 @@ impl Desk {
             id,
             balls,
             flight: None,
+            displaced: None,
         };
         for (i, ball) in object.balls.iter_mut().enumerate() {
             // Attached to the material through reordering, splitting and joining.
@@ -579,9 +595,11 @@ impl Desk {
     /// Puts an object on the floor, inside the screen.
     fn rest(&self, object: &mut Object) {
         let r = object.widest();
+        let left = object.kept_x();
         let b = &mut object.balls[0];
-        b.x = b.x.clamp(r, (self.width - r).max(r));
+        b.x = left.clamp(r, (self.width - r).max(r));
         b.y = self.floor - b.r;
+        object.displace(left);
         object.flight = None;
         object.pack(0., self.width, true, true);
     }
@@ -691,6 +709,7 @@ impl Desk {
                 rolling: true,
                 ..Flight::default()
             }),
+            displaced: None,
         });
         self.next_id += 1;
         self.snowballs_edited = true;
@@ -811,6 +830,8 @@ impl Desk {
     ) {
         if self.last_dock != dock {
             self.last_dock = dock;
+            // Neighbours make room for what a narrower screen moved, and get their place back too.
+            let squeezed = self.objects.iter().any(|o| o.kept_x() != o.bottom().x);
             for i in 0..self.objects.len() {
                 let o = &self.objects[i];
                 if o.flight.is_some() || self.holding_balls(o.id) {
@@ -835,7 +856,11 @@ impl Desk {
                         o.balls[0].y = y - b.r;
                         o.stack();
                     } else {
+                        let left = o.kept_x();
                         self.reposition(i, windows, true);
+                        if squeezed {
+                            self.objects[i].displace(left);
+                        }
                     }
                 }
             }
@@ -1090,6 +1115,7 @@ impl Desk {
             id,
             balls: vec![head],
             flight: None,
+            displaced: None,
         };
         separated.pack(0.0, self.width, true, self.reduced_motion);
         self.objects.push(separated);
@@ -1310,6 +1336,7 @@ impl Desk {
             id: object.id,
             balls: object.balls.drain(..j).collect(),
             flight: object.flight.take(),
+            displaced: object.displaced.take(),
         };
         if !rest.balls.is_empty() {
             self.snowballs_edited = true;
@@ -1928,7 +1955,7 @@ impl Desk {
                 x: self
                     .grasp
                     .filter(|g| g.id == o.id)
-                    .map_or(o.bottom().x, |g| g.saved_x),
+                    .map_or(o.kept_x(), |g| g.saved_x),
                 radii: o.balls.iter().map(|b| b.r).collect(),
             })
             .collect()
@@ -2979,6 +3006,39 @@ mod tests {
         assert_eq!(Objects::load(&path), objects);
         std::fs::remove_file(path.with_extension("bak")).unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_narrower_screen_only_borrows_the_places_it_changes() {
+        let taskbar = |w, h| Some(Rect::new(0., h - 40., w, 40.));
+        let mut desk = Desk::new(1920., 1080., &[]);
+        for x in [300., 1262., 1650., 1780.] {
+            desk.add(x);
+        }
+        desk.step_on_desktop(1. / 30., taskbar(1920., 1080.), &[]);
+        let left = desk.saved();
+        let xs = |desk: &Desk| desk.balls().map(|b| b.x).collect::<Vec<_>>();
+        desk.fit(1280., 720.);
+        for _ in 0..60 {
+            desk.step_on_desktop(1. / 30., taskbar(1280., 720.), &[]);
+        }
+        let narrow = xs(&desk);
+        assert!(narrow.iter().all(|&x| x <= 1280. - NEW_RADIUS));
+        assert_eq!(desk.saved(), left);
+        // Quitting while the screen is narrow keeps them too.
+        assert_eq!(Desk::new(1280., 720., &desk.saved()).saved(), left);
+
+        // What the user moves meanwhile stays where it was put.
+        let ball = desk.balls().next().unwrap();
+        assert!(desk.grab([ball.x, ball.y], 0.));
+        desk.drag([500., ball.y - 40.], 0.1);
+        desk.release(1.);
+        for _ in 0..60 {
+            desk.step_on_desktop(1. / 30., taskbar(1280., 720.), &[]);
+        }
+        desk.fit(1920., 1080.);
+        desk.step_on_desktop(1. / 30., taskbar(1920., 1080.), &[]);
+        assert_eq!(xs(&desk), [1262., 1650., 1780., 500.]);
     }
 
     #[test]
