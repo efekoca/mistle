@@ -6,6 +6,8 @@ members = ["crates/*"]
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.85"
+license = "GPL-3.0-only"
+repository = "https://github.com/efekoca/mistle"
 publish = false
 
 [workspace.lints.rust]

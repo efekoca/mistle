@@ -58,6 +58,12 @@ A few rules keep the code easy to live with:
 
 Commit messages are one plain English sentence about what changed for the person using it, such as "Keep Kiri's eyes shut through the turn while preening".
 
+## Licence
+
+Code you send is published under the [GNU GPL v3](LICENSE), like the rest of Mistle, and you agree that it ships together with Mistle's art. You keep the copyright to what you wrote. Art follows the [art licence](assets/LICENSE.md), so talk to us before you draw something.
+
+If you add or update a dependency, run `scripts/notices.py`. It writes down whose work we ship.
+
 ## Being decent
 
 Our [code of conduct](CODE_OF_CONDUCT.md) is short, and it applies everywhere in the project.

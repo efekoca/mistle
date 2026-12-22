@@ -69,3 +69,9 @@ Kiri's rendered frames are too large for Git, so a source build runs without the
 Mistle reads where your windows are, not what's in them. It doesn't collect anything. The only thing it ever asks the internet is whether there's a new version, once a day, and you can turn that off.
 
 Found a security problem? Please [report it privately](SECURITY.md).
+
+## Licence
+
+The code is free software under the [GNU GPL v3](LICENSE). You can use it, change it and share it, and whatever you share stays open under the same terms.
+
+The name, the icon, Kiri, Hesper and the rest of the art aren't part of that. Build and run Mistle with them as much as you like, but an app of your own needs its own. The [art licence](assets/LICENSE.md) says what's fine and what to ask about.
