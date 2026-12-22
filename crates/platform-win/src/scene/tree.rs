@@ -68,7 +68,7 @@ pub const BULBS: [([f32; 2], u8); 17] = [
 ];
 
 /// Base, gifts, wire, star, bulbs and an ornament/foreground branch pair per slot.
-pub const CAPACITY: usize = 4 + BULBS.len() + 2 * SLOTS.len();
+pub const CAPACITY: usize = 3 + effects_core::tree::MAX_GIFTS + BULBS.len() + 2 * SLOTS.len();
 pub const SPRITE_BYTES: usize = size_of::<Sprite>();
 pub const UNIFORM_BUFFER_BYTES: usize = CAPACITY * SPRITE_BYTES;
 
@@ -201,8 +201,8 @@ pub const fn assert_tree_layout() {
     const {
         assert!(SPRITE_BYTES == 32);
         assert!(SPRITE_BYTES % 16 == 0);
-        assert!(CAPACITY == 47);
-        assert!(UNIFORM_BUFFER_BYTES == 1504);
+        assert!(CAPACITY == 52);
+        assert!(UNIFORM_BUFFER_BYTES == 1664);
         assert!(UNIFORM_BUFFER_BYTES % 16 == 0);
         assert!(UNIFORM_BUFFER_BYTES <= 65_536);
         assert!(ATLAS_WIDTH == 1200 && ATLAS_HEIGHT == 732);
@@ -806,7 +806,7 @@ mod tests {
         let vs = shaders::entry_point("tree_vs").expect("tree_vs");
         assert!(
             vs.source
-                .contains("cbuffer tree_sprites : register(b1) { TreeSprite tree_sprites[47]; }")
+                .contains("cbuffer tree_sprites : register(b1) { TreeSprite tree_sprites[52]; }")
         );
     }
 
@@ -930,7 +930,7 @@ mod tests {
             layout.tree.ornaments[i] = 0;
         }
 
-        // Full tree fills CAPACITY - 1 (base + wire + bulbs + ornaments/branches + star).
+        // Gifts use a separate batch on Windows (base + wire + bulbs + ornaments/branches + star).
         let full = Layout {
             tree: FULL,
             gifts: default_gifts,
@@ -939,7 +939,7 @@ mod tests {
             reduced: false,
         }
         .build();
-        assert_eq!(full.count, CAPACITY - 1);
+        assert_eq!(full.count, CAPACITY - effects_core::tree::MAX_GIFTS);
         assert_eq!(full.bulbs, 2..2 + BULBS.len());
         assert_eq!(full.sprites[1].tile, [265.0, 1.0]);
         assert_eq!(full.sprites[full.count - 1].tile, [200.0, 204.0]);

@@ -1,7 +1,8 @@
 //! One back-to-front batch in the desktop pass. Only a visible tree needs the atlas.
 
 use super::*;
-use effects_core::tree::{Lights, Tree};
+use effects_core::tree::{Lights, MAX_GIFTS, Tree, TreeGifts};
+use effects_render::atlas::gift_sprite_spec;
 
 #[cfg(test)]
 mod tests;
@@ -52,18 +53,60 @@ const BULBS: [([f32; 2], u8); 17] = [
 
 pub(super) struct Resources {
     pipeline: Render,
+    cache: RefCell<Cache>,
+}
+
+struct Cache {
     atlas: Texture,
-    batch: RefCell<Option<Batch>>,
+    batch: Option<Batch>,
 }
 
 impl Resources {
-    fn new(library: &ProtocolObject<dyn MTLLibrary>) -> Self {
+    fn new(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> Self {
         Self {
             pipeline: render_pipeline(library, "tree_vs", "tree_fs"),
-            atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS),
-            batch: RefCell::default(),
+            cache: RefCell::new(Cache {
+                atlas: tree_texture(library, gifts),
+                batch: None,
+            }),
         }
     }
+}
+
+fn separate_boxes(gifts: TreeGifts) -> bool {
+    gifts.enabled && !gifts.is_empty() && gifts != TreeGifts::default()
+}
+
+fn tree_texture(library: &ProtocolObject<dyn MTLLibrary>, gifts: TreeGifts) -> Texture {
+    use objc2_metal::{MTLOrigin, MTLRegion, MTLTexture};
+    let texture = atlas_texture(library, WIDTH, HEIGHT, ATLAS);
+    if separate_boxes(gifts) {
+        // Reuse the original strip, keeping the atlas dimensions and filtering identical.
+        // Skip the two transparent points above and below the boxes.
+        let data = include_bytes!(concat!(env!("OUT_DIR"), "/gifts.deflate"));
+        let pixels = atlas::decompress(data, 324 * 132 * 4);
+        let region = MTLRegion {
+            origin: MTLOrigin {
+                x: 265 * 3,
+                y: 163 * 3,
+                z: 0,
+            },
+            size: MTLSize {
+                width: 324,
+                height: 120,
+                depth: 1,
+            },
+        };
+        unsafe {
+            texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                region,
+                0,
+                NonNull::from(&pixels[6 * 324 * 4..]).cast(),
+                324 * 4,
+            );
+        }
+    }
+    texture
 }
 
 #[derive(Clone, Copy)]
@@ -88,7 +131,7 @@ struct Batch {
 }
 
 // Base, gifts, wire, star, bulbs and an ornament/foreground branch pair per slot.
-const CAPACITY: usize = 4 + BULBS.len() + 2 * SLOTS.len();
+const CAPACITY: usize = 3 + MAX_GIFTS + BULBS.len() + 2 * SLOTS.len();
 // Mirrors TreeSprite in tree.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -101,7 +144,7 @@ struct Sprite {
 }
 
 impl Layout {
-    fn build(self) -> Batch {
+    fn build(self, gifts: TreeGifts) -> Batch {
         let mut batch = Batch {
             layout: self,
             sprites: [Sprite::default(); CAPACITY],
@@ -127,7 +170,16 @@ impl Layout {
         if self.tree.plain {
             return batch;
         }
-        push([0., 160.], [265., 163., 130., 40.]);
+        if gifts == TreeGifts::default() {
+            // The separately rasterized ribbons differ from the original by up to 11/255.
+            push([0., 160.], [265., 163., 130., 40.]);
+        } else if gifts.enabled {
+            for gift in gifts.items() {
+                if let Some(([u, v, w, h], half, y)) = gift_sprite_spec(gift.style) {
+                    push([gift.x - half, y], [265. + u, 163. + v - 2., w, h]);
+                }
+            }
+        }
         if self.tree.lights != Lights::Off {
             let start = push([0., 0.], [265., 1., 130., 160.]);
             if !self.reduced {
@@ -165,6 +217,20 @@ impl Layout {
 }
 
 impl Scene {
+    pub fn set_tree_gifts(&self, gifts: TreeGifts) {
+        let old = self.tree_gifts.replace(gifts);
+        if old != gifts
+            && let Some(gpu) = self.tree_gpu.get()
+        {
+            let mut cache = gpu.cache.borrow_mut();
+            cache.batch = None;
+            // A previous frame can still be sampling the old texture.
+            if separate_boxes(old) != separate_boxes(gifts) {
+                cache.atlas = tree_texture(&self.library, gifts);
+            }
+        }
+    }
+
     /// Scale about the bottom centre in screen points. Media time is in seconds.
     pub fn set_tree(
         &self,
@@ -191,11 +257,14 @@ impl Scene {
         let Some(frame) = self.tree.get() else {
             return;
         };
-        let gpu = self.tree_gpu.get_or_init(|| Resources::new(&self.library));
-        let mut cached = gpu.batch.borrow_mut();
-        let batch = match &mut *cached {
+        let gpu = self
+            .tree_gpu
+            .get_or_init(|| Resources::new(&self.library, self.tree_gifts.get()));
+        let mut cache = gpu.cache.borrow_mut();
+        let Cache { atlas, batch } = &mut *cache;
+        let batch = match batch {
             Some(batch) if batch.layout == frame.layout => batch,
-            slot => slot.insert(frame.layout.build()),
+            slot => slot.insert(frame.layout.build(self.tree_gifts.get())),
         };
         // Stagger both phase and period. Keep the uptime clock in double precision.
         for (i, bulb) in batch.sprites[batch.bulbs.clone()].iter_mut().enumerate() {
@@ -209,7 +278,7 @@ impl Scene {
                 size_of_val(&batch.sprites),
                 8,
             );
-            enc.setFragmentTexture_atIndex(Some(&gpu.atlas), 0);
+            enc.setFragmentTexture_atIndex(Some(atlas), 0);
             enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
                 MTLPrimitiveType::TriangleStrip,
                 0,

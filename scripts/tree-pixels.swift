@@ -4,7 +4,8 @@ import Foundation
 import ImageIO
 
 let paths = CommandLine.arguments
-let width = 1200, height = 732
+let gifts = paths.count == 3 && URL(fileURLWithPath: paths[1]).lastPathComponent == "Gifts.png"
+let (width, height) = gifts ? (324, 132) : (1200, 732)
 let layout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 guard paths.count == 3,
     let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: paths[1]) as CFURL, nil),
@@ -14,7 +15,7 @@ guard paths.count == 3,
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
         bytesPerRow: width * 4, space: space, bitmapInfo: layout),
     let data = context.data
-else { fatalError("Expected a 1200 × 732 tree sprite sheet.") }
+else { fatalError("Invalid tree sprite sheet.") }
 
 context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 let pixels = Data(bytes: data, count: width * height * 4)
@@ -25,18 +26,24 @@ func validate(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
     }
     precondition(n > w * h / 16 && n < w * h * 9, "Missing or opaque tree sprite at \(x), \(y)")
 }
-for x in [1, 133] { validate(x, 1, 130, 200) }
-validate(265, 1, 130, 160)
-validate(267, 163, 12, 40)
-validate(295, 173, 24, 30)
-validate(360, 169, 34, 34)
-for i in 0..<12 {
-    validate(1 + i * 16, 204, 14, 17)
-    validate(193 + i * 16, 225, 14, 17)
-}
-for i in 0..<13 { validate(230 + 16 * (i % 7), 204 + 10 * (i / 7), 14, 8) }
-validate(200, 204, 22, 22)
-for x in [1, 101] {
-    for i in 0..<5 { validate(x + i * 18, 225, 16, 16) }
+if gifts {
+    validate(1, 8, 34, 34)
+    validate(37, 2, 28, 40)
+    validate(67, 12, 40, 30)
+} else {
+    for x in [1, 133] { validate(x, 1, 130, 200) }
+    validate(265, 1, 130, 160)
+    validate(267, 163, 12, 40)
+    validate(295, 173, 24, 30)
+    validate(360, 169, 34, 34)
+    for i in 0..<12 {
+        validate(1 + i * 16, 204, 14, 17)
+        validate(193 + i * 16, 225, 14, 17)
+    }
+    for i in 0..<13 { validate(230 + 16 * (i % 7), 204 + 10 * (i / 7), 14, 8) }
+    validate(200, 204, 22, 22)
+    for x in [1, 101] {
+        for i in 0..<5 { validate(x + i * 18, 225, 16, 16) }
+    }
 }
 try pixels.write(to: URL(fileURLWithPath: paths[2]), options: .atomic)

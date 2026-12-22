@@ -461,6 +461,16 @@ pub(crate) fn frame_rate(fps: f32) -> CAFrameRateRange {
     }
 }
 
+pub(crate) fn set_tree_gifts(gifts: effects_core::tree::TreeGifts) {
+    on_render_thread(move || {
+        LINKS.with_borrow(|links| {
+            for (_, ticker) in links {
+                ticker.ivars().scene.set_tree_gifts(gifts);
+            }
+        });
+    });
+}
+
 pub(crate) fn set_flakes(mode: FlakeMode, size: FlakeSize) {
     on_render_thread(move || {
         LINKS.with_borrow(|links| {

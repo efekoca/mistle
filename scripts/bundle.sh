@@ -66,7 +66,7 @@ if [[ -d assets/art/cat-3d ]]; then
         cp "$file" "$app/Contents/Resources/Cat3D/"
     done
 fi
-cp assets/art/Tree.png assets/art/Snowman.png assets/art/flakes.svg assets/art/flakes.json "$helper/Contents/Resources/"
+cp assets/art/Tree.png assets/art/Gifts.png assets/art/Snowman.png assets/art/flakes.svg assets/art/flakes.json "$helper/Contents/Resources/"
 
 # Copy the exact Metal library embedded in the agent. Other Cargo profiles can
 # leave older builds in the same directory, so use this build's reported OUT_DIR.

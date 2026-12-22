@@ -1,5 +1,6 @@
 use super::*;
 use crate::overlay::Target;
+use effects_core::tree::TreeGift;
 use effects_core::{DENSITIES, Rect, Window};
 use effects_render::Snow;
 use objc2::AllocAnyThread;
@@ -48,7 +49,7 @@ fn only_occupied_slots_draw_their_foreground_branch_after_the_ornament() {
         scale: 1.,
         reduced: true,
     };
-    assert_eq!(layout.build().count, 2);
+    assert_eq!(layout.build(TreeGifts::default()).count, 2);
 
     // Check both ends of each atlas row with all other slots empty.
     for (i, id, ornament_tile, tile) in [
@@ -58,7 +59,7 @@ fn only_occupied_slots_draw_their_foreground_branch_after_the_ornament() {
         (12, 1, [1., 204.], [310., 214.]),
     ] {
         layout.tree.ornaments[i] = id;
-        let batch = layout.build();
+        let batch = layout.build(TreeGifts::default());
         assert_eq!(batch.count, 4);
         let [x, y] = SLOTS[i];
         let ornament = batch.sprites[2];
@@ -74,7 +75,8 @@ fn only_occupied_slots_draw_their_foreground_branch_after_the_ornament() {
     }
 
     layout.tree = FULL;
-    assert_eq!(layout.build().count, CAPACITY);
+    let six = TreeGifts::new(true, &[TreeGift { style: 2, x: 5. }; MAX_GIFTS]);
+    assert_eq!(layout.build(six).count, CAPACITY);
     assert_eq!(size_of::<Sprite>(), 32);
 }
 
@@ -605,5 +607,103 @@ fn only_the_bulbs_pulse_gently_out_of_phase_and_reduced_motion_is_still() {
             dimmer += usize::from(a[2] > b[2].saturating_add(3));
         }
         assert!(brighter > 100 && dimmer > 100, "{brighter}, {dimmer}");
+    }
+}
+
+#[test]
+fn default_gifts_match_the_original_metal_frame() {
+    for density in [1, 2, 3] {
+        let base = Some([112., 344.]);
+        let original = Canvas::sized(density, 224, 360);
+        let current = Canvas::sized(density, 224, 360);
+        let library = &original.scene.library;
+        let gpu = original.scene.tree_gpu.get_or_init(|| Resources {
+            pipeline: render_pipeline(library, "tree_vs", "tree_fs"),
+            cache: RefCell::new(Cache {
+                atlas: atlas_texture(library, WIDTH, HEIGHT, ATLAS),
+                batch: None,
+            }),
+        });
+        for scale in [0.6, 1., 1.5] {
+            // Recreate the original base and fixed gift sprite independently of the new layout.
+            original.scene.set_tree(UNTRIMMED, base, scale, 0., true);
+            let layout = original.scene.tree.get().unwrap().layout;
+            let mut batch = layout.build(TreeGifts::new(false, &[]));
+            batch.sprites[1] = Sprite {
+                origin: [layout.origin[0], layout.origin[1] + 160. * layout.scale],
+                size: [130., 40.],
+                tile: [265., 163.],
+                scale: layout.scale,
+                glow: 0.,
+            };
+            batch.count = 2;
+            gpu.cache.borrow_mut().batch = Some(batch);
+            let before = original.pixels();
+            current.scene.set_tree(UNTRIMMED, base, scale, 0., true);
+            let after = current.pixels();
+            let mut changes = 0;
+            let mut max_delta = 0;
+            let mut bounds = [usize::MAX, usize::MAX, 0, 0];
+            for (i, (a, b)) in before
+                .chunks_exact(4)
+                .zip(after.chunks_exact(4))
+                .enumerate()
+            {
+                if a != b {
+                    changes += 1;
+                    let x = i % (224 * density);
+                    let y = i / (224 * density);
+                    bounds = [
+                        bounds[0].min(x),
+                        bounds[1].min(y),
+                        bounds[2].max(x),
+                        bounds[3].max(y),
+                    ];
+                    for (&lhs, &rhs) in a.iter().zip(b) {
+                        max_delta = max_delta.max(lhs.abs_diff(rhs));
+                    }
+                }
+            }
+            assert_eq!(
+                changes, 0,
+                "{density}x, scale {scale}, {bounds:?}, max delta {max_delta}"
+            );
+        }
+    }
+}
+
+#[test]
+fn still_tree_gifts_follow_edits_without_changing_the_plain_tree() {
+    let canvas = Canvas::new(2);
+    let render = |gifts| {
+        canvas.scene.set_tree_gifts(gifts);
+        canvas.draw(FULL, 0., true)
+    };
+    let classic = TreeGifts::default();
+    let six = TreeGifts::new(
+        true,
+        &[
+            TreeGift { style: 1, x: -12. },
+            TreeGift { style: 2, x: 21.5 },
+            TreeGift { style: 1, x: 48. },
+            TreeGift { style: 3, x: 79. },
+            TreeGift { style: 2, x: 113. },
+            TreeGift { style: 1, x: 142. },
+        ],
+    );
+    let plain = canvas.draw(PLAIN, 0., true);
+    let empty = render(TreeGifts::new(true, &[]));
+    assert!(empty == render(TreeGifts::new(false, six.items())));
+    let defaults = render(classic);
+    let full = render(six);
+    assert!(plain == canvas.draw(PLAIN, 0., true));
+    assert!(defaults == render(classic));
+    for gift in six.items() {
+        let x = 31. + gift.x;
+        assert_eq!(pixel(&full, x, 222.)[3], 255);
+        assert_ne!(pixel(&full, x, 222.), pixel(&empty, x, 222.));
+    }
+    for (count, pixels) in [(0, empty), (3, defaults), (6, full)] {
+        save(&format!("tree-gifts-{count}"), W * 2, H * 2, &pixels);
     }
 }

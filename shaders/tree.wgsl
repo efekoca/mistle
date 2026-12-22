@@ -7,7 +7,7 @@ struct TreeSprite {
     scale: f32,
 }
 
-@group(0) @binding(8) var<uniform> tree_sprites: array<TreeSprite, 47>;
+@group(0) @binding(8) var<uniform> tree_sprites: array<TreeSprite, 52>;
 @group(1) @binding(0) var tree_atlas: texture_2d<f32>;
 @group(1) @binding(1) var tree_linear: sampler;
 

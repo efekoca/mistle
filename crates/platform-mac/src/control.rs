@@ -411,6 +411,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     }
     let mut result = Ok(());
     match &command {
+        Command::SetTreeGifts { gifts } => crate::render::set_tree_gifts(*gifts),
         Command::ResetTreePositions => result = crate::hit::reset_tree_positions(),
         Command::SetFlakeMode { .. }
         | Command::SetFlakeSize { .. }

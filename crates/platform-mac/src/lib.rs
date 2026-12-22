@@ -398,6 +398,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         snow.set_flakes(settings.flake_mode(), settings.flake_size());
         snow.set_power_scale(power_scale);
         let scene = snow::Scene::new(&rig.device);
+        scene.set_tree_gifts(settings.tree_gifts());
         // Measured: about the middle of the refresh interval, clear of the compositor's start.
         let refresh = screen.maximumFramesPerSecond();
         let phase = if refresh >= 100 { 0.003 } else { 0.007 };

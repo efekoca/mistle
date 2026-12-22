@@ -20,9 +20,10 @@ pub(super) fn run() {
     };
     println!("cargo::rerun-if-changed=../../assets/art/flakes.svg");
     write_atlas("flakes", &effects_render::flake_atlas::bake());
-    for name in ["Tree", "Plow", "Visitor", "Snowman"] {
+    for name in ["Gifts", "Tree", "Plow", "Visitor", "Snowman"] {
         let stem = name.to_ascii_lowercase();
-        let converter = format!("../../scripts/{stem}-pixels.swift");
+        let converter = if name == "Gifts" { "tree" } else { &stem };
+        let converter = format!("../../scripts/{converter}-pixels.swift");
         let atlas = format!("../../assets/art/{name}.png");
         println!("cargo::rerun-if-changed={converter}");
         println!("cargo::rerun-if-changed={atlas}");
