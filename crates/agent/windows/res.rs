@@ -212,9 +212,11 @@ fn build_version_info(info: &VersionInfo<'_>) -> Vec<u8> {
     let table_start = begin_version_node(&mut out, 0, 1, "040904B0");
 
     let strings = [
+        ("CompanyName", "Efe Koca"),
         ("FileDescription", info.file_description),
         ("FileVersion", version_str.as_str()),
         ("InternalName", info.internal_name),
+        ("LegalCopyright", "Copyright © 2026 Efe Koca"),
         ("OriginalFilename", info.original_filename),
         ("ProductName", info.product_name),
         ("ProductVersion", version_str.as_str()),
@@ -687,9 +689,11 @@ mod tests {
             assert_eq!(
                 pairs,
                 vec![
+                    ("CompanyName", "Efe Koca".to_string()),
                     ("FileDescription", "Mistle".to_string()),
                     ("FileVersion", expected_str.to_string()),
                     ("InternalName", "Mistle".to_string()),
+                    ("LegalCopyright", "Copyright © 2026 Efe Koca".to_string()),
                     ("OriginalFilename", "Mistle.exe".to_string()),
                     ("ProductName", "Mistle".to_string()),
                     ("ProductVersion", expected_str.to_string()),
