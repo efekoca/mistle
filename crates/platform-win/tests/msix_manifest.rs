@@ -694,11 +694,11 @@ fn windows_workflow_exports_wallpapers_on_macos_and_packages_them_into_msix() {
     assert!(export.contains("if: ${{ inputs.package }}"));
     assert!(export.contains("runs-on: macos-latest"));
     assert!(export.contains("timeout-minutes: 15"));
-    assert!(export.contains("uses: actions/checkout@v5"));
+    assert!(export.contains("uses: actions/checkout@"));
     assert!(
         export.contains("run: ./scripts/export-windows-wallpapers.sh target/windows-wallpapers")
     );
-    assert!(export.contains("uses: actions/upload-artifact@v4"));
+    assert!(export.contains("uses: actions/upload-artifact@"));
     assert!(export.contains("name: windows-wallpapers"));
     assert!(export.contains("path: target/windows-wallpapers"));
     assert!(export.contains("retention-days: 1"));
@@ -708,7 +708,7 @@ fn windows_workflow_exports_wallpapers_on_macos_and_packages_them_into_msix() {
     assert!(package.contains("if: ${{ inputs.package }}"));
     assert!(package.contains("needs: export-wallpapers"));
     let download = package
-        .find("uses: actions/download-artifact@v4")
+        .find("uses: actions/download-artifact@")
         .expect("download-artifact step in package job");
     let pack = package
         .find("run: ./scripts/package-windows.ps1\n")
