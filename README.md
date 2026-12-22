@@ -12,9 +12,9 @@ It's free, it needs no account and it never asks to record your screen.
 
 - **Snow with somewhere to land.** It collects on window tops, the Dock and the bottom of the screen. Sweep it with the pointer, or call the little plow.
 - **Things to build.** Roll a snowball and it grows. Stack two or three for a snowman. Drop him from high up and he falls apart.
-- **Kiri.** A 3D cat that walks along your title bars, naps, chases snowballs and shakes the snow off. You can pick Kiri up, choose one of four coats and change the name.
+- **Kiri.** A 3D cat that walks along your windows and the Dock, naps, chases snowballs and shakes the snow off. You can pick Kiri up, choose one of four coats and change the name.
 - **A tree to decorate.** Twelve ornaments, lights, a star and gift boxes.
-- **Four winter scenes** that follow the time of day, two of them with moving details like northern lights and a lighthouse.
+- **Four winter wallpapers** that follow the time of day and come alive at night, with northern lights, a lighthouse, chimney smoke and flickering lanterns.
 - **Postcards.** Save a picture or a short clip of your scene. Your windows are never in it.
 
 Clicks go straight through the snow to the app underneath. Mistle stops drawing in full screen and in Mission Control, uses fewer flakes on battery, and follows Reduce Motion.
