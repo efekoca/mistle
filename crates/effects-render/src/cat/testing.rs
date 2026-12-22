@@ -16,24 +16,35 @@ pub fn fixture() -> Vec<u8> {
         let mut id = [0; 12];
         id[..track.len()].copy_from_slice(track.as_bytes());
         data.extend(id);
-        // Reach tracks divide by `range.len() - 1` during support-loss playback.
-        let count = if track == "rest" {
-            3u32
-        } else if let Some(steps) = frames::fall::steps(track) {
-            steps as u32
-        } else {
-            1
+        // Reach tracks divide by `range.len() - 1`; gait and pounce tracks interpolate root progress.
+        let count = match track {
+            "rest" => 3,
+            "spring" => 2,
+            "start" | "stop" => 20,
+            "walk" => 40,
+            _ => frames::fall::steps(track).unwrap_or(1) as u32,
         };
         data.extend(count.to_le_bytes());
+        let [front_near, front_far] = if matches!(track, "loaf" | "curl" | "sleep") {
+            [4., 4.]
+        } else {
+            [11., 13.]
+        };
+        let foot_y = if matches!(track, "hang" | "hangHalf" | "hangShut") {
+            10.
+        } else {
+            -2.
+        };
         for i in 0..count {
             let weight = if frames::fall::airborne(track) {
                 0.
             } else {
                 0.5
             };
+            let travel = if track == "spring" { i as f32 } else { 0. };
             for n in [
-                11f32, -2., -4., -2., 13., -2., -5., -2., weight, 0., weight, 0., 10., -26., 5.,
-                -18., -7., -11., 0.75, 1., 1., 0., 0., 21., -8.,
+                front_near, foot_y, -4., foot_y, front_far, foot_y, -5., foot_y, weight, 0.,
+                weight, 0., 10., -26., 5., -18., -7., -11., 0.75, 1., 1., 0., travel, 21., -8.,
             ] {
                 data.extend(n.to_le_bytes());
             }

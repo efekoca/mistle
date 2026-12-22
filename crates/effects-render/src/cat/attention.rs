@@ -258,7 +258,7 @@ mod tests {
     use super::*;
     use crate::{
         COLS, Snow,
-        cat::{Cat, FrameSet, Play, captures},
+        cat::{Cat, FrameSet, Play, captures, testing},
     };
     use effects_core::{
         DENSITIES, ObjectLayer, Rect, Window,
@@ -728,13 +728,11 @@ mod tests {
 
     #[test]
     fn cat_step_respects_snow_bed_lift_loading_reduce_motion_hesper_and_plow() {
-        let Some(bytes) = capture_bytes() else { return };
-
         // Fresh snow bed lifts head center upward; hovering at the lifted y triggers, while
         // bare-floor-only y beyond lifted TARGET_Y stays outside.
         let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, quiet_timing());
-        cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        cat.set_frames(Some(testing::fixture_frames()));
         cat.step(&snow, WORK, &Visit::default(), &Plow::default());
         let bare = cat.drawing.head_center(&cat.bed, &snow).unwrap();
         let rows = [[20 * crate::FIXED as u32; COLS], [0; COLS]];
@@ -762,7 +760,7 @@ mod tests {
             let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
             let mut cat = Cat::new(17, &snow, quiet_timing());
             if case != 0 {
-                cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+                cat.set_frames(Some(testing::fixture_frames()));
             }
             if case == 1 {
                 snow.set_reduce_motion(true);
@@ -795,11 +793,10 @@ mod tests {
 
     #[test]
     fn play_path_supports_curiosity_and_blocks_window_drag_click_pet_and_freeze() {
-        let Some(bytes) = capture_bytes() else { return };
         let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut desk = Desk::new(576., 324., &[]);
         let mut cat = Cat::new(17, &snow, quiet_timing());
-        cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        cat.set_frames(Some(testing::fixture_frames()));
         let visit = Visit::default();
         let plow = Plow::default();
 
@@ -907,10 +904,9 @@ mod tests {
 
     #[test]
     fn facing_left_emits_screen_direction_and_core_flips_glance() {
-        let Some(bytes) = capture_bytes() else { return };
         let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, quiet_timing());
-        cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+        cat.set_frames(Some(testing::fixture_frames()));
         let visit = Visit::default();
         let plow = Plow::default();
 
@@ -978,7 +974,6 @@ mod tests {
 
     #[test]
     fn fast_path_preserves_first_frame_previous_pointer_outside_arming_and_head_clear() {
-        let Some(bytes) = capture_bytes() else { return };
         let visit = Visit::default();
         let plow = Plow::default();
 
@@ -986,7 +981,7 @@ mod tests {
         // so entering the target on frame 1 triggers without needing an extra outside frame.
         let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, quiet_timing());
-        cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        cat.set_frames(Some(testing::fixture_frames()));
         let outside = [
             f64::from(cat.drawing.uniforms.anchor[0]) + 150.0,
             f64::from(cat.drawing.uniforms.anchor[1]) - 27.0,
@@ -1013,7 +1008,7 @@ mod tests {
         let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         snow.set_reduce_motion(true);
         let mut cat = Cat::new(17, &snow, quiet_timing());
-        cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+        cat.set_frames(Some(testing::fixture_frames()));
         snow.set_pointer(0.0, outside);
         cat.step(&snow, WORK, &visit, &plow);
         assert_eq!(cat.attention.phase, Phase::NeedExit);
@@ -1031,7 +1026,7 @@ mod tests {
         let mut snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut desk = Desk::new(576., 324., &[]);
         let mut cat = Cat::new(17, &snow, quiet_timing());
-        cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+        cat.set_frames(Some(testing::fixture_frames()));
         let step_play = |snow: &mut Snow, desk: &mut Desk, cat: &mut Cat, windows: &[Window]| {
             let now = cat.elapsed_ms / 1000.0;
             snow.step_objects_with_cat(

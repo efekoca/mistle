@@ -33,16 +33,13 @@ fn frame(state: State, facing: Facing) -> CatFrame<'static> {
 
 #[test]
 fn a_grasped_ball_follows_the_cat_through_layer_changes() {
-    if !desktop::source().is_dir() {
-        return;
-    }
     let mut stage = Stage::new([576, 324], 2, 30, None);
     let mut desk = Desk::new(576., 324., &[]);
     let timing = CatTiming {
         pounce_percent: 100,
         ..CatTiming::default()
     };
-    desktop::resident(&stage, CatCoat::Ginger, timing);
+    desktop::fixture_resident(&stage, CatCoat::Ginger, timing);
     stage.step_cat(&mut desk, 0.);
     let x = stage
         .scene
@@ -88,10 +85,7 @@ fn a_grasped_ball_follows_the_cat_through_layer_changes() {
 fn paused_ticker_with_a_cat_never_acquires_or_submits() {
     for scale in [1, 2, 3] {
         let mut stage = Stage::new([192, 144], scale, 30, None);
-        if !desktop::source().is_dir() {
-            return;
-        }
-        desktop::resident(&stage, CatCoat::Ginger, CatTiming::desktop());
+        desktop::fixture_resident(&stage, CatCoat::Ginger, CatTiming::desktop());
         stage.step_cat(&mut Desk::new(192., 144., &[]), 0.);
         stage.draw(&[]);
         let ticker = Ticker::new(stage.display(0, Windows::default()));

@@ -509,18 +509,15 @@ mod tests {
     #[test]
     fn downward_first_drag_releases_once() {
         // 3D genuine downward drag on frame 1 releases once (in snow and on bare floor).
-        if let Some(bytes) = capture_bytes() {
-            for snow_pt in [0, 5] {
-                let mut rig =
-                    Rig::new(Some(FrameSet::parse(bytes.clone()).unwrap()), snow_pt, None);
-                let (origin, offset) = rig.press();
-                rig.drag(offset, [origin[0] + 2.0, origin[1] + 4.0]);
-                assert_eq!(rig.step(), State::Land, "3D downward drag snow={snow_pt}");
-                assert!(!rig.desk.holding());
-                rig.drag(offset, [origin[0] + 10., origin[1] - 40.]);
-                rig.desk.release(rig.cat.elapsed_ms / 1000.);
-                assert!(rig.desk.take_cat_command().is_none());
-            }
+        for snow_pt in [0, 5] {
+            let mut rig = Rig::new(Some(testing::fixture_frames()), snow_pt, None);
+            let (origin, offset) = rig.press();
+            rig.drag(offset, [origin[0] + 2.0, origin[1] + 4.0]);
+            assert_eq!(rig.step(), State::Land, "3D downward drag snow={snow_pt}");
+            assert!(!rig.desk.holding());
+            rig.drag(offset, [origin[0] + 10., origin[1] - 40.]);
+            rig.desk.release(rig.cat.elapsed_ms / 1000.);
+            assert!(rig.desk.take_cat_command().is_none());
         }
     }
 }

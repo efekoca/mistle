@@ -503,12 +503,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
 fn approaching_plow_with_desktop_timing_triggers_3d_startle_watch_and_recovery() {
     let snow = snow();
     let mut cat = Cat::new(7, &snow, CatTiming::desktop());
-    let capture = captures().join("ginger.mcat");
-    let has_frames = capture.exists();
-    if has_frames {
-        let bytes = std::fs::read(&capture).unwrap();
-        cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
-    }
+    cat.set_frames(Some(testing::fixture_frames()));
     let visit = Visit::default();
     let mut plow = Plow::default();
     let working = Some(IdleSample {
@@ -517,9 +512,7 @@ fn approaching_plow_with_desktop_timing_triggers_3d_startle_watch_and_recovery()
     });
 
     cat.step(&snow, working, &visit, &plow);
-    if has_frames {
-        assert!(cat.drawing.preview_frame().is_some());
-    }
+    assert!(cat.drawing.preview_frame().is_some());
     plow.start(SIZE, snow.dock());
 
     let mut saw_startled = false;
@@ -842,11 +835,6 @@ fn snow_resolves_paw_prints_for_floor_dock_and_windows_and_drops_closed_windows(
 
 #[test]
 fn snowfall_start_transition_triggers_3d_watch_and_respects_pause_resume_and_cooldown() {
-    let capture = captures().join("ginger.mcat");
-    if !capture.exists() {
-        return;
-    }
-    let bytes = std::fs::read(&capture).unwrap();
     let visit = Visit::default();
     let plow = Plow::default();
     let working = Some(IdleSample {
@@ -858,7 +846,7 @@ fn snowfall_start_transition_triggers_3d_watch_and_respects_pause_resume_and_coo
     let mut snow_on = Snow::new(320., 180., DENSITIES[0].1, 30.);
     snow_on.set_power_scale(1.0);
     let mut cat_on = Cat::new(17, &snow_on, CatTiming::desktop());
-    cat_on.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
+    cat_on.set_frames(Some(testing::fixture_frames()));
     for _ in 0..90 {
         let f = cat_on.step(&snow_on, working, &visit, &plow);
         assert_ne!(f.beat.map(|(b, _)| b), Some(Beat::Watch));
@@ -868,7 +856,7 @@ fn snowfall_start_transition_triggers_3d_watch_and_respects_pause_resume_and_coo
     let mut snow = Snow::new(320., 180., DENSITIES[0].1, 30.);
     snow.set_power_scale(0.0);
     let mut cat = Cat::new(17, &snow, CatTiming::desktop());
-    cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    cat.set_frames(Some(testing::fixture_frames()));
     for _ in 0..10 {
         assert_eq!(cat.step(&snow, working, &visit, &plow).beat, None);
     }

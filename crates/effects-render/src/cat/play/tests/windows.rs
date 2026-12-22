@@ -11,8 +11,8 @@ const IDLE: Option<IdleSample> = Some(IdleSample {
     stale: false,
 });
 
-fn game(bytes: &[u8], dock: Option<Rect>) -> Game {
-    let mut g = Game::empty(
+fn game(dock: Option<Rect>) -> Game {
+    let mut g = Game::new(
         30,
         CatTiming {
             stroll_percent: 100,
@@ -22,8 +22,6 @@ fn game(bytes: &[u8], dock: Option<Rect>) -> Game {
     );
     g.snow.set_dock(dock);
     g.cat.enable_window_perches();
-    g.cat
-        .set_frames(Some(FrameSet::parse(bytes.to_vec()).unwrap()));
     g.step();
     g
 }
@@ -53,14 +51,12 @@ fn seated(g: &mut Game, windows: &[Window]) {
 
 #[test]
 fn only_an_opted_in_capture_can_be_left_on_a_window() {
-    let Some(bytes) = captures() else { return };
     for (opt_in, dock) in [(false, None), (true, Some(DOCK_RECT))] {
-        let mut g = Game::empty(30, CatTiming::default());
+        let mut g = Game::new(30, CatTiming::default());
         g.snow.set_dock(dock);
         if opt_in {
             g.cat.enable_window_perches();
         }
-        g.cat.set_frames(FrameSet::parse(bytes.clone()));
         g.step();
         // The whole drag can arrive between frames, even from the Dock.
         release(&mut g, [224., 148.], &[EDGE]);
@@ -72,8 +68,7 @@ fn only_an_opted_in_capture_can_be_left_on_a_window() {
 
 #[test]
 fn dangling_toes_select_the_edge_only_on_release_and_can_be_lifted_off_again() {
-    let Some(bytes) = captures() else { return };
-    let mut g = game(&bytes, Some(DOCK_RECT));
+    let mut g = game(Some(DOCK_RECT));
     let offset = g.press();
     g.drag(offset, 224., 133.);
     for _ in 0..48 {
@@ -107,8 +102,7 @@ fn dangling_toes_select_the_edge_only_on_release_and_can_be_lifted_off_again() {
 
 #[test]
 fn walking_and_turning_stay_inside_the_uncovered_part_as_the_window_moves() {
-    let Some(bytes) = captures() else { return };
-    let mut g = game(&bytes, None);
+    let mut g = game(None);
     let mut windows = [
         Window {
             id: 9,
@@ -144,7 +138,6 @@ fn walking_and_turning_stay_inside_the_uncovered_part_as_the_window_moves() {
 
 #[test]
 fn losing_an_edge_even_during_touchdown_starts_a_fresh_fall_from_the_visible_position() {
-    let Some(bytes) = captures() else { return };
     let cover = Window {
         id: 7,
         frame: Rect::new(175., 50., 160., 140.),
@@ -161,7 +154,7 @@ fn losing_an_edge_even_during_touchdown_starts_a_fresh_fall_from_the_visible_pos
         (&[cover, EDGE][..], false, 84, Some(DOCK_RECT)),
         (&[narrow][..], false, 72, None),
     ] {
-        let mut g = game(&bytes, dock);
+        let mut g = game(dock);
         g.snow.set_reduce_motion(reduced);
         release(&mut g, [224., 142.], &[EDGE]);
         for _ in 0..delay {
@@ -188,8 +181,7 @@ fn losing_an_edge_even_during_touchdown_starts_a_fresh_fall_from_the_visible_pos
 
 #[test]
 fn readback_requires_the_same_live_owner_even_at_identical_geometry() {
-    let Some(bytes) = captures() else { return };
-    let mut g = game(&bytes, Some(DOCK_RECT));
+    let mut g = game(Some(DOCK_RECT));
     release(&mut g, [224., 152.], &[EDGE]);
     seated(&mut g, &[EDGE]);
     let frame = g.cat.bed_frame(g.snow.params());
@@ -198,7 +190,7 @@ fn readback_requires_the_same_live_owner_even_at_identical_geometry() {
     g.cat.set_bed(&rows, frame);
     assert!(g.cat.bed.fresh(&g.snow, 1));
     assert!(!g.cat.bed.fresh(&g.snow, DOCK));
-    assert_eq!(g.cat.bed.cat_lift(&g.cat.drawing.uniforms, &g.snow), 7.);
+    assert!((g.cat.bed.cat_lift(&g.cat.drawing.uniforms, &g.snow) - 7.).abs() < 1e-5);
     let other = Window { id: 17, ..EDGE };
     g.snow.hand_over(EDGE.id);
     g.snow.adopt(other.id);
@@ -215,8 +207,7 @@ fn readback_requires_the_same_live_owner_even_at_identical_geometry() {
 
 #[test]
 fn a_perch_needs_headroom_and_a_full_visible_footprint_even_in_front_mode() {
-    let Some(bytes) = captures() else { return };
-    let mut g = game(&bytes, None);
+    let mut g = game(None);
     g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
     let accepts = |windows: &[Window], dock, x| {
         let view = View {
@@ -261,8 +252,7 @@ fn a_perch_needs_headroom_and_a_full_visible_footprint_even_in_front_mode() {
 
 #[test]
 fn perches_respect_every_work_area_edge_and_keep_excluded_windows_as_masks() {
-    let Some(bytes) = captures() else { return };
-    let mut g = game(&bytes, None);
+    let mut g = game(None);
     g.cat
         .limit_window_perches(Rect::new(40., 36., 496., 256.), &[7]);
     let accepts = |x, y, id, cover| {
@@ -288,8 +278,7 @@ fn perches_respect_every_work_area_edge_and_keep_excluded_windows_as_masks() {
 
 #[test]
 fn a_window_does_not_share_visitors_or_ball_targets_with_the_ground() {
-    let Some(bytes) = captures() else { return };
-    let mut g = game(&bytes, None);
+    let mut g = game(None);
     release(&mut g, [224., 152.], &[EDGE]);
     seated(&mut g, &[EDGE]);
     g.throw(42., 190., 90., -10.);
@@ -323,9 +312,8 @@ fn a_window_does_not_share_visitors_or_ball_targets_with_the_ground() {
 
 #[test]
 fn a_snowball_thrown_at_a_cat_on_a_window_startles_it_and_falls_away() {
-    let Some(bytes) = captures() else { return };
     for (side, reduced) in [(1., false), (-1., false), (1., true)] {
-        let mut g = game(&bytes, None);
+        let mut g = game(None);
         g.snow.set_reduce_motion(reduced);
         release(&mut g, [260., 152.], &[EDGE]);
         seated(&mut g, &[EDGE]);
@@ -349,13 +337,10 @@ fn a_snowball_thrown_at_a_cat_on_a_window_startles_it_and_falls_away() {
 
 #[test]
 fn a_falling_cat_can_be_caught_mid_reach_at_each_display_rate() {
-    let Some(bytes) = captures() else { return };
     for hz in [15, 30, 60] {
         for reduced in [false, true] {
-            let mut g = Game::empty(hz, CatTiming::desktop());
+            let mut g = Game::new(hz, CatTiming::desktop());
             g.cat.enable_window_perches();
-            g.cat
-                .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
             g.snow.set_reduce_motion(reduced);
             g.step();
             release(&mut g, [224., 148.], &[EDGE]);
@@ -391,13 +376,10 @@ fn a_falling_cat_can_be_caught_mid_reach_at_each_display_rate() {
 
 #[test]
 fn a_hand_drop_can_be_caught_through_the_last_airborne_frame() {
-    let Some(bytes) = captures() else { return };
     for hz in [15, 30, 60] {
         for reduced in [false, true] {
-            let mut g = Game::empty(hz, CatTiming::desktop());
+            let mut g = Game::new(hz, CatTiming::desktop());
             g.cat.enable_window_perches();
-            g.cat
-                .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
             g.snow.set_reduce_motion(reduced);
             g.step();
             let flight = if reduced {

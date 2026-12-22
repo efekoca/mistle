@@ -2230,12 +2230,8 @@ pub(super) mod tests {
 
     #[test]
     fn resting_contact_follows_the_captured_pose_and_releases_only_once() {
-        let path = captures().join("ginger.mcat");
-        if !path.exists() {
-            return;
-        }
         let mut drawing = Drawing {
-            frames: FrameSet::parse(std::fs::read(path).unwrap()),
+            frames: Some(crate::cat::testing::fixture_frames()),
             ..Drawing::default()
         };
         let slot = PawSlot::Window(27);

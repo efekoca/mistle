@@ -20,12 +20,10 @@ const IDLE_SAMPLE: Option<IdleSample> = Some(IdleSample {
 
 const TEST_RATES: [usize; 2] = [30, 60];
 
-fn real_game(fps: usize, timing: CatTiming) -> Option<Game> {
-    let bytes = captures()?;
-    let mut g = Game::empty(fps, timing);
-    g.cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+fn fixture_game(fps: usize, timing: CatTiming) -> Game {
+    let mut g = Game::new(fps, timing);
     g.step();
-    Some(g)
+    g
 }
 
 fn step_layer(
@@ -74,9 +72,7 @@ fn fast_thrown_snowball_startles_flinches_and_rebounds_including_front_layer_and
                 ("front-window", ObjectLayer::Front, &full_window[..], false),
                 ("floor-flick", ObjectLayer::Moving, &[][..], true),
             ] {
-                let Some(mut g) = real_game(fps, CatTiming::default()) else {
-                    return;
-                };
+                let mut g = fixture_game(fps, CatTiming::default());
                 g.snow.set_reduce_motion(reduced);
                 if layer == ObjectLayer::Front {
                     g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
@@ -136,15 +132,13 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
             (ObjectLayer::Moving, &[][..]),
             (ObjectLayer::Front, &full_window[..]),
         ] {
-            let Some(mut g) = real_game(
+            let mut g = fixture_game(
                 fps,
                 CatTiming {
                     pounce_percent: 0,
                     ..CatTiming::default()
                 },
-            ) else {
-                return;
-            };
+            );
             if layer == ObjectLayer::Front {
                 g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
             }
@@ -176,15 +170,13 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
 
         // Rolled from ahead and from behind -> (Turn) -> Crouch -> Pounce -> Hug.
         for (dx, vx, expect_turn) in [(85., -230., false), (-85., 230., true)] {
-            let Some(mut g) = real_game(
+            let mut g = fixture_game(
                 fps,
                 CatTiming {
                     pounce_percent: 100,
                     ..CatTiming::default()
                 },
-            ) else {
-                return;
-            };
+            );
             roll_on_floor(&mut g, dx, vx);
             let mut saw_turn = false;
             let mut saw_crouch = false;
@@ -208,15 +200,13 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
         }
 
         // Gentle airborne toss -> Crouch -> Pounce -> Hug (gravity does not cancel with BallGone).
-        let Some(mut g) = real_game(
+        let mut g = fixture_game(
             fps,
             CatTiming {
                 pounce_percent: 100,
                 ..CatTiming::default()
             },
-        ) else {
-            return;
-        };
+        );
         g.throw(95., 25., -200., -30.);
         let mut saw_crouch = false;
         let mut saw_pounce = false;
@@ -231,15 +221,13 @@ fn slow_rolled_and_tossed_snowballs_trigger_crouch_then_bat_or_pounce_at_30_and_
         assert_eq!(g.cat.state, State::Sit, "{fps}");
 
         // Reduce Motion: rolled ball triggers QuietBat, never Pounce.
-        let Some(mut g) = real_game(
+        let mut g = fixture_game(
             fps,
             CatTiming {
                 pounce_percent: 100,
                 ..CatTiming::default()
             },
-        ) else {
-            return;
-        };
+        );
         g.snow.set_reduce_motion(true);
         roll_on_floor(&mut g, 55., -235.);
         let mut saw_crouch = false;
@@ -265,15 +253,13 @@ fn working_user_throws_still_trigger_play_while_non_user_balls_are_ignored() {
         // Every definition of `working`: idle=None, idle_ms < quiet_ms, stale=true.
         for working in WORKING_SAMPLES {
             // User-rolled ball while working -> noticed, crouched, pounced.
-            let Some(mut g) = real_game(
+            let mut g = fixture_game(
                 fps,
                 CatTiming {
                     pounce_percent: 100,
                     ..CatTiming::default()
                 },
-            ) else {
-                return;
-            };
+            );
             roll_on_floor(&mut g, 85., -230.);
             let mut saw_crouch = false;
             let mut saw_pounce = false;
@@ -290,15 +276,13 @@ fn working_user_throws_still_trigger_play_while_non_user_balls_are_ignored() {
             );
 
             // Non-user ball (make_snowball drop) while working -> ignored.
-            let Some(mut g) = real_game(
+            let mut g = fixture_game(
                 fps,
                 CatTiming {
                     pounce_percent: 100,
                     ..CatTiming::default()
                 },
-            ) else {
-                return;
-            };
+            );
             let target_x = f64::from(g.cat.drawing.uniforms.anchor[0]) + 50.;
             g.desk.make_snowball(target_x, None, &[], false).unwrap();
             for _ in 0..3 * fps {
@@ -327,9 +311,7 @@ fn walking_cat_startles_at_fast_ball_and_stops_to_play_with_slow_ball() {
     };
     for fps in TEST_RATES {
         // Walking cat + slow ball (while working!) -> stops walking, crouches, pounces & hugs.
-        let Some(mut g) = real_game(fps, stroll(100)) else {
-            return;
-        };
+        let mut g = fixture_game(fps, stroll(100));
         for _ in 0..20 * fps {
             if step_layer(&mut g, ObjectLayer::Moving, &[], IDLE_SAMPLE) == State::Walk {
                 break;
@@ -354,9 +336,7 @@ fn walking_cat_startles_at_fast_ball_and_stops_to_play_with_slow_ball() {
         );
 
         // Walking cat + fast throw -> startles, flinches, ball rebounds.
-        let Some(mut g) = real_game(fps, stroll(0)) else {
-            return;
-        };
+        let mut g = fixture_game(fps, stroll(0));
         for _ in 0..20 * fps {
             if step_layer(&mut g, ObjectLayer::Moving, &[], IDLE_SAMPLE) == State::Walk {
                 break;
@@ -393,9 +373,7 @@ fn walking_cat_startles_at_fast_ball_and_stops_to_play_with_slow_ball() {
 #[test]
 fn a_thrown_ball_is_always_touched_wherever_it_stops() {
     for (d, sign) in (18..160).step_by(7).flat_map(|d| [(d, 1.), (d, -1.)]) {
-        let Some(mut g) = real_game(30, CatTiming::default()) else {
-            return;
-        };
+        let mut g = fixture_game(30, CatTiming::default());
         // Keep room for the walk on the left as well.
         let anchor = f64::from(g.cat.drawing.uniforms.anchor[0]);
         if sign < 0. && f64::from(d) + 60. > anchor - NEW_RADIUS {
@@ -417,9 +395,7 @@ fn a_thrown_ball_is_always_touched_wherever_it_stops() {
 fn a_ball_on_the_dock_is_out_of_reach_of_the_cat_on_the_floor() {
     let dock = Some(Rect::new(300., 260., 200., 64.));
     for resting in [false, true] {
-        let Some(mut g) = real_game(30, CatTiming::default()) else {
-            return;
-        };
+        let mut g = fixture_game(30, CatTiming::default());
         g.snow.set_dock(dock);
         let anchor = f64::from(g.cat.drawing.uniforms.anchor[0]);
         let x = 330.;

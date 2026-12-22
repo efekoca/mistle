@@ -34,9 +34,12 @@ struct Game {
 
 impl Game {
     fn new(fps: usize, timing: CatTiming) -> Self {
+        Self::with_frames(fps, timing, testing::fixture_frames())
+    }
+
+    fn with_frames(fps: usize, timing: CatTiming, frames: FrameSet) -> Self {
         let mut game = Self::empty(fps, timing);
-        let bytes = captures().unwrap_or_else(testing::fixture);
-        game.cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+        game.cat.set_frames(Some(frames));
         game
     }
 
@@ -114,12 +117,17 @@ impl Game {
     }
 
     fn hug(fps: usize, facing: Facing) -> Self {
-        let mut g = Self::new(
+        Self::hug_with_frames(fps, facing, testing::fixture_frames())
+    }
+
+    fn hug_with_frames(fps: usize, facing: Facing, frames: FrameSet) -> Self {
+        let mut g = Self::with_frames(
             fps,
             CatTiming {
                 pounce_percent: 100,
                 ..CatTiming::default()
             },
+            frames,
         );
         g.face(facing);
         let sign = facing.sign();
@@ -340,17 +348,14 @@ fn capture_keeps_a_real_ball_between_the_paws_until_the_push() {
 
 #[test]
 fn removing_the_target_mid_jump_lands_without_inventing_a_ball() {
-    let Some(bytes) = captures() else { return };
     for (fps, facing) in cases() {
-        let mut g = Game::empty(
+        let mut g = Game::new(
             fps,
             CatTiming {
                 pounce_percent: 100,
                 ..Default::default()
             },
         );
-        g.cat
-            .set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
         g.face(facing);
         let sign = facing.sign();
         g.throw(66. * sign, 10., -150. * sign, -30.);
@@ -375,9 +380,6 @@ fn removing_the_target_mid_jump_lands_without_inventing_a_ball() {
 
 #[test]
 fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
-    if !crate::cat::captures().is_dir() {
-        return;
-    }
     for (fps, facing) in cases() {
         for reduced in [false, true] {
             for miss in [false, true] {
@@ -428,11 +430,9 @@ fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
 
 #[test]
 fn real_ball_follows_the_grasp_and_rolls_on_at_release_even_at_capacity() {
-    if !crate::cat::captures().is_dir() {
-        return;
-    }
+    let Some(bytes) = captures() else { return };
     for (fps, facing) in cases() {
-        let mut g = Game::hug(fps, facing);
+        let mut g = Game::hug_with_frames(fps, facing, FrameSet::parse(bytes.clone()).unwrap());
         let saved = g.desk.saved();
         let seed = g.desk.balls().next().unwrap().seed();
         for i in 1..BALLS {
@@ -493,9 +493,6 @@ fn real_ball_follows_the_grasp_and_rolls_on_at_release_even_at_capacity() {
 
 #[test]
 fn interrupt_release_drops_ball_with_zero_horizontal_velocity() {
-    if !crate::cat::captures().is_dir() {
-        return;
-    }
     for (fps, facing) in cases() {
         let mut g = Game::hug(fps, facing);
         let x_before = g.desk.balls().next().unwrap().x;
@@ -515,9 +512,6 @@ fn interrupt_release_drops_ball_with_zero_horizontal_velocity() {
 
 #[test]
 fn deletion_and_interrupts_never_recreate_the_ball() {
-    if !crate::cat::captures().is_dir() {
-        return;
-    }
     for (fps, facing) in cases() {
         for delete in [false, true] {
             let mut g = Game::hug(fps, facing);
@@ -538,9 +532,6 @@ fn deletion_and_interrupts_never_recreate_the_ball() {
 
 #[test]
 fn fast_horizontal_and_rising_throws_startle_a_sleeping_cat_once() {
-    if !crate::cat::captures().is_dir() {
-        return;
-    }
     for (fps, facing) in cases() {
         for vy in [0., -240.] {
             let mut g = Game::new(
@@ -794,9 +785,6 @@ fn cancel_carry_drops_to_nearest_support() {
 
 #[test]
 fn pet_press_and_carry_release_a_hug_and_block_play_and_impacts() {
-    if !crate::cat::captures().is_dir() {
-        return;
-    }
     for (fps, facing) in cases() {
         for gesture in 0..3 {
             let mut g = Game::hug(fps, facing);
@@ -1135,8 +1123,8 @@ fn a_full_coat_waits_for_quiet_then_drops_once_with_or_without_a_shake() {
             fell |= g.snow.has_active_shatter();
             g.snow.step(&[], &[]);
         }
-        assert_eq!(fell, crate::cat::captures().join("ginger.mcat").exists());
-        assert_eq!(g.snow.shatter_deposited_area() > 0., fell);
+        assert!(fell);
+        assert!(g.snow.shatter_deposited_area() > 0.);
         assert!(!g.snow.has_active_shatter());
         assert_eq!((g.cat.state, g.cat.stage), (State::Sit, Stage::Hold));
         assert_eq!(g.cat.dusting.amount, 0);
@@ -1352,9 +1340,6 @@ fn constant_timestamp_does_not_shed() {
 
 #[test]
 fn a_snowball_coats_a_dry_cat_until_the_replying_shake() {
-    if !crate::cat::captures().join("ginger.mcat").exists() {
-        return;
-    }
     let mut g = Game::new(30, CatTiming::default());
     g.snow.set_power_scale(0.);
     g.step();

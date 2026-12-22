@@ -31,6 +31,15 @@ pub(super) fn resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
     );
 }
 
+pub(super) fn fixture_resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
+    let captures = effects_render::cat::testing::fixture_frames();
+    stage.scene.update_cat(
+        coat,
+        || Cat::new(17, &stage.snow, timing),
+        |cat| cat.set_frames(Some(captures)),
+    );
+}
+
 #[test]
 fn coats_share_the_live_snow_bed_hit_regions_and_window_mask() {
     if !source().is_dir() {
