@@ -50,8 +50,26 @@ impl fmt::Display for Driver {
 /// Which drivers `Gpu` creation is allowed to try.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DriverPreference {
+    HardwareOnly,
     HardwareThenWarp,
     WarpOnly,
+}
+
+/// Number of hardware-only recovery attempts before allowing WARP fallback (~13.5 s with the
+/// overlay back-off, ~15 s with the wallpaper-motion back-off).
+pub const HARDWARE_RECOVERY_ATTEMPTS: u32 = 4;
+
+/// Chooses which drivers device-loss recovery may try on 0-indexed `attempt`.
+///
+/// When hardware was in use before the loss, retry hardware alone while the driver finishes
+/// restarting so a transient TDR or update does not strand Mistle on WARP. Machines already
+/// running on WARP may fall back to WARP immediately.
+pub const fn recovery_driver_preference(attempt: u32, was_hardware: bool) -> DriverPreference {
+    if was_hardware && attempt < HARDWARE_RECOVERY_ATTEMPTS {
+        DriverPreference::HardwareOnly
+    } else {
+        DriverPreference::HardwareThenWarp
+    }
 }
 
 /// Feature levels Mistle accepts, in preference order.
@@ -210,6 +228,7 @@ pub fn create_with<T, E>(
     mut is_debug_missing: impl FnMut(&E) -> bool,
 ) -> Result<Created<T>, Vec<FailedAttempt<E>>> {
     let drivers: &[Driver] = match preference {
+        DriverPreference::HardwareOnly => &[Driver::Hardware],
         DriverPreference::HardwareThenWarp => &[Driver::Hardware, Driver::Warp],
         DriverPreference::WarpOnly => &[Driver::Warp],
     };
@@ -798,7 +817,15 @@ mod sys {
         /// In debug builds, requests `DXGI_CREATE_FACTORY_DEBUG` and `D3D11_CREATE_DEVICE_DEBUG`
         /// first and retries without them when the SDK debug layers are not installed.
         pub fn new() -> Result<Self, Error> {
-            Self::create(DriverPreference::HardwareThenWarp, cfg!(debug_assertions))
+            Self::new_with_preference(DriverPreference::HardwareThenWarp)
+        }
+
+        /// Creates a device using the requested driver preference.
+        ///
+        /// In debug builds, requests `DXGI_CREATE_FACTORY_DEBUG` and `D3D11_CREATE_DEVICE_DEBUG`
+        /// first and retries without them when the SDK debug layers are not installed.
+        pub fn new_with_preference(preference: DriverPreference) -> Result<Self, Error> {
+            Self::create(preference, cfg!(debug_assertions))
         }
 
         /// Creates a device forced onto the WARP software rasterizer, for tests.
@@ -1569,6 +1596,81 @@ mod tests {
             })
         );
         assert_eq!(seen, vec![(Driver::Warp, true), (Driver::Warp, false)]);
+    }
+
+    #[test]
+    fn hardware_only_never_falls_back_to_warp_and_still_drops_missing_debug_layer() {
+        let mut seen = Vec::new();
+        let ok = create_with(
+            DriverPreference::HardwareOnly,
+            true,
+            |driver, debug| {
+                seen.push((driver, debug));
+                if debug {
+                    Err(HRESULT_SDK_COMPONENT_MISSING)
+                } else {
+                    Ok("hw")
+                }
+            },
+            |&hr| is_debug_layer_missing(hr),
+        );
+        assert_eq!(
+            ok,
+            Ok(Created {
+                value: "hw",
+                driver: Driver::Hardware,
+                debug_layer: false,
+            })
+        );
+        assert_eq!(
+            seen,
+            vec![(Driver::Hardware, true), (Driver::Hardware, false)]
+        );
+
+        seen.clear();
+        let err: Result<Created<()>, _> = create_with(
+            DriverPreference::HardwareOnly,
+            false,
+            |driver, debug| {
+                seen.push((driver, debug));
+                Err(-1)
+            },
+            |_| false,
+        );
+        assert_eq!(
+            err,
+            Err(vec![FailedAttempt {
+                driver: Driver::Hardware,
+                debug_layer: false,
+                error: -1,
+            }])
+        );
+        assert_eq!(seen, vec![(Driver::Hardware, false)]);
+    }
+
+    #[test]
+    fn recovery_driver_preference_table() {
+        let cases = [
+            (0, true, DriverPreference::HardwareOnly),
+            (1, true, DriverPreference::HardwareOnly),
+            (2, true, DriverPreference::HardwareOnly),
+            (3, true, DriverPreference::HardwareOnly),
+            (4, true, DriverPreference::HardwareThenWarp),
+            (5, true, DriverPreference::HardwareThenWarp),
+            (u32::MAX, true, DriverPreference::HardwareThenWarp),
+            (0, false, DriverPreference::HardwareThenWarp),
+            (1, false, DriverPreference::HardwareThenWarp),
+            (3, false, DriverPreference::HardwareThenWarp),
+            (4, false, DriverPreference::HardwareThenWarp),
+            (u32::MAX, false, DriverPreference::HardwareThenWarp),
+        ];
+        for (attempt, was_hardware, expected) in cases {
+            assert_eq!(
+                recovery_driver_preference(attempt, was_hardware),
+                expected,
+                "attempt={attempt}, was_hardware={was_hardware}"
+            );
+        }
     }
 
     #[test]

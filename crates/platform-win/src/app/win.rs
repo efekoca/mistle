@@ -71,7 +71,7 @@ use super::{
 use crate::ambient;
 use crate::displays::ResolvedMonitors;
 use crate::geometry::{DisplayLayout, is_candidate_ignored};
-use crate::gpu::Gpu;
+use crate::gpu::{Driver, DriverPreference, Gpu, recovery_driver_preference};
 use crate::ipc::{self, IpcEvent, WinCommand};
 use crate::objects::{self, DesktopStore, HitWindow, SnowballScope};
 use crate::overlay::OverlayWindow;
@@ -267,6 +267,7 @@ struct App {
     /// Replaced UI windows kept alive until the render thread finishes dropping their `Surface`s.
     retiring_overlays: Vec<(usize, Vec<OverlayWindow>)>,
     generation: usize,
+    gpu_driver: Driver,
     recovering: bool,
     desktop: Arc<DesktopStore>,
     hit: Option<HitWindow>,
@@ -284,6 +285,7 @@ struct App {
     last_sent_active: Option<Vec<bool>>,
     tray_synced: Option<(Status, bool, Option<u64>)>,
     recovery_attempts: u32,
+    gpu_recovery_attempts: u32,
     foreground: ForegroundTracker,
     game_cache: GameCache,
     wallpaper: Option<WinManager>,
@@ -1005,9 +1007,24 @@ impl App {
         true
     }
 
-    fn schedule_recovery(&mut self, context: &str, advance_attempt: bool) {
+    fn recovery_preference(&self) -> DriverPreference {
+        recovery_driver_preference(
+            self.gpu_recovery_attempts,
+            self.gpu_driver == Driver::Hardware,
+        )
+    }
+
+    fn schedule_recovery(
+        &mut self,
+        context: &str,
+        advance_attempt: bool,
+        advance_gpu_attempt: bool,
+    ) {
         if advance_attempt {
             self.recovery_attempts = self.recovery_attempts.saturating_add(1);
+        }
+        if advance_gpu_attempt {
+            self.gpu_recovery_attempts = self.gpu_recovery_attempts.saturating_add(1);
         }
         let delay = recovery_delay_ms(self.recovery_attempts);
         eprintln!("{context}; retrying in {delay} ms.");
@@ -1020,6 +1037,8 @@ impl App {
         }
         stats::event("Direct3D 11 device lost".into());
         self.recovering = true;
+        self.recovery_attempts = 0;
+        self.gpu_recovery_attempts = 0;
         self.last_sent_active = None;
         self.silence_gates();
         self.active_gates.clear();
@@ -1035,7 +1054,7 @@ impl App {
         self.monitor_keys.clear();
         self.pause_events.reset(0, stats::since_start());
         self.sync_pause_and_tracking();
-        self.schedule_recovery("Direct3D 11 device lost", false);
+        self.schedule_recovery("Direct3D 11 device lost", false, false);
     }
 
     fn finish_device_recovery(
@@ -1050,8 +1069,10 @@ impl App {
         self.friendly_names = names;
         let (_, built) = self.build_for_layout(&next_layout);
         self.sync_top_insets();
+        self.gpu_driver = gpu.info().driver;
         stats::event(format!("Direct3D 11 recovered ({})", gpu.info()));
         self.recovery_attempts = 0;
+        self.gpu_recovery_attempts = 0;
         self.recovering = false;
         self.install_overlays(next_layout, built, Some(gpu));
         true
@@ -1910,31 +1931,34 @@ fn rebuild_screens() {
 }
 
 fn recover_device() {
-    match try_with_app(|app| {
+    let (recovering, preference) = match try_with_app(|app| {
         app.set_timer(TIMER_DEVICE_RECOVERY, None);
-        app.recovering
+        (app.recovering, app.recovery_preference())
     }) {
-        BorrowApp::Ran(true) => {}
-        BorrowApp::Ran(false) | BorrowApp::Absent => return,
+        BorrowApp::Ran(state) => state,
+        BorrowApp::Absent => return,
         BorrowApp::Busy => {
             defer(|d| d.recover_device = true);
             return;
         }
+    };
+    if !recovering {
+        return;
     }
-    let retry = |msg: &str| {
+    let retry = |msg: &str, advance_gpu: bool| {
         let _ = try_with_app(|app| {
             if app.recovering {
-                app.schedule_recovery(msg, true);
+                app.schedule_recovery(msg, true, advance_gpu);
             }
         });
     };
     let (next_layout, names) = displays::query_with_names();
     if next_layout.monitors.is_empty() {
-        return retry("Direct3D 11 rebuild is waiting for a display");
+        return retry("Direct3D 11 rebuild is waiting for a display", false);
     }
-    let gpu = match Gpu::new() {
+    let gpu = match Gpu::new_with_preference(preference) {
         Ok(gpu) => gpu,
-        Err(err) => return retry(&format!("Direct3D 11 rebuild failed ({err})")),
+        Err(err) => return retry(&format!("Direct3D 11 rebuild failed ({err})"), true),
     };
     match try_with_app(|app| app.finish_device_recovery(gpu, next_layout, names)) {
         BorrowApp::Ran(true) => sync_wallpaper(),
@@ -2219,6 +2243,7 @@ fn run_inner(options: Options) -> Result<(), String> {
         .inspect_err(|err| eprintln!("{err}"))
         .ok();
     let gpu = Gpu::new().map_err(|err| format!("Cannot start Mistle: {err}"))?;
+    let gpu_driver = gpu.info().driver;
     if TASKBAR_CREATED_MSG.load(Relaxed) == 0 {
         let msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         if msg != 0 {
@@ -2385,6 +2410,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             active_gates: built.active_gates,
             retiring_overlays: Vec::new(),
             generation: 0,
+            gpu_driver,
             recovering: false,
             desktop,
             hit,
@@ -2402,6 +2428,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             last_sent_active: None,
             tray_synced: None,
             recovery_attempts: 0,
+            gpu_recovery_attempts: 0,
             foreground,
             game_cache,
             wallpaper: None,

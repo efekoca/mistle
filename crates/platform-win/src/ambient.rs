@@ -31,6 +31,10 @@ pub const DISABLE_ENV_VAR: &str = "MISTLE_NO_DESKTOP_MOTION";
 /// Coarse daytime wakeup interval (30 s) when wallpaper motion is enabled and waiting for dusk/dawn.
 pub const DAYTIME_RECHECK_MS: u32 = 30_000;
 
+/// Initial and maximum GPU recovery back-off intervals (ns) for the wallpaper-motion device.
+pub(crate) const GPU_RETRY_INITIAL_NS: u64 = 1_000_000_000;
+pub(crate) const GPU_RETRY_MAX_NS: u64 = 30_000_000_000;
+
 /// Milliseconds until the next frame is due (`0` if due immediately, at least `1` when waiting).
 pub fn next_frame_wait_ms(last: Option<f64>, now: f64, power_saving: bool) -> u32 {
     if due(last, now, power_saving) {
@@ -1222,5 +1226,29 @@ mod tests {
             assert_eq!(planned.scene, expected_scene, "{scene_id}");
             assert_eq!(planned.strength, 1.0, "{scene_id}");
         }
+    }
+
+    #[test]
+    fn gpu_retry_backoff_holds_hardware_only_for_about_15_seconds_before_warp() {
+        use crate::gpu::{DriverPreference, recovery_driver_preference};
+        use crate::overlay::RetryBackoff;
+
+        let mut backoff = RetryBackoff::new(GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS);
+        // Simulate `handle_device_loss` recording the initial failure, then failed rebuild attempts.
+        let mut elapsed_ns = 0u64;
+        elapsed_ns += backoff.record_failure(elapsed_ns);
+        while recovery_driver_preference(backoff.failures(), true) == DriverPreference::HardwareOnly
+        {
+            elapsed_ns += backoff.record_failure(elapsed_ns);
+        }
+        assert_eq!(
+            recovery_driver_preference(backoff.failures(), true),
+            DriverPreference::HardwareThenWarp
+        );
+        assert_eq!(elapsed_ns, 15_000_000_000);
+        assert_eq!(
+            recovery_driver_preference(1, false),
+            DriverPreference::HardwareThenWarp
+        );
     }
 }

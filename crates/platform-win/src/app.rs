@@ -4180,6 +4180,19 @@ mod tests {
         assert_eq!(recovery_delay_ms(3), 5_000);
         assert_eq!(recovery_delay_ms(99), 5_000);
 
+        // Hardware-only attempts span ~10–15 s total before the first WARP-allowed attempt.
+        let mut elapsed_ms = 0u32;
+        let mut attempt = 0u32;
+        while crate::gpu::recovery_driver_preference(attempt, true)
+            == crate::gpu::DriverPreference::HardwareOnly
+        {
+            elapsed_ms += recovery_delay_ms(attempt);
+            attempt += 1;
+        }
+        elapsed_ms += recovery_delay_ms(attempt);
+        assert_eq!(elapsed_ms, 13_500);
+        assert!((10_000..=15_000).contains(&elapsed_ms));
+
         let counters = stats::Counters::new();
         sync_tracking_counters(
             (10, 20),

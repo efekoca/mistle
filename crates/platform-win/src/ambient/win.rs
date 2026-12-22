@@ -63,13 +63,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PCWSTR, w};
 
 use super::{
-    CappedSurface, ChildWindow, IdleWait, MotionClock, MotionState, PlannedMotion, ShellTopology,
-    ShellWindowSnapshot, TopLevelWindow, build_uniforms, classify_topology, disabled_by_env, due,
-    has_eligible_target, next_frame_wait_ms, plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms,
-    raised_progman_z_order_drifted, resolve_logical_rect, surface_for_client_size,
+    CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, IdleWait, MotionClock,
+    MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot, TopLevelWindow, build_uniforms,
+    classify_topology, disabled_by_env, due, has_eligible_target, next_frame_wait_ms,
+    plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms, raised_progman_z_order_drifted,
+    resolve_logical_rect, surface_for_client_size,
 };
 use crate::geometry::PixelRect;
-use crate::gpu::{DCompDevice, DeviceLoss, Gpu};
+use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu, recovery_driver_preference};
 use crate::overlay::shutdown::{Wake, wait_for_exit};
 use crate::overlay::{
     BeginAction, LatencyGate, PresentOutcome, RetryBackoff, classify_overlay_device_loss,
@@ -90,8 +91,6 @@ const MAX_FRAME_LATENCY: u32 = 1;
 
 const TOPOLOGY_RETRY_INITIAL_NS: u64 = 2_000_000_000;
 const TOPOLOGY_RETRY_MAX_NS: u64 = 30_000_000_000;
-const GPU_RETRY_INITIAL_NS: u64 = 1_000_000_000;
-const GPU_RETRY_MAX_NS: u64 = 30_000_000_000;
 /// Periodic fallback interval for validating desktop host topology and Win11 `Progman` Z-order
 /// when no geometry/state/explorer change occurred.
 const RECONCILE_INTERVAL_NS: u64 = 3_000_000_000;
@@ -916,6 +915,7 @@ struct HostState {
     topology: ShellTopology,
     topology_retry: RetryBackoff,
     gpu: Option<MotionGpu>,
+    gpu_was_hardware: bool,
     gpu_retry: RetryBackoff,
     monitors: Vec<AmbientMonitor>,
     frame_busy: bool,
@@ -935,6 +935,7 @@ impl HostState {
             topology: ShellTopology::Unsupported,
             topology_retry: RetryBackoff::new(TOPOLOGY_RETRY_INITIAL_NS, TOPOLOGY_RETRY_MAX_NS),
             gpu: None,
+            gpu_was_hardware: false,
             gpu_retry: RetryBackoff::new(GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS),
             monitors: Vec::new(),
             frame_busy: false,
@@ -1160,11 +1161,16 @@ impl HostState {
                 self.idle_wait = IdleWait::Retry(deadline);
                 return;
             }
-            match Gpu::new().map_err(|err| err.to_string()).and_then(|gpu| {
-                let renderer = MotionRenderer::new(gpu.device(), gpu.context())?;
-                Ok(MotionGpu { renderer, gpu })
-            }) {
+            let preference =
+                recovery_driver_preference(self.gpu_retry.failures(), self.gpu_was_hardware);
+            match Gpu::new_with_preference(preference)
+                .map_err(|err| err.to_string())
+                .and_then(|gpu| {
+                    let renderer = MotionRenderer::new(gpu.device(), gpu.context())?;
+                    Ok(MotionGpu { renderer, gpu })
+                }) {
                 Ok(mgpu) => {
+                    self.gpu_was_hardware = mgpu.gpu.info().driver == Driver::Hardware;
                     self.gpu = Some(mgpu);
                     self.gpu_retry.reset();
                     need_reconcile = true;
