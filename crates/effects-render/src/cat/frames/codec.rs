@@ -211,8 +211,8 @@ fn unpack(stream: &[u8], scratch: &mut Vec<u8>, pixels: &mut [u8], delta: bool) 
     (at == n).then_some(())
 }
 
-#[cfg(test)]
-pub(super) fn fixture_stream(reference: u8, raw: &[u8]) -> Vec<u8> {
+#[cfg(any(test, feature = "test-support"))]
+pub(in crate::cat) fn fixture_stream(reference: u8, raw: &[u8]) -> Vec<u8> {
     // Use just literals so decoder tests can also express invalid row tables.
     let mut lanes: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::new());
     let mut bits = [0; 4];

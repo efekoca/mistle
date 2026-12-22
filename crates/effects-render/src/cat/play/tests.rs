@@ -35,7 +35,7 @@ struct Game {
 impl Game {
     fn new(fps: usize, timing: CatTiming) -> Self {
         let mut game = Self::empty(fps, timing);
-        let bytes = captures().unwrap_or_else(frames::tests::fixture);
+        let bytes = captures().unwrap_or_else(testing::fixture);
         game.cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
         game
     }

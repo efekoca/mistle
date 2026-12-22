@@ -87,7 +87,7 @@ fn clipped_dock_must_fit_both_margins_and_cannot_drift_away() {
 fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     let snow = snow();
     let mut cat = Cat::new(1, &snow, CatTiming::default());
-    cat.set_frames(FrameSet::parse(frames::tests::fixture()));
+    cat.set_frames(Some(testing::fixture_frames()));
     let plow = Plow::default();
     cat.step(&snow, IDLE, &Visit::default(), &plow);
     let space = cat.space();
@@ -381,7 +381,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     let mut visit = Visit::default();
     let mut plow = Plow::default();
     let mut cat = Cat::new(13, &snow, CatTiming::default());
-    cat.set_frames(FrameSet::parse(frames::tests::fixture()));
+    cat.set_frames(Some(testing::fixture_frames()));
     let rows = |h| [[h * crate::FIXED as u32; COLS], [0; COLS]];
     cat.set_bed(&rows(0), snow.params().into());
 

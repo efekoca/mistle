@@ -12,6 +12,7 @@ workspace = true
 
 [features]
 bake = ["dep:png"]
+test-support = []
 
 [dependencies]
 effects-core = { path = "../effects-core" }

@@ -25,6 +25,8 @@ mod play;
 pub(crate) use bed::Bed;
 pub use bed::BedFrame;
 pub use play::Play;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 
 /// Caches the local hour on the render thread so advancing frames avoid per-frame clock queries.
 #[derive(Default)]

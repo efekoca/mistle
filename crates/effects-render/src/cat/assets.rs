@@ -7,7 +7,7 @@ use std::{
     sync::{Once, mpsc},
 };
 
-fn file(coat: CatCoat) -> &'static str {
+pub(super) fn file(coat: CatCoat) -> &'static str {
     match coat {
         CatCoat::Ginger => "ginger.mcat",
         CatCoat::Grey => "grey.mcat",
@@ -154,7 +154,7 @@ mod tests {
     use super::*;
     use crate::{
         Snow,
-        cat::frames::tests::{corrupt_rest, fixture},
+        cat::{frames::tests::corrupt_rest, testing::fixture_frames},
     };
     use effects_core::{DENSITIES, cat::CatTiming, plow::Plow, visit::Visit};
     use std::sync::{
@@ -186,7 +186,7 @@ mod tests {
         });
         let snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, CatTiming::default());
-        cat.set_frames(FrameSet::parse(fixture()));
+        cat.set_frames(Some(fixture_frames()));
         let mut loader = Loader {
             active: Some(CatCoat::Ginger),
             pending: None,
@@ -221,7 +221,7 @@ mod tests {
         });
         let snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, CatTiming::default());
-        cat.set_frames(FrameSet::parse(fixture()));
+        cat.set_frames(Some(fixture_frames()));
         cat.step(&snow, None, &Visit::default(), &Plow::default());
         assert!(cat.drawing.preview_frame().is_some());
         assert!(cat.drawing.parts.iter().any(Option::is_some));

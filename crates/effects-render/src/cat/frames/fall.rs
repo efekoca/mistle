@@ -2,7 +2,7 @@
 //! Phase zero of brace is the airborne twin of absorb's first frame.
 use super::*;
 
-pub(super) fn steps(id: &str) -> Option<usize> {
+pub(in crate::cat) fn steps(id: &str) -> Option<usize> {
     match id {
         "reachWalk" | "reachStep" => Some(9),
         "reachBody" | "reachTurn" | "reachPivot" => Some(12),
@@ -11,7 +11,7 @@ pub(super) fn steps(id: &str) -> Option<usize> {
     }
 }
 
-pub(super) fn airborne(id: &str) -> bool {
+pub(in crate::cat) fn airborne(id: &str) -> bool {
     id == "brace" || steps(id).is_some()
 }
 

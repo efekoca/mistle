@@ -11,8 +11,8 @@ use std::{
     sync::LazyLock,
 };
 
-mod codec;
-mod fall;
+pub(super) mod codec;
+pub(super) mod fall;
 #[cfg(test)]
 mod inspect;
 mod life;
@@ -20,12 +20,12 @@ mod life;
 mod soak;
 
 static TIMING: LazyLock<CatTiming> = LazyLock::new(CatTiming::desktop);
-const WIDTH: usize = 224;
-const HEIGHT: usize = 144;
-const BASE: f32 = 55.;
+pub(super) const WIDTH: usize = 224;
+pub(super) const HEIGHT: usize = 144;
+pub(super) const BASE: f32 = 55.;
 const BYTES: usize = WIDTH * HEIGHT * 8;
 const WITH_FOREGROUND: usize = WIDTH * HEIGHT * 12;
-const TRACKS: &[&str] = &[
+pub(super) const TRACKS: &[&str] = &[
     "rest",
     "front",
     "pet",
@@ -254,7 +254,7 @@ impl FrameSet {
         })
     }
 
-    fn decoded_size(track: &str) -> usize {
+    pub(super) fn decoded_size(track: &str) -> usize {
         if track == "cradle" {
             WITH_FOREGROUND
         } else {
@@ -2193,51 +2193,20 @@ pub(super) mod tests {
         }
     }
 
-    pub(in crate::cat) fn fixture() -> Vec<u8> {
-        let mut data = FrameSet::SIGNATURE.to_vec();
-        for &track in TRACKS {
-            let mut id = [0; 12];
-            id[..track.len()].copy_from_slice(track.as_bytes());
-            data.extend(id);
-            let count = if track == "rest" { 3u32 } else { 1 };
-            data.extend(count.to_le_bytes());
-            for i in 0..count {
-                let weight = if fall::airborne(track) { 0. } else { 0.5 };
-                for n in [
-                    11f32, -2., -4., -2., 13., -2., -5., -2., weight, 0., weight, 0., 10., -26.,
-                    5., -18., -7., -11., 0.75, 1., 1., 0., 0., 21., -8.,
-                ] {
-                    data.extend(n.to_le_bytes());
-                }
-                let mut raw = vec![0; FrameSet::decoded_size(track) / (WIDTH * 2)];
-                raw[1] = 1;
-                let reference = count / 2;
-                if i == reference {
-                    // One grey pixel plus a black contact shadow.
-                    raw[2 * (BASE as usize * 2) + 1] = 1;
-                    raw.extend([0, 0, 93, 0, 0, 0, 93, 80]);
-                } else {
-                    let delta = if i == 0 { 0 } else { 255 };
-                    raw.extend([0, delta, 0, delta]);
-                }
-                let image = codec::fixture_stream(reference as u8, &raw);
-                data.extend((image.len() as u32).to_le_bytes());
-                data.extend(image);
-            }
-        }
-        data
-    }
-
     pub(in crate::cat) fn corrupt_rest() -> FrameSet {
-        let mut data = fixture();
-        let key = FrameSet::parse(fixture()).unwrap().poses[1].stream.start;
+        let mut data = crate::cat::testing::fixture();
+        let key = FrameSet::parse(crate::cat::testing::fixture())
+            .unwrap()
+            .poses[1]
+            .stream
+            .start;
         data[key + 19] ^= 1;
         FrameSet::parse(data).unwrap()
     }
 
     #[test]
     fn random_seeks_use_one_clean_reference_for_both_shadow_keys() {
-        let mut set = FrameSet::parse(fixture()).unwrap();
+        let mut set = crate::cat::testing::fixture_frames();
         let shadow = 2 * BASE as usize * WIDTH * 4 + 3;
         for (t, raised, value) in [
             (1., false, 92),
@@ -2494,7 +2463,7 @@ pub(super) mod tests {
 
     #[test]
     fn invalid_captures_cannot_escape_a_frame_or_introduce_nan_contacts() {
-        let data = fixture();
+        let data = crate::cat::testing::fixture();
         assert!(FrameSet::parse(data.clone()).is_some());
         for n in [0, 8, 23, 24, 96, 108, 124, data.len() - 1] {
             assert!(FrameSet::parse(data[..n].to_vec()).is_none());
@@ -2723,7 +2692,7 @@ pub(super) mod tests {
             ..cat.step(&snow, None, &Visit::default(), &Plow::default())
         };
         let mut drawing = Drawing {
-            frames: FrameSet::parse(fixture()),
+            frames: Some(crate::cat::testing::fixture_frames()),
             ..Drawing::default()
         };
         for facing in [Facing::Right, Facing::Left] {
@@ -2801,7 +2770,7 @@ pub(super) mod tests {
 
     #[test]
     fn seated_life_clips_keep_fixed_sitting_support_over_a_snow_ridge() {
-        let mut set = FrameSet::parse(fixture()).unwrap();
+        let mut set = crate::cat::testing::fixture_frames();
         let rest = &set.poses[set.tracks["rest"].start];
         let expected = (rest.feet.map(|p| p[0] - rest.shift), rest.weights);
         // Simulate lifted forepaw (wash), lifted hind paw (scratch), and shifted
