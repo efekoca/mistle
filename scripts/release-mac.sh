@@ -327,6 +327,10 @@ cmd_package() {
     mkdir "$dmg_root"
     ditto "$staged_app" "$dmg_root/Mistle.app"
     ln -s /Applications "$dmg_root/Applications"
+    # The window's picture and icon positions, from scripts/art/dmg-window.sh.
+    mkdir "$dmg_root/.background"
+    cp "$repo_root/packaging/mac/window.tiff" "$dmg_root/.background/"
+    cp "$repo_root/packaging/mac/DS_Store" "$dmg_root/.DS_Store"
 
     hdiutil create \
         -volname "Mistle" \

@@ -179,6 +179,10 @@ case "$sub" in
             echo "mock hdiutil: missing /Applications symlink" >&2
             exit 1
         }
+        [[ -s "$srcfolder/.DS_Store" && -s "$srcfolder/.background/window.tiff" ]] || {
+            echo "mock hdiutil: missing the window's layout or picture" >&2
+            exit 1
+        }
         [[ ! -e "$out" ]] || { echo "mock hdiutil: refusing overwrite $out" >&2; exit 1; }
         {
             printf 'MOCK-UDZO-DMG\n'
