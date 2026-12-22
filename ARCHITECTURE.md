@@ -106,7 +106,7 @@ Those files are too large for Git. Tests that need them say `SKIP` when they're 
 
 If you have ten minutes, read these three tests:
 
-- [`crates/effects-render/src/gather.rs`](crates/effects-render/src/gather.rs), `jitter_short_strokes_pauses_and_mid_stroke_cap_never_create_or_lose_snow`: however you roll a snowball, the snow on the ground and in the ball adds up.
+- [`crates/effects-render/tests/random_desktop.rs`](crates/effects-render/tests/random_desktop.rs): windows, the Dock, snowballs and settings change at random for thousands of frames, and no snow may appear from nowhere or go missing.
 - [`crates/platform-mac/src/render/visitor_pass/submissions.rs`](crates/platform-mac/src/render/visitor_pass/submissions.rs): a paused display gives the GPU nothing to do, and a frame submits once however much is on the desktop.
 - [`crates/effects-render/src/lib.rs`](crates/effects-render/src/lib.rs), `layouts_match_the_shader`: the Rust structs and the WGSL ones have the same bytes in the same places.
 
