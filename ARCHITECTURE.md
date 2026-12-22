@@ -47,7 +47,7 @@ home-win          Home for Windows, uses effects-core only
 apps/home         Home for the Mac, in Swift
 ```
 
-Behaviour goes in the two shared crates. If a snowball needs to weigh something, it weighs the same on both systems because there's only one place to write it down. The shared crates also contain no unsafe code and depend on no system library, not even `libc`.
+Behavior goes in the two shared crates. If a snowball needs to weigh something, it weighs the same on both systems because there's only one place to write it down. The shared crates also contain no unsafe code and depend on no system library, not even `libc`.
 
 We don't rely on reviewers to notice when that slips. The compiler refuses unsafe code in `effects-core`, `effects-render` and `agent`, and [`architecture.rs`](crates/effects-core/tests/architecture.rs) reads the resolved dependency graph and fails when an arrow points the wrong way. A new crate is covered from its first build.
 

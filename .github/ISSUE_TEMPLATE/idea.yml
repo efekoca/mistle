@@ -1,5 +1,5 @@
 name: An idea
-description: A new behaviour, object or kind of weather.
+description: A new behavior, object or kind of weather.
 labels: [idea]
 body:
   - type: textarea

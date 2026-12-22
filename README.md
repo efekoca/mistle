@@ -36,7 +36,7 @@ Two processes and no game engine.
 | **The agent** | Written in Rust. It draws the overlay, tracks windows, runs the simulation and owns every setting. |
 | **Home** | The settings window, in SwiftUI. It's a remote control: it sends the agent one JSON object per line over a Unix socket and never touches a setting itself. |
 
-The snow is simulated and drawn on the GPU with Metal on the Mac and Direct3D 11 on Windows, from the same WGSL shaders. Behaviour lives in two shared crates that know nothing about either platform, so a snowball weighs the same on both. The compiler keeps unsafe code out of them and a test keeps them free of system libraries.
+The snow is simulated and drawn on the GPU with Metal on the Mac and Direct3D 11 on Windows, from the same WGSL shaders. Behavior lives in two shared crates that know nothing about either platform, so a snowball weighs the same on both. The compiler keeps unsafe code out of them and a test keeps them free of system libraries.
 
 ```
 crates/effects-core    snow, objects, the cat's mind, settings, the protocol
@@ -72,8 +72,8 @@ Mistle reads where your windows are, not what's in them. It doesn't collect anyt
 
 Found a security problem? Please [report it privately](SECURITY.md).
 
-## Licence
+## License
 
 The code is free software under the [GNU GPL v3](LICENSE). You can use it, change it and share it, and whatever you share stays open under the same terms.
 
-The name, the icon, Kiri, Hesper and the rest of the art aren't part of that. Build and run Mistle with them as much as you like, but an app of your own needs its own. The [art licence](assets/LICENSE.md) says what's fine and what to ask about.
+The name, the icon, Kiri, Hesper and the rest of the art aren't part of that. Build and run Mistle with them as much as you like, but an app of your own needs its own. The [art license](assets/LICENSE.md) says what's fine and what to ask about.

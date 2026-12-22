@@ -57,7 +57,7 @@ for name, file in [("The Rust standard library", "rust.txt"), ("Microsoft WebVie
 rule = "\n\n" + "=" * 80 + "\n\n"
 intro = """Mistle is built with the open source software below. Thank you to everyone who wrote it.
 
-The Mac app also contains Sparkle. Its licence is inside that app, in Sparkle-LICENSE.txt."""
+The Mac app also contains Sparkle. Its license is inside that app, in Sparkle-LICENSE.txt."""
 result = rule.join([intro] + ["\n".join(names) + "\n\n" + text for text, names in groups.items()]) + "\n"
 
 if "--check" not in sys.argv:

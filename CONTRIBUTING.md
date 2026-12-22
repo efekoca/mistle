@@ -56,7 +56,7 @@ cargo test -p effects-core -p effects-render
 
 A few rules keep the code easy to maintain:
 
-- Behaviour goes in `effects-core` or `effects-render`, so both platforms get it. System calls and `unsafe` stay in `platform-mac`, `platform-win` and `home-win`. [ARCHITECTURE.md](ARCHITECTURE.md) shows how the crates fit together.
+- Behavior goes in `effects-core` or `effects-render`, so both platforms get it. System calls and `unsafe` stay in `platform-mac`, `platform-win` and `home-win`. [ARCHITECTURE.md](ARCHITECTURE.md) shows how the crates fit together.
 - AppKit runs on the main thread, and the main thread never waits for the GPU.
 - The overlay never takes a click. Objects you can drag have a small panel of their own.
 - Mistle never asks for Screen Recording. Accessibility is optional and only for the Dock.
@@ -66,9 +66,9 @@ A few rules keep the code easy to maintain:
 
 Commit messages are one plain English sentence about what changed for the person using it, such as "Keep Kiri's eyes shut through the turn while preening".
 
-## Licence
+## License
 
-Code you send is published under the [GNU GPL v3](LICENSE), like the rest of Mistle, and you agree that it ships together with Mistle's art. You keep the copyright to what you wrote. Art follows the [art licence](assets/LICENSE.md), so talk to us before you draw something.
+Code you send is published under the [GNU GPL v3](LICENSE), like the rest of Mistle, and you agree that it ships together with Mistle's art. You keep the copyright to what you wrote. Art follows the [art license](assets/LICENSE.md), so talk to us before you draw something.
 
 If you add or update a dependency, run `scripts/notices.py`. It writes down whose work we ship.
 
