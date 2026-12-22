@@ -571,6 +571,9 @@ try {
 
         # Stage binaries, Home UI, Home art assets, optional 3D cat assets, and wallpapers AFTER makepri new.
         Copy-Item -LiteralPath $agentExePath -Destination (Join-Path $layout "Mistle.exe")
+        Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE") -Destination $layout
+        Copy-Item -LiteralPath (Join-Path $RepoRoot "THIRD-PARTY-NOTICES.txt") -Destination $layout
+        Copy-Item -LiteralPath (Join-Path $RepoRoot "assets/LICENSE.md") -Destination (Join-Path $layout "Art-LICENSE.md")
 
         $layoutHelpers = Join-Path $layout "Helpers"
         $layoutHome = Join-Path $layoutHelpers "Home"

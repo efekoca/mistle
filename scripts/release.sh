@@ -26,6 +26,7 @@ git fetch --quiet origin main --tags
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || fail "Push main first."
 ! git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null || fail "$tag already exists."
 grep -qx "version = \"$version\"" Cargo.toml || fail "Set the version in Cargo.toml to $version."
+scripts/notices.py --check
 for coat in ginger grey black white; do
     [[ -f "assets/art/cat-3d/$coat.mcat" ]] || fail "Render the cat first: $coat.mcat is missing."
 done

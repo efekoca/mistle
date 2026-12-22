@@ -53,6 +53,8 @@ framework="$app/Contents/Frameworks/Sparkle.framework"
 mkdir "$app/Contents/Frameworks"
 mv "$work/sparkle/Sparkle.framework" "$framework"
 cp "$work/sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
+cp LICENSE THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
+cp assets/LICENSE.md "$app/Contents/Resources/Art-LICENSE.md"
 # Non-sandboxed apps run the downloader and installer launcher in-process.
 rm -rf "$framework"/{,Versions/B/}{Headers,PrivateHeaders,Modules,XPCServices}
 
