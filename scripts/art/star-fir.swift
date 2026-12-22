@@ -4,7 +4,7 @@ import ImageIO
 
 let args = CommandLine.arguments
 guard (2...3).contains(args.count) else {
-    fputs("Usage: swift scripts/star-fir.swift StarFir.bgra [preview.png]\n", stderr)
+    fputs("Usage: swift scripts/art/star-fir.swift StarFir.bgra [preview.png]\n", stderr)
     exit(1)
 }
 

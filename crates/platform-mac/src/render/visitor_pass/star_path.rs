@@ -3,10 +3,11 @@ use effects_core::plow::Plow;
 use std::fs::File;
 
 #[test]
-#[ignore = "streams raw Metal frames to scripts/star-path-video.sh"]
+#[ignore = "streams raw Metal frames to scripts/art/star-path-video.sh"]
 fn record() {
     const FPS: usize = 60;
-    let count = std::env::var_os("MISTLE_STAR_PATH_COUNT").expect("run scripts/star-path-video.sh");
+    let count =
+        std::env::var_os("MISTLE_STAR_PATH_COUNT").expect("run scripts/art/star-path-video.sh");
     let mut output = File::options().write(true).open("/dev/fd/3").unwrap();
     let mut frames = 0;
     let mut capture = |stage: &Stage, copies: usize| {

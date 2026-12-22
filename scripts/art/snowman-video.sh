@@ -7,9 +7,9 @@ case "$#:${1-}" in
     1:--press) test=press::snow_compresses_at_both_joins; name=snow-press ;;
     1:--sweep) test=sweep::make_and_roll; name=sweep ;;
     1:--abort) test=sweep::pause_and_return; name=abort ;;
-    *) echo "Usage: scripts/snowman-video.sh [--soft|--press|--sweep|--abort]" >&2; exit 1 ;;
+    *) echo "Usage: scripts/art/snowman-video.sh [--soft|--press|--sweep|--abort]" >&2; exit 1 ;;
 esac
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p target/review
 out=$(mktemp -d "$PWD/target/review/snowman-video.XXXXXX")
 bg="$out/pine.png"

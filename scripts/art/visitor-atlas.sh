@@ -1,11 +1,11 @@
 #!/bin/bash
 # Offline only. The build reads the checked-in sheet, never a browser profile.
 set -euo pipefail
-cd "$(dirname "$0")/../assets/art"
+cd "$(dirname "$0")/../../assets/art"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
-pixels=../../scripts/visitor-pixels.swift
+pixels=../../scripts/art/visitor-pixels.swift
 cloth=$(plutil -extract themes.winter.sapphire.hex raw -o - tokens.json)
 trim=$(plutil -extract themes.winter.mint.hex raw -o - tokens.json)
 {

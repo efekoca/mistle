@@ -2,13 +2,13 @@
 # Capture the real Metal pass offscreen, with an optional window above the Dock.
 set -euo pipefail
 if [[ $# -gt 1 || ($# -eq 1 && "$1" != --dock && "$1" != --window) ]]; then
-    echo "Usage: scripts/plow-video.sh [--dock | --window]" >&2
+    echo "Usage: scripts/art/plow-video.sh [--dock | --window]" >&2
     exit 1
 fi
 for tool in cargo ffmpeg ffprobe; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p target/review
 out=$(mktemp -d "$PWD/target/review/plow-video.XXXXXX")
 verify() {
@@ -26,7 +26,7 @@ if [[ $# -eq 1 ]]; then
     if [[ $1 == --window ]]; then
         export MISTLE_DOCK_WINDOW=1
     fi
-    swift scripts/visitor-dock.swift assets/art/wallpapers/winter/pine-valley/16x10.heic "$bg"
+    swift scripts/art/visitor-dock.swift assets/art/wallpapers/winter/pine-valley/16x10.heic "$bg"
     encode=(-an -c:v libx264 -crf 13 -preset fast -pix_fmt yuv420p -movflags +faststart
         -color_primaries smpte432 -color_trc iec61966-2-1 -colorspace bt709)
     convert='out_color_matrix=bt709:out_range=tv,format=yuv420p'

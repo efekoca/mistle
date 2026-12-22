@@ -1,11 +1,11 @@
 #!/bin/bash
 # Offline only. The build converts the checked-in 6× sRGB sheet to Display P3.
 set -euo pipefail
-cd "$(dirname "$0")/../assets/art"
+cd "$(dirname "$0")/../../assets/art"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
-pixels=../../scripts/snowman-pixels.swift
+pixels=../../scripts/art/snowman-pixels.swift
 
 paint() {
     local token

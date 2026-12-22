@@ -23,7 +23,7 @@ pub(super) fn run() {
     for name in ["Gifts", "Tree", "Plow", "Visitor", "Snowman"] {
         let stem = name.to_ascii_lowercase();
         let converter = if name == "Gifts" { "tree" } else { &stem };
-        let converter = format!("../../scripts/{converter}-pixels.swift");
+        let converter = format!("../../scripts/art/{converter}-pixels.swift");
         let atlas = format!("../../assets/art/{name}.png");
         println!("cargo::rerun-if-changed={converter}");
         println!("cargo::rerun-if-changed={atlas}");
@@ -37,7 +37,7 @@ pub(super) fn run() {
         write_atlas(&stem, &fs::read(pixels).expect("read atlas pixels"));
     }
 
-    let fir = "../../scripts/star-fir.swift";
+    let fir = "../../scripts/art/star-fir.swift";
     println!("cargo::rerun-if-changed={fir}");
     let pixels = out.join("star-fir.bgra");
     let status = Command::new("swift")

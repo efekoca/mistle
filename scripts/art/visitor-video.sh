@@ -2,13 +2,13 @@
 # Record the Metal visit offscreen. Use --window to cover the Dock approach with a browser.
 set -euo pipefail
 if [[ $# -gt 1 || ($# -eq 1 && "$1" != --dock && "$1" != --window) ]]; then
-    echo "Usage: scripts/visitor-video.sh [--dock | --window]" >&2
+    echo "Usage: scripts/art/visitor-video.sh [--dock | --window]" >&2
     exit 1
 fi
 for tool in cargo ffmpeg ffprobe sips; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p target/review
 out=$(mktemp -d "$PWD/target/review/hesper-video.XXXXXX")
 bg="$out/pine.png"
@@ -27,7 +27,7 @@ if [[ $# -eq 1 ]]; then
     if [[ $1 == --window ]]; then
         export MISTLE_DOCK_WINDOW=1
     fi
-    swift scripts/visitor-dock.swift assets/art/wallpapers/winter/pine-valley/16x10.heic "$bg"
+    swift scripts/art/visitor-dock.swift assets/art/wallpapers/winter/pine-valley/16x10.heic "$bg"
     MISTLE_DOCK_FRAMES=/dev/fd/3 cargo test --locked -p platform-mac --lib \
         render::visitor_pass::physics::dock_footprints_and_the_visit_survive_a_window_over_the_lane \
         -- --exact 3>&1 1>&2 |

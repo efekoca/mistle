@@ -1,7 +1,7 @@
 #!/bin/bash
 # Capture the same seeded snowfall at each setting directly from Metal.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p target/review
 out=$(mktemp -d "$PWD/target/review/flake-video.XXXXXX")
 bg="$out/pine.png"

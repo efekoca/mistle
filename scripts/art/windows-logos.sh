@@ -3,7 +3,7 @@
 # ICON_SEASON selects the icon set (default: winter), matching scripts/bundle.sh.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 season=${ICON_SEASON-winter}
 case "$season" in

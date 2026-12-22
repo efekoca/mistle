@@ -1,7 +1,7 @@
 #!/bin/bash
 # Offline only. The app builds consume the checked-in PNGs.
 set -euo pipefail
-cd "$(dirname "$0")/../assets/art"
+cd "$(dirname "$0")/../../assets/art"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}

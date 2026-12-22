@@ -2,7 +2,7 @@
 # Rebuild the shared 3x sprite sheet only when the original vector art changes.
 # Chrome is an offline SVG rasterizer here, not a dependency of the app or its build.
 set -euo pipefail
-cd "$(dirname "$0")/../assets/art"
+cd "$(dirname "$0")/../../assets/art"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
@@ -52,5 +52,5 @@ chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
 "$chrome" --headless=new --disable-gpu --hide-scrollbars --user-data-dir="$tmp/profile" \
     --disable-background-networking --force-color-profile=srgb --default-background-color=00000000 \
     --window-size=400,244 --force-device-scale-factor=3 --screenshot="$tmp/Tree.png" "file://$tmp/tree.svg"
-swift ../../scripts/tree-pixels.swift "$tmp/Tree.png" "$tmp/tree.bgra"
+swift ../../scripts/art/tree-pixels.swift "$tmp/Tree.png" "$tmp/tree.bgra"
 cp "$tmp/Tree.png" Tree.png

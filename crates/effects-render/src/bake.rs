@@ -955,7 +955,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn run_swift(root: &Path, script: &str, args: &[&Path]) {
         let status = std::process::Command::new("swift")
-            .arg(root.join("scripts").join(script))
+            .arg(root.join("scripts/art").join(script))
             .args(args)
             .status()
             .unwrap_or_else(|e| panic!("launch {script}: {e}"));
@@ -1045,7 +1045,7 @@ mod tests {
         assert_eq!(
             swift_bgra.len(),
             expected,
-            "scripts/star-fir.swift output length changed; update STAR_FIR_SIZE and regenerate with `{STAR_FIR_REGENERATE_CMD}`"
+            "scripts/art/star-fir.swift output length changed; update STAR_FIR_SIZE and regenerate with `{STAR_FIR_REGENERATE_CMD}`"
         );
         let fresh_deflated = atlas::compress(&swift_bgra);
         let fresh_pixels = atlas::decompress(&fresh_deflated, expected);
@@ -1062,7 +1062,7 @@ mod tests {
             });
         assert!(
             fresh_pixels == committed_pixels,
-            "{STAR_FIR_ASSET} drifted from scripts/star-fir.swift (fresh {} bytes, committed {} bytes); regenerate with `{STAR_FIR_REGENERATE_CMD}`",
+            "{STAR_FIR_ASSET} drifted from scripts/art/star-fir.swift (fresh {} bytes, committed {} bytes); regenerate with `{STAR_FIR_REGENERATE_CMD}`",
             fresh_pixels.len(),
             committed_pixels.len()
         );
@@ -1070,7 +1070,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "regenerates assets/art/baked/star-fir.deflate from scripts/star-fir.swift"]
+    #[ignore = "regenerates assets/art/baked/star-fir.deflate from scripts/art/star-fir.swift"]
     fn regenerate_star_fir_atlas() {
         use std::fs;
 
