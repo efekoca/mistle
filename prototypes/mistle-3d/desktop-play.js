@@ -72,7 +72,7 @@ export function desktopPlay(cat, id, u) {
     pose(cat, 0);
     bridge(cat, from, curve(0, 1, u));
     travel = 1;
-    white = curve(0.4, 0, u);
+    white = curve(0.75, 0.35, u);
   } else {
     let from;
     if (id === 'standStalk') {

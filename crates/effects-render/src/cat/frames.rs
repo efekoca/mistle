@@ -728,7 +728,7 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
         "swat" => (nearest, 0.77, None, 0.),
         "lowSwat" if at < 0.25 => (0., 0.8, Some(("stalk", 1.)), 0.53),
         "lowSwat" => (1., 0.8, None, 0.),
-        "cradle" if at < 60. / 252. => (0., 1.45, Some(("miss", 0.)), 0.19),
+        "cradle" if at < 40. / 252. => (0., 1.45, Some(("miss", 0.)), 0.19),
         "cradle" if at < 218. / 252. => {
             // A cat with nowhere to go takes its time to sit up.
             let span = if next == "rest" { 0.5 } else { 0.42 };
