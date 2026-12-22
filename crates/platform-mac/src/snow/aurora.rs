@@ -75,6 +75,8 @@ impl Scene {
             return false;
         }
         commands.commit();
+        #[cfg(test)]
+        self.submissions.set(self.submissions.get() + 1);
         commands.waitUntilScheduled();
         true
     }

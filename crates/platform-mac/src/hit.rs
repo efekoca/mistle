@@ -530,11 +530,13 @@ fn pointer(phase: Phase) {
     });
 }
 
+// Serialise tests that mutate the process-global DESKTOP state.
+#[cfg(test)]
+pub(crate) static PROFILE: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    static PROFILE: Mutex<()> = Mutex::new(());
 
     fn saved() {
         save();

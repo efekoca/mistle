@@ -11,6 +11,7 @@ use std::ptr::NonNull;
 mod cat;
 mod physics;
 mod star_path;
+mod submissions;
 mod window;
 
 struct Stage {
