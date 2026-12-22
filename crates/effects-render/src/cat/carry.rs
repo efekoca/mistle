@@ -321,7 +321,7 @@ mod tests {
             cat.set_frames(frames);
             let value = snow_pt * crate::FIXED as u32;
             let rows = [[value; COLS], [value; COLS]];
-            cat.set_bed(&rows, snow.params().into());
+            cat.set_bed(&rows, (&snow).into());
             let mut rig = Self {
                 cat,
                 desk: Desk::new(576., 324., &[]),
@@ -333,7 +333,7 @@ mod tests {
         }
 
         fn step(&mut self) -> State {
-            self.cat.set_bed(&self.rows, self.snow.params().into());
+            self.cat.set_bed(&self.rows, (&self.snow).into());
             self.snow.step_objects_with_cat(
                 &mut self.desk,
                 ObjectLayer::Moving,
@@ -351,7 +351,7 @@ mod tests {
         }
 
         fn press(&mut self) -> ([f64; 2], [f64; 2]) {
-            self.cat.set_bed(&self.rows, self.snow.params().into());
+            self.cat.set_bed(&self.rows, (&self.snow).into());
             let target = self
                 .cat
                 .hit_target(&self.snow, &[], &Visit::default(), &Plow::default(), None)

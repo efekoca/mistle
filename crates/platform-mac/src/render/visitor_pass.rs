@@ -97,6 +97,7 @@ impl Stage {
     ) {
         self.snow.step(windows, &[]);
         self.scene.set_shatter(self.snow.shatter_frame());
+        self.scene.sync_cat_window(&self.snow);
         let params = self.snow.params();
         assert!(self.target.present(|texture| self.scene.render(
             &self.queue,

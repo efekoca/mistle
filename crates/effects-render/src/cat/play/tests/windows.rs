@@ -184,7 +184,7 @@ fn readback_requires_the_same_live_owner_even_at_identical_geometry() {
     let mut g = game(Some(DOCK_RECT));
     release(&mut g, [224., 152.], &[EDGE]);
     seated(&mut g, &[EDGE]);
-    let frame = g.cat.bed_frame(g.snow.params());
+    let frame = g.cat.bed_frame(g.snow.params(), g.snow.frame());
     assert_eq!(frame.upper_slot(), 1);
     let rows = [[0; COLS], [2560; COLS]];
     g.cat.set_bed(&rows, frame);

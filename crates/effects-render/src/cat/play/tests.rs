@@ -878,7 +878,7 @@ fn snow_lift_is_shared_by_hits_contacts_and_the_blend_from_air() {
     g.face(Facing::Left);
     g.step();
     let rows = [[18 * crate::FIXED as u32; COLS], [0; COLS]];
-    g.cat.set_bed(&rows, g.snow.params().into());
+    g.cat.set_bed(&rows, (&g.snow).into());
     g.cat.drawing.ground(&g.cat.bed, &g.snow);
     let target = g
         .cat
@@ -942,7 +942,7 @@ fn fresh_snow_stops_a_low_drag_above_the_bare_floor() {
     assert_eq!(g.step(), State::Carried);
     g.cat.set_bed(
         &[[12 * crate::FIXED as u32; COLS], [0; COLS]],
-        g.snow.params().into(),
+        (&g.snow).into(),
     );
     g.drag(offset, 192., 313.);
     assert_eq!(g.step(), State::Land);
@@ -969,7 +969,7 @@ fn a_paw_can_touch_a_drift_before_the_center_reaches_it() {
     let mut rows = [[0; COLS]; 2];
     let col = ((x as f32 + dx) / COL_W) as usize;
     rows[0][col - 2..=col + 2].fill(12 * crate::FIXED as u32);
-    g.cat.set_bed(&rows, g.snow.params().into());
+    g.cat.set_bed(&rows, (&g.snow).into());
     g.drag(offset, x, 313. - f64::from(dy));
     assert_eq!(g.step(), State::Land);
     assert!(!g.desk.holding());

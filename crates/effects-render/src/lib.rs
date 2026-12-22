@@ -624,6 +624,10 @@ impl Snow {
         &self.params
     }
 
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
     /// Generation of the most recent CPU mutation to `params.heap` (deposit, adopt or clear).
     pub fn heap_generation(&self) -> u64 {
         self.heap_gen
@@ -1086,6 +1090,7 @@ impl Snow {
             let p = &mut self.params;
             self.shatter.step(
                 p,
+                self.frame,
                 &self.owners,
                 self.clean,
                 pointer_sweep,

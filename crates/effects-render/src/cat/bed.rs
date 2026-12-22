@@ -5,23 +5,23 @@ use effects_core::objects::SNOW_BINS;
 
 #[derive(Clone, Copy)]
 pub struct BedFrame {
-    time: f32,
+    frame: u64,
     screen: [f32; 2],
     upper: [f32; 3],
     window: Option<(u32, usize)>,
 }
 
-impl From<&Params> for BedFrame {
-    fn from(p: &Params) -> Self {
-        Self::new(p, None)
+impl From<&Snow> for BedFrame {
+    fn from(snow: &Snow) -> Self {
+        Self::new(snow.params(), snow.frame(), None)
     }
 }
 
 impl BedFrame {
-    fn new(p: &Params, window: Option<(u32, usize)>) -> Self {
+    fn new(p: &Params, frame: u64, window: Option<(u32, usize)>) -> Self {
         let d = p.surface[window.map_or(DOCK, |(_, slot)| slot)];
         Self {
-            time: p.time,
+            frame,
             screen: p.screen,
             upper: [d.x0, d.y, d.width],
             window,
@@ -50,13 +50,13 @@ impl Default for Bed {
 
 impl Cat {
     /// The second row follows the supporting window instead of the Dock.
-    pub fn bed_frame(&self, p: &Params) -> BedFrame {
+    pub fn bed_frame(&self, p: &Params, frame: u64) -> BedFrame {
         let slot = self.drawing.uniforms.slot as usize;
         let window = self
             .perch
             .filter(|_| (1..DOCK).contains(&slot))
             .map(|w| (w.id, slot));
-        BedFrame::new(p, window)
+        BedFrame::new(p, frame, window)
     }
 
     pub fn set_bed(&mut self, rows: &[[u32; COLS]; 2], frame: BedFrame) {
@@ -74,12 +74,21 @@ impl Bed {
         [0, self.frame.map_or(DOCK, BedFrame::upper_slot)]
     }
 
-    fn matches(&self, p: &Params, slot: usize, age: f32, owns: impl FnOnce(u32) -> bool) -> bool {
+    fn matches(
+        &self,
+        p: &Params,
+        current: u64,
+        slot: usize,
+        max_age: u64,
+        owns: impl FnOnce(u32) -> bool,
+    ) -> bool {
         let Some(frame) = self.frame else {
             return false;
         };
         if slot >= SLOTS
-            || !(0. ..=age * p.dt).contains(&(p.time - frame.time))
+            || current
+                .checked_sub(frame.frame)
+                .is_none_or(|age| age > max_age)
             || frame.screen != p.screen
             || p.clear_mask & (1 << slot) != 0
         {
@@ -97,15 +106,22 @@ impl Bed {
     }
 
     pub(super) fn fresh(&self, snow: &Snow, slot: usize) -> bool {
-        self.matches(snow.params(), slot, 2.5, |id| {
+        self.matches(snow.params(), snow.frame(), slot, 2, |id| {
             snow.piles().any(|owner| owner == (id, slot, true))
         })
     }
 
-    pub(crate) fn catch_height(&self, p: &Params, slot: usize, x: f32, owner: Option<u32>) -> f32 {
+    pub(crate) fn catch_height(
+        &self,
+        p: &Params,
+        frame: u64,
+        slot: usize,
+        x: f32,
+        owner: Option<u32>,
+    ) -> f32 {
         // The shatter pass runs one snow tick after the cat sampled its paws.
         let y = p.surface[slot].y;
-        if self.matches(p, slot, 3.5, |id| Some(id) == owner) {
+        if self.matches(p, frame, slot, 3, |id| Some(id) == owner) {
             self.snow_top(p, slot, x).min(y)
         } else {
             y
@@ -253,5 +269,54 @@ impl Row<'_> {
         } else {
             f32::INFINITY
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use effects_core::DENSITIES;
+
+    #[test]
+    fn bed_freshness_keeps_exact_frame_windows_after_days_of_uptime() {
+        let mut snow = Snow::new(256., 144., DENSITIES[0].1, 60.);
+        // Ten days at 60 fps: f32 time has 0.0625 s ULP (> 3 frames), losing per-frame resolution.
+        snow.frame = 10 * 86_400 * 60;
+        snow.elapsed = 10. * 86_400.;
+        snow.step(&[], &[]);
+
+        let mut bed = Bed {
+            rows: [[10 * FIXED as u32; COLS], [0; COLS]],
+            frame: Some(BedFrame::from(&snow)),
+        };
+        let floor = snow.params().surface[0].y;
+
+        for age in 0..=4 {
+            assert_eq!(bed.fresh(&snow, 0), age <= 2, "fresh at age={age}");
+            let caught = bed.catch_height(snow.params(), snow.frame(), 0, 128., None);
+            assert_eq!(caught < floor, age <= 3, "catch_height at age={age}");
+            snow.step(&[], &[]);
+        }
+
+        // Changing FPS after a pause must keep the same frame window.
+        bed.frame = Some(BedFrame::from(&snow));
+        snow.set_fps(120.);
+        for age in 0..=3 {
+            assert_eq!(
+                bed.fresh(&snow, 0),
+                age <= 2,
+                "post-pause fresh at age={age}"
+            );
+            snow.step(&[], &[]);
+        }
+
+        // A readback from a future frame count is never considered fresh.
+        let future = BedFrame::new(snow.params(), snow.frame() + 1, None);
+        bed.frame = Some(future);
+        assert!(!bed.fresh(&snow, 0));
+        assert_eq!(
+            bed.catch_height(snow.params(), snow.frame(), 0, 128., None),
+            floor
+        );
     }
 }

@@ -383,7 +383,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     let mut cat = Cat::new(13, &snow, CatTiming::default());
     cat.set_frames(Some(testing::fixture_frames()));
     let rows = |h| [[h * crate::FIXED as u32; COLS], [0; COLS]];
-    cat.set_bed(&rows(0), snow.params().into());
+    cat.set_bed(&rows(0), (&snow).into());
 
     cat.step(&snow, IDLE, &visit, &plow);
     let clear = cat
@@ -409,7 +409,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     // Dock covering the cat blocks clicks.
     let mut with_dock = snow_on(Some(cover));
     with_dock.set_desktop(&mut desk, effects_core::ObjectLayer::Behind);
-    cat.set_bed(&rows(0), with_dock.params().into());
+    cat.set_bed(&rows(0), (&with_dock).into());
     assert!(
         cat.hit_target(&with_dock, &[], &visit, &plow, None)
             .unwrap()
@@ -418,14 +418,14 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     );
 
     // Deep snow covers the cat and masks clicks; moderate snow lifts the hit box up.
-    cat.set_bed(&rows(80), snow.params().into());
+    cat.set_bed(&rows(80), (&snow).into());
     assert!(
         cat.hit_target(&snow, &[], &visit, &plow, None)
             .unwrap()
             .hit_rect(head)
             .is_none()
     );
-    cat.set_bed(&rows(12), snow.params().into());
+    cat.set_bed(&rows(12), (&snow).into());
     let lifted = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
     assert!(lifted.parts()[0].center[1] < clear.parts()[0].center[1] - 5.0);
 
@@ -442,7 +442,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     );
 
     // Window-drag fade >= 1.0 over the cat blocks clicks.
-    cat.set_bed(&rows(0), snow.params().into());
+    cat.set_bed(&rows(0), (&snow).into());
     snow.params.fade = 1.0;
     snow.params.fade_rect = [
         cover.x as f32,

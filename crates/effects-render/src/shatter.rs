@@ -154,6 +154,7 @@ fn smooth(t: f64) -> f64 {
 struct Bed<'a> {
     coat_bed: Option<&'a crate::cat::Bed>,
     params: &'a Params,
+    frame: u64,
     owners: &'a [Option<Owner>; SLOTS],
     clean: bool,
 }
@@ -299,6 +300,7 @@ impl ShatterState {
     pub fn step(
         &mut self,
         params: &Params,
+        frame: u64,
         owners: &[Option<Owner>; SLOTS],
         clean: bool,
         mut pointer_sweep: Option<([f64; 2], [f64; 2])>,
@@ -344,6 +346,7 @@ impl ShatterState {
         let bed = Bed {
             coat_bed: self.coat_bed.as_deref(),
             params,
+            frame,
             owners,
             clean,
         };

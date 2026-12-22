@@ -801,6 +801,7 @@ impl Scene {
     pub fn sync_cat_window(&mut self, snow: &effects_render::Snow) {
         if let Some(resident) = &mut self.cat {
             resident.cat.sync_window_surface(snow);
+            resident.snow_frame = snow.frame();
         }
     }
 
@@ -1287,7 +1288,7 @@ impl Scene {
         pass.copy_bed(
             &self.shared.context,
             &self.shared.heights[1 - next].buffer,
-            resident.cat.bed_frame(params),
+            resident.cat.bed_frame(params, resident.snow_frame),
         );
     }
 

@@ -175,7 +175,7 @@ impl Bed<'_> {
         }
         let top = self.coat_bed.map_or(y, |s| {
             let owner = self.owners[slot].map(|o| o.id);
-            f64::from(s.catch_height(self.params, slot, x as f32, owner))
+            f64::from(s.catch_height(self.params, self.frame, slot, x as f32, owner))
         });
         (bottom >= top).then_some((slot, top))
     }

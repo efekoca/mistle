@@ -115,6 +115,8 @@ pub struct Resident {
     pub coat: CatCoat,
     #[cfg(windows)]
     pub(super) loader: effects_render::cat::Loader,
+    #[cfg(windows)]
+    pub(super) snow_frame: u64,
 }
 
 #[cfg(any(windows, test))]
@@ -141,6 +143,8 @@ impl Resident {
             coat,
             #[cfg(windows)]
             loader: effects_render::cat::Loader::default(),
+            #[cfg(windows)]
+            snow_frame: 0,
         }
     }
 
@@ -896,6 +900,7 @@ mod sys {
                 );
             });
             let snowy_params = *snow.step(&[], &[]);
+            scene.sync_cat_window(&snow);
             let seed_buf = create_seed_pile_buffer(&device, 12 * 256);
             let seed_copy = [PileCopy {
                 source: &seed_buf,
@@ -989,7 +994,7 @@ mod tests {
         assert_eq!(BED_ROW_BYTES, 4096);
         assert_eq!(BED_BUFFER_BYTES, 8192);
         assert_eq!(
-            bed_copy_boxes(base_snow(None).params().into()),
+            bed_copy_boxes((&base_snow(None)).into()),
             [
                 (0, 4096, 0),
                 ((DOCK * 4096) as u32, ((DOCK + 1) * 4096) as u32, 4096),
@@ -1185,7 +1190,7 @@ mod tests {
     #[test]
     fn cat_bed_ring_handles_in_flight_polls_discard_saturation_and_errors() {
         let snow = base_snow(None);
-        let frame = BedFrame::from(snow.params());
+        let frame = BedFrame::from(&snow);
         let mut ring = BedRing::new();
         assert!(!ring.has_pending());
         assert_eq!(ring.in_flight(), 0);

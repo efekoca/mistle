@@ -732,7 +732,7 @@ mod tests {
         cat.step(&snow, WORK, &Visit::default(), &Plow::default());
         let bare = cat.drawing.head_center(&cat.bed, &snow).unwrap();
         let rows = [[20 * crate::FIXED as u32; COLS], [0; COLS]];
-        cat.set_bed(&rows, snow.params().into());
+        cat.set_bed(&rows, (&snow).into());
         let lifted = cat.drawing.head_center(&cat.bed, &snow).unwrap();
         assert!(
             lifted[1] < bare[1] - 10.0,
@@ -880,7 +880,7 @@ mod tests {
         // Click / pet on the cat disarms and never triggers after Petted finishes.
         snow.set_pointer(8.0, [head[0] + 150.0, head[1]]);
         step_play(&mut snow, &mut desk, &mut cat, &[]);
-        cat.set_bed(&[[0; COLS]; 2], snow.params().into());
+        cat.set_bed(&[[0; COLS]; 2], (&snow).into());
         let hit = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
         let press_at = hit.parts()[0].center;
         desk.set_cat(Some(hit));

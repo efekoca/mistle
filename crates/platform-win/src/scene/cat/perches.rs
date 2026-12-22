@@ -96,7 +96,10 @@ impl Desktop {
         self.windows(std::slice::from_ref(&window));
         assert_eq!(self.tick(false), State::Land);
         assert_eq!(
-            self.resident.cat.bed_frame(self.snow.params()).upper_slot(),
+            self.resident
+                .cat
+                .bed_frame(self.snow.params(), self.snow.frame())
+                .upper_slot(),
             1
         );
         for _ in 0..180 {
@@ -197,7 +200,7 @@ fn window_snow_lifts_the_target_and_resize_preserves_the_paw_position() {
     };
     let mut window = game.drop_on_window();
     let cat = &mut game.resident.cat;
-    let frame = cat.bed_frame(game.snow.params());
+    let frame = cat.bed_frame(game.snow.params(), game.snow.frame());
     assert_eq!(bed_copy_boxes(frame)[1], (4096, 8192, 4096));
     cat.set_bed(&[[0; COLS], [2560; COLS]], frame);
     game.hover([224., 145.]);
@@ -258,7 +261,10 @@ fn minimising_cloaking_or_covering_the_edge_drops_the_cat() {
             game.tick(false);
         }
         assert_eq!(
-            game.resident.cat.bed_frame(game.snow.params()).upper_slot(),
+            game.resident
+                .cat
+                .bed_frame(game.snow.params(), game.snow.frame())
+                .upper_slot(),
             DOCK
         );
         assert_eq!(game.resident.cat.drawing.uniforms.anchor[1], 296.);
@@ -289,7 +295,10 @@ fn rebuilding_at_a_new_dpi_keeps_the_same_seat_on_the_window() {
         assert_eq!(game.tick(false), State::Stand);
         game.hover(anchor);
         assert_eq!(
-            game.resident.cat.bed_frame(game.snow.params()).upper_slot(),
+            game.resident
+                .cat
+                .bed_frame(game.snow.params(), game.snow.frame())
+                .upper_slot(),
             1
         );
     }

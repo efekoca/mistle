@@ -79,7 +79,9 @@ fn tick(
 
 fn draw_screen(screen: &ScreenRender, scale: usize, expect_cat: bool) -> Option<FrameMetrics> {
     let mut snow = screen.snow.borrow_mut();
-    let params = snow.step(&[], &[]);
+    snow.step(&[], &[]);
+    screen.scene.sync_cat_window(&snow);
+    let params = snow.params();
     assert!(screen.target.present(|texture| screen.scene.render(
         &screen.queue,
         texture,

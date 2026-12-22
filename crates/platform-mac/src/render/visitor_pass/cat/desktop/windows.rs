@@ -222,9 +222,11 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
     // Neither window had a slot when mouse-up was consumed.
     assert_eq!(tick(&mut stage, &mut desk, &windows, 0.1), State::Land);
     assert_eq!(
-        stage
-            .scene
-            .with_cat(|cat| { cat.unwrap().bed_frame(stage.snow.params()).upper_slot() }),
+        stage.scene.with_cat(|cat| {
+            cat.unwrap()
+                .bed_frame(stage.snow.params(), stage.snow.frame())
+                .upper_slot()
+        }),
         2
     );
     draw(&stage, &[]);

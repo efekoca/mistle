@@ -551,7 +551,10 @@ fn compare_cat_layers(plain: &Stage, printed: &Stage, i: i32) -> (Vec<u8>, Vec<u
         // Use this exact GPU frame for the hit target, even with the pointer away.
         let anchor = stage.scene.with_cat(|resident| {
             let cat = resident.unwrap();
-            cat.set_bed(&[bed[0], bed[DOCK]], cat.bed_frame(stage.snow.params()));
+            cat.set_bed(
+                &[bed[0], bed[DOCK]],
+                cat.bed_frame(stage.snow.params(), stage.snow.frame()),
+            );
             cat.hit_target(&stage.snow, &[], &stage.visit, &Plow::default(), None)
                 .unwrap()
                 .anchor

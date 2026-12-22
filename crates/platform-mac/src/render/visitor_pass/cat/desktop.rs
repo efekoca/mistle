@@ -124,8 +124,11 @@ fn queued_pose_uploads_match_a_synchronized_draw() {
                 cat.step(&stage.snow, IDLE, &stage.visit, &Plow::default());
                 indices.push(cat.drawing.preview_frame().unwrap().0);
             });
-            let params = stage.snow.step(&[], &[]);
-            stage.scene.render(&stage.queue, texture, params, &[]);
+            stage.snow.step(&[], &[]);
+            stage.scene.sync_cat_window(&stage.snow);
+            stage
+                .scene
+                .render(&stage.queue, texture, stage.snow.params(), &[]);
         }
     }));
     let fence = stage.queue.commandBuffer().unwrap();

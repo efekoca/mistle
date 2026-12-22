@@ -77,8 +77,7 @@ fn silhouette_and_diff(pixels: &[u8], neutral: &[u8]) -> (usize, u64) {
 
 fn assert_body_hit(stage: &Stage, pixels: &[u8], coat: CatCoat, beat: Beat, n: usize) {
     stage.scene.with_cat(|cat| {
-        cat.unwrap()
-            .set_bed(&[[0; COLS]; 2], stage.snow.params().into());
+        cat.unwrap().set_bed(&[[0; COLS]; 2], (&stage.snow).into());
     });
     let target = stage.cat_target();
     assert_eq!(target.parts().len(), 3, "{coat:?} {beat:?} {n}");

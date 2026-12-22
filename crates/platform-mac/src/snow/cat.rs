@@ -51,6 +51,7 @@ pub(super) struct Resident {
     textures: texture::Textures,
     bed: Buffer,
     writer: Option<(Commands, BedFrame)>,
+    snow_frame: u64,
 }
 
 impl Resident {
@@ -112,6 +113,7 @@ impl Scene {
                 textures: texture::Textures::default(),
                 bed: shared_buffer(&device, size_of::<[[u32; COLS]; 2]>(), "cat snow rows"),
                 writer: None,
+                snow_frame: 0,
             })
         });
         if r.loader.update(&mut r.cat, coat, &CAPTURES) == Load::Installed {
@@ -145,6 +147,7 @@ impl Scene {
     pub(crate) fn sync_cat_window(&self, snow: &Snow) {
         if let Some(r) = self.cat.borrow_mut().as_mut() {
             r.cat.sync_window_surface(snow);
+            r.snow_frame = snow.frame();
         }
     }
 
@@ -164,7 +167,7 @@ impl Scene {
             return;
         };
         let row = size_of::<[u32; COLS]>();
-        let frame = r.cat.bed_frame(params);
+        let frame = r.cat.bed_frame(params, r.snow_frame);
         for (to, from) in [0, frame.upper_slot()].into_iter().enumerate() {
             unsafe {
                 blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
