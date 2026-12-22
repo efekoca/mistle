@@ -877,7 +877,7 @@ impl Scene {
     pub fn set_tree(
         &mut self,
         tree: effects_core::tree::Tree,
-        gifts: &tree::TreeGifts,
+        gifts: &effects_core::tree::TreeGifts,
         base: Option<[f64; 2]>,
         scale: f64,
         now: f64,

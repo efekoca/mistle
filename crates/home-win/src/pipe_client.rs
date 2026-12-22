@@ -28,8 +28,7 @@ use windows::core::{PCWSTR, PWSTR};
 
 use crate::client::{LineBuffer, RECONNECT_DELAY, is_valid_pipe_name};
 use crate::protocol::{
-    LineError, TreeGifts, WallpaperTime, format_command_line, format_set_tree_gifts_line,
-    format_set_wallpaper_time_line,
+    LineError, WallpaperTime, format_command_line, format_set_wallpaper_time_line,
 };
 
 const READ_CHUNK_BYTES: usize = 8 * 1024;
@@ -217,13 +216,6 @@ impl PipeClient {
     /// Queues the Windows-only `set_wallpaper_time` command for asynchronous delivery to the agent.
     pub fn send_wallpaper_time(&self, time: WallpaperTime) -> Result<(), LineError> {
         let bytes = format_set_wallpaper_time_line(time)?;
-        self.enqueue_line(bytes);
-        Ok(())
-    }
-
-    /// Queues the Windows-only `set_tree_gifts` command for asynchronous delivery to the agent.
-    pub fn send_tree_gifts(&self, gifts: &TreeGifts) -> Result<(), LineError> {
-        let bytes = format_set_tree_gifts_line(gifts)?;
         self.enqueue_line(bytes);
         Ok(())
     }

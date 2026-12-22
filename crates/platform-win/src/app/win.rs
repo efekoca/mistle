@@ -75,7 +75,6 @@ use crate::gpu::Gpu;
 use crate::ipc::{self, IpcEvent, WinCommand};
 use crate::objects::{self, DesktopStore, HitWindow, SnowballScope};
 use crate::overlay::OverlayWindow;
-use crate::scene::tree::TreeGifts;
 use crate::system::{Change, SystemState, Watcher, create_hidden_window, setting_section};
 use crate::tracking::{SharedSnapshot, Tracker, handle_to_u32};
 use crate::tray::Tray;
@@ -224,11 +223,11 @@ struct Home {
 }
 
 impl Home {
-    fn listen(ui: UiWindow, initial_time: WallpaperTime, initial_gifts: TreeGifts) -> Option<Self> {
+    fn listen(ui: UiWindow, initial_time: WallpaperTime) -> Option<Self> {
         let (sender, events) = mpsc::channel();
         let window = Arc::new(Mutex::new(Some(ui)));
         let target = Arc::clone(&window);
-        let listener = ipc::listen_ext(initial_time, initial_gifts, move |_, event| {
+        let listener = ipc::listen_ext(initial_time, move |_, event| {
             let window = target.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ui) = *window
                 && sender.send(event).is_ok()
@@ -418,17 +417,15 @@ impl App {
     fn publish_with_restored(&mut self, restored: Option<Snowballs>) {
         let Some(home) = &self.home else { return };
         let time = self.store.wallpaper_time();
-        let gifts = *self.store.tree_gifts();
         home.listener.set_wallpaper_time(time);
-        home.listener.set_tree_gifts(gifts);
         let server = home.listener.server();
         if let Some(state) = self.state_with_restored(server, restored) {
             if restored.is_some() {
                 let mut cached = state.clone();
                 cached.restored_snowballs = None;
-                self.updates.snapshot(cached, time, gifts);
+                self.updates.snapshot(cached, time);
                 server.broadcast(&Message::State(Box::new(state)));
-            } else if let Some(update) = self.updates.changed(state, time, gifts) {
+            } else if let Some(update) = self.updates.changed(state, time) {
                 server.broadcast(update);
             }
         }
@@ -442,7 +439,6 @@ impl App {
         if let Some(home) = &self.home {
             home.listener
                 .set_wallpaper_time(self.store.wallpaper_time());
-            home.listener.set_tree_gifts(*self.store.tree_gifts());
         }
         if let Some(mut state) = self.state(server) {
             state.applied = Some(command);
@@ -1573,13 +1569,11 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
                     app.request_login(None);
                 }
                 let time = app.store.wallpaper_time();
-                let gifts = *app.store.tree_gifts();
                 if let Some(home) = &app.home {
                     home.listener.set_wallpaper_time(time);
-                    home.listener.set_tree_gifts(gifts);
                 }
                 if let Some(state) = app.state(server) {
-                    server.send(client, app.updates.snapshot(state, time, gifts));
+                    server.send(client, app.updates.snapshot(state, time));
                 }
             });
         }
@@ -1613,35 +1607,6 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
             match outcome {
                 BorrowApp::Ran(Ok(true)) => sync_wallpaper(),
                 BorrowApp::Ran(Ok(false)) | BorrowApp::Absent => {}
-                BorrowApp::Ran(Err(message)) => {
-                    server.send(client, &Message::Error { message });
-                }
-                BorrowApp::Busy => {
-                    server.send(
-                        client,
-                        &Message::Error {
-                            message: "UI state is busy.".into(),
-                        },
-                    );
-                }
-            }
-        }
-        IpcEvent::Win(client, WinCommand::SetTreeGifts(gifts)) => {
-            let outcome = try_with_app(|app| {
-                let prev = *app.store.tree_gifts();
-                app.store.set_tree_gifts(gifts)?;
-                let current = *app.store.tree_gifts();
-                if let Some(home) = &app.home {
-                    home.listener.set_tree_gifts(current);
-                }
-                if current != prev {
-                    app.render
-                        .send(RenderCommand::UpdateConfig(app.current_config()));
-                }
-                Ok(())
-            });
-            match outcome {
-                BorrowApp::Ran(Ok(())) | BorrowApp::Absent => {}
                 BorrowApp::Ran(Err(message)) => {
                     server.send(client, &Message::Error { message });
                 }
@@ -2395,9 +2360,8 @@ fn run_inner(options: Options) -> Result<(), String> {
     let mut pause_events = PauseEventTracker::default();
     pause_events.reset(built.rects.len(), stats::since_start());
     let initial_wallpaper_time = store.wallpaper_time();
-    let initial_tree_gifts = *store.tree_gifts();
     let home = if saving {
-        Home::listen(ui_window, initial_wallpaper_time, initial_tree_gifts)
+        Home::listen(ui_window, initial_wallpaper_time)
     } else {
         None
     };

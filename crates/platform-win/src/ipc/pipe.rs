@@ -2,11 +2,13 @@
 
 use std::io::{self, Read, Write};
 use std::mem::size_of;
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
 use std::sync::atomic::{
     AtomicU8, AtomicU64,
     Ordering::{Relaxed, Release},
 };
-use std::sync::{Arc, Mutex};
 use std::thread;
 
 use effects_core::ipc::MAX_LINE;
@@ -37,7 +39,6 @@ use super::{
     ExtensionReader, ExtensionWriter, IpcEvent, is_valid_pipe_name, owner_only_sddl, pipe_name,
 };
 use crate::instance::{current_user_sid, win32_to_io};
-use crate::scene::tree::TreeGifts;
 use crate::wallpaper::WallpaperTime;
 
 const PIPE_BUFFER_SIZE: u32 = MAX_LINE as u32;
@@ -333,7 +334,6 @@ pub struct Listener {
     server: Server,
     shutdown: Arc<EventHandle>,
     wallpaper_time: Arc<AtomicU8>,
-    tree_gifts: Arc<Mutex<TreeGifts>>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -344,10 +344,6 @@ impl Listener {
 
     pub fn set_wallpaper_time(&self, mode: WallpaperTime) {
         self.wallpaper_time.store(mode.as_u8(), Release);
-    }
-
-    pub fn set_tree_gifts(&self, gifts: TreeGifts) {
-        *self.tree_gifts.lock().unwrap_or_else(|e| e.into_inner()) = gifts.sanitize();
     }
 
     pub fn shutdown(&mut self) {
@@ -367,15 +363,11 @@ impl Drop for Listener {
 }
 
 pub fn listen(on: impl Fn(&Server, Event) + Send + Sync + 'static) -> io::Result<Listener> {
-    listen_ext(
-        WallpaperTime::Auto,
-        TreeGifts::default(),
-        move |server: &Server, event| {
-            if let IpcEvent::Core(core) = event {
-                on(server, core);
-            }
-        },
-    )
+    listen_ext(WallpaperTime::Auto, move |server: &Server, event| {
+        if let IpcEvent::Core(core) = event {
+            on(server, core);
+        }
+    })
 }
 
 pub fn listen_at(
@@ -387,7 +379,6 @@ pub fn listen_at(
         name,
         user_sid,
         WallpaperTime::Auto,
-        TreeGifts::default(),
         move |server: &Server, event| {
             if let IpcEvent::Core(core) = event {
                 on(server, core);
@@ -398,20 +389,18 @@ pub fn listen_at(
 
 pub fn listen_ext(
     initial_time: WallpaperTime,
-    initial_gifts: TreeGifts,
     on: impl Fn(&Server, IpcEvent) + Send + Sync + 'static,
 ) -> io::Result<Listener> {
     let sid = current_user_sid()?;
     let name = pipe_name(&sid)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid user SID for pipe"))?;
-    listen_ext_at(&name, &sid, initial_time, initial_gifts, on)
+    listen_ext_at(&name, &sid, initial_time, on)
 }
 
 pub fn listen_ext_at(
     name: &str,
     user_sid: &str,
     initial_time: WallpaperTime,
-    initial_gifts: TreeGifts,
     on: impl Fn(&Server, IpcEvent) + Send + Sync + 'static,
 ) -> io::Result<Listener> {
     if !is_valid_pipe_name(name) {
@@ -429,14 +418,12 @@ pub fn listen_ext_at(
     let connect_event = EventHandle::new_manual_reset()?;
     let server = Server::default();
     let wallpaper_time = Arc::new(AtomicU8::new(initial_time.as_u8()));
-    let tree_gifts = Arc::new(Mutex::new(initial_gifts.sanitize()));
     let on = Arc::new(on);
 
-    let (accept_server, accept_shutdown, accept_time, accept_gifts) = (
+    let (accept_server, accept_shutdown, accept_time) = (
         server.clone(),
         shutdown.clone(),
         Arc::clone(&wallpaper_time),
-        Arc::clone(&tree_gifts),
     );
     let thread = thread::Builder::new().name("ipc".into()).spawn(move || {
         let mut pending = Some(first);
@@ -470,14 +457,13 @@ pub fn listen_ext_at(
                     let win_on = Arc::clone(&on);
                     let core_on = Arc::clone(&on);
                     let writer_time = Arc::clone(&accept_time);
-                    let writer_gifts = Arc::clone(&accept_gifts);
                     let joined = PipeEnd::new(shared.clone(), accept_shutdown.clone())
                         .and_then(|r| Ok((r, PipeEnd::new(shared, accept_shutdown.clone())?)))
                         .and_then(|(r, w)| {
                             let reader = ExtensionReader::new(r, move |cmd| {
                                 win_on(&win_server, IpcEvent::Win(id, cmd));
                             });
-                            let writer = ExtensionWriter::new(w, writer_time, writer_gifts);
+                            let writer = ExtensionWriter::new(w, writer_time);
                             accept_server.join(
                                 id,
                                 reader,
@@ -528,7 +514,6 @@ pub fn listen_ext_at(
         server,
         shutdown,
         wallpaper_time,
-        tree_gifts,
         thread: Some(thread),
     })
 }
@@ -643,6 +628,7 @@ mod tests {
 
         use super::super::WinCommand;
 
+        use effects_core::tree::{TreeGift, TreeGifts};
         fn sample_state() -> State {
             State {
                 version: VERSION,
@@ -661,6 +647,7 @@ mod tests {
                 dock_support: DockSupport::Exact,
                 keep_windows_clean: false,
                 tree: None,
+                tree_gifts: None,
                 tree_size: None,
                 object_layer: None,
                 snowman_style: None,
@@ -714,15 +701,9 @@ mod tests {
         let name = format!(r"\\.\pipe\Mistle-test-ext-{}-{sid}", std::process::id());
         let (tx, heard) = channel();
         let tx = Mutex::new(tx);
-        let listener = listen_ext_at(
-            &name,
-            &sid,
-            WallpaperTime::Auto,
-            TreeGifts::default(),
-            move |_, event| {
-                let _ = tx.lock().unwrap().send(event);
-            },
-        )
+        let listener = listen_ext_at(&name, &sid, WallpaperTime::Auto, move |_, event| {
+            let _ = tx.lock().unwrap().send(event);
+        })
         .expect("listen_ext on named pipe");
 
         let file = OpenOptions::new()
@@ -746,8 +727,7 @@ mod tests {
             IpcEvent::Win(id, WinCommand::SetWallpaperTime(WallpaperTime::Night))
         );
 
-        let updated_gifts =
-            TreeGifts::new(true, &[crate::scene::tree::TreeGift { style: 1, x: 42.5 }]);
+        let updated_gifts = TreeGifts::new(true, &[TreeGift { style: 1, x: 42.5 }]);
         client
             .get_mut()
             .write_all(
@@ -756,14 +736,18 @@ mod tests {
             .expect("write set_tree_gifts");
         assert_eq!(
             heard.recv_timeout(WAIT).expect("win gifts command event"),
-            IpcEvent::Win(id, WinCommand::SetTreeGifts(updated_gifts))
+            IpcEvent::Core(Event::Said(
+                id,
+                Command::SetTreeGifts {
+                    gifts: updated_gifts
+                }
+            ))
         );
 
         listener.set_wallpaper_time(WallpaperTime::Night);
-        listener.set_tree_gifts(updated_gifts);
-        listener
-            .server()
-            .send(id, &Message::State(Box::new(sample_state())));
+        let mut state = sample_state();
+        state.tree_gifts = Some(updated_gifts);
+        listener.server().send(id, &Message::State(Box::new(state)));
         let state_line = read_line(&mut client);
         assert!(
             state_line.starts_with("{\"type\":\"state\","),

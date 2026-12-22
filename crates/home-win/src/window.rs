@@ -1185,7 +1185,7 @@ mod win {
                         return;
                     }
                     if let Some(pipe) = self.pipe_client.borrow().as_ref()
-                        && let Err(err) = pipe.send_tree_gifts(&gifts)
+                        && let Err(err) = pipe.send_command(&Command::SetTreeGifts { gifts })
                     {
                         eprintln!("Failed to send set_tree_gifts: {err:?}");
                     }

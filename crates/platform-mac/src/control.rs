@@ -948,6 +948,7 @@ fn state(c: &mut Control) -> State {
         },
         keep_windows_clean: s.keep_windows_clean,
         tree: Some(s.tree()),
+        tree_gifts: Some(s.tree_gifts()),
         tree_size: Some(s.tree_size()),
         object_layer: Some(s.object_layer()),
         snowman_style: Some(s.snowman_style()),

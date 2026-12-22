@@ -24,3 +24,13 @@ pub fn decompress(data: &[u8], byte_len: usize) -> Vec<u8> {
     assert_eq!(written, byte_len, "unexpected atlas size");
     pixels
 }
+
+/// Returns `(tile [u, v, w, h], half_w, top_y)` in 130×200 tree point space for gift `style`.
+pub fn gift_sprite_spec(style: u8) -> Option<([f32; 4], f32, f32)> {
+    match style {
+        1 => Some(([1.0, 8.0, 34.0, 34.0], 17.0, 166.0)),
+        2 => Some(([37.0, 2.0, 28.0, 40.0], 14.0, 160.0)),
+        3 => Some(([67.0, 12.0, 40.0, 30.0], 20.0, 170.0)),
+        _ => None,
+    }
+}

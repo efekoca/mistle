@@ -342,6 +342,11 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub tree: Option<tree::Tree>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tree_gifts: Option<tree::TreeGifts>,
     /// Separate from the decoration so older Home versions can still edit it.
     #[serde(
         deserialize_with = "saved_preference",
@@ -444,6 +449,10 @@ impl Settings {
 
     pub fn tree(&self) -> tree::Tree {
         self.tree.unwrap_or_default()
+    }
+
+    pub fn tree_gifts(&self) -> tree::TreeGifts {
+        self.tree_gifts.unwrap_or_default()
     }
 
     pub fn tree_size(&self) -> u16 {

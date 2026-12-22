@@ -637,6 +637,7 @@ dependencies = [
  "effects-render",
  "naga",
  "png",
+ "serde_json",
  "windows",
 ]
 

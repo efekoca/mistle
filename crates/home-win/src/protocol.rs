@@ -1,6 +1,7 @@
 //! Bridge messages between the Rust host and the WebView2 UI, plus agent wire framing.
 
 use effects_core::ipc::{self, Command, Message};
+use effects_core::tree::TreeGifts;
 use serde::{Deserialize, Serialize};
 
 /// Protocol version spoken with the Mistle agent.
@@ -46,68 +47,6 @@ pub enum WallpaperTime {
     Auto,
     Day,
     Night,
-}
-
-/// Maximum number of gift boxes allowed under the Christmas tree.
-pub const MAX_TREE_GIFTS: usize = 6;
-
-/// Minimum normalized horizontal offset for a gift box in tree SVG coordinates.
-pub const MIN_TREE_GIFT_X: f32 = -12.0;
-
-/// Maximum normalized horizontal offset for a gift box in tree SVG coordinates.
-pub const MAX_TREE_GIFT_X: f32 = 142.0;
-
-/// One gift box placed beneath the Christmas tree (Windows-only agent extension).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TreeGift {
-    pub style: u8,
-    pub x: f32,
-}
-
-/// Customizable gift-box layout beneath the Christmas tree (Windows-only agent extension).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TreeGifts {
-    pub enabled: bool,
-    pub items: Vec<TreeGift>,
-}
-
-impl Default for TreeGifts {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            items: vec![
-                TreeGift { style: 2, x: 16.0 },
-                TreeGift { style: 3, x: 34.0 },
-                TreeGift { style: 1, x: 112.0 },
-            ],
-        }
-    }
-}
-
-impl TreeGifts {
-    /// Returns a sanitized copy keeping at most `MAX_TREE_GIFTS` valid items (`style` in `1..=3`,
-    /// finite `x` clamped to `MIN_TREE_GIFT_X..=MAX_TREE_GIFT_X` and rounded to 1 decimal place).
-    pub fn sanitized(&self) -> Self {
-        let items = self
-            .items
-            .iter()
-            .filter(|item| (1..=3).contains(&item.style) && item.x.is_finite())
-            .take(MAX_TREE_GIFTS)
-            .map(|item| {
-                let clamped = item.x.clamp(MIN_TREE_GIFT_X, MAX_TREE_GIFT_X);
-                let rounded = (clamped * 10.0).round() / 10.0;
-                let x = if rounded == 0.0 { 0.0 } else { rounded };
-                TreeGift {
-                    style: item.style,
-                    x,
-                }
-            })
-            .collect();
-        Self {
-            enabled: self.enabled,
-            items,
-        }
-    }
 }
 
 /// Messages posted from the Rust host into the WebView2 frontend (`PostWebMessageAsJson`).
@@ -280,19 +219,6 @@ struct SetWallpaperTimeWire {
     time: WallpaperTime,
 }
 
-#[derive(Deserialize)]
-struct TreeGiftsPeek {
-    #[serde(default)]
-    tree_gifts: Option<TreeGifts>,
-}
-
-#[derive(Serialize)]
-struct SetTreeGiftsWire {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    gifts: TreeGifts,
-}
-
 /// Extracts the Windows-only `"wallpaper_time"` field from an agent JSON line (without `\n`),
 /// returning `None` if absent or unparseable.
 pub fn peek_wallpaper_time(line: &[u8]) -> Option<WallpaperTime> {
@@ -308,31 +234,6 @@ pub fn format_set_wallpaper_time_line(time: WallpaperTime) -> Result<Vec<u8>, Li
     let payload = SetWallpaperTimeWire {
         kind: "set_wallpaper_time",
         time,
-    };
-    let mut bytes = serde_json::to_vec(&payload).map_err(|e| LineError::Invalid(e.to_string()))?;
-    bytes.push(b'\n');
-    if bytes.len() > MAX_LINE {
-        return Err(LineError::TooLong);
-    }
-    Ok(bytes)
-}
-
-/// Extracts the Windows-only `"tree_gifts"` field from an agent JSON line (without `\n`),
-/// returning `None` if absent or unparseable, and sanitizing valid payloads.
-pub fn peek_tree_gifts(line: &[u8]) -> Option<TreeGifts> {
-    let trimmed = line.strip_suffix(b"\r").unwrap_or(line);
-    serde_json::from_slice::<TreeGiftsPeek>(trimmed)
-        .ok()
-        .and_then(|peek| peek.tree_gifts)
-        .map(|gifts| gifts.sanitized())
-}
-
-/// Serializes the Windows-only `set_tree_gifts` command as a `\n`-terminated JSON line
-/// within `MAX_LINE`, sanitizing `gifts` before encoding.
-pub fn format_set_tree_gifts_line(gifts: &TreeGifts) -> Result<Vec<u8>, LineError> {
-    let payload = SetTreeGiftsWire {
-        kind: "set_tree_gifts",
-        gifts: gifts.sanitized(),
     };
     let mut bytes = serde_json::to_vec(&payload).map_err(|e| LineError::Invalid(e.to_string()))?;
     bytes.push(b'\n');
@@ -559,10 +460,7 @@ mod tests {
                 gifts: TreeGifts::default(),
             },
             HostToUi::TreeGifts {
-                gifts: TreeGifts {
-                    enabled: false,
-                    items: Vec::new(),
-                },
+                gifts: TreeGifts::new(false, &[]),
             },
             HostToUi::HostInfo {
                 app_version: "1.2.3 (1.2.3.0)".into(),
@@ -940,130 +838,12 @@ mod tests {
     }
 
     #[test]
-    fn tree_gifts_sanitize_peek_and_wire_formatting() {
-        let defaults = TreeGifts::default();
-        assert_eq!(
-            defaults,
-            TreeGifts {
-                enabled: true,
-                items: vec![
-                    TreeGift { style: 2, x: 16.0 },
-                    TreeGift { style: 3, x: 34.0 },
-                    TreeGift { style: 1, x: 112.0 },
-                ],
-            }
-        );
-
-        let dirty = TreeGifts {
-            enabled: true,
-            items: vec![
-                TreeGift { style: 0, x: 10.0 },
-                TreeGift { style: 4, x: 20.0 },
-                TreeGift {
-                    style: 1,
-                    x: f32::NAN,
-                },
-                TreeGift {
-                    style: 2,
-                    x: f32::INFINITY,
-                },
-                TreeGift {
-                    style: 3,
-                    x: f32::NEG_INFINITY,
-                },
-                TreeGift { style: 1, x: -99.0 },
-                TreeGift { style: 2, x: -0.04 },
-                TreeGift { style: 3, x: 12.34 },
-                TreeGift { style: 1, x: 12.36 },
-                TreeGift { style: 2, x: 999.0 },
-                TreeGift { style: 3, x: 50.0 },
-                TreeGift { style: 1, x: 60.0 },
-            ],
-        };
-        let cleaned = dirty.sanitized();
-        assert_eq!(cleaned.items.len(), MAX_TREE_GIFTS);
-        assert_eq!(
-            cleaned,
-            TreeGifts {
-                enabled: true,
-                items: vec![
-                    TreeGift {
-                        style: 1,
-                        x: MIN_TREE_GIFT_X,
-                    },
-                    TreeGift { style: 2, x: 0.0 },
-                    TreeGift { style: 3, x: 12.3 },
-                    TreeGift { style: 1, x: 12.4 },
-                    TreeGift {
-                        style: 2,
-                        x: MAX_TREE_GIFT_X,
-                    },
-                    TreeGift { style: 3, x: 50.0 },
-                ],
-            }
-        );
-        assert!(cleaned.items[1].x.is_sign_positive());
-
-        assert_eq!(
-            peek_tree_gifts(
-                br#"{"type":"state","version":3,"tree_gifts":{"enabled":true,"items":[{"style":2,"x":16.0},{"style":3,"x":34.0},{"style":1,"x":112.0}]}}"#
-            ),
-            Some(defaults.clone())
-        );
-        assert_eq!(
-            peek_tree_gifts(
-                b"{\"type\":\"state\",\"version\":3,\"tree_gifts\":{\"enabled\":false,\"items\":[]}}\r"
-            ),
-            Some(TreeGifts {
-                enabled: false,
-                items: Vec::new(),
-            })
-        );
-        assert_eq!(
-            peek_tree_gifts(
-                br#"{"type":"state","version":3,"tree_gifts":{"enabled":true,"items":[{"style":9,"x":5.0},{"style":1,"x":-50.0},{"style":2,"x":-0.04},{"style":3,"x":200.0}]}}"#
-            ),
-            Some(TreeGifts {
-                enabled: true,
-                items: vec![
-                    TreeGift {
-                        style: 1,
-                        x: MIN_TREE_GIFT_X,
-                    },
-                    TreeGift { style: 2, x: 0.0 },
-                    TreeGift {
-                        style: 3,
-                        x: MAX_TREE_GIFT_X,
-                    },
-                ],
-            })
-        );
-        assert_eq!(peek_tree_gifts(br#"{"type":"state","version":3}"#), None);
-        assert_eq!(
-            peek_tree_gifts(br#"{"type":"state","version":3,"tree_gifts":null}"#),
-            None
-        );
-        assert_eq!(
-            peek_tree_gifts(br#"{"type":"state","version":3,"tree_gifts":"invalid"}"#),
-            None
-        );
-        assert_eq!(peek_tree_gifts(b"not json"), None);
-
-        let wire = format_set_tree_gifts_line(&defaults).unwrap();
-        assert_eq!(
-            wire,
-            b"{\"type\":\"set_tree_gifts\",\"gifts\":{\"enabled\":true,\"items\":[{\"style\":2,\"x\":16.0},{\"style\":3,\"x\":34.0},{\"style\":1,\"x\":112.0}]}}\n"
-        );
-        assert!(wire.len() <= MAX_LINE);
-
-        let sanitized_wire = format_set_tree_gifts_line(&dirty).unwrap();
-        assert!(sanitized_wire.ends_with(b"\n"));
-        assert!(sanitized_wire.len() <= MAX_LINE);
-        let parsed: serde_json::Value =
-            serde_json::from_slice(&sanitized_wire[..sanitized_wire.len() - 1]).unwrap();
-        assert_eq!(parsed["type"], "set_tree_gifts");
-        let parsed_gifts: TreeGifts = serde_json::from_value(parsed["gifts"].clone()).unwrap();
-        assert_eq!(parsed_gifts, cleaned);
+    fn shared_gift_command_matches_the_original_pipe_format() {
+        let wire = format_command_line(&Command::SetTreeGifts {
+            gifts: TreeGifts::default(),
+        })
+        .unwrap();
+        assert_eq!(wire, b"{\"type\":\"set_tree_gifts\",\"gifts\":{\"enabled\":true,\"items\":[{\"style\":2,\"x\":16.0},{\"style\":3,\"x\":34.0},{\"style\":1,\"x\":112.0}]}}\n");
     }
 
     #[test]

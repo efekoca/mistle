@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::effects_break::{Clock, EffectsBreak};
 use crate::recipe::Recipe;
-use crate::tree::Tree;
+use crate::tree::{Tree, TreeGifts};
 use crate::{
     CatCoat, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings,
     SnowmanStyle, WINDS,
@@ -58,6 +58,9 @@ pub enum Command {
     },
     SetTree {
         tree: Tree,
+    },
+    SetTreeGifts {
+        gifts: TreeGifts,
     },
     SetTreeSize {
         percent: u16,
@@ -221,6 +224,8 @@ pub struct State {
     pub keep_windows_clean: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<Tree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_gifts: Option<TreeGifts>,
     /// Present on agents supporting adjustable size and free placement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree_size: Option<u16>,
@@ -487,6 +492,7 @@ impl Settings {
             Command::SetDockSupport { on } => self.dock_support = *on,
             Command::SetKeepWindowsClean { on } => self.keep_windows_clean = *on,
             Command::SetTree { tree } => self.tree = Some(*tree),
+            Command::SetTreeGifts { gifts } => self.tree_gifts = Some(*gifts),
             Command::SetTreeSize { percent } => self.tree_size = Some(*percent),
             Command::SetObjectLayer { layer } => self.object_layer = Some(*layer),
             Command::SetSnowmanStyle { style } => self.snowman_style = Some(*style),
@@ -594,6 +600,7 @@ mod tests {
             "set_keep_windows_clean",
             "set_screen",
             "set_tree",
+            "set_tree_gifts",
             "set_tree_size",
             "set_object_layer",
             "set_snowman_style",
@@ -727,6 +734,7 @@ mod tests {
         let own = Recipe::of(&Settings::default());
         assert_eq!(state.recipe, Some(own.code()));
         assert_eq!(state.tree, Some(Tree::default()));
+        assert_eq!(state.tree_gifts, Some(TreeGifts::default()));
         assert_eq!(state.tree_size, Some(100));
         assert_eq!(state.object_layer, Some(ObjectLayer::Behind));
         assert_eq!(state.snowman_style, Some(SnowmanStyle::TopHat));
@@ -788,6 +796,7 @@ mod tests {
             "hesper_auto",
             "hesper_running",
             "hesper_available",
+            "tree_gifts",
             "tree_size",
             "tree",
             "wallpaper_motion_details",

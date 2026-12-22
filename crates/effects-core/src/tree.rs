@@ -1,5 +1,8 @@
 //! One decoration shared by every active display. Each desk owns its own position.
 
+mod gifts;
+pub use gifts::{MAX_GIFT_X, MAX_GIFTS, MIN_GIFT_X, TreeGift, TreeGifts};
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Desktop size in percent. Home's ornament editor uses its own fixed zoom.

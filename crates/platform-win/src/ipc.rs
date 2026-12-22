@@ -3,16 +3,14 @@
 #[cfg(windows)]
 mod pipe;
 
-use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering::Acquire};
-use std::sync::{Arc, Mutex};
 
 use effects_core::ipc::MAX_LINE;
 use effects_core::ipc::server::{Client, Event};
 
 use crate::instance::is_valid_sid;
-use crate::scene::tree::{TreeGifts, format_tree_gifts_json, parse_tree_gifts_value};
 use crate::wallpaper::WallpaperTime;
 
 const PIPE_PREFIX: &str = r"\\.\pipe\";
@@ -44,7 +42,6 @@ pub fn owner_only_sddl(user_sid: &str) -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WinCommand {
     SetWallpaperTime(WallpaperTime),
-    SetTreeGifts(TreeGifts),
 }
 
 /// Combined IPC events delivered to the Windows agent UI thread.
@@ -118,11 +115,7 @@ fn parse_json_string(bytes: &[u8], i: &mut usize) -> Option<String> {
 
 /// Parses a Windows-only extension command from a JSON line without external dependencies.
 ///
-/// Accepts `{"type":"set_wallpaper_time","time":"auto"|"day"|"night"}` and
-/// `{"type":"set_tree_gifts","gifts":{"enabled":...,"items":[...]}}` in any key order with
-/// arbitrary JSON whitespace. Returns `None` for all core commands, unknown types, extra or
-/// duplicate keys, invalid syntax, or invalid values so `effects_core::ipc::server::Server`
-/// handles them normally.
+/// Other commands pass through to the shared server.
 pub fn parse_win_command(line: &str) -> Option<WinCommand> {
     let bytes = line.as_bytes();
     let mut i = 0;
@@ -138,7 +131,6 @@ pub fn parse_win_command(line: &str) -> Option<WinCommand> {
 
     let mut kind: Option<String> = None;
     let mut time: Option<String> = None;
-    let mut gifts: Option<TreeGifts> = None;
 
     loop {
         let key = parse_json_string(bytes, &mut i)?;
@@ -158,12 +150,6 @@ pub fn parse_win_command(line: &str) -> Option<WinCommand> {
             "time" => {
                 let value = parse_json_string(bytes, &mut i)?;
                 if time.replace(value).is_some() {
-                    return None;
-                }
-            }
-            "gifts" => {
-                let value = parse_tree_gifts_value(bytes, &mut i)?;
-                if gifts.replace(value).is_some() {
                     return None;
                 }
             }
@@ -191,11 +177,10 @@ pub fn parse_win_command(line: &str) -> Option<WinCommand> {
         return None;
     }
     match kind.as_deref()? {
-        "set_wallpaper_time" if gifts.is_none() => {
+        "set_wallpaper_time" => {
             let mode = WallpaperTime::parse(time.as_deref()?)?;
             Some(WinCommand::SetWallpaperTime(mode))
         }
-        "set_tree_gifts" if time.is_none() => Some(WinCommand::SetTreeGifts(gifts?)),
         _ => None,
     }
 }
@@ -203,7 +188,6 @@ pub fn parse_win_command(line: &str) -> Option<WinCommand> {
 const STATE_PREFIX: &[u8] = b"{\"type\":\"state\",";
 const EMPTY_STATE: &[u8] = b"{\"type\":\"state\"}\n";
 const WALLPAPER_TIME_MARKER: &[u8] = b"\"wallpaper_time\":";
-const TREE_GIFTS_MARKER: &[u8] = b"\"tree_gifts\":";
 
 fn is_state_line(line: &[u8]) -> bool {
     (line.starts_with(STATE_PREFIX) || line == EMPTY_STATE) && line.ends_with(b"}\n")
@@ -239,32 +223,6 @@ pub fn inject_wallpaper_time(line: &[u8], mode: WallpaperTime) -> Vec<u8> {
         return line.to_vec();
     }
     let addition = format!(",\"wallpaper_time\":\"{}\"", mode.as_str());
-    splice_state_suffix(line, &addition)
-}
-
-/// Injects `"wallpaper_time":"<mode>"` and `"tree_gifts":{...}` into an outgoing `Message::State`
-/// JSON line when absent, while staying within `effects_core::ipc::MAX_LINE`.
-pub fn inject_state_extensions(line: &[u8], mode: WallpaperTime, gifts: &TreeGifts) -> Vec<u8> {
-    if !is_state_line(line) {
-        return line.to_vec();
-    }
-    let has_time = contains_marker(line, WALLPAPER_TIME_MARKER);
-    let has_gifts = contains_marker(line, TREE_GIFTS_MARKER);
-    if has_time && has_gifts {
-        return line.to_vec();
-    }
-
-    let mut addition = String::new();
-    if !has_time {
-        let _ = write!(addition, ",\"wallpaper_time\":\"{}\"", mode.as_str());
-    }
-    if !has_gifts {
-        let _ = write!(
-            addition,
-            ",\"tree_gifts\":{}",
-            format_tree_gifts_json(gifts)
-        );
-    }
     splice_state_suffix(line, &addition)
 }
 
@@ -342,22 +300,20 @@ impl<R: Read, F: FnMut(WinCommand)> Read for ExtensionReader<R, F> {
     }
 }
 
-/// Buffers outgoing IPC bytes up to `\n` and splices the current `WallpaperTime` and `TreeGifts`
+/// Buffers outgoing IPC bytes up to `\n` and splices the current `WallpaperTime`
 /// into `state` lines without unbounded memory growth.
 pub struct ExtensionWriter<W> {
     inner: W,
     wallpaper_time: Arc<AtomicU8>,
-    tree_gifts: Arc<Mutex<TreeGifts>>,
     line: Vec<u8>,
     bypass: bool,
 }
 
 impl<W> ExtensionWriter<W> {
-    pub fn new(inner: W, wallpaper_time: Arc<AtomicU8>, tree_gifts: Arc<Mutex<TreeGifts>>) -> Self {
+    pub fn new(inner: W, wallpaper_time: Arc<AtomicU8>) -> Self {
         Self {
             inner,
             wallpaper_time,
-            tree_gifts,
             line: Vec::new(),
             bypass: false,
         }
@@ -365,12 +321,6 @@ impl<W> ExtensionWriter<W> {
 
     pub fn into_inner(self) -> W {
         self.inner
-    }
-
-    fn current_extensions(&self) -> (WallpaperTime, TreeGifts) {
-        let mode = WallpaperTime::from_u8(self.wallpaper_time.load(Acquire));
-        let gifts = *self.tree_gifts.lock().unwrap_or_else(|e| e.into_inner());
-        (mode, gifts)
     }
 }
 
@@ -396,13 +346,13 @@ impl<W: Write> Write for ExtensionWriter<W> {
             if let Some(nl) = rest.iter().position(|&b| b == b'\n') {
                 let piece = &rest[..=nl];
                 if self.line.is_empty() && piece.len() <= MAX_LINE {
-                    let (mode, gifts) = self.current_extensions();
-                    let out = inject_state_extensions(piece, mode, &gifts);
+                    let mode = WallpaperTime::from_u8(self.wallpaper_time.load(Acquire));
+                    let out = inject_wallpaper_time(piece, mode);
                     self.inner.write_all(&out)?;
                 } else if self.line.len().saturating_add(piece.len()) <= MAX_LINE {
                     self.line.extend_from_slice(piece);
-                    let (mode, gifts) = self.current_extensions();
-                    let out = inject_state_extensions(&self.line, mode, &gifts);
+                    let mode = WallpaperTime::from_u8(self.wallpaper_time.load(Acquire));
+                    let out = inject_wallpaper_time(&self.line, mode);
                     self.line.clear();
                     self.inner.write_all(&out)?;
                 } else {
@@ -479,8 +429,6 @@ mod tests {
 
     #[test]
     fn parse_win_command_handles_key_orders_whitespace_and_rejects_non_matching_lines() {
-        use crate::scene::tree::TreeGift;
-
         assert_eq!(
             parse_win_command(r#"{"type":"set_wallpaper_time","time":"auto"}"#),
             Some(WinCommand::SetWallpaperTime(WallpaperTime::Auto))
@@ -496,24 +444,9 @@ mod tests {
             Some(WinCommand::SetWallpaperTime(WallpaperTime::Night))
         );
 
-        let custom_gifts = TreeGifts::new(
-            true,
-            &[
-                TreeGift { style: 1, x: 16.5 },
-                TreeGift { style: 3, x: 112.0 },
-            ],
-        );
         assert_eq!(
-            parse_win_command(
-                r#"{"type":"set_tree_gifts","gifts":{"enabled":true,"items":[{"style":1,"x":16.5},{"style":3,"x":112}]}}"#
-            ),
-            Some(WinCommand::SetTreeGifts(custom_gifts))
-        );
-        assert_eq!(
-            parse_win_command(
-                " { \"gifts\" : { \"items\" : [ ] , \"enabled\" : false } , \"type\" : \"set_tree_gifts\" } \r\n"
-            ),
-            Some(WinCommand::SetTreeGifts(TreeGifts::new(false, &[])))
+            parse_win_command(r#"{"type":"set_tree_gifts","gifts":{"enabled":true,"items":[]}}"#),
+            None
         );
 
         for ignored in [
@@ -587,82 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn inject_state_extensions_splices_both_fields_and_enforces_max_line() {
-        let gifts = TreeGifts::default();
-        let gifts_json = format_tree_gifts_json(&gifts);
-        assert_eq!(
-            inject_state_extensions(
-                b"{\"type\":\"state\",\"version\":3}\n",
-                WallpaperTime::Night,
-                &gifts
-            ),
-            format!(
-                "{{\"type\":\"state\",\"version\":3,\"wallpaper_time\":\"night\",\"tree_gifts\":{gifts_json}}}\n"
-            )
-            .into_bytes()
-        );
-        assert_eq!(
-            inject_state_extensions(b"{\"type\":\"state\"}\n", WallpaperTime::Day, &gifts),
-            format!(
-                "{{\"type\":\"state\",\"wallpaper_time\":\"day\",\"tree_gifts\":{gifts_json}}}\n"
-            )
-            .into_bytes()
-        );
-
-        // Only missing fields are spliced.
-        let with_time = b"{\"type\":\"state\",\"wallpaper_time\":\"auto\"}\n";
-        assert_eq!(
-            inject_state_extensions(with_time, WallpaperTime::Day, &gifts),
-            format!(
-                "{{\"type\":\"state\",\"wallpaper_time\":\"auto\",\"tree_gifts\":{gifts_json}}}\n"
-            )
-            .into_bytes()
-        );
-        let with_gifts = b"{\"type\":\"state\",\"tree_gifts\":{\"enabled\":false,\"items\":[]}}\n";
-        assert_eq!(
-            inject_state_extensions(with_gifts, WallpaperTime::Day, &gifts),
-            b"{\"type\":\"state\",\"tree_gifts\":{\"enabled\":false,\"items\":[]},\"wallpaper_time\":\"day\"}\n"
-        );
-        let with_both =
-            b"{\"type\":\"state\",\"wallpaper_time\":\"auto\",\"tree_gifts\":{\"enabled\":false,\"items\":[]}}\n";
-        assert_eq!(
-            inject_state_extensions(with_both, WallpaperTime::Day, &gifts),
-            with_both
-        );
-
-        let err_line = b"{\"type\":\"error\",\"message\":\"bad\"}\n";
-        assert_eq!(
-            inject_state_extensions(err_line, WallpaperTime::Night, &gifts),
-            err_line
-        );
-
-        // MAX_LINE boundary: exact fit injects; one byte over stays untouched.
-        let addition = format!(",\"wallpaper_time\":\"night\",\"tree_gifts\":{gifts_json}");
-        let prefix = b"{\"type\":\"state\",\"pad\":\"";
-        let suffix = b"\"}\n";
-        let exact_pad = MAX_LINE - prefix.len() - suffix.len() - addition.len();
-        let mut exact = Vec::new();
-        exact.extend_from_slice(prefix);
-        exact.extend(std::iter::repeat_n(b'a', exact_pad));
-        exact.extend_from_slice(suffix);
-        let injected = inject_state_extensions(&exact, WallpaperTime::Night, &gifts);
-        assert_eq!(injected.len(), MAX_LINE);
-        assert!(injected.ends_with(format!("\"{addition}}}\n").as_bytes()));
-
-        let mut over = Vec::new();
-        over.extend_from_slice(prefix);
-        over.extend(std::iter::repeat_n(b'a', exact_pad + 1));
-        over.extend_from_slice(suffix);
-        assert_eq!(
-            inject_state_extensions(&over, WallpaperTime::Night, &gifts),
-            over
-        );
-    }
-
-    #[test]
     fn extension_reader_intercepts_win_commands_and_preserves_other_lines_verbatim() {
-        use crate::scene::tree::TreeGift;
-
         let input = concat!(
             "{\"type\":\"set_wallpaper_time\",\"time\":\"night\"}\n",
             "{\"type\":\"set_tree_gifts\",\"gifts\":{\"enabled\":true,\"items\":[{\"style\":2,\"x\":24.5}]}}\n",
@@ -689,13 +547,13 @@ mod tests {
             seen,
             vec![
                 WinCommand::SetWallpaperTime(WallpaperTime::Night),
-                WinCommand::SetTreeGifts(TreeGifts::new(true, &[TreeGift { style: 2, x: 24.5 }])),
                 WinCommand::SetWallpaperTime(WallpaperTime::Day),
             ]
         );
         assert_eq!(
             String::from_utf8(passthrough).unwrap(),
             concat!(
+                "{\"type\":\"set_tree_gifts\",\"gifts\":{\"enabled\":true,\"items\":[{\"style\":2,\"x\":24.5}]}}\n",
                 "{\"type\":\"set_paused\",\"paused\":true}\n",
                 "{\"type\":\"set_wallpaper_time\",\"time\":\"bad\"}\n",
                 "{\"type\":\"set_tree_gifts\",\"gifts\":{\"enabled\":true,\"items\":[{\"style\":9,\"x\":10}]}}\n",
@@ -720,24 +578,15 @@ mod tests {
     fn extension_writer_injects_current_mode_across_chunks_and_bypasses_overlong_writes() {
         use std::sync::atomic::Ordering::Release;
 
-        use crate::scene::tree::TreeGift;
-
         let mode = Arc::new(AtomicU8::new(WallpaperTime::Day.as_u8()));
-        let gifts = Arc::new(Mutex::new(TreeGifts::default()));
-        let default_gifts_json = format_tree_gifts_json(&TreeGifts::default());
-        let mut writer =
-            ExtensionWriter::new(Vec::<u8>::new(), Arc::clone(&mode), Arc::clone(&gifts));
+        let mut writer = ExtensionWriter::new(Vec::<u8>::new(), Arc::clone(&mode));
 
         // Split one State line across two writes.
         writer.write_all(b"{\"type\":\"state\",").unwrap();
         assert!(writer.inner.is_empty());
         writer.write_all(b"\"version\":3}\n").unwrap();
 
-        // Update both extensions and send an Error line + another State line in one write.
-        let updated_gifts = TreeGifts::new(false, &[TreeGift { style: 1, x: 50.0 }]);
-        let updated_gifts_json = format_tree_gifts_json(&updated_gifts);
         mode.store(WallpaperTime::Night.as_u8(), Release);
-        *gifts.lock().unwrap() = updated_gifts;
         writer
             .write_all(b"{\"type\":\"error\",\"message\":\"x\"}\n{\"type\":\"state\"}\n")
             .unwrap();
@@ -750,19 +599,10 @@ mod tests {
 
         let out = writer.into_inner();
         let mut expected = Vec::new();
-        expected.extend_from_slice(
-            format!(
-                "{{\"type\":\"state\",\"version\":3,\"wallpaper_time\":\"day\",\"tree_gifts\":{default_gifts_json}}}\n"
-            )
-            .as_bytes(),
-        );
+        expected
+            .extend_from_slice(b"{\"type\":\"state\",\"version\":3,\"wallpaper_time\":\"day\"}\n");
         expected.extend_from_slice(b"{\"type\":\"error\",\"message\":\"x\"}\n");
-        expected.extend_from_slice(
-            format!(
-                "{{\"type\":\"state\",\"wallpaper_time\":\"night\",\"tree_gifts\":{updated_gifts_json}}}\n"
-            )
-            .as_bytes(),
-        );
+        expected.extend_from_slice(b"{\"type\":\"state\",\"wallpaper_time\":\"night\"}\n");
         expected.extend_from_slice(&big);
         expected.push(b'\n');
         assert_eq!(out, expected);

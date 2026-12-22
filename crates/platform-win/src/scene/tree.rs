@@ -7,8 +7,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use effects_core::tree::{Lights, Tree};
-use effects_render::atlas::TREE_SIZE;
+use effects_core::tree::{Lights, Tree, TreeGifts};
+#[cfg(test)]
+use effects_core::tree::{MIN_GIFT_X, TreeGift};
+use effects_render::atlas::{TREE_SIZE, gift_sprite_spec};
 
 use super::plan::{ResourceId, StageBindings, bgra_atlas_bytes, core_resource, stage_bindings};
 use crate::shaders::{RegisterClass, Stage};
@@ -21,14 +23,8 @@ pub const ATLAS_MIP_LEVELS: u32 = 1;
 pub const GIFTS_ATLAS_WIDTH: usize = 324;
 pub const GIFTS_ATLAS_HEIGHT: usize = 132;
 pub const GIFTS_ATLAS_BYTES: usize = bgra_atlas_bytes(GIFTS_ATLAS_WIDTH, GIFTS_ATLAS_HEIGHT);
-pub const MAX_GIFTS: usize = 6;
-pub const MIN_GIFT_X: f32 = -12.0;
-pub const MAX_GIFT_X: f32 = 142.0;
-
 const TREE_GIFTS_FILE_LIMIT: u64 = 4096;
 static TREE_GIFTS_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-const EMPTY_GIFT: TreeGift = TreeGift { style: 0, x: 0.0 };
-
 pub const MIN_SCALE: f64 = 0.6;
 pub const MAX_SCALE: f64 = 1.5;
 pub const DRAW_VERTICES: u32 = 4;
@@ -81,90 +77,6 @@ static ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tree.deflate"));
 #[cfg(any(windows, test))]
 static GIFTS_ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/gifts.deflate"));
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TreeGift {
-    pub style: u8,
-    pub x: f32,
-}
-
-impl TreeGift {
-    pub fn sanitize(style: u8, x: f32) -> Option<Self> {
-        if !(1..=3).contains(&style) || !x.is_finite() {
-            return None;
-        }
-        let clamped = x.clamp(MIN_GIFT_X, MAX_GIFT_X);
-        let rounded = (clamped * 10.0).round() / 10.0;
-        let x = if rounded == 0.0 { 0.0 } else { rounded };
-        Some(Self { style, x })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TreeGifts {
-    pub enabled: bool,
-    len: u8,
-    items: [TreeGift; MAX_GIFTS],
-}
-
-impl TreeGifts {
-    pub fn new(enabled: bool, items: &[TreeGift]) -> Self {
-        let mut buf = [EMPTY_GIFT; MAX_GIFTS];
-        let mut len = 0usize;
-        for clean in items
-            .iter()
-            .filter_map(|gift| TreeGift::sanitize(gift.style, gift.x))
-            .take(MAX_GIFTS)
-        {
-            buf[len] = clean;
-            len += 1;
-        }
-        Self {
-            enabled,
-            len: len as u8,
-            items: buf,
-        }
-    }
-
-    pub fn items(&self) -> &[TreeGift] {
-        &self.items[..usize::from(self.len).min(MAX_GIFTS)]
-    }
-
-    pub const fn len(&self) -> usize {
-        self.len as usize
-    }
-
-    pub const fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    pub fn sanitize(self) -> Self {
-        Self::new(self.enabled, self.items())
-    }
-}
-
-impl Default for TreeGifts {
-    fn default() -> Self {
-        Self::new(
-            true,
-            &[
-                TreeGift { style: 2, x: 16.0 },
-                TreeGift { style: 3, x: 34.0 },
-                TreeGift { style: 1, x: 112.0 },
-            ],
-        )
-    }
-}
-
-/// Returns `(tile [u, v, w, h], half_w, top_y)` in 130×200 tree point space for gift `style`.
-pub fn gift_sprite_spec(style: u8) -> Option<([f32; 4], f32, f32)> {
-    match style {
-        1 => Some(([1.0, 8.0, 34.0, 34.0], 17.0, 166.0)),
-        2 => Some(([37.0, 2.0, 28.0, 40.0], 14.0, 160.0)),
-        3 => Some(([67.0, 12.0, 40.0, 30.0], 20.0, 170.0)),
-        _ => None,
-    }
-}
-
 fn write_tenths(out: &mut String, x: f32) {
     let tenths = (x * 10.0).round() as i32;
     if tenths % 10 == 0 {
@@ -178,7 +90,6 @@ fn write_tenths(out: &mut String, x: f32) {
 }
 
 pub fn format_tree_gifts_json(gifts: &TreeGifts) -> String {
-    let gifts = gifts.sanitize();
     let mut out = String::with_capacity(32 + gifts.len() * 24);
     let _ = write!(out, "{{\"enabled\":{},\"items\":[", gifts.enabled);
     for (idx, gift) in gifts.items().iter().enumerate() {
@@ -193,304 +104,8 @@ pub fn format_tree_gifts_json(gifts: &TreeGifts) -> String {
     out
 }
 
-fn skip_json_ws(bytes: &[u8], i: &mut usize) {
-    while let Some(&b) = bytes.get(*i) {
-        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-            *i += 1;
-        } else {
-            break;
-        }
-    }
-}
-
-fn parse_json_string(bytes: &[u8], i: &mut usize) -> Option<String> {
-    if bytes.get(*i) != Some(&b'"') {
-        return None;
-    }
-    *i += 1;
-    let mut out = String::new();
-    let mut chunk_start = *i;
-    while let Some(&b) = bytes.get(*i) {
-        match b {
-            b'"' => {
-                out.push_str(std::str::from_utf8(&bytes[chunk_start..*i]).ok()?);
-                *i += 1;
-                return Some(out);
-            }
-            b'\\' => {
-                out.push_str(std::str::from_utf8(&bytes[chunk_start..*i]).ok()?);
-                *i += 1;
-                let esc = *bytes.get(*i)?;
-                *i += 1;
-                match esc {
-                    b'"' => out.push('"'),
-                    b'\\' => out.push('\\'),
-                    b'/' => out.push('/'),
-                    b'b' => out.push('\u{0008}'),
-                    b'f' => out.push('\u{000C}'),
-                    b'n' => out.push('\n'),
-                    b'r' => out.push('\r'),
-                    b't' => out.push('\t'),
-                    b'u' => {
-                        let end = i.checked_add(4)?;
-                        let hex = std::str::from_utf8(bytes.get(*i..end)?).ok()?;
-                        if !hex.bytes().all(|h| h.is_ascii_hexdigit()) {
-                            return None;
-                        }
-                        let code = u16::from_str_radix(hex, 16).ok()?;
-                        *i = end;
-                        let ch = char::from_u32(u32::from(code))?;
-                        out.push(ch);
-                    }
-                    _ => return None,
-                }
-                chunk_start = *i;
-            }
-            0x00..=0x1F => return None,
-            _ => {
-                *i += 1;
-            }
-        }
-    }
-    None
-}
-
-fn parse_json_bool(bytes: &[u8], i: &mut usize) -> Option<bool> {
-    let rest = bytes.get(*i..)?;
-    if rest.starts_with(b"true") {
-        *i += 4;
-        Some(true)
-    } else if rest.starts_with(b"false") {
-        *i += 5;
-        Some(false)
-    } else {
-        None
-    }
-}
-
-fn parse_gift_style(bytes: &[u8], i: &mut usize) -> Option<u8> {
-    let b = *bytes.get(*i)?;
-    if !(b'1'..=b'3').contains(&b) {
-        return None;
-    }
-    *i += 1;
-    Some(b - b'0')
-}
-
-fn parse_json_f32(bytes: &[u8], i: &mut usize) -> Option<f32> {
-    let start = *i;
-    if bytes.get(*i) == Some(&b'-') {
-        *i += 1;
-    }
-    match *bytes.get(*i)? {
-        b'0' => {
-            *i += 1;
-            if bytes.get(*i).is_some_and(u8::is_ascii_digit) {
-                return None;
-            }
-        }
-        b'1'..=b'9' => {
-            *i += 1;
-            while bytes.get(*i).is_some_and(u8::is_ascii_digit) {
-                *i += 1;
-            }
-        }
-        _ => return None,
-    }
-    if bytes.get(*i) == Some(&b'.') {
-        *i += 1;
-        let frac_start = *i;
-        while bytes.get(*i).is_some_and(u8::is_ascii_digit) {
-            *i += 1;
-        }
-        if *i == frac_start {
-            return None;
-        }
-    }
-    if matches!(bytes.get(*i), Some(b'e' | b'E')) {
-        *i += 1;
-        if matches!(bytes.get(*i), Some(b'+' | b'-')) {
-            *i += 1;
-        }
-        let exp_start = *i;
-        while bytes.get(*i).is_some_and(u8::is_ascii_digit) {
-            *i += 1;
-        }
-        if *i == exp_start {
-            return None;
-        }
-    }
-    let text = std::str::from_utf8(&bytes[start..*i]).ok()?;
-    let value: f32 = text.parse().ok()?;
-    value.is_finite().then_some(value)
-}
-
-fn parse_gift_item(bytes: &[u8], i: &mut usize) -> Option<TreeGift> {
-    skip_json_ws(bytes, i);
-    if bytes.get(*i) != Some(&b'{') {
-        return None;
-    }
-    *i += 1;
-    skip_json_ws(bytes, i);
-    if bytes.get(*i) == Some(&b'}') {
-        return None;
-    }
-
-    let mut style: Option<u8> = None;
-    let mut x: Option<f32> = None;
-
-    loop {
-        let key = parse_json_string(bytes, i)?;
-        skip_json_ws(bytes, i);
-        if bytes.get(*i) != Some(&b':') {
-            return None;
-        }
-        *i += 1;
-        skip_json_ws(bytes, i);
-        match key.as_str() {
-            "style" => {
-                if style.is_some() {
-                    return None;
-                }
-                style = Some(parse_gift_style(bytes, i)?);
-            }
-            "x" => {
-                if x.is_some() {
-                    return None;
-                }
-                x = Some(parse_json_f32(bytes, i)?);
-            }
-            _ => return None,
-        }
-        skip_json_ws(bytes, i);
-        match bytes.get(*i)? {
-            b',' => {
-                *i += 1;
-                skip_json_ws(bytes, i);
-                if bytes.get(*i) == Some(&b'}') {
-                    return None;
-                }
-            }
-            b'}' => {
-                *i += 1;
-                break;
-            }
-            _ => return None,
-        }
-    }
-
-    TreeGift::sanitize(style?, x?)
-}
-
-fn parse_gift_items(bytes: &[u8], i: &mut usize) -> Option<([TreeGift; MAX_GIFTS], u8)> {
-    skip_json_ws(bytes, i);
-    if bytes.get(*i) != Some(&b'[') {
-        return None;
-    }
-    *i += 1;
-    skip_json_ws(bytes, i);
-
-    let mut items = [EMPTY_GIFT; MAX_GIFTS];
-    let mut len = 0usize;
-    if bytes.get(*i) == Some(&b']') {
-        *i += 1;
-        return Some((items, 0));
-    }
-
-    loop {
-        if len >= MAX_GIFTS {
-            return None;
-        }
-        items[len] = parse_gift_item(bytes, i)?;
-        len += 1;
-        skip_json_ws(bytes, i);
-        match bytes.get(*i)? {
-            b',' => {
-                *i += 1;
-                skip_json_ws(bytes, i);
-                if bytes.get(*i) == Some(&b']') {
-                    return None;
-                }
-            }
-            b']' => {
-                *i += 1;
-                break;
-            }
-            _ => return None,
-        }
-    }
-
-    Some((items, len as u8))
-}
-
-pub(crate) fn parse_tree_gifts_value(bytes: &[u8], i: &mut usize) -> Option<TreeGifts> {
-    skip_json_ws(bytes, i);
-    if bytes.get(*i) != Some(&b'{') {
-        return None;
-    }
-    *i += 1;
-    skip_json_ws(bytes, i);
-    if bytes.get(*i) == Some(&b'}') {
-        return None;
-    }
-
-    let mut enabled: Option<bool> = None;
-    let mut items: Option<([TreeGift; MAX_GIFTS], u8)> = None;
-
-    loop {
-        let key = parse_json_string(bytes, i)?;
-        skip_json_ws(bytes, i);
-        if bytes.get(*i) != Some(&b':') {
-            return None;
-        }
-        *i += 1;
-        skip_json_ws(bytes, i);
-        match key.as_str() {
-            "enabled" => {
-                if enabled.is_some() {
-                    return None;
-                }
-                enabled = Some(parse_json_bool(bytes, i)?);
-            }
-            "items" => {
-                if items.is_some() {
-                    return None;
-                }
-                items = Some(parse_gift_items(bytes, i)?);
-            }
-            _ => return None,
-        }
-        skip_json_ws(bytes, i);
-        match bytes.get(*i)? {
-            b',' => {
-                *i += 1;
-                skip_json_ws(bytes, i);
-                if bytes.get(*i) == Some(&b'}') {
-                    return None;
-                }
-            }
-            b'}' => {
-                *i += 1;
-                break;
-            }
-            _ => return None,
-        }
-    }
-
-    let (items, len) = items?;
-    Some(TreeGifts {
-        enabled: enabled?,
-        len,
-        items,
-    })
-}
-
 pub fn parse_tree_gifts_json(input: &str) -> Option<TreeGifts> {
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    let gifts = parse_tree_gifts_value(bytes, &mut i)?;
-    skip_json_ws(bytes, &mut i);
-    (i == bytes.len()).then_some(gifts)
+    serde_json::from_str(input).ok()
 }
 
 /// Companion persistence file inside `data_dir` beside `settings.json`.
@@ -556,7 +171,7 @@ pub fn save_tree_gifts(data_dir: &Path, gifts: &TreeGifts) -> io::Result<()> {
         }
     };
 
-    let payload = format!("{}\n", format_tree_gifts_json(&gifts.sanitize()));
+    let payload = format!("{}\n", format_tree_gifts_json(gifts));
     let write_result = {
         let mut file = file;
         file.write_all(payload.as_bytes())
@@ -620,11 +235,10 @@ pub fn frame(
     reduced: bool,
 ) -> Option<Frame> {
     let scale = scale.clamp(MIN_SCALE, MAX_SCALE);
-    let gifts = gifts.sanitize();
     base.filter(|_| tree.enabled).map(|[x, y]| Frame {
         layout: Layout {
             tree,
-            gifts,
+            gifts: *gifts,
             origin: [(x - 65.0 * scale) as f32, (y - 200.0 * scale) as f32],
             scale: scale as f32,
             reduced,
@@ -1028,10 +642,9 @@ mod sys {
     #[cfg(test)]
     mod warp_tests {
         use effects_core::DENSITIES;
-        use effects_core::tree::{Lights, Tree};
+        use effects_core::tree::{Lights, Tree, TreeGift, TreeGifts};
         use effects_render::Snow;
 
-        use super::super::{TreeGift, TreeGifts};
         use crate::scene::Scene;
         use crate::scene::gpu::test_support::{
             create_offscreen_target, create_warp_device, readback_bgra,
@@ -1413,51 +1026,6 @@ mod tests {
             Some(([67.0, 12.0, 40.0, 30.0], 20.0, 170.0))
         );
         assert_eq!(gift_sprite_spec(4), None);
-
-        // Sanitization checks style bounds, finiteness, clamping, 0.1 quantization, and -0.0.
-        assert_eq!(TreeGift::sanitize(0, 10.0), None);
-        assert_eq!(TreeGift::sanitize(4, 10.0), None);
-        assert_eq!(TreeGift::sanitize(1, f32::NAN), None);
-        assert_eq!(TreeGift::sanitize(1, f32::INFINITY), None);
-        assert_eq!(TreeGift::sanitize(1, f32::NEG_INFINITY), None);
-        assert_eq!(
-            TreeGift::sanitize(1, -50.0),
-            Some(TreeGift {
-                style: 1,
-                x: MIN_GIFT_X
-            })
-        );
-        assert_eq!(
-            TreeGift::sanitize(2, 200.0),
-            Some(TreeGift {
-                style: 2,
-                x: MAX_GIFT_X
-            })
-        );
-        assert_eq!(
-            TreeGift::sanitize(3, 16.54),
-            Some(TreeGift { style: 3, x: 16.5 })
-        );
-        let zero = TreeGift::sanitize(1, -0.04).unwrap();
-        assert_eq!(zero.x.to_bits(), 0.0_f32.to_bits());
-
-        // TreeGifts::new filters invalid gifts and caps at MAX_GIFTS.
-        let capped = TreeGifts::new(
-            true,
-            &[
-                TreeGift { style: 0, x: 1.0 },
-                TreeGift { style: 1, x: 10.0 },
-                TreeGift { style: 2, x: 20.0 },
-                TreeGift { style: 3, x: 30.0 },
-                TreeGift { style: 1, x: 40.0 },
-                TreeGift { style: 2, x: 50.0 },
-                TreeGift { style: 3, x: 60.0 },
-                TreeGift { style: 1, x: 70.0 },
-            ],
-        );
-        assert_eq!(capped.len(), MAX_GIFTS);
-        assert_eq!(capped.items()[0], TreeGift { style: 1, x: 10.0 });
-        assert_eq!(capped.items()[5], TreeGift { style: 3, x: 60.0 });
 
         // Default arrangement matches original Tree.png gift positions and formats compactly.
         let default_gifts = TreeGifts::default();

@@ -23,6 +23,7 @@ use effects_core::panel::{Context, Event, Panel, State as PanelState, Status};
 use effects_core::power::PowerState;
 use effects_core::recipe::Recipe;
 use effects_core::screens::Display;
+use effects_core::tree::TreeGifts;
 use effects_core::wallpaper::Previous;
 use effects_core::wallpaper::schedule::{NextChange, TimeOfDay};
 use effects_core::weather::{self, RestingWind};
@@ -37,7 +38,7 @@ use crate::geometry::{DisplayLayout, Monitor, Taskbar, taskbar_surface};
 use crate::login::{Login, ProtocolStatus};
 use crate::objects;
 use crate::overlay;
-use crate::scene::tree::{self, TreeGifts};
+use crate::scene::tree;
 use crate::stats;
 use crate::system::{self, SystemState};
 use crate::tracking::TrackingStats;
@@ -1385,12 +1386,7 @@ impl SettingsStore {
         Ok(true)
     }
 
-    fn tree_gifts(&self) -> &TreeGifts {
-        &self.tree_gifts
-    }
-
     fn set_tree_gifts(&mut self, gifts: TreeGifts) -> Result<(), String> {
-        let gifts = gifts.sanitize();
         if self.tree_gifts == gifts {
             return Ok(());
         }
@@ -1500,6 +1496,10 @@ impl SettingsStore {
         now: Clock,
         from: Option<Client>,
     ) -> Result<(), String> {
+        // Keep the companion file readable by older Windows agents.
+        if let Command::SetTreeGifts { gifts } = command {
+            return self.set_tree_gifts(*gifts);
+        }
         let command = match command {
             Command::HoldWind { share: None } => &Command::HoldWind {
                 share: Some(self.shown_share()),
@@ -1689,6 +1689,7 @@ impl StateInputs<'_> {
             },
             keep_windows_clean: s.keep_windows_clean,
             tree: Some(s.tree()),
+            tree_gifts: Some(self.store.tree_gifts),
             tree_size: Some(s.tree_size()),
             object_layer: Some(s.object_layer()),
             snowman_style: Some(s.snowman_style()),
@@ -1767,26 +1768,23 @@ impl StateInputs<'_> {
 
 #[derive(Default)]
 struct StateUpdates {
-    last: Option<(Message, WallpaperTime, TreeGifts)>,
+    last: Option<(Message, WallpaperTime)>,
 }
 
 impl StateUpdates {
-    fn snapshot(&mut self, state: State, time: WallpaperTime, gifts: TreeGifts) -> &Message {
-        &self
-            .last
-            .insert((Message::State(Box::new(state)), time, gifts))
-            .0
+    fn snapshot(&mut self, state: State, time: WallpaperTime) -> &Message {
+        &self.last.insert((Message::State(Box::new(state)), time)).0
     }
 
-    fn changed(&mut self, state: State, time: WallpaperTime, gifts: TreeGifts) -> Option<&Message> {
+    fn changed(&mut self, state: State, time: WallpaperTime) -> Option<&Message> {
         if matches!(
             &self.last,
-            Some((Message::State(last), last_time, last_gifts))
-                if **last == state && *last_time == time && *last_gifts == gifts
+            Some((Message::State(last), last_time))
+                if **last == state && *last_time == time
         ) {
             return None;
         }
-        Some(self.snapshot(state, time, gifts))
+        Some(self.snapshot(state, time))
     }
 }
 
@@ -2517,27 +2515,23 @@ mod tests {
         assert_eq!(initial.wallpaper_scene, None);
         assert_eq!(initial.applied, None);
         let mut updates = StateUpdates::default();
-        let gifts = TreeGifts::default();
-        updates.snapshot(initial.clone(), WallpaperTime::Auto, gifts);
-        assert_eq!(
-            updates.changed(initial.clone(), WallpaperTime::Auto, gifts),
-            None
-        );
+        updates.snapshot(initial.clone(), WallpaperTime::Auto);
+        assert_eq!(updates.changed(initial.clone(), WallpaperTime::Auto), None);
         let mut next = initial.clone();
         next.launch_at_login = true;
         next.launch_at_login_available = true;
         next.launch_at_login_requires_approval = Some(false);
         assert_eq!(
-            updates.changed(next.clone(), WallpaperTime::Auto, gifts),
+            updates.changed(next.clone(), WallpaperTime::Auto),
             Some(&Message::State(Box::new(next.clone())))
         );
-        assert_eq!(updates.changed(next, WallpaperTime::Auto, gifts), None);
+        assert_eq!(updates.changed(next, WallpaperTime::Auto), None);
         assert!(
             updates
-                .changed(initial.clone(), WallpaperTime::Auto, gifts)
+                .changed(initial.clone(), WallpaperTime::Auto)
                 .is_some()
         );
-        assert_eq!(updates.changed(initial, WallpaperTime::Auto, gifts), None);
+        assert_eq!(updates.changed(initial, WallpaperTime::Auto), None);
     }
 
     #[test]
@@ -7101,30 +7095,16 @@ mod tests {
         // 2. StateUpdates::changed triggers on WallpaperTime change alone.
         let state = state_inputs(&store).build();
         let mut updates = StateUpdates::default();
-        let default_gifts = TreeGifts::default();
-        updates.snapshot(state.clone(), WallpaperTime::Auto, default_gifts);
-        assert_eq!(
-            updates.changed(state.clone(), WallpaperTime::Auto, default_gifts),
-            None
-        );
+        updates.snapshot(state.clone(), WallpaperTime::Auto);
+        assert_eq!(updates.changed(state.clone(), WallpaperTime::Auto), None);
         assert!(
             updates
-                .changed(state.clone(), WallpaperTime::Night, default_gifts)
+                .changed(state.clone(), WallpaperTime::Night)
                 .is_some()
         );
-        assert_eq!(
-            updates.changed(state.clone(), WallpaperTime::Night, default_gifts),
-            None
-        );
-        assert!(
-            updates
-                .changed(state.clone(), WallpaperTime::Day, default_gifts)
-                .is_some()
-        );
-        assert_eq!(
-            updates.changed(state, WallpaperTime::Day, default_gifts),
-            None
-        );
+        assert_eq!(updates.changed(state.clone(), WallpaperTime::Night), None);
+        assert!(updates.changed(state.clone(), WallpaperTime::Day).is_some());
+        assert_eq!(updates.changed(state, WallpaperTime::Day), None);
 
         // 3. build_motion_state propagates wallpaper_time from SettingsStore.
         let frame = PixelRect::new(0, 0, 1920, 1080);
@@ -7567,7 +7547,7 @@ mod tests {
 
     #[test]
     fn tree_gifts_store_persists_propagates_to_snow_config_and_triggers_state_updates() {
-        use crate::scene::tree::TreeGift;
+        use effects_core::tree::TreeGift;
 
         let dir =
             std::env::temp_dir().join(format!("mistle-win-app-tree-gifts-{}", std::process::id()));
@@ -7575,7 +7555,7 @@ mod tests {
         let settings_path = dir.join("settings.json");
 
         let mut store = SettingsStore::open(Settings::default(), Some(settings_path.clone()));
-        assert_eq!(*store.tree_gifts(), TreeGifts::default());
+        assert_eq!(store.tree_gifts, TreeGifts::default());
         assert_eq!(
             store.snow_config(SystemState::default()).tree_gifts,
             TreeGifts::default()
@@ -7590,47 +7570,41 @@ mod tests {
                 TreeGift { style: 3, x: 90.0 },
             ],
         );
-        assert_eq!(store.set_tree_gifts(custom), Ok(()));
-        assert_eq!(*store.tree_gifts(), custom);
+        assert_eq!(
+            store.apply_command(
+                &Command::SetTreeGifts { gifts: custom },
+                Clock::new(UNIX_EPOCH, None),
+                None
+            ),
+            Ok(())
+        );
+        assert_eq!(store.tree_gifts, custom);
         assert_eq!(store.snow_config(SystemState::default()).tree_gifts, custom);
         assert!(tree::tree_gifts_path(&dir).is_file());
 
         let reopened = SettingsStore::open(Settings::default(), Some(settings_path));
-        assert_eq!(*reopened.tree_gifts(), custom);
+        assert_eq!(reopened.tree_gifts, custom);
 
         // Measure mode (`path == None`) updates in memory only.
         let mut measure = SettingsStore::open(Settings::default(), None);
         let hidden = TreeGifts::new(false, &[]);
         assert_eq!(measure.set_tree_gifts(hidden), Ok(()));
-        assert_eq!(*measure.tree_gifts(), hidden);
+        assert_eq!(measure.tree_gifts, hidden);
         assert_eq!(
             measure.snow_config(SystemState::default()).tree_gifts,
             hidden
         );
 
-        // StateUpdates::changed triggers on TreeGifts change alone.
-        let state = state_inputs(&store).build();
         let mut updates = StateUpdates::default();
-        updates.snapshot(state.clone(), WallpaperTime::Auto, TreeGifts::default());
-        assert_eq!(
-            updates.changed(state.clone(), WallpaperTime::Auto, TreeGifts::default()),
-            None
-        );
-        assert!(
-            updates
-                .changed(state.clone(), WallpaperTime::Auto, custom)
-                .is_some()
-        );
-        assert_eq!(
-            updates.changed(state.clone(), WallpaperTime::Auto, custom),
-            None
-        );
-        assert!(
-            updates
-                .changed(state.clone(), WallpaperTime::Auto, hidden)
-                .is_some()
-        );
-        assert_eq!(updates.changed(state, WallpaperTime::Auto, hidden), None);
+        let state = state_inputs(&reopened).build();
+        assert_eq!(state.tree_gifts, Some(custom));
+        updates.snapshot(state.clone(), WallpaperTime::Auto);
+        assert_eq!(updates.changed(state.clone(), WallpaperTime::Auto), None);
+        store.set_tree_gifts(hidden).unwrap();
+        let next = state_inputs(&store).build();
+        assert_eq!(next.tree_gifts, Some(hidden));
+        assert!(updates.changed(next.clone(), WallpaperTime::Auto).is_some());
+        assert_eq!(updates.changed(next, WallpaperTime::Auto), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

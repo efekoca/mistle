@@ -5,8 +5,8 @@ use std::time::Duration;
 use effects_core::ipc::{Message, State};
 
 use crate::protocol::{
-    ConnectionStatus, HostToUi, LineError, MAX_LINE, PROTOCOL_VERSION, TreeGifts, WallpaperTime,
-    parse_agent_line, peek_tree_gifts, peek_wallpaper_time,
+    ConnectionStatus, HostToUi, LineError, MAX_LINE, PROTOCOL_VERSION, WallpaperTime,
+    parse_agent_line, peek_wallpaper_time,
 };
 
 const MAX_SID_LEN: usize = 256;
@@ -121,7 +121,6 @@ pub struct ClientState {
     status: ConnectionStatus,
     last_state: Option<Box<State>>,
     last_wallpaper_time: Option<WallpaperTime>,
-    last_tree_gifts: Option<TreeGifts>,
 }
 
 impl Default for ClientState {
@@ -136,7 +135,6 @@ impl ClientState {
             status: ConnectionStatus::Connecting,
             last_state: None,
             last_wallpaper_time: None,
-            last_tree_gifts: None,
         }
     }
 
@@ -166,10 +164,8 @@ impl ClientState {
         if let Some(time) = self.last_wallpaper_time {
             out.push(HostToUi::WallpaperTime { time });
         }
-        if let Some(gifts) = &self.last_tree_gifts {
-            out.push(HostToUi::TreeGifts {
-                gifts: gifts.clone(),
-            });
+        if let Some(gifts) = self.last_state.as_ref().and_then(|s| s.tree_gifts) {
+            out.push(HostToUi::TreeGifts { gifts });
         }
         if let Some(state) = &self.last_state {
             out.push(HostToUi::AgentMessage {
@@ -183,7 +179,6 @@ impl ClientState {
     pub fn on_manual_reconnect(&mut self) -> Vec<HostToUi> {
         self.last_state = None;
         self.last_wallpaper_time = None;
-        self.last_tree_gifts = None;
         let changed = self.status != ConnectionStatus::Connecting;
         self.status = ConnectionStatus::Connecting;
         if changed {
@@ -198,7 +193,6 @@ impl ClientState {
     pub fn on_pipe_opened(&mut self) {
         self.last_state = None;
         self.last_wallpaper_time = None;
-        self.last_tree_gifts = None;
     }
 
     /// Processes one complete agent JSON line (without `\n`).
@@ -206,7 +200,7 @@ impl ClientState {
         match parse_agent_line(line) {
             Ok(Message::State(state)) => {
                 let next_time = peek_wallpaper_time(line);
-                let next_gifts = peek_tree_gifts(line);
+                let previous_gifts = self.last_state.as_ref().and_then(|s| s.tree_gifts);
                 let mut messages = Vec::with_capacity(4);
                 let became_connected = self.status != ConnectionStatus::Connected;
                 self.status = ConnectionStatus::Connected;
@@ -220,10 +214,9 @@ impl ClientState {
                     self.last_wallpaper_time = Some(time);
                     messages.push(HostToUi::WallpaperTime { time });
                 }
-                if let Some(gifts) = next_gifts
-                    && (became_connected || self.last_tree_gifts.as_ref() != Some(&gifts))
+                if let Some(gifts) = state.tree_gifts
+                    && (became_connected || previous_gifts != Some(gifts))
                 {
-                    self.last_tree_gifts = Some(gifts.clone());
                     messages.push(HostToUi::TreeGifts { gifts });
                 }
                 messages.push(HostToUi::AgentMessage {
@@ -277,7 +270,6 @@ impl ClientState {
     pub fn on_disconnected(&mut self) -> Vec<HostToUi> {
         self.last_state = None;
         self.last_wallpaper_time = None;
-        self.last_tree_gifts = None;
         let changed = self.status != ConnectionStatus::NotRunning;
         self.status = ConnectionStatus::NotRunning;
         if changed {
@@ -545,7 +537,7 @@ mod tests {
 
     #[test]
     fn client_state_tracks_tree_gifts_deduplicates_replays_and_resets() {
-        use crate::protocol::TreeGift;
+        use effects_core::tree::{TreeGift, TreeGifts};
 
         fn state_with_gifts(gifts_json: &str) -> String {
             let trimmed = SAMPLE_STATE
@@ -554,19 +546,16 @@ mod tests {
             format!(r#"{trimmed},"tree_gifts":{gifts_json}}}"#)
         }
 
-        let initial_gifts = TreeGifts {
-            enabled: true,
-            items: vec![
+        let initial_gifts = TreeGifts::new(
+            true,
+            &[
                 TreeGift { style: 2, x: 16.0 },
                 TreeGift { style: 1, x: 112.0 },
             ],
-        };
+        );
         let initial_json =
             r#"{"enabled":true,"items":[{"style":2,"x":16.0},{"style":1,"x":112.0}]}"#;
-        let updated_gifts = TreeGifts {
-            enabled: false,
-            items: vec![TreeGift { style: 3, x: 34.5 }],
-        };
+        let updated_gifts = TreeGifts::new(false, &[TreeGift { style: 3, x: 34.5 }]);
         let updated_json = r#"{"enabled":false,"items":[{"style":3,"x":34.5}]}"#;
 
         let mut client = ClientState::new();
@@ -585,7 +574,7 @@ mod tests {
         assert_eq!(
             first.messages[1],
             HostToUi::TreeGifts {
-                gifts: initial_gifts.clone(),
+                gifts: initial_gifts,
             }
         );
         assert!(matches!(first.messages[2], HostToUi::AgentMessage { .. }));
@@ -604,7 +593,7 @@ mod tests {
         assert_eq!(
             changed.messages[0],
             HostToUi::TreeGifts {
-                gifts: updated_gifts.clone(),
+                gifts: updated_gifts,
             }
         );
         assert!(matches!(changed.messages[1], HostToUi::AgentMessage { .. }));
@@ -622,7 +611,7 @@ mod tests {
         assert_eq!(
             snap[1],
             HostToUi::TreeGifts {
-                gifts: updated_gifts.clone(),
+                gifts: updated_gifts,
             }
         );
         assert!(matches!(snap[2], HostToUi::AgentMessage { .. }));
