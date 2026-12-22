@@ -2,7 +2,7 @@
 //! the current Space; no public API reaches the others.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
 use effects_core::Settings;
@@ -103,6 +103,8 @@ impl Pending {
     }
 }
 
+const FOLDER: &str = "Contents/Resources/Wallpapers";
+
 /// A signed bundle does not change while running. Keep directory scans out of state broadcasts.
 pub(crate) struct Library {
     folder: PathBuf,
@@ -112,8 +114,7 @@ pub(crate) struct Library {
 
 impl Library {
     pub fn bundled() -> Self {
-        let folder = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string())
-            .join("Contents/Resources/Wallpapers");
+        let folder = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string()).join(FOLDER);
         let variants = wallpaper::variants(&folder);
         let scenes = wallpaper::scenes(&variants);
         Self {
@@ -121,6 +122,37 @@ impl Library {
             variants,
             scenes,
         }
+    }
+
+    /// The desktop keeps the old path when Mistle was moved, or first ran from the disk image.
+    fn ours(&self, path: &Path) -> bool {
+        let known = |name: &str| {
+            Variant::parse(name).is_some()
+                && (name.rsplit_once('-'))
+                    .is_some_and(|(stem, _)| wallpaper::SCENES.contains(&stem))
+        };
+        path.parent().is_some_and(|folder| {
+            folder == self.folder
+                || folder.ends_with(FOLDER)
+                    && path.file_name().and_then(|n| n.to_str()).is_some_and(known)
+        })
+    }
+
+    /// Whether every screen in this Space still shows our picture, but one from where Mistle
+    /// used to be.
+    pub fn moved(&self, mtm: MainThreadMarker) -> bool {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let pictures: Vec<_> = NSScreen::screens(mtm)
+            .iter()
+            .map(|screen| workspace.desktopImageURLForScreen(&screen)?.to_file_path())
+            .collect();
+        self.left_behind(&pictures)
+    }
+
+    fn left_behind(&self, pictures: &[Option<PathBuf>]) -> bool {
+        let mut pictures = pictures.iter().map(Option::as_deref);
+        (pictures.clone()).all(|p| p.is_some_and(|p| self.ours(p)))
+            && pictures.any(|p| p.and_then(Path::parent) != Some(&self.folder))
     }
 
     /// Match the actual picture in this Space, including its framing. The stored scene
@@ -140,7 +172,7 @@ impl Library {
         .then_some(size)
     }
 
-    fn scene_size(&self, path: &std::path::Path, scene: &str) -> Option<(u32, u32)> {
+    fn scene_size(&self, path: &Path, scene: &str) -> Option<(u32, u32)> {
         if path.parent()? != self.folder {
             return None;
         }
@@ -167,7 +199,7 @@ impl Library {
                     .as_ref()
                     .filter(|url| url.isFileURL())
                     .and_then(|url| url.to_file_path())
-                    .is_some_and(|p| p.parent() == Some(self.folder.as_path()));
+                    .is_some_and(|p| self.ours(&p));
                 let target = pixels(screen)
                     .and_then(|(w, h)| wallpaper::pick(w, h, &variants))
                     .and_then(|v| NSURL::from_file_path(self.folder.join(&v.file)))
@@ -426,6 +458,31 @@ mod tests {
         assert_eq!(size(PathBuf::from("/photos").join(file)), None);
         assert_eq!(size(folder.join("aurora-fjord-123x456.heic")), None);
         assert_eq!(library.scene_size(&folder.join(file), "pine-valley"), None);
+    }
+
+    #[test]
+    fn our_picture_is_known_after_mistle_was_moved() {
+        let picture = |app: &str, file: &str| PathBuf::from(app).join(FOLDER).join(file);
+        let app = "/Applications/Mistle.app";
+        let library = Library {
+            folder: PathBuf::from(app).join(FOLDER),
+            variants: Vec::new(),
+            scenes: Vec::new(),
+        };
+        let file = "aurora-fjord-3840x2400.heic";
+        let here = picture(app, file);
+        let image = picture("/Volumes/Mistle/Mistle.app", file);
+        assert!(library.ours(&here) && library.ours(&image));
+        assert!(!library.ours(&PathBuf::from("/Users/a/Pictures").join(file)));
+        assert!(!library.ours(&picture("/Applications/Other.app", "lake-3840x2400.heic")));
+
+        let photo = PathBuf::from("/Users/a/lake.jpg");
+        let left_behind = |pictures: &[&PathBuf]| {
+            let pictures: Vec<_> = pictures.iter().map(|&p| Some(p.clone())).collect();
+            library.left_behind(&pictures)
+        };
+        assert!(left_behind(&[&image]) && left_behind(&[&here, &image]));
+        assert!(!left_behind(&[&here]) && !left_behind(&[&image, &photo]) && !left_behind(&[]));
     }
 
     #[test]

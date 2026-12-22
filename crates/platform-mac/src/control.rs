@@ -613,11 +613,11 @@ fn refresh_wallpaper(mtm: MainThreadMarker) {
     }
 }
 
-/// A launch or Space switch can expose an outstanding restore, but is never a
-/// request to put our scene on another desktop.
-fn wallpaper_request(s: &Settings, screens_changed: bool) -> Option<bool> {
+/// A launch or Space switch can expose an outstanding restore or a picture Mistle left behind when
+/// it was moved, but is never a request to put our scene on another desktop.
+fn wallpaper_request(s: &Settings, refresh: bool) -> Option<bool> {
     if s.wallpaper {
-        screens_changed.then_some(true)
+        refresh.then_some(true)
     } else {
         (!s.wallpaper_before.0.is_empty()).then_some(false)
     }
@@ -632,6 +632,10 @@ pub(crate) fn screens_changed(mtm: MainThreadMarker) {
 }
 
 fn sync_wallpaper(mtm: MainThreadMarker, screens_changed: bool) {
+    let refresh = screens_changed
+        || with(|c| c.settings.wallpaper.then(|| c.library.clone()))
+            .flatten()
+            .is_some_and(|library| library.moved(mtm));
     let Some((request, clients)) = with(|c| {
         if c.wallpaper_changing {
             c.deferred_desktop = Some(screens_changed || c.deferred_desktop == Some(true));
@@ -639,7 +643,7 @@ fn sync_wallpaper(mtm: MainThreadMarker, screens_changed: bool) {
         }
         c.server.as_ref().map(|server| {
             (
-                wallpaper_request(&c.settings, screens_changed),
+                wallpaper_request(&c.settings, refresh),
                 server.has_clients(),
             )
         })
