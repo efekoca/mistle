@@ -1,7 +1,7 @@
 use super::*;
 use effects_core::{CatCoat, Rect};
 use effects_core::{Window, objects::CatTarget, plow::Plow, visit::Visit};
-use effects_render::cat::{CAT_MAX_VERTICES, Captures, Load, Loader, Vertex};
+use effects_render::cat::{CAT_MAX_VERTICES, Captures, Load, Loader, Vertex, captures_dir};
 use effects_render::{
     Snow,
     cat::{BedFrame, Cat},
@@ -14,7 +14,7 @@ mod texture;
 static CAPTURES: LazyLock<Captures> = LazyLock::new(|| {
     let dir = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string())
         .join("Contents/Resources/Cat3D");
-    Captures::new(dir, |reason| {
+    Captures::new(captures_dir(dir), |reason| {
         crate::stats::event(format!("Cat unavailable: {reason}"));
         dispatch2::DispatchQueue::main().exec_async(crate::control::cat_unavailable);
     })

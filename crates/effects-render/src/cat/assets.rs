@@ -37,6 +37,28 @@ fn read(file: File, len: usize) -> Option<Bytes> {
     Some(Box::new(bytes))
 }
 
+/// Where the frames are: next to the app, or in the repository for a build under `target`.
+/// `MISTLE_CAT_CAPTURES` overrides both.
+pub fn captures_dir(packaged: PathBuf) -> PathBuf {
+    if let Some(chosen) = std::env::var_os("MISTLE_CAT_CAPTURES").filter(|dir| !dir.is_empty()) {
+        return chosen.into();
+    }
+    find_captures(packaged, Path::is_dir)
+}
+
+fn find_captures(packaged: PathBuf, is_dir: impl Fn(&Path) -> bool) -> PathBuf {
+    let repository = || {
+        packaged
+            .ancestors()
+            .find(|p| p.ends_with("target"))?
+            .parent()
+    };
+    match repository() {
+        Some(root) if !is_dir(&packaged) => root.join("assets/art/cat-3d"),
+        _ => packaged,
+    }
+}
+
 impl Captures {
     pub fn new(dir: PathBuf, report: fn(&str)) -> Self {
         let source = Self {
@@ -161,6 +183,18 @@ mod tests {
         LazyLock,
         atomic::{AtomicUsize, Ordering::Relaxed},
     };
+
+    #[test]
+    fn a_source_build_finds_the_repository_frames_and_an_app_keeps_its_own() {
+        for run in ["repo/target/debug", "repo/target/bundle/Mistle.app"] {
+            let packaged = Path::new(run).join("Cat3D");
+            let source = Path::new("repo/assets/art/cat-3d");
+            assert_eq!(find_captures(packaged.clone(), |_| false), source);
+            assert_eq!(find_captures(packaged.clone(), |_| true), packaged);
+        }
+        let installed = PathBuf::from("Applications/Mistle.app/Cat3D");
+        assert_eq!(find_captures(installed.clone(), |_| false), installed);
+    }
 
     #[test]
     fn missing_captures_report_once() {

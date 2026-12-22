@@ -12,7 +12,7 @@ use effects_core::{
 };
 
 mod assets;
-pub use assets::{Captures, Load, Loader};
+pub use assets::{Captures, Load, Loader, captures_dir};
 mod attention;
 mod bed;
 mod carry;
