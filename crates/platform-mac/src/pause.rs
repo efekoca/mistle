@@ -23,6 +23,8 @@ use objc2_app_kit::{
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
     NSWorkspaceWillSleepNotification,
 };
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFString, CFType};
+use objc2_core_graphics::CGSessionCopyCurrentDictionary;
 use objc2_foundation::{
     NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSNotificationName,
     NSObjectProtocol, ns_string,
@@ -620,16 +622,58 @@ fn user_reasons(settings: &Settings) -> u16 {
     reasons
 }
 
+fn session_flag(dict: &CFDictionary<CFString, CFType>, key: &str) -> Option<bool> {
+    let value = dict.get(&CFString::from_str(key))?;
+    if let Some(b) = value.downcast_ref::<CFBoolean>() {
+        return Some(b.as_bool());
+    }
+    value
+        .downcast_ref::<CFNumber>()
+        .and_then(CFNumber::as_i64)
+        .map(|n| n != 0)
+}
+
+fn session_reasons(locked: Option<bool>, on_console: Option<bool>) -> u16 {
+    let mut reasons = 0;
+    if locked == Some(true) {
+        reasons |= LOCKED;
+    }
+    if on_console == Some(false) {
+        reasons |= SESSION;
+    }
+    reasons
+}
+
+fn current_session_reasons() -> u16 {
+    let Some(dict) = CGSessionCopyCurrentDictionary() else {
+        return 0;
+    };
+    // CGSessionCopyCurrentDictionary returns a dictionary keyed by CFString.
+    let dict = unsafe { dict.cast_unchecked::<CFString, CFType>() };
+    session_reasons(
+        session_flag(dict, "CGSSessionScreenIsLocked"),
+        session_flag(dict, "kCGSSessionOnConsoleKey"),
+    )
+}
+
+/// Clearing `SESSION` or `LOCKED` also drops the other when the session dictionary no longer
+/// reports it, so a combined lock and user-switch cannot leave either reason stuck.
+fn clear_mask(cleared: u16, live_session: u16) -> u16 {
+    let paired = match cleared {
+        SESSION => LOCKED,
+        LOCKED => SESSION,
+        _ => return cleared,
+    };
+    if live_session & paired == 0 {
+        cleared | paired
+    } else {
+        cleared
+    }
+}
+
 /// Takes over the screens' pausing, on the main thread.
 pub(crate) fn install(screens: Vec<Screen>, settings: &Settings) {
     OFF_KEYS.with(|k| k.borrow_mut().clone_from(&settings.screens_off));
-    let every = user_reasons(settings);
-    EVERY.set(every);
-    for s in &screens {
-        let reasons = s.reasons.get() | every | self::off(&s.key);
-        s.reasons.set(reasons);
-        s.enabled.store(reasons & OFF == 0, Relaxed);
-    }
     let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
     let mut observers = vec![observe(
         &workspace,
@@ -674,7 +718,13 @@ pub(crate) fn install(screens: Vec<Screen>, settings: &Settings) {
             if reason == SYSTEM_SLEEP && !on {
                 crate::control::check_break();
             }
-            with(|screens| set_all(screens, reason, on))
+            with(|screens| {
+                if reason == SESSION && !on {
+                    replace_reasons(screens, clear_mask(SESSION, current_session_reasons()), 0);
+                } else {
+                    set_all(screens, reason, on);
+                }
+            })
         }));
     }
     // Locking without sleeping or switching users need not deactivate the session.
@@ -684,8 +734,22 @@ pub(crate) fn install(screens: Vec<Screen>, settings: &Settings) {
         (ns_string!("com.apple.screenIsUnlocked"), false),
     ] {
         observers.push(observe(&distributed, name, None, move || {
-            with(|screens| set_all(screens, LOCKED, locked))
+            with(|screens| {
+                if locked {
+                    set_all(screens, LOCKED, true);
+                } else {
+                    replace_reasons(screens, clear_mask(LOCKED, current_session_reasons()), 0);
+                }
+            })
         }));
+    }
+    // Query after registering observers so an unlock or session switch in flight cannot be missed.
+    let every = user_reasons(settings) | current_session_reasons();
+    EVERY.set(every);
+    for s in &screens {
+        let reasons = s.reasons.get() | every | self::off(&s.key);
+        s.reasons.set(reasons);
+        s.enabled.store(reasons & OFF == 0, Relaxed);
     }
     let controller = Controller {
         panels: watch_panels(&screens),
@@ -1471,6 +1535,50 @@ mod tests {
             let was = FULL_SCREEN | other;
             assert!(!resumes_early(was, Some(leaving), false, true), "{was:#x}");
         }
+    }
+
+    #[test]
+    fn initial_session_state_pauses_only_when_locked_or_off_console_and_always_clears() {
+        assert_eq!(session_reasons(None, None), 0);
+        assert_eq!(session_reasons(Some(false), None), 0);
+        assert_eq!(session_reasons(None, Some(true)), 0);
+        assert_eq!(session_reasons(Some(false), Some(true)), 0);
+        assert_eq!(session_reasons(Some(true), None), LOCKED);
+        assert_eq!(session_reasons(Some(true), Some(true)), LOCKED);
+        assert_eq!(session_reasons(None, Some(false)), SESSION);
+        assert_eq!(session_reasons(Some(false), Some(false)), SESSION);
+        assert_eq!(session_reasons(Some(true), Some(false)), LOCKED | SESSION);
+        assert_eq!((LOCKED | SESSION) & IDLE, LOCKED | SESSION);
+        assert_eq!((LOCKED | SESSION) & AT_ONCE, LOCKED | SESSION);
+
+        let locked_key = CFString::from_str("CGSSessionScreenIsLocked");
+        let console_key = CFString::from_str("kCGSSessionOnConsoleKey");
+        let ignored_key = CFString::from_str("other");
+        let one = CFNumber::new_i32(1);
+        let text = CFString::from_str("true");
+        let keys: [&CFString; 3] = [&locked_key, &console_key, &ignored_key];
+        let vals: [&CFType; 3] = [one.as_ref(), CFBoolean::new(false).as_ref(), text.as_ref()];
+        let dict = CFDictionary::from_slices(&keys, &vals);
+        assert_eq!(session_flag(&dict, "CGSSessionScreenIsLocked"), Some(true));
+        assert_eq!(session_flag(&dict, "kCGSSessionOnConsoleKey"), Some(false));
+        assert_eq!(session_flag(&dict, "other"), None);
+        assert_eq!(session_flag(&dict, "missing"), None);
+
+        // Unlock and session-active clear the reason(s) set at launch while preserving others.
+        assert_eq!(clear_mask(LOCKED, 0), LOCKED | SESSION);
+        assert_eq!(clear_mask(LOCKED, SESSION), LOCKED);
+        assert_eq!(clear_mask(SESSION, 0), SESSION | LOCKED);
+        assert_eq!(clear_mask(SESSION, LOCKED), SESSION);
+
+        let before = EVERY.replace(USER | LOCKED | SESSION);
+        replace_reasons(&[], clear_mask(SESSION, LOCKED), 0);
+        assert_eq!(EVERY.get(), USER | LOCKED);
+        replace_reasons(&[], clear_mask(LOCKED, 0), 0);
+        assert_eq!(EVERY.get(), USER);
+        EVERY.set(USER | LOCKED | SESSION);
+        replace_reasons(&[], clear_mask(SESSION, 0), 0);
+        assert_eq!(EVERY.replace(before), USER);
+        assert_eq!(current_session_reasons() & !(LOCKED | SESSION), 0);
     }
 
     #[test]
