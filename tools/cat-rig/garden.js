@@ -33,15 +33,15 @@ export class Garden extends Companion {
   }
   get phase() {
     if (this.mode === 'stroll') {
-      if (this.pet > 0.15 && this.trip.waiting) return 'Keyfi yerinde';
-      if (this.trip.waiting) return this.trip.parked ? 'Seni bekliyor.' : 'Etrafına bakınıyor.';
+      if (this.pet > 0.15 && this.trip.waiting) return 'Content';
+      if (this.trip.waiting) return this.trip.parked ? 'Waiting for you.' : 'Looking around.';
       return this.trip.frame < 68
-        ? 'Ayağa kalkıyor…'
+        ? 'Standing up...'
         : this.trip.frame > 510
-          ? 'Yerine oturuyor…'
-          : 'Karda geziniyor.';
+          ? 'Sitting back down...'
+          : 'Strolling in the snow.';
     }
-    if (this.mode === 'stretch') return 'Geriniyor…';
+    if (this.mode === 'stretch') return 'Stretching...';
     return super.phase;
   }
   setMotion(value) {

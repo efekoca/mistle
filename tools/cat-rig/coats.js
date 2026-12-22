@@ -5,7 +5,7 @@ const rgb = (hex) => [hex >> 16, (hex >> 8) & 255, hex & 255];
 const blue = [0x081b34, 0x073147, 0xadcadf, 0x9ab9d0, 0x496a82].map(rgb);
 
 const ginger = {
-  name: 'Sarman',
+  name: 'Ginger',
   markings: 1,
   coat: 0xf78035,
   crest: 0xffbb5b,
@@ -31,7 +31,7 @@ const ginger = {
 
 const grey = {
   ...ginger,
-  name: 'Gri',
+  name: 'Grey',
   coat: 0x888b9e,
   crest: 0xbdbecb,
   stripe: 0x3e4057,
@@ -47,7 +47,7 @@ const grey = {
   whiskers: 0xe8f0f8,
 };
 const black = {
-  name: 'Siyah',
+  name: 'Black',
   markings: 0.98,
   coat: 0x131520,
   crest: 0x373a49,
@@ -72,7 +72,7 @@ const black = {
 };
 const white = {
   ...ginger,
-  name: 'Beyaz',
+  name: 'White',
   markings: 0.85,
   coat: 0xb5c8e0,
   crest: 0xe4ecf6,

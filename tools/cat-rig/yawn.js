@@ -16,7 +16,7 @@ export class Dawn extends Cradle {
   }
   get phase() {
     if (this.mode !== 'yawn') return super.phase;
-    return this.yawnTime < 15 ? 'Gözleri kapanıyor…' : this.yawnTime < 107 ? 'Esniyor…' : 'Keyfi yerinde.';
+    return this.yawnTime < 15 ? 'Closing eyes...' : this.yawnTime < 107 ? 'Yawning...' : 'Content.';
   }
   yawn(automatic = false) {
     if (!this.ballReady) return false;

@@ -3,14 +3,14 @@ import { v, q, pi, tau, curve, mix } from './shape.js';
 
 export const walkFrames = 600;
 export const walkPhases = [
-  [0, 'Oturuş'],
-  [30, 'Kalkış'],
-  [80, 'Yürüyüş'],
-  [146, 'Dönüş'],
-  [263, 'Geri yürüyüş'],
-  [374, 'Eve dönüş'],
-  [511, 'Oturma'],
-  [576, 'Oturuş'],
+  [0, 'Seated'],
+  [30, 'Rising'],
+  [80, 'Walking'],
+  [146, 'Turning'],
+  [263, 'Walking back'],
+  [374, 'Returning'],
+  [511, 'Sitting'],
+  [576, 'Seated'],
 ];
 
 const { sin, cos } = Math;

@@ -16,10 +16,10 @@ The cat is rendered ahead of time. Those files are around 45 MB per coat, so the
 ```sh
 cd tools/cat-rig
 npm ci
-MISTLE_COAT=ginger npm run build:desktop -- ../../assets/art/cat-3d
+npm run build:desktop -- ../../assets/art/cat-3d
 ```
 
-Leave `MISTLE_COAT` out for all four coats.
+Render all four coats together; a partial set disables the cat and breaks the tests.
 
 ## Before you open a pull request
 

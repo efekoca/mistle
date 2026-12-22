@@ -36,8 +36,8 @@ export class Cradle extends SnowGarden {
     return Math.max(3.41, this.origin?.z ?? 0);
   }
   get phase() {
-    if (this.mode === 'carry') return 'Kucağında.';
-    if (this.mode === 'land') return this.lift.height ? 'Patilerini açıyor…' : 'Kara kondu.';
+    if (this.mode === 'carry') return 'Held.';
+    if (this.mode === 'land') return this.lift.height ? 'Opening paws...' : 'Landed in the snow.';
     return super.phase;
   }
   pickUp() {

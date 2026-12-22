@@ -7,13 +7,13 @@ export const frames = 520,
 export const upperLength = 0.415,
   foreLength = 0.465;
 export const phases = [
-  [0, 'Oturuş'],
-  [27, 'Alçalma'],
-  [96, 'Dinlenme'],
-  [129, 'Yatış'],
-  [194, 'Uyku'],
-  [416, 'Uyanış'],
-  [498, 'Oturuş'],
+  [0, 'Seated'],
+  [27, 'Lowering'],
+  [96, 'Resting'],
+  [129, 'Lying down'],
+  [194, 'Asleep'],
+  [416, 'Waking'],
+  [498, 'Seated'],
 ];
 const pulse = (f, start, end) => Math.sin(pi * curve(start, end, f));
 const span = (f, a, b, c, d) => curve(a, b, f) * (1 - curve(c, d, f));

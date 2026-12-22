@@ -24,7 +24,7 @@ const ray = new Raycaster();
 const samples = process.argv.includes('--subframes') ? 4 : 1;
 assert.equal(fps, 60);
 assert(playFrames >= 7 * fps && playFrames <= 11 * fps);
-assert.deepEqual(playPhases[0], [0, 'Oturuş']);
+assert.deepEqual(playPhases[0], [0, 'Seated']);
 for (const [i, [f, name]] of playPhases.entries()) {
   assert(f < playFrames && (!i || f > playPhases[i - 1][0]) && name.length);
 }

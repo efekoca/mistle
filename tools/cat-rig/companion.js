@@ -105,13 +105,13 @@ export class Companion {
     );
   }
   get phase() {
-    if (this.held) return 'Topu izliyor';
+    if (this.held) return 'Watching the ball';
     if (this.mode === 'toss') return playPhases.filter(([f]) => this.frame >= f).at(-1)[1];
-    if (this.mode === 'drop') return 'Sekiş';
-    if (this.mode === 'down') return 'Uykuya dalıyor';
-    if (this.mode === 'up') return 'Uyanıyor';
-    if (this.mode === 'sleep') return this.pet > 0.15 ? 'Derin nefes' : 'Uyuyor';
-    return this.pet > 0.15 ? 'Keyfi yerinde' : 'Birlikte';
+    if (this.mode === 'drop') return 'Bouncing';
+    if (this.mode === 'down') return 'Falling asleep';
+    if (this.mode === 'up') return 'Waking up';
+    if (this.mode === 'sleep') return this.pet > 0.15 ? 'Deep breath' : 'Asleep';
+    return this.pet > 0.15 ? 'Content' : 'Together';
   }
   look(x, y) {
     this.targetX = clamp(x);

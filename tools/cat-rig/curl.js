@@ -5,13 +5,13 @@ import { releaseCoat } from './curl-coat.js';
 import { asleepAt, curlFrames, curlPose, wakeAt } from './curl-pose.js';
 
 export function curlPhase(f) {
-  if (f < 12 || f >= 814) return 'Oturuş';
-  if (f < 96) return 'Patileri toplama';
-  if (f < 165) return 'Dinlenme';
-  if (f < asleepAt) return 'Kıvrılma';
-  if (f < wakeAt) return f >= 388 && f < 420 ? 'Rüya' : 'Derin uyku';
-  if (f < 706) return 'Uyanış';
-  return 'Doğrulma';
+  if (f < 12 || f >= 814) return 'Seated';
+  if (f < 96) return 'Tucking paws';
+  if (f < 165) return 'Resting';
+  if (f < asleepAt) return 'Curling up';
+  if (f < wakeAt) return f >= 388 && f < 420 ? 'Dreaming' : 'Deep sleep';
+  if (f < 706) return 'Waking';
+  return 'Sitting up';
 }
 
 // The film has a fixed sleep interval. In the garden Mistle stays
@@ -30,9 +30,9 @@ export class Nester extends Snuggle {
     return super.collecting || (this.mode === 'curled' && this.snowing);
   }
   get phase() {
-    if (this.mode === 'curled') return this.pet > 0.15 ? 'Derin bir nefes alıyor.' : 'Kıvrılmış uyuyor.';
-    if (this.mode === 'nest') return this.frame < 115 ? 'Patilerini topluyor…' : 'Kıvrılıyor…';
-    if (this.mode === 'uncurl') return 'Uyanıyor…';
+    if (this.mode === 'curled') return this.pet > 0.15 ? 'Taking a deep breath.' : 'Curled up asleep.';
+    if (this.mode === 'nest') return this.frame < 115 ? 'Tucking paws...' : 'Curling up...';
+    if (this.mode === 'uncurl') return 'Waking up...';
     return super.phase;
   }
   curl() {

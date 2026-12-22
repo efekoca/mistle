@@ -8,17 +8,17 @@ const catchAt = 138,
   hitAt = 356,
   releaseAt = 362;
 export const playPhases = [
-  [0, 'Oturuş'],
-  [40, 'Takip'],
-  [106, 'Uzanış'],
-  [catchAt, 'Yakalama'],
-  [198, 'Sarılma'],
-  [264, 'Merak'],
-  [314, 'Hazırlık'],
-  [hitAt, 'Vuruş'],
-  [378, 'Sekiş'],
-  [416, 'Toparlanma'],
-  [481, 'Oturuş'],
+  [0, 'Seated'],
+  [40, 'Watching'],
+  [106, 'Reaching'],
+  [catchAt, 'Catching'],
+  [198, 'Cradling'],
+  [264, 'Curious'],
+  [314, 'Winding up'],
+  [hitAt, 'Swatting'],
+  [378, 'Bouncing'],
+  [416, 'Settling'],
+  [481, 'Seated'],
 ];
 
 const wrap = (frame) => ((frame % playFrames) + playFrames) % playFrames;

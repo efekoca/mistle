@@ -1,40 +1,41 @@
 # Kiri's rig
 
-Kiri is a real 3D model, but Mistle doesn't render one on your desktop. This folder poses the model, renders every frame ahead of time in Chrome and packs the frames into one file per coat. The app only decodes and draws them, which is how a furry cat fits into a few milliseconds.
+Kiri is a 3D model, but Mistle never runs one. This tool poses the model, renders every frame in headless Chrome and packs each coat into one `.mcat` file. The app only unpacks and draws those frames.
 
-## Render the frames the app uses
-
-You need Node 22 or later and Chrome. Outside macOS, point `CHROME` at the browser's executable.
+You need Node 22 or later and Chrome. If Chrome isn't in its usual place on a Mac, set `CHROME` to its path.
 
 ```sh
 npm ci
 npm run build:desktop -- ../../assets/art/cat-3d
 ```
 
-That writes `ginger.mcat`, `grey.mcat`, `black.mcat` and `white.mcat`. Each holds 93 sequences and 6,362 frames, and is about 45 to 55 MB. `MISTLE_COAT=ginger` renders just one. The app looks for these files in `assets/art/cat-3d`, or wherever `MISTLE_CAT_CAPTURES` points.
+That writes `ginger.mcat`, `grey.mcat`, `black.mcat` and `white.mcat`, around 45 MB each. The app wants all four. With one missing it leaves the cat out.
 
-A frame is more than a picture. It also carries the mask that snow settles on, where each paw touches the ground and which pixels count as the cat when you click.
-
-## Check a change
+## Tests
 
 ```sh
-npm run test:desktop
+npm test                                             # the poses, without Chrome
+npm run test:frames -- ../../assets/art/cat-3d       # the files you rendered
+node tests/desktop-visibility.mjs                    # what the camera sees, with Chrome
 ```
 
-This measures the poses a quarter of a frame apart: bone lengths, paws that must not slide, how close the face gets to the snowball, how fast the ball leaves the paw. Then it unpacks every coat and checks all the frames again. From the repository root, `cargo test -p platform-mac cat` draws the packed frames with Metal.
+The first one is where most mistakes show up. It walks through the movements and checks that bones keep their length, planted paws stay where they are, nothing sinks into the floor and every movement starts where the one before it ended. Adding `--subframes` to a suite also checks the poses between two frames.
 
-Numbers don't tell you whether a movement looks like a cat, so film it too and watch it at a quarter speed. Most tests on the Metal side can record what they draw. Set one of these to a new file path and you get raw 640 × 360 BGRA at 30 frames a second:
+## Where things are
 
-| Variable | Test | What it shows |
-|---|---|---|
-| `MISTLE_DROP_BGRA` | `desktop::drops` | Picking Kiri up and letting go from different heights |
-| `MISTLE_LIFE_BGRA` | `desktop::life` | Washing, scratching, preening, watching |
-| `MISTLE_PLAY_BGRA` | `production_snowball` | Playing with a snowball; choose the scene with `MISTLE_PLAY_SHOT` |
-| `MISTLE_TURN_BGRA` | `scheduled_turns` | Turning around while standing and sitting |
-| `MISTLE_REACTIONS_BGRA` | `held_reactions` | Small reactions in every coat |
+| | |
+|---|---|
+| `model.js`, `kitten.js`, `shape.js`, `fluff.js`, `coats.js` | the body, the fur and the four coats |
+| `motion.js`, `walk.js`, `play.js`, `*-pose.js` | single movements |
+| `desktop.js`, `desktop-*.js`, `life.js`, `life-*.js` | the tracks the app plays, built from those movements |
+| `desktop-pack.mjs`, `desktop-codec.mjs` | rendering and packing |
 
-## Find your way around
+## The file format
 
-- `kitten.js`, `shape.js`, `fluff.js` and `coats.js` build the body, the fur and the four coats.
-- The `desktop-*.js` files hold the movements the app uses. `desktop-pack.mjs` renders and packs them.
-- The `.html` pages are the studies each movement started from. Their labels are in Turkish. `npm run build:hug`, for example, builds the one where Kiri learned to hold a snowball.
+A `.mcat` file starts with the eight bytes `MCAT3D11`. After that come 93 tracks in a fixed order, 6,372 frames in total. All numbers are little-endian.
+
+Each track has a 12-byte name and a frame count. Each frame has 25 floats and a compressed picture. The floats say where the paws are and how much weight each one carries, where you can grab the cat, how far the frame has travelled and where the snowball sits.
+
+A picture is 224 × 144 pixels in premultiplied Display P3. A second plane says where snow may lie on the fur. The track where Kiri holds a snowball has a third plane, so the paws can go in front of the ball. Pictures are Huffman coded, either on their own or as the difference from one other frame in the track. That way the app never has to unpack more than two pictures to show one.
+
+`desktop-codec.mjs` writes the format and `crates/effects-render/src/cat/frames.rs` reads it. If you change one, change the other and the signature.

@@ -7,10 +7,10 @@ import { catchTime, embrace, holdAt, hugFur, hugPose } from './hug-pose.js';
 export function hugPhase(f) {
   const t = f - holdAt;
   if (t <= 0 || t >= embrace) return pouncePhase(catchTime(f));
-  if (t < 64) return 'Yana yatış';
-  if (t < 138) return 'Pati oyunu';
-  if (t < 177) return 'Sokulma';
-  return 'Doğrulma';
+  if (t < 64) return 'Rolling over';
+  if (t < 138) return 'Paw play';
+  if (t < 177) return 'Snuggling';
+  return 'Sitting up';
 }
 
 // Preserve the approach from wherever the player left the ball, and

@@ -4,9 +4,9 @@ import { walkFrames, walkPhases, walkPose } from './walk.js';
 import { playFrames, playPhases, playPose, createSnowball, setSnowball } from './play.js';
 
 export const clips = {
-  rest: { name: 'Uyku', frames, phases, pose },
-  walk: { name: 'Yürüyüş', frames: walkFrames, phases: walkPhases, pose: walkPose },
-  play: { name: 'Kartopu', frames: playFrames, phases: playPhases, pose: playPose },
+  rest: { frames, phases, pose },
+  walk: { frames: walkFrames, phases: walkPhases, pose: walkPose },
+  play: { frames: playFrames, phases: playPhases, pose: playPose },
 };
 
 export const snowOpacity = (ball) => 1 - curve(5.35, 6.34, ball.position.z);

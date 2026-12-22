@@ -6,7 +6,7 @@ import { walkFrames, walkPhases, walkPose } from '../walk.js';
 
 assert.equal(fps, 60);
 assert(Number.isInteger(walkFrames) && walkFrames >= 7 * fps && walkFrames <= 11 * fps);
-assert.deepEqual(walkPhases[0], [0, 'Oturuş']);
+assert.deepEqual(walkPhases[0], [0, 'Seated']);
 for (const [i, [start, label]] of walkPhases.entries()) {
   assert(label && start < walkFrames && (!i || start > walkPhases[i - 1][0]));
 }

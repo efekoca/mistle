@@ -11,10 +11,10 @@ export function pounceFur(dress, f) {
 }
 
 export function pouncePhase(f) {
-  if (f < 32) return 'Takip';
-  if (f < 67) return 'Pusu';
-  if (f < 109) return 'Hazırlık';
-  if (f < snowball.catchAt) return 'Atılış';
+  if (f < 32) return 'Tracking';
+  if (f < 67) return 'Crouching';
+  if (f < 109) return 'Winding up';
+  if (f < snowball.catchAt) return 'Pouncing';
   return playPhases.filter(([start]) => f >= start).at(-1)[1];
 }
 

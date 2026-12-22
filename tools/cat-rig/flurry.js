@@ -22,12 +22,12 @@ export class SnowGarden extends Garden {
   get phase() {
     const f = this.actionFrame;
     if (this.mode === 'reach') {
-      if (f < touchFrame * 0.59) return 'Kar tanesini izliyor.';
-      if (f < touchFrame) return 'Patisini uzatıyor…';
-      if (f < thawFrame) return 'Yakaladı!';
-      return f < meltFrame ? 'Patisinde eriyor…' : 'Kar tanesi eridi.';
+      if (f < touchFrame * 0.59) return 'Watching a snowflake.';
+      if (f < touchFrame) return 'Reaching out...';
+      if (f < thawFrame) return 'Caught it!';
+      return f < meltFrame ? 'Melting on a paw...' : 'The snowflake melted.';
     }
-    if (this.mode === 'shake') return f < 88 ? 'Silkeleniyor…' : 'Rahatladı.';
+    if (this.mode === 'shake') return f < 88 ? 'Shaking off...' : 'Relieved.';
     return super.phase;
   }
   get moving() {
