@@ -226,6 +226,7 @@ pub(crate) fn update(mtm: MainThreadMarker) {
     EDGE.store(tiles.edge as u8, Relaxed);
     AUTOHIDE.store(tiles.autohide, Relaxed);
     STALE.store(true, Relaxed);
+    crate::refresh_work_areas(mtm);
     if crate::ax::on() {
         crate::windows::poll_now();
         return;

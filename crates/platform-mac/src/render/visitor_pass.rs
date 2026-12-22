@@ -54,6 +54,7 @@ impl Stage {
             visit: RefCell::new(self.visit),
             dock: Arc::new(Mutex::new(self.dock)),
             frame: Cell::new(Rect::new(index as f64 * w, 0., w, h)),
+            work_area: Cell::new(Rect::new(0., 0., w, h)),
             windows,
             screen: Cell::new(index),
             key: index.to_string().into(),

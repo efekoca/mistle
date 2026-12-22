@@ -227,6 +227,19 @@ pub(crate) fn area(frame: CGRect, visible: CGRect, main_height: f64) -> Area {
     }
 }
 
+/// Screen-local work area in top-left point coordinates for window perches.
+/// Reserves the menu bar / camera housing at the top and any side Dock, while
+/// keeping the bottom edge open so windows beside a centred bottom Dock still work.
+pub(crate) fn perch_area(frame: CGRect, visible: CGRect, safe_top: f64) -> Rect {
+    let width = frame.size.width.max(0.0);
+    let height = frame.size.height.max(0.0);
+    let left = (visible.origin.x - frame.origin.x).clamp(0.0, width);
+    let right = (visible.origin.x + visible.size.width - frame.origin.x).clamp(left, width);
+    let menu_bar = (frame.origin.y + frame.size.height) - (visible.origin.y + visible.size.height);
+    let top = menu_bar.max(safe_top).clamp(0.0, height);
+    Rect::new(left, top, right - left, height - top)
+}
+
 struct Listed {
     window: Window,
     layer: i64,
@@ -1457,5 +1470,48 @@ mod tests {
             ..listed(18, AREA.frame)
         };
         assert!(signals(&AREA, &[overview]).overview);
+    }
+
+    #[test]
+    fn perch_area_converts_top_and_side_insets_without_clipping_bottom_dock() {
+        use objc2_core_foundation::{CGPoint, CGSize};
+        let rect = |x, y, w, h| CGRect::new(CGPoint::new(x, y), CGSize::new(w, h));
+
+        // Primary notched display with visible menu bar (38 pt) and bottom Dock (85 pt):
+        // bottom stays at full screen height so windows beside the centred Dock stay perchable.
+        let primary = rect(0.0, 0.0, 1512.0, 982.0);
+        let with_bottom_dock = rect(0.0, 85.0, 1512.0, 859.0);
+        assert_eq!(
+            perch_area(primary, with_bottom_dock, 38.0),
+            Rect::new(0.0, 38.0, 1512.0, 944.0)
+        );
+
+        // Hidden menu bar on a notched display still reserves the camera housing inset.
+        assert_eq!(
+            perch_area(primary, primary, 32.0),
+            Rect::new(0.0, 32.0, 1512.0, 950.0)
+        );
+
+        // Left Dock (76 pt) on a primary display reserves left width and menu bar.
+        let with_left_dock = rect(76.0, 0.0, 1436.0, 957.0);
+        assert_eq!(
+            perch_area(primary, with_left_dock, 0.0),
+            Rect::new(76.0, 25.0, 1436.0, 957.0)
+        );
+
+        // Right Dock (80 pt) on an offset secondary display converts to screen-local coords.
+        let secondary = rect(-1920.0, -1080.0, 1920.0, 1080.0);
+        let with_right_dock = rect(-1920.0, -1080.0, 1840.0, 1055.0);
+        assert_eq!(
+            perch_area(secondary, with_right_dock, 0.0),
+            Rect::new(0.0, 25.0, 1840.0, 1055.0)
+        );
+
+        // Auto-hidden side Dock restores the full width.
+        let hidden_side = rect(-1920.0, -1080.0, 1920.0, 1055.0);
+        assert_eq!(
+            perch_area(secondary, hidden_side, 0.0),
+            Rect::new(0.0, 25.0, 1920.0, 1055.0)
+        );
     }
 }

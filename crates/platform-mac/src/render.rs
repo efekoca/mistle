@@ -124,6 +124,8 @@ pub(crate) struct ScreenRender {
     pub dock: Arc<Mutex<Option<Rect>>>,
     /// This screen in window list coordinates.
     pub frame: Cell<Rect>,
+    /// Screen-local perchable work area (top menu bar / notch and side Docks reserved).
+    pub work_area: Cell<Rect>,
     /// Seconds after vsync at which a frame is committed.
     pub phase: f64,
     /// Target seconds between frames.
@@ -285,6 +287,7 @@ impl Ticker {
                                 cat.freeze(desk);
                                 return None;
                             }
+                            cat.limit_window_perches(s.work_area.get(), &[]);
                             Some(cat::Play {
                                 cat,
                                 idle,
@@ -980,7 +983,7 @@ pub(crate) fn separate_snowman(key: String, from: Option<effects_core::ipc::serv
 
 /// Runs `links` on the render thread from now on, for the screens at `frames`; links kept from
 /// unchanged screens run on, the rest stop and their surfaces and buffers go with them.
-fn run_links(links: Vec<Slot<Link>>, frames: &[Rect]) {
+fn run_links(links: Vec<Slot<Link>>, frames: &[Rect], work_areas: &[Rect]) {
     let run_loop = NSRunLoop::currentRunLoop();
     for slot in &links {
         if let Slot::New((link, _)) = slot {
@@ -988,9 +991,13 @@ fn run_links(links: Vec<Slot<Link>>, frames: &[Rect]) {
         }
     }
     let (links, old) = Slot::assemble(LINKS.take(), links);
-    for (i, ((_, ticker), frame)) in links.iter().zip(frames).enumerate() {
-        ticker.ivars().screen.set(i);
-        ticker.ivars().frame.set(*frame);
+    for (i, (((_, ticker), frame), work_area)) in
+        links.iter().zip(frames).zip(work_areas).enumerate()
+    {
+        let s = ticker.ivars();
+        s.screen.set(i);
+        s.frame.set(*frame);
+        s.work_area.set(*work_area);
     }
     LINKS.set(links);
     update_event_status();
@@ -1000,12 +1007,25 @@ fn run_links(links: Vec<Slot<Link>>, frames: &[Rect]) {
     }
 }
 
-/// Replaces the display links, when the screens change.
-pub(crate) fn replace(links: Vec<Slot<Link>>, frames: Vec<Rect>) {
-    let links = AssertSend(Cell::new(Some((links, frames))));
+pub(crate) fn set_work_areas(work_areas: Vec<Rect>) {
+    if RUN_LOOP.get().is_none() {
+        return;
+    }
     on_render_thread(move || {
-        if let Some((links, frames)) = links.0.take() {
-            run_links(links, &frames);
+        LINKS.with_borrow(|links| {
+            for ((_, ticker), area) in links.iter().zip(&work_areas) {
+                ticker.ivars().work_area.set(*area);
+            }
+        });
+    });
+}
+
+/// Replaces the display links, when the screens change.
+pub(crate) fn replace(links: Vec<Slot<Link>>, frames: Vec<Rect>, work_areas: Vec<Rect>) {
+    let links = AssertSend(Cell::new(Some((links, frames, work_areas))));
+    on_render_thread(move || {
+        if let Some((links, frames, work_areas)) = links.0.take() {
+            run_links(links, &frames, &work_areas);
         }
     });
 }
@@ -1020,11 +1040,11 @@ pub(crate) fn on_render_thread(work: impl Fn() + 'static) {
 
 /// Runs the display links on a dedicated user-interactive thread, so waiting for the commit phase
 /// or the GPU never blocks the main thread.
-pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>) {
-    let links = AssertSend((links, frames));
+pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>, work_areas: Vec<Rect>) {
+    let links = AssertSend((links, frames, work_areas));
     let (started, ready) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let (links, frames) = { links }.0;
+        let (links, frames, work_areas) = { links }.0;
         name_thread(c"render");
         let current = CFRunLoop::current().expect("run loop");
         RUN_LOOP.get_or_init(|| AssertSend(current));
@@ -1032,7 +1052,7 @@ pub(crate) fn spawn(links: Vec<Slot<Link>>, frames: Vec<Rect>) {
         unsafe {
             libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
         }
-        run_links(links, &frames);
+        run_links(links, &frames, &work_areas);
         NSRunLoop::currentRunLoop().run();
     });
     ready.recv().unwrap();

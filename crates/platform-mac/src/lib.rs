@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use effects_core::screens::{Area, Display, DisplayKeys, Placement, Slot, unchanged};
-use effects_core::{DENSITIES, Settings, WINDS};
+use effects_core::{DENSITIES, Rect, Settings, WINDS};
 use effects_render::Snow;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -193,6 +193,7 @@ pub fn run(options: Options) {
     render::spawn(
         overlays.links,
         overlays.areas.iter().map(|a| a.frame).collect(),
+        overlays.work_areas,
     );
     pause::install(
         Slot::assemble(Vec::new(), overlays.paused).0,
@@ -256,6 +257,7 @@ impl Rig {
 /// Every screen's overlay, in the order of `NSScreen::screens`.
 struct Overlays {
     areas: Vec<Area>,
+    work_areas: Vec<Rect>,
     docks: Vec<Slot<dock::Dock>>,
     paused: Vec<Slot<pause::Screen>>,
     links: Vec<Slot<render::Link>>,
@@ -347,21 +349,39 @@ fn arrangement(mtm: MainThreadMarker) -> Arrangement {
     arrangement
 }
 
-/// Each screen in window list coordinates, with its menu bar. Keep trees below
-/// the camera housing even when the user hides the menu bar.
-fn areas(mtm: MainThreadMarker) -> Vec<Area> {
+/// Each screen in window list coordinates, with its menu bar and perchable work area.
+/// Keep trees and perches below the camera housing even when the user hides the menu bar.
+fn areas(mtm: MainThreadMarker) -> (Vec<Area>, Vec<Rect>) {
     let screens = NSScreen::screens(mtm);
     let main_height = screens.firstObject().map_or(0.0, |s| s.frame().size.height);
-    let (areas, insets) = screens
+    let mut areas = Vec::with_capacity(screens.len());
+    let mut work_areas = Vec::with_capacity(screens.len());
+    let mut insets = Vec::with_capacity(screens.len());
+    for screen in screens.iter() {
+        let (frame, visible) = (screen.frame(), screen.visibleFrame());
+        let safe_top = screen.safeAreaInsets().top;
+        let area = windows::area(frame, visible, main_height);
+        let work = windows::perch_area(frame, visible, safe_top);
+        insets.push((screen_key(&screen), work.y));
+        areas.push(area);
+        work_areas.push(work);
+    }
+    hit::set_top_insets(insets);
+    (areas, work_areas)
+}
+
+pub(crate) fn refresh_work_areas(mtm: MainThreadMarker) {
+    let work_areas = NSScreen::screens(mtm)
         .iter()
         .map(|screen| {
-            let area = windows::area(screen.frame(), screen.visibleFrame(), main_height);
-            let top = area.menu_bar.max(screen.safeAreaInsets().top);
-            (area, (screen_key(&screen), top))
+            windows::perch_area(
+                screen.frame(),
+                screen.visibleFrame(),
+                screen.safeAreaInsets().top,
+            )
         })
-        .unzip();
-    hit::set_top_insets(insets);
-    areas
+        .collect();
+    render::set_work_areas(work_areas);
 }
 
 /// Builds an overlay, paused until the first poll, for every screen not in `kept`, which says
@@ -372,11 +392,16 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
     let density = control::DENSITY.load(Relaxed);
     let wind = control::WIND.load(Relaxed);
     let settings = control::settings();
-    let areas = areas(mtm);
+    let (areas, work_areas) = areas(mtm);
     let mut docks = Vec::new();
     let mut paused = Vec::new();
     let mut links = Vec::new();
-    for (index, (screen, area)) in NSScreen::screens(mtm).iter().zip(&areas).enumerate() {
+    for (index, ((screen, area), work_area)) in NSScreen::screens(mtm)
+        .iter()
+        .zip(&areas)
+        .zip(&work_areas)
+        .enumerate()
+    {
         if let Some(old) = kept.get(index).copied().flatten() {
             docks.push(Slot::Kept(old));
             paused.push(Slot::Kept(old));
@@ -438,6 +463,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             local: RefCell::default(),
             dock,
             frame: Cell::new(area.frame),
+            work_area: Cell::new(*work_area),
             phase,
             interval: Cell::new(1.0 / f64::from(fps)),
             last_commit: Cell::new(0.0),
@@ -463,6 +489,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
     }
     Overlays {
         areas,
+        work_areas,
         docks,
         paused,
         links,
@@ -483,7 +510,9 @@ fn follow_screens(
     let block = RcBlock::new(move |_: NonNull<NSNotification>| {
         let now = arrangement(mtm);
         if *current.borrow() == now {
-            windows::set_areas(number.get(), areas(mtm));
+            let (areas, work_areas) = areas(mtm);
+            windows::set_areas(number.get(), areas);
+            render::set_work_areas(work_areas);
             return;
         }
         let kept = unchanged(&current.borrow(), &now);
@@ -494,7 +523,7 @@ fn follow_screens(
         windows::set_areas(number.get(), overlays.areas);
         dock::replace(mtm, overlays.docks);
         pause::replace(number.get(), overlays.paused);
-        render::replace(overlays.links, frames);
+        render::replace(overlays.links, frames, overlays.work_areas);
         control::screens_changed(mtm);
     });
     unsafe {
