@@ -496,8 +496,10 @@ final class SettingsTabsTests: XCTestCase {
     }
 
     func testTourStoreRemembersCompletionInHomeDefaults() throws {
-        let suite = "app.getmistle.mistle.home.tests.\(UUID().uuidString)"
+        // macOS keeps an emptied preferences file, so one name serves every run.
+        let suite = "app.getmistle.mistle.home.tests"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let store = TourStore(defaults: defaults)
