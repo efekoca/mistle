@@ -6,7 +6,7 @@
 //! position needs an existing grant.
 //! `--measure <warmup-secs> <measure-secs> [report-path]` reports CPU and frame counters for the
 //! measured window, then exits. A measurement uses only its flags and leaves saved settings alone.
-//! Add `--cat <ginger|grey|black|white>` to include a cat in the measurement.
+//! On the Mac, `--cat <ginger|grey|black|white>` includes a cat in the measurement.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]

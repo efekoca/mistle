@@ -36,13 +36,13 @@ Two processes and no game engine.
 | **The agent** | Written in Rust. It draws the overlay, tracks windows, runs the simulation and owns every setting. |
 | **Home** | The settings window, in SwiftUI. It's a remote control: it sends the agent one JSON object per line over a Unix socket and never touches a setting itself. |
 
-The snow is simulated and drawn on the GPU with Metal on the Mac and Direct3D 11 on Windows, from the same WGSL shaders. Behaviour lives in shared crates that know nothing about either platform, so a snowball weighs the same on both.
+The snow is simulated and drawn on the GPU with Metal on the Mac and Direct3D 11 on Windows, from the same WGSL shaders. Behaviour lives in two shared crates that know nothing about either platform, so a snowball weighs the same on both. The compiler keeps unsafe code out of them and a test keeps them free of system libraries.
 
 ```
 crates/effects-core    snow, objects, the cat's mind, settings, the protocol
 crates/effects-render  what each frame contains, and the pile height fields
-crates/platform-mac    AppKit, Metal, window tracking; the only macOS unsafe code
-crates/platform-win    Win32, Direct3D 11, DirectComposition; the only Windows unsafe code
+crates/platform-mac    AppKit, Metal, window tracking
+crates/platform-win    Win32, Direct3D 11, DirectComposition
 crates/agent           the binary that puts them together
 crates/home-win        Home for Windows
 apps/home              Home for the Mac
@@ -50,7 +50,9 @@ shaders                WGSL, compiled to Metal and HLSL at build time
 tools/cat-rig          the rig that Kiri's frames are rendered from
 ```
 
-Being quiet is a feature, so it has a budget. In our reference scene (one Retina display at 60 Hz, heavy snow, 30 frames a second) the agent may use at most 50 ms of CPU time per second. A paused display does no GPU work at all.
+Being quiet is a feature, so it has a budget. In our reference scene (one Retina display at 60 Hz, 3,000 flakes, 30 frames a second) the agent may use at most 50 ms of CPU time per second. We last measured 39 to 47 ms with Kiri on screen. A paused display does no GPU work at all.
+
+[ARCHITECTURE.md](ARCHITECTURE.md) follows a frame from start to finish and names the tests worth reading. [decisions](decisions) has the reasons behind the big choices, with the numbers we measured.
 
 ## Build it
 

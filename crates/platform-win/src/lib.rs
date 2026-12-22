@@ -1,5 +1,5 @@
-//! Windows system layer. The only crate allowed to call Win32, DXGI, Direct3D and DirectComposition
-//! through the `windows` crate. Modules that only shape data build on every host, so their tests run
+//! The agent's Windows system layer: Win32, DXGI, Direct3D and DirectComposition through the
+//! `windows` crate. Modules that only shape data build on every host, so their tests run
 //! on the Mac too; modules that call the system are `cfg(windows)`.
 
 pub(crate) mod ambient;
