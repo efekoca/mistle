@@ -1,4 +1,6 @@
-//! Platform-independent state, object logic, IPC protocol and licensing.
+//! Platform-independent state, object logic and IPC protocol.
+
+#![forbid(unsafe_code)]
 
 pub mod cat;
 pub mod crash;

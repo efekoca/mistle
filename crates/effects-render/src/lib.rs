@@ -1,6 +1,8 @@
 //! GPU particle simulation, snow accumulation and drawing, independent of the platform renderer: the
 //! WGSL source, the buffer layouts it expects and the per-frame parameters.
 
+#![forbid(unsafe_code)]
+
 use std::collections::VecDeque;
 
 pub mod atlas;
