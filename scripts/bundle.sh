@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the agent and Home for Apple Silicon and Intel and assembles
 # target/bundle/Mistle.app, with Home in Contents/Helpers.
-# SIGN=<identity> signs both with that identity; otherwise they are signed ad hoc.
+# SIGN=<identity> signs all nested code with that identity; otherwise signing is ad hoc.
 # ICON_SEASON selects the app icon for both bundles (default: winter).
 # Pass --review to keep a running copy in target/bundle untouched.
 # Pass --output <new-path>/Mistle.app to leave both standard bundles untouched.
@@ -48,6 +48,14 @@ for bundle in "$app" "$helper"; do
     # The icns that actool writes stops at 256 px; the shipped one has every size.
     cp "$work/Assets.car" "assets/art/brand/icons/$season/AppIcon.icns" "$bundle/Contents/Resources/"
 done
+scripts/fetch-sparkle.sh "$work/sparkle"
+framework="$app/Contents/Frameworks/Sparkle.framework"
+mkdir "$app/Contents/Frameworks"
+mv "$work/sparkle/Sparkle.framework" "$framework"
+cp "$work/sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
+# Non-sandboxed apps run the downloader and installer launcher in-process.
+rm -rf "$framework"/{,Versions/B/}{Headers,PrivateHeaders,Modules,XPCServices}
+
 swift scripts/bundle-wallpapers.swift assets/art/wallpapers/winter "$app"
 # Source-only builds without captures omit the cat.
 if [[ -d assets/art/cat-3d ]]; then
@@ -129,12 +137,26 @@ $5
 </dict></plist>
 PLIST
 }
-plist "$app" app.getmistle.mistle Mistle Mistle "<key>LSUIElement</key><true/>"
+plist "$app" app.getmistle.mistle Mistle Mistle "<key>LSUIElement</key><true/>
+<key>SUFeedURL</key><string>https://getmistle.app/appcast.xml</string>
+<key>SUPublicEDKey</key><string>/h+VMSULFs8YJ3bVWrTW7hEMEbFd2Jg9P3jdt1MPtKg=</string>
+<key>SURequireSignedFeed</key><true/>
+<key>SURequireFeedBundleIdentifier</key><true/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SUAllowsPackageUpdates</key><false/>
+<key>SUEnableJavaScript</key><false/>
+<key>SUEnableSystemProfiling</key><false/>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUScheduledCheckInterval</key><integer>86400</integer>
+<key>SUAllowsAutomaticUpdates</key><false/>
+<key>SUAutomaticallyUpdate</key><false/>"
 plist "$helper" app.getmistle.mistle.home Mistle Home ""
 
-# The helper first: signing the outer bundle seals what is inside it.
-codesign -f --timestamp=none -s "${SIGN:--}" "$helper"
-codesign -f --timestamp=none -s "${SIGN:--}" "$app"
+source scripts/mac-code.sh
+sign_local() {
+    codesign -f --timestamp=none -s "${SIGN:--}" "$1"
+}
+mac_code "$app" sign_local
 codesign --verify --deep --strict "$app"
 
 # Publish atomically. Only our standard builds can be swapped back into the

@@ -80,11 +80,12 @@ read_sig_block() {
 
 case "$mode" in
     sign)
+        [[ $deep -eq 0 ]] || exit 2
+        flags="0x0(none)"
+        [[ $runtime -eq 1 ]] && flags="0x10000(runtime)"
         if [[ -d "$target" ]]; then
             id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$target/Contents/Info.plist")
             mkdir -p "$target/Contents/_CodeSignature"
-            flags="0x0(none)"
-            [[ $runtime -eq 1 ]] && flags="0x10000(runtime)"
             {
                 printf 'Executable=%s\n' "$target"
                 printf 'Identifier=%s\n' "$id"
@@ -108,7 +109,7 @@ case "$mode" in
                 printf 'Executable=%s\n' "$target"
                 printf 'Identifier=%s\n' "$(basename "$target" .dmg)"
                 printf 'Format=disk image\n'
-                printf 'CodeDirectory v=20100 size=100 flags=0x0(none) hashes=1+1 location=embedded\n'
+                printf 'CodeDirectory v=20100 size=100 flags=%s hashes=1+1 location=embedded\n' "$flags"
                 if [[ "$sign_id" == "-" ]]; then
                     printf 'Signature=adhoc\n'
                 else
@@ -364,6 +365,13 @@ make_fake_app() {
     printf '#!/bin/sh\n#ARCH: %s\n' "$main_arch" > "$app/Contents/MacOS/Mistle"
     printf '#!/bin/sh\n#ARCH: %s\n' "$helper_arch" > "$helper/Contents/MacOS/Home"
     chmod +x "$app/Contents/MacOS/Mistle" "$helper/Contents/MacOS/Home"
+    local framework="$app/Contents/Frameworks/Sparkle.framework"
+    local version="$framework/Versions/B"
+    mkdir -p "$framework/Contents" "$version/Updater.app/Contents"
+    make_plist "$framework/Contents/Info.plist" org.sparkle-project.Sparkle Sparkle
+    make_plist "$version/Updater.app/Contents/Info.plist" org.sparkle-project.Updater Updater
+    echo "Autoupdate" > "$version/Autoupdate"
+    chmod +x "$version/Autoupdate"
     # Ad-hoc sign like bundle.sh does by default.
     codesign -f --timestamp=none -s - "$helper"
     codesign -f --timestamp=none -s - "$app"
@@ -419,6 +427,11 @@ make_fake_app "$bad_sig_app"
 touch "$bad_sig_app/Contents/_CodeSignature/invalid"
 assert_fail "invalid input signature" env SIGN="$DEV_ID" "$script" "$bad_sig_app" "$tmp/out-sig"
 
+missing="$tmp/missing/Mistle.app"
+make_fake_app "$missing"
+rm "$missing/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
+assert_fail "missing Autoupdate" env SIGN="$DEV_ID" "$script" "$missing" "$tmp/out-missing"
+
 # 2. Local packaging & Developer ID signing happy path.
 : > "$log_file"
 out_dir="$tmp/release-1"
@@ -443,6 +456,10 @@ if grep -Eq '^(xcrun|spctl) ' "$log_file"; then
     exit 1
 fi
 
+signed_code() {
+    grep '^codesign --force --sign .* --options runtime --timestamp ' "$log_file" | sed 's|.*/||'
+}
+[[ "$(signed_code)" == "$(printf '%s\n' Autoupdate Updater.app Sparkle.framework Home.app Mistle.app)" ]]
 # Verify signing order and exact flags: helper before main app (with runtime+timestamp) before DMG (timestamp, no runtime).
 helper_line=$(grep -n '^codesign --force --sign .* --options runtime --timestamp .*Home\.app$' "$log_file" | head -n 1 | cut -d: -f1)
 app_line=$(grep -n '^codesign --force --sign .* --options runtime --timestamp .*Mistle\.app$' "$log_file" | head -n 1 | cut -d: -f1)
@@ -457,9 +474,14 @@ fi
 # 2b. Paths with spaces and fresh single-command notarize happy path.
 spaced_app="$tmp/my input dir/Mistle.app"
 make_fake_app "$spaced_app"
+xpc="$spaced_app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+mkdir -p "$xpc/Contents"
+make_plist "$xpc/Contents/Info.plist" org.sparkle-project.Downloader Downloader
 spaced_out="$tmp/my release dir"
 : > "$log_file"
 SIGN="$DEV_ID" "$script" "$spaced_app" "$spaced_out" >/dev/null
+[[ "$(signed_code)" == "$(printf '%s\n' Autoupdate Updater.app Downloader.xpc Sparkle.framework Home.app Mistle.app)" ]]
+grep -q 'preserve-metadata=entitlements .*Downloader.xpc$' "$log_file"
 "$script" notarize "$spaced_out/Mistle.dmg" "my-notary-profile" >/dev/null
 [[ -f "$spaced_out/Mistle.dmg.notary-id" ]] || { echo "FAIL: missing state file after fresh notarize" >&2; exit 1; }
 grep -q '^xcrun notarytool submit ' "$log_file" || { echo "FAIL: missing submit on fresh notarize" >&2; exit 1; }

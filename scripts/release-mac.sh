@@ -12,6 +12,8 @@
 #   scripts/release-mac.sh notarize --resume target/release/v0.1.0/Mistle.dmg my-notary-profile
 set -euo pipefail
 
+source "$(dirname "$0")/mac-code.sh"
+
 APP_BUNDLE_ID="app.getmistle.mistle"
 HELPER_BUNDLE_ID="app.getmistle.mistle.home"
 PLIST_BUDDY="/usr/libexec/PlistBuddy"
@@ -258,6 +260,17 @@ read_notary_state() {
     done < "$path"
 }
 
+sign_release() {
+    local path=$1
+    set -- --force --sign "$SIGN" --options runtime --timestamp
+    if [[ "$path" == */Downloader.xpc ]]; then
+        set -- "$@" --preserve-metadata=entitlements
+    fi
+    codesign "$@" "$path"
+    codesign --verify --strict --verbose=2 "$path"
+    verify_developer_id_signature "$path" app ""
+}
+
 cmd_package() {
     if [[ $# -ne 2 ]]; then
         usage
@@ -306,14 +319,10 @@ cmd_package() {
     find "$staged_app" -name '.DS_Store' -delete
     xattr -cr "$staged_app" 2>/dev/null || true
 
-    # Sign inside-out: helper first, then outer bundle, both with hardened runtime and timestamp.
-    codesign --force --sign "$SIGN" --options runtime --timestamp "$staged_helper"
-    codesign --force --sign "$SIGN" --options runtime --timestamp "$staged_app"
-
-    codesign --verify --strict --verbose=2 "$staged_helper"
-    verify_developer_id_signature "$staged_helper" app "$HELPER_BUNDLE_ID"
+    mac_code "$staged_app" sign_release
+    verify_signature_identifier "$staged_helper" "$HELPER_BUNDLE_ID"
+    verify_signature_identifier "$staged_app" "$APP_BUNDLE_ID"
     codesign --verify --deep --strict --verbose=2 "$staged_app"
-    verify_developer_id_signature "$staged_app" app "$APP_BUNDLE_ID"
 
     mkdir "$dmg_root"
     ditto "$staged_app" "$dmg_root/Mistle.app"
