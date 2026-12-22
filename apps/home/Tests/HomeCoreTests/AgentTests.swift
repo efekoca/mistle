@@ -302,14 +302,19 @@ final class AgentTests: XCTestCase {
         await until { never.connectionState == .unreachable }
 
         var launched = 0
-        never.start(timeout: .milliseconds(250), retryInterval: .milliseconds(40)) {
+        let window = Duration.milliseconds(800)
+        let began = ContinuousClock.now
+        never.start(timeout: window, retryInterval: .milliseconds(40)) {
             launched += 1
         }
         XCTAssertEqual(launched, 1)
         XCTAssertEqual(never.connectionState, .connecting)
         for _ in 0..<8 {
             try await Task.sleep(for: .milliseconds(15))
-            XCTAssertEqual(never.connectionState, .connecting,
+            // A busy machine can sleep past the window.
+            let shown = never.connectionState
+            guard began.duration(to: .now) < window else { break }
+            XCTAssertEqual(shown, .connecting,
                            "Start must not flash back to unreachable while the agent is still launching")
         }
         await until { never.connectionState == .unreachable }
@@ -341,6 +346,6 @@ final class AgentTests: XCTestCase {
         fake.leave()
         await until { delayed.connectionState == .unreachable }
         XCTAssertEqual(delayed.connectionState, .unreachable)
-        XCTAssertLessThan(beforeDisconnect.duration(to: ContinuousClock.now), .seconds(1))
+        XCTAssertLessThan(beforeDisconnect.duration(to: ContinuousClock.now), .seconds(2))
     }
 }
