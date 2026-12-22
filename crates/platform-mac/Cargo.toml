@@ -32,10 +32,6 @@ naga = { version = "31.0.1", features = ["wgsl-in", "msl-out"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 serde_json = "1"
-# Used only by the measurement spikes in examples/.
-naga = { version = "31.0.1", features = ["wgsl-in", "msl-out"] }
-wgpu = { version = "31.0.1", default-features = false, features = ["metal", "wgsl"] }
-pollster = "1.0.3"
 
 # AppKit views must be created on the process main thread, outside libtest's workers.
 [[test]]
