@@ -249,7 +249,7 @@ fn shatter_powder_fs(in: ShatterPowderOut) -> @location(0) vec4f {
     var color = vec3f(1.0);
     if soft >= 0.7 {
         let u = length(in.local) / r;
-        let gauss = exp(-3.4 * u * u) * smoothstep(1.0, 0.22, u);
+        let gauss = exp(-3.4 * u * u) * (1.0 - smoothstep(0.22, 1.0, u));
         a = gauss * saturate(alpha) * shown;
         color = mix(vec3f(1.0), SKY, saturate(in.info.w + 0.30 * u));
     } else {

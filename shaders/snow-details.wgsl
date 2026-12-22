@@ -93,7 +93,7 @@ fn snow_detail_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32
 
 @fragment
 fn snow_detail_fs(in: SnowDetailOut) -> @location(0) vec4f {
-    let pixel = fwidth(in.uv.y);
+    let pixel = max(fwidth(in.uv.y), 1e-3);
     var tint: vec3f;
     var mask: f32;
     if in.radius == 0.0 {

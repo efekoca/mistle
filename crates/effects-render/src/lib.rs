@@ -2785,4 +2785,81 @@ mod tests {
         assert_eq!(premultiplied_check(&pixels), (6, 3));
         assert_eq!(premultiplied_check(&[]), (0, 0));
     }
+
+    #[test]
+    fn shader_smoothstep_edges_are_ordered() {
+        let wgsl = [
+            SNOW_WGSL,
+            include_str!("../../../shaders/tree.wgsl"),
+            include_str!("../../../shaders/snowman.wgsl"),
+            SHATTER_WGSL,
+            include_str!("../../../shaders/star-gate.wgsl"),
+            include_str!("../../../shaders/star-path.wgsl"),
+            include_str!("../../../shaders/plow.wgsl"),
+            &character::shader(),
+            include_str!("../../../shaders/granular.wgsl"),
+            include_str!("../../../shaders/plow-snow.wgsl"),
+            include_str!("../../../shaders/aurora.wgsl"),
+            include_str!("../../../shaders/cozy.wgsl"),
+            include_str!("../../../shaders/water-details.wgsl"),
+            include_str!("../../../shaders/snow-details.wgsl"),
+        ]
+        .join("\n");
+        let module = naga::front::wgsl::parse_str(&wgsl)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+        let scalar = |exprs: &naga::Arena<naga::Expression>, handle| -> Option<f64> {
+            match exprs[handle] {
+                naga::Expression::Literal(naga::Literal::F32(v)) => Some(f64::from(v)),
+                naga::Expression::Constant(c) => {
+                    match module.global_expressions[module.constants[c].init] {
+                        naga::Expression::Literal(naga::Literal::F32(v)) => Some(f64::from(v)),
+                        _ => None,
+                    }
+                }
+                naga::Expression::Unary {
+                    op: naga::UnaryOperator::Negate,
+                    expr,
+                } => match exprs[expr] {
+                    naga::Expression::Literal(naga::Literal::F32(v)) => Some(-f64::from(v)),
+                    naga::Expression::Constant(c) => {
+                        match module.global_expressions[module.constants[c].init] {
+                            naga::Expression::Literal(naga::Literal::F32(v)) => Some(-f64::from(v)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let mut checked = 0usize;
+        let mut check_fn = |name: &str, f: &naga::Function| {
+            for (_, expr) in f.expressions.iter() {
+                if let naga::Expression::Math {
+                    fun: naga::MathFunction::SmoothStep,
+                    arg,
+                    arg1: Some(arg1),
+                    ..
+                } = *expr
+                {
+                    checked += 1;
+                    if let (Some(lo), Some(hi)) =
+                        (scalar(&f.expressions, arg), scalar(&f.expressions, arg1))
+                    {
+                        assert!(lo < hi, "{name}: smoothstep({lo}, {hi}, ..)");
+                    }
+                }
+            }
+        };
+        for (_, f) in module.functions.iter() {
+            check_fn(f.name.as_deref().unwrap_or("<fn>"), f);
+        }
+        for ep in &module.entry_points {
+            check_fn(&ep.name, &ep.function);
+        }
+        assert!(
+            checked > 80,
+            "expected all shader smoothsteps, saw {checked}"
+        );
+    }
 }

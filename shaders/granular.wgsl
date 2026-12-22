@@ -280,7 +280,7 @@ fn plow_step(@builtin(local_invocation_index) i: u32) {
             // overlapped in the cut must not launch them by the whole correction.
             if !deflected {
                 let compaction = select(0.25, 0.74, g.age <= 2.0 * step);
-                v.y = mix(v.y, g.vel.y, compaction * smoothstep(0.0, 0.8 * speed, v.y - g.vel.y));
+                v.y = mix(v.y, g.vel.y, compaction * smoothstep(0.0, max(0.8 * speed, 1e-3), v.y - g.vel.y));
             }
             // Static and sliding friction from the bed's normal impulse.
             if g.pos.y - g.radius <= support_height(slot, g.pos.x) + 0.04 {
