@@ -22,9 +22,15 @@ final class PostcardJob {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format == .picture ? .png : .quickTimeMovie]
         panel.nameFieldStringValue = format == .picture ? "Postcard.png" : "Postcard.mov"
-        panel.begin { response in
+        let finish = { (response: NSApplication.ModalResponse) in
             guard response == .OK, let url = panel.url else { return }
             self.start(scene, to: url)
+        }
+        // As a sheet it keeps the format from changing under the chosen file name.
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
         }
     }
 
