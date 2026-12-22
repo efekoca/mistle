@@ -1048,7 +1048,11 @@ impl CatSchedule {
             Stage::Clip if self.state == Crouch => {
                 if self.clock.duration > CROUCH_HOLD[0] && self.clock.duration == clip.duration[0] {
                     if self.reduced {
-                        self.enter(Bat);
+                        if self.within_paw() {
+                            self.enter(Bat);
+                        } else {
+                            self.cancel_play();
+                        }
                     }
                 } else {
                     self.clock.retime(CROUCH_HOLD[mode]);
@@ -1062,14 +1066,12 @@ impl CatSchedule {
             }
             // Lying around the ball, there is no way into a seated swat.
             Stage::Clip if self.reduced && self.state == Hug => self.cancel_play(),
-            Stage::Clip if self.reduced && self.state == Pounce => {
-                let phase = self.clock.elapsed / self.clock.duration as f64;
-                let contacted = self.marker > 0;
-                self.enter(Sit);
-                self.enter(Bat);
-                self.clock.elapsed = phase * self.clock.duration as f64;
-                if contacted {
-                    self.marker = self.timing.clip(Bat).markers.len();
+            // Finish an already airborne leap without branching into a hug.
+            Stage::Clip if self.state == Pounce => {
+                if self.reduced {
+                    self.caught = false;
+                    self.ball = None;
+                    self.marker = clip.markers.len();
                 }
             }
             Stage::Clip => self.clock.retime(clip.duration[mode] + self.gather_ms()),

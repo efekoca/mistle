@@ -1497,3 +1497,144 @@ fn dock_loss_mid_pounce_falls_smoothly() {
         assert_smooth_dock_drop(&mut g, fps, next, label);
     }
 }
+
+#[test]
+fn reduce_motion_mid_pounce_finishes_flight_continuously_without_hugging() {
+    let fps = 30;
+    for extra in [14, 19] {
+        let mut g = Game::new(
+            fps,
+            CatTiming {
+                pounce_percent: 100,
+                ..CatTiming::default()
+            },
+        );
+        g.throw(66., 10., -150., -30.);
+        for _ in 0..2 * fps {
+            if g.step() == State::Pounce {
+                break;
+            }
+        }
+        assert_eq!(g.cat.state, State::Pounce);
+        for _ in 0..extra {
+            if g.step() != State::Pounce {
+                break;
+            }
+        }
+        assert_eq!(g.cat.state, State::Pounce, "extra={extra}");
+        let mut prev_x = g.cat.drawing.uniforms.anchor[0];
+        let mut prev_y = g.cat.drawing.uniforms.anchor[1];
+        g.snow.set_reduce_motion(true);
+        let mut settled = false;
+        for frame in 0..2 * fps {
+            let state = g.step();
+            let [x, y] = g.cat.drawing.uniforms.anchor;
+            let dx = (x - prev_x).abs();
+            assert!(
+                dx <= 12.,
+                "extra={extra} frame={frame}: x jumped from {prev_x} to {x} (dx={dx}, state={state:?})"
+            );
+            assert_eq!(y, prev_y);
+            assert_ne!(
+                state,
+                State::Hug,
+                "extra={extra} entered Hug under Reduce Motion"
+            );
+            assert_ne!(
+                state,
+                State::Bat,
+                "extra={extra} jumped to Bat under Reduce Motion"
+            );
+            prev_x = x;
+            prev_y = y;
+            if state == State::Sit {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "extra={extra} did not finish Pounce into Sit");
+    }
+}
+
+#[test]
+fn reduce_motion_mid_crouch_wiggle_only_bats_within_paw_and_stays_continuous() {
+    let fps = 30;
+    for (final_dx, expect_bat) in [(55., false), (22., true)] {
+        let mut g = Game::new(
+            fps,
+            CatTiming {
+                pounce_percent: 100,
+                crouch_hold: [100; 2],
+                ..CatTiming::default()
+            },
+        );
+        g.step();
+        let cat_x = f64::from(g.cat.drawing.uniforms.anchor[0]);
+        let visit = Visit::default();
+        let plow = Plow::default();
+        let idle = Some(IdleSample {
+            idle_ms: 40_000,
+            stale: false,
+        });
+        let mut now = 0u64;
+        // Start outside paw reach so the cat enters Crouch, then place the ball at final_dx.
+        let mut in_wiggle = false;
+        for step in 0..2 * fps {
+            now += 1000 / fps as u64;
+            let ball = Ball {
+                id: 7,
+                x: cat_x + if step == 0 { 55. } else { final_dx },
+                speed: if step == 0 { 20. } else { 0. },
+                radius: 8.,
+                user_thrown: true,
+            };
+            let f = g.cat.step_at(
+                &g.snow,
+                idle,
+                (&visit, &plow),
+                now,
+                &[Event::BallNear(ball)],
+                CLEAR,
+            );
+            if f.state == State::Crouch && f.stage == Stage::Clip && f.local_ms > 500. {
+                in_wiggle = true;
+                break;
+            }
+        }
+        assert!(
+            in_wiggle,
+            "dx={final_dx} did not reach Crouch pounce wiggle"
+        );
+
+        let mut prev_x = g.cat.drawing.uniforms.anchor[0];
+        g.snow.set_reduce_motion(true);
+        let mut saw_bat = false;
+        let mut saw_exit = false;
+        let mut settled = false;
+        for frame in 0..3 * fps {
+            now += 1000 / fps as u64;
+            let (state, stage) = {
+                let f = g
+                    .cat
+                    .step_at(&g.snow, idle, (&visit, &plow), now, &[], CLEAR);
+                (f.state, f.stage)
+            };
+            let x = g.cat.drawing.uniforms.anchor[0];
+            assert!(
+                (x - prev_x).abs() <= 1.,
+                "dx={final_dx} frame={frame}: x jumped {prev_x} -> {x}"
+            );
+            prev_x = x;
+            saw_bat |= state == State::Bat;
+            saw_exit |= state == State::Crouch && stage == Stage::Exit;
+            assert_ne!(state, State::Pounce);
+            if state == State::Sit {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "dx={final_dx} did not return to Sit");
+        assert_eq!(saw_bat, expect_bat, "dx={final_dx}: saw_bat={saw_bat}");
+        assert_eq!(saw_exit, !expect_bat, "dx={final_dx}: saw_exit={saw_exit}");
+    }
+}

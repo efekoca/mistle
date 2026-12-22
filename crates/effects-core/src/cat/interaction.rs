@@ -248,7 +248,7 @@ impl CatSchedule {
     }
 
     /// Whether the paw lands on the ball without a step.
-    fn within_paw(&self) -> bool {
+    pub(super) fn within_paw(&self) -> bool {
         let [near, paw] = self.timing.bat_range;
         self.ball_ahead()
             .is_some_and(|(b, dx)| (near..paw + b.radius).contains(&dx))
