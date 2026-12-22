@@ -665,21 +665,19 @@ fn windows_workflow_tests_builds_lints_and_cross_builds_home_win() {
         .replace("\r\n", "\n");
 
     let windows = workflow_job(&yml, "windows");
-    assert!(
-        !windows.contains("name: Build agent (x64)"),
-        "expected `Build agent (x64)` step to be renamed to `Build binaries (x64)`"
-    );
+    assert!(windows.contains("timeout-minutes: 45"));
+    assert!(windows.contains("arch: [x64, ARM64]"));
     assert!(windows.contains(
-        "      - name: Test (x64)\n        shell: pwsh\n        run: cargo test -p effects-core -p effects-render -p agent -p home-win && cargo test -p platform-win -- --show-output\n"
+        "      - name: Test (x64)\n        if: matrix.arch == 'x64'\n        shell: pwsh\n        run: cargo test -p effects-core -p effects-render -p agent -p home-win && cargo test -p platform-win -- --show-output\n"
     ));
     assert!(windows.contains(
-        "      - name: Build binaries (x64)\n        run: cargo build -p agent -p home-win\n"
+        "      - name: Build binaries (x64)\n        if: matrix.arch == 'x64'\n        run: cargo build -p agent -p home-win\n"
     ));
     assert!(windows.contains(
-        "      - name: Lint (x64)\n        run: cargo clippy -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets -- -D warnings\n"
+        "      - name: Lint (x64)\n        if: matrix.arch == 'x64'\n        run: cargo clippy -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets -- -D warnings\n"
     ));
     assert!(windows.contains(
-        "      - name: Build (ARM64)\n        run: cargo build -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets --target aarch64-pc-windows-msvc\n"
+        "      - name: Build (ARM64)\n        if: matrix.arch == 'ARM64'\n        run: cargo build -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets --target aarch64-pc-windows-msvc\n"
     ));
 }
 

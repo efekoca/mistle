@@ -17,7 +17,11 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,15 +46,20 @@ jobs:
         run: rustup toolchain install stable --no-self-update --profile minimal --component clippy --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ matrix.arch }}
           cache-on-failure: true
       - name: Test (x64)
+        if: matrix.arch == 'x64'
         shell: pwsh
         run: cargo test -p effects-core -p effects-render -p agent -p home-win && cargo test -p platform-win -- --show-output
       - name: Build binaries (x64)
+        if: matrix.arch == 'x64'
         run: cargo build -p agent -p home-win
       - name: Lint (x64)
+        if: matrix.arch == 'x64'
         run: cargo clippy -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets -- -D warnings
       - name: Build (ARM64)
+        if: matrix.arch == 'ARM64'
         run: cargo build -p effects-core -p effects-render -p platform-win -p agent -p home-win --all-targets --target aarch64-pc-windows-msvc
 
   export-wallpapers:
