@@ -132,6 +132,10 @@ plist() { # <path> <identifier> <name> <executable> <extra keys>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$build</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
+<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Efe Koca</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIconName</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>$min_macos</string>
