@@ -197,13 +197,8 @@ export function createKitten(coat = 'ginger') {
     'Socks',
     512,
     512,
-    (u, v) => {
-      const t = v / 0.75;
-      const a =
-        curve(0.36, 0.45, t + 0.045 * Math.cos(tau * u)) +
-        curve(0.47, 0.88, Math.cos(tau * u)) * curve(0.1, 0.29, t);
-      return shade(shade(colors.coat, colors.sleeve, 0.3), colors.bib, Math.min(1, a));
-    },
+    // White to the shoulder, so a raised leg never carries a loose patch of coat.
+    () => colors.bib,
     legFlow,
   );
   const feet = ink(colors.feet);

@@ -315,7 +315,6 @@ export function desktopPlant(cat, id, i) {
   pose(cat, 0);
   applyGait(cat, phase, t);
   syncBones(cat);
-  return curve(0, 0.5, min(phase, 4 - phase)) * (1 - curve(0, 1, t));
 }
 
 function applyRise(cat, t) {

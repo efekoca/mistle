@@ -16,7 +16,27 @@ const parts = (cat) => {
   return meshes;
 };
 
-// Sample the finished fur maps, averaging a small patch to ignore individual fibres.
+// Average a small patch of a finished fur map to ignore individual fibres.
+function light(cat, name, u, v) {
+  const { data, width, height } = cat.root.getObjectByName(name).material.map.image;
+  let sum = 0;
+  for (let y = -3; y <= 3; y++) {
+    for (let x = -3; x <= 3; x++) {
+      const i = 4 * ((Math.floor(v * height) + y) * width + Math.floor(u * width) + x);
+      sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    }
+  }
+  return sum / 49;
+}
+
+// A foreleg is one colour up to the shoulder, so it reads the same in every pose.
+function checkSleeves(cat) {
+  for (const name of ['SleeveR', 'SleeveL']) {
+    const lights = [0.05, 0.15, 0.3, 0.5, 0.7].flatMap((v) => [0.1, 0.5, 0.9].map((u) => light(cat, name, u, v)));
+    assert(Math.max(...lights) - Math.min(...lights) < 8, cat.coat + ' · patchy ' + name);
+  }
+}
+
 function checkStripes(cat) {
   const patches = [
     // Mesh, u, v inside a stripe, v on the adjacent coat.
@@ -26,18 +46,7 @@ function checkStripes(cat) {
     ['Plume', 0.25, 0.463, 0.37],
   ];
   for (const [name, u, stripe, fur] of patches) {
-    const { data, width, height } = cat.root.getObjectByName(name).material.map.image;
-    const light = (v) => {
-      let sum = 0;
-      for (let y = -3; y <= 3; y++) {
-        for (let x = -3; x <= 3; x++) {
-          const i = 4 * ((Math.floor(v * height) + y) * width + Math.floor(u * width) + x);
-          sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-        }
-      }
-      return sum / 49;
-    };
-    assert(light(fur) - light(stripe) > 24, cat.coat + ' · faint stripe on ' + name);
+    assert(light(cat, name, u, fur) - light(cat, name, u, stripe) > 24, cat.coat + ' · faint stripe on ' + name);
   }
 }
 
@@ -65,6 +74,7 @@ const compare = (a, b, label) => {
 assert.throws(() => closet.wear('unknown'), /Missing/);
 for (const name of [...Object.keys(coats).slice(1), 'ginger']) {
   const fresh = createKitten(name);
+  checkSleeves(fresh);
   if (name === 'black' || name === 'white') checkStripes(fresh);
   if (!closet.has(name)) closet.add(captureCoat(fresh));
   for (const [id, t] of [

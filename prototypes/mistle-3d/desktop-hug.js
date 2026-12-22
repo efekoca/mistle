@@ -78,7 +78,6 @@ function timeline(x) {
     held: gather(x),
     joy: joy(x),
     cheek: cheek(x),
-    white: curve(306, 284, x),
     open: both((i) => curve(lounging[i][0], lounging[i][1], x) * curve(lounging[i][3], lounging[i][2], x)),
     step: both((i) => arc(lounging[i][0], lounging[i][1], x) + arc(lounging[i][2], lounging[i][3], x)),
     release: both((i) => curve(...letGo[i], x)),
@@ -95,7 +94,6 @@ function leaving(u) {
     held: curve(0.94, 0, u),
     joy: curve(0.4, 0, u),
     cheek: curve(0.3, 0, u),
-    white: curve(0.7, 0.3, u),
     open: [curve(0.78, 0.4, u), curve(0.5, 0.1, u)],
     step: [arc(0.4, 0.78, u), arc(0.1, 0.5, u)],
     release: [curve(0.1, 0.68, u), curve(0, 0.58, u)],
@@ -337,7 +335,7 @@ function expression(cat, { x, held, joy }) {
 
 function settle(cat, now, ball) {
   pose(cat, 0);
-  const { x, angle, open, white, joy } = now;
+  const { x, angle, open, joy } = now;
   const { legs, tail } = cat.joint;
   for (const leg of legs) hindLeg(leg, now);
   torso(cat.joint, x, now.held);
@@ -347,7 +345,7 @@ function settle(cat, now, ball) {
   swish(tail, now);
   expression(cat, now);
   syncBones(cat);
-  return { az: -angle, cuff: open.map((n) => 0.16 * n), soles: 1, joy: joy > 0, white };
+  return { az: -angle, cuff: open.map((n) => 0.16 * n), soles: 1, joy: joy > 0 };
 }
 
 // `leap` is the pose in which the cat caught the ball.

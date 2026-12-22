@@ -20,7 +20,7 @@ const catchEnd = snowball.stopAt;
 const aim = v(-0.12, 0.44, 2.9);
 
 export function desktopPlay(cat, id, u) {
-  let f, socket, travel = 0, shift = 0, cuff = 0, white = 0;
+  let f, socket, travel = 0, shift = 0;
   if (id === 'cradle') {
     const sample = u * (holdSamples - 1);
     let leap;
@@ -45,7 +45,7 @@ export function desktopPlay(cat, id, u) {
     if (u === 0 || u === 1) {
       if (coil && u === 0) pouncePose(cat, wait, aim);
       else pose(cat, 0);
-      return { shift: coil && u === 0 ? 9 : 0, cuff: coil && u === 0 ? 0.16 : 0 };
+      return { shift: coil && u === 0 ? 9 : 0 };
     }
     if (weight < 1) {
       if (coil) pouncePose(cat, wait, aim);
@@ -60,19 +60,15 @@ export function desktopPlay(cat, id, u) {
     playPose(cat, frame);
     bridge(cat, from, weight * curve(1, 0.64, u));
     desktopContact(cat, snowball.point(snowball.hitAt), curve(0, 0.29, u) * curve(0.9, 0.53, u), true);
-    if (coil) {
-      shift = 9 * (1 - weight);
-      cuff = 0.16 * (1 - weight);
-    }
+    if (coil) shift = 9 * (1 - weight);
   } else if (id === 'miss') {
     pouncePose(cat, catchEnd, aim);
     desktopContact(cat, snowball.point(catchEnd), 1);
-    if (u === 0) return { travel: 1, white: 1 };
+    if (u === 0) return { travel: 1 };
     const from = snapshot(cat);
     pose(cat, 0);
     bridge(cat, from, curve(0, 1, u));
     travel = 1;
-    white = curve(0.75, 0.35, u);
   } else {
     let from;
     if (id === 'standStalk') {
@@ -93,13 +89,11 @@ export function desktopPlay(cat, id, u) {
     bridge(cat, from, curve(0, 0.82, u));
     if (id === 'spring') {
       socket = catchSocket;
-      white = curve(0.45, 0.7, u);
       if (f > 111) desktopContact(cat, snowball.point(Math.max(touch, f)), curve(111, 131, f));
     }
     // Leave extra space for the outstretched tail. This camera translation
     // is undone when the captured pose is placed on the desktop.
     shift = 9 * curve(18, 54, f) * curve(138, 118, f);
-    cuff = 0.16 * curve(14, 38, f) * curve(138, 127, f);
   }
-  return { socket, travel, shift, cuff, white };
+  return { socket, travel, shift };
 }

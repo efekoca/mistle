@@ -39,6 +39,7 @@ function cuff({ hock, foot, suffix }) {
       + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + toeBeans);
   };
   material.customProgramCacheKey = () => shin.customProgramCacheKey() + '-beans';
+  const length = foot.position.z;
   const geometry = surface(
     56,
     56,
@@ -97,6 +98,10 @@ function cuff({ hock, foot, suffix }) {
     for (let i = 0; i < rest.count; i++) {
       p.fromBufferAttribute(rest, i);
       const z = p.z;
+      // The hock grows as the leg folds under to sit. Take it up below the
+      // sock's edge, so the edge stays put.
+      p.z += (foot.position.z - length) * Math.min(1, Math.max(0, (z - 0.37) / (length - 0.37)));
+      const along = p.z;
       if (id !== coat) {
         const edge = z - 0.022 * Math.cos(uv.getX(i) * tau);
         color.copy(shin.color).lerp(toes.color, curve(0.292, 0.352, edge));
@@ -105,9 +110,9 @@ function cuff({ hock, foot, suffix }) {
       const width = 0.65 + 0.35 * curve(0.12, 0.5, weight);
       p.x *= width;
       p.y *= width;
-      if (z > foot.position.z) p.z = mix(foot.position.z, z, width);
+      if (z > length) p.z = mix(foot.position.z, p.z, width);
       q.copy(p).sub(foot.position).applyQuaternion(foot.quaternion).add(foot.position);
-      p.lerp(q, curve(0.28, 0.525, z));
+      p.lerp(q, curve(0.28, 0.525, along));
       if (grounded) p.addScaledVector(up, Math.max(0, floor - p.dot(up)));
       position.setXYZ(i, p.x, p.y, p.z);
     }
@@ -118,35 +123,10 @@ function cuff({ hock, foot, suffix }) {
   };
 }
 
-// A lowered foreleg starts in the ginger of the shoulder. Once it slides down
-// the chest to reach out it lies on the white bib, so the white runs to its top.
-export function armholes(cat) {
-  const { chest } = cat.joint;
-  const sleeves = cat.joint.legs.map(({ shoulder, elbow, s, suffix }) => {
-    const sleeve = cat.root.getObjectByName('Sleeve' + suffix);
-    return { shoulder, elbow, s, sleeve, rest: sleeve.geometry.attributes.uv.clone() };
-  });
-  const a = v(),
-    b = v();
-  return (white = 0) => {
-    for (const { shoulder, elbow, s, sleeve, rest } of sleeves) {
-      shoulder.getWorldPosition(a);
-      elbow.getWorldPosition(b).sub(a).normalize();
-      const ahead = Math.atan2(b.z, -b.y) / rad;
-      const aside = Math.asin(b.x * s) / rad;
-      const { y, z } = chest.worldToLocal(a);
-      const reach = Math.max(white, curve(0, 35, ahead + 1.2 * Math.max(0, aside - 12)) * curve(0.1, 0.18, Math.max(0, z) - y));
-      // Washing wears its own copy of the sleeve.
-      const { uv } = sleeve.geometry.attributes;
-      if (reach === (uv.reach ?? 0)) continue;
-      uv.reach = reach;
-      for (let i = 0; i < uv.count; i++) {
-        const t = rest.getY(i);
-        uv.setY(i, t + 0.34 * reach * curve(0.75, 0, t));
-      }
-      uv.needsUpdate = true;
-    }
-  };
+// A sock height that grows as a hind leg leaves its seated fold.
+export function unfolded({ hock, foot }) {
+  const { x, y, z } = hock.p.clone().sub(foot.p);
+  return 0.16 * curve(12, 24, Math.atan2(y, Math.hypot(x, z)) / rad);
 }
 
 export function stockings(cat) {

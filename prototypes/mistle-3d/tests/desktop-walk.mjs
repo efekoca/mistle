@@ -4,6 +4,7 @@ import { createKitten } from '../model.js';
 import { pose, foreLength, upperLength, tailCount, tailLength } from '../motion.js';
 import { walkPose } from '../walk.js';
 import { stretchPose } from '../stretch.js';
+import { unfolded } from '../carry-fur.js';
 import { desktopPlant, desktopWalk, desktopWalkClips, desktopWalkStride, plants, plantSamples } from '../desktop-walk.js';
 
 const PAW_Y = 0.1173;
@@ -225,6 +226,16 @@ for (const [name, a, b] of seams) {
   const diff = compareSnapshots(a, b);
   assert(diff < 1e-12, `seam break at ${name}: max diff = ${diff}`);
 }
+
+// A hind leg wears its sock whenever it stands, and tucks it away to sit.
+for (const id of ['start', 'walk', 'stop', 'stretch']) {
+  for (let i = 0; i <= 80; i++) {
+    desktopWalk(cat, id, i / 80);
+    assert(legs.every((leg) => unfolded(leg) === 0.16), `bare ankle at ${id} ${i}`);
+  }
+}
+pose(cat, 0);
+assert(legs.every((leg) => unfolded(leg) === 0), 'sock shows while sitting');
 
 // An interrupted step may arrive at any of the resident's gait samples.
 // Check all the paths into the smaller bank of recovery poses as well as

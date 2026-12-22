@@ -15,7 +15,7 @@ import { desktopPlant, desktopWalk, plants } from './desktop-walk.js';
 import { clearCarry, desktopCarry, dropTracks } from './desktop-carry.js';
 import { fallEntry, fallTracks } from './desktop-fall.js';
 import { brace, openInAir } from './desktop-landing.js';
-import { armholes, stockings } from './carry-fur.js';
+import { stockings, unfolded } from './carry-fur.js';
 import { desktopPlay, playTracks } from './desktop-play.js';
 import { lapBall } from './lap-ball.js';
 import { desktopStartle } from './desktop-startle.js';
@@ -50,12 +50,13 @@ export function captureStage(stage) {
   const { cat, camera } = stage;
   const contact = curlContact(stage);
   const jaw = yawnJaw(cat);
-  const reach = armholes(cat);
   const ball = lapBall(stage, 8 / 18);
-  // The walking hocks are shorter than the unfolded ones used while carried.
-  // Bind this surface in standing coordinates, independently of the lift.
-  let socks, mittens, flake;
+  let flake;
+  // The walking hocks are shorter than the ones folded under to sit.
+  desktopWalk(cat, 'stand', 0);
+  const socks = stockings(cat);
   pose(cat, 0);
+  const mittens = stockings(cat);
   const plume = cat.joint.tail.map((b) => ({ p: b.p.clone(), q: b.q.clone() }));
   stage.size(width, height);
   const gl = stage.renderer.getContext();
@@ -81,9 +82,10 @@ export function captureStage(stage) {
     const u = reaction ? Number(id !== 'rest' && id !== 'sleep') : entry?.phase ?? phase;
     let az = -63;
     const airborne = reaching || ['lift', 'hang', 'hangHalf', 'hangShut', 'lower', 'fallHang', 'fallLift', 'scoop', 'extend'].includes(id);
-    const moving = id === 'start' || id === 'walk' || id === 'stop' || Object.hasOwn(plants, id);
-    if (!moving) socks?.(0, true);
-    mittens?.(0, true);
+    // The carry dresses the legs itself while the feet hang.
+    const hanging = airborne && !reaching && id !== 'scoop' && u !== { lower: 1, extend: 0 }[id];
+    socks(0);
+    mittens(0);
     ball();
     if (flake) flake.layer.visible = false;
     let play, turnLoad;
@@ -132,20 +134,9 @@ export function captureStage(stage) {
           reachPose(cat, touchFrame * u, null, desktopReach);
           break;
         case 'shake': shakePose(cat, u * shakeFrames); break;
-        case 'plantStart': case 'plantWalk': case 'plantStop': {
-          const cuff = desktopPlant(cat, id, i);
-          socks ??= stockings(cat);
-          socks(0.16 * cuff, true);
-          break;
-        }
-        case 'start': case 'walk': case 'stop': {
-          desktopWalk(cat, id, u);
-          socks ??= stockings(cat);
-          const progress = id === 'start' ? u : id === 'stop' ? 1 - u : 1;
-          socks(0.16 * curve(0, 0.50, progress), true);
-          break;
-        }
-        case 'rise': case 'stand': case 'sit': case 'stretch':
+        case 'plantStart': case 'plantWalk': case 'plantStop':
+          desktopPlant(cat, id, i); break;
+        case 'start': case 'walk': case 'stop': case 'rise': case 'stand': case 'sit': case 'stretch':
           desktopWalk(cat, id, u); break;
         case 'turn': case 'turnOut': case 'sitTurn': case 'sitTurnOut': case 'front':
           turnLoad = [];
@@ -164,10 +155,6 @@ export function captureStage(stage) {
         default:
           if (!Object.hasOwn(playTracks, id)) throw Error('Unknown capture ' + id);
           play = desktopPlay(cat, id, u);
-          if (play.cuff) {
-            mittens ??= stockings(cat);
-            mittens(play.cuff, true, play.soles);
-          }
           if (play.joy) jaw(0, 60);
           az = play.az ?? az;
           // The leap ends without the ball's shadow.
@@ -182,9 +169,9 @@ export function captureStage(stage) {
       const eased = openInAir(cat, entry.t);
       az += (-63 - az) * eased;
       lightSide += (1 - lightSide) * eased;
-      if (moving) socks(0.16 * (1 - eased), true);
     }
-    reach(play?.white);
+    if (play || id === 'flinch' || id === 'quietFlinch') mittens(play?.cuff ?? cat.joint.legs.map(unfolded), true, play?.soles);
+    else if (entry || !hanging && f === undefined && id !== 'scratch') socks(cat.joint.legs.map(unfolded), true);
     const el = 2;
     const shift = play?.shift ?? 0;
     const offset = 2 * shift / scale;

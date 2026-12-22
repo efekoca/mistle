@@ -1,6 +1,6 @@
 import { foreLength, pose, syncBones, tailCount, tailLength, upperLength } from './motion.js';
 import { carryPose } from './carry-pose.js';
-import { stockings } from './carry-fur.js';
+import { stockings, unfolded } from './carry-fur.js';
 import { lids } from './affection.js';
 import { desktopWalk } from './desktop-walk.js';
 import { support, rightInAir } from './desktop-landing.js';
@@ -229,7 +229,7 @@ function descend(cat, hold, amount, u, duration = 0.16) {
   poseCarry(cat, height, 0, phase + (u * duration) / hangPeriod, 0);
   if (u > 0) {
     rightInAir(cat, u);
-    dress(cat, Math.min(height, 0.16) * curve(0.97, 0.08, u));
+    dress(cat, cat.joint.legs.map((leg) => Math.max(Math.min(height, 0.16), unfolded(leg))));
   }
 }
 
