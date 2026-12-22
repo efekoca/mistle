@@ -45,10 +45,10 @@
     "test:motion": "node test.mjs --subframes && node tests/play.mjs --subframes && node tests/walk.mjs --subframes"
   },
   "dependencies": {
-    "three": "0.180.0"
+    "three": "0.187.0"
   },
   "devDependencies": {
-    "esbuild": "0.27.2",
-    "playwright-core": "1.56.1"
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1"
   }
 }
