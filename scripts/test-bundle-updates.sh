@@ -12,23 +12,28 @@ app="$work/Mistle.app"
 ditto "$1" "$app"
 plist="$app/Contents/Info.plist"
 get() { plutil -extract "$1" raw "$plist"; }
-[[ "$(get SUFeedURL)" == https://getmistle.app/appcast.xml ]]
-[[ "$(get SUPublicEDKey)" == /h+VMSULFs8YJ3bVWrTW7hEMEbFd2Jg9P3jdt1MPtKg= ]]
+# The bash that macOS ships doesn't stop at a failed [[ ]], even with set -e.
+expect() { # <Info.plist key> <value>
+    [[ "$(get "$1")" == "$2" ]] || { echo "$1 is $(get "$1"), expected $2" >&2; exit 1; }
+}
+expect SUFeedURL https://getmistle.app/appcast.xml
+expect SUPublicEDKey /h+VMSULFs8YJ3bVWrTW7hEMEbFd2Jg9P3jdt1MPtKg=
 if get SUSignedFeedFailureExpirationInterval >/dev/null 2>&1; then
     echo "Keep Sparkle's default signed feed failure expiration interval" >&2
     exit 1
 fi
-[[ "$(get SUScheduledCheckInterval)" == 86400 ]]
+expect SUScheduledCheckInterval 86400
 for key in SUEnableAutomaticChecks SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction; do
-    [[ "$(get "$key")" == true ]]
+    expect "$key" true
 done
 for key in SUEnableJavaScript SUEnableSystemProfiling SUAllowsPackageUpdates SUAllowsAutomaticUpdates SUAutomaticallyUpdate; do
-    [[ "$(get "$key")" == false ]]
+    expect "$key" false
 done
 
 framework="$app/Contents/Frameworks/Sparkle.framework"
 for part in XPCServices Headers PrivateHeaders Modules; do
-    [[ ! -e "$framework/Versions/B/$part" && ! -L "$framework/$part" ]]
+    [[ ! -e "$framework/Versions/B/$part" && ! -L "$framework/$part" ]] \
+        || { echo "Sparkle still has its $part" >&2; exit 1; }
 done
 for part in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do
     for arch in arm64 x86_64; do

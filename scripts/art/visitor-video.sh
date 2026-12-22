@@ -18,7 +18,7 @@ encode=(-an -c:v libx264 -crf 13 -preset fast -pix_fmt yuv420p -movflags +fastst
 convert='out_color_matrix=bt709:out_range=tv,format=yuv420p'
 verify() {
     [[ $(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
-        -of default=nw=1:nk=1 "$1") == "$2" ]]
+        -of default=nw=1:nk=1 "$1") == "$2" ]] || { echo "$1 has the wrong number of frames" >&2; exit 1; }
     echo "$1"
 }
 # Stream only the raw pixels through descriptor 3. Keep cargo and the test

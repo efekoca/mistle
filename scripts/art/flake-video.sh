@@ -32,6 +32,6 @@ MISTLE_FLAKE_FRAMES=/dev/fd/3 cargo test --locked -p platform-mac --lib \
         -map '[detail]' "${encode[@]}" "$out/flakes-close.mp4"
 for movie in "$out/flakes.mp4" "$out/flakes-close.mp4"; do
     [[ $(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
-        -of default=nw=1:nk=1 "$movie") == 600 ]]
+        -of default=nw=1:nk=1 "$movie") == 600 ]] || { echo "$movie has the wrong number of frames" >&2; exit 1; }
     echo "$movie"
 done

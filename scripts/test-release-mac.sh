@@ -456,10 +456,12 @@ if grep -Eq '^(xcrun|spctl) ' "$log_file"; then
     exit 1
 fi
 
-signed_code() {
-    grep '^codesign --force --sign .* --options runtime --timestamp ' "$log_file" | sed 's|.*/||'
+assert_signed() { # <code, innermost first>
+    local got
+    got=$(grep '^codesign --force --sign .* --options runtime --timestamp ' "$log_file" | sed 's|.*/||')
+    [[ "$got" == "$(printf '%s\n' "$@")" ]] || { echo "FAIL: signed in the wrong order:" $got >&2; exit 1; }
 }
-[[ "$(signed_code)" == "$(printf '%s\n' Autoupdate Updater.app Sparkle.framework Home.app Mistle.app)" ]]
+assert_signed Autoupdate Updater.app Sparkle.framework Home.app Mistle.app
 # Verify signing order and exact flags: helper before main app (with runtime+timestamp) before DMG (timestamp, no runtime).
 helper_line=$(grep -n '^codesign --force --sign .* --options runtime --timestamp .*Home\.app$' "$log_file" | head -n 1 | cut -d: -f1)
 app_line=$(grep -n '^codesign --force --sign .* --options runtime --timestamp .*Mistle\.app$' "$log_file" | head -n 1 | cut -d: -f1)
@@ -480,7 +482,7 @@ make_plist "$xpc/Contents/Info.plist" org.sparkle-project.Downloader Downloader
 spaced_out="$tmp/my release dir"
 : > "$log_file"
 SIGN="$DEV_ID" "$script" "$spaced_app" "$spaced_out" >/dev/null
-[[ "$(signed_code)" == "$(printf '%s\n' Autoupdate Updater.app Downloader.xpc Sparkle.framework Home.app Mistle.app)" ]]
+assert_signed Autoupdate Updater.app Downloader.xpc Sparkle.framework Home.app Mistle.app
 grep -q 'preserve-metadata=entitlements .*Downloader.xpc$' "$log_file"
 "$script" notarize "$spaced_out/Mistle.dmg" "my-notary-profile" >/dev/null
 [[ -f "$spaced_out/Mistle.dmg.notary-id" ]] || { echo "FAIL: missing state file after fresh notarize" >&2; exit 1; }

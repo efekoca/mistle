@@ -26,5 +26,5 @@ MISTLE_SNOWMAN_FRAMES=/dev/fd/3 cargo test --locked -p platform-mac --lib \
         -an -c:v libx264 -crf 13 -preset fast -movflags +faststart \
         -color_primaries smpte432 -color_trc iec61966-2-1 -colorspace bt709 "$out/$name.mp4"
 [[ $(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
-    -of default=nw=1:nk=1 "$out/$name.mp4") == 480 ]]
+    -of default=nw=1:nk=1 "$out/$name.mp4") == 480 ]] || { echo "$name.mp4 has the wrong number of frames" >&2; exit 1; }
 echo "$out/$name.mp4"
