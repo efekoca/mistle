@@ -11,7 +11,9 @@ per-architecture .msix files, and bundles them into an .msixbundle.
 
 Pass -Wallpapers <dir> to point at exported sRGB JPEGs and JSON schedules (defaults to
 target/windows-wallpapers), or -NoWallpapers for a quick local test without built-in scenes.
-The bundle is unsigned by default because Microsoft Store signs it after certification.
+Pass -Store for the bundle that goes to Partner Center. It carries the app's real identity and
+takes its version from Cargo.toml, and it refuses to leave out the cat, the wallpapers or an
+architecture. The bundle is unsigned because Microsoft Store signs it after certification.
 Pass -SelfSign to sign with a temporary test certificate for local sideloading.
 #>
 [CmdletBinding()]
@@ -25,7 +27,8 @@ param(
     [ValidateSet("all", "x64", "arm64")]
     [string]$TargetArch = "all",
     [switch]$NoWallpapers,
-    [switch]$SelfSign
+    [switch]$SelfSign,
+    [switch]$Store
 )
 
 Set-StrictMode -Version Latest
@@ -426,12 +429,26 @@ function Copy-DirectoryContents {
 if ($NoWallpapers -and $PSBoundParameters.ContainsKey("Wallpapers")) {
     throw "Cannot combine -Wallpapers and -NoWallpapers."
 }
+if ($Store) {
+    foreach ($name in "IdentityName", "Publisher", "PublisherDisplayName", "Version", "TargetArch", "NoWallpapers", "SelfSign") {
+        if ($PSBoundParameters.ContainsKey($name)) {
+            throw "Cannot combine -Store and -$name."
+        }
+    }
+    # Partner Center > Mistle > Product identity. Installed copies only update while these stay the same.
+    $IdentityName = "EfeKoca.Mistle"
+    $Publisher = "CN=EB05CDF7-86FD-4F5D-9537-E97124C23461"
+    $PublisherDisplayName = "Efe Koca"
+}
 
 $makeAppx = Find-SdkTool "makeappx.exe"
 $makePri = Find-SdkTool "makepri.exe"
 $signTool = if ($SelfSign) { Find-SdkTool "signtool.exe" } else { "" }
 
 $pkgVersion = Resolve-PackageVersion -Requested $Version
+if ($Store -and $pkgVersion.StartsWith("0.")) {
+    throw "Microsoft Store refuses versions below 1.0.0. Set the version in Cargo.toml first."
+}
 $resolvedOut = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $RepoRoot $OutDir }
 $manifestTemplatePath = Join-Path (Join-Path (Join-Path $RepoRoot "packaging") "windows") "AppxManifest.xml"
 $assetsSource = Join-Path (Join-Path (Join-Path $RepoRoot "packaging") "windows") "Assets"
@@ -454,6 +471,9 @@ $cat3dSet = Get-ValidatedCat3D -Dir $cat3dSource
 if ($null -ne $cat3dSet) {
     $cat3dNames = ($cat3dSet.Files | ForEach-Object { $_.FileName }) -join ", "
     Write-Output "[i] Validated 3D cat assets in ${cat3dSource}: $($cat3dSet.Files.Count) coat(s) ($cat3dNames)."
+}
+elseif ($Store) {
+    throw "Missing 3D cat assets: $cat3dSource. Render them with npm run build:desktop in tools/cat-rig."
 }
 else {
     Write-Output "[i] Optional 3D cat assets directory not found at ${cat3dSource}; packaging without the cat."

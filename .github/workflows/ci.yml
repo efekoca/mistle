@@ -83,7 +83,7 @@ jobs:
       - name: Test the wallpaper packer
         run: swift test --package-path tools/dynamic-heic
       - name: Test the release scripts
-        run: scripts/test-release.sh && scripts/test-release-mac.sh && scripts/test-bundle-wallpapers.sh
+        run: scripts/test-release.sh && scripts/test-release-mac.sh && scripts/test-bundle-wallpapers.sh && scripts/test-package-windows.sh
       - name: Build for Intel
         run: cargo build --locked -p agent --target x86_64-apple-darwin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
