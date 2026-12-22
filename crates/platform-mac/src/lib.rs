@@ -422,6 +422,18 @@ pub(crate) fn refresh_work_areas(mtm: MainThreadMarker) {
     render::set_work_areas(work_areas);
 }
 
+// Measured: about the middle of the refresh interval, clear of the compositor's start.
+fn commit_phase(refresh: isize) -> f64 {
+    if refresh >= 100 { 0.003 } else { 0.007 }
+}
+
+fn phases(mtm: MainThreadMarker) -> Vec<f64> {
+    NSScreen::screens(mtm)
+        .iter()
+        .map(|screen| commit_phase(screen.maximumFramesPerSecond()))
+        .collect()
+}
+
 /// Builds an overlay, paused until the first poll, for every screen not in `kept`, which says
 /// which old screen each one is unchanged from.
 fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
@@ -467,9 +479,8 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         snow.set_power_scale(power_scale);
         let scene = snow::Scene::new(&rig.device);
         scene.set_tree_gifts(settings.tree_gifts());
-        // Measured: about the middle of the refresh interval, clear of the compositor's start.
         let refresh = screen.maximumFramesPerSecond();
-        let phase = if refresh >= 100 { 0.003 } else { 0.007 };
+        let phase = commit_phase(refresh);
         stats::setup(format!(
             "screen {}x{} pt @{scale}x · max {refresh} fps · commit phase +{} ms",
             frame.size.width,
@@ -502,7 +513,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             dock,
             frame: Cell::new(area.frame),
             work_area: Cell::new(*work_area),
-            phase,
+            phase: Cell::new(phase),
             interval: Cell::new(1.0 / f64::from(fps)),
             last_commit: Cell::new(0.0),
             paused: gate.clone(),
@@ -551,6 +562,7 @@ fn follow_screens(
             let (areas, work_areas) = areas(mtm);
             windows::set_areas(number.get(), areas);
             render::set_work_areas(work_areas);
+            render::set_phases(phases(mtm));
             return;
         }
         let kept = unchanged(&current.borrow(), &now);
@@ -562,6 +574,7 @@ fn follow_screens(
         dock::replace(mtm, overlays.docks);
         pause::replace(number.get(), overlays.paused);
         render::replace(overlays.links, frames, overlays.work_areas);
+        render::set_phases(phases(mtm));
         control::screens_changed(mtm);
     });
     unsafe {
@@ -606,5 +619,15 @@ mod tests {
         let (title, body) = startup_alert(&denied);
         assert_eq!(title, "Mistle Couldn’t Start");
         assert!(body.contains("permission denied"));
+    }
+
+    #[test]
+    fn commit_phase_switches_at_100_hz() {
+        for refresh in [48, 60, 99] {
+            assert_eq!(commit_phase(refresh), 0.007);
+        }
+        for refresh in [100, 120, 144] {
+            assert_eq!(commit_phase(refresh), 0.003);
+        }
     }
 }

@@ -69,7 +69,7 @@ impl Stage {
             wind: Cell::new((0, crate::render::FULL_WIND)),
             reduce_motion: Cell::new(false),
             power_scale: Cell::new(0.),
-            phase: 0.,
+            phase: Cell::new(0.),
             interval: Cell::new(1. / 30.),
             last_commit: Cell::new(0.),
         }

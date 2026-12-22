@@ -127,7 +127,7 @@ pub(crate) struct ScreenRender {
     /// Screen-local perchable work area (top menu bar / notch and side Docks reserved).
     pub work_area: Cell<Rect>,
     /// Seconds after vsync at which a frame is committed.
-    pub phase: f64,
+    pub phase: Cell<f64>,
     /// Target seconds between frames.
     pub interval: Cell<f64>,
     pub last_commit: Cell<f64>,
@@ -186,7 +186,7 @@ impl Ticker {
         if s.power_scale.replace(scale) != scale {
             s.snow.borrow_mut().set_power_scale(scale);
         }
-        let wait = vsync + s.phase - CACurrentMediaTime();
+        let wait = vsync + s.phase.get() - CACurrentMediaTime();
         if wait > 0.0 {
             std::thread::sleep(Duration::from_secs_f64(wait));
         }
@@ -493,6 +493,22 @@ pub(crate) fn set_fps(fps: f32) {
                 s.interval.set(1.0 / f64::from(fps));
                 s.snow.borrow_mut().set_fps(fps);
             }
+        });
+    });
+}
+
+fn apply_phases<'a>(targets: impl IntoIterator<Item = &'a Cell<f64>>, phases: &[f64]) {
+    for (i, (slot, &phase)) in targets.into_iter().zip(phases).enumerate() {
+        if slot.replace(phase) != phase {
+            crate::stats::event(format!("screen {i} commit phase +{} ms", phase * 1e3));
+        }
+    }
+}
+
+pub(crate) fn set_phases(phases: Vec<f64>) {
+    on_render_thread(move || {
+        LINKS.with_borrow(|links| {
+            apply_phases(links.iter().map(|(_, t)| &t.ivars().phase), &phases);
         });
     });
 }
@@ -1287,5 +1303,16 @@ mod tests {
         assert_eq!(cache.hour(70.0, || read(24)), 0);
         assert_eq!(reads.get(), 2);
         assert!(local_hour_of(SystemTime::now()) < 24);
+    }
+
+    #[test]
+    fn apply_phases_updates_each_screen_commit_phase_in_place() {
+        let slots = [Cell::new(0.007), Cell::new(0.003)];
+        apply_phases(&slots, &[0.003, 0.007]);
+        assert_eq!(slots[0].get(), 0.003);
+        assert_eq!(slots[1].get(), 0.007);
+        apply_phases(&slots, &[0.007]);
+        assert_eq!(slots[0].get(), 0.007);
+        assert_eq!(slots[1].get(), 0.007);
     }
 }
