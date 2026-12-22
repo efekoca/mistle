@@ -402,10 +402,16 @@ impl World {
         if balls.is_empty() || self.desk.holding() {
             return;
         }
-        let ball = self.rng.pick(&balls);
+        let heads = self.desk.snowman_heads();
+        let ball = if heads != 0 && self.rng.one_in(2) {
+            // The head comes off on its own. The ball below brings it along.
+            balls[heads.trailing_zeros() as usize - 1]
+        } else {
+            self.rng.pick(&balls)
+        };
         let at = [ball.x, ball.center_y()];
         if self.desk.grab(at, self.now) {
-            let up = self.rng.pick(&[0.0, 0.0, -1_500.0]);
+            let up = self.rng.pick(&[0.0, -1_500.0]);
             self.gesture = Some(Gesture {
                 carries: true,
                 at,
@@ -471,9 +477,15 @@ impl World {
 
         let extra = self.snow_out() - self.taken;
         rule(extra < ROUNDING, "snow came from nowhere")?;
-        // In the air, or in a clump that can't be drawn because every ball is in use.
-        let unseen = self.snow.has_active_shatter() || self.desk.count() == BALLS;
-        rule(extra > -ROUNDING || unseen, "snow disappeared")
+        // With every ball in use, a clump in the making can't be drawn.
+        let unseen = if self.snow.has_active_shatter() {
+            f64::INFINITY
+        } else if self.desk.count() == BALLS {
+            SNOWBALL_AREA
+        } else {
+            0.0
+        };
+        rule(extra > -ROUNDING - unseen, "snow disappeared")
     }
 
     /// Snow in balls and in the clump being gathered, and all that went back to the piles.
@@ -548,7 +560,7 @@ fn a_random_desktop_keeps_the_rules() {
     assert!(total.gathered > 20, "{total:?}");
     assert!(total.crumbled > 200, "{total:?}");
     assert!(total.rolled > 100, "{total:?}");
-    assert!(total.shattered > 2, "{total:?}");
+    assert!(total.shattered > 10, "{total:?}");
     assert!(total.evicted > 1_000, "{total:?}");
 }
 
