@@ -16,8 +16,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSApplication,
-    NSEventMask, NSImage, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
+    NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSEventMask,
+    NSImage, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{NSObjectProtocol, NSString, ns_string};
@@ -160,7 +160,7 @@ fn perform(action: Action) {
         Action::Settings => {
             control::open_home(false);
         }
-        Action::Quit => NSApplication::sharedApplication(mtm).terminate(None),
+        Action::Quit => control::quit(mtm),
         Action::Remove => {
             if let Some(key) = &panel.screen {
                 confirm_removal(mtm, key);
