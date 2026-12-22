@@ -140,8 +140,9 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
   const receiveSnapshot = (snapshot) => {
     const { state, connection, error } = snapshot;
     if (error) {
-      if (isBusy()) failCurrentStep(error);
-      return;
+      const waiting = isBusy();
+      if (waiting) failCurrentStep(error);
+      return waiting;
     }
 
     // If we sent Quit and the agent disconnected, Quit succeeded!

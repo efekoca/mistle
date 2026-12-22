@@ -175,9 +175,7 @@ function getSnapshot() {
 
 function notifyModals(error = null) {
   const snap = { ...getSnapshot(), error };
-  for (const fn of modalUpdaters) {
-    fn(snap);
-  }
+  return [...modalUpdaters].map((fn) => fn(snap)).includes(true);
 }
 
 function registerModalUpdater(fn) {
@@ -915,9 +913,10 @@ onHostMessage((msg) => {
           scheduleRender("recipe-input");
           break;
         }
-        store.transientError = inner.message || "Mistle could not complete that action.";
-        announceStatus(store.transientError);
-        notifyModals(store.transientError);
+        const error = inner.message || "Mistle could not complete that action.";
+        if (notifyModals(error)) break;
+        store.transientError = error;
+        announceStatus(error);
         scheduleRender();
       }
       break;
