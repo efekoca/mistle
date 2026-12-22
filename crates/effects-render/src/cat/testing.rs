@@ -77,6 +77,15 @@ pub fn fixture_frames() -> FrameSet {
     FrameSet::parse(fixture()).expect("valid synthetic cat fixture")
 }
 
+/// The rendered ginger coat when it's there, so the same test covers the real poses too.
+pub fn ginger_or_fixture() -> FrameSet {
+    let path = captures_path().join(assets::file(CatCoat::Ginger));
+    std::fs::read(path).map_or_else(
+        |_| fixture_frames(),
+        |bytes| FrameSet::parse(bytes).expect("valid ginger.mcat"),
+    )
+}
+
 pub fn captures_path() -> PathBuf {
     std::env::var_os("MISTLE_CAT_CAPTURES")
         .filter(|v| !v.is_empty())

@@ -29,7 +29,7 @@ struct Game {
 
 impl Game {
     fn new(fps: usize, timing: CatTiming) -> Self {
-        Self::with_frames(fps, timing, testing::fixture_frames())
+        Self::with_frames(fps, timing, testing::ginger_or_fixture())
     }
 
     fn with_frames(fps: usize, timing: CatTiming, frames: FrameSet) -> Self {
@@ -112,7 +112,7 @@ impl Game {
     }
 
     fn hug(fps: usize, facing: Facing) -> Self {
-        Self::hug_with_frames(fps, facing, testing::fixture_frames())
+        Self::hug_with_frames(fps, facing, testing::ginger_or_fixture())
     }
 
     fn hug_with_frames(fps: usize, facing: Facing, frames: FrameSet) -> Self {

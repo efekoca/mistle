@@ -22,8 +22,8 @@ pub(super) fn resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
     );
 }
 
-pub(super) fn fixture_resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
-    let captures = testing::fixture_frames();
+pub(super) fn any_resident(stage: &Stage, coat: CatCoat, timing: CatTiming) {
+    let captures = testing::ginger_or_fixture();
     stage.scene.update_cat(
         coat,
         || Cat::new(17, &stage.snow, timing),
