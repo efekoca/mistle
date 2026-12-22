@@ -160,8 +160,18 @@ final class DynamicHEICTests: XCTestCase {
             light: 0, dark: 1
         )).write(to: manifestURL)
 
+        func unexpectedStderr(_ stderr: String) -> [String] {
+            // macOS virtual machines print IOServiceMatching diagnostics during image conversion.
+            var lines: [String] = []
+            stderr.enumerateLines { line, _ in
+                if !line.hasPrefix("IOServiceMatching") { lines.append(line) }
+            }
+            return lines
+        }
+
         let ok = try runCLI(cliURL, args: [manifestURL.path, outputURL.path])
         XCTAssertEqual(ok.status, 0, ok.stderr)
+        XCTAssertTrue(unexpectedStderr(ok.stderr).isEmpty, ok.stderr)
         let info = try DynamicHEIC.read(outputURL)
         XCTAssertEqual(info.frames.count, 2)
         XCTAssertEqual(info.frames[0].bitDepth, 10)
@@ -185,6 +195,7 @@ final class DynamicHEICTests: XCTestCase {
         let exportOut = dir.appendingPathComponent("exported", isDirectory: true)
         let exported = try runCLI(cliURL, args: ["export", winterDir.path, exportOut.path, "--quality", "0.9"])
         XCTAssertEqual(exported.status, 0, exported.stderr)
+        XCTAssertTrue(unexpectedStderr(exported.stderr).isEmpty, exported.stderr)
         XCTAssertTrue(FileManager.default.fileExists(atPath: exportOut.appendingPathComponent("aurora-fjord-32x20.json").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: exportOut.appendingPathComponent("aurora-fjord-32x20-0.jpg").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: exportOut.appendingPathComponent("aurora-fjord-32x20-1.jpg").path))
