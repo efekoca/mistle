@@ -141,7 +141,7 @@ struct SettingsTabs: View {
             }
             postcard(state)
             if let code = state.recipe {
-                RecipeSection(code: code, trial: state.recipeTrial, send: send)
+                RecipeSection(code: code, trial: state.recipeTrial, gifts: state.treeGifts, send: send)
             }
             CatSection(state: state, send: send)
             VisitorSection(state: state, send: send)

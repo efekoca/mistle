@@ -5,6 +5,7 @@ import SwiftUI
 struct RecipeSection: View {
     let code: String
     let trial: RecipeTrial?
+    var gifts: TreeGifts?
     let send: (Command) -> Void
     @State private var pasted = ""
 
@@ -14,7 +15,7 @@ struct RecipeSection: View {
         Card(spacing: 4) {
             Heading("Recipe")
             if let trial {
-                RecipeSummary(recipe: trial.recipe)
+                RecipeSummary(recipe: trial.recipe, gifts: gifts)
                 HStack {
                     Spacer()
                     Button("Cancel") { send(.endPreview) }
@@ -90,10 +91,11 @@ struct RecipeSection: View {
 
 private struct RecipeSummary: View {
     let recipe: Recipe
+    let gifts: TreeGifts?
 
     var body: some View {
         HStack(spacing: 12) {
-            TreePicture(tree: recipe.tree, scale: 0.26)
+            TreePicture(tree: recipe.tree, gifts: gifts, scale: 0.26)
                 .opacity(recipe.tree.enabled ? 1 : 0.35)
                 .frame(width: 56, height: 64)
                 .background { WinterSky() }

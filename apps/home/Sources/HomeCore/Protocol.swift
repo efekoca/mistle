@@ -158,6 +158,7 @@ public enum Command: Codable, Equatable, Sendable {
     /// Puts the winter wallpaper on every screen, or what they showed before back.
     case setWallpaper(Bool)
     case setTree(TreeDesign)
+    case setTreeGifts(TreeGifts)
     case setTreeSize(Int)
     case setObjectLayer(ObjectLayer)
     case setSnowmanStyle(SnowmanStyle)
@@ -199,7 +200,7 @@ public enum Command: Codable, Equatable, Sendable {
 
     private enum Key: String, CodingKey {
         case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level
-        case tree, percent, layer, style, coat, all, screen, code, reportMs
+        case tree, gifts, percent, layer, style, coat, all, screen, code, reportMs
     }
 
     public init(from decoder: Decoder) throws {
@@ -221,6 +222,7 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_screen":
             self = .setScreen(key: try c.decode(String.self, forKey: .key), on: try c.decode(Bool.self, forKey: .on))
         case "set_tree": self = .setTree(try c.decode(TreeDesign.self, forKey: .tree))
+        case "set_tree_gifts": self = .setTreeGifts(try c.decode(TreeGifts.self, forKey: .gifts))
         case "set_tree_size": self = .setTreeSize(try c.decode(Int.self, forKey: .percent))
         case "set_object_layer": self = .setObjectLayer(try c.decode(ObjectLayer.self, forKey: .layer))
         case "set_snowman_style": self = .setSnowmanStyle(try c.decode(SnowmanStyle.self, forKey: .style))
@@ -313,6 +315,9 @@ public enum Command: Codable, Equatable, Sendable {
         case .setTree(let tree):
             try c.encode("set_tree", forKey: .type)
             try c.encode(tree, forKey: .tree)
+        case .setTreeGifts(let gifts):
+            try c.encode("set_tree_gifts", forKey: .type)
+            try c.encode(gifts, forKey: .gifts)
         case .setTreeSize(let percent):
             try c.encode("set_tree_size", forKey: .type)
             try c.encode(percent, forKey: .percent)
@@ -438,6 +443,7 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var screens: [Screen]
     public var previewing: Bool
     public var tree: TreeDesign?
+    public var treeGifts: TreeGifts?
     /// Older v3 agents only support horizontal dragging.
     public var treeSize: Int?
     /// Older v3 agents do not offer a choice of window layer.

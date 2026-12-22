@@ -42,6 +42,17 @@ enum TreeArtwork {
     static let base = crop(1, 1, 130, 200)
     static let snowyBase = crop(133, 1, 130, 200)
     static let gifts = crop(265, 163, 130, 40)
+    private static let giftImages: [TreeGifts.Style: CGImage] = {
+        guard let atlas = HomeArtwork.atlas("Gifts.png", width: 324, height: 132) else { return [:] }
+        var images: [TreeGifts.Style: CGImage] = [:]
+        for style in TreeGifts.Style.allCases {
+            images[style] = atlas.cropping(to: style.tile.applying(.init(scaleX: 3, y: 3)))
+        }
+        return images
+    }()
+
+    static func gift(_ style: TreeGifts.Style) -> CGImage? { giftImages[style] }
+
     static let wire = crop(265, 1, 130, 160)
     static let star = crop(200, 204, 22, 22)
     static let ornaments = (0..<12).map { crop(1 + 16 * $0, 204, 14, 17) }
@@ -57,10 +68,20 @@ enum TreeArtwork {
     }
     static let lights = (0..<5).map { crop(1 + 18 * $0, 225, 16, 16) }
 
-    static func draw(_ tree: TreeDesign, using draw: (CGImage?, CGFloat, CGFloat) throws -> Void) rethrows {
+    static func draw(_ tree: TreeDesign, gifts layout: TreeGifts?,
+                     using draw: (CGImage?, CGFloat, CGFloat) throws -> Void) rethrows {
         try draw(tree.snow ? snowyBase : base, 0, 0)
         guard !tree.plain else { return }
-        try draw(gifts, 0, 160)
+        if let layout, layout != TreeGifts() {
+            if layout.enabled {
+                for box in layout.items {
+                    try draw(gift(box.style), box.frame.minX, box.frame.minY)
+                }
+            }
+        } else {
+            // Keep the original rasterization for older agents and the classic layout.
+            try draw(gifts, 0, 160)
+        }
         if tree.lights != .off {
             try draw(wire, 0, 0)
             for (x, y, color) in bulbs {
@@ -77,18 +98,21 @@ enum TreeArtwork {
 
 struct TreePicture: View {
     let tree: TreeDesign
+    var gifts: TreeGifts?
     let scale: CGFloat
 
     var body: some View {
+        let width = tree.plain ? 130 : (gifts?.width ?? 130)
         Canvas { context, _ in
             context.scaleBy(x: scale, y: scale)
-            context.translateBy(x: 0, y: 19)
-            TreeArtwork.draw(tree) { image, x, y in
+            context.translateBy(x: (width - 130) / 2, y: 19)
+            TreeArtwork.draw(tree, gifts: gifts) { image, x, y in
                 guard let image else { return }
                 context.draw(Image(decorative: image, scale: 3), at: CGPoint(x: x, y: y), anchor: .topLeading)
             }
         }
-        .frame(width: 130 * scale, height: 219 * scale)
+        .frame(width: width * scale, height: 219 * scale)
+        .frame(width: 130 * scale)
         .accessibilityHidden(true)
     }
 }

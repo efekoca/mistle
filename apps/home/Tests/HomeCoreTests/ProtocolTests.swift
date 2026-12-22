@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 51, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 52, "one or more examples of each kind")
     }
 
     func testUpdatesAreOptionalInV3() throws {
@@ -154,11 +154,14 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.hesperAuto, true)
         XCTAssertEqual(state.hesperRunning, false)
         XCTAssertEqual(state.hesperAvailable, true)
+        XCTAssertEqual(state.treeGifts, TreeGifts())
         XCTAssertEqual(state.treeSize, 100)
         XCTAssertEqual(state.objectLayer, .behind)
         XCTAssertEqual(state.snowmanStyle, .topHat)
+        legacy.removeValue(forKey: "tree_gifts")
         legacy.removeValue(forKey: "tree_size")
         let older = try Wire.decoder().decode(AgentState.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertNil(older.treeGifts)
         XCTAssertNil(older.treeSize)
         XCTAssertEqual(older.tree, state.tree)
         legacy.removeValue(forKey: "tree")

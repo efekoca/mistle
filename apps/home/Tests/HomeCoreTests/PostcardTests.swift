@@ -14,6 +14,9 @@ extension PictureTests {
         var layouts = TreeDesign.Layouts()
         layouts.select(.hearth, in: &tree)
         state.tree = tree
+        var gifts = TreeGifts()
+        gifts.items.append(.init(style: .sapphire, x: 84))
+        state.treeGifts = gifts
         state.snowman = [32, 24, 18]
         state.snowmanStyle = .topHat
         state.flakeMode = .subtle
@@ -56,7 +59,7 @@ extension PictureTests {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? files.removeItem(at: root) }
-        let names = ["Tree.png", "Snowman.png", "flakes.svg", "flakes.json"]
+        let names = ["Tree.png", "Gifts.png", "Snowman.png", "flakes.svg", "flakes.json"]
         for available in [false, true] {
             let home = root.appendingPathComponent(available ? "Complete.app" : "Missing.app")
             let resources = home.appendingPathComponent("Contents/Resources")
@@ -153,6 +156,36 @@ extension PictureTests {
             XCTAssertEqual(image.width, aspect == .landscape ? 2560 : 1440)
             XCTAssertEqual(image.height, aspect == .landscape ? 1440 : 2560)
             XCTAssertEqual(image.colorSpace?.name, CGColorSpace.displayP3)
+        }
+    }
+
+    func testGiftLayersInPicturesAndClipFrames() async throws {
+        var state = postcardState
+        let custom = try await loadCard(state)
+        let renderer = try PostcardRenderer(custom, aspect: .landscape, preview: true)
+        try saveFrame(renderer.frame(), "gifts")
+        func render(_ time: Double) throws -> Data {
+            let scene = try PostcardScene(Postcard(state, time: .night), background: custom.background)
+            return try pixels(PostcardRenderer(scene, aspect: .landscape, preview: true).frame(at: time))
+        }
+        for time in [0.0, 2.5] {
+            let edited = try pixels(renderer.frame(at: time))
+            state.treeGifts = nil
+            let legacy = try render(time)
+            state.treeGifts = TreeGifts()
+            XCTAssertEqual(legacy, try render(time))
+            XCTAssertNotEqual(edited, legacy)
+            state.treeGifts?.enabled = false
+            let hidden = try render(time)
+            XCTAssertNotEqual(hidden, legacy)
+            state.treeGifts?.enabled = true
+            state.treeGifts?.items = []
+            XCTAssertEqual(hidden, try render(time))
+            state.tree?.plain = true
+            let plain = try render(time)
+            state.treeGifts = custom.card.gifts
+            XCTAssertEqual(plain, try render(time))
+            state.tree?.plain = false
         }
     }
 

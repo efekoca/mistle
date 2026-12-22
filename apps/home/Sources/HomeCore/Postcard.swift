@@ -27,6 +27,7 @@ struct Postcard: Equatable, Sendable {
     let scene: WinterScene?
     let time: PreviewTime
     let tree: TreeDesign?
+    let gifts: TreeGifts?
     let treeSize: Int
     let balls: [Double]
     let style: SnowmanStyle
@@ -39,6 +40,7 @@ struct Postcard: Equatable, Sendable {
         scene = state.selectedScene
         self.time = time
         tree = state.tree?.enabled == true ? state.tree : nil
+        gifts = tree?.plain == false ? state.treeGifts : nil
         treeSize = min(150, max(60, state.treeSize ?? 100))
         let stack = state.snowman ?? []
         balls = (2...3).contains(stack.count) && stack.allSatisfy { $0.isFinite && $0 > 0 } ? stack : []
@@ -86,7 +88,7 @@ struct PostcardScene: Sendable {
         }
         var layers: [(CGImage, CGRect)] = []
         if let design = card.tree {
-            try TreeArtwork.draw(design) { image, x, y in
+            try TreeArtwork.draw(design, gifts: card.gifts) { image, x, y in
                 guard let image else { throw PostcardError.artwork("tree") }
                 let rect = CGRect(x: x, y: y, width: CGFloat(image.width) / 3, height: CGFloat(image.height) / 3)
                 layers.append((image, rect))
