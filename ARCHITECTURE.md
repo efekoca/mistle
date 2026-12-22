@@ -90,9 +90,9 @@ On battery there are half as many flakes. Reduce Motion calms the wind, the larg
 |---|---|
 | Scene | one Retina display at 60 Hz, 3,000 flakes (the Moderate setting), 30 frames a second, nobody touching anything |
 | Limit | 50 ms of CPU time per second, over all cores |
-| Measured | 39 to 47 ms with Kiri on screen, about 78 MB of memory (M2 Pro, macOS 27.0.1, 22 December 2026) |
+| Measured | 42 to 48 ms with Kiri on screen, 80 to 100 MB of memory (M2 Pro, macOS 27.0.1, 23 December 2026) |
 
-One of the four runs came out at 69 ms while the Mac was busy with something else, so this is a budget for our code and not a promise about your machine. We have no numbers from an M1 or an Intel Mac yet.
+An earlier run came out at 69 ms while the Mac was busy with something else, so this is a budget for our code and not a promise about your machine. We have no numbers from an M1 or an Intel Mac yet.
 
 `agent --density 2 --measure 60 180` repeats the measurement. There are no timing checks in CI, because shared runners are too noisy to trust. The tests there check causes instead: a paused display submits nothing, and a frame submits once.
 

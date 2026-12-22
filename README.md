@@ -50,7 +50,7 @@ shaders                WGSL, compiled to Metal and HLSL at build time
 tools/cat-rig          the rig that Kiri's frames are rendered from
 ```
 
-Being quiet is a feature, so it has a budget. In our reference scene (one Retina display at 60 Hz, 3,000 flakes, 30 frames a second) the agent may use at most 50 ms of CPU time per second. We last measured 39 to 47 ms with Kiri on screen. A paused display does no GPU work at all.
+Being quiet is a feature, so it has a budget. In our reference scene (one Retina display at 60 Hz, 3,000 flakes, 30 frames a second) the agent may use at most 50 ms of CPU time per second. We last measured 42 to 48 ms with Kiri on screen. A paused display does no GPU work at all.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) follows a frame from start to finish and names the tests worth reading. [decisions](decisions) has the reasons behind the big choices, with the numbers we measured.
 
