@@ -26,7 +26,7 @@ pub struct Plan {
 
 const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this Mac in System Settings, then return here.";
 const NO_BACKUP: &str = "Mistle can’t find your previous wallpaper. Choose a picture in System Settings, then return here.";
-const DIFFERENT: &str =
+pub const DIFFERENT: &str =
     "This desktop shows another picture. To use Winter Wallpaper here, turn it off and on again.";
 
 impl Plan {

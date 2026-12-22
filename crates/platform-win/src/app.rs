@@ -25,6 +25,7 @@ use effects_core::recipe::Recipe;
 use effects_core::screens::Display;
 use effects_core::tree::TreeGifts;
 use effects_core::wallpaper::Previous;
+use effects_core::wallpaper::change::DIFFERENT;
 use effects_core::wallpaper::schedule::{NextChange, TimeOfDay};
 use effects_core::weather::{self, RestingWind};
 use effects_core::{
@@ -1048,6 +1049,7 @@ fn persist_wallpaper_before(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_wallpaper_scene<B: wallpaper::Backend>(
     manager: &mut wallpaper::Manager<B>,
     settings: &mut Settings,
@@ -1055,12 +1057,19 @@ fn apply_wallpaper_scene<B: wallpaper::Backend>(
     targets: &[MonitorTarget],
     now: TimeOfDay,
     mode: WallpaperTime,
+    turning_on: bool,
     persist: &mut impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<(Previous, Option<NextChange>), String> {
     let mut previous = settings.wallpaper_before.clone();
-    let next_due = manager.apply_for_mode(scene, targets, now, mode, &mut previous, |prev| {
-        persist_wallpaper_before(settings, prev, None, persist)
-    })?;
+    let next_due = manager.apply_for_mode(
+        scene,
+        targets,
+        now,
+        mode,
+        turning_on,
+        &mut previous,
+        |prev| persist_wallpaper_before(settings, prev, None, persist),
+    )?;
     Ok((previous, next_due))
 }
 
@@ -1090,8 +1099,16 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
     }
     if settings.wallpaper {
         let scene = settings.scene().to_owned();
-        let (_, next_due) =
-            apply_wallpaper_scene(manager, settings, &scene, targets, now, mode, &mut persist)?;
+        let (_, next_due) = apply_wallpaper_scene(
+            manager,
+            settings,
+            &scene,
+            targets,
+            now,
+            mode,
+            false,
+            &mut persist,
+        )?;
         return Ok(plan_wallpaper_timer(next_due));
     }
     if !settings.wallpaper_before.0.is_empty() {
@@ -1186,6 +1203,9 @@ fn restore_wallpaper_on_exit_with<B: wallpaper::Backend>(
     restore_wallpaper_on_quit_with(manager, settings, targets, is_restorable, persist)
 }
 
+const NOT_RESTORED: &str =
+    "Mistle can’t bring back your previous wallpaper. Choose a picture in Windows Settings.";
+
 #[allow(clippy::too_many_arguments)]
 fn apply_wallpaper_command_with<B: wallpaper::Backend>(
     manager: &mut wallpaper::Manager<B>,
@@ -1213,9 +1233,26 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
         return Ok(None);
     }
     if next.wallpaper {
+        // With every picture chosen by hand, a new scene would change nothing on screen.
+        if settings.wallpaper
+            && !targets.is_empty()
+            && (targets.iter()).all(|t| settings.wallpaper_before.get(&t.key).is_some())
+            && !manager.active_ownership(targets).contains(&true)
+        {
+            return Err(DIFFERENT.into());
+        }
         let scene = next.scene().to_owned();
-        let (previous, next_due) =
-            apply_wallpaper_scene(manager, settings, &scene, targets, now, mode, &mut persist)?;
+        let turning_on = !settings.wallpaper;
+        let (previous, next_due) = apply_wallpaper_scene(
+            manager,
+            settings,
+            &scene,
+            targets,
+            now,
+            mode,
+            turning_on,
+            &mut persist,
+        )?;
         next.wallpaper_before = previous;
         commit_wallpaper(settings, next, &mut persist)?;
         return Ok(plan_wallpaper_timer(next_due));
@@ -1227,6 +1264,9 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
     if outcome.restored_keys.is_empty() {
         next.wallpaper_before = previous;
         commit_wallpaper(settings, next, &mut persist)?;
+    }
+    if !outcome.missing_originals.is_empty() || !outcome.failed_keys.is_empty() {
+        return Err(NOT_RESTORED.into());
     }
     Ok(None)
 }
@@ -5432,6 +5472,42 @@ mod tests {
             settings.wallpaper_before.get("mon-b"),
             Some(r"C:\orig-b.jpg")
         );
+
+        // With pictures chosen by hand on every monitor, a new scene says why nothing would change.
+        let shown = manager.backend().desktop.borrow().clone();
+        for monitor in manager.backend().desktop.borrow_mut().iter_mut() {
+            monitor.wallpaper = Some(r"C:\by-hand.jpg".into());
+        }
+        let refused = apply_wallpaper_command_with(
+            &mut manager,
+            &mut settings,
+            &Command::SetWallpaperScene {
+                scene: "aurora-fjord".into(),
+            },
+            &[target_a.clone(), target_b.clone()],
+            evening,
+            WallpaperTime::Auto,
+            |_| true,
+            &save_file,
+        );
+        assert_eq!(refused, Err(DIFFERENT.into()));
+        assert_eq!(settings.scene(), "pine-valley");
+        *manager.backend().desktop.borrow_mut() = shown;
+
+        // Without the original files the switch still goes off, but the user hears about it.
+        let mut off = settings.clone();
+        let refused = apply_wallpaper_command_with(
+            &mut manager,
+            &mut off,
+            &Command::SetWallpaper { on: false },
+            &[target_a.clone(), target_b.clone()],
+            evening,
+            WallpaperTime::Auto,
+            |_| false,
+            |_| Ok(()),
+        );
+        assert_eq!(refused, Err(NOT_RESTORED.into()));
+        assert!(!off.wallpaper && off.wallpaper_before == settings.wallpaper_before);
 
         // 7. Quit while monitor B is unplugged restores A, keeps `settings.wallpaper == true`, and
         // retains B in `wallpaper_before` on disk.

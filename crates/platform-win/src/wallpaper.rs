@@ -776,17 +776,22 @@ impl<B: Backend> Manager<B> {
         previous: &mut Previous,
         persist: impl FnMut(&Previous) -> Result<(), String>,
     ) -> Result<Option<NextChange>, String> {
-        self.apply_for_mode(scene, monitors, now, WallpaperTime::Auto, previous, persist)
+        let mode = WallpaperTime::Auto;
+        self.apply_for_mode(scene, monitors, now, mode, false, previous, persist)
     }
 
     /// Applies `scene` for `now` under `mode` across `monitors`, persisting any newly captured
     /// originals in `previous` before calling `SetWallpaper` and rolling back on partial failure.
+    ///
+    /// `turning_on` replaces a picture chosen by hand too; otherwise such a monitor is left alone.
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_for_mode(
         &mut self,
         scene: &str,
         monitors: &[MonitorTarget],
         now: TimeOfDay,
         mode: WallpaperTime,
+        turning_on: bool,
         previous: &mut Previous,
         mut persist: impl FnMut(&Previous) -> Result<(), String>,
     ) -> Result<Option<NextChange>, String> {
@@ -808,12 +813,17 @@ impl<B: Backend> Manager<B> {
         }
         let mut checkpoint = m.pending(monitors, previous);
         let cleared_all = !previous.0.is_empty() && checkpoint.0.is_empty();
-        let (writes, next_due) =
-            self.plan_writes(&m, monitors, scene, now, mode, Some(&checkpoint));
+        let none = Previous::default();
+        let known = if turning_on { &none } else { &checkpoint };
+        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(known));
         for w in &writes {
             if let Some(orig) = &w.remember {
-                checkpoint.remember(&w.key, orig, false);
+                checkpoint.push(&w.key, orig);
             }
+        }
+        // Any fit but our Fill was chosen by the user since the last record.
+        if turning_on && let Some(fit) = self.current_position().filter(|&p| p != DWPOS_FILL_VAL) {
+            checkpoint.1 = Some(fit);
         }
         // If every prior entry was already restored on the desktop, re-capturing a legacy
         // position-less record can safely record the user's current desktop position.
@@ -918,33 +928,47 @@ impl<B: Backend> Manager<B> {
 
         let mut outcome = RestoreOutcome::default();
         let mut pending = m.pending(monitors, previous);
-        for (key, original) in &previous.0 {
-            let Some(&(_, di)) = m.pairs.iter().find(|&&(ti, _)| monitors[ti].key == *key) else {
-                outcome.deferred_keys.push(key.clone());
+        for key in previous.keys() {
+            let Some(original) = previous.get(&key) else {
+                continue;
+            };
+            let Some(&(_, di)) = m.pairs.iter().find(|&&(ti, _)| monitors[ti].key == key) else {
+                outcome.deferred_keys.push(key);
                 continue;
             };
             let Some(current) = m.desktop[di].wallpaper.as_deref() else {
-                outcome.deferred_keys.push(key.clone());
+                outcome.deferred_keys.push(key);
                 continue;
             };
             if !is_our_wallpaper(current, &m.folder) {
-                outcome.untouched_keys.push(key.clone());
+                outcome.untouched_keys.push(key);
                 continue;
             }
             if !is_restorable(original) {
-                outcome.missing_originals.push(key.clone());
+                outcome.missing_originals.push(key);
                 continue;
             }
             match self.backend.set_wallpaper(&m.desktop[di].id, original) {
                 Ok(()) => {
-                    pending.take(key);
-                    outcome.restored_keys.push(key.clone());
+                    pending.take(&key);
+                    outcome.restored_keys.push(key);
                 }
                 Err(err) => {
                     eprintln!("IDesktopWallpaper::SetWallpaper restore failed for {key}: {err}");
-                    outcome.failed_keys.push(key.clone());
+                    outcome.failed_keys.push(key);
                 }
             }
+        }
+        // An unplugged monitor or another virtual desktop may keep a record for long. The pictures
+        // that are back need their own fit now.
+        if !outcome.restored_keys.is_empty()
+            && outcome.missing_originals.is_empty()
+            && outcome.failed_keys.is_empty()
+            && !pending.0.is_empty()
+            && let Some(fit) = pending.1
+            && self.current_position() == Some(DWPOS_FILL_VAL)
+        {
+            self.backend.set_position(fit)?;
         }
 
         self.save_previous(previous, pending, persist)?;
@@ -1400,7 +1424,7 @@ mod tests {
         let out = mgr
             .restore_with_check(&targets[..1], &mut prev, |_| true, save)
             .unwrap();
-        assert_eq!(*mgr.backend().position.borrow(), DWPOS_FILL_VAL);
+        assert_eq!(*mgr.backend().position.borrow(), 3);
         assert_eq!(out.restored_keys, ["main"]);
         assert_eq!(out.deferred_keys, ["wide"]);
         assert_eq!(
@@ -1655,6 +1679,54 @@ mod tests {
             (prev.get("solid"), prev.get("manual")),
             (None, Some(r"C:\orig-manual.jpg"))
         );
+    }
+
+    #[test]
+    fn turning_on_again_replaces_a_picture_chosen_by_hand_and_brings_it_back() {
+        let dir = TempDir::new("turn-on-again");
+        write_scheduled(&dir.0, "aurora-fjord", 3840, 2160, &["06:30", "12:00"]);
+        let frame = rect(0, 1920, 1080);
+        let targets = [MonitorTarget::new("a", frame)];
+        let backend = MockBackend::new(vec![desk("a", Some(frame), Some(r"C:\old.jpg"))], 3);
+        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
+        let mut prev = Previous::default();
+        let turn_on = |mgr: &mut Manager<MockBackend>, prev: &mut Previous| {
+            let auto = WallpaperTime::Auto;
+            mgr.apply_for_mode("aurora-fjord", &targets, hm(9, 0), auto, true, prev, |_| {
+                Ok(())
+            })
+        };
+        turn_on(&mut mgr, &mut prev).unwrap();
+
+        // The user picks a picture and a fit in Windows Settings, then turns the wallpaper off.
+        mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\new.jpg".into());
+        *mgr.backend().position.borrow_mut() = 2;
+        let out = mgr
+            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
+            .unwrap();
+        assert_eq!(out.untouched_keys, ["a"]);
+        assert_eq!(mgr.backend().wp("a").as_deref(), Some(r"C:\new.jpg"));
+
+        // A failed attempt leaves only the older record, for the desktop that may still need it.
+        let fail = [("a".to_owned(), None)];
+        mgr.backend().fail_rules.borrow_mut().extend(fail);
+        assert!(turn_on(&mut mgr, &mut prev).is_err());
+        assert_eq!(prev.0, [("a".to_owned(), r"C:\old.jpg".to_owned())]);
+        mgr.backend().fail_rules.borrow_mut().clear();
+        *mgr.backend().position.borrow_mut() = 2;
+
+        turn_on(&mut mgr, &mut prev).unwrap();
+        assert_eq!(mgr.active_ownership(&targets), [true]);
+        assert_eq!(*mgr.backend().position.borrow(), DWPOS_FILL_VAL);
+        assert_eq!(prev.get("a"), Some(r"C:\new.jpg"));
+
+        let out = mgr
+            .restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
+            .unwrap();
+        assert_eq!(out.restored_keys, ["a"]);
+        assert_eq!(mgr.backend().wp("a").as_deref(), Some(r"C:\new.jpg"));
+        assert_eq!(*mgr.backend().position.borrow(), 2);
+        assert_eq!(prev.get("a"), Some(r"C:\old.jpg"));
     }
 
     #[test]
@@ -2080,6 +2152,7 @@ mod tests {
                 &targets,
                 hm(23, 30),
                 WallpaperTime::Day,
+                false,
                 &mut prev,
                 |_| Ok(()),
             )
@@ -2099,6 +2172,7 @@ mod tests {
                 &targets,
                 hm(12, 30),
                 WallpaperTime::Night,
+                false,
                 &mut prev,
                 |_| Ok(()),
             )
@@ -2136,6 +2210,7 @@ mod tests {
                 &targets,
                 hm(9, 0),
                 WallpaperTime::Auto,
+                false,
                 &mut prev,
                 |_| Ok(()),
             )
