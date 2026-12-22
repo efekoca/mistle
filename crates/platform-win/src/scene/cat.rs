@@ -18,6 +18,8 @@ use effects_render::{COLS, Snow};
 use super::plan::{PILE_SLOT_BYTES, ResourceId, StageBindings, core_resource, stage_bindings};
 use crate::shaders::{RegisterClass, Stage};
 
+#[cfg(windows)]
+mod map;
 #[cfg(test)]
 mod perches;
 #[cfg(windows)]
@@ -50,10 +52,12 @@ fn capture_source() -> PathBuf {
 }
 
 pub(super) static CAPTURES: std::sync::LazyLock<Captures> = std::sync::LazyLock::new(|| {
-    let dir = capture_source();
-    Captures::new(dir, |reason| {
+    let captures = Captures::new(capture_source(), |reason| {
         crate::stats::event(format!("Cat unavailable: {reason}"))
-    })
+    });
+    #[cfg(windows)]
+    let captures = captures.mapped(map::map);
+    captures
 });
 
 pub(crate) fn available() -> bool {
