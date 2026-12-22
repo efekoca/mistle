@@ -14,7 +14,7 @@ Thanks for being here. Bug reports with a short recording are as useful as code,
 The cat is rendered ahead of time. Those files are around 45 MB per coat, so they're not in Git. Without them everything builds and all tests pass, only the cat is missing. To render them yourself you need Node 22 or later and Chrome:
 
 ```sh
-cd prototypes/mistle-3d
+cd tools/cat-rig
 npm ci
 MISTLE_COAT=ginger npm run build:desktop -- ../../assets/art/cat-3d
 ```

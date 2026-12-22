@@ -47,7 +47,7 @@ crates/agent           the binary that puts them together
 crates/home-win        Home for Windows
 apps/home              Home for the Mac
 shaders                WGSL, compiled to Metal and HLSL at build time
-prototypes/mistle-3d   the rig that Kiri's frames are rendered from
+tools/cat-rig          the rig that Kiri's frames are rendered from
 ```
 
 Being quiet is a feature, so it has a budget. In our reference scene (one Retina display at 60 Hz, heavy snow, 30 frames a second) the agent may use at most 50 ms of CPU time per second. A paused display does no GPU work at all.

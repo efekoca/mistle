@@ -2,7 +2,7 @@
 
 Copyright © 2026 Efe Koca. All rights reserved, apart from the permissions below.
 
-This covers the name Mistle and its icon, the characters Kiri and Hesper, every picture in this repository, and the rig in `prototypes/mistle-3d` that Kiri is rendered from. The rest of the code is under the [GNU GPL v3](../LICENSE).
+This covers the name Mistle and its icon, the characters Kiri and Hesper, every picture in this repository, and the rig in `tools/cat-rig` that Kiri is rendered from. The rest of the code is under the [GNU GPL v3](../LICENSE).
 
 ## Go ahead
 

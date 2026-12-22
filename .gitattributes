@@ -10,4 +10,4 @@
 Cargo.lock linguist-generated
 package-lock.json linguist-generated
 assets/** linguist-documentation
-prototypes/** linguist-documentation
+tools/cat-rig/** linguist-documentation

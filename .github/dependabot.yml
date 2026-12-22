@@ -9,7 +9,7 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
   - package-ecosystem: npm
-    directory: /prototypes/mistle-3d
+    directory: /tools/cat-rig
     schedule:
       interval: monthly
     groups:

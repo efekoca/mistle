@@ -1,4 +1,4 @@
-//! Opt-in offscreen native Metal integration proof for Mistle's 3D cat (`prototypes/mistle-3d`).
+//! Opt-in offscreen native Metal integration proof for Mistle's 3D cat (`tools/cat-rig`).
 //!
 //! Feeds pre-rendered top-down premultiplied sRGB RGBA8 frames (`576 × 160`, local origin
 //! `(288, 144)` px) as a `288 × 80` pt quad anchored at `(288, 324)` pt through the live
