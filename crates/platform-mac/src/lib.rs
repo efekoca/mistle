@@ -10,6 +10,7 @@ mod dock;
 mod games;
 mod hit;
 mod ipc;
+mod launch;
 mod login;
 mod menu;
 mod overlay;
@@ -141,6 +142,9 @@ pub fn run(options: Options) {
     stats::since_start();
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    if options.path.is_some() && !launch::installed(&app) {
+        return;
+    }
     let settings = options.settings;
     if let Err(error) = control::install(settings.clone(), options.path.clone()) {
         eprintln!("Cannot start Mistle: {error}");
@@ -165,6 +169,7 @@ pub fn run(options: Options) {
     hit::load(options.path.clone());
     hit::install(mtm);
     let _menu = menu::install(mtm);
+    let _delegate = launch::follow(&app);
     let _reduce_motion = follow_reduce_motion();
 
     let windows = rig.windows.clone();
