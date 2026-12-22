@@ -134,3 +134,56 @@ fn a_throw_lands_with_a_short_roll() {
         );
     }
 }
+
+#[test]
+fn rolling_off_either_dock_edge_falls_to_the_floor_even_with_no_speed_left() {
+    let dock = Some(Rect::new(200.0, 420.0, 400.0, 80.0));
+    let (left_edge, right_edge) = (200.0, 600.0);
+    // At ROLL_MIN, roll_for stops inside a single 60 Hz frame (left == 0.0), so placing a ball
+    // exactly one full roll before the edge hits the exact-edge stop case.
+    let (stop_dist, stopped) = roll_for(ROLL_MIN, DT);
+    assert_eq!(stopped, 0.0);
+
+    let cases = [
+        ("right_fast", right_edge - 20.0, 300.0, true),
+        ("left_fast", left_edge + 20.0, -300.0, false),
+        ("right_exact_edge", right_edge - stop_dist, ROLL_MIN, true),
+        (
+            "left_exact_edge",
+            left_edge + stop_dist - 5e-5,
+            -ROLL_MIN,
+            false,
+        ),
+        (
+            "left_edge_eps",
+            left_edge + stop_dist - 1e-4,
+            -ROLL_MIN,
+            false,
+        ),
+    ];
+
+    for (name, start_x, vx, to_right) in cases {
+        let mut desk = Desk::new(1000.0, 500.0, &[]);
+        desk.step_on_desktop(DT, dock, &[]);
+        let mut ball = crate::objects::Ball::new(start_x, NEW_RADIUS);
+        ball.y = 420.0 - NEW_RADIUS;
+        assert!(desk.finish_clump(ball, vx), "{name}");
+
+        let settled = (0..300).any(|_| desk.step_on_desktop(DT, dock, &[]));
+        assert!(settled, "{name}: never settled");
+        assert!(!desk.has_flights(), "{name}: still in flight");
+
+        let end = desk.balls().next().unwrap();
+        assert_eq!(
+            end.y,
+            500.0 - NEW_RADIUS,
+            "{name}: stayed hanging above floor at y={}",
+            end.y
+        );
+        if to_right {
+            assert!(end.x >= right_edge, "{name}: x={}", end.x);
+        } else {
+            assert!(end.x < left_edge, "{name}: x={}", end.x);
+        }
+    }
+}

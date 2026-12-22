@@ -147,7 +147,7 @@ impl Desk {
         ball.x = end;
         ball.y = base - r;
         ball.spin += (end - start.x) / r;
-        let rests = blocked || left == 0.0;
+        let rests = !falls && (blocked || left == 0.0);
         object.flight = (!rests).then_some(Flight {
             vel: [sign * left, 0.0],
             rolling: !falls,
