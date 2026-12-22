@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.heic binary
+*.icns binary
+*.ico binary
+*.car binary
+*.deflate binary
+*.mcat binary
+Cargo.lock linguist-generated
+package-lock.json linguist-generated
+assets/** linguist-documentation
+prototypes/** linguist-documentation

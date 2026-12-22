@@ -8,3 +8,6 @@
 .build/
 .swiftpm/
 xcuserdata/
+
+# Rendered from prototypes/mistle-3d
+/assets/art/cat-3d/

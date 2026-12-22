@@ -1,0 +1,40 @@
+name: Something is broken
+description: Snow where it should not be, a cat stuck in a wall, a crash.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect? A screenshot or a short recording helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      placeholder: |
+        1. Turn on heavy snow
+        2. Drag a Finder window to the second display
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mistle version
+      description: Home → General → About
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: macOS 15.2, MacBook Air M2, plus a 4K display at 60 Hz
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Crash report
+      description: If Mistle quit unexpectedly, Home → General shows a report you can copy. Read it before you paste it here.
+      render: text
