@@ -1,6 +1,6 @@
 Mistle is built with the open source software below. Thank you to everyone who wrote it.
 
-The Mac app also contains Sparkle. Its licence is next to this file, in Sparkle-LICENSE.txt.
+The Mac app also contains Sparkle. Its licence is inside that app, in Sparkle-LICENSE.txt.
 
 ================================================================================
 
