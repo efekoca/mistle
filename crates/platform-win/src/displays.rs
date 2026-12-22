@@ -25,6 +25,12 @@ fn normalize_device_path(path: &str) -> String {
     }
 }
 
+/// Windows reports this stand-in for about a second while a display wakes.
+#[cfg(any(windows, test))]
+fn is_placeholder(gdi_device_name: &str) -> bool {
+    gdi_device_name.eq_ignore_ascii_case("WinDisc")
+}
+
 #[cfg(any(windows, test))]
 pub(crate) fn fnv1a_32_non_zero(bytes: &[u8]) -> u32 {
     bytes
@@ -357,6 +363,14 @@ mod tests {
         update_targets(&mut active, Some(vec![]));
         update_targets(&mut active, Some(vec![blank]));
         assert_eq!(active[0].to_display(10).serial, 0);
+    }
+
+    #[test]
+    fn only_the_stand_in_for_a_waking_display_is_left_out() {
+        assert!(is_placeholder("WinDisc"));
+        assert!(is_placeholder("WINDISC"));
+        assert!(!is_placeholder(r"\\.\DISPLAY1"));
+        assert!(!is_placeholder(""));
     }
 
     #[test]

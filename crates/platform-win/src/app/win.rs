@@ -959,7 +959,8 @@ impl App {
     }
 
     fn apply_screen_layout(&mut self, next_layout: DisplayLayout, names: Vec<String>) -> bool {
-        if self.recovering {
+        // A sleeping display is missing for a moment. Another `WM_DISPLAYCHANGE` follows it back.
+        if self.recovering || next_layout.monitors.is_empty() {
             return false;
         }
         self.friendly_names = names;
@@ -1919,19 +1920,21 @@ fn recover_device() {
             return;
         }
     }
-    let gpu = match Gpu::new() {
-        Ok(gpu) => gpu,
-        Err(err) => {
-            let msg = format!("Direct3D 11 rebuild failed ({err})");
-            let _ = try_with_app(|app| {
-                if app.recovering {
-                    app.schedule_recovery(&msg, true);
-                }
-            });
-            return;
-        }
+    let retry = |msg: &str| {
+        let _ = try_with_app(|app| {
+            if app.recovering {
+                app.schedule_recovery(msg, true);
+            }
+        });
     };
     let (next_layout, names) = displays::query_with_names();
+    if next_layout.monitors.is_empty() {
+        return retry("Direct3D 11 rebuild is waiting for a display");
+    }
+    let gpu = match Gpu::new() {
+        Ok(gpu) => gpu,
+        Err(err) => return retry(&format!("Direct3D 11 rebuild failed ({err})")),
+    };
     match try_with_app(|app| app.finish_device_recovery(gpu, next_layout, names)) {
         BorrowApp::Ran(true) => sync_wallpaper(),
         BorrowApp::Ran(false) | BorrowApp::Absent => {}

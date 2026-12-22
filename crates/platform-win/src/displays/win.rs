@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, HRESULT, Owned, PCWSTR, w};
 
 use super::edid::{EDID_BASE_BLOCK_LEN, parse_edid};
-use super::{TargetPath, select_display_for_gdi_device};
+use super::{TargetPath, is_placeholder, select_display_for_gdi_device};
 use crate::geometry::{
     DisplayLayout, Monitor, PixelRect, Taskbar, TaskbarEdge, infer_taskbar_edge, scale_from_dpi,
     utf16z_to_string,
@@ -92,6 +92,10 @@ fn monitors_with_names() -> (Vec<Monitor>, Vec<String>) {
             eprintln!("GetMonitorInfoW failed for {:?}", hmonitor.0);
             continue;
         }
+        let device_name = utf16z_to_string(&info.szDevice);
+        if is_placeholder(&device_name) {
+            continue;
+        }
         let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
         // SAFETY: Output pointers are valid locals.
         if let Err(err) =
@@ -101,7 +105,6 @@ fn monitors_with_names() -> (Vec<Monitor>, Vec<String>) {
             dpi_x = 0;
         }
         let handle = hmonitor.0 as usize as u64;
-        let device_name = utf16z_to_string(&info.szDevice);
         let (display, name) = select_display_for_gdi_device(&device_name, &paths, handle);
         let monitor = Monitor {
             handle,
