@@ -60,7 +60,7 @@ export const TOUR_STEPS = [
     id: "objects",
     visualClass: "tour-visual-objects",
     title: "Snowballs, a Cat and Visitors",
-    text: (state) => `Roll a snowball to make it grow, and stack two or three for a snowman. ${state.cat_name ?? "The cat"} walks along the taskbar and chases them. Hesper and the snowplow come when you call.`,
+    text: (state) => `Roll a snowball to make it grow, and stack two or three for a snowman. ${state.cat_name ?? "The cat"} walks along the taskbar and plays with snowballs. Hesper and the snowplow come when you call.`,
     chips: ["Snowmen", "Desktop Cat", "Visitors"],
   },
   {
