@@ -16,7 +16,7 @@ use effects_core::ipc::server::{Event, Server};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA,
     ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED,
-    GetLastError, HANDLE, HLOCAL, LocalFree, WAIT_EVENT, WAIT_OBJECT_0, WIN32_ERROR,
+    GetLastError, HANDLE, HLOCAL, LocalFree, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -43,6 +43,7 @@ use crate::wallpaper::WallpaperTime;
 
 const PIPE_BUFFER_SIZE: u32 = MAX_LINE as u32;
 const RETRY_DELAY_MS: u32 = 100;
+const WRITE_TIMEOUT_MS: u32 = 5_000;
 
 struct EventHandle(HANDLE);
 // Win32 event handles can be waited on and signaled concurrently from any thread.
@@ -136,7 +137,8 @@ impl Drop for SecurityDescriptor {
     }
 }
 
-/// Waits for an in-flight overlapped operation on `pipe`, returning `Ok(None)` on `shutdown`.
+/// Waits for an in-flight overlapped operation on `pipe`, returning `Ok(None)` on `shutdown` or
+/// per-client `close`.
 ///
 /// # Safety
 /// `ov` and any I/O buffer referenced by the pending operation must remain live until this returns.
@@ -145,15 +147,35 @@ unsafe fn wait_overlapped(
     ov: &OVERLAPPED,
     event: HANDLE,
     shutdown: HANDLE,
+    close: Option<HANDLE>,
+    timeout_ms: u32,
 ) -> io::Result<Option<u32>> {
-    let waited = unsafe { WaitForMultipleObjects(&[event, shutdown], false, INFINITE) };
+    let handles = [event, shutdown, close.unwrap_or(shutdown)];
+    let slice = if close.is_some() {
+        &handles[..]
+    } else {
+        &handles[..2]
+    };
+    let waited = unsafe { WaitForMultipleObjects(slice, false, timeout_ms) };
     if waited == WAIT_OBJECT_0 {
         let mut n = 0u32;
         unsafe { GetOverlappedResult(pipe, ov, &mut n, true) }.map_err(win32_to_io)?;
         return Ok(Some(n));
     }
-    let err = (waited != WAIT_EVENT(WAIT_OBJECT_0.0 + 1))
-        .then(|| io::Error::from_raw_os_error(unsafe { GetLastError() }.0 as i32));
+    let err = if waited == WAIT_EVENT(WAIT_OBJECT_0.0 + 1)
+        || (close.is_some() && waited == WAIT_EVENT(WAIT_OBJECT_0.0 + 2))
+    {
+        None
+    } else if waited == WAIT_EVENT(WAIT_TIMEOUT.0) {
+        Some(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "pipe I/O timed out",
+        ))
+    } else {
+        Some(io::Error::from_raw_os_error(
+            unsafe { GetLastError() }.0 as i32,
+        ))
+    };
     // Cancel and block until the kernel stops referencing `ov` and the caller's stack buffer.
     let _ = unsafe { CancelIoEx(pipe, Some(ov)) };
     let mut n = 0u32;
@@ -174,19 +196,30 @@ struct PipeEnd {
     pipe: Arc<PipeHandle>,
     event: EventHandle,
     shutdown: Arc<EventHandle>,
+    close: Arc<EventHandle>,
 }
 
 impl PipeEnd {
-    fn new(pipe: Arc<PipeHandle>, shutdown: Arc<EventHandle>) -> io::Result<Self> {
+    fn new(
+        pipe: Arc<PipeHandle>,
+        shutdown: Arc<EventHandle>,
+        close: Arc<EventHandle>,
+    ) -> io::Result<Self> {
         Ok(Self {
             pipe,
             event: EventHandle::new_manual_reset()?,
             shutdown,
+            close,
         })
+    }
+
+    fn is_closed(&self) -> bool {
+        self.shutdown.wait(0) || self.close.wait(0)
     }
 
     fn do_io(
         &self,
+        timeout_ms: u32,
         start: impl FnOnce(&mut OVERLAPPED) -> windows::core::Result<()>,
     ) -> io::Result<Option<usize>> {
         self.event.reset()?;
@@ -201,12 +234,17 @@ impl PipeEnd {
                     .map_err(win32_to_io)?;
                 Ok(Some(n as usize))
             }
-            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
-                Ok(
-                    unsafe { wait_overlapped(self.pipe.0, &ov, self.event.0, self.shutdown.0) }?
-                        .map(|n| n as usize),
+            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => Ok(unsafe {
+                wait_overlapped(
+                    self.pipe.0,
+                    &ov,
+                    self.event.0,
+                    self.shutdown.0,
+                    Some(self.close.0),
+                    timeout_ms,
                 )
-            }
+            }?
+            .map(|n| n as usize)),
             Err(e) => Err(win32_to_io(e)),
         }
     }
@@ -214,12 +252,14 @@ impl PipeEnd {
 
 impl Read for PipeEnd {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() || self.shutdown.wait(0) {
+        if buf.is_empty() || self.is_closed() {
             return Ok(0);
         }
         let len = buf.len().min(u32::MAX as usize);
         let chunk = &mut buf[..len];
-        match self.do_io(|ov| unsafe { ReadFile(self.pipe.0, Some(chunk), None, Some(ov)) }) {
+        match self.do_io(INFINITE, |ov| unsafe {
+            ReadFile(self.pipe.0, Some(chunk), None, Some(ov))
+        }) {
             Ok(Some(n)) => Ok(n),
             Ok(None) => Ok(0),
             Err(e) if is_disconnect(&e) => Ok(0),
@@ -236,11 +276,13 @@ impl Write for PipeEnd {
         let broken = |e: io::Error| io::Error::new(io::ErrorKind::BrokenPipe, e);
         let shutting_down =
             || io::Error::new(io::ErrorKind::BrokenPipe, "pipe listener shutting down");
-        if self.shutdown.wait(0) {
+        if self.is_closed() {
             return Err(shutting_down());
         }
         let chunk = &buf[..buf.len().min(u32::MAX as usize)];
-        match self.do_io(|ov| unsafe { WriteFile(self.pipe.0, Some(chunk), None, Some(ov)) }) {
+        match self.do_io(WRITE_TIMEOUT_MS, |ov| unsafe {
+            WriteFile(self.pipe.0, Some(chunk), None, Some(ov))
+        }) {
             Ok(Some(n)) => Ok(n),
             Ok(None) => Err(shutting_down()),
             Err(e) if is_disconnect(&e) => Err(broken(e)),
@@ -319,7 +361,7 @@ fn accept_one(pipe: &PipeHandle, event: &EventHandle, shutdown: &EventHandle) ->
     match unsafe { ConnectNamedPipe(pipe.0, Some(&mut ov)) } {
         Ok(()) => Accept::Connected,
         Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
-            match unsafe { wait_overlapped(pipe.0, &ov, event.0, shutdown.0) } {
+            match unsafe { wait_overlapped(pipe.0, &ov, event.0, shutdown.0, None, INFINITE) } {
                 Ok(Some(_)) => Accept::Connected,
                 Ok(None) => Accept::Shutdown,
                 Err(err) => classify_accept(err),
@@ -457,9 +499,15 @@ pub fn listen_ext_at(
                     let win_on = Arc::clone(&on);
                     let core_on = Arc::clone(&on);
                     let writer_time = Arc::clone(&accept_time);
-                    let joined = PipeEnd::new(shared.clone(), accept_shutdown.clone())
-                        .and_then(|r| Ok((r, PipeEnd::new(shared, accept_shutdown.clone())?)))
-                        .and_then(|(r, w)| {
+                    let joined = EventHandle::new_manual_reset()
+                        .map(Arc::new)
+                        .and_then(|close| {
+                            let r = PipeEnd::new(
+                                shared.clone(),
+                                accept_shutdown.clone(),
+                                close.clone(),
+                            )?;
+                            let w = PipeEnd::new(shared, accept_shutdown.clone(), close.clone())?;
                             let reader = ExtensionReader::new(r, move |cmd| {
                                 win_on(&win_server, IpcEvent::Win(id, cmd));
                             });
@@ -468,6 +516,7 @@ pub fn listen_ext_at(
                                 id,
                                 reader,
                                 writer,
+                                move || close.signal(),
                                 Arc::new(move |server: &Server, event| {
                                     core_on(server, IpcEvent::Core(event));
                                 }),

@@ -2,14 +2,39 @@
 
 use std::fs;
 use std::io;
+use std::net::Shutdown;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread;
+use std::time::Duration;
 
-use effects_core::ipc::server::{Event, Server};
+use effects_core::ipc::server::{Client, Event, Server};
+
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn attach(
+    server: &Server,
+    id: Client,
+    stream: UnixStream,
+    write_timeout: Duration,
+    on: Arc<impl Fn(&Server, Event) + Send + Sync + 'static>,
+) -> io::Result<()> {
+    stream.set_write_timeout(Some(write_timeout))?;
+    let writer = stream.try_clone()?;
+    let closer = stream.try_clone()?;
+    server.join(
+        id,
+        stream,
+        writer,
+        move || {
+            let _ = closer.shutdown(Shutdown::Both);
+        },
+        on,
+    )
+}
 
 /// Listens at `path`, which only this user may reach, and hands what clients do to `on`, on the
 /// clients' threads; lines that are not commands are answered here. Fails if another agent answers
@@ -68,10 +93,7 @@ pub(crate) fn listen(
         let next = AtomicU64::new(1);
         for stream in listener.incoming().flatten() {
             let id = next.fetch_add(1, Relaxed);
-            let joined = stream
-                .try_clone()
-                .and_then(|writer| s.join(id, stream, writer, on.clone()));
-            if let Err(e) = joined {
+            if let Err(e) = attach(&s, id, stream, WRITE_TIMEOUT, on.clone()) {
                 eprintln!("ipc client {id}: {e}");
             }
         }
@@ -234,5 +256,116 @@ mod tests {
         assert!(stale.exists());
         let _server = listen(&stale, |_, _| {}).unwrap();
         UnixStream::connect(&stale).unwrap();
+    }
+
+    #[test]
+    fn a_non_reading_unix_client_is_dropped_and_unblocks_both_ends() {
+        use std::io::Read;
+
+        let server = Server::default();
+        let (events, heard) = channel();
+        let on = {
+            let events = Mutex::new(events);
+            Arc::new(move |_: &Server, e| {
+                let _ = events.lock().unwrap().send(e);
+            })
+        };
+
+        let (slow_srv, mut slow_cli) = UnixStream::pair().unwrap();
+        slow_cli.set_read_timeout(Some(WAIT)).unwrap();
+        attach(&server, 1, slow_srv, WRITE_TIMEOUT, Arc::clone(&on)).unwrap();
+
+        let (fast_srv, fast_cli) = UnixStream::pair().unwrap();
+        fast_cli.set_read_timeout(Some(WAIT)).unwrap();
+        let mut fast_in = BufReader::new(fast_cli);
+        attach(&server, 2, fast_srv, WRITE_TIMEOUT, Arc::clone(&on)).unwrap();
+
+        let mut joined = [
+            heard.recv_timeout(WAIT).unwrap(),
+            heard.recv_timeout(WAIT).unwrap(),
+        ];
+        joined.sort_by_key(|e| match e {
+            Event::Joined(id) => *id,
+            other => panic!("unexpected event {other:?}"),
+        });
+        assert_eq!(joined, [Event::Joined(1), Event::Joined(2)]);
+
+        // Flood client 1 without reading from slow_cli until its kernel buffer and 64-line queue
+        // fill; shutdown(Both) ends both reader and writer well before the 5 s timeout.
+        let mut left = false;
+        let big = error(&"x".repeat(4096));
+        for _ in 0..512 {
+            server.send(1, &big);
+            if heard.try_recv() == Ok(Event::Left(1)) {
+                left = true;
+                break;
+            }
+        }
+        if !left {
+            assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(1));
+        }
+        assert!(
+            server.has_clients(),
+            "healthy client 2 should stay connected"
+        );
+        server.broadcast(&error("still alive"));
+        assert_eq!(answer(&mut fast_in), error("still alive"));
+
+        // Draining slow_cli reaches EOF once the server shuts down both directions.
+        let mut drained = Vec::new();
+        slow_cli.read_to_end(&mut drained).unwrap();
+    }
+
+    #[test]
+    fn a_stalled_unix_client_hits_the_write_timeout_and_disconnects() {
+        use std::io::Read;
+
+        let server = Server::default();
+        let (events, heard) = channel();
+        let on = {
+            let events = Mutex::new(events);
+            Arc::new(move |_: &Server, e| {
+                let _ = events.lock().unwrap().send(e);
+            })
+        };
+
+        let (srv, mut cli) = UnixStream::pair().unwrap();
+        cli.set_read_timeout(Some(WAIT)).unwrap();
+        attach(&server, 1, srv, Duration::from_millis(50), on).unwrap();
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Joined(1));
+
+        // 20 x 32 KiB fills the socket buffer without overflowing the 64-line queue.
+        let chunk = error(&"y".repeat(32 * 1024));
+        for _ in 0..20 {
+            server.send(1, &chunk);
+        }
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(1));
+        assert!(!server.has_clients());
+
+        let mut drained = Vec::new();
+        cli.read_to_end(&mut drained).unwrap();
+    }
+
+    #[test]
+    fn connections_past_the_client_cap_are_closed_immediately() {
+        use effects_core::ipc::server::MAX_CLIENTS;
+
+        let (path, _server, heard) = serve("cap");
+        let mut clients = Vec::new();
+        for _ in 0..MAX_CLIENTS {
+            clients.push(connect(&path, &heard));
+        }
+
+        let extra = UnixStream::connect(&path).unwrap();
+        extra.set_read_timeout(Some(WAIT)).unwrap();
+        let mut extra_in = BufReader::new(extra);
+        let mut line = String::new();
+        assert_eq!(extra_in.read_line(&mut line).unwrap(), 0);
+        assert!(heard.try_recv().is_err());
+
+        let (_, _, dropped_id) = clients.pop().unwrap();
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(dropped_id));
+
+        let _reconnected = connect(&path, &heard);
     }
 }
