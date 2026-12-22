@@ -96,11 +96,17 @@ impl Server {
                 }
                 return;
             }
-            let text = String::from_utf8_lossy(&line);
+            let text = match std::str::from_utf8(&line) {
+                Ok(text) => text,
+                Err(_) => {
+                    self.send(id, &error("invalid UTF-8"));
+                    continue;
+                }
+            };
             if text.trim().is_empty() {
                 continue;
             }
-            match Command::parse(&text) {
+            match Command::parse(text) {
                 Ok(command) => on(self, Event::Said(id, command)),
                 Err(e) => self.send(id, &error(&e)),
             }
@@ -255,6 +261,86 @@ mod tests {
     fn overlong_line_is_answered_and_ends_the_client() {
         let (heard, written, closed) = drive(vec![b' '; MAX_LINE + 10]);
         assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Joined(1));
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(1));
+        assert_eq!(replies(&written, &closed), vec![error("line too long")]);
+    }
+
+    #[test]
+    fn invalid_utf8_is_rejected_without_dropping_the_connection() {
+        // Without strict UTF-8 validation, a stray high byte inside a JSON string would be
+        // replaced by U+FFFD and parsed as a valid command.
+        let mut input = Vec::new();
+        input.extend_from_slice(b"{\"type\":\"set_density\",\"name\":\"\xff\"}\n");
+        input.extend_from_slice(b"\x80\xc0\n");
+        input.extend_from_slice(b"{\"type\":\"refresh\"}\n");
+
+        let (heard, written, closed) = drive(input);
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Joined(1));
+        assert_eq!(
+            heard.recv_timeout(WAIT).unwrap(),
+            Event::Said(1, Command::Refresh)
+        );
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(1));
+        assert_eq!(
+            replies(&written, &closed),
+            vec![error("invalid UTF-8"), error("invalid UTF-8")]
+        );
+    }
+
+    #[test]
+    fn truncated_json_and_whitespace_lines_allow_following_commands() {
+        let input = concat!(
+            "\n",
+            "   \t\r\n",
+            "{\"type\":\"set_paused\",\"paused\":\n",
+            "\r\n",
+            "{\"type\":\"set_paused\",\"paused\":false}\n",
+            "{\"type\":\"refresh\"",
+        )
+        .as_bytes()
+        .to_vec();
+
+        let (heard, written, closed) = drive(input);
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Joined(1));
+        assert_eq!(
+            heard.recv_timeout(WAIT).unwrap(),
+            Event::Said(1, Command::SetPaused { paused: false })
+        );
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(1));
+        let messages = replies(&written, &closed);
+        assert_eq!(messages.len(), 1);
+        assert!(matches!(messages[0], Message::Error { .. }));
+    }
+
+    #[test]
+    fn lines_up_to_max_line_pass_and_one_byte_over_disconnects() {
+        let padded_refresh = |total_len: usize| {
+            let body = b"{\"type\":\"refresh\"}";
+            let pad = total_len - body.len() - 1;
+            let mut line = Vec::with_capacity(total_len);
+            line.extend_from_slice(body);
+            line.resize(body.len() + pad, b' ');
+            line.push(b'\n');
+            assert_eq!(line.len(), total_len);
+            line
+        };
+
+        let mut input = Vec::new();
+        input.extend_from_slice(&padded_refresh(MAX_LINE - 1));
+        input.extend_from_slice(&padded_refresh(MAX_LINE));
+        input.extend_from_slice(&padded_refresh(MAX_LINE + 1));
+        input.extend_from_slice(b"{\"type\":\"set_paused\",\"paused\":true}\n");
+
+        let (heard, written, closed) = drive(input);
+        assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Joined(1));
+        assert_eq!(
+            heard.recv_timeout(WAIT).unwrap(),
+            Event::Said(1, Command::Refresh)
+        );
+        assert_eq!(
+            heard.recv_timeout(WAIT).unwrap(),
+            Event::Said(1, Command::Refresh)
+        );
         assert_eq!(heard.recv_timeout(WAIT).unwrap(), Event::Left(1));
         assert_eq!(replies(&written, &closed), vec![error("line too long")]);
     }
