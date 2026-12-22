@@ -617,36 +617,44 @@ fn a_snowball_from_behind_turns_the_cat_around_before_it_shakes() {
 }
 
 #[test]
-fn struck_cat_shakes_off_snow_before_noticing_another_ball() {
-    let mut c = cat();
-    c.update(0, IDLE, &[]);
-    let hit = Event::BallContact {
-        id: 2,
-        speed: 400.,
-        rear: true,
-    };
-    assert_eq!(c.update(100, IDLE, &[hit]).state, Startled);
-
-    let mut t = 100;
-    let mut states = vec![Startled];
-    while states.last() != Some(&Sit) {
-        t += 10;
-        assert!(t < 10_000, "did not finish recovery: {states:?}");
-        let f = if states.last() == Some(&Turn) {
-            c.update(t, IDLE, &[Event::BallNear(ball(440.))])
-        } else {
-            c.update(t, IDLE, &[Event::BallGone(2)])
+fn struck_cat_loses_its_snow_before_noticing_another_ball() {
+    for (input, expected) in [
+        (IDLE, &[Startled, Turn, Shake, Sit][..]),
+        (REDUCED, &[Startled, Turn, Sit]),
+    ] {
+        let mut c = cat();
+        c.update(0, input, &[]);
+        let hit = Event::BallContact {
+            id: 2,
+            speed: 400.,
+            rear: true,
         };
-        if states.last() != Some(&f.state) {
-            states.push(f.state);
+        assert_eq!(c.update(100, input, &[hit]).state, Startled);
+
+        let near = Event::BallNear(ball(440.));
+        let mut t = 100;
+        let mut states = vec![Startled];
+        while c.snow {
+            t += 10;
+            assert!(t < 10_000, "did not finish recovery: {states:?}");
+            let turning = states.last() == Some(&Turn);
+            let event = if turning { near } else { Event::BallGone(2) };
+            let state = c.update(t, input, &[event]).state;
+            if states.last() != Some(&state) {
+                states.push(state);
+            }
         }
+        while c.state != Sit || c.stage == Stage::ClearSnow {
+            t += 10;
+            assert!(t < 10_000, "did not settle: {states:?}");
+            let state = c.update(t, input, &[]).state;
+            if states.last() != Some(&state) {
+                states.push(state);
+            }
+        }
+        assert_eq!(states, expected);
+        assert_eq!(c.update(t + 10, input, &[near]).state, Crouch);
     }
-    assert_eq!(states, [Startled, Turn, Shake, Sit]);
-    assert!(!c.snow);
-    assert_eq!(
-        c.update(t + 10, IDLE, &[Event::BallNear(ball(440.))]).state,
-        Crouch
-    );
 }
 
 fn play(input: Input, radius: f64) -> CatSchedule {

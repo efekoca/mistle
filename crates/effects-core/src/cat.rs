@@ -909,7 +909,8 @@ impl CatSchedule {
     }
 
     fn shake_off(&mut self) {
-        let free = !self.blocked() || std::mem::take(&mut self.struck) && !self.passed();
+        let struck = std::mem::take(&mut self.struck);
+        let free = !self.blocked() || struck && !self.passed();
         if self.snow && free {
             self.lose_snow();
         }
