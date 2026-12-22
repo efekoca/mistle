@@ -960,10 +960,16 @@ impl Scene {
             };
             match res {
                 Ok(()) => {
-                    // SAFETY: Successful map provides at least 4 valid bytes of `u32` data.
-                    let total = unsafe { mapped.pData.cast::<u32>().read_unaligned() };
+                    let result = if mapped.pData.is_null() {
+                        eprintln!("platform-win: scoop staging map returned null");
+                        PollRead::Error
+                    } else {
+                        // SAFETY: Successful map provides at least 4 valid bytes of `u32` data.
+                        let total = unsafe { mapped.pData.cast::<u32>().read_unaligned() };
+                        PollRead::Ready(total)
+                    };
                     unsafe { context.Unmap(&staging[slot], 0) };
-                    PollRead::Ready(total)
+                    result
                 }
                 Err(err) if err.code() == DXGI_ERROR_WAS_STILL_DRAWING => PollRead::Busy,
                 Err(err) => {
