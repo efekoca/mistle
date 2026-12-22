@@ -435,7 +435,10 @@ mod tests {
             values[9] = 20.;
             // Intel Macs round the sine of a full turn a little differently.
             let looped = canvas.draw(values);
-            assert!((first.iter().zip(looped)).all(|(&a, b)| a.abs_diff(b) <= 1));
+            let seam = (first.iter().zip(looped))
+                .map(|(&a, b)| a.abs_diff(b))
+                .max();
+            assert!(seam <= Some(1), "level {level}: {seam:?}");
             values[9] = 0.;
             values[6] = lighthouse_flash(3.0, false);
             let low = canvas.draw(values);
