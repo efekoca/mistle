@@ -1060,11 +1060,16 @@ mod tests {
                     "cannot inflate {STAR_FIR_ASSET}: {e:?}; regenerate with `{STAR_FIR_REGENERATE_CMD}`"
                 )
             });
+        assert_eq!(fresh_pixels.len(), committed_pixels.len());
+        let furthest = fresh_pixels
+            .iter()
+            .zip(&committed_pixels)
+            .map(|(fresh, committed)| fresh.abs_diff(*committed))
+            .max();
+        // macOS versions round an edge pixel differently here and there.
         assert!(
-            fresh_pixels == committed_pixels,
-            "{STAR_FIR_ASSET} drifted from scripts/art/star-fir.swift (fresh {} bytes, committed {} bytes); regenerate with `{STAR_FIR_REGENERATE_CMD}`",
-            fresh_pixels.len(),
-            committed_pixels.len()
+            furthest <= Some(1),
+            "{STAR_FIR_ASSET} is up to {furthest:?} off scripts/art/star-fir.swift; regenerate with `{STAR_FIR_REGENERATE_CMD}`"
         );
     }
 
