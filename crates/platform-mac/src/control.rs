@@ -302,7 +302,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
     // Desktop actions never edit settings.json.
     let target = |screen: Option<String>| {
         with(|c| crate::hit::snowball_screen(mtm, screen.as_deref(), &c.settings.screens_off))
-            .ok_or("Mistle isn't running.")?
+            .ok_or("Mistle isn’t running.")?
     };
     match command {
         Command::CheckForUpdates => return crate::updates::check(),
@@ -401,7 +401,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         c.preview = next_preview(c.preview.take(), &command, from);
         Ok(c.settings.clone())
     })
-    .ok_or_else(|| "not running".to_owned())??;
+    .ok_or_else(|| "Mistle isn’t running.".to_owned())??;
     if command.invalidates_snowball_undo() {
         crate::hit::forget_removal();
     }
@@ -522,7 +522,7 @@ fn persist_wallpaper(next: &Settings) -> Result<(), String> {
         }
         Ok(())
     })
-    .unwrap_or_else(|| Err("Mistle isn't running.".into()))
+    .unwrap_or_else(|| Err("Mistle isn’t running.".into()))
 }
 
 type WallpaperChange = (Rc<crate::wallpaper::Library>, Settings, Settings);
@@ -532,7 +532,8 @@ fn plan_wallpaper(command: &Command) -> Result<WallpaperChange, String> {
     if with(|c| c.wallpaper_changing) == Some(true) {
         return Err("Please wait for the current wallpaper change to finish.".into());
     }
-    let (library, old) = with(|c| (c.library.clone(), c.settings.clone())).ok_or("not running")?;
+    let (library, old) =
+        with(|c| (c.library.clone(), c.settings.clone())).ok_or("Mistle isn’t running.")?;
     let mut next = old.clone();
     next.apply(command)?;
     if (next.wallpaper || matches!(command, Command::SetWallpaperScene { .. }))

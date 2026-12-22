@@ -313,9 +313,9 @@ export function renderGeneralTab({
                       "ul",
                       { className: "confirm-list" },
                       h("li", {
-                        text: "Snow density, wind, flake style and size, and frame rate",
+                        text: "Snow density, wind, snowflake style, crystal size, and frame rate",
                       }),
-                      h("li", { text: "Object layer" }),
+                      h("li", { text: "Window layer" }),
                       h("li", { text: "Wallpaper motion level and extra details" })
                     )
                   ),

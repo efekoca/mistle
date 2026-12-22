@@ -64,8 +64,10 @@ impl StartupTaskState {
         match (self, on) {
             (Self::Disabled, true) => Ok(StartupTaskAction::RequestEnable),
             (Self::Enabled, false) => Ok(StartupTaskAction::Disable),
-            (Self::DisabledByPolicy, true) => Err("launch at login is disabled by system policy"),
-            (Self::EnabledByPolicy, false) => Err("launch at login is enforced by system policy"),
+            (Self::DisabledByPolicy, true) => {
+                Err("Your organization doesn’t allow Launch at Login.")
+            }
+            (Self::EnabledByPolicy, false) => Err("Your organization keeps Launch at Login on."),
             _ => Ok(StartupTaskAction::NoChange),
         }
     }
@@ -598,8 +600,8 @@ mod tests {
         use StartupTaskAction::*;
         use StartupTaskState::*;
 
-        let off = "launch at login is disabled by system policy";
-        let on = "launch at login is enforced by system policy";
+        let off = "Your organization doesn’t allow Launch at Login.";
+        let on = "Your organization keeps Launch at Login on.";
         for (state, req, expected) in [
             (Disabled, true, Ok(RequestEnable)),
             (Enabled, false, Ok(Disable)),

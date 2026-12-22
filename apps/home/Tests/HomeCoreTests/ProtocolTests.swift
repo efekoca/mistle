@@ -287,7 +287,7 @@ final class ProtocolTests: XCTestCase {
             XCTAssertEqual(try json(line), ["type": "set_cat_enabled", "enabled": enabled])
             XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setCatEnabled(enabled))
         }
-        XCTAssertEqual(CatCoat.allCases.map(\.title), ["Ginger", "Grey", "Black", "White"])
+        XCTAssertEqual(CatCoat.allCases.map(\.title), ["Ginger", "Gray", "Black", "White"])
         for coat in CatCoat.allCases {
             let line = Wire.line(.setCatCoat(coat))
             XCTAssertEqual(try json(line), ["type": "set_cat_coat", "coat": coat.rawValue])

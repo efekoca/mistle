@@ -538,7 +538,7 @@ function renderWindowsTaskbarCard({ state, send }) {
       { className: "col", style: { gap: "4px" } },
       keepClean,
       createNote(
-        "Snow on windows falls off, and from then on passes in front of them to settle on the taskbar and the bottom of the screen.",
+        "Snow falls off your windows. New snow passes in front of them and settles on the taskbar and the bottom of the screen.",
         "note-indented"
       )
     ),

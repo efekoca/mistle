@@ -59,7 +59,7 @@ final class PostcardJob {
                     }
                 }
             } catch is CancellationError {
-                message = "Export cancelled."
+                message = "Export canceled."
             } catch {
                 message = error.localizedDescription
             }

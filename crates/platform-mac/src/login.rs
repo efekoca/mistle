@@ -55,7 +55,7 @@ fn needs_change(current: isize, on: bool) -> bool {
 
 pub(crate) fn set(on: bool) -> Result<(), String> {
     if !available() {
-        return Err("launch at login needs the app bundle".to_owned());
+        return Err("Launch at Login works only from the Mistle app.".to_owned());
     }
     let service = service();
     let current = status(&service);
@@ -74,7 +74,7 @@ pub(crate) fn set(on: bool) -> Result<(), String> {
         Ok(())
     } else {
         Err(err.map_or_else(
-            || "could not change launch at login".to_owned(),
+            || "Couldn’t change Launch at Login.".to_owned(),
             |e| e.localizedDescription().to_string(),
         ))
     }
@@ -101,7 +101,10 @@ mod tests {
         assert!(!available());
         assert!(current().is_none());
         for on in [true, false] {
-            assert_eq!(set(on).unwrap_err(), "launch at login needs the app bundle");
+            assert_eq!(
+                set(on).unwrap_err(),
+                "Launch at Login works only from the Mistle app."
+            );
         }
     }
 }

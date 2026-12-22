@@ -20,7 +20,7 @@ public enum FlakeSize: String, Codable, CaseIterable, Sendable {
 public enum CatCoat: String, Codable, CaseIterable, Sendable {
     case ginger, grey, black, white
 
-    public var title: String { rawValue.capitalized }
+    public var title: String { self == .grey ? "Gray" : rawValue.capitalized }
 }
 
 // An unknown or malformed optional setting must not discard the rest of a v3 state.

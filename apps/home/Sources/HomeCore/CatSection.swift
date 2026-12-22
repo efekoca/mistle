@@ -10,7 +10,7 @@ struct CatControls {
         self.enabled = enabled
         self.coat = coat
         let name = state.catName ?? "The cat"
-        note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet, or drag to carry it, even onto a window."
+        note = "\(name) walks along the bottom of the screen and the Dock, and plays with snowballs. Click to pet it, or drag to carry it, even onto a window."
     }
 }
 

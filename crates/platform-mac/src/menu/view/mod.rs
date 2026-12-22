@@ -68,9 +68,7 @@ impl PanelButton {
             Action::Dock => Some(ns_string!(
                 "Uses Accessibility to find the Dock exactly, on any side and when it hides, and to let snow fall from minimized windows."
             )),
-            Action::Tree => Some(ns_string!(
-                "Resize and decorate in Settings. Resume Effects to see the tree."
-            )),
+            Action::Tree => Some(ns_string!("Resize and decorate the tree in Settings.")),
             Action::Plow => Some(ns_string!(
                 "Push settled snow to the right on each active display."
             )),

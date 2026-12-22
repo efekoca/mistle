@@ -357,7 +357,7 @@ struct WindowsSection: View {
                 }
             }
             .accessibilityHint("Snow stops settling on windows.")
-            Note("Snow on windows falls off, and from then on passes in front of them to settle on the Dock and the bottom of the screen.")
+            Note("Snow falls off your windows. New snow passes in front of them and settles on the Dock and the bottom of the screen.")
         }
     }
 }
@@ -436,7 +436,7 @@ struct UpdatesSection: View {
                     Note("No checks yet.")
                 }
                 Spacer()
-                Button("Check Now") { send(.checkForUpdates) }
+                Button(updates.availableVersion == nil ? "Check Now" : "Install Update…") { send(.checkForUpdates) }
                     .disabled(!updates.canCheck)
             }
         }

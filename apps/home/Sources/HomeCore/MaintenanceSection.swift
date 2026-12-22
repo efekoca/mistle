@@ -44,9 +44,9 @@ struct MaintenanceSection: View {
                 }
             } message: {
                 Text("""
-                Reset snow density, wind, flake mode and size, frame rate, object layer, and wallpaper motion level and details.
+                Snow density, wind, snowflake style, crystal size, frame rate, window layer, and the motion level and details of the wallpaper go back to their defaults.
 
-                Keep your tree, snowballs, snowmen and memories. Screen choices, wallpaper and scene, the motion switch, Launch at Login, Dock Support, Keep Windows Clean, Hesper and snowplow automation, breaks and pause stay as they are.
+                Your tree, snowballs, snowmen, memories, cat, wallpaper and all other settings stay as they are.
                 """)
             }
         }

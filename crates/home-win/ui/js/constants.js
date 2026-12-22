@@ -49,7 +49,7 @@ export const WALLPAPER_TIMES = [
 
 export const CAT_COATS = [
   { id: "ginger", title: "Ginger", swatch: "#E89149" },
-  { id: "grey", title: "Grey", swatch: "#919BAA" },
+  { id: "grey", title: "Gray", swatch: "#919BAA" },
   { id: "black", title: "Black", swatch: "#252835" },
   { id: "white", title: "White", swatch: "#FFFCF4" },
 ];
@@ -459,7 +459,7 @@ export function computeCatControls(state) {
     name: state.cat_name,
     placeholder: state.cat_default_name,
     limit: state.cat_name_limit,
-    note: `${state.cat_name ?? "The cat"} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet or drag to carry.`,
+    note: `${state.cat_name ?? "The cat"} walks along the bottom of the screen and the taskbar, and plays with snowballs. Click to pet it, or drag to carry it, even onto a window.`,
   };
 }
 

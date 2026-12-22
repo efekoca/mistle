@@ -442,7 +442,7 @@ export class PostcardController {
           } else if (cancelled) {
             this.lastSavedKind = null;
             if (wasEncoding) {
-              this.message = "Export cancelled.";
+              this.message = "Export canceled.";
               this.messageIsError = false;
               announceStatus(this.message);
             } else {
@@ -1006,7 +1006,7 @@ function renderDesktopLayerCard({ state, send }) {
     "gap-8",
     createHeading("Desktop Layer"),
     createChoiceRow({
-      label: "Object Layer",
+      label: "Window Layer",
       choices: OBJECT_LAYERS,
       value: layer,
       focusPrefix: "obj-layer",
