@@ -583,6 +583,26 @@ fn a_snowball_from_behind_turns_the_cat_around_before_it_shakes() {
         assert_eq!(states, expected);
     }
 
+    // Without motion the snow still goes at once, even while someone works.
+    let quiet_work = Input {
+        reduced: true,
+        ..WORK
+    };
+    let mut c = cat();
+    c.update(0, quiet_work, &[]);
+    c.update(
+        100,
+        quiet_work,
+        &[Event::BallContact {
+            id: 2,
+            speed: 400.,
+            rear: false,
+        }],
+    );
+    let startle = c.timing.clip(Startled).duration[1];
+    let f = c.update(100 + startle, quiet_work, &[Event::BallGone(2)]);
+    assert_eq!((f.state, f.stage), (Sit, Stage::ClearSnow));
+
     // The plow keeps it quiet.
     let mut c = cat();
     c.update(0, WORK, &[]);

@@ -898,8 +898,16 @@ impl CatSchedule {
 
     fn shake_off(&mut self) {
         let free = !self.blocked() || std::mem::take(&mut self.struck) && !self.passed();
-        if self.snow && free && !self.reduced {
-            self.snow = false;
+        if self.snow && free {
+            self.lose_snow();
+        }
+    }
+
+    fn lose_snow(&mut self) {
+        self.snow = false;
+        if self.reduced {
+            self.clear_snow();
+        } else {
             self.enter(Shake);
         }
     }
@@ -1086,12 +1094,7 @@ impl CatSchedule {
             } else if self.snow && !self.blocked() {
                 self.after_snow
                     .get_or_insert(AfterSnow::Sit(self.clock.until(self.clock.duration)));
-                self.snow = false;
-                if self.reduced {
-                    self.clear_snow();
-                } else {
-                    self.enter(Shake);
-                }
+                self.lose_snow();
             }
         }
     }
