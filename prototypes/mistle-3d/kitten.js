@@ -152,7 +152,7 @@ function furUV(u, t, colors) {
   const bib =
     curve(cover + 0.018, cover - 0.018, y) * curve(wing + 0.016, wing - 0.016, x) * curve(-0.07, 0.154, z);
   const jawLine = y + 0.305 + 0.23 * x;
-  let milk = shade(colors.muzzle[0], colors.muzzle[1], curve(0.254, 0.12, x));
+  let milk = shade(colors.muzzle[0], colors.muzzle[1], curve(0.44, 0.06, x));
   milk = shade(milk, colors.muzzle[2], 0.62 * curve(0.024, -0.115, jawLine));
   c = shade(c, milk, bib);
   if (z > 0) {
