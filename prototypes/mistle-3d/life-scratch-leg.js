@@ -31,7 +31,7 @@ function liftThigh(rest, raised, amount) {
   position.needsUpdate = normal.needsUpdate = true;
 }
 
-function makeLeg(cat, { haunch, hock, suffix }) {
+function makeLeg(cat, { haunch, hock, foot, suffix }) {
   const thigh = haunch.getObjectByName('Thigh' + suffix);
   const heel = hock.getObjectByName('Heel' + suffix);
   const round = thigh.geometry, raised = round.clone();
@@ -51,7 +51,7 @@ function makeLeg(cat, { haunch, hock, suffix }) {
   const shade = (rgb) => new Color().fromArray(rgb).multiplyScalar(1 / 255).convertSRGBToLinear();
   blend.color.setScalar(1 / shade(neutral).r);
   const low = shade(flank), high = shade(crest);
-  const pigment = new Color();
+  const pigment = new Color(), sock = foot.getObjectByName('RearBoot' + suffix).material.color;
   const p = v(), local = v(), n = v();
 
   // Reuse the heel ellipsoid from model.js. Broaden its buried end and
@@ -100,6 +100,7 @@ function makeLeg(cat, { haunch, hock, suffix }) {
       pigment.copy(low).lerp(high, curve(-0.94, 0.74, y));
       const heelTint = 0.23 + curve(0.05, 0.46, p.z) * 0.47;
       pigment.lerp(base.color, heelTint * (1 - 0.72 * soft)).lerp(base.color, 1 - amount);
+      pigment.lerp(sock, amount * curve(0.292, 0.352, p.z));
       color.setXYZ(i, pigment.r, pigment.g, pigment.b);
       local.set(local.x / 0.32 ** 2, (y + 0.037 * z / 0.517) / 0.52, z / 0.517);
       local.applyQuaternion(restore).normalize();

@@ -268,14 +268,9 @@ export function scratch(cat, u) {
     }
   }
 
-  // Softened eyes during the scratch and a calm settling blink on return.
-  const soften = 0.62 * span(t, 0.12, 0.30, 0.68, 0.84) + 0.15 * bliss;
+  // Eyes shut in bliss until the foot comes down.
   for (let i = 0; i < 2; i++) {
-    const ti = t - 0.004 * i;
-    const blink = span(ti, 0.86, 0.892, 0.906, 0.948);
-    const cozy = i === 0 ? 0.06 * bliss : 0;
-    const close = min(1, mix(min(0.84, soften + cozy), 1, blink));
-    lids(cat, i, close, -0.012 * headLean, -0.014 * headLean);
+    lids(cat, i, span(t - 0.004 * i, 0.15, 0.27, 0.70, 0.84), -0.012 * headLean, -0.014 * headLean);
     cat.gaze[i].clampLength(0, 0.071);
   }
 

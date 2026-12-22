@@ -166,10 +166,11 @@ export function wash(cat, u) {
   for (const [i, ear] of ears.entries()) {
     const s = i ? 1 : -1;
     const t = f - 0.8 * i;
-    const soft = 0.48 * span(t, 12, 32, 196, 226);
+    const soft = 0.27 * span(t, 12, 32, 196, 226);
     const close = mix(soft, 1, span(t, 87, 106, 194, 220));
     const glance = -0.028 + 0.024 * curve(12, 33, f) - s * (0.014 * lift + 0.024 * follow);
     lids(cat, i, close, glance * focus, -(0.054 + 0.043 * follow) * focus);
+    cat.gaze[i].clampLength(0, 0.071);
 
     const fold = 0.077 * press + (i ? 0.035 : 0.145) * (press - followPaw) - 0.045 * attention;
     ear.p.copy(ear.position).applyQuaternion(head.q).add(head.p);
@@ -249,7 +250,7 @@ export function groomingTongue(cat) {
     return [x, spineY + ny * localNormal, spineZ + nz * localNormal];
   }
 
-  const geometry = surface(28, 18, (u, t) => tonguePoint(u, t, 0), false, true);
+  const geometry = surface(28, 18, (u, t) => tonguePoint(u, t, 0), true, true);
   const { position, uv } = geometry.attributes;
 
   const colors = new Float32BufferAttribute(new Float32Array(position.count * 3), 3);
@@ -276,7 +277,7 @@ export function groomingTongue(cat) {
   const posMorphs = [];
   const normMorphs = [];
   for (let k = 1; k <= intervals; k++) {
-    const g = surface(28, 18, (u, t) => tonguePoint(u, t, k / intervals), false, true);
+    const g = surface(28, 18, (u, t) => tonguePoint(u, t, k / intervals), true, true);
     posMorphs.push(g.attributes.position);
     normMorphs.push(g.attributes.normal);
   }
