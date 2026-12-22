@@ -141,7 +141,7 @@ struct WallpaperSection: View {
             } else if !state.winterScenes.isEmpty && !state.canApplyWallpaper {
                 Note("You can still preview and save a scene without changing your desktop.")
             } else if !state.winterScenes.isEmpty {
-                Note("Choose a scene to save it. Turn on Winter Wallpaper to use it on the current desktop of each screen.")
+                Note("Choose a scene to save it. Turn on Winter Wallpaper to use it on the current desktop of each screen. If your own wallpaper moves or rotates, turning this off brings it back as a still picture.")
             } else if state.wallpaperAvailable {
                 Note("Changes with the time of day. Turning it off restores your previous pictures on the current desktop.")
             } else if state.wallpaperBlocker == nil {

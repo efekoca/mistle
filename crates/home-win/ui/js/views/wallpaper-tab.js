@@ -86,7 +86,7 @@ export function renderWallpaperTab({
         "Always Night is saved. Turn on Winter Wallpaper to keep the night scene on every display.";
     } else {
       wpNote =
-        "Choose a scene to save it. Turn on Winter Wallpaper to use it on the desktop of each display.";
+        "Choose a scene to save it. Turn on Winter Wallpaper to use it on the desktop of each display. Turning it off brings a slideshow or Windows Spotlight back as a still picture.";
     }
   } else if (state.wallpaper_available) {
     wpNote =
