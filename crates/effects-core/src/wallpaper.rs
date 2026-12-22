@@ -201,12 +201,18 @@ impl Previous {
         if ours || self.0.iter().any(|(k, _)| k == key) {
             return;
         }
+        self.push(key, url);
+    }
+
+    /// Records the picture that was up when the user turned the wallpaper on. An older one stays
+    /// for the Space that still shows ours.
+    pub fn push(&mut self, key: &str, url: &str) {
         self.0.push((key.to_owned(), url.to_owned()));
     }
 
-    /// Removes and returns the picture remembered for `key`.
+    /// Removes and returns the latest picture recorded for `key`.
     pub fn take(&mut self, key: &str) -> Option<String> {
-        let index = self.0.iter().position(|(k, _)| k == key)?;
+        let index = self.0.iter().rposition(|(k, _)| k == key)?;
         Some(self.0.remove(index).1)
     }
 }

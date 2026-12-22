@@ -60,7 +60,9 @@ impl Pending {
                     .clone_from(&old.wallpaper_before);
             } else {
                 for (key, url) in rollbacks.borrow().iter() {
-                    checkpoint.wallpaper_before.remember(key, url, false);
+                    if checkpoint.wallpaper_before.get(key) != Some(url) {
+                        checkpoint.wallpaper_before.push(key, url);
+                    }
                 }
             }
             persist(&checkpoint)
@@ -187,6 +189,7 @@ impl Library {
         &self,
         screens: &[Retained<NSScreen>],
         next: Settings,
+        was_on: bool,
         check: fn(&str) -> bool,
     ) -> Result<Plan, String> {
         let workspace = NSWorkspace::sharedWorkspace();
@@ -215,7 +218,7 @@ impl Library {
                 }
             })
             .collect::<Vec<_>>();
-        Plan::prepare(next, &displays, check)
+        Plan::prepare(next, was_on, &displays, check)
     }
 
     /// This is a hint for Home. Always repeat the checks for the actual request.
@@ -223,9 +226,9 @@ impl Library {
         if self.scenes.is_empty() {
             return None;
         }
-        settings.wallpaper = true;
+        let was_on = std::mem::replace(&mut settings.wallpaper, true);
         let screens = NSScreen::screens(mtm).iter().collect::<Vec<_>>();
-        self.plan(&screens, settings, readable).err()
+        self.plan(&screens, settings, was_on, readable).err()
     }
 
     pub fn change(
@@ -238,7 +241,7 @@ impl Library {
     ) -> Result<(), String> {
         let screens = NSScreen::screens(mtm).iter().collect::<Vec<_>>();
         let restoring = !next.wallpaper;
-        let plan = self.plan(&screens, next, valid_picture)?;
+        let plan = self.plan(&screens, next, old.wallpaper, valid_picture)?;
         let workspace = NSWorkspace::sharedWorkspace();
         let fill = fill();
         let defaults: Options = NSDictionary::new();
@@ -373,7 +376,7 @@ mod tests {
                     .map(|v| format!("/bundle/{}", v.file)),
             })
             .collect::<Vec<_>>();
-        let plan = Plan::prepare(next, &displays, |_| true)?;
+        let plan = Plan::prepare(next, disk.wallpaper, &displays, |_| true)?;
         let mut pending = Pending::default();
         pending.submit(
             plan,
@@ -434,6 +437,13 @@ mod tests {
         assert!(change(&mut disk, &[&wide], None).unwrap().is_empty());
         assert_eq!(wide.picture(), "manual.jpg");
         assert_eq!(disk.wallpaper_before.get("wide"), Some("forest.jpg"));
+
+        let again = change(&mut disk, &[&wide], fjord).unwrap();
+        assert!(again.reconcile(&mut disk, |_| Some(wide.picture())));
+        assert_eq!(wide.picture(), "/bundle/aurora-fjord-5120x2160.heic");
+        let off = change(&mut disk, &[&wide], None).unwrap();
+        assert!(off.reconcile(&mut disk, |_| Some(wide.picture())));
+        assert_eq!(wide.picture(), "manual.jpg");
 
         wide.picture.replace(winter);
         let retry = change(&mut disk, &[&wide], None).unwrap();
@@ -519,7 +529,7 @@ mod tests {
                 ours: false,
                 target: Some("winter".into()),
             });
-            let plan = Plan::prepare(next, &screens, |_| true).unwrap();
+            let plan = Plan::prepare(next, old.wallpaper, &screens, |_| true).unwrap();
             let mut disk = old.clone();
             let mut pending = Pending::default();
             let mut requests = Vec::new();
@@ -576,7 +586,7 @@ mod tests {
             ours: true,
             target: None,
         });
-        let plan = Plan::prepare(next.clone(), &screens, |_| true).unwrap();
+        let plan = Plan::prepare(next.clone(), true, &screens, |_| true).unwrap();
         let mut pending = Pending::default();
         pending
             .submit(

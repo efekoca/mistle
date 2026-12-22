@@ -25,14 +25,16 @@ pub struct Plan {
 }
 
 const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose a picture saved on this Mac in System Settings, then return here.";
-const NO_BACKUP: &str =
-    "Mistle can’t find the original wallpaper. Restore its file before switching scenes.";
-const DIFFERENT: &str = "Another picture is active. Return to the desktop where you turned on Winter Wallpaper to change it.";
+const NO_BACKUP: &str = "Mistle can’t find your previous wallpaper. Choose a picture in System Settings, then return here.";
+const DIFFERENT: &str =
+    "This desktop shows another picture. To use Winter Wallpaper here, turn it off and on again.";
 
 impl Plan {
     /// URLs are opaque to the common layer. The platform checks that a picture can be reopened.
+    /// `was_on` says whether the user had the wallpaper on before this change.
     pub fn prepare(
         mut next: Settings,
+        was_on: bool,
         displays: &[Display],
         readable: impl Fn(&str) -> bool,
     ) -> Result<Self, String> {
@@ -53,7 +55,9 @@ impl Plan {
             if !next.wallpaper && (!d.ours || previous.is_none()) {
                 continue;
             }
-            if !d.ours && previous.is_some() {
+            // Our scene can still be up in another Space. Only the user turning the wallpaper on
+            // means this desktop too.
+            if !d.ours && previous.is_some() && was_on {
                 return Err(DIFFERENT.into());
             }
             let current = d.current.as_deref().ok_or(NO_ORIGINAL)?;
@@ -71,7 +75,9 @@ impl Plan {
                     .as_deref()
                     .filter(|url| readable(url))
                     .ok_or("The selected scene is missing from this build.")?;
-                next.wallpaper_before.remember(&d.key, current, d.ours);
+                if !d.ours {
+                    next.wallpaper_before.push(&d.key, current);
+                }
                 target.to_owned()
             } else {
                 let original = next.wallpaper_before.take(&d.key).expect("checked above");
@@ -143,8 +149,8 @@ impl Plan {
         }
         if &checkpoint != old {
             // An unused backup would block the next attempt on that display.
-            checkpoint.wallpaper_before.0.retain(|(key, _)| {
-                old.wallpaper_before.get(key).is_some() || failed.contains(&key)
+            checkpoint.wallpaper_before.0.retain(|record| {
+                old.wallpaper_before.0.contains(record) || failed.contains(&&record.0)
             });
             if checkpoint.wallpaper_before != self.next.wallpaper_before
                 && let Err(cleanup) = persist(&checkpoint)
@@ -160,13 +166,19 @@ impl Plan {
 
 impl Previous {
     pub fn keys(&self) -> Vec<String> {
-        self.0.iter().map(|(key, _)| key.clone()).collect()
+        let mut keys = Vec::new();
+        for (key, _) in &self.0 {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        keys
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
         self.0
             .iter()
-            .find(|(k, _)| k == key)
+            .rfind(|(k, _)| k == key)
             .map(|(_, url)| url.as_str())
     }
 }
@@ -196,31 +208,42 @@ mod tests {
     fn all_screens_must_be_recoverable_before_the_first_write() {
         let missing = [screen("a", "first"), screen("b", "gone")];
         assert_eq!(
-            Plan::prepare(enabled(), &missing, |url| url != "gone")
+            Plan::prepare(enabled(), false, &missing, |url| url != "gone")
                 .err()
                 .as_deref(),
             Some(NO_ORIGINAL)
         );
         let mut unknown = screen("b", "second");
         unknown.current = None;
-        assert!(Plan::prepare(enabled(), &[screen("a", "first"), unknown], |_| true).is_err());
+        assert!(
+            Plan::prepare(enabled(), false, &[screen("a", "first"), unknown], |_| true).is_err()
+        );
         let mut incomplete = screen("b", "second");
         incomplete.target = None;
-        assert!(Plan::prepare(enabled(), &[screen("a", "first"), incomplete], |_| true).is_err());
         assert!(
             Plan::prepare(
                 enabled(),
+                false,
+                &[screen("a", "first"), incomplete],
+                |_| true
+            )
+            .is_err()
+        );
+        assert!(
+            Plan::prepare(
+                enabled(),
+                false,
                 &[screen("a", "first"), screen("a", "second")],
                 |_| true
             )
             .is_err()
         );
-        assert!(Plan::prepare(enabled(), &[screen("a", "winter-a")], |_| true).is_err());
+        assert!(Plan::prepare(enabled(), false, &[screen("a", "winter-a")], |_| true).is_err());
     }
 
     #[test]
     fn a_failed_write_cannot_leave_an_unrecorded_wallpaper() {
-        let plan = Plan::prepare(enabled(), &[screen("a", "original")], |_| true).unwrap();
+        let plan = Plan::prepare(enabled(), false, &[screen("a", "original")], |_| true).unwrap();
         let result = plan.execute(
             &Settings::default(),
             |_| panic!("queried OS before recording original"),
@@ -242,7 +265,7 @@ mod tests {
         };
         let mut next = enabled();
         next.wallpaper_scene = Some("pine-valley".into());
-        let plan = Plan::prepare(next, &[screen("a", "first")], |_| true).unwrap();
+        let plan = Plan::prepare(next, false, &[screen("a", "first")], |_| true).unwrap();
         let mut disk = old.clone();
         let mut writes = 0;
         let result = plan.execute(
@@ -273,7 +296,7 @@ mod tests {
     fn enabling_publishes_only_after_applying_and_undoes_a_failed_final_save() {
         for fail in [false, true] {
             let old = Settings::default();
-            let plan = Plan::prepare(enabled(), &[screen("a", "first")], |_| true).unwrap();
+            let plan = Plan::prepare(enabled(), false, &[screen("a", "first")], |_| true).unwrap();
             let mut writes = Vec::new();
             let applied = Cell::new(false);
             let result = plan.execute(
@@ -309,6 +332,7 @@ mod tests {
     fn a_failed_display_rolls_back_in_reverse_order_before_clearing_the_record() {
         let plan = Plan::prepare(
             enabled(),
+            false,
             &[
                 screen("a", "first"),
                 screen("b", "second"),
@@ -353,9 +377,12 @@ mod tests {
         old.wallpaper_before.remember("offline", "saved", false);
         let mut next = old.clone();
         next.wallpaper = true;
-        let plan = Plan::prepare(next, &[screen("a", "first"), screen("b", "second")], |_| {
-            true
-        })
+        let plan = Plan::prepare(
+            next,
+            false,
+            &[screen("a", "first"), screen("b", "second")],
+            |_| true,
+        )
         .unwrap();
         let mut disk = old.clone();
         assert!(
@@ -387,7 +414,8 @@ mod tests {
         old.wallpaper_before.remember("a", "first", false);
         let mut next = old.clone();
         next.wallpaper_scene = Some("pine-valley".into());
-        let plan = Plan::prepare(next.clone(), &[screen("a", "winter-old")], |_| true).unwrap();
+        let plan =
+            Plan::prepare(next.clone(), true, &[screen("a", "winter-old")], |_| true).unwrap();
         let current = RefCell::new("winter-old".to_owned());
         let mut writes = 0;
         let result = plan.execute(
@@ -417,7 +445,7 @@ mod tests {
         old.wallpaper_before.remember("b", "second", false);
         let mut next = old.clone();
         next.wallpaper_scene = Some("pine-valley".into());
-        let plan = Plan::prepare(next, &[screen("a", "winter-previous")], |_| true).unwrap();
+        let plan = Plan::prepare(next, true, &[screen("a", "winter-previous")], |_| true).unwrap();
         let mut disk = old.clone();
         plan.execute(
             &old,
@@ -437,7 +465,13 @@ mod tests {
         for (key, original) in [("a", "first"), ("b", "second")] {
             let mut next = disk.clone();
             next.wallpaper = false;
-            let plan = Plan::prepare(next, &[screen(key, "winter-active")], |_| true).unwrap();
+            let plan = Plan::prepare(
+                next,
+                disk.wallpaper,
+                &[screen(key, "winter-active")],
+                |_| true,
+            )
+            .unwrap();
             let restored = Cell::new(false);
             plan.execute(
                 &disk.clone(),
@@ -468,7 +502,7 @@ mod tests {
         let mut next = old.clone();
         next.wallpaper = false;
         let screens = [screen("a", "winter-a"), screen("b", "winter-b")];
-        let plan = Plan::prepare(next, &screens, |_| true).unwrap();
+        let plan = Plan::prepare(next, true, &screens, |_| true).unwrap();
         let visible = screens.map(|s| RefCell::new(s.current.unwrap()));
         let mut disk = old.clone();
         let result = plan.execute(
@@ -495,7 +529,7 @@ mod tests {
     #[test]
     fn a_rollback_cannot_overwrite_a_manual_picture() {
         let screens = [screen("a", "first"), screen("b", "second")];
-        let plan = Plan::prepare(enabled(), &screens, |_| true).unwrap();
+        let plan = Plan::prepare(enabled(), false, &screens, |_| true).unwrap();
         let visible = screens.map(|s| RefCell::new(s.current.unwrap()));
         let mut disk = Settings::default();
         let result = plan.execute(
@@ -531,6 +565,7 @@ mod tests {
             next.wallpaper = false;
             let plan = Plan::prepare(
                 next,
+                true,
                 &[screen("a", other), screen("b", "winter-b")],
                 |url| url == "second",
             )
@@ -555,7 +590,7 @@ mod tests {
             assert_eq!(disk.wallpaper_before.get("a"), Some("first"));
             assert_eq!(disk.wallpaper_before.get("b"), None);
 
-            Plan::prepare(disk.clone(), &[screen("a", other)], |_| {
+            Plan::prepare(disk.clone(), false, &[screen("a", other)], |_| {
                 panic!("checked another desktop")
             })
             .unwrap()
@@ -567,7 +602,7 @@ mod tests {
             )
             .unwrap();
 
-            Plan::prepare(disk.clone(), &[screen("a", "winter-a")], |_| true)
+            Plan::prepare(disk.clone(), false, &[screen("a", "winter-a")], |_| true)
                 .unwrap()
                 .execute(
                     &disk.clone(),
@@ -604,7 +639,7 @@ mod tests {
             screen("unrecorded", "winter-b"),
             unknown,
         ];
-        let plan = Plan::prepare(next, &displays, |url| url == "private/visible").unwrap();
+        let plan = Plan::prepare(next, true, &displays, |url| url == "private/visible").unwrap();
         let mut restored = Vec::new();
         let mut disk = old.clone();
         plan.execute(
@@ -633,11 +668,70 @@ mod tests {
         state.wallpaper_before.remember("a", "first", false);
         for current in ["manual", "first"] {
             assert_eq!(
-                Plan::prepare(state.clone(), &[screen("a", current)], |_| true)
+                Plan::prepare(state.clone(), true, &[screen("a", current)], |_| true)
                     .err()
                     .as_deref(),
                 Some(DIFFERENT)
             );
+        }
+    }
+
+    #[test]
+    fn turning_on_again_starts_from_the_picture_chosen_by_hand() {
+        let mut old = Settings::default();
+        old.wallpaper_before.remember("a", "first", false);
+        for refused in [true, false] {
+            let plan = {
+                let mut next = old.clone();
+                next.wallpaper = true;
+                Plan::prepare(next, false, &[screen("a", "manual")], |_| true).unwrap()
+            };
+            let mut disk = old.clone();
+            let result = plan.execute(
+                &old,
+                |_| Some("manual".into()),
+                |s| {
+                    disk = s.clone();
+                    Ok(())
+                },
+                |_, _, _| {
+                    if refused {
+                        Err("refused".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            assert_eq!(result.is_err(), refused);
+            if refused {
+                assert_eq!(disk, old);
+                continue;
+            }
+            assert_eq!(disk.wallpaper_before.get("a"), Some("manual"));
+            assert_eq!(disk.wallpaper_before.keys(), ["a"]);
+
+            // Off here, then in the Space where the wallpaper was left on the first time.
+            for original in ["manual", "first"] {
+                let mut next = disk.clone();
+                next.wallpaper = false;
+                let shown = [screen("a", "winter-a")];
+                Plan::prepare(next, disk.wallpaper, &shown, |_| true)
+                    .unwrap()
+                    .execute(
+                        &disk.clone(),
+                        |_| Some("winter-a".into()),
+                        |s| {
+                            disk = s.clone();
+                            Ok(())
+                        },
+                        |_, url, _| {
+                            assert_eq!(url, original);
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+            }
+            assert!(disk.wallpaper_before.0.is_empty());
         }
     }
 
@@ -648,7 +742,7 @@ mod tests {
         for on in [true, false] {
             state.wallpaper = on;
             assert_eq!(
-                Plan::prepare(state.clone(), &[screen("a", "winter-a")], |url| url
+                Plan::prepare(state.clone(), true, &[screen("a", "winter-a")], |url| url
                     != "first")
                 .err()
                 .as_deref(),
