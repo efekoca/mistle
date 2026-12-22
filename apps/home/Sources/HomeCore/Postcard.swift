@@ -97,12 +97,21 @@ struct PostcardScene: Sendable {
         tree = layers
     }
 
-    func drawForeground(in context: CGContext) throws {
+    func drawForeground(in context: CGContext, aspect: PostcardAspect) throws {
         context.interpolationQuality = .high
         context.drawGround(night: card.time == .night)
         if !tree.isEmpty {
-            let scale = 1.4 * sqrt(CGFloat(card.treeSize) / 100)
-            let center: CGFloat = card.balls.isEmpty ? 640 : 565
+            var scale = 1.4 * sqrt(CGFloat(card.treeSize) / 100)
+            var center: CGFloat = 640
+            if !card.balls.isEmpty {
+                // Include overhanging boxes between the portrait crop and the snowman.
+                let bounds = tree.reduce(CGRect.null) { $0.union($1.1) }
+                let right: CGFloat = 677
+                let left: CGFloat = aspect == .portrait ? 448 : 0
+                scale = min(scale, (right - left) / bounds.width)
+                center = min(right - (bounds.maxX - 65) * scale,
+                             max(565, left + (65 - bounds.minX) * scale))
+            }
             context.shadow(x: center, y: 657, radius: 67 * scale)
             context.saveGState()
             context.translateBy(x: center - 65 * scale, y: 657 - 200 * scale)
@@ -137,7 +146,7 @@ struct PostcardRenderer: Sendable {
         guard let image = context.makeImage() else { throw PostcardError.drawing }
         backdrop = image
         context.clear(stage)
-        try scene.drawForeground(in: context)
+        try scene.drawForeground(in: context, aspect: aspect)
         guard let objects = context.makeImage() else { throw PostcardError.drawing }
         foreground = objects
     }

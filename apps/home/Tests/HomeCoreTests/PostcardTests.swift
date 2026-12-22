@@ -189,6 +189,25 @@ extension PictureTests {
         }
     }
 
+    func testWideGiftsFitInPortraitWithASnowman() async throws {
+        var state = postcardState
+        state.treeSize = 150
+        state.treeGifts?.items = [.init(style: .mint, x: -12), .init(style: .mint, x: 142)]
+        let scene = try await loadCard(state)
+        let renderer = try PostcardRenderer(scene, aspect: .portrait, preview: true)
+        let image = try renderer.frame()
+        try saveFrame(image, "gifts_portrait")
+        let row = image.height * 9 / 10
+        let data = try pixels(image)
+        // Sample the broad mint faces on either side of the trunk, clear of the red ribbons.
+        for x in [12, 27, 141, 156] {
+            let offset = row * image.bytesPerRow + 4 * x
+            let green = Int(data[offset + 1])
+            XCTAssertGreaterThan(green, Int(data[offset + 2]) + 32, "x = \(x)")
+            XCTAssertGreaterThan(green, Int(data[offset]), "x = \(x)")
+        }
+    }
+
     func testPostcardContents() async throws {
         var state = postcardState
         state.wallpaperScene = WinterScene.pineValley.id
