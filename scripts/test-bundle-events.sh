@@ -18,7 +18,7 @@ stop_agent() {
 }
 trap 'stop_agent; rm -rf "$work"' EXIT
 mkdir -p "$profile"
-swiftc -swift-version 6 -parse-as-library "$root"/apps/home/Sources/HomeCore/{Agent,Protocol,RemovalFlow,TreeDesign}.swift \
+swiftc -swift-version 6 -parse-as-library "$root"/apps/home/Sources/HomeCore/{Agent,Protocol,RemovalFlow,TreeDesign,TreeGifts}.swift \
     "$root/scripts/test-bundle-events.swift" -o "$work/client"
 hasCat=0
 if [[ -d "$1/Contents/Resources/Cat3D" ]]; then hasCat=1; fi

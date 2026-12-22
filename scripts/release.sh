@@ -41,6 +41,8 @@ dmg="$archive/Mistle-$version.dmg"
 work=$(mktemp -d "$PWD/target/release-$version.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 scripts/bundle.sh --output "$work/build/Mistle.app"
+scripts/test-bundle-updates.sh "$work/build/Mistle.app"
+scripts/test-bundle-events.sh "$work/build/Mistle.app"
 SIGN="$identity" scripts/release-mac.sh "$work/build/Mistle.app" "$work/signed"
 scripts/release-mac.sh notarize "$work/signed/Mistle.dmg" "$profile"
 
