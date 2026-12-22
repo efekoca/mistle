@@ -269,38 +269,7 @@ struct TreeEditor: View {
         TreePicture(tree: draft, gifts: supportsGifts ? edit.layout : nil, scale: scale)
             .overlay(alignment: .topLeading) {
                 if !draft.plain && mode == .ornaments {
-                    ForEach(TreeArtwork.slots.indices, id: \.self) { index in
-                        let (x, y) = TreeArtwork.slots[index]
-                        let id = draft.ornaments[index]
-                        Button {
-                            selected = index
-                            showSpots = true
-                        } label: {
-                            ZStack {
-                                // Occupied spots display their ornament in the canvas underneath.
-                                Circle().fill(.clear)
-                                if id == 0 && showSpots {
-                                    Circle().fill(.black.opacity(0.36))
-                                        .stroke(.white.opacity(0.55), lineWidth: 1)
-                                        .frame(width: 22, height: 22)
-                                    Image(systemName: "plus").font(.system(size: 11, weight: .bold))
-                                }
-                                if selected == index && showSpots {
-                                    Circle().stroke(.white, lineWidth: 2)
-                                        .shadow(color: .black.opacity(0.7), radius: 2)
-                                }
-                            }
-                            .foregroundStyle(.white)
-                            .frame(width: 33, height: 33).contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Spot \(index + 1) of \(TreeArtwork.slots.count)")
-                        .accessibilityValue(name(id))
-                        .accessibilityHint("Select this spot, then choose an ornament.")
-                        .accessibilityAddTraits(selected == index ? .isSelected : [])
-                        .help("Spot \(index + 1) · \(name(id))")
-                        .position(x: x * scale, y: (y + 19) * scale)
-                    }
+                    ForEach(TreeArtwork.slots.indices, id: \.self, content: spot)
                 }
             }
             .frame(width: previewWidth, height: previewHeight)
@@ -328,6 +297,44 @@ struct TreeEditor: View {
                 }
             }
             .clipShape(.rect(cornerRadius: 14))
+    }
+
+    private func spot(_ index: Int) -> some View {
+        let (x, y) = TreeArtwork.slots[index]
+        let title = "Spot \(index + 1)"
+        let ornament = name(draft.ornaments[index])
+        return Button {
+            selected = index
+            showSpots = true
+        } label: {
+            marker(empty: draft.ornaments[index] == 0, active: selected == index)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) of \(TreeArtwork.slots.count)")
+        .accessibilityValue(ornament)
+        .accessibilityHint("Select this spot, then choose an ornament.")
+        .accessibilityAddTraits(selected == index ? .isSelected : [])
+        .help("\(title) · \(ornament)")
+        .position(x: x * scale, y: (y + 19) * scale)
+    }
+
+    private func marker(empty: Bool, active: Bool) -> some View {
+        ZStack {
+            // Occupied spots display their ornament in the canvas underneath.
+            Circle().fill(.clear)
+            if empty && showSpots {
+                Circle().fill(.black.opacity(0.36))
+                    .stroke(.white.opacity(0.55), lineWidth: 1)
+                    .frame(width: 22, height: 22)
+                Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+            }
+            if active && showSpots {
+                Circle().stroke(.white, lineWidth: 2)
+                    .shadow(color: .black.opacity(0.7), radius: 2)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: 33, height: 33).contentShape(Circle())
     }
 
     private func name(_ id: Int) -> String {
