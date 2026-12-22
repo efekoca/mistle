@@ -84,8 +84,6 @@ jobs:
         run: swift test --package-path tools/dynamic-heic
       - name: Test the release scripts
         run: scripts/test-release.sh && scripts/test-release-mac.sh && scripts/test-bundle-wallpapers.sh && scripts/test-package-windows.sh
-      - name: Build for Intel
-        run: cargo build --locked -p agent --target x86_64-apple-darwin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -93,6 +91,21 @@ jobs:
           path: target/stills
           retention-days: 5
           if-no-files-found: ignore
+
+  intel:
+    name: macOS (Intel)
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Test
+        run: cargo test --locked -p platform-mac -p agent
 
   windows:
     name: Windows
@@ -103,7 +116,7 @@ jobs:
   ok:
     name: CI passed
     if: always() && (github.event_name == 'workflow_dispatch' || !github.event.repository.private)
-    needs: [checks, rig, mac, windows]
+    needs: [checks, rig, mac, intel, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
