@@ -238,8 +238,8 @@ export function preen(cat, u) {
   const gazeX = -0.042 * glanceLead - (0.016 + 0.01 * comb) * engage + 0.012 * glanceReturn;
   const gazeY = -0.036 * glanceLead - (0.024 - 0.008 * comb) * engage + 0.008 * glanceReturn;
 
-  const groomLids = (0.76 + 0.14 * contact) * span(f, 8, 16, 105, 118);
-  const happyBlink = 0.94 * span(f, 109.5, 119.5, 126, 138);
+  // Shut the eyes as the far one passes out of sight, and open them face on.
+  const close = span(f, 14, 20, 126, 138);
 
   const smile = cat.mouth.morphTargetInfluences;
   const contentSmile = Math.min(1, 0.4 * engage + 0.82 * afterglow + 0.32 * sighExhale);
@@ -249,7 +249,6 @@ export function preen(cat, u) {
     const s = i ? 1 : -1;
     const fi = f - 0.85 * i;
 
-    const close = clamp01(Math.max(groomLids, happyBlink * (1 - 0.03 * i)));
     lids(cat, i, close, gazeX, gazeY);
     cat.gaze[i].clampLength(0, 0.068);
 
