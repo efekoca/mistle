@@ -139,6 +139,7 @@ fn record_raw(rgba_path: &Path, bgra_path: &Path, support: Option<&[Support]>) -
 }
 
 #[test]
+#[ignore = "records 3D Metal BGRA frames when asked"]
 fn record() {
     let rgba = std::env::var_os("MISTLE_3D_RGBA").filter(|v| !v.is_empty());
     let bgra = std::env::var_os("MISTLE_3D_BGRA").filter(|v| !v.is_empty());

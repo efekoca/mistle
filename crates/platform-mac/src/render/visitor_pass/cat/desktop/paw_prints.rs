@@ -991,6 +991,7 @@ fn resting_hollows_ease_in_repress_and_fill_without_altering_the_bed() {
 }
 
 #[test]
+#[ignore = "records walk paw-print timing BGRA frames when asked"]
 fn capture_walk_timing_video() {
     let Some(path) = std::env::var_os("MISTLE_PAW_TIMING_BGRA") else {
         return;
@@ -1032,6 +1033,7 @@ fn capture_walk_timing_video() {
 }
 
 #[test]
+#[ignore = "records rest hollow BGRA frames when asked"]
 fn capture_rest_imprint_video() {
     let sit_path = std::env::var_os("MISTLE_PAW_REST_SIT_BGRA");
     let sleep_path = std::env::var_os("MISTLE_PAW_REST_SLEEP_BGRA");
