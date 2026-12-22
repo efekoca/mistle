@@ -38,9 +38,7 @@ fn behind(x: f64) -> Event {
 #[test]
 fn scheduled_turns_flank_a_stroll_and_a_front_greeting() {
     let path = std::env::var_os("MISTLE_TURN_BGRA");
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let mut stage = Stage::new([320, 180], 2, 30, None);
     resident(&stage, CatCoat::Black, CatTiming::default());
@@ -115,9 +113,7 @@ fn scheduled_turns_flank_a_stroll_and_a_front_greeting() {
 #[test]
 fn interrupt_a_stride_before_the_next_footfall() {
     let path = std::env::var_os("MISTLE_STEP_BGRA");
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let mut stage = Stage::new([320, 180], 2, 30, None);
     resident(&stage, CatCoat::Black, CatTiming::default());

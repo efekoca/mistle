@@ -434,9 +434,7 @@ fn run_shot(shot: Shot, mut recording: Option<&mut BufWriter<std::fs::File>>) {
 #[test]
 fn production_snowball() {
     let path = std::env::var_os("MISTLE_PLAY_BGRA").filter(|v| !v.is_empty());
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     let selected = std::env::var("MISTLE_PLAY_SHOT")
         .ok()
         .filter(|s| !s.is_empty())

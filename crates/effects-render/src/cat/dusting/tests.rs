@@ -84,11 +84,8 @@ fn shake(bytes: &[u8], fps: usize, amount: f32, facing: Facing) -> (usize, usize
 
 #[test]
 fn shake_reversals_shed_only_the_covered_area_at_every_rate() {
-    let path = captures().join("ginger.mcat");
-    if !path.exists() {
-        return;
-    }
-    let bytes = std::fs::read(path).unwrap();
+    let dir = testing::require_cat_frames!();
+    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
     for amount in [0., 0.1, 0.5, 1.] {
         let mut samples = Vec::new();
         for fps in [15, 30, 60] {
@@ -112,11 +109,8 @@ fn shake_reversals_shed_only_the_covered_area_at_every_rate() {
 
 #[test]
 fn stroll_lift_and_reduced_motion_let_the_snow_fall_without_a_throw() {
-    let path = captures().join("ginger.mcat");
-    if !path.exists() {
-        return;
-    }
-    let bytes = std::fs::read(path).unwrap();
+    let dir = testing::require_cat_frames!();
+    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
     for (state, stage, duration) in [
         (State::Walk, Stage::Clip, SHED_MS),
         (State::Carried, Stage::Clip, 550),

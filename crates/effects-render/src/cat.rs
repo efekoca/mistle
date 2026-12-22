@@ -904,12 +904,4 @@ impl Cat {
 }
 
 #[cfg(test)]
-fn captures() -> std::path::PathBuf {
-    std::env::var_os("MISTLE_CAT_CAPTURES").map_or_else(
-        || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/art/cat-3d"),
-        Into::into,
-    )
-}
-
-#[cfg(test)]
 mod tests;

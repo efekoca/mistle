@@ -115,7 +115,7 @@ fn islands(m: &[bool], body: &[u8]) -> (usize, f32, u8) {
 #[test]
 #[ignore = "decodes all 4 coats x 93 tracks (25488 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
-    let dir = captures();
+    let dir = testing::require_cat_frames!(true);
     let mut sets =
         COATS.map(|c| FrameSet::parse(fs::read(dir.join(format!("{c}.mcat"))).unwrap()).unwrap());
     let n = sets[0].poses.len();

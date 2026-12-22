@@ -47,9 +47,7 @@ fn draw(stage: &mut Stage, frame: &CatFrame<'_>, lift: usize) -> Vec<u8> {
 fn black_cat_interruptions_on_metal() {
     use State::*;
     let path = std::env::var_os("MISTLE_INTERRUPTS_BGRA").filter(|p| !p.is_empty());
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     let mut out = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let mut stage = Stage::new([WIDTH, HEIGHT], SCALE, FPS, None);
     resident(&stage, CatCoat::Black, CatTiming::desktop());

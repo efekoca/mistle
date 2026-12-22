@@ -373,10 +373,8 @@ fn verify_mixed_scale_pair(scales: [usize; 2], black_mcat: &[u8]) {
 
 #[test]
 fn mixed_scale_displays_and_dock_transitions_keep_single_3d_black_cat() {
-    if !source().is_dir() {
-        return;
-    }
-    let black_mcat = std::fs::read(source().join("black.mcat")).unwrap();
+    let dir = testing::require_cat_frames!();
+    let black_mcat = testing::read_coat(&dir, CatCoat::Black);
     for scales in [[1, 2], [2, 1]] {
         verify_mixed_scale_pair(scales, &black_mcat);
     }

@@ -228,12 +228,7 @@ fn format_offset(pointer: Option<[f64; 2]>, head: [f64; 2]) -> String {
 #[test]
 #[ignore = "manual Metal capture of ginger cat pointer attention (Merak), requires MISTLE_ATTENTION_DIR"]
 fn merak_pointer_attention_film() {
-    let captures_dir = source();
-    assert!(
-        captures_dir.is_dir(),
-        "missing 3D cat captures directory: {}",
-        captures_dir.display()
-    );
+    let captures_dir = testing::require_cat_frames!(true);
 
     let out_dir = std::env::var_os("MISTLE_ATTENTION_DIR")
         .filter(|v| !v.is_empty())

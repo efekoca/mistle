@@ -21,11 +21,6 @@ fn cases() -> impl Iterator<Item = (usize, Facing)> {
         .flat_map(|fps| [Facing::Right, Facing::Left].map(move |f| (fps, f)))
 }
 
-fn captures() -> Option<Vec<u8>> {
-    let path = crate::cat::captures().join("ginger.mcat");
-    path.exists().then(|| std::fs::read(path).unwrap())
-}
-
 struct Game {
     cat: Cat,
     desk: Desk,
@@ -160,7 +155,8 @@ fn no_capture_leaves_the_snowball_in_motion_without_a_hit_target() {
 
 #[test]
 fn captured_paws_stay_on_one_snow_column_for_each_stance() {
-    let Some(bytes) = captures() else { return };
+    let dir = testing::require_cat_frames!();
+    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
     let idle = Some(IdleSample {
         idle_ms: 30_000,
         stale: false,
@@ -246,7 +242,8 @@ fn push_origin(anchor_x: f64, sign: f64, radius: f64) -> f64 {
 
 #[test]
 fn capture_keeps_a_real_ball_between_the_paws_until_the_push() {
-    let Some(bytes) = captures() else { return };
+    let dir = testing::require_cat_frames!();
+    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
     for (fps, facing) in cases() {
         for radius in [8., 9., 10.] {
             let mut g = Game::empty(
@@ -430,7 +427,8 @@ fn one_impulse_at_the_clip_marker_and_no_impulse_on_a_miss() {
 
 #[test]
 fn real_ball_follows_the_grasp_and_rolls_on_at_release_even_at_capacity() {
-    let Some(bytes) = captures() else { return };
+    let dir = testing::require_cat_frames!();
+    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
     for (fps, facing) in cases() {
         let mut g = Game::hug_with_frames(fps, facing, FrameSet::parse(bytes.clone()).unwrap());
         let saved = g.desk.saved();
@@ -1186,7 +1184,8 @@ fn pickup_drops_even_a_pending_full_coat() {
 
 #[test]
 fn captured_hug_sheds_snow_monotonically_across_rates() {
-    let Some(bytes) = captures() else { return };
+    let dir = testing::require_cat_frames!();
+    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
     let layer = FrameSet::SIZE[0] * (FrameSet::SIZE[1] / 3) * 4;
     for fps in [15, 30, 60] {
         let mut g = Game::empty(

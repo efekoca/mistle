@@ -247,9 +247,7 @@ fn seated_life_beats_animate_and_return_to_neutral_on_metal() {
     assert_eq!(total - TAKES.len(), 660); // Omit each repeated neutral endpoint for playback.
 
     let path = std::env::var_os("MISTLE_LIFE_BGRA").filter(|v| !v.is_empty());
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     if let Some(path) = path {
         let coat = requested_coat();
         let mut out = BufWriter::new(std::fs::File::create_new(path).unwrap());

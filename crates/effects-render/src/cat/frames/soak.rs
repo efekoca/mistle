@@ -653,10 +653,8 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
 #[test]
 #[ignore = "24 hours per cadence plus scripted interruptions, requires MCAT3D11 captures"]
 fn desktop_day_and_interruptions() {
-    let path = captures().join("black.mcat");
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut set =
-        FrameSet::parse(bytes).unwrap_or_else(|| panic!("invalid MCAT3D11 at {}", path.display()));
+    let dir = testing::require_cat_frames!(true);
+    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Black);
     check_pixels(&mut set);
     let mut reference: Option<(Vec<OneShot>, Vec<Checkpoint>)> = None;
     let mut coverage = BTreeMap::new();
@@ -727,11 +725,8 @@ fn pose_step(set: &FrameSet, a: Pose, b: Pose) -> (f32, f32) {
 
 #[test]
 fn catching_a_hand_drop_starts_from_the_visible_pose_and_swing() {
-    let path = captures().join("black.mcat");
-    if !path.exists() {
-        return;
-    }
-    let mut set = FrameSet::parse(std::fs::read(path).unwrap()).unwrap();
+    let dir = testing::require_cat_frames!();
+    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Black);
     for hz in [15, 30, 60] {
         for reduced in [false, true] {
             let input = Input { reduced, ..IDLE };
@@ -797,11 +792,8 @@ fn catching_a_hand_drop_starts_from_the_visible_pose_and_swing() {
 
 #[test]
 fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
-    let dir = captures();
-    if !dir.is_dir() {
-        return;
-    }
-    let mut set = FrameSet::parse(std::fs::read(dir.join("black.mcat")).unwrap()).unwrap();
+    let dir = testing::require_cat_frames!();
+    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Black);
     let snow = Snow::new(1440., 900., effects_core::DENSITIES[0].1, 60.);
     let banks: Vec<_> = (0..21)
         .map(|j| {
@@ -1142,12 +1134,9 @@ fn window_fall(x: f32, height: f64, reduced: bool) -> Landing {
 
 #[test]
 fn closing_a_window_keeps_short_drops_and_reaches_from_the_visible_pose() {
-    let path = captures().join("ginger.mcat");
-    if !path.exists() {
-        return;
-    }
+    let dir = testing::require_cat_frames!();
     let mut drawing = Drawing {
-        frames: Some(FrameSet::parse(std::fs::read(path).unwrap()).unwrap()),
+        frames: Some(testing::load_coat(&dir, effects_core::CatCoat::Ginger)),
         ..Default::default()
     };
     for (state, beat, percent, row) in [
@@ -1228,12 +1217,9 @@ fn closing_a_window_keeps_short_drops_and_reaches_from_the_visible_pose() {
 
 #[test]
 fn closing_a_window_during_attention_flinch_or_play_keeps_the_visible_pose() {
-    let path = captures().join("ginger.mcat");
-    if !path.exists() {
-        return;
-    }
+    let dir = testing::require_cat_frames!();
     let mut drawing = Drawing {
-        frames: Some(FrameSet::parse(std::fs::read(path).unwrap()).unwrap()),
+        frames: Some(testing::load_coat(&dir, effects_core::CatCoat::Ginger)),
         ..Default::default()
     };
     let glance = TIMING.beats[Beat::HeadGlance as usize].duration[0] / 2;

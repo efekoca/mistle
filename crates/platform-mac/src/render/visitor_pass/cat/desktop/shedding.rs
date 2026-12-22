@@ -34,9 +34,7 @@ fn advance(
 #[test]
 fn a_full_coat_leaves_the_cat_and_reaches_the_bed() {
     let path = std::env::var_os("MISTLE_SHED_BGRA");
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     for shot in ["shake", "calm", "pickup", "window"] {
         if path.is_some()
             && std::env::var("MISTLE_SHED_SHOT").unwrap_or_else(|_| "shake".into()) != shot

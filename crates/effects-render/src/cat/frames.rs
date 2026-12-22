@@ -2287,10 +2287,7 @@ pub(super) mod tests {
 
     #[test]
     fn changing_coat_retains_the_step_and_its_support() {
-        let dir = captures();
-        if !dir.is_dir() {
-            return;
-        }
+        let dir = crate::cat::testing::require_cat_frames!();
         let coat = |name: &str| {
             let data = std::fs::read(dir.join(format!("{name}.mcat"))).unwrap();
             Some(FrameSet::parse(data).unwrap())
@@ -2323,13 +2320,13 @@ pub(super) mod tests {
 
     #[test]
     fn captured_steps_keep_the_body_level_over_a_snow_ridge() {
-        let dir = captures();
-        if !dir.is_dir() {
-            return;
-        }
+        let dir = crate::cat::testing::require_cat_frames!();
         let snow = Snow::new(256., 144., effects_core::DENSITIES[0].1, 60.);
         let mut drawing = Drawing {
-            frames: Some(FrameSet::parse(std::fs::read(dir.join("black.mcat")).unwrap()).unwrap()),
+            frames: Some(crate::cat::testing::load_coat(
+                &dir,
+                effects_core::CatCoat::Black,
+            )),
             ..Drawing::default()
         };
         let banks: Vec<_> = (0..21)
@@ -2515,11 +2512,8 @@ pub(super) mod tests {
 
     #[test]
     fn interruption_in_the_air_leaves_the_contact_shadow_on_the_ground() {
-        let dir = captures();
-        if !dir.is_dir() {
-            return;
-        }
-        let mut frames = FrameSet::parse(std::fs::read(dir.join("black.mcat")).unwrap()).unwrap();
+        let dir = crate::cat::testing::require_cat_frames!();
+        let mut frames = crate::cat::testing::load_coat(&dir, effects_core::CatCoat::Black);
         for pose in [
             ("walk", 0.3),
             ("plantWalk", 0.4),

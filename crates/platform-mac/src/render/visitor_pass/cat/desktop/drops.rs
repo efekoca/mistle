@@ -27,9 +27,7 @@ fn capture(
 #[test]
 fn pick_up_mid_stride_and_lower_onto_four_paws() {
     let path = std::env::var_os("MISTLE_WALK_DROP_BGRA");
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let mut stage = Stage::new([320, 180], 2, 30, None);
     let mut desk = Desk::new(320., 180., &[]);
@@ -91,9 +89,7 @@ fn pick_up_mid_stride_and_lower_onto_four_paws() {
 #[test]
 fn hold_just_above_the_floor() {
     let path = std::env::var_os("MISTLE_LOW_DROP_BGRA");
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let mut stage = Stage::new([320, 180], 2, 30, None);
     let mut desk = Desk::new(320., 180., &[]);
@@ -141,9 +137,7 @@ fn hold_just_above_the_floor() {
 #[test]
 fn drag_and_release_over_snow() {
     let path = std::env::var_os("MISTLE_DROP_BGRA");
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     for (coat, height, release, reduced) in [
         (CatCoat::Black, 84., 79, false),

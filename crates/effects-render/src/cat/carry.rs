@@ -373,15 +373,10 @@ mod tests {
         }
     }
 
-    fn capture_bytes() -> Option<Vec<u8>> {
-        let dir = captures();
-        dir.is_dir()
-            .then(|| std::fs::read(dir.join("ginger.mcat")).unwrap())
-    }
-
     #[test]
     fn a_low_hold_keeps_the_opaque_paws_above_the_floor_and_dock() {
-        let Some(bytes) = capture_bytes() else { return };
+        let dir = testing::require_cat_frames!();
+        let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
         for dock in [None, Some(Rect::new(56., 260., 272., 64.))] {
             let mut rig = Rig::new(Some(FrameSet::parse(bytes.clone()).unwrap()), 0, dock);
             let base = dock.map_or(324., |d| d.y) as f32;
@@ -429,9 +424,8 @@ mod tests {
 
     #[test]
     fn captured_low_upward_drag_in_snow_keeps_hold_and_releases_when_lowered() {
-        let Some(bytes) = capture_bytes() else {
-            return;
-        };
+        let dir = testing::require_cat_frames!();
+        let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
         for (snow_pt, dock, first_delta) in [
             (4, None, [3.9, -1.0]),
             (6, None, [3.9, -1.0]),

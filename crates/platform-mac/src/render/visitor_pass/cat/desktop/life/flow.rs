@@ -267,12 +267,7 @@ fn record_scene(spec: &SceneSpec, frames: usize, out_dir: &Path) -> SceneSummary
 #[test]
 #[ignore = "manual Metal capture of two cat schedules, requires MISTLE_FLOW_DIR and about 1.2 GB"]
 fn natural_desktop_flow_film() {
-    let captures_dir = source();
-    assert!(
-        captures_dir.is_dir(),
-        "missing 3D cat captures directory: {}",
-        captures_dir.display()
-    );
+    let captures_dir = testing::require_cat_frames!(true);
 
     let out_dir = std::env::var_os("MISTLE_FLOW_DIR")
         .filter(|v| !v.is_empty())

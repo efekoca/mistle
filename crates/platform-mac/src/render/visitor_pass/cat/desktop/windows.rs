@@ -93,9 +93,7 @@ fn opaque(pixels: &[u8]) -> usize {
 
 #[test]
 fn closing_a_dragged_window_keeps_the_black_cat_visible_throughout_the_fall() {
-    if !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!();
     for hz in [15, 30, 60] {
         let (mut stage, mut desk) = dragged_window(hz);
         for i in 0..=3 * hz / 5 {
@@ -131,9 +129,7 @@ fn closing_a_dragged_window_keeps_the_black_cat_visible_throughout_the_fall() {
 
 #[test]
 fn another_window_still_masks_and_fades_the_falling_cat() {
-    if !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!();
     let (mut stage, mut desk) = dragged_window(30);
     let mut cover = [Window {
         id: 7,
@@ -167,10 +163,8 @@ fn another_window_still_masks_and_fades_the_falling_cat() {
 
 #[test]
 fn dragging_a_window_over_a_grounded_cat_keeps_the_normal_fade() {
+    let _ = testing::require_cat_frames!();
     let mut stage = Stage::new([320, 240], 2, 30, None);
-    if !source().is_dir() {
-        return;
-    }
     resident(&stage, CatCoat::Black, CatTiming::default());
     stage.step_cat(&mut Desk::new(320., 240., &[]), 0.);
     stage.draw(&[]);
@@ -198,9 +192,7 @@ fn dragging_a_window_over_a_grounded_cat_keeps_the_normal_fade() {
 
 #[test]
 fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
-    if !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!();
     let dock = Rect::new(40., 192., 336., 48.);
     let mut stage = Stage::new([480, 240], 2, 30, Some(dock));
     let mut desk = Desk::new(480., 240., &[]);
@@ -302,9 +294,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
 
 #[test]
 fn black_coat_keeps_its_snow_mask_when_a_window_closes() {
-    if !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!();
     let (mut stage, mut desk, windows) = perched(
         30,
         CatTiming {

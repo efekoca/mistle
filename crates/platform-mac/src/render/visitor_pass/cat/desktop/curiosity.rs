@@ -125,9 +125,7 @@ fn dwell(pts: [[f64; 2]; 2], spans: [&Span<usize>; 3], shut: bool) -> ([f64; 2],
 
 #[test]
 fn reference_gaze_tracks_match_screen_direction_on_metal() {
-    if !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!();
     let ([rest, right, left, blink, shut], _) = refs();
     assert!(rest.end() < blink.start() && blink.end() < left.start() && left.end() < right.start());
     assert!(blink.contains(shut.start()) && blink.contains(shut.end()));
@@ -152,9 +150,7 @@ fn reference_gaze_tracks_match_screen_direction_on_metal() {
 
 #[test]
 fn pointer_dwell_glances_and_slow_blinks_on_metal() {
-    if !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!();
     let ([rest, right, left, blink, shut], [ref_r, ref_l]) = refs();
     let (rg, lg) = (
         (*right.start() + 1)..=*right.end(),
@@ -175,9 +171,7 @@ fn pointer_dwell_glances_and_slow_blinks_on_metal() {
 
 #[test]
 fn fast_pointer_pass_does_not_trigger_curiosity() {
-    if !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!();
     let ([rest, ..], _) = refs();
     let (mut s, mut d, head) = fresh([12., 16.]);
     for i in 1..=51usize {

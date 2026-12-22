@@ -258,7 +258,7 @@ mod tests {
     use super::*;
     use crate::{
         COLS, Snow,
-        cat::{Cat, FrameSet, Play, captures, testing},
+        cat::{Cat, FrameSet, Play, testing},
     };
     use effects_core::{
         DENSITIES, ObjectLayer, Rect, Window,
@@ -290,11 +290,6 @@ mod tests {
             pointer_visible: pointer.is_some(),
             eligible: true,
         }
-    }
-
-    fn capture_bytes() -> Option<Vec<u8>> {
-        let path = captures().join("ginger.mcat");
-        path.exists().then(|| std::fs::read(path).unwrap())
     }
 
     fn quiet_timing() -> CatTiming {
@@ -648,7 +643,8 @@ mod tests {
 
     #[test]
     fn cat_step_3d_triggers_glance_and_slow_blink_in_sit_and_loaf_even_while_working() {
-        let Some(bytes) = capture_bytes() else { return };
+        let dir = testing::require_cat_frames!();
+        let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
         let visit = Visit::default();
         let plow = Plow::default();
 

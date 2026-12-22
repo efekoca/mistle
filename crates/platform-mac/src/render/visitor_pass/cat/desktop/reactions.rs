@@ -62,9 +62,7 @@ fn sample(coat: CatCoat, ms: u64, timing: &CatTiming) -> CatFrame<'static> {
 #[test]
 fn held_reactions_keep_the_paws_planted_on_metal() {
     let path = std::env::var_os("MISTLE_REACTIONS_BGRA");
-    if path.is_none() && !source().is_dir() {
-        return;
-    }
+    let _ = testing::require_cat_frames!(path.is_some());
     let mut recording = path.map(|p| BufWriter::new(std::fs::File::create_new(p).unwrap()));
     let timing = CatTiming::desktop();
     for coat in [

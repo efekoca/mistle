@@ -141,10 +141,9 @@ impl Retreat {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        FrameSet, HEIGHT, State, TIMING, WIDTH, captures, life_duration, settle_gesture,
-    };
+    use super::super::{FrameSet, HEIGHT, State, TIMING, WIDTH, life_duration, settle_gesture};
     use super::*;
+    use crate::cat::testing;
 
     const TRACKS: [&str; 4] = ["wash", "scratch", "preen", "watch"];
 
@@ -219,10 +218,7 @@ mod tests {
 
     #[test]
     fn actual_splices_match_both_the_rig_and_visible_pixels() {
-        let dir = captures();
-        if !dir.is_dir() {
-            return;
-        }
+        let dir = testing::require_cat_frames!();
         for coat in ["black", "white", "grey", "ginger"] {
             let mut set =
                 FrameSet::parse(std::fs::read(dir.join(format!("{coat}.mcat"))).unwrap()).unwrap();
@@ -272,11 +268,8 @@ mod tests {
     #[test]
     fn each_paw_and_hit_region_stay_continuous_through_a_short_reaction() {
         use State::*;
-        let dir = captures();
-        if !dir.is_dir() {
-            return;
-        }
-        let set = FrameSet::parse(std::fs::read(dir.join("black.mcat")).unwrap()).unwrap();
+        let dir = testing::require_cat_frames!();
+        let set = testing::load_coat(&dir, effects_core::CatCoat::Black);
         for track in TRACKS {
             let captures = &set.poses[set.tracks[track].clone()];
             let last = (captures.len() - 1) as f64;

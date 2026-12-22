@@ -613,11 +613,8 @@ fn paw_liftoff_emits_immediately_follows_moving_ledge_and_dedups_direct_register
 
 #[test]
 fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resting() {
-    let capture = captures().join("ginger.mcat");
-    if !capture.exists() {
-        return;
-    }
-    let bytes = std::fs::read(&capture).unwrap();
+    let dir = testing::require_cat_frames!();
+    let bytes = testing::read_coat(&dir, effects_core::CatCoat::Ginger);
     let visit = Visit::default();
     let plow = Plow::default();
 
@@ -716,7 +713,7 @@ fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resti
     // Seated life gestures (wash, scratch, preen, watch) and airborne carry/drop never stamp.
     let snow = Snow::new(640., 180., DENSITIES[0].1, 30.);
     let mut cat = Cat::new(17, &snow, CatTiming::desktop());
-    cat.set_frames(Some(FrameSet::parse(bytes).unwrap()));
+    cat.set_frames(Some(FrameSet::parse(bytes.clone()).unwrap()));
     for i in 0..900 {
         let _ = cat.step(&snow, IDLE, &visit, &plow);
         assert!(
@@ -727,9 +724,7 @@ fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resti
     let mut desk = effects_core::objects::Desk::new(640., 180., &[]);
     let mut snow_air = Snow::new(640., 180., DENSITIES[0].1, 30.);
     let mut cat_air = Cat::new(17, &snow_air, CatTiming::desktop());
-    cat_air.set_frames(Some(
-        FrameSet::parse(std::fs::read(&capture).unwrap()).unwrap(),
-    ));
+    cat_air.set_frames(Some(FrameSet::parse(bytes).unwrap()));
     let _ = cat_air.step(&snow_air, IDLE, &visit, &plow);
     let _ = cat_air.take_paw_prints();
     let target = cat_air
