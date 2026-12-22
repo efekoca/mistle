@@ -1361,3 +1361,139 @@ fn a_snowball_coats_a_dry_cat_until_the_replying_shake() {
     assert!(g.snow.shatter_deposited_area() > 0.);
     assert!(g.snow.shatter.is_idle());
 }
+
+fn dock_game(fps: usize, dock: Rect, timing: CatTiming) -> Game {
+    let mut snow = Snow::new(576., 324., DENSITIES[0].1, fps as f32);
+    snow.set_dock(Some(dock));
+    let mut cat = Cat::new(17, &snow, timing);
+    cat.set_frames(Some(testing::ginger_or_fixture()));
+    let mut g = Game {
+        cat,
+        desk: Desk::new(576., 324., &[]),
+        snow,
+    };
+    g.step();
+    assert_eq!(g.cat.drawing.uniforms.anchor[1], dock.y as f32);
+    g
+}
+
+fn assert_smooth_dock_drop(g: &mut Game, fps: usize, next_dock: Option<Rect>, label: &str) {
+    let target_y = next_dock.map_or(324.0, |d| d.y as f32);
+    let mut prev = g.cat.drawing.uniforms.anchor;
+    let height = f64::from((target_y - prev[1]).max(0.));
+    let max_dy = ((2. * effects_core::objects::GRAVITY * height).sqrt() / fps as f64 + 1.5) as f32;
+    g.snow.set_dock(next_dock);
+    let mut saw_land = false;
+    let mut settled = false;
+    for frame in 0..2 * fps {
+        let state = g.step();
+        let anchor = g.cat.drawing.uniforms.anchor;
+        let dy = anchor[1] - prev[1];
+        let dx = (anchor[0] - prev[0]).abs();
+        assert!(
+            (-0.01..=max_dy).contains(&dy),
+            "{label} frame {frame}: y jumped from {} to {} (dy={dy}, max={max_dy}, state={state:?})",
+            prev[1],
+            anchor[1]
+        );
+        assert!(
+            dx <= 10.,
+            "{label} frame {frame}: x jumped from {} to {} (dx={dx}, state={state:?})",
+            prev[0],
+            anchor[0]
+        );
+        saw_land |= state == State::Land;
+        prev = anchor;
+        if state == State::Stand && (anchor[1] - target_y).abs() < 1e-3 {
+            settled = true;
+            break;
+        }
+    }
+    assert!(
+        saw_land && settled,
+        "{label}: saw_land={saw_land} settled={settled} state={:?} y={}",
+        g.cat.state,
+        g.cat.drawing.uniforms.anchor[1]
+    );
+}
+
+#[test]
+fn dock_loss_mid_startled_falls_smoothly() {
+    let fps = 30;
+    let dock = Rect::new(80., 240., 400., 84.);
+    for (next, label) in [
+        (None, "Startled remove"),
+        (Some(Rect::new(80., 290., 400., 34.)), "Startled lower"),
+    ] {
+        let mut g = dock_game(fps, dock, CatTiming::default());
+        g.throw(150., 106., -750., -40.);
+        for _ in 0..2 * fps {
+            if g.step() == State::Startled {
+                break;
+            }
+        }
+        assert_eq!(g.cat.state, State::Startled);
+        for _ in 0..3 {
+            assert_eq!(g.step(), State::Startled);
+        }
+        assert_smooth_dock_drop(&mut g, fps, next, label);
+    }
+}
+
+#[test]
+fn dock_loss_mid_land_restarts_fall_from_visible_position() {
+    let fps = 30;
+    let dock = Rect::new(80., 240., 400., 84.);
+    for (extra, next, label) in [
+        (2, None, "Land descent remove"),
+        (10, None, "Land recovery remove"),
+        (
+            2,
+            Some(Rect::new(80., 290., 400., 34.)),
+            "Land descent lower",
+        ),
+        (
+            10,
+            Some(Rect::new(80., 290., 400., 34.)),
+            "Land recovery lower",
+        ),
+    ] {
+        let mut g = dock_game(fps, dock, CatTiming::default());
+        g.snow.set_dock(Some(Rect::new(80., 250., 400., 74.)));
+        assert_eq!(g.step(), State::Land);
+        for _ in 0..extra {
+            assert_eq!(g.step(), State::Land);
+        }
+        assert_smooth_dock_drop(&mut g, fps, next, label);
+    }
+}
+
+#[test]
+fn dock_loss_mid_pounce_falls_smoothly() {
+    let fps = 30;
+    let dock = Rect::new(80., 240., 400., 84.);
+    for (next, label) in [
+        (None, "Pounce remove"),
+        (Some(Rect::new(80., 290., 400., 34.)), "Pounce lower"),
+    ] {
+        let mut g = dock_game(
+            fps,
+            dock,
+            CatTiming {
+                pounce_percent: 100,
+                ..CatTiming::default()
+            },
+        );
+        g.throw(66., 86., -150., -30.);
+        for _ in 0..2 * fps {
+            if g.step() == State::Pounce {
+                break;
+            }
+        }
+        assert_eq!(g.cat.state, State::Pounce);
+        for _ in 0..5 {
+            assert_eq!(g.step(), State::Pounce);
+        }
+        assert_smooth_dock_drop(&mut g, fps, next, label);
+    }
+}

@@ -736,11 +736,11 @@ impl Cat {
             events[n] = Event::SnowfallStopped;
             n += 1;
         }
-        if let Some(d) = d
-            && let Some(prev_y) = self.dock_y
-            && d.y > prev_y
-            && support_moved(true, d.y - prev_y)
-        {
+        let lowered = d.is_some_and(|d| {
+            self.dock_y
+                .is_some_and(|prev_y| d.y > prev_y && support_moved(true, d.y - prev_y))
+        });
+        if lowered {
             events[n] = Event::SupportLowered;
             n += 1;
         }
@@ -776,6 +776,19 @@ impl Cat {
         let target_y = d.filter(|_| frame.on_dock).map_or(floor, |d| d.y) as f32;
         let carried = matches!(frame.state, State::Carried | State::Dangle);
         if frame.state == State::Land {
+            let restarted = self.landing.is_some()
+                && (signals.iter().any(|e| matches!(e, Event::Dropped { .. }))
+                    || self.dock_y.is_some() && (!frame.on_dock || lowered));
+            if restarted {
+                if self
+                    .landing
+                    .is_some_and(|l| l.from_slot != prev_slot && l.progress < 1.)
+                {
+                    from[1] -= self.bed.cat_lift(&self.drawing.uniforms, snow);
+                    prev_slot = SLOTS as u32;
+                }
+                self.landing = None;
+            }
             let contact = clip.markers[0].0[frame.reduced as usize] as f32;
             let land = self.landing.get_or_insert(Landing {
                 from,

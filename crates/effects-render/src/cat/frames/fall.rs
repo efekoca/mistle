@@ -60,7 +60,8 @@ impl FrameSet {
             "sitTurn" | "sitTurnOut" | "front" => "reachPivot",
             "wash" | "scratch" | "preen" | "watch" => "reachLife",
             "loaf" | "curl" | "sleep" | "wake" => "reachRest",
-            "absorb" | "softLand" | "cushion" | "land" | "flinch" | "quietFlinch" => "reachBody",
+            "absorb" | "softLand" | "cushion" | "land" | "flinch" | "quietFlinch" | "spring"
+            | "miss" => "reachBody",
             _ => match state {
                 State::SitFront => "reachPivot",
                 State::Loaf | State::LieDown | State::Sleep | State::WakeUp => "reachRest",

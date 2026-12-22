@@ -407,9 +407,9 @@ impl CatSchedule {
         } else {
             let was_landing = self.state == Land
                 && !(self.catching_fall() && events.iter().any(|e| matches!(e, Event::PickedUp)));
-            self.environment(input, events);
-            self.direct(events, input.surface);
-            if !was_landing
+            let env_fell = self.environment(input, events);
+            let direct_fell = self.direct(events, input.surface);
+            if (!was_landing || env_fell || direct_fell)
                 && self.state == Land
                 && let Some(heights) = drop
             {
@@ -669,7 +669,7 @@ impl CatSchedule {
         debug_assert!(
             clip.from.contains(&self.state)
                 || state == Petted && GROUNDED.contains(&self.state)
-                || state == Land && self.state == Startled
+                || state == Land && matches!(self.state, Startled | Pounce)
                 || state == Carried && self.catching_fall(),
             "{:?} -> {state:?}",
             self.state
@@ -680,6 +680,18 @@ impl CatSchedule {
         }
         if matches!(self.state, Start | Walk | Stop) {
             self.move_by(self.walk_offset());
+        } else if self.state == Pounce && state == Land {
+            let cut = self.timing.clip(Pounce).markers.last().unwrap().0[0] as f64;
+            let progress = (self.clock.elapsed / cut).clamp(0., 1.);
+            let dx = self.facing.sign() * self.timing.branch_dx * self.jump_scale() * progress;
+            let [a, b] = self.span;
+            let margin = self.timing.edge_margin;
+            let target = if b - a >= 2. * margin {
+                (self.x + dx).clamp(a + margin, b - margin)
+            } else {
+                self.x
+            };
+            self.move_by(target - self.x);
         }
         if state == Turn {
             self.turn_from = self.state;
@@ -973,7 +985,23 @@ impl CatSchedule {
         self.clock.reset(self.timing.snow_clear);
     }
 
-    fn environment(&mut self, input: Input, events: &[Event]) {
+    pub(super) fn fall(&mut self) -> bool {
+        if matches!(self.state, Carried | Dangle) {
+            return false;
+        }
+        if self.state == Land {
+            self.marker = 0;
+            self.fall_ms = self.timing.clip(Land).markers[0].0[0];
+            self.clock.reset(self.land_duration());
+        } else {
+            self.enter(Land);
+        }
+        self.ball = None;
+        self.chase = None;
+        true
+    }
+
+    fn environment(&mut self, input: Input, events: &[Event]) -> bool {
         let working = input.working(&self.timing);
         if working && !self.working && input.idle.is_some_and(|sample| !sample.stale) {
             self.mood.movement(self.now);
@@ -995,18 +1023,15 @@ impl CatSchedule {
             .span(self.x + self.walk_offset(), self.timing.edge_margin);
         self.span = span;
         // A complete pickup and drop can change supports between two samples.
-        if self.dock
+        let fell = self.dock
             && !dock
-            && GROUNDED.contains(&self.state)
             && !events.iter().any(|e| matches!(e, Event::PickedUp))
-        {
-            self.enter(Land);
-            self.ball = None;
-        }
+            && self.fall();
         self.dock = dock;
         if self.plow || self.visiting || self.working && self.ball.is_some_and(|b| !b.user_thrown) {
             self.cancel_play();
         }
+        fell
     }
 
     fn retime(&mut self) {

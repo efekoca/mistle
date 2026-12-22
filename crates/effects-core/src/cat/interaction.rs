@@ -81,7 +81,7 @@ impl CatSchedule {
         self.state == Land && self.marker == 0 && self.fall_ms > 225
     }
 
-    pub(super) fn direct(&mut self, events: &[Event], surface: Surface) {
+    pub(super) fn direct(&mut self, events: &[Event], surface: Surface) -> bool {
         let mut pickup = false;
         let mut lowered = false;
         let mut pet = false;
@@ -143,10 +143,7 @@ impl CatSchedule {
         if let Some(x) = drop {
             self.drop_at(x, surface);
         }
-        if lowered && self.dock && GROUNDED.contains(&self.state) {
-            self.enter(Land);
-            self.ball = None;
-        }
+        let fell = lowered && self.dock && self.fall();
         if let Some((id, rear)) = hit.filter(|_| GROUNDED.contains(&self.state)) {
             self.impact = Some(id);
             self.enter(Startled);
@@ -170,6 +167,7 @@ impl CatSchedule {
         } else if let Some(b) = near {
             self.notice(b);
         }
+        fell
     }
 
     fn pet(&mut self) {
