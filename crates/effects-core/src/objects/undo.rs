@@ -117,6 +117,10 @@ impl Desks {
                     return Err("These snowballs no longer fit on this display.".into());
                 }
                 Vec::new()
+            } else if let Some((_, desk)) = self.desks.iter().find(|(k, _)| k == &key) {
+                // While another ball is still in flight, `to_save()` reflects `before_drag`,
+                // which still includes the shattered snowman.
+                desk.saved()
             } else {
                 objects.screens.get(&key).cloned().unwrap_or_default()
             };
@@ -178,6 +182,7 @@ impl Desks {
                     if let Some(id) = shatter_id {
                         desk.undone_shatters.push(id);
                     }
+                    desk.before_drag = None;
                 }
                 desk.last_dock = None;
                 desk.snowballs_edited = false;
@@ -522,5 +527,97 @@ mod tests {
             d.make_snowball(700.0, None, &[], true).unwrap();
         });
         assert!(desks.undo_counts().is_empty());
+    }
+
+    fn shatter_while_other_flies(desks: &mut Desks, flyer_x: f64) {
+        desks.desk("A", SIZE, |d| {
+            // Throw a loose ball upward so it stays airborne past the snowman's shatter.
+            let flyer = d.balls().find(|b| b.x == flyer_x).unwrap();
+            assert!(d.grab([flyer.x, flyer.y], 0.0));
+            d.drag([flyer.x, 120.0], 0.01);
+            d.drag([flyer.x, 60.0], 0.05);
+            d.release(0.05);
+
+            // Drop the snowman from shatter height while the loose ball is still in flight.
+            let base = d.balls().next().unwrap();
+            assert!(d.grab([base.x, base.y], 0.1));
+            d.drag([base.x, base.y - 240.0], 0.2);
+            d.release(0.6);
+
+            let mut shattered = false;
+            for _ in 0..120 {
+                d.step_on_desktop(1.0 / 60.0, None, &[]);
+                if !d.take_shatters().is_empty() {
+                    shattered = true;
+                    break;
+                }
+            }
+            assert!(shattered, "snowman must shatter");
+            assert!(d.has_flights(), "other ball must still be in flight");
+        });
+    }
+
+    #[test]
+    fn undoing_a_shatter_while_another_ball_is_flying_does_not_duplicate_the_snowman() {
+        let mut desks = desks();
+        shatter_while_other_flies(&mut desks, 500.0);
+        let mut saved_a = Vec::new();
+        let restored = desks
+            .undo_removal(&[("A".into(), SIZE)], |(_, objects)| {
+                saved_a = objects.screens["A"].clone();
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(restored.snowmen, 1);
+        assert_eq!(
+            saved_a.iter().filter(|s| s.radii.len() >= 2).count(),
+            1,
+            "snowman written twice: {saved_a:?}"
+        );
+        assert_eq!(
+            saved_a.iter().map(|s| s.radii.len()).sum::<usize>(),
+            5,
+            "{saved_a:?}"
+        );
+        let after_undo = desks.to_save().unwrap().1.screens["A"].clone();
+        assert_eq!(after_undo.iter().filter(|s| s.radii.len() >= 2).count(), 1);
+        assert_eq!(after_undo.iter().map(|s| s.radii.len()).sum::<usize>(), 5);
+    }
+
+    #[test]
+    fn undoing_a_shatter_while_another_ball_is_flying_still_fits_at_ball_cap() {
+        let mut full_screen = vec![Saved {
+            x: 80.0,
+            radii: vec![20.0, 14.0, 8.0],
+        }];
+        for k in 0..(BALLS - 3) {
+            full_screen.push(Saved {
+                x: 150.0 + k as f64 * 28.0,
+                radii: vec![8.0],
+            });
+        }
+        let mut full = Desks {
+            path: Some("objects.json".into()),
+            kept: Objects {
+                screens: BTreeMap::from([("A".into(), full_screen)]),
+                ..Objects::default()
+            },
+            ..Desks::default()
+        };
+        let last_x = 150.0 + (BALLS - 4) as f64 * 28.0;
+        shatter_while_other_flies(&mut full, last_x);
+        let mut saved_full = Vec::new();
+        let restored = full
+            .undo_removal(&[("A".into(), SIZE)], |(_, objects)| {
+                saved_full = objects.screens["A"].clone();
+                Ok(())
+            })
+            .expect("shattered snowman must still fit back into a full screen");
+        assert_eq!(restored.snowmen, 1);
+        assert_eq!(
+            saved_full.iter().map(|s| s.radii.len()).sum::<usize>(),
+            BALLS
+        );
+        assert_eq!(saved_full.iter().filter(|s| s.radii.len() >= 2).count(), 1);
     }
 }
