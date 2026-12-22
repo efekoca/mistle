@@ -34,17 +34,23 @@ fn main() {
         std::process::exit(2);
     }
     #[cfg(any(target_os = "macos", windows))]
-    match parse_measure_args(&args) {
-        Ok(Some(m)) => measure::spawn(m.warmup, m.measure, m.report),
-        Ok(None) => {}
+    let measure = match parse_measure_args(&args) {
+        Ok(m) => m,
         Err(err) => {
             eprintln!("{err}");
             std::process::exit(2);
         }
-    }
+    };
     let path = (!measuring).then(platform::settings_path);
     let mut settings = initial_settings(path.as_deref(), cfg!(windows));
-    overrides(&args, &mut settings);
+    if let Err(err) = overrides(&args, &mut settings) {
+        eprintln!("{err}");
+        std::process::exit(2);
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(m) = measure {
+        measure::spawn(m.warmup, m.measure, m.report);
+    }
     platform::run(platform::Options { settings, path });
 }
 
@@ -103,11 +109,15 @@ fn parse_measure_args(args: &[String]) -> Result<Option<MeasureArgs>, String> {
     }))
 }
 
-fn overrides(args: &[String], settings: &mut effects_core::Settings) {
-    apply_overrides(args, settings, !cfg!(windows));
+fn overrides(args: &[String], settings: &mut effects_core::Settings) -> Result<(), String> {
+    apply_overrides(args, settings, !cfg!(windows))
 }
 
-fn apply_overrides(args: &[String], settings: &mut effects_core::Settings, support_cat: bool) {
+fn apply_overrides(
+    args: &[String],
+    settings: &mut effects_core::Settings,
+    support_cat: bool,
+) -> Result<(), String> {
     let value = |flag: &str| {
         args.iter()
             .position(|a| a == flag)
@@ -117,7 +127,9 @@ fn apply_overrides(args: &[String], settings: &mut effects_core::Settings, suppo
         if support_cat {
             let coat = value("--cat")
                 .and_then(|s| effects_core::CatCoat::try_from(s.clone()).ok())
-                .expect("--cat <ginger|grey|black|white>");
+                .ok_or_else(|| {
+                    "Invalid --cat value. Usage: --cat <ginger|grey|black|white>".to_owned()
+                })?;
             settings.cat_enabled = Some(true);
             settings.cat_coat = Some(coat);
         } else {
@@ -144,6 +156,7 @@ fn apply_overrides(args: &[String], settings: &mut effects_core::Settings, suppo
             _ => {}
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -157,14 +170,16 @@ mod tests {
             &["--measure".into(), "0".into(), "1".into()],
             &mut settings,
             true,
-        );
+        )
+        .unwrap();
         assert!(!settings.cat_enabled());
         for name in ["ginger", "grey", "black", "white"] {
             apply_overrides(
                 &["--measure", "0", "1", "--cat", name].map(String::from),
                 &mut settings,
                 true,
-            );
+            )
+            .unwrap();
             assert!(settings.cat_enabled());
             assert_eq!(
                 settings.cat_coat(),
@@ -194,7 +209,8 @@ mod tests {
             .map(String::from),
             &mut settings,
             false,
-        );
+        )
+        .unwrap();
         assert!(!settings.cat_enabled());
         assert_eq!(settings.cat_coat, None);
         assert_eq!(settings.density(), 3);
@@ -208,15 +224,32 @@ mod tests {
             &["--measure", "0", "1", "--cat"].map(String::from),
             &mut bare,
             false,
-        );
+        )
+        .unwrap();
         assert!(!bare.cat_enabled());
+    }
+
+    #[test]
+    fn invalid_or_missing_cat_value_returns_an_error_instead_of_panicking() {
+        for args in [
+            &["--measure", "0", "1", "--cat", "calico"][..],
+            &["--measure", "0", "1", "--cat"],
+            &["--measure", "0", "1", "--cat", "--fps", "30"],
+        ] {
+            let mut settings = effects_core::Settings::default();
+            let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+            let err = apply_overrides(&owned, &mut settings, true).unwrap_err();
+            assert!(!err.contains('\n'), "{err:?}");
+            assert!(err.contains("--cat"), "{err:?}");
+            assert!(!settings.cat_enabled());
+        }
     }
 
     #[test]
     fn only_supported_frame_rates_override_the_saved_choice() {
         let mut settings = effects_core::Settings::default();
         for fps in effects_core::FRAME_RATES {
-            overrides(&["--fps".into(), fps.to_string()], &mut settings);
+            overrides(&["--fps".into(), fps.to_string()], &mut settings).unwrap();
             assert_eq!(settings.fps(), fps);
         }
         settings.set_fps(20);
@@ -225,7 +258,7 @@ mod tests {
             vec!["--fps".into()],
             vec!["--fps".into(), "45".into()],
         ] {
-            overrides(&args, &mut settings);
+            overrides(&args, &mut settings).unwrap();
             assert_eq!(settings.fps(), 20);
         }
     }
@@ -310,21 +343,23 @@ mod tests {
 
         // CLI flags override in order (`--dock-support` / `--no-dock-support`).
         let mut settings = initial_settings(None, true);
-        apply_overrides(&["--no-dock-support".into()], &mut settings, false);
+        apply_overrides(&["--no-dock-support".into()], &mut settings, false).unwrap();
         assert!(!settings.dock_support);
-        apply_overrides(&["--dock-support".into()], &mut settings, false);
+        apply_overrides(&["--dock-support".into()], &mut settings, false).unwrap();
         assert!(settings.dock_support);
         apply_overrides(
             &["--dock-support".into(), "--no-dock-support".into()],
             &mut settings,
             false,
-        );
+        )
+        .unwrap();
         assert!(!settings.dock_support);
         apply_overrides(
             &["--no-dock-support".into(), "--dock-support".into()],
             &mut settings,
             false,
-        );
+        )
+        .unwrap();
         assert!(settings.dock_support);
 
         std::fs::remove_dir_all(&dir).unwrap();

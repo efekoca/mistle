@@ -2,6 +2,14 @@
 
 pub mod report;
 
+#[cfg(any(target_os = "macos", windows, test))]
+fn write_report(path: Option<&str>, text: &str) -> Result<(), String> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    std::fs::write(path, text).map_err(|err| format!("write report {path}: {err}"))
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::process::Command;
@@ -61,8 +69,9 @@ mod mac {
             text.push_str(&surface_check());
             text.push_str(&pauses());
             print!("{text}");
-            if let Some(path) = report_path {
-                std::fs::write(path, text).expect("write report");
+            if let Err(err) = super::write_report(report_path.as_deref(), &text) {
+                eprintln!("{err}");
+                std::process::exit(1);
             }
             std::process::exit(0);
         });
@@ -322,10 +331,8 @@ mod win {
             text.push_str(&surface_check());
             text.push_str(&pauses());
             print!("{text}");
-            if let Some(path) = report_path
-                && let Err(err) = std::fs::write(&path, &text)
-            {
-                eprintln!("write report {path}: {err}");
+            if let Err(err) = super::write_report(report_path.as_deref(), &text) {
+                eprintln!("{err}");
                 std::process::exit(1);
             }
             std::process::exit(0);
@@ -358,3 +365,29 @@ mod win {
 pub use mac::spawn;
 #[cfg(windows)]
 pub use win::spawn;
+
+#[cfg(test)]
+mod tests {
+    use super::write_report;
+
+    #[test]
+    fn write_report_returns_a_single_line_error_for_an_unwritable_path() {
+        assert_eq!(write_report(None, "report"), Ok(()));
+
+        let dir = std::env::temp_dir().join(format!("mistle-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let ok_path = dir.join("ok.txt");
+        assert_eq!(write_report(ok_path.to_str(), "hello\n"), Ok(()));
+        assert_eq!(std::fs::read_to_string(&ok_path).unwrap(), "hello\n");
+
+        for bad in [dir.join("missing/report.txt"), dir.clone()] {
+            let err = write_report(bad.to_str(), "hello\n").unwrap_err();
+            assert!(!err.contains('\n'), "{err:?}");
+            assert!(err.starts_with("write report "), "{err:?}");
+        }
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
