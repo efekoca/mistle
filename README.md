@@ -25,6 +25,8 @@ Clicks go straight through the snow to the app underneath. Mistle stops drawing 
 
 Mistle needs macOS 14 or later and runs on Apple silicon and Intel. Download the disk image from [Releases](https://github.com/efekoca/mistle/releases), open it and drag Mistle to Applications. When there's a new version, Mistle tells you and installs it once you say yes.
 
+If you ever want to remove it, open the General tab in Settings and choose Prepare to Remove Mistle first. That puts your own wallpaper back before you delete the app.
+
 The Windows version lives in this repository as well. It works, but it isn't ready to download yet.
 
 ## How it's built

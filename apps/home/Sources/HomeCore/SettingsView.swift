@@ -426,7 +426,7 @@ struct UpdatesSection: View {
     var body: some View {
         Card(spacing: 8) {
             Heading("Updates")
-            Toggle("Check for updates automatically", isOn: Binding(
+            Toggle("Check for Updates Automatically", isOn: Binding(
                 get: { updates.automatic }, set: { send(.setAutomaticChecks($0)) }))
             if let version = updates.availableVersion {
                 Text("Mistle \(version) is available.").fontWeight(.medium)
