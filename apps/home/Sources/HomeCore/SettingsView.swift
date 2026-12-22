@@ -113,7 +113,10 @@ public struct SettingsView: View {
             } else if agent.connectionState == .connecting {
                 Connecting()
             } else {
-                NotRunning(retry: agent.canRetry ? { agent.retry() } : nil)
+                NotRunning(
+                    start: { agent.start() },
+                    retry: agent.canRetry ? { agent.retry() } : nil
+                )
             }
         }
         .environment(agent)
@@ -549,6 +552,7 @@ struct VersionMismatch: View {
 }
 
 struct NotRunning: View {
+    var start: (() -> Void)? = nil
     var retry: (() -> Void)? = nil
 
     var body: some View {
@@ -565,8 +569,12 @@ struct NotRunning: View {
         } actions: {
             if Agent.canLaunch {
                 Button("Start Mistle") {
-                    Agent.launch()
-                    retry?()
+                    if let start {
+                        start()
+                    } else {
+                        Agent.launch()
+                        retry?()
+                    }
                 }
                 .buttonStyle(HomeButton(primary: true))
             }

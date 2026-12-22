@@ -33,6 +33,8 @@ public final class Agent {
     @ObservationIgnored private var connection: NWConnection?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var buffer = Data()
+    @ObservationIgnored private var connectingUntil: ContinuousClock.Instant?
+    @ObservationIgnored private var connectingInterval: Duration = .milliseconds(150)
     private static let maxLine = 64 * 1024
 
     /// The socket beside the agent's settings file.
@@ -74,16 +76,32 @@ public final class Agent {
         connection.start(queue: .main)
     }
 
-    /// Retries right away and shows the connecting state until the attempt resolves.
-    public func retry() {
+    /// Retries right away and shows the connecting state until the attempt resolves, or until
+    /// `timeout` elapses while waiting for the agent to finish starting.
+    public func retry(
+        for timeout: Duration = .zero,
+        retryInterval: Duration = .milliseconds(150)
+    ) {
         guard !path.isEmpty else { return }
         reconnectTask?.cancel()
         reconnectTask = nil
         connection?.cancel()
         connection = nil
         buffer.removeAll()
+        connectingUntil = timeout > .zero ? ContinuousClock.now.advanced(by: timeout) : nil
+        connectingInterval = retryInterval
         connectionState = .connecting
         connect()
+    }
+
+    /// Starts the agent and keeps showing the connecting state while it binds its socket.
+    public func start(
+        timeout: Duration = .seconds(4),
+        retryInterval: Duration = .milliseconds(150),
+        launch: @MainActor () -> Void = Agent.launch
+    ) {
+        launch()
+        retry(for: timeout, retryInterval: retryInterval)
     }
 
     public func send(_ command: Command) {
@@ -124,6 +142,7 @@ public final class Agent {
             do {
                 switch try Wire.decoder().decode(Message.self, from: line) {
                 case .state(let state):
+                    connectingUntil = nil
                     incompatibleVersion = nil
                     self.state = state
                     connectionState = .connected
@@ -135,7 +154,10 @@ public final class Agent {
                 }
             } catch let mismatch as IncompatibleVersion {
                 // A peer cannot change versions mid-connection.
-                if state == nil { incompatibleVersion = mismatch.version }
+                if state == nil {
+                    connectingUntil = nil
+                    incompatibleVersion = mismatch.version
+                }
             } catch {
                 continue
             }
@@ -143,7 +165,7 @@ public final class Agent {
         return buffer.count < Self.maxLine
     }
 
-    /// Forgets the agent, and looks for it again in a second.
+    /// Forgets the agent, and looks for it again in a second (or sooner while starting it).
     private func drop() {
         removal?.fail("Lost contact with Mistle. Retry after it reconnects.")
         connection?.cancel()
@@ -152,10 +174,19 @@ public final class Agent {
         state = nil
         incompatibleVersion = nil
         commandError = nil
-        connectionState = .unreachable
+        let remaining = connectingUntil.map { ContinuousClock.now.duration(to: $0) }
+        let delay: Duration
+        if let remaining, remaining > .zero {
+            connectionState = .connecting
+            delay = min(connectingInterval, remaining)
+        } else {
+            connectingUntil = nil
+            connectionState = .unreachable
+            delay = .seconds(1)
+        }
         reconnectTask?.cancel()
         reconnectTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.connect()
         }

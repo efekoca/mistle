@@ -9,8 +9,8 @@ final class FakeAgent: @unchecked Sendable {
     private let listener: Int32
     private var client: Int32 = -1
 
-    init() throws {
-        path = NSTemporaryDirectory() + "dw-home-\(getpid()).sock"
+    init(path: String = NSTemporaryDirectory() + "dw-home-\(getpid()).sock") throws {
+        self.path = path
         unlink(path)
         listener = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
@@ -289,5 +289,58 @@ final class AgentTests: XCTestCase {
         await until { agent.connectionState == .connected }
         XCTAssertEqual(agent.connectionState, .connected)
         fake.leave()
+    }
+
+    func testStartStaysConnectingUntilTheAgentAppearsThenFallsBackAfterTimeout() async throws {
+        let example = try XCTUnwrap(ProtocolTests.examples.first { $0.contains(Data(#""state""#.utf8)) })
+        let state = String(decoding: example, as: UTF8.self)
+
+        // When no agent comes up, stay in .connecting through the startup window, then fall back.
+        let neverPath = NSTemporaryDirectory() + "dw-never-\(UUID().uuidString).sock"
+        let never = Agent(path: neverPath)
+        never.connect()
+        await until { never.connectionState == .unreachable }
+
+        var launched = 0
+        never.start(timeout: .milliseconds(250), retryInterval: .milliseconds(40)) {
+            launched += 1
+        }
+        XCTAssertEqual(launched, 1)
+        XCTAssertEqual(never.connectionState, .connecting)
+        for _ in 0..<8 {
+            try await Task.sleep(for: .milliseconds(15))
+            XCTAssertEqual(never.connectionState, .connecting,
+                           "Start must not flash back to unreachable while the agent is still launching")
+        }
+        await until { never.connectionState == .unreachable }
+        XCTAssertEqual(never.connectionState, .unreachable)
+
+        // When the agent binds its socket mid-window, connect quickly without flipping to .unreachable,
+        // and clear the startup grace window once connected.
+        let delayedPath = NSTemporaryDirectory() + "dw-delayed-\(UUID().uuidString).sock"
+        let delayed = Agent(path: delayedPath)
+        delayed.connect()
+        await until { delayed.connectionState == .unreachable }
+
+        delayed.start(timeout: .seconds(4), retryInterval: .milliseconds(40)) {
+            launched += 1
+        }
+        XCTAssertEqual(launched, 2)
+        for _ in 0..<8 {
+            try await Task.sleep(for: .milliseconds(15))
+            XCTAssertEqual(delayed.connectionState, .connecting)
+        }
+        let fake = try FakeAgent(path: delayedPath)
+        await Task.detached { fake.accept() }.value
+        fake.say(state)
+        await until { delayed.connectionState == .connected }
+        XCTAssertEqual(delayed.connectionState, .connected)
+
+        // A disconnect after connecting must go straight to .unreachable, not wait out the 4 s window.
+        let beforeDisconnect = ContinuousClock.now
+        fake.leave()
+        await until { delayed.connectionState == .unreachable }
+        XCTAssertEqual(delayed.connectionState, .unreachable)
+        XCTAssertLessThan(beforeDisconnect.duration(to: ContinuousClock.now), .seconds(1))
     }
 }
