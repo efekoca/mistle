@@ -528,7 +528,7 @@ final class SettingsTabsTests: XCTestCase {
     }
 
     func testPrivacySectionCoversRequiredDisclosures() {
-        let text = PrivacySection(cat: "Pati").items.map { "\($0.title): \($0.detail)" }.joined(separator: "\n").lowercased()
+        let text = PrivacySection(cat: "Pati", hasUpdates: true).items.map { "\($0.title): \($0.detail)" }.joined(separator: "\n").lowercased()
         for phrase in ["positions", "owner process", "titles", "pointer", "left mouse button", "frontmost", "power", "thermal", "local time", "idle time"] {
             XCTAssertTrue(text.contains(phrase), "Missing privacy disclosure for '\(phrase)'")
         }

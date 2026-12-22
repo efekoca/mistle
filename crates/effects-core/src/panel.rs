@@ -102,6 +102,7 @@ pub enum Action {
     Settings,
     Quit,
     UndoRemove,
+    InstallUpdate,
 }
 
 impl Action {
@@ -135,6 +136,7 @@ impl Action {
             }
             Self::Make => Command::MakeSnowball { screen: None },
             Self::Plow => Command::RunSnowplow,
+            Self::InstallUpdate => Command::CheckForUpdates,
             Self::UndoRemove => Command::UndoRemoveSnowballs,
             Self::Invite => Command::InviteHesper,
             Self::EndVisit => Command::EndHesperVisit,
@@ -216,6 +218,7 @@ pub struct Panel {
     pub settings: Button,
     pub quit: Button,
     pub undo_remove: Option<Button>,
+    pub update: Option<Button>,
 }
 
 pub const BREAK_TITLE: &str = "Take a Break";
@@ -233,6 +236,11 @@ pub struct Context {
 }
 
 impl Panel {
+    pub fn with_update(mut self, available: bool) -> Self {
+        self.update = available.then_some(Button::new(Action::InstallUpdate, "Install Update…"));
+        self
+    }
+
     pub fn new(
         settings: &Settings,
         context: Context,
@@ -298,6 +306,7 @@ impl Panel {
             ],
             settings: Button::new(Settings, "Settings…").enabled_if(context.has_home),
             quit: Button::new(Quit, "Quit"),
+            update: None,
             undo_remove: context
                 .can_undo_remove
                 .then_some(Button::new(UndoRemove, "Undo Remove Snowballs")),

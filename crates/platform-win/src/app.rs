@@ -1225,6 +1225,8 @@ fn command_persists(command: &Command) -> bool {
         Command::Preview { .. }
             | Command::EndPreview
             | Command::PreviewRecipe { .. }
+            | Command::CheckForUpdates
+            | Command::SetAutomaticChecks { .. }
             | Command::SetLaunchAtLogin { .. }
             | Command::ResetTreePositions
             | Command::Refresh
@@ -1744,6 +1746,7 @@ impl StateInputs<'_> {
                 Vec::new()
             }),
             launch_at_login: self.login.launch_at_login,
+            updates: None,
             launch_at_login_available: self.login.launch_at_login_available,
             launch_at_login_requires_approval: self.login.launch_at_login_requires_approval,
             power_saving: self.power_saving,

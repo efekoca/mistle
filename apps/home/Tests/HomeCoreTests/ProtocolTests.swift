@@ -37,7 +37,15 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 49, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 51, "one or more examples of each kind")
+    }
+
+    func testUpdatesAreOptionalInV3() throws {
+        let state = try Wire.decoder().decode(AgentState.self, from: stateExample())
+        XCTAssertEqual(state.updates, Updates(automatic: true, canCheck: true,
+                                              lastCheckMs: 1_797_345_000_000, availableVersion: "1.2.0"))
+        let old = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
+        XCTAssertNil(try Wire.decoder().decode(AgentState.self, from: old).updates)
     }
 
     func testMaintenanceCommandsAndRestoreRecords() throws {

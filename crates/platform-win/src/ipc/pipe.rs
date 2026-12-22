@@ -689,6 +689,7 @@ mod tests {
                 wallpaper_motion_level: None,
                 wallpaper_motion_details: None,
                 wallpaper_motion_scenes: Some(vec!["aurora-fjord".into()]),
+                updates: None,
                 launch_at_login: false,
                 launch_at_login_available: false,
                 launch_at_login_requires_approval: None,

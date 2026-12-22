@@ -182,6 +182,8 @@ public enum Command: Codable, Equatable, Sendable {
     case setWallpaperMotionLevel(MotionLevel)
     case setWallpaperMotionDetails(Bool)
     case setWallpaperScene(String)
+    case checkForUpdates
+    case setAutomaticChecks(Bool)
     case setLaunchAtLogin(Bool)
     /// Shows presets on screen without saving them, until `endPreview` or Home leaves.
     case preview(density: String?, wind: String?)
@@ -247,6 +249,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_wallpaper_motion_details":
             self = .setWallpaperMotionDetails(try c.decode(Bool.self, forKey: .on))
         case "set_wallpaper_scene": self = .setWallpaperScene(try c.decode(String.self, forKey: .scene))
+        case "check_for_updates": self = .checkForUpdates
+        case "set_automatic_checks": self = .setAutomaticChecks(try c.decode(Bool.self, forKey: .on))
         case "set_launch_at_login": self = .setLaunchAtLogin(try c.decode(Bool.self, forKey: .on))
         case "preview":
             self = .preview(
@@ -373,6 +377,11 @@ public enum Command: Codable, Equatable, Sendable {
         case .setWallpaperScene(let scene):
             try c.encode("set_wallpaper_scene", forKey: .type)
             try c.encode(scene, forKey: .scene)
+        case .checkForUpdates:
+            try c.encode("check_for_updates", forKey: .type)
+        case .setAutomaticChecks(let on):
+            try c.encode("set_automatic_checks", forKey: .type)
+            try c.encode(on, forKey: .on)
         case .setLaunchAtLogin(let on):
             try c.encode("set_launch_at_login", forKey: .type)
             try c.encode(on, forKey: .on)
@@ -464,6 +473,7 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var wallpaperMotionLevel: MotionLevel?
     /// Missing when the agent does not support extra details.
     public var wallpaperMotionDetails: Bool?
+    public var updates: Updates?
     public var launchAtLogin: Bool
     public var launchAtLoginAvailable: Bool
     public var launchAtLoginRequiresApproval: Bool?
@@ -515,6 +525,13 @@ public struct AgentState: Codable, Equatable, Sendable {
         self.launchAtLoginAvailable = launchAtLoginAvailable
         self.powerSaving = powerSaving
     }
+}
+
+public struct Updates: Codable, Equatable, Sendable {
+    public var automatic: Bool
+    public var canCheck: Bool
+    public var lastCheckMs: Int64?
+    public var availableVersion: String?
 }
 
 public enum DockSupport: String, Codable, Sendable {

@@ -338,7 +338,7 @@ fn draw_control(control: Control, p: &Palette, art: &Art, divider: bool) {
             art::draw(image, center.x - 36., y + 6., None, muted);
             Text::new(button.label, 12., 0.23, ink).centered(center.x, y + 64.);
         }
-        UndoRemove => Text::new(button.label, 12., 0.23, ink).at(x + 26., center.y),
+        UndoRemove | InstallUpdate => Text::new(button.label, 12., 0.23, ink).at(x + 26., center.y),
         Settings | Quit => {
             let (icon, key) = if button.action == Settings {
                 (&art.settings, "⌘,")

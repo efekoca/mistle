@@ -305,6 +305,8 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             .ok_or("Mistle isn't running.")?
     };
     match command {
+        Command::CheckForUpdates => return crate::updates::check(),
+        Command::SetAutomaticChecks { on } => return crate::updates::set_automatic(on),
         Command::SetCatEnabled { enabled } if enabled == cat_settings().0 => return Ok(()),
         Command::SetCatCoat { coat } if coat == cat_settings().1 => return Ok(()),
         Command::MakeSnowball { screen } => {
@@ -999,6 +1001,7 @@ fn state(c: &mut Control) -> State {
                 .cloned()
                 .collect(),
         ),
+        updates: crate::updates::state(),
         launch_at_login: login.as_ref().is_some_and(|item| item.enabled),
         launch_at_login_available: login.is_some(),
         launch_at_login_requires_approval: login.map(|item| item.requires_approval),
@@ -1085,6 +1088,15 @@ fn home() -> Option<Retained<NSURL>> {
     std::path::Path::new(&path)
         .exists()
         .then(|| NSURL::fileURLWithPath(&NSString::from_str(&path)))
+}
+
+pub(crate) fn close_home() {
+    let Some(url) = home() else { return };
+    for app in NSWorkspace::sharedWorkspace().runningApplications() {
+        if app.bundleURL().as_deref() == Some(&url) {
+            app.terminate();
+        }
+    }
 }
 
 pub(crate) fn has_home() -> bool {

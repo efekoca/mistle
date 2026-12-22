@@ -65,7 +65,7 @@ impl Layout {
         let head = rect(12., 12., 332., height);
         let intro = rect(12., 12., 332., height + if resting { 0. } else { 80. });
         let base = intro.origin.y + intro.size.height;
-        let extra = if model.undo_remove.is_some() { 32. } else { 0. };
+        let extra = 32. * (model.undo_remove.iter().count() + model.update.iter().count()) as f64;
         let bounds = rect(0., 0., WIDTH, base + 544. + extra);
         let gauges = [40., 132.].map(|offset| rect(12., base + offset, 332., 52.));
         let toggles = rect(12., base + 196., 332., 88.);
@@ -144,6 +144,7 @@ impl Layout {
         for (i, button) in model
             .undo_remove
             .into_iter()
+            .chain(model.update)
             .chain([model.settings, model.quit])
             .enumerate()
         {

@@ -100,6 +100,9 @@ final class PictureTests: XCTestCase {
             state.flakeSize = .small
             state.dockSupport = dark ? .estimated : .off
             state.keepWindowsClean = true
+            state.updates = Updates(automatic: !dark, canCheck: true,
+                                    lastCheckMs: dark ? nil : 1_797_345_000_000,
+                                    availableVersion: dark ? nil : "1.2.0")
             state.launchAtLogin = !dark
             state.launchAtLoginRequiresApproval = dark
             state.wallpaperRestoreKeys = []

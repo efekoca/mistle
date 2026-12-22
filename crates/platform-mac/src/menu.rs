@@ -126,6 +126,7 @@ fn model(screen: Option<&str>) -> Panel {
         let end = UNIX_EPOCH + Duration::from_millis(ms);
         render::local_minutes(end).floor() as u64
     })
+    .with_update(crate::updates::available())
 }
 
 pub(crate) fn refresh_panel() {

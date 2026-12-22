@@ -150,6 +150,9 @@ struct SettingsTabs: View {
             wallpaper(state, send)
         case .general:
             GeneralSection(state: state, send: send)
+            if let updates = state.updates {
+                UpdatesSection(updates: updates, send: send)
+            }
             CrashReportRow(reportMs: state.crashReportMs, send: send)
             HStack(spacing: 8) {
                 EolinMark(size: 60)
@@ -160,7 +163,7 @@ struct SettingsTabs: View {
             }
             .padding(8).padding(.trailing, 8)
             .headerWash().clipShape(.rect(cornerRadius: 12)).raisedCard()
-            PrivacySection(cat: state.catName ?? "the cat")
+            PrivacySection(cat: state.catName ?? "the cat", hasUpdates: state.updates != nil)
             AboutSection(version: version)
             MaintenanceSection(state: state, send: send)
         }

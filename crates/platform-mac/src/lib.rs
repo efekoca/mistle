@@ -20,6 +20,7 @@ mod snow;
 pub mod stats;
 #[cfg(test)]
 mod still;
+mod updates;
 mod wallpaper;
 mod windows;
 
@@ -222,6 +223,9 @@ pub fn run(options: Options) {
             &flush,
         )
     };
+    if options.path.is_some() {
+        updates::start(mtm);
+    }
     app.run();
     control::finish_reports();
 }

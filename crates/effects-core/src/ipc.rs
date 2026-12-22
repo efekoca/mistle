@@ -140,6 +140,10 @@ pub enum Command {
     SetWallpaperScene {
         scene: String,
     },
+    CheckForUpdates,
+    SetAutomaticChecks {
+        on: bool,
+    },
     SetLaunchAtLogin {
         on: bool,
     },
@@ -165,6 +169,16 @@ pub enum Command {
     },
     ResetEffects,
     Quit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Updates {
+    pub automatic: bool,
+    pub can_check: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_check_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available_version: Option<String>,
 }
 
 /// The agent to Home.
@@ -266,6 +280,8 @@ pub struct State {
     /// Absent on older agents which animate only Aurora Fjord. An empty list disables all scenes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wallpaper_motion_scenes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<Updates>,
     pub launch_at_login: bool,
     pub launch_at_login_available: bool,
     /// Present when the agent supports refreshing login status on demand.
@@ -501,8 +517,11 @@ impl Settings {
                 self.wallpaper_motion_level = Some(*level)
             }
             Command::SetWallpaperScene { scene } => self.wallpaper_scene = Some(scene.clone()),
-            // The OS owns the login item.
-            Command::SetLaunchAtLogin { .. } | Command::Refresh => {}
+            // Platform services persist these preferences.
+            Command::SetLaunchAtLogin { .. }
+            | Command::CheckForUpdates
+            | Command::SetAutomaticChecks { .. }
+            | Command::Refresh => {}
             Command::SetScreen { key, on } => {
                 self.screens_off.retain(|k| k != key);
                 if !on {
@@ -600,6 +619,8 @@ mod tests {
             "set_wallpaper_motion",
             "set_wallpaper_motion_level",
             "set_wallpaper_motion_details",
+            "check_for_updates",
+            "set_automatic_checks",
             "set_launch_at_login",
             "preview",
             "end_preview",

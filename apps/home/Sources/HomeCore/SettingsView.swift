@@ -416,8 +416,36 @@ struct GeneralSection: View {
     }
 }
 
+struct UpdatesSection: View {
+    let updates: Updates
+    let send: (Command) -> Void
+
+    var body: some View {
+        Card(spacing: 8) {
+            Heading("Updates")
+            Toggle("Check for updates automatically", isOn: Binding(
+                get: { updates.automatic }, set: { send(.setAutomaticChecks($0)) }))
+            if let version = updates.availableVersion {
+                Text("Mistle \(version) is available.").fontWeight(.medium)
+            }
+            HStack {
+                if let ms = updates.lastCheckMs {
+                    let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+                    Note("Last checked \(date.formatted(date: .abbreviated, time: .shortened))")
+                } else {
+                    Note("No checks yet.")
+                }
+                Spacer()
+                Button("Check Now") { send(.checkForUpdates) }
+                    .disabled(!updates.canCheck)
+            }
+        }
+    }
+}
+
 struct PrivacySection: View {
     let cat: String
+    let hasUpdates: Bool
     var items: [(icon: String, title: String, detail: String)] { [
         ("layout", "Window layout", "Positions, sizes, and owner process names—never window titles or contents."),
         ("pointer", "Pointer position", "Used to brush snow piles and grab desktop objects."),
@@ -449,7 +477,10 @@ struct PrivacySection: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No screen recording and no keyboard monitoring.")
                         .homeFont(11, .semibold).frame(minHeight: 16)
-                    Note("Optional Dock Support uses Accessibility only if you turn it on. Network access will be used only for updates and licensing (not active yet).")
+                    Note("Optional Dock Support uses Accessibility only if you turn it on.")
+                    if hasUpdates {
+                        Note("Mistle checks for updates once a day. You can turn this off in Updates. No personal data is sent.")
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

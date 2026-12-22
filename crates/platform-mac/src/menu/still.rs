@@ -303,7 +303,14 @@ fn accessibility(mtm: MainThreadMarker) {
         checked: false,
         availability: effects_core::panel::Availability::Enabled,
     });
-    assert!(view.update(undo));
+    assert!(view.update(undo.with_update(true)));
+    let install = view
+        .subviews()
+        .iter()
+        .find(|c| c.accessibilityLabel().as_deref() == Some(ns_string!("Install Update…")))
+        .unwrap();
+    assert!(install.accessibilityPerformPress());
+    assert_eq!(CHOSEN.take(), Some(Action::InstallUpdate));
     let button = view
         .subviews()
         .iter()
@@ -311,7 +318,7 @@ fn accessibility(mtm: MainThreadMarker) {
         .unwrap();
     assert!(button.accessibilityPerformPress());
     assert_eq!(CHOSEN.take(), Some(Action::UndoRemove));
-    view.focus(Action::Settings);
+    view.focus(Action::InstallUpdate);
     view.navigate(Move::Tab(true));
     view.activate(None);
     assert_eq!(CHOSEN.take(), Some(Action::UndoRemove));
