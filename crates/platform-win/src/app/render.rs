@@ -386,13 +386,18 @@ impl RenderThread {
         self.device_lost.load(Acquire)
     }
 
+    /// Asks the thread to end without waiting for it.
+    pub fn stop(&self) {
+        set_paint_handler(None);
+        self.wake.stopping.store(true, Release);
+        self.wake.signal();
+    }
+
     pub fn shutdown(&mut self) -> bool {
         let Some(handle) = self.thread.take() else {
             return true;
         };
-        set_paint_handler(None);
-        self.wake.stopping.store(true, Release);
-        self.wake.signal();
+        self.stop();
         let start = Instant::now();
         let thread = HANDLE(handle.as_raw_handle());
         if !wait_for_exit(

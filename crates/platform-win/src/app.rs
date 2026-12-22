@@ -1123,7 +1123,8 @@ fn advance_wallpaper_with<B: wallpaper::Backend>(
 /// Why the Windows agent is shutting down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExitKind {
-    /// Explicit quit (tray Quit, IPC `Command::Quit`, `WM_CLOSE`): restore the user's wallpaper.
+    /// Only Mistle closes (tray Quit, IPC `Command::Quit`, `WM_CLOSE`, an uninstall or update):
+    /// restore the user's wallpaper.
     UserQuit,
     /// Windows logoff, shutdown, or reboot (`WM_ENDSESSION`): leave Mistle's wallpaper active so
     /// the next boot does not flash the previous wallpaper, and avoid blocking logoff on COM.
@@ -1131,6 +1132,16 @@ enum ExitKind {
 }
 
 impl ExitKind {
+    /// Reads `WM_ENDSESSION`'s `lParam`, which Windows also sends to close one app for its installer.
+    const fn from_end_session(lparam: isize) -> Self {
+        const CLOSE_APP: u32 = 0x1;
+        const LOGOFF: u32 = 0x8000_0000;
+        match lparam as u32 & (CLOSE_APP | LOGOFF) {
+            CLOSE_APP => Self::UserQuit,
+            _ => Self::SessionEnding,
+        }
+    }
+
     const fn restores_wallpaper(self) -> bool {
         matches!(self, Self::UserQuit)
     }
@@ -6102,6 +6113,20 @@ mod tests {
             || posts += 1,
         ));
         assert_eq!(posts, 3);
+    }
+
+    #[test]
+    fn an_installer_closing_mistle_is_a_quit_and_a_logoff_is_not() {
+        for (lparam, exit) in [
+            (0x1, ExitKind::UserQuit),
+            (0x4000_0001, ExitKind::UserQuit),
+            (0, ExitKind::SessionEnding),
+            (0x4000_0000, ExitKind::SessionEnding),
+            (0x8000_0000_u32 as i32 as isize, ExitKind::SessionEnding),
+            (0x8000_0001_u32 as i32 as isize, ExitKind::SessionEnding),
+        ] {
+            assert_eq!(ExitKind::from_end_session(lparam), exit, "{lparam:#x}");
+        }
     }
 
     #[test]

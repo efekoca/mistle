@@ -1073,6 +1073,28 @@ impl App {
         self.hesper_poll_active = false;
         self.silence_gates();
         drop(self.hit.take());
+        self.render.stop();
+        // The wallpaper comes before the slower waits: an uninstall ends the process within about
+        // 0.3 s and deletes the settings that name the user's own picture.
+        if let Some(ambient) = self.ambient.take() {
+            ambient.shutdown();
+        }
+        // Release `IDesktopWallpaper` before `_com` drops, even when nothing is restored.
+        if let Some(mut manager) = self.wallpaper.take() {
+            let targets = MonitorTarget::from_resolved(&self.resolved_monitors);
+            if let Err(err) = self.store.run_wallpaper(|settings, persist| {
+                restore_wallpaper_on_exit_with(
+                    exit,
+                    &mut manager,
+                    settings,
+                    &targets,
+                    wallpaper::is_restorable_file,
+                    persist,
+                )
+            }) {
+                eprintln!("Wallpaper restore on quit failed: {err}");
+            }
+        }
         // Stop render thread first so DirectComposition surfaces detach before `DestroyWindow`.
         let joined = self.render.shutdown();
         self.tracker.shutdown();
@@ -1090,27 +1112,6 @@ impl App {
                         .flat_map(|(_, windows)| windows),
                 )
                 .for_each(std::mem::forget);
-        }
-        // Shut down desktop wallpaper motion cleanly before restoring wallpaper or releasing COM.
-        if let Some(ambient) = self.ambient.take() {
-            ambient.shutdown();
-        }
-        // Restore user wallpapers only on explicit user quit, keeping Mistle's active during
-        // Windows logoff/shutdown. Always release `IDesktopWallpaper` before `_com` drops.
-        if let Some(mut manager) = self.wallpaper.take() {
-            let targets = MonitorTarget::from_resolved(&self.resolved_monitors);
-            if let Err(err) = self.store.run_wallpaper(|settings, persist| {
-                restore_wallpaper_on_exit_with(
-                    exit,
-                    &mut manager,
-                    settings,
-                    &targets,
-                    wallpaper::is_restorable_file,
-                    persist,
-                )
-            }) {
-                eprintln!("Wallpaper restore on quit failed: {err}");
-            }
         }
         self.store.flush();
     }
@@ -2551,7 +2552,7 @@ unsafe extern "system" fn control_wnd_proc(
             }
             return LRESULT(1);
         }
-        WM_ENDSESSION if wparam.0 != 0 => shutdown_app(true, ExitKind::SessionEnding),
+        WM_ENDSESSION if wparam.0 != 0 => shutdown_app(true, ExitKind::from_end_session(lparam.0)),
         WM_ENDSESSION => {}
         WM_TIMECHANGE => UiWindow::new(hwnd).post(WM_APP_TIME_CHANGE, 0),
         WM_SETTINGCHANGE => {
