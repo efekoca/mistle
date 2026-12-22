@@ -164,25 +164,56 @@ pub(crate) fn flush() {
     WRITES.exec_sync(|| {});
 }
 
-type Save<'a> = dyn FnMut((PathBuf, Objects)) -> Result<(), String> + 'a;
+// Prepare and commit under DESKTOP, but release it during disk I/O so the render thread never
+// stalls waiting on fsync.
+fn save_objects<T, P>(
+    prepare: impl FnOnce(&mut Desks) -> Result<((PathBuf, Objects), P), String> + Send,
+    commit: impl FnOnce(&mut Desks, P) -> Result<T, String> + Send,
+) -> Result<T, String>
+where
+    T: Send,
+    P: Send,
+{
+    save_objects_with(prepare, write_objects, commit)
+}
 
-// A gather or queued make must not change the desk between validation and commit.
-fn save_objects(
-    edit: impl FnOnce(&mut Desks, &mut Save<'_>) -> Result<(), String> + Send,
-) -> Result<(), String> {
-    let mut result = Ok(());
+fn save_objects_with<T, P>(
+    prepare: impl FnOnce(&mut Desks) -> Result<((PathBuf, Objects), P), String> + Send,
+    write: impl FnOnce((PathBuf, Objects)) -> Result<(), String> + Send,
+    commit: impl FnOnce(&mut Desks, P) -> Result<T, String> + Send,
+) -> Result<T, String>
+where
+    T: Send,
+    P: Send,
+{
+    let mut result = Err(String::new());
+    let mut resync = false;
     WRITES.exec_sync(|| {
+        let prepared = {
+            let mut desktop = DESKTOP.lock().unwrap();
+            match desktop.desks.load_error() {
+                Some(e) => Err(read_error(e)),
+                None => prepare(&mut desktop.desks),
+            }
+        };
+        let (snapshot, token) = match prepared {
+            Ok(pair) => pair,
+            Err(err) => {
+                result = Err(err);
+                return;
+            }
+        };
+        let write_result = write(snapshot);
         let mut desktop = DESKTOP.lock().unwrap();
-        let Desktop { desks, error, .. } = &mut *desktop;
-        result = match desks.load_error() {
-            Some(e) => Err(read_error(e)),
-            None => edit(desks, &mut |snapshot| {
-                let result = write_objects(snapshot);
-                *error = result.as_ref().err().cloned();
-                result
-            }),
+        desktop.error = write_result.as_ref().err().cloned();
+        result = match write_result {
+            Ok(()) => commit(&mut desktop.desks, token).inspect_err(|_| resync = true),
+            Err(err) => Err(err),
         };
     });
+    if resync {
+        save();
+    }
     if sync_error() || result.is_ok() {
         crate::menu::refresh_panel();
     }
@@ -196,15 +227,19 @@ fn write_objects((path, objects): (PathBuf, Objects)) -> Result<(), String> {
 }
 
 pub(crate) fn reset_tree_positions() -> Result<(), String> {
-    save_objects(|desks, save| {
-        let (path, mut objects) = desks
-            .to_save()
-            .ok_or("Desktop positions can’t be saved right now.")?;
-        objects.reset_tree_positions();
-        save((path, objects))?;
-        desks.reset_tree_positions();
-        Ok(())
-    })
+    save_objects(
+        |desks| {
+            let (path, mut objects) = desks
+                .to_save()
+                .ok_or("Desktop positions can’t be saved right now.")?;
+            objects.reset_tree_positions();
+            Ok(((path, objects), ()))
+        },
+        |desks, ()| {
+            desks.reset_tree_positions();
+            Ok(())
+        },
+    )
 }
 
 pub(crate) fn pointer_screen(mtm: MainThreadMarker) -> Option<(String, f64)> {
@@ -248,11 +283,19 @@ pub(crate) fn removal_counts(key: &str) -> Option<(Snowballs, Snowballs)> {
 }
 
 pub(crate) fn clear(scope: SnowballScope<'_>, confirmed: Option<Snowballs>) -> Result<(), String> {
-    let result = save_objects(|desks, save| {
-        save(scope.prepare_removal(desks, confirmed)?)?;
-        desks.clear(scope);
-        Ok(())
-    });
+    let result = save_objects(
+        |desks| {
+            let snapshot = scope.prepare_removal(desks, confirmed)?;
+            Ok((snapshot, scope.counts(desks)))
+        },
+        |desks, expected| {
+            if scope.counts(desks) != expected {
+                return Err("The snowballs changed. Please try again.".into());
+            }
+            desks.clear(scope);
+            Ok(())
+        },
+    );
     crate::control::publish();
     result
 }
@@ -270,10 +313,25 @@ pub(crate) fn enabled_screens(mtm: MainThreadMarker, off: &[String]) -> Vec<(Str
 
 pub(crate) fn undo_on(enabled: &[(String, [f64; 2])]) -> Result<(), String> {
     let mut restored = None;
-    let result = save_objects(|desks, save| {
-        restored = Some(desks.undo_removal(enabled, save)?);
-        Ok(())
-    });
+    let result = save_objects(
+        |desks| {
+            let mut snapshot = None;
+            match desks.undo_removal(enabled, |pending| {
+                snapshot = Some(pending);
+                Err(String::new())
+            }) {
+                Ok(_) => unreachable!("probe closure always declines commit"),
+                Err(err) => match snapshot {
+                    Some(pending) => Ok((pending, ())),
+                    None => Err(err),
+                },
+            }
+        },
+        |desks, ()| {
+            restored = Some(desks.undo_removal(enabled, |_| Ok(()))?);
+            Ok(())
+        },
+    );
     crate::control::publish_objects(restored);
     result
 }
@@ -703,6 +761,49 @@ mod tests {
         assert_eq!(reset.screens, after.screens);
         saved();
         assert_eq!(Objects::load(&path), reset);
+        load(None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_objects_releases_the_desktop_lock_during_disk_io_and_resyncs_on_concurrent_change() {
+        let _profile = PROFILE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("mistle-unlocked-{}", std::process::id()));
+        let path = dir.join("objects.json");
+        let original: Objects =
+            serde_json::from_str(r#"{"screens":{"A":[{"x":120,"radii":[18]}]}}"#).unwrap();
+        original.save(&path).unwrap();
+        load(Some(dir.join("settings.json")));
+        desk("A", [800., 500.], |_, _, _, _| {});
+
+        let scope = SnowballScope::Screen("A");
+        let err = save_objects_with(
+            |desks| {
+                let snapshot = scope.prepare_removal(desks, None)?;
+                Ok((snapshot, scope.counts(desks)))
+            },
+            |snapshot| {
+                // Render thread must be able to lock DESKTOP while disk I/O runs.
+                assert!(DESKTOP.try_lock().is_ok());
+                write_objects(snapshot)?;
+                // Simulate a render-thread gather arriving mid-write.
+                desk("A", [800., 500.], |d, _, _, _| d.add(420.));
+                Ok(())
+            },
+            |desks, expected| {
+                if scope.counts(desks) != expected {
+                    return Err("The snowballs changed. Please try again.".into());
+                }
+                desks.clear(scope);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, "The snowballs changed. Please try again.");
+        flush();
+        assert_eq!(removal_counts("A").unwrap().0.loose, 2);
+        assert_eq!(Objects::load(&path).screens["A"].len(), 2);
+
         load(None);
         std::fs::remove_dir_all(dir).unwrap();
     }
