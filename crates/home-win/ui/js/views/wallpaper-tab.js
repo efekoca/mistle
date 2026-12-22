@@ -188,21 +188,12 @@ export function renderWallpaperTab({
     const heroImg = h("img", {
       className: "wp-hero-img",
       src: heroUrl,
-      alt: `${currentScene.title}, ${previewTime} preview. Activate to enlarge.`,
-      role: "button",
-      tabIndex: 0,
+      alt: `${currentScene.title}, ${previewTime} preview`,
       title: `Enlarge ${currentScene.title}`,
-      dataset: { focusId: "wp-hero-img" },
       crossOrigin: "anonymous",
       draggable: "false",
       style: { cursor: "pointer" },
       onClick: () => openExpanded(currentScene.id),
-      onKeyDown: (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          openExpanded(currentScene.id);
-        }
-      },
     });
 
     const hero = h(

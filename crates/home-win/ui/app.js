@@ -173,8 +173,8 @@ function getSnapshot() {
   };
 }
 
-function notifyModals() {
-  const snap = getSnapshot();
+function notifyModals(error = null) {
+  const snap = { ...getSnapshot(), error };
   for (const fn of modalUpdaters) {
     fn(snap);
   }
@@ -909,8 +909,7 @@ onHostMessage((msg) => {
           store.activeTab === "objects" &&
           /recipe|code|version/i.test(inner.message || "")
         ) {
-          store.uiState.recipeFeedback = inner.message;
-          store.uiState.recipeFeedbackIsError = true;
+          store.uiState.recipeFeedback = { text: inner.message, isError: true };
           store.uiState.pendingRecipeTryUntil = 0;
           announceStatus(inner.message);
           scheduleRender("recipe-input");
@@ -918,6 +917,7 @@ onHostMessage((msg) => {
         }
         store.transientError = inner.message || "Mistle could not complete that action.";
         announceStatus(store.transientError);
+        notifyModals(store.transientError);
         scheduleRender();
       }
       break;

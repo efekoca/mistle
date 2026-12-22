@@ -429,7 +429,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
   }
   if (state.power_saving) {
     fpsNotes.push(
-      "Power saver is active: snowfall is reduced on battery, in Power Saver, or under high temperature."
+      "Snowfall is lighter to save power while your PC is on battery or in Power Saver."
     );
   }
 

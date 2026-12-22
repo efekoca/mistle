@@ -36,9 +36,8 @@ const privacyItems = (cat) => [
   },
   {
     icon: "mouse",
-    title: "Mouse timing",
-    detail:
-      "Mistle notices when the left mouse button goes down, so it can follow a window you drag. Your click still goes to the app.",
+    title: "Window movement",
+    detail: "Windows tells Mistle when you move a window, so its snow can follow.",
   },
   {
     icon: "window",
@@ -259,7 +258,7 @@ export function renderGeneralTab({
         text: "No internet access, no telemetry, no screen recording, and no keyboard monitoring.",
       }),
       createNote(
-        "Settings and optional crash reports stay local under %LOCALAPPDATA%\\Mistle. Nothing leaves your PC."
+        "Settings and optional crash reports stay in your app data folder on this PC. Nothing leaves it."
       )
     )
   );

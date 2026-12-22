@@ -193,7 +193,7 @@ struct SnowSection: View {
             parts.append("60 fps uses more battery.")
         }
         if state.powerSaving {
-            parts.append("Power saver is active: snowfall is reduced on battery, Low Power Mode, or high temperature.")
+            parts.append("Snowfall is lighter to save power while your Mac is on battery, in Low Power Mode or hot.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }

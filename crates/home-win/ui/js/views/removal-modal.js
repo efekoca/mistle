@@ -122,21 +122,27 @@ export function openRemovalWizardModal({ getSnapshot, send, onRegisterUpdater })
     flow.timeoutId = setTimeout(() => {
       flow.timeoutId = null;
       if (isBusy()) {
-        const msg = "Mistle didn’t confirm this step. Check the result and try again.";
-        flow.results[step.id] = {
-          kind: "failed",
-          message: msg,
-        };
-        announceStatus(`Step ${step.num} failed: ${msg}`);
-        renderFn();
+        failCurrentStep("Mistle didn’t confirm this step. Check the result and try again.");
       }
     }, 8000);
     send(step.command);
     renderFn();
   };
 
+  const failCurrentStep = (message) => {
+    const step = STEPS[flow.currentIdx];
+    clearStepTimer();
+    flow.results[step.id] = { kind: "failed", message };
+    announceStatus(`Step ${step.num} failed: ${message}`);
+    requestModalRender();
+  };
+
   const receiveSnapshot = (snapshot) => {
-    const { state, connection } = snapshot;
+    const { state, connection, error } = snapshot;
+    if (error) {
+      if (isBusy()) failCurrentStep(error);
+      return;
+    }
 
     // If we sent Quit and the agent disconnected, Quit succeeded!
     if (

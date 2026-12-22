@@ -1838,16 +1838,6 @@ body {
   transform: scale(1.015);
 }
 
-.wp-hero-img:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-
-.wp-hero:has(.wp-hero-img:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .wp-placeholder {
   width: 100%;
   height: 100%;
@@ -3590,15 +3580,9 @@ body {
   .tree-guides-btn:focus-visible,
   .tree-gift-handle:focus-visible,
   .tree-gift-handle.selected:focus-visible,
-  .wp-expand-btn:focus-visible,
-  .wp-hero:has(.wp-hero-img:focus-visible) {
+  .wp-expand-btn:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
-    box-shadow: none;
-  }
-
-  .wp-hero-img:focus-visible {
-    outline: none;
     box-shadow: none;
   }
 }
@@ -4167,14 +4151,9 @@ body {
 :root[data-high-contrast="true"] .tree-guides-btn:focus-visible,
 :root[data-high-contrast="true"] .tree-gift-handle:focus-visible,
 :root[data-high-contrast="true"] .tree-gift-handle.selected:focus-visible,
-:root[data-high-contrast="true"] .wp-expand-btn:focus-visible,
-:root[data-high-contrast="true"] .wp-hero:has(.wp-hero-img:focus-visible) {
+:root[data-high-contrast="true"] .wp-expand-btn:focus-visible {
   outline: 2px solid Highlight;
   outline-offset: 2px;
   box-shadow: none;
 }
 
-:root[data-high-contrast="true"] .wp-hero-img:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
