@@ -865,19 +865,35 @@ pub(crate) fn notice_return() {
     });
 }
 
+impl ScreenRender {
+    pub(crate) fn stop(&self, concealed: bool) {
+        self.snow.borrow_mut().hide_pointer();
+        if self.scene.has_cat() {
+            let size = self.snow.borrow().params().screen.map(f64::from);
+            crate::hit::desk(&self.key, size, |desk, _, _, _| {
+                self.scene.with_cat(|resident| {
+                    if let Some(cat) = resident {
+                        cat.freeze(desk);
+                    }
+                });
+            });
+        }
+        if !concealed {
+            self.scene.notify_cat_snowfall_stopped();
+        }
+        if !concealed || self.visit.borrow().automatic() {
+            self.cancel_events();
+        }
+    }
+}
+
 /// Called on the render thread when this display's link stops.
 pub(crate) fn stop_events(gate: &Arc<AtomicBool>, concealed: bool) {
     LINKS.with_borrow(|links| {
         for (_, ticker) in links {
             let s = ticker.ivars();
             if Arc::ptr_eq(gate, &s.paused) {
-                s.snow.borrow_mut().hide_pointer();
-                if !concealed {
-                    s.scene.notify_cat_snowfall_stopped();
-                }
-                if !concealed || s.visit.borrow().automatic() {
-                    s.cancel_events();
-                }
+                s.stop(concealed);
             }
         }
     });

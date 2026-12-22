@@ -1227,6 +1227,7 @@ impl RenderState {
         for mon in &mut self.monitors {
             let index = mon.ui_index;
             let should_render = active.get(index).copied().unwrap_or(false);
+            let was_active = mon.active;
             mon.active = should_render;
             if !should_render {
                 clear_monitor_hover(mon, &self.event_tx, self.ui_window, self.msg_render_event);
@@ -1234,7 +1235,28 @@ impl RenderState {
                 mon.snow.hide_pointer();
                 mon.last_commit_ns = None;
                 if let Some(scene) = mon.scene.as_mut() {
+                    if was_active {
+                        scene.notify_cat_snowfall_stopped();
+                    }
+                    if scene.has_cat() {
+                        self.desktop
+                            .desk(&mon.key, mon.monitor.size_points(), |desk, _, _, _| {
+                                scene.with_cat(|resident| {
+                                    if let Some(cat) = resident {
+                                        cat.freeze(desk);
+                                    }
+                                });
+                            });
+                    }
                     scene.poll_gpu_time();
+                } else if let Some(kept) = self.kept_cat.as_mut().filter(|k| k.key == mon.key) {
+                    if was_active {
+                        kept.resident.cat.notify_snowfall_stopped();
+                    }
+                    self.desktop
+                        .desk(&mon.key, mon.monitor.size_points(), |desk, _, _, _| {
+                            kept.resident.cat.freeze(desk);
+                        });
                 }
             }
             if !should_render

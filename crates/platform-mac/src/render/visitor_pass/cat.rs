@@ -100,6 +100,54 @@ fn paused_ticker_with_a_cat_never_acquires_or_submits() {
     }
 }
 
+#[test]
+fn immediate_stop_freezes_the_cat_and_releases_a_grasped_ball() {
+    let _profile = crate::hit::PROFILE.lock().unwrap();
+    for concealed in [false, true] {
+        let mut stage = Stage::new([576, 324], 2, 30, None);
+        let timing = CatTiming {
+            pounce_percent: 100,
+            ..CatTiming::default()
+        };
+        desktop::any_resident(&stage, CatCoat::Ginger, timing);
+        let key = "stop-freeze-test";
+        let size = [576., 324.];
+        crate::hit::desk(key, size, |desk, _, _, _| {
+            desk.clear();
+            stage.step_cat(desk, 0.);
+            let x = stage
+                .scene
+                .with_cat(|cat| f64::from(cat.unwrap().drawing.uniforms.anchor[0]))
+                + 66.;
+            assert!(desk.add(x) && desk.grab([x, 316.], 0.));
+            desk.drag([x + 10.5, 308.1], 0.1);
+            desk.drag([x, 306.], 0.17);
+            desk.release(0.17);
+            for i in 0..60 {
+                stage.step_cat(desk, 0.17 + f64::from(i) / 30.);
+                if desk.grasp_id().is_some() {
+                    break;
+                }
+            }
+            assert!(desk.grasp_id().is_some());
+        });
+        assert!(stage.scene.with_cat(|cat| cat.unwrap().wants_bed()));
+
+        let mut screen = stage.display(0, Windows::default());
+        screen.key = Arc::from(key);
+        screen.stop(concealed);
+
+        assert!(!screen.scene.with_cat(|cat| cat.unwrap().wants_bed()));
+        crate::hit::desk(key, size, |desk, _, _, _| {
+            assert!(
+                desk.grasp_id().is_none(),
+                "stop(concealed={concealed}) did not release grasp"
+            );
+            desk.clear();
+        });
+    }
+}
+
 impl Stage {
     fn step_cat(&mut self, desk: &mut Desk, now: f64) -> State {
         self.step_cat_with_idle(desk, now, None)
