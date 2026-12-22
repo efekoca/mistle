@@ -498,14 +498,16 @@ impl DesktopStore {
         self.inner.desktop.lock().unwrap().desks.cancel_cat(key)
     }
 
-    pub fn snowballs(&self, keys: &[String]) -> Vec<(String, Snowballs)> {
+    pub fn snowballs(&self, keys: &[String]) -> (Vec<(String, Snowballs)>, Snowballs) {
         let state = self.inner.desktop.lock().unwrap();
-        keys.iter()
+        let per_screen = keys
+            .iter()
             .map(|key| {
                 let counts = SnowballScope::Screen(key).counts(&state.desks);
                 (key.clone(), counts)
             })
-            .collect()
+            .collect();
+        (per_screen, SnowballScope::All.counts(&state.desks))
     }
 
     pub fn undo_counts(&self) -> BTreeMap<String, Snowballs> {
@@ -1298,24 +1300,35 @@ mod tests {
         store.desk("A", [800.0, 500.0], |_, _, _, _| {});
 
         let keys = vec!["A".to_owned(), "B".to_owned()];
+        let both_total = Snowballs {
+            loose: 1,
+            snowmen: 1,
+        };
         assert_eq!(
             store.snowballs(&keys),
-            vec![
-                (
-                    "A".into(),
-                    Snowballs {
-                        loose: 0,
-                        snowmen: 1
-                    }
-                ),
-                (
-                    "B".into(),
-                    Snowballs {
-                        loose: 1,
-                        snowmen: 0
-                    }
-                ),
-            ]
+            (
+                vec![
+                    (
+                        "A".into(),
+                        Snowballs {
+                            loose: 0,
+                            snowmen: 1
+                        }
+                    ),
+                    (
+                        "B".into(),
+                        Snowballs {
+                            loose: 1,
+                            snowmen: 0
+                        }
+                    ),
+                ],
+                both_total,
+            )
+        );
+        assert_eq!(
+            store.snowballs(&["C".to_owned()]),
+            (vec![("C".into(), Snowballs::default())], both_total)
         );
         assert_eq!(store.snowman(&keys), Some(vec![24.0, 16.0]));
 

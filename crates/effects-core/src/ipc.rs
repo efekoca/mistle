@@ -300,6 +300,7 @@ pub struct State {
     /// wind at full strength.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wind_held: Option<bool>,
+    /// Loose snowballs and snowmen across every display, including disconnected ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowballs: Option<Snowballs>,
     /// Ball radii in points, bottom first, of the tallest snowman on the current screens, for

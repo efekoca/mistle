@@ -337,7 +337,36 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertFalse(offRemoval.offerHere)
         XCTAssertTrue(offRemoval.offerAll)
         for i in state.screens.indices { state.screens[i].snowballs = Snowballs(loose: 0, snowmen: 0) }
+        // Snowballs left only on a disconnected screen still offer All Screens.
+        let offlineOnly = try XCTUnwrap(SnowballRemoval(state, screen: off.screen))
+        XCTAssertFalse(offlineOnly.empty)
+        XCTAssertFalse(offlineOnly.offerHere)
+        XCTAssertTrue(offlineOnly.offerAll)
+        XCTAssertEqual(offlineOnly.buttonTitle, "Remove Snowballs…")
+        XCTAssertTrue(offlineOnly.message.contains("disconnected screens"))
+        state.snowballs = Snowballs(loose: 0, snowmen: 0)
         XCTAssertTrue(try XCTUnwrap(SnowballRemoval(state, screen: off.screen)).empty)
+
+        // With one connected display, snowballs on a disconnected display still enable All Screens.
+        var singleDisplay = PictureTests.state
+        singleDisplay.screens = [
+            Screen(key: "only", name: "Built-in Retina Display", on: true, snowballs: Snowballs(loose: 0, snowmen: 0)),
+        ]
+        singleDisplay.snowballs = Snowballs(loose: 2, snowmen: 0)
+        let disconnected = try XCTUnwrap(SnowballRemoval(singleDisplay, screen: singleDisplay.screens[0]))
+        XCTAssertFalse(disconnected.empty)
+        XCTAssertFalse(disconnected.offerHere)
+        XCTAssertTrue(disconnected.offerAll)
+        XCTAssertEqual(disconnected.buttonTitle, "Remove Snowballs…")
+        XCTAssertFalse(disconnected.message.contains("This Screen"))
+        XCTAssertTrue(disconnected.message.contains("All Screens"))
+
+        singleDisplay.screens[0].snowballs = Snowballs(loose: 1, snowmen: 0)
+        singleDisplay.snowballs = Snowballs(loose: 3, snowmen: 0)
+        let hereAndDisconnected = try XCTUnwrap(SnowballRemoval(singleDisplay, screen: singleDisplay.screens[0]))
+        XCTAssertTrue(hereAndDisconnected.offerHere)
+        XCTAssertTrue(hereAndDisconnected.offerAll)
+        XCTAssertEqual(hereAndDisconnected.buttonTitle, "Remove 1 Snowball…")
     }
 
     func testMakeChecksTheLimitOnTheSelectedScreen() throws {

@@ -368,10 +368,15 @@ export function computeSnowballControls(state, selectedKey) {
 export function computeSnowballRemoval(state, selectedScreen) {
   const isEmpty = (c) => !c || (c.loose === 0 && c.snowmen === 0);
   if (hasScreenSnowballCounts(state)) {
-    const offerHere = !isEmpty(selectedScreen?.snowballs);
-    const offerAll = state.screens.some(
+    const here = selectedScreen?.snowballs || { loose: 0, snowmen: 0 };
+    const offerHere = !isEmpty(here);
+    const otherConnected = state.screens.some(
       (s) => s.key !== selectedScreen?.key && !isEmpty(s.snowballs)
     );
+    const otherTotal =
+      state.snowballs != null &&
+      (state.snowballs.loose > here.loose || state.snowballs.snowmen > here.snowmen);
+    const offerAll = otherConnected || otherTotal;
     const empty = !offerHere && !offerAll;
     return buildRemovalMeta(selectedScreen, offerHere, offerAll, empty);
   }

@@ -80,14 +80,16 @@ pub(crate) fn holding() -> bool {
     DESKTOP.lock().unwrap().desks.holding()
 }
 
-pub(crate) fn snowballs(keys: Vec<String>) -> Vec<(String, Snowballs)> {
+pub(crate) fn snowballs(keys: Vec<String>) -> (Vec<(String, Snowballs)>, Snowballs) {
     let desktop = DESKTOP.lock().unwrap();
-    keys.into_iter()
+    let per_screen = keys
+        .into_iter()
         .map(|key| {
             let counts = SnowballScope::Screen(&key).counts(&desktop.desks);
             (key, counts)
         })
-        .collect()
+        .collect();
+    (per_screen, SnowballScope::All.counts(&desktop.desks))
 }
 
 pub(crate) fn undo_counts() -> BTreeMap<String, Snowballs> {
@@ -677,6 +679,10 @@ mod tests {
         let (local, total) = removal_counts("A").unwrap();
         assert_ne!(local, total);
         assert!(removal_counts("empty").is_none());
+        assert_eq!(
+            snowballs(vec!["empty".into()]),
+            (vec![("empty".into(), Snowballs::default())], total)
+        );
         let partial = path.with_extension("partial");
         std::fs::create_dir(&partial).unwrap();
         assert!(clear(SnowballScope::Screen("empty"), None).is_err());

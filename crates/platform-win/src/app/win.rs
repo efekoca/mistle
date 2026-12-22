@@ -380,7 +380,7 @@ impl App {
             .iter()
             .map(|m| m.key.clone())
             .collect();
-        let snowballs = self.desktop.snowballs(&keys);
+        let (snowballs, total_snowballs) = self.desktop.snowballs(&keys);
         let undo_snowballs = self.desktop.undo_counts();
         let snowman = self.desktop.snowman(&keys);
         let memory = self.desktop.memory();
@@ -397,6 +397,7 @@ impl App {
                 overlay_keys: &self.monitor_keys,
                 active: &self.pause_events.active,
                 snowballs: &snowballs,
+                total_snowballs: Some(total_snowballs),
                 undo_snowballs: &undo_snowballs,
                 snowman,
                 memory,

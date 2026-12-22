@@ -187,9 +187,17 @@ struct SnowballRemoval: Equatable {
         self.screen = screen
         let none = Snowballs(loose: 0, snowmen: 0)
         if state.hasScreenCounts {
-            // Screens turned off in Snow can't be chosen, so only All Screens reaches them.
-            offerHere = (screen?.snowballs ?? none) != none
-            offerAll = state.screens.contains { $0.key != screen?.key && ($0.snowballs ?? none) != none }
+            // Screens turned off in Snow and disconnected displays can't be chosen, so only
+            // All Screens reaches them.
+            let here = screen?.snowballs ?? none
+            offerHere = here != none
+            let otherConnected = state.screens.contains {
+                $0.key != screen?.key && ($0.snowballs ?? none) != none
+            }
+            let otherTotal = state.snowballs.map {
+                $0.loose > here.loose || $0.snowmen > here.snowmen
+            } ?? false
+            offerAll = otherConnected || otherTotal
             empty = !offerHere && !offerAll
             return
         }

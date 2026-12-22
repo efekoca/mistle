@@ -1611,6 +1611,7 @@ struct StateInputs<'a> {
     overlay_keys: &'a [String],
     active: &'a [bool],
     snowballs: &'a [(String, ipc::Snowballs)],
+    total_snowballs: Option<ipc::Snowballs>,
     undo_snowballs: &'a BTreeMap<String, ipc::Snowballs>,
     snowman: Option<Vec<f32>>,
     memory: Option<ipc::Memory>,
@@ -1657,14 +1658,14 @@ impl StateInputs<'_> {
             (None, Some(memory)) => Some(memory.to_owned()),
             (None, None) => None,
         };
-        let snowballs = ipc::Snowballs {
+        let snowballs = self.total_snowballs.unwrap_or_else(|| ipc::Snowballs {
             loose: self.snowballs.iter().map(|(_, counts)| counts.loose).sum(),
             snowmen: self
                 .snowballs
                 .iter()
                 .map(|(_, counts)| counts.snowmen)
                 .sum(),
-        };
+        });
         let undo_snowballs = (!self.undo_snowballs.is_empty()).then(|| ipc::Snowballs {
             loose: self
                 .undo_snowballs
@@ -2348,6 +2349,7 @@ mod tests {
             overlay_keys: &[],
             active: &[],
             snowballs: &[],
+            total_snowballs: None,
             undo_snowballs: &EMPTY_UNDO,
             snowman: None,
             memory: None,
@@ -7740,6 +7742,35 @@ mod tests {
         .build();
         assert_eq!(unavailable.snowplow_available, Some(false));
         assert_eq!(unavailable.hesper_available, Some(false));
+
+        // Disconnected displays still show up in top-level `snowballs` when live screens are empty.
+        let offline = ipc::Snowballs {
+            loose: 2,
+            snowmen: 1,
+        };
+        let empty_screens = [
+            ("mon-a".into(), ipc::Snowballs::default()),
+            ("mon-b".into(), ipc::Snowballs::default()),
+        ];
+        let offline_state = StateInputs {
+            monitors: &monitors,
+            friendly_names: &["Left".into(), "Right".into()],
+            overlay_keys: &["mon-a".into(), "mon-b".into()],
+            active: &[true, true],
+            snowballs: &empty_screens,
+            total_snowballs: Some(offline),
+            ..state_inputs(&store)
+        }
+        .build();
+        assert_eq!(offline_state.snowballs, Some(offline));
+        assert_eq!(
+            offline_state.screens[0].snowballs,
+            Some(ipc::Snowballs::default())
+        );
+        assert_eq!(
+            offline_state.screens[1].snowballs,
+            Some(ipc::Snowballs::default())
+        );
     }
 
     #[test]

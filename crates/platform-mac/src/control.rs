@@ -108,6 +108,7 @@ struct Control {
     status: PanelState,
     power_saving: bool,
     snowballs: Vec<(String, ipc::Snowballs)>,
+    total_snowballs: ipc::Snowballs,
     undo_snowballs: BTreeMap<String, ipc::Snowballs>,
     reports: Option<Reports>,
 }
@@ -201,6 +202,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             status: PanelState::Starting,
             power_saving: false,
             snowballs: Vec::new(),
+            total_snowballs: ipc::Snowballs::default(),
             undo_snowballs: BTreeMap::new(),
             reports: None,
         })
@@ -950,8 +952,10 @@ pub(crate) fn snowballs_changed() {
         .iter()
         .map(|screen| crate::screen_key(&screen))
         .collect();
-    let now = crate::hit::snowballs(keys);
-    if with(|c| c.snowballs != now || c.undo_snowballs != undo) == Some(true) {
+    let (now, total) = crate::hit::snowballs(keys);
+    if with(|c| c.snowballs != now || c.total_snowballs != total || c.undo_snowballs != undo)
+        == Some(true)
+    {
         publish();
     }
 }
@@ -993,12 +997,10 @@ fn state(c: &mut Control) -> State {
     let screens = NSScreen::screens(mtm);
     let keys: Vec<String> = screens.iter().map(|s| crate::screen_key(&s)).collect();
     let snowman = crate::hit::snowman(&keys);
-    c.snowballs = crate::hit::snowballs(keys);
+    let (per_screen, snowballs) = crate::hit::snowballs(keys);
+    c.snowballs = per_screen;
+    c.total_snowballs = snowballs;
     c.undo_snowballs = crate::hit::undo_counts();
-    let snowballs = ipc::Snowballs {
-        loose: c.snowballs.iter().map(|(_, counts)| counts.loose).sum(),
-        snowmen: c.snowballs.iter().map(|(_, counts)| counts.snowmen).sum(),
-    };
     let s = &c.settings;
     let cat_available = crate::snow::cat_available();
     let login = crate::login::current();
