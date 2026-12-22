@@ -12,6 +12,7 @@ struct WallpaperPreview: View {
     @State private var screenSize = previewSize(on: NSScreen.main)
     @State private var zoom = ArtworkZoom()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.homeTextScale) private var textScale
 
     private static func previewSize(on screen: NSScreen?) -> CGSize {
         let fallback = CGSize(width: 1280, height: 800)
@@ -39,23 +40,35 @@ struct WallpaperPreview: View {
             .id(scene.id + time.rawValue)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) {
-                    navigation.frame(width: 214, alignment: .leading)
+                    navigation.fixedSize()
                     Spacer(minLength: 0)
                     lighting
                     magnification
                     Spacer(minLength: 0)
-                    actions.frame(width: 214, alignment: .trailing)
+                    actions.fixedSize()
                 }
                 VStack(spacing: 12) {
-                    HStack {
-                        navigation
-                        Spacer()
-                        actions
+                    HStack(spacing: 12) {
+                        navigation.fixedSize()
+                        Spacer(minLength: 8)
+                        actions.fixedSize()
+                    }
+                    HStack(spacing: 12) {
+                        lighting
+                        Spacer(minLength: 8)
+                        magnification
+                    }
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    navigation
+                    HStack(spacing: 12) {
+                        lighting
+                        Spacer(minLength: 8)
+                        magnification
                     }
                     HStack {
-                        lighting
-                        Spacer()
-                        magnification
+                        Spacer(minLength: 0)
+                        actions.fixedSize()
                     }
                 }
             }
@@ -83,14 +96,14 @@ struct WallpaperPreview: View {
             .labelStyle(.iconOnly)
             .frame(width: 80)
             .disabled(state.winterScenes.count < 2)
-            Text(scene.title).font(.headline).fixedSize().accessibilityAddTraits(.isHeader)
+            Text(scene.title).homeFont(13, .semibold).fixedSize().accessibilityAddTraits(.isHeader)
         }
     }
 
     private var lighting: some View {
         Segments(label: "Preview", choices: PreviewTime.allCases,
                  title: { $0.rawValue.capitalized }, selection: $time)
-            .frame(width: 144)
+            .frame(width: 144 * textScale)
     }
 
     private var magnification: some View {
@@ -105,7 +118,7 @@ struct WallpaperPreview: View {
                 zoom = ArtworkZoom()
             } label: {
                 Text(zoom.factor == 1 ? "Fit" : "\(Int((zoom.factor * 100).rounded()))%")
-                    .monospacedDigit().frame(width: 44)
+                    .monospacedDigit().frame(minWidth: 44)
             }
             .keyboardShortcut("0", modifiers: .command)
             .accessibilityLabel("Fit to Window")
@@ -119,13 +132,15 @@ struct WallpaperPreview: View {
             .help("Zoom in")
         }
         .labelStyle(.iconOnly)
-        .frame(width: 154)
+        .fixedSize()
     }
 
     private var actions: some View {
         HStack(spacing: 12) {
             if scene.id == state.wallpaperScene {
-                Label("Selected", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+                Label("Selected", systemImage: "checkmark.circle.fill")
+                    .homeFont(12, .medium)
+                    .foregroundStyle(.secondary)
             } else if let command = state.selectScene(scene) {
                 Button(state.wallpaper ? "Apply Scene" : "Select Scene") {
                     send(command)

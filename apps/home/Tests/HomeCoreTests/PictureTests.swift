@@ -381,6 +381,42 @@ final class PictureTests: XCTestCase {
                 try draw(preview, "enlarged_\(name)")
             }
         }
+        let bridgeUrl = artwork(.lanternBridge).appendingPathComponent("16x10.heic")
+        let bridgeSource = try XCTUnwrap(CGImageSourceCreateWithURL(bridgeUrl as CFURL, nil))
+        let bridgeImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(bridgeSource, 3, nil))
+        for (width, label) in [(CGFloat(1080), "wide"), (820, "medium"), (540, "narrow")] {
+            let large = WallpaperPreview(
+                state: state, send: { _ in XCTFail("Preview sent a command") },
+                thumbnail: { _, _ in bridgeImage }, scene: .lanternBridge, time: .night, width: width
+            )
+            .environment(\.homeTextScale, 1.4)
+            try draw(large, "enlarged_large_\(label)")
+        }
+    }
+
+    func testLongScreenPickerNames() throws {
+        var state = Self.state
+        state.screens = [
+            Screen(key: "retina", name: "Built-in Retina Display", on: true, snowballs: Snowballs(loose: 1, snowmen: 0)),
+            Screen(key: "external", name: "Pro Display XDR", on: true, snowballs: Snowballs(loose: 0, snowmen: 1)),
+            Screen(key: "external-2", name: "Pro Display XDR", on: true, snowballs: Snowballs(loose: 0, snowmen: 0)),
+        ]
+        state.snowballs = Snowballs(loose: 1, snowmen: 1)
+        let view = SettingsTabs(
+            state: state, problem: nil, selection: .constant(.objects), version: .fallback,
+            send: { _ in XCTFail("Rendering sent a command") }, openTour: {},
+            snowballScreen: "retina"
+        )
+        .frame(width: 520, height: 360)
+        try draw(view, "picker_long_normal")
+        try draw(view.environment(\.homeTextScale, 1.4), "picker_long_large")
+        let narrow = SettingsTabs(
+            state: state, problem: nil, selection: .constant(.objects), version: .fallback,
+            send: { _ in XCTFail("Rendering sent a command") }, openTour: {},
+            snowballScreen: "retina"
+        )
+        .frame(width: 340, height: 420)
+        try draw(narrow, "picker_long_narrow")
     }
 
     func testTheSettingsWithoutAnAgent() throws {

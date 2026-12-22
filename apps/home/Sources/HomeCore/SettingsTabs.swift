@@ -337,20 +337,16 @@ private struct SnowballsSection: View {
         Card {
             Heading("Snowballs")
             if controls.screens.count > 1, let screen = controls.screen {
-                HStack {
-                    Text("Screen").accessibilityHidden(true)
-                    Spacer()
-                    Picker("Screen", selection: Binding(get: { screen.key }, set: { selection = $0 })) {
-                        ForEach(controls.screens) { display in
-                            Text(display.name).tag(display.key)
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        Text("Screen").fixedSize().accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                        screenPicker(for: screen).fixedSize()
                     }
-                    .pickerStyle(.menu)
-                    .controlSize(.large)
-                    .tint(Color.ink)
-                    .labelsHidden()
-                    .frame(width: 168)
-                    .accessibilityHint("Chooses a screen for snowball actions.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Screen").accessibilityHidden(true)
+                        screenPicker(for: screen)
+                    }
                 }
                 .frame(minHeight: 36)
             }
@@ -372,6 +368,19 @@ private struct SnowballsSection: View {
             if let hint = controls.hint { Note(hint) }
         }
         .onChange(of: controls.screen?.key, initial: true) { _, key in selection = key }
+    }
+
+    private func screenPicker(for screen: Screen) -> some View {
+        Picker("Screen", selection: Binding(get: { screen.key }, set: { selection = $0 })) {
+            ForEach(controls.screens) { display in
+                Text(display.name).tag(display.key)
+            }
+        }
+        .pickerStyle(.menu)
+        .controlSize(.large)
+        .tint(Color.ink)
+        .labelsHidden()
+        .accessibilityHint("Chooses a screen for snowball actions.")
     }
 
     private var makeButton: some View {
