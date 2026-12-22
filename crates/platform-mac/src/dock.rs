@@ -254,23 +254,32 @@ fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
 /// Dock support is chosen; it takes effect once the permission is granted.
 static SUPPORT: AtomicBool = AtomicBool::new(false);
 
-/// Dock support: the exact strip, Docks on the sides or hiding, and minimised windows, through
-/// Accessibility. Only the user's own menu choice may `ask` for the permission.
-pub(crate) fn support(mtm: MainThreadMarker, on: bool, ask: bool) {
+fn apply_support(on: bool, trusted: bool, update: impl FnOnce(), publish: impl FnOnce()) {
     SUPPORT.store(on, Relaxed);
-    let granted = on
-        && if ask {
-            crate::ax::ask()
-        } else {
-            crate::ax::trusted()
-        };
-    if crate::ax::ON.swap(granted, Relaxed) != granted {
+    let granted = on && trusted;
+    let changed = crate::ax::ON.swap(granted, Relaxed) != granted;
+    if changed {
         crate::stats::event(format!(
             "dock support: {}",
             if granted { "exact" } else { "estimated" }
         ));
     }
-    update(mtm);
+    update();
+    if changed {
+        publish();
+    }
+}
+
+/// Dock support: the exact strip, Docks on the sides or hiding, and minimised windows, through
+/// Accessibility. Only the user's own menu choice may `ask` for the permission.
+pub(crate) fn support(mtm: MainThreadMarker, on: bool, ask: bool) {
+    let trusted = on
+        && if ask {
+            crate::ax::ask()
+        } else {
+            crate::ax::trusted()
+        };
+    apply_support(on, trusted, || update(mtm), crate::control::publish);
 }
 
 pub(crate) fn supported() -> bool {
@@ -737,5 +746,37 @@ mod tests {
         println!("{tiles:?}");
         // Finder, the Trash and a separator are always there.
         assert!(tiles.count >= 2 && tiles.separators >= 1 && tiles.size > 0.0);
+    }
+
+    #[test]
+    fn trust_changes_publish_after_updating_dock_support() {
+        let was_support = SUPPORT.swap(false, Relaxed);
+        let was_ax = crate::ax::ON.swap(false, Relaxed);
+        let events = std::cell::RefCell::new(Vec::new());
+        let run = |on, trusted| {
+            events.borrow_mut().clear();
+            apply_support(
+                on,
+                trusted,
+                || events.borrow_mut().push("update"),
+                || events.borrow_mut().push("publish"),
+            );
+            events.borrow().clone()
+        };
+
+        // Turning support on without trust leaves ax::ON unchanged.
+        assert_eq!(run(true, false), ["update"]);
+        assert!(supported() && !crate::ax::on());
+        // Granting Accessibility publishes after updating.
+        assert_eq!(run(true, true), ["update", "publish"]);
+        assert!(supported() && crate::ax::on());
+        // Redundant checks do not republish.
+        assert_eq!(run(true, true), ["update"]);
+        // Revoking Accessibility publishes again so Home reflects Estimated.
+        assert_eq!(run(true, false), ["update", "publish"]);
+        assert!(supported() && !crate::ax::on());
+
+        SUPPORT.store(was_support, Relaxed);
+        crate::ax::ON.store(was_ax, Relaxed);
     }
 }

@@ -1157,7 +1157,6 @@ fn wait_for_trust(checks: u32) {
         if crate::ax::trusted() {
             let mtm = MainThreadMarker::new().expect("main queue");
             crate::dock::support(mtm, true, false);
-            publish();
         } else if checks > 1 {
             wait_for_trust(checks - 1);
         }
