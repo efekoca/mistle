@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use effects_core::crash::Reports;
 use effects_core::effects_break::{Clock, EffectsBreak, MAX_MINUTES};
@@ -1966,6 +1966,119 @@ fn align_wallpaper_ownership(monitors: &[KeyedMonitor], known: &[(String, bool)]
         .collect()
 }
 
+/// How long an opaque window must continuously cover a monitor's work area before pausing its
+/// wallpaper motion, avoiding teardown/rebuild churn when switching windows.
+const MOTION_COVER_PAUSE_DELAY: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MotionCoverEval {
+    paused: Vec<bool>,
+    next_deadline: Option<Instant>,
+    next_timer_ms: Option<u32>,
+}
+
+/// Tracks per-monitor work-area coverage so wallpaper motion pauses only after a monitor stays
+/// covered for [`MOTION_COVER_PAUSE_DELAY`] and restarts at once when uncovered.
+#[derive(Clone, Debug, Default)]
+struct MotionCoverPause {
+    covered_since: Vec<(String, Instant)>,
+}
+
+impl MotionCoverPause {
+    fn reset(&mut self) {
+        self.covered_since.clear();
+    }
+
+    fn update(
+        &mut self,
+        monitors: &[KeyedMonitor],
+        covered_now: &[bool],
+        now: Instant,
+    ) -> MotionCoverEval {
+        self.covered_since
+            .retain(|(key, _)| monitors.iter().any(|m| m.key == *key));
+
+        let mut paused = Vec::with_capacity(monitors.len());
+        let mut next_deadline: Option<Instant> = None;
+
+        for (i, keyed) in monitors.iter().enumerate() {
+            let covered = covered_now.get(i).copied().unwrap_or(false);
+            if !covered {
+                self.covered_since.retain(|(k, _)| k != &keyed.key);
+                paused.push(false);
+                continue;
+            }
+            let since = match self.covered_since.iter().find(|(k, _)| k == &keyed.key) {
+                Some(&(_, since)) => since,
+                None => {
+                    self.covered_since.push((keyed.key.clone(), now));
+                    now
+                }
+            };
+            let elapsed = now.saturating_duration_since(since);
+            if elapsed >= MOTION_COVER_PAUSE_DELAY {
+                paused.push(true);
+            } else {
+                paused.push(false);
+                let deadline = since + MOTION_COVER_PAUSE_DELAY;
+                next_deadline = Some(match next_deadline {
+                    Some(existing) if existing <= deadline => existing,
+                    _ => deadline,
+                });
+            }
+        }
+
+        let next_timer_ms = next_deadline.map(|deadline| {
+            let remaining = deadline.saturating_duration_since(now);
+            let ms = remaining.as_millis().min(u128::from(USER_TIMER_MAX)) as u32;
+            let rounded_up = if remaining.subsec_nanos() % 1_000_000 != 0 {
+                ms.saturating_add(1)
+            } else {
+                ms
+            };
+            rounded_up.clamp(USER_TIMER_MIN, USER_TIMER_MAX)
+        });
+
+        MotionCoverEval {
+            paused,
+            next_deadline,
+            next_timer_ms,
+        }
+    }
+}
+
+/// Evaluates which monitors currently have an eligible wallpaper-motion target whose work area is
+/// covered by one opaque window. When `windows` is `None` (tracker paused or snapshot stale),
+/// returns all `false` so wallpaper motion stays on the safe side and keeps rendering.
+fn covered_motion_monitors(
+    monitors: &[KeyedMonitor],
+    overlay_keys: &[String],
+    active: &[bool],
+    owned_by_mistle: &[(String, bool)],
+    windows: Option<&[crate::geometry::PixelWindow]>,
+) -> Vec<bool> {
+    let Some(windows) = windows else {
+        return vec![false; monitors.len()];
+    };
+    monitors
+        .iter()
+        .map(|keyed| {
+            let overlay_active = overlay_keys
+                .iter()
+                .position(|k| k == &keyed.key)
+                .and_then(|idx| active.get(idx).copied())
+                .unwrap_or(false);
+            let owned = owned_by_mistle
+                .iter()
+                .find(|(k, _)| k == &keyed.key)
+                .is_some_and(|&(_, owned)| owned);
+            overlay_active
+                && owned
+                && crate::geometry::work_area_covered(keyed.monitor.work_area, windows)
+        })
+        .collect()
+}
+
 struct MotionInputs<'a> {
     store: &'a SettingsStore,
     system: SystemState,
@@ -1974,6 +2087,7 @@ struct MotionInputs<'a> {
     active: &'a [bool],
     owned_by_mistle: &'a [bool],
     variant_sizes: &'a [Option<[u32; 2]>],
+    covered: &'a [bool],
 }
 
 fn build_motion_state(inputs: &MotionInputs<'_>) -> ambient::MotionState {
@@ -1991,6 +2105,7 @@ fn build_motion_state(inputs: &MotionInputs<'_>) -> ambient::MotionState {
                 .and_then(|idx| inputs.active.get(idx).copied())
                 .unwrap_or(false);
             let owned = inputs.owned_by_mistle.get(i).copied().unwrap_or(false);
+            let covered = inputs.covered.get(i).copied().unwrap_or(false);
             let variant_size = inputs
                 .variant_sizes
                 .get(i)
@@ -2001,7 +2116,7 @@ fn build_motion_state(inputs: &MotionInputs<'_>) -> ambient::MotionState {
                 key: keyed.key.clone(),
                 pixel_rect: keyed.monitor.frame,
                 variant_size,
-                active: enabled && overlay_active && owned && variant_size.is_some(),
+                active: enabled && overlay_active && owned && variant_size.is_some() && !covered,
             }
         })
         .collect();
@@ -2042,6 +2157,7 @@ struct DeferredUiEvents {
     explorer_restarted: bool,
     render_events: bool,
     objects_changed: bool,
+    motion_cover_check: bool,
 }
 
 impl DeferredUiEvents {
@@ -2067,6 +2183,7 @@ impl DeferredUiEvents {
             explorer_restarted: false,
             render_events: false,
             objects_changed: false,
+            motion_cover_check: false,
         }
     }
 
@@ -2091,6 +2208,7 @@ impl DeferredUiEvents {
             && !self.explorer_restarted
             && !self.render_events
             && !self.objects_changed
+            && !self.motion_cover_check
     }
 
     fn record_quit(&mut self, exit: ExitKind) {
@@ -6769,6 +6887,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert!(state.enabled);
         assert_eq!(state.scene, "aurora-fjord");
@@ -6784,6 +6903,20 @@ mod tests {
         assert!(state.targets[2].active);
         assert_eq!(state.targets[2].variant_size, Some([5120, 2160]));
 
+        // Covering only mon-a pauses mon-a while mon-c keeps running.
+        let covered = build_motion_state(&MotionInputs {
+            store: &store,
+            system: normal_system,
+            monitors: &monitors,
+            overlay_keys: &overlay_keys,
+            active: &active,
+            owned_by_mistle: &owned,
+            variant_sizes: &variants,
+            covered: &[true, false, false],
+        });
+        assert!(!covered.targets[0].active);
+        assert!(covered.targets[2].active);
+
         // External wallpaper replacement on mon-c hides motion only on mon-c.
         let replaced = build_motion_state(&MotionInputs {
             store: &store,
@@ -6793,6 +6926,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &[true, true, false],
             variant_sizes: &variants,
+            covered: &[],
         });
         assert!(replaced.targets[0].active);
         assert!(!replaced.targets[2].active);
@@ -6806,6 +6940,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &[Some([0, 2160]), Some([3840, 2160]), None],
+            covered: &[],
         });
         assert!(!missing_variant.targets[0].active);
         assert_eq!(missing_variant.targets[0].variant_size, None);
@@ -6820,6 +6955,7 @@ mod tests {
             active: &[false, true],
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert!(!paused.targets[0].active);
         assert!(paused.targets[2].active);
@@ -6840,6 +6976,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert!(saving.enabled);
         assert!(saving.power_saving);
@@ -6857,6 +6994,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert!(!reduced.enabled);
         assert!(reduced.reduce_motion);
@@ -6872,6 +7010,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert!(!motion_off.enabled);
         assert!(motion_off.targets.iter().all(|t| !t.active));
@@ -6886,6 +7025,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert!(!wp_off.enabled);
         assert!(wp_off.targets.iter().all(|t| !t.active));
@@ -6911,6 +7051,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert_eq!(preview_wind.wind, 3);
         assert_eq!(preview_wind.scene, "aurora-fjord");
@@ -6936,6 +7077,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert_eq!(preview_recipe.wind, 0);
         // Desktop wallpaper hasn't switched yet during PreviewRecipe, so scene stays aurora-fjord.
@@ -6952,6 +7094,7 @@ mod tests {
             active: &active,
             owned_by_mistle: &owned,
             variant_sizes: &variants,
+            covered: &[],
         });
         assert_eq!(restored.wind, 2);
 
@@ -6978,6 +7121,152 @@ mod tests {
             vec![true, true]
         );
         assert!(!known.iter().any(|(k, _)| k == "mon-b"));
+    }
+
+    #[test]
+    fn motion_cover_pause_delays_stopping_restarts_immediately_and_stays_safe_without_fresh_data() {
+        let f1 = PixelRect::new(0, 0, 1920, 1080);
+        let w1 = PixelRect::new(0, 0, 1920, 1032);
+        let f2 = PixelRect::new(1920, 0, 4480, 1440);
+        let w2 = PixelRect::new(1920, 0, 4480, 1392);
+        let monitors = vec![
+            KeyedMonitor {
+                monitor: sample_monitor(1, f1, w1, 96),
+                key: "mon-a".into(),
+            },
+            KeyedMonitor {
+                monitor: sample_monitor(2, f2, w2, 96),
+                key: "mon-b".into(),
+            },
+        ];
+
+        let mut cover = MotionCoverPause::default();
+        let t0 = Instant::now();
+
+        // Covering mon-a does not stop motion immediately; it arms a 1 s timer.
+        let e0 = cover.update(&monitors, &[true, false], t0);
+        assert_eq!(e0.paused, vec![false, false]);
+        assert_eq!(e0.next_deadline, Some(t0 + MOTION_COVER_PAUSE_DELAY));
+        assert_eq!(e0.next_timer_ms, Some(1_000));
+
+        // Rapid uncover within 1 s cancels cleanly without ever pausing.
+        let e_cancel = cover.update(&monitors, &[false, false], t0 + Duration::from_millis(400));
+        assert_eq!(e_cancel.paused, vec![false, false]);
+        assert_eq!(e_cancel.next_deadline, None);
+        assert_eq!(e_cancel.next_timer_ms, None);
+
+        // Cover mon-a at t1, then mon-b 400 ms later; deadlines track independently.
+        let t1 = t0 + Duration::from_secs(2);
+        let e1 = cover.update(&monitors, &[true, false], t1);
+        assert_eq!(e1.paused, vec![false, false]);
+        assert_eq!(e1.next_timer_ms, Some(1_000));
+
+        let e2 = cover.update(&monitors, &[true, true], t1 + Duration::from_millis(400));
+        assert_eq!(e2.paused, vec![false, false]);
+        assert_eq!(e2.next_deadline, Some(t1 + MOTION_COVER_PAUSE_DELAY));
+        assert_eq!(e2.next_timer_ms, Some(600));
+
+        // Timer waking 5 ms early re-arms clamped to USER_TIMER_MIN without pausing early.
+        let e_early = cover.update(&monitors, &[true, true], t1 + Duration::from_millis(995));
+        assert_eq!(e_early.paused, vec![false, false]);
+        assert_eq!(e_early.next_timer_ms, Some(USER_TIMER_MIN));
+
+        // At 1 s mon-a pauses while mon-b stays active for its remaining 400 ms.
+        let e3 = cover.update(&monitors, &[true, true], t1 + Duration::from_secs(1));
+        assert_eq!(e3.paused, vec![true, false]);
+        assert_eq!(
+            e3.next_deadline,
+            Some(t1 + Duration::from_millis(400) + MOTION_COVER_PAUSE_DELAY)
+        );
+        assert_eq!(e3.next_timer_ms, Some(400));
+
+        // At 1.4 s both pause and no timer remains armed.
+        let e4 = cover.update(&monitors, &[true, true], t1 + Duration::from_millis(1_400));
+        assert_eq!(e4.paused, vec![true, true]);
+        assert_eq!(e4.next_deadline, None);
+        assert_eq!(e4.next_timer_ms, None);
+
+        // Uncovering mon-a restarts it immediately while mon-b stays paused.
+        let e5 = cover.update(&monitors, &[false, true], t1 + Duration::from_millis(1_401));
+        assert_eq!(e5.paused, vec![false, true]);
+        assert_eq!(e5.next_deadline, None);
+        assert_eq!(e5.next_timer_ms, None);
+
+        // Unplugging mon-b prunes its state cleanly.
+        let e6 = cover.update(&monitors[..1], &[false], t1 + Duration::from_millis(1_500));
+        assert_eq!(e6.paused, vec![false]);
+        assert!(cover.covered_since.is_empty());
+
+        // End-to-end check with `covered_motion_monitors` + `build_motion_state`:
+        // stale/absent snapshot keeps rendering; fresh opaque maximised window covers only mon-a.
+        let store = SettingsStore::open(
+            Settings {
+                wallpaper: true,
+                wallpaper_scene: Some("aurora-fjord".into()),
+                wallpaper_motion: Some(true),
+                ..Settings::default()
+            },
+            None,
+        );
+        let overlay_keys = vec!["mon-a".to_owned(), "mon-b".to_owned()];
+        let active = vec![true, true];
+        let owned = vec![true, true];
+        let owned_keys = vec![("mon-a".to_owned(), true), ("mon-b".to_owned(), true)];
+        let variants = vec![Some([3840, 2160]), Some([3840, 2160])];
+        let base = MotionInputs {
+            store: &store,
+            system: SystemState::default(),
+            monitors: &monitors,
+            overlay_keys: &overlay_keys,
+            active: &active,
+            owned_by_mistle: &owned,
+            variant_sizes: &variants,
+            covered: &[],
+        };
+        assert_eq!(
+            covered_motion_monitors(&monitors, &overlay_keys, &active, &owned_keys, None),
+            vec![false, false]
+        );
+
+        let windows = [
+            crate::geometry::PixelWindow {
+                id: 1,
+                frame: PixelRect::new(-8, -8, 1928, 1040),
+                seen: 1.0,
+                opaque: true,
+            },
+            crate::geometry::PixelWindow {
+                id: 2,
+                frame: w2,
+                seen: 1.0,
+                opaque: false, // layered/transparent window on mon-b must not cover
+            },
+        ];
+        let now_covered = covered_motion_monitors(
+            &monitors,
+            &overlay_keys,
+            &active,
+            &owned_keys,
+            Some(&windows),
+        );
+        assert_eq!(now_covered, vec![true, false]);
+
+        let mut cover = MotionCoverPause::default();
+        let _ = cover.update(&monitors, &now_covered, t0);
+        let after_delay = cover.update(&monitors, &now_covered, t0 + MOTION_COVER_PAUSE_DELAY);
+        let state = build_motion_state(&MotionInputs {
+            covered: &after_delay.paused,
+            ..base
+        });
+        assert!(!state.targets[0].active);
+        assert!(state.targets[1].active);
+
+        // Deferred cover timer check drains while wallpaper COM is busy.
+        let mut deferred = DeferredUiEvents::new();
+        deferred.motion_cover_check = true;
+        assert!(!deferred.is_empty());
+        assert!(deferred.take_ready(true).motion_cover_check);
+        assert!(deferred.is_empty());
     }
 
     #[test]
@@ -7170,6 +7459,7 @@ mod tests {
                 active: &active,
                 owned_by_mistle: &owned,
                 variant_sizes: &variants,
+                covered: &[],
             });
             assert_eq!(motion.wallpaper_time, mode);
         }

@@ -440,6 +440,39 @@ pub struct PixelWindow {
     pub frame: PixelRect,
     /// When `frame` was read, in seconds on the tracker's monotonic clock.
     pub seen: f64,
+    /// True when DWM confirmed the window's visible bounds and uncloaked state and it is neither
+    /// layered nor transparent.
+    pub opaque: bool,
+}
+
+/// Maximum pixel gap allowed along each edge when checking whether one opaque window covers a
+/// monitor's work area (absorbs 1–2 px auto-hide taskbar strips and fractional DPI rounding).
+pub const WORK_AREA_COVER_TOLERANCE_PX: i32 = 4;
+
+/// True when `window` covers `work_area` within [`WORK_AREA_COVER_TOLERANCE_PX`] on every edge.
+///
+/// Maximised windows on Windows often extend past the monitor while auto-hide taskbars leave a
+/// 1–2 px edge strip; both count as covering.
+pub fn rect_covers_work_area(window: PixelRect, work_area: PixelRect) -> bool {
+    let tol = i64::from(WORK_AREA_COVER_TOLERANCE_PX);
+    if window.is_empty()
+        || work_area.is_empty()
+        || i64::from(work_area.width()) <= tol * 2
+        || i64::from(work_area.height()) <= tol * 2
+    {
+        return false;
+    }
+    i64::from(window.left) <= i64::from(work_area.left) + tol
+        && i64::from(window.top) <= i64::from(work_area.top) + tol
+        && i64::from(window.right) >= i64::from(work_area.right) - tol
+        && i64::from(window.bottom) >= i64::from(work_area.bottom) - tol
+}
+
+/// True when at least one opaque visible window in `windows` covers `work_area`.
+pub fn work_area_covered(work_area: PixelRect, windows: &[PixelWindow]) -> bool {
+    windows
+        .iter()
+        .any(|w| w.opaque && rect_covers_work_area(w.frame, work_area))
 }
 
 /// Latest global window snapshot in physical pixels, projected per monitor into local point
@@ -526,6 +559,10 @@ pub struct WindowCandidate {
 impl WindowCandidate {
     fn can_perch(&self) -> bool {
         self.dwm_confirmed && self.style & WS_MAXIMIZE == 0
+    }
+
+    fn is_opaque(&self) -> bool {
+        self.dwm_confirmed && (self.ex_style & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == 0
     }
 }
 
@@ -620,6 +657,7 @@ pub fn filter_windows(candidates: &[WindowCandidate], own_pid: u32, seen: f64) -
             id: c.id,
             frame: c.frame,
             seen,
+            opaque: c.is_opaque(),
         })
         .collect()
 }
@@ -677,6 +715,7 @@ impl SnapshotState {
                         id: c.id,
                         frame: c.frame,
                         seen,
+                        opaque: c.is_opaque(),
                     });
                 }
                 WindowState::Minimised => minimised_now.push(c.id),
@@ -754,6 +793,7 @@ impl SnapshotState {
             id: candidate.id,
             frame: candidate.frame,
             seen,
+            opaque: candidate.is_opaque(),
         };
         if let Some(existing) = self
             .snapshot
@@ -1139,18 +1179,21 @@ pub(crate) mod tests {
                     id: 10,
                     frame: PixelRect::new(100, 100, 500, 400),
                     seen: 1.0,
+                    opaque: true,
                 },
                 // Spans across the seam between left (1x) and right (2x).
                 PixelWindow {
                     id: 20,
                     frame: PixelRect::new(1720, 200, 2520, 800),
                     seen: 1.0,
+                    opaque: true,
                 },
                 // Flush with right's left edge: belongs to right only.
                 PixelWindow {
                     id: 30,
                     frame: PixelRect::new(1920, 400, 2920, 1000),
                     seen: 1.0,
+                    opaque: true,
                 },
             ],
             no_perch: Arc::default(),
@@ -1162,6 +1205,7 @@ pub(crate) mod tests {
             id: 20,
             frame: PixelRect::new(1720, 200, 2520, 800),
             seen: 1.02,
+            opaque: true,
         });
 
         let mut on_left = Snapshot::default();
@@ -1230,6 +1274,7 @@ pub(crate) mod tests {
                 id: 1,
                 frame: PixelRect::from_xywh(i as i32 * 10, 0, 400, 300),
                 seen: f64::from(i) * 0.016,
+                opaque: true,
             });
         }
         assert_eq!(snap.trail.len(), TRAIL);
@@ -1238,6 +1283,105 @@ pub(crate) mod tests {
             snap.trail.back().unwrap().frame.left,
             (TRAIL as i32 + 4) * 10
         );
+    }
+
+    #[test]
+    fn work_area_coverage_handles_maximised_overhang_autohide_and_non_opaque_windows() {
+        let primary_work = PixelRect::new(0, 0, 1920, 1032);
+        let autohide_work = PixelRect::new(0, 0, 1920, 1080);
+        let left_work = PixelRect::new(-1920, 0, 0, 1040);
+
+        // Exact fit, maximised extending past the monitor, and edge gaps within 4 px tolerance.
+        assert!(rect_covers_work_area(primary_work, primary_work));
+        assert!(rect_covers_work_area(
+            PixelRect::new(-8, -8, 1928, 1040),
+            primary_work
+        ));
+        assert!(rect_covers_work_area(
+            PixelRect::new(0, 0, 1920, 1078),
+            autohide_work
+        ));
+        assert!(rect_covers_work_area(
+            PixelRect::new(4, 4, 1916, 1028),
+            primary_work
+        ));
+        assert!(rect_covers_work_area(
+            PixelRect::new(-1928, -8, 8, 1048),
+            left_work
+        ));
+
+        // Beyond tolerance, half-screen, adjacent monitor, empty, or tiny degenerate rects.
+        assert!(!rect_covers_work_area(
+            PixelRect::new(5, 0, 1920, 1032),
+            primary_work
+        ));
+        assert!(!rect_covers_work_area(
+            PixelRect::new(0, 0, 1920, 1027),
+            primary_work
+        ));
+        assert!(!rect_covers_work_area(
+            PixelRect::new(0, 0, 960, 1032),
+            primary_work
+        ));
+        assert!(!rect_covers_work_area(
+            PixelRect::new(1920, 0, 3840, 1032),
+            primary_work
+        ));
+        assert!(!rect_covers_work_area(
+            PixelRect::new(0, 0, 0, 1032),
+            primary_work
+        ));
+        assert!(!rect_covers_work_area(
+            PixelRect::new(0, 0, 1920, 1032),
+            PixelRect::new(0, 0, 8, 8)
+        ));
+
+        // Non-opaque, own-process, minimised, cloaked, and unconfirmed windows never count.
+        let mut tracker = SnapshotState::default();
+        let mut layered_translucent = candidate(1, primary_work);
+        layered_translucent.ex_style = WS_EX_LAYERED;
+        layered_translucent.layered_alpha = Some(200);
+
+        let mut layered_per_pixel = candidate(2, primary_work);
+        layered_per_pixel.ex_style = WS_EX_LAYERED;
+
+        let mut transparent = candidate(3, primary_work);
+        transparent.ex_style = WS_EX_TRANSPARENT;
+
+        let mut unconfirmed = candidate(4, primary_work);
+        unconfirmed.dwm_confirmed = false;
+
+        let mut own_overlay = candidate(5, primary_work);
+        own_overlay.pid = OWN_PID;
+
+        let mut minimised = candidate(6, primary_work);
+        minimised.iconic = true;
+
+        let mut cloaked = candidate(7, primary_work);
+        cloaked.cloaked = true;
+
+        let snap = tracker.apply_full(
+            &[
+                layered_translucent,
+                layered_per_pixel,
+                transparent,
+                unconfirmed,
+                own_overlay,
+                minimised,
+                cloaked,
+            ],
+            OWN_PID,
+            1.0,
+            None,
+        );
+        assert!(!work_area_covered(primary_work, &snap.windows));
+
+        // One opaque visible maximised window covers only the monitor it fills.
+        let mut maximised = candidate(8, PixelRect::new(-8, -8, 1928, 1040));
+        maximised.style = WS_MAXIMIZE;
+        let snap = tracker.apply_full(&[maximised], OWN_PID, 2.0, None);
+        assert!(work_area_covered(primary_work, &snap.windows));
+        assert!(!work_area_covered(left_work, &snap.windows));
     }
 
     #[test]

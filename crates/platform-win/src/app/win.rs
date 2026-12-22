@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::{AcqRel, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex, Once, mpsc};
 use std::thread::LocalKey;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use effects_core::effects_break::Clock;
 use effects_core::hesper_schedule::{self, Activity, Calendar};
@@ -54,19 +54,19 @@ use super::render::{
 };
 use super::{
     DeferredUiEvents, ExitKind, ForegroundReading, ForegroundTracker, ForegroundUpdate, GameCache,
-    LayoutAction, LocalTime, LoginOutcome, LoginSlot, LoginState, MonitorSpec, MotionInputs,
-    PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession, SettingsStore,
-    SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN, advance_wallpaper_with,
-    align_wallpaper_ownership, apply_wallpaper_command_with, build_motion_state, build_panel_model,
-    classify_foreground_game, copy_wallpaper_fields, effective_taskbars, evaluate_pause,
-    format_power_setup, format_screen_setup, format_snow_setup, is_framed_maximised,
-    is_wallpaper_setting_change, merge_wallpaper_ownership, pair_wallpaper_ownership,
-    plan_break_timer, plan_console_attach, plan_layout_change, plan_monitor_specs,
-    recipe_scene_command, recovery_delay_ms, recovery_pause_decision, resolve_home_exe_current,
-    resolve_tray_make_screen, resolve_wallpaper_timer, restore_wallpaper_on_exit_with,
-    sync_tracking_counters, sync_wallpaper_with, system_time_to_unix_ms,
-    system_transition_rechecks_break, take_tray_sync, unix_ms_to_filetime_ticks,
-    update_resolved_monitors, window_corner_radius,
+    LayoutAction, LocalTime, LoginOutcome, LoginSlot, LoginState, MonitorSpec, MotionCoverPause,
+    MotionInputs, PauseDecision, PauseEventTracker, PauseInputs, ProcessEntry, ReportSession,
+    SettingsStore, SnowConfig, StateInputs, StateUpdates, USER_TIMER_MAX, USER_TIMER_MIN,
+    advance_wallpaper_with, align_wallpaper_ownership, apply_wallpaper_command_with,
+    build_motion_state, build_panel_model, classify_foreground_game, copy_wallpaper_fields,
+    covered_motion_monitors, effective_taskbars, evaluate_pause, format_power_setup,
+    format_screen_setup, format_snow_setup, is_framed_maximised, is_wallpaper_setting_change,
+    merge_wallpaper_ownership, pair_wallpaper_ownership, plan_break_timer, plan_console_attach,
+    plan_layout_change, plan_monitor_specs, recipe_scene_command, recovery_delay_ms,
+    recovery_pause_decision, resolve_home_exe_current, resolve_tray_make_screen,
+    resolve_wallpaper_timer, restore_wallpaper_on_exit_with, sync_tracking_counters,
+    sync_wallpaper_with, system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync,
+    unix_ms_to_filetime_ticks, update_resolved_monitors, window_corner_radius,
 };
 use crate::ambient;
 use crate::displays::ResolvedMonitors;
@@ -109,6 +109,7 @@ const TIMER_FULLSCREEN_POLL: usize = 3;
 const TIMER_BREAK_EXPIRY: usize = 4;
 const TIMER_WALLPAPER_CHANGE: usize = 5;
 const TIMER_HESPER_POLL: usize = 6;
+const TIMER_MOTION_COVER_PAUSE: usize = 7;
 
 const SCREENS_REBUILD_DEBOUNCE_MS: u32 = 100;
 const FULLSCREEN_POLL_INTERVAL_MS: u32 = 250;
@@ -295,6 +296,9 @@ struct App {
     wallpaper_scenes: Vec<String>,
     ambient: Option<ambient::Controller>,
     last_motion: Option<ambient::MotionState>,
+    motion_cover: MotionCoverPause,
+    motion_cover_deadline: Option<Instant>,
+    motion_cover_paused: Vec<bool>,
     login: LoginState,
     login_slot: Arc<LoginSlot>,
     login_client: Option<Client>,
@@ -482,6 +486,58 @@ impl App {
         );
     }
 
+    fn update_motion_cover(&mut self) -> bool {
+        if !self
+            .ambient
+            .as_ref()
+            .is_some_and(ambient::Controller::is_available)
+        {
+            return false;
+        }
+        let motion_enabled = self.store.settings.wallpaper
+            && self.store.settings.wallpaper_motion()
+            && !self.system.reduce_motion;
+        if !motion_enabled || !self.tracking_active || !self.tracker.has_fresh_snapshot() {
+            self.motion_cover.reset();
+            if self.motion_cover_deadline.take().is_some() {
+                self.set_timer(TIMER_MOTION_COVER_PAUSE, None);
+            }
+            let changed = self.motion_cover_paused.iter().any(|&p| p);
+            self.motion_cover_paused.clear();
+            return changed;
+        }
+        let covered_now = match self.tracker.snapshot().lock() {
+            Ok(snapshot) => covered_motion_monitors(
+                &self.resolved_monitors.monitors,
+                &self.monitor_keys,
+                &self.pause_events.active,
+                &self.wallpaper_owned,
+                Some(&snapshot.windows),
+            ),
+            Err(_) => covered_motion_monitors(
+                &self.resolved_monitors.monitors,
+                &self.monitor_keys,
+                &self.pause_events.active,
+                &self.wallpaper_owned,
+                None,
+            ),
+        };
+        let eval = self.motion_cover.update(
+            &self.resolved_monitors.monitors,
+            &covered_now,
+            Instant::now(),
+        );
+        if self.motion_cover_deadline != eval.next_deadline {
+            self.motion_cover_deadline = eval.next_deadline;
+            self.set_timer(TIMER_MOTION_COVER_PAUSE, eval.next_timer_ms);
+        }
+        let changed = self.motion_cover_paused != eval.paused;
+        if changed {
+            self.motion_cover_paused = eval.paused;
+        }
+        changed
+    }
+
     fn sync_ambient(&mut self, force: bool) {
         if !self
             .ambient
@@ -490,6 +546,11 @@ impl App {
         {
             return;
         }
+        self.update_motion_cover();
+        self.push_ambient(force);
+    }
+
+    fn push_ambient(&mut self, force: bool) {
         let scene = self.store.settings.scene();
         let owned =
             align_wallpaper_ownership(&self.resolved_monitors.monitors, &self.wallpaper_owned);
@@ -512,6 +573,7 @@ impl App {
             active: &self.pause_events.active,
             owned_by_mistle: &owned,
             variant_sizes: &variant_sizes,
+            covered: &self.motion_cover_paused,
         });
         let changed = self.last_motion.as_ref() != Some(&next);
         if changed || (force && ambient::has_eligible_target(&next)) {
@@ -987,6 +1049,7 @@ impl App {
                                 &specs,
                                 &self.monitor_keys,
                             )));
+                        self.sync_ambient(false);
                         return false;
                     }
                 }
@@ -1088,6 +1151,7 @@ impl App {
             TIMER_BREAK_EXPIRY,
             TIMER_WALLPAPER_CHANGE,
             TIMER_HESPER_POLL,
+            TIMER_MOTION_COVER_PAUSE,
         ] {
             self.set_timer(id, None);
         }
@@ -1256,6 +1320,15 @@ fn drain_deferred() {
         }
         if pending.objects_changed && matches!(try_with_app(|_| ()), BorrowApp::Busy) {
             defer(|d| d.objects_changed = true);
+        }
+        if pending.motion_cover_check {
+            let _ = try_with_app(|app| {
+                app.motion_cover_deadline = None;
+                app.set_timer(TIMER_MOTION_COVER_PAUSE, None);
+                if app.update_motion_cover() {
+                    app.push_ambient(false);
+                }
+            });
         }
         if pending.ipc {
             drain_ipc();
@@ -1884,10 +1957,10 @@ fn handle_explorer_restarted() {
 
 fn handle_tracking_update(poll_notification: bool) {
     let synced = APP.with(|cell| {
-        let Ok(slot) = cell.try_borrow() else {
+        let Ok(mut slot) = cell.try_borrow_mut() else {
             return BorrowApp::Busy;
         };
-        let Some(app) = slot.as_ref() else {
+        let Some(app) = slot.as_mut() else {
             return BorrowApp::Absent;
         };
         sync_tracking_counters(
@@ -1897,6 +1970,9 @@ fn handle_tracking_update(poll_notification: bool) {
         );
         if app.current_event == Event::Hesper {
             app.render.send(RenderCommand::CheckVisitPath);
+        }
+        if app.update_motion_cover() {
+            app.push_ambient(false);
         }
         BorrowApp::Ran(())
     });
@@ -2438,6 +2514,9 @@ fn run_inner(options: Options) -> Result<(), String> {
             wallpaper_scenes: Vec::new(),
             ambient,
             last_motion: None,
+            motion_cover: MotionCoverPause::default(),
+            motion_cover_deadline: None,
+            motion_cover_paused: Vec::new(),
             login: LoginState::default(),
             login_slot: Arc::new(LoginSlot::new()),
             login_client: None,
@@ -2633,6 +2712,20 @@ unsafe extern "system" fn control_wnd_proc(
             }
             TIMER_WALLPAPER_CHANGE => advance_wallpaper_due(),
             TIMER_HESPER_POLL => poll_hesper_surprise(),
+            TIMER_MOTION_COVER_PAUSE => {
+                if matches!(
+                    try_with_app(|app| {
+                        app.motion_cover_deadline = None;
+                        app.set_timer(TIMER_MOTION_COVER_PAUSE, None);
+                        if app.update_motion_cover() {
+                            app.push_ambient(false);
+                        }
+                    }),
+                    BorrowApp::Busy
+                ) {
+                    defer(|d| d.motion_cover_check = true);
+                }
+            }
             _ => {}
         },
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },

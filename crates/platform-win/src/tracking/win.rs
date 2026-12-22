@@ -2,8 +2,8 @@
 
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
@@ -114,6 +114,8 @@ struct LoopState {
     shared: SharedSnapshot,
     counters: Arc<TrackingCounters>,
     paused_flag: Arc<AtomicBool>,
+    epoch: usize,
+    published_epoch: Arc<AtomicUsize>,
     paused: bool,
     on_update: NotifyCallback,
 }
@@ -138,6 +140,8 @@ pub struct Tracker {
     snapshot: SharedSnapshot,
     counters: Arc<TrackingCounters>,
     paused: Arc<AtomicBool>,
+    target_epoch: AtomicUsize,
+    published_epoch: Arc<AtomicUsize>,
     stopping: Arc<AtomicBool>,
 }
 
@@ -165,10 +169,14 @@ impl Tracker {
     ) -> Result<Self, String> {
         let counters = Arc::new(TrackingCounters::default());
         let paused = Arc::new(AtomicBool::new(start_paused));
+        let initial_epoch = usize::from(!start_paused);
+        let target_epoch = AtomicUsize::new(initial_epoch);
+        let published_epoch = Arc::new(AtomicUsize::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
         let shared = Arc::clone(&snapshot);
         let thread_counters = Arc::clone(&counters);
         let thread_paused = Arc::clone(&paused);
+        let thread_published_epoch = Arc::clone(&published_epoch);
         let thread_stopping = Arc::clone(&stopping);
         let callback: NotifyCallback = Arc::new(on_update);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<u32>(1);
@@ -181,6 +189,7 @@ impl Tracker {
                     shared,
                     thread_counters,
                     thread_paused,
+                    thread_published_epoch,
                     thread_stopping,
                     start_paused,
                     callback,
@@ -202,6 +211,8 @@ impl Tracker {
             snapshot,
             counters,
             paused,
+            target_epoch,
+            published_epoch,
             stopping,
         })
     }
@@ -215,22 +226,31 @@ impl Tracker {
     }
 
     pub fn is_paused(&self) -> bool {
-        self.paused.load(Relaxed)
+        self.paused.load(Acquire)
+    }
+
+    /// True when the tracker is actively listening and has published at least one full snapshot
+    /// since the latest `start` or `resume`.
+    pub fn has_fresh_snapshot(&self) -> bool {
+        !self.paused.load(Acquire)
+            && self.published_epoch.load(Acquire) == self.target_epoch.load(Acquire)
     }
 
     /// Unhooks all WinEvent hooks and puts the tracker thread to sleep while effects are off.
     pub fn pause(&self) {
-        self.post(WM_TRACKER_PAUSE);
+        self.target_epoch.fetch_add(1, AcqRel);
+        self.post(WM_TRACKER_PAUSE, 0);
     }
 
     /// Re-installs WinEvent hooks and runs an immediate full enumeration before delivering events.
     pub fn resume(&self) {
-        self.post(WM_TRACKER_RESUME);
+        let epoch = self.target_epoch.fetch_add(1, AcqRel).wrapping_add(1);
+        self.post(WM_TRACKER_RESUME, epoch);
     }
 
     /// Requests an immediate full enumeration if the tracker is currently active.
     pub fn refresh(&self) {
-        self.post(WM_TRACKER_REFRESH);
+        self.post(WM_TRACKER_REFRESH, 0);
     }
 
     /// Unhooks and joins the tracker thread cleanly.
@@ -238,10 +258,12 @@ impl Tracker {
         self.stop();
     }
 
-    fn post(&self, msg: u32) {
+    fn post(&self, msg: u32, wparam: usize) {
         // SAFETY: `self.thread_id` is a Win32 thread ID whose message queue was created before
         // `spawn` returned.
-        if let Err(err) = unsafe { PostThreadMessageW(self.thread_id, msg, WPARAM(0), LPARAM(0)) } {
+        if let Err(err) =
+            unsafe { PostThreadMessageW(self.thread_id, msg, WPARAM(wparam), LPARAM(0)) }
+        {
             eprintln!("PostThreadMessageW({msg}) failed: {err}");
         }
     }
@@ -269,11 +291,13 @@ impl Drop for Tracker {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_thread(
     ready_tx: mpsc::SyncSender<u32>,
     shared: SharedSnapshot,
     counters: Arc<TrackingCounters>,
     paused_flag: Arc<AtomicBool>,
+    published_epoch: Arc<AtomicUsize>,
     stopping: Arc<AtomicBool>,
     start_paused: bool,
     on_update: NotifyCallback,
@@ -296,12 +320,14 @@ fn run_thread(
         shared,
         counters,
         paused_flag,
+        epoch: 0,
+        published_epoch,
         paused: true,
         on_update,
     };
     let mut batch = PendingEvents::new();
     if !start_paused {
-        state.resume();
+        state.resume(1);
     }
     let _ = ready_tx.send(thread_id);
 
@@ -315,7 +341,8 @@ fn run_thread(
             if msg.message == WM_QUIT || stopping.load(Relaxed) {
                 return;
             }
-            let handled = msg.hwnd.0.is_null() && state.handle_control_message(msg.message);
+            let handled =
+                msg.hwnd.0.is_null() && state.handle_control_message(msg.message, msg.wParam);
             if !handled {
                 // SAFETY: `msg` was just retrieved by `PeekMessageW`.
                 unsafe {
@@ -339,10 +366,10 @@ fn run_thread(
 }
 
 impl LoopState {
-    fn handle_control_message(&mut self, message: u32) -> bool {
+    fn handle_control_message(&mut self, message: u32, wparam: WPARAM) -> bool {
         match message {
             WM_TRACKER_PAUSE => self.pause(),
-            WM_TRACKER_RESUME => self.resume(),
+            WM_TRACKER_RESUME => self.resume(wparam.0),
             WM_TRACKER_REFRESH => self.refresh(),
             _ => return false,
         }
@@ -358,18 +385,18 @@ impl LoopState {
         self.coalescer.reset();
         self.windows.clear_trail();
         self.paused = true;
-        self.paused_flag.store(true, Relaxed);
+        self.paused_flag.store(true, Release);
     }
 
-    fn resume(&mut self) {
-        if !self.paused {
-            return;
+    fn resume(&mut self, epoch: usize) {
+        self.epoch = epoch;
+        if self.paused {
+            self.paused = false;
+            self.paused_flag.store(false, Release);
+            // Capture changes during the initial enumeration.
+            PENDING.set(Some(PendingEvents::new()));
+            install_hooks(&mut self.hooks);
         }
-        self.paused = false;
-        self.paused_flag.store(false, Relaxed);
-        // Capture changes during the initial enumeration.
-        PENDING.set(Some(PendingEvents::new()));
-        install_hooks(&mut self.hooks);
         self.refresh();
     }
 
@@ -542,7 +569,11 @@ fn enumerate_all(state: &mut LoopState, at: f64) -> bool {
     state
         .windows
         .apply_full(&ctx.candidates, state.own_pid, at, dragged);
-    publish_snapshot(&state.shared, state.windows.snapshot())
+    if !publish_snapshot(&state.shared, state.windows.snapshot()) {
+        return false;
+    }
+    state.published_epoch.store(state.epoch, Release);
+    true
 }
 
 fn read_single_window(state: &mut LoopState, hwnd: HWND, at: f64) -> bool {
