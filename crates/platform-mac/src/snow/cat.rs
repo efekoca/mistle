@@ -8,6 +8,7 @@ use effects_render::{
 };
 use objc2_foundation::NSBundle;
 use std::{path::PathBuf, sync::LazyLock};
+mod map;
 mod texture;
 
 static CAPTURES: LazyLock<Captures> = LazyLock::new(|| {
@@ -17,6 +18,7 @@ static CAPTURES: LazyLock<Captures> = LazyLock::new(|| {
         crate::stats::event(format!("Cat unavailable: {reason}"));
         dispatch2::DispatchQueue::main().exec_async(crate::control::cat_unavailable);
     })
+    .mapped(map::map)
 });
 
 pub(crate) fn cat_available() -> bool {

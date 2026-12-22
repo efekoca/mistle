@@ -20,7 +20,7 @@ mod dusting;
 mod frames;
 mod perch;
 mod rest;
-pub use frames::FrameSet;
+pub use frames::{Bytes, FrameSet};
 mod play;
 pub(crate) use bed::Bed;
 pub use bed::BedFrame;

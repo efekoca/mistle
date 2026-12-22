@@ -1,6 +1,9 @@
 use super::*;
 use effects_render::cat::FrameSet;
-use objc2_metal::{MTLOrigin, MTLRegion, MTLTexture, MTLTextureDescriptor};
+use objc2_metal::{
+    MTLGPUFamily, MTLOrigin, MTLRegion, MTLStorageMode, MTLTexture, MTLTextureDescriptor,
+    MTLTextureUsage,
+};
 
 struct Slot {
     texture: Texture,
@@ -12,6 +15,20 @@ struct Slot {
 pub(super) struct Textures {
     slots: [Option<Slot>; RING_SLOTS],
     current: usize,
+}
+
+/// A texture over plain memory. A new pose is then one copy, where the driver would rearrange and
+/// compress every frame first.
+fn linear(device: &ProtocolObject<dyn MTLDevice>, desc: &MTLTextureDescriptor) -> Option<Texture> {
+    let stride = desc.width() * 4;
+    let aligned = stride % device.minimumLinearTextureAlignmentForPixelFormat(FORMAT) == 0;
+    if !aligned || !device.supportsFamily(MTLGPUFamily::Apple1) {
+        return None;
+    }
+    let buffer = shared_buffer(device, stride * desc.height(), "cat pose");
+    desc.setUsage(MTLTextureUsage::ShaderRead);
+    desc.setStorageMode(MTLStorageMode::Shared);
+    buffer.newTextureWithDescriptor_offset_bytesPerRow(desc, 0, stride)
 }
 
 impl Textures {
@@ -51,7 +68,8 @@ impl Textures {
                     )
                 };
                 Slot {
-                    texture: allocate_atlas(library, &desc),
+                    texture: linear(&library.device(), &desc)
+                        .unwrap_or_else(|| allocate_atlas(library, &desc)),
                     frame: index,
                     reader: None,
                 }
@@ -60,6 +78,15 @@ impl Textures {
             let rows = pixels.len() / (width * 4);
             assert!(rows <= height);
             assert_eq!(pixels.len(), width * rows * 4);
+            if let Some(buffer) = slot.texture.buffer() {
+                unsafe {
+                    buffer
+                        .contents()
+                        .cast::<u8>()
+                        .copy_from_nonoverlapping(NonNull::from(pixels).cast(), pixels.len());
+                }
+                return &self.slots[self.current].as_ref().unwrap().texture;
+            }
             let region = MTLRegion {
                 origin: MTLOrigin { x: 0, y: 0, z: 0 },
                 size: MTLSize {

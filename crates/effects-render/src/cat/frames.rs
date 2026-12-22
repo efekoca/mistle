@@ -5,7 +5,11 @@ use effects_core::{
     cat::{Beat, Cue},
     objects::CatPart,
 };
-use std::{collections::BTreeMap, ops::Range, sync::LazyLock};
+use std::{
+    collections::BTreeMap,
+    ops::{Deref, Range},
+    sync::LazyLock,
+};
 
 mod codec;
 mod fall;
@@ -131,9 +135,12 @@ struct Capture {
     crest: Option<[[f32; 3]; 4]>,
 }
 
+/// One coat, either read into memory or mapped by the platform.
+pub type Bytes = Box<dyn Deref<Target = [u8]> + Send>;
+
 pub struct FrameSet {
     pub(super) source: Option<&'static Captures>,
-    bytes: Vec<u8>,
+    bytes: Bytes,
     tracks: BTreeMap<&'static str, Range<usize>>,
     poses: Vec<Capture>,
     decoder: codec::Decoder,
@@ -161,7 +168,11 @@ impl FrameSet {
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
-    pub fn parse(bytes: Vec<u8>) -> Option<Self> {
+    pub fn parse(bytes: impl Deref<Target = [u8]> + Send + 'static) -> Option<Self> {
+        Self::open(Box::new(bytes))
+    }
+
+    pub(super) fn open(bytes: Bytes) -> Option<Self> {
         if !(Self::MIN_BYTES..=Self::MAX_BYTES).contains(&bytes.len()) {
             return None;
         }
@@ -2218,10 +2229,10 @@ pub(super) mod tests {
     }
 
     pub(in crate::cat) fn corrupt_rest() -> FrameSet {
-        let mut frames = FrameSet::parse(fixture()).unwrap();
-        let key = frames.poses[1].stream.start;
-        frames.bytes[key + 19] ^= 1;
-        frames
+        let mut data = fixture();
+        let key = FrameSet::parse(fixture()).unwrap().poses[1].stream.start;
+        data[key + 19] ^= 1;
+        FrameSet::parse(data).unwrap()
     }
 
     #[test]

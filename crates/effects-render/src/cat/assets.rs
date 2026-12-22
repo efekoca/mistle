@@ -1,4 +1,4 @@
-use super::{Cat, FrameSet};
+use super::{Bytes, Cat, FrameSet};
 use effects_core::CatCoat;
 use std::{
     fs::File,
@@ -28,6 +28,13 @@ pub struct Captures {
     dir: PathBuf,
     failed: Once,
     report: fn(&str),
+    read: fn(File, usize) -> Option<Bytes>,
+}
+
+fn read(file: File, len: usize) -> Option<Bytes> {
+    let mut bytes = Vec::with_capacity(len + 1);
+    file.take(len as u64 + 1).read_to_end(&mut bytes).ok()?;
+    Some(Box::new(bytes))
 }
 
 impl Captures {
@@ -36,6 +43,7 @@ impl Captures {
             dir,
             failed: Once::new(),
             report,
+            read,
         };
         for coat in [
             CatCoat::Ginger,
@@ -55,6 +63,11 @@ impl Captures {
         source
     }
 
+    /// Lets the platform map the files instead of copying them into memory.
+    pub fn mapped(self, read: fn(File, usize) -> Option<Bytes>) -> Self {
+        Self { read, ..self }
+    }
+
     pub fn available(&self) -> bool {
         !self.failed.is_completed()
     }
@@ -65,12 +78,8 @@ impl Captures {
 
     fn load(&'static self, coat: CatCoat) -> Option<FrameSet> {
         let (f, len) = open(&self.dir.join(file(coat)))?;
-        let mut bytes = Vec::with_capacity(len as usize + 1);
-        f.take(len + 1).read_to_end(&mut bytes).ok()?;
-        if bytes.len() as u64 != len {
-            return None;
-        }
-        let mut frames = FrameSet::parse(bytes)?;
+        let bytes = (self.read)(f, len as usize).filter(|b| b.len() as u64 == len)?;
+        let mut frames = FrameSet::open(bytes)?;
         frames.source = Some(self);
         Some(frames)
     }
@@ -173,6 +182,7 @@ mod tests {
             dir: PathBuf::new(),
             failed: Once::new(),
             report: |_| {},
+            read,
         });
         let snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, CatTiming::default());
@@ -207,6 +217,7 @@ mod tests {
             report: |_| {
                 REPORTS.fetch_add(1, Relaxed);
             },
+            read,
         });
         let snow = Snow::new(576., 324., DENSITIES[0].1, 30.);
         let mut cat = Cat::new(17, &snow, CatTiming::default());
