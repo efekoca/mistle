@@ -66,6 +66,9 @@ struct SettingsTabs: View {
             }
             if showTour {
                 TourView(
+                    cat: CatControls(state).map { controls in
+                        .init(name: state.catName ?? "the Cat", shown: controls.enabled) { send(.setCatEnabled(true)) }
+                    },
                     canExploreObjects: tabs.contains(.objects),
                     finish: finishTour,
                     exploreObjects: {

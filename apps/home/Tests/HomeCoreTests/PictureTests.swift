@@ -406,16 +406,21 @@ final class PictureTests: XCTestCase {
 
     func testTheTourPages() throws {
         for page in 0..<TourView.count {
-            let card = TourView(startingAt: page, canExploreObjects: true, finish: {}, exploreObjects: {})
+            let card = TourView(startingAt: page, cat: .init(name: "Kiri", shown: false, show: {}), finish: {}, exploreObjects: {})
                 .padding(16)
                 .frame(width: 520)
                 .homeStyle()
             try draw(card, "tour_\(page)")
         }
+        let shown = TourView(startingAt: 2, cat: .init(name: "Maximiliana Snowpaws III", shown: true, show: {}), finish: {})
+            .padding(16)
+            .frame(width: 340)
+            .homeStyle()
+        try draw(shown, "tour_cat_shown_narrow")
         let darkFinal = TourView(startingAt: TourView.count - 1, canExploreObjects: true, finish: {}, exploreObjects: {})
             .padding(16)
             .frame(width: 520)
             .homeStyle()
-        try draw(darkFinal, "tour_2_dark", scheme: .dark)
+        try draw(darkFinal, "tour_last_dark", scheme: .dark)
     }
 }

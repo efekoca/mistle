@@ -27,7 +27,7 @@ const privacyItems = (cat) => [
     icon: "layout",
     title: "Window & taskbar layout",
     detail:
-      "Window positions, sizes, and taskbar bounds are read locally via standard Windows APIs—never window titles or contents, and without Accessibility permissions.",
+      "Positions, sizes and app names. Never titles or contents.",
   },
   {
     icon: "pointer",
@@ -38,7 +38,7 @@ const privacyItems = (cat) => [
     icon: "mouse",
     title: "Mouse timing",
     detail:
-      "Observed passively to follow dragged windows—never captured, logged, or blocked.",
+      "Mistle notices when the left mouse button goes down, so it can follow a window you drag. Your click still goes to the app.",
   },
   {
     icon: "window",
@@ -279,8 +279,7 @@ export function renderGeneralTab({
         { className: "row" },
         h("span", { text: "Version" }),
         h("span", { className: "note selectable tabular", text: appVersion })
-      ),
-      createNote("Mistle for Windows — offline desktop winter weather.")
+      )
     )
   );
 

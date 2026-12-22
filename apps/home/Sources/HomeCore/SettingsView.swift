@@ -309,9 +309,9 @@ struct SnowplowSection: View {
                 Toggle("Run Automatically", isOn: Binding(
                     get: { controls.automatic }, set: { send(.setSnowplowAuto($0)) }))
                     .accessibilityLabel("Run Snowplow Automatically")
-                    .accessibilityHint("Runs after 12 active minutes per display. Power saving and Reduce Motion stop automatic runs and restart the wait.")
+                    .accessibilityHint("Runs after every 12 minutes of snow. Waits while Mistle saves power or Reduce Motion is on.")
                     .padding(.top, 12).topRule().padding(.top, 8)
-                Note("The plow clears the top of the Dock or the bottom of the screen. Automatic runs happen after 12 active minutes per display; power saving and Reduce Motion stop automatic runs and restart the wait.")
+                Note("The plow clears the top of the Dock or the bottom of the screen after every 12 minutes of snow. It waits while Mistle saves power or Reduce Motion is on.")
             }
         }
     }
@@ -338,7 +338,7 @@ struct ScreensSection: View {
                 .frame(minHeight: 48)
                 .topRule(screen.key != state.screens.first?.key)
             }
-            Note("Each screen keeps its snow while it's off.").padding(.top, 4)
+            Note("Each screen keeps its snow while it’s off.").padding(.top, 4)
         }
     }
 }
@@ -447,9 +447,9 @@ struct PrivacySection: View {
     let cat: String
     let hasUpdates: Bool
     var items: [(icon: String, title: String, detail: String)] { [
-        ("layout", "Window layout", "Positions, sizes, and owner process names—never window titles or contents."),
+        ("layout", "Window layout", "Positions, sizes and app names. Never titles or contents."),
         ("pointer", "Pointer position", "Used to brush snow piles and grab desktop objects."),
-        ("mouse", "Mouse button timing", "Left mouse button presses in other apps are observed passively to follow dragged windows—never captured or blocked."),
+        ("mouse", "Mouse button timing", "Mistle notices when the left mouse button goes down, so it can follow a window you drag. Your click still goes to the app."),
         ("window", "Frontmost app", "Used to pause automatically for games and full-screen apps."),
         ("battery", "Power and thermal state", "Used to reduce snowfall on battery, Low Power Mode, or high temperature."),
         ("timer", "Local time", "Used for time-of-day winter scenes."),

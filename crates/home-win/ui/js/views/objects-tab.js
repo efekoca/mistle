@@ -1999,7 +1999,7 @@ function renderSnowplowCard({ snowplow, send }) {
         onChange: (on) => send({ type: "set_snowplow_auto", on }),
       }),
       createNote(
-        "The plow clears the top of the taskbar or the bottom of the screen. Automatic runs happen after 12 active minutes per display; power saving and reduced motion stop automatic runs and restart the wait."
+        "The plow clears the top of the taskbar or the bottom of the screen after every 12 minutes of snow. It waits while Mistle saves power or animation effects are off."
       )
     )
   );

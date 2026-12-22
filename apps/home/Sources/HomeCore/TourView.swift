@@ -28,47 +28,57 @@ public struct TourStore {
 }
 
 public struct TourView: View {
-    public static let count = 3
+    public static let count = 4
+    private static let catPage = 2
 
     private struct Step {
         let title: String
         let text: String
     }
 
-    private static let steps: [Step] = [
-        Step(
-            title: "Snow on Your Desktop",
-            text: "Snow falls over your desktop and settles on windows, the Dock, and the bottom of the screen—without asking for permissions or catching clicks. Drag a window to carry its snow, brush piles with the pointer, or pause effects from Eolin in the menu bar."
-        ),
-        Step(
-            title: "Make and Stack Snowballs",
-            text: "Choose Make a Snowball in the Objects tab—or from Eolin in the menu bar—to drop one along the bottom of your screen. Roll it through snow to grow it, then drop one snowball onto another to build a snowman. Lift the top ball to take them apart."
-        ),
-        Step(
-            title: "Hesper and the Snowplow",
-            text: "Hesper stops by now and then while you’re idle and slips away as soon as you’re back. Invite Hesper any time, run the Snowplow, or decorate your Christmas Tree in the Objects tab below—or from Eolin in the menu bar. Neither one catches your clicks."
-        ),
-    ]
+    private var step: Step {
+        switch page {
+        case 0:
+            Step(title: "Snow on Your Desktop",
+                 text: "Snow falls over your desktop and settles on your windows, the Dock and the bottom of the screen. Clicks go straight through it. Brush it away with the pointer, or pause it from the menu bar.")
+        case 1:
+            Step(title: "Make and Stack Snowballs",
+                 text: "Choose Make a Snowball in the Objects tab or in the menu bar. Roll it through the snow to make it grow, then drop one onto another to build a snowman. Lift the top ball to take it apart.")
+        case Self.catPage:
+            Step(title: "Meet \(cat?.name ?? "the Cat")",
+                 text: "\(cat?.name ?? "The cat") walks along your screen and the Dock, naps and chases snowballs. Click to pet, or drag to carry your cat onto a window.")
+        default:
+            Step(title: "Hesper, the Snowplow and Your Tree",
+                 text: "Hesper stops by while you’re away from the keyboard and leaves when you’re back. The snowplow clears the snow. You’ll find both in the Objects tab, next to a Christmas tree to decorate.")
+        }
+    }
 
+    struct Cat {
+        let name: String
+        let shown: Bool
+        let show: () -> Void
+    }
+
+    let cat: Cat?
     let canExploreObjects: Bool
     let finish: () -> Void
     let exploreObjects: (() -> Void)?
     @State private var page: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(
+    init(
         startingAt page: Int = 0,
+        cat: Cat? = nil,
         canExploreObjects: Bool = true,
         finish: @escaping () -> Void,
         exploreObjects: (() -> Void)? = nil
     ) {
+        self.cat = cat
         self.canExploreObjects = canExploreObjects
         self.finish = finish
         self.exploreObjects = exploreObjects
         _page = State(initialValue: min(max(0, page), Self.count - 1))
     }
-
-    private var step: Step { Self.steps[page] }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -107,6 +117,7 @@ public struct TourView: View {
         switch page {
         case 0: EolinIcon(sleeping: false, size: 22)
         case 1: SnowballStackIcon(size: 22)
+        case Self.catPage: HomeIcon("tile-cat", 32, 24, template: false)
         default: LanternIcon(size: 22)
         }
     }
@@ -145,6 +156,11 @@ public struct TourView: View {
         if page > 0 {
             Button("Back") { go(-1) }
                 .accessibilityHint("Shows step \(page) of \(Self.count).")
+        }
+        if page == Self.catPage, let cat {
+            Button(cat.shown ? "\(cat.name) Is Here" : "Show \(cat.name)", action: cat.show)
+                .disabled(cat.shown)
+                .accessibilityHint("Turns on the desktop cat.")
         }
         if page < Self.count - 1 {
             Button("Continue") { go(1) }

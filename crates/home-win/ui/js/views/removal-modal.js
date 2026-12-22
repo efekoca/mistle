@@ -511,9 +511,9 @@ function updatePendingDisplays(flow, state) {
     const matchIdx = screens.findIndex((s) => s.key === key);
     if (matchIdx >= 0) {
       const name = displayNames[matchIdx] || screens[matchIdx].name || key;
-      return `${name} — check the desktop where you used Mistle.`;
+      return `${name}: check the desktop where you used Mistle.`;
     }
-    return `Disconnected display (${key}) — reconnect it to retry.`;
+    return `Disconnected display (${key}): reconnect it to retry.`;
   });
 }
 

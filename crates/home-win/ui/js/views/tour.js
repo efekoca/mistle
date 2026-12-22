@@ -46,28 +46,28 @@ export const TOUR_STEPS = [
     id: "snow",
     visualClass: "tour-visual-snow",
     title: "Snow on Your Desktop",
-    text: "Snow falls softly over your desktop and settles on windows and the taskbar without catching clicks. Brush piles with your pointer or pause any time from Mistle’s tray icon.",
+    text: "Snow falls over your desktop and settles on your windows, the taskbar and the bottom of the screen. Clicks go straight through it. Brush it away with the pointer, or pause it from the tray icon.",
     chips: ["Click-through", "Window Snow", "System Tray"],
   },
   {
     id: "tree",
     visualClass: "tour-visual-tree",
-    title: "Decorate Your Tree & Gifts",
-    text: "Place a Christmas tree on your desktop, customize its ornaments, lights, and star, and add or drag up to 6 gift boxes right beneath it.",
-    chips: ["13 Ornaments", "Up to 6 Gifts", "Drag to Place"],
+    title: "Decorate Your Tree",
+    text: "Put a Christmas tree on your desktop. Choose its ornaments, lights and star, and place up to six gift boxes under it.",
+    chips: ["12 Ornaments", "Up to 6 Gifts", "Drag to Place"],
   },
   {
     id: "objects",
     visualClass: "tour-visual-objects",
-    title: "Snowballs, Cat & Visitors",
-    text: (state) => `Drop snowballs to roll and stack into snowmen, keep ${state.cat_name ?? "a desktop cat"} above or behind windows, or welcome Hesper and the Snowplow anytime.`,
-    chips: ["Stack Snowmen", "Desktop Cat", "Click-Through Visitors"],
+    title: "Snowballs, a Cat and Visitors",
+    text: (state) => `Roll a snowball to make it grow, and stack two or three for a snowman. ${state.cat_name ?? "The cat"} walks along the taskbar and chases them. Hesper and the snowplow come when you call.`,
+    chips: ["Snowmen", "Desktop Cat", "Visitors"],
   },
   {
     id: "wallpaper",
     visualClass: "tour-visual-wallpaper",
-    title: "Living Wallpapers & Postcards",
-    text: "Choose winter scenes that follow the clock—or lock Day or Night—with gentle night animation. Export your scene, tree, and snowman as a Postcard image or looping MP4 clip.",
+    title: "Wallpapers and Postcards",
+    text: "Pick a winter scene that follows the time of day, or keep it at Day or Night. Save your scene, tree and snowman as a picture or a looping clip.",
     chips: ["Auto / Day / Night", "Night Motion", "Picture & MP4 Clips"],
   },
 ];
@@ -312,6 +312,20 @@ function renderTryButtons(
   if (safePage === 2) {
     if (!state) return buttons;
     const paused = Boolean(state.paused);
+
+    if (state.cat_enabled === false) {
+      buttons.push(
+        createButton(`Show ${state.cat_name ?? "the Cat"}`, {
+          compact: true,
+          className: "tour-try-btn",
+          focusId: "tour-try-cat",
+          title: "Turns on the desktop cat.",
+          onClick: () => {
+            if (onSendCommand) onSendCommand({ type: "set_cat_enabled", enabled: true });
+          },
+        })
+      );
+    }
 
     const snowballControls = computeSnowballControls(state, null);
     if (snowballControls !== null) {

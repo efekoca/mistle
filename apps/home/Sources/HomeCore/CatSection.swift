@@ -115,6 +115,7 @@ private struct CatNameField: View {
                         .onDisappear(perform: commit)
                     Text("\(count)/\(limit)").homeFont(11).monospacedDigit().fixedSize()
                         .foregroundStyle(invalid ? Color.red : Color.soft)
+                        .opacity(count == 0 ? 0 : 1)
                         .accessibilityLabel("\(count) of \(limit) characters")
                 }
                 .padding(.horizontal, 10).frame(maxWidth: 248 * scale, minHeight: 32)

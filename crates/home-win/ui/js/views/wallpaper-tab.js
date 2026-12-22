@@ -392,7 +392,7 @@ export function renderWallpaperTab({
             )
           ),
           createNote(
-            "Previews thumbnails only — doesn’t change your desktop.",
+            "Changes these previews only, not your desktop.",
             "wp-preview-caption"
           )
         ),
