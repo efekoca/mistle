@@ -270,8 +270,27 @@ fn is_our_wallpaper(wallpaper_path: &str, library_folder: &str) -> bool {
     match parent.as_bytes() {
         [b'a'..=b'z', b':'] => dir == format!("{parent}\\"),
         [] => dir == "\\",
-        _ => dir == parent,
+        _ => dir == parent || same_folder_of_other_version(parent, &dir),
     }
+}
+
+/// A Store update moves the package to a new folder, `<name>_<version>_<arch>_<resource>_<publisher>`,
+/// while the desktop still names the old one.
+fn same_folder_of_other_version(a: &str, b: &str) -> bool {
+    fn family(folder: &str) -> Option<(&str, &str)> {
+        let mut parts = folder.split('_');
+        let name = parts.next()?;
+        let publisher = parts.nth(3)?;
+        (parts.next().is_none() && !name.is_empty() && !publisher.is_empty())
+            .then_some((name, publisher))
+    }
+    fn packaged(path: &str) -> Option<(&str, &str, &str)> {
+        let (_, inside) = path.split_once("\\windowsapps\\")?;
+        let (package, rest) = inside.split_once('\\')?;
+        let (name, publisher) = family(package)?;
+        Some((name, publisher, rest))
+    }
+    packaged(a).is_some_and(|package| packaged(b) == Some(package))
 }
 
 fn path_to_win_string(path: &Path) -> Option<String> {
@@ -1139,6 +1158,61 @@ mod tests {
             r"\\server\share\Wallpapers\sub\a.jpg",
             verbatim
         ));
+    }
+
+    #[test]
+    fn only_another_version_of_the_same_package_counts_as_our_folder() {
+        let package = |folder: &str| format!(r"C:\Program Files\WindowsApps\{folder}\Wallpapers");
+        let lib = package("EfeKoca.Mistle_1.0.1.0_x64__a1b2c3");
+        for (folder, ours) in [
+            ("EfeKoca.Mistle_1.0.0.0_x64__a1b2c3", true),
+            ("EfeKoca.Mistle_1.0.0.0_arm64__a1b2c3", true),
+            ("EfeKoca.Mistle_1.0.0.0_x64__other", false),
+            ("Someone.Mistle_1.0.0.0_x64__a1b2c3", false),
+            ("EfeKoca.Mistle", false),
+        ] {
+            let picture = format!(r"{}\aurora-fjord-3840x2160-0.jpg", package(folder));
+            assert_eq!(is_our_wallpaper(&picture, &lib), ours, "{folder}");
+        }
+        let nested = package(r"EfeKoca.Mistle_1.0.0.0_x64__a1b2c3\Assets");
+        assert!(!is_our_wallpaper(&format!(r"{nested}\a.jpg"), &lib));
+    }
+
+    #[test]
+    fn a_store_update_keeps_the_wallpaper_and_the_way_back() {
+        let dir = TempDir::new("store-update");
+        let version = |v: &str| {
+            let package = format!("EfeKoca.Mistle_{v}_x64__a1b2c3");
+            let folder = dir.0.join("WindowsApps").join(package).join("Wallpapers");
+            std::fs::create_dir_all(&folder).unwrap();
+            let times = ["06:30", "12:00", "17:30", "22:00"];
+            write_scheduled(&folder, "aurora-fjord", 3840, 2160, &times);
+            folder
+        };
+        let main_r = rect(0, 1920, 1080);
+        let targets = [MonitorTarget::new("main", main_r)];
+        let desktop = vec![desk("mon-main", Some(main_r), Some(r"C:\lake.jpg"))];
+        let mut prev = Previous::default();
+
+        let old = version("1.0.0.0");
+        let mut mgr = Manager::new(Library::load(old.clone()), MockBackend::new(desktop, 3));
+        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
+            .unwrap();
+        std::fs::remove_dir_all(old).unwrap();
+
+        let new = version("1.0.1.0");
+        let mut mgr = Manager::new(Library::load(new.clone()), mgr.backend);
+        assert_eq!(mgr.active_ownership(&targets), [true]);
+        mgr.apply("aurora-fjord", &targets, hm(9, 0), &mut prev, |_| Ok(()))
+            .unwrap();
+        let shown = mgr.backend().wp("mon-main").unwrap();
+        assert!(is_our_wallpaper(&shown, new.to_str().unwrap()));
+        assert!(shown.contains("1.0.1.0"));
+
+        mgr.restore_with_check(&targets, &mut prev, |_| true, |_| Ok(()))
+            .unwrap();
+        assert_eq!(mgr.backend().wp("mon-main").unwrap(), r"C:\lake.jpg");
+        assert!(prev.0.is_empty());
     }
 
     #[test]
