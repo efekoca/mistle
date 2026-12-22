@@ -414,3 +414,69 @@ fn a_hand_drop_can_be_caught_through_the_last_airborne_frame() {
         }
     }
 }
+
+#[test]
+fn releasing_thirty_points_above_a_window_lands_on_it() {
+    let mut g = game(Some(DOCK_RECT));
+    release(&mut g, [224., 122.], &[EDGE]);
+    seated(&mut g, &[EDGE]);
+    assert_eq!(g.cat.drawing.uniforms.anchor, [224., 152.]);
+    assert_eq!(g.cat.drawing.uniforms.slot, 1);
+
+    // Sixty points above still drops past the window onto the Dock.
+    release(&mut g, [244., 92.], &[EDGE]);
+    seated(&mut g, &[EDGE]);
+    assert_eq!(g.cat.drawing.uniforms.anchor, [244., 260.]);
+    assert_eq!(g.cat.drawing.uniforms.slot, DOCK as u32);
+}
+
+#[test]
+fn overlapping_windows_pick_the_smallest_visible_gap() {
+    let mut g = game(None);
+    g.snow.set_desktop(&mut g.desk, ObjectLayer::Front);
+    let front = Window {
+        id: 10,
+        frame: Rect::new(84., 162., 360., 140.),
+        seen: 0.,
+    };
+    let back = Window {
+        id: 11,
+        frame: Rect::new(84., 152., 360., 140.),
+        seen: 0.,
+    };
+    let view = View {
+        windows: &[front, back],
+        ..CLEAR
+    };
+    // Both windows match in Front mode; back is closer than front even though front is higher in z-order.
+    let picked = g.cat.drop_edge(&g.snow, view, [224., 152.]).unwrap();
+    assert_eq!(picked.id, back.id);
+    assert_eq!(picked.y(), back.frame.y);
+
+    // A closer negative gap beats a farther positive gap within the widened band.
+    let low_front = Window {
+        id: 10,
+        frame: Rect::new(84., 176., 360., 140.),
+        seen: 0.,
+    };
+    let view = View {
+        windows: &[low_front, back],
+        ..CLEAR
+    };
+    let picked = g.cat.drop_edge(&g.snow, view, [224., 156.]).unwrap();
+    assert_eq!(picked.id, back.id);
+
+    // Visibility still filters out an occluded back window even when its gap is zero.
+    let cover = Window {
+        id: 12,
+        frame: Rect::new(84., 144., 360., 140.),
+        seen: 0.,
+    };
+    let view = View {
+        windows: &[cover, back],
+        ..CLEAR
+    };
+    let picked = g.cat.drop_edge(&g.snow, view, [224., 152.]).unwrap();
+    assert_eq!(picked.id, cover.id);
+    assert_eq!(picked.y(), cover.frame.y);
+}

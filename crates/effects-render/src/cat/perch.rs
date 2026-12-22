@@ -121,15 +121,22 @@ impl Cat {
             .map(|p| f64::from(p[1]))
             .reduce(f64::max)
             .unwrap_or(0.);
-        view.windows.iter().enumerate().find_map(|(i, w)| {
-            // Allow a full window pile above the edge and the curled hind
-            // paws just below it, but never catch a fall from higher up.
-            let gap = w.frame.y - (y + toes);
-            if !(-10. ..=14.).contains(&gap) {
-                return None;
-            }
-            limits.visible(snow, view, i, x)
-        })
+        view.windows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, w)| {
+                // Allow a short drop onto the edge and the curled hind paws
+                // just below it, without catching a fall from higher up.
+                let gap = w.frame.y - (y + toes);
+                if !(-10. ..=36.).contains(&gap) {
+                    return None;
+                }
+                limits
+                    .visible(snow, view, i, x)
+                    .map(|perch| (gap.abs(), perch))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, perch)| perch)
     }
 
     pub(super) fn follow_window(
