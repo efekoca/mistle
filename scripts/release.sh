@@ -32,6 +32,7 @@ for coat in ginger grey black white; do
 done
 notes=$(awk -v head="## $version" 'index($0, "## ") == 1 { on = $0 == head; next } on' CHANGELOG.md)
 [[ -n "${notes//[[:space:]]/}" ]] || fail "CHANGELOG.md has no \"## $version\" section."
+MISTLE_REQUIRE_CAT=1 cargo test --workspace --locked
 
 mkdir -p "$archive"
 dmg="$archive/Mistle-$version.dmg"
