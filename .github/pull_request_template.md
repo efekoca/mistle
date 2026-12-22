@@ -1,11 +1,7 @@
-## What changes
+## Summary
 
-<!-- What does someone using Mistle notice? If nothing, say what got better underneath. -->
+<!-- What changes and why. Include what people using Mistle will notice, and link the issue it closes. -->
 
-## How you checked it
+## Testing
 
-<!-- Tests you ran, screens you tried it on, stills or a recording for anything visible. -->
-
-- [ ] `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` pass
-- [ ] Behaviour lives in a shared crate, not in one platform
-- [ ] If it draws every frame, I measured what it costs
+<!-- Commands, systems and displays used. Attach stills or a recording for visible changes, and CPU measurements for work done every frame. -->
