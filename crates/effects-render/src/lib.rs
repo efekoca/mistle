@@ -913,12 +913,10 @@ impl Snow {
             if self.placement[DOCK].at.is_none() {
                 clear |= 1 << DOCK;
             }
-            let width = (d.width as f32).min(COLS as f32 * COL_W);
             p.surface[DOCK] = Surface {
                 x0: d.x as f32,
                 y: d.y as f32,
-                width,
-                ..Surface::default()
+                ..Surface::with_width(d.width as f32)
             };
             if let Some((shift, had)) = self.placement[DOCK].place(d.x, &p.surface[DOCK]) {
                 let cursor = p.surface[DOCK].resize(shift, had, self.cursor);
@@ -2937,5 +2935,59 @@ mod tests {
             assert_ne!(next, prev);
             prev = next;
         }
+    }
+
+    #[test]
+    fn wide_dock_stretches_columns_and_gathers_past_2048_points() {
+        let mut snow = Snow::new(2560.0, 900.0, DENSITIES[1].1, 30.0);
+        // Up to 2048 pt, the Dock stays on standard 2 pt columns.
+        snow.set_dock(Some(Rect::new(0.0, 840.0, 2048.0, 60.0)));
+        let normal = snow.step(&[], &[]).surface[DOCK];
+        assert_eq!(
+            (normal.width, normal.col_w, normal.inv_col_w),
+            (2048.0, 2.0, 0.5)
+        );
+
+        // Wider than 2048 pt, the Dock stretches columns like the floor and windows.
+        snow.set_dock(Some(Rect::new(0.0, 840.0, 2560.0, 60.0)));
+        let wide = snow.step(&[], &[]).surface[DOCK];
+        assert_eq!((wide.width, wide.col_w, wide.inv_col_w), (2560.0, 2.5, 0.4));
+
+        // Sweeping past 2048 pt gathers a snowball on the Dock instead of rejecting it as unstable.
+        let mut desk = effects_core::objects::Desk::new(2560.0, 900.0, &[]);
+        snow.set_pointer(0.0, [2150.0, 838.0]);
+        snow.step_objects(
+            &mut desk,
+            effects_core::ObjectLayer::Behind,
+            &[],
+            0.0,
+            Some(0),
+        );
+        snow.step(&[], &[]);
+        let mut formed = false;
+        let mut scooped = Some(0);
+        for i in 1..=15 {
+            let t = f64::from(i) / 30.0;
+            let x = 2150.0 + f64::from(i) * 14.0;
+            snow.set_pointer(t, [x, 838.0]);
+            snow.step_objects(
+                &mut desk,
+                effects_core::ObjectLayer::Behind,
+                &[],
+                t,
+                scooped,
+            );
+            let p = *snow.step(&[], &[]);
+            if desk.count() > 0 {
+                formed = true;
+                break;
+            }
+            assert_eq!(p.gather_slot, DOCK as u32, "step {i}");
+            scooped = Some(1 + p.gather_limit);
+        }
+        assert!(
+            formed,
+            "should gather a snowball past 2048 pt on a wide Dock"
+        );
     }
 }

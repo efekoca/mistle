@@ -1,5 +1,7 @@
 //! A resident advances only on the selected screen's snow frames.
-use crate::{COL_W, COLS, DOCK, SLOTS, Snow};
+#[cfg(test)]
+use crate::COL_W;
+use crate::{COLS, DOCK, SLOTS, Snow};
 use effects_core::{
     Rect,
     cat::{
@@ -107,9 +109,8 @@ fn ledge(snow: &Snow) -> Option<Rect> {
 }
 
 fn dock_surface(snow: &Snow) -> [f32; 2] {
-    snow.dock().map_or([0.; 2], |d| {
-        [d.x as f32, (d.width as f32).min(COLS as f32 * COL_W)]
-    })
+    snow.dock()
+        .map_or([0.; 2], |d| [d.x as f32, d.width as f32])
 }
 
 #[repr(C)]

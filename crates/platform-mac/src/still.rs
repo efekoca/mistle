@@ -242,6 +242,68 @@ fn a_wide_floor_has_its_own_snow_past_2048_points() {
 }
 
 #[test]
+fn a_wide_dock_keeps_snow_and_scoops_past_2048_points() {
+    let last = 300;
+    let dock = Rect::new(0.0, 110.0, 2560.0, 50.0);
+    let image = render_with(
+        2560.0,
+        160.0,
+        last + 1,
+        |f, snow| {
+            snow.set_dock(Some(dock));
+            if f == last - 1 {
+                snow.set_pointer(0.0, [2240.0, 108.0]);
+            } else if f == last {
+                snow.set_pointer(0.1, [2320.0, 108.0]);
+            }
+        },
+        |_| Vec::new(),
+        |_| Vec::new(),
+        |f, p| {
+            p.deposit *= 2.5;
+            if f == last {
+                (p.count, p.debris) = (0, 0);
+            }
+        },
+    );
+    let before = pile_on(&image, dock.y, 1800.0, 2000.0);
+    let swept = pile_on(&image, dock.y, 2245.0, 2315.0);
+    let far = pile_on(&image, dock.y, 2380.0, 2520.0);
+    assert!(before > 1.0, "dock pile before 2048: {before}");
+    assert_eq!(swept, 0.0, "pointer missed wide dock: {swept}");
+    assert!(far > 1.0, "dock pile past 2048: {far}");
+
+    // Rolling past 2048 pt scoops the full scaled column area.
+    let device = MTLCreateSystemDefaultDevice().expect("Metal device");
+    let queue = device.newCommandQueue().expect("command queue");
+    let size = CGSize::new(2560.0 * SCALE, 160.0 * SCALE);
+    let target = Target::new(&device, size, SCALE);
+    let mut snow = Snow::new(2560.0, 160.0, DENSITIES[4].1, 30.0);
+    let scene = Scene::new(&device);
+    snow.set_dock(Some(dock));
+    snow.step(&[], &[]);
+    snow.set_dock_scoop(Some([2100.0, 2300.0]));
+    let heights = [10 * 256u32; effects_render::COLS];
+    let pile = unsafe {
+        device.newBufferWithBytes_length_options(
+            std::ptr::NonNull::from(&heights).cast(),
+            size_of_val(&heights),
+            objc2_metal::MTLResourceOptions::StorageModeShared,
+        )
+    }
+    .expect("pile buffer");
+    let copies = [(pile, 0, DOCK)];
+    let mut params = *snow.step(&[], &[]);
+    params.count = 0;
+    assert!(target.present(|texture| scene.render(&queue, texture, &params, &copies)));
+    let done = queue.commandBuffer().expect("command buffer");
+    done.commit();
+    done.waitUntilCompleted();
+    let area = effects_render::scooped_area(scene.scooped());
+    assert!((area - 200.0 * 8.5).abs() < 1e-3, "wide dock scoop {area}");
+}
+
+#[test]
 fn a_window_in_front_of_a_taller_one_still_catches_snow() {
     let back = Window {
         id: 9,

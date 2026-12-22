@@ -350,8 +350,8 @@ fn dock_snow_does_not_lift_a_boot_past_the_visible_bed() {
                 11.65
             },
         ),
-        // The Dock continues beyond its last stored column.
-        (2220, Rect::new(8., 96., 2200., 48.), 2101.5, 0.),
+        // A Dock wider than 2048 pt stretches its columns and keeps its snow to the end.
+        (2220, Rect::new(8., 96., 2200., 48.), 2101.5, 11.65),
     ] {
         let mut stage = Stage::new([width, 144], 2, 60, Some(dock));
         stage.visit.start([width as f64, 144.], Some(dock), &[]);
