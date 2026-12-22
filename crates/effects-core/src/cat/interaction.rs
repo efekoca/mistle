@@ -290,7 +290,7 @@ impl CatSchedule {
     }
 
     fn notice(&mut self, b: Ball) {
-        if self.visiting || self.plow || (self.working && !b.user_thrown) {
+        if self.visiting || self.plow || self.struck || (self.working && !b.user_thrown) {
             return;
         }
         if !matches!(

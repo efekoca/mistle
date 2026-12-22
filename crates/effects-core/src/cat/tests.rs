@@ -616,6 +616,39 @@ fn a_snowball_from_behind_turns_the_cat_around_before_it_shakes() {
     assert_eq!(c.update(2000, WORK, &[]).state, Sit);
 }
 
+#[test]
+fn struck_cat_shakes_off_snow_before_noticing_another_ball() {
+    let mut c = cat();
+    c.update(0, IDLE, &[]);
+    let hit = Event::BallContact {
+        id: 2,
+        speed: 400.,
+        rear: true,
+    };
+    assert_eq!(c.update(100, IDLE, &[hit]).state, Startled);
+
+    let mut t = 100;
+    let mut states = vec![Startled];
+    while states.last() != Some(&Sit) {
+        t += 10;
+        assert!(t < 10_000, "did not finish recovery: {states:?}");
+        let f = if states.last() == Some(&Turn) {
+            c.update(t, IDLE, &[Event::BallNear(ball(440.))])
+        } else {
+            c.update(t, IDLE, &[Event::BallGone(2)])
+        };
+        if states.last() != Some(&f.state) {
+            states.push(f.state);
+        }
+    }
+    assert_eq!(states, [Startled, Turn, Shake, Sit]);
+    assert!(!c.snow);
+    assert_eq!(
+        c.update(t + 10, IDLE, &[Event::BallNear(ball(440.))]).state,
+        Crouch
+    );
+}
+
 fn play(input: Input, radius: f64) -> CatSchedule {
     let mut c = cat();
     c.timing.pounce_percent = 100;
