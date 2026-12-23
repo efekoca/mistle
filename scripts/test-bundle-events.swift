@@ -46,7 +46,8 @@ struct BundleEvents {
                   s.wallpaperScene == "pine-valley", s.wallpaperMotionLevel == .vivid,
                   s.fps == 20, s.hesperRunning == false, s.hesperAvailable == false,
                   s.snowplowAvailable == false, s.snowplowRunning == false,
-                  s.snowplowAuto == restart, s.treeSize == (restart ? 130 : 100)
+                  s.snowplowAuto == restart, s.treeSize == (restart ? 130 : 100),
+                  s.snowfall == !restart, s.automaticWeather == restart
             else { throw Failure("Unexpected initial state on \(args[2])") }
             guard s.catEnabled == (hasCat ? !restart : nil),
                   s.catCoat == (hasCat ? (restart ? .black : .ginger) : nil)
@@ -82,6 +83,18 @@ struct BundleEvents {
             }
             guard clients.allSatisfy({ $0.problem == nil }) else {
                 throw Failure("Stale save warning after a successful retry by another client")
+            }
+            // Turning automatic weather on brings the snow back; turning the snow off keeps both.
+            for (command, snowfall, automatic) in [
+                (Command.setSnowfall(false), false, false), (.setAutomaticWeather(true), true, true),
+                (.setSnowfall(false), false, true),
+            ] {
+                first.send(command)
+                try await waitFor("A weather switch did not reach both clients") {
+                    clients.allSatisfy {
+                        $0.state?.snowfall == snowfall && $0.state?.automaticWeather == automatic
+                    }
+                }
             }
         } else {
             second.send(.setSnowplowAuto(false))
