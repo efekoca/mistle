@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-<g transform="translate(-7.75 47.54)">
-<path fill="#FFFFFF" fill-rule="evenodd" d="M230 551 C372 590 631 596 775 544 C890 502 960 700 802 768 C667 826 362 832 220 780 C46 717 101 515 230 551Z"/>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><g><path fill="#FFF" fill-rule="evenodd" d="M230 551 C372 590 631 596 775 544 C890 502 960 700 802 768 C667 826 362 832 220 780 C46 717 101 515 230 551Z" transform="translate(-7.75 47.54)"/></g></svg>
