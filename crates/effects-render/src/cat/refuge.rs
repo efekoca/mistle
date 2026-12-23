@@ -14,6 +14,8 @@ const CLEAR: f64 = 100.;
 const STROKE: f64 = 26.;
 const HEAD: f64 = 24.;
 const BODY: f64 = 40.;
+/// The first hold may be this far below the lower end of the edge.
+const BELOW: f64 = 8.;
 /// Distances of the leap from the edge, best first.
 const REACHES: [f64; 9] = [85., 78., 92., 71., 99., 64., 106., 57., 112.];
 /// The hind paws push off this far from the end of the lane at the latest.
@@ -60,6 +62,8 @@ struct Wall {
 pub(super) struct Flight {
     wall: Wall,
     leap: f64,
+    /// The lane it leaps from, which can go away under it.
+    takeoff: f64,
     /// The edge as last seen, to follow it.
     origin: [f64; 2],
     plow_seen: bool,
@@ -73,6 +77,7 @@ pub(super) struct Grip {
     up: [f32; 2],
     strokes: f32,
     turn: f32,
+    takeoff: f32,
 }
 
 impl Wall {
@@ -91,7 +96,7 @@ impl Wall {
             let x = foot + side.sign() * slope * height;
             let strokes = ((high - HEAD - height) / stroke).floor().min(3.);
             let over_lane = (lane.span[0]..=lane.span[1]).contains(&x);
-            (low <= height + 8.
+            (low <= height + BELOW
                 && strokes >= 1.
                 && (!over_lane || height + strokes * stroke >= CLEAR))
                 .then_some(Self {
@@ -127,6 +132,12 @@ impl Wall {
         std::array::from_fn(|i| self.hold[i] + up[i] * STROKE * f64::from(self.strokes))
     }
 
+    /// Whether an edge that ends at these heights on the screen still has every hold, give or
+    /// take a point.
+    fn fits(self, [low, high]: [f64; 2]) -> bool {
+        self.hold[1] <= low + BELOW + 1. && self.top()[1] - HEAD >= high - 1.
+    }
+
     /// The strip along the edge from the last hold down to the first, `out` points wide.
     fn strip(self, out: f64) -> Rect {
         let [a, b] = [self.hold[0], self.top()[0]];
@@ -146,6 +157,7 @@ impl Flight {
             up: wall.up().map(|v| v as f32),
             strokes: wall.strokes.into(),
             turn: (wall.side.sign() * (lean - 90.)) as f32,
+            takeoff: self.takeoff as f32,
         }
     }
 }
@@ -199,7 +211,8 @@ impl Cat {
                 let flight = Flight {
                     wall,
                     leap,
-                    origin: self.origin(wall, snow, view).unwrap_or_default(),
+                    takeoff: lane.y,
+                    origin: self.edge(wall, snow, view).unwrap_or_default().0,
                     plow_seen: false,
                     clear_since: None,
                 };
@@ -267,15 +280,23 @@ impl Cat {
             })
     }
 
-    fn origin(&self, wall: Wall, snow: &Snow, view: View<'_>) -> Option<[f64; 2]> {
+    /// The point the hold moves with, and the lower and the upper end of the edge.
+    fn edge(&self, wall: Wall, snow: &Snow, view: View<'_>) -> Option<([f64; 2], [f64; 2])> {
         match wall.edge {
-            Edge::Tree => self.tree.map(|t| t.base),
+            Edge::Tree => self.tree.map(|t| {
+                let [x, y] = t.base;
+                let foot = x - wall.side.sign() * t.half;
+                ([foot, y], t.branches.map(|h| y - h))
+            }),
             Edge::Window(id) => view.windows.iter().find(|w| w.id == id).map(|w| {
                 let f = w.frame;
                 let right = f64::from(u8::from(wall.side == Facing::Left)) * f.width;
-                [f.x + right, f.y]
+                ([f.x + right, f.y], [f.y + f.height, f.y])
             }),
-            Edge::Screen => Some(snow.params().screen.map(f64::from)),
+            Edge::Screen => {
+                let [width, height] = snow.params().screen.map(f64::from);
+                Some(([width, height], [height, 0.]))
+            }
         }
     }
 
@@ -294,6 +315,9 @@ impl Cat {
         let Some(mut flight) = self.flight else {
             return hanging.then_some(here);
         };
+        if !hanging {
+            flight.takeoff = lane.y;
+        }
         let sign = flight.wall.side.sign();
         let landing = if hanging {
             flight.wall.top()[0] - sign * LANDING
@@ -303,7 +327,7 @@ impl Cat {
             here
         };
         let landing = landing.max(lane.span[0]).min(lane.span[1]);
-        let Some(origin) = self.origin(flight.wall, snow, view) else {
+        let Some((origin, [low, high])) = self.edge(flight.wall, snow, view) else {
             return Some(landing);
         };
         for (i, at) in flight.wall.hold.iter_mut().enumerate() {
@@ -311,7 +335,8 @@ impl Cat {
         }
         flight.origin = origin;
         let reach = (flight.wall.hold[0] - flight.leap) * sign;
-        let lost = !self.in_sight(snow, view, flight.wall)
+        let lost = !flight.wall.fits([low.min(lane.y), high])
+            || !self.in_sight(snow, view, flight.wall)
             || self.state != State::Climb && !(50. ..=120.).contains(&reach);
         flight.plow_seen |= plow.bounds().is_some();
         let edge = flight.wall.hold[0].max(flight.wall.top()[0]);
@@ -374,12 +399,12 @@ impl Grip {
     /// The leap's phases at which the cat leaves the lane and touches the edge.
     pub(super) const CONTACTS: [f64; 2] = [PUSH / LEAP, GRAB / LEAP];
 
-    /// The anchor that puts the pose on the lane, on its way or on the edge. `chest` is what the
-    /// pose turns around, now and at both contacts.
+    /// The anchor that puts the pose on the lane at `x`, on its way or on the edge. `chest` is
+    /// what the pose turns around, now and at both contacts.
     pub(super) fn anchor(
         self,
         f: &Frame<'_>,
-        lane: [f32; 2],
+        x: f32,
         travel: f32,
         chest: [f32; 2],
         [off, on]: [[f32; 2]; 2],
@@ -399,7 +424,7 @@ impl Grip {
                 self.hold[i] + self.up[i] * STROKE as f32 * strokes + at[i] - chest[i]
             });
         }
-        let push = [lane[0] + sign * 18. * travel, lane[1]];
+        let push = [x + sign * 18. * travel, self.takeoff];
         if f.local_ms < PUSH {
             return push;
         }

@@ -387,7 +387,6 @@ struct Passing {
     visit: bool,
     raised: bool,
     plow: bool,
-    plow_near: bool,
 }
 
 /// Lead distance in points ahead of the cat at which an approaching snowplow triggers a reaction.
@@ -424,19 +423,12 @@ impl Passing {
             out[n] = Event::PlowPassing(plowing);
             n += 1;
         }
-        if plowing {
-            if !self.plow_near
-                && let Some(bounds) = plow.bounds()
-            {
-                let tip = bounds.x + bounds.width - f64::from(effects_core::plow::BLADE_RUNOUT);
-                if tip >= cat_x - PLOW_NOTICE_LEAD && bounds.x <= cat_x + PLOW_NOTICE_TRAIL {
-                    out[n] = Event::PlowNear;
-                    n += 1;
-                    self.plow_near = true;
-                }
+        if let Some(bounds) = plow.bounds().filter(|_| plowing) {
+            let tip = bounds.x + bounds.width - f64::from(effects_core::plow::BLADE_RUNOUT);
+            if tip >= cat_x - PLOW_NOTICE_LEAD && bounds.x <= cat_x + PLOW_NOTICE_TRAIL {
+                out[n] = Event::PlowNear;
+                n += 1;
             }
-        } else {
-            self.plow_near = false;
         }
         self.visit = visiting;
         self.raised = raised;

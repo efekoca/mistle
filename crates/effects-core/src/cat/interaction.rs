@@ -215,6 +215,8 @@ impl CatSchedule {
         if b - a >= 2. * margin {
             self.x = self.x.clamp(a + margin, b - margin);
         }
+        // Where it comes down it meets the plow anew.
+        self.plow_reacted = false;
     }
 
     /// Fall from the last displayed position, even if the edge disappeared

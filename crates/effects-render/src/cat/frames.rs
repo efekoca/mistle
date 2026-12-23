@@ -1772,8 +1772,8 @@ impl Drawing {
             return;
         };
         if let Some(grip) = self.grip {
-            let lane = self.uniforms.anchor;
-            self.uniforms.anchor = grip.anchor(frame, lane, c.travel, c.chest(sign), contacts);
+            let [x, _] = self.uniforms.anchor;
+            self.uniforms.anchor = grip.anchor(frame, x, c.travel, c.chest(sign), contacts);
         }
         // Snap the visual root to the same instant as the feet. The scheduler
         // still advances continuously between captures at every display rate.

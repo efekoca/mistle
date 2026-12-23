@@ -199,6 +199,9 @@ fn a_hand_or_a_lost_edge_ends_the_escape_anywhere() {
             assert_eq!((f.state, f.x), (Land, x), "{state:?}");
             until(&mut cat, &mut now, Stand);
             until(&mut cat, &mut now, Sit);
+            // The plow is still on its way.
+            let f = cat.update(now + 1, SCREEN, &[Event::PlowNear]);
+            assert_eq!(f.state, Startled, "{state:?}");
         }
     }
 }

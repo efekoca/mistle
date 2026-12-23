@@ -246,7 +246,7 @@ fn it_moves_with_its_edge_and_lets_go_when_that_disappears() {
             );
         }
         assert_eq!(s.step(), State::Land);
-        s.until(State::Stand);
+        while s.step() == State::Land {}
         assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 916.);
     }
 
@@ -255,6 +255,56 @@ fn it_moves_with_its_edge_and_lets_go_when_that_disappears() {
     s.cling();
     s.g.desk.set_tree(false, true);
     assert_eq!(s.step(), State::Land);
+}
+
+#[test]
+fn it_lets_go_when_the_edge_no_longer_reaches_it() {
+    // The lower end of the window is pulled up past its paws.
+    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    s.window(Rect::new(900., 300., 500., 590.));
+    s.cling();
+    s.windows[0].frame.height = 400.;
+    assert_eq!(s.step(), State::Land);
+
+    // The window is dragged down behind the bottom of the screen.
+    let mut s = Scene::new(60, 600., None);
+    s.window(Rect::new(900., 300., 500., 640.));
+    s.cling();
+    s.windows[0].frame.y += 40.;
+    assert_eq!(s.step(), State::Climb);
+    s.windows[0].frame.y += 160.;
+    assert_eq!(s.step(), State::Land);
+
+    // It moves out with the branches of a tree that grows, and loses one that shrinks.
+    let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    s.tree([1282., 982.]);
+    s.cling();
+    let [x, y] = s.g.cat.drawing.uniforms.anchor;
+    s.g.desk.set_tree_layout(1.1, 0.);
+    assert_eq!(s.step(), State::Climb);
+    let at = s.g.cat.drawing.uniforms.anchor;
+    assert!((at[0] - x + 5.7).abs() < 1.5 && (at[1] - y).abs() < 1.5);
+    s.g.desk.set_tree_layout(0.6, 0.);
+    assert_eq!(s.step(), State::Land);
+}
+
+#[test]
+fn a_dock_that_goes_away_under_the_leap_does_not_shift_it() {
+    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    s.window(Rect::new(900., 300., 500., 590.));
+    s.start();
+    s.until(State::Leap);
+    s.step();
+    s.g.snow.set_dock(None);
+    let mut last = s.parts();
+    while s.step() != State::Climb {
+        let parts = s.parts();
+        for (now, then) in parts.iter().zip(last) {
+            let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+            assert!(moved < 21., "{moved:.1} pt: {then:?} -> {now:?}");
+        }
+        last = parts;
+    }
 }
 
 #[test]
@@ -356,9 +406,50 @@ fn an_edge_lost_on_the_way_ends_the_run_on_the_lane() {
             s.windows.clear();
             assert_eq!(s.step(), State::Land);
             assert!((s.g.cat.drawing.uniforms.anchor[0] - x).abs() < 12.);
-            s.until(State::Stand);
+            while s.step() == State::Land {}
             assert_eq!(s.g.cat.drawing.uniforms.anchor[1], y as f32);
         }
+    }
+}
+
+/// Lets the plow run out and counts the frames in which it drove through the cat's body.
+fn run_over(s: &mut Scene) -> (usize, Vec<State>) {
+    let (mut hits, mut states) = (0, vec![]);
+    while s.plow.running() {
+        let state = s.step();
+        if states.last() != Some(&state) {
+            states.push(state);
+        }
+        let [_, body] = s.parts();
+        hits += usize::from(s.plow.bounds().is_some_and(|plow| plow.contains(body)));
+    }
+    (hits, states)
+}
+
+#[test]
+fn a_cat_that_lost_its_edge_still_minds_the_plow() {
+    let lost = |state, other: Option<Rect>| {
+        let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+        s.window(Rect::new(900., 300., 400., 590.));
+        s.start();
+        s.until(state);
+        s.windows.clear();
+        if let Some(frame) = other {
+            s.window(frame);
+            s.windows[0].id = 6;
+        }
+        run_over(&mut s)
+    };
+    // Nowhere else to go: it flinches like any cat in the way.
+    for state in [State::Alarm, State::Dash, State::Climb] {
+        let (_, states) = lost(state, None);
+        assert!(states.contains(&State::Startled), "{state:?}: {states:?}");
+    }
+    // Another edge still in reach: it runs for that one.
+    for state in [State::Alarm, State::Dash] {
+        let (hits, states) = lost(state, Some(Rect::new(1120., 300., 380., 590.)));
+        assert!(states.ends_with(&ESCAPE[1..5]), "{state:?}: {states:?}");
+        assert_eq!(hits, 0, "{state:?}");
     }
 }
 
