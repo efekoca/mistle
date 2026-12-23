@@ -16,10 +16,11 @@ pub fn fixture() -> Vec<u8> {
         let mut id = [0; 12];
         id[..track.len()].copy_from_slice(track.as_bytes());
         data.extend(id);
-        // Reach tracks divide by `range.len() - 1`; gait and pounce tracks interpolate root progress.
+        // Reach tracks divide by `range.len() - 1`; gait, pounce and climb interpolate root progress.
         let count = match track {
             "rest" => 3,
             "spring" => 2,
+            "climb" => 16,
             "start" | "stop" => 20,
             "walk" => 40,
             _ => frames::fall::steps(track).unwrap_or(1) as u32,
@@ -42,7 +43,7 @@ pub fn fixture() -> Vec<u8> {
                 0.5
             };
             let travel = match track {
-                "spring" => i as f32,
+                "spring" | "climb" => i as f32 / (count - 1) as f32,
                 "miss" => 1.,
                 _ => 0.,
             };
