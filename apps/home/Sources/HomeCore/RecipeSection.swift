@@ -7,6 +7,7 @@ struct RecipeSection: View {
     let trial: RecipeTrial?
     var gifts: TreeGifts?
     let send: (Command) -> Void
+    @Environment(\.homeTextScale) private var textScale
     @State private var pasted = ""
 
     private var pastedCode: String { pasted.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -69,7 +70,7 @@ struct RecipeSection: View {
             HStack(spacing: 8) {
                 Text(label).homeFont(13).frame(minWidth: 84, alignment: .leading)
                 value().frame(minWidth: 210, maxWidth: .infinity, alignment: .leading)
-                action().frame(width: 80)
+                action().frame(width: 80 * textScale)
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text(label).homeFont(13)
