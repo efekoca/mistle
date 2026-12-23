@@ -419,6 +419,11 @@ impl Object {
         self.balls[0]
     }
 
+    /// Whether `other` can come to rest on top.
+    fn carries(&self, other: &Object) -> bool {
+        self.balls.len() + other.balls.len() <= STACK && other.bottom().r <= self.top().r
+    }
+
     fn top(&self) -> Ball {
         self.balls[self.balls.len() - 1]
     }
@@ -1723,7 +1728,7 @@ impl Desk {
         best
     }
 
-    /// The impact that breaks object `i` in this step, unless it lands on another ball first.
+    /// The impact that breaks object `i` in this step, unless a ball that can carry it is in the way.
     fn breaking_impact(
         &self,
         i: usize,
@@ -1743,6 +1748,7 @@ impl Desk {
         let caught = self.objects.iter().any(|o| {
             o.flight.is_none()
                 && !self.holding_balls(o.id)
+                && o.carries(object)
                 && landing(start, end, o.top()).is_some()
         });
         (!caught).then_some(impact)
@@ -1912,7 +1918,7 @@ impl Desk {
             }
         }
         if let Some((t, k, top)) = hit {
-            if self.objects[k].balls.len() + size <= STACK && falling.r <= top.r {
+            if self.objects[k].carries(&self.objects[i]) {
                 let mut object = self.objects.remove(i);
                 let k = if k > i { k - 1 } else { k };
                 let mut lower = self.objects.remove(k);
@@ -4157,6 +4163,33 @@ mod tests {
                 }
                 assert!(desk.take_shatters().is_empty(), "{fps} fps from {y}");
                 assert_eq!(desk.saved()[0].radii, [30.0, 16.0], "{fps} fps from {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_smaller_ball_below_does_not_save_what_falls_on_it() {
+        for fps in [15, 30, 60, 120] {
+            for falling in [vec![26.0], vec![26.0, 16.0]] {
+                for lift in 0..40 {
+                    let y = 500.0 - f64::from(lift);
+                    let mut desk = Desk::new(
+                        800.0,
+                        900.0,
+                        &[(300.0, vec![10.0]), (600.0, falling.clone())]
+                            .map(|(x, radii)| Saved { x, radii }),
+                    );
+                    let bottom = desk.objects[1].bottom();
+                    assert!(desk.grab([bottom.x, bottom.y], 0.0));
+                    desk.drag([302.0, y], 0.1);
+                    desk.release(0.5);
+                    for _ in 0..3 * fps {
+                        desk.step(1.0 / f64::from(fps));
+                    }
+                    let broken = desk.take_shatters();
+                    assert_eq!(broken.len(), 1, "{falling:?} at {fps} fps from {y}");
+                    assert_eq!(desk.saved().len(), 1);
+                }
             }
         }
     }
