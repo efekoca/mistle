@@ -33,8 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HTTRANSPARENT, HWND_TOPMOST, LWA_ALPHA,
     MA_NOACTIVATE, RegisterClassExW, RemovePropW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_NOOWNERZORDER, SetLayeredWindowAttributes, SetPropW, SetWindowPos, ShowWindow,
-    WINDOW_EX_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_PAINT, WNDCLASS_STYLES, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WINDOW_EX_STYLE, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_PAINT, WNDCLASS_STYLES, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
@@ -44,6 +44,7 @@ use super::{
     WM_MOUSEACTIVATE_RAW, WM_NCHITTEST_RAW, WM_PAINT_RAW, WindowMessageAction,
     handle_window_message,
 };
+use crate::system::close_requested;
 
 const _: () = {
     assert!(WM_PAINT_RAW == WM_PAINT);
@@ -150,6 +151,9 @@ unsafe extern "system" fn wnd_proc(
     if msg == WM_NCDESTROY {
         let _ = unsafe { RemovePropW(hwnd, NON_RUDE_HWND_PROP) };
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    if msg == WM_CLOSE {
+        return close_requested();
     }
     match handle_window_message(msg) {
         WindowMessageAction::Paint => {

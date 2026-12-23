@@ -28,13 +28,14 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
     GetWindowLongPtrW, KillTimer, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
-    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE, RegisterClassExW,
-    SPI_GETCLIENTAREAANIMATION, SPI_SETLOGICALDPIOVERRIDE, SPI_SETWORKAREA,
+    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE, PostQuitMessage,
+    RegisterClassExW, SPI_GETCLIENTAREAANIMATION, SPI_SETLOGICALDPIOVERRIDE, SPI_SETWORKAREA,
     SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetTimer,
-    SetWindowLongPtrW, SystemParametersInfoW, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_NCDESTROY,
-    WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WNDPROC,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT,
-    WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    SetWindowLongPtrW, SystemParametersInfoW, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_NCDESTROY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WTS_CONSOLE_CONNECT,
+    WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK,
+    WTS_SESSION_UNLOCK,
 };
 use windows::core::{BOOL, GUID, PCWSTR, w};
 
@@ -88,6 +89,13 @@ pub(crate) fn create_hidden_window(class_name: PCWSTR, proc: WNDPROC) -> io::Res
     .map_err(win32_to_io)
 }
 
+/// A close request can reach any of our windows. Closing only that one would leave Mistle running
+/// without its snow, so each of them ends the message loop instead.
+pub(crate) fn close_requested() -> LRESULT {
+    unsafe { PostQuitMessage(0) };
+    LRESULT(0)
+}
+
 /// Dispatches messages for a hidden window whose `GWLP_USERDATA` owns one `Rc<T>` count.
 pub(crate) unsafe fn dispatch_window<T>(
     hwnd: HWND,
@@ -97,6 +105,9 @@ pub(crate) unsafe fn dispatch_window<T>(
     handle: fn(&T, u32, WPARAM, LPARAM) -> Option<LRESULT>,
 ) -> LRESULT {
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+    if msg == WM_CLOSE {
+        return close_requested();
+    }
     if msg == WM_NCDESTROY {
         if ptr != 0 {
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };

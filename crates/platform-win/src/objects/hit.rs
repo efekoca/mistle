@@ -30,15 +30,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_YESNO, MessageBoxW, RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SetCursor, SetLayeredWindowAttributes,
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CANCELMODE,
-    WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_SETCURSOR, WNDCLASS_STYLES, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_SETCURSOR, WNDCLASS_STYLES, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::{DesktopStore, HitArea, HitKind, format_remove_prompt, hit_area_to_pixel_rect};
 use crate::geometry::Monitor;
 use crate::stats::since_start;
+use crate::system::close_requested;
 
 const CLASS_NAME: PCWSTR = w!("MistleHitWindow");
 
@@ -489,6 +490,7 @@ unsafe extern "system" fn wnd_proc(
         WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_CLOSE => return close_requested(),
         _ => {}
     }
 

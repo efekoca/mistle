@@ -229,7 +229,8 @@ impl StateTracker {
 pub use window::{Watcher, read_current_state};
 #[cfg(windows)]
 pub(crate) use window::{
-    create_hidden_window, dispatch_window, is_screens_setting_change, setting_section,
+    close_requested, create_hidden_window, dispatch_window, is_screens_setting_change,
+    setting_section,
 };
 
 #[cfg(test)]
