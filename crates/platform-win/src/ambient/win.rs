@@ -63,11 +63,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PCWSTR, w};
 
 use super::{
-    CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, IdleWait, MotionClock,
-    MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot, TopLevelWindow, build_uniforms,
-    classify_topology, disabled_by_env, due, has_eligible_target, next_frame_wait_ms,
-    plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms, raised_progman_z_order_drifted,
-    resolve_logical_rect, surface_for_client_size,
+    CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, IdleWait, Light,
+    MotionClock, MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot, TopLevelWindow,
+    build_uniforms, classify_topology, disabled_by_env, due, has_eligible_target,
+    next_frame_wait_ms, plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms,
+    raised_progman_z_order_drifted, resolve_logical_rect, surface_for_client_size,
 };
 use crate::geometry::PixelRect;
 use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu, recovery_driver_preference};
