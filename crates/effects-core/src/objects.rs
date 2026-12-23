@@ -50,7 +50,7 @@ pub const SNOWBALL_AREA: f64 = std::f64::consts::PI * NEW_RADIUS * NEW_RADIUS / 
 /// Impact speed (points/second) at which a user-dropped or thrown snowman shatters into snow.
 /// Equals a ~200.7 pt vertical drop from rest under `GRAVITY = 1800 pt/s²`.
 pub const SHATTER_SPEED: f64 = 850.0;
-/// The same for a single snowball, which is packed tighter: a ~277.8 pt drop.
+/// Falling speed that breaks a single snowball, which is packed tighter: a ~277.8 pt drop.
 pub const BALL_SHATTER_SPEED: f64 = 1000.0;
 
 /// Loose heightfield snow area represented by a snowball of `radius`, in square points.
@@ -1593,11 +1593,7 @@ impl Desk {
         ledge: Option<Rect>,
         windows: &[Window],
     ) -> Option<ShatterImpact> {
-        let limit = if object.balls.len() == 1 {
-            BALL_SHATTER_SPEED
-        } else {
-            SHATTER_SPEED
-        };
+        let single = object.balls.len() == 1;
         let start = object.bottom();
         let r = object.widest();
         let min_x = r;
@@ -1627,7 +1623,13 @@ impl Desk {
                 (raw_x, flight.vel[0])
             };
             let speed = vy.hypot(0.45 * vx);
-            (speed >= limit).then_some((t, x, vx, vy, speed))
+            // A ball thrown sideways is there to be played with, so only its fall counts.
+            let breaks = if single {
+                vy >= BALL_SHATTER_SPEED
+            } else {
+                speed >= SHATTER_SPEED
+            };
+            breaks.then_some((t, x, vx, vy, speed))
         };
 
         let mut best: Option<ShatterImpact> = None;
@@ -4104,6 +4106,33 @@ mod tests {
             let dock = Some(Rect::new(150.0, 640.0, 500.0, 60.0));
             let (_, events) = drop_ball(330.0, true, dock, fps);
             assert_eq!(events[0].surface, ShatterSurface::Dock);
+        }
+    }
+
+    #[test]
+    fn a_snowball_thrown_sideways_stays_whole_however_hard() {
+        for fps in [15, 30, 60] {
+            for (lift, vel) in [
+                (0.0, [1500.0, 0.0]),
+                (100.0, [1500.0, 0.0]),
+                (250.0, [1500.0, 0.0]),
+                (60.0, [1000.0, -800.0]),
+            ] {
+                let (desk, events) = drop_snowman(
+                    4000.0,
+                    900.0,
+                    400.0,
+                    &[8.0],
+                    lift,
+                    vel,
+                    true,
+                    None,
+                    &[],
+                    fps,
+                );
+                assert!(events.is_empty(), "{fps} fps, {lift} pt, {vel:?}");
+                assert_eq!(desk.count(), 1);
+            }
         }
     }
 

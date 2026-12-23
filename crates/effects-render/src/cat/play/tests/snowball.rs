@@ -418,3 +418,30 @@ fn a_ball_on_the_dock_is_out_of_reach_of_the_cat_on_the_floor() {
         assert_eq!(g.cat.state, State::Sit);
     }
 }
+
+#[test]
+fn a_ball_from_high_up_bounces_off_the_cat_or_breaks_beside_it() {
+    let mut noticed = false;
+    for fps in TEST_RATES {
+        for dx in (-70i32..=70).step_by(14) {
+            let case = format!("{fps} fps, {dx} pt away");
+            let mut g = fixture_game(fps, CatTiming::default());
+            g.throw(f64::from(dx), 290., 0., 200.);
+            let mut startled = false;
+            for _ in 0..10 * fps {
+                let state = step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]);
+                startled |= state == State::Startled;
+                noticed |= state == State::Crouch;
+            }
+            let whole = g.desk.count() == 1;
+            assert_eq!(startled, whole, "{case}");
+            if dx == 0 {
+                assert!(whole, "{case}");
+            } else if dx.abs() >= 42 {
+                assert!(!whole, "{case}");
+            }
+            assert_eq!(g.cat.state, State::Sit, "{case}");
+        }
+    }
+    assert!(noticed, "the cat never watched a ball that broke");
+}
