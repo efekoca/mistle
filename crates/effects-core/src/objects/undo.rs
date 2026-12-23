@@ -471,6 +471,31 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_snowball_comes_back_where_it_was_picked_up() {
+        let mut desks = desks();
+        let before = desks.to_save().unwrap();
+        desks.desk("A", SIZE, |d| {
+            let ball = d.balls().last().unwrap();
+            assert_eq!(ball.x, 500.0);
+            assert!(d.grab([ball.x, ball.y], 0.0));
+            d.drag([600.0, ball.y - 300.0], 0.1);
+            d.release(0.5);
+            for _ in 0..60 {
+                d.step_on_desktop(1.0 / 60.0, None, &[]);
+            }
+            assert_eq!(d.take_shatters().len(), 1);
+            assert_eq!(d.snowballs().loose, 1);
+        });
+        let ball = Snowballs {
+            loose: 1,
+            snowmen: 0,
+        };
+        assert_eq!(desks.undo_counts()["A"], ball);
+        assert_eq!(undo(&mut desks, "A"), ball);
+        assert_eq!(desks.to_save().unwrap(), before);
+    }
+
+    #[test]
     fn editing_after_shatter_cancels_undo_and_split_undo_avoids_overlap() {
         let mut desks = desks();
         // Shatter the top two balls split off from the 3-ball snowman at x=80.

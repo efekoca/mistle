@@ -132,6 +132,34 @@ fn normal_and_reduce_motion_shatter_conserve_snow_volume() {
 }
 
 #[test]
+fn a_single_snowball_breaks_into_its_own_snow_and_nothing_else() {
+    for radius in [8.0, 26.0] {
+        for reduced in [false, true] {
+            let (snow, desk, clumps, powder, _) = run_shatter(
+                800.0,
+                700.0,
+                400.0,
+                &[radius],
+                320.0,
+                None,
+                &[],
+                SnowmanStyle::TopHat,
+                reduced,
+                60,
+            );
+            let case = format!("radius {radius}, Reduce Motion {reduced}");
+            assert!(desk.saved().is_empty(), "{case}");
+            assert!(!snow.has_active_shatter(), "{case}");
+            assert!(clumps > 0, "{case}");
+            assert_eq!(powder == 0, reduced, "{case}");
+            assert_eq!(snow.shatter_accessory_count(), 0, "{case}");
+            let ratio = snow.shatter_deposited_area() / ball_snow_area(radius);
+            assert!((0.98..=1.02).contains(&ratio), "{case}: {ratio}");
+        }
+    }
+}
+
+#[test]
 fn dock_window_top_and_window_closing_mid_burst_preserve_snow_and_accessories() {
     let radii = [22.0, 15.0, 10.0];
     let expected: f64 = radii.iter().map(|&r| ball_snow_area(r)).sum();

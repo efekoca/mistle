@@ -218,7 +218,7 @@ impl Snow {
         let visible = object_windows(layer, windows);
         self.collect(desk, visible, now, scooped);
         let need_shatter_windows =
-            layer == ObjectLayer::Front && !windows.is_empty() && desk.has_flying_snowman();
+            layer == ObjectLayer::Front && !windows.is_empty() && desk.has_thrown();
         if need_shatter_windows {
             desk.set_shatter_windows(Some(windows));
         }

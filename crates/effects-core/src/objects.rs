@@ -50,6 +50,8 @@ pub const SNOWBALL_AREA: f64 = std::f64::consts::PI * NEW_RADIUS * NEW_RADIUS / 
 /// Impact speed (points/second) at which a user-dropped or thrown snowman shatters into snow.
 /// Equals a ~200.7 pt vertical drop from rest under `GRAVITY = 1800 pt/s²`.
 pub const SHATTER_SPEED: f64 = 850.0;
+/// The same for a single snowball, which is packed tighter: a ~277.8 pt drop.
+pub const BALL_SHATTER_SPEED: f64 = 1000.0;
 
 /// Loose heightfield snow area represented by a snowball of `radius`, in square points.
 pub fn ball_snow_area(radius: f64) -> f64 {
@@ -271,7 +273,7 @@ fn surface_at(ledge: Option<Rect>, floor: f64, x: f64) -> f64 {
         .map_or(floor, |d| d.y)
 }
 
-/// Surface where a falling snowman shattered.
+/// Surface where a falling snowball or snowman shattered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShatterSurface {
     Floor,
@@ -279,7 +281,7 @@ pub enum ShatterSurface {
     Window(u32),
 }
 
-/// Exact ball geometry at the moment a snowman shatters.
+/// Exact ball geometry at the moment of impact.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShatterBall {
     pub x: f64,
@@ -292,7 +294,8 @@ pub struct ShatterBall {
     pub seam_below: Option<[f64; 2]>,
 }
 
-/// Emitted when a user-dropped or thrown snowman hits a surface at or above `SHATTER_SPEED`.
+/// Emitted when a user-dropped or thrown snowman or snowball hits a surface hard enough to break:
+/// `SHATTER_SPEED`, or `BALL_SHATTER_SPEED` for a single ball.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShatterEvent {
     pub id: u64,
@@ -333,9 +336,9 @@ struct Flight {
     rolling: bool,
     /// Set on pointer release, even for a drop from rest.
     released: bool,
-    /// Only a real user release (not `cancel_drag` or Dock retraction) can shatter a snowman.
+    /// Only a real user release (not `cancel_drag` or Dock retraction) can shatter.
     user_released: bool,
-    /// Resting x before the drag started, used by Undo if the snowman shatters.
+    /// Resting x before the drag started, used by Undo after a shatter.
     origin_x: f64,
     /// A dragged head returned to its own base is still the same snowman.
     dragged_from: Option<u64>,
@@ -605,10 +608,11 @@ impl Desk {
         self.clean_windows = clean;
     }
 
-    pub fn has_flying_snowman(&self) -> bool {
+    /// Whether anything in the air could shatter where it lands.
+    pub fn has_thrown(&self) -> bool {
         self.objects
             .iter()
-            .any(|o| o.balls.len() >= 2 && o.flight.is_some_and(|f| f.user_released))
+            .any(|o| o.flight.is_some_and(|f| f.user_released && !f.rolling))
     }
 
     /// Supplies full desktop windows for window-top shatter checks when the caller passes an
@@ -1580,17 +1584,22 @@ impl Desk {
         self.place_tree(windows);
     }
 
-    /// Finds the earliest qualifying shatter contact during `[0, dt]` for a user-released snowman.
-    /// Returns `None` for single balls, non-user flights, or impacts below `SHATTER_SPEED`.
+    /// The earliest contact with a surface during `[0, dt]` that is hard enough to break `object`.
     fn shatter_impact(
         &self,
-        start: Ball,
-        r: f64,
+        object: &Object,
         flight: Flight,
         dt: f64,
         ledge: Option<Rect>,
         windows: &[Window],
     ) -> Option<ShatterImpact> {
+        let limit = if object.balls.len() == 1 {
+            BALL_SHATTER_SPEED
+        } else {
+            SHATTER_SPEED
+        };
+        let start = object.bottom();
+        let r = object.widest();
         let min_x = r;
         let max_x = (self.width - r).max(r);
         let start_bottom = start.y + start.r;
@@ -1618,7 +1627,7 @@ impl Desk {
                 (raw_x, flight.vel[0])
             };
             let speed = vy.hypot(0.45 * vx);
-            (speed >= SHATTER_SPEED).then_some((t, x, vx, vy, speed))
+            (speed >= limit).then_some((t, x, vx, vy, speed))
         };
 
         let mut best: Option<ShatterImpact> = None;
@@ -1712,6 +1721,84 @@ impl Desk {
         best
     }
 
+    /// The impact that breaks object `i` in this step, unless it lands on another ball first.
+    fn breaking_impact(
+        &self,
+        i: usize,
+        dt: f64,
+        flight: Flight,
+        ledge: Option<Rect>,
+        windows: &[Window],
+    ) -> Option<ShatterImpact> {
+        let object = &self.objects[i];
+        let impact = self.shatter_impact(object, flight, dt, ledge, windows)?;
+        let start = object.bottom();
+        let end = Ball {
+            x: impact.x,
+            y: impact.surface_y - start.r,
+            ..start
+        };
+        let caught = self.objects.iter().any(|o| {
+            o.flight.is_none()
+                && !self.holding_balls(o.id)
+                && landing(start, end, o.top()).is_some()
+        });
+        (!caught).then_some(impact)
+    }
+
+    fn shatter(&mut self, i: usize, impact: ShatterImpact, dt: f64, flight: Flight) {
+        let mut object = self.objects.remove(i);
+        object.balls[0].x = impact.x;
+        object.balls[0].y = impact.surface_y - object.balls[0].r;
+        object.flight = None;
+        // Finish unloading up to the exact contact time, including
+        // the fraction of the last airborne frame.
+        object.pack(impact.t, self.width, false, self.reduced_motion);
+        let shatter_id = self.next_shatter_id;
+        self.next_shatter_id += 1;
+        let mut shatter_balls = Vec::with_capacity(object.balls.len());
+        for idx in 0..object.balls.len() {
+            let b = object.balls[idx];
+            let seam_below = (idx > 0)
+                .then(|| b.seam_below(object.balls[idx - 1]).map(|[y, _, w]| [y, w]))
+                .flatten();
+            shatter_balls.push(ShatterBall {
+                x: b.x,
+                y: b.center_y(),
+                r: b.r,
+                axes: b.axes(),
+                spin: b.spin,
+                seed: b.seed,
+                seam_below,
+            });
+        }
+        let radii: Vec<f64> = object.balls.iter().map(|b| b.r).collect();
+        let material: Vec<(f64, f64)> = object.balls.iter().map(|b| (b.seed, b.spin)).collect();
+        self.pending_shatters.push(ShatterEvent {
+            id: shatter_id,
+            surface: impact.surface,
+            surface_y: impact.surface_y,
+            impact_x: impact.x,
+            velocity: [impact.vx, impact.vy],
+            impact_speed: impact.speed,
+            remaining_dt: (dt - impact.t).max(0.0),
+            balls: shatter_balls,
+            reduce_motion: self.reduced_motion,
+        });
+        self.pending_shatter_undo = Some(ShatterUndo {
+            shatter_id,
+            saved: Saved {
+                x: flight.origin_x,
+                radii,
+            },
+            material,
+        });
+        self.unsaved = true;
+        if !self.holding() && self.objects.iter().all(|o| o.flight.is_none()) {
+            self.before_drag = None;
+        }
+    }
+
     /// Moves object `i` if it flies; returns whether it landed. Landing on a ball at least as large,
     /// with room in the stack, it joins that snowman; otherwise it falls past.
     fn fly(
@@ -1727,63 +1814,21 @@ impl Desk {
         if flight.rolling {
             return self.roll(i, dt, flight, ledge, cat);
         }
-        if self.objects[i].balls.len() >= 2 && flight.user_released {
-            let start = self.objects[i].bottom();
-            let r = self.objects[i].widest();
-            if let Some(impact) = self.shatter_impact(start, r, flight, dt, ledge, windows) {
-                let mut object = self.objects.remove(i);
-                object.balls[0].x = impact.x;
-                object.balls[0].y = impact.surface_y - object.balls[0].r;
-                object.flight = None;
-                // Finish unloading up to the exact contact time, including
-                // the fraction of the last airborne frame.
-                object.pack(impact.t, width, false, self.reduced_motion);
-                let shatter_id = self.next_shatter_id;
-                self.next_shatter_id += 1;
-                let mut shatter_balls = Vec::with_capacity(object.balls.len());
-                for idx in 0..object.balls.len() {
-                    let b = object.balls[idx];
-                    let seam_below = (idx > 0)
-                        .then(|| b.seam_below(object.balls[idx - 1]).map(|[y, _, w]| [y, w]))
-                        .flatten();
-                    shatter_balls.push(ShatterBall {
-                        x: b.x,
-                        y: b.center_y(),
-                        r: b.r,
-                        axes: b.axes(),
-                        spin: b.spin,
-                        seed: b.seed,
-                        seam_below,
-                    });
+        if flight.user_released
+            && let Some(impact) = self.breaking_impact(i, dt, flight, ledge, windows)
+        {
+            // A ball that meets the cat first is the cat's.
+            if self.objects[i].balls.len() == 1
+                && let Some(cat) = cat.as_deref_mut()
+            {
+                let object = &mut self.objects[i];
+                let start = object.bottom();
+                if cat.sweep(object, start, flight, impact.t, width) {
+                    return false;
                 }
-                let radii: Vec<f64> = object.balls.iter().map(|b| b.r).collect();
-                let material: Vec<(f64, f64)> =
-                    object.balls.iter().map(|b| (b.seed, b.spin)).collect();
-                self.pending_shatters.push(ShatterEvent {
-                    id: shatter_id,
-                    surface: impact.surface,
-                    surface_y: impact.surface_y,
-                    impact_x: impact.x,
-                    velocity: [impact.vx, impact.vy],
-                    impact_speed: impact.speed,
-                    remaining_dt: (dt - impact.t).max(0.0),
-                    balls: shatter_balls,
-                    reduce_motion: self.reduced_motion,
-                });
-                self.pending_shatter_undo = Some(ShatterUndo {
-                    shatter_id,
-                    saved: Saved {
-                        x: flight.origin_x,
-                        radii,
-                    },
-                    material,
-                });
-                self.unsaved = true;
-                if !self.holding() && self.objects.iter().all(|o| o.flight.is_none()) {
-                    self.before_drag = None;
-                }
-                return false;
             }
+            self.shatter(i, impact, dt, flight);
+            return false;
         }
         let object = &mut self.objects[i];
         let r = object.widest();
@@ -2675,8 +2720,8 @@ mod tests {
             for x in [85.0, 710.0] {
                 desk.add(x);
                 assert!(desk.grab([x, 492.0], 0.0));
-                desk.drag([400.0, 100.0], 0.15);
-                desk.drag([400.0, 160.0], 0.2);
+                desk.drag([400.0, 250.0], 0.15);
+                desk.drag([400.0, 270.0], 0.2);
                 desk.drag([400.0, 300.0], 0.23);
                 desk.release(0.23);
                 assert!((0..fps).any(|_| desk.step_on_desktop(dt, dock, &[])));
@@ -2765,7 +2810,7 @@ mod tests {
         let mut desk = desk();
         desk.add(100.0);
         assert!(desk.step(DT));
-        drag(&mut desk, [100.0, 492.0], [400.0, 200.0], 0.5);
+        drag(&mut desk, [100.0, 492.0], [400.0, 320.0], 0.5);
         assert!(!desk.step(DT));
         assert!(settle(&mut desk));
         let ball = desk.balls().next().unwrap();
@@ -2789,7 +2834,7 @@ mod tests {
         let mut desk = desk();
         desk.add(100.0);
         assert!(desk.grab([100.0, 492.0], 0.0));
-        desk.drag([400.0, 200.0], 0.1);
+        desk.drag([400.0, 260.0], 0.1);
         desk.release(0.5);
         settle(&mut desk);
         assert_eq!(desk.balls().next().unwrap().x, 400.0);
@@ -2800,7 +2845,7 @@ mod tests {
         for (from, to, edge) in [(700., 780., 800. - NEW_RADIUS), (100., 20., NEW_RADIUS)] {
             let mut desk = desk();
             desk.add(from);
-            drag(&mut desk, [from, 492.], [to, 300.], 0.05);
+            drag(&mut desk, [from, 492.], [to, 440.], 0.1);
             assert!(settle(&mut desk));
             let ball = desk.balls().next().unwrap();
             assert_eq!(ball.x, edge);
@@ -2978,7 +3023,7 @@ mod tests {
             ],
         );
         assert!(desk.grab([500.0, 492.0], 0.0));
-        desk.drag([200.0, 200.0], 0.1);
+        desk.drag([200.0, 260.0], 0.1);
         desk.release(0.5);
         settle(&mut desk);
         assert_eq!(desk.saved().len(), 2);
@@ -3151,7 +3196,7 @@ mod tests {
         desks.desk("A", size, |d| {
             let top = d.balls().last().unwrap();
             assert!(d.grab([top.x, top.y], 0.));
-            d.drag([420., 200.], 0.2);
+            d.drag([420., 260.], 0.2);
         });
         desks.desk("B", size, |d| {
             d.add(100.);
@@ -3950,7 +3995,7 @@ mod tests {
     }
 
     #[test]
-    fn high_drop_and_hard_throw_shatter_while_single_balls_and_non_user_falls_do_not() {
+    fn high_drop_and_hard_throw_shatter_while_non_user_falls_do_not() {
         // High vertical drop above ~200.7 pt threshold shatters.
         let (desk, events) = drop_snowman(
             800.0,
@@ -3987,22 +4032,6 @@ mod tests {
         assert_eq!(flick_events.len(), 1);
         assert_eq!(flick_events[0].balls.len(), 2);
 
-        // Single snowball never shatters, even from 360 pt.
-        let (single_desk, single_events) = drop_snowman(
-            800.0,
-            500.0,
-            320.0,
-            &[26.0],
-            360.0,
-            [0.0, 0.0],
-            true,
-            None,
-            &[],
-            60,
-        );
-        assert!(single_events.is_empty());
-        assert_eq!(single_desk.saved().len(), 1);
-
         // Non-user release (`cancel_drag`) never shatters.
         let (cancel_desk, cancel_events) = drop_snowman(
             800.0,
@@ -4036,6 +4065,71 @@ mod tests {
             assert!(dock_desk.take_shatters().is_empty());
         }
         assert_eq!(dock_desk.saved().len(), 1);
+    }
+
+    fn drop_ball(lift: f64, user: bool, dock: Option<Rect>, fps: u32) -> (Desk, Vec<ShatterEvent>) {
+        drop_snowman(
+            800.0,
+            700.0,
+            320.0,
+            &[26.0],
+            lift,
+            [0.0; 2],
+            user,
+            dock,
+            &[],
+            fps,
+        )
+    }
+
+    #[test]
+    fn a_snowball_breaks_only_when_the_user_lets_go_of_it_high_up() {
+        for fps in [15, 30, 60] {
+            let (desk, events) = drop_ball(270.0, true, None, fps);
+            assert!(events.is_empty(), "{fps} fps");
+            assert_eq!(desk.count(), 1);
+            let (desk, events) = drop_ball(400.0, false, None, fps);
+            assert!(events.is_empty(), "{fps} fps");
+            assert_eq!(desk.count(), 1);
+
+            let (desk, events) = drop_ball(285.0, true, None, fps);
+            assert_eq!(desk.count(), 0, "{fps} fps");
+            let [event] = &events[..] else {
+                panic!("{fps} fps: {} events", events.len());
+            };
+            assert_eq!(event.surface, ShatterSurface::Floor);
+            assert_eq!(event.balls.len(), 1);
+            assert!((event.impact_speed - (2.0 * GRAVITY * 285.0).sqrt()).abs() < 0.1);
+
+            let dock = Some(Rect::new(150.0, 640.0, 500.0, 60.0));
+            let (_, events) = drop_ball(330.0, true, dock, fps);
+            assert_eq!(events[0].surface, ShatterSurface::Dock);
+        }
+    }
+
+    #[test]
+    fn a_snowball_from_high_up_still_lands_on_a_larger_one() {
+        for fps in [15, 30, 60] {
+            for y in [400.0, 80.0] {
+                let mut desk = Desk::new(
+                    800.0,
+                    900.0,
+                    &[30.0, 16.0].map(|r| Saved {
+                        x: r * 10.0,
+                        radii: vec![r],
+                    }),
+                );
+                let small = desk.balls().nth(1).unwrap();
+                assert!(desk.grab([small.x, small.y], 0.0));
+                desk.drag([300.0, y], 0.1);
+                desk.release(0.5);
+                for _ in 0..3 * fps {
+                    desk.step(1.0 / f64::from(fps));
+                }
+                assert!(desk.take_shatters().is_empty(), "{fps} fps from {y}");
+                assert_eq!(desk.saved()[0].radii, [30.0, 16.0], "{fps} fps from {y}");
+            }
+        }
     }
 
     #[test]
