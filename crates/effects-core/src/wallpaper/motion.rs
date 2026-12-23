@@ -2,7 +2,7 @@
 
 use std::f64::consts::TAU;
 
-use crate::wallpaper::MotionScene;
+use crate::wallpaper::{Light, MotionScene};
 use crate::{MotionLevel, WINDS};
 
 /// Normal wallpaper-motion frame period (15 fps).
@@ -21,7 +21,13 @@ pub const LIGHTHOUSE_PERIOD: f64 = 6.0;
 pub const LIGHTHOUSE_REDUCED_LEVEL: f32 = 0.22;
 
 /// Number of `f32` lanes in the `Aurora` shader uniform buffer.
-pub const UNIFORM_FLOATS: usize = 12;
+pub const UNIFORM_FLOATS: usize = 16;
+
+/// Seconds in one lap of the slow clock behind the clouds and mist, in calm air.
+pub const LAP: f64 = 900.0;
+
+/// Seconds in which the scene comes to life when the motion layer appears.
+pub const ARRIVAL: f64 = 1.5;
 
 /// Smooth periodic lighthouse breathing envelope in `0.0..=1.0`.
 ///
@@ -63,6 +69,9 @@ pub struct MotionClock {
     pub rate: f64,
     pub drift: f64,
     pub detail_mix: f64,
+    /// Part of the slow lap already done, `0.0..1.0`. The wind and the level hurry it.
+    pub lap: f64,
+    pub arrival: f64,
 }
 
 impl MotionClock {
@@ -91,9 +100,12 @@ impl MotionClock {
                 rate,
                 drift,
                 detail_mix: if details { 1.0 } else { 0.0 },
+                lap: (now / LAP).rem_euclid(1.0),
+                arrival: 0.0,
             };
         };
         let dt = (now - old.last).max(0.0);
+        let pace = (0.8 + 0.2 * old.amount) * (1.0 + 1.8 * old.drift);
         let blend = 1.0 - (-dt / 0.2).exp();
         let fade = dt / 0.35;
         Self {
@@ -107,6 +119,8 @@ impl MotionClock {
             } else {
                 (old.detail_mix - fade).max(0.0)
             },
+            lap: (old.lap + dt * pace / LAP).rem_euclid(1.0),
+            arrival: (old.arrival + dt / ARRIVAL).min(1.0),
         }
     }
 
@@ -116,21 +130,28 @@ impl MotionClock {
     }
 }
 
-/// Packs the 12-float `Aurora` shader uniform buffer shared by Metal and Direct3D 11.
+/// Packs the `Aurora` shader uniform buffer shared by Metal and Direct3D 11. `artwork` is the
+/// visible rectangle in the original file, then the size of that file.
 pub fn motion_uniforms(
-    artwork: [f32; 8],
+    artwork: [f32; 6],
     scene: MotionScene,
+    light: Light,
     now: f64,
     clock: &MotionClock,
     reduce_motion: bool,
 ) -> [f32; UNIFORM_FLOATS] {
     let mut params = [0.0f32; UNIFORM_FLOATS];
-    params[..8].copy_from_slice(&artwork);
+    params[..6].copy_from_slice(&artwork);
     params[6] = lighthouse_flash(now, reduce_motion);
+    params[7] = light.lamps;
     params[8] = clock.amount as f32;
     params[9] = clock.seconds as f32;
     params[10] = f32::from(scene as u8);
     params[11] = clock.drift as f32;
+    params[12] = light.daylight;
+    params[13] = light.stars;
+    params[14] = clock.lap as f32;
+    params[15] = clock.arrival as f32;
     params
 }
 
@@ -188,20 +209,54 @@ mod tests {
     }
 
     #[test]
-    fn motion_uniforms_pack_beacon_clock_scene_and_wind() {
-        let artwork = [0.0, 0.0, 3840.0, 2160.0, 3840.0, 2160.0, 0.0, 1.0];
+    fn motion_uniforms_pack_beacon_clock_scene_wind_and_light() {
+        let artwork = [0.0, 0.0, 3840.0, 2160.0, 3840.0, 2160.0];
+        let light = Light::at(18 * 60);
         let clock = MotionClock::sample(None, 3.0, MotionLevel::Natural, 2, false);
-        let normal = motion_uniforms(artwork, MotionScene::AuroraFjord, 3.0, &clock, false);
+        let clock = MotionClock::sample(Some(clock), 3.75, MotionLevel::Natural, 2, false);
+        let pack = |now, still| {
+            motion_uniforms(artwork, MotionScene::AuroraFjord, light, now, &clock, still)
+        };
+        let normal = pack(3.0, false);
         assert!(normal[6] < 1e-6);
-        assert_eq!(normal[7], 1.0);
+        assert_eq!(normal[7], light.lamps);
         assert_eq!(normal[8], 1.0);
         assert_eq!(normal[10], 0.0);
+        assert_eq!(normal[12..], [0.3, 0.4, clock.lap as f32, 0.5]);
 
-        let reduced = motion_uniforms(artwork, MotionScene::AuroraFjord, 3.0, &clock, true);
-        assert_eq!(reduced[6], LIGHTHOUSE_REDUCED_LEVEL);
-        assert_eq!(
-            motion_uniforms(artwork, MotionScene::AuroraFjord, 0.0, &clock, true)[6],
-            LIGHTHOUSE_REDUCED_LEVEL
-        );
+        assert_eq!(pack(3.0, true)[6], LIGHTHOUSE_REDUCED_LEVEL);
+        assert_eq!(pack(0.0, true)[6], LIGHTHOUSE_REDUCED_LEVEL);
+    }
+
+    #[test]
+    fn the_slow_lap_never_jumps_and_only_the_wind_and_level_hurry_it() {
+        let lap = |level, wind| {
+            let mut clock = MotionClock::sample(None, LAP - 1.0, level, wind, false);
+            let mut done = 0.0;
+            for frame in 1..=30 {
+                let now = LAP - 1.0 + f64::from(frame) / 15.0;
+                let next = MotionClock::sample(Some(clock), now, level, wind, false);
+                let step = (next.lap - clock.lap).rem_euclid(1.0);
+                assert!((0.0..1.0).contains(&next.lap) && step < 0.001, "{step}");
+                done += step;
+                clock = next;
+            }
+            done * LAP
+        };
+        let calm = lap(MotionLevel::Natural, 0);
+        assert!((1.99..=2.01).contains(&calm), "{calm} s of the lap in 2 s");
+        assert!(lap(MotionLevel::Gentle, 0) < calm);
+        assert!(lap(MotionLevel::Vivid, 0) > calm);
+        assert!(lap(MotionLevel::Natural, WINDS.len() - 1) > 2.0 * calm);
+    }
+
+    #[test]
+    fn a_scene_comes_to_life_gently() {
+        let mut clock = MotionClock::sample(None, 5.0, MotionLevel::Natural, 1, false);
+        assert_eq!(clock.arrival, 0.0);
+        for (now, arrival) in [(5.75, 0.5), (6.5, 1.0), (60.0, 1.0)] {
+            clock = MotionClock::sample(Some(clock), now, MotionLevel::Natural, 1, false);
+            assert_eq!(clock.arrival, arrival);
+        }
     }
 }

@@ -8,9 +8,9 @@
 mod win;
 
 use effects_core::MotionLevel;
-use effects_core::wallpaper::MotionScene;
 use effects_core::wallpaper::motion::motion_uniforms;
 pub use effects_core::wallpaper::motion::{MotionClock, due, frame_period};
+use effects_core::wallpaper::{Light, MotionScene};
 use effects_core::weather::Chosen;
 
 use crate::geometry::PixelRect;
@@ -28,9 +28,6 @@ pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
 
 /// Environment variable disabling desktop wallpaper motion for Store / debugging fallback.
 pub const DISABLE_ENV_VAR: &str = "MISTLE_NO_DESKTOP_MOTION";
-
-/// Coarse daytime wakeup interval (30 s) when wallpaper motion is enabled and waiting for dusk/dawn.
-pub const DAYTIME_RECHECK_MS: u32 = 30_000;
 
 /// Initial and maximum GPU recovery back-off intervals (ns) for the wallpaper-motion device.
 pub(crate) const GPU_RETRY_INITIAL_NS: u64 = 1_000_000_000;
@@ -57,25 +54,26 @@ pub fn next_frame_wait_ms(last: Option<f64>, now: f64, power_saving: bool) -> u3
 
 /// Visible rectangle in the wallpaper artwork (origin top-left) matching `IDesktopWallpaper`
 /// `DWPOS_FILL` center-crop, mirroring `platform-mac/src/ambient.rs::params`.
-pub fn artwork_params(screen_size: [u32; 2], variant_size: [u32; 2], light: f32) -> [f32; 8] {
+pub fn artwork_params(screen_size: [u32; 2], variant_size: [u32; 2]) -> [f32; 6] {
     if screen_size[0] == 0 || screen_size[1] == 0 || variant_size[0] == 0 || variant_size[1] == 0 {
-        return [0.0; 8];
+        return [0.0; 6];
     }
     let (w, h) = (variant_size[0] as f32, variant_size[1] as f32);
     let (sw, sh) = (screen_size[0] as f32, screen_size[1] as f32);
     let scale = (w / sw).min(h / sh);
     let (x, y) = (sw * scale, sh * scale);
-    [(w - x) * 0.5, (h - y) * 0.5, x, y, w, h, 0.0, light]
+    [(w - x) * 0.5, (h - y) * 0.5, x, y, w, h]
 }
 
-/// Builds the 12-float `Aurora` shader constant buffer matching `scene::aurora::UNIFORM_FLOATS`.
+/// Builds the 16-float `Aurora` shader constant buffer matching `scene::aurora::UNIFORM_FLOATS`.
 pub fn build_uniforms(
-    artwork: [f32; 8],
+    artwork: [f32; 6],
     scene: MotionScene,
+    light: Light,
     now: f64,
     clock: &MotionClock,
 ) -> [f32; aurora::UNIFORM_FLOATS] {
-    motion_uniforms(artwork, scene, now, clock, false)
+    motion_uniforms(artwork, scene, light, now, clock, false)
 }
 
 /// Offscreen composition swap-chain dimensions (capped at `1152` px longest side) and exact scale
@@ -197,8 +195,6 @@ pub enum IdleWait {
     /// Motion is disabled, reduced-motion is active, or no eligible monitor target exists.
     #[default]
     Disabled,
-    /// Motion is eligible, but the current local time of day has no active motion (e.g., daytime).
-    Daytime,
     /// Waiting for the active blocking topology or GPU retry deadline (monotonic nanoseconds).
     Retry(u64),
 }
@@ -206,12 +202,11 @@ pub enum IdleWait {
 /// Computes the idle `MsgWaitForMultipleObjectsEx` timeout (milliseconds) when no monitor surface
 /// is active.
 ///
-/// Returns `None` to wait indefinitely (`INFINITE`), `Some(DAYTIME_RECHECK_MS)` when waiting for
-/// dusk/dawn, or `Some(ms >= 1)` for the active blocking retry deadline.
+/// Returns `None` to wait indefinitely (`INFINITE`) or `Some(ms >= 1)` for the active blocking
+/// retry deadline.
 pub fn plan_idle_wait_ms(idle_wait: IdleWait, now_ns: u64) -> Option<u32> {
     match idle_wait {
         IdleWait::Disabled => None,
-        IdleWait::Daytime => Some(DAYTIME_RECHECK_MS),
         IdleWait::Retry(deadline_ns) => {
             let wait_ns = deadline_ns.saturating_sub(now_ns);
             Some(crate::overlay::wait_ns_to_timeout_ms(wait_ns).max(1))
@@ -467,11 +462,11 @@ pub struct MotionState {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlannedMotion {
     pub scene: MotionScene,
-    pub strength: f32,
+    pub light: Light,
     pub pixel_rect: PixelRect,
     pub screen_size: [u32; 2],
     pub variant_size: [u32; 2],
-    pub artwork: [f32; 8],
+    pub artwork: [f32; 6],
     pub surface: CappedSurface,
 }
 
@@ -493,12 +488,11 @@ pub fn plan_monitor_motion(
     }
     let scene = MotionScene::from_id(&state.scene)?;
     let effective_minutes = state.wallpaper_time.effective_motion_minute(minutes_of_day);
-    let strength = scene.strength(effective_minutes)?;
     let surface = capped_surface_size(screen_w, screen_h)?;
-    let artwork = artwork_params([screen_w, screen_h], variant_size, strength);
+    let artwork = artwork_params([screen_w, screen_h], variant_size);
     Some(PlannedMotion {
         scene,
-        strength,
+        light: Light::at(effective_minutes),
         pixel_rect: target.pixel_rect,
         screen_size: [screen_w, screen_h],
         variant_size,
@@ -507,17 +501,12 @@ pub fn plan_monitor_motion(
     })
 }
 
-/// True when `state` could render motion on at least one monitor depending on local time of day.
+/// True when `state` could render motion on at least one monitor.
 ///
 /// Used by the Windows host thread to sleep `INFINITE` with zero window/GPU allocation whenever
-/// wallpaper motion is disabled, locked to daytime, paused on every monitor, or configured for an
-/// unknown scene, while still waking coarsely during daytime in `Auto` mode to start at dusk/dawn.
+/// wallpaper motion is disabled, paused on every monitor, or configured for an unknown scene.
 pub fn has_eligible_target(state: &MotionState) -> bool {
-    if !state.enabled
-        || state.reduce_motion
-        || state.wallpaper_time == WallpaperTime::Day
-        || MotionScene::from_id(&state.scene).is_none()
-    {
+    if !state.enabled || state.reduce_motion || MotionScene::from_id(&state.scene).is_none() {
         return false;
     }
     state.targets.iter().any(|t| {
@@ -685,12 +674,9 @@ mod tests {
             (1080, 1920, 3840, 2160, 1920.0, 1080.0),
             (1920, 800, 5120, 2160, 1504.0, 1029.0),
         ] {
-            let [left, top, width, height, full_w, full_h, sec, light] =
-                artwork_params([sw, sh], [w, h], 0.75);
+            let [left, top, width, height, full_w, full_h] = artwork_params([sw, sh], [w, h]);
             assert_eq!(full_w, w as f32);
             assert_eq!(full_h, h as f32);
-            assert_eq!(sec, 0.0);
-            assert_eq!(light, 0.75);
 
             let fill = (f64::from(sw) / f64::from(w)).max(f64::from(sh) / f64::from(h));
             let expected_x = f64::from(sw) * 0.5 + (x - f64::from(w) * 0.5) * fill;
@@ -708,33 +694,32 @@ mod tests {
         }
 
         // Ultrawide 5120x1440 on 5120x2160 crops vertically by 360 px top and bottom.
-        let wide = artwork_params([5120, 1440], [5120, 2160], 1.0);
-        assert_eq!(wide, [0.0, 360.0, 5120.0, 1440.0, 5120.0, 2160.0, 0.0, 1.0]);
+        let wide = artwork_params([5120, 1440], [5120, 2160]);
+        assert_eq!(wide, [0.0, 360.0, 5120.0, 1440.0, 5120.0, 2160.0]);
 
         // Portrait 1080x1920 on 3840x2160 crops horizontally to center 1215 px slice.
-        let portrait = artwork_params([1080, 1920], [3840, 2160], 1.0);
-        assert_eq!(
-            portrait,
-            [1312.5, 0.0, 1215.0, 2160.0, 3840.0, 2160.0, 0.0, 1.0]
-        );
+        let portrait = artwork_params([1080, 1920], [3840, 2160]);
+        assert_eq!(portrait, [1312.5, 0.0, 1215.0, 2160.0, 3840.0, 2160.0]);
 
         // Zero inputs degrade safely without NaN/Inf.
-        assert_eq!(artwork_params([0, 1080], [3840, 2160], 1.0), [0.0; 8]);
-        assert_eq!(artwork_params([1920, 1080], [3840, 0], 1.0), [0.0; 8]);
+        assert_eq!(artwork_params([0, 1080], [3840, 2160]), [0.0; 6]);
+        assert_eq!(artwork_params([1920, 1080], [3840, 0]), [0.0; 6]);
     }
 
     #[test]
     fn build_uniforms_packs_exact_aurora_slots() {
-        let artwork = artwork_params([3840, 2160], [3840, 2160], 0.75);
+        let artwork = artwork_params([3840, 2160], [3840, 2160]);
+        let dusk = Light::at(1080);
         let clock = MotionClock::sample(None, 9.25, MotionLevel::Vivid, 2, true);
-        let u = build_uniforms(artwork, MotionScene::LanternBridge, 9.25, &clock);
-        assert_eq!(&u[..6], &artwork[..6]);
+        let u = build_uniforms(artwork, MotionScene::LanternBridge, dusk, 9.25, &clock);
+        assert_eq!(u[..6], artwork);
         assert!((u[6] - lighthouse_flash(9.25, false)).abs() < 1e-6);
         assert_eq!(u[7], 0.75);
         assert_eq!(u[8], 2.0);
         assert!((u[9] - clock.seconds as f32).abs() < 1e-6);
         assert_eq!(u[10], 3.0);
         assert!((u[11] - (2.0 / 3.0)).abs() < 1e-6);
+        assert_eq!(u[12..], [dusk.daylight, dusk.stars, clock.lap as f32, 0.0]);
     }
 
     #[test]
@@ -977,23 +962,22 @@ mod tests {
         // Night (00:00) -> strength 1.0, capped to 1152x648.
         let night = plan_monitor_motion(&state, &target, 0).expect("night plan");
         assert_eq!(night.scene, MotionScene::AuroraFjord);
-        assert_eq!(night.strength, 1.0);
+        assert_eq!(night.light, Light::at(0));
         assert_eq!(night.surface.buffer_width, 1152);
         assert_eq!(night.surface.buffer_height, 648);
 
-        // Dawn (07:00 = 420) and midday (13:00 = 780): bright daylight frames, no motion or flashing.
-        assert_eq!(plan_monitor_motion(&state, &target, 420), None);
-        assert_eq!(plan_monitor_motion(&state, &target, 780), None);
-        // Still eligible so host thread wakes coarsely for dusk.
-        assert!(has_eligible_target(&state));
+        // Dawn (07:00 = 420) and midday (13:00 = 780) keep moving with their lamps out.
+        for minute in [420, 780] {
+            let bright = plan_monitor_motion(&state, &target, minute).expect("daytime plan");
+            assert_eq!(bright.light.lamps, 0.0);
+            assert_eq!(bright.surface, night.surface);
+        }
 
-        // Dusk (18:00 = 1080) -> strength 0.75.
+        // Dusk (18:00 = 1080) lights the lamps at 0.75.
         let dusk = plan_monitor_motion(&state, &target, 1080).expect("dusk plan");
-        assert_eq!(dusk.strength, 0.75);
+        assert_eq!(dusk.light.lamps, 0.75);
 
-        // Alpine Village has no dawn motion, only dusk/night.
         state.scene = "alpine-village".to_owned();
-        assert_eq!(plan_monitor_motion(&state, &target, 420), None);
         assert_eq!(
             plan_monitor_motion(&state, &target, 1080).unwrap().scene,
             MotionScene::AlpineVillage
@@ -1033,22 +1017,12 @@ mod tests {
     }
 
     #[test]
-    fn wait_planner_returns_infinite_daytime_active_retry_and_frame_cadence_without_spinning() {
+    fn wait_planner_returns_infinite_active_retry_and_frame_cadence_without_spinning() {
         // Disabled / ineligible -> INFINITE (`None`).
         assert_eq!(plan_idle_wait_ms(IdleWait::Disabled, 10_000_000_000), None);
         assert_eq!(
             plan_wait_ms([], false, IdleWait::Disabled, 10_000_000_000),
             None
-        );
-
-        // Daytime eligible wait -> coarse 30 s recheck.
-        assert_eq!(
-            plan_idle_wait_ms(IdleWait::Daytime, 10_000_000_000),
-            Some(DAYTIME_RECHECK_MS)
-        );
-        assert_eq!(
-            plan_wait_ms([], false, IdleWait::Daytime, 10_000_000_000),
-            Some(DAYTIME_RECHECK_MS)
         );
 
         // Active blocking retry deadline waits for the remaining backoff (rounded up, >= 1 ms).
@@ -1186,7 +1160,7 @@ mod tests {
     }
 
     #[test]
-    fn wallpaper_time_overrides_motion_schedule_and_eligibility() {
+    fn wallpaper_time_overrides_the_light_of_the_motion() {
         let target = MonitorMotionTarget {
             key: "mon-1".to_owned(),
             pixel_rect: PixelRect::from_xywh(0, 0, 2560, 1440),
@@ -1194,7 +1168,7 @@ mod tests {
             active: true,
         };
 
-        // Always Day disables motion even at 23:00 (1380) and reports ineligible for INFINITE sleep.
+        // Always Day keeps the lamps out even at 23:00 (1380).
         let day_state = MotionState {
             enabled: true,
             scene: "aurora-fjord".to_owned(),
@@ -1206,8 +1180,9 @@ mod tests {
             wallpaper_time: WallpaperTime::Day,
             targets: vec![target.clone()],
         };
-        assert!(!has_eligible_target(&day_state));
-        assert_eq!(plan_monitor_motion(&day_state, &target, 23 * 60), None);
+        assert!(has_eligible_target(&day_state));
+        let day = plan_monitor_motion(&day_state, &target, 23 * 60).expect("day motion plan");
+        assert_eq!(day.light, Light::at(12 * 60));
 
         // Always Night runs full strength (1.0) even at 12:00 (720) across all 4 scenes.
         for (scene_id, expected_scene) in [
@@ -1225,7 +1200,7 @@ mod tests {
             let planned =
                 plan_monitor_motion(&night_state, &target, 12 * 60).expect("night motion plan");
             assert_eq!(planned.scene, expected_scene, "{scene_id}");
-            assert_eq!(planned.strength, 1.0, "{scene_id}");
+            assert_eq!(planned.light, Light::at(0), "{scene_id}");
         }
     }
 

@@ -192,6 +192,8 @@ mod tests {
         // Wallpaper motion
         ("aurora_vs", Stage::Vertex),
         ("aurora_fs", Stage::Fragment),
+        ("air_vs", Stage::Vertex),
+        ("air_fs", Stage::Fragment),
         ("cozy_vs", Stage::Vertex),
         ("cozy_fs", Stage::Fragment),
         ("water_detail_vs", Stage::Vertex),

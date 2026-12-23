@@ -596,6 +596,20 @@ fn build_srgb_wgsl() -> String {
     );
     converted_total += n;
 
+    let (air, n) = convert_encoded_vec3s(
+        include_str!("../../shaders/air.wgsl").to_owned(),
+        &[
+            ("vec3f(0.66, 0.84, 1.0)", [0.66, 0.84, 1.0], 1),
+            ("vec3f(0.96, 0.985, 1.0)", [0.96, 0.985, 1.0], 1),
+            ("vec3f(0.74, 0.82, 1.0)", [0.74, 0.82, 1.0], 1),
+            ("vec3f(0.17, 0.25, 0.39)", [0.17, 0.25, 0.39], 1),
+            ("vec3f(0.84, 0.92, 1.0)", [0.84, 0.92, 1.0], 1),
+            ("vec3f(1.0, 0.97, 0.90)", [1.0, 0.97, 0.90], 1),
+        ],
+        "air.wgsl",
+    );
+    converted_total += n;
+
     let (water_details, n) = convert_encoded_vec3s(
         include_str!("../../shaders/water-details.wgsl").to_owned(),
         &[
@@ -641,8 +655,8 @@ fn build_srgb_wgsl() -> String {
     );
 
     assert_eq!(
-        converted_total, 68,
-        "expected 68 converted Display P3 WGSL color constants, got {converted_total}"
+        converted_total, 74,
+        "expected 74 converted Display P3 WGSL color constants, got {converted_total}"
     );
 
     [
@@ -658,6 +672,7 @@ fn build_srgb_wgsl() -> String {
         plow_snow.as_str(),
         aurora.as_str(),
         cozy.as_str(),
+        air.as_str(),
         water_details.as_str(),
         snow_details.as_str(),
     ]

@@ -35,14 +35,30 @@ impl MotionScene {
             _ => None,
         }
     }
+}
 
-    /// Local HEIC dusk-to-dawn schedule: dusk (`17:30–22:00`) at 0.75, night (`22:00–06:30`)
-    /// at 1.0, and off during bright dawn/daylight frames (`06:30–17:30`).
-    pub fn strength(self, minute: u16) -> Option<f32> {
-        match minute {
-            390..1050 => None,
-            1050..1320 => Some(0.75),
-            _ => Some(1.0),
+/// What the painted hour of a wallpaper leaves for the motion layer to light.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    /// Lamps, windows, the lighthouse and the aurora: off in the bright frames.
+    pub lamps: f32,
+    pub daylight: f32,
+    pub stars: f32,
+}
+
+impl Light {
+    /// The local schedule inside each wallpaper file: dawn, day, dusk and night.
+    pub fn at(minute: u16) -> Self {
+        let (lamps, daylight, stars) = match minute {
+            390..720 => (0.0, 0.7, 0.0),
+            720..1050 => (0.0, 1.0, 0.0),
+            1050..1320 => (0.75, 0.3, 0.4),
+            _ => (1.0, 0.0, 1.0),
+        };
+        Self {
+            lamps,
+            daylight,
+            stars,
         }
     }
 }
@@ -222,27 +238,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn motion_runs_only_from_dusk_to_dawn_and_never_in_bright_daylight() {
+    fn lamps_and_stars_burn_only_from_dusk_to_dawn() {
+        for (minute, lamps, daylight, stars) in [
+            (0, 1.0, 0.0, 1.0),
+            (389, 1.0, 0.0, 1.0),
+            (390, 0.0, 0.7, 0.0),
+            (719, 0.0, 0.7, 0.0),
+            (720, 0.0, 1.0, 0.0),
+            (1049, 0.0, 1.0, 0.0),
+            (1050, 0.75, 0.3, 0.4),
+            (1319, 0.75, 0.3, 0.4),
+            (1320, 1.0, 0.0, 1.0),
+            (1439, 1.0, 0.0, 1.0),
+        ] {
+            let expected = Light {
+                lamps,
+                daylight,
+                stars,
+            };
+            assert_eq!(Light::at(minute), expected, "at {minute}");
+        }
+    }
+
+    #[test]
+    fn every_scene_has_its_own_shader_code() {
         assert_eq!(MotionScene::from_id("pine-valley-special"), None);
         for (id, code) in SCENES.into_iter().zip([1, 2, 0, 3]) {
-            let scene = MotionScene::from_id(id).unwrap();
-            assert_eq!(scene as u8, code);
-            for (minute, expected) in [
-                (0, Some(1.0)),
-                (389, Some(1.0)),
-                (390, None),
-                (540, None),
-                (719, None),
-                (720, None),
-                (900, None),
-                (1049, None),
-                (1050, Some(0.75)),
-                (1319, Some(0.75)),
-                (1320, Some(1.0)),
-                (1439, Some(1.0)),
-            ] {
-                assert_eq!(scene.strength(minute), expected, "{id} at {minute}");
-            }
+            assert_eq!(MotionScene::from_id(id).unwrap() as u8, code);
         }
     }
 

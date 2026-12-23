@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 
 use effects_core::MotionLevel;
-use effects_core::wallpaper::MotionScene;
 use effects_core::wallpaper::motion::{MotionClock, due, motion_uniforms};
+use effects_core::wallpaper::{Light, MotionScene};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -36,21 +36,21 @@ pub(crate) fn set_motion(level: MotionLevel, details: bool) {
     }
 }
 
-fn local_strength(scene: MotionScene) -> Option<f32> {
+fn local_light() -> Light {
     let now = NSCalendar::currentCalendar().components_fromDate(
         NSCalendarUnit::Hour | NSCalendarUnit::Minute,
         &NSDate::date(),
     );
-    scene.strength((now.hour() * 60 + now.minute()) as u16)
+    Light::at((now.hour() * 60 + now.minute()) as u16)
 }
 
 /// Visible rectangle in the original file, measured from its top left.
-fn params(screen: CGSize, (w, h): (u32, u32), light: f32) -> [f32; 8] {
+fn params(screen: CGSize, (w, h): (u32, u32)) -> [f32; 6] {
     let (w, h) = (w as f32, h as f32);
     let (sw, sh) = (screen.width as f32, screen.height as f32);
     let scale = (w / sw).min(h / sh);
     let (x, y) = (sw * scale, sh * scale);
-    [(w - x) * 0.5, (h - y) * 0.5, x, y, w, h, 0.0, light]
+    [(w - x) * 0.5, (h - y) * 0.5, x, y, w, h]
 }
 
 pub(crate) struct Motion {
@@ -61,7 +61,8 @@ pub(crate) struct Motion {
 #[derive(Clone, Copy, PartialEq)]
 struct Artwork {
     scene: MotionScene,
-    params: [f32; 8],
+    light: Light,
+    params: [f32; 6],
 }
 
 struct Backdrop {
@@ -98,11 +99,12 @@ impl Motion {
     ) {
         let rect = screen.frame();
         let Some(artwork) = MotionScene::from_id(scene).and_then(|effect| {
-            let light = local_strength(effect)?;
+            let light = local_light();
             let size = library.active_variant(screen, scene)?;
             Some(Artwork {
                 scene: effect,
-                params: params(rect.size, size, light),
+                light,
+                params: params(rect.size, size),
             })
         }) else {
             self.hide();
@@ -146,7 +148,7 @@ impl Motion {
             "scene motion · {scene} {}x{} · strength {} · level {}",
             artwork.params[4],
             artwork.params[5],
-            artwork.params[7],
+            artwork.light.lamps,
             panel.level()
         ));
         self.current.replace(Some(Backdrop {
@@ -204,7 +206,12 @@ impl Frame {
             render::weather(now).presets.1,
             EXTRA_DETAILS.load(Relaxed),
         );
-        let params = motion_uniforms(self.artwork.params, self.artwork.scene, now, &clock, false);
+        let Artwork {
+            scene: effect,
+            light,
+            params,
+        } = self.artwork;
+        let params = motion_uniforms(params, effect, light, now, &clock, false);
         if self.target.present_if(|surface| {
             scene.draw_motion(queue, surface, params, clock.detail_mix as f32, enabled) && enabled()
         }) {
@@ -317,7 +324,7 @@ mod tests {
             (3440., 1440., 5120, 2160, 1504., 1029.),
             (1920., 800., 5120, 2160, 1504., 1029.),
         ] {
-            let [left, top, width, height, ..] = params(CGSize::new(sw, sh), (w, h), 1.);
+            let [left, top, width, height, ..] = params(CGSize::new(sw, sh), (w, h));
             let fill = (sw / f64::from(w)).max(sh / f64::from(h));
             let expected_x = sw * 0.5 + (x - f64::from(w) * 0.5) * fill;
             let expected_y = sh * 0.5 + (y - f64::from(h) * 0.5) * fill;

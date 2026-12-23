@@ -105,15 +105,16 @@ struct CozyOut {
 fn cozy_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CozyOut {
     let wide = aurora.size.x == 5120.0;
     var spot: Patch;
-    if aurora.strength > 0.0 {
-        switch u32(aurora.motion.z) {
-            case 1u: { spot = alpine(i, wide); }
-            case 2u: { spot = pine(i, wide); }
-            case 3u: { spot = bridge(i, wide); }
-            default: {}
-        }
+    switch u32(aurora.motion.z) {
+        case 1u: { spot = alpine(i, wide); }
+        case 2u: { spot = pine(i, wide); }
+        case 3u: { spot = bridge(i, wide); }
+        default: {}
     }
-    // Empty slots make degenerate strips, including the entire dawn/day pass.
+    // Empty slots make degenerate strips. By day only the chimneys are at work.
+    if aurora.strength == 0.0 && (spot.kind != FLUE || aurora.air.x * aurora.air.w == 0.0) {
+        spot = Patch();
+    }
     var out: CozyOut;
     out.uv = 2.0 * vec2f(f32(v % 2u), f32(v / 2u)) - 1.0;
     out.kind = spot.kind;
@@ -154,12 +155,16 @@ fn cozy_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Co
     return out;
 }
 
-fn woodsmoke(uv: vec2f) -> f32 {
+// By day the smoke has to show against pale mist, so it is whiter and thicker.
+fn woodsmoke_tint() -> vec3f {
+    return mix(vec3f(0.88, 0.94, 1.0), vec3f(1.0), aurora.air.x);
+}
+
+fn woodsmoke(uv: vec2f, village: bool, seed: f32) -> f32 {
     // Height above the flue in unscaled house coordinates. Follow the
-    // painted S-bend in the village and the longer diagonal over the lake.
+    // painted S-bend in the village and the longer diagonal elsewhere.
     let u = 0.5 - 0.5 * uv.y;
     let h = 168.0 * u;
-    let village = aurora.motion.z == 1.0;
     let tip = smoothstep(120.0, 170.0, h);
     let bend = -11.0 * smoothstep(10.0, 50.0, h) + 60.0 * smoothstep(54.0, 99.0, h) + 35.0 * tip * tip;
     let path = select(u * (18.0 + 66.0 * u), bend, village);
@@ -168,8 +173,8 @@ fn woodsmoke(uv: vec2f) -> f32 {
     // The foot stays fixed even as the wind carries the tip to the right.
     let motion = curtain_motion();
     let phase = curtain_phase();
-    let roll = 11.0 * u - 3.0 * phase + 0.5 * sin(4.0 * u - phase);
-    let eddy = sin(18.0 * u - 5.0 * phase + 0.9);
+    let roll = 11.0 * u - 3.0 * phase + 0.5 * sin(4.0 * u - phase) + seed;
+    let eddy = sin(18.0 * u - 5.0 * phase + 0.9 + 2.0 * seed);
     let curl = sin(roll) + 0.31 * eddy;
     let wind = 24.0 * u * u * aurora.motion.w;
     let drift = wind + (3.5 + 9.0 * motion) * smoothstep(0.0, 0.42, u) * curl;
@@ -190,8 +195,8 @@ fn cozy_fs(in: CozyOut) -> @location(0) vec4f {
     var tint: vec3f;
     var a: f32;
     if in.kind == FLUE {
-        tint = vec3f(0.88, 0.94, 1.0);
-        a = woodsmoke(in.uv);
+        tint = woodsmoke_tint();
+        a = woodsmoke(in.uv, aurora.motion.z == 1.0, 0.0);
     } else if in.kind == GLINT {
         // Filter thin, tapered flecks when the same library draws Home's preview.
         let height = min(0.95, max(0.41, 0.62 * pixel));
@@ -208,6 +213,6 @@ fn cozy_fs(in: CozyOut) -> @location(0) vec4f {
         tint = mix(vec3f(1.0, 0.74, 0.36), vec3f(1.0, 0.95, 0.73), core);
         a = in.light * (0.72 * halo + 0.28 * core);
     }
-    a *= aurora.strength;
+    a *= select(aurora.strength, 1.5 * aurora.air.x * aurora.air.w, aurora.strength == 0.0);
     return vec4f(tint * a, a); // Premultiplied, encoded Display P3.
 }

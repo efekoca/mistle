@@ -870,6 +870,16 @@ struct AmbientMonitor {
     first_frame_logged: bool,
 }
 
+impl AmbientMonitor {
+    /// A new scene or hour comes to life from the start.
+    fn plan(&mut self, planned: PlannedMotion) {
+        if (self.planned.scene, self.planned.light) != (planned.scene, planned.light) {
+            self.clock = None;
+        }
+        self.planned = planned;
+    }
+}
+
 struct MotionGpu {
     renderer: MotionRenderer,
     gpu: Gpu,
@@ -1108,7 +1118,7 @@ impl HostState {
             self.gpu = None;
             self.topology_retry.reset();
             self.gpu_retry.reset();
-            self.idle_wait = IdleWait::Daytime;
+            self.idle_wait = IdleWait::Disabled;
             return;
         }
 
@@ -1192,7 +1202,7 @@ impl HostState {
         } else {
             for (key, planned) in &desired {
                 if let Some(mon) = self.monitors.iter_mut().find(|m| &m.key == key) {
-                    mon.planned = *planned;
+                    mon.plan(*planned);
                 }
             }
         }
@@ -1327,7 +1337,7 @@ impl HostState {
                         }
                     }
                 }
-                self.monitors[idx].planned = *planned;
+                self.monitors[idx].plan(*planned);
                 continue;
             }
 
@@ -1407,8 +1417,13 @@ impl HostState {
                 }
                 let next_clock =
                     MotionClock::sample(mon.clock, now, self.state.level, wind, self.state.details);
-                let uniforms =
-                    build_uniforms(mon.planned.artwork, mon.planned.scene, now, &next_clock);
+                let uniforms = build_uniforms(
+                    mon.planned.artwork,
+                    mon.planned.scene,
+                    mon.planned.light,
+                    now,
+                    &next_clock,
+                );
                 match mon.surface.draw_and_present(
                     &mgpu.gpu,
                     &mgpu.renderer,
@@ -1718,7 +1733,7 @@ mod tests {
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 
     use super::super::{
-        MAX_SURFACE_SIDE, MonitorMotionTarget, MotionClock, MotionState, artwork_params,
+        Light, MAX_SURFACE_SIDE, MonitorMotionTarget, MotionClock, MotionState, artwork_params,
         build_uniforms, capped_surface_size,
     };
     use super::*;
@@ -1757,11 +1772,12 @@ mod tests {
         let rtv = rtv.unwrap();
 
         let renderer = MotionRenderer::new(&device, &context).expect("create MotionRenderer");
-        let artwork = artwork_params([1920, 1080], [3840, 2160], 1.0);
+        let artwork = artwork_params([1920, 1080], [3840, 2160]);
         let clock = MotionClock::sample(None, 2.5, MotionLevel::Natural, 1, true);
+        let night = Light::at(0);
 
         // Zero-sized viewport skips cleanly.
-        let fjord_uniforms = build_uniforms(artwork, MotionScene::AuroraFjord, 2.5, &clock);
+        let fjord_uniforms = build_uniforms(artwork, MotionScene::AuroraFjord, night, 2.5, &clock);
         assert!(!renderer.draw(&rtv, 0, surface.buffer_height, fjord_uniforms, 1.0));
 
         for scene in [
@@ -1770,7 +1786,7 @@ mod tests {
             MotionScene::PineValley,
             MotionScene::LanternBridge,
         ] {
-            let uniforms = build_uniforms(artwork, scene, 2.5, &clock);
+            let uniforms = build_uniforms(artwork, scene, night, 2.5, &clock);
             assert!(
                 renderer.draw(
                     &rtv,

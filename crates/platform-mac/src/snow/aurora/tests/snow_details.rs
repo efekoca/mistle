@@ -1,4 +1,4 @@
-use super::{Canvas, PERIODS, params};
+use super::{Canvas, PERIODS, UNIFORM_FLOATS, params};
 
 // The first four lamps translate with the bridge. The last two only exist
 // in the separate forest clearings of the 21:9 painting.
@@ -84,7 +84,7 @@ fn only_the_foreground_rim_and_painted_lantern_halos_change() {
     }
 }
 
-fn added_alpha(canvas: &Canvas, p: [f32; 12]) -> Vec<u8> {
+fn added_alpha(canvas: &Canvas, p: [f32; UNIFORM_FLOATS]) -> Vec<u8> {
     let base = canvas.draw(p);
     let extra = canvas.draw_with_details(p);
     extra

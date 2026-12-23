@@ -6,6 +6,7 @@ struct Aurora {
     beacon: f32,
     strength: f32,
     motion: vec4f, // level (0..2), clock (0..20 s), scene (0 Fjord, 1 Alpine, 2 Pine, 3 Bridge), wind (0..1)
+    air: vec4f, // daylight, starlight, laps of the slow clock (0..1), opacity of air.wgsl
 }
 
 const BEACON_HALO = vec3f(1.0, 0.82, 0.50);

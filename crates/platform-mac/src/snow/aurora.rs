@@ -1,15 +1,16 @@
 //! Wallpaper motion has its own surface and no simulation state.
 
 use super::*;
+use effects_core::wallpaper::motion::UNIFORM_FLOATS;
 
 impl Scene {
     /// Visible HEIC rect, full size, lighthouse flash envelope, strength, motion level,
-    /// motion seconds, scene and wind (see Aurora in aurora.wgsl).
+    /// motion seconds, scene, wind and the lanes of air.wgsl (see Aurora in aurora.wgsl).
     pub(crate) fn draw_motion(
         &self,
         queue: &ProtocolObject<dyn MTLCommandQueue>,
         target: &Texture,
-        mut params: [f32; 12],
+        mut params: [f32; UNIFORM_FLOATS],
         detail_mix: f32,
         active: impl FnOnce() -> bool,
     ) -> bool {
@@ -19,55 +20,45 @@ impl Scene {
         let Some(enc) = transparent_pass(&commands, target) else {
             return false;
         };
-        let (pipeline, vertices, strips) = if params[10] == 0.0 {
-            // Strips: 0 lantern flash, 1..4 aurora curtains + reflection, 5 water shimmer.
-            (
-                &self.aurora,
-                2 * (64 + 1),
-                if params[7] > 0.0 { 6 } else { 1 },
-            )
-        } else if params[10] == 3.0 && params[4] == 5120.0 {
-            // Lantern Bridge has two extra lights in the ultrawide drawing.
-            (&self.cozy, 4, 18)
-        } else {
-            (&self.cozy, 4, 16)
-        };
-        enc.setRenderPipelineState(pipeline);
-        let bind = |values: &[f32; 12]| {
+        let bind = |values: &[f32; UNIFORM_FLOATS]| {
             let bytes = NonNull::from(values).cast::<c_void>();
             unsafe {
                 enc.setVertexBytes_length_atIndex(bytes, size_of_val(values), 7);
                 enc.setFragmentBytes_length_atIndex(bytes, size_of_val(values), 7);
             }
         };
-        bind(&params);
-        unsafe {
-            enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                vertices,
-                strips,
-            );
-        }
-        // Draw into the same surface. Only the short crossfade needs a second set of uniforms.
-        if detail_mix > 0.0 && params[7] > 0.0 {
-            let (detail, count) = if params[10] == 0.0 || params[10] == 2.0 {
-                (&self.water_detail, 16)
-            } else {
-                (&self.snow_detail, 48)
-            };
-            enc.setRenderPipelineState(detail);
-            if detail_mix < 1.0 {
-                params[7] *= detail_mix;
-                bind(&params);
-            }
+        let strips = |pipeline: &Render, vertices, count| {
+            enc.setRenderPipelineState(pipeline);
             unsafe {
                 enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
                     MTLPrimitiveType::TriangleStrip,
                     0,
-                    4,
+                    vertices,
                     count,
                 );
+            }
+        };
+        let lit = params[7] > 0.0;
+        bind(&params);
+        strips(&self.air, 4, 126);
+        match params[10] {
+            // Strips: 0 lantern flash, 1..4 aurora curtains + reflection, 5 water shimmer.
+            0.0 if lit => strips(&self.aurora, 2 * (64 + 1), 6),
+            0.0 => {}
+            // Lantern Bridge has two extra lights in the ultrawide drawing.
+            3.0 if params[4] == 5120.0 => strips(&self.cozy, 4, 18),
+            _ => strips(&self.cozy, 4, 16),
+        }
+        // Draw into the same surface. Only the short crossfade needs a second set of uniforms.
+        if detail_mix > 0.0 && lit {
+            if detail_mix < 1.0 {
+                params[7] *= detail_mix;
+                bind(&params);
+            }
+            if params[10] == 0.0 || params[10] == 2.0 {
+                strips(&self.water_detail, 4, 16);
+            } else {
+                strips(&self.snow_detail, 4, 48);
             }
         }
         enc.endEncoding();
@@ -90,7 +81,9 @@ mod tests {
     use objc2_core_foundation::CGSize;
     use objc2_metal::MTLCreateSystemDefaultDevice;
 
+    mod air;
     mod cozy;
+    mod film;
     mod snow_details;
     mod water_details;
 
@@ -120,15 +113,15 @@ mod tests {
             self.target.front_pixels().1
         }
 
-        fn draw(&self, params: [f32; 12]) -> Vec<u8> {
+        fn draw(&self, params: [f32; UNIFORM_FLOATS]) -> Vec<u8> {
             self.draw_mix(params, 0.)
         }
 
-        fn draw_with_details(&self, params: [f32; 12]) -> Vec<u8> {
+        fn draw_with_details(&self, params: [f32; UNIFORM_FLOATS]) -> Vec<u8> {
             self.draw_mix(params, 1.)
         }
 
-        fn draw_mix(&self, params: [f32; 12], mix: f32) -> Vec<u8> {
+        fn draw_mix(&self, params: [f32; UNIFORM_FLOATS], mix: f32) -> Vec<u8> {
             assert!(self.target.present_if(|tex| self.scene.draw_motion(
                 &self.queue,
                 tex,
@@ -148,7 +141,7 @@ mod tests {
         time: f32,
         strength: f32,
         level: usize,
-    ) -> [f32; 12] {
+    ) -> [f32; UNIFORM_FLOATS] {
         let period = PERIODS[level];
         let beacon = lighthouse_flash(f64::from(time), false);
         let curtain = time.rem_euclid(period) * (20. / period);
@@ -163,6 +156,10 @@ mod tests {
             strength,
             level as f32,
             curtain,
+            0.,
+            0.,
+            0.,
+            0.,
             0.,
             0.,
         ]
@@ -213,7 +210,7 @@ mod tests {
                     [x as f32 - 260.5, y as f32 - 220.5, 521., 441.],
                     [w as f32, h as f32],
                     t,
-                    0.,
+                    1.,
                     level,
                 );
                 p[6] = lighthouse_flash(f64::from(t), reduced);
@@ -321,7 +318,7 @@ mod tests {
     }
 
     // A 1512 × 982 desktop filled by the laptop HEIC at 21:15.
-    fn dusk(time: f32, level: usize) -> [f32; 12] {
+    fn dusk(time: f32, level: usize) -> [f32; UNIFORM_FLOATS] {
         let width = 1512. / 982. * 2400.;
         params(
             [(3840. - width) * 0.5, 0., width, 2400.],

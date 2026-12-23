@@ -1535,6 +1535,7 @@ mod tests {
 
             // Wallpaper motion runs into its own surface interleaved between snow frames.
             for (vs, ps) in [
+                (&motion.air_vs, &motion.air_fs),
                 (&motion.aurora_vs, &motion.aurora_fs),
                 (&motion.cozy_vs, &motion.cozy_fs),
                 (&motion.water_detail_vs, &motion.water_detail_fs),

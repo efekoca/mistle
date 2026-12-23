@@ -1,4 +1,4 @@
-//! Wallpaper motion pass (aurora curtains, cozy lights, and water/snow details).
+//! Wallpaper motion pass (open air, aurora curtains, cozy lights, and water/snow details).
 //!
 //! Draws into its own render target with no snow simulation state.
 
@@ -6,8 +6,8 @@ use super::plan::{StageBindings, stage_bindings};
 use crate::shaders::{RegisterClass, Stage};
 
 /// Number of `f32` lanes in `Aurora` (`aurora.wgsl`).
-pub const UNIFORM_FLOATS: usize = 12;
-/// Byte size of the `Aurora` constant buffer (`48` bytes = `3 x float4` HLSL registers).
+pub use effects_core::wallpaper::motion::UNIFORM_FLOATS;
+/// Byte size of the `Aurora` constant buffer (`64` bytes = `4 x float4` HLSL registers).
 pub const UNIFORM_BUFFER_BYTES: usize = UNIFORM_FLOATS * size_of::<f32>();
 
 /// Field offsets in `Aurora` (`aurora.wgsl`), verified against HLSL 16-byte cbuffer packing.
@@ -16,12 +16,13 @@ pub const SIZE_OFFSET: usize = 16;
 pub const BEACON_OFFSET: usize = 24;
 pub const STRENGTH_OFFSET: usize = 28;
 pub const MOTION_OFFSET: usize = 32;
+pub const AIR_OFFSET: usize = 48;
 
 pub const CURTAIN_SEGMENTS: u32 = 64;
 pub const CURTAIN_VERTICES: u32 = 2 * (CURTAIN_SEGMENTS + 1);
 pub const QUAD_VERTICES: u32 = 4;
 
-pub const LANTERN_STRIPS: u32 = 1;
+pub const AIR_STRIPS: u32 = 126;
 pub const AURORA_STRIPS: u32 = 6;
 pub const COZY_STRIPS: u32 = 16;
 pub const BRIDGE_ULTRAWIDE_STRIPS: u32 = 18;
@@ -35,11 +36,11 @@ pub const SCENE_ALPINE: f32 = 1.0;
 pub const SCENE_PINE: f32 = 2.0;
 pub const SCENE_BRIDGE: f32 = 3.0;
 
-/// Compile-time check that `[f32; 12]` matches D3D11 constant-buffer alignment and `Aurora`.
+/// Compile-time check that `[f32; 16]` matches D3D11 constant-buffer alignment and `Aurora`.
 pub const fn assert_aurora_layout() {
     const {
-        assert!(UNIFORM_BUFFER_BYTES == size_of::<[f32; 12]>());
-        assert!(UNIFORM_BUFFER_BYTES == 48);
+        assert!(UNIFORM_BUFFER_BYTES == size_of::<[f32; 16]>());
+        assert!(UNIFORM_BUFFER_BYTES == 64);
         assert!(UNIFORM_BUFFER_BYTES % 16 == 0);
         assert!(UNIFORM_BUFFER_BYTES <= 65_536);
     }
@@ -58,6 +59,7 @@ pub const fn has_detail(params: &[f32; UNIFORM_FLOATS], detail_mix: f32) -> bool
 /// Which graphics pipeline a motion draw uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionPipeline {
+    Air,
     Aurora,
     Cozy,
     WaterDetail,
@@ -70,14 +72,17 @@ pub struct MotionDraw {
     pub pipeline: MotionPipeline,
     pub vertices: u32,
     pub instances: u32,
-    /// Uniform values to upload before this draw (`None` reuses the primary upload).
+    /// Uniform values to upload before this draw (`None` reuses the frame's own upload).
     pub uniforms: Option<[f32; UNIFORM_FLOATS]>,
 }
 
 /// Complete draw plan for one wallpaper-motion frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionPlan {
-    pub primary: MotionDraw,
+    /// Mist, clouds, glints, chimneys, geese and stars: drawn at every hour.
+    pub air: MotionDraw,
+    /// The lights of the scene. The Fjord has none by day.
+    pub primary: Option<MotionDraw>,
     pub detail: Option<MotionDraw>,
 }
 
@@ -85,35 +90,31 @@ pub struct MotionPlan {
 ///
 /// Mirrors `crates/platform-mac/src/snow/aurora.rs`:
 /// - `params[4]` is full artwork width (`5120.0` for ultrawide),
-/// - `params[7]` is dusk/night strength (`0.0` at dawn),
+/// - `params[7]` is the strength of the lamps (`0.0` from dawn to dusk),
 /// - `params[10]` is scene code (`0` Fjord, `1` Alpine, `2` Pine, `3` Bridge).
 pub fn plan_motion(params: [f32; UNIFORM_FLOATS], detail_mix: f32) -> MotionPlan {
     let scene = params[10];
     let strength = params[7];
 
-    let (pipeline, vertices, instances) = if scene == SCENE_FJORD {
-        // Strips: 0 lantern flash, 1..4 aurora curtains + reflection, 5 water shimmer.
-        (
-            MotionPipeline::Aurora,
-            CURTAIN_VERTICES,
-            if strength > 0.0 {
-                AURORA_STRIPS
-            } else {
-                LANTERN_STRIPS
-            },
-        )
-    } else if scene == SCENE_BRIDGE && params[4] == ULTRAWIDE_WIDTH {
-        // Lantern Bridge has two extra lights in the ultrawide drawing.
-        (MotionPipeline::Cozy, QUAD_VERTICES, BRIDGE_ULTRAWIDE_STRIPS)
-    } else {
-        (MotionPipeline::Cozy, QUAD_VERTICES, COZY_STRIPS)
-    };
-
-    let primary = MotionDraw {
+    let strips = |pipeline, vertices, instances| MotionDraw {
         pipeline,
         vertices,
         instances,
-        uniforms: Some(params),
+        uniforms: None,
+    };
+    let air = strips(MotionPipeline::Air, QUAD_VERTICES, AIR_STRIPS);
+    let primary = if scene == SCENE_FJORD {
+        // Strips: 0 lantern flash, 1..4 aurora curtains + reflection, 5 water shimmer.
+        (strength > 0.0).then(|| strips(MotionPipeline::Aurora, CURTAIN_VERTICES, AURORA_STRIPS))
+    } else {
+        // Lantern Bridge has two extra lights in the ultrawide drawing.
+        let wide = scene == SCENE_BRIDGE && params[4] == ULTRAWIDE_WIDTH;
+        let count = if wide {
+            BRIDGE_ULTRAWIDE_STRIPS
+        } else {
+            COZY_STRIPS
+        };
+        Some(strips(MotionPipeline::Cozy, QUAD_VERTICES, count))
     };
 
     let detail = if has_detail(&params, detail_mix) {
@@ -140,7 +141,11 @@ pub fn plan_motion(params: [f32; UNIFORM_FLOATS], detail_mix: f32) -> MotionPlan
         None
     };
 
-    MotionPlan { primary, detail }
+    MotionPlan {
+        air,
+        primary,
+        detail,
+    }
 }
 
 /// Logical GPU resources used by wallpaper-motion shaders.
@@ -165,9 +170,11 @@ pub const fn aurora_resource(group: u32, binding: u32) -> Option<AuroraResource>
     }
 }
 
-/// Table-driven register bindings for all four wallpaper-motion graphics pipelines.
+/// Table-driven register bindings for all five wallpaper-motion graphics pipelines.
 #[derive(Clone, Debug)]
 pub struct BindPlan {
+    pub air_vs: StageBindings<AuroraResource>,
+    pub air_fs: StageBindings<AuroraResource>,
     pub aurora_vs: StageBindings<AuroraResource>,
     pub aurora_fs: StageBindings<AuroraResource>,
     pub cozy_vs: StageBindings<AuroraResource>,
@@ -186,6 +193,8 @@ impl BindPlan {
             })
         };
         Ok(Self {
+            air_vs: stage("air_vs", Stage::Vertex)?,
+            air_fs: stage("air_fs", Stage::Fragment)?,
             aurora_vs: stage("aurora_vs", Stage::Vertex)?,
             aurora_fs: stage("aurora_fs", Stage::Fragment)?,
             cozy_vs: stage("cozy_vs", Stage::Vertex)?,
@@ -219,6 +228,7 @@ mod sys {
 
     pub(crate) struct Pass {
         plan: BindPlan,
+        air: GraphicsPipeline,
         aurora: GraphicsPipeline,
         cozy: GraphicsPipeline,
         water_detail: GraphicsPipeline,
@@ -238,6 +248,7 @@ mod sys {
         pub(crate) fn new(device: &ID3D11Device) -> Result<Self, String> {
             const { assert_aurora_layout() };
             let plan = BindPlan::build()?;
+            let air = compile_graphics(device, "air_vs", "air_fs")?;
             let aurora = compile_graphics(device, "aurora_vs", "aurora_fs")?;
             let cozy = compile_graphics(device, "cozy_vs", "cozy_fs")?;
             let water_detail = compile_graphics(device, "water_detail_vs", "water_detail_fs")?;
@@ -245,6 +256,7 @@ mod sys {
             let uniforms = create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES)?;
             Ok(Self {
                 plan,
+                air,
                 aurora,
                 cozy,
                 water_detail,
@@ -290,14 +302,15 @@ mod sys {
             end: impl FnOnce(),
         ) -> bool {
             let motion = plan_motion(params, detail_mix);
-            if let Some(ref values) = motion.primary.uniforms
-                && !upload_cbuffer(context, &self.uniforms, values, "Aurora")
-            {
+            if !upload_cbuffer(context, &self.uniforms, &params, "Aurora") {
                 return false;
             }
 
             begin();
-            self.issue_draw(motion.primary, &mut draw_strips);
+            self.issue_draw(motion.air, &mut draw_strips);
+            if let Some(primary) = motion.primary {
+                self.issue_draw(primary, &mut draw_strips);
+            }
 
             if let Some(detail) = motion.detail {
                 if let Some(ref values) = detail.uniforms
@@ -325,6 +338,7 @@ mod sys {
             ),
         ) {
             let (pipeline, vs, ps) = match draw.pipeline {
+                MotionPipeline::Air => (&self.air, &self.plan.air_vs, &self.plan.air_fs),
                 MotionPipeline::Aurora => {
                     (&self.aurora, &self.plan.aurora_vs, &self.plan.aurora_fs)
                 }
@@ -497,6 +511,10 @@ mod sys {
                 2.0,
                 SCENE_FJORD,
                 0.5,
+                0.0,
+                1.0,
+                0.4,
+                1.0,
             ];
 
             // Zero-sized viewport skips cleanly without lazily compiling motion shaders.
@@ -534,18 +552,28 @@ mod sys {
             assert_ne!(half_water, base);
             assert_ne!(half_water, with_water);
 
-            // Dawn (strength == 0): only the lighthouse draws and details stay skipped.
-            let mut dawn = fjord;
-            dawn[7] = 0.0;
-            assert!(scene.draw_motion(&rtv, WIDTH, HEIGHT, dawn, 0.0));
-            let dawn_base =
+            // By day the lamps and the details rest, but the sky and the water still move.
+            let mut day = fjord;
+            day[7] = 0.0;
+            day[12] = 1.0;
+            day[13] = 0.0;
+            assert!(scene.draw_motion(&rtv, WIDTH, HEIGHT, day, 0.0));
+            let day_base =
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
-            assert!(dawn_base.iter().any(|&b| b != 0));
-            assert_eq!(effects_render::premultiplied_check(&dawn_base).1, 0);
-            assert!(scene.draw_motion(&rtv, WIDTH, HEIGHT, dawn, 1.0));
-            let dawn_detail =
+            assert!(day_base.iter().any(|&b| b != 0));
+            assert_eq!(effects_render::premultiplied_check(&day_base).1, 0);
+            assert!(scene.draw_motion(&rtv, WIDTH, HEIGHT, day, 1.0));
+            let day_detail =
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
-            assert_eq!(dawn_base, dawn_detail);
+            assert_eq!(day_base, day_detail);
+            day[15] = 0.0;
+            assert!(scene.draw_motion(&rtv, WIDTH, HEIGHT, day, 1.0));
+            let unborn =
+                readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
+            assert!(
+                unborn.iter().all(|&b| b == 0),
+                "light before the scene woke"
+            );
 
             // Alpine Village cozy lights + snow details.
             let mut alpine = fjord;
@@ -582,7 +610,8 @@ mod tests {
 
     fn sample_params(scene: f32, width: f32, strength: f32) -> [f32; UNIFORM_FLOATS] {
         [
-            0.0, 0.0, width, 2160.0, width, 2160.0, 1.25, strength, 1.0, 4.0, scene, 0.5,
+            0.0, 0.0, width, 2160.0, width, 2160.0, 1.25, strength, 1.0, 4.0, scene, 0.5, 0.3, 0.4,
+            0.2, 1.0,
         ]
     }
 
@@ -602,7 +631,8 @@ mod tests {
         check_field("Aurora::beacon", BEACON_OFFSET, 4);
         check_field("Aurora::strength", STRENGTH_OFFSET, 4);
         check_field("Aurora::motion", MOTION_OFFSET, 16);
-        assert_eq!(MOTION_OFFSET + 16, UNIFORM_BUFFER_BYTES);
+        check_field("Aurora::air", AIR_OFFSET, 16);
+        assert_eq!(AIR_OFFSET + 16, UNIFORM_BUFFER_BYTES);
 
         let ep = shaders::entry_point("aurora_vs").expect("aurora_vs");
         assert!(ep.source.contains("cbuffer aurora : register(b0)"));
@@ -615,24 +645,26 @@ mod tests {
         assert!(!can_draw(1280, 0));
         assert!(can_draw(1280, 720));
 
-        // Fjord at dawn: only the lighthouse strip (1), details skipped even when detail_mix = 1.
-        let dawn = sample_params(SCENE_FJORD, 3840.0, 0.0);
-        assert!(!has_detail(&dawn, 1.0));
-        let dawn_plan = plan_motion(dawn, 1.0);
-        assert_eq!(dawn_plan.primary.pipeline, MotionPipeline::Aurora);
-        assert_eq!(dawn_plan.primary.vertices, 130);
-        assert_eq!(dawn_plan.primary.instances, 1);
-        assert_eq!(dawn_plan.primary.uniforms, Some(dawn));
-        assert_eq!(dawn_plan.detail, None);
+        // Fjord by day: no strips of its own, details skipped even when detail_mix = 1.
+        let day = sample_params(SCENE_FJORD, 3840.0, 0.0);
+        assert!(!has_detail(&day, 1.0));
+        let day_plan = plan_motion(day, 1.0);
+        assert_eq!(day_plan.air.pipeline, MotionPipeline::Air);
+        assert_eq!(day_plan.air.vertices, 4);
+        assert_eq!(day_plan.air.instances, 126);
+        assert_eq!(day_plan.primary, None);
+        assert_eq!(day_plan.detail, None);
 
         // Fjord at night: 6 strips (lantern, 4 aurora, water shimmer), details skipped for non-positive or NaN detail_mix.
         let fjord = sample_params(SCENE_FJORD, 3840.0, 0.75);
         for mix in [0.0, -0.25, f32::NAN] {
             assert!(!has_detail(&fjord, mix));
             let plan = plan_motion(fjord, mix);
-            assert_eq!(plan.primary.pipeline, MotionPipeline::Aurora);
-            assert_eq!(plan.primary.vertices, 130);
-            assert_eq!(plan.primary.instances, 6);
+            assert_eq!(plan.air, day_plan.air);
+            let primary = plan.primary.expect("aurora");
+            assert_eq!(primary.pipeline, MotionPipeline::Aurora);
+            assert_eq!(primary.vertices, 130);
+            assert_eq!(primary.instances, 6);
             assert_eq!(plan.detail, None);
         }
 
@@ -658,9 +690,10 @@ mod tests {
         for width in [3840.0, ULTRAWIDE_WIDTH] {
             let alpine = sample_params(SCENE_ALPINE, width, 1.0);
             let plan = plan_motion(alpine, 1.0);
-            assert_eq!(plan.primary.pipeline, MotionPipeline::Cozy);
-            assert_eq!(plan.primary.vertices, 4);
-            assert_eq!(plan.primary.instances, 16);
+            let primary = plan.primary.expect("village lights");
+            assert_eq!(primary.pipeline, MotionPipeline::Cozy);
+            assert_eq!(primary.vertices, 4);
+            assert_eq!(primary.instances, 16);
             let detail = plan.detail.expect("snow detail");
             assert_eq!(detail.pipeline, MotionPipeline::SnowDetail);
             assert_eq!(detail.vertices, 4);
@@ -670,32 +703,38 @@ mod tests {
         // Pine Lake: 16 cozy quads + 16 water-detail quads.
         let pine = sample_params(SCENE_PINE, 3840.0, 1.0);
         let pine_plan = plan_motion(pine, 1.0);
-        assert_eq!(pine_plan.primary.pipeline, MotionPipeline::Cozy);
-        assert_eq!(pine_plan.primary.instances, 16);
+        let pine_lights = pine_plan.primary.expect("cabin lights");
+        assert_eq!(pine_lights.pipeline, MotionPipeline::Cozy);
+        assert_eq!(pine_lights.instances, 16);
         let pine_detail = pine_plan.detail.expect("water detail");
         assert_eq!(pine_detail.pipeline, MotionPipeline::WaterDetail);
         assert_eq!(pine_detail.instances, 16);
 
         // Lantern Bridge: 16 quads on 3840 wide, 18 quads on 5120 ultrawide + 48 snow-detail quads.
         let bridge_std = plan_motion(sample_params(SCENE_BRIDGE, 3840.0, 1.0), 1.0);
-        assert_eq!(bridge_std.primary.pipeline, MotionPipeline::Cozy);
-        assert_eq!(bridge_std.primary.instances, 16);
+        let bridge_lights = bridge_std.primary.expect("bridge lights");
+        assert_eq!(bridge_lights.pipeline, MotionPipeline::Cozy);
+        assert_eq!(bridge_lights.instances, 16);
         assert_eq!(
             bridge_std.detail.expect("snow detail").pipeline,
             MotionPipeline::SnowDetail
         );
 
         let bridge_wide = plan_motion(sample_params(SCENE_BRIDGE, ULTRAWIDE_WIDTH, 1.0), 1.0);
-        assert_eq!(bridge_wide.primary.pipeline, MotionPipeline::Cozy);
-        assert_eq!(bridge_wide.primary.instances, 18);
+        let wide_lights = bridge_wide.primary.expect("bridge lights");
+        assert_eq!(wide_lights.pipeline, MotionPipeline::Cozy);
+        assert_eq!(wide_lights.instances, 18);
         let bridge_detail = bridge_wide.detail.expect("snow detail");
         assert_eq!(bridge_detail.pipeline, MotionPipeline::SnowDetail);
         assert_eq!(bridge_detail.instances, 48);
 
-        // Dawn on cozy scenes keeps primary draw (degenerate strips in shader) and skips details.
+        // By day the cozy scenes keep their primary draw for the chimneys and skip the details.
         for scene in [SCENE_ALPINE, SCENE_PINE, SCENE_BRIDGE] {
             let plan = plan_motion(sample_params(scene, ULTRAWIDE_WIDTH, 0.0), 1.0);
-            assert_eq!(plan.primary.pipeline, MotionPipeline::Cozy);
+            assert_eq!(
+                plan.primary.expect("chimneys").pipeline,
+                MotionPipeline::Cozy
+            );
             assert_eq!(plan.detail, None);
         }
     }
@@ -704,6 +743,8 @@ mod tests {
     fn aurora_bind_plan_satisfies_every_motion_entry_point_binding() {
         let plan = BindPlan::build().expect("aurora bind plan");
         let stages = [
+            ("air_vs", &plan.air_vs),
+            ("air_fs", &plan.air_fs),
             ("aurora_vs", &plan.aurora_vs),
             ("aurora_fs", &plan.aurora_fs),
             ("cozy_vs", &plan.cozy_vs),
