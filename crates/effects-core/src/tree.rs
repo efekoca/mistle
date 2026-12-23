@@ -18,12 +18,26 @@ pub enum Lights {
     Color,
 }
 
+/// What the string of lights does, like the button on a real one.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightMode {
+    Steady,
+    #[default]
+    Twinkle,
+    Fade,
+    Chase,
+    Mix,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Tree {
     pub enabled: bool,
     pub star: bool,
     pub snow: bool,
     pub lights: Lights,
+    #[serde(default, deserialize_with = "crate::saved_preference")]
+    pub light_mode: LightMode,
     /// Top to bottom in tree.svg. Zero leaves a branch bare. The remaining IDs
     /// follow the atlas rows: baubles, cones and bells, bows and stars.
     #[serde(deserialize_with = "ornaments")]
@@ -54,6 +68,7 @@ impl Default for Tree {
             star: true,
             snow: true,
             lights: Lights::Warm,
+            light_mode: LightMode::default(),
             ornaments: [1, 7, 0, 2, 5, 6, 9, 4, 1, 0, 3, 12, 10],
             plain: false,
         }
@@ -146,6 +161,28 @@ mod tests {
             assert!(settings.paused);
             assert_eq!(settings.fps(), 15);
         }
+    }
+
+    #[test]
+    fn a_missing_or_unknown_light_mode_twinkles_and_keeps_the_design() {
+        let mut settings = Settings::default();
+        let mut tree = Tree {
+            enabled: true,
+            lights: Lights::Color,
+            light_mode: LightMode::Chase,
+            ..Tree::default()
+        };
+        settings.apply(&Command::SetTree { tree }).unwrap();
+        let mut disk = serde_json::to_value(&settings).unwrap();
+        assert_eq!(disk["tree"]["light_mode"], "chase");
+        let read = |disk| serde_json::from_value::<Settings>(disk).unwrap().tree();
+        assert_eq!(read(disk.clone()), tree);
+
+        tree.light_mode = LightMode::Twinkle;
+        disk["tree"]["light_mode"] = "disco".into();
+        assert_eq!(read(disk.clone()), tree);
+        disk["tree"].as_object_mut().unwrap().remove("light_mode");
+        assert_eq!(read(disk), tree);
     }
 
     #[test]

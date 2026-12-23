@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::tree::{Lights, Tree};
+use crate::tree::{LightMode, Lights, Tree};
 use crate::{DEFAULT_WIND, DENSITIES, FlakeMode, FlakeSize, Settings, SnowmanStyle, WINDS};
 
 const PREFIX: &str = "MIST";
@@ -54,7 +54,10 @@ impl Recipe {
     pub fn of(settings: &Settings) -> Self {
         let resting = settings.wind.is_none() || settings.held_share().is_some();
         Self {
-            tree: settings.tree(),
+            tree: Tree {
+                light_mode: LightMode::default(),
+                ..settings.tree()
+            },
             scene: settings.scene().to_owned(),
             density: DENSITIES[settings.density()].0.to_owned(),
             wind: WINDS[if resting {
@@ -161,6 +164,7 @@ impl Recipe {
                 star,
                 snow,
                 lights,
+                light_mode: LightMode::default(),
                 ornaments,
                 plain,
             },
@@ -176,10 +180,13 @@ impl Recipe {
 }
 
 impl Settings {
-    /// Everything but the scene, which changes through the wallpaper. Size, positions and the
-    /// window layer stay as they are.
+    /// Everything but the scene, which changes through the wallpaper. Size, positions, the window
+    /// layer and what the lights do stay as they are.
     pub fn apply_recipe(&mut self, recipe: &Recipe) {
-        self.tree = Some(recipe.tree);
+        self.tree = Some(Tree {
+            light_mode: self.tree().light_mode,
+            ..recipe.tree
+        });
         self.density = Some(recipe.density.clone());
         self.snowfall = None;
         self.automatic_weather = false;
@@ -411,9 +418,13 @@ mod tests {
     }
 
     #[test]
-    fn applying_keeps_size_layer_and_scene_and_lets_the_breeze_rest() {
+    fn applying_keeps_size_lights_layer_and_scene_and_lets_the_breeze_rest() {
         let mut settings = Settings {
             tree_size: Some(130),
+            tree: Some(Tree {
+                light_mode: LightMode::Chase,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         settings
@@ -423,7 +434,11 @@ mod tests {
         recipe.wind_resting = true;
         recipe.wind = WINDS[DEFAULT_WIND].0.into();
         settings.apply_recipe(&recipe);
-        assert_eq!(settings.tree(), recipe.tree);
+        let tree = Tree {
+            light_mode: LightMode::Chase,
+            ..recipe.tree
+        };
+        assert_eq!(settings.tree(), tree);
         assert_eq!(settings.tree_size(), 130);
         assert_eq!(settings.scene(), crate::wallpaper::DEFAULT_SCENE);
         assert_eq!((settings.wind.as_ref(), settings.wind_share), (None, None));

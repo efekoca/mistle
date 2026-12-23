@@ -66,6 +66,15 @@ export const TREE_LIGHTS = [
   { id: "color", title: "Color" },
 ];
 
+/** What the string of lights does, like the button on a real one. */
+export const TREE_LIGHT_MODES = [
+  { id: "steady", title: "Steady" },
+  { id: "twinkle", title: "Twinkle" },
+  { id: "fade", title: "Fade" },
+  { id: "chase", title: "Chase" },
+  { id: "mix", title: "Mix" },
+];
+
 export const TREE_ARRANGEMENTS = [
   { id: "mine", title: "Mine" },
   { id: "hearth", title: "Hearth" },
@@ -108,6 +117,11 @@ export const TREE_BULBS = [
   [44, 75.5, 1], [63.5, 87.5, 0], [78, 93, 2], [77, 105, 1],
   [63.5, 112.5, 3], [38, 116, 2], [27.5, 122, 0], [29, 134, 1],
   [39.5, 141, 3], [52, 147.5, 4], [64, 151.5, 0], [77, 154, 2], [97, 154, 1],
+];
+
+/** Red, green and blue of the light each palette index gives off. */
+export const TREE_BULB_COLORS = [
+  [255, 195, 104], [244, 61, 99], [84, 121, 250], [244, 187, 96], [121, 244, 206],
 ];
 
 export const SMALL_ORNAMENT_SLOTS = new Set([0, 1, 4, 5, 7, 11]);

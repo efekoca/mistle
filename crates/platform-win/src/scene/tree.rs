@@ -11,6 +11,7 @@ use effects_core::tree::{Lights, Tree, TreeGifts};
 #[cfg(test)]
 use effects_core::tree::{MIN_GIFT_X, TreeGift};
 use effects_render::atlas::{TREE_SIZE, gift_sprite_spec};
+use effects_render::lights;
 
 use super::plan::{ResourceId, StageBindings, bgra_atlas_bytes, core_resource, stage_bindings};
 use crate::shaders::{RegisterClass, Stage};
@@ -46,29 +47,10 @@ pub const SLOTS: [[f32; 2]; 13] = [
     [93.0, 168.0],
 ];
 
-// Tile origins along the wire, with palette index (warm, ruby, sapphire, gold, mint).
-pub const BULBS: [([f32; 2], u8); 17] = [
-    ([49.0, 20.0], 0),
-    ([61.0, 34.5], 1),
-    ([62.5, 54.5], 4),
-    ([48.5, 64.0], 3),
-    ([44.0, 75.5], 1),
-    ([63.5, 87.5], 0),
-    ([78.0, 93.0], 2),
-    ([77.0, 105.0], 1),
-    ([63.5, 112.5], 3),
-    ([38.0, 116.0], 2),
-    ([27.5, 122.0], 0),
-    ([29.0, 134.0], 1),
-    ([39.5, 141.0], 3),
-    ([52.0, 147.5], 4),
-    ([64.0, 151.5], 0),
-    ([77.0, 154.0], 2),
-    ([97.0, 154.0], 1),
-];
-
-/// Base, gifts, wire, star, bulbs and an ornament/foreground branch pair per slot.
-pub const CAPACITY: usize = 3 + effects_core::tree::MAX_GIFTS + BULBS.len() + 2 * SLOTS.len();
+const BULBS: usize = lights::BULBS.len();
+/// Base, gifts, wire, star, the bulbs with their light and an ornament/foreground branch pair per
+/// slot.
+pub const CAPACITY: usize = 3 + effects_core::tree::MAX_GIFTS + 2 * BULBS + 2 * SLOTS.len();
 pub const SPRITE_BYTES: usize = size_of::<Sprite>();
 pub const UNIFORM_BUFFER_BYTES: usize = CAPACITY * SPRITE_BYTES;
 
@@ -201,8 +183,8 @@ pub const fn assert_tree_layout() {
     const {
         assert!(SPRITE_BYTES == 32);
         assert!(SPRITE_BYTES % 16 == 0);
-        assert!(CAPACITY == 52);
-        assert!(UNIFORM_BUFFER_BYTES == 1664);
+        assert!(CAPACITY == 69);
+        assert!(UNIFORM_BUFFER_BYTES == 2208);
         assert!(UNIFORM_BUFFER_BYTES % 16 == 0);
         assert!(UNIFORM_BUFFER_BYTES <= 65_536);
         assert!(ATLAS_WIDTH == 1200 && ATLAS_HEIGHT == 732);
@@ -247,18 +229,12 @@ pub fn frame(
     })
 }
 
-/// Staggered phase and period for bulb `index` at uptime clock `now` (in seconds).
-pub fn bulb_glow(index: usize, now: f64) -> f32 {
-    let speed = 0.95 + 0.09 * ((index * 3) % 7) as f64;
-    0.62 + 0.32 * (now * speed + index as f64 * 2.4).sin() as f32
-}
-
 #[derive(Clone, Debug)]
 pub struct Batch {
     pub layout: Layout,
     pub sprites: [Sprite; CAPACITY],
     pub count: usize,
-    pub bulbs: Range<usize>,
+    pub lights: Range<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -273,7 +249,7 @@ impl Layout {
             layout: self,
             sprites: [Sprite::default(); CAPACITY],
             count: 0,
-            bulbs: 0..0,
+            lights: 0..0,
         };
         let mut push = |[x, y]: [f32; 2], [u, v, w, h]: [f32; 4]| {
             batch.sprites[batch.count] = Sprite {
@@ -297,16 +273,9 @@ impl Layout {
         }
         if self.tree.lights != Lights::Off {
             let start = push([0.0, 0.0], [265.0, 1.0, 130.0, 160.0]);
-            if !self.reduced {
-                batch.bulbs = start..start + BULBS.len();
-            }
-            for (at, color) in BULBS {
-                let j = if self.tree.lights == Lights::Warm {
-                    0
-                } else {
-                    color
-                };
-                push(at, [1.0 + 18.0 * f32::from(j), 225.0, 16.0, 16.0]);
+            batch.lights = start..start + 2 * BULBS;
+            for (at, tile) in lights::sprites(self.tree.lights, base) {
+                push(at, tile);
             }
         }
         for (i, ([x, y], id)) in SLOTS.into_iter().zip(self.tree.ornaments).enumerate() {
@@ -363,13 +332,15 @@ impl Layout {
 
 impl Batch {
     pub fn update_glow(&mut self, now: f64) {
-        for (i, bulb) in self.sprites[self.bulbs.clone()].iter_mut().enumerate() {
-            bulb.glow = bulb_glow(i, now);
+        let Layout { tree, reduced, .. } = self.layout;
+        let sprites = &mut self.sprites[self.lights.clone()];
+        for i in 0..sprites.len() / 2 {
+            [sprites[i].glow, sprites[i + BULBS].glow] = lights::glow(&tree, reduced, i, now);
         }
     }
 }
 
-/// Caches the static sprite layout and updates only pulsing bulb glow per frame.
+/// Caches the static sprite layout and updates only the lights per frame.
 #[derive(Debug, Default)]
 pub struct BatchCache(Option<Batch>);
 
@@ -642,7 +613,7 @@ mod sys {
     #[cfg(test)]
     mod warp_tests {
         use effects_core::DENSITIES;
-        use effects_core::tree::{Lights, Tree, TreeGift, TreeGifts};
+        use effects_core::tree::{LightMode, Lights, Tree, TreeGift, TreeGifts};
         use effects_render::Snow;
 
         use crate::scene::Scene;
@@ -655,6 +626,7 @@ mod sys {
             snow: true,
             star: true,
             lights: Lights::Color,
+            light_mode: LightMode::Twinkle,
             ornaments: [1, 7, 11, 2, 5, 6, 9, 4, 1, 8, 3, 12, 10],
             plain: false,
         };
@@ -757,12 +729,14 @@ mod tests {
 
     use super::*;
     use crate::shaders;
+    use effects_core::tree::LightMode;
 
     const FULL: Tree = Tree {
         enabled: true,
         snow: true,
         star: true,
         lights: Lights::Color,
+        light_mode: LightMode::Twinkle,
         ornaments: [1, 7, 11, 2, 5, 6, 9, 4, 1, 8, 3, 12, 10],
         plain: false,
     };
@@ -806,7 +780,7 @@ mod tests {
         let vs = shaders::entry_point("tree_vs").expect("tree_vs");
         assert!(
             vs.source
-                .contains("cbuffer tree_sprites : register(b1) { TreeSprite tree_sprites[52]; }")
+                .contains("cbuffer tree_sprites : register(b1) { TreeSprite tree_sprites[69]; }")
         );
     }
 
@@ -867,7 +841,7 @@ mod tests {
             };
             let batch = layout.build();
             assert_eq!(batch.count, 1);
-            assert!(batch.bulbs.is_empty());
+            assert!(batch.lights.is_empty());
             assert_eq!(batch.sprites[0].tile, [expected_u, 1.0]);
             assert_eq!(batch.sprites[0].size, [130.0, 200.0]);
             assert_eq!(layout.build_gifts().count, 0);
@@ -940,7 +914,7 @@ mod tests {
         }
         .build();
         assert_eq!(full.count, CAPACITY - effects_core::tree::MAX_GIFTS);
-        assert_eq!(full.bulbs, 2..2 + BULBS.len());
+        assert_eq!(full.lights, 2..2 + 2 * BULBS);
         assert_eq!(full.sprites[1].tile, [265.0, 1.0]);
         assert_eq!(full.sprites[full.count - 1].tile, [200.0, 204.0]);
         assert_eq!(full.sprites[full.count - 1].origin, [85.0, 13.0]);
@@ -956,12 +930,11 @@ mod tests {
             reduced: true,
         }
         .build();
-        assert!(warm.bulbs.is_empty());
-        for bulb in &warm.sprites[2..2 + BULBS.len()] {
+        for bulb in &warm.sprites[2 + BULBS..2 + 2 * BULBS] {
             assert_eq!(bulb.tile, [1.0, 225.0]);
         }
 
-        // BatchCache reuses layout across clock ticks and updates staggered bulb glow.
+        // BatchCache reuses layout across clock ticks and updates the lights.
         let mut cache = BatchCache::default();
         let f0 = frame(
             FULL,
@@ -974,11 +947,11 @@ mod tests {
         .unwrap();
         let (b0, rebuilt0) = cache.prepare(f0);
         assert!(rebuilt0);
-        let glows0: Vec<f32> = b0.sprites[b0.bulbs.clone()]
-            .iter()
-            .map(|s| s.glow)
-            .collect();
-        assert!(glows0.iter().all(|&g| (0.29..=0.95).contains(&g)));
+        let glows = |b: &Batch| b.sprites[b.lights.clone()].iter().map(|s| s.glow).collect();
+        let glows0: Vec<f32> = glows(b0);
+        let (thrown, bulbs) = glows0.split_at(BULBS);
+        assert!(thrown.iter().all(|&g| (-6.0..=-1.0).contains(&g)));
+        assert!(bulbs.iter().all(|&g| (0.0..=1.0).contains(&g)));
 
         let f1 = Frame {
             now: f0.now + 1.0,
@@ -986,11 +959,15 @@ mod tests {
         };
         let (b1, rebuilt1) = cache.prepare(f1);
         assert!(!rebuilt1);
-        let glows1: Vec<f32> = b1.sprites[b1.bulbs.clone()]
-            .iter()
-            .map(|s| s.glow)
-            .collect();
-        assert_ne!(glows0, glows1);
+        assert_ne!(glows0, glows(b1));
+
+        // Reduce Motion keeps every bulb fully lit.
+        let mut still = BatchCache::default();
+        let mut reduced = f0;
+        reduced.layout.reduced = true;
+        let (steady, _) = still.prepare(reduced);
+        let lit = &steady.sprites[2 + BULBS..2 + 2 * BULBS];
+        assert!(lit.iter().all(|s| s.glow == 1.0));
 
         let f2 = frame(
             FULL,

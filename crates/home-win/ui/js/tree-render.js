@@ -18,6 +18,7 @@ import {
   SMALL_ORNAMENT_SLOTS,
   TREE_ARRANGEMENTS,
   TREE_BULBS,
+  TREE_BULB_COLORS,
   TREE_GIFT_STYLES,
   TREE_LIGHTS,
   TREE_ORNAMENT_NAMES,
@@ -126,6 +127,20 @@ export function drawWinterSky(ctx, width, height) {
   }
 }
 
+/** The light a lit bulb throws on the branches, as tree.wgsl draws it. */
+function drawThrownLight(ctx, x, y, color) {
+  const reach = 24;
+  const light = ctx.createRadialGradient(x, y, 0, x, y, reach);
+  for (let step = 0; step <= 24; step++) {
+    const d = step / 24;
+    const near = 1 - d * d;
+    const alpha = (0.62 * near * near) / (1 + 8 * d * d);
+    light.addColorStop(d, `rgba(${TREE_BULB_COLORS[color].join(", ")}, ${alpha})`);
+  }
+  ctx.fillStyle = light;
+  ctx.fillRect(x - reach, y - reach, 2 * reach, 2 * reach);
+}
+
 /**
  * Draws a TreeDesign in the 130 × 200 tree coordinate system (star sits at y = -19).
  * Custom gift boxes (when `treeGifts` is provided) are drawn right after the base and before
@@ -168,10 +183,9 @@ export function drawTreeDesign(ctx, atlas, tree, giftsAtlas = null, treeGifts = 
   // Lights wire & bulbs
   if (tree.lights && tree.lights !== "off") {
     drawSprite(ctx, atlas, 265, 1, 130, 160, 0, 0);
-    for (const [bx, by, colorIdx] of TREE_BULBS) {
-      const idx = tree.lights === "warm" ? 0 : colorIdx;
-      drawSprite(ctx, atlas, 1 + 18 * idx, 225, 16, 16, bx, by);
-    }
+    const bulbs = TREE_BULBS.map(([x, y, color]) => [x, y, tree.lights === "warm" ? 0 : color]);
+    for (const [x, y, color] of bulbs) drawThrownLight(ctx, x + 8, y + 8.5, color);
+    for (const [x, y, color] of bulbs) drawSprite(ctx, atlas, 101 + 18 * color, 225, 16, 16, x, y);
   }
 
   // Ornaments & foreground overlapping branches
@@ -567,6 +581,7 @@ export function openTreeEditorModal(
               snow: draft.snow,
               star: draft.star,
               lights: draft.lights,
+              light_mode: (latestState?.tree ?? initialTree).light_mode,
               ornaments: draft.ornaments.slice(),
               plain: draft.plain,
             });

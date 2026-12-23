@@ -22,6 +22,7 @@ import {
   POSTCARD_CLIP_FPS,
   SCENE_BY_ID,
   SNOWMAN_STYLES,
+  TREE_LIGHT_MODES,
   WALLPAPER_TIMES,
   computeCatControls,
   computeMemorySentence,
@@ -1262,6 +1263,26 @@ function renderTreeCard({
       { className: "tree-card-layout" },
       thumbWrap,
       h("div", { className: "tree-controls-col" }, ...controls)
+    ),
+    h(
+      "div",
+      { className: "top-rule" },
+      createChoiceRow({
+        label: "Light Effect",
+        choices: TREE_LIGHT_MODES,
+        value: tree.light_mode || "twinkle",
+        disabled: Boolean(tree.plain) || tree.lights === "off",
+        focusPrefix: "tree-light-mode",
+        title:
+          tree.lights === "off" && !tree.plain
+            ? "The lights are off. Choose Decorate to turn them on."
+            : "Choose what the lights on the tree do. They stay steady while reduced motion is on.",
+        onChange: (light_mode) => {
+          if (light_mode !== tree.light_mode) {
+            send({ type: "set_tree", tree: { ...tree, light_mode } });
+          }
+        },
+      })
     ),
     h(
       "div",

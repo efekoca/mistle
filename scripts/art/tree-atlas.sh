@@ -39,7 +39,7 @@ chrome=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
         printf '<use href="#sprig-%d" x="%d" y="%d" width="14" height="8"/>\n' \
             "$i" "$((230 + 16*(i%7)))" "$((204 + 10*(i/7)))"
     done
-    for state in steady on; do
+    for state in off on; do
         x=1
         if [[ $state == on ]]; then x=101; fi
         for color in warm ruby sapphire gold mint; do

@@ -1,8 +1,9 @@
 use super::*;
 use crate::overlay::Target;
-use effects_core::tree::TreeGift;
+use effects_core::tree::{LightMode, TreeGift};
 use effects_core::{DENSITIES, Rect, Window};
 use effects_render::Snow;
+use effects_render::lights::BULBS;
 use objc2::AllocAnyThread;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
 use objc2_core_foundation::{CFData, CGSize};
@@ -21,8 +22,13 @@ const FULL: Tree = Tree {
     snow: true,
     star: true,
     lights: Lights::Color,
+    light_mode: LightMode::Twinkle,
     ornaments: [1, 7, 11, 2, 5, 6, 9, 4, 1, 8, 3, 12, 10],
     plain: false,
+};
+const UNLIT: Tree = Tree {
+    lights: Lights::Off,
+    ..FULL
 };
 const UNTRIMMED: Tree = Tree {
     snow: false,
@@ -218,6 +224,7 @@ fn pixel(frame: &[u8], x: f32, y: f32) -> [u8; 4] {
 fn plain_switch_hides_all_decorations_without_affecting_branch_snow() {
     let canvas = Canvas::new(2);
     let decorated = canvas.draw(FULL, 0., false);
+    let unlit = canvas.draw(UNLIT, 0., false);
     for snow in [false, true] {
         let plain = canvas.draw(Tree { snow, ..PLAIN }, 0., false);
         assert!(plain == canvas.draw(Tree { snow, ..BARE }, 2., false));
@@ -226,10 +233,7 @@ fn plain_switch_hides_all_decorations_without_affecting_branch_snow() {
             assert_eq!(pixel(&plain, x, 220.), [0; 4]);
             assert_eq!(pixel(&decorated, x, 220.)[3], 255);
         }
-        assert_eq!(
-            pixel(&plain, 54., 182.) == pixel(&decorated, 54., 182.),
-            snow
-        );
+        assert_eq!(pixel(&plain, 54., 182.) == pixel(&unlit, 54., 182.), snow);
     }
     assert!(decorated == canvas.draw(FULL, 0., false));
 }
@@ -486,7 +490,7 @@ fn decorations_land_on_their_hooks_and_sockets_and_move_with_the_trunk() {
     let check = |px, u, v| check_over(px, u, v, [0; 4]);
     check(pixel(&full, 96., 24.), 211, 215);
     check(pixel(&full, 96., 226.), 66, 195);
-    check(pixel(&full, 54., 182.), 156, 151);
+    check(pixel(&canvas.draw(UNLIT, 0., true), 54., 182.), 156, 151);
     for (x, y) in [(9, 184), (39, 190), (113, 186)] {
         check(
             pixel(&full, 31. + x as f32, 32. + y as f32),
@@ -504,8 +508,12 @@ fn decorations_land_on_their_hooks_and_sockets_and_move_with_the_trunk() {
         );
     }
     for ([x, y], j) in BULBS {
-        check(pixel(&full, 39. + x, 41. + y), 9 + 18 * usize::from(j), 234);
-        check(pixel(&warm, 39. + x, 41. + y), 9, 234);
+        check(
+            pixel(&full, 39. + x, 41. + y),
+            109 + 18 * usize::from(j),
+            234,
+        );
+        check(pixel(&warm, 39. + x, 41. + y), 109, 234);
     }
     canvas
         .scene
@@ -575,38 +583,73 @@ fn windows_dock_and_balls_cover_the_tree_and_drags_fade_it() {
     assert_eq!(pixel(&faded, 84., 84.), [0; 4]);
     assert_eq!(pixel(&faded, 70., 220.), [0; 4]);
     assert_eq!(pixel(&faded, 144., 220.), pixel(&full, 144., 220.));
-    assert!((130..=137).contains(&pixel(&faded, 104., 160.)[3]));
+    // The trunk, where no light adds to it.
+    assert!((130..=137).contains(&pixel(&faded, 104., 226.)[3]));
     assert_eq!(pixel(&faded, 118., 111.), pixel(&full, 118., 111.));
 }
 
 #[test]
-fn only_the_bulbs_pulse_gently_out_of_phase_and_reduced_motion_is_still() {
+fn only_the_lights_change_and_reduced_motion_keeps_them_steady() {
     let canvas = Canvas::new(2);
     let now = 8_000_000.;
     for lights in [Lights::Warm, Lights::Color] {
-        let tree = Tree { lights, ..FULL };
-        let steady = canvas.draw(tree, now, true);
-        assert!(steady == canvas.draw(tree, now + 2., true));
-        let first = canvas.draw(tree, now, false);
-        let adjacent = canvas.draw(tree, now + 1. / 15., false);
-        assert!(first.iter().zip(adjacent).all(|(&a, b)| a.abs_diff(b) <= 5));
-        let later = canvas.draw(tree, now + 1., false);
-        let (mut brighter, mut dimmer) = (0, 0);
-        for (i, (a, b)) in first.chunks_exact(4).zip(later.chunks_exact(4)).enumerate() {
-            if a == b {
-                continue;
+        let draw = |light_mode, now, reduced| {
+            let tree = Tree {
+                lights,
+                light_mode,
+                ..FULL
+            };
+            canvas.draw(tree, now, reduced)
+        };
+        let steady = draw(LightMode::Steady, now, false);
+        assert!(steady == draw(LightMode::Steady, now + 2., false));
+        for mode in [
+            LightMode::Twinkle,
+            LightMode::Fade,
+            LightMode::Chase,
+            LightMode::Mix,
+        ] {
+            assert!(steady == draw(mode, now, true));
+            assert!(steady == draw(mode, now + 2., true));
+            let (first, later) = (draw(mode, now, false), draw(mode, now + 2., false));
+            let (mut brighter, mut dimmer) = (0, 0);
+            for (i, (a, b)) in first.chunks_exact(4).zip(later.chunks_exact(4)).enumerate() {
+                if a == b {
+                    continue;
+                }
+                let x = (i % (W * 2)) as f32 / 2. - 31.;
+                let y = (i / (W * 2)) as f32 / 2. - 32.;
+                assert!(lights::sprites(lights, 133.).any(|([u, v], [.., w, h])| {
+                    (u..u + w).contains(&x) && (v..v + h).contains(&y)
+                }));
+                brighter += usize::from(b[2] > a[2].saturating_add(3));
+                dimmer += usize::from(a[2] > b[2].saturating_add(3));
             }
-            let x = (i % (W * 2)) as f32 / 2. - 31.;
-            let y = (i / (W * 2)) as f32 / 2. - 32.;
             assert!(
-                BULBS
-                    .iter()
-                    .any(|&([u, v], _)| { (u..u + 16.).contains(&x) && (v..v + 16.).contains(&y) })
+                brighter > 100 && dimmer > 100,
+                "{mode:?}: {brighter}, {dimmer}"
             );
-            brighter += usize::from(b[2] > a[2].saturating_add(3));
-            dimmer += usize::from(a[2] > b[2].saturating_add(3));
         }
-        assert!(brighter > 100 && dimmer > 100, "{brighter}, {dimmer}");
+    }
+}
+
+#[test]
+fn lit_bulbs_throw_their_own_colour_on_the_branches() {
+    let canvas = Canvas::new(2);
+    let [dark, lit] = [Lights::Off, Lights::Color].map(|lights| {
+        let tree = Tree {
+            lights,
+            ..UNTRIMMED
+        };
+        canvas.draw(tree, 0., true)
+    });
+    // Ruby, sapphire and mint, with their strongest channel in BGRA.
+    for (i, strongest) in [(1, 2), (6, 0), (2, 1)] {
+        let [x, y] = BULBS[i].0;
+        let beside = |frame: &[u8]| pixel(frame, 39. + x + 9., 40.5 + y);
+        let gained = [0, 1, 2].map(|c| i16::from(beside(&lit)[c]) - i16::from(beside(&dark)[c]));
+        assert!(gained[strongest] > 20, "{i}: {gained:?}");
+        assert_eq!(gained.iter().max(), Some(&gained[strongest]), "{i}");
     }
 }
 

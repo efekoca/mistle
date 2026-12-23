@@ -438,7 +438,7 @@ final class ProtocolTests: XCTestCase {
             draft.lights = lights
             let line = Wire.line(.setTree(draft))
             XCTAssertEqual(try json(line), ["type": "set_tree", "tree": [
-                "enabled": true, "snow": true, "star": true, "lights": lights.rawValue,
+                "enabled": true, "snow": true, "star": true, "lights": lights.rawValue, "light_mode": "twinkle",
                 "ornaments": [1, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3]]])
             XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setTree(draft))
         }
@@ -448,6 +448,20 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(draft.ornaments, original.ornaments)
         XCTAssertTrue(draft.enabled)
         XCTAssertEqual(draft.lights, .color)
+    }
+
+    func testLightModesTravelWithTheTreeAndOlderDesignsTwinkle() throws {
+        var tree = TreeDesign()
+        XCTAssertEqual(tree.lightMode, .twinkle)
+        for mode in TreeDesign.LightMode.allCases {
+            tree.lightMode = mode
+            let line = Wire.line(.setTree(tree))
+            let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: line) as? [String: Any])
+            XCTAssertEqual((sent["tree"] as? [String: Any])?["light_mode"] as? String, mode.rawValue)
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setTree(tree))
+        }
+        let older = Data(#"{"enabled":true,"snow":true,"star":true,"lights":"color","ornaments":[0,0,0,0,0,0,0,0,0,0,0,0,0]}"#.utf8)
+        XCTAssertEqual(try Wire.decoder().decode(TreeDesign.self, from: older).lightMode, .twinkle)
     }
 
     func testOrnamentLayoutsRetainUnsavedEditsWithoutChangingOtherSettings() throws {

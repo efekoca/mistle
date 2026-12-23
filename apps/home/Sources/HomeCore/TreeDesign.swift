@@ -5,16 +5,22 @@ public struct TreeDesign: Codable, Equatable, Sendable {
         case off, warm, color
     }
 
+    /// What the string of lights does, like the button on a real one.
+    public enum LightMode: String, Codable, CaseIterable, Sendable {
+        case steady, twinkle, fade, chase, mix
+    }
+
     public var enabled = false
     public var snow = true
     public var star = true
     public var lights = Lights.warm
+    public var lightMode = LightMode.twinkle
     public private(set) var ornaments = Array(repeating: 0, count: 13)
     /// Hides ornaments, star, lights and gifts while keeping their layout.
     public var plain = false
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, snow, star, lights, ornaments, plain
+        case enabled, snow, star, lights, lightMode, ornaments, plain
     }
 
     public init() {}
@@ -25,6 +31,7 @@ public struct TreeDesign: Codable, Equatable, Sendable {
         snow = try c.decode(Bool.self, forKey: .snow)
         star = try c.decode(Bool.self, forKey: .star)
         lights = try c.decode(Lights.self, forKey: .lights)
+        lightMode = try c.decodeIfPresent(LightMode.self, forKey: .lightMode) ?? .twinkle
         let ids = try c.decode([Int].self, forKey: .ornaments)
         guard ids.count == ornaments.count, ids.allSatisfy({ (0...12).contains($0) }) else {
             throw DecodingError.dataCorruptedError(
@@ -40,6 +47,7 @@ public struct TreeDesign: Codable, Equatable, Sendable {
         try c.encode(snow, forKey: .snow)
         try c.encode(star, forKey: .star)
         try c.encode(lights, forKey: .lights)
+        try c.encode(lightMode, forKey: .lightMode)
         try c.encode(ornaments, forKey: .ornaments)
         if plain { try c.encode(plain, forKey: .plain) }
     }

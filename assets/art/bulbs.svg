@@ -75,11 +75,6 @@
       <use href="#bulb-lens" fill="url(#bulb-shade)"/>
       <use href="#bulb-reflection"/>
     </g>
-    <g id="bulb-calm">
-      <circle cx="8" cy="8.5" r="6" opacity=".65"/>
-      <use href="#bulb-glass"/>
-      <use href="#bulb-flash" opacity=".65"/>
-    </g>
   </defs>
 
   <symbol id="bulb-warm-on" viewBox="0 0 16 16">
@@ -115,21 +110,5 @@
   </symbol>
   <symbol id="bulb-mint-off" viewBox="0 0 16 16">
     <use href="#bulb-dark" color="#79F4CE"/>
-  </symbol>
-  <symbol id="bulb-warm-steady" viewBox="0 0 16 16">
-    <use href="#bulb-calm" color="#FFE49A" fill="url(#bulb-halo-warm)"/>
-    <use href="#bulb-return" opacity=".86"/>
-  </symbol>
-  <symbol id="bulb-ruby-steady" viewBox="0 0 16 16">
-    <use href="#bulb-calm" color="#F43D63" fill="url(#bulb-halo-ruby)"/>
-  </symbol>
-  <symbol id="bulb-sapphire-steady" viewBox="0 0 16 16">
-    <use href="#bulb-calm" color="#5479FA" fill="url(#bulb-halo-sapphire)"/>
-  </symbol>
-  <symbol id="bulb-gold-steady" viewBox="0 0 16 16">
-    <use href="#bulb-calm" color="#FFD064" fill="url(#bulb-halo-gold)"/>
-  </symbol>
-  <symbol id="bulb-mint-steady" viewBox="0 0 16 16">
-    <use href="#bulb-calm" color="#79F4CE" fill="url(#bulb-halo-mint)"/>
   </symbol>
 </svg>

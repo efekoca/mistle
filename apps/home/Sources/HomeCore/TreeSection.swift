@@ -45,6 +45,17 @@ struct TreeSection: View {
                     controls
                 }
             }
+            ChoiceRow(label: "Light Effect", choices: TreeDesign.LightMode.allCases,
+                      title: { $0.rawValue.capitalized }, selection: Binding(get: { tree.lightMode }, set: { mode in
+                var updated = tree
+                updated.lightMode = mode
+                if updated != tree { send(.setTree(updated)) }
+            }))
+            .disabled(tree.plain || tree.lights == .off)
+            .help(tree.lights == .off && !tree.plain
+                  ? "The lights are off. Choose Decorate to turn them on."
+                  : "Choose what the lights on the tree do. They stay steady while Reduce Motion is on.")
+            .padding(.top, 12).topRule()
             AdaptiveRow {
                 VStack(alignment: .leading, spacing: 4) {
                     Note("Your decorations return just as you left them when you turn off Plain Tree.")
@@ -91,6 +102,7 @@ struct TreeSection: View {
                             // The menu can change visibility while this sheet is open.
                             var updated = design
                             updated.enabled = tree.enabled
+                            updated.lightMode = tree.lightMode
                             if updated != tree { send(.setTree(updated)) }
                             if let boxes, let gifts, boxes != gifts { send(.setTreeGifts(boxes)) }
                         }

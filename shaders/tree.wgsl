@@ -3,11 +3,13 @@ struct TreeSprite {
     origin: vec2f,
     size: vec2f,
     tile: vec2f,
+    // From 0 to 1 a bulb blends into its lit tile. At -1 and below the sprite is the light one
+    // throws around it and `tile` the tree underneath: -(1 + palette index + strength).
     glow: f32,
     scale: f32,
 }
 
-@group(0) @binding(8) var<uniform> tree_sprites: array<TreeSprite, 52>;
+@group(0) @binding(8) var<uniform> tree_sprites: array<TreeSprite, 69>;
 @group(1) @binding(0) var tree_atlas: texture_2d<f32>;
 @group(1) @binding(1) var tree_linear: sampler;
 
@@ -16,14 +18,16 @@ struct TreeOut {
     @location(0) world: vec2f,
     @location(1) atlas: vec2f,
     @location(2) @interpolate(flat) glow: f32,
+    @location(3) span: vec2f,
 }
 
 @vertex
 fn tree_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> TreeOut {
     let sprite = tree_sprites[i];
-    let local = vec2f(f32(v & 1u), f32(v >> 1u)) * sprite.size;
+    let corner = vec2f(f32(v & 1u), f32(v >> 1u));
+    let local = corner * sprite.size;
     let world = sprite.origin + local * sprite.scale;
-    return TreeOut(ndc(world), world, sprite.tile + local, sprite.glow);
+    return TreeOut(ndc(world), world, sprite.tile + local, sprite.glow, corner * 2.0 - 1.0);
 }
 
 fn tree_tap(uv: vec2f) -> vec4f {
@@ -65,12 +69,30 @@ fn tree_sample(at: vec2f, width: f32) -> vec4f {
     return sum / (width * width);
 }
 
+// How much the light brightens the branches instead of veiling them.
+const LIT: f32 = 0.6;
+
+fn thrown_light(in: TreeOut) -> vec4f {
+    let bulb = floor(-in.glow);
+    let d2 = dot(in.span, in.span);
+    let near = max(1.0 - d2, 0.0);
+    let strength = (-in.glow - bulb) * near * near / (1.0 + 8.0 * d2);
+    let texel = 3.0 / vec2f(textureDimensions(tree_atlas));
+    // The halo of the lit tile just below the glass has the colour of the light.
+    let halo = tree_tap(vec2f(91.0 + 18.0 * bulb, 237.0) * texel);
+    let tree = tree_tap(in.atlas * texel);
+    return strength * halo / halo.a * (1.0 - LIT * tree);
+}
+
 @fragment
 fn tree_fs(in: TreeOut) -> @location(0) vec4f {
     let pixel = fwidth(in.atlas.y) * 3.0;
     let shown = object_visibility(in.world, params.foreground_tree != 0u);
     if shown <= 0.0 {
         return vec4f(0.0);
+    }
+    if in.glow < 0.0 {
+        return thrown_light(in) * shown;
     }
     var color = tree_sample(in.atlas, pixel);
     if in.glow > 0.0 {

@@ -2,7 +2,7 @@
 
 use super::*;
 use effects_core::tree::{Lights, MAX_GIFTS, Tree, TreeGifts};
-use effects_render::atlas::gift_sprite_spec;
+use effects_render::{atlas::gift_sprite_spec, lights};
 
 #[cfg(test)]
 mod tests;
@@ -28,27 +28,6 @@ const SLOTS: [[f32; 2]; 13] = [
     [96., 141.],
     [37., 168.],
     [93., 168.],
-];
-
-// Tile origins along the wire, with palette index (warm, ruby, sapphire, gold, mint).
-const BULBS: [([f32; 2], u8); 17] = [
-    ([49., 20.], 0),
-    ([61., 34.5], 1),
-    ([62.5, 54.5], 4),
-    ([48.5, 64.], 3),
-    ([44., 75.5], 1),
-    ([63.5, 87.5], 0),
-    ([78., 93.], 2),
-    ([77., 105.], 1),
-    ([63.5, 112.5], 3),
-    ([38., 116.], 2),
-    ([27.5, 122.], 0),
-    ([29., 134.], 1),
-    ([39.5, 141.], 3),
-    ([52., 147.5], 4),
-    ([64., 151.5], 0),
-    ([77., 154.], 2),
-    ([97., 154.], 1),
 ];
 
 pub(super) struct Resources {
@@ -127,11 +106,13 @@ struct Batch {
     layout: Layout,
     sprites: [Sprite; CAPACITY],
     count: usize,
-    bulbs: std::ops::Range<usize>,
+    lights: std::ops::Range<usize>,
 }
 
-// Base, gifts, wire, star, bulbs and an ornament/foreground branch pair per slot.
-const CAPACITY: usize = 3 + MAX_GIFTS + BULBS.len() + 2 * SLOTS.len();
+const BULBS: usize = lights::BULBS.len();
+// Base, gifts, wire, star, the bulbs with their light and an ornament/foreground branch pair per
+// slot.
+const CAPACITY: usize = 3 + MAX_GIFTS + 2 * BULBS + 2 * SLOTS.len();
 // Mirrors TreeSprite in tree.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -149,7 +130,7 @@ impl Layout {
             layout: self,
             sprites: [Sprite::default(); CAPACITY],
             count: 0,
-            bulbs: 0..0,
+            lights: 0..0,
         };
         let mut push = |[x, y]: [f32; 2], [u, v, w, h]: [f32; 4]| {
             batch.sprites[batch.count] = Sprite {
@@ -182,16 +163,9 @@ impl Layout {
         }
         if self.tree.lights != Lights::Off {
             let start = push([0., 0.], [265., 1., 130., 160.]);
-            if !self.reduced {
-                batch.bulbs = start..start + BULBS.len();
-            }
-            for (at, color) in BULBS {
-                let j = if self.tree.lights == Lights::Warm {
-                    0
-                } else {
-                    color
-                };
-                push(at, [1. + 18. * f32::from(j), 225., 16., 16.]);
+            batch.lights = start..start + 2 * BULBS;
+            for (at, tile) in lights::sprites(self.tree.lights, base) {
+                push(at, tile);
             }
         }
         for (i, ([x, y], id)) in SLOTS.into_iter().zip(self.tree.ornaments).enumerate() {
@@ -266,10 +240,10 @@ impl Scene {
             Some(batch) if batch.layout == frame.layout => batch,
             slot => slot.insert(frame.layout.build(self.tree_gifts.get())),
         };
-        // Stagger both phase and period. Keep the uptime clock in double precision.
-        for (i, bulb) in batch.sprites[batch.bulbs.clone()].iter_mut().enumerate() {
-            let speed = 0.95 + 0.09 * ((i * 3) % 7) as f64;
-            bulb.glow = 0.62 + 0.32 * (frame.now * speed + i as f64 * 2.4).sin() as f32;
+        let Layout { tree, reduced, .. } = batch.layout;
+        let sprites = &mut batch.sprites[batch.lights.clone()];
+        for i in 0..sprites.len() / 2 {
+            [sprites[i].glow, sprites[i + BULBS].glow] = lights::glow(&tree, reduced, i, frame.now);
         }
         enc.setRenderPipelineState(&gpu.pipeline);
         unsafe {

@@ -66,7 +66,27 @@ enum TreeArtwork {
     static let foregroundBranches = slots.indices.map { i in
         crop(230 + 16 * (i % 7), 204 + 10 * (i / 7), 14, 8)
     }
-    static let lights = (0..<5).map { crop(1 + 18 * $0, 225, 16, 16) }
+    static let lights = (0..<5).map { crop(101 + 18 * $0, 225, 16, 16) }
+
+    /// Half the width of the light a bulb throws on the branches, in points.
+    private static let reach: CGFloat = 24
+    /// That light, as `tree.wgsl` draws it around a fully lit bulb of each colour.
+    private static let thrown: [CGImage?] = [0xFFC368, 0xF43D63, 0x5479FA, 0xF4BB60, 0x79F4CE].map { rgb in
+        let side = Int(reach * 6)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let steps = (0...24).map { CGFloat($0) / 24 }
+        let colors = steps.map { d in
+            let near = 1 - d * d
+            return Color(rgb: rgb).opacity(0.62 * near * near / (1 + 8 * d * d)).cgColor
+        }
+        guard let gradient = CGGradient(colorsSpace: space, colors: colors.compactMap { $0 } as CFArray, locations: steps) else { return nil }
+        let center = CGPoint(x: side / 2, y: side / 2)
+        context.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                   endCenter: center, endRadius: CGFloat(side / 2), options: [])
+        return context.makeImage()
+    }
 
     static func draw(_ tree: TreeDesign, gifts layout: TreeGifts?,
                      using draw: (CGImage?, CGFloat, CGFloat) throws -> Void) rethrows {
@@ -84,9 +104,9 @@ enum TreeArtwork {
         }
         if tree.lights != .off {
             try draw(wire, 0, 0)
-            for (x, y, color) in bulbs {
-                try draw(lights[tree.lights == .warm ? 0 : color], x, y)
-            }
+            let bulbs = bulbs.map { ($0, $1, tree.lights == .warm ? 0 : $2) }
+            for (x, y, color) in bulbs { try draw(thrown[color], x + 8 - reach, y + 8.5 - reach) }
+            for (x, y, color) in bulbs { try draw(lights[color], x, y) }
         }
         for (i, (id, (x, y))) in zip(tree.ornaments, slots).enumerated() where id != 0 {
             try draw(ornament(id, at: i), x - 7, y - 10)
