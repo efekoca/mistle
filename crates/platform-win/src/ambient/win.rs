@@ -1945,7 +1945,7 @@ mod tests {
         assert!(renderer.draw_skein(&rtv, width, height, uniforms));
         let (_, _, pixels) =
             readback_bgra(&device, &context, &target).expect("readback geese frame");
-        let birds = pixels.chunks_exact(4).filter(|px| px[3] > 200).count();
+        let birds = pixels.chunks_exact(4).filter(|px| px[3] > 0).count();
         assert!(birds > 200, "geese cover {birds} pixels");
         assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
     }

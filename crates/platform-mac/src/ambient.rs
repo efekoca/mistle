@@ -346,6 +346,33 @@ mod tests {
     }
 
     #[test]
+    fn the_geese_get_a_strip_only_while_they_cross() {
+        let device = objc2_metal::MTLCreateSystemDefaultDevice().unwrap();
+        let backdrop = Target::new(&device, CGSize::new(1152., 720.), 0.76);
+        let mut sky = SkyLayer::new(device, CGSize::new(1512., 945.), 2.);
+        let artwork = [0., 0., 3840., 2400., 3840., 2400.];
+        let mut bands = |now, daylight| {
+            sky.draw(&backdrop, artwork, daylight, now, false, |_, _| true);
+            let layers = unsafe { backdrop.layer.sublayers() };
+            layers.map_or(Vec::new(), |all| all.iter().map(|l| l.frame()).collect())
+        };
+        let Sky::Frame(strip, _) = Watch::default().look(0., artwork, [3024., 1890.], 1., false)
+        else {
+            panic!("no flight at take-off");
+        };
+        let (top, height) = (f64::from(strip.top) / 2., f64::from(strip.height) / 2.);
+        let band = CGRect::new(
+            CGPoint::new(0., 945. - top - height),
+            CGSize::new(1512., height),
+        );
+        assert_eq!(bands(0., 1.), [band]);
+        assert_eq!(bands(6., 1.), [band]);
+        assert_eq!(bands(60., 1.), []);
+        assert_eq!(bands(240., 1.).len(), 1);
+        assert_eq!(bands(241., 0.), []);
+    }
+
+    #[test]
     fn all_three_speeds_are_independent_of_frame_rate() {
         for (level, period) in [
             (MotionLevel::Gentle, 20),
