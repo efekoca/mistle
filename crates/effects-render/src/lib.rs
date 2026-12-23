@@ -2094,6 +2094,33 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_gives_way_as_fast_to_weather_that_keeps_changing() {
+        let mut snow = snow();
+        snow.follow(&sky(6000, true));
+        for _ in 0..60 {
+            snow.step(&[], &[]);
+        }
+        let mut radius = 3.6;
+        for frame in 0..45 {
+            snow.follow(&sky(1500 + frame, false));
+            let p = snow.step(&[], &[]);
+            radius -= p.supply[1] * p.dt;
+        }
+        assert!(
+            radius <= 0.0,
+            "a flake of the preview still measures {radius}"
+        );
+        for frame in 45..60 {
+            snow.follow(&sky(1500 + frame, false));
+            snow.step(&[], &[]);
+        }
+        assert!(
+            snow.params().supply[1] < 0.1,
+            "later ones finish their fall"
+        );
+    }
+
+    #[test]
     fn unplugging_thins_the_snow_out_as_well() {
         let mut snow = snow();
         snow.ease_power_scale(0.5);

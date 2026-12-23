@@ -8,8 +8,9 @@ const FADE: f32 = 1.2;
 /// Points of radius per second that a flake loses once nothing will replace it. The near ones land
 /// first. Far ones fall for over a minute, so they dwindle away instead of keeping a last few.
 const MELT: f32 = 0.05;
-/// The same while a preview shows a lighter density.
+/// The same around a preview, and the seconds that takes with the largest flake.
 const PREVIEW_MELT: f32 = 3.0;
+const PREVIEW_LAST: f32 = 1.4;
 /// Seconds after which no such flake is left: the largest has a radius of 3.6 points.
 const LAST: f32 = 80.0;
 
@@ -20,7 +21,8 @@ pub(crate) struct Flow {
     /// Flakes from this one on aren't replaced when they land.
     supply: f32,
     front_alpha: f32,
-    melt: f32,
+    /// Seconds left for the flakes that a preview made superfluous.
+    clearing: f32,
     faint: f32,
     /// New flakes appear all over the sky instead of coming from above.
     anywhere: bool,
@@ -37,7 +39,7 @@ impl Flow {
             left: 0.0,
             supply: flakes as f32,
             front_alpha,
-            melt: MELT,
+            clearing: 0.0,
             faint: 0.0,
             anywhere: true,
             peaks: [flakes as f32; 2],
@@ -51,8 +53,10 @@ impl Flow {
         }
         self.to = (flakes, front_alpha);
         self.anywhere = preview;
-        self.melt = if preview { PREVIEW_MELT } else { MELT };
         self.left = if preview { 0.0 } else { TURN };
+        if preview {
+            self.clearing = PREVIEW_LAST;
+        }
         if preview && flakes as f32 > self.supply && self.faint == 0.0 {
             self.faint = 1.0;
         }
@@ -63,7 +67,7 @@ impl Flow {
         let to = (self.to.0 as f32, self.to.1);
         if (self.supply, self.front_alpha) == to
             && self.peaks == [self.supply; 2]
-            && self.faint == 0.0
+            && (self.faint, self.clearing) == (0.0, 0.0)
         {
             return false;
         }
@@ -77,6 +81,7 @@ impl Flow {
             self.left = 0.0;
         }
         self.faint = (self.faint - dt / FADE).max(0.0);
+        self.clearing = (self.clearing - dt).max(0.0);
         self.stretch += dt;
         if self.stretch >= LAST {
             self.stretch = 0.0;
@@ -101,7 +106,12 @@ impl Flow {
 
     /// `Params::supply`.
     pub fn uniform(&self) -> [f32; 4] {
+        let melt = if self.clearing > 0.0 {
+            PREVIEW_MELT
+        } else {
+            MELT
+        };
         let anywhere = f32::from(u8::from(self.anywhere));
-        [self.supply, self.melt, self.faint, anywhere]
+        [self.supply, melt, self.faint, anywhere]
     }
 }
