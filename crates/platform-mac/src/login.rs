@@ -1,3 +1,7 @@
+use std::cell::RefCell;
+use std::sync::LazyLock;
+
+use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -26,7 +30,7 @@ fn available() -> bool {
         .ends_with(".app")
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Login {
     pub enabled: bool,
     pub requires_approval: bool,
@@ -41,8 +45,50 @@ impl Login {
     }
 }
 
+#[derive(Default)]
+struct Known {
+    login: Option<Login>,
+    changes: u32,
+}
+
+impl Known {
+    /// Ignores an answer to a question asked before the last change. True if it says something new.
+    fn answer(&mut self, changes: u32, login: Login) -> bool {
+        changes == self.changes && self.login.replace(login) != Some(login)
+    }
+
+    fn change(&mut self, login: Login) {
+        self.changes += 1;
+        self.login = Some(login);
+    }
+}
+
+thread_local! {
+    static KNOWN: RefCell<Known> = RefCell::default();
+}
+
+/// What macOS said last. `None` before its first answer and outside an app bundle.
 pub(crate) fn current() -> Option<Login> {
-    available().then(|| Login::from_status(status(&service())))
+    KNOWN.with_borrow(|known| known.login)
+}
+
+/// Asks macOS again and tells Home if the answer changed. A busy Mac can take seconds to answer,
+/// so the main thread doesn't wait for it.
+pub(crate) fn refresh() {
+    static QUESTIONS: LazyLock<DispatchRetained<DispatchQueue>> =
+        LazyLock::new(|| DispatchQueue::new("app.getmistle.mistle.login", None));
+    if !available() {
+        return;
+    }
+    let changes = KNOWN.with_borrow(|known| known.changes);
+    QUESTIONS.exec_async(move || {
+        let login = Login::from_status(status(&service()));
+        DispatchQueue::main().exec_async(move || {
+            if KNOWN.with_borrow_mut(|known| known.answer(changes, login)) {
+                crate::control::publish();
+            }
+        });
+    });
 }
 
 fn needs_change(current: isize, on: bool) -> bool {
@@ -58,16 +104,22 @@ pub(crate) fn set(on: bool) -> Result<(), String> {
         return Err("Launch at Login works only from the Mistle app.".to_owned());
     }
     let service = service();
-    let current = status(&service);
-    if !needs_change(current, on) {
+    let result = change(&service, on);
+    let login = Login::from_status(status(&service));
+    KNOWN.with_borrow_mut(|known| known.change(login));
+    result
+}
+
+fn change(service: &AnyObject, on: bool) -> Result<(), String> {
+    if !needs_change(status(service), on) {
         return Ok(());
     }
     let mut err: Option<Retained<NSError>> = None;
     let ok: bool = unsafe {
         if on {
-            msg_send![&service, registerAndReturnError: &mut err]
+            msg_send![service, registerAndReturnError: &mut err]
         } else {
-            msg_send![&service, unregisterAndReturnError: &mut err]
+            msg_send![service, unregisterAndReturnError: &mut err]
         }
     };
     if ok {
@@ -94,6 +146,21 @@ mod tests {
         let approved = Login::from_status(ENABLED);
         assert!(approved.enabled && !approved.requires_approval);
         assert!(!needs_change(ENABLED, true));
+    }
+
+    #[test]
+    fn a_late_answer_does_not_undo_a_change() {
+        let (off, on) = (
+            Login::from_status(NOT_REGISTERED),
+            Login::from_status(ENABLED),
+        );
+        let mut known = Known::default();
+        assert!(known.answer(0, off));
+        assert!(!known.answer(0, off));
+        known.change(on);
+        assert!(!known.answer(0, off));
+        assert_eq!(known.login, Some(on));
+        assert!(known.answer(1, off));
     }
 
     #[test]

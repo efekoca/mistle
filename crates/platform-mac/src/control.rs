@@ -154,6 +154,7 @@ fn with<T>(f: impl FnOnce(&mut Control) -> T) -> Option<T> {
 
 /// Starts from `settings`. With a `path`, saves changes there and listens beside it for Home.
 pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Result<()> {
+    crate::login::refresh();
     let server = path
         .as_deref()
         .map(|path| {
@@ -1117,6 +1118,7 @@ fn heard(event: Event) {
     match event {
         Event::Joined(client) | Event::Said(client, Command::Refresh) => {
             refresh_wallpaper(MainThreadMarker::new().expect("main thread"));
+            crate::login::refresh();
             if let Some(state) = with(state) {
                 server.send(client, &Message::State(Box::new(state)));
             }
