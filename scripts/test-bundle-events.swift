@@ -48,7 +48,7 @@ struct BundleEvents {
                   s.snowplowAvailable == false, s.snowplowRunning == false,
                   s.snowplowAuto == restart, s.treeSize == (restart ? 130 : 100)
             else { throw Failure("Unexpected initial state on \(args[2])") }
-            guard s.catEnabled == (hasCat ? restart : nil),
+            guard s.catEnabled == (hasCat ? !restart : nil),
                   s.catCoat == (hasCat ? (restart ? .black : .ginger) : nil)
             else { throw Failure("Wrong 3D availability, default or restored coat") }
         }
@@ -90,12 +90,13 @@ struct BundleEvents {
             }
         }
         if hasCat {
-            first.send(.setCatEnabled(true))
+            // On by default; the first launch turns it off, and that must last.
+            first.send(.setCatEnabled(restart))
             for coat in CatCoat.allCases {
                 second.send(.setCatCoat(coat))
                 try await waitFor("Coat change did not reach both clients") {
                     clients.allSatisfy {
-                        $0.state?.catEnabled == true && $0.state?.catCoat == coat
+                        $0.state?.catEnabled == restart && $0.state?.catCoat == coat
                     }
                 }
             }
@@ -111,7 +112,7 @@ struct BundleEvents {
               saved["paused"] as? Bool == true, transient.allSatisfy({ saved[$0] == nil })
         else { throw Failure("Incorrect saved settings") }
         if hasCat {
-            guard saved["cat_enabled"] as? Bool == true, saved["cat_coat"] as? String == "black"
+            guard saved["cat_enabled"] as? Bool == restart, saved["cat_coat"] as? String == "black"
             else { throw Failure("Incorrect saved 3D settings") }
         }
         print("Home and agent verified on \(args[2]) launch.")
