@@ -8,7 +8,7 @@ The first public version, for macOS 14 and later on Apple silicon and Intel.
 
 - **Snow** falls over your desktop and settles on windows, the Dock and the bottom of the screen. Clicks go straight through it. Choose how much falls, how hard the wind blows and what the flakes look like.
 - **Snowballs and snowmen.** Roll a snowball through the snow to make it grow, and stack two or three for a snowman.
-- **Kiri**, a 3D cat who walks along the screen, the Dock and your windows, naps and plays with snowballs. Four coats, and a name you can change. Turn Kiri on under Objects.
+- **Kiri**, a 3D cat who walks along the screen, the Dock and your windows, naps and plays with snowballs. Four coats, and a name you can change. You can turn Kiri off under Objects.
 - **A Christmas tree** with twelve ornaments, lights, a star and gift boxes to arrange.
 - **Hesper**, a visitor with a lantern, and a **snowplow** that clears the snow.
 - **Four winter wallpapers** that follow the time of day. At sunset and at night they move: northern lights, a lighthouse, chimney smoke and flickering lanterns.
