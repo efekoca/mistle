@@ -222,7 +222,6 @@ struct HesperState {
 
 enum WriteJob {
     Run(Box<dyn FnOnce() + Send>),
-    #[cfg(test)]
     Flush(mpsc::Sender<()>),
 }
 
@@ -348,7 +347,6 @@ impl DesktopStore {
                 while let Ok(job) = rx.recv() {
                     match job {
                         WriteJob::Run(run) => run(),
-                        #[cfg(test)]
                         WriteJob::Flush(done) => {
                             let _ = done.send(());
                         }
@@ -579,7 +577,6 @@ impl DesktopStore {
     }
 
     /// Waits for every previously queued write job to finish. No-op if already shut down.
-    #[cfg(test)]
     pub fn flush(&self) {
         let Some(tx) = self.writer.lock().unwrap().as_ref().map(|w| w.tx.clone()) else {
             return;

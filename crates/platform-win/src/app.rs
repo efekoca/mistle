@@ -1328,16 +1328,21 @@ impl ReportSession {
         }
         Ok(())
     }
+
+    fn finish(&mut self) {
+        if let Some(reports) = self.0.take()
+            && let Err(err) = reports.finish()
+        {
+            eprintln!("Could not finish crash reporting: {err}");
+        }
+    }
 }
 
 impl Drop for ReportSession {
     fn drop(&mut self) {
         // Early startup errors are clean exits too. Leave the marker on panic.
-        if !std::thread::panicking()
-            && let Some(reports) = &self.0
-            && let Err(err) = reports.finish()
-        {
-            eprintln!("Could not finish crash reporting: {err}");
+        if !std::thread::panicking() {
+            self.finish();
         }
     }
 }

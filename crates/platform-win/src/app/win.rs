@@ -42,10 +42,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetLayeredWindowAttributes, GetMessageW, GetWindowLongW, GetWindowRect,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, KillTimer,
     LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, PostQuitMessage, RegisterWindowMessageW,
-    SPI_SETDESKWALLPAPER, SetTimer, TranslateMessage, USER_TIMER_MAXIMUM, USER_TIMER_MINIMUM,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_ENDSESSION,
-    WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WS_CAPTION, WS_EX_LAYERED,
-    WS_MAXIMIZE,
+    ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer, TranslateMessage, USER_TIMER_MAXIMUM,
+    USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE,
+    WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WS_CAPTION,
+    WS_EX_LAYERED, WS_MAXIMIZE,
 };
 use windows::core::{PCWSTR, PWSTR, s, w};
 
@@ -1143,6 +1143,13 @@ impl App {
     }
 
     fn shutdown(mut self, exit: ExitKind) {
+        // Windows closes an app with sent messages, at sign-out and to uninstall or update it. Until
+        // the sender has its answer, calls to the desktop fail and the render thread can't end.
+        // After it, Windows may end the process at any moment.
+        self.store.flush();
+        self.desktop.flush();
+        self.reports.finish();
+        let _ = unsafe { ReplyMessage(LRESULT(0)) };
         drop(self.home.take());
         self.login_slot.close();
         for id in [
