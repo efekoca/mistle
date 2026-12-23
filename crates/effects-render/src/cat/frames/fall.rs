@@ -4,11 +4,36 @@ use super::*;
 
 pub(in crate::cat) fn steps(id: &str) -> Option<usize> {
     match id {
+        "reachDash" => Some(8),
         "reachWalk" | "reachStep" => Some(9),
-        "reachBody" | "reachTurn" | "reachPivot" => Some(12),
+        "reachBody" | "reachTurn" | "reachPivot" | "reachWall" => Some(12),
         "reachRest" | "reachLife" => Some(15),
         _ => None,
     }
+}
+
+/// All frames of a reach track.
+fn count(id: &str) -> usize {
+    match id {
+        "reachDash" => 40,
+        "reachWall" => 48,
+        "reachWalk" | "reachStep" => 216,
+        _ => 240,
+    }
+}
+
+/// The row that leads from a pose on the run or on an edge to the common reach.
+pub(super) fn grabbed(pose: Pose) -> Pose {
+    let (track, row, rows) = match pose {
+        ("climb", _) => ("reachWall", 0., 4.),
+        ("settle", t) => ("reachWall", if t < 0.5 { 0. } else { 3. }, 4.),
+        ("cling", t) => ("reachWall", (3. * t + 2.).round() % 3. + 1., 4.),
+        ("bolt" | "dash" | "leap", t) => ("reachDash", (5. * t).floor().min(4.), 5.),
+        ("spin" | "spinOut", _) => return ("alarm", 1.),
+        _ => return pose,
+    };
+    let last = count(track) as f64;
+    (track, row * last / rows / (last - 1.))
 }
 
 pub(in crate::cat) fn airborne(id: &str) -> bool {
@@ -50,7 +75,8 @@ impl FrameSet {
         let Some((state, _, source)) = self.motion.last else {
             return;
         };
-        if fall_ms <= 225. || matches!(state, State::Carried | State::Dangle) {
+        if fall_ms <= 225. && !running(source.0) || matches!(state, State::Carried | State::Dangle)
+        {
             return;
         }
         let track = match source.0 {
@@ -61,7 +87,9 @@ impl FrameSet {
             "wash" | "scratch" | "preen" | "watch" => "reachLife",
             "loaf" | "curl" | "sleep" | "wake" => "reachRest",
             "absorb" | "softLand" | "cushion" | "land" | "flinch" | "quietFlinch" | "spring"
-            | "miss" => "reachBody",
+            | "miss" | "alarm" | "alarmStand" | "spin" | "spinOut" => "reachBody",
+            "bolt" | "dash" => "reachDash",
+            "leap" | "climb" | "settle" | "cling" => "reachWall",
             _ => match state {
                 State::SitFront => "reachPivot",
                 State::Loaf | State::LieDown | State::Sleep | State::WakeUp => "reachRest",
@@ -112,7 +140,7 @@ impl FrameSet {
             f64::from(fall_ms)
         } * (1. - start);
         let opening: f64 = match track {
-            "reachWalk" | "reachStep" => 110.,
+            "reachWalk" | "reachStep" | "reachDash" => 110.,
             "reachBody" => 130.,
             _ => 172.,
         };
@@ -181,7 +209,7 @@ pub(super) fn interrupt(source: Pose, t: f64) -> Pose {
         return source;
     }
     if let Some(steps) = steps(source.0) {
-        let count = if steps == 9 { 216 } else { 240 };
+        let count = count(source.0);
         let index = (source.1 * (count - 1) as f64).round() as usize;
         let left = steps - index % steps;
         let split = 0.6 * left as f64 / steps as f64;

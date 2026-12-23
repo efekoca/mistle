@@ -2,14 +2,17 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { adler32, codes, frames09, gestures, lengths } from '../desktop-codec.mjs';
+import { adler32, codes, lengths } from '../desktop-codec.mjs';
 import { fallTracks } from '../desktop-fall.js';
+import { fleeTracks } from '../desktop-flee.js';
 import { coats } from '../coats.js';
 import { floor, height, tracks, width } from '../desktop.js';
 import { reactions } from '../desktop-idle.js';
 import { analyzeSwings } from './motion-swings.mjs';
 
 const dir = process.argv[2] ?? process.env.MISTLE_CAT_CAPTURES ?? fileURLToPath(new URL('../../../assets/art/cat-3d/', import.meta.url));
+const gestureCounts = [['wash', 229], ['scratch', 133], ['preen', 145], ['watch', 157]];
+const gestures = gestureCounts.map(([id]) => id);
 const chains = [
   ...gestures.map((id) => 'rest ' + id + ' rest'),
   'rest rest loaf curl sleep dream sleep sleep wake rest yawn rise stand stretch stand start walk walk stop sit rest',
@@ -18,11 +21,12 @@ const chains = [
   'stand turn', 'stand turnOut', 'rest sitTurn', 'rest sitTurnOut',
   'rest stalk ready spring miss rest swat rest flinch rest quietFlinch rest',
   'stand standStalk lowSwat rest', 'stalk lowSwat', 'standStalk ready', 'spring cradle follow rest',
+  'alarm spin', 'alarm bolt', 'alarmStand bolt', 'dash dash leap climb climb settle cling cling',
 ];
 const turnBases = {
   turn: 'stand', turnOut: 'stand', sitTurn: 'rest', sitTurnOut: 'rest', front: 'rest',
 };
-const turnSwaps = [['turn', 'turnOut'], ['sitTurn', 'sitTurnOut']];
+const turnSwaps = [['turn', 'turnOut'], ['sitTurn', 'sitTurnOut'], ['spin', 'spinOut']];
 
 // Decode independently of the packer's grouping and prediction choices.
 const symbols = new Int16Array(2048).fill(-1);
@@ -138,7 +142,8 @@ function checkTurnSwap(first, second, label) {
   assert(visible > 0, label + ' empty swap frame');
   const mean = diff / (visible * 4);
   const shift = Math.abs(tone) / (visible * 3);
-  assert(mean < 6 && shift < 2, [label, 'mirror', mean.toFixed(2), shift.toFixed(2)].join(' '));
+  // Eyes stay open through the hop, so their highlights change sides.
+  assert(mean < (label.includes('spin') ? 7 : 6) && shift < 2, [label, 'mirror', mean.toFixed(2), shift.toFixed(2)].join(' '));
 }
 
 function checkWashTempo(samples, label) {
@@ -300,7 +305,9 @@ function checkFrame(pixels, values, coat, track, index) {
   const weights = values.slice(8, 12);
   const reaching = Object.hasOwn(fallTracks, track);
   assert(weights.every((w) => w >= 0 && w <= 1), label);
-  assert(Math.abs(weights.reduce((a, b) => a + b) - (reaching ? 0 : 1)) < 1e-5, label);
+  const load = weights.reduce((a, b) => a + b);
+  const flying = reaching || Object.hasOwn(fleeTracks, track) && load === 0;
+  assert(Math.abs(load - (flying ? 0 : 1)) < 1e-5, label);
   for (let j = 0; j < pixels.length; j += 4) {
     const a = pixels[j + 3];
     if (reaching && j >= width * height * 4 && a > 0)
@@ -325,23 +332,15 @@ function checkFrame(pixels, values, coat, track, index) {
   }
 }
 
-const gestureCounts = [['wash', 229], ['scratch', 133], ['preen', 145], ['watch', 157]];
-assert.equal(Object.keys(tracks).length, 93);
+assert.equal(Object.keys(tracks).length, 105);
 assert.deepEqual(Object.keys(tracks).slice(81, 85), gestures);
 assert.deepEqual(gestures.map((id) => [id, tracks[id]]), gestureCounts);
 assert.equal(gestures.reduce((n, id) => n + tracks[id], 0), 664);
 for (const coat of Object.keys(coats)) {
-  const base = process.env.MISTLE_BASE09;
-  const original = base && frames09(await readFile(resolve(base, coat + '.mcat')));
   const data = await readFile(resolve(dir, coat + '.mcat'));
   // The resident hides the preview if even one coat exceeds its per-file limit.
   assert(data.length <= 64 * 1024 * 1024, coat + ' exceeds the Mac preview limit');
-  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D11');
-  if (process.env.MISTLE_BASE10) {
-    const old = await readFile(resolve(process.env.MISTLE_BASE10, coat + '.mcat'));
-    assert.equal(old.toString('ascii', 0, 8), 'MCAT3D10');
-    assert(data.subarray(8, old.length).equals(old.subarray(8)), coat + ' changed MCAT3D10 data');
-  }
+  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D12');
   let offset = 8, total = 0;
   const edges = {};
   const support = {};
@@ -375,10 +374,6 @@ for (const coat of Object.keys(coats)) {
         key = reference;
       }
       const frame = key === i ? cached : decode(stream, length, cached);
-      if (original && !gestures.includes(track) && !Object.hasOwn(fallTracks, track)) {
-        const old = original.next().value;
-        assert(metadata.equals(old.metadata) && frame.equals(old.pixels), [coat, track, i, 'changed'].join(' '));
-      }
       checkFrame(frame, values, coat, track, i);
       if (['blink', 'loafBlink', 'frontBlink'].includes(track)) blink.push(frame);
       if (turnBases[track]) {
@@ -412,10 +407,9 @@ for (const coat of Object.keys(coats)) {
     else if (track === 'preen' || track === 'watch') checkPlantedSupport(gestureSamples, coat + '/' + track);
   }
   assert.equal(offset, data.length);
-  assert.equal(total, 4715 + 1657);
+  assert.equal(total, 6684);
   assert(edges.brace[0].subarray(0, width * height * 4).equals(
     edges.lower.at(-1).subarray(0, width * height * 4)), coat + ' airborne contact');
-  if (original) assert(original.next().done, 'missing original frame');
   for (const [a, b] of turnSwaps) {
     checkTurnSwap(edges[a].at(-1), edges[b].at(-1), [coat, a, b].join('/'));
   }

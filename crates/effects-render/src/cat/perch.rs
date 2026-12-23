@@ -20,6 +20,10 @@ pub(super) struct Limits {
 }
 
 impl Limits {
+    pub(super) fn excludes(&self, id: u32) -> bool {
+        self.excluded.contains(&id)
+    }
+
     fn visible(&self, snow: &Snow, view: View<'_>, i: usize, x: f64) -> Option<Perch> {
         let Window { id, frame, .. } = view.windows[i];
         let screen = snow.params().screen.map(f64::from);
@@ -27,7 +31,7 @@ impl Limits {
         let bottom = (area.y + area.height).min(screen[1]);
         if !crate::catches_snow(&frame)
             || !(area.y.max(0.) + 52. ..bottom).contains(&frame.y)
-            || self.excluded.contains(&id)
+            || self.excludes(id)
         {
             return None;
         }
@@ -92,6 +96,7 @@ impl Cat {
         self.drawing.clear_footfalls();
         self.pending_paws.clear();
         self.rest = None;
+        self.flight = None;
         if let Some(edge) = &mut self.perch {
             edge.reproject = true;
         } else if previous_width != width {

@@ -156,6 +156,7 @@ impl Play<'_> {
             plow,
         } = *self;
         let p = snow.params();
+        cat.tree = desk.tree_flank();
         // Front objects, unlike the cat, are never behind a window or its drag fade.
         let obstacles = object_windows(layer, windows);
         if cat.drawing.frames.is_none() {

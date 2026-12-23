@@ -129,6 +129,7 @@ fn check_pixels(set: &mut FrameSet) {
             );
             // Airborne paws and those around the ball need no planted sole.
             if !fall::airborne(track)
+                && !(running(track) && c.weights == [0.; 4])
                 && !matches!(
                     track,
                     "lift"
@@ -166,9 +167,14 @@ fn check_pixels(set: &mut FrameSet) {
     );
 }
 
+/// Played by the escapes from the plow, which need the plow and an edge to climb.
+fn fleeing(track: &str) -> bool {
+    running(track) || matches!(track, "alarm" | "alarmStand" | "reachDash" | "reachWall")
+}
+
 #[derive(Default)]
 struct Stats {
-    states: [usize; State::Startled as usize + 1],
+    states: [usize; State::Climb as usize + 1],
     tracks: BTreeMap<&'static str, usize>,
     transitions: usize,
     joins: usize,
@@ -651,7 +657,7 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
 }
 
 #[test]
-#[ignore = "24 hours per cadence plus scripted interruptions, requires MCAT3D11 captures"]
+#[ignore = "24 hours per cadence plus scripted interruptions, requires MCAT3D12 captures"]
 fn desktop_day_and_interruptions() {
     let dir = testing::require_cat_frames!(true);
     let mut set = testing::load_coat(&dir, effects_core::CatCoat::Black);
@@ -672,7 +678,7 @@ fn desktop_day_and_interruptions() {
             reference = Some((cues, minutes));
         }
         let cuts = interruptions(&mut set, hz);
-        for clip in TIMING.clips {
+        for clip in &TIMING.clips[..=Startled as usize] {
             let i = clip.state as usize;
             assert!(
                 daily.states[i] + cuts.states[i] > 0,
@@ -688,7 +694,7 @@ fn desktop_day_and_interruptions() {
     let missing: Vec<_> = TRACKS
         .iter()
         .copied()
-        .filter(|name| !coverage.contains_key(name))
+        .filter(|name| !coverage.contains_key(name) && !fleeing(name))
         .collect();
     assert!(missing.is_empty(), "unplayed tracks {missing:?}");
 }
@@ -1129,6 +1135,7 @@ fn window_fall(x: f32, height: f64, reduced: bool) -> Landing {
         reduced,
         fall_ms: CatTiming::fall_ms(height) as f32,
         support_lost: true,
+        leaping: false,
     }
 }
 

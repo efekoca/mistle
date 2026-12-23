@@ -14,6 +14,7 @@ import { desktopTurn, turnTracks } from './desktop-turn.js';
 import { desktopPlant, desktopWalk, plants } from './desktop-walk.js';
 import { clearCarry, desktopCarry, dropTracks } from './desktop-carry.js';
 import { fallEntry, fallTracks } from './desktop-fall.js';
+import { desktopFlee, fleeTracks } from './desktop-flee.js';
 import { brace, openInAir } from './desktop-landing.js';
 import { stockings, unfolded } from './carry-fur.js';
 import { desktopPlay, playTracks } from './desktop-play.js';
@@ -38,6 +39,7 @@ export const tracks = {
   ...plants,
   ...lifeTracks,
   ...fallTracks,
+  ...fleeTracks,
 };
 export const width = 224, height = 144, floor = 110;
 const scale = 36;
@@ -88,7 +90,7 @@ export function captureStage(stage) {
     mittens(0);
     ball();
     if (flake) flake.layer.visible = false;
-    let play, turnLoad;
+    let play, turnLoad, flight;
     stage.shade.visible = !airborne;
     if (!airborne || reaching) clearCarry(cat);
     clearLife(cat);
@@ -153,6 +155,10 @@ export function captureStage(stage) {
           break;
         case 'pet': affectionPose(cat, { pet: curve(0, 1, u), side: -0.4 }); break;
         default:
+          if (Object.hasOwn(fleeTracks, id)) {
+            flight = desktopFlee(cat, id, u);
+            break;
+          }
           if (!Object.hasOwn(playTracks, id)) throw Error('Unknown capture ' + id);
           play = desktopPlay(cat, id, u);
           if (play.joy) jaw(0, 60);
@@ -162,13 +168,16 @@ export function captureStage(stage) {
       }
     }
     if (reaction) react(cat, track, phase);
-    let lightSide = Object.hasOwn(turnTracks, id) ? curve(1, 0.42, u) : 1;
+    az = flight?.az ?? az;
+    let roll = flight?.roll ?? 0;
+    let lightSide = flight?.lightSide ?? (Object.hasOwn(turnTracks, id) ? curve(1, 0.42, u) : 1);
     if (entry) {
       clearLife(cat);
       contact();
       const eased = openInAir(cat, entry.t);
       az += (-63 - az) * eased;
       lightSide += (1 - lightSide) * eased;
+      roll *= 1 - eased;
     }
     if (play || id === 'flinch' || id === 'quietFlinch') mittens(play?.cuff ?? cat.joint.legs.map(unfolded), true, play?.soles);
     else if (entry || !hanging && f === undefined && id !== 'scratch') socks(cat.joint.legs.map(unfolded), true);
@@ -176,7 +185,7 @@ export function captureStage(stage) {
     const shift = play?.shift ?? 0;
     const offset = 2 * shift / scale;
     stage.display({ height: height / scale, el, az,
-      lightSide,
+      lightSide, roll, ground: flight?.ground,
       x: -offset * Math.cos(az * rad), z: offset * Math.sin(az * rad),
       focus: (floor - height / 2) / (scale * Math.cos(el * rad)), followLight: true });
     const image = read();
@@ -192,7 +201,7 @@ export function captureStage(stage) {
     const feet = legs.flatMap(({ paw, foot }) => [paw, foot]);
     const load = turnLoad ?? feet.map((b) => Math.max(0, Math.min(1, 1 - 18 * (b.p.y - 0.1173))));
     const total = load.reduce((sum, n) => sum + n, 0);
-    if (!total && !airborne && !play) throw Error('No support: ' + id + ' ' + i);
+    if (!total && !airborne && !play && !flight) throw Error('No support: ' + id + ' ' + i);
     let socket = [0, 0], front = null;
     if (id === 'swat' || id === 'lowSwat') socket = project(legs[0].paw);
     if (id === 'spring' || id === 'cradle') socket = play.socket;
@@ -208,7 +217,7 @@ export function captureStage(stage) {
       camera.far = far;
       camera.updateProjectionMatrix();
     }
-    return [image, ...feet.map(project), reaching ? [0, 0, 0, 0] : load.map((w) => total ? w / total : 0.25),
-      ...[head, chest, hips].map(project), [shift, play?.travel ?? 0, ...socket], front, silhouette];
+    return [image, ...feet.map(project), reaching ? [0, 0, 0, 0] : load.map((w) => total ? w / total : flight ? 0 : 0.25),
+      ...[head, chest, hips].map(project), [shift, flight?.travel ?? play?.travel ?? 0, ...socket], front, silhouette];
   };
 }

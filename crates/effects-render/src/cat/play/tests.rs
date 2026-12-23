@@ -5,6 +5,7 @@ use effects_core::{
     objects::{BALLS, Saved},
 };
 
+mod escape;
 mod snowball;
 mod windows;
 

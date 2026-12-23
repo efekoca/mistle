@@ -1,10 +1,11 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { encodeGroup, frames09, gestures, groupSize, trackHeader, tracks10 } from './desktop-codec.mjs';
+import { encodeGroup, groupSize, recorded, trackHeader } from './desktop-codec.mjs';
 import { withCanvas } from './runtime.mjs';
 import { coats } from './coats.js';
 import { floor, height, tracks, width } from './desktop.js';
 import { fallTracks } from './desktop-fall.js';
+import { fleeTracks } from './desktop-flee.js';
 import { desktopSnow } from './desktop-snow.js';
 
 // WebGL returns premultiplied sRGB. Convert once, in linear light, to the
@@ -48,12 +49,15 @@ function fitRegion(rgba, [x, y], rx, ry) {
   return Math.floor(Math.sqrt(squared) * 100) / 100;
 }
 
-function packFrame([payload, a, b, c, d, weights, head, chest, hips, play, front, silhouette], label, reaching) {
+function packFrame([payload, a, b, c, d, weights, head, chest, hips, play, front, silhouette], label, id) {
   const rgba = Buffer.from(payload, 'base64');
   const fur = silhouette ? Buffer.from(silhouette, 'base64') : rgba;
   if (rgba.length !== width * height * 4) throw Error('Truncated ' + label);
   const metadata = [a, b, c, d, weights, head, chest, hips].flat();
-  if (!metadata.every(Number.isFinite) || Math.abs(weights.reduce((s, w) => s + w, 0) - (reaching ? 0 : 1)) > 1e-5)
+  const reaching = Object.hasOwn(fallTracks, id);
+  const load = weights.reduce((sum, w) => sum + w, 0);
+  const flying = reaching || Object.hasOwn(fleeTracks, id) && load === 0;
+  if (!metadata.every(Number.isFinite) || Math.abs(load - (flying ? 0 : 1)) > 1e-5)
     throw Error('Invalid contacts at ' + label);
   const fit = [fitRegion(fur, head, 24, 18), fitRegion(fur, chest, 14, 14), fitRegion(fur, hips, 16, 14)];
   if (Math.min(...fit) < 0.5) throw Error('Missed silhouette at ' + label);
@@ -96,43 +100,39 @@ function packFrame([payload, a, b, c, d, weights, head, chest, hips, play, front
 }
 
 const dest = resolve(process.argv[2] ?? '../../assets/art/cat-3d');
-const { MISTLE_BASE09: legacy, MISTLE_BASE10: base, MISTLE_COAT: only } = process.env;
+// MISTLE_BASE names a folder of rendered coats to take unchanged tracks from. MISTLE_RENDER lists the ones to redo.
+const { MISTLE_BASE: base, MISTLE_RENDER: redo = '', MISTLE_COAT: only } = process.env;
 if (only && !Object.hasOwn(coats, only)) throw Error('Unknown coat ' + only);
-if (legacy && base) throw Error('Choose one base');
-if (legacy && resolve(legacy) === dest) throw Error('Use a separate destination for MCAT3D11');
-if (base && resolve(base) === dest) throw Error('Use a separate destination for MCAT3D11');
-if (!gestures.every((id) => Object.hasOwn(tracks, id))) throw Error('Missing desktop gestures');
+const stale = redo.split(',').filter(Boolean);
+if (!stale.every((id) => Object.hasOwn(tracks, id))) throw Error('Unknown track in ' + redo);
 await mkdir(dest, { recursive: true });
 for (const coat of Object.keys(coats)) {
   if (only && only !== coat) continue;
-  const parts = [Buffer.from('MCAT3D11')];
-  if (base) parts.push(tracks10(await readFile(resolve(base, coat + '.mcat'))));
-  const original = legacy && frames09(await readFile(resolve(legacy, coat + '.mcat')));
+  const parts = [Buffer.from('MCAT3D12')];
+  const ready = base ? recorded(await readFile(resolve(base, coat + '.mcat'))) : new Map();
+  for (const id of stale) ready.delete(id);
   await withCanvas(async (page, load) => {
     await load(`
       import {desktopCapture} from './desktop.js';
       window.capture = desktopCapture(document.querySelector('canvas'),${JSON.stringify(coat)});
     `);
     for (const [id, count] of Object.entries(tracks)) {
-      const reaching = Object.hasOwn(fallTracks, id);
-      if (base && !reaching) continue;
-      const reuse = original && !gestures.includes(id) && !reaching;
+      if (ready.get(id)?.count === count) {
+        parts.push(ready.get(id).bytes);
+        continue;
+      }
       parts.push(trackHeader(id, count));
       for (let start = 0; start < count; start += groupSize) {
         const group = [];
         for (let i = start; i < Math.min(count, start + groupSize); i++) {
-          if (reuse) group.push(original.next().value);
-          else {
-            const frame = await page.evaluate(([id, i]) => window.capture(id, i), [id, i]);
-            group.push(packFrame(frame, coat + '/' + id + '/' + i, reaching));
-          }
+          const frame = await page.evaluate(([id, i]) => window.capture(id, i), [id, i]);
+          group.push(packFrame(frame, coat + '/' + id + '/' + i, id));
         }
         parts.push(...encodeGroup(group, start));
       }
-      console.log(coat, id, count, reuse ? 'reused' : 'rendered');
+      console.log(coat, id, count);
     }
   });
-  if (original && !original.next().done) throw Error('Unused base frames for ' + coat);
   const file = resolve(dest, coat + '.mcat');
   const data = Buffer.concat(parts);
   if (data.length > 64 * 1024 * 1024) throw Error('Oversized coat ' + coat);

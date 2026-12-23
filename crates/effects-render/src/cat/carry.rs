@@ -219,6 +219,7 @@ impl Cat {
     pub(super) fn finish_frame(&mut self, snow: &Snow, active: bool) {
         self.needs_bed = active
             || self.perch.is_some()
+            || self.flight.is_some()
             || matches!(self.state, State::Carried | State::Dangle | State::Land)
             || self.pointer_near(snow);
     }
@@ -243,17 +244,20 @@ impl Cat {
         stage: Option<PathStage>,
     ) -> Option<CatTarget> {
         let drawing = self.visible()?;
-        if matches!(
-            self.state,
-            State::Pounce | State::Carried | State::Dangle | State::Startled
-        ) || self.state == State::Land
-            && !(drawing.uniforms.land_t < 1. && self.schedule.catching_fall())
-        {
+        let out_of_reach = match self.state {
+            State::Pounce | State::Carried | State::Dangle | State::Startled => true,
+            State::Alarm | State::Spin | State::Dash | State::Leap => true,
+            State::Climb => self.stage != Stage::Hold,
+            State::Land => !(drawing.uniforms.land_t < 1. && self.schedule.catching_fall()),
+            _ => false,
+        };
+        if out_of_reach {
             return None;
         }
         let params = snow.params();
         let u = &drawing.uniforms;
-        let reliable = self.bed.fresh(snow, u.slot as usize);
+        let clinging = self.state == State::Climb;
+        let reliable = clinging || self.bed.fresh(snow, u.slot as usize);
         let lift = if reliable {
             self.bed.cat_lift(u, snow)
         } else {

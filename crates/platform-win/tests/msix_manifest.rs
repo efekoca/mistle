@@ -751,7 +751,7 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
         "-PathType Leaf",
         "Incomplete 3D cat asset set",
         "Length -le 0",
-        r#""MCAT3D11""#,
+        r#""MCAT3D12""#,
         "[System.IO.File]::OpenRead",
         "-cne $expectedMagic",
     ] {
@@ -825,7 +825,7 @@ fn package_script_validates_and_stages_optional_cat3d_assets_after_makepri() {
                 .unwrap_or_else(|e| panic!("read header of {}: {e}", path.display()));
             assert_eq!(
                 &magic,
-                b"MCAT3D11",
+                b"MCAT3D12",
                 "unexpected magic in {}",
                 path.display()
             );

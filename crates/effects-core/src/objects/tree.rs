@@ -8,6 +8,19 @@ const TOPPER: f64 = 19.0;
 const MIN_SCALE: f64 = 0.60;
 const MAX_SCALE: f64 = 1.50;
 const SNAP: f64 = 8.0;
+/// Where the lowest branches end, above the base.
+const SKIRT: f64 = 38.0;
+
+/// One side of the tree as a straight line up the branches, just inside their tips.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flank {
+    pub base: [f64; 2],
+    /// Half the width it would have at the base, and what it loses per point upwards.
+    pub half: f64,
+    pub slope: f64,
+    /// Heights of the lowest branches and of the tip above the base.
+    pub branches: [f64; 2],
+}
 
 pub(super) struct Placement {
     enabled: bool,
@@ -182,6 +195,16 @@ impl Desk {
         }
         let x = self.tree.saved_x.or(self.tree.initial_x)?;
         self.tree_position(x, self.tree.saved_y)
+    }
+
+    pub fn tree_flank(&self) -> Option<Flank> {
+        let scale = self.tree_scale();
+        Some(Flank {
+            base: self.tree_base()?,
+            half: 57.0 * scale,
+            slope: 0.29,
+            branches: [SKIRT, HEIGHT].map(|h| h * scale),
+        })
     }
 
     fn dragged_base(&self, drag: &Drag) -> Option<[f64; 2]> {
@@ -366,6 +389,28 @@ mod tests {
             let at = [x + dx, y - dy];
             assert_eq!(desk.tree_hit(at), None);
             assert!(!desk.grab(at, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_flank_follows_the_tips_of_the_branches() {
+        let mut desk = Desk::new(800.0, 500.0, &[]);
+        assert_eq!(desk.tree_flank(), None);
+        show(&mut desk);
+        for scale in [0.6, 1.0, 1.5] {
+            desk.set_tree_layout(scale, 0.0);
+            let flank = desk.tree_flank().unwrap();
+            let [x, y] = flank.base;
+            let [low, top] = flank.branches.map(|h| h / scale);
+            assert_eq!(desk.tree_base(), Some([x, y]));
+            for up in (low as i32 + 1..top as i32 - 20).step_by(3) {
+                let up = f64::from(up) * scale;
+                let half = flank.half - flank.slope * up;
+                for side in [-1.0, 1.0] {
+                    let hit = |out: f64| desk.tree_hit([x + side * (half + out * scale), y - up]);
+                    assert!(hit(-1.0).is_some() && hit(16.0).is_none(), "{up}");
+                }
+            }
         }
     }
 

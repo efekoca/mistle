@@ -11,7 +11,7 @@ Bug reports with a short recording are as useful as code, and small fixes are we
 
 ### Kiri's frames
 
-The cat is rendered ahead of time. Those files are around 45 MB per coat, so they're not in Git. Without them everything builds and only the cat is missing. Tests that need the frames say `SKIP` in their output. To render them yourself you need Node 22 or later and Chrome:
+The cat is rendered ahead of time. Those files are around 50 MB per coat, so they're not in Git. Without them everything builds and only the cat is missing. Tests that need the frames say `SKIP` in their output. To render them yourself you need Node 22 or later and Chrome:
 
 ```sh
 cd tools/cat-rig

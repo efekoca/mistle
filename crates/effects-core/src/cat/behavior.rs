@@ -26,7 +26,7 @@ impl Mood {
                 self.lively_until = now + 90_000;
                 self.wary_until = 0;
             }
-            Startled => {
+            Startled | Alarm => {
                 self.lively_until = 0;
                 self.content_until = 0;
                 self.wary_until = now + 60_000;

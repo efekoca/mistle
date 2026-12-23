@@ -9,7 +9,7 @@ const COATS: [CatCoat; 4] = [
     CatCoat::White,
 ];
 
-/// Synthetic MCAT3D11 frame set with all 93 tracks for tests that do not inspect real renders.
+/// Synthetic MCAT3D12 frame set with all 105 tracks for tests that do not inspect real renders.
 pub fn fixture() -> Vec<u8> {
     let mut data = FrameSet::SIGNATURE.to_vec();
     for &track in frames::TRACKS {
@@ -127,7 +127,7 @@ pub fn read_coat(dir: &Path, coat: CatCoat) -> Vec<u8> {
 
 pub fn load_coat(dir: &Path, coat: CatCoat) -> FrameSet {
     let bytes = read_coat(dir, coat);
-    FrameSet::parse(bytes).unwrap_or_else(|| panic!("invalid MCAT3D11 for {coat:?}"))
+    FrameSet::parse(bytes).unwrap_or_else(|| panic!("invalid MCAT3D12 for {coat:?}"))
 }
 
 #[macro_export]

@@ -1,0 +1,469 @@
+use super::*;
+
+const SCREEN: [f64; 2] = [1512., 982.];
+const DOCK_RECT: Rect = Rect::new(340., 916., 832., 66.);
+
+struct Scene {
+    g: Game,
+    plow: Plow,
+    windows: Vec<Window>,
+    layer: ObjectLayer,
+    idle: Option<IdleSample>,
+}
+
+impl Scene {
+    fn new(fps: usize, x: f64, dock: Option<Rect>) -> Self {
+        Self::facing(Facing::Right, fps, x, dock, CatTiming::default)
+    }
+
+    fn facing(
+        facing: Facing,
+        fps: usize,
+        x: f64,
+        dock: Option<Rect>,
+        timing: fn() -> CatTiming,
+    ) -> Self {
+        let [width, height] = SCREEN.map(|v| v as f32);
+        let mut snow = Snow::new(width, height, DENSITIES[0].1, fps as f32);
+        snow.set_dock(dock);
+        let mut cat = Cat::new(17, &snow, timing());
+        cat.set_frames(Some(testing::ginger_or_fixture()));
+        cat.enable_window_perches();
+        cat.schedule = CatSchedule::new(x as u64, x, timing());
+        cat.drawing.uniforms.anchor[0] = x as f32;
+        let desk = Desk::new(SCREEN[0], SCREEN[1], &[]);
+        let mut g = Game { cat, desk, snow };
+        g.face(facing);
+        let mut scene = Self {
+            g,
+            plow: Plow::default(),
+            windows: vec![],
+            layer: ObjectLayer::Front,
+            idle: None,
+        };
+        for _ in 0..fps {
+            scene.step();
+        }
+        scene
+    }
+
+    fn tree(&mut self, at: [f64; 2]) {
+        let desk = &mut self.g.desk;
+        desk.set_tree(true, true);
+        desk.set_tree_layout(1., 0.);
+        desk.step_on_desktop(0., self.g.snow.dock(), &[]);
+        let [x, y] = desk.tree_base().unwrap();
+        assert!(desk.grab([x, y - 60.], 0.));
+        desk.drag([at[0], at[1] - 60.], 0.1);
+        desk.release(0.2);
+        self.step();
+    }
+
+    fn window(&mut self, frame: Rect) {
+        self.windows = vec![Window {
+            id: 5,
+            frame,
+            seen: 0.,
+        }];
+    }
+
+    fn step(&mut self) -> State {
+        let dt = f64::from(self.g.snow.params().dt);
+        let dock = self.g.snow.dock();
+        self.plow.step(dt, SCREEN, dock, false, false);
+        self.g.snow.step_objects_with_cat(
+            &mut self.g.desk,
+            self.layer,
+            &self.windows,
+            self.g.cat.elapsed_ms / 1000.,
+            Some(0),
+            Some(Play {
+                cat: &mut self.g.cat,
+                idle: self.idle,
+                visit: &Visit::default(),
+                plow: &self.plow,
+            }),
+        );
+        self.g.snow.step(&self.windows, &[]);
+        self.g.cat.state
+    }
+
+    fn start(&mut self) {
+        self.plow.start(SCREEN, self.g.snow.dock());
+        assert!(self.plow.running());
+    }
+
+    /// Steps until the cat is in `state`.
+    fn until(&mut self, state: State) {
+        for _ in 0..4000 {
+            if self.step() == state {
+                return;
+            }
+        }
+        panic!("{:?} never became {state:?}", self.g.cat.state);
+    }
+
+    /// Up on the edge, looking back at the plow.
+    fn cling(&mut self) {
+        self.start();
+        self.until(State::Climb);
+        while self.g.cat.stage != Stage::Hold {
+            self.step();
+        }
+    }
+
+    /// The head and the body on the screen.
+    fn parts(&self) -> [[f64; 2]; 2] {
+        let d = &self.g.cat.drawing;
+        let [x, y] = d.uniforms.anchor.map(f64::from);
+        std::array::from_fn(|i| {
+            let [dx, dy] = d.parts[i].unwrap().center;
+            [x + dx, y + dy]
+        })
+    }
+}
+
+/// Runs one pass of the plow and returns the states the cat went through.
+fn pass(s: &mut Scene, fps: usize) -> Vec<State> {
+    let mut states = vec![s.g.cat.state];
+    let mut last = s.parts();
+    s.start();
+    while s.plow.running() || states.last() != Some(&State::Sit) {
+        let state = s.step();
+        if states.last() != Some(&state) {
+            states.push(state);
+            assert!(states.len() < 12, "{states:?}");
+        }
+        let parts = s.parts();
+        for (now, then) in parts.iter().zip(last) {
+            let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+            // The poses are sampled at 60 Hz, so a frame may cover up to one more of them.
+            assert!(
+                moved < 780. / fps as f64 + 8.,
+                "{state:?} moved {moved:.1} pt at {fps} fps: {then:?} -> {now:?}"
+            );
+        }
+        last = parts;
+        if let Some(plow) = s.plow.bounds() {
+            assert!(
+                !parts.iter().any(|&at| plow.contains(at)),
+                "run over in {state:?}"
+            );
+        }
+    }
+    states
+}
+
+const ESCAPE: [State; 6] = [
+    State::Sit,
+    State::Alarm,
+    State::Dash,
+    State::Leap,
+    State::Climb,
+    State::Land,
+];
+
+#[test]
+fn the_cat_waits_up_the_tree_until_the_plow_has_gone() {
+    for fps in RATES {
+        for x in [520., 700., 900.] {
+            let mut s = Scene::new(fps, x, Some(DOCK_RECT));
+            s.tree([1282., 982.]);
+            let states = pass(&mut s, fps);
+            assert_eq!(states[..6], ESCAPE, "{fps} fps from {x}");
+            let [x, y] = s.g.cat.drawing.uniforms.anchor;
+            assert_eq!((y, s.g.cat.state), (916., State::Sit));
+            assert!((1000. ..1124.5).contains(&x), "{x}");
+            assert!(s.g.cat.flight.is_none());
+        }
+    }
+}
+
+#[test]
+fn a_window_or_the_end_of_the_floor_does_as_well_as_a_tree() {
+    for fps in [15, 60] {
+        let mut s = Scene::new(fps, 600., Some(DOCK_RECT));
+        s.window(Rect::new(900., 300., 500., 590.));
+        assert_eq!(pass(&mut s, fps)[..6], ESCAPE);
+        let mut s = Scene::new(fps, 600., None);
+        assert_eq!(pass(&mut s, fps)[..6], ESCAPE);
+        assert!(s.g.cat.drawing.uniforms.anchor[0] > 1400.);
+    }
+}
+
+#[test]
+fn it_holds_on_above_the_plow_and_out_of_the_snow() {
+    let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    s.tree([1282., 982.]);
+    s.cling();
+    let u = &s.g.cat.drawing.uniforms;
+    assert_eq!((u.slot, u.land_t), (SLOTS as u32, 1.));
+    let [head, body] = s.parts();
+    assert!(
+        head[1] < 916. - 120. && body[1] < 916. - 85.,
+        "{head:?} {body:?}"
+    );
+    // Upright beside the trunk, on the side it came from.
+    assert!(head[0] < 1282. && (head[0] - body[0]).abs() < 24.);
+    assert!(s.g.cat.wants_bed());
+    // Nothing presses paws into the snow from up there.
+    s.g.cat.pending_paws.clear();
+    for _ in 0..60 {
+        s.step();
+        assert!(s.g.cat.pending_paws.is_empty());
+    }
+}
+
+#[test]
+fn it_moves_with_its_edge_and_lets_go_when_that_disappears() {
+    let window = Rect::new(900., 300., 500., 590.);
+    for gone in [false, true] {
+        let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+        s.window(window);
+        s.cling();
+        let [x, y] = s.g.cat.drawing.uniforms.anchor;
+        s.window(Rect::new(
+            window.x + 30.,
+            window.y - 8.,
+            window.width,
+            window.height,
+        ));
+        s.step();
+        assert_eq!(s.g.cat.state, State::Climb);
+        let at = s.g.cat.drawing.uniforms.anchor;
+        assert!((at[0] - x - 30.).abs() < 1.5 && (at[1] - y + 8.).abs() < 1.5);
+        if gone {
+            s.windows.clear();
+        } else {
+            // Another window over the edge takes it away as well.
+            s.windows.insert(
+                0,
+                Window {
+                    id: 6,
+                    frame: Rect::new(860., 500., 300., 300.),
+                    seen: 0.,
+                },
+            );
+        }
+        assert_eq!(s.step(), State::Land);
+        s.until(State::Stand);
+        assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 916.);
+    }
+
+    let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    s.tree([1282., 982.]);
+    s.cling();
+    s.g.desk.set_tree(false, true);
+    assert_eq!(s.step(), State::Land);
+}
+
+#[test]
+fn without_time_or_a_way_up_it_flinches_and_stays() {
+    let flinch = [State::Sit, State::Startled];
+    // Nothing to climb beside this Dock.
+    let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    assert_eq!(pass_through(&mut s), flinch);
+    // The window hangs too high.
+    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    s.window(Rect::new(900., 100., 500., 500.));
+    assert_eq!(pass_through(&mut s), flinch);
+    // Another window covers its side.
+    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    s.window(Rect::new(900., 300., 500., 590.));
+    s.windows.insert(
+        0,
+        Window {
+            id: 6,
+            frame: Rect::new(700., 200., 400., 660.),
+            seen: 0.,
+        },
+    );
+    assert_eq!(pass_through(&mut s), flinch);
+    // Behind the windows this one would hide the cat on the tree.
+    let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    s.tree([1282., 982.]);
+    s.layer = ObjectLayer::Behind;
+    s.window(Rect::new(1180., 300., 300., 530.));
+    assert_eq!(pass_through(&mut s), flinch);
+    // The plow comes up right beside it.
+    let mut s = Scene::new(60, 100., None);
+    assert_eq!(pass_through(&mut s), flinch);
+}
+
+/// The first two states of a cat that stays on the lane.
+fn pass_through(s: &mut Scene) -> [State; 2] {
+    let first = s.g.cat.state;
+    s.start();
+    while s.g.cat.state == first {
+        s.step();
+    }
+    [first, s.g.cat.state]
+}
+
+#[test]
+fn a_hand_can_take_it_off_the_edge_but_not_out_of_the_run() {
+    let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    s.tree([1282., 982.]);
+    s.start();
+    let target = |s: &Scene| {
+        let cat = &s.g.cat;
+        cat.hit_target(&s.g.snow, &[], &Visit::default(), &s.plow, None)
+    };
+    while (s.g.cat.state, s.g.cat.stage) != (State::Climb, Stage::Hold) {
+        let state = s.step();
+        let there = state == State::Sit || state == State::Climb && s.g.cat.stage == Stage::Hold;
+        assert_eq!(target(&s).is_some(), there, "{state:?}");
+    }
+    let target = target(&s).unwrap();
+    for part in target.parts() {
+        // The hosts only ask for the target while the pointer is this close.
+        s.g.snow.set_pointer(0., part.center);
+        assert!(s.g.cat.pointer_near(&s.g.snow));
+        let space = s.g.cat.space();
+        let [x, y] = part.center;
+        let [r, _] = part.axes;
+        assert!(space.contains([x - r, y - r]) && space.contains([x + r, y + r]));
+    }
+    let head = target.parts()[0].center;
+    assert!((head[0] - s.parts()[0][0]).hypot(head[1] - s.parts()[0][1]) < 1.);
+    assert!(target.hit_rect(head).is_some());
+    s.g.desk.set_cat(Some(target));
+    let now = s.g.cat.elapsed_ms / 1000.;
+    assert!(s.g.desk.grab(head, now));
+    assert_eq!(s.step(), State::Climb);
+    s.g.desk.drag([head[0] - 60., head[1] - 40.], now + 0.05);
+    assert_eq!(s.step(), State::Carried);
+    assert!(s.g.cat.flight.is_none());
+    s.g.desk.release(now + 0.1);
+    s.until(State::Land);
+    s.until(State::Stand);
+}
+
+#[test]
+fn an_edge_lost_on_the_way_ends_the_run_on_the_lane() {
+    for state in [State::Alarm, State::Dash, State::Leap] {
+        for lane in [Some(DOCK_RECT), None] {
+            let y = lane.map_or(982., |d| d.y);
+            let mut s = Scene::new(60, 700., lane);
+            s.window(Rect::new(1100., y - 616., 300., 600.));
+            s.start();
+            s.until(state);
+            for _ in 0..8 {
+                s.step();
+            }
+            assert_eq!(s.g.cat.state, state);
+            let x = s.g.cat.drawing.uniforms.anchor[0];
+            s.windows.clear();
+            assert_eq!(s.step(), State::Land);
+            assert!((s.g.cat.drawing.uniforms.anchor[0] - x).abs() < 12.);
+            s.until(State::Stand);
+            assert_eq!(s.g.cat.drawing.uniforms.anchor[1], y as f32);
+        }
+    }
+}
+
+#[test]
+fn it_gets_away_from_whatever_it_was_doing() {
+    let timing = || CatTiming {
+        sit_to_loaf: [2000, 9000],
+        loaf_to_lie_down: [500, 2000],
+        sleep_to_wake: [1000, 2000],
+        rise_percent: 100,
+        stroll_percent: 100,
+        ..CatTiming::desktop()
+    };
+    let window = Rect::new(1240., 300., 260., 600.);
+    let mut from = std::collections::BTreeSet::new();
+    let mut tracks = std::collections::BTreeSet::new();
+    for seed in 0..24 {
+        let fps = [15, 30, 60][seed % 3];
+        let dock = Rect::new(200., 916., 1112., 66.);
+        let side = if seed % 4 == 3 {
+            Facing::Left
+        } else {
+            Facing::Right
+        };
+        let mut s = Scene::facing(side, fps, 420. + 24. * seed as f64, Some(dock), timing);
+        s.idle = Some(IdleSample {
+            idle_ms: 60_000,
+            stale: false,
+        });
+        if seed % 2 == 0 {
+            s.tree([1300., 982.]);
+        } else {
+            s.window(window);
+        }
+        for _ in 0..(seed * 53 % 300) * fps / 10 {
+            s.step();
+        }
+        let before = s.g.cat.state;
+        s.start();
+        // Every third cat loses its edge, every third is taken away by a hand.
+        let cut = (1. + (seed * 37 % 100) as f64 / 14.) * fps as f64;
+        let mut last = s.parts();
+        let mut fled = false;
+        let mut held = false;
+        for i in 0..16 * fps {
+            let now = s.g.cat.elapsed_ms / 1000.;
+            let mut taken = false;
+            if i == cut as usize && seed % 3 == 1 {
+                s.windows.clear();
+                s.g.desk.set_tree(false, true);
+            } else if i == cut as usize && seed % 3 == 2 {
+                let target =
+                    s.g.cat
+                        .hit_target(&s.g.snow, &[], &Visit::default(), &s.plow, None);
+                if let Some(target) = target {
+                    let at = target.parts()[1].center;
+                    s.g.desk.set_cat(Some(target));
+                    held = s.g.desk.grab(at, now);
+                    if held {
+                        s.g.desk.drag([at[0] - 30., at[1] - 30.], now + 0.01);
+                        taken = true;
+                    }
+                }
+            } else if held && i == cut as usize + fps {
+                s.g.desk.release(now);
+                held = false;
+            }
+            let state = s.step();
+            if state == State::Alarm && !fled {
+                fled = true;
+                from.insert(format!("{before:?}"));
+            }
+            if fled && let Some(pose) = s.g.cat.drawing.current_track() {
+                tracks.insert(pose);
+            }
+            let parts = s.parts();
+            for (now, then) in parts.iter().zip(last) {
+                let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+                assert!(
+                    taken || moved < 780. / fps as f64 + 8.,
+                    "seed {seed}: {state:?} moved {moved:.1} pt at {fps} fps: {then:?} -> {now:?}"
+                );
+            }
+            last = parts;
+        }
+        assert!(!s.plow.running() && s.g.cat.flight.is_none(), "seed {seed}");
+        assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 916., "seed {seed}");
+    }
+    for state in ["Sit", "Walk", "Sleep"] {
+        assert!(from.contains(state), "{from:?}");
+    }
+    for track in [
+        "alarm",
+        "alarmStand",
+        "spin",
+        "spinOut",
+        "bolt",
+        "dash",
+        "leap",
+        "climb",
+        "settle",
+        "cling",
+        "reachDash",
+        "reachWall",
+    ] {
+        assert!(tracks.contains(track), "never played {track}");
+    }
+}

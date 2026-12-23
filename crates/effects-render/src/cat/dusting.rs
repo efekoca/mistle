@@ -4,6 +4,7 @@ use effects_core::{DEFAULT_DENSITY, DENSITIES};
 const SHED_MS: u64 = 4_000;
 // The last of a full coat comes off as the cat rubs its cheek on the ball.
 const HUG_SHED_MS: u64 = 3_000;
+const RUN_SHED_MS: u64 = 900;
 
 pub(super) struct Dusting {
     last_ms: u64,
@@ -46,11 +47,7 @@ impl Cat {
         if dt == 0 {
             return None;
         }
-        if let Some(shed_ms) = match self.state {
-            State::Start | State::Walk | State::Stop => Some(SHED_MS),
-            State::Hug => Some(HUG_SHED_MS),
-            _ => None,
-        } {
+        if let Some(shed_ms) = shed_ms(self.state) {
             let shed = (u128::from(dt) * u128::from(d.full)).div_ceil(u128::from(shed_ms));
             d.amount = d
                 .amount
@@ -103,6 +100,16 @@ impl Drawing {
             .map(|r| Rect::new(x + r.x, y + r.y - lift - margin, r.width, r.height + margin));
         let covers = |r: Rect| r.intersects(&head) || r.intersects(&back);
         view.fade.is_some_and(covers) || view.windows.iter().any(|w| covers(w.frame))
+    }
+}
+
+/// How long a full coat lasts in motion.
+fn shed_ms(state: State) -> Option<u64> {
+    match state {
+        State::Start | State::Walk | State::Stop => Some(SHED_MS),
+        State::Hug => Some(HUG_SHED_MS),
+        State::Spin | State::Dash | State::Leap | State::Climb => Some(RUN_SHED_MS),
+        _ => None,
     }
 }
 
@@ -240,12 +247,7 @@ impl Cat {
         // Request the existing paw readback in time for the first reversal.
         let airborne = snow.shatter.follow_coat(&self.bed, layer);
         self.needs_bed |= airborne
-            || after > 0.
-                && (clearing(self.state, self.stage)
-                    || matches!(
-                        self.state,
-                        State::Start | State::Walk | State::Stop | State::Hug
-                    ));
+            || after > 0. && (clearing(self.state, self.stage) || shed_ms(self.state).is_some());
     }
 }
 

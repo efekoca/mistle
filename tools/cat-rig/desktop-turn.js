@@ -45,12 +45,13 @@ function stride(t, [bearing, a, b, c, d]) {
 
 // Bend in the starting joint's plane, transporting it to the new reach.
 // Rotate the existing bind axes so the sleeves don't twist at the elbows.
-function bend(a, b, c, base, end) {
+// A roll swings the joint about the limb, to tuck an elbow in.
+export function bend(a, b, c, base, end, roll = 0) {
   const upper = b.p.clone().sub(a.p);
   const lower = c.p.clone().sub(b.p);
   const axis = c.p.clone().sub(a.p).normalize();
   const goal = end.clone().sub(base).normalize();
-  const pole = upper.clone().applyQuaternion(q().setFromUnitVectors(axis, goal));
+  const pole = upper.clone().applyQuaternion(q().setFromUnitVectors(axis, goal)).applyAxisAngle(goal, roll);
   a.p.copy(base);
   c.p.copy(end);
   solveJoint(b.p, base, end, upper.length(), lower.length(), pole);

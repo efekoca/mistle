@@ -1,10 +1,11 @@
-//! 4-coat × 93-track (25,488-frame) visual & metadata audit for MCAT3D11.
+//! 4-coat × 105-track (26,736-frame) visual & metadata audit for MCAT3D12.
 use super::*;
 use std::{cmp::Reverse, fs, path::PathBuf};
 
 const COATS: [&str; 4] = ["black", "white", "grey", "ginger"];
 const AIR: &[&str] = &[
     "lift", "hang", "hangHalf", "hangShut", "lower", "fallHang", "fallLift", "scoop", "extend",
+    "climb", "settle", "cling",
 ];
 const FLOOR_Y: usize = BASE as usize * 2;
 const LAYER: usize = WIDTH * HEIGHT * 4;
@@ -28,6 +29,21 @@ const SEAMS: &[(&str, isize, &str, isize, bool)] = &[
     ("flakeLift", -1, "flake", 101, false),
     ("turn", -1, "turnOut", -1, true),
     ("sitTurn", -1, "sitTurnOut", -1, true),
+    ("rest", 0, "alarm", 0, false),
+    ("stand", 0, "alarmStand", 0, false),
+    ("alarm", -1, "alarmStand", -1, false),
+    ("alarm", -1, "spin", 0, false),
+    ("spin", -1, "spinOut", -1, true),
+    ("alarm", -1, "spinOut", 0, false),
+    ("alarm", -1, "bolt", 0, false),
+    ("bolt", -1, "dash", 0, false),
+    ("dash", -1, "dash", 0, false),
+    ("dash", 0, "leap", 0, false),
+    ("leap", -1, "climb", 0, false),
+    ("climb", -1, "climb", 0, false),
+    ("climb", 0, "settle", 0, false),
+    ("settle", -1, "cling", 0, false),
+    ("cling", -1, "cling", 0, false),
 ];
 
 fn stride(t: &str) -> Option<usize> {
@@ -113,7 +129,7 @@ fn islands(m: &[bool], body: &[u8]) -> (usize, f32, u8) {
 }
 
 #[test]
-#[ignore = "decodes all 4 coats x 93 tracks (25488 frames) for artistic & polish invariants"]
+#[ignore = "decodes all 4 coats x 105 tracks (26736 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = testing::require_cat_frames!(true);
     let mut sets =
@@ -142,6 +158,8 @@ fn inspect_all_four_coats() {
             stride(track),
             AIR.contains(&track) || fall::airborne(track),
         );
+        // In a gallop the paws pass the body faster than it moves.
+        let foot_limit = if running(track) { 8. } else { 4. };
         let mut deltas = Vec::with_capacity(range.len());
         for (local, idx) in range.enumerate() {
             let phase = sets[0].poses[idx].phase;
@@ -221,7 +239,7 @@ fn inspect_all_four_coats() {
                     solid_n += usize::from(solid[i]);
                 }
             }
-            assert!(solid_n >= 100 && (air || sh_n > 0));
+            assert!(solid_n >= 100 && (air || track == "leap" || sh_n > 0));
             empty_snow += usize::from(sn_n == 0);
             fg_zero += usize::from(fg.is_some() && fg_n == 0);
             assert!(snow.chunks_exact(4).enumerate().all(|(i, s)| {
@@ -255,7 +273,7 @@ fn inspect_all_four_coats() {
                     .fold(0f32, |m, ([ax, ay], [bx, by])| {
                         m.max(((ax - c.shift) - (bx - pc.shift)).hypot(ay - by))
                     });
-                assert!(fstep < 4., "foot jump {track}:{local} {fstep:.2}");
+                assert!(fstep < foot_limit, "foot jump {track}:{local} {fstep:.2}");
                 if fstep > peak_foot.0 {
                     peak_foot = (fstep, format!("{track}:{local}"));
                 }

@@ -9,7 +9,13 @@ npm ci
 npm run build:desktop -- ../../assets/art/cat-3d
 ```
 
-That writes `ginger.mcat`, `grey.mcat`, `black.mcat` and `white.mcat`, around 45 MB each. The app wants all four. With one missing it leaves the cat out.
+That writes `ginger.mcat`, `grey.mcat`, `black.mcat` and `white.mcat`, around 50 MB each. The app wants all four. With one missing it leaves the cat out.
+
+After changing a few movements you don't have to render the rest again. `MISTLE_BASE` names a folder of rendered coats to take the other tracks from, and `MISTLE_RENDER` lists the tracks to redo:
+
+```sh
+MISTLE_BASE=../../assets/art/cat-3d MISTLE_RENDER=leap,climb npm run build:desktop -- /tmp/kiri
+```
 
 ## Tests
 
@@ -32,7 +38,7 @@ The first one is where most mistakes show up. It walks through the movements and
 
 ## The file format
 
-A `.mcat` file starts with the eight bytes `MCAT3D11`. After that come 93 tracks in a fixed order, 6,372 frames in total. All numbers are little-endian.
+A `.mcat` file starts with the eight bytes `MCAT3D12`. After that come 105 tracks in a fixed order, 6,684 frames in total. All numbers are little-endian.
 
 Each track has a 12-byte name and a frame count. Each frame has 25 floats and a compressed picture. The floats say where the paws are and how much weight each one carries, where you can grab the cat, how far the frame has travelled and where the snowball sits.
 

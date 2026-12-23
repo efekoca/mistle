@@ -20,14 +20,18 @@ const rows = {
     ...samples('scratch', 132, 21, 26, 39, 99), ['preen', 0.285],
   ]],
 };
-export const fallTracks = {
-  ...Object.fromEntries(Object.entries(rows).map(([id, [steps, starts]]) => [id, steps * starts.length])),
-  brace: 25,
+// Out of the escape from the snowplow. The app turns the wall's rows level as they open.
+const escapes = {
+  reachWall: [12, [['climb', 0], ...phases('cling', 3)]],
+  reachDash: [8, phases('dash', 5)],
 };
+const counts = (group) => Object.fromEntries(Object.entries(group).map(([id, [steps, starts]]) => [id, steps * starts.length]));
+export const fallTracks = { ...counts(rows), brace: 25, ...counts(escapes) };
 
 export function fallEntry(track, i) {
-  if (!Object.hasOwn(rows, track)) return;
-  const [steps, starts] = rows[track];
+  const row = { ...rows, ...escapes }[track];
+  if (!row) return;
+  const [steps, starts] = row;
   const [id, phase] = starts[Math.floor(i / steps)];
   return { id, phase, t: (1 + i % steps) / (steps + 1) };
 }

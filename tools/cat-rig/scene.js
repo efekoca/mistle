@@ -20,7 +20,7 @@ export function createStage(canvas, coat = 'ginger') {
   const cat = createKitten(coat);
   scene.add(cat.root);
   const light = softLight(cat);
-  scene.add(new T.HemisphereLight(0xfffaff, 0xe3f1ff, 1.47));
+  const dome = add(scene, new T.HemisphereLight(0xfffaff, 0xe3f1ff, 1.47), 'Dome', 0, 1, 0);
   const key = add(scene, new T.DirectionalLight(0xfff3dc, 2.14), 'Silk', -3.37, 4.8, 0.34);
   key.castShadow = true;
   const keyPosition = key.position.clone();
@@ -32,7 +32,7 @@ export function createStage(canvas, coat = 'ginger') {
   add(scene, new T.DirectionalLight(0xffebc9, 3.18), 'Rim', 2.4, 3, -3.5);
   add(scene, new T.DirectionalLight(0xb8ddff, 0.75), 'Sky', -3, 1, -2);
   add(scene, new T.DirectionalLight(0xfff7ef, 0.92), 'Bounce', -0.95, -1.6, 3.55);
-  const fills = scene.children.filter((o) => o.isDirectionalLight && o !== key).map((o) => [o, o.position.x]);
+  const fills = scene.children.filter((o) => o.isDirectionalLight && o !== key).map((o) => [o, o.position.clone()]);
   const shadowTex = document.createElement('canvas');
   shadowTex.width = shadowTex.height = 128;
   const context = shadowTex.getContext('2d');
@@ -45,6 +45,7 @@ export function createStage(canvas, coat = 'ginger') {
   const shade = new T.Group();
   scene.add(shade);
   const contact = [];
+  let touch = 1;
   function pad(anchor, w, d, opacity, h = 0) {
     let weight = 1;
     const g = new T.PlaneGeometry(w, d);
@@ -60,7 +61,7 @@ export function createStage(canvas, coat = 'ginger') {
     contact.push(() => {
       if (!blob.visible) return;
       blob.position.set(anchor.p.x, 0.001, anchor.p.z);
-      m.opacity = opacity * weight * Math.min(1, Math.exp(-2.65 * (anchor.p.y - h)));
+      m.opacity = opacity * weight * touch * Math.min(1, Math.exp(-2.65 * (anchor.p.y - h)));
     });
     return (value) => {
       weight = value;
@@ -91,7 +92,12 @@ export function createStage(canvas, coat = 'ginger') {
     focus = 1.06,
     x = -0.082,
     z = -0.17,
+    roll = 0,
+    ground = 1,
   } = {}) {
+    const view = v(Math.sin(az * rad) * Math.cos(el * rad), Math.sin(el * rad), Math.cos(az * rad) * Math.cos(el * rad));
+    // The desktop turns this picture by the roll. Turn the lights back, so they stay above on screen.
+    const lit = (direction) => direction.applyAxisAngle(view, -roll * rad);
     // Keep the shadow frustum over the moving cat, without rotating the sun.
     const { hips, chest } = cat.joint;
     key.target.position.set(0, 0, 0);
@@ -101,10 +107,14 @@ export function createStage(canvas, coat = 'ginger') {
     key.position.copy(keyPosition);
     key.position.x *= lightSide;
     key.position.z += 1.95 * (1 - lightSide);
-    key.position.add(key.target.position);
-    for (const [light, x] of fills) light.position.x = x * lightSide;
-    light();
+    lit(key.position).add(key.target.position);
+    for (const [fill, position] of fills) {
+      fill.position.copy(position).x *= lightSide;
+      lit(fill.position);
+    }
+    light(lit(dome.position.set(0, 1, 0)), lit(v(-0.705, 0.523, 0.473)));
     helper.sync();
+    touch = ground;
     for (const fn of contact) fn();
     const ratio = canvas.width / canvas.height;
     Object.assign(camera, {
@@ -115,14 +125,7 @@ export function createStage(canvas, coat = 'ginger') {
     });
     camera.updateProjectionMatrix();
     const target = v(x, focus, z);
-    camera.position
-      .set(
-        Math.sin(az * rad) * Math.cos(el * rad),
-        Math.sin(el * rad),
-        Math.cos(az * rad) * Math.cos(el * rad),
-      )
-      .multiplyScalar(12)
-      .add(target);
+    camera.position.copy(view).multiplyScalar(12).add(target);
     camera.lookAt(target);
     renderer.render(scene, camera);
   }

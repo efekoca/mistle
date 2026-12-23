@@ -1,12 +1,9 @@
-// Offline MCAT3D11 writer. The 25 floats are independent of the pixel codec.
+// Offline MCAT3D12 writer. The 25 floats are independent of the pixel codec.
 // Each payload names a track-local key (itself for an independent frame),
 // then four interleaved prefix streams. Deltas never refer to another delta.
-import { inflateRawSync } from 'node:zlib';
-import { fallTracks } from './desktop-fall.js';
-import { width, height, tracks } from './desktop.js';
+import { width } from './desktop.js';
 
 export const groupSize = 5;
-export const gestures = ['wash', 'scratch', 'preen', 'watch'];
 
 export function trackHeader(id, count) {
   if (Buffer.byteLength(id) > 12 || !Number.isInteger(count) || count < 1 || count > 256)
@@ -17,46 +14,20 @@ export function trackHeader(id, count) {
   return header;
 }
 
-// Preserve the original P3 values, snow, depth cut and metadata bit-for-bit.
-// Reusing the already premultiplied pixels avoids a second colour conversion.
-export function* frames09(data) {
-  if (!data.subarray(0, 8).equals(Buffer.from('MCAT3D09'))) throw Error('Expected MCAT3D09');
-  let offset = 8;
-  for (const [id, count] of Object.entries(tracks)) {
-    if (gestures.includes(id) || Object.hasOwn(fallTracks, id)) continue;
-    if (!data.subarray(offset, offset + 16).equals(trackHeader(id, count)))
-      throw Error('Unexpected base track at ' + id);
-    offset += 16;
-    const length = width * height * (id === 'cradle' ? 12 : 8);
-    for (let i = 0; i < count; i++) {
-      const metadata = data.subarray(offset, offset + 100);
-      const size = data.readUInt32LE(offset + 100);
-      offset += 104;
-      const stream = data.subarray(offset, offset + size);
-      const { buffer: pixels, engine } = inflateRawSync(stream, { maxOutputLength: length, info: true });
-      if (pixels.length !== length || engine.bytesWritten !== size)
-        throw Error('Bad base frame at ' + id + '/' + i);
-      yield { metadata, pixels };
-      offset += size;
-    }
-  }
-  if (offset !== data.length) throw Error('Trailing MCAT3D09 data');
-}
-
-// The frame codec is unchanged. Append new tracks without even repacking
-// the old deltas, after checking the complete base directory.
-export function tracks10(data) {
-  if (data.toString('ascii', 0, 8) !== 'MCAT3D10') throw Error('Expected MCAT3D10');
-  let offset = 8;
-  for (const [id, count] of Object.entries(tracks)) {
-    if (Object.hasOwn(fallTracks, id)) continue;
-    if (!data.subarray(offset, offset + 16).equals(trackHeader(id, count)))
-      throw Error('Unexpected base track at ' + id);
+// The tracks of a coat that is already rendered. Frames only refer to
+// their own track, so its bytes can move to a new file as they are.
+export function recorded(data) {
+  if (data.toString('ascii', 0, 6) !== 'MCAT3D') throw Error('Expected a rendered coat');
+  const found = new Map();
+  for (let offset = 8; offset < data.length;) {
+    const start = offset;
+    const id = data.toString('ascii', offset, offset + 12).replace(/\0+$/, '');
+    const count = data.readUInt32LE(offset + 12);
     offset += 16;
     for (let i = 0; i < count; i++) offset += 104 + data.readUInt32LE(offset + 100);
+    found.set(id, { count, bytes: data.subarray(start, offset) });
   }
-  if (offset !== data.length) throw Error('Invalid MCAT3D10 length');
-  return data.subarray(8);
+  return found;
 }
 
 // Fixed canonical Huffman codes for the distribution of signed residuals.

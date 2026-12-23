@@ -16,6 +16,7 @@ use play::CatBody;
 pub use play::Splat;
 pub use roll::Groove;
 use roll::ROLL_MIN;
+pub use tree::Flank;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};

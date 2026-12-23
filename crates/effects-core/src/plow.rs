@@ -70,6 +70,10 @@ impl Lane {
     fn length(self) -> f64 {
         self.right - self.left
     }
+
+    fn speed(self) -> f64 {
+        ((self.length() + TIP + REAR) / 10.0).clamp(120.0, 175.0)
+    }
 }
 
 #[derive(Debug)]
@@ -111,6 +115,12 @@ impl Plow {
         let x1 = (tip + f64::from(BLADE_RUNOUT)).min(trip.lane.right);
         let height = 90.0;
         (x1 > x0).then(|| Rect::new(x0, trip.lane.y - height, x1 - x0, height))
+    }
+
+    /// Where the blade is, even on its way to the lane, and how fast it goes.
+    pub fn approach(&self) -> Option<[f64; 2]> {
+        let trip = self.trip.as_ref().filter(|t| t.elapsed > 0.0)?;
+        Some([trip.lane.left + trip.travelled, trip.lane.speed()])
     }
 
     pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
@@ -175,7 +185,7 @@ impl Plow {
             return None;
         }
 
-        let speed = ((trip.lane.length() + TIP + REAR) / 10.0).clamp(120.0, 175.0);
+        let speed = trip.lane.speed();
         trip.staged &= !reduced && star_path::fits(lane.length(), lane.y);
         // After launch even negative travel can be on the snow if the Dock widens.
         if trip.elapsed == 0. {
@@ -365,6 +375,25 @@ mod tests {
             plow.step(1. / 30., SIZE, side, false, true);
         }
         assert!(!plow.running());
+    }
+
+    #[test]
+    fn the_approach_tells_where_the_blade_will_be_before_it_shows() {
+        for dock in [DOCK, None] {
+            let mut plow = Plow::default();
+            plow.start(SIZE, dock);
+            assert_eq!(plow.approach(), None);
+            plow.step(0.01, SIZE, dock, false, false);
+            let [from, speed] = plow.approach().unwrap();
+            assert_eq!(plow.bounds().is_none(), dock.is_some());
+            for _ in 0..300 {
+                plow.step(0.01, SIZE, dock, false, false);
+            }
+            let bounds = plow.bounds().unwrap();
+            let tip = from + 3.0 * speed;
+            assert!((plow.approach().unwrap()[0] - tip).abs() < 1e-6);
+            assert!((bounds.x + bounds.width - tip - f64::from(BLADE_RUNOUT)).abs() < 1e-6);
+        }
     }
 
     #[test]

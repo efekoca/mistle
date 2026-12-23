@@ -21,6 +21,7 @@ mod carry;
 mod dusting;
 mod frames;
 mod perch;
+mod refuge;
 mod rest;
 pub use frames::{Bytes, FrameSet};
 mod play;
@@ -318,6 +319,7 @@ pub struct Drawing {
     contact: play::Contact,
     snow_bounds: [Rect; 2],
     release: dusting::Release,
+    grip: Option<refuge::Grip>,
     parts: [Option<effects_core::objects::CatPart>; 3],
 }
 
@@ -363,16 +365,19 @@ impl Drawing {
         let u = &mut self.uniforms;
         u.anchor = anchor;
         u.dusting = amount;
-        u.slot = if matches!(frame.state, State::Carried | State::Dangle) {
+        let lane = if frame.on_dock { DOCK as u32 } else { 0 };
+        u.slot = if self.grip.is_some() || matches!(frame.state, State::Carried | State::Dangle) {
             SLOTS as u32
-        } else if frame.on_dock {
-            DOCK as u32
         } else {
-            0
+            lane
         };
         u.from_slot = landing.map_or(u.slot, |l| l.from_slot);
         u.land_t = landing.map_or(1., |l| l.progress);
         [u.from_dock_x0, u.from_dock_width] = landing.map_or([0.; 2], |l| l.from_dock);
+        if self.grip.is_some() {
+            // The snow lets go of the paws as the cat flies off.
+            (u.from_slot, u.land_t) = (lane, refuge::Grip::flown(frame));
+        }
         self.sample_frame(frame, swing, landing);
     }
 }
@@ -450,7 +455,24 @@ struct Landing {
     local_start: f32,
     fall_ms: f32,
     support_lost: bool,
+    /// Off a refuge with a push instead of a drop.
+    leaping: bool,
     reduced: bool,
+}
+
+impl Landing {
+    fn at(&self, target: [f32; 2]) -> [f32; 2] {
+        let across = if self.leaping {
+            self.progress.sqrt()
+        } else {
+            self.progress
+        };
+        let [x, y] = self.from;
+        [
+            x + (target[0] - x) * across,
+            y + (target[1] - y) * self.progress,
+        ]
+    }
 }
 
 pub struct Cat {
@@ -460,6 +482,9 @@ pub struct Cat {
     window_perches: Option<perch::Limits>,
     perch: Option<perch::Perch>,
     closed_window: Option<u32>,
+    /// The tree's near side, as a way out of the plow's path.
+    tree: Option<effects_core::objects::Flank>,
+    flight: Option<refuge::Flight>,
     dock_y: Option<f64>,
     /// Last Dock `[x0, width]` while perched on it, so a landing after Dock
     /// disappearance can still blend from the held Dock snow pile.
@@ -502,6 +527,8 @@ impl Cat {
             window_perches: None,
             perch: None,
             closed_window: None,
+            tree: None,
+            flight: None,
             dock_y: d.map(|d| d.y),
             dock_span: dock_surface(snow),
             landing: None,
@@ -573,6 +600,11 @@ impl Cat {
 
     pub fn space(&self) -> Rect {
         let [x, y] = self.drawing.uniforms.anchor.map(f64::from);
+        if let (Some(_), Some(body)) = (self.drawing.grip, self.drawing.parts[1]) {
+            // Upright on an edge the cat is beside its anchor.
+            let [x, y] = [x + body.center[0], y + body.center[1]];
+            return Rect::new(x - REACH, y - 60., 2. * REACH, 104.);
+        }
         let timing = self.schedule.timing();
         let reach = REACH
             + match self.state {
@@ -668,6 +700,7 @@ impl Cat {
                         | Event::LanternRaised
                         | Event::PlowPassing(true)
                         | Event::PlowNear
+                        | Event::Flee(_)
                         | Event::SnowAccumulated
                         | Event::SupportLowered
                         | Event::Pause
@@ -781,9 +814,31 @@ impl Cat {
         }
         events[n..n + signals.len()].copy_from_slice(signals);
         n += signals.len();
+        let shelf = d.filter(|_| self.dock_y.is_some());
+        let road = refuge::Lane {
+            span: shelf.map_or([0., width], |d| [d.x, d.x + d.width]),
+            y: shelf.map_or(floor, |d| d.y),
+            dock: shelf.is_some(),
+        };
+        let held = signals
+            .iter()
+            .any(|e| matches!(e, Event::Pressed | Event::PickedUp | Event::Dropped { .. }));
+        let mut leave = lost.then_some(cat_x);
+        if held {
+            // The hand decides.
+        } else if self.flight.is_some() || matches!(self.state, State::Leap | State::Climb) {
+            leave = leave.or(self.keep_hold(now, snow, view, plow, road));
+        } else if lane.is_some()
+            && plow.on_dock() == lane
+            && let Some((refuge, flight)) = self.find_refuge(snow, view, plow, road, cat_x)
+        {
+            events[n] = Event::Flee(refuge);
+            n += 1;
+            self.flight = Some(flight);
+        }
         let mut from = self.drawing.uniforms.anchor;
         let mut prev_slot = self.drawing.uniforms.slot;
-        if lost {
+        if leave.is_some() {
             // Bake in the last visible lift. The old slot can be reassigned
             // or spilled before this frame is drawn.
             from[1] -= self.bed.cat_lift(&self.drawing.uniforms, snow);
@@ -793,8 +848,9 @@ impl Cat {
         let prev_dock = self.dock_span;
         let clip = *self.schedule.timing().clip(State::Land);
         let distances = [floor, d.map_or(floor, |d| d.y)].map(|y| y - f64::from(from[1]));
-        if lost {
-            self.schedule.leave_edge(cat_x, surface, distances);
+        let leaping = matches!(self.state, State::Dash | State::Leap | State::Climb);
+        if let Some(x) = leave {
+            self.schedule.leave_edge(x, surface, distances);
         }
         let attention = self.check_attention(now, snow, (visit, plow), &events[..n], view, d);
         let frame = self.schedule.update_with_attention(
@@ -830,6 +886,7 @@ impl Cat {
                 local_start: frame.local_ms as f32,
                 fall_ms: CatTiming::fall_ms(distances[frame.on_dock as usize]) as f32,
                 support_lost: !signals.iter().any(|e| matches!(e, Event::Dropped { .. })),
+                leaping,
                 reduced: frame.reduced,
             });
             land.advance(&frame, contact);
@@ -847,10 +904,8 @@ impl Cat {
         let target = [frame.x as f32, target_y];
         let anchor = if carried {
             from
-        } else if let Some(land) = self.landing {
-            std::array::from_fn(|i| land.from[i] + (target[i] - land.from[i]) * land.progress)
         } else {
-            target
+            self.landing.map_or(target, |land| land.at(target))
         };
         let reach = REACH;
         self.hidden = !carried
@@ -880,13 +935,21 @@ impl Cat {
         }
         self.state = frame.state;
         self.stage = frame.stage;
+        let grip = match frame.state {
+            State::Leap | State::Climb => self.flight.map(refuge::Flight::grip),
+            State::Alarm | State::Spin | State::Dash => None,
+            _ => {
+                self.flight = None;
+                None
+            }
+        };
         self.petting = frame.state == State::Petted
             || (self.petting || signals.iter().any(|e| matches!(e, Event::Petted)))
                 && matches!(frame.beat, Some((effects_core::cat::Beat::SleepSigh, _)));
         let swing = if carried {
             self.pendulum.angle_deg() as f32
         } else {
-            0.
+            grip.map_or(0., |grip| grip.turned(&frame))
         };
         let slot = if let Some(edge) = self.perch {
             PawSlot::Window(edge.id)
@@ -895,11 +958,13 @@ impl Cat {
         } else {
             PawSlot::Floor
         };
-        let support = (!carried && !self.hidden && self.landing.is_none()).then_some(slot);
+        let support =
+            (!carried && !self.hidden && self.landing.is_none() && grip.is_none()).then_some(slot);
         if support != self.footfall_support {
             self.drawing.clear_footfalls();
             self.footfall_support = support;
         }
+        self.drawing.grip = grip;
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
         if lost || self.hidden || self.drawing.count() == 0 {

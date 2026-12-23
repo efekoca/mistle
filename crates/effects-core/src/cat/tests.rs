@@ -116,6 +116,7 @@ fn transitions_match_every_from_list_and_reach_all_states() {
         (Turn, &[Sit, Stand, Crouch]), (Crouch, &[Sit, Bat, Pounce]), (Bat, &[Sit]),
         (Pounce, &[Hug, Sit]), (Hug, &[Sit]), (Shake, &[Sit]), (Petted, &[Loaf, Sit]),
         (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
+        (Alarm, &[Spin, Dash]), (Spin, &[Dash]), (Dash, &[Leap]), (Leap, &[Climb]),
     ];
     assert_eq!(GROUNDED.len(), 20);
     let mut seen = vec![Sit];
@@ -133,9 +134,9 @@ fn transitions_match_every_from_list_and_reach_all_states() {
         assert_eq!(clip.state as usize, i);
         let mut expected = Vec::new();
         for &(from, to) in edges {
-            let grounded = !matches!(from, Pounce | Carried | Dangle | Land | Startled);
+            let grounded = GROUNDED.contains(&from);
             if to.contains(&clip.state)
-                || grounded && matches!(clip.state, Startled | Carried | Land)
+                || grounded && matches!(clip.state, Startled | Carried | Land | Alarm)
             {
                 expected.push(from);
             }
@@ -1290,6 +1291,7 @@ fn approaching_plow_with_desktop_timing_follows_3d_startle_watch_and_sleep_sigh(
 mod arrival;
 mod attention;
 mod behavior;
+mod escape;
 mod motion;
 
 #[test]

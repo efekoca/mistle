@@ -2,7 +2,7 @@
 //! clock, selects the pose. Each capture includes its own support and hit data.
 use super::*;
 use effects_core::{
-    cat::{Beat, Cue},
+    cat::{BOUND_MS, Beat, Cue, STROKE_MS, bolt_phase},
     objects::CatPart,
 };
 use std::{
@@ -19,6 +19,8 @@ mod life;
 #[cfg(test)]
 mod soak;
 
+/// On the edge the cat pulls its paws in and looks down before it hangs on.
+const SETTLE_MS: f64 = 420.;
 static TIMING: LazyLock<CatTiming> = LazyLock::new(CatTiming::desktop);
 pub(super) const WIDTH: usize = 224;
 pub(super) const HEIGHT: usize = 144;
@@ -119,7 +121,27 @@ pub(super) const TRACKS: &[&str] = &[
     "reachRest",
     "reachLife",
     "brace",
+    "reachWall",
+    "reachDash",
+    "alarm",
+    "alarmStand",
+    "spin",
+    "spinOut",
+    "bolt",
+    "dash",
+    "leap",
+    "climb",
+    "settle",
+    "cling",
 ];
+
+/// Tracks in which all four paws can be off the ground.
+fn running(id: &str) -> bool {
+    matches!(
+        id,
+        "spin" | "spinOut" | "bolt" | "dash" | "leap" | "climb" | "settle" | "cling"
+    )
+}
 
 struct Capture {
     phase: f64,
@@ -133,6 +155,14 @@ struct Capture {
     reference: usize,
     stream: Range<usize>,
     crest: Option<[[f32; 3]; 4]>,
+}
+
+impl Capture {
+    /// Where the pose turns, seen from its anchor.
+    fn chest(&self, sign: f32) -> [f32; 2] {
+        let [x, y] = self.centers[1];
+        [(x - self.shift) * sign, y]
+    }
 }
 
 /// One coat, either read into memory or mapped by the platform.
@@ -164,7 +194,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D11";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D12";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -201,9 +231,11 @@ impl FrameSet {
                 let weights: [f32; 4] = m[8..12].try_into().ok()?;
                 let fit: [f32; 3] = m[18..21].try_into().ok()?;
                 let n = uint(&mut input)?;
-                let load = if fall::airborne(name) { 0. } else { 1. };
+                let load: f32 = weights.iter().sum();
+                let floating = load <= 1e-5 && (fall::airborne(name) || running(name));
+                let standing = (load - 1.).abs() <= 1e-5 && !fall::airborne(name);
                 if weights.iter().any(|&v| v < 0.)
-                    || (weights.iter().sum::<f32>() - load).abs() > 1e-5
+                    || !(floating || standing)
                     || fit.iter().any(|v| !(0.5..=1.).contains(v))
                     || !(0. ..=9.).contains(&m[21])
                     || !(0. ..=1.).contains(&m[22])
@@ -269,7 +301,20 @@ impl FrameSet {
     // Sort in ground order so a crossing leg cannot drag a probe back.
     fn support(&self, (track, t): Pose) -> Option<([f32; 4], [f32; 4])> {
         let (from, to, t) = match track {
+            "bolt" => {
+                let alarm = &self.tracks["alarm"];
+                (
+                    &self.poses[alarm.end - 1],
+                    &self.poses[self.tracks["stand"].start],
+                    t,
+                )
+            }
+            "spin" | "spinOut" => {
+                let coil = &self.poses[self.tracks["alarm"].end - 1];
+                return Some((coil.feet.map(|p| p[0] - coil.shift), coil.weights));
+            }
             _ if fall::airborne(track)
+                || running(track)
                 || matches!(
                     track,
                     "absorb" | "softLand" | "fallHang" | "fallLift" | "lower" | "extend"
@@ -301,7 +346,8 @@ impl FrameSet {
                 )
             }
             "front" | "turn" | "turnOut" | "sitTurn" | "sitTurnOut" | "rise" | "sit"
-            | "stretch" | "loaf" | "curl" | "wake" | "dream" | "scoop" | "land" => {
+            | "stretch" | "loaf" | "curl" | "wake" | "dream" | "scoop" | "land" | "alarm"
+            | "alarmStand" => {
                 let range = &self.tracks[track];
                 (&self.poses[range.start], &self.poses[range.end - 1], t)
             }
@@ -386,8 +432,8 @@ fn withdraw_flake((track, at): Pose, (next, t): Pose) -> Pose {
     let (budget, end) = match next {
         "swat" => (0.16, 0.4),
         "rest" => (0.90, 1.),
-        "pet" | "lift" | "land" | "flinch" | "quietFlinch" | "stalk" | "front" | "sitTurn"
-        | "loaf" | "yawn" | "quietYawn" | "rise" | "shake" => (0.38, 1.),
+        "pet" | "lift" | "land" | "flinch" | "quietFlinch" | "alarm" | "stalk" | "front"
+        | "sitTurn" | "loaf" | "yawn" | "quietYawn" | "rise" | "shake" => (0.38, 1.),
         _ => return (next, t),
     };
     if t <= 0. {
@@ -510,6 +556,7 @@ fn standing_action(target: Pose, u: f64) -> Option<Pose> {
         ("lift", _) => Some(("lift", 1.)),
         ("lower", _) => Some(("stand", 0.)),
         ("land", t) => Some(("cushion", t.min(u))),
+        ("alarm", _) => Some(("alarmStand", u.min(1.))),
         _ => None,
     }
 }
@@ -562,6 +609,12 @@ fn gather_step(source: Pose, target: Pose) -> Pose {
             lead = 0.25 * (1. - at);
             if t < lead {
                 return (track, at + (1. - at) * t / lead);
+            }
+        }
+        "alarmStand" => {
+            lead = 0.25 * at;
+            if t < lead {
+                return (track, at * (1. - t / lead));
             }
         }
         "sit" => seated = at,
@@ -685,9 +738,8 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
             "stalk" | "land" => (0.46, 1.),
             "rest" => (0.90, 1.),
             "loaf" | "yawn" | "quietYawn" => (0.22, 1.),
-            "lift" | "flinch" | "quietFlinch" | "front" | "sitTurn" | "rise" | "shake" => {
-                (0.38, 1.)
-            }
+            "lift" | "flinch" | "quietFlinch" | "alarm" | "front" | "sitTurn" | "rise"
+            | "shake" => (0.38, 1.),
             _ => return None,
         };
         if t <= 0. {
@@ -728,7 +780,10 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
         });
     }
     let (end, rate, via, span) = match track {
-        "flinch" | "quietFlinch" | "slowBlink" if next == "lift" => (nearest, 0.25, None, 0.),
+        "flinch" | "quietFlinch" | "slowBlink" if matches!(next, "lift" | "alarm") => {
+            (nearest, 0.25, None, 0.)
+        }
+        "alarm" => (0., 0.3, None, 0.),
         "pet" => (0., 0.27, None, 0.),
         "petLean" => (nearest, 0.23, Some(("pet", 1.)), 0.27),
         "shake" | "yawn" | "quietYawn" => (nearest, 0.66, None, 0.),
@@ -855,6 +910,7 @@ impl Motion {
                     (State::Crouch, Stage::Hold, _) => ("stalk", 1.),
                     (State::Sleep, Stage::Hold, _) if pose.0 != "curl" => ("sleep", 0.),
                     (State::Stand, Stage::Hold, _) => ("stand", 0.),
+                    _ if f.state == State::Carried => fall::grabbed(pose),
                     _ => pose,
                 });
         }
@@ -1069,20 +1125,20 @@ impl Motion {
                 pose.0 = "lowSwat";
             }
             (
-                State::Startled | State::Carried | State::Petted | State::Land,
+                State::Startled | State::Alarm | State::Carried | State::Petted | State::Land,
                 Stage::Clip,
                 Some(source @ ("sitTurn" | "sitTurnOut" | "turn" | "turnOut" | "front", _)),
             ) => {
                 pose = settle_turn(source, pose);
             }
             (
-                State::Startled | State::Carried | State::Petted | State::Land,
+                State::Startled | State::Alarm | State::Carried | State::Petted | State::Land,
                 Stage::Clip,
                 Some(
                     source @ (
                         "stand" | "standRest" | "start" | "walk" | "stop" | "plantStart"
                         | "plantWalk" | "plantStop" | "sit" | "stretch" | "land" | "cushion"
-                        | "absorb" | "softLand",
+                        | "absorb" | "softLand" | "alarmStand",
                         _,
                     ),
                 ),
@@ -1090,7 +1146,7 @@ impl Motion {
                 pose = gather_step(source, pose);
             }
             (
-                State::Startled | State::Carried | State::Petted | State::Land,
+                State::Startled | State::Alarm | State::Carried | State::Petted | State::Land,
                 Stage::Clip,
                 Some(source @ ("loaf" | "curl" | "sleep" | "wake", _)),
             ) => {
@@ -1106,8 +1162,17 @@ impl Motion {
                     pose = settle_gesture(source, ("rest", f.local_ms / 1280.)).unwrap_or(pose);
                 }
             }
+            // Almost up already: finish the rise and coil from there.
+            (State::Alarm, _, Some(("rise", amount))) if amount >= 0.5 => {
+                let split = 0.55 * (1. - amount);
+                pose = if pose.1 < split {
+                    ("rise", amount + (1. - amount) * pose.1 / split)
+                } else {
+                    ("alarmStand", (pose.1 - split) / (1. - split))
+                };
+            }
             (
-                State::Petted | State::Carried | State::Startled,
+                State::Petted | State::Carried | State::Startled | State::Alarm,
                 Stage::Clip,
                 Some(("rise", amount)),
             ) => {
@@ -1118,7 +1183,11 @@ impl Motion {
                     pose.1 = (pose.1 - split) / (1. - split);
                 }
             }
-            (State::Petted | State::Carried | State::Startled, Stage::Clip, Some(source)) => {
+            (
+                State::Petted | State::Carried | State::Startled | State::Alarm,
+                Stage::Clip,
+                Some(source),
+            ) => {
                 pose = settle_gesture(source, pose).unwrap_or(pose);
             }
             (
@@ -1467,6 +1536,21 @@ fn sample(f: &Frame<'_>) -> Pose {
         }
         Startled if f.reduced => ("quietFlinch", t),
         Startled => ("flinch", startle_phase(f.local_ms, clip.duration[0] as f64)),
+        Alarm => ("alarm", t),
+        Spin => {
+            let swap = clip.markers[0].0[mode] as f64;
+            if f.local_ms < swap {
+                ("spin", f.local_ms / swap)
+            } else {
+                ("spinOut", 2. - f.local_ms / swap)
+            }
+        }
+        Dash if f.stage == Stage::Clip => ("bolt", bolt_phase(t)),
+        Dash => ("dash", f.local_ms / BOUND_MS as f64),
+        Leap => ("leap", t),
+        Climb if f.stage == Stage::Clip => ("climb", (f.local_ms / STROKE_MS as f64).fract()),
+        Climb if f.local_ms < SETTLE_MS => ("settle", f.local_ms / SETTLE_MS),
+        Climb => ("cling", ((f.local_ms - SETTLE_MS) % 3200.) / 3200.),
     }
 }
 
@@ -1676,6 +1760,9 @@ impl Drawing {
                     && l.from_slot == SLOTS as u32
                     && (l.progress > 0. || !frames.reaching())
             });
+        let sign = frame.facing.sign() as f32;
+        let contacts =
+            refuge::Grip::CONTACTS.map(|t| frames.poses[frames.index(("leap", t))].chest(sign));
         let Some(c) = frames.select(pose, raised) else {
             if let Some(source) = frames.source {
                 source.fail("invalid frame stream");
@@ -1684,7 +1771,10 @@ impl Drawing {
             self.clear();
             return;
         };
-        let sign = frame.facing.sign() as f32;
+        if let Some(grip) = self.grip {
+            let lane = self.uniforms.anchor;
+            self.uniforms.anchor = grip.anchor(frame, lane, c.travel, c.chest(sign), contacts);
+        }
         // Snap the visual root to the same instant as the feet. The scheduler
         // still advances continuously between captures at every display rate.
         if matches!(frame.state, State::Start | State::Walk | State::Stop) {
@@ -1729,7 +1819,7 @@ impl Drawing {
         let paws = c.feet.map(world);
         if self.uniforms.slot < SLOTS as u32
             && landing.is_none()
-            && matches!(pose.0, "start" | "walk" | "stop")
+            && matches!(pose.0, "start" | "walk" | "stop" | "bolt" | "dash")
         {
             self.footfalls
                 .sample(frame.facing, self.uniforms.anchor[0], paws, c.weights);

@@ -2,6 +2,7 @@
 
 mod beats;
 mod behavior;
+mod escape;
 mod interaction;
 mod name;
 #[cfg(test)]
@@ -12,6 +13,8 @@ use State::*;
 use beats::Beats;
 pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
 use behavior::Mood;
+use escape::Run;
+pub use escape::{BOUND_MS, Refuge, STROKE_MS, bolt_phase, strain};
 use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
 pub use timing::*;
@@ -134,6 +137,8 @@ pub enum Event {
     PlowPassing(bool),
     /// The snowplow is approaching the cat on the same lane.
     PlowNear,
+    /// The snowplow is coming and there is somewhere to get out of its way.
+    Flee(Refuge),
     SnowAccumulated,
     /// Unobstructed snowfall at the seated cat's position.
     FallingSnow,
@@ -276,6 +281,7 @@ pub struct CatSchedule {
     plow: bool,
     plow_reacted: bool,
     plow_watch: bool,
+    run: Run,
     snow: bool,
     /// A snowball hit the cat, from behind if `rear`. It shakes itself even beside a busy user,
     /// who has just thrown it.
@@ -330,6 +336,7 @@ impl CatSchedule {
             plow: false,
             plow_reacted: false,
             plow_watch: false,
+            run: Run::default(),
             snow: false,
             struck: false,
             rear: false,
@@ -699,15 +706,17 @@ impl CatSchedule {
             clip.from.contains(&self.state)
                 || state == Petted && GROUNDED.contains(&self.state)
                 || state == Land && matches!(self.state, Startled | Pounce)
-                || state == Carried && self.catching_fall(),
+                || state == Carried && self.catching_fall()
+                || matches!(state, Land | Carried) && self.fleeing(),
             "{:?} -> {state:?}",
             self.state
         );
+        let rouse = self.rouse();
         self.beats.cancel(self.now, &self.timing);
         if self.attached {
             self.fire(Cue::BallRelease);
         }
-        if matches!(self.state, Start | Walk | Stop) {
+        if matches!(self.state, Start | Walk | Stop | Dash) {
             self.move_by(self.walk_offset());
         } else if self.state == Pounce && state == Land {
             let cut = self.timing.clip(Pounce).markers.last().unwrap().0[0] as f64;
@@ -741,6 +750,7 @@ impl CatSchedule {
         }
         self.struck &= matches!(state, Startled | Sit | Turn);
         self.gathering = match self.state {
+            _ if state == Alarm => rouse,
             _ if !matches!(state, Petted | Carried) => 0.,
             SitToStand | Stand | StandToSit | Stretch | Start | Walk | Stop | Turn | SitFront
             | Hug => 1.,
@@ -771,6 +781,7 @@ impl CatSchedule {
             }
             Crouch => self.clock.reset(CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
+            Climb => self.clock.reset(self.climb_ms()),
             _ => {}
         }
     }
@@ -780,11 +791,13 @@ impl CatSchedule {
     }
 
     fn walk_offset(&self) -> f64 {
-        if !matches!(self.state, Start | Walk | Stop) {
-            return 0.;
-        }
         let phase = self.clock.elapsed / self.clock.duration as f64;
-        self.facing.sign() * self.timing.gait_distance(self.state, phase)
+        let distance = match self.state {
+            Start | Walk | Stop => self.timing.gait_distance(self.state, phase),
+            Dash => self.bound_offset(phase),
+            _ => return 0.,
+        };
+        self.facing.sign() * distance
     }
 
     fn move_by(&mut self, dx: f64) {
@@ -960,6 +973,10 @@ impl CatSchedule {
                 }
             }
             (StandToSit, _) => self.enter(Sit),
+            (Alarm | Spin, _) => self.run_off(),
+            (Dash, _) => self.bound(),
+            (Leap, _) => self.enter(Climb),
+            (Climb, _) => self.hold(),
         }
     }
 
@@ -1042,7 +1059,7 @@ impl CatSchedule {
     }
 
     pub(super) fn fall(&mut self) -> bool {
-        if matches!(self.state, Carried | Dangle) {
+        if matches!(self.state, Carried | Dangle | Leap | Climb) {
             return false;
         }
         if self.state == Land {
@@ -1101,6 +1118,7 @@ impl CatSchedule {
             Stage::Hold => {}
             Stage::Exit => self.clock.retime(clip.exit[mode]),
             Stage::ClearSnow => {}
+            Stage::Clip if self.fleeing() => {}
             Stage::Clip if self.state == Crouch => {
                 if self.clock.duration > CROUCH_HOLD[0] && self.clock.duration == clip.duration[0] {
                     if self.reduced {
