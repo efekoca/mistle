@@ -1,4 +1,4 @@
-//! Out of the snowplow's way: up the tree, the side of a window or, on the floor, of the screen.
+//! Out of the snowplow's way: up the tree, the side of a window or of the screen.
 //! The schedule times the run and the climb. Where the edge is comes from here.
 use super::*;
 use effects_core::{
@@ -236,8 +236,10 @@ impl Cat {
                     consider(&mut Wall::holds(edge, side, x, 0., range, lane));
                 }
             }
-            if !lane.dock {
-                let x = lane.span[usize::from(side == Facing::Right)];
+            // The floor ends at the sides of the screen, and so does a taskbar. A Dock does not.
+            let end = usize::from(side == Facing::Right);
+            let x = [0., f64::from(snow.params().screen[0])][end];
+            if (lane.span[end] - x).abs() < 1. {
                 consider(&mut Wall::holds(
                     Edge::Screen,
                     side,

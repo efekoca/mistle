@@ -180,14 +180,18 @@ fn the_cat_waits_up_the_tree_until_the_plow_has_gone() {
 }
 
 #[test]
-fn a_window_or_the_end_of_the_floor_does_as_well_as_a_tree() {
+fn a_window_or_the_edge_of_the_screen_does_as_well_as_a_tree() {
     for fps in [15, 60] {
         let mut s = Scene::new(fps, 600., Some(DOCK_RECT));
         s.window(Rect::new(900., 300., 500., 590.));
         assert_eq!(pass(&mut s, fps)[..6], ESCAPE);
-        let mut s = Scene::new(fps, 600., None);
-        assert_eq!(pass(&mut s, fps)[..6], ESCAPE);
-        assert!(s.g.cat.drawing.uniforms.anchor[0] > 1400.);
+        // The floor, and a taskbar as wide as the screen.
+        for lane in [None, Some(Rect::new(0., 934., SCREEN[0], 48.))] {
+            let mut s = Scene::new(fps, 600., lane);
+            assert_eq!(pass(&mut s, fps)[..6], ESCAPE, "{lane:?}");
+            let [x, y] = s.g.cat.drawing.uniforms.anchor;
+            assert!(x > 1400. && y == lane.map_or(982., |bar| bar.y as f32));
+        }
     }
 }
 
