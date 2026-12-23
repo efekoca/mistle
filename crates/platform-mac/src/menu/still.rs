@@ -135,7 +135,7 @@ fn stills(mtm: MainThreadMarker) {
             CHOSEN.set(Some(a))
         });
         assert!(view.window().is_none());
-        let height = if state == State::Break { 732. } else { 788. };
+        let height = if state == State::Break { 640. } else { 696. };
         assert_eq!(view.bounds().size, NSSize::new(WIDTH, height));
         if event == Event::Plow {
             view.focus(Action::Make);
@@ -193,10 +193,12 @@ fn navigation(mtm: MainThreadMarker) {
         (Move::Tab(true), Action::Quit),
         (Move::Tab(true), Action::Settings),
         (Move::Tab(true), Action::Make),
+        (Move::Right, Action::Remove),
         (Move::Down, Action::Plow),
         (Move::Right, Action::Invite),
-        (Move::Up, Action::Remove),
-        (Move::Left, Action::Make),
+        (Move::Up, Action::Plow),
+        (Move::Right, Action::Invite),
+        (Move::Right, Action::Make),
         (Move::Tab(true), Action::Tree),
         (Move::Tab(true), Action::Dock),
         (Move::Tab(true), Action::Automatic),
@@ -215,7 +217,7 @@ fn navigation(mtm: MainThreadMarker) {
     assert_eq!(CHOSEN.take(), None);
     assert!(view.update(model(State::Break, Event::Idle, 1, 0)));
     assert_eq!(view.primary(), Action::EndBreak);
-    assert_eq!(view.bounds().size.height, 732.);
+    assert_eq!(view.bounds().size.height, 640.);
     // With Make disabled on a break, Tab and Shift-Tab land on Remove when it is enabled.
     view.focus(Action::Tree);
     view.navigate(Move::Tab(false));
@@ -292,7 +294,7 @@ fn scrolling(mtm: MainThreadMarker) {
     assert!(scroll.hasVerticalScroller());
     assert_eq!(scroll.documentVisibleRect().min().y, 0.);
     view.focus(Action::Quit);
-    assert!(scroll.documentVisibleRect().max().y >= 784.);
+    assert!(scroll.documentVisibleRect().max().y >= 692.);
     view.focus(Action::Pause);
     assert!(scroll.documentVisibleRect().min().y <= 52.);
 }

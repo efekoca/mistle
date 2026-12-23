@@ -4,6 +4,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 pub const WIDTH: f64 = 356.;
 pub const RADIUS: f64 = 20.;
 pub const SWITCH: f64 = 34.;
+const TILE: f64 = 76.;
 
 pub fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
@@ -69,7 +70,7 @@ impl Layout {
         let extra = 32. * (model.undo_remove.iter().count() + model.update.iter().count()) as f64;
         let switches = 8. + SWITCH * model.switches.len() as f64;
         let tiles = base + 208. + switches;
-        let bounds = rect(0., 0., WIDTH, tiles + 248. + extra);
+        let bounds = rect(0., 0., WIDTH, tiles + TILE + 80. + extra);
         let gauges = [40., 132.].map(|offset| rect(12., base + offset, 332., 52.));
         let toggles = rect(12., base + 196., 332., switches);
         let mut controls = Vec::with_capacity(23);
@@ -135,12 +136,7 @@ impl Layout {
         for (i, button) in model.tiles.into_iter().enumerate() {
             add(
                 button,
-                rect(
-                    12. + 170. * (i % 2) as f64,
-                    tiles + 88. * (i / 2) as f64,
-                    162.,
-                    80.,
-                ),
+                rect(12. + 85. * i as f64, tiles, 77., TILE),
                 Group::Tiles,
             );
         }
@@ -153,7 +149,7 @@ impl Layout {
         {
             add(
                 button,
-                rect(24., tiles + 176. + 32. * i as f64, 268., 32.),
+                rect(24., tiles + TILE + 8. + 32. * i as f64, 268., 32.),
                 Group::Single,
             );
         }
@@ -181,17 +177,6 @@ impl Layout {
         let reverse = matches!(movement, Move::Tab(true) | Move::Left | Move::Up);
         let start = current.unwrap_or(if reverse { 0 } else { count - 1 });
         let group = current.map(|i| items[i].group);
-        if matches!(movement, Move::Up | Move::Down)
-            && group == Some(Group::Tiles)
-            && let Some(other_row) = items.iter().find(|c| {
-                c.group == Group::Tiles
-                    && c.frame.origin.x == items[start].frame.origin.x
-                    && Some(c.button.action) != focus
-                    && c.button.enabled()
-            })
-        {
-            return Some(other_row.button.action);
-        }
         // Tab enters a group at its choice, or at its first button when there is none.
         let entry = |group| {
             let mut buttons = items

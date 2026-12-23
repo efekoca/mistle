@@ -341,8 +341,11 @@ fn draw_control(control: Control, p: &Palette, art: &Art, divider: bool) {
                 Plow => &art.plow,
                 _ => &art.hesper,
             };
-            art::draw(image, center.x - 36., y + 6., None, muted);
-            Text::new(button.label, 12., 0.23, ink).centered(center.x, y + 64.);
+            art::draw(image, center.x - 24., y + 7., None, muted);
+            // Every tile's label is two short lines.
+            let (first, second) = button.label.rsplit_once(' ').unwrap_or((button.label, ""));
+            Text::new(first, 11., 0.23, ink).centered(center.x, y + 49.);
+            Text::new(second, 11., 0.23, ink).centered(center.x, y + 62.);
         }
         UndoRemove | InstallUpdate | Settings | Quit => {
             let (icon, key) = match button.action {

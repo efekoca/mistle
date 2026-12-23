@@ -110,10 +110,10 @@ impl Art {
                 asset!("w2", 28., 16., true),
                 asset!("w3", 28., 16., true),
             ],
-            ball: asset!("tile-ball", 72., 48., false),
-            clear: asset!("tile-clear", 72., 48., false),
-            plow: asset!("tile-plow", 72., 48., false),
-            hesper: asset!("tile-hesper", 72., 48., false),
+            ball: asset!("tile-ball", 48., 32., false),
+            clear: asset!("tile-clear", 48., 32., false),
+            plow: asset!("tile-plow", 48., 32., false),
+            hesper: asset!("tile-hesper", 48., 32., false),
         }
     }
 }
