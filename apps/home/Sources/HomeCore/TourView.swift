@@ -103,7 +103,7 @@ public struct TourView: View {
                 .transition(reduceMotion ? .identity : .opacity)
             navigationBar
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .raisedCard()
         .focusSection()
