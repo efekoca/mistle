@@ -57,7 +57,7 @@ impl Cat {
                 .saturating_sub(u64::try_from(shed).unwrap_or(u64::MAX));
             return None;
         }
-        let flakes = snow.params().count;
+        let flakes = snow.falling();
         if flakes == 0
             || d.amount == d.full
             || self.hidden

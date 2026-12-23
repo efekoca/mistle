@@ -1217,8 +1217,8 @@ mod tests {
             size_of::<[f32; 4]>(),
         );
         check_array("heap", offset_of!(Params, heap), size_of::<[f32; 4]>());
-        check_scalar("changing", offset_of!(Params, changing), 16);
-        assert_eq!(offset_of!(Params, changing) + 16, size_of::<Params>());
+        check_scalar("supply", offset_of!(Params, supply), 16);
+        assert_eq!(offset_of!(Params, supply) + 16, size_of::<Params>());
     }
 
     #[test]

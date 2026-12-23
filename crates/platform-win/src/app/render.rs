@@ -1551,7 +1551,7 @@ impl RenderState {
                 } else {
                     let was_running = mon.plow.running();
                     // Without falling snow the next automatic run waits where it was.
-                    let pass = if was_running || mon.snow.params().count > 0 {
+                    let pass = if was_running || mon.snow.falling() > 0 {
                         mon.plow
                             .step(dt, screen_size, mon.taskbar, automatic, reduce)
                     } else {

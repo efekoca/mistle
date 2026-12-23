@@ -158,8 +158,9 @@ struct Params {
     // Cat contact: (x, slot + 1, near side or body depth, body radius or 0).
     paw_prints: array<vec4f, 4>,
     heap: array<vec4f, 4>,
-    // While the density changes: the first flake that comes or goes, and how faint those are.
-    changing: vec4f,
+    // The first flake that isn't replaced when it lands, the radius such a flake loses per second,
+    // how faint the flakes a preview added still are, and whether new ones appear anywhere.
+    supply: vec4f,
 }
 
 struct Particle {
@@ -230,6 +231,23 @@ fn spawn(i: u32, seed: u32, anywhere: bool) -> Particle {
     p.vel = vec2f(0.0, fall_speed(p.z));
     p.phase = rand(&s) * 6.2831853;
     p.seed = s;
+    return p;
+}
+
+// A flake where none was. A preview fills the whole sky and fades it in, which a negative radius
+// marks. Otherwise the flake waits above the screen for as long as another one, picked by how much
+// of the sky its kind takes up, still has to fall: the snow is as heavy at once as it will stay.
+fn arrive(i: u32, seed: u32) -> Particle {
+    let anywhere = params.supply.w != 0.0;
+    var p = spawn(i, seed, anywhere);
+    var s = p.seed;
+    if !anywhere {
+        let other = fall_speed(0.0) * pow(fall_speed(1.0) / fall_speed(0.0), rand(&s));
+        p.pos.y -= fall_speed(p.z) / other * rand(&s) * params.screen.y;
+        p.seed = s;
+    } else if params.supply.z > 0.0 {
+        p.size = -p.size;
+    }
     return p;
 }
 
@@ -336,7 +354,11 @@ fn init(@builtin(global_invocation_id) id: vec3u) {
         tracks[id.x] = 0u;
     }
     if id.x < MAX_PARTICLES {
-        particles[id.x] = spawn(id.x, params.seed, true);
+        var p = spawn(id.x, params.seed, true);
+        if f32(id.x) >= params.supply.x {
+            p.size = 0.0;
+        }
+        particles[id.x] = p;
     } else if id.x < PARTICLES {
         particles[id.x] = Particle();
     }
@@ -447,6 +469,18 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     var p = particles[i];
+    let last = f32(i) >= params.supply.x;
+    if p.size == 0.0 {
+        if last {
+            return;
+        }
+        p = arrive(i, p.seed);
+    } else if last {
+        let shown = select(1.0, 1.0 - params.supply.z, p.size < 0.0);
+        p.size = max(abs(p.size) * shown - params.supply.y * params.dt, 0.0);
+    } else if params.supply.z == 0.0 {
+        p.size = abs(p.size);
+    }
     let t = params.time;
     let gust = 0.6 + 0.4 * sin(t * 0.07 + 1.3);
     let wind = swirl(p.pos, t) * params.wind + vec2f(params.drift * gust, 0.0);
@@ -461,9 +495,12 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     } else if p.pos.x > params.screen.x + WRAP {
         p.pos.x -= span;
     }
-    let lands = p.z > BACK && p.z < FRONT && land(prev, p, params.deposit * p.size * COL_W);
+    let lands = p.z > BACK && p.z < FRONT && land(prev, p, params.deposit * abs(p.size) * COL_W);
     if lands || p.pos.y > params.screen.y + 12.0 {
         p = spawn(i, p.seed, false);
+        if last {
+            p.size = 0.0;
+        }
     }
     particles[i] = p;
 }
@@ -697,9 +734,9 @@ fn press_track(s: u32, c: u32, height: u32) {
         fill = max(fill, 2u * (max(height, bed) - height));
         // At the pile ceiling new flakes disappear without raising the bed.
         // Integrate the mean incoming area there, only on exposed columns.
-        if height >= u32(max_height(s) * FIXED) && params.count > 0u
+        if height >= u32(max_height(s) * FIXED) && params.supply.x > 0.0
             && !snow_hidden(vec2f(x, surf.y - 0.5), surf.order) {
-            let flux = f32(params.count) * (depth(s, x) - BACK) * params.deposit
+            let flux = params.supply.x * (depth(s, x) - BACK) * params.deposit
                 * (1.45 * COL_W * 30.0 * FIXED) / (params.screen.x * (params.screen.y + 30.0));
             fill += u32(floor(params.time * flux) - floor((params.time - params.dt) * flux));
         }
@@ -1234,8 +1271,11 @@ fn flake_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> F
     let front = p.z >= FRONT;
     let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
     var alpha = select(mix(0.30, 0.92, p.z), params.front_alpha, front);
-    let shown = 1.0 - select(0.0, params.changing.y, i < params.count && f32(i) >= params.changing.x);
+    let size = abs(p.size);
+    // A flake that dwindles away ends as a fainter dot: below this radius the edge fills a pixel.
+    var shown = saturate(2.0 * size) * select(1.0, 1.0 - params.supply.z, p.size < 0.0);
     if i >= params.count {
+        shown = 1.0;
         alpha = select(0.0, 0.95, alive(p));
     } else if !front && params.crystal_mode != 0u {
         let rich = params.crystal_mode == 2u;
@@ -1277,9 +1317,9 @@ fn flake_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> F
     alpha *= shown;
     let soft = select(0.0, 0.8, front);
     // Room for the soft edge, which reaches half its width past the radius, plus a pixel of AA.
-    let extent = p.size * (1.0 + 0.5 * soft) + 1.0;
+    let extent = size * (1.0 + 0.5 * soft) + 1.0;
     let local = corner * extent * select(0.0, 1.0, alpha > 0.0);
-    return FlakeOut(ndc(p.pos + local), local, p.size, alpha, soft, 0u);
+    return FlakeOut(ndc(p.pos + local), local, size, alpha, soft, 0u);
 }
 
 fn far_visibility(pos: vec2f) -> f32 {

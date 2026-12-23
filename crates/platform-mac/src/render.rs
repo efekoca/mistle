@@ -176,9 +176,7 @@ impl Ticker {
         }
         let weather = weather(vsync);
         if s.weather.replace(weather) != weather {
-            let mut snow = s.snow.borrow_mut();
-            snow.ease_density(weather.density);
-            snow.set_wind(weather.wind);
+            s.snow.borrow_mut().follow(&weather);
         }
         s.snow.borrow_mut().set_clean_windows(CLEAN.load(Relaxed));
         let reduce = REDUCE_MOTION.load(Relaxed);
@@ -187,7 +185,7 @@ impl Ticker {
         }
         let scale = f32::from_bits(POWER_SCALE.load(Relaxed));
         if s.power_scale.replace(scale) != scale {
-            s.snow.borrow_mut().set_power_scale(scale);
+            s.snow.borrow_mut().ease_power_scale(scale);
         }
         let wait = vsync + s.phase.get() - CACurrentMediaTime();
         if wait > 0.0 {
@@ -265,7 +263,7 @@ impl Ticker {
                 let mut plow = s.plow.borrow_mut();
                 let was_running = plow.running();
                 // Without falling snow the next automatic run waits where it was.
-                let pass = if was_running || snow.params().count > 0 {
+                let pass = if was_running || snow.falling() > 0 {
                     plow.step(dt, size, dock, automatic, reduce)
                 } else {
                     plow.hold(automatic, reduce);
@@ -570,6 +568,10 @@ pub(crate) fn event() -> Event {
 }
 
 pub(crate) fn remove_cat() {
+    // Nothing is drawn before the render thread starts.
+    if RUN_LOOP.get().is_none() {
+        return;
+    }
     on_render_thread(|| {
         LINKS.with_borrow(|links| {
             for (_, t) in links {

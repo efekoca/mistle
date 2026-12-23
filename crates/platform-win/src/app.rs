@@ -304,7 +304,7 @@ fn prepare_resume_step(
 ) -> Params {
     let mut step = Params {
         count: live.count,
-        changing: live.changing,
+        supply: live.supply,
         front_share: live.front_share,
         wind: live.wind,
         drift: live.drift,
@@ -326,8 +326,7 @@ fn apply_snow_config(
     weather: Weather,
 ) {
     if *applied_weather != weather {
-        snow.ease_density(weather.density);
-        snow.set_wind(weather.wind);
+        snow.follow(&weather);
         *applied_weather = weather;
     }
     if applied.fps != target.fps {
@@ -343,7 +342,7 @@ fn apply_snow_config(
         snow.set_reduce_motion(target.reduce_motion);
     }
     if applied.power_scale.to_bits() != target.power_scale.to_bits() {
-        snow.set_power_scale(target.power_scale);
+        snow.ease_power_scale(target.power_scale);
     }
     *applied = target;
 }
@@ -1529,6 +1528,7 @@ impl SettingsStore {
             wind: self.shown_wind(),
             snowfall: density.is_some() || self.settings.snowfall(),
             automatic: self.automatic.filter(|_| self.preview.is_none()),
+            preview: self.preview.is_some(),
         }
     }
 
@@ -2538,6 +2538,7 @@ mod tests {
             SnowConfig {
                 weather: Chosen {
                     density: 3,
+                    preview: true,
                     ..initial.weather
                 },
                 ..initial
@@ -3531,15 +3532,12 @@ mod tests {
         assert_eq!(applied, next);
         assert_eq!(weather, full);
         assert!((snow.params().dt - 1.0 / 60.0).abs() < 1e-6);
-        // The new density fades in over the next frames.
-        assert_eq!(snow.params().count, DENSITIES[1].1.flakes / 2);
-        for _ in 0..90 {
+        // The new density arrives over the next seconds, not at once.
+        assert_eq!(snow.falling(), DENSITIES[1].1.flakes);
+        for _ in 0..8 * 60 {
             snow.step(&[], &[]);
         }
-        assert_eq!(
-            snow.params().count,
-            (DENSITIES[3].1.flakes as f32 * 0.5).round() as u32
-        );
+        assert_eq!(snow.falling(), DENSITIES[3].1.flakes / 2);
         let before_repeat = *snow.params();
         apply_snow_config(&mut snow, &mut applied, &mut weather, next, full);
         assert_eq!(snow.params().count, before_repeat.count);

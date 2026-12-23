@@ -853,6 +853,7 @@ fn shown_weather(
         wind: shown_wind(settings, preview),
         snowfall: density.is_some() || settings.snowfall(),
         automatic: automatic.filter(|_| preview.is_none()),
+        preview: preview.is_some(),
     }
 }
 

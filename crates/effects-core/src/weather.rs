@@ -105,6 +105,8 @@ pub struct Weather {
     pub wind: Wind,
     /// The density and wind presets it is, or is closest to, for what only knows those.
     pub presets: (usize, usize),
+    /// Shown for a moment, so the sky shouldn't take its time.
+    pub preview: bool,
 }
 
 /// The weather asked for, previews included.
@@ -115,6 +117,7 @@ pub struct Chosen {
     pub snowfall: bool,
     /// Takes the place of both presets.
     pub automatic: Option<Automatic>,
+    pub preview: bool,
 }
 
 impl Chosen {
@@ -123,6 +126,7 @@ impl Chosen {
         wind: DEFAULT_WIND,
         snowfall: true,
         automatic: None,
+        preview: false,
     };
 
     /// The weather at `now`, with the wind preset at `share` of its strength.
@@ -133,6 +137,7 @@ impl Chosen {
                 density: DENSITIES[self.density].1,
                 wind: rested(WINDS[self.wind].1, share),
                 presets: (self.density, self.wind),
+                preview: self.preview,
             },
         };
         if !self.snowfall {
@@ -203,6 +208,7 @@ impl Automatic {
                 nearest(&DENSITIES, density.flakes as f32, |d| d.flakes as f32),
                 nearest(&WINDS, wind.drift, |w| w.drift),
             ),
+            preview: false,
         }
     }
 
@@ -386,13 +392,15 @@ mod tests {
         }
     }
 
-    /// Performance is measured with 3,000 flakes falling.
+    /// Performance is measured with 3,000 flakes falling. Flakes that nothing replaces are run
+    /// for up to 160 more seconds, until the last of them has landed.
     #[test]
     fn automatic_weather_costs_less_than_the_measured_scene() {
         for day in automatic_days() {
-            let mean = day.iter().map(|w| u64::from(w.density.flakes)).sum::<u64>() as f64
-                / day.len() as f64;
-            assert!(mean < 2400.0, "{mean}");
+            let flakes: Vec<_> = day.iter().map(|w| w.density.flakes).collect();
+            let run = flakes.windows(160 / 5 + 1).map(|w| w.iter().max().unwrap());
+            let mean = f64::from(run.clone().sum::<u32>()) / run.len() as f64;
+            assert!(mean < 2900.0, "{mean}");
             assert!(
                 day.iter()
                     .all(|w| w.density.flakes <= DENSITIES[3].1.flakes)

@@ -345,7 +345,7 @@ impl Scene {
             // Keep the interrupted window and object work, but respect the settings at wake.
             let mut step = Params {
                 count: live.count,
-                changing: live.changing,
+                supply: live.supply,
                 front_share: live.front_share,
                 wind: live.wind,
                 drift: live.drift,

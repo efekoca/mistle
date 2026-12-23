@@ -1668,6 +1668,7 @@ fn new_balls_show_over_deep_floor_snow_but_stay_behind_windows_and_the_dock() {
             } else {
                 effects_render::MAX_PARTICLES as u32
             };
+            p.supply[0] = p.count as f32;
             p.deposit *= 2.5;
         },
     );
