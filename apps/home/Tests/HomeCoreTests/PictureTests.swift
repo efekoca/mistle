@@ -236,7 +236,7 @@ final class PictureTests: XCTestCase {
                 .clipped()
                 .overlay(alignment: .bottomTrailing) {
                     PreviewMotionControls(
-                        scene: scene, state: state, playing: playing,
+                        scene: scene, time: .night, state: state, playing: playing,
                         motion: .constant(motion), send: { _ in XCTFail("Preview sent a command") }
                     )
                     .padding(14)

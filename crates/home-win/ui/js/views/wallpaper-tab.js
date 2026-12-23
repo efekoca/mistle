@@ -398,10 +398,9 @@ export function renderWallpaperTab({
     const sceneMeta = SCENE_BY_ID[caps.selected];
     let motionNote;
     if (wallpaperTimeMode === "day") {
-      motionNote =
-        "Scene motion pauses while Time of Day is set to Day. Switch to Auto or Night to animate the desktop.";
+      motionNote = `${sceneMeta.motionDescription} The lights stay out while Time of Day is set to Day. Reduced motion keeps the scene still.`;
     } else if (wallpaperTimeMode === "night") {
-      motionNote = `${sceneMeta.motionDescription} Active at any hour while Time of Day is set to Night. Reduced motion keeps the scene still.`;
+      motionNote = `${sceneMeta.motionDescription} The lights stay on at any hour while Time of Day is set to Night. Reduced motion keeps the scene still.`;
     } else {
       motionNote = `${sceneMeta.motionDescription} Reduced motion keeps the scene still.`;
     }
@@ -412,10 +411,7 @@ export function renderWallpaperTab({
         h(
           "div",
           { className: "row-start" },
-          createHeading("Scene Motion"),
-          wallpaperTimeMode === "day"
-            ? h("span", { className: "status-pill", text: "Paused in Day mode" })
-            : null
+          createHeading("Scene Motion")
         ),
         createSwitch({
           label: null,
@@ -450,7 +446,7 @@ export function renderWallpaperTab({
               }
             },
           }),
-          createNote("All supported scenes share these settings. Try them in the enlarged Night preview.")
+          createNote("All supported scenes share these settings. Try them in the enlarged preview.")
         )
       );
     }
@@ -486,7 +482,7 @@ export function renderWallpaperTab({
 
 /**
  * Expanded WallpaperPreview modal with 1×–3× zoom, drag pan, double-click zoom,
- * keyboard arrows, and live WebGL2 Night shader preview (`AuroraWebGLPreview`).
+ * keyboard arrows, and live WebGL2 shader preview (`AuroraWebGLPreview`).
  */
 export function openWallpaperPreviewModal({
   initialSceneId,
@@ -1050,7 +1046,7 @@ export function openWallpaperPreviewModal({
 
       computePlayingFn = () => {
         const snap = getSnapshot();
-        if (!snap.state || time !== "night" || !glPreview || snap.reduceMotion || imageFailed) {
+        if (!snap.state || !glPreview || snap.reduceMotion || imageFailed) {
           return null;
         }
         const savedMotion = sceneMotionFor(snap.state, sceneId);
@@ -1072,6 +1068,7 @@ export function openWallpaperPreviewModal({
         glPreview.setParams({
           active,
           sceneId,
+          day: time === "day",
           level,
           wind: snap.state?.wind || "Breeze",
           details,
@@ -1095,12 +1092,13 @@ export function openWallpaperPreviewModal({
             const canSaveMotionLevel = canEditSceneMotion && state.wallpaper_motion_level != null;
             const canSaveMotionDetails = canEditSceneMotion && state.wallpaper_motion_details != null;
 
-            // Bottom-right night shader motion overlay pill
+            // Bottom-right motion overlay pill
             clear(overlaySlot);
             const playing = computePlayingFn();
             if (playing !== null && state) {
               const effectiveLevel = trialLevel ?? (state.wallpaper_motion_level || "gentle");
-              const hasDetails = state.wallpaper_motion_details != null;
+              // The extra details are plays of lamplight.
+              const hasDetails = time === "night" && state.wallpaper_motion_details != null;
               const effectiveDetails = hasDetails
                 ? (trialDetails !== null ? trialDetails : Boolean(state.wallpaper_motion_details))
                 : false;

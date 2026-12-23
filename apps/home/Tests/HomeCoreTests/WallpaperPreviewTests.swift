@@ -103,16 +103,16 @@ final class WallpaperPreviewTests: XCTestCase {
     }
 
     @MainActor
-    func testPlaybackIsLocalAndRequiresSupportedNightArtwork() {
+    func testPlaybackIsLocalAndRequiresSupportedArtwork() {
         var state = PictureTests.galleryState
         var motion = PreviewMotion()
         func playback(
-            _ scene: WinterScene = .auroraFjord, time: PreviewTime = .night,
+            _ scene: WinterScene = .auroraFjord,
             width: Int = 3840, height: Int = 2160,
             reduced: Bool = false, available: Bool = true
         ) -> Bool? {
             motion.playback(
-                scene: scene, time: time, imageSize: CGSize(width: width, height: height),
+                scene: scene, imageSize: CGSize(width: width, height: height),
                 state: state, reduceMotion: reduced, available: available
             )
         }
@@ -131,7 +131,6 @@ final class WallpaperPreviewTests: XCTestCase {
         motion.tryDetails(true)
         for scene in WinterScene.allCases {
             XCTAssertEqual(playback(scene), true)
-            XCTAssertNil(playback(scene, time: .day))
             XCTAssertNil(playback(scene, reduced: true))
             XCTAssertNil(playback(scene, available: false))
             XCTAssertNil(playback(scene, width: 480, height: 270))

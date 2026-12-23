@@ -15,6 +15,23 @@ final class SceneMotionTests: XCTestCase {
         XCTAssertEqual(full.seconds, AuroraClock(at: 1, level: .natural).seconds, accuracy: 0.0001)
     }
 
+    func testTheSlowLapFollowsTheDesktopAndTheSceneFadesIn() {
+        var clock = AuroraClock(at: 899, level: .natural)
+        XCTAssertEqual(clock.lap, 899.0 / 900, accuracy: 1e-9)
+        XCTAssertEqual(clock.arrival, 0)
+        clock = AuroraClock(at: 899.75, level: .natural, after: clock)
+        XCTAssertEqual(clock.arrival, 0.5, accuracy: 1e-9)
+        clock = AuroraClock(at: 901, level: .natural, after: clock)
+        XCTAssertEqual(clock.lap, 1.0 / 900, accuracy: 1e-9)
+        XCTAssertEqual(clock.arrival, 1)
+        func pace(_ level: MotionLevel, drift: Double) -> Double {
+            let start = AuroraClock(at: 0, level: level, drift: drift)
+            return 900 * AuroraClock(at: 1, level: level, drift: drift, after: start).lap
+        }
+        XCTAssertEqual(pace(.gentle, drift: 0), 0.8, accuracy: 1e-9)
+        XCTAssertEqual(pace(.vivid, drift: 1), 1.2 * 2.8, accuracy: 1e-9)
+    }
+
     func testPreviewUsesTheSameShaderCodesAsTheDesktop() {
         XCTAssertEqual(WinterScene.auroraFjord.motionCode, 0)
         XCTAssertEqual(WinterScene.alpineVillage.motionCode, 1)
@@ -24,10 +41,12 @@ final class SceneMotionTests: XCTestCase {
 
     func testOnlyTheWideBridgeHasTwoExtraLanterns() {
         for width: CGFloat in [3840, 5120] {
-            XCTAssertEqual(WinterScene.alpineVillage.lightGeometry(width: width).instances, 16)
-            XCTAssertEqual(WinterScene.pineValley.lightGeometry(width: width).instances, 16)
-            XCTAssertEqual(WinterScene.lanternBridge.lightGeometry(width: width).instances, width == 5120 ? 18 : 16)
-            XCTAssertEqual(WinterScene.auroraFjord.lightGeometry(width: width).instances, 6)
+            XCTAssertEqual(WinterScene.alpineVillage.lightGeometry(width: width)?.instances, 16)
+            XCTAssertEqual(WinterScene.pineValley.lightGeometry(width: width)?.instances, 16)
+            XCTAssertEqual(WinterScene.lanternBridge.lightGeometry(width: width)?.instances, width == 5120 ? 18 : 16)
+            XCTAssertEqual(WinterScene.auroraFjord.lightGeometry(width: width)?.instances, 6)
+            XCTAssertNil(WinterScene.auroraFjord.lightGeometry(width: width, time: .day))
+            XCTAssertEqual(WinterScene.alpineVillage.lightGeometry(width: width, time: .day)?.instances, 16)
         }
     }
 

@@ -21,13 +21,13 @@ enum WinterScene: String, CaseIterable, Identifiable {
     var motionDescription: String {
         switch self {
         case .alpineVillage:
-            "At sunset and at night, chimney smoke drifts above glowing windows and streetlamps."
+            "Clouds, valley mist and chimney smoke drift at any hour. At sunset and at night, windows and streetlamps flicker."
         case .pineValley:
-            "At sunset and at night, chimney smoke drifts above the lit cabin. The dock lantern shimmers on the lake."
+            "Clouds and chimney smoke drift above the glinting lake at any hour. At sunset and at night, the dock lantern shimmers on the water."
         case .auroraFjord:
-            "At sunset and at night, the aurora moves and the lighthouse flashes."
+            "Clouds drift and the water glints at any hour. At sunset and at night, the aurora moves and the lighthouse flashes."
         case .lanternBridge:
-            "At sunset and at night, lanterns flicker and their reflections ripple on the water."
+            "Clouds and mist drift past the peaks at any hour. At sunset and at night, lanterns flicker and their reflections ripple on the water."
         }
     }
 
@@ -176,7 +176,7 @@ struct WallpaperSection: View {
                 .accessibilityHint("Saves the motion level for all supported scenes.")
                 .disabled(!state.canSelectMotionLevel)
                 .padding(.top, 12).topRule().padding(.top, 8)
-                Note("All supported scenes share these settings. Try them in the enlarged Night preview.")
+                Note("All supported scenes share these settings. Try them in the enlarged preview.")
                     .padding(.top, 4)
             }
             if let details = state.wallpaperMotionDetails {

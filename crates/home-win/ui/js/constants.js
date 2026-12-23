@@ -155,7 +155,7 @@ export const WINTER_SCENES = [
     title: "Alpine Village",
     motionCode: 1,
     motionDescription:
-      "At sunset and at night, chimney smoke drifts above glowing windows and streetlamps.",
+      "Clouds, valley mist and chimney smoke drift at any hour. At sunset and at night, windows and streetlamps flicker.",
     detailsDescription: "Powder snow blows off the ridge at sunset and at night.",
   },
   {
@@ -163,7 +163,7 @@ export const WINTER_SCENES = [
     title: "Pine Valley",
     motionCode: 2,
     motionDescription:
-      "At sunset and at night, chimney smoke drifts above the lit cabin. The dock lantern shimmers on the lake.",
+      "Clouds and chimney smoke drift above the glinting lake at any hour. At sunset and at night, the dock lantern shimmers on the water.",
     detailsDescription: "Thin mist drifts across the lake at sunset and at night.",
   },
   {
@@ -171,7 +171,7 @@ export const WINTER_SCENES = [
     title: "Aurora Fjord",
     motionCode: 0,
     motionDescription:
-      "At sunset and at night, the aurora moves and the lighthouse flashes.",
+      "Clouds drift and the water glints at any hour. At sunset and at night, the aurora moves and the lighthouse flashes.",
     detailsDescription:
       "The lighthouse casts a golden reflection on the water at sunset and at night.",
   },
@@ -180,7 +180,7 @@ export const WINTER_SCENES = [
     title: "Lantern Bridge",
     motionCode: 3,
     motionDescription:
-      "At sunset and at night, lanterns flicker and their reflections ripple on the water.",
+      "Clouds and mist drift past the peaks at any hour. At sunset and at night, lanterns flicker and their reflections ripple on the water.",
     detailsDescription: "Snowflakes glint in the lamplight at sunset and at night.",
   },
 ];

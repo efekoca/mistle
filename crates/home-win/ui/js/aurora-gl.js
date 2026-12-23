@@ -1,6 +1,6 @@
 /**
- * Live WebGL2 Night GPU Shader Preview matching AuroraPreview.swift and the 4 WGSL shaders:
- * shaders/{aurora,cozy,water-details,snow-details}.wgsl.
+ * Live WebGL2 GPU Shader Preview matching AuroraPreview.swift and the 5 WGSL shaders:
+ * shaders/{aurora,cozy,air,water-details,snow-details}.wgsl.
  */
 
 import { SCENE_BY_ID } from "./constants.js";
@@ -11,10 +11,12 @@ precision highp int;
 
 const float TAU = 6.2831853;
 
-// Uniform block matching Aurora { crop: vec4, size_sec_str: vec4(w, h, seconds, strength), motion: vec4(level, clock, scene, wind) }
+// Uniform block matching Aurora { crop: vec4, size_sec_str: vec4(w, h, seconds, strength), motion: vec4(level, clock, scene, wind),
+// air: vec4(daylight, starlight, laps of the slow clock, opacity of the air) }
 uniform vec4 u_crop;
 uniform vec4 u_view;
 uniform vec4 u_motion;
+uniform vec4 u_air;
 
 float curtain_phase() {
   return TAU * fract(u_motion.y / 20.0);
@@ -279,6 +281,38 @@ Patch bridge(uint i, bool wide) {
 }
 `;
 
+// --- Shared chimney smoke for cozy & air ---
+const WOODSMOKE_LIB = `
+// By day the smoke has to show against pale mist, so it is whiter and thicker.
+vec3 woodsmoke_tint() {
+  return mix(vec3(0.8657403, 0.9424137, 1.0), vec3(1.0), u_air.x);
+}
+
+float woodsmoke(vec2 uv, bool village, float seed) {
+  float u = 0.5 - 0.5 * uv.y;
+  float h = 168.0 * u;
+  float tip = smoothstep(120.0, 170.0, h);
+  float bend = -11.0 * smoothstep(10.0, 50.0, h) + 60.0 * smoothstep(54.0, 99.0, h) + 35.0 * tip * tip;
+  float path = village ? bend : u * (18.0 + 66.0 * u);
+
+  float motion = curtain_motion();
+  float phase = curtain_phase();
+  float roll = 11.0 * u - 3.0 * phase + 0.5 * sin(4.0 * u - phase) + seed;
+  float eddy = sin(18.0 * u - 5.0 * phase + 0.9 + 2.0 * seed);
+  float curl = sin(roll) + 0.31 * eddy;
+  float wind = 24.0 * u * u * u_motion.w;
+  float drift = wind + (3.5 + 9.0 * motion) * smoothstep(0.0, 0.42, u) * curl;
+  float dx = 100.0 * uv.x + 50.0 - path - drift;
+  float elbow = village ? (1.0 - smoothstep(0.0, 23.0, abs(h - 77.0))) : 0.0;
+  float width = (8.0 + 6.0 * smoothstep(0.0, 0.36, u) + 11.0 * elbow)
+              * (1.0 - 0.72 * smoothstep(0.52, 1.0, u)) * (1.0 + 0.15 * eddy);
+  float wisp = 1.0 - smoothstep(0.08, 1.0, abs(dx) / width);
+  float fade = smoothstep(0.0, 9.0, h) * (1.0 - smoothstep(0.43, 0.99, u));
+  float density = 0.66 + 0.26 * cos(roll) + 0.08 * eddy;
+  return (0.19 + 0.24 * motion) * wisp * fade * density;
+}
+`;
+
 // --- 2. Cozy Shader (cozy.wgsl) ---
 const COZY_VS = `${COMMON_HEADER}
 ${COZY_PATCH_LIB}
@@ -292,12 +326,12 @@ void main() {
   uint i = uint(gl_InstanceID);
   bool wide = u_view.x == 5120.0;
   Patch spot = emptyPatch();
-  if (u_view.w > 0.0) {
-    uint sc = uint(u_motion.z + 0.5);
-    if (sc == 1u) spot = alpine(i, wide);
-    else if (sc == 2u) spot = pine(i, wide);
-    else if (sc == 3u) spot = bridge(i, wide);
-  }
+  uint sc = uint(u_motion.z + 0.5);
+  if (sc == 1u) spot = alpine(i, wide);
+  else if (sc == 2u) spot = pine(i, wide);
+  else if (sc == 3u) spot = bridge(i, wide);
+  // By day only the chimneys are at work.
+  if (u_view.w == 0.0 && (spot.kind != FLUE || u_air.x * u_air.w == 0.0)) spot = emptyPatch();
   v_uv = 2.0 * vec2(float(v % 2u), float(v / 2u)) - 1.0;
   v_kind = spot.kind;
   v_light = 0.0;
@@ -351,31 +385,7 @@ flat in float v_light;
 in float v_clearance;
 out vec4 fragColor;
 
-float woodsmoke(vec2 uv) {
-  float u = 0.5 - 0.5 * uv.y;
-  float h = 168.0 * u;
-  bool village = u_motion.z == 1.0;
-  float tip = smoothstep(120.0, 170.0, h);
-  float bend = -11.0 * smoothstep(10.0, 50.0, h) + 60.0 * smoothstep(54.0, 99.0, h) + 35.0 * tip * tip;
-  float path = village ? bend : u * (18.0 + 66.0 * u);
-
-  float motion = curtain_motion();
-  float phase = curtain_phase();
-  float roll = 11.0 * u - 3.0 * phase + 0.5 * sin(4.0 * u - phase);
-  float eddy = sin(18.0 * u - 5.0 * phase + 0.9);
-  float curl = sin(roll) + 0.31 * eddy;
-  float wind = 24.0 * u * u * u_motion.w;
-  float drift = wind + (3.5 + 9.0 * motion) * smoothstep(0.0, 0.42, u) * curl;
-  float dx = 100.0 * uv.x + 50.0 - path - drift;
-  float elbow = village ? (1.0 - smoothstep(0.0, 23.0, abs(h - 77.0))) : 0.0;
-  float width = (8.0 + 6.0 * smoothstep(0.0, 0.36, u) + 11.0 * elbow)
-              * (1.0 - 0.72 * smoothstep(0.52, 1.0, u)) * (1.0 + 0.15 * eddy);
-  float wisp = 1.0 - smoothstep(0.08, 1.0, abs(dx) / width);
-  float fade = smoothstep(0.0, 9.0, h) * (1.0 - smoothstep(0.43, 0.99, u));
-  float density = 0.66 + 0.26 * cos(roll) + 0.08 * eddy;
-  return (0.19 + 0.24 * motion) * wisp * fade * density;
-}
-
+${WOODSMOKE_LIB}
 void main() {
   if (v_kind == 0u) discard;
   float pixel = fwidth(v_uv.y);
@@ -383,8 +393,8 @@ void main() {
   vec3 tint;
   float a;
   if (v_kind == FLUE) {
-    tint = vec3(0.8657403, 0.9424137, 1.0);
-    a = woodsmoke(v_uv);
+    tint = woodsmoke_tint();
+    a = woodsmoke(v_uv, u_motion.z == 1.0, 0.0);
   } else if (v_kind == GLINT) {
     float height = min(0.95, max(0.41, 0.62 * pixel));
     float edge = abs(v_uv.y + 0.05 * v_uv.x) / height + 0.75 * p.x * p.x;
@@ -400,12 +410,287 @@ void main() {
     tint = mix(vec3(1.0, 0.7262925, 0.26595044), vec3(1.0, 0.9478201, 0.70184636), core);
     a = v_light * (0.72 * halo + 0.28 * core);
   }
-  a *= u_view.w;
+  a *= u_view.w == 0.0 ? 1.5 * u_air.x * u_air.w : u_view.w;
   fragColor = vec4(tint * a, a);
 }
 `;
 
-// --- 3. Water Details Shader (water-details.wgsl) ---
+// --- 3. Air Shader (air.wgsl) ---
+const AIR_LIB = `
+const uint MIST = 0u;
+const uint CLOUD = 1u;
+const uint GLEAM = 2u;
+const uint PLUME = 3u;
+const uint GOOSE = 4u;
+const uint STAR = 5u;
+
+const vec4 RIDGES[33] = vec4[33](
+  vec4(740.0, 680.0, 760.0, 670.0), vec4(710.0, 730.0, 720.0, 560.0), vec4(640.0, 670.0, 690.0, 490.0),
+  vec4(640.0, 670.0, 640.0, 510.0), vec4(680.0, 680.0, 600.0, 640.0), vec4(800.0, 770.0, 600.0, 690.0),
+  vec4(820.0, 790.0, 660.0, 740.0), vec4(850.0, 810.0, 750.0, 790.0), vec4(860.0, 880.0, 740.0, 830.0),
+  vec4(910.0, 890.0, 770.0, 810.0), vec4(930.0, 900.0, 840.0, 810.0), vec4(950.0, 800.0, 860.0, 880.0),
+  vec4(970.0, 770.0, 900.0, 900.0), vec4(920.0, 760.0, 950.0, 920.0), vec4(890.0, 760.0, 970.0, 960.0),
+  vec4(880.0, 790.0, 990.0, 960.0), vec4(840.0, 740.0, 990.0, 920.0), vec4(770.0, 640.0, 910.0, 890.0),
+  vec4(720.0, 580.0, 890.0, 890.0), vec4(700.0, 570.0, 820.0, 800.0), vec4(560.0, 530.0, 650.0, 740.0),
+  vec4(460.0, 530.0, 550.0, 660.0), vec4(370.0, 560.0, 490.0, 570.0), vec4(410.0, 680.0, 490.0, 450.0),
+  vec4(610.0, 680.0, 610.0, 400.0), vec4(580.0, 680.0, 710.0, 440.0), vec4(610.0, 680.0, 710.0, 550.0),
+  vec4(650.0, 710.0, 680.0, 690.0), vec4(640.0, 800.0, 680.0, 730.0), vec4(640.0, 750.0, 740.0, 680.0),
+  vec4(620.0, 730.0, 740.0, 610.0), vec4(560.0, 730.0, 740.0, 610.0), vec4(560.0, 770.0, 740.0, 680.0)
+);
+const vec4 WIDE_RIDGES[33] = vec4[33](
+  vec4(600.0, 670.0, 730.0, 650.0), vec4(600.0, 670.0, 740.0, 550.0), vec4(610.0, 760.0, 770.0, 520.0),
+  vec4(710.0, 740.0, 750.0, 610.0), vec4(670.0, 710.0, 690.0, 600.0), vec4(640.0, 710.0, 620.0, 500.0),
+  vec4(670.0, 770.0, 620.0, 500.0), vec4(780.0, 780.0, 700.0, 620.0), vec4(830.0, 850.0, 750.0, 720.0),
+  vec4(860.0, 860.0, 780.0, 760.0), vec4(880.0, 840.0, 850.0, 820.0), vec4(940.0, 810.0, 890.0, 810.0),
+  vec4(940.0, 790.0, 930.0, 850.0), vec4(950.0, 720.0, 960.0, 900.0), vec4(910.0, 720.0, 1010.0, 930.0),
+  vec4(880.0, 720.0, 960.0, 960.0), vec4(870.0, 680.0, 960.0, 950.0), vec4(870.0, 620.0, 990.0, 900.0),
+  vec4(790.0, 570.0, 930.0, 840.0), vec4(720.0, 520.0, 900.0, 740.0), vec4(620.0, 520.0, 690.0, 650.0),
+  vec4(460.0, 560.0, 530.0, 490.0), vec4(380.0, 680.0, 500.0, 400.0), vec4(440.0, 740.0, 570.0, 480.0),
+  vec4(580.0, 720.0, 720.0, 610.0), vec4(580.0, 720.0, 690.0, 720.0), vec4(650.0, 720.0, 690.0, 630.0),
+  vec4(600.0, 760.0, 710.0, 610.0), vec4(600.0, 760.0, 740.0, 670.0), vec4(560.0, 660.0, 730.0, 600.0),
+  vec4(580.0, 660.0, 710.0, 550.0), vec4(600.0, 730.0, 730.0, 560.0), vec4(610.0, 770.0, 810.0, 640.0)
+);
+
+float skyline(float x) {
+  float at = clamp(x / u_view.x, 0.0, 0.9999) * 32.0;
+  int i = int(at);
+  bool wide = u_view.x == 5120.0;
+  vec4 here = wide ? WIDE_RIDGES[i] : RIDGES[i];
+  vec4 next = wide ? WIDE_RIDGES[i + 1] : RIDGES[i + 1];
+  return mix(here, next, fract(at))[int(u_motion.z + 0.5)];
+}
+`;
+
+const AIR_VS = `${COMMON_HEADER}
+${AIR_LIB}
+const uint AIR_SLOTS[7] = uint[7](0u, 3u, 8u, 40u, 45u, 54u, 126u);
+
+out vec2 v_uv;
+out vec2 v_point;
+flat out uint v_kind;
+flat out float v_light;
+flat out vec3 v_shape;
+
+vec4 mist_bank(uint scene, bool wide) {
+  if (scene == 0u) return vec4(wide ? 2290.0 : 1720.0, 1196.0, 640.0, 44.0);
+  if (scene == 1u) return vec4(wide ? 2130.0 : 1600.0, 1090.0, 1080.0, 105.0);
+  if (scene == 2u) return vec4(wide ? 2560.0 : 1960.0, 1318.0, 820.0, 46.0);
+  return vec4(wide ? 2440.0 : 1800.0, 1120.0, 980.0, 120.0);
+}
+
+vec3 chimney(uint scene, uint i, bool wide) {
+  if (scene == 0u && i == 0u) return vec3(wide ? 1387.0 : 895.0, 1164.0, 0.55);
+  if (scene != 1u) return vec3(0.0);
+  vec3 foot;
+  vec2 mouth = vec2(87.0, -235.0);
+  if (i == 0u) foot = wide ? vec3(2086.0, 1394.0, 0.65) : vec3(1641.0, 1393.0, 0.61);
+  else if (i == 1u) foot = wide ? vec3(2324.0, 1350.0, 0.48) : vec3(1918.0, 1357.0, 0.51);
+  else if (i == 2u) foot = wide ? vec3(2612.0, 1327.0, 0.40) : vec3(2055.0, 1332.0, 0.37);
+  else if (i == 3u) {
+    foot = wide ? vec3(1184.0, 1458.0, 0.78) : vec3(828.0, 1449.0, 0.76);
+    mouth = vec2(-115.0, -241.0);
+  } else if (wide) foot = vec3(986.0, 1348.0, 0.51);
+  else return vec3(0.0);
+  return vec3(foot.xy + mouth * foot.z, foot.z);
+}
+
+vec3 moon(uint scene, bool wide) {
+  if (scene == 0u) return vec3(wide ? 1132.0 : 640.0, 524.0, 90.0);
+  if (scene == 1u) return wide ? vec3(1426.0, 759.0, 200.0) : vec3(1036.0, 736.0, 200.0);
+  if (scene == 2u) return wide ? vec3(1038.0, 361.0, 150.0) : vec3(700.0, 384.0, 150.0);
+  return vec3(wide ? 1321.0 : 840.0, 356.0, 150.0);
+}
+
+void main() {
+  uint v = uint(gl_VertexID);
+  uint i = uint(gl_InstanceID);
+  uint scene = uint(u_motion.z + 0.5);
+  bool wide = u_view.x == 5120.0;
+  float daylight = u_air.x;
+  float lap = u_air.z;
+  float phase = curtain_phase();
+  float motion = curtain_motion();
+  vec2 corner = 2.0 * vec2(float(v % 2u), float(v / 2u)) - 1.0;
+  uint kind = MIST;
+  for (uint k = 1u; k <= STAR; k++) {
+    if (i >= AIR_SLOTS[k]) kind = k;
+  }
+  uint n = i - AIR_SLOTS[kind];
+  float fn = float(n);
+  uint seed = 977u * scene + 31u * i + 5u;
+  vec4 r;
+  r.x = rand(seed);
+  r.y = rand(seed);
+  r.z = rand(seed);
+  r.w = rand(seed);
+
+  vec2 centre = vec2(0.0);
+  vec2 size = vec2(0.0);
+  float lean = 0.0;
+  float light = 0.0;
+  float extra = r.x;
+  if (kind == MIST) {
+    vec4 bank = mist_bank(scene, wide);
+    centre = bank.xy + (fn - 1.0) * vec2(0.24, 0.42) * bank.zw;
+    size = bank.zw * vec2(wide ? 1.2 : 1.0, 1.0);
+    extra = fn;
+    light = mix(0.20, 0.26, daylight) * (0.8 + 0.2 * motion);
+  } else if (kind == CLOUD) {
+    size = vec2(560.0 + 380.0 * r.y, 52.0 + 40.0 * r.z);
+    float crossing = fract((fn + 0.5 * r.x) / 5.0 + lap * float(2u + n % 2u));
+    centre = vec2(mix(-size.x, u_view.x + size.x, crossing), 120.0 + 400.0 * fract(0.618 * fn + 0.25 * r.w));
+    lean = scene == 3u ? -0.012 : -0.085;
+    extra = fn + r.x;
+    light = mix(0.20, 0.50, daylight) * (0.75 + 0.25 * r.w);
+  } else if (kind == GLEAM) {
+    if (scene != 1u) {
+      // Open water: rows, then the left and right shore of each.
+      vec2 rows = scene == 0u ? vec2(1262.0, 1724.0) : scene == 2u ? vec2(1372.0, 1712.0) : vec2(1545.0, 1742.0);
+      vec2 top = wide ? vec2(2190.0, 3560.0) : vec2(1720.0, 2790.0);
+      vec2 bottom = top + vec2(130.0, -330.0);
+      if (scene == 0u) {
+        top = vec2(1330.0, 2240.0) + (wide ? 570.0 : 0.0);
+        bottom = vec2(1200.0, 2440.0) + (wide ? 570.0 : 0.0);
+      } else if (scene == 3u) {
+        top = vec2(1590.0, 1980.0) + (wide ? 640.0 : 0.0);
+        bottom = vec2(1600.0, 1840.0) + (wide ? 640.0 : 0.0);
+      }
+      bool river = scene == 3u;
+      float life = fract(r.w + phase / TAU * (river ? 1.0 : float(2u + n % 2u)));
+      float row = river ? life : (fn + r.x) / 32.0;
+      float depth = row * row * 0.45 + row * 0.55;
+      vec2 shore = mix(top, bottom, depth);
+      vec2 sway = (0.5 + 0.5 * motion) * vec2(16.0 * sin(phase + 6.0 * r.z), 2.0 * sin(2.0 * phase + 6.0 * r.x));
+      float across = 0.5 + (r.y - 0.5) * (river ? 1.0 : 0.30 + 0.70 * r.x * r.x);
+      size = vec2((14.0 + 46.0 * r.z * r.z) * (0.45 + 0.95 * depth), 12.0);
+      centre = vec2(mix(shore.x, shore.y, across), mix(rows.x, rows.y, depth)) + sway;
+      float glint = 4.0 * life * (1.0 - life);
+      light = mix(0.42, 0.72, daylight) * (river ? min(1.0, 2.2 * glint) : glint * glint) * (0.8 + 0.2 * motion);
+    }
+  } else if (kind == PLUME) {
+    vec3 mouth = chimney(scene, n, wide);
+    size = vec2(100.0, 84.0) * mouth.z * 1.25;
+    centre = mouth.xy + vec2(0.5, -1.0) * size;
+    extra = 1.7 * fn;
+    light = mouth.z > 0.0 ? 1.0 + 0.5 * daylight : 0.0;
+  } else if (kind == GOOSE) {
+    float flight = fract(3.0 * lap + 0.31 * float(scene));
+    float rank = float((n + 1u) / 2u);
+    float side = n % 2u == 1u ? 0.8 : -1.0;
+    float lead = mix(-300.0, u_view.x + 500.0, flight / 0.2);
+    vec2 bob = vec2(6.0 * sin(phase + 2.1 * fn), 4.0 * sin(2.0 * phase + 1.7 * fn));
+    centre = vec2(lead - 48.0 * rank - 16.0 * r.x, 330.0 - 0.03 * lead + side * 21.0 * rank + 9.0 * r.y) + bob;
+    size = vec2(20.0, 14.0);
+    float effort = smoothstep(-0.6, 0.0, sin(2.0 * phase - 0.4 * rank));
+    extra = mix(0.30, sin(26.0 * phase - 0.9 * rank + 2.0 * r.z), effort);
+    light = flight < 0.2 ? 0.62 * smoothstep(0.1, 0.4, daylight) : 0.0;
+  } else {
+    float y = 24.0 + 880.0 * pow(r.y, 1.35);
+    centre = vec2(u_view.x * (fn + r.x) / 72.0, y);
+    vec3 orb = moon(scene, wide);
+    bool clear = y < skyline(centre.x) - 40.0 && distance(centre, orb.xy) > orb.z;
+    float bright = r.z * r.z * r.z;
+    size = vec2(11.0 + 5.0 * bright);
+    extra = bright;
+    float twinkle = sin(float(3u + n % 4u) * phase + 6.3 * r.w) * sin(float(5u + n % 3u) * phase + 6.3 * r.z);
+    light = clear ? u_air.y * (0.34 + 0.62 * bright) * (0.68 + (0.22 + 0.10 * motion) * twinkle) : 0.0;
+    light *= mix(1.0 - smoothstep(160.0, 620.0, y), 1.0, smoothstep(0.5, 1.0, u_air.y));
+  }
+
+  v_uv = corner;
+  v_kind = kind;
+  v_light = light * u_air.w;
+  v_shape = vec3(size, extra);
+  v_point = vec2(0.0);
+  gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
+  if (v_light <= 0.0) return;
+  vec2 offset = corner * size;
+  v_point = centre + offset + vec2(0.0, lean * offset.x);
+  vec2 screen = (v_point + vec2(0.0, u_view.y == 2400.0 ? 144.0 : 0.0) - u_crop.xy) / u_crop.zw;
+  gl_Position = vec4(screen * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}
+`;
+
+const AIR_FS = `${COMMON_HEADER}
+${AIR_LIB}
+${WOODSMOKE_LIB}
+in vec2 v_uv;
+in vec2 v_point;
+flat in uint v_kind;
+flat in float v_light;
+flat in vec3 v_shape;
+out vec4 fragColor;
+
+float cell(float x, float y, float period) {
+  float column = x - period * floor(x / period);
+  return float(pcg(uint(column) + 4096u * uint(y + 16.0))) / 4294967295.0;
+}
+
+float drift_noise(vec2 p, float period) {
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  vec2 s = f * f * (3.0 - 2.0 * f);
+  return mix(mix(cell(i.x, i.y, period), cell(i.x + 1.0, i.y, period), s.x),
+             mix(cell(i.x, i.y + 1.0, period), cell(i.x + 1.0, i.y + 1.0, period), s.x), s.y);
+}
+
+float cirrus(vec2 uv, float seed) {
+  float slip = 32.0 * u_air.z;
+  float y = uv.y + 0.20 * sin(2.2 * uv.x + 3.0 * seed);
+  float strand = drift_noise(vec2(1.7 * uv.x + slip + 9.0 * seed, 2.6 * y + 5.0 * seed), 32.0);
+  float fine = drift_noise(vec2(4.4 * uv.x + 2.0 * slip + 4.0 * seed, 8.0 * y + 3.0 * seed), 64.0);
+  float bank = pow(max(0.0, 1.0 - uv.x * uv.x), 1.4) * (1.0 - smoothstep(0.25, 1.0, abs(uv.y)));
+  return bank * smoothstep(0.34, 0.92, 0.68 * strand + 0.32 * fine + 0.12 * bank);
+}
+
+float goose(vec2 p, float pixel, float beat) {
+  float s = abs(p.x);
+  float wing = -0.52 * beat * s + (0.10 + 0.34 * beat) * s * s - 0.05;
+  float halfWidth = 0.03 + 0.10 * (1.0 - s);
+  float edge = max(0.0, 1.0 - max(0.0, abs(p.y - wing) - halfWidth) / (0.9 * pixel));
+  float wings = edge * (1.0 - smoothstep(0.80, 1.0, s)) * min(1.0, 2.4 * halfWidth / pixel);
+  float body = 1.0 - smoothstep(0.6, 1.5, length((p - vec2(0.10, 0.0)) / vec2(0.34, 0.10)));
+  return max(wings, body);
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 pixel = fwidth(uv);
+  float daylight = u_air.x;
+  float seed = v_shape.z;
+  vec3 tint = mix(vec3(0.60969, 0.84650093, 1.0), vec3(0.9542565, 0.9860331, 1.0), daylight);
+  float mask = 0.0;
+  if (v_kind == MIST) {
+    vec2 flow = v_point / vec2(420.0, 95.0) + vec2(-24.0 * (2.0 + seed) * u_air.z, 3.0 * seed);
+    float low = drift_noise(flow, 24.0);
+    float fine = drift_noise(2.0 * flow + 5.0, 48.0);
+    float bank = (1.0 - smoothstep(0.35, 1.0, abs(uv.x))) * (1.0 - smoothstep(0.1, 1.0, abs(uv.y)));
+    mask = bank * smoothstep(0.28, 0.82, 0.66 * low + 0.34 * fine);
+  } else if (v_kind == CLOUD) {
+    mask = cirrus(uv, seed) * smoothstep(6.0, 110.0, skyline(v_point.x) - v_point.y);
+    tint = mix(vec3(0.7203827, 0.82314396, 1.0), vec3(1.0), daylight);
+  } else if (v_kind == GLEAM) {
+    float height = min(0.95, max(0.30, 0.55 * pixel.y));
+    float edge = abs(uv.y + 0.05 * uv.x) / height + 0.75 * uv.x * uv.x;
+    mask = (1.0 - smoothstep(0.12, 1.0, edge)) * (1.0 - smoothstep(0.65, 1.0, abs(uv.x))) * (0.30 / height);
+  } else if (v_kind == PLUME) {
+    mask = woodsmoke(uv, false, seed);
+    tint = woodsmoke_tint();
+  } else if (v_kind == GOOSE) {
+    mask = goose(uv * v_shape.xy / 20.0, pixel.x * v_shape.x / 20.0, seed);
+    tint = vec3(0.14548117, 0.25275195, 0.40141836);
+  } else {
+    float r = length(uv) * v_shape.x;
+    float core = max(2.0, 0.60 * pixel.x * v_shape.x);
+    mask = exp(-r * r / (core * core)) + 0.16 * seed * exp(-r * r / 30.0);
+    tint = mix(vec3(0.8205712, 0.9231663, 1.0), vec3(1.0, 0.9687112, 0.89205444), fract(7.0 * seed));
+  }
+  float a = clamp(v_light * mask, 0.0, 1.0);
+  fragColor = vec4(tint * a, a);
+}
+`;
+
+// --- 4. Water Details Shader (water-details.wgsl) ---
 const WATER_DETAIL_VS = `${COMMON_HEADER}
 const vec3 FJORD_FLECKS[16] = vec3[16](
   vec3(14.0, 1499.0, 25.0), vec3(-13.0, 1509.0, 34.0), vec3(-11.0, 1519.0, 29.0), vec3(13.0, 1535.0, 19.0),
@@ -505,7 +790,7 @@ void main() {
 }
 `;
 
-// --- 4. Snow Details Shader (snow-details.wgsl) ---
+// --- 5. Snow Details Shader (snow-details.wgsl) ---
 const SNOW_DETAIL_VS = `${COMMON_HEADER}
 ${COZY_PATCH_LIB}
 
@@ -666,7 +951,10 @@ export class MotionClock {
       const detailMix = details
         ? Math.min(1, this.prev.detailMix + fade)
         : Math.max(0, this.prev.detailMix - fade);
-      next = { timestamp: nowSeconds, seconds, amount, rate, drift: nextDrift, detailMix };
+      const pace = (0.8 + 0.2 * this.prev.amount) * (1 + 1.8 * this.prev.drift);
+      const lap = (this.prev.lap + (dt * pace) / LAP) % 1;
+      const arrival = Math.min(1, this.prev.arrival + dt / ARRIVAL);
+      next = { timestamp: nowSeconds, seconds, amount, rate, drift: nextDrift, detailMix, lap, arrival };
     } else {
       next = {
         timestamp: nowSeconds,
@@ -675,12 +963,18 @@ export class MotionClock {
         rate: targetRate,
         drift,
         detailMix: details ? 1 : 0,
+        lap: (nowSeconds / LAP) % 1,
+        arrival: 0,
       };
     }
     this.prev = next;
     return next;
   }
 }
+
+/** Seconds in one lap of the slow clock, and in which a scene comes to life (motion.rs). */
+const LAP = 900;
+const ARRIVAL = 1.5;
 
 export const LIGHTHOUSE_PERIOD = 6.0;
 export const LIGHTHOUSE_REDUCED_LEVEL = 0.22;
@@ -743,6 +1037,7 @@ function compileProgram(gl, vsSrc, fsSrc) {
     uCrop: gl.getUniformLocation(prog, "u_crop"),
     uView: gl.getUniformLocation(prog, "u_view"),
     uMotion: gl.getUniformLocation(prog, "u_motion"),
+    uAir: gl.getUniformLocation(prog, "u_air"),
   };
 }
 
@@ -818,6 +1113,7 @@ export class AuroraWebGLPreview {
     this.programs = {
       aurora: compileProgram(gl, AURORA_VS, AURORA_FS),
       cozy: compileProgram(gl, COZY_VS, COZY_FS),
+      air: compileProgram(gl, AIR_VS, AIR_FS),
       waterDetail: compileProgram(gl, WATER_DETAIL_VS, WATER_DETAIL_FS),
       snowDetail: compileProgram(gl, SNOW_DETAIL_VS, SNOW_DETAIL_FS),
     };
@@ -825,7 +1121,8 @@ export class AuroraWebGLPreview {
   }
 
   setParams(params) {
-    const sceneChanged = this.params && this.params.sceneId !== params.sceneId;
+    const sceneChanged =
+      this.params && (this.params.sceneId !== params.sceneId || this.params.day !== params.day);
     this.params = params;
     if (sceneChanged) {
       this.clock.reset();
@@ -909,6 +1206,7 @@ export class AuroraWebGLPreview {
 
     const step = this.clock.step(nowSeconds, p.level, windDrift(p.wind), Boolean(p.details));
     const beacon = lighthouseFlash(step.timestamp);
+    const daylight = p.day ? 1 : 0;
 
     gl.viewport(0, 0, surfaceW, surfaceH);
     gl.disable(gl.DEPTH_TEST);
@@ -924,19 +1222,23 @@ export class AuroraWebGLPreview {
       gl.uniform4f(program.uCrop, 0, 0, shaderW, shaderH);
       gl.uniform4f(program.uView, shaderW, shaderH, beacon, strength);
       gl.uniform4f(program.uMotion, step.amount, step.seconds, scene.motionCode, step.drift);
+      gl.uniform4f(program.uAir, daylight, 1 - daylight, step.lap, step.arrival);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, vertices, instances);
     };
 
-    // Main light pass
-    if (scene.id === "aurora-fjord") {
-      drawPass(this.programs.aurora, 1.0, 130, 6);
-    } else {
+    const lamps = 1 - daylight;
+    drawPass(this.programs.air, lamps, 4, 126);
+
+    // Main light pass. By day the fjord has none and the others keep only their chimneys.
+    if (scene.id !== "aurora-fjord") {
       const instances = scene.id === "lantern-bridge" && shaderW === 5120 ? 18 : 16;
-      drawPass(this.programs.cozy, 1.0, 4, instances);
+      drawPass(this.programs.cozy, lamps, 4, instances);
+    } else if (!p.day) {
+      drawPass(this.programs.aurora, lamps, 130, 6);
     }
 
     // Extra details pass
-    if (step.detailMix > 0.001) {
+    if (step.detailMix > 0.001 && !p.day) {
       const isWater = scene.id === "aurora-fjord" || scene.id === "pine-valley";
       drawPass(
         isWater ? this.programs.waterDetail : this.programs.snowDetail,

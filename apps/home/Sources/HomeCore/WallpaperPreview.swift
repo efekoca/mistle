@@ -218,13 +218,13 @@ struct PreviewMotion {
     }
 
     func playback(
-        scene: WinterScene, time: PreviewTime, imageSize: CGSize,
+        scene: WinterScene, imageSize: CGSize,
         state: AgentState, reduceMotion: Bool, available: @autoclosure () -> Bool
     ) -> Bool? {
         // Bundled JPEG fallbacks are 1600 × 900 and thumbnails are at most 800 px.
         let framed = (imageSize.width == 3840 && (imageSize.height == 2160 || imageSize.height == 2400))
             || imageSize == CGSize(width: 5120, height: 2160)
-        guard time == .night, let wallpaperMotion = state.sceneMotion(for: scene),
+        guard let wallpaperMotion = state.sceneMotion(for: scene),
             !reduceMotion, framed, available()
         else { return nil }
         return override ?? wallpaperMotion
@@ -247,7 +247,7 @@ private struct ArtworkCanvas: View {
     var body: some View {
         let imageSize = image.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
         let playing = motion.playback(
-            scene: scene, time: time, imageSize: imageSize, state: state,
+            scene: scene, imageSize: imageSize, state: state,
             reduceMotion: reduceMotion, available: AuroraPreview.available
         )
         ZStack {
@@ -268,7 +268,7 @@ private struct ArtworkCanvas: View {
             if playing == true {
                 AuroraPreview(
                     imageSize: imageSize, viewport: size, zoom: zoom,
-                    level: motion.level(saved: state.wallpaperMotionLevel), scene: scene,
+                    level: motion.level(saved: state.wallpaperMotionLevel), scene: scene, time: time,
                     wind: state.wind, details: motion.details(saved: state.wallpaperMotionDetails) ?? false
                 )
                 .allowsHitTesting(false)
@@ -299,7 +299,7 @@ private struct ArtworkCanvas: View {
         .help("Double-click to zoom. Drag to move around.")
         .overlay(alignment: .bottomTrailing) {
             if let playing {
-                PreviewMotionControls(scene: scene, state: state, playing: playing, motion: $motion, send: send)
+                PreviewMotionControls(scene: scene, time: time, state: state, playing: playing, motion: $motion, send: send)
                     .padding(14)
             }
         }
@@ -314,6 +314,7 @@ private struct ArtworkCanvas: View {
 
 struct PreviewMotionControls: View {
     let scene: WinterScene
+    let time: PreviewTime
     let state: AgentState
     let playing: Bool
     @Binding var motion: PreviewMotion
@@ -359,7 +360,8 @@ struct PreviewMotionControls: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        if let details = motion.details(saved: state.wallpaperMotionDetails) {
+        // The extra details are plays of lamplight.
+        if time == .night, let details = motion.details(saved: state.wallpaperMotionDetails) {
             let showing = playing && details
             let title = showing ? "Hide Extra Details in Preview" : "Show Extra Details in Preview"
             Button {

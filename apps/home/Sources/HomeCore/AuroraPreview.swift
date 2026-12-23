@@ -13,9 +13,10 @@ extension WinterScene {
         }
     }
 
-    func lightGeometry(width: CGFloat) -> (vertices: Int, instances: Int) {
+    /// The lights of the scene. By day the Fjord has none and the others keep only their chimneys.
+    func lightGeometry(width: CGFloat, time: PreviewTime = .night) -> (vertices: Int, instances: Int)? {
         switch self {
-        case .auroraFjord: (130, 6)
+        case .auroraFjord: time == .day ? nil : (130, 6)
         case .lanternBridge where width == 5120: (4, 18)
         default: (4, 16)
         }
@@ -29,6 +30,7 @@ struct AuroraPreview: View {
     let zoom: ArtworkZoom
     let level: MotionLevel
     let scene: WinterScene
+    let time: PreviewTime
     let wind: String
     var details = false
 
@@ -47,7 +49,7 @@ struct AuroraPreview: View {
         if let pass = AuroraPass.shared {
             let scale = max(viewport.width / imageSize.width, viewport.height / imageSize.height) * zoom.factor
             LightSurface(pass: pass, size: imageSize, level: level, scene: scene,
-                         drift: Self.drift(for: wind), details: details)
+                         time: time, drift: Self.drift(for: wind), details: details)
                 .id(scene)
                 .frame(width: imageSize.width * scale, height: imageSize.height * scale)
                 .offset(zoom.offset)
@@ -59,12 +61,16 @@ struct AuroraPreview: View {
 struct AuroraClock {
     static let lighthousePeriod: Double = 6
     static let lighthouseReducedLevel: Double = 0.22
+    static let lapSeconds: Double = 900
+    static let arrivalSeconds: Double = 1.5
 
     let timestamp: Double
     let seconds: Double
     let amount: Double
     let drift: Double
     let detailMix: Double
+    let lap: Double
+    let arrival: Double
     private let rate: Double
 
     static func lighthouseFlash(at seconds: Double, reduceMotion: Bool = false) -> Double {
@@ -93,12 +99,17 @@ struct AuroraClock {
             self.drift = previous.drift + (1 - exp(-dt / 0.8)) * (drift - previous.drift)
             let fade = dt / 0.35
             detailMix = details ? min(1, previous.detailMix + fade) : max(0, previous.detailMix - fade)
+            let pace = (0.8 + 0.2 * previous.amount) * (1 + 1.8 * previous.drift)
+            lap = (previous.lap + dt * pace / Self.lapSeconds).truncatingRemainder(dividingBy: 1)
+            arrival = min(1, previous.arrival + dt / Self.arrivalSeconds)
         } else {
             seconds = now.truncatingRemainder(dividingBy: profile.period) * target
             amount = profile.height
             rate = target
             self.drift = drift
             detailMix = details ? 1 : 0
+            lap = (now / Self.lapSeconds).truncatingRemainder(dividingBy: 1)
+            arrival = 0
         }
     }
 }
@@ -109,6 +120,7 @@ final class AuroraPass {
         .flatMap { AuroraPass(libraryURL: $0) }
 
     let queue: MTLCommandQueue
+    private let air: MTLRenderPipelineState
     private let aurora: MTLRenderPipelineState
     private let cozy: MTLRenderPipelineState
     private let waterDetail: MTLRenderPipelineState
@@ -133,9 +145,10 @@ final class AuroraPass {
             descriptor.fragmentFunction = fragment
             return try? device.makeRenderPipelineState(descriptor: descriptor)
         }
-        guard let aurora = pipeline("aurora"), let cozy = pipeline("cozy"),
+        guard let air = pipeline("air"), let aurora = pipeline("aurora"), let cozy = pipeline("cozy"),
               let waterDetail = pipeline("water_detail"), let snowDetail = pipeline("snow_detail")
         else { return nil }
+        self.air = air
         self.aurora = aurora
         self.cozy = cozy
         self.waterDetail = waterDetail
@@ -143,7 +156,8 @@ final class AuroraPass {
         self.queue = queue
     }
 
-    func encode(to texture: MTLTexture, size: CGSize, clock: AuroraClock, scene: WinterScene) -> MTLCommandBuffer? {
+    func encode(to texture: MTLTexture, size: CGSize, clock: AuroraClock, scene: WinterScene,
+                time: PreviewTime) -> MTLCommandBuffer? {
         let pass = MTLRenderPassDescriptor()
         let target = pass.colorAttachments[0]!
         target.texture = texture
@@ -154,17 +168,22 @@ final class AuroraPass {
             let draw = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         let w = Float(size.width), h = Float(size.height)
         let beacon = Float(AuroraClock.lighthouseFlash(at: clock.timestamp))
+        let daylight: Float = time == .day ? 1 : 0
         var params = (
-            SIMD4<Float>(0, 0, w, h), SIMD4<Float>(w, h, beacon, 1),
-            SIMD4<Float>(Float(clock.amount), Float(clock.seconds), scene.motionCode, Float(clock.drift))
+            SIMD4<Float>(0, 0, w, h), SIMD4<Float>(w, h, beacon, 1 - daylight),
+            SIMD4<Float>(Float(clock.amount), Float(clock.seconds), scene.motionCode, Float(clock.drift)),
+            SIMD4<Float>(daylight, 1 - daylight, Float(clock.lap), Float(clock.arrival))
         )
-        let geometry = scene.lightGeometry(width: size.width)
-        draw.setRenderPipelineState(scene == .auroraFjord ? aurora : cozy)
         draw.setVertexBytes(&params, length: MemoryLayout.size(ofValue: params), index: 7)
         draw.setFragmentBytes(&params, length: MemoryLayout.size(ofValue: params), index: 7)
-        draw.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: geometry.vertices,
-                            instanceCount: geometry.instances)
-        if clock.detailMix > 0 {
+        draw.setRenderPipelineState(air)
+        draw.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 126)
+        if let geometry = scene.lightGeometry(width: size.width, time: time) {
+            draw.setRenderPipelineState(scene == .auroraFjord ? aurora : cozy)
+            draw.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: geometry.vertices,
+                                instanceCount: geometry.instances)
+        }
+        if clock.detailMix > 0, time == .night {
             let water = scene == .auroraFjord || scene == .pineValley
             draw.setRenderPipelineState(water ? waterDetail : snowDetail)
             if clock.detailMix < 1 {
@@ -184,11 +203,12 @@ private struct LightSurface: NSViewRepresentable {
     let size: CGSize
     let level: MotionLevel
     let scene: WinterScene
+    let time: PreviewTime
     let drift: Double
     let details: Bool
 
     func makeNSView(context: Context) -> AuroraLightView {
-        AuroraLightView(pass: pass, size: size, level: level, scene: scene, drift: drift)
+        AuroraLightView(pass: pass, size: size, level: level, scene: scene, time: time, drift: drift)
     }
     func updateNSView(_ view: AuroraLightView, context: Context) {
         view.level = level
@@ -224,6 +244,7 @@ private final class AuroraLightView: NSView {
     var drift: Double
     var details = false
     private let scene: WinterScene
+    private let time: PreviewTime
     private var clock: AuroraClock?
     private let pass: AuroraPass
     private let size: CGSize
@@ -232,11 +253,12 @@ private final class AuroraLightView: NSView {
     private var front: Int?
     private var drawing = false
 
-    init(pass: AuroraPass, size: CGSize, level: MotionLevel, scene: WinterScene, drift: Double) {
+    init(pass: AuroraPass, size: CGSize, level: MotionLevel, scene: WinterScene, time: PreviewTime, drift: Double) {
         self.pass = pass
         self.size = size
         self.level = level
         self.scene = scene
+        self.time = time
         self.drift = drift
         frames = (0..<3).compactMap { _ in AuroraFrame(device: pass.queue.device, size: size) }
         super.init(frame: .zero)
@@ -266,7 +288,8 @@ private final class AuroraLightView: NSView {
             let i = frames.indices.first(where: { $0 != front && !frames[$0].surface.isInUse })
         else { return }
         let next = AuroraClock(at: sender.timestamp, level: level, drift: drift, details: details, after: clock)
-        guard let commands = pass.encode(to: frames[i].texture, size: size, clock: next, scene: scene) else { return }
+        guard let commands = pass.encode(to: frames[i].texture, size: size, clock: next, scene: scene, time: time)
+        else { return }
         clock = next
         drawing = true
         commands.addCompletedHandler { [weak self] result in
