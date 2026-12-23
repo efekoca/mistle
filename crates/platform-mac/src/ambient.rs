@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 
 use effects_core::MotionLevel;
 use effects_core::wallpaper::motion::{MotionClock, due, motion_uniforms};
@@ -23,6 +23,7 @@ use crate::{render, snow::Scene, stats, wallpaper::Library};
 // A preference change never needs to close the panel or allocate a new surface.
 static MOTION_LEVEL: AtomicU8 = AtomicU8::new(1);
 static EXTRA_DETAILS: AtomicBool = AtomicBool::new(false);
+static MINUTE: AtomicU16 = AtomicU16::new(0);
 
 pub(crate) fn set_motion(level: MotionLevel, details: bool) {
     EXTRA_DETAILS.store(details, Relaxed);
@@ -36,12 +37,12 @@ pub(crate) fn set_motion(level: MotionLevel, details: bool) {
     }
 }
 
-fn local_light() -> Light {
+fn local_minute() -> u16 {
     let now = NSCalendar::currentCalendar().components_fromDate(
         NSCalendarUnit::Hour | NSCalendarUnit::Minute,
         &NSDate::date(),
     );
-    Light::at((now.hour() * 60 + now.minute()) as u16)
+    (now.hour() * 60 + now.minute()) as u16
 }
 
 /// Visible rectangle in the original file, measured from its top left.
@@ -61,7 +62,6 @@ pub(crate) struct Motion {
 #[derive(Clone, Copy, PartialEq)]
 struct Artwork {
     scene: MotionScene,
-    light: Light,
     params: [f32; 6],
 }
 
@@ -97,13 +97,13 @@ impl Motion {
         library: &Library,
         scene: &str,
     ) {
+        let minute = local_minute();
+        MINUTE.store(minute, Relaxed);
         let rect = screen.frame();
         let Some(artwork) = MotionScene::from_id(scene).and_then(|effect| {
-            let light = local_light();
             let size = library.active_variant(screen, scene)?;
             Some(Artwork {
                 scene: effect,
-                light,
                 params: params(rect.size, size),
             })
         }) else {
@@ -136,9 +136,11 @@ impl Motion {
         view.setLayer(Some(&target.layer));
         view.setWantsLayer(true);
         let active = Arc::new(AtomicBool::new(true));
+        let light = Light::at(minute);
         let frame = Frame {
             target,
             artwork,
+            light,
             clock: None,
             active: active.clone(),
         };
@@ -148,7 +150,7 @@ impl Motion {
             "scene motion · {scene} {}x{} · strength {} · level {}",
             artwork.params[4],
             artwork.params[5],
-            artwork.light.lamps,
+            light.lamps,
             panel.level()
         ));
         self.current.replace(Some(Backdrop {
@@ -163,6 +165,7 @@ impl Motion {
 pub(crate) struct Frame {
     target: Target,
     artwork: Artwork,
+    light: Light,
     clock: Option<MotionClock>,
     active: Arc<AtomicBool>,
 }
@@ -208,9 +211,10 @@ impl Frame {
         );
         let Artwork {
             scene: effect,
-            light,
             params,
         } = self.artwork;
+        let passed = self.clock.map_or(0.0, |old| now - old.last);
+        let light = self.light.toward(Light::at(MINUTE.load(Relaxed)), passed);
         let params = motion_uniforms(params, effect, light, now, &clock, false);
         if self.target.present_if(|surface| {
             scene.draw_motion(queue, surface, params, clock.detail_mix as f32, enabled) && enabled()
@@ -221,6 +225,7 @@ impl Frame {
                 ));
             }
             self.clock = Some(clock);
+            self.light = light;
         }
     }
 }

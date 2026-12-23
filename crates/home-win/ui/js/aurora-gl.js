@@ -130,7 +130,7 @@ out vec4 fragColor;
 void main() {
   if (v_strip == 0u) {
     float flash = v_weight;
-    float dim = u_view.w > 0.0 ? (0.85 + 0.15 * u_view.w) : 1.0;
+    float dim = min(1.2833333 * u_view.w, 0.85 + 0.15 * u_view.w);
     float r = length(v_uv);
     float outer = 1.0 - smoothstep(0.0, 1.0, r);
     float inner = 1.0 - smoothstep(0.0, 0.50, r);
@@ -410,7 +410,8 @@ void main() {
     tint = mix(vec3(1.0, 0.7262925, 0.26595044), vec3(1.0, 0.9478201, 0.70184636), core);
     a = v_light * (0.72 * halo + 0.28 * core);
   }
-  a *= u_view.w == 0.0 ? 1.5 * u_air.x * u_air.w : u_view.w;
+  float smoke = max(u_view.w, 1.5 * u_air.x * u_air.w);
+  a *= v_kind == FLUE ? smoke : u_view.w;
   fragColor = vec4(tint * a, a);
 }
 `;

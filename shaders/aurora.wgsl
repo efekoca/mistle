@@ -114,7 +114,8 @@ fn aurora_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) strip: u32)
 fn aurora_fs(in: AuroraOut) -> @location(0) vec4f {
     if in.strip == 0u {
         let flash = in.weight;
-        let dim = select(1.0, 0.85 + 0.15 * aurora.strength, aurora.strength > 0.0);
+        // Nearly full from dusk on; below that it fades out with the other lamps.
+        let dim = min(1.2833333 * aurora.strength, 0.85 + 0.15 * aurora.strength);
         let r = length(in.uv);
         let outer = 1.0 - smoothstep(0.0, 1.0, r);
         let inner = 1.0 - smoothstep(0.0, 0.50, r);

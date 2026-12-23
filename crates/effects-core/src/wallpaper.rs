@@ -37,6 +37,9 @@ impl MotionScene {
     }
 }
 
+/// Seconds in which full light turns to none when a wallpaper moves to its next hour.
+const TURN: f64 = 4.0;
+
 /// What the painted hour of a wallpaper leaves for the motion layer to light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
@@ -59,6 +62,23 @@ impl Light {
             lamps,
             daylight,
             stars,
+        }
+    }
+
+    /// This light `seconds` later, on its way to `target`.
+    pub fn toward(self, target: Self, seconds: f64) -> Self {
+        let step = (seconds / TURN).max(0.0) as f32;
+        let ease = |from: f32, to: f32| {
+            if (to - from).abs() <= step {
+                to
+            } else {
+                from + step.copysign(to - from)
+            }
+        };
+        Self {
+            lamps: ease(self.lamps, target.lamps),
+            daylight: ease(self.daylight, target.daylight),
+            stars: ease(self.stars, target.stars),
         }
     }
 }
@@ -257,6 +277,28 @@ mod tests {
                 stars,
             };
             assert_eq!(Light::at(minute), expected, "at {minute}");
+        }
+    }
+
+    #[test]
+    fn one_hour_turns_into_the_next_without_a_jump() {
+        let hours = [0, 480, 780, 1200].map(Light::at);
+        for (from, to) in hours.iter().zip(hours.iter().cycle().skip(1)) {
+            let mut light = *from;
+            assert_eq!(light.toward(*to, 0.0), *from);
+            for _ in 0..61 {
+                let next = light.toward(*to, 1.0 / 15.0);
+                for (a, b) in [
+                    (light.lamps, next.lamps),
+                    (light.daylight, next.daylight),
+                    (light.stars, next.stars),
+                ] {
+                    assert!((a - b).abs() < 0.017, "{a} to {b}");
+                }
+                light = next;
+            }
+            // Exactly, because the lamp passes are skipped only at zero.
+            assert_eq!(light, *to);
         }
     }
 

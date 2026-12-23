@@ -12,7 +12,7 @@ The first public version, for macOS 14 and later on Apple silicon and Intel.
 - **Kiri**, a 3D cat who walks along the screen, the Dock and your windows, naps and plays with snowballs. Four coats, and a name you can change. You can turn Kiri off under Objects.
 - **A Christmas tree** with twelve ornaments, lights, a star and gift boxes to arrange.
 - **Hesper**, a visitor with a lantern, and a **snowplow** that clears the snow.
-- **Four winter wallpapers** that follow the time of day. At sunset and at night they move: northern lights, a lighthouse, chimney smoke and flickering lanterns.
+- **Four winter wallpapers** that follow the time of day and move at any hour: drifting clouds and mist, glinting water, chimney smoke and passing geese. After sunset come stars, northern lights, a lighthouse and flickering lanterns.
 - **Postcards.** Save your scene as a picture or a short looping clip.
 - Drawing stops in full screen, Mission Control and games. There are fewer flakes on battery, and Reduce Motion is respected.
 - Mistle checks for a new version once a day and installs it when you agree.

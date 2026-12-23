@@ -867,14 +867,16 @@ struct AmbientMonitor {
     planned: PlannedMotion,
     mapped_rect: PixelRect,
     clock: Option<MotionClock>,
+    light: Light,
     first_frame_logged: bool,
 }
 
 impl AmbientMonitor {
-    /// A new scene or hour comes to life from the start.
+    /// A new scene comes to life from the start.
     fn plan(&mut self, planned: PlannedMotion) {
-        if (self.planned.scene, self.planned.light) != (planned.scene, planned.light) {
+        if self.planned.scene != planned.scene {
             self.clock = None;
+            self.light = planned.light;
         }
         self.planned = planned;
     }
@@ -1396,6 +1398,7 @@ impl HostState {
                 planned: *planned,
                 mapped_rect,
                 clock: None,
+                light: planned.light,
                 first_frame_logged: false,
             });
         }
@@ -1417,10 +1420,12 @@ impl HostState {
                 }
                 let next_clock =
                     MotionClock::sample(mon.clock, now, self.state.level, wind, self.state.details);
+                let passed = mon.clock.map_or(0.0, |old| now - old.last);
+                let light = mon.light.toward(mon.planned.light, passed);
                 let uniforms = build_uniforms(
                     mon.planned.artwork,
                     mon.planned.scene,
-                    mon.planned.light,
+                    light,
                     now,
                     &next_clock,
                 );
@@ -1444,6 +1449,7 @@ impl HostState {
                             ));
                         }
                         mon.clock = Some(next_clock);
+                        mon.light = light;
                     }
                     Ok(false) => {
                         self.frame_busy = true;

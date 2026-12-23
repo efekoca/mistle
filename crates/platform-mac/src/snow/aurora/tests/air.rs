@@ -198,6 +198,37 @@ fn both_clocks_close_without_a_jump_and_no_frame_flashes() {
 }
 
 #[test]
+fn one_hour_turns_into_the_next_without_a_flash() {
+    let canvas = Canvas::new(1152, 648);
+    for scene in 0..4 {
+        let draw = |light: Light| {
+            let mut p = sky(scene, FRAMES[0], 0, 0.45);
+            p[7] = light.lamps;
+            p[12] = light.daylight;
+            p[13] = light.stars;
+            blocks(&canvas.draw_with_details(p))
+        };
+        for (n, minute) in HOURS.into_iter().enumerate() {
+            let (mut light, next) = (Light::at(minute), Light::at(HOURS[(n + 1) % 4]));
+            let (start, end) = (draw(light), draw(next));
+            let mut from = start.clone();
+            while light != next {
+                light = light.toward(next, 1. / 15.);
+                let to = draw(light);
+                for (i, &now) in to.iter().enumerate() {
+                    assert!(
+                        now.abs_diff(from[i]) <= 6 && now <= start[i].max(end[i]) + 6,
+                        "scene {scene} after {minute}, patch {i}: {} to {now}",
+                        from[i]
+                    );
+                }
+                from = to;
+            }
+        }
+    }
+}
+
+#[test]
 fn geese_cross_only_while_it_is_light() {
     let canvas = Canvas::new(1152, 648);
     let dark = |scene: usize, minute, flight: f32| {

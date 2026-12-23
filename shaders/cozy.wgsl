@@ -213,6 +213,7 @@ fn cozy_fs(in: CozyOut) -> @location(0) vec4f {
         tint = mix(vec3f(1.0, 0.74, 0.36), vec3f(1.0, 0.95, 0.73), core);
         a = in.light * (0.72 * halo + 0.28 * core);
     }
-    a *= select(aurora.strength, 1.5 * aurora.air.x * aurora.air.w, aurora.strength == 0.0);
+    let smoke = max(aurora.strength, 1.5 * aurora.air.x * aurora.air.w);
+    a *= select(aurora.strength, smoke, in.kind == FLUE);
     return vec4f(tint * a, a); // Premultiplied, encoded Display P3.
 }
