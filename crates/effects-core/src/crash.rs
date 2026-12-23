@@ -273,8 +273,18 @@ impl Reports {
         let latest = dates.last().copied();
         // Keep run ids distinct even if the wall clock moves backwards.
         let mut started_ms = millis(now).max(latest.unwrap_or_default().saturating_add(1));
-        if marker.try_exists()?
-            && read_date(&marker)?.is_none_or(|previous| latest.is_none_or(|date| date < previous))
+        let last = match fs::read_to_string(&marker) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        if let Some(last) = last
+            && let (previous, build) = last.split_once(' ').unwrap_or((&last, &system.build))
+            // Windows can end the running app without warning to update it. That is not a crash.
+            && build == system.build
+            && previous
+                .parse()
+                .map_or(true, |previous: u64| latest.is_none_or(|date| date < previous))
         {
             let text = system.header(started_ms)
                 + "\nMistle quit unexpectedly. Detected at the next launch.\n";
@@ -288,7 +298,7 @@ impl Reports {
         }
         let reviewed = read_date(&directory.join("reviewed"))?;
         let unreviewed = dates.last().copied().filter(|date| Some(*date) != reviewed);
-        fs::write(marker, started_ms.to_string())?;
+        fs::write(marker, format!("{started_ms} {}", system.build))?;
         Ok(Some(Self {
             directory,
             system,
@@ -445,11 +455,29 @@ mod tests {
     }
 
     #[test]
+    fn an_update_that_ends_the_running_app_is_not_a_crash() {
+        let dir = directory("update");
+        let start = |build: &str, ms| {
+            let system = System {
+                build: build.into(),
+                ..system()
+            };
+            Reports::start(Some(dir.clone()), system, now(ms))
+                .unwrap()
+                .unwrap()
+        };
+        start("1.0.0.0", 100);
+        assert_eq!(start("1.0.1.0", 200).unreviewed(), None);
+        assert_eq!(start("1.0.1.0", 300).unreviewed(), Some(300));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn measurement_skips_the_marker_and_a_clean_quit_removes_it() {
         let dir = directory("clean");
         let session = start(&dir, 100);
         assert!(Reports::start(None, system(), now(105)).unwrap().is_none());
-        assert_eq!(read_date(&dir.join("running")).unwrap(), Some(100));
+        assert_eq!(fs::read_to_string(dir.join("running")).unwrap(), "100 42");
         session.finish().unwrap();
         assert!(!dir.join("running").exists());
         assert_eq!(start(&dir, 110).unreviewed(), None);
