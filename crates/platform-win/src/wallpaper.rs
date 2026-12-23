@@ -585,9 +585,11 @@ struct Matches {
 }
 
 impl Matches {
-    // A restore may have reached the desktop before its settings write failed.
-    fn pending(&self, monitors: &[MonitorTarget], previous: &Previous) -> Previous {
+    /// The records still to restore, and the keys already showing their latest one: Mistle put it
+    /// back when it quit, or before its settings write failed.
+    fn pending(&self, monitors: &[MonitorTarget], previous: &Previous) -> (Previous, Vec<String>) {
         let mut pending = previous.clone();
+        let mut put_back = Vec::new();
         for &(ti, di) in &self.pairs {
             let key = &monitors[ti].key;
             if let Some(original) = previous.get(key)
@@ -596,9 +598,10 @@ impl Matches {
                 && norm_win_path(current) == norm_win_path(original)
             {
                 pending.take(key);
+                put_back.push(key.clone());
             }
         }
-        pending
+        (pending, put_back)
     }
 }
 
@@ -811,18 +814,22 @@ impl<B: Backend> Manager<B> {
         if m.pairs.is_empty() {
             return Err("No active monitor matched IDesktopWallpaper.".into());
         }
-        let mut checkpoint = m.pending(monitors, previous);
+        let (mut checkpoint, put_back) = m.pending(monitors, previous);
         let cleared_all = !previous.0.is_empty() && checkpoint.0.is_empty();
-        let none = Previous::default();
-        let known = if turning_on { &none } else { &checkpoint };
-        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(known));
+        let mut by_hand = checkpoint.clone();
+        by_hand
+            .0
+            .retain(|(key, _)| !turning_on && !put_back.contains(key));
+        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(&by_hand));
         for w in &writes {
             if let Some(orig) = &w.remember {
                 checkpoint.push(&w.key, orig);
             }
         }
         // Any fit but our Fill was chosen by the user since the last record.
-        if turning_on && let Some(fit) = self.current_position().filter(|&p| p != DWPOS_FILL_VAL) {
+        if (turning_on || !put_back.is_empty())
+            && let Some(fit) = self.current_position().filter(|&p| p != DWPOS_FILL_VAL)
+        {
             checkpoint.1 = Some(fit);
         }
         // If every prior entry was already restored on the desktop, re-capturing a legacy
@@ -927,7 +934,7 @@ impl<B: Backend> Manager<B> {
         let m = self.query_matches(monitors)?;
 
         let mut outcome = RestoreOutcome::default();
-        let mut pending = m.pending(monitors, previous);
+        let (mut pending, _) = m.pending(monitors, previous);
         for key in previous.keys() {
             let Some(original) = previous.get(&key) else {
                 continue;

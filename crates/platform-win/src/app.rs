@@ -1183,8 +1183,18 @@ fn restore_wallpaper_on_quit_with<B: wallpaper::Backend>(
         return Ok(());
     }
     let mut previous = settings.wallpaper_before.clone();
-    manager.restore_with_check(targets, &mut previous, is_restorable, |prev| {
-        persist_wallpaper_before(settings, prev, None, &mut persist)
+    let records = previous.clone();
+    let returns = settings.wallpaper;
+    manager.restore_with_check(targets, &mut previous, is_restorable, |left| {
+        let mut left = left.clone();
+        // An older record alone would make the restored picture look chosen by hand at the next
+        // launch, so its own record stays too.
+        if returns {
+            let keys = left.keys();
+            left.0.clone_from(&records.0);
+            left.0.retain(|(key, _)| keys.contains(key));
+        }
+        persist_wallpaper_before(settings, &left, None, &mut persist)
     })?;
     Ok(())
 }
@@ -5794,6 +5804,60 @@ mod tests {
         );
         assert!(!settings.wallpaper);
         assert!(settings.wallpaper_before.0.is_empty());
+
+        // The next launch shows the winter picture again, also when an older record stayed behind
+        // because the user chose another picture by hand in between.
+        let shown = |manager: &Manager<ExitWallpaperBackend>| {
+            manager.backend().wallpaper_of("dev-a").unwrap()
+        };
+        let launch = |manager: &mut Manager<_>, settings: &mut Settings| {
+            sync_wallpaper_with(
+                manager,
+                settings,
+                std::slice::from_ref(&target),
+                morning,
+                WallpaperTime::Auto,
+                |_| true,
+                &save_file,
+            )
+            .unwrap();
+        };
+        settings.wallpaper = true;
+        launch(&mut manager, &mut settings);
+        assert_eq!(shown(&manager), mistle_wall);
+        manager.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\by-hand.jpg".into());
+        launch(&mut manager, &mut settings);
+        assert_eq!(shown(&manager), r"C:\by-hand.jpg");
+        for on in [false, true] {
+            apply_wallpaper_command_with(
+                &mut manager,
+                &mut settings,
+                &Command::SetWallpaper { on },
+                std::slice::from_ref(&target),
+                morning,
+                WallpaperTime::Auto,
+                |_| true,
+                &save_file,
+            )
+            .unwrap();
+        }
+        for _ in 0..2 {
+            assert_eq!(shown(&manager), mistle_wall);
+            restore_wallpaper_on_exit_with(
+                ExitKind::UserQuit,
+                &mut manager,
+                &mut settings,
+                std::slice::from_ref(&target),
+                |_| true,
+                &save_file,
+            )
+            .unwrap();
+            assert_eq!(shown(&manager), r"C:\by-hand.jpg");
+            settings = Settings::load(&settings_path);
+            launch(&mut manager, &mut settings);
+        }
+        assert_eq!(shown(&manager), mistle_wall);
+        assert_eq!(settings.wallpaper_before.0.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
