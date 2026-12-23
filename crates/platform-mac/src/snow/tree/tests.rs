@@ -654,6 +654,27 @@ fn lit_bulbs_throw_their_own_colour_on_the_branches() {
 }
 
 #[test]
+fn light_thrown_past_the_branches_stays_premultiplied() {
+    for density in [1, 2] {
+        let canvas = Canvas::sized(density, 224, 360);
+        for (scale, lights, tree) in [0.6, 0.8, 1., 1.25, 1.5]
+            .into_iter()
+            .flat_map(|scale| [Lights::Warm, Lights::Color].map(|lights| (scale, lights)))
+            .flat_map(|(scale, lights)| [FULL, UNTRIMMED].map(|tree| (scale, lights, tree)))
+        {
+            let tree = Tree { lights, ..tree };
+            // Reduce Motion lights every bulb at once.
+            canvas
+                .scene
+                .set_tree(tree, Some([112.375, 344.375]), scale, 0., true);
+            let (translucent, over) = effects_render::premultiplied_check(&canvas.pixels());
+            assert!(translucent > 0);
+            assert_eq!(over, 0, "{lights:?}, scale {scale} at {density}×");
+        }
+    }
+}
+
+#[test]
 fn default_gifts_match_the_original_metal_frame() {
     for density in [1, 2, 3] {
         let base = Some([112., 344.]);

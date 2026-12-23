@@ -328,8 +328,7 @@ impl Ticker {
                     s.scene.set_snowmen(desk.snowman_heads(), style);
                     (tree, desk.tree_base(), desk.tree_scale(), layer)
                 });
-            s.scene
-                .set_tree(tree, base, tree_scale, now, reduce || scale < 1.0);
+            s.scene.set_tree(tree, base, tree_scale, now, reduce);
             snow.track(trail.make_contiguous());
             snow.step(windows, held);
             s.scene.set_shatter(snow.shatter_frame());

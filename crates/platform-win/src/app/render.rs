@@ -1646,7 +1646,7 @@ impl RenderState {
                     base,
                     tree_scale,
                     now_secs,
-                    reduce || scale < 1.0,
+                    reduce,
                 );
             }
 
