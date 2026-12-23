@@ -57,6 +57,7 @@ use objc2_foundation::{
     NSSystemTimeZoneDidChangeNotification, ns_string,
 };
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
+use objc2_quartz_core::CACurrentMediaTime;
 use windows::Windows;
 
 pub struct Options {
@@ -439,8 +440,7 @@ fn phases(mtm: MainThreadMarker) -> Vec<f64> {
 fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
     let fps = control::FPS.load(Relaxed) as f32;
     let power_scale = f32::from_bits(render::POWER_SCALE.load(Relaxed));
-    let density = control::DENSITY.load(Relaxed);
-    let wind = control::WIND.load(Relaxed);
+    let weather = render::weather(CACurrentMediaTime());
     let settings = control::settings();
     let (areas, work_areas) = areas(mtm);
     let mut docks = Vec::new();
@@ -466,7 +466,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         let mut snow = Snow::new(
             frame.size.width as f32,
             frame.size.height as f32,
-            DENSITIES[density].1,
+            weather.density,
             fps,
         );
         // CGWindowBounds gives us a rectangle. Use the standard titled window
@@ -474,7 +474,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
         if objc2::available!(macos = 26.0) {
             snow.set_window_corner_radius(16.0);
         }
-        snow.set_wind(WINDS[wind].1);
+        snow.set_wind(weather.wind);
         snow.set_flakes(settings.flake_mode(), settings.flake_size());
         snow.set_power_scale(power_scale);
         let scene = snow::Scene::new(&rig.device);
@@ -504,8 +504,7 @@ fn build(mtm: MainThreadMarker, rig: &Rig, kept: &[Option<usize>]) -> Overlays {
             snow: RefCell::new(snow),
             plow: RefCell::default(),
             visit: RefCell::default(),
-            density: Cell::new(density),
-            wind: Cell::new((wind, render::FULL_WIND)),
+            weather: Cell::new(weather),
             reduce_motion: Cell::new(false),
             power_scale: Cell::new(power_scale),
             windows: rig.windows.clone(),

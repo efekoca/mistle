@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -23,19 +23,18 @@ use effects_core::objects::SnowballScope;
 use effects_core::panel::{State as PanelState, Status};
 use effects_core::recipe::Recipe;
 use effects_core::wallpaper::MotionScene;
-use effects_core::{
-    CatCoat, DEFAULT_DENSITY, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS,
-};
+use effects_core::weather::{Automatic, Chosen, Weather};
+use effects_core::{CatCoat, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS};
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSScreen, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{
     NSArray, NSBundle, NSDate, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, NSURL,
 };
+use objc2_quartz_core::CACurrentMediaTime;
 
 /// Live choices, including previews, shared with the renderer and newly attached screens.
-pub(crate) static DENSITY: AtomicUsize = AtomicUsize::new(DEFAULT_DENSITY);
-pub(crate) static WIND: AtomicUsize = AtomicUsize::new(DEFAULT_WIND);
+pub(crate) static WEATHER: Mutex<Chosen> = Mutex::new(Chosen::DEFAULT);
 pub(crate) static FPS: AtomicU32 = AtomicU32::new(DEFAULT_FPS);
 pub(crate) static CLEAN: AtomicBool = AtomicBool::new(false);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
@@ -105,6 +104,8 @@ struct Control {
     quit_after_wallpaper: bool,
     server: Option<Server>,
     preview: Option<Preview>,
+    /// The automatic weather since it was turned on.
+    automatic: Option<Automatic>,
     status: PanelState,
     power_saving: bool,
     snowballs: Vec<(String, ipc::Snowballs)>,
@@ -141,6 +142,7 @@ impl Control {
     fn status(&self) -> Status {
         self.status
             .status(self.settings_error.is_some(), self.objects_error.is_some())
+            .over(&self.settings)
     }
 }
 
@@ -200,6 +202,7 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
             quit_after_wallpaper: false,
             server,
             preview: None,
+            automatic: None,
             status: PanelState::Starting,
             power_saving: false,
             snowballs: Vec::new(),
@@ -463,10 +466,10 @@ pub(crate) fn offer_memory(
     now: SystemTime,
     balls: usize,
     style: effects_core::SnowmanStyle,
-    density: usize,
-    drift: f32,
+    weather: &Weather,
 ) {
     let minutes = crate::render::local_minutes(now).floor() as i64;
+    let (density, drift) = (weather.presets.0, weather.wind.drift);
     let _ = edit_memory(move |cards| cards.offer(minutes, balls, style, density, drift));
 }
 
@@ -807,6 +810,8 @@ fn next_preview(
         | Command::SetWind { .. }
         | Command::RestWind
         | Command::HoldWind { .. }
+        | Command::SetSnowfall { .. }
+        | Command::SetAutomaticWeather { .. }
         | Command::ApplyRecipe { .. }
         | Command::ResetEffects => None,
         _ => current,
@@ -836,6 +841,21 @@ fn shown_wind(settings: &Settings, preview: Option<&Preview>) -> usize {
     }
 }
 
+/// A preview shows its own weather, as choosing it would.
+fn shown_weather(
+    settings: &Settings,
+    preview: Option<&Preview>,
+    automatic: Option<Automatic>,
+) -> Chosen {
+    let density = preview.and_then(|p| p.density);
+    Chosen {
+        density: density.unwrap_or(settings.density()),
+        wind: shown_wind(settings, preview),
+        snowfall: density.is_some() || settings.snowfall(),
+        automatic: automatic.filter(|_| preview.is_none()),
+    }
+}
+
 /// The share of a wind that doesn't rest: what Keep Steady froze, unless a preview shows a wind.
 fn held_share(settings: &Settings, preview: Option<&Preview>) -> u32 {
     let keep = preview_wind(preview) == PreviewWind::Keep;
@@ -852,15 +872,23 @@ pub(crate) fn remember_displays(keys: effects_core::screens::DisplayKeys) {
 
 /// Puts the settings, or a preview, on screen and in the panel.
 fn show() {
-    let Some((settings, preview, saving)) =
-        with(|c| (c.settings.clone(), c.preview.clone(), c.path.is_some()))
-    else {
+    let Some((settings, preview, saving, automatic)) = with(|c| {
+        c.automatic = Automatic::follow(
+            c.automatic,
+            c.settings.automatic_weather,
+            CACurrentMediaTime(),
+        );
+        (
+            c.settings.clone(),
+            c.preview.clone(),
+            c.path.is_some(),
+            c.automatic,
+        )
+    }) else {
         return;
     };
     let preview = preview.as_ref();
-    let density = preview.and_then(|p| p.density);
-    DENSITY.store(density.unwrap_or(settings.density()), Relaxed);
-    WIND.store(shown_wind(&settings, preview), Relaxed);
+    *WEATHER.lock().unwrap() = shown_weather(&settings, preview, automatic);
     RESTING_WIND.store(rests(saving, &settings, preview), Relaxed);
     HELD_WIND.store(held_share(&settings, preview), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
@@ -882,6 +910,7 @@ fn show() {
         settings.wallpaper_motion_level(),
         settings.wallpaper_motion_details(),
     );
+    crate::menu::show_status(status());
     crate::menu::refresh(&settings);
 }
 
@@ -1016,6 +1045,8 @@ fn state(c: &mut Control) -> State {
         wind: WINDS[s.wind()].0.into(),
         flake_mode: Some(s.flake_mode()),
         flake_size: Some(s.flake_size()),
+        snowfall: Some(s.snowfall()),
+        automatic_weather: Some(s.automatic_weather),
         fps: s.fps(),
         paused: s.effects_paused(),
         break_max_minutes: Some(MAX_MINUTES),
@@ -1345,6 +1376,28 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_shows_its_own_weather_over_an_automatic_or_a_clear_one() {
+        let run = Automatic::follow(None, true, 0.0);
+        let mut s = Settings::default();
+        s.apply(&Command::SetAutomaticWeather { on: true }).unwrap();
+        assert_eq!(shown_weather(&s, None, run).automatic, run);
+        let windy = preview(PreviewWind::Preset(3));
+        let shown = shown_weather(&s, Some(&windy), run);
+        assert_eq!((shown.automatic, shown.wind), (None, 3));
+
+        s.apply(&Command::SetSnowfall { on: false }).unwrap();
+        assert!(!shown_weather(&s, None, run).snowfall);
+        assert!(!shown_weather(&s, Some(&windy), run).snowfall);
+        let heavy = Preview {
+            density: Some(3),
+            ..windy
+        };
+        let shown = shown_weather(&s, Some(&heavy), run);
+        assert!(shown.snowfall);
+        assert_eq!(shown.density, 3);
+    }
+
+    #[test]
     fn a_held_breeze_keeps_its_share_until_a_preview_shows_a_wind() {
         let mut s = Settings::default();
         assert_eq!(held_share(&s, None), FULL_WIND);
@@ -1383,6 +1436,8 @@ mod tests {
             },
             Command::RestWind,
             Command::HoldWind { share: Some(0.5) },
+            Command::SetSnowfall { on: false },
+            Command::SetAutomaticWeather { on: true },
             Command::ResetEffects,
         ] {
             assert_eq!(

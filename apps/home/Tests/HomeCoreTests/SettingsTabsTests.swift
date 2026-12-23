@@ -411,6 +411,18 @@ final class SettingsTabsTests: XCTestCase {
         let resting = try snapshot(.snow, state: snow, height: 640)
         XCTAssertNotEqual(steady, resting, "Resting wind footnote should appear when windResting is true")
 
+        // Automatic weather has no chosen wind to rest or to keep, and no chosen density.
+        snow.snowfall = true
+        snow.automaticWeather = true
+        let automatic = try snapshot(.snow, state: snow, height: 640)
+        snow.windResting = false
+        snow.density = "Heavy"
+        snow.wind = "Calm"
+        XCTAssertEqual(automatic, try snapshot(.snow, state: snow, height: 640))
+        snow.automaticWeather = false
+        XCTAssertNotEqual(automatic, try snapshot(.snow, state: snow, height: 640))
+        snow = PictureTests.state
+
         snow.windResting = false
         snow.screens = [
             Screen(
@@ -628,6 +640,14 @@ final class SettingsTabsTests: XCTestCase {
         ]
         try render(.snow, state: resting, height: 640, name: "snow_resting")
         try render(.snow, state: resting, width: 340, height: 640, name: "snow_resting_narrow")
+
+        resting.snowfall = true
+        resting.automaticWeather = false
+        try render(.snow, state: resting, height: 720, name: "snow_weather")
+        resting.automaticWeather = true
+        resting.status = "Automatic weather"
+        try render(.snow, state: resting, height: 720, name: "snow_automatic")
+        try render(.snow, state: resting, width: 340, height: 720, name: "snow_automatic_narrow")
 
         // Break choices, then a break under way.
         var rest = resting

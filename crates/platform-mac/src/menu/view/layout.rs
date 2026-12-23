@@ -3,6 +3,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 pub const WIDTH: f64 = 356.;
 pub const RADIUS: f64 = 20.;
+pub const SWITCH: f64 = 34.;
 
 pub fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
@@ -66,10 +67,12 @@ impl Layout {
         let intro = rect(12., 12., 332., height + if resting { 0. } else { 80. });
         let base = intro.origin.y + intro.size.height;
         let extra = 32. * (model.undo_remove.iter().count() + model.update.iter().count()) as f64;
-        let bounds = rect(0., 0., WIDTH, base + 544. + extra);
+        let switches = 8. + SWITCH * model.switches.len() as f64;
+        let tiles = base + 208. + switches;
+        let bounds = rect(0., 0., WIDTH, tiles + 248. + extra);
         let gauges = [40., 132.].map(|offset| rect(12., base + offset, 332., 52.));
-        let toggles = rect(12., base + 196., 332., 88.);
-        let mut controls = Vec::with_capacity(21);
+        let toggles = rect(12., base + 196., 332., switches);
+        let mut controls = Vec::with_capacity(23);
         let mut add = |button, frame, group| {
             controls.push(Control {
                 button,
@@ -125,7 +128,7 @@ impl Layout {
         for (i, button) in model.switches.into_iter().enumerate() {
             add(
                 button,
-                rect(24., toggles.origin.y + 4. + i as f64 * 40., 308., 40.),
+                rect(24., toggles.origin.y + 4. + i as f64 * SWITCH, 308., SWITCH),
                 Group::Single,
             );
         }
@@ -134,7 +137,7 @@ impl Layout {
                 button,
                 rect(
                     12. + 170. * (i % 2) as f64,
-                    base + 296. + 88. * (i / 2) as f64,
+                    tiles + 88. * (i / 2) as f64,
                     162.,
                     80.,
                 ),
@@ -150,7 +153,7 @@ impl Layout {
         {
             add(
                 button,
-                rect(24., base + 472. + 32. * i as f64, 268., 32.),
+                rect(24., tiles + 176. + 32. * i as f64, 268., 32.),
                 Group::Single,
             );
         }
@@ -189,10 +192,15 @@ impl Layout {
         {
             return Some(other_row.button.action);
         }
-        let first_tile = items
-            .iter()
-            .find(|c| c.group == Group::Tiles && c.button.enabled())
-            .map(|c| c.button.action);
+        // Tab enters a group at its choice, or at its first button when there is none.
+        let entry = |group| {
+            let mut buttons = items
+                .iter()
+                .filter(|c| c.group == group && c.button.enabled())
+                .map(|c| c.button);
+            let first = buttons.clone().next();
+            buttons.find(|b| b.checked).or(first).map(|b| b.action)
+        };
         for step in 1..=count {
             let i = (start + if reverse { count - step } else { step }) % count;
             let c = items[i];
@@ -202,10 +210,7 @@ impl Layout {
             let target = match movement {
                 Move::Tab(_) => match c.group {
                     Group::Single | Group::Primary => true,
-                    Group::Density | Group::Wind => group != Some(c.group) && c.button.checked,
-                    Group::Tiles => {
-                        group != Some(Group::Tiles) && Some(c.button.action) == first_tile
-                    }
+                    _ => group != Some(c.group) && Some(c.button.action) == entry(c.group),
                 },
                 _ => {
                     group == Some(c.group)

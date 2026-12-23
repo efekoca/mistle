@@ -38,15 +38,19 @@ fn model(state: State, event: Event, density: usize, wind: usize) -> Panel {
     let mut tree = settings.tree();
     tree.enabled = event != Event::Plow;
     settings.tree = Some(tree);
+    panel(&settings, state, event)
+}
+
+fn panel(settings: &Settings, state: State, event: Event) -> Panel {
     let context = Context {
-        status: state.status(false, false),
+        status: state.status(false, false).over(settings),
         event,
         event_available: state == State::Snowing,
         can_remove: true,
         has_home: true,
         can_undo_remove: false,
     };
-    Panel::new(&settings, context, |_| 14 * 60 + 30)
+    Panel::new(settings, context, |_| 14 * 60 + 30)
 }
 
 fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
@@ -100,7 +104,7 @@ fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
     check(5, 100, if dark { [18, 33, 53] } else { [241, 244, 249] });
     check(126, if name == "break" { 96 } else { 74 }, accent);
     if name == "plow" {
-        check(8, 520, accent);
+        check(8, 576, accent);
     }
     let separator = if name == "break" { 372 } else { 428 };
     assert!(pixel(100, separator).alphaComponent() > 0.99);
@@ -131,7 +135,7 @@ fn stills(mtm: MainThreadMarker) {
             CHOSEN.set(Some(a))
         });
         assert!(view.window().is_none());
-        let height = if state == State::Break { 676. } else { 732. };
+        let height = if state == State::Break { 732. } else { 788. };
         assert_eq!(view.bounds().size, NSSize::new(WIDTH, height));
         if event == Event::Plow {
             view.focus(Action::Make);
@@ -143,6 +147,15 @@ fn stills(mtm: MainThreadMarker) {
             assert!(view.update(with_rows(model(state, event, density, wind))));
             save(&view, "rows", dark, 2);
         }
+    }
+    for (name, dark, command) in [
+        ("automatic", true, Command::SetAutomaticWeather { on: true }),
+        ("clear", false, Command::SetSnowfall { on: false }),
+    ] {
+        let mut settings = Settings::default();
+        settings.apply(&command).unwrap();
+        let panel = panel(&settings, State::Snowing, Event::Idle);
+        save(&PanelView::new(mtm, panel, |_| {}), name, dark, 2);
     }
 }
 
@@ -186,6 +199,8 @@ fn navigation(mtm: MainThreadMarker) {
         (Move::Left, Action::Make),
         (Move::Tab(true), Action::Tree),
         (Move::Tab(true), Action::Dock),
+        (Move::Tab(true), Action::Automatic),
+        (Move::Tab(true), Action::Snowfall),
         (Move::Tab(true), Action::Wind(1)),
         (Move::Tab(true), Action::Density(2)),
         (Move::Right, Action::Density(3)),
@@ -200,7 +215,7 @@ fn navigation(mtm: MainThreadMarker) {
     assert_eq!(CHOSEN.take(), None);
     assert!(view.update(model(State::Break, Event::Idle, 1, 0)));
     assert_eq!(view.primary(), Action::EndBreak);
-    assert_eq!(view.bounds().size.height, 676.);
+    assert_eq!(view.bounds().size.height, 732.);
     // With Make disabled on a break, Tab and Shift-Tab land on Remove when it is enabled.
     view.focus(Action::Tree);
     view.navigate(Move::Tab(false));
@@ -221,6 +236,25 @@ fn navigation(mtm: MainThreadMarker) {
     view.navigate(Move::Tab(true));
     view.activate(None);
     assert_eq!(CHOSEN.take(), Some(Action::Tree));
+    // Automatic weather checks no preset, yet both groups stay within reach of the keyboard.
+    let mut settings = Settings::default();
+    settings
+        .apply(&Command::SetAutomaticWeather { on: true })
+        .unwrap();
+    view.update(panel(&settings, State::Snowing, Event::Idle));
+    view.focus(Action::Snowfall);
+    for (movement, expected) in [
+        (Move::Tab(true), Action::Wind(0)),
+        (Move::Tab(true), Action::Density(0)),
+        (Move::Right, Action::Density(1)),
+        (Move::Tab(false), Action::Wind(0)),
+        (Move::Tab(false), Action::Snowfall),
+        (Move::Tab(false), Action::Automatic),
+    ] {
+        view.navigate(movement);
+        view.activate(None);
+        assert_eq!(CHOSEN.take(), Some(expected));
+    }
 }
 
 fn shortcuts(mtm: MainThreadMarker) {
@@ -258,7 +292,7 @@ fn scrolling(mtm: MainThreadMarker) {
     assert!(scroll.hasVerticalScroller());
     assert_eq!(scroll.documentVisibleRect().min().y, 0.);
     view.focus(Action::Quit);
-    assert!(scroll.documentVisibleRect().max().y >= 728.);
+    assert!(scroll.documentVisibleRect().max().y >= 784.);
     view.focus(Action::Pause);
     assert!(scroll.documentVisibleRect().min().y <= 52.);
 }

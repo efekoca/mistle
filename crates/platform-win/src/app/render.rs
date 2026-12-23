@@ -18,7 +18,8 @@ use effects_core::panel::Event;
 use effects_core::plow::Plow;
 use effects_core::screens::Snapshot;
 use effects_core::visit::{Arrival, Plan, Visit};
-use effects_core::{ObjectLayer, Rect, SnowmanStyle, WINDS, weather};
+use effects_core::weather::Weather;
+use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use effects_render::piles::Ledger;
 use effects_render::{Params, Snow, cat, object_windows};
 use windows::Win32::Foundation::{
@@ -114,8 +115,7 @@ pub(super) struct FormedSnowman {
     pub at: SystemTime,
     pub balls: usize,
     pub style: SnowmanStyle,
-    pub density: usize,
-    pub drift: f32,
+    pub weather: Weather,
 }
 
 pub(super) enum RenderEvent {
@@ -520,7 +520,7 @@ struct MonitorRender {
     last_layer: ObjectLayer,
     applied_config: SnowConfig,
     applied_fps: f32,
-    applied_wind_share: f32,
+    applied_weather: Weather,
     local: Snapshot,
     active: bool,
     /// Shared with the UI thread so pauses cut an in-progress frame short immediately.
@@ -1062,11 +1062,12 @@ impl RenderState {
         if let Ok(guard) = self.shared_snapshot.lock() {
             self.global_snapshot.clone_from(&guard);
         }
-        let now_secs = self.clock.now_ns() as f64 * 1e-9;
-        let wind_share = self.wind.share(now_secs, &self.config, read_local_minutes);
+        let weather = self.wind.weather(
+            self.clock.now_ns() as f64 * 1e-9,
+            &self.config,
+            read_local_minutes,
+        );
         let reduce_motion = self.config.reduce_motion;
-        let density = self.config.density;
-        let wind = self.config.wind;
         let save_now = !matches!(kind, SnowballCommand::Make { .. });
 
         let mon = &mut self.monitors[idx];
@@ -1099,8 +1100,7 @@ impl RenderState {
                     at: SystemTime::now(),
                     balls,
                     style,
-                    density,
-                    drift: weather::rested(WINDS[wind].1, wind_share).drift,
+                    weather,
                 });
                 Ok(formed_snowman)
             });
@@ -1151,7 +1151,9 @@ impl RenderState {
             return;
         };
         let now_secs = self.clock.now_ns() as f64 * 1e-9;
-        let wind_share = self.wind.share(now_secs, &self.config, read_local_minutes);
+        let weather = self
+            .wind
+            .weather(now_secs, &self.config, read_local_minutes);
         self.monitors.reserve(layout.monitors.len());
 
         for (ui_index, item) in layout.monitors.into_iter().enumerate() {
@@ -1172,7 +1174,7 @@ impl RenderState {
             let mut snow = create_snow(
                 &item.monitor,
                 self.config,
-                wind_share,
+                weather,
                 self.window_corner_radius,
             );
             let effective_fps = self.clock.effective_fps();
@@ -1198,7 +1200,7 @@ impl RenderState {
                 last_layer: self.desktop.layer(),
                 applied_config: self.config,
                 applied_fps: effective_fps,
-                applied_wind_share: wind_share,
+                applied_weather: weather,
                 local: Snapshot::default(),
                 active: false,
                 active_gate: item.active_gate,
@@ -1338,7 +1340,9 @@ impl RenderState {
         let shared = self.monitors.len() > 1;
         let now_secs = tick.now_ns as f64 * 1e-9;
         let pointer_now = since_start();
-        let wind_share = self.wind.share(now_secs, &self.config, read_local_minutes);
+        let weather = self
+            .wind
+            .weather(now_secs, &self.config, read_local_minutes);
         let effective_fps = self.clock.effective_fps();
         let commit_fps = effective_fps.round().max(1.0) as u32;
         let cursor_px = read_cursor_pos();
@@ -1362,9 +1366,9 @@ impl RenderState {
             apply_snow_config(
                 &mut mon.snow,
                 &mut mon.applied_config,
-                &mut mon.applied_wind_share,
+                &mut mon.applied_weather,
                 self.config,
-                wind_share,
+                weather,
             );
             if config_fps_changed || mon.applied_fps.to_bits() != effective_fps.to_bits() {
                 mon.snow.set_fps(effective_fps);
@@ -1546,9 +1550,14 @@ impl RenderState {
                     }
                 } else {
                     let was_running = mon.plow.running();
-                    let pass = mon
-                        .plow
-                        .step(dt, screen_size, mon.taskbar, automatic, reduce);
+                    // Without falling snow the next automatic run waits where it was.
+                    let pass = if was_running || mon.snow.params().count > 0 {
+                        mon.plow
+                            .step(dt, screen_size, mon.taskbar, automatic, reduce)
+                    } else {
+                        mon.plow.hold(automatic, reduce);
+                        None
+                    };
                     if was_running != pass.is_some() {
                         event_dirty = true;
                     }
@@ -1577,8 +1586,6 @@ impl RenderState {
                 }
 
                 let cat_enabled = self.config.cat_enabled;
-                let density = self.config.density;
-                let wind = self.config.wind;
                 let (tree, base, tree_scale, changed_event) =
                     self.desktop
                         .desk(&mon.key, desk_size, |desk, tree, layer, style| {
@@ -1620,8 +1627,7 @@ impl RenderState {
                                         at: SystemTime::now(),
                                         balls,
                                         style,
-                                        density,
-                                        drift: weather::rested(WINDS[wind].1, wind_share).drift,
+                                        weather,
                                     });
                                 RenderEvent::ObjectsChanged {
                                     save_now: true,

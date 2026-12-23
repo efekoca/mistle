@@ -27,6 +27,8 @@ import {
 const RESTING_WIND_NOTE =
   "Rises and settles through the day; stays steady on battery, in Power Saver, or with reduced motion.";
 const STEADY_WIND_NOTE = "Your wind stays the same all day.";
+const AUTOMATIC_NOTE =
+  "Snow and wind come and go by themselves, with clear spells between. Choosing a density or a wind turns this off.";
 const FLAKE_STYLE_HINT =
   "Natural uses only soft flakes. Subtle adds a few crystals. Rich makes the crystals stand out.";
 
@@ -276,6 +278,41 @@ function renderBreakRow({ breakControls, uiState, send, requestRender }) {
 
 function renderSnowfallCard({ state, reduceMotion = false, send }) {
   const items = [createHeading("Snow")];
+  const automatic = state.automatic_weather === true;
+
+  if (state.snowfall != null) {
+    items.push(
+      h(
+        "div",
+        { className: "col", style: { gap: "4px" } },
+        createSwitch({
+          label: h(
+            "span",
+            { className: "row-start" },
+            iconMask("fall", 18, 18),
+            h("span", { text: "Snowfall" })
+          ),
+          checked: state.snowfall,
+          focusId: "snow-snowfall",
+          title: "Stops the falling snow and keeps everything else on the desktop.",
+          onChange: (on) => send({ type: "set_snowfall", on }),
+        }),
+        createSwitch({
+          label: h(
+            "span",
+            { className: "row-start" },
+            iconMask("weather", 18, 18),
+            h("span", { text: "Automatic" })
+          ),
+          checked: automatic,
+          ariaDescribedBy: "snow-automatic-note",
+          focusId: "snow-automatic",
+          onChange: (on) => send({ type: "set_automatic_weather", on }),
+        }),
+        h("p", { id: "snow-automatic-note", className: "note", text: AUTOMATIC_NOTE })
+      )
+    );
+  }
 
   // Density 5-segment radio group
   items.push(
@@ -286,7 +323,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
       createSegments({
         label: "Density",
         choices: state.densities || [],
-        value: state.density,
+        value: automatic ? null : state.density,
         kind: "density",
         focusPrefix: "snow-density",
         onChange: (name) => send({ type: "set_density", name }),
@@ -344,7 +381,8 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
 
   // Wind 4-segment radio group + Keep Steady / Let It Rest
   const windHeaderRight = [];
-  if (state.wind_resting === true && !state.previewing) {
+  const resting = automatic ? null : state.wind_resting;
+  if (resting === true && !state.previewing) {
     windHeaderRight.push(
       createButton("Keep Steady", {
         compact: true,
@@ -359,7 +397,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
         },
       })
     );
-  } else if (state.wind_resting === false && !state.previewing) {
+  } else if (resting === false && !state.previewing) {
     windHeaderRight.push(
       createButton("Let It Rest", {
         compact: true,
@@ -372,11 +410,11 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
 
   const windHeldBySystem = Boolean(state.power_saving || reduceMotion);
   const windBadgeText =
-    state.wind_resting === true
+    resting === true
       ? windHeldBySystem
         ? "Held"
         : "Varying"
-      : state.wind_resting === false
+      : resting === false
         ? "Steady"
         : null;
 
@@ -386,7 +424,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
         className: "status-pill",
         text: windBadgeText,
         title:
-          state.wind_resting === true && windHeldBySystem
+          resting === true && windHeldBySystem
             ? "Wind stays steady while Power Saver or reduced motion is active."
             : null,
       })
@@ -407,7 +445,7 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
     createSegments({
       label: "Wind",
       choices: state.winds || [],
-      value: state.wind,
+      value: automatic ? null : state.wind,
       kind: "wind",
       focusPrefix: "snow-wind",
       ariaDescribedBy: windBadge ? "wind-mode-badge" : null,
@@ -415,9 +453,9 @@ function renderSnowfallCard({ state, reduceMotion = false, send }) {
     }),
   ];
 
-  if (state.wind_resting === true) {
+  if (resting === true) {
     windNodes.push(createNote(RESTING_WIND_NOTE));
-  } else if (state.wind_resting === false && !state.previewing) {
+  } else if (resting === false && !state.previewing) {
     windNodes.push(createNote(STEADY_WIND_NOTE));
   }
   items.push(h("div", { className: "col top-rule", style: { gap: "8px" } }, ...windNodes));

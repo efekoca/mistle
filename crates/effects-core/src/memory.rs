@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::ipc::{Light, Memory};
+use crate::weather::nearest;
 use crate::{DENSITIES, SnowmanStyle, WINDS, persistence};
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
@@ -52,14 +53,11 @@ impl Memories {
                 _ => false,
             };
         }
-        let wind = WINDS
-            .iter()
-            .min_by(|(_, a), (_, b)| (a.drift - drift).abs().total_cmp(&(b.drift - drift).abs()))
-            .unwrap();
+        let wind = nearest(&WINDS, drift, |w| w.drift);
         self.offered = Some(Memory {
             style,
             balls,
-            wind: wind.0.into(),
+            wind: WINDS[wind].0.into(),
             density: DENSITIES[density].0.into(),
             light: match minutes.rem_euclid(1440) / 60 {
                 6..=10 => Light::Morning,

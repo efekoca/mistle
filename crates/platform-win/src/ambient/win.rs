@@ -1398,19 +1398,15 @@ impl HostState {
         let now = stats::since_start();
         let mut device_loss_reason: Option<String> = None;
         self.frame_busy = false;
+        let wind = self.state.weather.at(now, 1.0).presets.1;
 
         if let Some(mgpu) = &self.gpu {
             for mon in &mut self.monitors {
                 if !due(mon.clock.map(|c| c.last), now, self.state.power_saving) {
                     continue;
                 }
-                let next_clock = MotionClock::sample(
-                    mon.clock,
-                    now,
-                    self.state.level,
-                    self.state.wind,
-                    self.state.details,
-                );
+                let next_clock =
+                    MotionClock::sample(mon.clock, now, self.state.level, wind, self.state.details);
                 let uniforms =
                     build_uniforms(mon.planned.artwork, mon.planned.scene, now, &next_clock);
                 match mon.surface.draw_and_present(
@@ -1809,7 +1805,7 @@ mod tests {
             scene: "aurora-fjord".to_owned(),
             level: MotionLevel::Natural,
             details: true,
-            wind: 1,
+            weather: Default::default(),
             power_saving: false,
             reduce_motion: false,
             wallpaper_time: crate::wallpaper::WallpaperTime::Auto,

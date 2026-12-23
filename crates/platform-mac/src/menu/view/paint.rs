@@ -12,7 +12,7 @@ use objc2_foundation::{
 };
 
 use super::art::{self, Art};
-use super::layout::{Control, Group, Layout, RADIUS, inset, rect};
+use super::layout::{Control, Group, Layout, RADIUS, SWITCH, inset, rect};
 
 type Color = Retained<NSColor>;
 
@@ -192,7 +192,7 @@ pub fn draw(layout: &Layout, art: &Art, dark: bool, focus: Option<Action>) {
         None,
         false,
     );
-    let title = model.status.state.title();
+    let title = model.status.title();
     let title_y = if model.break_line.is_some() { 40. } else { 38. };
     let mut heading = Text::new(title, 18., 0.35, &p.text);
     if heading.width() > 216. {
@@ -226,7 +226,10 @@ pub fn draw(layout: &Layout, art: &Art, dark: bool, focus: Option<Action>) {
         p.card(gauge);
     }
     p.card(layout.toggles);
-    line(rect(24., layout.toggles.mid().y, 308., 1.), &p.hair);
+    for i in 1..model.switches.len() {
+        let y = layout.toggles.min().y + 4. + i as f64 * SWITCH;
+        line(rect(24., y, 308., 1.), &p.hair);
+    }
 
     let mut previous = None;
     for &control in &layout.controls {
@@ -236,7 +239,9 @@ pub fn draw(layout: &Layout, art: &Art, dark: bool, focus: Option<Action>) {
     if let Some(i) = focus.and_then(|a| layout.index(a)) {
         let control = layout.controls[i];
         let (frame, radius) = match control.button.action {
-            Action::Dock | Action::Tree => (rect(296., control.frame.mid().y - 14., 36., 28.), 12.),
+            Action::Snowfall | Action::Automatic | Action::Dock | Action::Tree => {
+                (rect(296., control.frame.mid().y - 14., 36., 28.), 12.)
+            }
             _ if control.group == Group::Tiles => (control.frame, 12.),
             _ => (control.frame, 8.),
         };
@@ -312,11 +317,12 @@ fn draw_control(control: Control, p: &Palette, art: &Art, divider: bool) {
             let (weight, ink) = if checked { (0.30, &p.on) } else { (0.23, ink) };
             Text::new(button.label, 11., weight, ink).centered(center.x, y + 32.);
         }
-        Dock | Tree => {
-            let icon = if button.action == Dock {
-                &art.dock
-            } else {
-                &art.fir
+        Snowfall | Automatic | Dock | Tree => {
+            let icon = match button.action {
+                Snowfall => &art.fall,
+                Automatic => &art.weather,
+                Dock => &art.dock,
+                _ => &art.fir,
             };
             art::draw(icon, x, center.y - 9., Some(&p.soft), false);
             Text::new(button.label, 12., 0.12, ink).at(x + 26., center.y);

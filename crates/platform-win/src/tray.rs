@@ -202,7 +202,7 @@ impl MenuModel {
 pub fn format_status_line(status: Status) -> String {
     let title = match status.state {
         State::Overview => "Paused for Task View",
-        state => state.title(),
+        _ => status.title(),
     };
     match status.warning {
         Some(warning) => format!("{title} · {warning}"),
@@ -244,6 +244,7 @@ pub fn menu_mnemonic_offset(text: &str) -> Option<usize> {
         "Pause Effects"
         | "Resume Effects"
         | "End Break"
+        | "Automatic"
         | "Taskbar Support"
         | "Christmas Tree"
         | "Make a Snowball"
@@ -260,6 +261,7 @@ pub fn menu_mnemonic_offset(text: &str) -> Option<usize> {
         | "Calm"
         | "Breeze"
         | "Windy" => Some(0),
+        "Snowfall" => Some(4),
         "Take a Break" => Some(7),
         "Remove Snowballs…" => Some(3),
         "Run Snowplow" => Some(9),
@@ -589,6 +591,8 @@ mod tests {
                 "Density — Light",
                 "Wind — Breeze",
                 "---",
+                "Snowfall",
+                "Automatic",
                 "Taskbar Support",
                 "Christmas Tree",
                 "---",
@@ -639,12 +643,12 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(switches, ["Taskbar Support", "Christmas Tree"]);
+        assert_eq!(switches, ["Snowfall", "Taskbar Support", "Christmas Tree"]);
 
         // Relabeling happens only in Windows `MenuModel`; shared `Panel` keeps macOS's "Dock Support".
         let panel = Panel::new(&settings, ctx(), |_| 0);
-        assert_eq!(panel.switches[0].action, Action::Dock);
-        assert_eq!(panel.switches[0].label, "Dock Support");
+        assert_eq!(panel.switches[2].action, Action::Dock);
+        assert_eq!(panel.switches[2].label, "Dock Support");
         let off = build(&Settings::default(), ctx(), 0);
         assert!(off.entries().iter().any(|e| matches!(
             e,
@@ -804,6 +808,8 @@ mod tests {
             Action::StartBreak(30),
             Action::StartBreak(60),
             Action::EndBreak,
+            Action::Snowfall,
+            Action::Automatic,
             Action::Dock,
             Action::Tree,
             Action::Make,

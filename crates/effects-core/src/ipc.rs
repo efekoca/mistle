@@ -77,6 +77,14 @@ pub enum Command {
     SetFlakeSize {
         size: FlakeSize,
     },
+    /// Stops or starts the falling snow alone; everything else stays on the desktop.
+    SetSnowfall {
+        on: bool,
+    },
+    /// Lets snow and wind come and go by themselves. Turning it on also turns snowfall on.
+    SetAutomaticWeather {
+        on: bool,
+    },
     /// Returns each tree to automatic placement without changing its design or size.
     ResetTreePositions,
     RunSnowplow,
@@ -237,6 +245,12 @@ pub struct State {
     pub flake_mode: Option<FlakeMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flake_size: Option<FlakeSize>,
+    /// Whether any snow falls. `density` stays what it was while it is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snowfall: Option<bool>,
+    /// Snow and wind change by themselves. Choosing a density or a wind turns it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_weather: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowplow_auto: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -466,18 +480,32 @@ impl Settings {
     pub fn apply_at(&mut self, command: &Command, now: Clock) -> Result<(), String> {
         command.check()?;
         match command {
-            Command::SetDensity { name } => self.density = Some(name.clone()),
+            // Choosing the weather by hand ends the automatic one.
+            Command::SetDensity { name } => {
+                self.density = Some(name.clone());
+                self.snowfall = None;
+                self.automatic_weather = false;
+            }
             Command::SetWind { name } => {
                 self.wind = Some(name.clone());
                 self.wind_share = None;
+                self.automatic_weather = false;
             }
             Command::RestWind => {
                 self.wind = None;
                 self.wind_share = None;
+                self.automatic_weather = false;
             }
             Command::HoldWind { share } => {
                 self.set_wind(self.wind());
                 self.wind_share = *share;
+            }
+            Command::SetSnowfall { on } => self.snowfall = (!on).then_some(false),
+            Command::SetAutomaticWeather { on } => {
+                self.automatic_weather = *on;
+                if *on {
+                    self.snowfall = None;
+                }
             }
             Command::SetFps { fps } => self.set_fps(*fps),
             Command::SetPaused { paused } => {
@@ -542,6 +570,8 @@ impl Settings {
                 self.density = defaults.density;
                 self.wind = defaults.wind;
                 self.wind_share = defaults.wind_share;
+                self.snowfall = defaults.snowfall;
+                self.automatic_weather = defaults.automatic_weather;
                 self.flake_mode = defaults.flake_mode;
                 self.flake_size = defaults.flake_size;
                 self.fps = defaults.fps;
@@ -607,6 +637,8 @@ mod tests {
             "set_snowman_style",
             "set_flake_mode",
             "set_flake_size",
+            "set_snowfall",
+            "set_automatic_weather",
             "reset_tree_positions",
             "set_snowplow_auto",
             "run_snowplow",
@@ -882,6 +914,50 @@ mod tests {
                 assert_eq!(settings.flake_mode(), mode);
                 assert_eq!(settings.flake_size(), size);
             }
+        }
+    }
+
+    #[test]
+    fn choosing_the_weather_by_hand_ends_the_automatic_one() {
+        let sent = |s: &mut Settings, line: &str| s.apply(&Command::parse(line).unwrap()).unwrap();
+        let weather = |s: &Settings| (s.snowfall(), s.automatic_weather);
+        let mut s = Settings::default();
+        assert_eq!(weather(&s), (true, false));
+
+        sent(&mut s, r#"{"type":"set_density","name":"Heavy"}"#);
+        sent(&mut s, r#"{"type":"set_snowfall","on":false}"#);
+        assert_eq!(weather(&s), (false, false));
+        assert_eq!(s.density.as_deref(), Some("Heavy"), "off keeps the choice");
+        let saved = serde_json::to_string(&s).unwrap();
+        s = serde_json::from_str(&saved).unwrap();
+        assert_eq!(weather(&s), (false, false));
+
+        sent(&mut s, r#"{"type":"set_automatic_weather","on":true}"#);
+        assert_eq!(weather(&s), (true, true), "automatic weather snows");
+        sent(&mut s, r#"{"type":"set_snowfall","on":false}"#);
+        sent(&mut s, r#"{"type":"set_snowfall","on":true}"#);
+        assert_eq!(weather(&s), (true, true));
+        assert_eq!(s.density.as_deref(), Some("Heavy"));
+
+        for by_hand in [
+            r#"{"type":"set_density","name":"Light"}"#,
+            r#"{"type":"set_wind","name":"Windy"}"#,
+            r#"{"type":"hold_wind","share":0.5}"#,
+            r#"{"type":"rest_wind"}"#,
+            r#"{"type":"set_automatic_weather","on":false}"#,
+            r#"{"type":"reset_effects"}"#,
+        ] {
+            sent(&mut s, r#"{"type":"set_automatic_weather","on":true}"#);
+            sent(&mut s, by_hand);
+            assert_eq!(weather(&s), (true, false), "{by_hand}");
+        }
+        for (off, snowing) in [
+            (r#"{"type":"set_wind","name":"Windy"}"#, false),
+            (r#"{"type":"set_density","name":"Light"}"#, true),
+        ] {
+            sent(&mut s, r#"{"type":"set_snowfall","on":false}"#);
+            sent(&mut s, off);
+            assert_eq!(s.snowfall(), snowing, "{off}");
         }
     }
 

@@ -11,6 +11,7 @@ use effects_core::MotionLevel;
 use effects_core::wallpaper::MotionScene;
 use effects_core::wallpaper::motion::motion_uniforms;
 pub use effects_core::wallpaper::motion::{MotionClock, due, frame_period};
+use effects_core::weather::Chosen;
 
 use crate::geometry::PixelRect;
 use crate::scene::aurora;
@@ -449,13 +450,13 @@ pub struct MonitorMotionTarget {
 }
 
 /// Desired wallpaper-motion state synchronized from the main agent thread into `Controller`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MotionState {
     pub enabled: bool,
     pub scene: String,
     pub level: MotionLevel,
     pub details: bool,
-    pub wind: usize,
+    pub weather: Chosen,
     pub power_saving: bool,
     pub reduce_motion: bool,
     pub wallpaper_time: WallpaperTime,
@@ -964,7 +965,7 @@ mod tests {
             scene: "aurora-fjord".to_owned(),
             level: MotionLevel::Natural,
             details: true,
-            wind: 1,
+            weather: Chosen::DEFAULT,
             power_saving: false,
             reduce_motion: false,
             wallpaper_time: WallpaperTime::Auto,
@@ -1199,7 +1200,7 @@ mod tests {
             scene: "aurora-fjord".to_owned(),
             level: MotionLevel::Natural,
             details: true,
-            wind: 1,
+            weather: Chosen::DEFAULT,
             power_saving: false,
             reduce_motion: false,
             wallpaper_time: WallpaperTime::Day,

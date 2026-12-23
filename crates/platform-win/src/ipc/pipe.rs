@@ -702,6 +702,8 @@ mod tests {
                 snowman_style: None,
                 flake_mode: None,
                 flake_size: None,
+                snowfall: None,
+                automatic_weather: None,
                 snowplow_auto: None,
                 snowplow_running: None,
                 snowplow_available: None,

@@ -201,7 +201,7 @@ impl Frame {
             self.clock,
             now,
             level_from_u8(level_code),
-            crate::control::WIND.load(Relaxed),
+            render::weather(now).presets.1,
             EXTRA_DETAILS.load(Relaxed),
         );
         let params = motion_uniforms(self.artwork.params, self.artwork.scene, now, &clock, false);

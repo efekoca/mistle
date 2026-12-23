@@ -11,6 +11,7 @@ It's free, it needs no account and it never asks to record your screen.
 ## What it does
 
 - **Snow with somewhere to land.** It collects on window tops, the Dock and the bottom of the screen. Sweep it with the pointer, or call the little plow.
+- **Weather that changes by itself.** Let snow and wind come and go, or stop the falling snow and keep the rest.
 - **Things to build.** Roll a snowball and it grows. Stack two or three for a snowman. Drop either from high up and it falls apart.
 - **Kiri.** A 3D cat that walks along your windows and the Dock, naps, chases snowballs and shakes the snow off. You can pick Kiri up, choose one of four coats and change the name.
 - **A tree to decorate.** Twelve ornaments, lights, a star and gift boxes.

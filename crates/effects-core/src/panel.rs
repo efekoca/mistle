@@ -40,6 +40,7 @@ impl State {
     pub fn status(self, settings_error: bool, objects_error: bool) -> Status {
         Status {
             state: self,
+            sky: Sky::Snowing,
             warning: match (settings_error, objects_error) {
                 (true, true) => Some("Settings and objects not saved"),
                 (true, false) => Some("Settings not saved"),
@@ -53,14 +54,43 @@ impl State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
     pub state: State,
+    pub sky: Sky,
     pub warning: Option<&'static str>,
 }
 
+/// What the user asked to fall while effects run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sky {
+    Snowing,
+    Clear,
+    Automatic,
+}
+
 impl Status {
+    pub fn over(mut self, settings: &Settings) -> Self {
+        self.sky = if !settings.snowfall() {
+            Sky::Clear
+        } else if settings.automatic_weather {
+            Sky::Automatic
+        } else {
+            Sky::Snowing
+        };
+        self
+    }
+
+    pub fn title(self) -> &'static str {
+        match (self.state, self.sky) {
+            (State::Snowing | State::PowerSaver, Sky::Clear) => "Snowfall off",
+            (State::Snowing, Sky::Automatic) => "Automatic weather",
+            (State::PowerSaver, Sky::Automatic) => "Automatic (power saver)",
+            (state, _) => state.title(),
+        }
+    }
+
     pub fn line(self) -> String {
         match self.warning {
-            Some(warning) => format!("{} · {warning}", self.state.title()),
-            None => self.state.title().into(),
+            Some(warning) => format!("{} · {warning}", self.title()),
+            None => self.title().into(),
         }
     }
 }
@@ -92,6 +122,8 @@ pub enum Action {
     EndBreak,
     Density(usize),
     Wind(usize),
+    Snowfall,
+    Automatic,
     Dock,
     Tree,
     Make,
@@ -109,7 +141,12 @@ impl Action {
     pub fn stays_open(self) -> bool {
         matches!(
             self,
-            Self::Density(_) | Self::Wind(_) | Self::Dock | Self::Tree
+            Self::Density(_)
+                | Self::Wind(_)
+                | Self::Snowfall
+                | Self::Automatic
+                | Self::Dock
+                | Self::Tree
         )
     }
 
@@ -125,6 +162,12 @@ impl Action {
             },
             Self::Wind(i) => Command::SetWind {
                 name: WINDS.get(i)?.0.into(),
+            },
+            Self::Snowfall => Command::SetSnowfall {
+                on: !settings.snowfall(),
+            },
+            Self::Automatic => Command::SetAutomaticWeather {
+                on: !settings.automatic_weather,
             },
             Self::Dock => Command::SetDockSupport {
                 on: !settings.dock_support,
@@ -213,7 +256,7 @@ pub struct Panel {
     pub end_break: Option<Button>,
     pub density: [Button; DENSITIES.len()],
     pub wind: [Button; WINDS.len()],
-    pub switches: [Button; 2],
+    pub switches: [Button; 4],
     pub tiles: [Button; 4],
     pub settings: Button,
     pub quit: Button,
@@ -272,6 +315,8 @@ impl Panel {
             && matches!(context.status.state, State::Snowing | State::PowerSaver)
             && !settings.effects_paused();
         let idle = active && context.event == Event::Idle;
+        // No preset describes weather that changes by itself.
+        let chosen = |on| on && !settings.automatic_weather;
         let density = settings.density();
         let wind = settings.wind();
         Self {
@@ -280,10 +325,14 @@ impl Panel {
             end_break: (settings.paused && break_line.is_some()).then_some(end),
             break_line,
             density: std::array::from_fn(|i| {
-                Button::new(Density(i), DENSITIES[i].0).checked(i == density)
+                Button::new(Density(i), DENSITIES[i].0).checked(chosen(i == density))
             }),
-            wind: std::array::from_fn(|i| Button::new(Wind(i), WINDS[i].0).checked(i == wind)),
+            wind: std::array::from_fn(|i| {
+                Button::new(Wind(i), WINDS[i].0).checked(chosen(i == wind))
+            }),
             switches: [
+                Button::new(Snowfall, "Snowfall").checked(settings.snowfall()),
+                Button::new(Automatic, "Automatic").checked(settings.automatic_weather),
                 Button::new(Dock, "Dock Support").checked(settings.dock_support),
                 Button::new(Tree, "Christmas Tree").checked(settings.tree().enabled),
             ],
@@ -488,6 +537,7 @@ mod tests {
             Action::Wind(3),
             Action::Dock,
             Action::Tree,
+            Action::Snowfall,
         ] {
             assert!(action.stays_open());
             s.apply(&action.command(&s).unwrap()).unwrap();
@@ -498,10 +548,50 @@ mod tests {
             [false, false, false, false, true]
         );
         assert_eq!(p.wind.map(|b| b.checked), [false, false, false, true]);
-        assert!(p.switches.iter().all(|b| b.checked));
+        assert_eq!(
+            p.switches.map(|b| (b.action, b.checked)),
+            [
+                (Action::Snowfall, false),
+                (Action::Automatic, false),
+                (Action::Dock, true),
+                (Action::Tree, true),
+            ]
+        );
         assert!(!s.tree().star);
         for b in p.tiles.into_iter().chain([p.primary, p.settings, p.quit]) {
             assert!(b.enabled() && !b.action.stays_open());
+        }
+    }
+
+    #[test]
+    fn automatic_weather_checks_no_preset_until_one_is_chosen() {
+        let mut s = Settings::default();
+        s.apply(&Action::Automatic.command(&s).unwrap()).unwrap();
+        let p = Panel::new(&s, context(), |_| unreachable!());
+        assert!(p.switches[1].checked);
+        assert!(p.density.iter().chain(&p.wind).all(|b| !b.checked));
+
+        s.apply(&Action::Wind(1).command(&s).unwrap()).unwrap();
+        let p = Panel::new(&s, context(), |_| unreachable!());
+        assert!(!p.switches[1].checked);
+        assert!(p.wind[1].checked);
+        assert_eq!(p.density.iter().filter(|b| b.checked).count(), 1);
+    }
+
+    #[test]
+    fn the_status_says_what_falls_only_while_effects_run() {
+        let mut s = Settings::default();
+        let line = |state: State, s: &Settings| state.status(false, false).over(s).line();
+        assert_eq!(line(State::Snowing, &s), "Snowing");
+        s.automatic_weather = true;
+        assert_eq!(line(State::Snowing, &s), "Automatic weather");
+        assert_eq!(line(State::PowerSaver, &s), "Automatic (power saver)");
+        s.snowfall = Some(false);
+        for state in [State::Snowing, State::PowerSaver] {
+            assert_eq!(line(state, &s), "Snowfall off");
+        }
+        for state in [State::Starting, State::Paused, State::Off, State::Overview] {
+            assert_eq!(line(state, &s), state.title());
         }
     }
 

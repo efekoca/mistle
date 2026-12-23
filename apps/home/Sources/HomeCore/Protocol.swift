@@ -143,6 +143,10 @@ public enum Command: Codable, Equatable, Sendable {
     case setDensity(String)
     case setFlakeMode(FlakeMode)
     case setFlakeSize(FlakeSize)
+    /// Stops or starts the falling snow alone.
+    case setSnowfall(Bool)
+    /// Lets snow and wind come and go by themselves.
+    case setAutomaticWeather(Bool)
     case setWind(String)
     /// Forgets the chosen wind, so the default breeze rests over the day again.
     case restWind
@@ -210,6 +214,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_density": self = .setDensity(try c.decode(String.self, forKey: .name))
         case "set_flake_mode": self = .setFlakeMode(try c.decode(FlakeMode.self, forKey: .mode))
         case "set_flake_size": self = .setFlakeSize(try c.decode(FlakeSize.self, forKey: .size))
+        case "set_snowfall": self = .setSnowfall(try c.decode(Bool.self, forKey: .on))
+        case "set_automatic_weather": self = .setAutomaticWeather(try c.decode(Bool.self, forKey: .on))
         case "set_wind": self = .setWind(try c.decode(String.self, forKey: .name))
         case "rest_wind": self = .restWind
         case "hold_wind": self = .holdWind
@@ -284,6 +290,12 @@ public enum Command: Codable, Equatable, Sendable {
         case .setFlakeSize(let size):
             try c.encode("set_flake_size", forKey: .type)
             try c.encode(size, forKey: .size)
+        case .setSnowfall(let on):
+            try c.encode("set_snowfall", forKey: .type)
+            try c.encode(on, forKey: .on)
+        case .setAutomaticWeather(let on):
+            try c.encode("set_automatic_weather", forKey: .type)
+            try c.encode(on, forKey: .on)
         case .setWind(let name):
             try c.encode("set_wind", forKey: .type)
             try c.encode(name, forKey: .name)
@@ -427,6 +439,9 @@ public struct AgentState: Codable, Equatable, Sendable {
     /// Older v3 agents only draw soft flakes.
     public var flakeMode: FlakeMode?
     public var flakeSize: FlakeSize?
+    /// Older v3 agents always snow, at the chosen density and wind.
+    public var snowfall: Bool?
+    public var automaticWeather: Bool?
     public var wind: String
     public var fps: Int
     public var paused: Bool

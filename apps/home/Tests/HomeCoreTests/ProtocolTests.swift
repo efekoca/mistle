@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 52, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 54, "one or more examples of each kind")
     }
 
     func testUpdatesAreOptionalInV3() throws {
@@ -133,6 +133,8 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(state.frameRates, [15, 20, 30, 60])
         XCTAssertEqual(state.flakeMode, .subtle)
         XCTAssertEqual(state.flakeSize, .small)
+        XCTAssertEqual(state.snowfall, true)
+        XCTAssertEqual(state.automaticWeather, false)
         XCTAssertEqual(state.fps, 30)
         XCTAssertEqual(state.dockSupport, .estimated)
         XCTAssertEqual(state.screens.map(\.on), [true, false])

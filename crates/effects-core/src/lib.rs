@@ -292,6 +292,15 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub wind_share: Option<f32>,
+    /// Snow falls until the user turns it off; `density` is kept meanwhile.
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub snowfall: Option<bool>,
+    /// Snow and wind come and go by themselves instead of following `density` and `wind`.
+    #[serde(deserialize_with = "saved_preference")]
+    pub automatic_weather: bool,
     #[serde(deserialize_with = "saved_preference")]
     pub fps: Option<u32>,
     /// An indefinite manual pause, independent of any break.
@@ -525,8 +534,15 @@ impl Settings {
         preset(self.density.as_deref(), &DENSITIES, DEFAULT_DENSITY)
     }
 
+    pub fn snowfall(&self) -> bool {
+        self.snowfall.unwrap_or(true)
+    }
+
+    /// Choosing the weather by hand ends the automatic one.
     pub fn set_density(&mut self, index: usize) {
         self.density = Some(DENSITIES[index].0.to_owned());
+        self.snowfall = None;
+        self.automatic_weather = false;
     }
 
     /// Index into `WINDS`.
@@ -537,6 +553,7 @@ impl Settings {
     pub fn set_wind(&mut self, index: usize) {
         self.wind = Some(WINDS[index].0.to_owned());
         self.wind_share = None;
+        self.automatic_weather = false;
     }
 
     /// The share Keep Steady froze, while a wind is chosen.

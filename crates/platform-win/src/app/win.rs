@@ -323,10 +323,12 @@ impl App {
     }
 
     fn status(&self) -> Status {
-        self.panel_state.status(
-            self.store.settings_error.is_some() || self.desktop.memory_error().is_some(),
-            self.desktop.objects_error().is_some(),
-        )
+        self.panel_state
+            .status(
+                self.store.settings_error.is_some() || self.desktop.memory_error().is_some(),
+                self.desktop.objects_error().is_some(),
+            )
+            .over(&self.store.settings)
     }
 
     fn event_available(&self) -> bool {
@@ -1795,8 +1797,8 @@ fn drain_render_events() {
                             local_minutes,
                             formed.balls,
                             formed.style,
-                            formed.density,
-                            formed.drift,
+                            formed.weather.presets.0,
+                            formed.weather.wind.drift,
                         );
                     }
                     changed = true;

@@ -2,6 +2,7 @@
 use super::*;
 use effects_core::visit::{Frame, SCALE};
 use effects_core::visitor::{Motion, sample};
+use effects_core::weather::Chosen;
 use effects_render::{COLS, DOCK};
 use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLCommandBuffer, MTLCreateSystemDefaultDevice, MTLDevice, MTLResourceOptions};
@@ -65,8 +66,7 @@ impl Stage {
             pausing: Arc::default(),
             enabled: Arc::new(AtomicBool::new(true)),
             hover: Cell::default(),
-            density: Cell::new(0),
-            wind: Cell::new((0, crate::render::FULL_WIND)),
+            weather: Cell::new(Chosen::DEFAULT.at(0., 1.)),
             reduce_motion: Cell::new(false),
             power_scale: Cell::new(0.),
             phase: Cell::new(0.),

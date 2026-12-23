@@ -181,6 +181,8 @@ impl Settings {
     pub fn apply_recipe(&mut self, recipe: &Recipe) {
         self.tree = Some(recipe.tree);
         self.density = Some(recipe.density.clone());
+        self.snowfall = None;
+        self.automatic_weather = false;
         self.wind = (!recipe.wind_resting).then(|| recipe.wind.clone());
         self.wind_share = None;
         self.snowman_style = Some(recipe.snowman_style);

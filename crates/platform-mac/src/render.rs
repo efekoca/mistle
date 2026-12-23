@@ -16,8 +16,10 @@ use effects_core::objects::{Desk, PlacementError};
 pub(crate) use effects_core::panel::Event;
 use effects_core::screens::{Slot, Snapshot};
 use effects_core::visit::{Arrival, Plan, Visit};
-use effects_core::weather::{self, RestingWind};
-use effects_core::{DENSITIES, FlakeMode, FlakeSize, ObjectLayer, Rect, WINDS, Window};
+use effects_core::weather::{RestingWind, Weather};
+#[cfg(test)]
+use effects_core::{DENSITIES, WINDS};
+use effects_core::{FlakeMode, FlakeSize, ObjectLayer, Rect, Window};
 use effects_render::cat::HourCache;
 #[cfg(test)]
 use effects_render::faded_at;
@@ -32,7 +34,7 @@ use objc2_foundation::{NSObject, NSRunLoop, NSRunLoopCommonModes};
 use objc2_metal::MTLCommandQueue;
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange};
 
-use crate::control::{CLEAN, DENSITY, HELD_WIND, RESTING_WIND, WIND};
+use crate::control::{CLEAN, HELD_WIND, RESTING_WIND, WEATHER};
 use crate::hit::Area;
 use crate::overlay::Target;
 use crate::snow::{Buffer, Scene};
@@ -74,6 +76,12 @@ fn wind_share(now: f64) -> u32 {
     SHARE.load(Relaxed)
 }
 
+/// What falls and blows at `now`, seconds of `CACurrentMediaTime`.
+pub(crate) fn weather(now: f64) -> Weather {
+    let share = f32::from_bits(wind_share(now));
+    WEATHER.lock().unwrap().at(now, share)
+}
+
 /// The share of the wind on screen now, for Keep Steady.
 pub(crate) fn shown_share() -> f32 {
     f32::from_bits(wind_share(CACurrentMediaTime()))
@@ -112,10 +120,8 @@ pub(crate) struct ScreenRender {
     pub key: Arc<str>,
     /// The hit region under the pointer as last told to the main thread, and when.
     pub hover: Cell<Option<(Area, f64)>>,
-    /// Index into `DENSITIES` that `snow` uses.
-    pub density: Cell<usize>,
-    /// Index into `WINDS` and the resting share of it (`f32` bits) that `snow` uses.
-    pub wind: Cell<(usize, u32)>,
+    /// The weather `snow` uses.
+    pub weather: Cell<Weather>,
     pub reduce_motion: Cell<bool>,
     pub power_scale: Cell<f32>,
     pub windows: Windows,
@@ -168,14 +174,11 @@ impl Ticker {
         if CHECK_SURFACE.swap(false, Relaxed) {
             *SURFACE_CHECK.lock().unwrap() = Some(s.target.premultiplied_check());
         }
-        let density = DENSITY.load(Relaxed);
-        if s.density.replace(density) != density {
-            s.snow.borrow_mut().set_density(DENSITIES[density].1);
-        }
-        let wind = (WIND.load(Relaxed), wind_share(vsync));
-        if s.wind.replace(wind) != wind {
-            let rested = weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1));
-            s.snow.borrow_mut().set_wind(rested);
+        let weather = weather(vsync);
+        if s.weather.replace(weather) != weather {
+            let mut snow = s.snow.borrow_mut();
+            snow.ease_density(weather.density);
+            snow.set_wind(weather.wind);
         }
         s.snow.borrow_mut().set_clean_windows(CLEAN.load(Relaxed));
         let reduce = REDUCE_MOTION.load(Relaxed);
@@ -261,7 +264,13 @@ impl Ticker {
             } else {
                 let mut plow = s.plow.borrow_mut();
                 let was_running = plow.running();
-                let pass = plow.step(dt, size, dock, automatic, reduce);
+                // Without falling snow the next automatic run waits where it was.
+                let pass = if was_running || snow.params().count > 0 {
+                    plow.step(dt, size, dock, automatic, reduce)
+                } else {
+                    plow.hold(automatic, reduce);
+                    None
+                };
                 drop(plow);
                 if was_running != pass.is_some() {
                     update_event_status();
@@ -312,9 +321,7 @@ impl Ticker {
                             crate::hit::save();
                             crate::control::snowballs_changed();
                             if let Some((at, balls)) = formed {
-                                let drift =
-                                    weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1)).drift;
-                                crate::control::offer_memory(at, balls, style, density, drift);
+                                crate::control::offer_memory(at, balls, style, &weather);
                             }
                         });
                     }
@@ -943,7 +950,7 @@ fn snowball_action(
             let (windows, _) = s.windows.lock().unwrap().snapshot.on(&frame);
             let dock = *s.dock.lock().unwrap();
             let reduce = REDUCE_MOTION.load(Relaxed);
-            let (density, wind) = (s.density.get(), s.wind.get());
+            let weather = s.weather.get();
             crate::hit::desk(
                 &key,
                 [frame.width, frame.height],
@@ -954,10 +961,9 @@ fn snowball_action(
                         desk.take_saved();
                     }
                     // A snowman built from the keyboard is as much the user's as a dropped one.
-                    let formed = desk.take_new_snowman().map(|balls| {
-                        let drift = weather::rested(WINDS[wind.0].1, f32::from_bits(wind.1)).drift;
-                        (SystemTime::now(), balls, style, density, drift)
-                    });
+                    let formed = desk
+                        .take_new_snowman()
+                        .map(|balls| (SystemTime::now(), balls, style, weather));
                     Ok(formed)
                 },
             )
@@ -970,8 +976,8 @@ fn snowball_action(
                         crate::hit::save();
                     }
                     crate::control::snowballs_changed();
-                    if let Some((at, balls, style, density, drift)) = formed {
-                        crate::control::offer_memory(at, balls, style, density, drift);
+                    if let Some((at, balls, style, weather)) = formed {
+                        crate::control::offer_memory(at, balls, style, &weather);
                     }
                 });
             }

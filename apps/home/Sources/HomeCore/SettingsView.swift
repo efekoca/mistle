@@ -186,9 +186,12 @@ struct EffectsSection: View {
 struct SnowSection: View {
     static let restingWindNote = "The breeze rises and settles through the day and stays steady on battery, in Low Power Mode or with Reduce Motion. Choose a wind, or keep this one steady."
     static let steadyWindNote = "Your wind stays the same all day."
+    static let automaticNote = "Snow and wind come and go by themselves, with clear spells between. Choosing a density or a wind turns this off."
 
     let state: AgentState
     let send: (Command) -> Void
+
+    private var automatic: Bool { state.automaticWeather == true }
 
     private var note: String? {
         var parts: [String] = []
@@ -204,10 +207,30 @@ struct SnowSection: View {
     var body: some View {
         Card(spacing: 12) {
             Heading("Snow")
+            if let snowfall = state.snowfall {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: Binding(get: { snowfall }, set: { send(.setSnowfall($0)) })) {
+                        HStack(spacing: 8) {
+                            HomeIcon("fall").foregroundStyle(Color.soft)
+                            Text("Snowfall")
+                        }
+                    }
+                    .accessibilityHint("Stops the falling snow and keeps everything else on the desktop.")
+                    Toggle(isOn: Binding(get: { automatic }, set: { send(.setAutomaticWeather($0)) })) {
+                        HStack(spacing: 8) {
+                            HomeIcon("weather").foregroundStyle(Color.soft)
+                            Text("Automatic")
+                        }
+                    }
+                    .accessibilityHint(Self.automaticNote)
+                    Note(Self.automaticNote)
+                }
+                .padding(.bottom, 4)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Density").fontWeight(.medium).frame(minHeight: 20).accessibilityHidden(true)
                 Segments(label: "Density", choices: state.densities, title: { $0 }, kind: .density,
-                         selection: Binding(get: { state.density }, set: { send(.setDensity($0)) }))
+                         selection: Binding(get: { automatic ? "" : state.density }, set: { send(.setDensity($0)) }))
             }
             if let mode = state.flakeMode {
                 SnowflakeControls(mode: mode, size: state.flakeSize, send: send).padding(.top, 4)
@@ -216,7 +239,9 @@ struct SnowSection: View {
                 HStack {
                     Text("Wind").fontWeight(.medium).accessibilityHidden(true)
                     Spacer()
-                    if state.windResting == true {
+                    if automatic {
+                        EmptyView()
+                    } else if state.windResting == true {
                         // Older agents can only keep a chosen wind, at full strength.
                         Button("Keep Steady") { send(state.windHeld == nil ? .setWind(state.wind) : .holdWind) }
                             .accessibilityHint("Keeps the breeze as it is now, all day.")
@@ -226,8 +251,10 @@ struct SnowSection: View {
                     }
                 }
                 Segments(label: "Wind", choices: state.winds, title: { $0 }, kind: .wind,
-                         selection: Binding(get: { state.wind }, set: { send(.setWind($0)) }))
-                if state.windResting == true {
+                         selection: Binding(get: { automatic ? "" : state.wind }, set: { send(.setWind($0)) }))
+                if automatic {
+                    EmptyView()
+                } else if state.windResting == true {
                     Note(Self.restingWindNote)
                 } else if state.windResting == false && !state.previewing {
                     Note(Self.steadyWindNote)

@@ -65,6 +65,12 @@ impl PanelButton {
         self.setAccessibilityEnabled(button.enabled());
         self.setAccessibilityLabel(Some(&NSString::from_str(button.label)));
         let hint = match button.action {
+            Action::Snowfall => Some(ns_string!(
+                "Stop the falling snow and keep everything else on the desktop."
+            )),
+            Action::Automatic => Some(ns_string!(
+                "Snow and wind come and go by themselves. Choosing a density or a wind turns this off."
+            )),
             Action::Dock => Some(ns_string!(
                 "Uses Accessibility to find the Dock exactly, on any side and when it hides, and to let snow fall from minimized windows."
             )),
@@ -88,7 +94,7 @@ impl PanelButton {
                     self.setAccessibilityRole(Some(NSAccessibilityRadioButtonRole));
                     self.setAccessibilitySelected(button.checked);
                 }
-                Action::Dock | Action::Tree => {
+                Action::Snowfall | Action::Automatic | Action::Dock | Action::Tree => {
                     self.setAccessibilityRole(Some(NSAccessibilityCheckBoxRole));
                     self.setAccessibilitySubrole(Some(NSAccessibilitySwitchSubrole));
                 }
@@ -228,7 +234,7 @@ impl PanelView {
             }
             self.addSubview(&label);
         };
-        text(rect(116., 26., 216., 24.), model.status.state.title());
+        text(rect(116., 26., 216., 24.), model.status.title());
         if let Some(rest) = &model.break_line {
             text(
                 rect(

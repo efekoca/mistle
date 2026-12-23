@@ -16,6 +16,7 @@ mod dock_edge;
 mod object_window;
 mod plow;
 mod soft_ball;
+mod weather;
 mod window_edge;
 
 const WIDTH: f32 = 800.0;

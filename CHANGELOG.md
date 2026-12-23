@@ -7,6 +7,7 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 The first public version, for macOS 14 and later on Apple silicon and Intel.
 
 - **Snow** falls over your desktop and settles on windows, the Dock and the bottom of the screen. Clicks go straight through it. Choose how much falls, how hard the wind blows and what the flakes look like.
+- **Weather that changes by itself.** Turn on Automatic and snow and wind come and go, with clear spells between. Or turn Snowfall off and keep everything else.
 - **Snowballs and snowmen.** Roll a snowball through the snow to make it grow, and stack two or three for a snowman. Drop either from high up and it breaks apart.
 - **Kiri**, a 3D cat who walks along the screen, the Dock and your windows, naps and plays with snowballs. Four coats, and a name you can change. You can turn Kiri off under Objects.
 - **A Christmas tree** with twelve ornaments, lights, a star and gift boxes to arrange.

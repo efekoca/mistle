@@ -27,7 +27,7 @@ use effects_core::tree::TreeGifts;
 use effects_core::wallpaper::Previous;
 use effects_core::wallpaper::change::DIFFERENT;
 use effects_core::wallpaper::schedule::{NextChange, TimeOfDay};
-use effects_core::weather::{self, RestingWind};
+use effects_core::weather::{Automatic, Chosen, RestingWind, Weather};
 use effects_core::{
     CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, Rect, Settings, WINDS,
 };
@@ -40,7 +40,7 @@ use crate::login::{Login, ProtocolStatus};
 use crate::objects;
 use crate::overlay;
 use crate::scene::tree;
-use crate::stats;
+use crate::stats::{self, since_start};
 use crate::system::{self, SystemState};
 use crate::tracking::TrackingStats;
 use crate::wallpaper::{self, MonitorTarget, WallpaperTime};
@@ -164,8 +164,7 @@ const fn window_corner_radius(build: u32) -> f32 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SnowConfig {
-    density: usize,
-    wind: usize,
+    weather: Chosen,
     wind_resting: bool,
     held_share: f32,
     fps: u32,
@@ -217,20 +216,35 @@ impl WindState {
         }
         self.share
     }
+
+    fn weather(
+        &mut self,
+        now_secs: f64,
+        config: &SnowConfig,
+        local_minutes: impl FnOnce() -> f64,
+    ) -> Weather {
+        let share = self.share(now_secs, config, local_minutes);
+        config.weather.at(since_start(), share)
+    }
 }
 
-fn create_snow(monitor: &Monitor, config: SnowConfig, wind_share: f32, window_radius: f32) -> Snow {
+fn create_snow(
+    monitor: &Monitor,
+    config: SnowConfig,
+    weather: Weather,
+    window_radius: f32,
+) -> Snow {
     let [width, height] = monitor.size_points();
     let mut snow = Snow::new(
         width as f32,
         height as f32,
-        DENSITIES[config.density].1,
+        weather.density,
         config.fps as f32,
     );
     snow.set_window_corner_radius(window_radius);
     // `Snow::new` defaults to the rounded macOS Dock radius; Windows taskbars are square.
     snow.set_dock_corner_radius(0.0);
-    snow.set_wind(weather::rested(WINDS[config.wind].1, wind_share));
+    snow.set_wind(weather.wind);
     snow.set_flakes(config.flake_mode, config.flake_size);
     snow.set_clean_windows(config.clean_windows);
     snow.set_reduce_motion(config.reduce_motion);
@@ -307,16 +321,14 @@ fn prepare_resume_step(
 fn apply_snow_config(
     snow: &mut Snow,
     applied: &mut SnowConfig,
-    applied_wind_share: &mut f32,
+    applied_weather: &mut Weather,
     target: SnowConfig,
-    wind_share: f32,
+    weather: Weather,
 ) {
-    if applied.density != target.density {
-        snow.set_density(DENSITIES[target.density].1);
-    }
-    if applied.wind != target.wind || applied_wind_share.to_bits() != wind_share.to_bits() {
-        snow.set_wind(weather::rested(WINDS[target.wind].1, wind_share));
-        *applied_wind_share = wind_share;
+    if *applied_weather != weather {
+        snow.ease_density(weather.density);
+        snow.set_wind(weather.wind);
+        *applied_weather = weather;
     }
     if applied.fps != target.fps {
         snow.set_fps(target.fps as f32);
@@ -1394,6 +1406,8 @@ struct SettingsStore {
     wallpaper_time: WallpaperTime,
     tree_gifts: TreeGifts,
     preview: Option<Preview>,
+    /// The automatic weather since it was turned on.
+    automatic: Option<Automatic>,
     path: Option<PathBuf>,
     saved: Result<Settings, String>,
     settings_error: Option<String>,
@@ -1428,6 +1442,7 @@ impl SettingsStore {
             });
         let settings_error = saved.as_ref().err().cloned();
         Self {
+            automatic: Automatic::follow(None, settings.automatic_weather, since_start()),
             settings,
             wallpaper_time,
             tree_gifts,
@@ -1506,17 +1521,26 @@ impl SettingsStore {
         }
     }
 
+    /// A preview shows its own weather, as choosing it would.
+    fn shown_weather(&self) -> Chosen {
+        let density = self.preview.as_ref().and_then(|p| p.density);
+        Chosen {
+            density: density.unwrap_or_else(|| self.settings.density()),
+            wind: self.shown_wind(),
+            snowfall: density.is_some() || self.settings.snowfall(),
+            automatic: self.automatic.filter(|_| self.preview.is_none()),
+        }
+    }
+
     fn snow_config(&self, system: SystemState) -> SnowConfig {
         self.snow_config_with_cat(system, crate::scene::cat::available())
     }
 
     fn snow_config_with_cat(&self, system: SystemState, cat_available: bool) -> SnowConfig {
         let settings = &self.settings;
-        let density = self.preview.as_ref().and_then(|p| p.density);
         let cat_enabled = self.is_saving() && settings.cat_enabled() && cat_available;
         SnowConfig {
-            density: density.unwrap_or_else(|| settings.density()),
-            wind: self.shown_wind(),
+            weather: self.shown_weather(),
             wind_resting: self.wind_resting(),
             held_share: self.held_share(),
             fps: settings.fps(),
@@ -1574,6 +1598,11 @@ impl SettingsStore {
             _ => command,
         };
         self.settings.apply_at(command, now)?;
+        self.automatic = Automatic::follow(
+            self.automatic,
+            self.settings.automatic_weather,
+            since_start(),
+        );
         match command {
             Command::Preview { density, wind } => {
                 self.preview = from
@@ -1592,6 +1621,8 @@ impl SettingsStore {
             | Command::SetWind { .. }
             | Command::RestWind
             | Command::HoldWind { .. }
+            | Command::SetSnowfall { .. }
+            | Command::SetAutomaticWeather { .. }
             | Command::ApplyRecipe { .. }
             | Command::ResetEffects => self.preview = None,
             _ => {}
@@ -1743,6 +1774,8 @@ impl StateInputs<'_> {
             wind: WINDS[s.wind()].0.into(),
             flake_mode: Some(s.flake_mode()),
             flake_size: Some(s.flake_size()),
+            snowfall: Some(s.snowfall()),
+            automatic_weather: Some(s.automatic_weather),
             fps: s.fps(),
             paused: s.effects_paused(),
             break_max_minutes: Some(MAX_MINUTES),
@@ -2182,7 +2215,7 @@ fn build_motion_state(inputs: &MotionInputs<'_>) -> ambient::MotionState {
         scene: settings.scene().to_owned(),
         level: settings.wallpaper_motion_level(),
         details: settings.wallpaper_motion_details(),
-        wind: inputs.store.shown_wind(),
+        weather: inputs.store.shown_weather(),
         power_saving: inputs.system.power.flake_scale() < 1.0,
         reduce_motion: inputs.system.reduce_motion,
         wallpaper_time: inputs.store.wallpaper_time(),
@@ -2309,6 +2342,7 @@ mod tests {
     use effects_core::panel::Action;
     use effects_core::power::{PowerState, Thermal};
     use effects_core::screens::Display;
+    use effects_core::weather;
 
     use super::*;
     use crate::geometry::{PixelRect, TaskbarEdge, scale_from_dpi};
@@ -2438,7 +2472,7 @@ mod tests {
         };
         store.apply_command(&preview, now, Some(1)).unwrap();
         let shown = store.snow_config(system);
-        assert_eq!((shown.density, shown.wind), (3, 0));
+        assert_eq!((shown.weather.density, shown.weather.wind), (3, 0));
         assert!(!shown.wind_resting);
         let state = state_inputs(&store).build();
         assert!(state.previewing && state.recipe_trial.is_none());
@@ -2468,7 +2502,7 @@ mod tests {
             code: recipe.code(),
         };
         store.apply_command(&trial, now, Some(1)).unwrap();
-        assert_eq!(store.snow_config(system).density, 4);
+        assert_eq!(store.snow_config(system).weather.density, 4);
         assert_eq!(Settings::try_load(&path).unwrap(), saved);
         store
             .apply_command(
@@ -2502,7 +2536,10 @@ mod tests {
         assert_eq!(
             store.snow_config(system),
             SnowConfig {
-                density: 3,
+                weather: Chosen {
+                    density: 3,
+                    ..initial.weather
+                },
                 ..initial
             }
         );
@@ -2522,7 +2559,10 @@ mod tests {
             .unwrap();
         assert!(!store.end_preview(1));
         let shown = store.snow_config(system);
-        assert_eq!((shown.density, shown.wind), (4, DEFAULT_WIND));
+        assert_eq!(
+            (shown.weather.density, shown.weather.wind),
+            (4, DEFAULT_WIND)
+        );
         assert!(shown.wind_resting);
         assert_eq!(shown.held_share, 1.0);
         assert_eq!(shown.flake_mode, initial.flake_mode);
@@ -2569,7 +2609,7 @@ mod tests {
             },
         ] {
             assert!(store.apply_command(&invalid, now, Some(2)).is_err());
-            assert_eq!(store.snow_config(SystemState::default()).wind, 3);
+            assert_eq!(store.snow_config(SystemState::default()).weather.wind, 3);
         }
         store
             .apply_command(&Command::HoldWind { share: None }, now, None)
@@ -3440,30 +3480,32 @@ mod tests {
         assert!(initial.wind_resting);
         assert_eq!(initial.held_share, 1.0);
 
-        let mut wind_share = 0.5_f32;
+        let mut weather = initial.weather.at(0.0, 0.5);
         let mut snow = create_snow(
             &monitor,
             initial,
-            wind_share,
+            weather,
             window_corner_radius(WIN11_BUILD),
         );
         assert_eq!(snow.params().screen, [1920.0, 1080.0]);
         assert_eq!(snow.params().window_corner[0], 8.0);
         assert_eq!(snow.params().dock_corner[0], 0.0);
         assert!((snow.params().dt - 1.0 / 30.0).abs() < 1e-6);
-        let expected_rested = weather::rested(WINDS[initial.wind].1, wind_share);
+        let expected_rested = weather::rested(WINDS[initial.weather.wind].1, 0.5);
         assert_eq!(snow.params().wind, expected_rested.swirl);
         assert_eq!(snow.params().drift, expected_rested.drift);
 
         let mut applied = initial;
-        apply_snow_config(&mut snow, &mut applied, &mut wind_share, initial, 0.5);
+        let half = weather;
+        apply_snow_config(&mut snow, &mut applied, &mut weather, initial, half);
         assert_eq!(applied, initial);
-        assert_eq!(wind_share, 0.5);
+        assert_eq!(weather, half);
 
         // Changing only the rested wind share triggers a wind update alone.
-        apply_snow_config(&mut snow, &mut applied, &mut wind_share, initial, 0.75);
-        assert_eq!(wind_share, 0.75);
-        let rested_75 = weather::rested(WINDS[initial.wind].1, 0.75);
+        let stronger = initial.weather.at(0.0, 0.75);
+        apply_snow_config(&mut snow, &mut applied, &mut weather, initial, stronger);
+        assert_eq!(weather, stronger);
+        let rested_75 = weather::rested(WINDS[initial.weather.wind].1, 0.75);
         assert_eq!(snow.params().wind, rested_75.swirl);
         assert_eq!(snow.params().drift, rested_75.drift);
 
@@ -3484,19 +3526,67 @@ mod tests {
         };
         let next = store.snow_config(next_system);
         assert!(!next.wind_resting);
-        apply_snow_config(&mut snow, &mut applied, &mut wind_share, next, 1.0);
+        let full = next.weather.at(0.0, 1.0);
+        apply_snow_config(&mut snow, &mut applied, &mut weather, next, full);
         assert_eq!(applied, next);
-        assert_eq!(wind_share, 1.0);
+        assert_eq!(weather, full);
         assert!((snow.params().dt - 1.0 / 60.0).abs() < 1e-6);
+        // The new density fades in over the next frames.
+        assert_eq!(snow.params().count, DENSITIES[1].1.flakes / 2);
+        for _ in 0..90 {
+            snow.step(&[], &[]);
+        }
         assert_eq!(
             snow.params().count,
             (DENSITIES[3].1.flakes as f32 * 0.5).round() as u32
         );
         let before_repeat = *snow.params();
-        apply_snow_config(&mut snow, &mut applied, &mut wind_share, next, 1.0);
+        apply_snow_config(&mut snow, &mut applied, &mut weather, next, full);
         assert_eq!(snow.params().count, before_repeat.count);
         assert_eq!(snow.params().wind, before_repeat.wind);
         assert_eq!(snow.params().dt, before_repeat.dt);
+    }
+
+    #[test]
+    fn automatic_weather_and_no_snowfall_are_saved_and_give_way_to_a_preview() {
+        let dir = std::env::temp_dir().join(format!("mistle-win-weather-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("settings.json");
+        let mut store = SettingsStore::open(Settings::default(), Some(path.clone()));
+        let now = Clock::new(UNIX_EPOCH, None);
+        let send = |store: &mut SettingsStore, command: Command, from| {
+            store.apply_command(&command, now, from).unwrap();
+        };
+        send(&mut store, Command::SetAutomaticWeather { on: true }, None);
+        let run = store.shown_weather().automatic;
+        assert!(run.is_some());
+        let preview = Command::Preview {
+            density: Some("Heavy".into()),
+            wind: None,
+        };
+        send(&mut store, preview.clone(), Some(1));
+        let shown = store.shown_weather();
+        assert_eq!((shown.automatic, shown.density), (None, 3));
+        send(&mut store, Command::EndPreview, Some(1));
+        assert_eq!(store.shown_weather().automatic, run, "the same run goes on");
+
+        send(&mut store, Command::SetSnowfall { on: false }, None);
+        assert!(!store.shown_weather().snowfall);
+        let state = state_inputs(&store).build();
+        assert_eq!(
+            (state.snowfall, state.automatic_weather),
+            (Some(false), Some(true))
+        );
+        send(&mut store, preview, Some(1));
+        assert!(store.shown_weather().snowfall);
+        send(&mut store, Command::SetSnowfall { on: false }, None);
+        assert!(!store.shown_weather().snowfall, "a choice ends the preview");
+
+        let saved = Settings::try_load(&path).unwrap();
+        assert!(!saved.snowfall() && saved.automatic_weather);
+        let reopened = SettingsStore::open(saved, None);
+        assert!(reopened.shown_weather().automatic.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -3692,7 +3782,12 @@ mod tests {
         );
         let config =
             SettingsStore::open(Settings::default(), None).snow_config(SystemState::default());
-        let mut snow = create_snow(&monitor, config, 1.0, window_corner_radius(WIN11_BUILD));
+        let mut snow = create_snow(
+            &monitor,
+            config,
+            config.weather.at(0.0, 1.0),
+            window_corner_radius(WIN11_BUILD),
+        );
 
         // First tick with cursor near the floor establishes `pointer_last` without sweeping yet.
         // Local y = 1072 pt -> 1608 physical px at 150% DPI.
@@ -7042,7 +7137,7 @@ mod tests {
         assert_eq!(state.scene, "aurora-fjord");
         assert_eq!(state.level, MotionLevel::Vivid);
         assert!(state.details);
-        assert_eq!(state.wind, 2);
+        assert_eq!(state.weather.wind, 2);
         assert!(!state.power_saving);
         assert!(!state.reduce_motion);
         assert_eq!(state.targets.len(), 3);
@@ -7202,7 +7297,7 @@ mod tests {
             variant_sizes: &variants,
             covered: &[],
         });
-        assert_eq!(preview_wind.wind, 3);
+        assert_eq!(preview_wind.weather.wind, 3);
         assert_eq!(preview_wind.scene, "aurora-fjord");
 
         let mut recipe = Recipe::of(&store.settings);
@@ -7228,7 +7323,7 @@ mod tests {
             variant_sizes: &variants,
             covered: &[],
         });
-        assert_eq!(preview_recipe.wind, 0);
+        assert_eq!(preview_recipe.weather.wind, 0);
         // Desktop wallpaper hasn't switched yet during PreviewRecipe, so scene stays aurora-fjord.
         assert_eq!(preview_recipe.scene, "aurora-fjord");
 
@@ -7245,7 +7340,7 @@ mod tests {
             variant_sizes: &variants,
             covered: &[],
         });
-        assert_eq!(restored.wind, 2);
+        assert_eq!(restored.weather.wind, 2);
 
         // Keyed wallpaper ownership merge/align preserves surviving monitors and prunes unplugged ones.
         let mut known = Vec::new();
