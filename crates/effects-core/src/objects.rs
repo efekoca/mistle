@@ -2046,7 +2046,7 @@ impl SnowballScope<'_> {
         let counts = self.counts(desks);
         if counts == Snowballs::default() {
             return Err(match self {
-                Self::Screen(_) => "There are no snowballs or snowmen on this screen.",
+                Self::Screen(_) => "There are no snowballs or snowmen on this display.",
                 Self::All => "There are no snowballs or snowmen to remove.",
             });
         }

@@ -333,7 +333,7 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         Command::RemoveSnowballs { all, screen } => {
             if all {
                 if screen.is_some() {
-                    return Err("Choose one display or all screens.".into());
+                    return Err("Choose one display or all displays.".into());
                 }
                 return crate::hit::clear(SnowballScope::All, None);
             }

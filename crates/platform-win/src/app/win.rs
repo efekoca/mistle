@@ -711,7 +711,7 @@ impl App {
             Command::RemoveSnowballs { all, screen } => {
                 if *all {
                     if screen.is_some() {
-                        return Err("Choose one display or all screens.".into());
+                        return Err("Choose one display or all displays.".into());
                     }
                     return self.desktop.clear(SnowballScope::All, None);
                 }
