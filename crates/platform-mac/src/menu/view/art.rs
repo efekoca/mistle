@@ -67,6 +67,8 @@ pub struct Art {
     pub fir: Image,
     pub settings: Image,
     pub power: Image,
+    pub undo: Image,
+    pub update: Image,
     pub density: [Image; 5],
     pub wind: [Image; 4],
     pub ball: Image,
@@ -89,6 +91,8 @@ impl Art {
             fir: asset!("fir"),
             settings: asset!("settings"),
             power: asset!("power"),
+            undo: asset!("revert", 16., 16., true),
+            update: asset!("update"),
             density: [
                 asset!("d0", 28., 16., true),
                 asset!("d1", 28., 16., true),

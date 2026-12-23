@@ -338,16 +338,19 @@ fn draw_control(control: Control, p: &Palette, art: &Art, divider: bool) {
             art::draw(image, center.x - 36., y + 6., None, muted);
             Text::new(button.label, 12., 0.23, ink).centered(center.x, y + 64.);
         }
-        UndoRemove | InstallUpdate => Text::new(button.label, 12., 0.23, ink).at(x + 26., center.y),
-        Settings | Quit => {
-            let (icon, key) = if button.action == Settings {
-                (&art.settings, "⌘,")
-            } else {
-                (&art.power, "⌘Q")
+        UndoRemove | InstallUpdate | Settings | Quit => {
+            let (icon, key) = match button.action {
+                UndoRemove => (&art.undo, None),
+                InstallUpdate => (&art.update, None),
+                Settings => (&art.settings, Some("⌘,")),
+                _ => (&art.power, Some("⌘Q")),
             };
-            art::draw(icon, x, center.y - 9., Some(&p.soft), muted);
+            let half = icon.size().width / 2.;
+            art::draw(icon, x + 9. - half, center.y - half, Some(&p.soft), muted);
             Text::new(button.label, 12., 0.23, ink).at(x + 26., center.y);
-            shortcut(key);
+            if let Some(key) = key {
+                shortcut(key);
+            }
         }
     }
 }

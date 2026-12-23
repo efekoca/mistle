@@ -106,6 +106,17 @@ fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
     assert!(pixel(100, separator).alphaComponent() > 0.99);
 }
 
+/// Both optional rows above Settings.
+fn with_rows(mut model: Panel) -> Panel {
+    model.undo_remove = Some(effects_core::panel::Button {
+        action: Action::UndoRemove,
+        label: "Undo Remove Snowballs",
+        checked: false,
+        availability: effects_core::panel::Availability::Enabled,
+    });
+    model.with_update(true)
+}
+
 fn stills(mtm: MainThreadMarker) {
     let cases = [
         ("snowing", false, State::Snowing, Event::Idle, 2, 1),
@@ -127,6 +138,10 @@ fn stills(mtm: MainThreadMarker) {
         }
         for scale in [1, 2] {
             save(&view, name, dark, scale);
+        }
+        if name == "visit" {
+            assert!(view.update(with_rows(model(state, event, density, wind))));
+            save(&view, "rows", dark, 2);
         }
     }
 }
@@ -316,14 +331,7 @@ fn accessibility(mtm: MainThreadMarker) {
     assert!(end.accessibilityPerformPress());
     assert_eq!(CHOSEN.take(), Some(Action::EndBreak));
 
-    let mut undo = model(State::Break, Event::Idle, 3, 2);
-    undo.undo_remove = Some(effects_core::panel::Button {
-        action: Action::UndoRemove,
-        label: "Undo Remove Snowballs",
-        checked: false,
-        availability: effects_core::panel::Availability::Enabled,
-    });
-    assert!(view.update(undo.with_update(true)));
+    assert!(view.update(with_rows(model(State::Break, Event::Idle, 3, 2))));
     let install = view
         .subviews()
         .iter()
