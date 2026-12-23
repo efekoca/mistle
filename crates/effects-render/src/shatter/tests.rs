@@ -38,7 +38,7 @@ fn run_shatter(
     desk.drag([x, base.y - lift], 0.1);
     desk.release(0.5);
 
-    let mut max_clumps = 0usize;
+    let mut max_chunks = 0usize;
     let mut max_powder = 0usize;
     let mut per_slot: Vec<(u32, f64)> = Vec::new();
     for frame in 1..=(3 * fps) {
@@ -46,8 +46,8 @@ fn run_shatter(
         snow.step_objects(&mut desk, ObjectLayer::Moving, windows, now, None);
         snow.step(windows, &[]);
         let f = snow.shatter_frame();
-        if let Some(c) = f.clumps {
-            max_clumps = max_clumps.max(c.count as usize);
+        if let Some(c) = f.chunks {
+            max_chunks = max_chunks.max(c.count as usize);
         }
         if let Some(p) = f.powder {
             max_powder = max_powder.max(p.count as usize);
@@ -70,7 +70,7 @@ fn run_shatter(
             break;
         }
     }
-    (snow, desk, max_clumps, max_powder, per_slot)
+    (snow, desk, max_chunks, max_powder, per_slot)
 }
 
 #[test]
@@ -611,9 +611,9 @@ fn matched_instants_have_the_same_chunks_outfit_and_deposit_ticks() {
                 deposits.extend_from_slice(&d.items[..d.count as usize]);
             }
             if frame % (fps / 15) == 0 {
-                let clumps = f.clumps.map(|c| c.items[..c.count as usize].to_vec());
+                let chunks = f.chunks.map(|c| c.items[..c.count as usize].to_vec());
                 let accessories = f.accessories.map(|a| a.items[..a.count as usize].to_vec());
-                trajectory.push((clumps, accessories, std::mem::take(&mut deposits)));
+                trajectory.push((chunks, accessories, std::mem::take(&mut deposits)));
             }
         }
         trajectory

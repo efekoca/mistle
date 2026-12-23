@@ -122,6 +122,9 @@ struct CatVertex {
     feather: f32,
 }
 
+// No corner of a turned frame lies further from the anchor.
+const CAT_REACH: f32 = 128.0;
+
 @group(0) @binding(18) var<uniform> cat: Cat;
 @group(0) @binding(19) var<storage, read> cat_vertices: array<CatVertex, CAT_MAX_VERTICES>;
 
@@ -182,7 +185,7 @@ fn cat_vertex(vert: CatVertex) -> VisitorOut {
     out.atlas = vert.atlas;
     // SLOTS + 1 is a closed support whose drag fade is still active.
     let skip_fade = (cat.slot > 0u && cat.slot < DOCK) || cat.from_slot == SLOTS + 1u;
-    out.clip = vec2f(select(0.0, 1.0, skip_fade), 0.0);
+    out.clip = vec2f(select(0.0, 1.0, skip_fade), f32(piles_near_cat()));
     out.opacity = vert.opacity;
     out.feather = vert.feather;
     if out.feather > 0.0 {
@@ -253,8 +256,48 @@ fn cat_sample(at: vec2f, pixel: f32) -> vec4f {
     return mix(color, crisp, weight);
 }
 
+// The cat stands in front of the tree and the snowmen, which stand on the piles. So lay the snow
+// before her over her again, inside her own outline: her paws still sink into it.
+fn in_snow(color: vec4f, world: vec2f, px: f32, piles: u32) -> vec4f {
+    var out = color;
+    if color.a <= 0.0 {
+        return out;
+    }
+    var slot = 0u;
+    for (var left = piles; left != 0u; left >>= 1u) {
+        let surf = params.surface[slot];
+        let span = pile_span(slot);
+        let x = world.x - surf.x0;
+        if (left & 1u) != 0u && x >= 0.0 && x < surf.width && world.y >= span.x && world.y <= span.y {
+            let snow = shade_pile(slot, world, px);
+            out = snow * color.a + out * (1.0 - snow.a);
+        }
+        slot++;
+    }
+    return out;
+}
+
+// One bit for each pile that can reach her, so that a pixel doesn't have to test them all.
+fn piles_near_cat() -> u32 {
+    let front = (params.foreground_balls & FRONT_LAYER) != 0u;
+    let at = cat.anchor;
+    var piles = 0u;
+    for (var slot = 0u; slot < SLOTS; slot++) {
+        let surf = params.surface[slot];
+        let span = pile_span(slot);
+        let level = at.y + CAT_REACH > span.x && at.y - CAT_REACH < span.y;
+        let beside = at.x + CAT_REACH > surf.x0 && at.x - CAT_REACH < surf.x0 + surf.width;
+        // In front of the windows, only the snow she stands in is before her.
+        if level && beside && (!front || slot == cat.slot || slot == cat.from_slot) {
+            piles |= 1u << slot;
+        }
+    }
+    return piles;
+}
+
 @fragment
 fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
+    let px = max(fwidth(in.world.y), 1e-3);
     let pixel = min(3.0 * max(length(dpdx(in.atlas)), length(dpdy(in.atlas))), 3.0);
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     var shown: f32;
@@ -268,8 +311,17 @@ fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
         return vec4f(0.0);
     }
     if in.feather > 0.0 {
-        return cat_snow(tree_sample(in.atlas, pixel), in.feather, pixel) * shown;
+        let snow = cat_snow(tree_sample(in.atlas, pixel), in.feather, pixel);
+        return in_snow(snow * shown, in.world, px, u32(in.clip.y));
     }
     let color = cat_sample(in.atlas, pixel);
-    return color * (in.opacity * shown);
+    return in_snow(color * (in.opacity * shown), in.world, px, u32(in.clip.y));
+}
+
+// The ball in her paws lies in the same snow.
+@fragment
+fn cat_ball_fs(in: BallOut) -> @location(0) vec4f {
+    let px = max(fwidth(in.world.y), 1e-3);
+    let ball = shade_ball(in.world, in.ball, in.foreground, in.shape, in.seams);
+    return in_snow(ball, in.world, px, piles_near_cat());
 }

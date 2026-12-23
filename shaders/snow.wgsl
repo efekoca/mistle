@@ -165,6 +165,8 @@ struct Params {
     supply: vec4f,
     // The share of its opacity a flake loses in front of a window, so that the window can be read.
     veil: f32,
+    // Balls in the user's hand or in flight. The hosts draw them in front of the cat.
+    held_balls: u32,
 }
 
 struct Particle {
@@ -955,11 +957,16 @@ struct SnowOut {
 fn snow_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) slot: u32) -> SnowOut {
     let surf = params.surface[slot];
     let corner = vec2f(f32(v & 1u), f32(v >> 1u));
-    let top = surf.y - max_height(slot) - params.heap[slot / 4u][slot % 4u] - 2.0;
-    let drop = surface_corner(slot).y;
-    let bottom = surf.y + select(0.0, drop + SHADOW, slot != 0u);
-    let world = vec2f(surf.x0 + corner.x * surf.width, mix(top, bottom, corner.y));
+    let span = pile_span(slot);
+    let world = vec2f(surf.x0 + corner.x * surf.width, mix(span.x, span.y, corner.y));
     return SnowOut(ndc(world), world, slot);
+}
+
+// The highest and lowest points a pile, its rim and its shadow can reach.
+fn pile_span(slot: u32) -> vec2f {
+    let y = params.surface[slot].y;
+    let top = y - max_height(slot) - params.heap[slot / 4u][slot % 4u] - 2.0;
+    return vec2f(top, y + select(0.0, surface_corner(slot).y + SHADOW, slot != 0u));
 }
 
 fn column_height(slot: u32, c: i32, last: i32) -> f32 {
@@ -1035,12 +1042,15 @@ fn bank(slot: u32, world: vec2f, px: f32) -> Bank {
 
 @fragment
 fn snow_fs(in: SnowOut) -> @location(0) vec4f {
-    let px = max(fwidth(in.world.y), 1e-3);
-    let visible = uncovered(in.world, params.surface[in.slot].order, params.window_corner.x, px);
+    return shade_pile(in.slot, in.world, max(fwidth(in.world.y), 1e-3));
+}
+
+fn shade_pile(slot: u32, world: vec2f, px: f32) -> vec4f {
+    let visible = uncovered(world, params.surface[slot].order, params.window_corner.x, px);
     if visible == 0.0 {
         return vec4f(0.0);
     }
-    let pile = bank(in.slot, in.world, px);
+    let pile = bank(slot, world, px);
     if pile.present == 0.0 {
         return vec4f(0.0);
     }
@@ -1058,13 +1068,13 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
     let tall = smoothstep(1.0, 5.0, h);
     let body = mix(vec3f(1.0), SKY, (0.15 + 0.6 * smoothstep(0.4, 1.0, down)) * tall);
     var color = mix(body, surface, 1.0 - smoothstep(0.0, clamp(0.35 * h, 0.5, 2.0), depth));
-    color *= 1.0 - 0.1 * tall * (1.0 - smoothstep(0.0, clamp(0.3 * h, 0.5, 2.5), base - in.world.y));
+    color *= 1.0 - 0.1 * tall * (1.0 - smoothstep(0.0, clamp(0.3 * h, 0.5, 2.5), base - world.y));
 
     color = mix(color, vec3f(0.38, 0.54, 0.76), pile.trace.y);
     color = mix(color, vec3f(1.0), pile.trace.z);
 
     let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, -pile.into)) * pile.over_base * pile.present;
-    let below = in.world.y - base;
+    let below = world.y - base;
     let fade = 1.0 - smoothstep(0.0, SHADOW, below);
     let shadow = SHADOW_ALPHA * fade * fade * clamp(below / px + 0.5, 0.0, 1.0)
         * smoothstep(0.15, 3.0, h);

@@ -328,7 +328,7 @@ mod sys {
             let mut snow = Snow::new(WIDTH as f32, HEIGHT as f32, DENSITIES[0].1, 30.0);
             snow.set_power_scale(0.0);
             snow.set_desktop(&mut desk, ObjectLayer::Behind);
-            let params = *snow.step(&[], &[]);
+            let mut params = *snow.step(&[], &[]);
             assert_eq!(params.ball_count, 4);
             let heads = desk.snowman_heads();
             assert_eq!(heads, (1 << 1) | (1 << 3));
@@ -361,40 +361,19 @@ mod sys {
             assert_ne!(beanie, tophat);
             assert_eq!(effects_render::premultiplied_check(&beanie).1, 0);
 
-            // Split draw skipping ball 1 exercises non-zero base_instance = 18 (range 2..4):
-            // the right snowman at x = 274 must match `beanie` pixel-for-pixel while the left
-            // snowman's head is omitted.
-            assert!(scene.render_skipping_ball(&rtv, WIDTH, HEIGHT, &params, &[], Some(1)));
-            let split = readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
-            assert_eq!(effects_render::premultiplied_check(&split).1, 0);
-            assert_ne!(split, beanie);
-            let right_region_diff = (0..HEIGHT as usize).any(|y| {
-                (192..WIDTH as usize).any(|x| {
-                    let i = (y * WIDTH as usize + x) * 4;
-                    split[i..i + 4] != beanie[i..i + 4]
-                })
-            });
-            assert!(
-                !right_region_diff,
-                "non-zero base_instance altered the second snowman on the right half"
-            );
-
-            // Plain fallback also respects non-zero base_instance when splitting ball ranges.
-            scene.set_snowmen(heads, SnowmanStyle::Plain);
-            assert!(scene.render_skipping_ball(&rtv, WIDTH, HEIGHT, &params, &[], Some(1)));
-            let split_plain =
-                readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
-            assert_ne!(split_plain, plain);
-            let right_plain_diff = (0..HEIGHT as usize).any(|y| {
-                (192..WIDTH as usize).any(|x| {
-                    let i = (y * WIDTH as usize + x) * 4;
-                    split_plain[i..i + 4] != plain[i..i + 4]
-                })
-            });
-            assert!(
-                !right_plain_diff,
-                "non-zero base_instance altered plain balls on the right half"
-            );
+            // A held head is drawn last. The three runs start at other base instances
+            // but must give the same picture, dressed or plain.
+            params.held_balls = 1 << 1;
+            for (style, whole) in [
+                (SnowmanStyle::Beanie, &beanie),
+                (SnowmanStyle::Plain, &plain),
+            ] {
+                scene.set_snowmen(heads, style);
+                assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
+                let split =
+                    readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
+                assert!(split == *whole, "{style:?} changed when drawn in runs");
+            }
         }
     }
 }

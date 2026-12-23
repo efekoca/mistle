@@ -293,11 +293,11 @@ impl Burst {
         }
     }
 
-    pub(super) fn draw(&self, bed: &Bed, clumps: &mut ShatterClumps, powder: &mut ShatterPowders) {
+    pub(super) fn draw(&self, bed: &Bed, chunks: &mut ShatterClumps, powder: &mut ShatterPowders) {
         let slot = bed.slot(self.surface).unwrap_or(0) as u32;
         let fg = u32::from(self.foreground);
         let mut draw = |pos: [f64; 4], shape: [f64; 4], slot: u32, contact: f64, crack: f64| {
-            if let Some(item) = clumps.items.get_mut(clumps.count as usize) {
+            if let Some(item) = chunks.items.get_mut(chunks.count as usize) {
                 *item = ClumpGpu {
                     pos_axes: pos.map(|v| v as f32),
                     shape: shape.map(|v| v as f32),
@@ -308,7 +308,7 @@ impl Burst {
                         (crack as f32).to_bits(),
                     ],
                 };
-                clumps.count += 1;
+                chunks.count += 1;
             }
         };
         for l in &self.layers {

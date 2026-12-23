@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use dispatch2::DispatchData;
 use effects_render::{
     BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
-    WORKGROUP, atlas, has_heap,
+    WORKGROUP, atlas, ball_runs, has_heap,
 };
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -66,6 +66,7 @@ pub(crate) struct Scene {
     #[cfg(test)]
     cat_quad: RefCell<Option<cat::Quad>>,
     cat_pipeline: OnceCell<Render>,
+    cat_ball: OnceCell<Render>,
     visitor: Cell<Option<visitor::Frame>>,
     visitor_opacity: Cell<f32>,
     visitor_gpu: OnceCell<visitor::Resources>,
@@ -142,6 +143,7 @@ impl Scene {
             #[cfg(test)]
             cat_quad: RefCell::default(),
             cat_pipeline: OnceCell::new(),
+            cat_ball: OnceCell::new(),
             visitor: Cell::default(),
             visitor_opacity: Cell::new(1.),
             visitor_gpu: OnceCell::new(),
@@ -271,7 +273,7 @@ impl Scene {
     }
 
     #[cfg(test)]
-    /// Draw the resident and its contact shadow against transparency on the live bed.
+    /// Draw the resident against transparency on the live bed, without the snow over its paws.
     pub(crate) fn test_cat_layer(
         &self,
         queue: &ProtocolObject<dyn MTLCommandQueue>,
@@ -281,11 +283,21 @@ impl Scene {
         let commands = queue.commandBuffer().unwrap();
         let enc = transparent_pass(&commands, target).unwrap();
         let bytes = NonNull::from(params).cast::<c_void>();
+        let bare = self
+            .library
+            .device()
+            .newBufferWithLength_options(
+                BED_SIZE * size_of::<u32>(),
+                MTLResourceOptions::StorageModeShared,
+            )
+            .unwrap();
         unsafe {
             enc.setVertexBytes_length_atIndex(bytes, size_of::<Params>(), 0);
             enc.setFragmentBytes_length_atIndex(bytes, size_of::<Params>(), 0);
+            enc.setFragmentBuffer_offset_atIndex(Some(&bare), 0, 5);
+            enc.setFragmentBuffer_offset_atIndex(Some(&bare), 0, 11);
         }
-        assert!(self.draw_cat(&enc, &self.piles()).0);
+        assert!(self.draw_cat(&enc, &self.piles()));
         enc.endEncoding();
         commands.commit();
         commands.waitUntilCompleted();
@@ -450,8 +462,6 @@ impl Scene {
             self.draw_star_path(&enc, path, false);
         }
         self.draw_plow(&enc);
-        // The plow passes behind the cat. The pile still covers its paws.
-        let (drew_cat, grasp) = self.draw_cat(&enc, &self.heights[1 - current]);
         enc.setRenderPipelineState(&self.accumulation);
         unsafe {
             enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
@@ -467,48 +477,45 @@ impl Scene {
         }
         self.draw_tree(&enc);
         // Draw above the pile so a fresh ball is visible even in deep snow.
-        let count = params.ball_count as usize;
-        let draw = |range: std::ops::Range<usize>| {
-            if range.is_empty() {
-                return;
-            }
-            if let Some(gpu) = snowmen {
-                gpu.draw(&enc, self.snowmen.get(), range);
-            } else {
-                enc.setRenderPipelineState(&self.balls);
-                unsafe {
-                    enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                        MTLPrimitiveType::TriangleStrip,
-                        0,
-                        4,
-                        range.len(),
-                        range.start,
-                    )
-                };
+        let draw_balls = |mask: u32| {
+            for range in ball_runs(params.ball_count, mask) {
+                if let Some(gpu) = snowmen {
+                    gpu.draw(&enc, self.snowmen.get(), range);
+                } else {
+                    enc.setRenderPipelineState(&self.balls);
+                    unsafe {
+                        enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                            MTLPrimitiveType::TriangleStrip,
+                            0,
+                            4,
+                            range.len(),
+                            range.start,
+                        )
+                    };
+                }
             }
         };
-        if let Some(i) = grasp {
-            draw(0..i);
-            draw(i + 1..count);
-        } else {
-            draw(0..count);
+        let grasp = self.cat_grasp().map_or(0, |i| 1 << i);
+        draw_balls(!(params.held_balls | grasp));
+        if let Some(chunks) = &shatter.chunks {
+            self.shatter_gpu().draw_clumps(&enc, chunks);
         }
-        if !shatter.is_empty() {
-            let gpu = self.shatter_gpu();
-            if let Some(clumps) = &shatter.clumps {
-                gpu.draw_clumps(&enc, clumps);
-            }
-            if let Some(accessories) = &shatter.accessories
-                && let Some(snowman_gpu) = acc_atlas
-            {
-                gpu.draw_accessories(&enc, accessories, snowman_gpu.atlas());
-            }
-            if let Some(powder) = &shatter.powder {
-                gpu.draw_powder(&enc, powder);
-            }
+        if let Some(accessories) = &shatter.accessories
+            && let Some(snowman_gpu) = acc_atlas
+        {
+            self.shatter_gpu()
+                .draw_accessories(&enc, accessories, snowman_gpu.atlas());
         }
-        // Hesper walks in front of the tree, the snowmen and the cat, and through the near
-        // half of the star gate.
+        // Nothing that stands on the snow hides the cat. What the user holds or throws can.
+        let drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
+        draw_balls(params.held_balls & !grasp);
+        if let Some(clumps) = &shatter.clumps {
+            self.shatter_gpu().draw_clumps(&enc, clumps);
+        }
+        if let Some(powder) = &shatter.powder {
+            self.shatter_gpu().draw_powder(&enc, powder);
+        }
+        // Hesper walks in front of the cat too, and through the near half of the star gate.
         self.draw_visitor(&enc, &self.heights[1 - current], params);
         if let Some(path) = stage {
             self.draw_star_path(&enc, path, true);

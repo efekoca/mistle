@@ -1,4 +1,4 @@
-//! Resident cat pass between passing visitors and the snow.
+//! Resident cat pass, in front of everything that stands on the snow.
 //!
 //! Draws indexed triangles from a dynamic raw vertex SRV (`ByteAddressBuffer`) and a dynamic `u16`
 //! index buffer, optionally splitting the draw around a snowball held in the cat's paws, and copies
@@ -15,7 +15,10 @@ use effects_render::cat::{BedFrame, Cat, Drawing, Uniforms};
 use effects_render::cat::{CAT_MAX_INDICES, CAT_MAX_VERTICES, Captures, Vertex};
 use effects_render::{COLS, Snow};
 
-use super::plan::{PILE_SLOT_BYTES, ResourceId, StageBindings, core_resource, stage_bindings};
+use super::plan::{
+    PILE_SLOT_BYTES, ResourceId, StageBindings, core_resource, stage_bindings,
+    stage_bindings_with_base_instance,
+};
 use crate::shaders::{RegisterClass, Stage};
 
 #[cfg(windows)]
@@ -186,7 +189,7 @@ pub struct DrawPlan {
 }
 
 impl DrawPlan {
-    /// Held snowball index to omit from the later ball/snowman pass.
+    /// Held snowball index to leave out of the ball and snowman passes.
     pub const fn grasp(self) -> Option<usize> {
         match self.held_ball {
             Some(i) => Some(i as usize),
@@ -405,29 +408,36 @@ pub const fn cat_resource(group: u32, binding: u32) -> Option<CatResource> {
     }
 }
 
-/// Table-driven register bindings for the cat graphics pipeline.
+/// Table-driven register bindings for the cat and the ball in her paws.
 #[derive(Clone, Debug)]
 pub struct BindPlan {
     pub cat_vs: StageBindings<CatResource>,
     pub cat_fs: StageBindings<CatResource>,
+    pub ball_vs: StageBindings<CatResource>,
+    pub ball_fs: StageBindings<CatResource>,
     pub vs_srv_slots: usize,
     pub ps_srv_slots: usize,
 }
 
 impl BindPlan {
     pub fn build() -> Result<Self, String> {
-        let stage = |name: &str, expected: Stage| {
-            stage_bindings(name, expected, |g, b, class| {
-                cat_resource(g, b).filter(|res| res.supports(class))
-            })
-        };
-        let cat_vs = stage("cat_vs", Stage::Vertex)?;
-        let cat_fs = stage("cat_fs", Stage::Fragment)?;
+        let resolve = |g, b, class| cat_resource(g, b).filter(|res| res.supports(class));
+        let cat_vs = stage_bindings("cat_vs", Stage::Vertex, resolve)?;
+        let cat_fs = stage_bindings("cat_fs", Stage::Fragment, resolve)?;
+        let ball_vs = stage_bindings_with_base_instance(
+            "ball_vs",
+            Stage::Vertex,
+            CatResource::Core(ResourceId::DrawBase),
+            resolve,
+        )?;
+        let ball_fs = stage_bindings("cat_ball_fs", Stage::Fragment, resolve)?;
         Ok(Self {
-            vs_srv_slots: cat_vs.srv_slots(),
-            ps_srv_slots: cat_fs.srv_slots(),
+            vs_srv_slots: cat_vs.srv_slots().max(ball_vs.srv_slots()),
+            ps_srv_slots: cat_fs.srv_slots().max(ball_fs.srv_slots()),
             cat_vs,
             cat_fs,
+            ball_vs,
+            ball_fs,
         })
     }
 }
@@ -452,14 +462,15 @@ mod sys {
         bed_copy_boxes, texture::CaptureTexture,
     };
     use crate::scene::gpu::{
-        BindResources, GraphicsPipeline, Shared, compile_graphics, create_dynamic_cbuffer,
-        create_dynamic_index_buffer, create_dynamic_raw_srv_buffer, create_staging_buffer,
-        upload_cbuffer, upload_dynamic_slice,
+        BindResources, GraphicsPipeline, Shared, compile_graphics,
+        compile_graphics_with_base_instance, create_dynamic_cbuffer, create_dynamic_index_buffer,
+        create_dynamic_raw_srv_buffer, create_staging_buffer, upload_cbuffer, upload_dynamic_slice,
     };
 
     pub(crate) struct Pass {
         plan: BindPlan,
         pipeline: GraphicsPipeline,
+        ball: GraphicsPipeline,
         uniforms: ID3D11Buffer,
         vertices: ID3D11Buffer,
         vertices_srv: ID3D11ShaderResourceView,
@@ -511,6 +522,7 @@ mod sys {
             const { assert_cat_layout() };
             let plan = BindPlan::build()?;
             let pipeline = compile_graphics(device, "cat_vs", "cat_fs")?;
+            let ball = compile_graphics_with_base_instance(device, "ball_vs", "cat_ball_fs")?;
             let uniforms = create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES)?;
             let (vertices, vertices_srv) =
                 create_dynamic_raw_srv_buffer(device, VERTEX_BUFFER_BYTES, "cat vertices")?;
@@ -524,6 +536,7 @@ mod sys {
             Ok(Self {
                 plan,
                 pipeline,
+                ball,
                 uniforms,
                 vertices,
                 vertices_srv,
@@ -572,7 +585,6 @@ mod sys {
             next: usize,
             resident: &mut Resident,
             plan: DrawPlan,
-            draw_ball: impl FnOnce(u32),
         ) -> bool {
             // Releasing the previous coat here is safe: `end_transparent_pass` unbound PS SRVs
             // after the prior frame, and D3D11 defers destruction until in-flight GPU work ends.
@@ -627,7 +639,16 @@ mod sys {
                 );
             }
             if let Some(ball) = plan.held_ball {
-                draw_ball(ball);
+                shared.with_base_instance(ball, || {
+                    shared.draw_strips(
+                        &self.ball,
+                        &self.plan.ball_vs,
+                        &self.plan.ball_fs,
+                        &bindings,
+                        4,
+                        1,
+                    );
+                });
             }
             if let Some(slice) = plan.after {
                 shared.draw_indexed_triangles(
@@ -941,7 +962,7 @@ mod tests {
     use effects_render::DOCK;
 
     use super::*;
-    use crate::scene::plan::{ball_ranges, raw_buffer_elements};
+    use crate::scene::plan::{SlotBinding, raw_buffer_elements};
     use crate::shaders;
 
     const IDLE: Option<IdleSample> = Some(IdleSample {
@@ -1061,7 +1082,7 @@ mod tests {
         let fs = shaders::entry_point("cat_fs").expect("cat_fs");
         assert!(
             fs.source
-                .contains("Texture2D<float4> tree_atlas : register(t0);")
+                .contains("Texture2D<float4> tree_atlas : register(t2);")
         );
         assert!(
             fs.source
@@ -1102,7 +1123,7 @@ mod tests {
         );
         assert_eq!(index_upload_bytes(max_plan.index_count), INDEX_BUFFER_BYTES);
 
-        // Held snowball splits indices into [0..split] + ball + [split..total] and feeds skip_ball.
+        // Held snowball splits indices into [0..split] + ball + [split..total].
         let split = plan_draw(12, 18, Some((2, 12))).unwrap();
         assert_eq!(split.before.unwrap().index_count, 12);
         assert_eq!(
@@ -1112,7 +1133,7 @@ mod tests {
                 start_index: 12
             }
         );
-        assert_eq!(ball_ranges(5, split.grasp()), [0..2, 3..5]);
+        assert_eq!(split.grasp(), Some(2));
         for bad in [(BALLS, 12), (1, 19)] {
             let plan = plan_draw(12, 18, Some(bad)).unwrap();
             assert_eq!(plan.grasp(), None);
@@ -1258,11 +1279,22 @@ mod tests {
     #[test]
     fn cat_bind_plan_satisfies_every_entry_point_binding() {
         let plan = BindPlan::build().expect("cat bind plan");
-        for (name, stage) in [("cat_vs", &plan.cat_vs), ("cat_fs", &plan.cat_fs)] {
+        for (name, stage) in [
+            ("cat_vs", &plan.cat_vs),
+            ("cat_fs", &plan.cat_fs),
+            ("ball_vs", &plan.ball_vs),
+            ("cat_ball_fs", &plan.ball_fs),
+        ] {
             let entry = shaders::entry_point(name).expect(name);
             let planned =
                 stage.cbvs.len() + stage.srvs.len() + stage.uavs.len() + stage.samplers.len();
-            assert_eq!(planned, entry.bindings.len(), "binding count for {name}");
+            // `ball_vs` also gets its base instance in an injected buffer.
+            let extra = usize::from(name == "ball_vs");
+            assert_eq!(
+                planned,
+                entry.bindings.len() + extra,
+                "binding count for {name}"
+            );
             for b in entry.bindings {
                 let list = match b.class {
                     RegisterClass::Cbv => &stage.cbvs,
@@ -1281,7 +1313,7 @@ mod tests {
 
         // `cat_vs` reads both `heights_ro` (t0) and `cat_vertices` (t1) as VS SRVs.
         assert_eq!(plan.vs_srv_slots, 2);
-        assert_eq!(plan.ps_srv_slots, 1);
+        assert_eq!(plan.ps_srv_slots, 3);
         assert_eq!(plan.cat_vs.cbvs.len(), 2);
         assert_eq!(plan.cat_vs.cbvs[0].register, 0);
         assert_eq!(
@@ -1299,9 +1331,29 @@ mod tests {
         assert_eq!(plan.cat_vs.srvs[1].register, 1);
         assert_eq!(plan.cat_vs.srvs[1].resource, CatResource::Vertices);
 
-        assert_eq!(plan.cat_fs.cbvs.len(), 1);
-        assert_eq!(plan.cat_fs.srvs.len(), 1);
-        assert_eq!(plan.cat_fs.srvs[0].resource, CatResource::Atlas);
+        // The snow in front of her: its height and tracks. Her vertices already chose the piles.
+        let resources = |stage: &StageBindings<CatResource>| {
+            let of = |list: &[SlotBinding<CatResource>]| -> Vec<_> {
+                list.iter().map(|b| b.resource).collect()
+            };
+            (of(&stage.cbvs), of(&stage.srvs))
+        };
+        let core = CatResource::Core;
+        let snow = [core(ResourceId::HeightsRelaxed), core(ResourceId::Tracks)];
+        assert_eq!(
+            resources(&plan.cat_fs),
+            (
+                vec![core(ResourceId::Params)],
+                [&snow[..], &[CatResource::Atlas]].concat()
+            )
+        );
+        assert_eq!(
+            resources(&plan.ball_fs),
+            (
+                vec![core(ResourceId::Params), CatResource::Uniforms],
+                snow.to_vec()
+            )
+        );
         assert_eq!(plan.cat_fs.samplers.len(), 1);
         assert_eq!(plan.cat_fs.samplers[0].resource, CatResource::LinearSampler);
 
@@ -1333,7 +1385,7 @@ mod tests {
 #[cfg(test)]
 mod capture_tests {
     use super::*;
-    use crate::scene::{cat::plan_drawing, plan::ball_ranges};
+    use crate::scene::cat::plan_drawing;
     use effects_core::{
         DENSITIES, ObjectLayer,
         cat::{CatTiming, State},
@@ -1421,11 +1473,7 @@ mod capture_tests {
                 let paws = plan.after.unwrap();
                 assert_eq!((paws.start_index, paws.index_count), (12, 6));
                 assert_eq!(snow.params().ball_count, 1);
-                assert!(
-                    ball_ranges(1, plan.grasp())
-                        .into_iter()
-                        .all(|range| range.is_empty())
-                );
+                assert_eq!(snow.params().held_balls, 0);
             } else if held > 0 {
                 assert_eq!(plan.index_count, 12);
                 break;

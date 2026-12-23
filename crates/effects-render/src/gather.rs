@@ -255,9 +255,10 @@ impl Snow {
     }
 
     pub fn set_desktop(&mut self, desk: &mut Desk, layer: ObjectLayer) {
+        let held = desk.foreground_balls();
         let (balls, tree) = match layer {
             ObjectLayer::Behind => (0, false),
-            ObjectLayer::Moving => (desk.foreground_balls(), desk.dragging_tree()),
+            ObjectLayer::Moving => (held, desk.dragging_tree()),
             ObjectLayer::Front => (u32::MAX, true),
         };
         let radii = desk.scoop_radii();
@@ -286,6 +287,7 @@ impl Snow {
             *out = [g.path[0] as f32, g.path[1] as f32, radius, slot as f32];
         }
         let grasp = desk.grasp_index().map_or(0, |i| 1 << i);
+        self.params.held_balls = held & !grasp;
         self.set_foreground(balls & !grasp, tree);
         if layer == ObjectLayer::Behind {
             self.set_scoop_radii(radii);

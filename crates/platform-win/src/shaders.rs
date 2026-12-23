@@ -183,6 +183,7 @@ mod tests {
         ("visitor_fs", Stage::Fragment),
         ("cat_vs", Stage::Vertex),
         ("cat_fs", Stage::Fragment),
+        ("cat_ball_fs", Stage::Fragment),
         ("path_vs", Stage::Vertex),
         ("path_fs", Stage::Fragment),
         ("tree_vs", Stage::Vertex),

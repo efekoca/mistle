@@ -4,6 +4,7 @@ use effects_render::cat::{FrameSet, testing};
 
 mod arrival;
 mod curiosity;
+mod depth;
 mod displays;
 mod drops;
 mod life;

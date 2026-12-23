@@ -183,34 +183,41 @@ impl Scene {
         r.writer = Some((commands.clone(), frame));
     }
 
+    /// The ball between her paws, which `draw_cat` draws there.
+    pub(super) fn cat_grasp(&self) -> Option<usize> {
+        let resident = self.cat.borrow();
+        let drawing = resident.as_ref()?.cat.visible()?;
+        drawing.preview_frame()?;
+        drawing.ball_layer().map(|(i, _)| i)
+    }
+
     pub(super) fn draw_cat(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         bed: &Buffer,
-    ) -> (bool, Option<usize>) {
+    ) -> bool {
         #[cfg(test)]
         if let Some(quad) = self.cat_quad.borrow().as_ref() {
             self.draw_cat_quad(enc, bed, quad);
-            return (false, None);
+            return false;
         }
         let mut resident = self.cat.borrow_mut();
         let Some(r) = resident.as_deref_mut() else {
-            return (false, None);
+            return false;
         };
         let Some(drawing) = r.cat.visible() else {
-            return (false, None);
+            return false;
         };
         let vertices = drawing.vertices();
         let Some((index, pixels)) = drawing.preview_frame() else {
-            return (false, None);
+            return false;
         };
+        let uniforms = NonNull::from(&drawing.uniforms).cast();
+        let size = size_of_val(&drawing.uniforms);
         unsafe {
             enc.setVertexBuffer_offset_atIndex(Some(bed), 0, 5);
-            enc.setVertexBytes_length_atIndex(
-                NonNull::from(&drawing.uniforms).cast(),
-                size_of_val(&drawing.uniforms),
-                18,
-            );
+            enc.setVertexBytes_length_atIndex(uniforms, size, 18);
+            enc.setFragmentBytes_length_atIndex(uniforms, size, 18);
         }
         let pipeline = self
             .cat_pipeline
@@ -229,10 +236,13 @@ impl Scene {
             enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
             enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 4, 4);
             if let Some(i) = ball {
-                // The same Desk instance is excluded from the later ball
-                // pass, then covered here by the rig's near-side paws.
+                // The ball passes leave this one out, so that the rig's
+                // near-side paws can cover it.
                 assert_eq!(vertices.len(), CAT_MAX_VERTICES);
-                enc.setRenderPipelineState(&self.balls);
+                enc.setRenderPipelineState(
+                    self.cat_ball
+                        .get_or_init(|| render_pipeline(&self.library, "ball_vs", "cat_ball_fs")),
+                );
                 enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
                     MTLPrimitiveType::TriangleStrip,
                     0,
@@ -244,6 +254,6 @@ impl Scene {
                 enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 8, 4);
             }
         }
-        (true, ball)
+        true
     }
 }

@@ -7,6 +7,7 @@ use effects_render::shatter::{
 #[derive(Default)]
 pub(super) struct FrameData {
     pub(super) deposits: Option<ShatterDeposits>,
+    pub(super) chunks: Option<ShatterClumps>,
     pub(super) clumps: Option<ShatterClumps>,
     pub(super) powder: Option<ShatterPowders>,
     pub(super) accessories: Option<ShatterAccessories>,
@@ -16,6 +17,7 @@ impl FrameData {
     pub(super) fn from_frame(frame: ShatterFrame<'_>) -> Self {
         Self {
             deposits: frame.deposits.copied(),
+            chunks: frame.chunks.copied(),
             clumps: frame.clumps.copied(),
             powder: frame.powder.copied(),
             accessories: frame.accessories.copied(),
@@ -24,6 +26,7 @@ impl FrameData {
 
     pub(super) fn is_empty(&self) -> bool {
         self.deposits.is_none()
+            && self.chunks.is_none()
             && self.clumps.is_none()
             && self.powder.is_none()
             && self.accessories.is_none()

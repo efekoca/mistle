@@ -26,6 +26,7 @@ pub const fn assert_shatter_layout() {
 #[derive(Clone, Debug, Default)]
 pub struct FrameData {
     pub deposits: Option<ShatterDeposits>,
+    pub chunks: Option<ShatterClumps>,
     pub clumps: Option<ShatterClumps>,
     pub powder: Option<ShatterPowders>,
     pub accessories: Option<ShatterAccessories>,
@@ -35,6 +36,7 @@ impl FrameData {
     pub fn from_frame(frame: ShatterFrame<'_>) -> Self {
         Self {
             deposits: frame.deposits.copied(),
+            chunks: frame.chunks.copied(),
             clumps: frame.clumps.copied(),
             powder: frame.powder.copied(),
             accessories: frame.accessories.copied(),
@@ -43,13 +45,17 @@ impl FrameData {
 
     pub fn is_empty(&self) -> bool {
         self.deposits.is_none()
+            && self.chunks.is_none()
             && self.clumps.is_none()
             && self.powder.is_none()
             && self.accessories.is_none()
     }
 
     pub fn has_draws(&self) -> bool {
-        self.clumps.is_some() || self.powder.is_some() || self.accessories.is_some()
+        self.chunks.is_some()
+            || self.clumps.is_some()
+            || self.powder.is_some()
+            || self.accessories.is_some()
     }
 }
 

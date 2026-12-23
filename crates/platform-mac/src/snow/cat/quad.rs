@@ -178,11 +178,10 @@ impl Scene {
         enc.setRenderPipelineState(pipeline);
         unsafe {
             enc.setVertexBuffer_offset_atIndex(Some(bed), 0, 5);
-            enc.setVertexBytes_length_atIndex(
-                NonNull::from(&quad.uniforms).cast(),
-                size_of_val(&quad.uniforms),
-                18,
-            );
+            let uniforms = NonNull::from(&quad.uniforms).cast();
+            let size = size_of_val(&quad.uniforms);
+            enc.setVertexBytes_length_atIndex(uniforms, size, 18);
+            enc.setFragmentBytes_length_atIndex(uniforms, size, 18);
             enc.setVertexBuffer_offset_atIndex(Some(&quad.vertices), 0, 19);
             enc.setFragmentTexture_atIndex(Some(&quad.texture), 0);
             enc.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(

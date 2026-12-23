@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::ops::Range;
 
-use effects_core::objects::BALLS;
 use effects_render::{
     BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
     WORKGROUP, has_heap,
@@ -60,16 +58,6 @@ pub const fn assert_params_layout() {
         assert!(PARAMS_BUFFER_BYTES <= 65_536);
         assert!(size_of::<effects_render::Surface>() % 16 == 0);
         assert!(DRAW_BASE_BYTES == 16);
-    }
-}
-
-/// Splits `0..ball_count` around an optional omitted ball index (for example one held by another
-/// pass), clamped to `BALLS`.
-pub fn ball_ranges(ball_count: u32, skip: Option<usize>) -> [Range<usize>; 2] {
-    let count = (ball_count as usize).min(BALLS);
-    match skip {
-        Some(i) if i < count => [0..i, (i + 1)..count],
-        _ => [0..count, 0..0],
     }
 }
 
@@ -1373,23 +1361,6 @@ mod tests {
                             frame: usize,
                             plow_active: bool,
                             draw_flakes: bool| {
-            tracker.bind_graphics(&cat_plan.cat_vs, &cat_plan.cat_fs, vs_srvs, ps_srvs, |r| {
-                cat_physical(r, next)
-            });
-            assert!(tracker.conflicts().is_empty(), "cat back conflict");
-
-            if frame % 2 == 0 {
-                // Exercise held snowball sandwiched between cat back and front slices.
-                tracker.bind_graphics(&plan.ball_vs, &plan.ball_fs, vs_srvs, ps_srvs, |r| {
-                    physical(r, next)
-                });
-                assert!(tracker.conflicts().is_empty(), "cat held-ball conflict");
-                tracker.bind_graphics(&cat_plan.cat_vs, &cat_plan.cat_fs, vs_srvs, ps_srvs, |r| {
-                    cat_physical(r, next)
-                });
-                assert!(tracker.conflicts().is_empty(), "cat front conflict");
-            }
-
             tracker.bind_graphics(
                 &star_path_plan.path_vs,
                 &star_path_plan.path_fs,
@@ -1467,6 +1438,26 @@ mod tests {
                     physical(r, next)
                 });
                 assert!(tracker.conflicts().is_empty(), "ball conflict");
+            }
+
+            tracker.bind_graphics(&cat_plan.cat_vs, &cat_plan.cat_fs, vs_srvs, ps_srvs, |r| {
+                cat_physical(r, next)
+            });
+            assert!(tracker.conflicts().is_empty(), "cat back conflict");
+            if frame % 2 == 0 {
+                // Exercise held snowball sandwiched between cat back and front slices.
+                tracker.bind_graphics(
+                    &cat_plan.ball_vs,
+                    &cat_plan.ball_fs,
+                    vs_srvs,
+                    ps_srvs,
+                    |r| cat_physical(r, next),
+                );
+                assert!(tracker.conflicts().is_empty(), "cat held-ball conflict");
+                tracker.bind_graphics(&cat_plan.cat_vs, &cat_plan.cat_fs, vs_srvs, ps_srvs, |r| {
+                    cat_physical(r, next)
+                });
+                assert!(tracker.conflicts().is_empty(), "cat front conflict");
             }
 
             if draw_flakes {
@@ -1675,7 +1666,7 @@ mod tests {
     }
 
     #[test]
-    fn base_instance_hlsl_injection_and_ball_ranges_work_for_balls_and_snowmen() {
+    fn base_instance_hlsl_injection_works_for_balls_and_snowmen() {
         assert_eq!(size_of::<DrawBase>(), 16);
         assert_eq!(offset_of!(DrawBase, base_instance), 0);
         assert_eq!(DrawBase::new(18).base_instance, 18);
@@ -1698,15 +1689,6 @@ mod tests {
         // Non-vertex shaders and vertex shaders without SV_InstanceID are rejected cleanly.
         assert!(inject_base_instance_hlsl(shaders::entry_point("ball_fs").unwrap()).is_err());
         assert!(inject_base_instance_hlsl(shaders::entry_point("cat_vs").unwrap()).is_err());
-
-        // Ball range splitting mirrors Metal's grasp split and clamps to BALLS.
-        assert_eq!(ball_ranges(0, None), [0..0, 0..0]);
-        assert_eq!(ball_ranges(4, None), [0..4, 0..0]);
-        assert_eq!(ball_ranges(4, Some(0)), [0..0, 1..4]);
-        assert_eq!(ball_ranges(4, Some(1)), [0..1, 2..4]);
-        assert_eq!(ball_ranges(4, Some(3)), [0..3, 4..4]);
-        assert_eq!(ball_ranges(4, Some(4)), [0..4, 0..0]);
-        assert_eq!(ball_ranges(99, None), [0..BALLS, 0..0]);
     }
 
     #[test]

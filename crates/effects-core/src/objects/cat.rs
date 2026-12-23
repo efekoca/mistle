@@ -480,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn priority_is_ball_then_tree_then_cat_and_cat_stays_behind_windows() {
+    fn priority_is_cat_then_ball_then_tree_and_cat_stays_behind_windows() {
         let mut desk = Desk::new(800.0, 500.0, &[]);
         desk.set_tree(true, true);
         desk.step_on_desktop(1.0 / 30.0, None, &[]);
@@ -494,36 +494,36 @@ mod tests {
             axes: [14.0, 14.0],
             rotation: [1.0, 0.0],
         });
-        desk.set_cat(Some(cat));
-
-        // Add snowball at the same point -> ball wins over tree and cat.
         assert!(desk.add(tx));
-        let over_all = desk
-            .hit_area(at, &[], None, ObjectLayer::Behind, false)
-            .unwrap();
-        assert_eq!(over_all.kind, HitKind::Object { front: false });
-        assert!(desk.grab(at, 1.0));
-        assert!(desk.holding_ball());
-        assert!(!desk.holding_cat());
-        desk.release(1.1);
+        let kind = |desk: &Desk| {
+            desk.hit_area(at, &[], None, ObjectLayer::Behind, false)
+                .unwrap()
+                .kind
+        };
 
-        // Remove ball -> tree wins over cat.
+        // The cat stands in front of both.
+        desk.set_cat(Some(cat));
+        assert_eq!(kind(&desk), HitKind::Cat);
+        assert!(desk.grab(at, 1.0));
+        assert!(desk.holding_cat());
+        desk.cancel_cat();
+
+        // Without her the ball wins over the tree.
+        assert_eq!(kind(&desk), HitKind::Object { front: false });
+        assert!(desk.grab(at, 2.0));
+        assert!(desk.holding_ball());
+        desk.release(2.1);
         desk.objects.clear();
         let over_tree = desk
             .hit_area(at, &[], None, ObjectLayer::Behind, false)
             .unwrap();
         assert_eq!(over_tree.kind, HitKind::Object { front: false });
         assert_eq!(Some(over_tree.rect), desk.tree_hit(at));
-        assert!(desk.grab(at, 2.0));
-        assert!(!desk.holding_cat());
-        desk.release(2.1);
-
-        // Remove tree -> cat is hit.
+        assert!(desk.grab(at, 3.0));
+        assert!(desk.dragging_tree());
+        desk.release(3.1);
         desk.set_tree(false, false);
-        let over_cat = desk
-            .hit_area(at, &[], None, ObjectLayer::Behind, false)
-            .unwrap();
-        assert_eq!(over_cat.kind, HitKind::Cat);
+        desk.set_cat(Some(cat));
 
         // Even with ObjectLayer::Front, a window covering the cat masks it, and a drag fade masks it.
         let win = [Window {
@@ -550,7 +550,7 @@ mod tests {
 
         // Re-verify on grab: moving the target away before click prevents grabbing.
         desk.set_cat(Some(sample_target([100.0, 480.0])));
-        assert!(!desk.grab(at, 3.0));
+        assert!(!desk.grab(at, 4.0));
     }
 
     #[test]

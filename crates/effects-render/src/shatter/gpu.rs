@@ -114,6 +114,9 @@ impl Default for ShatterAccessories {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ShatterFrame<'a> {
     pub deposits: Option<&'a ShatterDeposits>,
+    /// The pieces of a broken snowman, which lie behind the cat.
+    pub chunks: Option<&'a ShatterClumps>,
+    /// Snow knocked off a ball or shaken from the cat's coat, which flies in front of her.
     pub clumps: Option<&'a ShatterClumps>,
     pub powder: Option<&'a ShatterPowders>,
     pub accessories: Option<&'a ShatterAccessories>,
@@ -122,6 +125,7 @@ pub struct ShatterFrame<'a> {
 impl ShatterFrame<'_> {
     pub fn is_empty(&self) -> bool {
         self.deposits.is_none()
+            && self.chunks.is_none()
             && self.clumps.is_none()
             && self.powder.is_none()
             && self.accessories.is_none()

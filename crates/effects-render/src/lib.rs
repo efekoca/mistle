@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
 pub mod atlas;
 #[cfg(feature = "bake")]
@@ -342,12 +343,26 @@ pub struct Params {
     pub supply: [f32; 4],
     /// The share of its opacity a flake loses in front of a window, so that the window can be read.
     pub veil: f32,
-    pub padding: [f32; 3],
+    /// Balls in the user's hand or in flight. The hosts draw them in front of the cat.
+    pub held_balls: u32,
+    pub padding: [f32; 2],
 }
 
 /// Ambient snow height cap in points, matching `max_height` in snow.wgsl.
 pub(crate) fn max_height(slot: usize) -> f32 {
     if slot == 0 { 22.0 } else { 12.0 }
+}
+
+/// The runs of neighbouring balls whose bit is set in `mask`, in drawing order.
+pub fn ball_runs(count: u32, mask: u32) -> impl Iterator<Item = Range<usize>> {
+    const { assert!(BALLS < u32::BITS as usize) };
+    let mut rest = mask & ((1 << count.min(BALLS as u32)) - 1);
+    std::iter::from_fn(move || {
+        let start = rest.trailing_zeros();
+        let len = (rest.checked_shr(start)?).trailing_ones();
+        rest &= !(((1 << len) - 1) << start);
+        Some(start as usize..(start + len) as usize)
+    })
 }
 
 /// Whether any surface slot currently carries an extra packed-snow draw bound.
@@ -801,6 +816,7 @@ impl Snow {
         p.scoop_radii = [0.; 2];
         p.clump = [0.; 4];
         p.grooves = [[0.; 4]; GROOVES];
+        p.held_balls = 0;
         self.set_foreground(0, false);
     }
 
@@ -2444,6 +2460,19 @@ mod tests {
     }
 
     #[test]
+    fn ball_runs_cover_the_mask_once_and_stay_inside_the_list() {
+        let runs =
+            |count, mask| -> Vec<_> { ball_runs(count, mask).map(|r| [r.start, r.end]).collect() };
+        assert!(runs(0, !0).is_empty() && runs(4, 0).is_empty());
+        assert_eq!(runs(4, !0), [[0, 4]]);
+        assert_eq!(runs(4, !1), [[1, 4]]);
+        assert_eq!(runs(4, !2), [[0, 1], [2, 4]]);
+        assert_eq!(runs(4, !8), [[0, 3]]);
+        assert_eq!(runs(6, 0b101101), [[0, 1], [2, 4], [5, 6]]);
+        assert_eq!(runs(99, !0), [[0, BALLS]]);
+    }
+
+    #[test]
     fn set_objects_starts_a_new_frame_of_floor_and_dock_paths() {
         let mut snow = snow();
         snow.set_objects(std::iter::empty(), Some([20.0, 90.0]));
@@ -2880,7 +2909,8 @@ mod tests {
             paw_prints,
             heap,
             supply,
-            veil
+            veil,
+            held_balls
         );
         assert_eq!(members, rust);
         let (members, span) = wgsl_layout("Surface");

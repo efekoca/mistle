@@ -4,7 +4,7 @@ use std::ffi::{CString, c_void};
 use std::ptr;
 
 use effects_render::flake_atlas::{COUNT as FLAKE_SLICES, SIDE as FLAKE_SIDE};
-use effects_render::{Params, SLOTS, atlas};
+use effects_render::{Params, SLOTS, atlas, ball_runs};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{
     D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
@@ -46,9 +46,9 @@ use super::plan::{
     MAX_SAMPLER_SLOTS, MAX_SRV_SLOTS, MAX_UAV_SLOTS, PARAMS_BUFFER_BYTES, PARTICLE_BUFFER_BYTES,
     PEAK_BUFFER_BYTES, PEAK_RING, PeakPoll, PeakRing, PollRead, ResourceId, SCOOP_RING,
     SCOOPED_BUFFER_BYTES, ScoopRing, StageBindings, TRACK_BUFFER_BYTES, active_particles,
-    assert_params_layout, ball_ranges, bgra_atlas_bytes, bgra_row_pitch, dispatch_groups,
-    init_threads, inject_base_instance_hlsl, max_mip_levels, mip_levels, peak_copy_range,
-    pile_copy_range, raw_buffer_elements, relax_threads, subresource_index,
+    assert_params_layout, bgra_atlas_bytes, bgra_row_pitch, dispatch_groups, init_threads,
+    inject_base_instance_hlsl, max_mip_levels, mip_levels, peak_copy_range, pile_copy_range,
+    raw_buffer_elements, relax_threads, subresource_index,
 };
 use super::{
     FLAKE_ATLAS_DEFLATE, aurora, cat, granular, plow, shatter, snowman, star_path, timer, tree,
@@ -1050,7 +1050,6 @@ impl Scene {
             height,
             params,
             copies,
-            None,
             crate::stats::measuring(),
         )
     }
@@ -1065,20 +1064,7 @@ impl Scene {
         params: &Params,
         copies: &[PileCopy<'_>],
     ) -> bool {
-        self.render_inner(rtv, width, height, params, copies, None, true)
-    }
-
-    #[cfg(test)]
-    pub(super) fn render_skipping_ball(
-        &mut self,
-        rtv: &ID3D11RenderTargetView,
-        width: u32,
-        height: u32,
-        params: &Params,
-        copies: &[PileCopy<'_>],
-        skip_ball: Option<usize>,
-    ) -> bool {
-        self.render_inner(rtv, width, height, params, copies, skip_ball, false)
+        self.render_inner(rtv, width, height, params, copies, true)
     }
 
     /// Runs the compute-only simulation phase (initial seed, incoming pile copies, compute passes,
@@ -1239,39 +1225,42 @@ impl Scene {
         ran_granular
     }
 
-    fn draw_cat(&mut self, next: usize) -> (bool, Option<usize>) {
+    fn draw_cat(&mut self, next: usize, plan: cat::DrawPlan) -> bool {
         let Some(resident) = self.cat.as_mut() else {
-            return (false, None);
-        };
-        let Some(drawing) = resident.cat.visible() else {
-            return (false, None);
-        };
-        let Some(plan) = cat::plan_drawing(drawing) else {
-            return (false, None);
+            return false;
         };
         let shared = &mut self.shared;
         let Some(pass) = self
             .cat_gpu
             .get_or_init("cat", || cat::Pass::new(&shared.device))
         else {
-            return (false, None);
+            return false;
         };
         let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
         shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+        pass.draw(shared, next, resident, plan)
+    }
 
-        let shared: &Shared = shared;
-        let balls = &self.balls;
-        let ball_vs = &self.plan.ball_vs;
-        let ball_fs = &self.plan.ball_fs;
-        let drew = pass.draw(shared, next, resident, plan, |ball| {
-            shared.with_base_instance(ball, || {
-                shared.draw_strips(balls, ball_vs, ball_fs, &CoreFrame { shared, next }, 4, 1);
-            });
-        });
-        if drew {
-            (true, plan.grasp())
-        } else {
-            (false, None)
+    /// Draws the balls whose bit is set in `mask`, in snowmen's clothes when `dressed`.
+    fn draw_balls(&self, params: &Params, next: usize, dressed: bool, mask: u32) {
+        for range in ball_runs(params.ball_count, mask) {
+            if dressed && let Some(pass) = self.snowman_gpu.as_ref() {
+                pass.draw(&self.shared, next, self.snowmen, range);
+            } else if let Some(draw) = snowman::plan_ball_draw(range) {
+                self.shared.with_base_instance(draw.base_instance, || {
+                    self.shared.draw_strips(
+                        &self.balls,
+                        &self.plan.ball_vs,
+                        &self.plan.ball_fs,
+                        &CoreFrame {
+                            shared: &self.shared,
+                            next,
+                        },
+                        draw.vertices,
+                        draw.instances,
+                    );
+                });
+            }
         }
     }
 
@@ -1292,7 +1281,6 @@ impl Scene {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_inner(
         &mut self,
         rtv: &ID3D11RenderTargetView,
@@ -1300,7 +1288,6 @@ impl Scene {
         height: u32,
         params: &Params,
         copies: &[PileCopy<'_>],
-        skip_ball: Option<usize>,
         measure_gpu: bool,
     ) -> bool {
         if width == 0 || height == 0 {
@@ -1346,9 +1333,6 @@ impl Scene {
             pass.draw(&self.shared, pose);
         }
 
-        // The plow passes behind the cat. The pile still covers its paws.
-        let (drew_cat, grasp) = self.draw_cat(next);
-
         self.shared.draw_strips(
             &self.snow,
             &self.plan.snow_vs,
@@ -1373,11 +1357,8 @@ impl Scene {
             self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
             pass.draw(&self.shared, frame);
         }
-        let ranges = ball_ranges(params.ball_count, grasp.or(skip_ball));
-        let dressed = if snowman::is_active(params.ball_count, self.snowmen)
-            && ranges.iter().any(|r| !r.is_empty())
-        {
-            if let Some(pass) = self.snowman_gpu.get_or_init("snowman", || {
+        let dressed = snowman::is_active(params.ball_count, self.snowmen)
+            && if let Some(pass) = self.snowman_gpu.get_or_init("snowman", || {
                 snowman::Pass::new(&self.shared.device, &self.shared.context)
             }) {
                 let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
@@ -1385,29 +1366,13 @@ impl Scene {
                 true
             } else {
                 false
-            }
-        } else {
-            false
-        };
-        for range in ranges {
-            if dressed && let Some(pass) = self.snowman_gpu.as_ref() {
-                pass.draw(&self.shared, next, self.snowmen, range);
-            } else if let Some(draw) = snowman::plan_ball_draw(range) {
-                self.shared.with_base_instance(draw.base_instance, || {
-                    self.shared.draw_strips(
-                        &self.balls,
-                        &self.plan.ball_vs,
-                        &self.plan.ball_fs,
-                        &CoreFrame {
-                            shared: &self.shared,
-                            next,
-                        },
-                        draw.vertices,
-                        draw.instances,
-                    );
-                });
-            }
-        }
+            };
+        let cat = self
+            .cat
+            .as_ref()
+            .and_then(|r| cat::plan_drawing(r.cat.visible()?));
+        let grasp = cat.and_then(cat::DrawPlan::grasp).map_or(0, |i| 1 << i);
+        self.draw_balls(params, next, dressed, !(params.held_balls | grasp));
         if self.shatter.has_draws()
             && let Some(pass) = self
                 .shatter_gpu
@@ -1415,8 +1380,8 @@ impl Scene {
         {
             let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
             self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-            if let Some(clumps) = &self.shatter.clumps {
-                pass.draw_clumps(&self.shared, next, clumps);
+            if let Some(chunks) = &self.shatter.chunks {
+                pass.draw_clumps(&self.shared, next, chunks);
             }
             if let Some(accessories) = &self.shatter.accessories
                 && let Some(snowman_pass) = self.snowman_gpu.get_or_init("snowman", || {
@@ -1427,12 +1392,27 @@ impl Scene {
                 self.shared.widen_unbind_slots(s_uavs, s_vs_srvs, s_ps_srvs);
                 pass.draw_accessories(&self.shared, next, accessories, snowman_pass.atlas_srv());
             }
+        }
+        // Nothing that stands on the snow hides the cat. What the user holds or throws can.
+        let drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
+        let in_paws = if drew_cat { grasp } else { 0 };
+        self.draw_balls(
+            params,
+            next,
+            dressed,
+            (params.held_balls | grasp) & !in_paws,
+        );
+        if self.shatter.has_draws()
+            && let Some(pass) = self.shatter_gpu.as_ref()
+        {
+            if let Some(clumps) = &self.shatter.clumps {
+                pass.draw_clumps(&self.shared, next, clumps);
+            }
             if let Some(powder) = &self.shatter.powder {
                 pass.draw_powder(&self.shared, next, powder);
             }
         }
-        // Hesper walks in front of the tree, the snowmen and the cat, and through the near
-        // half of the star gate.
+        // Hesper walks in front of the cat too, and through the near half of the star gate.
         if let Some(frame) = self.visitor
             && visitor::is_visible(&frame, self.visitor_opacity, params)
             && let Some(pass) = self.visitor_gpu.get_or_init("visitor", || {

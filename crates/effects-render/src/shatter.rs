@@ -208,6 +208,7 @@ pub(crate) struct ShatterState {
     pending: Vec<(ShatterEvent, SnowmanStyle, bool)>,
     carry: [f64; SLOTS],
     deposits: ShatterDeposits,
+    chunks: ShatterClumps,
     clumps: ShatterClumps,
     powder: ShatterPowders,
     acc_gpu: ShatterAccessories,
@@ -264,6 +265,7 @@ impl ShatterState {
     pub fn frame(&self) -> ShatterFrame<'_> {
         ShatterFrame {
             deposits: (self.deposits.count > 0).then_some(&self.deposits),
+            chunks: (self.chunks.count > 0).then_some(&self.chunks),
             clumps: (self.clumps.count > 0).then_some(&self.clumps),
             powder: (self.powder.count > 0).then_some(&self.powder),
             accessories: (self.acc_gpu.count > 0).then_some(&self.acc_gpu),
@@ -292,6 +294,7 @@ impl ShatterState {
 
     pub(crate) fn clear_frame_buffers(&mut self) {
         self.deposits.count = 0;
+        self.chunks.count = 0;
         self.clumps.count = 0;
         self.powder.count = 0;
         self.acc_gpu.count = 0;
@@ -399,7 +402,7 @@ impl ShatterState {
             puff.advance(dt, &bed, &mut batch, &mut self.powder, &mut self.clumps);
         }
         for burst in &self.bursts {
-            burst.draw(&bed, &mut self.clumps, &mut self.powder);
+            burst.draw(&bed, &mut self.chunks, &mut self.powder);
         }
         self.puffs.retain(|p| !p.done());
         self.bursts.retain(|b| !b.done());

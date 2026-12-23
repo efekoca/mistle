@@ -1258,7 +1258,7 @@ impl Desk {
         matches!(self.hold, Some(Hold::Tree(_)))
     }
 
-    /// Small interactive hit panel region under `at` in priority order: ball, tree, cat.
+    /// Small interactive hit panel region under `at` in priority order: cat, ball, tree.
     pub fn hit_area(
         &self,
         at: [f64; 2],
@@ -1272,7 +1272,12 @@ impl Desk {
             return None;
         }
         // Keep this in front-to-back order, the reverse of the drawing pass.
-        let area = if let Some(b) = self.ball_at(at) {
+        let area = if let Some(rect) = self.cat_hit(at) {
+            HitArea {
+                rect,
+                kind: HitKind::Cat,
+            }
+        } else if let Some(b) = self.ball_at(at) {
             let [rx, ry] = b.axes();
             let y = b.center_y();
             let (w, h) = if front {
@@ -1292,15 +1297,10 @@ impl Desk {
                 rect: Rect::new(b.x - w, y - h, 2. * w, 2. * h),
                 kind: HitKind::Object { front },
             }
-        } else if let Some(rect) = self.tree_hit(at) {
-            HitArea {
-                rect,
-                kind: HitKind::Object { front },
-            }
         } else {
             HitArea {
-                rect: self.cat_hit(at)?,
-                kind: HitKind::Cat,
+                rect: self.tree_hit(at)?,
+                kind: HitKind::Object { front },
             }
         };
         if area.kind != (HitKind::Object { front: true })
@@ -1329,10 +1329,13 @@ impl Desk {
         }
     }
 
-    /// Balls take priority over the tree, and both take priority over the cat behind them.
+    /// The cat takes priority over the balls, and both take priority over the tree behind them.
     pub fn grab(&mut self, at: [f64; 2], seen: f64) -> bool {
+        if self.grab_cat(at, seen) {
+            return true;
+        }
         let Some((i, j)) = self.under(at) else {
-            return self.grab_tree(at) || self.grab_cat(at, seen);
+            return self.grab_tree(at);
         };
         if self.before_drag.is_none() {
             self.before_drag = Some(self.saved());

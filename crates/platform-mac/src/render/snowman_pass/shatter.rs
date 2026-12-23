@@ -129,7 +129,7 @@ fn gpu_shatter_conserves_heightfield_snow_is_premultiplied_and_rollable_again() 
     assert!(floor_desk.grab([b.x, b.y], 0.0));
     floor_desk.drag([360.0, b.y - 250.0], 0.1);
     floor_desk.release(0.5);
-    let mut saw_clumps = false;
+    let mut saw_chunks = false;
     let mut saw_powder = false;
     let mut saw_accessories = false;
     for frame in 1..=150 {
@@ -146,12 +146,12 @@ fn gpu_shatter_conserves_heightfield_snow_is_premultiplied_and_rollable_again() 
             "non-premultiplied pixel on floor shatter frame {frame}"
         );
         let sf = floor_stage.snow.shatter_frame();
-        saw_clumps |= sf.clumps.is_some();
+        saw_chunks |= sf.chunks.is_some();
         saw_powder |= sf.powder.is_some();
         saw_accessories |= sf.accessories.is_some();
     }
     assert!(floor_desk.saved().is_empty());
-    assert!(saw_clumps && saw_powder && saw_accessories);
+    assert!(saw_chunks && saw_powder && saw_accessories);
     let gpu_area = floor_stage.slot_area(0);
     let ratio = gpu_area / expected;
     assert!(
