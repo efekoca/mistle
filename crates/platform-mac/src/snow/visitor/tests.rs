@@ -378,7 +378,7 @@ fn assert_over(front: &[u8], back: &[u8], both: &[u8]) {
 }
 
 #[test]
-fn visitor_covers_a_fading_plow_and_sits_behind_snow_and_tree() {
+fn visitor_passes_in_front_of_everything_with_the_boots_in_the_snow() {
     each_canvas(|canvas, s| {
         canvas.anchor[1] = H as f32;
         let pose = Some(sample(STAND, false));
@@ -393,26 +393,6 @@ fn visitor_covers_a_fading_plow_and_sits_behind_snow_and_tree() {
             opacity: 0.4,
             reduced: false,
         }));
-        let plow = canvas.draw(None);
-        assert_over(&visitor, &plow, &canvas.draw(pose));
-        canvas.scene.set_plow(None);
-
-        let heights = [8 * 256u32; COLS];
-        let pile = unsafe {
-            canvas.queue.device().newBufferWithBytes_length_options(
-                NonNull::from(&heights).cast(),
-                size_of_val(&heights),
-                MTLResourceOptions::StorageModeShared,
-            )
-        }
-        .unwrap();
-        canvas.copies.push((pile, 0, 0));
-        let snow = canvas.draw(None);
-        for x in [57, 71] {
-            let alpha = ((H - 2) * W * s * s + x * s) * 4 + 3;
-            assert!(snow[alpha] > 240 && visitor[alpha] > 240);
-        }
-        assert_over(&snow, &visitor, &canvas.draw(pose));
         canvas.scene.set_tree(
             Tree {
                 enabled: true,
@@ -424,8 +404,37 @@ fn visitor_covers_a_fading_plow_and_sits_behind_snow_and_tree() {
             true,
         );
         canvas.params.ball_count = 1;
-        canvas.params.balls[0] = [94., 80., 10., 0.];
-        let foreground = canvas.draw(None);
-        assert_over(&foreground, &visitor, &canvas.draw(pose));
+        canvas.params.balls[0] = [70., 80., 10., 0.];
+        let desktop = canvas.draw(None);
+        assert_over(&visitor, &desktop, &canvas.draw(pose));
+
+        canvas.scene.set_plow(None);
+        canvas.scene.set_tree(Tree::default(), None, 0., 0., true);
+        canvas.params.ball_count = 0;
+        const DEPTH: usize = 8;
+        let heights = [DEPTH as u32 * 256; COLS];
+        let pile = unsafe {
+            canvas.queue.device().newBufferWithBytes_length_options(
+                NonNull::from(&heights).cast(),
+                size_of_val(&heights),
+                MTLResourceOptions::StorageModeShared,
+            )
+        }
+        .unwrap();
+        canvas.copies.push((pile, 0, 0));
+        canvas.params.boots = [57., 71., 0.5, 1.];
+        let snow = canvas.draw(None);
+        let standing = canvas.draw(pose);
+        let row = 4 * W * s;
+        let surface = (H - DEPTH) * s;
+        // Nothing shows through the pile, and the soles rest right on it.
+        for (a, b) in snow[(surface + s) * row..]
+            .iter()
+            .zip(&standing[(surface + s) * row..])
+        {
+            assert!(a.abs_diff(*b) <= 8, "{a} became {b}");
+        }
+        let soles = &standing[(surface - s) * row..][..row];
+        assert!(soles.chunks_exact(4).filter(|p| p[3] > 240).count() > 8 * s);
     });
 }

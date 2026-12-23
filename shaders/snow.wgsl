@@ -925,23 +925,30 @@ fn pile_height(slot: u32, x: f32) -> vec2f {
     return select(vec2f(0.0), vec2f(h, slope), h > 0.0);
 }
 
-@fragment
-fn snow_fs(in: SnowOut) -> @location(0) vec4f {
-    let surf = params.surface[in.slot];
-    let px = max(fwidth(in.world.y), 1e-3);
-    let visible = uncovered(in.world, surf.order, params.window_corner.x, px);
-    if visible == 0.0 {
-        return vec4f(0.0);
-    }
-    let x = in.world.x;
-    var pile = pile_height(in.slot, x);
+// The pile where it meets one point of the screen.
+struct Bank {
+    slope: f32,
+    trace: vec4f,
+    h: f32,
+    base: f32,
+    depth: f32,
+    into: f32,
+    over_base: f32,
+    present: f32,
+    cover: f32,
+}
+
+fn bank(slot: u32, world: vec2f, px: f32) -> Bank {
+    let surf = params.surface[slot];
+    let x = world.x;
+    var pile = pile_height(slot, x);
     var base = surf.y;
-    if in.slot != 0u {
+    if slot != 0u {
         let u = x - surf.x0;
         let d = min(u, surf.width - u);
-        let curve = surface_corner(in.slot);
+        let curve = surface_corner(slot);
         if d <= curve.y {
-            return vec4f(0.0);
+            return Bank();
         }
         if d < curve.x {
             let profile = corner_profile(d, curve);
@@ -951,22 +958,40 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
         }
     }
     var trace = vec4f(0.0);
-    if (params.track_mask & (1u << in.slot)) != 0u && pile.x > 0.0 {
-        trace = track_imprint(in.slot, x - surf.x0, pile.x, in.world.y - base + pile.x, px);
+    if (params.track_mask & (1u << slot)) != 0u && pile.x > 0.0 {
+        trace = track_imprint(slot, x - surf.x0, pile.x, world.y - base + pile.x, px);
     }
-    pile.y += trace.w;
+    let slope = pile.y + trace.w;
     let h = pile.x - trace.x;
     let present = smoothstep(0.15, 0.5, h);
-    let depth = in.world.y - (base - h);
+    let depth = world.y - (base - h);
     // Across the surface rather than straight down, so steep ends stay as sharp as flat tops.
-    let into = depth / sqrt(1.0 + pile.y * pile.y);
-    let over_base = clamp((base - in.world.y) / px + 0.5, 0.0, 1.0);
-    let a = clamp(into / px + 0.5, 0.0, 1.0) * over_base * present * 0.97;
+    let into = depth / sqrt(1.0 + slope * slope);
+    let over_base = clamp((base - world.y) / px + 0.5, 0.0, 1.0);
+    let cover = clamp(into / px + 0.5, 0.0, 1.0) * over_base * present * 0.97;
+    return Bank(slope, trace, h, base, depth, into, over_base, present, cover);
+}
+
+@fragment
+fn snow_fs(in: SnowOut) -> @location(0) vec4f {
+    let px = max(fwidth(in.world.y), 1e-3);
+    let visible = uncovered(in.world, params.surface[in.slot].order, params.window_corner.x, px);
+    if visible == 0.0 {
+        return vec4f(0.0);
+    }
+    let pile = bank(in.slot, in.world, px);
+    if pile.present == 0.0 {
+        return vec4f(0.0);
+    }
+    let h = pile.h;
+    let base = pile.base;
+    let depth = pile.depth;
+    let a = pile.cover;
 
     // Light from the upper left: the surface is white where it faces the light and takes the sky's
     // tone where it turns away. Below it the body cools toward the base of a tall pile. Bands
     // scale with the height so that thin piles stay white.
-    let facing = clamp(pile.y / SLOPE_LIGHT, -1.0, 1.0);
+    let facing = clamp(pile.slope / SLOPE_LIGHT, -1.0, 1.0);
     let surface = mix(vec3f(1.0), SKY, 0.85 * max(-facing, 0.0));
     let down = clamp(depth / max(h, 1e-3), 0.0, 1.0);
     let tall = smoothstep(1.0, 5.0, h);
@@ -974,10 +999,10 @@ fn snow_fs(in: SnowOut) -> @location(0) vec4f {
     var color = mix(body, surface, 1.0 - smoothstep(0.0, clamp(0.35 * h, 0.5, 2.0), depth));
     color *= 1.0 - 0.1 * tall * (1.0 - smoothstep(0.0, clamp(0.3 * h, 0.5, 2.5), base - in.world.y));
 
-    color = mix(color, vec3f(0.38, 0.54, 0.76), trace.y);
-    color = mix(color, vec3f(1.0), trace.z);
+    color = mix(color, vec3f(0.38, 0.54, 0.76), pile.trace.y);
+    color = mix(color, vec3f(1.0), pile.trace.z);
 
-    let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, -into)) * over_base * present;
+    let rim = RIM_ALPHA * (1.0 - smoothstep(0.0, RIM, -pile.into)) * pile.over_base * pile.present;
     let below = in.world.y - base;
     let fade = 1.0 - smoothstep(0.0, SHADOW, below);
     let shadow = SHADOW_ALPHA * fade * fade * clamp(below / px + 0.5, 0.0, 1.0)

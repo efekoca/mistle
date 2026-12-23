@@ -1,4 +1,4 @@
-//! Articulated lantern visitor (Hesper) pass, between the plow and simulated snow.
+//! Articulated lantern visitor (Hesper) pass, in front of everything on the desktop.
 
 use effects_core::visit::{BACK, FRONT, HEIGHT as VISITOR_HEIGHT, SCALE};
 use effects_core::visitor::{PARTS, Pose};
@@ -599,13 +599,24 @@ mod tests {
 
         // `visitor_vs` reads the relaxed snow bed as a VS SRV at t0.
         assert_eq!(plan.vs_srv_slots, 1);
-        assert_eq!(plan.ps_srv_slots, 1);
         assert_eq!(plan.visitor_vs.srvs.len(), 1);
         assert_eq!(plan.visitor_vs.srvs[0].register, 0);
         assert_eq!(
             plan.visitor_vs.srvs[0].resource,
             VisitorResource::Core(ResourceId::HeightsRelaxed)
         );
+        // `visitor_fs` hides the boots behind the same bed, prints included.
+        assert_eq!(plan.ps_srv_slots, 3);
+        for resource in [
+            VisitorResource::Core(ResourceId::HeightsRelaxed),
+            VisitorResource::Core(ResourceId::Tracks),
+            VisitorResource::Atlas,
+        ] {
+            assert!(
+                plan.visitor_fs.srvs.iter().any(|s| s.resource == resource),
+                "{resource:?}"
+            );
+        }
         assert_eq!(visitor_resource(0, 15), Some(VisitorResource::Sprites));
         assert_eq!(
             visitor_resource(0, 5),

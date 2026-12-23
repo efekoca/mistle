@@ -1,4 +1,4 @@
-//! The visitor's posed joints in paint order, between the plow and the snow.
+//! The visitor's posed joints in paint order, in front of everything on the desktop.
 
 use super::*;
 use effects_core::visit::{BACK, FRONT, HEIGHT as VISITOR_HEIGHT, SCALE};

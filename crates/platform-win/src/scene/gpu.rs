@@ -1346,26 +1346,7 @@ impl Scene {
             pass.draw(&self.shared, pose);
         }
 
-        if let Some(frame) = self.visitor
-            && visitor::is_visible(&frame, self.visitor_opacity, params)
-            && let Some(pass) = self.visitor_gpu.get_or_init("visitor", || {
-                visitor::Pass::new(&self.shared.device, &self.shared.context)
-            })
-        {
-            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
-            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-            pass.draw(
-                &self.shared,
-                next,
-                frame,
-                self.visitor_opacity,
-                stage.is_some(),
-                params,
-            );
-        }
-
-        // Draw the resident cat in front of passing lane vehicles (plow and Hesper) so the plow
-        // rolls cleanly behind the cat, while keeping snow accumulation in front of its paws.
+        // The plow passes behind the cat. The pile still covers its paws.
         let (drew_cat, grasp) = self.draw_cat(next);
 
         self.shared.draw_strips(
@@ -1382,11 +1363,6 @@ impl Scene {
         // Loose snow laps over the stationary bed where the cutting edge meets it.
         if ran_granular && let Some(pass) = self.granular.as_ref() {
             pass.draw(&self.shared, next);
-        }
-        if let Some(path) = stage
-            && let Some(pass) = self.stage_gpu.as_ref()
-        {
-            pass.draw(&self.shared, path, true);
         }
         if let Some(frame) = self.tree
             && let Some(pass) = self.tree_gpu.get_or_init("tree", || {
@@ -1454,6 +1430,30 @@ impl Scene {
             if let Some(powder) = &self.shatter.powder {
                 pass.draw_powder(&self.shared, next, powder);
             }
+        }
+        // Hesper walks in front of the tree, the snowmen and the cat, and through the near
+        // half of the star gate.
+        if let Some(frame) = self.visitor
+            && visitor::is_visible(&frame, self.visitor_opacity, params)
+            && let Some(pass) = self.visitor_gpu.get_or_init("visitor", || {
+                visitor::Pass::new(&self.shared.device, &self.shared.context)
+            })
+        {
+            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+            pass.draw(
+                &self.shared,
+                next,
+                frame,
+                self.visitor_opacity,
+                stage.is_some(),
+                params,
+            );
+        }
+        if let Some(path) = stage
+            && let Some(pass) = self.stage_gpu.as_ref()
+        {
+            pass.draw(&self.shared, path, true);
         }
         if particles > 0 {
             self.shared.draw_strips(

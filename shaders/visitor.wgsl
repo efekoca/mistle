@@ -82,6 +82,7 @@ fn visitor_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) ->
 fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
     // One screen pixel in atlas texels, independent of joint rotation.
     let pixel = 3.0 * length(dpdx(in.atlas));
+    let px = max(fwidth(in.world.y), 1e-3);
     if in.opacity <= 0.0 || in.world.x < in.clip.x || in.world.x >= in.clip.y || object_visibility(in.world, true) == 0.0 {
         return vec4f(0.0);
     }
@@ -92,6 +93,12 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
         edge = saturate(0.5 + (d - cut) * (3.0 / VISITOR_SCALE) / pixel);
     } else if in.feather > 0.0 {
         edge = dock_edge(in.world.x, in.clip, in.feather);
+    }
+    // The boots sink into a pile that is already drawn.
+    if params.boots.w > 0.0 {
+        let slot = u32(params.boots.w) - 1u;
+        let buried = bank(slot, in.world, px).cover;
+        edge *= 1.0 - buried * uncovered(in.world, params.surface[slot].order, params.window_corner.x, px);
     }
     return tree_sample(in.atlas, pixel) * (in.opacity * edge);
 }

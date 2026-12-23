@@ -442,8 +442,7 @@ impl Scene {
             self.draw_star_path(&enc, path, false);
         }
         self.draw_plow(&enc);
-        self.draw_visitor(&enc, &self.heights[1 - current], params);
-        // Hesper and the plow pass behind the cat. The pile still covers its paws.
+        // The plow passes behind the cat. The pile still covers its paws.
         let (drew_cat, grasp) = self.draw_cat(&enc, &self.heights[1 - current]);
         enc.setRenderPipelineState(&self.accumulation);
         unsafe {
@@ -457,9 +456,6 @@ impl Scene {
         // Loose snow laps over the stationary bed where the cutting edge meets it.
         if params.plow_slot < SLOTS as u32 {
             self.granular().draw(&enc);
-        }
-        if let Some(path) = stage {
-            self.draw_star_path(&enc, path, true);
         }
         self.draw_tree(&enc);
         // Draw above the pile so a fresh ball is visible even in deep snow.
@@ -502,6 +498,12 @@ impl Scene {
             if let Some(powder) = &shatter.powder {
                 gpu.draw_powder(&enc, powder);
             }
+        }
+        // Hesper walks in front of the tree, the snowmen and the cat, and through the near
+        // half of the star gate.
+        self.draw_visitor(&enc, &self.heights[1 - current], params);
+        if let Some(path) = stage {
+            self.draw_star_path(&enc, path, true);
         }
         if particles > 0 {
             enc.setRenderPipelineState(&self.flakes);

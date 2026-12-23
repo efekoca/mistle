@@ -458,7 +458,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     );
     snow.params.fade = 0.0;
 
-    // Passing Hesper stays behind the cat, so clicks on the cat still hit.
+    // Hesper only passes by and never takes clicks, so they still reach the cat.
     visit.start(SIZE, None, &[]);
     let mut hesper_overlapped = false;
     for _ in 0..400 {
@@ -476,7 +476,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
             break;
         }
     }
-    assert!(hesper_overlapped, "Hesper should pass behind the cat");
+    assert!(hesper_overlapped, "Hesper should pass the cat");
 
     // Passing snowplow stays behind the cat, so clicks on the cat still hit.
     plow.start(SIZE, None);
