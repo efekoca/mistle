@@ -7,17 +7,19 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 
 use effects_core::MotionLevel;
 use effects_core::wallpaper::motion::{MotionClock, due, motion_uniforms};
+use effects_core::wallpaper::skein::{self, Sky, Strip, Watch};
 use effects_core::wallpaper::{Light, MotionScene};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{NSPanel, NSScreen};
-use objc2_core_foundation::CGSize;
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGWindowLevelKey;
 use objc2_foundation::{NSCalendar, NSCalendarUnit, NSDate};
 use objc2_metal::{MTLCommandQueue, MTLDevice};
+use objc2_quartz_core::CATransaction;
 
-use crate::overlay::{self, Target};
+use crate::overlay::{self, Target, Texture};
 use crate::{render, snow::Scene, stats, wallpaper::Library};
 
 // A preference change never needs to close the panel or allocate a new surface.
@@ -138,6 +140,7 @@ impl Motion {
         let active = Arc::new(AtomicBool::new(true));
         let light = Light::at(minute);
         let frame = Frame {
+            sky: SkyLayer::new(self.device.clone(), rect.size, screen.backingScaleFactor()),
             target,
             artwork,
             light,
@@ -162,7 +165,87 @@ impl Motion {
     }
 }
 
+/// A strip of sky at the full resolution of the screen. The geese need the pixels, but only
+/// there and only while they cross.
+struct Band(Target);
+
+impl Band {
+    fn new(sky: &SkyLayer, strip: Strip, backdrop: &Target) -> Self {
+        let (top, rows) = (f64::from(strip.top), f64::from(strip.height));
+        let size = CGSize::new((sky.size.width * sky.scale).ceil(), rows);
+        let target = Target::new(&sky.device, size, sky.scale);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        target.layer.setFrame(CGRect::new(
+            CGPoint::new(0.0, sky.size.height - (top + rows) / sky.scale),
+            CGSize::new(size.width / sky.scale, rows / sky.scale),
+        ));
+        backdrop.layer.addSublayer(&target.layer);
+        CATransaction::commit();
+        stats::event(format!("geese on {rows} rows"));
+        Self(target)
+    }
+}
+
+impl Drop for Band {
+    fn drop(&mut self) {
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.0.layer.removeFromSuperlayer();
+        CATransaction::commit();
+    }
+}
+
+struct SkyLayer {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    size: CGSize,
+    /// Pixels in a point, up to a 4K screen's worth.
+    scale: f64,
+    watch: Watch,
+    band: Option<Band>,
+}
+
+impl SkyLayer {
+    fn new(device: Retained<ProtocolObject<dyn MTLDevice>>, size: CGSize, backing: f64) -> Self {
+        Self {
+            device,
+            size,
+            scale: backing.min(3840.0 / size.width),
+            watch: Watch::default(),
+            band: None,
+        }
+    }
+
+    fn draw(
+        &mut self,
+        backdrop: &Target,
+        artwork: [f32; 6],
+        daylight: f32,
+        now: f64,
+        power_saving: bool,
+        paint: impl FnOnce(&Texture, [f32; skein::UNIFORM_FLOATS]) -> bool,
+    ) {
+        let screen = [self.size.width, self.size.height].map(|side| (side * self.scale) as f32);
+        match self
+            .watch
+            .look(now, artwork, screen, daylight, power_saving)
+        {
+            Sky::Empty => self.band = None,
+            Sky::Unchanged => {}
+            Sky::Frame(strip, uniforms) => {
+                if self.band.is_none() {
+                    self.band = Some(Band::new(self, strip, backdrop));
+                }
+                if let Some(Band(target)) = &mut self.band {
+                    target.present_if(|surface| paint(surface, uniforms));
+                }
+            }
+        }
+    }
+}
+
 pub(crate) struct Frame {
+    sky: SkyLayer,
     target: Target,
     artwork: Artwork,
     light: Light,
@@ -198,7 +281,18 @@ impl Frame {
                 render::REDUCE_MOTION.load(Relaxed),
             )
         };
-        if !enabled() || !due(self.clock.map(|c| c.last), now, power < 1.0) {
+        if !enabled() {
+            return;
+        }
+        self.sky.draw(
+            &self.target,
+            self.artwork.params,
+            self.light.daylight,
+            now,
+            power < 1.0,
+            |surface, params| scene.draw_skein(queue, surface, params, enabled) && enabled(),
+        );
+        if !due(self.clock.map(|c| c.last), now, power < 1.0) {
             return;
         }
         let level_code = MOTION_LEVEL.load(Relaxed);

@@ -422,7 +422,7 @@ const uint MIST = 0u;
 const uint CLOUD = 1u;
 const uint GLEAM = 2u;
 const uint PLUME = 3u;
-const uint GOOSE = 4u;
+const uint SCUD = 4u;
 const uint STAR = 5u;
 
 const vec4 RIDGES[33] = vec4[33](
@@ -538,7 +538,7 @@ void main() {
     light = mix(0.20, 0.26, daylight) * (0.8 + 0.2 * motion);
   } else if (kind == CLOUD) {
     size = vec2(560.0 + 380.0 * r.y, 52.0 + 40.0 * r.z);
-    float crossing = fract((fn + 0.5 * r.x) / 5.0 + lap * float(2u + n % 2u));
+    float crossing = fract((fn + 0.5 * r.x) / 5.0 + lap * float(3u + n % 2u));
     centre = vec2(mix(-size.x, u_view.x + size.x, crossing), 120.0 + 400.0 * fract(0.618 * fn + 0.25 * r.w));
     lean = scene == 3u ? -0.012 : -0.085;
     extra = fn + r.x;
@@ -574,17 +574,15 @@ void main() {
     centre = mouth.xy + vec2(0.5, -1.0) * size;
     extra = 1.7 * fn;
     light = mouth.z > 0.0 ? 1.0 + 0.5 * daylight : 0.0;
-  } else if (kind == GOOSE) {
-    float flight = fract(3.0 * lap + 0.31 * float(scene));
-    float rank = float((n + 1u) / 2u);
-    float side = n % 2u == 1u ? 0.8 : -1.0;
-    float lead = mix(-300.0, u_view.x + 500.0, flight / 0.2);
-    vec2 bob = vec2(6.0 * sin(phase + 2.1 * fn), 4.0 * sin(2.0 * phase + 1.7 * fn));
-    centre = vec2(lead - 48.0 * rank - 16.0 * r.x, 330.0 - 0.03 * lead + side * 21.0 * rank + 9.0 * r.y) + bob;
-    size = vec2(20.0, 14.0);
-    float effort = smoothstep(-0.6, 0.0, sin(2.0 * phase - 0.4 * rank));
-    extra = mix(0.30, sin(26.0 * phase - 0.9 * rank + 2.0 * r.z), effort);
-    light = flight < 0.2 ? 0.62 * smoothstep(0.1, 0.4, daylight) : 0.0;
+  } else if (kind == SCUD) {
+    uint group = n / 3u;
+    float billow = float(n % 3u) - 1.0;
+    size = vec2(330.0 - 90.0 * abs(billow) + 60.0 * r.x, 66.0 - 22.0 * abs(billow) + 14.0 * r.y);
+    float crossing = fract((float(group) + 0.31 * float(scene)) / 3.0 + lap * float(5u + group % 2u));
+    centre = vec2(mix(-700.0, u_view.x + 700.0, crossing) + billow * (230.0 + 60.0 * r.z),
+                  430.0 + 105.0 * float((group * 2u + scene) % 3u) + 20.0 * abs(billow));
+    extra = fn + r.w;
+    light = mix(0.16, 0.46, daylight);
   } else {
     float y = 24.0 + 880.0 * pow(r.y, 1.35);
     centre = vec2(u_view.x * (fn + r.x) / 72.0, y);
@@ -644,14 +642,14 @@ float cirrus(vec2 uv, float seed) {
   return bank * smoothstep(0.34, 0.92, 0.68 * strand + 0.32 * fine + 0.12 * bank);
 }
 
-float goose(vec2 p, float pixel, float beat) {
-  float s = abs(p.x);
-  float wing = -0.52 * beat * s + (0.10 + 0.34 * beat) * s * s - 0.05;
-  float halfWidth = 0.03 + 0.10 * (1.0 - s);
-  float edge = max(0.0, 1.0 - max(0.0, abs(p.y - wing) - halfWidth) / (0.9 * pixel));
-  float wings = edge * (1.0 - smoothstep(0.80, 1.0, s)) * min(1.0, 2.4 * halfWidth / pixel);
-  float body = 1.0 - smoothstep(0.6, 1.5, length((p - vec2(0.10, 0.0)) / vec2(0.34, 0.10)));
-  return max(wings, body);
+float scud(vec2 uv, float seed) {
+  float slip = 32.0 * u_air.z;
+  float swell = drift_noise(vec2(2.6 * uv.x + slip + 7.0 * seed, 3.0 * seed), 32.0);
+  float curl = drift_noise(vec2(7.0 * uv.x + 2.0 * slip + 5.0 * seed, 2.4 * uv.y + 2.0 * seed), 64.0);
+  float dome = sqrt(max(0.0, 1.0 - uv.x * uv.x));
+  float top = uv.y + dome * (0.25 + 0.75 * swell) + 0.28 * (curl - 0.5);
+  return smoothstep(0.0, 0.42, top) * (1.0 - smoothstep(0.05, 0.55, uv.y + 0.25 * (curl - 0.5)))
+       * (1.0 - smoothstep(0.55, 1.0, abs(uv.x))) * (0.72 + 0.28 * curl);
 }
 
 void main() {
@@ -677,9 +675,10 @@ void main() {
   } else if (v_kind == PLUME) {
     mask = woodsmoke(uv, false, seed);
     tint = woodsmoke_tint();
-  } else if (v_kind == GOOSE) {
-    mask = goose(uv * v_shape.xy / 20.0, pixel.x * v_shape.x / 20.0, seed);
-    tint = vec3(0.14548117, 0.25275195, 0.40141836);
+  } else if (v_kind == SCUD) {
+    mask = scud(uv, seed) * smoothstep(6.0, 90.0, skyline(v_point.x) - v_point.y);
+    tint = mix(vec3(0.7203827, 0.82314396, 1.0), vec3(1.0), daylight);
+    tint *= 1.0 - 0.16 * smoothstep(-0.4, 0.4, uv.y);
   } else {
     float r = length(uv) * v_shape.x;
     float core = max(2.0, 0.60 * pixel.x * v_shape.x);

@@ -2,6 +2,7 @@
 
 use super::*;
 use effects_core::wallpaper::motion::UNIFORM_FLOATS;
+use effects_core::wallpaper::skein;
 
 impl Scene {
     /// Visible HEIC rect, full size, lighthouse flash envelope, strength, motion level,
@@ -71,6 +72,41 @@ impl Scene {
         commands.waitUntilScheduled();
         true
     }
+
+    /// The geese, on a strip of sky at the full resolution of the screen.
+    pub(crate) fn draw_skein(
+        &self,
+        queue: &ProtocolObject<dyn MTLCommandQueue>,
+        target: &Texture,
+        params: [f32; skein::UNIFORM_FLOATS],
+        active: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(commands) = queue.commandBuffer() else {
+            return false;
+        };
+        let Some(enc) = transparent_pass(&commands, target) else {
+            return false;
+        };
+        let bytes = NonNull::from(&params).cast::<c_void>();
+        enc.setRenderPipelineState(&self.skein);
+        unsafe {
+            enc.setVertexBytes_length_atIndex(bytes, size_of_val(&params), 7);
+            enc.setFragmentBytes_length_atIndex(bytes, size_of_val(&params), 7);
+            enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
+                MTLPrimitiveType::TriangleStrip,
+                0,
+                4,
+                params[15] as usize,
+            );
+        }
+        enc.endEncoding();
+        if !active() {
+            return false;
+        }
+        commands.commit();
+        commands.waitUntilScheduled();
+        true
+    }
 }
 
 #[cfg(test)]
@@ -84,6 +120,7 @@ mod tests {
     mod air;
     mod cozy;
     mod film;
+    mod skein;
     mod snow_details;
     mod water_details;
 

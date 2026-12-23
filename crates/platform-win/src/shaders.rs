@@ -200,6 +200,8 @@ mod tests {
         ("water_detail_fs", Stage::Fragment),
         ("snow_detail_vs", Stage::Vertex),
         ("snow_detail_fs", Stage::Fragment),
+        ("skein_vs", Stage::Vertex),
+        ("skein_fs", Stage::Fragment),
         ("deposit_shatter", Stage::Compute),
         ("shatter_clump_vs", Stage::Vertex),
         ("shatter_clump_fs", Stage::Fragment),

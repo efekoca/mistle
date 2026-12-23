@@ -3,6 +3,7 @@
 pub mod change;
 pub mod motion;
 pub mod schedule;
+pub mod skein;
 
 use std::path::Path;
 

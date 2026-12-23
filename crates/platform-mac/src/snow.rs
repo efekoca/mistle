@@ -84,6 +84,7 @@ pub(crate) struct Scene {
     water_detail: Render,
     snow_detail: Render,
     air: Render,
+    skein: Render,
     particles: Buffer,
     /// The pile height rolling balls ever picked up, which the GPU adds to, and how much of it was
     /// last read.
@@ -159,6 +160,7 @@ impl Scene {
             water_detail: render("water_detail_vs", "water_detail_fs"),
             snow_detail: render("snow_detail_vs", "snow_detail_fs"),
             air: render("air_vs", "air_fs"),
+            skein: render("skein_vs", "skein_fs"),
             library,
             particles: buffer((MAX_PARTICLES + DEBRIS) * PARTICLE_BYTES),
             scooped: device

@@ -8,11 +8,13 @@
 
 use std::cell::Cell;
 use std::ffi::c_void;
+use std::iter;
 use std::os::windows::io::AsRawHandle;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use effects_core::wallpaper::skein::{self, Sky, Strip, Watch};
 use windows::Win32::Foundation::{
     COLORREF, CloseHandle, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND,
     LPARAM, LRESULT, NO_ERROR, POINT, RECT, SetLastError, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -65,9 +67,9 @@ use windows::core::{BOOL, Interface, PCWSTR, w};
 use super::{
     CappedSurface, ChildWindow, GPU_RETRY_INITIAL_NS, GPU_RETRY_MAX_NS, IdleWait, Light,
     MotionClock, MotionState, PlannedMotion, ShellTopology, ShellWindowSnapshot, TopLevelWindow,
-    build_uniforms, classify_topology, disabled_by_env, due, has_eligible_target,
-    next_frame_wait_ms, plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms,
-    raised_progman_z_order_drifted, resolve_logical_rect, surface_for_client_size,
+    build_uniforms, classify_topology, disabled_by_env, due, flock_pixels, flock_surface,
+    has_eligible_target, next_frame_wait_ms, plan_idle_wait_ms, plan_monitor_motion, plan_wait_ms,
+    raised_progman_z_order_drifted, resolve_logical_rect, surface_for_client_size, wait_ms,
 };
 use crate::geometry::PixelRect;
 use crate::gpu::{DCompDevice, DeviceLoss, Driver, Gpu, recovery_driver_preference};
@@ -632,14 +634,14 @@ fn create_back_buffer_rtv(
     rtv.ok_or_else(|| SurfaceError::Failed("CreateRenderTargetView returned null RTV".into()))
 }
 
-/// Lightweight per-monitor composition swap chain (`<= 1152 px`) stretched cleanly via
+/// A composition swap chain on a visual of its own, stretched cleanly via
 /// `IDCompositionScaleTransform`.
-struct AmbientSurface {
-    // Drop order: rtv -> visual -> scale -> target -> swap_chain -> waitable -> dcomp.
+struct Layer {
+    // Drop order: rtv -> visual -> scale -> parent -> swap_chain -> waitable -> dcomp.
     rtv: Option<ID3D11RenderTargetView>,
     visual: IDCompositionVisual,
     scale: IDCompositionScaleTransform,
-    target: IDCompositionTarget,
+    parent: IDCompositionVisual,
     swap_chain: IDXGISwapChain2,
     waitable: OwnedHandle,
     dcomp: DCompDevice,
@@ -647,8 +649,15 @@ struct AmbientSurface {
     gate: LatencyGate,
 }
 
-impl AmbientSurface {
-    fn new(gpu: &Gpu, hwnd: HWND, size: CappedSurface) -> Result<Self, SurfaceError> {
+impl Layer {
+    /// Adds a layer to `parent`, in front of its child `behind`. `top` is in buffer pixels.
+    fn new(
+        gpu: &Gpu,
+        parent: &IDCompositionVisual,
+        behind: Option<&IDCompositionVisual>,
+        size: CappedSurface,
+        top: f32,
+    ) -> Result<Self, SurfaceError> {
         let desc = DXGI_SWAP_CHAIN_DESC1 {
             Width: size.buffer_width,
             Height: size.buffer_height,
@@ -684,32 +693,33 @@ impl AmbientSurface {
         let waitable = OwnedHandle(raw_waitable);
         let rtv = create_back_buffer_rtv(&swap_chain, gpu)?;
 
-        let (target, visual, scale) = gpu
+        let (visual, scale) = gpu
             .dcomp()
             .with(|dcomp| -> windows::core::Result<_> {
-                let target = unsafe { dcomp.CreateTargetForHwnd(hwnd, false) }?;
                 let visual = unsafe { dcomp.CreateVisual() }?;
                 let scale = unsafe { dcomp.CreateScaleTransform() }?;
                 unsafe {
                     scale.SetScaleX2(size.scale_x)?;
                     scale.SetScaleY2(size.scale_y)?;
+                    // The transform applies after the offset, so it scales `top` as well.
+                    visual.SetOffsetY2(top)?;
                     visual.SetTransform(&scale)?;
                     visual.SetBitmapInterpolationMode(
                         DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR,
                     )?;
                     visual.SetContent(&swap_chain)?;
-                    target.SetRoot(&visual)?;
+                    parent.AddVisual(&visual, true, behind)?;
                     dcomp.Commit()?;
                 }
-                Ok((target, visual, scale))
+                Ok((visual, scale))
             })
-            .map_err(|err| map_dcomp_err("DirectComposition ambient setup", err, gpu))?;
+            .map_err(|err| map_dcomp_err("DirectComposition layer setup", err, gpu))?;
 
         Ok(Self {
             rtv: Some(rtv),
             visual,
             scale,
-            target,
+            parent: parent.clone(),
             swap_chain,
             waitable,
             dcomp: gpu.dcomp().clone(),
@@ -753,16 +763,14 @@ impl AmbientSurface {
         Ok(())
     }
 
-    /// Acquires the back buffer non-blockingly, draws motion via `renderer`, and presents.
+    /// Acquires the back buffer non-blockingly, draws on it via `paint`, and presents.
     ///
     /// Returns `Ok(true)` when a frame was presented, `Ok(false)` when skipped because the
     /// previous frame was still in flight or drawing returned false.
     fn draw_and_present(
         &mut self,
         gpu: &Gpu,
-        renderer: &MotionRenderer,
-        uniforms: [f32; crate::scene::aurora::UNIFORM_FLOATS],
-        detail_mix: f32,
+        paint: impl FnOnce(&ID3D11RenderTargetView, u32, u32) -> bool,
     ) -> Result<bool, SurfaceError> {
         match self.gate.begin_action() {
             BeginAction::SkipPaused => return Ok(false),
@@ -786,14 +794,7 @@ impl AmbientSurface {
             self.rtv = Some(create_back_buffer_rtv(&self.swap_chain, gpu)?);
         }
         let rtv = self.rtv.as_ref().expect("cached back-buffer RTV");
-        let drew = renderer.draw(
-            rtv,
-            self.size.buffer_width,
-            self.size.buffer_height,
-            uniforms,
-            detail_mix,
-        );
-        if !drew {
+        if !paint(rtv, self.size.buffer_width, self.size.buffer_height) {
             if let Some(loss) = gpu.device_loss() {
                 return Err(SurfaceError::DeviceLost(loss));
             }
@@ -831,10 +832,88 @@ impl AmbientSurface {
     }
 }
 
-impl Drop for AmbientSurface {
+impl Drop for Layer {
     fn drop(&mut self) {
         let _ = self.dcomp.with(|dcomp| unsafe {
             let _ = self.visual.SetContent(None);
+            let _ = self.parent.RemoveVisual(&self.visual);
+            dcomp.Commit()
+        });
+    }
+}
+
+/// The visual tree of one monitor: the motion on a small buffer (`<= 1152 px`) and, only while
+/// they cross, the geese in front of it on a strip at full resolution.
+struct AmbientSurface {
+    // Drop order: flock -> motion -> root -> target -> dcomp.
+    flock: Option<(Strip, Layer)>,
+    motion: Layer,
+    root: IDCompositionVisual,
+    target: IDCompositionTarget,
+    dcomp: DCompDevice,
+}
+
+impl AmbientSurface {
+    fn new(gpu: &Gpu, hwnd: HWND, size: CappedSurface) -> Result<Self, SurfaceError> {
+        let (target, root) = gpu
+            .dcomp()
+            .with(|dcomp| -> windows::core::Result<_> {
+                let target = unsafe { dcomp.CreateTargetForHwnd(hwnd, false) }?;
+                let root = unsafe { dcomp.CreateVisual() }?;
+                unsafe { target.SetRoot(&root) }?;
+                Ok((target, root))
+            })
+            .map_err(|err| map_dcomp_err("DirectComposition ambient setup", err, gpu))?;
+        let motion = Layer::new(gpu, &root, None, size, 0.0)?;
+        Ok(Self {
+            flock: None,
+            motion,
+            root,
+            target,
+            dcomp: gpu.dcomp().clone(),
+        })
+    }
+
+    fn resize(&mut self, gpu: &Gpu, next: CappedSurface) -> Result<(), SurfaceError> {
+        if self.motion.size != next {
+            self.flock = None;
+        }
+        self.motion.resize(gpu, next)
+    }
+
+    /// `screen` is the size of the monitor in the pixels that `strip` counts.
+    fn draw_flock(
+        &mut self,
+        mgpu: &MotionGpu,
+        screen: [f32; 2],
+        strip: Strip,
+        uniforms: [f32; skein::UNIFORM_FLOATS],
+    ) -> Result<bool, SurfaceError> {
+        if self.flock.as_ref().is_some_and(|(old, _)| *old != strip) {
+            self.flock = None;
+        }
+        if self.flock.is_none() {
+            let size = flock_surface(self.motion.size, screen, strip);
+            let behind = Some(&self.motion.visual);
+            let layer = Layer::new(&mgpu.gpu, &self.root, behind, size, strip.top)?;
+            stats::event(format!(
+                "geese on {}x{}",
+                size.buffer_width, size.buffer_height
+            ));
+            self.flock = Some((strip, layer));
+        }
+        let Some((_, layer)) = &mut self.flock else {
+            return Ok(false);
+        };
+        layer.draw_and_present(&mgpu.gpu, |rtv, width, height| {
+            mgpu.renderer.draw_skein(rtv, width, height, uniforms)
+        })
+    }
+}
+
+impl Drop for AmbientSurface {
+    fn drop(&mut self) {
+        let _ = self.dcomp.with(|dcomp| unsafe {
             let _ = self.target.SetRoot(None);
             dcomp.Commit()
         });
@@ -868,10 +947,33 @@ struct AmbientMonitor {
     mapped_rect: PixelRect,
     clock: Option<MotionClock>,
     light: Light,
+    watch: Watch,
     first_frame_logged: bool,
 }
 
 impl AmbientMonitor {
+    fn draw_geese(
+        &mut self,
+        mgpu: &MotionGpu,
+        now: f64,
+        power_saving: bool,
+    ) -> Result<(), SurfaceError> {
+        let screen = flock_pixels(self.planned.screen_size);
+        let daylight = self.light.daylight;
+        let artwork = self.planned.artwork;
+        match self
+            .watch
+            .look(now, artwork, screen, daylight, power_saving)
+        {
+            Sky::Empty => self.surface.flock = None,
+            Sky::Unchanged => {}
+            Sky::Frame(strip, uniforms) => {
+                self.surface.draw_flock(mgpu, screen, strip, uniforms)?;
+            }
+        }
+        Ok(())
+    }
+
     /// A new scene comes to life from the start.
     fn plan(&mut self, planned: PlannedMotion) {
         if self.planned.scene != planned.scene {
@@ -1399,6 +1501,7 @@ impl HostState {
                 mapped_rect,
                 clock: None,
                 light: planned.light,
+                watch: Watch::default(),
                 first_frame_logged: false,
             });
         }
@@ -1415,6 +1518,19 @@ impl HostState {
 
         if let Some(mgpu) = &self.gpu {
             for mon in &mut self.monitors {
+                match mon.draw_geese(mgpu, now, self.state.power_saving) {
+                    Ok(()) => {}
+                    Err(SurfaceError::DeviceLost(loss)) => {
+                        device_loss_reason = Some(loss.to_string());
+                        break;
+                    }
+                    Err(SurfaceError::Failed(msg)) => {
+                        // The rest of the scene goes on without this flight.
+                        eprintln!("ambient-ui geese({}) failed: {msg}", mon.key);
+                        mon.surface.flock = None;
+                        mon.watch = Watch::default();
+                    }
+                }
                 if !due(mon.clock.map(|c| c.last), now, self.state.power_saving) {
                     continue;
                 }
@@ -1429,12 +1545,13 @@ impl HostState {
                     now,
                     &next_clock,
                 );
-                match mon.surface.draw_and_present(
-                    &mgpu.gpu,
-                    &mgpu.renderer,
-                    uniforms,
-                    next_clock.detail_mix as f32,
-                ) {
+                let detail_mix = next_clock.detail_mix as f32;
+                match mon
+                    .surface
+                    .motion
+                    .draw_and_present(&mgpu.gpu, |rtv, width, height| {
+                        mgpu.renderer.draw(rtv, width, height, uniforms, detail_mix)
+                    }) {
                     Ok(true) => {
                         if !mon.first_frame_logged {
                             mon.first_frame_logged = true;
@@ -1475,8 +1592,11 @@ impl HostState {
     fn next_wait_ms(&self) -> Option<u32> {
         if !self.monitors.is_empty() {
             let now = stats::since_start();
-            let waits = self.monitors.iter().map(|mon| {
-                next_frame_wait_ms(mon.clock.map(|c| c.last), now, self.state.power_saving)
+            let waits = self.monitors.iter().flat_map(|mon| {
+                let motion =
+                    next_frame_wait_ms(mon.clock.map(|c| c.last), now, self.state.power_saving);
+                let geese = mon.watch.next_frame().map(|due| wait_ms(due - now));
+                iter::once(motion).chain(geese)
             });
             return plan_wait_ms(waits, self.frame_busy, self.idle_wait, 0);
         }
@@ -1814,6 +1934,20 @@ mod tests {
             assert!(translucent > 0, "expected translucent pixels for {scene:?}");
             assert_eq!(over, 0, "non-premultiplied pixels for {scene:?}: {over}");
         }
+
+        let mut watch = Watch::default();
+        let mut look = |now| watch.look(now, artwork, [1920.0, 1080.0], 1.0, false);
+        assert!(matches!(look(0.0), Sky::Frame(..)));
+        let Sky::Frame(_, uniforms) = look(6.0) else {
+            panic!("no geese in the middle of a flight");
+        };
+        let (width, height) = (surface.buffer_width, surface.buffer_height);
+        assert!(renderer.draw_skein(&rtv, width, height, uniforms));
+        let (_, _, pixels) =
+            readback_bgra(&device, &context, &target).expect("readback geese frame");
+        let birds = pixels.chunks_exact(4).filter(|px| px[3] > 200).count();
+        assert!(birds > 200, "geese cover {birds} pixels");
+        assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
     }
 
     #[test]

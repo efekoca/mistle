@@ -64,6 +64,7 @@ pub(super) fn run() {
         include_str!("../../shaders/water-details.wgsl"),
         include_str!("../../shaders/snow-details.wgsl"),
         include_str!("../../shaders/air.wgsl"),
+        include_str!("../../shaders/skein.wgsl"),
     ]
     .join("\n");
     let (source, names, scratch) = translate(&wgsl);

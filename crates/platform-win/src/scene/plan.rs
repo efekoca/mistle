@@ -1540,6 +1540,7 @@ mod tests {
                 (&motion.cozy_vs, &motion.cozy_fs),
                 (&motion.water_detail_vs, &motion.water_detail_fs),
                 (&motion.snow_detail_vs, &motion.snow_detail_fs),
+                (&motion.skein_vs, &motion.skein_fs),
             ] {
                 tracker.bind_graphics(vs, ps, vs_srvs, ps_srvs, aurora_physical);
                 assert!(tracker.conflicts().is_empty(), "aurora conflict");

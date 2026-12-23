@@ -1,10 +1,10 @@
-// The slow life of each scene at any hour: valley mist, high cloud, stars, glints on open
-// water, chimneys and, while it is light, a far skein of geese. Positions follow cozy.wgsl.
+// The slow life of each scene at any hour: valley mist, high and low cloud, stars, glints on
+// open water and chimneys. Positions follow cozy.wgsl.
 const MIST = 0u;
 const CLOUD = 1u;
 const GLEAM = 2u;
 const PLUME = 3u;
-const GOOSE = 4u;
+const SCUD = 4u;
 const STAR = 5u;
 
 // The first slot of each kind above, then the end of the stars.
@@ -143,7 +143,7 @@ struct AirOut {
     @location(1) point: vec2f,
     @location(2) @interpolate(flat) kind: u32,
     @location(3) @interpolate(flat) light: f32,
-    @location(4) @interpolate(flat) shape: vec3f, // Half size, then a seed or a wing beat.
+    @location(4) @interpolate(flat) shape: vec3f, // Half size, then a seed.
 }
 
 @vertex
@@ -179,7 +179,7 @@ fn air_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Air
         case CLOUD: {
             // Whole crossings per lap, so every cloud is back at its start when the lap closes.
             size = vec2f(560.0 + 380.0 * r.y, 52.0 + 40.0 * r.z);
-            let crossing = fract((f32(n) + 0.5 * r.x) / 5.0 + lap * f32(2u + n % 2u));
+            let crossing = fract((f32(n) + 0.5 * r.x) / 5.0 + lap * f32(3u + n % 2u));
             centre = vec2f(mix(-size.x, aurora.size.x + size.x, crossing), 120.0 + 400.0 * fract(0.618 * f32(n) + 0.25 * r.w));
             lean = select(-0.085, -0.012, aurora.motion.z == 3.0);
             extra = f32(n) + r.x;
@@ -210,19 +210,16 @@ fn air_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Air
             extra = 1.7 * f32(n);
             light = f32(mouth.z > 0.0) * (1.0 + 0.5 * daylight);
         }
-        case GOOSE: {
-            // A loose V crosses in about a minute, then the sky stays empty for four.
-            let flight = fract(3.0 * lap + 0.31 * aurora.motion.z);
-            let rank = f32((n + 1u) / 2u);
-            let side = select(-1.0, 0.8, n % 2u == 1u);
-            let lead = mix(-300.0, aurora.size.x + 500.0, flight / 0.2);
-            let bob = vec2f(6.0 * sin(phase + 2.1 * f32(n)), 4.0 * sin(2.0 * phase + 1.7 * f32(n)));
-            centre = vec2f(lead - 48.0 * rank - 16.0 * r.x, 330.0 - 0.03 * lead + side * 21.0 * rank + 9.0 * r.y) + bob;
-            size = vec2f(20.0, 14.0);
-            // Beat for a while, then glide.
-            let effort = smoothstep(-0.6, 0.0, sin(2.0 * phase - 0.4 * rank));
-            extra = mix(0.30, sin(26.0 * phase - 0.9 * rank + 2.0 * r.z), effort);
-            light = 0.62 * smoothstep(0.1, 0.4, daylight) * f32(flight < 0.2);
+        case SCUD: {
+            // Three low clouds of three billows each. Nearer than the ice above, they pass it.
+            let group = n / 3u;
+            let billow = f32(n % 3u) - 1.0;
+            size = vec2f(330.0 - 90.0 * abs(billow) + 60.0 * r.x, 66.0 - 22.0 * abs(billow) + 14.0 * r.y);
+            let crossing = fract((f32(group) + 0.31 * aurora.motion.z) / 3.0 + lap * f32(5u + group % 2u));
+            centre = vec2f(mix(-700.0, aurora.size.x + 700.0, crossing) + billow * (230.0 + 60.0 * r.z),
+                           430.0 + 105.0 * f32((group * 2u + u32(aurora.motion.z)) % 3u) + 20.0 * abs(billow));
+            extra = f32(n) + r.w;
+            light = mix(0.16, 0.46, daylight);
         }
         default: {
             let y = 24.0 + 880.0 * pow(r.y, 1.35);
@@ -267,16 +264,15 @@ fn cirrus(uv: vec2f, seed: f32) -> f32 {
     return bank * smoothstep(0.34, 0.92, 0.68 * long + 0.32 * fine + 0.12 * bank);
 }
 
-fn goose(p: vec2f, pixel: f32, beat: f32) -> f32 {
-    // One stroke bends each wing at the wrist: the tip lags behind the shoulder.
-    let s = abs(p.x);
-    let wing = -0.52 * beat * s + (0.10 + 0.34 * beat) * s * s - 0.05;
-    let half = 0.03 + 0.10 * (1.0 - s);
-    let edge = max(0.0, 1.0 - max(0.0, abs(p.y - wing) - half) / (0.9 * pixel));
-    // Wings foreshorten in flight from the side.
-    let wings = edge * (1.0 - smoothstep(0.80, 1.0, s)) * min(1.0, 2.4 * half / pixel);
-    let body = 1.0 - smoothstep(0.6, 1.5, length((p - vec2f(0.10, 0.0)) / vec2f(0.34, 0.10)));
-    return max(wings, body);
+fn scud(uv: vec2f, seed: f32) -> f32 {
+    // Billows swell and sink along the top. The base stays level.
+    let slip = 32.0 * aurora.air.z;
+    let swell = drift_noise(vec2f(2.6 * uv.x + slip + 7.0 * seed, 3.0 * seed), 32.0);
+    let curl = drift_noise(vec2f(7.0 * uv.x + 2.0 * slip + 5.0 * seed, 2.4 * uv.y + 2.0 * seed), 64.0);
+    let dome = sqrt(max(0.0, 1.0 - uv.x * uv.x));
+    let top = uv.y + dome * (0.25 + 0.75 * swell) + 0.28 * (curl - 0.5);
+    return smoothstep(0.0, 0.42, top) * (1.0 - smoothstep(0.05, 0.55, uv.y + 0.25 * (curl - 0.5)))
+         * (1.0 - smoothstep(0.55, 1.0, abs(uv.x))) * (0.72 + 0.28 * curl);
 }
 
 @fragment
@@ -309,9 +305,10 @@ fn air_fs(in: AirOut) -> @location(0) vec4f {
             mask = woodsmoke(uv, false, seed);
             tint = woodsmoke_tint();
         }
-        case GOOSE: {
-            mask = goose(uv * in.shape.xy / 20.0, pixel.x * in.shape.x / 20.0, seed);
-            tint = vec3f(0.17, 0.25, 0.39);
+        case SCUD: {
+            mask = scud(uv, seed) * smoothstep(6.0, 90.0, skyline(in.point.x) - in.point.y);
+            tint = mix(vec3f(0.74, 0.82, 1.0), vec3f(1.0), daylight);
+            tint *= 1.0 - 0.16 * smoothstep(-0.4, 0.4, uv.y);
         }
         default: {
             let r = length(uv) * in.shape.x;

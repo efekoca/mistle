@@ -10,6 +10,7 @@ mod win;
 use effects_core::MotionLevel;
 use effects_core::wallpaper::motion::motion_uniforms;
 pub use effects_core::wallpaper::motion::{MotionClock, due, frame_period};
+use effects_core::wallpaper::skein::Strip;
 use effects_core::wallpaper::{Light, MotionScene};
 use effects_core::weather::Chosen;
 
@@ -41,7 +42,11 @@ pub fn next_frame_wait_ms(last: Option<f64>, now: f64, power_saving: bool) -> u3
     let Some(prev) = last else {
         return 0;
     };
-    let remaining = (prev + frame_period(power_saving) - now).max(0.0);
+    wait_ms(prev + frame_period(power_saving) - now)
+}
+
+/// Whole milliseconds that cover the `remaining` seconds, at least one.
+pub fn wait_ms(remaining: f64) -> u32 {
     let ms = (remaining * 1000.0).ceil();
     if !ms.is_finite() || ms <= 1.0 {
         1
@@ -131,6 +136,22 @@ pub fn surface_for_client_size(
         buffer_height: surface.buffer_height,
         scale_x: width / surface.buffer_width as f32,
         scale_y: height / surface.buffer_height as f32,
+    }
+}
+
+/// The size of a monitor as the geese are drawn, in pixels: its own, up to a 4K screen's width.
+pub fn flock_pixels(screen_size: [u32; 2]) -> [f32; 2] {
+    let scale = (3840.0 / screen_size[0].max(1) as f32).min(1.0);
+    screen_size.map(|side| side as f32 * scale)
+}
+
+/// The buffer for one `strip` of a monitor of `screen` pixels, on the window that `window` fills.
+pub fn flock_surface(window: CappedSurface, screen: [f32; 2], strip: Strip) -> CappedSurface {
+    CappedSurface {
+        buffer_width: screen[0].ceil() as u32,
+        buffer_height: strip.height as u32,
+        scale_x: window.buffer_width as f32 * window.scale_x / screen[0],
+        scale_y: window.buffer_height as f32 * window.scale_y / screen[1],
     }
 }
 
@@ -539,6 +560,33 @@ mod tests {
             class_name: class_name.to_owned(),
             ex_style,
             children,
+        }
+    }
+
+    #[test]
+    fn the_geese_fill_their_strip_of_the_window_up_to_a_4k_screen() {
+        for (screen, client, pixels) in [
+            ([2560, 1600], [2560, 1600], [2560.0, 1600.0]),
+            ([3840, 2160], [1920, 1080], [3840.0, 2160.0]),
+            ([5120, 2880], [5120, 2880], [3840.0, 2160.0]),
+        ] {
+            assert_eq!(flock_pixels(screen), pixels);
+            let capped = capped_surface_size(screen[0], screen[1]).unwrap();
+            let window = surface_for_client_size(capped, client[0], client[1]);
+            let strip = Strip {
+                top: 100.0,
+                height: 420.0,
+                crop: [0.0; 4],
+            };
+            let layer = flock_surface(window, pixels, strip);
+            assert_eq!(
+                [layer.buffer_width, layer.buffer_height],
+                [pixels[0] as u32, 420]
+            );
+            let ratio = client[0] as f32 / pixels[0];
+            for scale in [layer.scale_x, layer.scale_y] {
+                assert!((scale - ratio).abs() < 1e-4, "{scale} for {ratio}");
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-//! Wallpaper motion pass (open air, aurora curtains, cozy lights, and water/snow details).
+//! Wallpaper motion pass (open air, aurora curtains, cozy lights, water/snow details, and geese).
 //!
 //! Draws into its own render target with no snow simulation state.
 
@@ -79,7 +79,7 @@ pub struct MotionDraw {
 /// Complete draw plan for one wallpaper-motion frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionPlan {
-    /// Mist, clouds, glints, chimneys, geese and stars: drawn at every hour.
+    /// Mist, clouds, glints, chimneys and stars: drawn at every hour.
     pub air: MotionDraw,
     /// The lights of the scene. The Fjord has none by day.
     pub primary: Option<MotionDraw>,
@@ -170,7 +170,7 @@ pub const fn aurora_resource(group: u32, binding: u32) -> Option<AuroraResource>
     }
 }
 
-/// Table-driven register bindings for all five wallpaper-motion graphics pipelines.
+/// Table-driven register bindings for all six wallpaper-motion graphics pipelines.
 #[derive(Clone, Debug)]
 pub struct BindPlan {
     pub air_vs: StageBindings<AuroraResource>,
@@ -183,6 +183,8 @@ pub struct BindPlan {
     pub water_detail_fs: StageBindings<AuroraResource>,
     pub snow_detail_vs: StageBindings<AuroraResource>,
     pub snow_detail_fs: StageBindings<AuroraResource>,
+    pub skein_vs: StageBindings<AuroraResource>,
+    pub skein_fs: StageBindings<AuroraResource>,
 }
 
 impl BindPlan {
@@ -203,6 +205,8 @@ impl BindPlan {
             water_detail_fs: stage("water_detail_fs", Stage::Fragment)?,
             snow_detail_vs: stage("snow_detail_vs", Stage::Vertex)?,
             snow_detail_fs: stage("snow_detail_fs", Stage::Fragment)?,
+            skein_vs: stage("skein_vs", Stage::Vertex)?,
+            skein_fs: stage("skein_fs", Stage::Fragment)?,
         })
     }
 }
@@ -216,9 +220,11 @@ mod sys {
         ID3D11RasterizerState, ID3D11RenderTargetView,
     };
 
+    use effects_core::wallpaper::skein;
+
     use super::{
-        AuroraResource, BindPlan, MotionDraw, MotionPipeline, UNIFORM_BUFFER_BYTES, UNIFORM_FLOATS,
-        assert_aurora_layout, can_draw, plan_motion,
+        AuroraResource, BindPlan, MotionDraw, MotionPipeline, QUAD_VERTICES, UNIFORM_BUFFER_BYTES,
+        UNIFORM_FLOATS, assert_aurora_layout, can_draw, plan_motion,
     };
     use crate::scene::gpu::{
         BindResources, GraphicsPipeline, Shared, compile_graphics, create_blend,
@@ -233,6 +239,7 @@ mod sys {
         cozy: GraphicsPipeline,
         water_detail: GraphicsPipeline,
         snow_detail: GraphicsPipeline,
+        skein: GraphicsPipeline,
         uniforms: ID3D11Buffer,
     }
 
@@ -253,6 +260,7 @@ mod sys {
             let cozy = compile_graphics(device, "cozy_vs", "cozy_fs")?;
             let water_detail = compile_graphics(device, "water_detail_vs", "water_detail_fs")?;
             let snow_detail = compile_graphics(device, "snow_detail_vs", "snow_detail_fs")?;
+            let skein = compile_graphics(device, "skein_vs", "skein_fs")?;
             let uniforms = create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES)?;
             Ok(Self {
                 plan,
@@ -261,6 +269,7 @@ mod sys {
                 cozy,
                 water_detail,
                 snow_detail,
+                skein,
                 uniforms,
             })
         }
@@ -406,6 +415,33 @@ mod sys {
                 },
                 || self.end_transparent_pass(),
             )
+        }
+
+        /// The geese, on a strip of sky at the full resolution of the screen.
+        pub(crate) fn draw_skein(
+            &self,
+            rtv: &ID3D11RenderTargetView,
+            width: u32,
+            height: u32,
+            params: [f32; skein::UNIFORM_FLOATS],
+        ) -> bool {
+            const { assert!(size_of::<[f32; skein::UNIFORM_FLOATS]>() == UNIFORM_BUFFER_BYTES) };
+            let Pass {
+                plan,
+                skein,
+                uniforms,
+                ..
+            } = &self.pass;
+            if !can_draw(width, height)
+                || !upload_cbuffer(&self.context, uniforms, &params, "Skein")
+            {
+                return false;
+            }
+            self.begin_transparent_pass(rtv, width, height);
+            let birds = params[15] as u32;
+            self.draw_strips(skein, &plan.skein_vs, &plan.skein_fs, QUAD_VERTICES, birds);
+            self.end_transparent_pass();
+            true
         }
 
         fn begin_transparent_pass(&self, rtv: &ID3D11RenderTargetView, width: u32, height: u32) {
@@ -753,6 +789,8 @@ mod tests {
             ("water_detail_fs", &plan.water_detail_fs),
             ("snow_detail_vs", &plan.snow_detail_vs),
             ("snow_detail_fs", &plan.snow_detail_fs),
+            ("skein_vs", &plan.skein_vs),
+            ("skein_fs", &plan.skein_fs),
         ];
 
         for (name, stage) in stages {

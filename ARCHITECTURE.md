@@ -59,7 +59,7 @@ On the Mac, each display has its own display link on one render thread:
 2. The thread waits for a fixed moment after vsync. Committing right at vsync races the compositor, and some frames land early or late.
 3. It takes the newest window positions, moves the objects and Kiri, and fills in the parameters for the GPU.
 4. It picks a free surface from a ring of three. If the compositor still holds all of them, this frame is skipped. Nothing waits.
-5. Compute passes move the flakes, let them land and settle the piles. Render passes draw the result. All of it goes to the GPU in one submission. A wallpaper with moving parts adds a second, smaller one.
+5. Compute passes move the flakes, let them land and settle the piles. Render passes draw the result. All of it goes to the GPU in one submission. A wallpaper with moving parts adds a second, smaller one, and a flock of geese a third while it crosses the sky.
 6. The surface becomes the contents of a plain layer.
 
 Windows follows the same order with a DirectComposition swap chain. The shaders are written once, in [WGSL](shaders), and the build turns them into Metal and HLSL.

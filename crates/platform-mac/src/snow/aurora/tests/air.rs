@@ -4,7 +4,6 @@ use super::{Canvas, UNIFORM_FLOATS, params};
 
 const FRAMES: [(usize, usize, usize); 3] = [(3840, 2160, 0), (3840, 2400, 144), (5120, 2160, 0)];
 const HOURS: [u16; 4] = [480, 780, 1200, 0];
-const GEESE_OVERHEAD: f32 = 0.1;
 
 /// The scene at `minute` without its lamps, `lap` through the slow clock.
 fn sky(
@@ -88,7 +87,7 @@ fn the_air_stays_behind_the_ridges_and_on_the_water() {
                 .map(|x| skyline(scene, w == 5120, 4 * x + 2) as usize)
                 .collect();
             for minute in HOURS {
-                for lap in [0., 0.13, GEESE_OVERHEAD, 0.38, 0.62, 0.87] {
+                for lap in [0., 0.13, 0.38, 0.62, 0.87] {
                     let mut lit = 0;
                     for (n, px) in canvas
                         .draw(sky(scene, frame, minute, lap))
@@ -178,8 +177,8 @@ fn both_clocks_close_without_a_jump_and_no_frame_flashes() {
             curtain[9] = 19.999_9;
             still(&canvas.draw(start), &canvas.draw(curtain));
 
-            // One frame at 15 fps, clear of the geese.
-            let mut from = sky(scene, FRAMES[0], minute, 0.45 - 0.31 * scene as f32 / 3.);
+            // One frame at 15 fps.
+            let mut from = sky(scene, FRAMES[0], minute, 0.45);
             for _ in 0..12 {
                 let mut to = from;
                 to[9] = (from[9] + 20. / 14. / 15.) % 20.;
@@ -225,28 +224,5 @@ fn one_hour_turns_into_the_next_without_a_flash() {
                 from = to;
             }
         }
-    }
-}
-
-#[test]
-fn geese_cross_only_while_it_is_light() {
-    let canvas = Canvas::new(1152, 648);
-    let dark = |scene: usize, minute, flight: f32| {
-        let lap = (flight - 0.31 * scene as f32).rem_euclid(1.) / 3.;
-        canvas
-            .draw(sky(scene, FRAMES[0], minute, lap))
-            .chunks_exact(4)
-            .filter(|px| px[3] > 40 && px[2] < px[3] / 3)
-            .count()
-    };
-    for scene in 0..4 {
-        for minute in [480, 780] {
-            assert!(
-                dark(scene, minute, GEESE_OVERHEAD) > 40,
-                "scene {scene} at {minute}"
-            );
-            assert_eq!(dark(scene, minute, 0.5), 0);
-        }
-        assert_eq!(dark(scene, 0, GEESE_OVERHEAD), 0);
     }
 }

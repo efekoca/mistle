@@ -2,6 +2,7 @@ use std::io::Write;
 
 use effects_core::MotionLevel;
 use effects_core::wallpaper::motion::{MotionClock, motion_uniforms};
+use effects_core::wallpaper::skein::{Sky, Watch};
 use effects_core::wallpaper::{Light, MotionScene, SCENES};
 
 use super::Canvas;
@@ -53,6 +54,49 @@ fn scene_film() {
                     .unwrap();
                 clock = Some(next);
             }
+        }
+    }
+}
+
+/// One flight of the geese as raw BGRA strips at 30 fps for a screen of `MISTLE_SKEIN_SIZE`.
+/// `skein-<flight>-<top>-<height>.raw`
+#[test]
+#[ignore]
+fn skein_film() {
+    let var = |key: &str, default: &str| std::env::var(key).unwrap_or(default.into());
+    let folder = std::path::PathBuf::from(var("MISTLE_SCENE_FRAMES", "."));
+    let size = var("MISTLE_SKEIN_SIZE", "3024x1890");
+    let (w, h) = size.split_once('x').unwrap();
+    let screen = [w.parse::<f32>().unwrap(), h.parse::<f32>().unwrap()];
+    let step: f64 = var("MISTLE_SKEIN_STEP", "0.0333333333").parse().unwrap();
+    let daylight: f32 = var("MISTLE_SKEIN_DAYLIGHT", "1").parse().unwrap();
+    let artwork = [0.0, 0.0, 3840.0, 2400.0, 3840.0, 2400.0];
+    for number in var("MISTLE_SKEIN", "0 1 2 3").split(' ') {
+        let number: u64 = number.parse().unwrap();
+        let mut now = number as f64 * 240.0;
+        let mut watch = Watch::default();
+        let mut film = None;
+        loop {
+            let (strip, params) = match watch.look(now, artwork, screen, daylight, false) {
+                Sky::Empty => break,
+                Sky::Unchanged => unreachable!(),
+                Sky::Frame(strip, params) => (strip, params),
+            };
+            let (canvas, file) = film.get_or_insert_with(|| {
+                let name = format!("skein-{number}-{}-{}.raw", strip.top, strip.height);
+                (
+                    Canvas::new(screen[0] as usize, strip.height as usize),
+                    std::fs::File::create(folder.join(name)).unwrap(),
+                )
+            });
+            assert!(canvas.target.present_if(|tex| canvas.scene.draw_skein(
+                &canvas.queue,
+                tex,
+                params,
+                || true
+            )));
+            file.write_all(&canvas.pixels()).unwrap();
+            now += step;
         }
     }
 }
