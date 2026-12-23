@@ -158,6 +158,8 @@ struct Params {
     // Cat contact: (x, slot + 1, near side or body depth, body radius or 0).
     paw_prints: array<vec4f, 4>,
     heap: array<vec4f, 4>,
+    // While the density changes: the first flake that comes or goes, and how faint those are.
+    changing: vec4f,
 }
 
 struct Particle {
@@ -1232,6 +1234,7 @@ fn flake_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> F
     let front = p.z >= FRONT;
     let corner = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
     var alpha = select(mix(0.30, 0.92, p.z), params.front_alpha, front);
+    let shown = 1.0 - select(0.0, params.changing.y, i < params.count && f32(i) >= params.changing.x);
     if i >= params.count {
         alpha = select(0.0, 0.95, alive(p));
     } else if !front && params.crystal_mode != 0u {
@@ -1264,13 +1267,14 @@ fn flake_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> F
             if p.z <= BACK {
                 alpha *= far_visibility(p.pos);
             }
-            return FlakeOut(ndc(p.pos + offset), 0.5 + 0.5 * corner, 0.0, alpha, 0.0, layer + 1u);
+            return FlakeOut(ndc(p.pos + offset), 0.5 + 0.5 * corner, 0.0, alpha * shown, 0.0, layer + 1u);
         }
     }
     // Far flakes fall behind windows.
     if p.z <= BACK {
         alpha *= far_visibility(p.pos);
     }
+    alpha *= shown;
     let soft = select(0.0, 0.8, front);
     // Room for the soft edge, which reaches half its width past the radius, plus a pixel of AA.
     let extent = p.size * (1.0 + 0.5 * soft) + 1.0;

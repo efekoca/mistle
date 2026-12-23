@@ -290,6 +290,7 @@ fn prepare_resume_step(
 ) -> Params {
     let mut step = Params {
         count: live.count,
+        changing: live.changing,
         front_share: live.front_share,
         wind: live.wind,
         drift: live.drift,

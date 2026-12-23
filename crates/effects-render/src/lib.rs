@@ -10,6 +10,7 @@ pub mod atlas;
 pub mod bake;
 pub mod cat;
 pub mod character;
+mod density;
 pub mod flake_atlas;
 mod gather;
 pub use gather::{faded_at, object_windows};
@@ -330,6 +331,8 @@ pub struct Params {
     pub paw_prints: [[f32; 4]; 4],
     /// Extra vertical draw bounds for packed snow above the ambient snowfall cap.
     pub heap: [[f32; 4]; SLOTS / 4],
+    /// While the density changes: the first flake that comes or goes, and how faint those are.
+    pub changing: [f32; 4],
 }
 
 /// Ambient snow height cap in points, matching `max_height` in snow.wgsl.
@@ -418,7 +421,7 @@ pub struct Snow {
     elapsed: f64,
     crystal_time: f64,
     owners: [Option<Owner>; SLOTS],
-    density: Density,
+    flow: density::Flow,
     power_scale: f32,
     wind: Wind,
     reduce_motion: bool,
@@ -493,7 +496,7 @@ impl Snow {
             elapsed: 0.0,
             crystal_time: 0.0,
             owners: [None; SLOTS],
-            density,
+            flow: density::Flow::new(density),
             power_scale: 1.0,
             wind: WINDS[DEFAULT_WIND].1,
             reduce_motion: false,
@@ -531,8 +534,13 @@ impl Snow {
 
     /// Takes effect as flakes respawn; flakes beyond a lowered count stop where they are, hidden.
     pub fn set_density(&mut self, density: Density) {
-        self.density = density;
+        self.flow = density::Flow::new(density);
         self.apply();
+    }
+
+    /// Changes the density over the next frames, fading the flakes that come or go.
+    pub fn ease_density(&mut self, density: Density) {
+        self.flow.ease(density);
     }
 
     pub fn set_wind(&mut self, wind: Wind) {
@@ -611,15 +619,20 @@ impl Snow {
         } else {
             (self.wind, 1.0)
         };
+        let power_scale = self.power_scale;
+        let fall = self.flow.fall(|density| {
+            if power_scale <= 0.0 || density.flakes == 0 {
+                0
+            } else {
+                ((density.flakes as f32 * power_scale).round() as u32)
+                    .clamp(1, MAX_PARTICLES as u32)
+            }
+        });
         let p = &mut self.params;
-        p.count = if self.power_scale <= 0.0 {
-            0
-        } else {
-            ((self.density.flakes as f32 * self.power_scale).round() as u32)
-                .clamp(1, MAX_PARTICLES as u32)
-        };
-        p.front_share = self.density.front_share * front * self.power_scale;
-        p.front_alpha = self.density.front_alpha;
+        p.count = fall.flakes;
+        p.changing = [fall.changing as f32, fall.faint, 0.0, 0.0];
+        p.front_share = fall.front_share * front * power_scale;
+        p.front_alpha = fall.front_alpha;
         p.crystal_accents = u32::from(p.front_share > 0. && !self.reduce_motion);
         (p.wind, p.drift) = (wind.swirl, wind.drift);
     }
@@ -855,6 +868,9 @@ impl Snow {
         let frame = self.frame;
         self.frame += 1;
         let now = self.elapsed;
+        if self.flow.step(self.params.dt) {
+            self.apply();
+        }
         let p = &mut self.params;
         p.time = now.rem_euclid(CLOCK_PERIOD) as f32;
         self.elapsed += f64::from(p.dt);
@@ -1935,6 +1951,59 @@ mod tests {
     }
 
     #[test]
+    fn an_eased_density_fades_the_flakes_that_come_or_go_and_then_leaves_no_trace() {
+        let mut snow = snow();
+        let light = DENSITIES[1].1;
+        let steady = *snow.params();
+        let off = Density { flakes: 0, ..light };
+        snow.ease_density(off);
+        let mut faint = 0.0;
+        let mut frames = 0;
+        while snow.step(&[], &[]).count > 0 {
+            let p = snow.params();
+            assert_eq!((p.count, p.changing[0]), (light.flakes, 0.0));
+            assert!(p.changing[1] > faint && p.changing[1] - faint < 0.1);
+            (faint, frames) = (p.changing[1], frames + 1);
+        }
+        assert!((30..45).contains(&frames), "{frames}");
+        assert_eq!(snow.params().changing[1], 0.0);
+
+        // The flakes shared by both densities are left alone, and the wait for the next change
+        // is never longer than a fade.
+        snow.set_density(light);
+        assert_eq!(snow.params().changing, steady.changing);
+        snow.ease_density(DENSITIES[2].1);
+        snow.step(&[], &[]);
+        snow.ease_density(DENSITIES[0].1);
+        let p = *snow.step(&[], &[]);
+        assert_eq!((p.count, p.changing[0]), (3000, light.flakes as f32));
+        for _ in 0..80 {
+            snow.step(&[], &[]);
+        }
+        assert_eq!(snow.params().count, DENSITIES[0].1.flakes);
+        assert_eq!(snow.params().front_alpha, DENSITIES[0].1.front_alpha);
+    }
+
+    #[test]
+    fn taking_back_a_density_turns_its_fade_around_where_it_is() {
+        let mut snow = snow();
+        let light = DENSITIES[1].1;
+        snow.ease_density(Density { flakes: 0, ..light });
+        for _ in 0..12 {
+            snow.step(&[], &[]);
+        }
+        let before = snow.params().changing[1];
+        snow.ease_density(light);
+        let after = snow.step(&[], &[]).changing[1];
+        assert!(after < before && before - after < 0.1, "{before} {after}");
+        for _ in 0..11 {
+            snow.step(&[], &[]);
+        }
+        let p = snow.params();
+        assert_eq!((p.count, p.changing[1]), (light.flakes, 0.0));
+    }
+
+    #[test]
     fn power_saving_scales_the_current_density_and_foreground() {
         let mut snow = snow();
         assert_eq!(snow.params().count, 1500);
@@ -2724,7 +2793,8 @@ mod tests {
             grooves,
             cat_contact,
             paw_prints,
-            heap
+            heap,
+            changing
         );
         assert_eq!(members, rust);
         let (members, span) = wgsl_layout("Surface");
