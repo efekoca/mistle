@@ -123,8 +123,11 @@ fn apply_overrides(
             .position(|a| a == flag)
             .and_then(|i| args.get(i + 1))
     };
-    if args.iter().any(|s| s == "--measure") && args.iter().any(|s| s == "--cat") {
-        if support_cat {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    if has("--measure") {
+        // The reference scene has no cat.
+        settings.cat_enabled = Some(false);
+        if has("--cat") && support_cat {
             let coat = value("--cat")
                 .and_then(|s| effects_core::CatCoat::try_from(s.clone()).ok())
                 .ok_or_else(|| {
@@ -132,7 +135,7 @@ fn apply_overrides(
                 })?;
             settings.cat_enabled = Some(true);
             settings.cat_coat = Some(coat);
-        } else {
+        } else if has("--cat") {
             eprintln!("--cat is not supported on Windows; ignoring.");
         }
     }
@@ -227,6 +230,13 @@ mod tests {
         )
         .unwrap();
         assert!(!bare.cat_enabled());
+    }
+
+    #[test]
+    fn only_a_measurement_starts_without_the_cat() {
+        let mut settings = effects_core::Settings::default();
+        overrides(&["--fps".into(), "20".into()], &mut settings).unwrap();
+        assert!(settings.cat_enabled());
     }
 
     #[test]

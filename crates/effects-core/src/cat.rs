@@ -65,6 +65,8 @@ impl Surface {
     /// Dock shrinks; a floor cat only walks beside it, so it can't step up onto it.
     fn span(self, x: f64, margin: f64) -> ([f64; 2], bool) {
         let [left, right] = self.floor;
+        // A cat on its way in from beyond an edge walks on what that edge offers.
+        let x = x.max(left).min(right);
         match self.dock_span().filter(|[a, b]| b - a >= 2. * margin) {
             Some([a, b]) if (a..=b).contains(&x) => ([a, b], true),
             Some([a, _]) if x < a => ([left, a], false),
@@ -260,6 +262,8 @@ pub struct CatSchedule {
     stand_from: State,
     fall_ms: Ms,
     walk_until: Ms,
+    /// Where a cat walking in from beyond the screen edge is headed.
+    arrival: Option<f64>,
     pet_until: Ms,
     /// The share of the extra time a pickup or a stroke takes from another posture.
     gathering: f64,
@@ -315,6 +319,7 @@ impl CatSchedule {
             stand_from: Sit,
             fall_ms: 0,
             walk_until: 0,
+            arrival: None,
             pet_until: 0,
             gathering: 0.,
             rising_until: 0,
@@ -335,6 +340,23 @@ impl CatSchedule {
             attached: false,
             impact: None,
         }
+    }
+
+    /// Start beyond the left edge and walk in, before the first update.
+    /// Returns the start, or `None` when a Dock leaves no room to stroll beside it.
+    pub fn arrive(&mut self, surface: Surface) -> Option<f64> {
+        let margin = self.timing.edge_margin;
+        let ([left, right], _) = surface.span(surface.floor[0], margin);
+        let last = right - margin;
+        if last - left - margin < self.timing.stroll_distance() {
+            return None;
+        }
+        let quarter = surface.floor[0] * 0.75 + surface.floor[1] * 0.25;
+        let goal = quarter.min(left + 8. * self.timing.cycle_distance);
+        self.arrival = Some(goal.max(left + margin).min(last));
+        self.x = left - REACH;
+        self.state = Stand;
+        Some(self.x)
     }
 
     /// The host supplies local wall time. The active clock stays monotonic.
@@ -375,11 +397,17 @@ impl CatSchedule {
         self.events.clear();
         let last = self.last.replace(now_ms);
         if last.is_none() {
-            self.x = input.surface.anchor(self.x, self.timing.edge_margin);
+            if self.arrival.is_none() {
+                self.x = input.surface.anchor(self.x, self.timing.edge_margin);
+            }
             (self.span, self.dock) = input.surface.span(self.x, self.timing.edge_margin);
             self.working = input.working(&self.timing);
             self.reduced = input.reduced;
-            self.hold();
+            match self.state {
+                Sit => self.hold(),
+                Land => self.clock.reset(self.land_duration()),
+                _ => {}
+            }
         }
         let delta = if self.paused {
             0
@@ -487,8 +515,9 @@ impl CatSchedule {
         self.now = to;
     }
 
+    /// A busy user doesn't keep the cat from coming in.
     fn blocked(&self) -> bool {
-        self.working || self.passed()
+        self.working && self.arrival.is_none() || self.passed()
     }
 
     /// A visitor or the plow is on the cat's lane.
@@ -693,6 +722,12 @@ impl CatSchedule {
             };
             self.move_by(target - self.x);
         }
+        if state == Carried
+            || !matches!(state, Stand | Start | Walk | Stop)
+                && self.x >= self.span[0] + self.timing.edge_margin
+        {
+            self.arrival = None;
+        }
         if state == Turn {
             self.turn_from = self.state;
         } else if state == Stand {
@@ -761,7 +796,12 @@ impl CatSchedule {
         let margin = self.timing.edge_margin.min(width * 0.5);
         let dx = self.walk_offset();
         let x = (self.x + dx) * width / previous_width;
-        self.x = x.clamp(margin, width - margin) - dx;
+        let left = if self.arrival.is_some() {
+            -REACH
+        } else {
+            margin
+        };
+        self.x = x.clamp(left, width - margin) - dx;
     }
 
     /// Carry the current stride with its support, without counting it as a step.
@@ -786,11 +826,18 @@ impl CatSchedule {
     }
 
     fn room(&self, distance: f64) -> bool {
-        fits(
-            self.span,
-            self.x + self.facing.sign() * distance,
-            self.timing.edge_margin,
-        )
+        let margin = self.timing.edge_margin;
+        let [mut a, mut b] = self.span;
+        if self.arrival.is_some() {
+            // It has to clear the edge it comes in over, even if a Dock turns up right there.
+            b = b.max(a + 2. * margin + self.timing.cycle_distance);
+            a = f64::NEG_INFINITY;
+        }
+        fits([a, b], self.x + self.facing.sign() * distance, margin)
+    }
+
+    fn still_arriving(&self) -> bool {
+        self.arrival.is_some() && !self.passed() && self.room(self.timing.stroll_distance())
     }
 
     /// The cat shies away from what startled it.
@@ -815,7 +862,7 @@ impl CatSchedule {
             (_, Stage::ClearSnow) | (Shake, _) => self.finish_snow(),
             (SitFront | Loaf | Crouch, Stage::Exit) => self.enter(Sit),
             (Petted, Stage::Exit) => {
-                let loaf = self.choose(Loaf);
+                let loaf = self.arrival.is_none() && self.choose(Loaf);
                 self.enter(if loaf { Loaf } else { Sit });
             }
             (Sit, _) => self.enter(Loaf),
@@ -845,6 +892,7 @@ impl CatSchedule {
             }
             (SitToStand | Stretch | Stop | Land, _) => self.enter(Stand),
             (Stand, _) if self.blocked() || self.snow => self.enter(StandToSit),
+            (Stand, _) if self.still_arriving() => self.enter(Start),
             (Stand, _) => match self.stand_from {
                 SitToStand => self.enter(Stretch),
                 Stretch | Land => {
@@ -862,8 +910,15 @@ impl CatSchedule {
             },
             (Start, _) => self.enter(Walk),
             (Walk, _) => {
+                if self
+                    .arrival
+                    .is_some_and(|goal| goal - self.x < self.timing.stroll_distance())
+                {
+                    self.arrival = None;
+                    self.stopping = true;
+                }
                 if self.stopping
-                    || self.now >= self.walk_until && !self.chasing()
+                    || self.now >= self.walk_until && self.arrival.is_none() && !self.chasing()
                     || !self.room(2. * self.timing.cycle_distance + self.timing.ramp_distance)
                 {
                     self.enter(Stop);
@@ -1123,6 +1178,8 @@ impl CatSchedule {
                 self.after_snow
                     .get_or_insert(AfterSnow::Sit(self.clock.until(self.clock.duration)));
                 self.lose_snow();
+            } else if self.still_arriving() {
+                self.enter(SitToStand);
             }
         }
     }

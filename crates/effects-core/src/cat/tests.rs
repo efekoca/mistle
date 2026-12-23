@@ -1287,6 +1287,7 @@ fn approaching_plow_with_desktop_timing_follows_3d_startle_watch_and_sleep_sigh(
     );
 }
 
+mod arrival;
 mod attention;
 mod behavior;
 mod motion;

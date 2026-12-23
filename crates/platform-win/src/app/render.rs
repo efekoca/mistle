@@ -1563,6 +1563,7 @@ impl RenderState {
                     && !pausing
                     && !scene.load_cat(self.config.cat_coat, || {
                         cat::Cat::new(now_secs.to_bits(), &mon.snow, CatTiming::default())
+                            .arriving(&mon.snow)
                     })
                 {
                     self.config.cat_enabled = false;

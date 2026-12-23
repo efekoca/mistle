@@ -2,6 +2,7 @@
 use super::*;
 use effects_render::cat::{FrameSet, testing};
 
+mod arrival;
 mod curiosity;
 mod displays;
 mod drops;

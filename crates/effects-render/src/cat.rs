@@ -523,6 +523,36 @@ impl Cat {
         }
     }
 
+    /// Bring the cat in from outside the screen, before the first step: walking along the
+    /// floor or, where a Dock leaves no room for that, jumping down onto the Dock.
+    pub fn arriving(mut self, snow: &Snow) -> Self {
+        let [width, height] = snow.params().screen.map(f64::from);
+        let d = ledge(snow);
+        let surface = Surface {
+            floor: [0., width],
+            dock: d.map(|d| [d.x, d.x + d.width]),
+            turn_margin: REACH,
+        };
+        let u = &mut self.drawing.uniforms;
+        if let Some(x) = self.schedule.arrive(surface) {
+            // Only a Dock that reaches the screen edge can be walked onto.
+            let d = d.filter(|d| d.x <= 0.);
+            u.anchor = [x as f32, d.map_or(height, |d| d.y) as f32];
+            u.slot = if d.is_some() { DOCK as u32 } else { 0 };
+            self.dock_y = d.map(|d| d.y);
+        } else {
+            let top = -REACH;
+            let fall = [height, d.map_or(height, |d| d.y)].map(|y| y - top);
+            self.schedule
+                .leave_edge(f64::from(u.anchor[0]), surface, fall);
+            u.anchor[1] = top as f32;
+            u.slot = SLOTS as u32;
+            self.dock_y = None;
+        }
+        u.from_slot = u.slot;
+        self
+    }
+
     pub fn notify_snowfall_stopped(&mut self) {
         self.snowing = Some(false);
         self.snowfall_stopped = true;

@@ -646,6 +646,7 @@ impl ScreenRender {
                                 snow,
                                 CatTiming::default(),
                             )
+                            .arriving(snow)
                         },
                         |cat| {
                             if let Some(hour) = hour {

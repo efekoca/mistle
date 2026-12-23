@@ -77,6 +77,16 @@ fn tick(
     step_screen(screens, desks, index, now)
 }
 
+/// A new resident first jumps down onto the Dock, which leaves no floor beside it here.
+fn settle(screens: &[ScreenRender; 2], desks: &mut [Desk; 2], index: usize, frame: &mut usize) {
+    let seated = (0..30 * FPS).any(|_| {
+        *frame += 1;
+        let step = step_screen(screens, desks, index, *frame as f64 / FPS as f64);
+        step.unwrap().0 == State::Sit
+    });
+    assert!(seated, "the resident never sat down");
+}
+
 fn draw_screen(screen: &ScreenRender, scale: usize, expect_cat: bool) -> Option<FrameMetrics> {
     let mut snow = screen.snow.borrow_mut();
     snow.step(&[], &[]);
@@ -244,10 +254,12 @@ fn verify_mixed_scale_pair(scales: [usize; 2], black_mcat: &[u8]) {
     sync_owner(&screens, 0);
     assert_owner(&screens, 0, "initial primary ownership");
     attach_black(&screens[0], black_mcat);
-    let (state, y, _) = step_screen(&screens, &mut desks, 0, 0.).unwrap();
+    settle(&screens, &mut desks, 0, &mut frame);
+    let now = frame as f64 / FPS as f64;
+    let (state, y, _) = step_screen(&screens, &mut desks, 0, now).unwrap();
     assert_eq!(state, State::Sit);
     assert!((y - DOCK.y as f32).abs() <= 0.1);
-    assert!(tick(&screens, &mut desks, 1, 0.).is_none());
+    assert!(tick(&screens, &mut desks, 1, now).is_none());
     assert_owner(&screens, 0, "after passive secondary initial tick");
 
     let primary_dock = draw_screen(&screens[0], scales[0], true).unwrap();
@@ -310,6 +322,7 @@ fn verify_mixed_scale_pair(scales: [usize; 2], black_mcat: &[u8]) {
     sync_owner(&screens, 1);
     assert_owner(&screens, 1, "primary disabled transfer to secondary");
     attach_black(&screens[1], black_mcat);
+    settle(&screens, &mut desks, 1, &mut frame);
     frame += 1;
     let now = frame as f64 / FPS as f64;
     let (state, y, _) = step_screen(&screens, &mut desks, 1, now).unwrap();

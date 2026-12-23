@@ -1644,6 +1644,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("settings.json");
         let mut disk = Settings {
+            cat_enabled: Some(false),
             cat_coat: Some(CatCoat::Black),
             ..Settings::default()
         };
@@ -1654,7 +1655,7 @@ mod tests {
         assert_eq!(settings().cat_coat(), CatCoat::Black);
         save(|saved| saved.set_density(3)).unwrap();
         let reloaded = Settings::load(&path);
-        assert_eq!(reloaded.cat_enabled, None);
+        assert_eq!(reloaded.cat_enabled, Some(false));
         assert_eq!(reloaded.cat_coat, Some(CatCoat::Black));
         assert_eq!((reloaded.fps(), reloaded.density()), (20, 3));
         std::fs::remove_dir_all(dir).unwrap();

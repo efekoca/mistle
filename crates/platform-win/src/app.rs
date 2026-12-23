@@ -2537,6 +2537,7 @@ mod tests {
             store.snow_config(system),
             SnowConfig {
                 surprises: true,
+                cat_enabled: crate::scene::cat::available(),
                 ..initial
             }
         );

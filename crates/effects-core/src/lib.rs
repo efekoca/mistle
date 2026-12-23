@@ -480,7 +480,7 @@ impl Settings {
     }
 
     pub fn cat_enabled(&self) -> bool {
-        self.cat_enabled.unwrap_or(false)
+        self.cat_enabled.unwrap_or(true)
     }
 
     pub fn cat_coat(&self) -> CatCoat {

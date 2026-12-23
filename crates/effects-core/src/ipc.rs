@@ -892,12 +892,12 @@ mod tests {
             r#"{"fps":20,"cat_enabled":1,"cat_coat":"blue"}"#,
         ] {
             let s: Settings = serde_json::from_str(profile).unwrap();
-            assert!(!s.cat_enabled());
+            assert!(s.cat_enabled());
             assert_eq!(s.cat_coat(), CatCoat::Ginger);
             assert_eq!(s.fps(), 20);
         }
-        let s: Settings = serde_json::from_str(r#"{"cat_enabled":true,"cat_coat":0}"#).unwrap();
-        assert!(s.cat_enabled());
+        let s: Settings = serde_json::from_str(r#"{"cat_enabled":false,"cat_coat":0}"#).unwrap();
+        assert!(!s.cat_enabled());
         assert_eq!(s.cat_coat(), CatCoat::Ginger);
         for line in [
             r#"{"type":"set_cat_enabled","enabled":1}"#,
@@ -911,7 +911,10 @@ mod tests {
 
     #[test]
     fn cat_preferences_persist_even_while_disabled() {
-        let mut s = Settings::default();
+        let mut s = Settings {
+            cat_enabled: Some(false),
+            ..Settings::default()
+        };
         for (token, coat) in [
             ("grey", CatCoat::Grey),
             ("black", CatCoat::Black),
