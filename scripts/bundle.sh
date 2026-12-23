@@ -81,10 +81,9 @@ let lines = try String(contentsOfFile: args[1], encoding: .utf8).split(separator
 let libraries = try lines.compactMap { line -> URL? in
     guard let event = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
           event["reason"] as? String == "build-script-executed",
+          let package = event["package_id"] as? String, package.contains("/crates/platform-mac#"),
           let path = event["out_dir"] as? String else { return nil }
-    let output = URL(fileURLWithPath: path)
-    guard output.deletingLastPathComponent().lastPathComponent.hasPrefix("platform-mac-") else { return nil }
-    return output.appendingPathComponent("snow.metallib")
+    return URL(fileURLWithPath: path).appendingPathComponent("snow.metallib")
 }
 guard libraries.count == 1 else {
     fputs("Expected one Metal library from platform-mac\n", stderr)

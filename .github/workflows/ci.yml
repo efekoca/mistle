@@ -84,6 +84,11 @@ jobs:
         run: swift test --package-path tools/dynamic-heic
       - name: Test the release scripts
         run: scripts/test-release.sh && scripts/test-release-mac.sh && scripts/test-bundle-wallpapers.sh && scripts/test-package-windows.sh
+      - name: Build the app and test the finished bundle
+        run: |
+          scripts/bundle.sh
+          scripts/test-bundle-updates.sh target/bundle/Mistle.app
+          scripts/test-bundle-events.sh target/bundle/Mistle.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
