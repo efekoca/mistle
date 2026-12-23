@@ -695,6 +695,7 @@ mod tests {
                 settings_error: None,
                 dock_support: DockSupport::Exact,
                 keep_windows_clean: false,
+                window_snow: None,
                 tree: None,
                 tree_gifts: None,
                 tree_size: None,

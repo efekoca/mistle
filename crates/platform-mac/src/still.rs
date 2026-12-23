@@ -18,6 +18,7 @@ mod plow;
 mod soft_ball;
 mod weather;
 mod window_edge;
+mod window_snow;
 
 const WIDTH: f32 = 800.0;
 const HEIGHT: f32 = 500.0;

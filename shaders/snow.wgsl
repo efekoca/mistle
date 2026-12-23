@@ -45,6 +45,8 @@ const PI: f32 = 3.1415927;
 const BACK: f32 = 0.35;
 const WINDOW_LAYER: f32 = 0.6;
 const FRONT: f32 = 0.95;
+// Seconds a flake would take to fade away in front of a window.
+const VEILING: f32 = 0.7;
 // Where a window in front lies under another's edge, the edge keeps this share of the depths it
 // would catch and the window under it the rest: each catches some of the snow, however many stand
 // behind. Elsewhere edges catch alike, since the order of windows that don't overlap can't be seen.
@@ -161,6 +163,8 @@ struct Params {
     // The first flake that isn't replaced when it lands, the radius such a flake loses per second,
     // how faint the flakes a preview added still are, and whether new ones appear anywhere.
     supply: vec4f,
+    // The share of its opacity a flake loses in front of a window, so that the window can be read.
+    veil: f32,
 }
 
 struct Particle {
@@ -170,6 +174,8 @@ struct Particle {
     size: f32,
     phase: f32,
     seed: u32,
+    // The share of its opacity it has lost.
+    veil: f32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -231,6 +237,7 @@ fn spawn(i: u32, seed: u32, anywhere: bool) -> Particle {
     p.vel = vec2f(0.0, fall_speed(p.z));
     p.phase = rand(&s) * 6.2831853;
     p.seed = s;
+    p.veil = veil_at(p);
     return p;
 }
 
@@ -502,7 +509,22 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
             p.size = 0.0;
         }
     }
+    let change = params.dt / VEILING;
+    p.veil = clamp(veil_at(p), p.veil - change, p.veil + change);
     particles[i] = p;
+}
+
+// The share of its opacity a flake loses where it is. The Dock comes first when there is one.
+fn veil_at(p: Particle) -> f32 {
+    if params.veil == 0.0 || p.z <= BACK {
+        return 0.0;
+    }
+    for (var r = select(0u, 1u, params.surface[DOCK].width > 0.0); r < params.rects; r++) {
+        if inside(p.pos, params.rect[r]) {
+            return params.veil;
+        }
+    }
+    return 0.0;
 }
 
 // Buffer index of the `i`th particle run or drawn: flakes, then clumps.
@@ -1273,7 +1295,7 @@ fn flake_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> F
     var alpha = select(mix(0.30, 0.92, p.z), params.front_alpha, front);
     let size = abs(p.size);
     // A flake that dwindles away ends as a fainter dot: below this radius the edge fills a pixel.
-    var shown = saturate(2.0 * size) * select(1.0, 1.0 - params.supply.z, p.size < 0.0);
+    var shown = saturate(2.0 * size) * select(1.0, 1.0 - params.supply.z, p.size < 0.0) * (1.0 - p.veil);
     if i >= params.count {
         shown = 1.0;
         alpha = select(0.0, 0.95, alive(p));

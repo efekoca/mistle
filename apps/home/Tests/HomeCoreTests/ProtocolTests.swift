@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 54, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 55, "one or more examples of each kind")
     }
 
     func testUpdatesAreOptionalInV3() throws {
@@ -241,6 +241,22 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(legacy.objectLayer)
         XCTAssertNotNil(legacy.tree)
         XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
+    }
+
+    func testWindowSnowCommandsAndLegacyState() throws {
+        XCTAssertEqual(WindowSnow.allCases.map(\.title), ["Full Snow", "Soft Snow", "No Snow"])
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        for (snow, token) in [(WindowSnow.full, "full"), (.soft, "soft"), (.off, "off"), (nil, nil)] {
+            fields["window_snow"] = token
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            let state = try Wire.decoder().decode(AgentState.self, from: data)
+            XCTAssertEqual(state.windowSnow, snow)
+            XCTAssertEqual(try json(Wire.encoder().encode(Message.state(state))), try json(data))
+            guard let snow, let token else { continue }
+            let line = Wire.line(.setWindowSnow(snow))
+            XCTAssertEqual(try json(line), ["type": "set_window_snow", "snow": token])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setWindowSnow(snow))
+        }
     }
 
     func testSnowmanStylesAndLegacyState() throws {

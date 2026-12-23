@@ -1055,14 +1055,14 @@ mod tests {
     #[test]
     fn buffer_and_dispatch_arithmetic_matches_effects_render() {
         assert_params_layout();
-        assert_eq!(PARTICLE_BUFFER_BYTES, 24_096 * 32);
+        assert_eq!(PARTICLE_BUFFER_BYTES, 24_096 * 40);
         assert_eq!(HEIGHT_BUFFER_BYTES, (32 * 1024 + SLOTS) * 4);
         assert_eq!(TRACK_BUFFER_BYTES, SLOTS * 1024 * 4);
         assert_eq!(SCOOPED_BUFFER_BYTES, 4);
         assert_eq!(PEAK_BUFFER_BYTES, SLOTS * 4);
         assert_eq!(PILE_SLOT_BYTES, 4096);
 
-        assert_eq!(raw_buffer_elements(PARTICLE_BUFFER_BYTES), 192_768);
+        assert_eq!(raw_buffer_elements(PARTICLE_BUFFER_BYTES), 240_960);
         assert_eq!(raw_buffer_elements(HEIGHT_BUFFER_BYTES), 32_784);
         assert_eq!(raw_buffer_elements(TRACK_BUFFER_BYTES), SLOTS as u32 * 1024);
         assert_eq!(raw_buffer_elements(SCOOPED_BUFFER_BYTES), 1);
@@ -1218,7 +1218,8 @@ mod tests {
         );
         check_array("heap", offset_of!(Params, heap), size_of::<[f32; 4]>());
         check_scalar("supply", offset_of!(Params, supply), 16);
-        assert_eq!(offset_of!(Params, supply) + 16, size_of::<Params>());
+        check_scalar("veil", offset_of!(Params, veil), 4);
+        assert_eq!(offset_of!(Params, veil) + 16, size_of::<Params>());
     }
 
     #[test]

@@ -5,6 +5,7 @@
 import {
   FLAKE_MODES,
   FLAKE_SIZES,
+  WINDOW_SNOW,
   computeBreakControls,
   disambiguateScreenNames,
   normalizeWindowsStatus,
@@ -29,6 +30,11 @@ const RESTING_WIND_NOTE =
 const STEADY_WIND_NOTE = "Your wind stays the same all day.";
 const AUTOMATIC_NOTE =
   "Snow and wind come and go by themselves, with clear spells between. Choosing a density or a wind turns this off.";
+const WINDOW_SNOW_NOTES = {
+  full: "Snow is as bright in front of your windows as on the desktop.",
+  soft: "Snow fades in front of your windows and stays full on the desktop.",
+  off: "Snow disappears in front of your windows and stays full on the desktop.",
+};
 const FLAKE_STYLE_HINT =
   "Natural uses only soft flakes. Subtle adds a few crystals. Rich makes the crystals stand out.";
 
@@ -541,6 +547,23 @@ function renderDisplaysCard({ state, send }) {
 }
 
 function renderWindowsTaskbarCard({ state, send }) {
+  const windowSnow = state.window_snow;
+  const reading = windowSnow
+    ? h(
+        "div",
+        { className: "col", style: { gap: "8px" } },
+        createChoiceRow({
+          label: "Reading Comfort",
+          choices: WINDOW_SNOW,
+          value: windowSnow,
+          focusPrefix: "snow-window-snow",
+          title: "Sets how much snow shows in front of windows on every display.",
+          onChange: (snow) => send({ type: "set_window_snow", snow }),
+        }),
+        createNote(WINDOW_SNOW_NOTES[windowSnow])
+      )
+    : null;
+
   const keepClean = createSwitch({
     label: h(
       "span",
@@ -571,12 +594,13 @@ function renderWindowsTaskbarCard({ state, send }) {
   return createCard(
     "gap-12",
     createHeading("Windows & Taskbar"),
+    reading,
     h(
       "div",
-      { className: "col", style: { gap: "4px" } },
+      { className: reading ? "col top-rule" : "col", style: { gap: "4px" } },
       keepClean,
       createNote(
-        "Snow falls off your windows. New snow passes in front of them and settles on the taskbar and the bottom of the screen.",
+        "Snow falls off your windows. New snow settles on the taskbar and the bottom of the screen instead.",
         "note-indented"
       )
     ),

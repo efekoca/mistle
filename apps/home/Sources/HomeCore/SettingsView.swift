@@ -377,9 +377,25 @@ struct WindowsSection: View {
     let state: AgentState
     let send: (Command) -> Void
 
+    private func note(_ snow: WindowSnow) -> String {
+        switch snow {
+        case .full: "Snow is as bright in front of your windows as on the desktop."
+        case .soft: "Snow fades in front of your windows and stays full on the desktop."
+        case .off: "Snow disappears in front of your windows and stays full on the desktop."
+        }
+    }
+
     var body: some View {
         Card(spacing: 4) {
             Heading("Windows").padding(.bottom, 4)
+            if let snow = state.windowSnow {
+                ChoiceRow(label: "Reading Comfort", choices: WindowSnow.allCases, title: \.title, selection: Binding(
+                    get: { snow }, set: { if $0 != snow { send(.setWindowSnow($0)) } }
+                ))
+                .accessibilityHint("Sets how much snow shows in front of windows on every screen.")
+                Note(note(snow)).padding(.top, 4)
+            }
+            let divided = state.windowSnow != nil
             Toggle(isOn: Binding(get: { state.keepWindowsClean }, set: { send(.setKeepWindowsClean($0)) })) {
                 HStack(spacing: 8) {
                     HomeIcon("window").foregroundStyle(Color.soft)
@@ -387,7 +403,8 @@ struct WindowsSection: View {
                 }
             }
             .accessibilityHint("Snow stops settling on windows.")
-            Note("Snow falls off your windows. New snow passes in front of them and settles on the Dock and the bottom of the screen.")
+            .padding(.top, divided ? 12 : 0).topRule(divided).padding(.top, divided ? 8 : 0)
+            Note("Snow falls off your windows. New snow settles on the Dock and the bottom of the screen instead.")
         }
     }
 }

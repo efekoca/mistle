@@ -44,7 +44,7 @@ struct MaintenanceSection: View {
                 }
             } message: {
                 Text("""
-                Snow density, wind, snowflake style, crystal size, frame rate, window layer, and the motion level and details of the wallpaper go back to their defaults.
+                Snow density, wind, snowflake style, crystal size, frame rate, reading comfort, window layer, and the motion level and details of the wallpaper go back to their defaults.
 
                 Your tree, snowballs, snowmen, memories, cat, wallpaper and all other settings stay as they are.
                 """)

@@ -178,6 +178,29 @@ impl TryFrom<String> for ObjectLayer {
     }
 }
 
+/// How much falling snow shows in front of application windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum WindowSnow {
+    Full,
+    #[default]
+    Soft,
+    Off,
+}
+
+impl TryFrom<String> for WindowSnow {
+    type Error = &'static str;
+
+    fn try_from(token: String) -> Result<Self, Self::Error> {
+        match token.as_str() {
+            "full" => Ok(Self::Full),
+            "soft" => Ok(Self::Soft),
+            "off" => Ok(Self::Off),
+            _ => Err("unknown window snow"),
+        }
+    }
+}
+
 /// Applied to all two- and three-ball stacks without changing the saved balls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", try_from = "String")]
@@ -317,6 +340,11 @@ pub struct Settings {
     /// Windows catch no snow.
     #[serde(deserialize_with = "saved_preference")]
     pub keep_windows_clean: bool,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub window_snow: Option<WindowSnow>,
     /// Keys of the screens without snow.
     pub screens_off: Vec<String>,
     #[serde(skip_serializing_if = "screens::DisplayKeys::is_empty")]
@@ -470,6 +498,10 @@ impl Settings {
         self.tree_size
             .filter(|&p| tree::valid_size(p))
             .unwrap_or(100)
+    }
+
+    pub fn window_snow(&self) -> WindowSnow {
+        self.window_snow.unwrap_or_default()
     }
 
     pub fn object_layer(&self) -> ObjectLayer {
@@ -639,6 +671,7 @@ mod tests {
             "paused",
             "dock_support",
             "keep_windows_clean",
+            "window_snow",
             "object_layer",
             "snowman_style",
             "flake_mode",
@@ -706,6 +739,17 @@ mod tests {
             file["object_layer"] = bad;
             let loaded: Settings = serde_json::from_value(file.clone()).unwrap();
             assert_eq!(loaded, old);
+        }
+    }
+
+    #[test]
+    fn older_or_unknown_window_snow_is_soft_and_is_not_written() {
+        for file in ["{}", r#"{"window_snow":"future"}"#, r#"{"window_snow":7}"#] {
+            let settings: Settings = serde_json::from_str(file).unwrap();
+            assert_eq!(settings.window_snow(), WindowSnow::Soft, "{file}");
+            assert_eq!(settings, Settings::default(), "{file}");
+            let saved = serde_json::to_value(&settings).unwrap();
+            assert!(saved.get("window_snow").is_none(), "{file}");
         }
     }
 

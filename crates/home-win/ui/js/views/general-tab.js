@@ -315,7 +315,7 @@ export function renderGeneralTab({
                       h("li", {
                         text: "Snow density, wind, snowflake style, crystal size, and frame rate",
                       }),
-                      h("li", { text: "Window layer" }),
+                      h("li", { text: "Reading comfort and window layer" }),
                       h("li", { text: "Wallpaper motion level and extra details" })
                     )
                   ),

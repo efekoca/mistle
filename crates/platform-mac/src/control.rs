@@ -24,7 +24,9 @@ use effects_core::panel::{State as PanelState, Status};
 use effects_core::recipe::Recipe;
 use effects_core::wallpaper::MotionScene;
 use effects_core::weather::{Automatic, Chosen, Weather};
-use effects_core::{CatCoat, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS};
+use effects_core::{
+    CatCoat, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS, WindowSnow,
+};
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSScreen, NSWorkspace, NSWorkspaceOpenConfiguration};
@@ -37,6 +39,7 @@ use objc2_quartz_core::CACurrentMediaTime;
 pub(crate) static WEATHER: Mutex<Chosen> = Mutex::new(Chosen::DEFAULT);
 pub(crate) static FPS: AtomicU32 = AtomicU32::new(DEFAULT_FPS);
 pub(crate) static CLEAN: AtomicBool = AtomicBool::new(false);
+pub(crate) static WINDOW_SNOW: Mutex<WindowSnow> = Mutex::new(WindowSnow::Soft);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
 static CAT_ENABLED: AtomicBool = AtomicBool::new(false);
 static CAT_COAT: AtomicU8 = AtomicU8::new(CatCoat::Ginger as u8);
@@ -893,6 +896,7 @@ fn show() {
     RESTING_WIND.store(rests(saving, &settings, preview), Relaxed);
     HELD_WIND.store(held_share(&settings, preview), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
+    *WINDOW_SNOW.lock().unwrap() = settings.window_snow();
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
     let enabled = settings.cat_enabled() && crate::snow::cat_available();
@@ -1066,6 +1070,7 @@ fn state(c: &mut Control) -> State {
             DockSupport::Estimated
         },
         keep_windows_clean: s.keep_windows_clean,
+        window_snow: Some(s.window_snow()),
         tree: Some(s.tree()),
         tree_gifts: Some(s.tree_gifts()),
         tree_size: Some(s.tree_size()),

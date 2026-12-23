@@ -7,14 +7,14 @@ use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLBuffer, MTLCreateSystemDefaultDevice};
 use std::io::Write;
 
-struct Stage {
-    scene: Scene,
+pub(super) struct Stage {
+    pub scene: Scene,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     target: Target,
 }
 
 impl Stage {
-    fn new(w: usize, h: usize, scale: usize) -> Self {
+    pub fn new(w: usize, h: usize, scale: usize) -> Self {
         let device = MTLCreateSystemDefaultDevice().unwrap();
         let size = CGSize::new((w * scale) as f64, (h * scale) as f64);
         Self {
@@ -24,7 +24,7 @@ impl Stage {
         }
     }
 
-    fn draw(&self, p: &Params) {
+    pub fn draw(&self, p: &Params) {
         assert!(
             self.target
                 .present(|t| self.scene.render(&self.queue, t, p, &[]))
@@ -46,7 +46,7 @@ impl Stage {
         commands.waitUntilCompleted();
     }
 
-    fn read(&self, src: &Buffer, bytes: usize) -> Vec<u8> {
+    pub fn read(&self, src: &Buffer, bytes: usize) -> Vec<u8> {
         let out = self
             .queue
             .device()
@@ -99,7 +99,7 @@ fn switching_style_keeps_every_particle_and_every_pile() {
 fn all_ten_crystals_have_distinct_coverage_on_each_display_scale() {
     // For successive particle indices these seeds select the ten accent slices in order.
     let seeds = [89, 63, 126, 293, 129, 229, 492, 294, 328, 255];
-    let particles: [[f32; 8]; 10] = std::array::from_fn(|i| {
+    let particles: [[f32; 10]; 10] = std::array::from_fn(|i| {
         [
             16. + i as f32 * 32.,
             16.,
@@ -109,6 +109,8 @@ fn all_ten_crystals_have_distinct_coverage_on_each_display_scale() {
             2.,
             0.,
             f32::from_bits(seeds[i]),
+            0.,
+            0.,
         ]
     });
     let bytes = size_of_val(&particles);
@@ -209,7 +211,7 @@ fn a_retina_screen_at_each_snowflake_setting() {
 fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
     use effects_render::{CLOCK_PERIOD, DEBRIS, MAX_PARTICLES};
 
-    let read_particles = |stage: &Stage, start: usize, count: usize| -> Vec<[f32; 8]> {
+    let read_particles = |stage: &Stage, start: usize, count: usize| -> Vec<[f32; 10]> {
         let bytes = stage.read(&stage.scene.particles, (start + count) * PARTICLE_BYTES);
         bytes[start * PARTICLE_BYTES..]
             .chunks_exact(PARTICLE_BYTES)
@@ -223,7 +225,7 @@ fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
 
     // 1. Crystal rotation must be seamless across CLOCK_PERIOD (whole turns per period).
     let seeds = [89u32, 63, 126, 293, 129, 229, 492, 294, 328, 255];
-    let row: [[f32; 8]; 10] = std::array::from_fn(|i| {
+    let row: [[f32; 10]; 10] = std::array::from_fn(|i| {
         [
             16. + i as f32 * 32.,
             16.,
@@ -233,6 +235,8 @@ fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
             2.,
             0.,
             f32::from_bits(seeds[i]),
+            0.,
+            0.,
         ]
     });
     let stage = Stage::new(320, 32, 2);
@@ -300,7 +304,7 @@ fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
                 )
                 .unwrap()
         };
-        let mut prev_flakes: Vec<[f32; 8]> = Vec::new();
+        let mut prev_flakes: Vec<[f32; 10]> = Vec::new();
         let mut max_vel_jump = 0.0_f32;
         let mut saw_clumps_after_wrap = false;
         for f in 0..192 {
@@ -402,7 +406,7 @@ fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
     assert_eq!(p.debris, DEBRIS as u32);
     stage.draw(&p);
     // Seed clump 0 high enough that gravity cannot bring it on-screen within 4 s.
-    let high_clump: [f32; 8] = [300.0, -20_000.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0];
+    let high_clump: [f32; 10] = [300.0, -20_000.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0, 0.0, 0.0];
     let clump_buf = unsafe {
         stage
             .queue

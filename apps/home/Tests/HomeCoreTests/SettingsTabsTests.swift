@@ -835,6 +835,26 @@ final class SettingsTabsTests: XCTestCase {
         }
     }
 
+    func testReadingComfortPicker() throws {
+        _ = NSApplication.shared
+        var state = PictureTests.state
+        let titles = WindowSnow.allCases.map(\.title)
+        XCTAssertNil(picker(titles, in: host(.snow, state: state, width: 520, height: 420, scheme: .light)))
+        for (index, snow) in WindowSnow.allCases.enumerated() {
+            state.windowSnow = snow
+            var sent: [Command] = []
+            let view = host(.snow, state: state, width: 520, height: 420, scheme: .light) { sent.append($0) }
+            let picker = try XCTUnwrap(picker(titles, in: view))
+            XCTAssertEqual(picker.selectedSegment, index)
+            XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+            XCTAssertTrue(sent.isEmpty)
+            let next = (index + 1) % titles.count
+            picker.selectedSegment = next
+            XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+            XCTAssertEqual(sent, [.setWindowSnow(WindowSnow.allCases[next])])
+        }
+    }
+
     private func host(_ tab: SettingsTab, state: AgentState, width: CGFloat, height: CGFloat, scheme: ColorScheme,
                       problem: String? = nil,
                       send: @escaping (Command) -> Void = { _ in XCTFail("Rendering sent a command") }) -> NSView {

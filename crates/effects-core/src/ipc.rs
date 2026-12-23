@@ -10,7 +10,7 @@ use crate::recipe::Recipe;
 use crate::tree::{Tree, TreeGifts};
 use crate::{
     CatCoat, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings,
-    SnowmanStyle, WINDS,
+    SnowmanStyle, WINDS, WindowSnow,
 };
 
 /// Raised whenever a change would break the other side.
@@ -55,6 +55,9 @@ pub enum Command {
     },
     SetKeepWindowsClean {
         on: bool,
+    },
+    SetWindowSnow {
+        snow: WindowSnow,
     },
     SetTree {
         tree: Tree,
@@ -230,6 +233,8 @@ pub struct State {
     pub settings_error: Option<String>,
     pub dock_support: DockSupport,
     pub keep_windows_clean: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_snow: Option<WindowSnow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<Tree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -520,6 +525,7 @@ impl Settings {
             Command::EndBreak => self.effects_break = None,
             Command::SetDockSupport { on } => self.dock_support = *on,
             Command::SetKeepWindowsClean { on } => self.keep_windows_clean = *on,
+            Command::SetWindowSnow { snow } => self.window_snow = Some(*snow),
             Command::SetTree { tree } => self.tree = Some(*tree),
             Command::SetTreeGifts { gifts } => self.tree_gifts = Some(*gifts),
             Command::SetTreeSize { percent } => self.tree_size = Some(*percent),
@@ -575,6 +581,7 @@ impl Settings {
                 self.flake_mode = defaults.flake_mode;
                 self.flake_size = defaults.flake_size;
                 self.fps = defaults.fps;
+                self.window_snow = defaults.window_snow;
                 self.object_layer = defaults.object_layer;
                 self.wallpaper_motion_level = defaults.wallpaper_motion_level;
                 self.wallpaper_motion_details = defaults.wallpaper_motion_details;
@@ -629,6 +636,7 @@ mod tests {
             "end_break",
             "set_dock_support",
             "set_keep_windows_clean",
+            "set_window_snow",
             "set_screen",
             "set_tree",
             "set_tree_gifts",
@@ -739,6 +747,7 @@ mod tests {
             flake_mode: Some(FlakeMode::Rich),
             flake_size: Some(FlakeSize::Medium),
             fps: Some(60),
+            window_snow: Some(WindowSnow::Off),
             object_layer: Some(ObjectLayer::Front),
             wallpaper_motion_level: Some(MotionLevel::Vivid),
             wallpaper_motion_details: Some(true),
@@ -769,6 +778,7 @@ mod tests {
         assert_eq!(state.tree, Some(Tree::default()));
         assert_eq!(state.tree_gifts, Some(TreeGifts::default()));
         assert_eq!(state.tree_size, Some(100));
+        assert_eq!(state.window_snow, Some(WindowSnow::Soft));
         assert_eq!(state.object_layer, Some(ObjectLayer::Behind));
         assert_eq!(state.snowman_style, Some(SnowmanStyle::TopHat));
         assert_eq!(state.flake_mode, Some(FlakeMode::Subtle));
@@ -814,6 +824,7 @@ mod tests {
         let (_, mut old) = examples().find(|(_, v)| v["type"] == "state").unwrap();
         for field in [
             "break_max_minutes",
+            "window_snow",
             "object_layer",
             "snowman_style",
             "flake_mode",
@@ -859,6 +870,26 @@ mod tests {
             assert_eq!(saved["object_layer"], token);
             settings = serde_json::from_value(saved).unwrap();
             assert_eq!(settings.object_layer(), layer);
+        }
+    }
+
+    #[test]
+    fn window_snow_commands_persist_the_exact_wire_tokens() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.window_snow(), WindowSnow::Soft);
+        for (token, snow) in [
+            ("full", WindowSnow::Full),
+            ("off", WindowSnow::Off),
+            ("soft", WindowSnow::Soft),
+        ] {
+            let line = format!(r#"{{"type":"set_window_snow","snow":"{token}"}}"#);
+            let command = Command::parse(&line).unwrap();
+            assert_eq!(command, Command::SetWindowSnow { snow });
+            settings.apply(&command).unwrap();
+            let saved = serde_json::to_value(&settings).unwrap();
+            assert_eq!(saved["window_snow"], token);
+            settings = serde_json::from_value(saved).unwrap();
+            assert_eq!(settings.window_snow(), snow);
         }
     }
 
@@ -1263,6 +1294,10 @@ mod tests {
             r#"{"type":"set_object_layer","layer":{"front":null}}"#,
             r#"{"type":"set_object_layer","layer":null}"#,
             r#"{"type":"set_object_layer"}"#,
+            r#"{"type":"set_window_snow","snow":"future"}"#,
+            r#"{"type":"set_window_snow","snow":"Soft"}"#,
+            r#"{"type":"set_window_snow","snow":true}"#,
+            r#"{"type":"set_window_snow"}"#,
             r#"{"type":"set_snowman_style","style":"future"}"#,
             r#"{"type":"set_snowman_style","style":{"plain":null}}"#,
             r#"{"type":"set_snowman_style","style":false}"#,

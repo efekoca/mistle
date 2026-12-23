@@ -34,7 +34,7 @@ use objc2_foundation::{NSObject, NSRunLoop, NSRunLoopCommonModes};
 use objc2_metal::MTLCommandQueue;
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange};
 
-use crate::control::{CLEAN, HELD_WIND, RESTING_WIND, WEATHER};
+use crate::control::{CLEAN, HELD_WIND, RESTING_WIND, WEATHER, WINDOW_SNOW};
 use crate::hit::Area;
 use crate::overlay::Target;
 use crate::snow::{Buffer, Scene};
@@ -179,6 +179,8 @@ impl Ticker {
             s.snow.borrow_mut().follow(&weather);
         }
         s.snow.borrow_mut().set_clean_windows(CLEAN.load(Relaxed));
+        let window_snow = *WINDOW_SNOW.lock().unwrap();
+        s.snow.borrow_mut().set_window_snow(window_snow);
         let reduce = REDUCE_MOTION.load(Relaxed);
         if s.reduce_motion.replace(reduce) != reduce {
             s.snow.borrow_mut().set_reduce_motion(reduce);

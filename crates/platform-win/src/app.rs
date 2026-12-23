@@ -30,6 +30,7 @@ use effects_core::wallpaper::schedule::{NextChange, TimeOfDay};
 use effects_core::weather::{Automatic, Chosen, RestingWind, Weather};
 use effects_core::{
     CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, Rect, Settings, WINDS,
+    WindowSnow,
 };
 use effects_render::{Params, SLOTS, Snow};
 
@@ -169,6 +170,7 @@ struct SnowConfig {
     held_share: f32,
     fps: u32,
     clean_windows: bool,
+    window_snow: WindowSnow,
     flake_mode: FlakeMode,
     flake_size: FlakeSize,
     reduce_motion: bool,
@@ -247,6 +249,7 @@ fn create_snow(
     snow.set_wind(weather.wind);
     snow.set_flakes(config.flake_mode, config.flake_size);
     snow.set_clean_windows(config.clean_windows);
+    snow.set_window_snow(config.window_snow);
     snow.set_reduce_motion(config.reduce_motion);
     snow.set_power_scale(config.power_scale);
     snow
@@ -308,6 +311,7 @@ fn prepare_resume_step(
         front_share: live.front_share,
         wind: live.wind,
         drift: live.drift,
+        veil: live.veil,
         ..*pending
     };
     for slot in retry_dst_slots {
@@ -334,6 +338,9 @@ fn apply_snow_config(
     }
     if applied.clean_windows != target.clean_windows {
         snow.set_clean_windows(target.clean_windows);
+    }
+    if applied.window_snow != target.window_snow {
+        snow.set_window_snow(target.window_snow);
     }
     if applied.flake_mode != target.flake_mode || applied.flake_size != target.flake_size {
         snow.set_flakes(target.flake_mode, target.flake_size);
@@ -1545,6 +1552,7 @@ impl SettingsStore {
             held_share: self.held_share(),
             fps: settings.fps(),
             clean_windows: settings.keep_windows_clean,
+            window_snow: settings.window_snow(),
             flake_mode: settings.flake_mode(),
             flake_size: settings.flake_size(),
             reduce_motion: system.reduce_motion,
@@ -1789,6 +1797,7 @@ impl StateInputs<'_> {
                 DockSupport::Off
             },
             keep_windows_clean: s.keep_windows_clean,
+            window_snow: Some(s.window_snow()),
             tree: Some(s.tree()),
             tree_gifts: Some(self.store.tree_gifts),
             tree_size: Some(s.tree_size()),
@@ -2647,6 +2656,7 @@ mod tests {
         s.set_fps(20);
         s.dock_support = true;
         s.keep_windows_clean = true;
+        s.window_snow = Some(WindowSnow::Full);
         s.effects_break = Some(EffectsBreak::start(10, Clock::new(UNIX_EPOCH, None)).unwrap());
         s.wallpaper = true;
         s.wallpaper_scene = Some("pine-valley".into());
@@ -2673,6 +2683,7 @@ mod tests {
         assert_eq!(state.wind_held, Some(false));
         assert!(state.paused && state.power_saving && state.keep_windows_clean);
         assert_eq!(state.dock_support, DockSupport::Exact);
+        assert_eq!(state.window_snow, Some(WindowSnow::Full));
         assert_eq!(state.break_max_minutes, Some(MAX_MINUTES));
         assert_eq!(state.break_until_ms, Some(600_000));
         assert_eq!(state.paused_manually, Some(false));
@@ -3495,6 +3506,9 @@ mod tests {
         let expected_rested = weather::rested(WINDS[initial.weather.wind].1, 0.5);
         assert_eq!(snow.params().wind, expected_rested.swirl);
         assert_eq!(snow.params().drift, expected_rested.drift);
+        assert_eq!(initial.window_snow, WindowSnow::Soft);
+        let soft = snow.params().veil;
+        assert!(soft > 0.0 && soft < 1.0);
 
         let mut applied = initial;
         let half = weather;
@@ -3516,6 +3530,7 @@ mod tests {
         next_settings.set_wind(3);
         next_settings.set_fps(60);
         next_settings.keep_windows_clean = true;
+        next_settings.window_snow = Some(WindowSnow::Off);
         let next_system = SystemState {
             power: PowerState {
                 on_battery: true,
@@ -3531,6 +3546,7 @@ mod tests {
         apply_snow_config(&mut snow, &mut applied, &mut weather, next, full);
         assert_eq!(applied, next);
         assert_eq!(weather, full);
+        assert_eq!(snow.params().veil, 1.0);
         assert!((snow.params().dt - 1.0 / 60.0).abs() < 1e-6);
         // The new density arrives over the next seconds, not at once.
         assert_eq!(snow.falling(), DENSITIES[1].1.flakes);
@@ -3859,6 +3875,7 @@ mod tests {
         right.set_density(DENSITIES[3].1);
         right.set_wind(WINDS[3].1);
         right.set_power_scale(0.5);
+        right.set_window_snow(WindowSnow::Off);
 
         // On wake, `Ledger::retry` follows the window to left's newest buffer and clears the
         // guard bit in `clear_mask` while adopting wake-time settings.
@@ -3874,6 +3891,7 @@ mod tests {
         assert_eq!(resumed.front_share, right.params().front_share);
         assert_eq!(resumed.wind, right.params().wind);
         assert_eq!(resumed.drift, right.params().drift);
+        assert_eq!(resumed.veil, 1.0);
 
         // If instead left reused slot 1 for a different window during the pause, `Ledger::retry`
         // returns empty and `prepare_resume_step` keeps `clear_mask` set so slot 1 is zeroed.

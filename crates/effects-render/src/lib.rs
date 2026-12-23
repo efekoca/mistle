@@ -25,6 +25,7 @@ use effects_core::star_path::Stage;
 use effects_core::weather::Weather;
 use effects_core::{
     DEFAULT_WIND, Density, FlakeMode, FlakeSize, Rect, SnowmanStyle, WINDS, Wind, Window,
+    WindowSnow,
 };
 
 pub const SNOW_WGSL: &str = concat!(
@@ -55,7 +56,7 @@ const DEBRIS_LIFE: f32 = 4.0;
 /// `params.crystal_time` keeps `f32` precision after days of uptime without popping.
 const CLOCK_TURNS: f64 = 600.0;
 pub const CLOCK_PERIOD: f64 = CLOCK_TURNS * std::f64::consts::TAU;
-pub const PARTICLE_BYTES: usize = 32;
+pub const PARTICLE_BYTES: usize = 40;
 /// Free balls that can press the snow in one frame; mirrors `grooves` in snow.wgsl.
 const GROOVES: usize = 4;
 pub const HEIGHT_BYTES: usize = SLOTS * COLS * 4;
@@ -77,6 +78,9 @@ pub const WORKGROUP: usize = 64;
 /// flakes. Provisional, not yet tuned on screen.
 const REDUCED_WIND: f32 = 0.4;
 const REDUCED_FRONT: f32 = 0.3;
+
+/// The share of its opacity a flake loses in front of a window with soft snow there.
+const SOFT_VEIL: f32 = 0.7;
 
 /// Far flakes fade around a window while it moves, since their mask trails it on screen by a few
 /// frames. Seconds to fade out, to stay faded after the last move and to come back.
@@ -336,6 +340,9 @@ pub struct Params {
     /// second, how faint the flakes a preview added still are, and whether new ones appear
     /// anywhere (1) or come from above (0).
     pub supply: [f32; 4],
+    /// The share of its opacity a flake loses in front of a window, so that the window can be read.
+    pub veil: f32,
+    pub padding: [f32; 3],
 }
 
 /// Ambient snow height cap in points, matching `max_height` in snow.wgsl.
@@ -572,6 +579,14 @@ impl Snow {
         self.params.crystal_scale = match size {
             FlakeSize::Small => 1.0,
             FlakeSize::Medium => 1.28,
+        };
+    }
+
+    pub fn set_window_snow(&mut self, snow: WindowSnow) {
+        self.params.veil = match snow {
+            WindowSnow::Full => 0.0,
+            WindowSnow::Soft => SOFT_VEIL,
+            WindowSnow::Off => 1.0,
         };
     }
 
@@ -2864,7 +2879,8 @@ mod tests {
             cat_contact,
             paw_prints,
             heap,
-            supply
+            supply,
+            veil
         );
         assert_eq!(members, rust);
         let (members, span) = wgsl_layout("Surface");

@@ -38,6 +38,8 @@ mod snowman;
 mod star_path;
 mod tree;
 mod visitor;
+#[cfg(test)]
+mod window_snow;
 
 include!(concat!(env!("OUT_DIR"), "/entry_points.rs"));
 static LIBRARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/snow.metallib"));
@@ -353,6 +355,7 @@ impl Scene {
                 front_share: live.front_share,
                 wind: live.wind,
                 drift: live.drift,
+                veil: live.veil,
                 ..*params
             };
             for (_, _, slot) in &copies {
@@ -1006,7 +1009,7 @@ mod tests {
 
         // At 8 pt inset the 6 pt pile tapers to 1.24 pt, on an arc 2.14 pt
         // below the flat edge. Each clump falls 2 pt in this step.
-        let clump = |x: f32, y: f32| [x, y, 0., 90., 0.45, 1., 0., 0.];
+        let clump = |x: f32, y: f32| [x, y, 0., 90., 0.45, 1., 0., 0., 0., 0.];
         let probes = [
             clump(32., 25.),   // crosses only the old, flat snow line
             clump(224., 31.5), // crosses the tapered surface, short of the bare arc
@@ -1039,7 +1042,7 @@ mod tests {
         assert!(target.present(|tex| scene.render(&queue, tex, &step, &[])));
         transfer(true);
         // fly sets size to zero on contact.
-        let result = unsafe { buffer.contents().cast::<[[f32; 8]; 4]>().read() };
+        let result = unsafe { buffer.contents().cast::<[[f32; 10]; 4]>().read() };
         assert_eq!(result.map(|p| p[5]), [1., 0., 1., 0.]);
     }
 
