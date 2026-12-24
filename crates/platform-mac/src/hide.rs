@@ -382,7 +382,7 @@ fn bring_back(mut coming: Option<(i32, Instant)>, taken: bool) {
 fn return_bar(since: Instant, ready: Option<i32>, tries: u32) {
     let mtm = main_thread();
     let app = NSApplication::sharedApplication(mtm);
-    let done = windows::menu_bar() || !pause::on_desktop(None) || app.isActive();
+    let done = !bar_missing(&app) || app.isActive();
     if done || active() || tries == TRIES || since.elapsed() > LAUNCH {
         step_down();
         return;
@@ -412,6 +412,16 @@ fn return_bar(since: Instant, ready: Option<i32>, tries: u32) {
         hand_over(&NSApplication::sharedApplication(mtm), &pid);
         after(PATIENCE, move || return_bar(since, None, tries + 1));
     });
+}
+
+/// Whether the menu bar is away although nobody hides it: neither the user's settings, nor the app
+/// in front, nor a full-screen Space.
+fn bar_missing(app: &NSApplication) -> bool {
+    let hidden = Options::HideMenuBar | Options::AutoHideMenuBar;
+    !windows::menu_bar()
+        && pause::on_desktop(None)
+        && !app.currentSystemPresentationOptions().intersects(hidden)
+        && !NSUserDefaults::standardUserDefaults().boolForKey(ns_string!("_HIHideMenuBar"))
 }
 
 fn owns_menu_bar() -> bool {

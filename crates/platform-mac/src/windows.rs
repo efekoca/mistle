@@ -245,8 +245,10 @@ pub(crate) fn perch_area(frame: CGRect, visible: CGRect, safe_top: f64) -> Rect 
     Rect::new(left, top, right - left, height - top)
 }
 
-/// The menu bar's layer.
+/// The menu bar's layer. A screenshot leaves a clear window there for a while, as big as the screen.
 const MENU_BAR: i64 = 24;
+/// Taller than any menu bar, in points.
+const TALL: f64 = 100.0;
 /// Layers above the app windows and below the overlay, which lies just above the Dock's, at 20.
 const FLOATING: RangeInclusive<i64> = 1..=19;
 /// The smallest panel worth hiding snow behind, in points.
@@ -272,6 +274,10 @@ impl Listed {
 
     fn overview_window(&self) -> bool {
         matches!(self.layer, 18 | 19) && self.pid != std::process::id() as i32
+    }
+
+    fn menu_bar(&self) -> bool {
+        self.layer == MENU_BAR && self.window.frame.height < TALL
     }
 
     fn floating_layer(&self) -> bool {
@@ -880,7 +886,7 @@ pub(crate) fn owners() -> [Vec<i32>; 2] {
 
 /// Whether a menu bar is on the screen.
 pub(crate) fn menu_bar() -> bool {
-    list_windows(shown(), &[]).is_none_or(|list| list.iter().any(|w| w.layer == MENU_BAR))
+    list_windows(shown(), &[]).is_none_or(|list| list.iter().any(Listed::menu_bar))
 }
 
 fn owners_in(list: &[Listed]) -> [Vec<i32>; 2] {
@@ -1215,6 +1221,14 @@ mod tests {
             assert_eq!(signals(&AREA, &list), Signals::default());
         }
         assert!(signals(&AREA, &[listed(0, AREA.frame)]).covered);
+    }
+
+    #[test]
+    fn a_screenshots_window_is_not_taken_for_the_menu_bar() {
+        let bar = Rect::new(0.0, 0.0, AREA.frame.width, AREA.menu_bar);
+        assert!(listed(MENU_BAR, bar).menu_bar());
+        assert!(!listed(MENU_BAR, AREA.frame).menu_bar());
+        assert!(!listed(0, bar).menu_bar());
     }
 
     #[test]
