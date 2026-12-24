@@ -8,6 +8,7 @@ mod control;
 mod crash;
 mod dock;
 mod games;
+mod hide;
 mod hit;
 mod ipc;
 mod launch;
@@ -191,6 +192,9 @@ pub fn run(options: Options) {
     }
     // Only the process holding the socket lock owns the crash marker.
     control::start_reports();
+    if options.path.is_some() {
+        hide::show_items();
+    }
     let _clock = observe(
         NSNotificationCenter::defaultCenter(),
         &[unsafe { NSSystemClockDidChangeNotification }, unsafe {
@@ -257,6 +261,7 @@ pub fn run(options: Options) {
     control::tour_once();
     // Queued object and memory writes must reach the disk before the process exits.
     let flush = RcBlock::new(|_: NonNull<NSNotification>| {
+        hide::finish();
         hit::flush();
         control::finish_reports();
     });

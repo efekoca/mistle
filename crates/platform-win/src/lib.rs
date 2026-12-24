@@ -8,6 +8,8 @@ pub mod crash;
 pub mod displays;
 pub mod geometry;
 pub mod gpu;
+#[cfg(any(windows, test))]
+mod hide;
 pub mod instance;
 pub mod ipc;
 pub mod login;

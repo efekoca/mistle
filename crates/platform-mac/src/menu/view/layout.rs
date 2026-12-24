@@ -70,10 +70,10 @@ impl Layout {
         let extra = 32. * (model.undo_remove.iter().count() + model.update.iter().count()) as f64;
         let switches = 8. + SWITCH * model.switches.len() as f64;
         let tiles = base + 208. + switches;
-        let bounds = rect(0., 0., WIDTH, tiles + TILE + 80. + extra);
+        let bounds = rect(0., 0., WIDTH, tiles + TILE + 112. + extra);
         let gauges = [40., 132.].map(|offset| rect(12., base + offset, 332., 52.));
         let toggles = rect(12., base + 196., 332., switches);
-        let mut controls = Vec::with_capacity(23);
+        let mut controls = Vec::with_capacity(24);
         let mut add = |button, frame, group| {
             controls.push(Control {
                 button,
@@ -144,7 +144,7 @@ impl Layout {
             .undo_remove
             .into_iter()
             .chain(model.update)
-            .chain([model.settings, model.quit])
+            .chain([model.hide_else, model.settings, model.quit])
             .enumerate()
         {
             add(

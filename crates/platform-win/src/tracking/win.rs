@@ -23,8 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
     EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_SWITCHEND,
     EVENT_SYSTEM_SWITCHSTART, EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
-    GetClassNameW, GetDesktopWindow, GetLayeredWindowAttributes, GetWindow, GetWindowLongW,
-    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetLayeredWindowAttributes, GetWindow,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, MWMO_INPUTAVAILABLE,
     MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
     PostThreadMessageW, QS_ALLINPUT, TranslateMessage, WINEVENT_OUTOFCONTEXT,
@@ -44,7 +44,7 @@ use super::{
 use crate::geometry::{
     Action, Coalescer, PixelRect, SnapshotState, WS_CHILD, WS_EX_APPWINDOW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZE,
-    WindowCandidate, WindowEvent, WindowEventKind, is_candidate_ignored, may_float,
+    WindowCandidate, WindowEvent, WindowEventKind, is_app_window, is_candidate_ignored, may_float,
 };
 
 // Compile-time proof that the host-built constant mirrors match Win32 headers.
@@ -688,6 +688,31 @@ fn read_candidate(hwnd: HWND, own_pid: u32, known: bool) -> Option<WindowCandida
         layered_alpha,
         class_name,
     })
+}
+
+fn shows_app(hwnd: HWND) -> bool {
+    let own_pid = std::process::id();
+    read_candidate(hwnd, own_pid, false).is_some_and(|c| is_app_window(&c, own_pid))
+}
+
+/// Whether an app's window is in front, not the desktop, the taskbar or one of ours.
+pub(crate) fn app_in_front() -> bool {
+    // SAFETY: Takes nothing; `shows_app` tolerates a missing window.
+    shows_app(unsafe { GetForegroundWindow() })
+}
+
+/// Whether any app has a window on show.
+pub(crate) fn any_app_window() -> bool {
+    unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> BOOL {
+        let app = shows_app(hwnd);
+        // SAFETY: `found` points to the local below for the synchronous duration of `EnumWindows`.
+        unsafe { *(found.0 as *mut bool) = app };
+        BOOL::from(!app)
+    }
+    let mut found = false;
+    // SAFETY: As above. It fails when `look` stops it.
+    let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut found as isize)) };
+    found
 }
 
 fn read_cloaked(hwnd: HWND) -> Option<bool> {

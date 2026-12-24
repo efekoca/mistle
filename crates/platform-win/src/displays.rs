@@ -12,7 +12,7 @@ use crate::displays::edid::EdidInfo;
 use crate::geometry::Monitor;
 
 #[cfg(windows)]
-pub(crate) use win::query_with_names;
+pub(crate) use win::{hide_taskbar, query_with_names, taskbar_hides};
 #[cfg(windows)]
 pub use win::{monitors, query, taskbars};
 

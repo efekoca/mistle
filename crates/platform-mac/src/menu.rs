@@ -17,12 +17,13 @@ use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSEventMask,
-    NSImage, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
+    NSImage, NSPanel, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
 };
+use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{NSObjectProtocol, NSString, ns_string};
 
-use crate::{control, hit, pause, render};
+use crate::{control, hide, hit, overlay, pause, render};
 use window::OpenPanel;
 
 pub(crate) fn panel_level() -> isize {
@@ -63,6 +64,20 @@ thread_local! {
     static ITEMS: OnceCell<Items> = const { OnceCell::new() };
     static OPEN: RefCell<Option<Rc<OpenPanel>>> = const { RefCell::new(None) };
     static PENDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says how to bring back what is hidden, low on the screen at `screen`.
+pub(crate) fn hint(mtm: MainThreadMarker, screen: CGRect) -> Retained<NSPanel> {
+    let hint = view::Hint::new(mtm);
+    let size = hint.frame().size;
+    let at = CGPoint::new(
+        (screen.mid().x - size.width / 2.).round(),
+        (screen.min().y + 0.16 * screen.size.height).round(),
+    );
+    let level = CGWindowLevelKey::DesktopIconWindowLevelKey;
+    let panel = overlay::bare(mtm, CGRect::new(at, size), level, 1);
+    panel.setContentView(Some(&hint));
+    panel
 }
 
 fn update_button(items: &Items) {
@@ -114,6 +129,8 @@ fn model(screen: Option<&str>) -> Panel {
         event_available: pause::event_available_on(screen),
         can_remove: screen.and_then(hit::removal_counts).is_some(),
         has_home: control::has_home(),
+        can_hide_else: pause::on_desktop(screen),
+        else_hidden: hide::active(),
         can_undo_remove: !undo.is_empty()
             && hit::enabled_screens(
                 MainThreadMarker::new().expect("main thread"),
@@ -145,6 +162,7 @@ pub(crate) fn refresh_panel() {
 fn close() -> Option<Rc<OpenPanel>> {
     let panel = OPEN.with_borrow_mut(Option::take)?;
     panel.hide();
+    hide::focus();
     Some(panel)
 }
 
@@ -160,6 +178,8 @@ fn perform(action: Action) {
         Action::Settings => {
             control::open_home(false);
         }
+        Action::HideElse => hide::start(mtm),
+        Action::ShowElse => hide::end(),
         Action::Quit => control::quit(mtm),
         Action::Remove => {
             if let Some(key) = &panel.screen {

@@ -595,6 +595,17 @@ pub(crate) fn event_available_on(key: Option<&str>) -> bool {
     available
 }
 
+/// Whether the screen named `key`, or any, shows a desktop Space rather than a full-screen app.
+pub(crate) fn on_desktop(key: Option<&str>) -> bool {
+    let mut desktop = false;
+    with(|screens| {
+        desktop = screens
+            .iter()
+            .any(|s| key.is_none_or(|key| key == s.key) && s.sentinel.isOnActiveSpace());
+    });
+    desktop
+}
+
 fn watch_panels(screens: &[Screen]) -> Vec<Observer> {
     let default = NSNotificationCenter::defaultCenter();
     let name = unsafe { NSWindowDidChangeOcclusionStateNotification };
@@ -1109,7 +1120,12 @@ fn describe(reasons: u16) -> String {
     }
 }
 
-fn set_alpha(panel: &NSPanel, alpha: f64, duration: f64, done: Option<&DynBlock<dyn Fn()>>) {
+pub(crate) fn set_alpha(
+    panel: &NSPanel,
+    alpha: f64,
+    duration: f64,
+    done: Option<&DynBlock<dyn Fn()>>,
+) {
     let changes = RcBlock::new(|context: NonNull<NSAnimationContext>| {
         unsafe { context.as_ref() }.setDuration(duration);
         panel.animator().setAlphaValue(alpha);

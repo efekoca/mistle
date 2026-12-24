@@ -17,8 +17,8 @@ use windows::Win32::UI::HiDpi::{
     GetThreadDpiAwarenessContext, MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Shell::{
-    ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE,
-    APPBARDATA, SHAppBarMessage,
+    ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_SETSTATE,
+    ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetWindowRect, IsWindowVisible, MONITORINFOF_PRIMARY,
@@ -128,12 +128,12 @@ pub fn taskbars(monitors: &[Monitor]) -> Vec<Taskbar> {
             .find(|m| m.handle == handle)
             .and_then(|m| infer_taskbar_edge(m.frame, rect))
     };
-    let auto_hide = (appbar_msg(ABM_GETSTATE, HWND::default()).0 & (ABS_AUTOHIDE as usize)) != 0;
+    let auto_hide = taskbar_hides();
     let mut result = Vec::new();
 
     // SAFETY: Static UTF-16 class name.
     let tray = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.unwrap_or_default();
-    let (ok, data) = appbar_msg(ABM_GETTASKBARPOS, tray);
+    let (ok, data) = appbar_msg(ABM_GETTASKBARPOS, tray, 0);
     if ok != 0 {
         let rect = pixel_rect(data.rc);
         // SAFETY: `data.rc` is a valid local `RECT`.
@@ -196,10 +196,23 @@ pub fn taskbars(monitors: &[Monitor]) -> Vec<Taskbar> {
     result
 }
 
-fn appbar_msg(msg: u32, hwnd: HWND) -> (usize, APPBARDATA) {
+/// Whether the taskbar is set to hide itself.
+pub(crate) fn taskbar_hides() -> bool {
+    appbar_msg(ABM_GETSTATE, HWND::default(), 0).0 & ABS_AUTOHIDE as usize != 0
+}
+
+/// Sets whether the taskbar hides itself.
+pub(crate) fn hide_taskbar(on: bool) {
+    // SAFETY: Static UTF-16 class name.
+    let tray = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.unwrap_or_default();
+    appbar_msg(ABM_SETSTATE, tray, if on { ABS_AUTOHIDE } else { 0 });
+}
+
+fn appbar_msg(msg: u32, hwnd: HWND, state: u32) -> (usize, APPBARDATA) {
     let mut data = APPBARDATA {
         cbSize: size_of::<APPBARDATA>() as u32,
         hWnd: hwnd,
+        lParam: LPARAM(state as isize),
         ..Default::default()
     };
     // SAFETY: `cbSize` matches `APPBARDATA`.

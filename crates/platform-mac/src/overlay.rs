@@ -64,6 +64,13 @@ pub(crate) fn bare(
         NSBackingStoreType::Buffered,
         false,
     );
+    lay(&panel, level, offset);
+    panel
+}
+
+/// Makes `panel` a clear sheet, `offset` above `level` on every desktop Space, that lets clicks
+/// through.
+pub(crate) fn lay(panel: &NSPanel, level: CGWindowLevelKey, offset: i32) {
     // Must precede ordering front: a full-screen overlay that takes clicks locks the desktop.
     panel.setIgnoresMouseEvents(true);
     unsafe { panel.setReleasedWhenClosed(false) };
@@ -74,7 +81,6 @@ pub(crate) fn bare(
     // The marker must have the same Space eligibility as the content it represents.
     // A FullScreenAuxiliary marker would remain on the active Space during both apps.
     panel.setCollectionBehavior(SPACES | NSWindowCollectionBehavior::FullScreenNone);
-    panel
 }
 
 /// A plain layer whose contents swap between IOSurfaces.

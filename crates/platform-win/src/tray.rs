@@ -100,6 +100,7 @@ impl MenuModel {
             });
             let text = match b.action {
                 Action::Dock => "Taskbar Support",
+                Action::ShowElse => "Show Everything\tEsc",
                 _ => b.label,
             };
             Entry::Item {
@@ -173,7 +174,7 @@ impl MenuModel {
             entries.push(item(undo, Check::None));
         }
         entries.push(Entry::Separator);
-        entries.extend([panel.settings, panel.quit].map(|b| item(b, Check::None)));
+        entries.extend([panel.hide_else, panel.settings, panel.quit].map(|b| item(b, Check::None)));
 
         Self { entries, actions }
     }
@@ -250,6 +251,7 @@ pub fn menu_mnemonic_offset(text: &str) -> Option<usize> {
         | "Make a Snowball"
         | "Undo Remove Snowballs"
         | "Invite Hesper"
+        | "Hide Everything Else"
         | "Settings…"
         | "Quit"
         | "10 Minutes"
@@ -266,6 +268,7 @@ pub fn menu_mnemonic_offset(text: &str) -> Option<usize> {
         "Remove Snowballs…" => Some(3),
         "Run Snowplow" => Some(9),
         "End Visit" => Some(4),
+        "Show Everything\tEsc" => Some(1),
         "1 Hour" => Some(2),
         "Very heavy" => Some(6),
         "Blizzard" => Some(3),
@@ -531,6 +534,8 @@ mod tests {
             can_remove: true,
             has_home: true,
             can_undo_remove: false,
+            can_hide_else: true,
+            else_hidden: false,
         }
     }
 
@@ -601,6 +606,7 @@ mod tests {
                 "Run Snowplow",
                 "Invite Hesper",
                 "---",
+                "Hide Everything Else",
                 "Settings…",
                 "Quit",
             ]
@@ -723,7 +729,7 @@ mod tests {
                 event_available: true,
                 can_remove: false,
                 has_home: false,
-                can_undo_remove: false,
+                ..ctx()
             },
             0,
         );
@@ -790,6 +796,7 @@ mod tests {
                 &s,
                 Context {
                     event: Event::Hesper,
+                    else_hidden: true,
                     ..ctx()
                 },
                 0,
@@ -817,6 +824,8 @@ mod tests {
             Action::Plow,
             Action::Invite,
             Action::EndVisit,
+            Action::HideElse,
+            Action::ShowElse,
             Action::Settings,
             Action::Quit,
             Action::UndoRemove,
@@ -1187,6 +1196,7 @@ mod tests {
                 "Run Snowplow",
                 "Invite Hesper",
                 "---",
+                "Hide Everything Else",
                 "Settings…",
                 "Quit",
             ]

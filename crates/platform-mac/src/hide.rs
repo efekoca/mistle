@@ -1,0 +1,376 @@
+//! "Hide Everything Else": other apps' windows, the desktop's icons and widgets, the Dock and the
+//! menu bar go out of sight, until Esc, the menu or a switch to another app brings them back.
+
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2::rc::Retained;
+use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSApplicationDidBecomeActiveNotification,
+    NSApplicationDidResignActiveNotification, NSApplicationPresentationOptions as Options,
+    NSBackingStoreType, NSColor, NSEvent, NSPanel, NSRunningApplication, NSScreen,
+    NSWindowStyleMask, NSWorkspace,
+};
+use objc2_core_foundation::CGRect;
+use objc2_core_graphics::CGWindowLevelKey;
+use objc2_foundation::{
+    NSDictionary, NSMutableDictionary, NSNotificationCenter, NSNumber, NSString, NSUserDefaults,
+    ns_string,
+};
+
+use crate::{Observers, dock, hit, menu, observe, overlay, pause, windows};
+
+const ESCAPE: u16 = 53;
+/// How long to wait for an app to come to the front or to show its windows.
+const PATIENCE: Duration = Duration::from_millis(250);
+const STEP: Duration = Duration::from_millis(10);
+/// How long the hint about the way back stays.
+const HINT: Duration = Duration::from_millis(3500);
+
+define_class!(
+    /// Hears Esc, and keeps a click on the wallpaper from bringing Finder to the front.
+    #[unsafe(super(NSPanel))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MistleCurtain"]
+    struct Curtain;
+
+    impl Curtain {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool { true }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if event.keyCode() == ESCAPE {
+                end();
+            }
+        }
+    }
+);
+
+impl Curtain {
+    fn new(mtm: MainThreadMarker, frame: CGRect) -> Retained<Self> {
+        let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+        let curtain: Retained<Self> = unsafe {
+            msg_send![Self::alloc(mtm),
+                initWithContentRect: frame, styleMask: style, backing: NSBackingStoreType::Buffered, defer: false
+            ]
+        };
+        overlay::lay(&curtain, CGWindowLevelKey::DesktopIconWindowLevelKey, 1);
+        curtain.setIgnoresMouseEvents(false);
+        // Fully clear, the window server would pass clicks through.
+        curtain.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 1.0 / 255.0)));
+        curtain.setTitle(ns_string!(
+            "Everything else is hidden. Press Escape to show it again."
+        ));
+        curtain
+    }
+}
+
+struct Away {
+    /// The apps hidden, front to back; `None` until Mistle is in front.
+    apps: Option<Vec<i32>>,
+    /// The app in use before.
+    front: Option<i32>,
+    curtains: Vec<Retained<Curtain>>,
+    hint: Retained<NSPanel>,
+    _switches: [Observers; 2],
+}
+
+thread_local! {
+    static AWAY: RefCell<Option<Away>> = const { RefCell::new(None) };
+}
+
+fn main_thread() -> MainThreadMarker {
+    MainThreadMarker::new().expect("main thread")
+}
+
+fn after(delay: Duration, f: impl FnOnce() + Send + 'static) {
+    let when = DispatchTime::try_from(delay).expect("short delay");
+    let _ = DispatchQueue::main().after(when, f);
+}
+
+fn in_front() -> Option<i32> {
+    let front = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    Some(front.processIdentifier()).filter(|&pid| pid != std::process::id() as i32)
+}
+
+pub(crate) fn active() -> bool {
+    AWAY.with_borrow(Option::is_some)
+}
+
+pub(crate) fn start(mtm: MainThreadMarker) {
+    if active() {
+        return;
+    }
+    let app = NSApplication::sharedApplication(mtm);
+    let center = NSNotificationCenter::defaultCenter;
+    let (became, resigned) = unsafe {
+        (
+            NSApplicationDidBecomeActiveNotification,
+            NSApplicationDidResignActiveNotification,
+        )
+    };
+    let curtains: Vec<_> = NSScreen::screens(mtm)
+        .iter()
+        .map(|screen| Curtain::new(mtm, screen.frame()))
+        .collect();
+    AWAY.set(Some(Away {
+        apps: None,
+        front: in_front(),
+        curtains: curtains.clone(),
+        hint: menu::hint(mtm, hit::pointer_frame(mtm)),
+        _switches: [
+            observe(center(), &[became], clear),
+            observe(center(), &[resigned], end),
+        ],
+    }));
+    app.activate();
+    for curtain in &curtains {
+        curtain.orderFrontRegardless();
+    }
+    focus();
+    clear();
+    after(4 * PATIENCE, || {
+        if !NSApplication::sharedApplication(main_thread()).isActive() {
+            end();
+        }
+    });
+}
+
+/// Lets Esc work again after the control panel had the keys.
+pub(crate) fn focus() {
+    AWAY.with_borrow(|away| {
+        if let Some(curtain) = away.as_ref().and_then(|a| a.curtains.first()) {
+            curtain.makeKeyWindow();
+        }
+    });
+}
+
+/// Hides everything once Mistle is in front: only then does the Dock hide for it, and macOS does
+/// not pick another app to take over from the one that was.
+fn clear() {
+    let mtm = main_thread();
+    let app = NSApplication::sharedApplication(mtm);
+    let waiting = AWAY.with_borrow(|away| away.as_ref().is_some_and(|a| a.apps.is_none()));
+    if !app.isActive() || !waiting {
+        return;
+    }
+    let apps: Vec<i32> = windows::owners().concat();
+    app.setPresentationOptions(Options::AutoHideDock | Options::AutoHideMenuBar);
+    for app in apps.iter().filter_map(running) {
+        app.hide();
+    }
+    hide_items(&desktop(), &NSUserDefaults::standardUserDefaults());
+    dock::hide(mtm, true);
+    let hint = AWAY.with_borrow_mut(|away| {
+        let away = away.as_mut()?;
+        away.apps = Some(apps);
+        Some(away.hint.clone())
+    });
+    if let Some(hint) = hint {
+        hint.setAlphaValue(0.0);
+        hint.orderFrontRegardless();
+        pause::set_alpha(&hint, 1.0, 0.4, None);
+        after(HINT, || {
+            AWAY.with_borrow(|away| {
+                if let Some(away) = away {
+                    pause::set_alpha(&away.hint, 0.0, 0.8, None);
+                }
+            });
+        });
+    }
+}
+
+/// Brings everything back.
+pub(crate) fn end() {
+    let Some(away) = AWAY.take() else { return };
+    let mtm = main_thread();
+    let app = NSApplication::sharedApplication(mtm);
+    away.hint.orderOut(None);
+    for curtain in &away.curtains {
+        curtain.orderOut(None);
+    }
+    let Some(mut left) = away.apps else { return };
+    let ours = app.isActive();
+    let front = if ours { away.front } else { in_front() };
+    app.setPresentationOptions(Options::Default);
+    show_items();
+    dock::hide(mtm, false);
+    let coming = front.filter(|pid| left.contains(pid));
+    left.retain(|&pid| Some(pid) != coming);
+    if let Some(front) = front.as_ref().and_then(running) {
+        front.unhide();
+        if ours {
+            app.yieldActivationToApplication(&front);
+            front.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+    }
+    bring_back(left, coming.map(|pid| (pid, Instant::now())));
+}
+
+/// Shows the apps in `left`, front to back, one after the other, `coming` being on its way.
+fn bring_back(mut left: Vec<i32>, mut coming: Option<(i32, Instant)>) {
+    let [windows, panels] = windows::owners();
+    let shown = |pid| windows.contains(&pid) || panels.contains(&pid);
+    if coming.is_none_or(|(pid, since)| shown(pid) || since.elapsed() > PATIENCE) {
+        if left.is_empty() {
+            return;
+        }
+        let pid = left.remove(next(left.len(), windows.is_empty()));
+        if let Some(app) = running(&pid) {
+            app.unhide();
+        }
+        coming = Some((pid, Instant::now()));
+    }
+    after(STEP, move || bring_back(left, coming));
+}
+
+/// Which of `count` apps, front to back, comes back next. Its windows go right behind the front
+/// one, so the rearmost has to come before the others, but the front one first of all.
+fn next(count: usize, empty: bool) -> usize {
+    if empty { 0 } else { count - 1 }
+}
+
+/// Leaves nothing hidden when Mistle quits.
+pub(crate) fn finish() {
+    let Some(Away {
+        apps: Some(apps), ..
+    }) = AWAY.take()
+    else {
+        return;
+    };
+    show_items();
+    for app in apps.iter().take(1).chain(apps.iter().skip(1).rev()) {
+        if let Some(app) = running(app) {
+            app.unhide();
+        }
+    }
+}
+
+fn running(pid: &i32) -> Option<Retained<NSRunningApplication>> {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(*pid)
+}
+
+/// What we changed in WindowManager's settings, kept until it is back, in case we crash.
+const TOUCHED: &str = "HiddenDesktopItems";
+
+/// Where WindowManager keeps whether icons and widgets lie on the desktop. It follows a change at
+/// once.
+fn desktop() -> Retained<NSUserDefaults> {
+    let suite = ns_string!("com.apple.WindowManager");
+    NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(suite))
+        .expect("WindowManager settings")
+}
+
+fn hide_items(desktop: &NSUserDefaults, own: &NSUserDefaults) {
+    let keys = if desktop.boolForKey(ns_string!("GloballyEnabled")) {
+        ["HideDesktop", "StageManagerHideWidgets"]
+    } else {
+        ["StandardHideDesktopIcons", "StandardHideWidgets"]
+    };
+    let touched = NSMutableDictionary::<NSString, NSNumber>::new();
+    for key in keys.map(NSString::from_str) {
+        if !desktop.boolForKey(&key) {
+            let set = desktop.objectForKey(&key).is_some();
+            touched.insert(&*key, &*NSNumber::new_bool(set));
+        }
+    }
+    if touched.is_empty() {
+        return;
+    }
+    unsafe { own.setObject_forKey(Some(&touched), &NSString::from_str(TOUCHED)) };
+    for key in touched.keys() {
+        desktop.setBool_forKey(true, &key);
+    }
+}
+
+/// Shows the icons and widgets that were hidden, by this run or by one that ended early.
+pub(crate) fn show_items() {
+    restore_items(&desktop(), &NSUserDefaults::standardUserDefaults());
+}
+
+fn restore_items(desktop: &NSUserDefaults, own: &NSUserDefaults) {
+    let marker = NSString::from_str(TOUCHED);
+    let Some(touched) = own.dictionaryForKey(&marker) else {
+        return;
+    };
+    let touched: &NSDictionary<NSString, NSNumber> = unsafe { touched.cast_unchecked() };
+    for key in touched.keys() {
+        if touched.objectForKey(&key).is_some_and(|set| set.as_bool()) {
+            desktop.setBool_forKey(false, &key);
+        } else {
+            desktop.removeObjectForKey(&key);
+        }
+    }
+    own.removeObjectForKey(&marker);
+    // The process may be about to exit.
+    desktop.synchronize();
+    own.synchronize();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each window that comes back goes right behind the front one.
+    #[test]
+    fn apps_come_back_in_the_order_they_had() {
+        for before in [vec![1], vec![1, 2, 3, 4]] {
+            // The app in use comes first, or none that has windows.
+            for front in [Some(1), None] {
+                let mut left = before.clone();
+                let mut shown: Vec<i32> = Vec::new();
+                if let Some(front) = front {
+                    left.retain(|&pid| pid != front);
+                    shown.push(front);
+                }
+                while !left.is_empty() {
+                    let pid = left.remove(next(left.len(), shown.is_empty()));
+                    shown.insert(shown.len().min(1), pid);
+                }
+                assert_eq!(shown, before);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_items_that_were_shown_are_hidden_and_they_return_as_they_were_set() {
+        let suites = ["app.getmistle.test.desktop", "app.getmistle.test.own"]
+            .map(|name| format!("{name}.{}", std::process::id()))
+            .map(|name| NSString::from_str(&name));
+        let [desktop, own] = suites.each_ref().map(|name| {
+            NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(name)).unwrap()
+        });
+        let [icons, widgets] = [
+            ns_string!("StandardHideDesktopIcons"),
+            ns_string!("StandardHideWidgets"),
+        ];
+        for (icons_before, widgets_before) in [
+            (Some(true), Some(false)),
+            (Some(false), None),
+            (None, Some(true)),
+            (Some(true), Some(true)),
+        ] {
+            for (key, value) in [(icons, icons_before), (widgets, widgets_before)] {
+                match value {
+                    Some(on) => desktop.setBool_forKey(on, key),
+                    None => desktop.removeObjectForKey(key),
+                }
+            }
+            hide_items(&desktop, &own);
+            assert!(desktop.boolForKey(icons) && desktop.boolForKey(widgets));
+            // A crash leaves the marker: hiding again must not forget what was there.
+            restore_items(&desktop, &own);
+            for (key, value) in [(icons, icons_before), (widgets, widgets_before)] {
+                assert_eq!(desktop.objectForKey(key).is_some(), value.is_some());
+                assert_eq!(desktop.boolForKey(key), value == Some(true));
+            }
+            assert!(own.dictionaryForKey(&NSString::from_str(TOUCHED)).is_none());
+        }
+        for (store, name) in [&desktop, &own].into_iter().zip(&suites) {
+            store.removePersistentDomainForName(name);
+        }
+    }
+}

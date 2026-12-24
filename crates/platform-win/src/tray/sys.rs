@@ -19,9 +19,9 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
-    NIF_GUID, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIM_SETVERSION, NIN_SELECT, NINF_KEY, NOTIFY_ICON_DATA_FLAGS, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
+    NIF_GUID, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_REALTIME, NIF_SHOWTIP, NIF_TIP, NIIF_NOSOUND,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NINF_KEY, NOTIFY_ICON_DATA_FLAGS,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, DestroyWindow, FindWindowW,
@@ -303,6 +303,24 @@ impl IconState {
         }
     }
 
+    fn notify(&self, hwnd: HWND, title: &str, text: &str) {
+        let mut nid = self.nid(hwnd, NIF_INFO | NIF_REALTIME);
+        nid.dwInfoFlags = NIIF_NOSOUND;
+        for (to, from) in [
+            (&mut nid.szInfoTitle[..], title),
+            (&mut nid.szInfo[..], text),
+        ] {
+            let end = to.len() - 1;
+            to[..end]
+                .iter_mut()
+                .zip(from.encode_utf16())
+                .for_each(|(to, c)| *to = c);
+        }
+        if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) }.as_bool() {
+            eprintln!("Shell_NotifyIconW(NIF_INFO) failed");
+        }
+    }
+
     fn set_status(
         &mut self,
         hwnd: HWND,
@@ -504,6 +522,14 @@ impl Tray {
             .icon
             .borrow_mut()
             .set_status(self.inner.hwnd, status, user_paused, break_line);
+    }
+
+    /// Shows a short note beside the notification area, unless Windows holds notes back now.
+    pub fn notify(&self, title: &str, text: &str) {
+        self.inner
+            .icon
+            .borrow()
+            .notify(self.inner.hwnd, title, text);
     }
 
     pub fn hwnd(&self) -> HWND {
@@ -886,6 +912,8 @@ mod tests {
                 can_remove: false,
                 has_home: true,
                 can_undo_remove: true,
+                can_hide_else: true,
+                else_hidden: true,
             },
             |_| 0,
         );
@@ -903,6 +931,8 @@ mod tests {
                 can_remove: false,
                 has_home: false,
                 can_undo_remove: false,
+                can_hide_else: true,
+                else_hidden: false,
             },
             |_| 0,
         );

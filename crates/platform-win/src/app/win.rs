@@ -44,8 +44,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, PostQuitMessage, RegisterWindowMessageW,
     ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer, TranslateMessage, USER_TIMER_MAXIMUM,
     USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE,
-    WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WS_CAPTION,
-    WS_EX_LAYERED, WS_MAXIMIZE,
+    WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER,
+    WS_CAPTION, WS_EX_LAYERED, WS_MAXIMIZE,
 };
 use windows::core::{PCWSTR, PWSTR, s, w};
 
@@ -79,7 +79,7 @@ use crate::system::{Change, SystemState, Watcher, create_hidden_window, setting_
 use crate::tracking::{SharedSnapshot, Tracker, handle_to_u32};
 use crate::tray::Tray;
 use crate::wallpaper::{self, ComApartment, Library, MonitorTarget, WallpaperTime, WinManager};
-use crate::{Options, crash, displays, instance, login, overlay, stats};
+use crate::{Options, crash, displays, hide, instance, login, overlay, stats};
 
 const _: () = {
     assert!(USER_TIMER_MINIMUM == USER_TIMER_MIN);
@@ -203,6 +203,9 @@ unsafe extern "system" fn foreground_event_proc(
     _: u32,
 ) {
     refresh_foreground(event == EVENT_SYSTEM_SWITCHEND);
+    if hide::follow() {
+        show_else();
+    }
 }
 
 struct AppWindow(HWND);
@@ -2163,6 +2166,7 @@ fn build_panel() -> Panel {
         can_remove,
         resolve_home_exe_current().is_some(),
         can_undo_remove,
+        hide::active(),
         |ms| LocalTime::resolve(ms, utc_ms_to_local_time).minutes_of_day(),
     )
 }
@@ -2174,6 +2178,14 @@ fn handle_action(action: Action) {
     }
     if action == Action::Settings {
         open_home(false);
+        return;
+    }
+    if action == Action::HideElse {
+        hide_else();
+        return;
+    }
+    if action == Action::ShowElse {
+        show_else();
         return;
     }
     if action == Action::Make {
@@ -2239,6 +2251,26 @@ fn handle_action(action: Action) {
     }
 }
 
+fn hide_else() {
+    let BorrowApp::Ran((control, Some(settings))) =
+        try_with_app(|app| (app.control_hwnd, app.store.path.clone()))
+    else {
+        return;
+    };
+    hide::start(control, &settings);
+    if hide::active() {
+        with_tls(&TRAY, |tray| {
+            tray.notify("Everything else is hidden", "Press Esc to show it again");
+        });
+        rebuild_screens();
+    }
+}
+
+fn show_else() {
+    hide::end();
+    rebuild_screens();
+}
+
 fn shutdown_app(post_quit: bool, exit: ExitKind) {
     let app = match APP.with(|cell| cell.try_borrow_mut().map(|mut slot| slot.take())) {
         Ok(app) => app,
@@ -2253,6 +2285,7 @@ fn shutdown_app(post_quit: bool, exit: ExitKind) {
         .with(|cell| cell.get().quit_requested)
         .map_or(exit, |pending| pending.merge(exit));
     DEFERRED.with(|cell| cell.set(DeferredUiEvents::new()));
+    hide::end();
     clear_tls(&FOREGROUND_HOOK);
     clear_tls(&TRAY);
     clear_tls(&WATCHER);
@@ -2328,6 +2361,9 @@ fn run_inner(options: Options) -> Result<(), String> {
     let _com = ComApartment::enter_sta()
         .inspect_err(|err| eprintln!("{err}"))
         .ok();
+    if let Some(settings) = options.path.as_deref() {
+        hide::repair(settings);
+    }
     let gpu = Gpu::new().map_err(|err| format!("Cannot start Mistle: {err}"))?;
     let gpu_driver = gpu.info().driver;
     if TASKBAR_CREATED_MSG.load(Relaxed) == 0 {
@@ -2700,6 +2736,7 @@ unsafe extern "system" fn control_wnd_proc(
                 defer(|d| d.record_surfaces_dropped(generation));
             }
         }
+        WM_HOTKEY => show_else(),
         WM_APP_LOGIN_RESULT => drain_login(),
         WM_APP_IPC => drain_ipc(),
         WM_APP_WALLPAPER_CHECK => refresh_wallpaper_ownership(),

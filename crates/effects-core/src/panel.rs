@@ -135,6 +135,9 @@ pub enum Action {
     Quit,
     UndoRemove,
     InstallUpdate,
+    /// Leaves only the wallpaper and the effects on show.
+    HideElse,
+    ShowElse,
 }
 
 impl Action {
@@ -184,7 +187,9 @@ impl Action {
             Self::Invite => Command::InviteHesper,
             Self::EndVisit => Command::EndHesperVisit,
             // Removal needs a count-checked confirmation on the original screen.
-            Self::Remove | Self::Settings | Self::Quit => return None,
+            Self::Remove | Self::HideElse | Self::ShowElse | Self::Settings | Self::Quit => {
+                return None;
+            }
         })
     }
 }
@@ -258,6 +263,7 @@ pub struct Panel {
     pub wind: [Button; WINDS.len()],
     pub switches: [Button; 4],
     pub tiles: [Button; 4],
+    pub hide_else: Button,
     pub settings: Button,
     pub quit: Button,
     pub undo_remove: Option<Button>,
@@ -276,6 +282,9 @@ pub struct Context {
     pub can_remove: bool,
     pub has_home: bool,
     pub can_undo_remove: bool,
+    /// Whether there is a desktop to show alone, and whether it is shown so now.
+    pub can_hide_else: bool,
+    pub else_hidden: bool,
 }
 
 impl Panel {
@@ -353,6 +362,11 @@ impl Panel {
                     Button::new(Invite, "Invite Hesper").enabled_if(idle)
                 },
             ],
+            hide_else: if context.else_hidden {
+                Button::new(ShowElse, "Show Everything")
+            } else {
+                Button::new(HideElse, "Hide Everything Else").enabled_if(context.can_hide_else)
+            },
             settings: Button::new(Settings, "Settings…").enabled_if(context.has_home),
             quit: Button::new(Quit, "Quit"),
             update: None,
@@ -382,6 +396,8 @@ mod tests {
             can_remove: true,
             has_home: true,
             can_undo_remove: false,
+            can_hide_else: true,
+            else_hidden: false,
         }
     }
 
@@ -430,6 +446,26 @@ mod tests {
         assert!(ended.paused && ended.effects_break.is_none());
         s.apply(&panel.primary.action.command(&s).unwrap()).unwrap();
         assert!(!s.effects_paused());
+    }
+
+    #[test]
+    fn everything_else_can_be_hidden_on_a_desktop_and_shown_from_anywhere() {
+        for (can_hide_else, else_hidden, action, enabled) in [
+            (true, false, Action::HideElse, true),
+            (false, false, Action::HideElse, false),
+            (true, true, Action::ShowElse, true),
+            (false, true, Action::ShowElse, true),
+        ] {
+            let context = Context {
+                can_hide_else,
+                else_hidden,
+                ..context()
+            };
+            let settings = Settings::default();
+            let button = Panel::new(&settings, context, |_| unreachable!()).hide_else;
+            assert_eq!((button.action, button.enabled()), (action, enabled));
+            assert_eq!(action.command(&settings), None);
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
-use objc2_foundation::{NSString, ns_string};
+use objc2_foundation::{NSPointInRect, NSString, ns_string};
 use objc2_quartz_core::CACurrentMediaTime;
 
 use crate::overlay;
@@ -246,6 +246,18 @@ pub(crate) fn reset_tree_positions() -> Result<(), String> {
 
 pub(crate) fn pointer_screen(mtm: MainThreadMarker) -> Option<(String, f64)> {
     snowball_screen(mtm, None, &[]).ok()
+}
+
+/// The frame of the screen the pointer is on, in AppKit's coordinates.
+pub(crate) fn pointer_frame(mtm: MainThreadMarker) -> CGRect {
+    let at = NSEvent::mouseLocation();
+    let frames: Vec<_> = NSScreen::screens(mtm).iter().map(|s| s.frame()).collect();
+    let on = |f: &&CGRect| NSPointInRect(at, **f);
+    *frames
+        .iter()
+        .find(on)
+        .or(frames.first())
+        .unwrap_or(&CGRect::ZERO)
 }
 
 pub(crate) fn snowball_screen(

@@ -734,6 +734,7 @@ fn build_panel_model(
     can_remove: bool,
     has_home: bool,
     can_undo_remove: bool,
+    else_hidden: bool,
     local_minutes: impl FnOnce(u64) -> u64,
 ) -> Panel {
     let context = Context {
@@ -743,6 +744,8 @@ fn build_panel_model(
         can_remove,
         has_home,
         can_undo_remove,
+        can_hide_else: true,
+        else_hidden,
     };
     Panel::new(settings, context, local_minutes)
 }
@@ -3225,6 +3228,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             |_| unreachable!(),
         );
         assert_eq!(running.primary.action, Action::Pause);
@@ -3252,6 +3256,7 @@ mod tests {
             false,
             false,
             true,
+            false,
             false,
             |ms| {
                 assert_eq!(ms, 30 * 60_000);
@@ -3378,6 +3383,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             |ms| {
                 assert_eq!(ms, spring_end_ms);
                 LocalTime::resolve(ms, |_| {
@@ -3423,6 +3429,7 @@ mod tests {
             &settings,
             PanelState::Break.status(false, false),
             Event::Idle,
+            false,
             false,
             false,
             false,
@@ -4901,6 +4908,7 @@ mod tests {
             &settings,
             status,
             Event::Idle,
+            false,
             false,
             false,
             false,
@@ -7559,6 +7567,7 @@ mod tests {
             false,
             true,
             false,
+            false,
             |_| unreachable!(),
         );
         assert_eq!(with_home.settings.action, Action::Settings);
@@ -7568,6 +7577,7 @@ mod tests {
             &settings,
             status,
             Event::Idle,
+            false,
             false,
             false,
             false,
@@ -8042,6 +8052,7 @@ mod tests {
             true,
             true,
             true,
+            false,
             |_| unreachable!(),
         );
         assert_eq!(idle.tiles[0].action, Action::Make);
@@ -8064,6 +8075,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             |_| unreachable!(),
         );
         assert!(!visit.tiles[1].enabled());
@@ -8080,6 +8092,7 @@ mod tests {
             true,
             true,
             false,
+            false,
             |_| unreachable!(),
         );
         assert!(!plow.tiles[2].enabled());
@@ -8092,6 +8105,7 @@ mod tests {
             false,
             true,
             true,
+            false,
             false,
             |_| unreachable!(),
         );

@@ -869,6 +869,25 @@ pub(crate) fn process_name(pid: i32) -> Option<String> {
     (len > 0).then(|| String::from_utf8_lossy(&name[..len as usize]).into_owned())
 }
 
+/// The other apps on the screen, front to back: those with windows there, then those with only
+/// panels.
+pub(crate) fn owners() -> [Vec<i32>; 2] {
+    let areas = AREAS.lock().unwrap().1.clone();
+    owners_in(&list_windows(shown(), &areas).unwrap_or_default())
+}
+
+fn owners_in(list: &[Listed]) -> [Vec<i32>; 2] {
+    let mut owners = [Vec::new(), Vec::new()];
+    for (i, panels) in [false, true].into_iter().enumerate() {
+        for w in list.iter().filter(|w| w.matters() && w.panel == panels) {
+            if !owners.iter().flatten().any(|&pid| pid == w.pid) {
+                owners[i].push(w.pid);
+            }
+        }
+    }
+    owners
+}
+
 fn shown() -> CGWindowListOption {
     CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements
 }
@@ -987,6 +1006,24 @@ mod tests {
         // Too small to matter, such as a badge that keeps moving.
         let badge = |x| [listed(3, Rect::new(x, 0.0, 20.0, 20.0))];
         assert!(same_list(&badge(0.0), &badge(5.0)));
+    }
+
+    #[test]
+    fn apps_with_windows_come_before_those_with_only_panels() {
+        let at = |pid, panel| Listed {
+            pid,
+            panel,
+            ..listed(if panel { 3 } else { 0 }, Rect::new(0.0, 0.0, 400.0, 300.0))
+        };
+        let list = [
+            at(4, true),
+            at(7, false),
+            at(5, true),
+            at(7, false),
+            at(5, false),
+            at(std::process::id() as i32, false),
+        ];
+        assert_eq!(owners_in(&list), [vec![7, 5], vec![4]]);
     }
 
     #[test]

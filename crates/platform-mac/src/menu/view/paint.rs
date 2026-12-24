@@ -122,14 +122,15 @@ struct Text(Retained<NSAttributedString>);
 
 impl Text {
     fn new(label: &str, size: f64, weight: f64, ink: &NSColor) -> Self {
-        let font = if label.starts_with('⌘') || label.contains(':') {
+        let shortcut = label.starts_with(['⌘', '⌥']);
+        let font = if shortcut || label.contains(':') {
             NSFont::monospacedDigitSystemFontOfSize_weight(size, weight)
         } else {
             NSFont::systemFontOfSize_weight(size, weight)
         };
         let kern = NSNumber::new_f64(if size == 18. {
             -0.4
-        } else if label.starts_with('⌘') {
+        } else if shortcut {
             0.
         } else {
             -0.1
@@ -164,6 +165,39 @@ impl Text {
     fn centered(&self, x: f64, y: f64) {
         self.at(x - self.width() / 2., y);
     }
+}
+
+const HINT_HEIGHT: f64 = 44.;
+const KEY: f64 = 36.;
+
+/// "Press [esc] to show everything", over whatever wallpaper there is.
+fn hint_texts(p: &Palette) -> [Text; 3] {
+    [
+        Text::new("Press", 14., 0.23, &p.text),
+        Text::new("esc", 12., 0.23, &p.soft),
+        Text::new("to show everything again", 14., 0.23, &p.text),
+    ]
+}
+
+pub fn hint_frame() -> NSRect {
+    let [press, _, rest] = hint_texts(&Palette::new(true));
+    let width = 22. + press.width() + 8. + KEY + 8. + rest.width() + 22.;
+    rect(0., 0., width.ceil(), HINT_HEIGHT)
+}
+
+pub fn hint(bounds: NSRect) {
+    let p = &Palette::new(true);
+    let [press, key, rest] = hint_texts(p);
+    let radius = HINT_HEIGHT / 2.;
+    p.canvas.colorWithAlphaComponent(0.92).setFill();
+    path(bounds, radius).fill();
+    stroke(inset(bounds, 0.5), radius - 0.5, 1., &p.edge);
+    let middle = bounds.mid().y;
+    press.at(22., middle);
+    let cap = rect(22. + press.width() + 8., middle - 12., KEY, 24.);
+    p.secondary(cap);
+    key.centered(cap.mid().x, middle);
+    rest.at(cap.max().x + 8., middle);
 }
 
 pub fn draw(layout: &Layout, art: &Art, dark: bool, focus: Option<Action>) {
@@ -347,10 +381,12 @@ fn draw_control(control: Control, p: &Palette, art: &Art, divider: bool) {
             Text::new(first, 11., 0.23, ink).centered(center.x, y + 49.);
             Text::new(second, 11., 0.23, ink).centered(center.x, y + 62.);
         }
-        UndoRemove | InstallUpdate | Settings | Quit => {
+        UndoRemove | InstallUpdate | HideElse | ShowElse | Settings | Quit => {
             let (icon, key) = match button.action {
                 UndoRemove => (&art.undo, None),
                 InstallUpdate => (&art.update, None),
+                HideElse => (&art.hide, Some("⌥⌘H")),
+                ShowElse => (&art.show, Some("esc")),
                 Settings => (&art.settings, Some("⌘,")),
                 _ => (&art.power, Some("⌘Q")),
             };

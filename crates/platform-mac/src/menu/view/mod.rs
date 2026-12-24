@@ -1,4 +1,5 @@
 pub(super) mod art;
+mod hint;
 mod layout;
 mod paint;
 
@@ -17,6 +18,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString, ns_string};
 
 use art::Art;
+pub use hint::Hint;
 use layout::{Group, Layout, RADIUS, inset, rect};
 pub use layout::{Move, WIDTH};
 
@@ -83,6 +85,9 @@ impl PanelButton {
             )),
             Action::EndVisit => Some(ns_string!(
                 "End Hesper’s visit and leave the snow in place."
+            )),
+            Action::HideElse => Some(ns_string!(
+                "Hide windows, desktop icons, the Dock and the menu bar until you press Esc."
             )),
             _ => None,
         };
@@ -368,7 +373,8 @@ impl PanelView {
 
     pub fn key(&self, event: &NSEvent, dismiss: impl FnOnce()) -> bool {
         let flags = event.modifierFlags();
-        if flags.intersects(Flags::Control | Flags::Option) {
+        let option = flags.contains(Flags::Option);
+        if flags.contains(Flags::Control) || option && !flags.contains(Flags::Command) {
             return false;
         }
         if flags.contains(Flags::Command) {
@@ -378,10 +384,11 @@ impl PanelView {
             let key = event
                 .charactersIgnoringModifiers()
                 .map(|s| s.to_string().to_lowercase());
-            let action = match key.as_deref() {
-                Some("p") => self.primary(),
-                Some(",") => Action::Settings,
-                Some("q") => Action::Quit,
+            let action = match (key.as_deref(), option) {
+                (Some("p"), false) => self.primary(),
+                (Some(","), false) => Action::Settings,
+                (Some("q"), false) => Action::Quit,
+                (Some("h"), true) => self.ivars().layout.borrow().model.hide_else.action,
                 _ => return false,
             };
             self.activate(Some(action));

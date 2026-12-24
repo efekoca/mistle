@@ -1,6 +1,7 @@
 //! Without Accessibility, the visible frame gives the bottom Dock's thickness. Window hit tests
 //! give its horizontal extent, including minimised windows. Counting tiles is the fallback.
 
+use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8};
@@ -217,6 +218,8 @@ static PID: AtomicI32 = AtomicI32::new(0);
 static EDGE: AtomicU8 = AtomicU8::new(Edge::Bottom as u8);
 static AUTOHIDE: AtomicBool = AtomicBool::new(false);
 static STALE: AtomicBool = AtomicBool::new(true);
+/// Whether we made the Dock hide.
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 /// As last counted, when an app started or quit: counting takes as long as finding the Dock's ends.
 static TILES: Mutex<Option<Tiles>> = Mutex::new(None);
 /// What the main thread tells the poller about its hit tests: one is still to come, they have
@@ -227,7 +230,8 @@ static MOVED: AtomicBool = AtomicBool::new(false);
 
 /// Refreshes each screen's bottom Dock or asks the poller to read it through Accessibility.
 pub(crate) fn update(mtm: MainThreadMarker) {
-    let tiles = tiles();
+    let mut tiles = tiles();
+    tiles.autohide |= HIDDEN.load(Relaxed);
     let pid =
         NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!("com.apple.dock"))
             .firstObject()
@@ -245,6 +249,22 @@ pub(crate) fn update(mtm: MainThreadMarker) {
         read_bottom(mtm, pid, tiles);
     }
     crate::windows::poll_now();
+}
+
+/// The Dock starts to hide, as if set to, or comes back to where it was.
+pub(crate) fn hide(mtm: MainThreadMarker, on: bool) {
+    thread_local! { static WAS: RefCell<Vec<Option<Rect>>> = const { RefCell::new(Vec::new()) } }
+    HIDDEN.store(on, Relaxed);
+    let docks = DOCKS.lock().unwrap();
+    if on {
+        WAS.set(docks.iter().map(|dock| *dock.lock().unwrap()).collect());
+    } else {
+        for (dock, was) in docks.iter().zip(WAS.take()) {
+            *dock.lock().unwrap() = was;
+        }
+    }
+    drop(docks);
+    update(mtm);
 }
 
 fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {

@@ -341,7 +341,7 @@ struct SnowplowSection: View {
                     .accessibilityLabel("Run Snowplow Automatically")
                     .accessibilityHint("Runs after every 12 minutes of snow. Waits while Mistle saves power or Reduce Motion is on.")
                     .padding(.top, 12).topRule().padding(.top, 8)
-                Note("The plow clears the top of the Dock or the bottom of the screen after every 12 minutes of snow. It waits while Mistle saves power or Reduce Motion is on.")
+                Note("The plow clears the top of the Dock or the bottom of the screen after every 12 minutes of snow, and takes snowballs and snowmen in its way along. It waits while Mistle saves power or Reduce Motion is on.")
             }
         }
     }

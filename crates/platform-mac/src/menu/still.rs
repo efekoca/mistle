@@ -7,18 +7,18 @@ use std::path::Path;
 use effects_core::Settings;
 use effects_core::ipc::Command;
 use effects_core::panel::{Action, Context, Event, Panel, State};
-use objc2::rc::autoreleasepool;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole,
     NSAccessibilityRadioButtonRole, NSAccessibilityRadioGroupRole, NSAccessibilityStaticTextRole,
     NSAccessibilitySwitchSubrole, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua,
     NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace,
-    NSEvent, NSEventModifierFlags as Flags, NSEventType, NSGraphicsContext,
+    NSEvent, NSEventModifierFlags as Flags, NSEventType, NSGraphicsContext, NSView,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSSize, NSString, ns_string};
 
-use view::{Move, PanelView, WIDTH};
+use view::{Hint, Move, PanelView, WIDTH};
 
 thread_local! {
     static CHOSEN: Cell<Option<Action>> = const { Cell::new(None) };
@@ -49,11 +49,13 @@ fn panel(settings: &Settings, state: State, event: Event) -> Panel {
         can_remove: true,
         has_home: true,
         can_undo_remove: false,
+        can_hide_else: true,
+        else_hidden: false,
     };
     Panel::new(settings, context, |_| 14 * 60 + 30)
 }
 
-fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
+fn picture(view: &NSView, name: &str, dark: bool, scale: isize) -> Retained<NSBitmapImageRep> {
     let look = unsafe {
         if dark {
             NSAppearanceNameDarkAqua
@@ -84,8 +86,13 @@ fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
         data.to_vec(),
     )
     .unwrap();
+    assert!(bitmap.colorAtX_y(0, 0).unwrap().alphaComponent() < 0.01);
+    bitmap
+}
+
+fn save(view: &PanelView, name: &str, dark: bool, scale: isize) {
+    let bitmap = picture(view, name, dark, scale);
     let pixel = |x, y| bitmap.colorAtX_y(x * scale, y * scale).unwrap();
-    assert!(pixel(0, 0).alphaComponent() < 0.01);
     let check = |x, y, rgb: [u8; 3]| {
         let c = pixel(x, y);
         assert!(c.alphaComponent() > 0.99);
@@ -135,7 +142,7 @@ fn stills(mtm: MainThreadMarker) {
             CHOSEN.set(Some(a))
         });
         assert!(view.window().is_none());
-        let height = if state == State::Break { 640. } else { 696. };
+        let height = if state == State::Break { 672. } else { 728. };
         assert_eq!(view.bounds().size, NSSize::new(WIDTH, height));
         if event == Event::Plow {
             view.focus(Action::Make);
@@ -157,6 +164,21 @@ fn stills(mtm: MainThreadMarker) {
         let panel = panel(&settings, State::Snowing, Event::Idle);
         save(&PanelView::new(mtm, panel, |_| {}), name, dark, 2);
     }
+    for dark in [false, true] {
+        let mut hidden = model(State::Snowing, Event::Idle, 2, 1);
+        hidden.hide_else.action = Action::ShowElse;
+        hidden.hide_else.label = "Show Everything";
+        let name = if dark { "alone_dark" } else { "alone" };
+        save(&PanelView::new(mtm, hidden, |_| {}), name, dark, 2);
+    }
+    let hint = picture(&Hint::new(mtm), "hint", false, 2);
+    let [wide, high] = [hint.pixelsWide(), hint.pixelsHigh()];
+    assert!(
+        hint.colorAtX_y(wide / 2, high / 2)
+            .unwrap()
+            .alphaComponent()
+            > 0.9
+    );
 }
 
 fn glyphs() {
@@ -192,6 +214,7 @@ fn navigation(mtm: MainThreadMarker) {
         (Move::Tab(false), Action::Pause),
         (Move::Tab(true), Action::Quit),
         (Move::Tab(true), Action::Settings),
+        (Move::Tab(true), Action::HideElse),
         (Move::Tab(true), Action::Make),
         (Move::Right, Action::Remove),
         (Move::Down, Action::Plow),
@@ -217,13 +240,13 @@ fn navigation(mtm: MainThreadMarker) {
     assert_eq!(CHOSEN.take(), None);
     assert!(view.update(model(State::Break, Event::Idle, 1, 0)));
     assert_eq!(view.primary(), Action::EndBreak);
-    assert_eq!(view.bounds().size.height, 640.);
+    assert_eq!(view.bounds().size.height, 672.);
     // With Make disabled on a break, Tab and Shift-Tab land on Remove when it is enabled.
     view.focus(Action::Tree);
     view.navigate(Move::Tab(false));
     view.activate(None);
     assert_eq!(CHOSEN.take(), Some(Action::Remove));
-    view.focus(Action::Settings);
+    view.focus(Action::HideElse);
     view.navigate(Move::Tab(true));
     view.activate(None);
     assert_eq!(CHOSEN.take(), Some(Action::Remove));
@@ -234,7 +257,7 @@ fn navigation(mtm: MainThreadMarker) {
     view.focus(Action::Tree);
     view.navigate(Move::Tab(false));
     view.activate(None);
-    assert_eq!(CHOSEN.take(), Some(Action::Settings));
+    assert_eq!(CHOSEN.take(), Some(Action::HideElse));
     view.navigate(Move::Tab(true));
     view.activate(None);
     assert_eq!(CHOSEN.take(), Some(Action::Tree));
@@ -275,6 +298,8 @@ fn shortcuts(mtm: MainThreadMarker) {
     assert_eq!(key(35, "p", Flags::Command), Some(Action::EndBreak));
     assert_eq!(key(43, ",", Flags::Command), Some(Action::Settings));
     assert_eq!(key(12, "q", Flags::Command), Some(Action::Quit));
+    let option = Flags::Command | Flags::Option;
+    assert_eq!(key(4, "h", option), Some(Action::HideElse));
     assert_eq!(key(48, "\t", Flags::empty()), None);
     assert_eq!(key(36, "\r", Flags::empty()), Some(Action::EndBreak));
     assert_eq!(key(49, " ", Flags::empty()), Some(Action::EndBreak));
@@ -294,7 +319,7 @@ fn scrolling(mtm: MainThreadMarker) {
     assert!(scroll.hasVerticalScroller());
     assert_eq!(scroll.documentVisibleRect().min().y, 0.);
     view.focus(Action::Quit);
-    assert!(scroll.documentVisibleRect().max().y >= 692.);
+    assert!(scroll.documentVisibleRect().max().y >= 724.);
     view.focus(Action::Pause);
     assert!(scroll.documentVisibleRect().min().y <= 52.);
 }
