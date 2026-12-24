@@ -1,7 +1,7 @@
 #!/bin/bash
 # Keep versioned DMGs, matching .txt/.md/.html notes and the last signed appcast.xml
 # together. Add a release, then run SPARKLE_KEY_FILE=/path/to/key scripts/appcast.sh <dir>.
-# Upload the new DMG and its .delta files to GitHub before publishing appcast.xml.
+# release.sh puts the feed on GitHub together with the new DMG and its .delta files.
 set -euo pipefail
 [[ $# == 1 && -d "$1" ]] || { echo "Usage: scripts/appcast.sh <releases-dir>" >&2; exit 1; }
 [[ -f "${SPARKLE_KEY_FILE:-}" && "$SPARKLE_KEY_FILE" != - ]] || {

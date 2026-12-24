@@ -71,7 +71,8 @@ while IFS= read -r name; do files+=("$archive/$name"); done \
 # The website links to releases/latest/download/Mistle.dmg, a name that no version changes.
 files+=("$signed")
 shasum -a 256 "${files[@]}" | sed 's|  .*/|  |' > "$work/SHA256SUMS"
-files+=("$work/SHA256SUMS")
+# getmistle.app/appcast.xml redirects to releases/latest/download/appcast.xml.
+files+=("$archive/appcast.xml" "$work/SHA256SUMS")
 if gh release view "$tag" >/dev/null 2>&1; then
     gh release upload "$tag" --clobber "${files[@]}"
 else
@@ -82,7 +83,6 @@ rm -rf "$work"
 
 cat <<DONE
 
-$tag is a draft. To make it public:
-  1. gh release edit $tag --draft=false
-  2. Put $archive/appcast.xml on getmistle.app. Copies already installed find the update there.
+$tag is a draft. To make it public, for new downloads and installed copies alike:
+  gh release edit $tag --draft=false --latest
 DONE

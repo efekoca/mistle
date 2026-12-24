@@ -59,6 +59,7 @@ for dmg in Mistle-0.1.0.dmg Mistle.dmg; do
     grep -qx "$dmg" "$tmp/sent" && grep -qx "$sum  $dmg" "$tmp/sums" \
         || { echo "FAIL: $dmg did not go up with its checksum" >&2; exit 1; }
 done
+grep -qx appcast.xml "$tmp/sent" || { echo "FAIL: the update feed did not go up" >&2; exit 1; }
 [[ -z "$(ls target)" ]] || { echo "FAIL: the finished build was left behind" >&2; exit 1; }
 fails "a version that is already in the archive"
 expect "a finished version" ""
