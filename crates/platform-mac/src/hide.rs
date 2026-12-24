@@ -170,12 +170,14 @@ fn clear(since: Instant) {
         return;
     }
     let apps: Vec<i32> = windows::owners().concat();
+    let own = NSUserDefaults::standardUserDefaults();
+    clear_strip(&own);
     // The gentler `AutoHideMenuBar` leaves the bar there on macOS 27.
     app.setPresentationOptions(Options::HideDock | Options::HideMenuBar);
     for app in apps.iter().filter_map(running) {
         app.hide();
     }
-    hide_items(&desktop(), &NSUserDefaults::standardUserDefaults());
+    hide_items(&desktop(), &own);
     dock::hide(mtm, true);
     AWAY.with_borrow_mut(|away| {
         if let Some(away) = away {
@@ -183,6 +185,14 @@ fn clear(since: Instant) {
         }
     });
     remind();
+}
+
+/// Keeps the wallpaper beside the camera housing. By default macOS blackens that strip while an
+/// app hides the menu bar.
+fn clear_strip(own: &NSUserDefaults) {
+    let shield = ns_string!("NSApplicationAutomaticShieldSafeAreas");
+    let off = NSNumber::new_bool(false);
+    unsafe { own.registerDefaults(&NSDictionary::from_slices(&[shield], &[off.as_ref()])) };
 }
 
 /// Says how to get back, when the mode starts and on a click on the wallpaper.
