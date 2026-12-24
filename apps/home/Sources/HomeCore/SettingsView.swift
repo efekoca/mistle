@@ -425,7 +425,7 @@ private struct ReadingComfort: View {
 
     var body: some View {
         let percent = edit.percent(saved: saved)
-        let knob = Binding(get: { edit.position ?? Double(saved) }, set: move)
+        let knob = Binding(get: { edit.position ?? Double(saved) }, set: { move(to: $0) })
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Reading Comfort")
