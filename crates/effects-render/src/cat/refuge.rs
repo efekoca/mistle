@@ -1,4 +1,5 @@
-//! Out of the snowplow's way: up the tree, the side of a window or of the screen.
+//! Out of the snowplow's way: up the tree, the side of a window or of the screen. From the Dock the
+//! cat also jumps down to the floor for that, and it runs from there when the plow comes close.
 //! The schedule times the run, the climb and the way down. Where the edge is comes from here, and
 //! what the cat does up there until the plow has gone.
 use super::{
@@ -6,7 +7,7 @@ use super::{
     *,
 };
 use effects_core::{
-    cat::{JUMP_MS, Refuge, SLIDE_MS, STROKE_MS, airtime, strain},
+    cat::{Dive, Drop, Fall, JUMP_MS, Refuge, SLIDE_MS, STROKE_MS, airtime},
     objects::Flank,
 };
 
@@ -32,6 +33,10 @@ const TOWARDS: f64 = 350.;
 /// The plow's distance when a cat that is up on its paws at last starts to run.
 const NOTICE: f64 = 140.;
 const NARROW: f64 = 30.;
+/// From the floor beside the Dock the cat runs when the plow on that is this close, or later so
+/// that it still sees it for this many seconds from up there.
+const BESIDE: f64 = 440.;
+const WATCH: f64 = 1.6;
 /// Up on the edge the cat pulls its paws in and looks for the plow. Until that comes it sags and
 /// hauls itself up again, in rounds of about this long.
 const SETTLE_MS: f64 = 540.;
@@ -43,6 +48,12 @@ const BACK_MS: f64 = 700.;
 /// How the eyes come to rest when the plow drives out of sight, in shares of the way per ms².
 const HASTE: f64 = 4e-6;
 const BRAKE: f64 = 1.6e-6;
+/// The least share of its way past that the plow has to cover for the eyes to follow it at all, and
+/// how long they stay on the empty spot otherwise.
+const FAINT: f64 = 0.2;
+const GONE_MS: f64 = 250.;
+/// Strokes per millisecond by which the claws creep down while the cat only stares.
+const CREEP: f64 = 2.4e-4;
 /// Points out from the edge to its head, and from there to the middle of the plow when the cat
 /// starts to follow it by eye. Beyond the edge it looks after it for this far.
 const EYES: f64 = 18.;
@@ -61,11 +72,14 @@ const PUSH: f64 = 120.;
 const GRAB: f64 = 300.;
 pub(super) const LEAP: f64 = 400.;
 
+/// What the cat runs along to its leap.
 #[derive(Clone, Copy)]
 pub(super) struct Lane {
     pub(super) span: [f64; 2],
     pub(super) y: f64,
     pub(super) dock: bool,
+    /// The plow drives here.
+    pub(super) plowed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -91,10 +105,14 @@ struct Wall {
 pub(super) struct Flight {
     wall: Wall,
     leap: f64,
-    /// The lane it leaps from, which can go away under it.
+    /// Height of the lane it leaps from, which can go away under it.
     takeoff: f64,
     /// The edge as last seen, to follow it.
     origin: [f64; 2],
+    /// The way it hangs on when the plow stays on one side of it.
+    beside: Option<&'static Tracks>,
+    /// Off the end of this Dock on the way there.
+    dive: Option<(Dive, Rect)>,
     watch: Option<Watch>,
 }
 
@@ -106,7 +124,9 @@ struct Watch {
     waited: f64,
     round: f64,
     until: f64,
-    /// It won't come after all.
+    /// Too short for a round: how long it has stared.
+    stared: Option<f64>,
+    /// It won't come after all, or not close enough to follow it.
     missed: bool,
     /// The share of its way past that the cat has followed, and how fast that changes.
     seen: f64,
@@ -115,7 +135,7 @@ struct Watch {
     stop: Option<f64>,
 }
 
-/// The tracks up on an edge, for a cat that faces it this way.
+/// The tracks up on an edge.
 struct Tracks {
     settle: &'static str,
     cling: &'static str,
@@ -143,8 +163,18 @@ const OUT: Tracks = Tracks {
     pass: "passOut",
     slides: &[(0., "slideIn"), (72. / 84., "slideOut86"), (1., "slideOut")],
 };
+/// A plow that never passes stays on the open side of the edge, or on the other one.
+const OPEN: Tracks = Tracks {
+    slides: &[(0., "slideOut")],
+    ..IN
+};
+const BEHIND: Tracks = Tracks {
+    slides: &[(0., "slideIn")],
+    ..OUT
+};
 
 impl Tracks {
+    /// For a cat that faces the edge this way while the plow passes from left to right.
     fn new(side: Facing) -> &'static Self {
         match side {
             Facing::Right => &IN,
@@ -216,8 +246,8 @@ impl Wall {
             let x = foot + side.sign() * slope * height;
             let strokes = ((high - HEAD - height) / stroke).floor().min(3.);
             let top = height + strokes * stroke;
-            let over_lane = (lane.span[0]..=lane.span[1]).contains(&x);
-            (low <= height + BELOW && strokes >= 1. && (!over_lane || top >= CLEAR)).then_some(
+            let over_plow = lane.plowed && (lane.span[0]..=lane.span[1]).contains(&x);
+            (low <= height + BELOW && strokes >= 1. && (!over_plow || top >= CLEAR)).then_some(
                 Self {
                     edge,
                     side,
@@ -279,10 +309,11 @@ impl Flight {
     ) -> Grip {
         let wall = self.wall;
         let side = wall.side.sign();
-        let top = f64::from(wall.strokes);
-        let tracks = Tracks::new(wall.side);
+        let tracks = self.tracks();
         let hang = (f.state == State::Climb && f.stage == Stage::Hold)
             .then(|| self.hang(f.local_ms, plow));
+        let stared = self.watch.and_then(|w| w.stared).unwrap_or(0.);
+        let top = f64::from(wall.strokes) - (CREEP * stared).min(SLIP);
         let seen = self.watch.map_or(0., |w| w.seen);
         let slack = if seen > 0. { wall.slip / SLIP } else { 1. };
         let (strokes, pose) = match (f.state, f.stage) {
@@ -307,39 +338,53 @@ impl Flight {
         }
     }
 
+    fn tracks(&self) -> &'static Tracks {
+        self.beside.unwrap_or_else(|| Tracks::new(self.wall.side))
+    }
+
     /// The pose this long after the climb.
     fn hang(&mut self, ms: f64, plow: &Plow) -> Pose {
         let side = self.wall.side;
-        let tracks = Tracks::new(side);
+        let tracks = self.tracks();
         let now = ms - SETTLE_MS;
         if now < 0. {
             return (tracks.settle, ms / SETTLE_MS);
         }
-        // The share of its way past at which the eyes find the plow, the one that it has really
-        // covered, and what it adds per millisecond.
+        let eyes = self.wall.top()[0] - side.sign() * EYES;
+        let before = if side == Facing::Right { NEAR } else { GONE };
+        let share = |out: f64| (out + before) / (NEAR + GONE);
+        // The share of its way past at which the eyes find the plow when its middle is here. On a
+        // slope the whole pose leans, and the gaze with it.
+        let gaze = |middle: f64| {
+            let lean = side.sign() * self.wall.slope.atan();
+            let bearing = ((middle - eyes) / BELOW_HEAD).atan() + lean;
+            share(BELOW_HEAD * bearing.clamp(-1.2, 1.2).tan())
+        };
+        // That share, the one that the plow has really covered, and what it adds per millisecond.
         let way = plow
             .sight()
             .zip(plow.approach())
             .map(|(middle, [tip, speed])| {
-                let eyes = self.wall.top()[0] - side.sign() * EYES;
-                let before = if side == Facing::Right { NEAR } else { GONE };
-                let share = |out: f64| (out + before) / (NEAR + GONE);
-                // On a slope the whole pose leans, and the gaze with it.
-                let lean = side.sign() * self.wall.slope.atan();
-                let bearing = ((middle - eyes) / BELOW_HEAD).atan() + lean;
-                let out = BELOW_HEAD * bearing.clamp(-1.2, 1.2).tan();
                 let pace = speed / 1000. / (NEAR + GONE);
-                [share(out), share(tip - MIDDLE - eyes), pace]
+                [gaze(middle), share(tip - MIDDLE - eyes), pace]
             });
         let w = self.watch.get_or_insert_with(|| {
-            let wait = way.map_or(0., |[_, past, pace]| (-past / pace).max(0.));
+            // How long it stays in sight, if it never gets close enough to pass.
+            let faint = plow
+                .leaves()
+                .filter(|&[_, end]| self.beside.is_some() || gaze(end) < FAINT)
+                .map(|[seconds, _]| 1000. * seconds + GONE_MS);
+            let comes = way.map_or(0., |[_, past, pace]| (-past / pace).max(0.));
+            let wait = faint.unwrap_or(comes);
             let rounds = (wait / ROUND_MS).round();
+            let stares = rounds == 0. && faint.is_some();
             Watch {
                 now,
                 waited: 0.,
                 round: wait / rounds.max(1.),
-                until: if rounds > 0. { wait } else { 0. },
-                missed: way.is_none(),
+                until: if rounds > 0. || stares { wait } else { 0. },
+                stared: stares.then_some(0.),
+                missed: way.is_none() || faint.is_some(),
                 seen: 0.,
                 speed: 0.,
                 stop: None,
@@ -348,12 +393,16 @@ impl Flight {
         let passed = now - std::mem::replace(&mut w.now, now);
         w.waited += passed;
         let rounds = w.waited / w.round;
-        if way.is_none() && w.seen == 0. && !w.missed {
+        if way.is_none() && w.seen == 0. {
             w.missed = true;
             w.until = w.until.min(rounds.ceil() * w.round);
         }
         if w.waited < w.until {
-            return (tracks.cling, rounds.fract());
+            let Some(stared) = &mut w.stared else {
+                return (tracks.cling, rounds.fract());
+            };
+            *stared += passed;
+            return (tracks.cling, 0.);
         }
         if let Some([target, past, pace]) = way {
             w.stop = None;
@@ -381,12 +430,21 @@ impl Flight {
         (tracks.pass, w.seen)
     }
 
+    /// On the run off the end of the Dock.
+    pub(super) fn diving(&self, f: &Frame<'_>) -> Option<Fall> {
+        let (dive, _) = self.dive.filter(|_| f.state == State::Dash)?;
+        dive.at(f.x)
+    }
+
     /// Whether the cat has seen enough.
     fn seen_off(&self) -> bool {
         self.watch
             .is_some_and(|w| w.seen >= 1. || w.stop == Some(w.seen))
     }
 }
+
+/// A way up as the search finds it: what it costs, and whether it is time to go.
+type Found = (f64, bool, Refuge, Flight);
 
 impl Cat {
     /// The best edge to run for, once it is time to run.
@@ -395,50 +453,103 @@ impl Cat {
         snow: &Snow,
         view: View<'_>,
         plow: &Plow,
-        lane: Lane,
+        [lane, beyond]: [Lane; 2],
         from: f64,
     ) -> Option<(Refuge, Flight)> {
         self.drawing.preview_frame()?;
         let [tip, speed] = plow.approach()?;
-        let ahead = from - tip;
-        let mut best: Option<(f64, bool, Refuge, Flight)> = None;
+        let found = if !lane.plowed {
+            let dock = view.dock?;
+            let near = [dock.x - from, from - dock.x - dock.width];
+            // To the left of the Dock it is the closest as it comes in.
+            let shows = near[0] < 0. || (8. ..240.).contains(&(tip - dock.x));
+            if !shows || near[0].max(near[1]) > BESIDE {
+                return None;
+            }
+            let [gone, _] = plow.leaves()?;
+            self.best_edge(snow, view, (lane, None), from, |_, leap, [alarm, run]| {
+                let away = (leap > from) == (near[0] < 0.);
+                let left = gone - alarm - run;
+                let ok = left > 0.3 && (away || (leap - from).abs() <= 0.5 * TOWARDS);
+                ok.then_some((away, near[0] > 0. || left <= WATCH))
+            })
+        } else {
+            let time = |lane: Lane| {
+                move |wall: Wall, leap: f64, [alarm, run]: [f64; 2]| {
+                    let spare = if lane.plowed && lane.span[1] >= wall.hold[0] {
+                        wall.hold[0] - tip - speed * (alarm + run)
+                    } else {
+                        f64::INFINITY
+                    };
+                    let away = leap > from;
+                    let left = from - tip - speed * alarm;
+                    let far = !away && from - leap > TOWARDS;
+                    let ok = spare >= 20. && !far && (!away || left >= NARROW);
+                    ok.then_some((away, !away || left <= NOTICE || spare < 60.))
+                }
+            };
+            let end = Drop {
+                end: lane.span[1],
+                height: beyond.y - lane.y,
+            };
+            self.best_edge(snow, view, (lane, None), from, time(lane))
+                .or_else(|| {
+                    // It takes less than three seconds to get going.
+                    let close = from - tip <= 3. * speed + NOTICE;
+                    (lane.dock && !beyond.dock && close)
+                        .then(|| {
+                            self.best_edge(snow, view, (beyond, Some(end)), from, time(beyond))
+                        })
+                        .flatten()
+                })
+        };
+        found
+            .filter(|&(_, now, ..)| now)
+            .map(|(_, _, refuge, flight)| (refuge, flight))
+    }
+
+    /// The cheapest way up that `time` agrees to. That tells whether it leads away from the plow
+    /// and whether to go now.
+    fn best_edge(
+        &self,
+        snow: &Snow,
+        view: View<'_>,
+        (lane, drop): (Lane, Option<Drop>),
+        from: f64,
+        time: impl Fn(Wall, f64, [f64; 2]) -> Option<(bool, bool)>,
+    ) -> Option<Found> {
+        let mut best: Option<Found> = None;
         let mut consider = |holds: &mut dyn Iterator<Item = Wall>| {
-            let Some((wall, leap)) = holds
+            let Some((wall, refuge)) = holds
                 .filter(|&wall| self.in_sight(snow, view, wall))
-                .find_map(|wall| Some((wall, leap(wall, lane, from)?)))
+                .find_map(|wall| Some((wall, leap(wall, lane, drop, from)?)))
             else {
                 return;
             };
-            let refuge = Refuge {
-                leap,
-                strokes: wall.strokes,
-            };
-            let Some([alarm, run]) = self.schedule.escape_ms(refuge) else {
+            let Some(ms) = self.schedule.escape_ms(refuge) else {
                 return;
             };
-            let [alarm, run] = [alarm, run].map(|ms| ms as f64 / 1000.);
-            let up = tip + speed * (alarm + run);
-            let spare = wall.hold[0] - up;
-            let spare = if lane.span[1] < wall.hold[0] {
-                f64::INFINITY
-            } else {
-                spare
-            };
-            let way = (leap - from).abs();
-            let away = leap > from;
-            let left = ahead - speed * alarm;
-            if spare < 20. || (away && left < NARROW) || (!away && way > TOWARDS) {
+            let Some((away, now)) = time(wall, refuge.leap, ms.map(|ms| ms as f64 / 1000.)) else {
                 return;
-            }
-            let now = !away || left <= NOTICE || spare < 60.;
-            let cost = way * if wall.edge == Edge::Tree { 0.62 } else { 1. }
+            };
+            let cost = (refuge.leap - from).abs() * if wall.edge == Edge::Tree { 0.62 } else { 1. }
                 + if away { 0. } else { 2. * RUN };
             if best.is_none_or(|(least, ..)| cost < least) {
+                let beside = view.dock.filter(|_| !lane.plowed).map(|dock| {
+                    let left = dock.x + 0.5 * dock.width < wall.hold[0];
+                    if left == (wall.side == Facing::Right) {
+                        &OPEN
+                    } else {
+                        &BEHIND
+                    }
+                });
                 let flight = Flight {
                     wall,
-                    leap,
+                    leap: refuge.leap,
                     takeoff: lane.y,
                     origin: self.edge(wall, snow, view).unwrap_or_default().0,
+                    beside,
+                    dive: refuge.dive(from).zip(view.dock),
                     watch: None,
                 };
                 best = Some((cost, now, refuge, flight));
@@ -475,8 +586,7 @@ impl Cat {
                 ));
             }
         }
-        best.filter(|&(_, now, ..)| now)
-            .map(|(_, _, refuge, flight)| (refuge, flight))
+        best
     }
 
     fn climbable(&self, snow: &Snow, window: &effects_core::Window) -> bool {
@@ -533,7 +643,7 @@ impl Cat {
         snow: &Snow,
         view: View<'_>,
         plow: &Plow,
-        lane: Lane,
+        lane_at: impl Fn(f64) -> Lane,
     ) -> Option<Way> {
         let hanging = matches!(self.state, State::Leap | State::Climb);
         let jumping = self.state == State::Alight;
@@ -541,18 +651,18 @@ impl Cat {
         let Some(mut flight) = self.flight else {
             return hanging.then_some(Way::Lost(here));
         };
+        let lane = lane_at(flight.leap);
         if !hanging && !jumping {
             flight.takeoff = lane.y;
         }
         let sign = flight.wall.side.sign();
-        let landing = |x: f64| x.max(lane.span[0]).min(lane.span[1]);
-        let fall = landing(if hanging {
-            flight.wall.top()[0] - sign * LANDING
-        } else if self.state == State::Dash {
-            here + sign * 40.
+        let landing = |x: f64, lane: Lane| x.max(lane.span[0]).min(lane.span[1]);
+        let fall = if hanging {
+            landing(flight.wall.top()[0] - sign * LANDING, lane)
         } else {
-            here
-        });
+            let on = if self.state == State::Dash { 40. } else { 0. };
+            landing(here + sign * on, lane_at(here))
+        };
         let Some((origin, [low, high])) = self.edge(flight.wall, snow, view) else {
             return (!jumping).then_some(Way::Lost(fall));
         };
@@ -564,8 +674,13 @@ impl Cat {
         if jumping {
             return None;
         }
+        // The Dock has changed while the cat was still on its way to the end of it.
+        let moved = flight.dive.is_some_and(|(dive, dock)| {
+            self.dock_y.is_some() && dive.at(here).is_none() && view.dock != Some(dock)
+        });
         let reach = (flight.wall.hold[0] - flight.leap) * sign;
-        let lost = !flight.wall.fits([low.min(lane.y), high])
+        let lost = moved
+            || !flight.wall.fits([low.min(lane.y), high])
             || !self.in_sight(snow, view, flight.wall)
             || self.state != State::Climb && !(50. ..=120.).contains(&reach);
         let edge = flight.wall.hold[0].max(flight.wall.top()[0]);
@@ -578,25 +693,35 @@ impl Cat {
         let down = self.stage == Stage::Exit || clear && flight.seen_off();
         let edge = flight.wall.hold[0];
         (self.state == State::Climb && down)
-            .then(|| Way::Down(edge, landing(edge - sign * LANDING)))
+            .then(|| Way::Down(edge, landing(edge - sign * LANDING, lane)))
     }
 }
 
 /// Where to leap from, for whole bounds as close as possible to the natural stride.
-fn leap(wall: Wall, lane: Lane, from: f64) -> Option<f64> {
+fn leap(wall: Wall, lane: Lane, drop: Option<Drop>, from: f64) -> Option<Refuge> {
     let sign = wall.side.sign();
     let [a, b] = lane.span;
     REACHES
         .into_iter()
         .filter_map(|reach| {
-            let leap = wall.hold[0] - sign * reach;
-            let way = (leap - from) * sign;
-            let end = if sign > 0. { b - leap } else { leap - a };
-            let strain = strain(way).filter(|_| end >= TAKEOFF && way <= RUN)?;
-            Some((strain + (reach - REACHES[0]).abs() / 100., leap))
+            let refuge = Refuge {
+                leap: wall.hold[0] - sign * reach,
+                strokes: wall.strokes,
+                drop,
+            };
+            let way = (refuge.leap - from) * sign;
+            let end = if sign > 0. {
+                b - refuge.leap
+            } else {
+                refuge.leap - a
+            };
+            let strain = (end >= TAKEOFF && (0. ..=RUN).contains(&way))
+                .then(|| refuge.strain(from))
+                .flatten()?;
+            Some((strain + (reach - REACHES[0]).abs() / 100., refuge))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, leap)| leap)
+        .map(|(_, refuge)| refuge)
 }
 
 fn smooth(t: f64) -> f64 {

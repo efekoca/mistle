@@ -301,7 +301,10 @@ fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
     let pixel = min(3.0 * max(length(dpdx(in.atlas)), length(dpdy(in.atlas))), 3.0);
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     var shown: f32;
-    if !front && in.clip.x > 0.0 {
+    if front && cat.from_slot == DOCK && cat.slot != DOCK {
+        // On her way down from the Dock she is in front of its end.
+        shown = 1.0;
+    } else if !front && in.clip.x > 0.0 {
         // The supporting window's fade never replaces real occluders.
         shown = uncovered(in.world, params.rects, 0.0, 0.0);
     } else {

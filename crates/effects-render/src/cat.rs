@@ -320,6 +320,8 @@ pub struct Drawing {
     snow_bounds: [Rect; 2],
     release: dusting::Release,
     grip: Option<refuge::Grip>,
+    /// Off the end of a Dock with this `[x0, width]`.
+    dive: Option<(effects_core::cat::Fall, [f32; 2])>,
     parts: [Option<effects_core::objects::CatPart>; 3],
 }
 
@@ -382,6 +384,11 @@ impl Drawing {
             } else {
                 u.from_slot = lane;
             }
+        }
+        if let Some((fall, dock)) = self.dive {
+            (u.from_slot, u.slot) = (DOCK as u32, 0);
+            u.land_t = fall.down as f32;
+            [u.from_dock_x0, u.from_dock_width] = dock;
         }
         self.sample_frame(frame, swing, landing);
     }
@@ -811,11 +818,15 @@ impl Cat {
         }
         events[n..n + signals.len()].copy_from_slice(signals);
         n += signals.len();
-        let shelf = d.filter(|_| self.dock_y.is_some());
-        let road = refuge::Lane {
-            span: shelf.map_or([0., width], |d| [d.x, d.x + d.width]),
-            y: shelf.map_or(floor, |d| d.y),
-            dock: shelf.is_some(),
+        let margin = self.schedule.timing().edge_margin;
+        let lane_at = |x: f64| {
+            let (span, dock) = surface.span(x, margin);
+            refuge::Lane {
+                span,
+                y: d.filter(|_| dock).map_or(floor, |d| d.y),
+                dock,
+                plowed: plow.on_dock() == Some(dock),
+            }
         };
         let held = signals
             .iter()
@@ -824,14 +835,18 @@ impl Cat {
         if held {
             // The hand decides.
         } else if self.flight.is_some() || matches!(self.state, State::Leap | State::Climb) {
-            match self.keep_hold(snow, view, plow, road) {
+            match self.keep_hold(snow, view, plow, lane_at) {
                 Some(refuge::Way::Lost(x)) => leave = leave.or(Some(x)),
                 Some(refuge::Way::Down(edge, x)) => self.schedule.climb_down(edge, x, surface),
                 None => {}
             }
-        } else if lane.is_some()
-            && plow.on_dock() == lane
-            && let Some((refuge, flight)) = self.find_refuge(snow, view, plow, road, cat_x)
+        } else if plow.running()
+            && lane == Some(lane_at(cat_x).dock)
+            && let Some((refuge, flight)) = {
+                let under = lane_at(cat_x);
+                let lanes = [under, lane_at(under.span[1] + 1.)];
+                self.find_refuge(snow, view, plow, lanes, cat_x)
+            }
         {
             events[n] = Event::Flee(refuge);
             n += 1;
@@ -861,7 +876,11 @@ impl Cat {
             Some(distances),
             attention,
         );
-        let target_y = d.filter(|_| frame.on_dock).map_or(floor, |d| d.y) as f32;
+        let dive = self.flight.and_then(|flight| flight.diving(&frame));
+        let target_y = match dive {
+            Some(fall) => floor - fall.height,
+            None => d.filter(|_| frame.on_dock).map_or(floor, |d| d.y),
+        } as f32;
         let carried = matches!(frame.state, State::Carried | State::Dangle);
         if frame.state == State::Land {
             let restarted = self.landing.is_some()
@@ -958,22 +977,25 @@ impl Cat {
         let swing = if carried {
             self.pendulum.angle_deg() as f32
         } else {
-            grip.map_or(0., |grip| grip.turned(&frame))
+            let pitch = dive.map_or(0., |fall| frame.facing.sign() * fall.pitch.to_degrees());
+            grip.map_or(pitch as f32, |grip| grip.turned(&frame))
         };
         let slot = if let Some(edge) = self.perch {
             PawSlot::Window(edge.id)
-        } else if frame.on_dock {
+        } else if frame.on_dock || dive.is_some_and(|fall| fall.down == 0.) {
             PawSlot::Dock
         } else {
             PawSlot::Floor
         };
+        let flying = grip.is_some() || dive.is_some_and(|fall| fall.flying);
         let support =
-            (!carried && !self.hidden && self.landing.is_none() && grip.is_none()).then_some(slot);
+            (!carried && !self.hidden && self.landing.is_none() && !flying).then_some(slot);
         if support != self.footfall_support {
             self.drawing.clear_footfalls();
             self.footfall_support = support;
         }
         self.drawing.grip = grip;
+        self.drawing.dive = dive.map(|fall| (fall, self.dock_span));
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
         if lost || self.hidden || self.drawing.count() == 0 {

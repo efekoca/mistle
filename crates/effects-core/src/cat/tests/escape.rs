@@ -48,8 +48,9 @@ fn a_run_takes_whole_bounds_and_as_long_as_it_said() {
             let refuge = Refuge {
                 leap: from + sign * way,
                 strokes: 3,
+                drop: None,
             };
-            if strain(way).is_none() {
+            if refuge.strain(from).is_none() {
                 assert!(way < 62. || (112. ..131.).contains(&way), "{way}");
                 continue;
             }
@@ -75,6 +76,98 @@ fn a_run_takes_whole_bounds_and_as_long_as_it_said() {
     }
 }
 
+/// The run off the end of a Dock at 900, `ahead` of the cat, to an edge `beyond` that end.
+fn dive(ahead: f64, beyond: f64, height: f64) -> (Input, CatSchedule, Refuge) {
+    let mut docked = SCREEN;
+    docked.surface.dock = Some([100., 900.]);
+    let refuge = Refuge {
+        leap: 900. + beyond,
+        strokes: 2,
+        drop: Some(Drop { end: 900., height }),
+    };
+    let mut cat = CatSchedule::new(17, 900. - ahead, CatTiming::default());
+    assert!(cat.update(0, docked, &[]).on_dock);
+    (docked, cat, refuge)
+}
+
+#[test]
+fn it_jumps_off_the_end_of_the_dock_without_breaking_its_run() {
+    let (mut ways, mut tried) = (0, 0);
+    for height in [30., 48., 66., 85., 110.] {
+        for ahead in (40..700).step_by(13).map(f64::from) {
+            for beyond in (86..400).step_by(29).map(f64::from) {
+                let (docked, mut cat, refuge) = dive(ahead, beyond, height);
+                tried += 1;
+                let Some([alarm, run]) = cat.escape_ms(refuge) else {
+                    continue;
+                };
+                ways += 1;
+                let dive = refuge.dive(900. - ahead).unwrap();
+                let at = |x: f64| dive.at(x).map_or(height, |fall| fall.height);
+                cat.update(0, docked, &[Event::Flee(refuge)]);
+                let (mut now, mut path) = (0, vec![]);
+                while cat.state != Leap {
+                    now += 5;
+                    let f = cat.update(now, docked, &[]);
+                    assert!(matches!(f.state, Alarm | Dash | Leap), "{:?}", f.state);
+                    if f.state == Dash {
+                        path.push((f.x, dive.at(f.x)));
+                    }
+                }
+                assert!((alarm..alarm + 5).contains(&(now - path.len() as Ms * 5)));
+                assert!((cat.x - refuge.leap).abs() < 1e-6);
+                let left = alarm + run - 400 - 2 * STROKE_MS;
+                assert!((left..left + 5).contains(&now), "{now} {left}");
+
+                assert_eq!(at(path[0].0), height);
+                // Level again before the leap.
+                let last = path.last().unwrap().1;
+                assert!(last.is_none_or(|fall| fall.height == 0. && fall.pitch < 0.02));
+                let start = path.iter().find(|(_, fall)| fall.is_some()).unwrap().0;
+                let off = path.iter().find(|(_, fall)| fall.is_some_and(|f| f.flying));
+                for w in path.windows(3) {
+                    let [a, b, c] = [w[0], w[1], w[2]];
+                    // As fast as in the bounds before and after it.
+                    assert!((0. ..2.1).contains(&(c.0 - b.0)), "{} -> {}", b.0, c.0);
+                    let [Some(p), Some(q), Some(r)] = [a.1, b.1, c.1] else {
+                        continue;
+                    };
+                    assert!((r.pitch - q.pitch).abs() < 0.03);
+                    if p.flying && q.flying && r.flying {
+                        let bend = r.height - 2. * q.height + p.height;
+                        assert!((bend + 1800. * 25e-6).abs() < 5e-3, "{bend}");
+                    } else if !r.flying && !q.flying {
+                        assert!(r.height == 0. || r.height == height);
+                    }
+                    // It has its hind paws past the end before they come below that.
+                    let heel = start + b.0 - off.unwrap().0;
+                    assert!(q.height > height - 4.5 || heel > 896.5, "{heel} {q:?}");
+                }
+            }
+        }
+    }
+    assert!(10 * ways > 9 * tried, "{ways} of {tried}");
+}
+
+#[test]
+fn a_dock_that_goes_away_only_stops_the_cat_before_it_jumps_off() {
+    for dived in [false, true] {
+        let (docked, mut cat, refuge) = dive(300., 150., 66.);
+        cat.update(0, docked, &[Event::Flee(refuge)]);
+        let mut now = 0;
+        while cat.state != Dash || cat.diving() != dived {
+            now += 10;
+            cat.update(now, docked, &[]);
+        }
+        let f = cat.update(now + 10, SCREEN, &[]);
+        assert_eq!(f.state, if dived { Dash } else { Land });
+        if dived {
+            let (x, _) = until(&mut cat, &mut now, Leap);
+            assert!((x - refuge.leap).abs() < 1e-6);
+        }
+    }
+}
+
 /// Up on an edge 90 points past the leap, on its way down again from there.
 fn descending(cat: &mut CatSchedule, now: &mut Ms, refuge: Refuge) -> f64 {
     until(cat, now, Climb);
@@ -89,7 +182,11 @@ fn descending(cat: &mut CatSchedule, now: &mut Ms, refuge: Refuge) -> f64 {
 fn it_slides_down_and_lands_on_its_feet_facing_away_from_the_edge() {
     for strokes in 1..=3 {
         for (from, leap) in [(400., 800.), (900., 500.)] {
-            let refuge = Refuge { leap, strokes };
+            let refuge = Refuge {
+                leap,
+                strokes,
+                drop: None,
+            };
             let mut cat = alarmed(from, refuge);
             let mut now = 100;
             let edge = descending(&mut cat, &mut now, refuge);
@@ -132,6 +229,7 @@ fn a_jump_to_a_lane_further_off_takes_longer_in_the_air_only() {
     let refuge = Refuge {
         leap: 800.,
         strokes: 1,
+        drop: None,
     };
     for far in [20., 52., 80., 116., 146.] {
         let mut cat = alarmed(400., refuge);
@@ -162,6 +260,7 @@ fn only_a_cat_that_hangs_on_climbs_down() {
     let refuge = Refuge {
         leap: 800.,
         strokes: 2,
+        drop: None,
     };
     let mut cat = alarmed(400., refuge);
     let mut now = 100;
@@ -183,6 +282,7 @@ fn the_run_never_stutters() {
         Refuge {
             leap: 1000.,
             strokes: 2,
+            drop: None,
         },
     );
     let mut now = 100;
@@ -206,6 +306,7 @@ fn a_cat_that_was_asleep_takes_longer_to_get_going() {
     let refuge = Refuge {
         leap: 800.,
         strokes: 1,
+        drop: None,
     };
     let alarm = |cat: &CatSchedule| cat.escape_ms(refuge).map(|[alarm, _]| alarm);
     let timing = CatTiming {
@@ -235,6 +336,7 @@ fn only_a_cat_with_its_paws_on_the_lane_and_motion_allowed_runs() {
     let refuge = Refuge {
         leap: 800.,
         strokes: 2,
+        drop: None,
     };
     let flee = &[Event::Flee(refuge), Event::PlowNear];
 
@@ -278,6 +380,7 @@ fn a_hand_or_a_lost_edge_ends_the_escape_anywhere() {
     let refuge = Refuge {
         leap: 400.,
         strokes: 3,
+        drop: None,
     };
     let on_the_run = [Alarm, Spin, Dash, Leap, Climb].map(|state| (state, Stage::Clip));
     let down = [(Climb, Stage::Exit), (Alight, Stage::Clip)];
@@ -318,6 +421,7 @@ fn an_escape_under_way_survives_a_pause_and_reduced_motion() {
     let refuge = Refuge {
         leap: 700.,
         strokes: 3,
+        drop: None,
     };
     for reduce in [false, true] {
         let mut cat = alarmed(400., refuge);
@@ -370,6 +474,7 @@ fn losing_the_dock_drops_a_running_cat_but_not_one_on_the_edge() {
     let refuge = Refuge {
         leap: 1100.,
         strokes: 2,
+        drop: None,
     };
     for (state, expected) in [
         (Alarm, Land),

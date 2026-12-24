@@ -137,6 +137,14 @@ impl Plow {
         shows.then(|| 0.5 * (tip.clamp(left, right) + rear.clamp(left, right)))
     }
 
+    /// Seconds until it is out of sight, and where the middle of the rest shows last.
+    pub fn leaves(&self) -> Option<[f64; 2]> {
+        self.sight()?;
+        let [tip, speed] = self.approach()?;
+        let end = self.trip.as_ref()?.lane.right - REMNANT;
+        Some([(end + TIP + REAR - tip) / speed, end + 0.5 * REMNANT])
+    }
+
     pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
         self.begin(Lane::new(size, dock), false);
     }
@@ -416,13 +424,16 @@ mod tests {
             let mut plow = Plow::default();
             assert_eq!(plow.sight(), None);
             plow.start(SIZE, dock);
-            let mut seen = vec![];
+            let (mut seen, mut left_at) = (vec![], vec![]);
             let mut gone = 0.;
             while plow.step(0.01, SIZE, dock, false, false).is_some() {
                 let Some(x) = plow.sight() else {
+                    assert_eq!(plow.leaves(), None);
                     gone += 0.01;
                     continue;
                 };
+                let [wait, end] = plow.leaves().unwrap();
+                left_at.push((0.01 * left_at.len() as f64 + wait, end));
                 assert_eq!(gone, 0., "back again");
                 if let Some(r) = plow
                     .bounds()
@@ -435,6 +446,11 @@ mod tests {
             }
             assert!(seen.is_sorted() && (seen[0] - left).abs() < 1.);
             assert!((right - seen.last().unwrap() - 0.5 * REMNANT).abs() < 1.);
+            // It knew all the time when and where that would be.
+            for (at, end) in left_at {
+                assert!((at - 0.01 * seen.len() as f64).abs() < 0.011, "{at}");
+                assert!((end - seen.last().unwrap()).abs() < 1.);
+            }
             // The fir takes a while to close behind it.
             assert_eq!(gone > star_path::GROW, dock.is_some());
         }

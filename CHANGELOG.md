@@ -12,7 +12,7 @@ The first public version, for macOS 14 and later on Apple silicon and Intel.
 - **Snowballs and snowmen.** Roll a snowball through the snow to make it grow, and stack two or three for a snowman. Drop either from high up and it breaks apart.
 - **Kiri**, a 3D cat who walks along the screen, the Dock and your windows, naps and plays with snowballs. Four coats, and a name you can change. You can turn Kiri off under Objects.
 - **A Christmas tree** with twelve ornaments, a star and gift boxes to arrange, and a string of lights that can stay steady, twinkle, fade, chase down the branches or mix them all.
-- **Hesper**, a visitor with a lantern, and a **snowplow** that clears the snow. Kiri runs from it, climbs the nearest tree or window and watches it go by.
+- **Hesper**, a visitor with a lantern, and a **snowplow** that clears the snow. Kiri runs from it, off the end of the Dock if she has to, climbs the nearest tree or window and watches it go by.
 - **Four winter wallpapers** that follow the time of day and move at any hour: drifting clouds and mist, glinting water, chimney smoke and passing geese. After sunset come stars, northern lights, a lighthouse and flickering lanterns.
 - **Postcards.** Save your scene as a picture or a short looping clip.
 - Drawing stops in full screen, Mission Control and games. There are fewer flakes on battery, and Reduce Motion is respected.

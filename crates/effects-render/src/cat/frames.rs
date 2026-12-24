@@ -1823,6 +1823,8 @@ impl Drawing {
         let (pose, swing) = frames.motion.advance(frame, swing);
         let support = frames.support(pose);
         let raised = matches!(frame.state, State::Carried | State::Dangle)
+            // The captured shadow would tip with the body.
+            || self.dive.is_some_and(|(fall, _)| fall.flying || fall.pitch.abs() > 0.06)
             || landing.is_some_and(|l| {
                 l.progress < 1.
                     && l.from_slot == SLOTS as u32
@@ -1888,6 +1890,12 @@ impl Drawing {
             self.contact.insert = Some(12);
         }
         let paws = c.feet.map(world);
+        if self.dive.is_some() {
+            // The lowest paw stays as high as in the level pose, however far the body tips.
+            let lowest =
+                |feet: &[[f32; 2]; 4]| feet.iter().fold(f32::MIN, |y, foot| y.max(foot[1]));
+            self.uniforms.anchor[1] -= lowest(&paws) - lowest(&c.feet);
+        }
         if self.uniforms.slot < SLOTS as u32
             && landing.is_none()
             && matches!(pose.0, "start" | "walk" | "stop" | "bolt" | "dash")

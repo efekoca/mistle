@@ -2,6 +2,10 @@ use super::*;
 
 const SCREEN: [f64; 2] = [1512., 982.];
 const DOCK_RECT: Rect = Rect::new(340., 916., 832., 66.);
+/// Leaves too little of the floor to jump down to.
+const LONG_DOCK: Rect = Rect::new(120., 916., 1272., 66.);
+/// Leaves a good part of the floor on both sides.
+const SHORT_DOCK: Rect = Rect::new(436., 916., 640., 66.);
 
 /// Sets a scene up or takes it to some moment.
 type Act<'a> = &'a dyn Fn(&mut Scene);
@@ -201,6 +205,48 @@ fn the_cat_waits_up_the_tree_until_the_plow_has_gone() {
             assert_eq!((y, s.g.cat.state), (916., State::Sit));
             assert!((1000. ..1124.5).contains(&x), "{x}");
             assert!(s.g.cat.flight.is_none());
+        }
+    }
+}
+
+#[test]
+fn it_jumps_off_a_dock_with_nothing_to_climb() {
+    for (x, fps) in (460..=1040).step_by(29).zip(RATES.into_iter().cycle()) {
+        let mut s = Scene::new(fps, f64::from(x), Some(SHORT_DOCK));
+        s.tree([1282.6, 982.]);
+        assert_eq!(pass(&mut s, fps)[..6], ESCAPE, "{fps} fps from {x}");
+        let [x, y] = s.g.cat.drawing.uniforms.anchor;
+        assert_eq!((y, s.g.cat.state), (982., State::Sit));
+        assert!((1140. ..1230.).contains(&x), "{x}");
+    }
+}
+
+#[test]
+fn from_the_floor_beside_the_dock_it_runs_as_well() {
+    let starts = (130..=400).step_by(27).chain((1100..=1390).step_by(29));
+    for (x, fps) in starts.zip(RATES.into_iter().cycle()) {
+        let mut s = Scene::new(fps, f64::from(x), Some(SHORT_DOCK));
+        s.tree([1282.6, 982.]);
+        assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 982.);
+        s.start();
+        s.until(State::Climb);
+        // The edge is on one side of it and the Dock on the other, or both on the same.
+        let [_, [body, _]] = s.parts();
+        let out = (s.claws()[0] > body) == (body > 1076.);
+        while s.g.cat.stage != Stage::Exit {
+            assert_eq!(s.step(), State::Climb, "{fps} fps from {x}");
+            if s.g.cat.stage == Stage::Hold {
+                let track = s.g.cat.drawing.current_track().unwrap();
+                assert_eq!(track.ends_with("Out"), out, "{track} from {x}");
+            }
+        }
+        assert_eq!(s.plow.sight(), None, "{fps} fps from {x}");
+        // It hasn't waited for the fir behind that to close.
+        assert!(s.plow.running());
+        s.until(State::Sit);
+        assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 982.);
+        for _ in 0..3 * fps {
+            assert!(!matches!(s.step(), State::Alarm | State::Startled));
         }
     }
 }
@@ -617,6 +663,31 @@ fn it_lets_go_when_the_edge_no_longer_reaches_it() {
 }
 
 #[test]
+fn a_dock_that_grows_on_the_way_to_its_end_stops_the_run() {
+    for dived in [false, true] {
+        let mut s = Scene::new(60, 700., Some(SHORT_DOCK));
+        s.tree([1282.6, 982.]);
+        s.start();
+        s.until(State::Dash);
+        while dived && s.g.cat.drawing.uniforms.anchor[1] < 930. {
+            s.step();
+        }
+        let last = s.parts();
+        let Rect { x, width, .. } = SHORT_DOCK;
+        s.g.snow.set_dock(Some(Rect {
+            x: x - 26.,
+            width: width + 52.,
+            ..SHORT_DOCK
+        }));
+        assert_eq!(s.step(), if dived { State::Dash } else { State::Land });
+        for (now, then) in s.parts().iter().zip(last) {
+            let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+            assert!(moved < 21., "{moved:.1} pt: {then:?} -> {now:?}");
+        }
+    }
+}
+
+#[test]
 fn a_dock_that_goes_away_under_the_leap_does_not_shift_it() {
     let mut s = Scene::new(60, 600., Some(DOCK_RECT));
     s.window(Rect::new(900., 300., 500., 590.));
@@ -639,14 +710,14 @@ fn a_dock_that_goes_away_under_the_leap_does_not_shift_it() {
 fn without_time_or_a_way_up_it_flinches_and_stays() {
     let flinch = [State::Sit, State::Startled];
     // Nothing to climb beside this Dock.
-    let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    let mut s = Scene::new(60, 700., Some(LONG_DOCK));
     assert_eq!(pass_through(&mut s), flinch);
     // The window hangs too high.
-    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    let mut s = Scene::new(60, 600., Some(LONG_DOCK));
     s.window(Rect::new(900., 100., 500., 500.));
     assert_eq!(pass_through(&mut s), flinch);
     // Another window covers its side.
-    let mut s = Scene::new(60, 600., Some(DOCK_RECT));
+    let mut s = Scene::new(60, 600., Some(LONG_DOCK));
     s.window(Rect::new(900., 300., 500., 590.));
     s.windows.insert(
         0,
@@ -658,7 +729,7 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
     );
     assert_eq!(pass_through(&mut s), flinch);
     // Behind the windows this one would hide the cat on the tree.
-    let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    let mut s = Scene::new(60, 700., Some(LONG_DOCK));
     s.tree([1282., 982.]);
     s.layer = ObjectLayer::Behind;
     s.window(Rect::new(1180., 300., 300., 530.));
@@ -756,8 +827,8 @@ fn run_over(s: &mut Scene) -> (usize, Vec<State>) {
 
 #[test]
 fn a_cat_that_lost_its_edge_still_minds_the_plow() {
-    let lost = |state, other: Option<Rect>| {
-        let mut s = Scene::new(60, 700., Some(DOCK_RECT));
+    let lost = |dock, state, other: Option<Rect>| {
+        let mut s = Scene::new(60, 700., Some(dock));
         s.window(Rect::new(900., 300., 400., 590.));
         s.start();
         s.until(state);
@@ -770,12 +841,13 @@ fn a_cat_that_lost_its_edge_still_minds_the_plow() {
     };
     // Nowhere else to go: it flinches like any cat in the way.
     for state in [State::Alarm, State::Dash, State::Climb] {
-        let (_, states) = lost(state, None);
+        let (_, states) = lost(LONG_DOCK, state, None);
         assert!(states.contains(&State::Startled), "{state:?}: {states:?}");
     }
     // Another edge still in reach: it runs for that one.
     for state in [State::Alarm, State::Dash] {
-        let (hits, states) = lost(state, Some(Rect::new(1120., 300., 380., 590.)));
+        let other = Rect::new(1120., 300., 380., 590.);
+        let (hits, states) = lost(DOCK_RECT, state, Some(other));
         assert!(states.ends_with(&ESCAPE[1..5]), "{state:?}: {states:?}");
         assert_eq!(hits, 0, "{state:?}");
     }
@@ -864,7 +936,9 @@ fn it_gets_away_from_whatever_it_was_doing() {
             last = parts;
         }
         assert!(!s.plow.running() && s.g.cat.flight.is_none(), "seed {seed}");
-        assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 916., "seed {seed}");
+        // Some of them jump down to the floor.
+        let y = s.g.cat.drawing.uniforms.anchor[1];
+        assert!(y == 916. || y == 982., "seed {seed}: {y}");
     }
     for state in ["Sit", "Walk", "Sleep"] {
         assert!(from.contains(state), "{from:?}");

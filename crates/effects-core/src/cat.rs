@@ -14,7 +14,9 @@ use beats::Beats;
 pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
 use behavior::Mood;
 use escape::Run;
-pub use escape::{BOUND_MS, JUMP_MS, Refuge, SLIDE_MS, STROKE_MS, airtime, bolt_phase, strain};
+pub use escape::{
+    BOUND_MS, Dive, Drop, Fall, JUMP_MS, Refuge, SLIDE_MS, STROKE_MS, airtime, bolt_phase,
+};
 use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
 pub use timing::*;
@@ -66,7 +68,7 @@ impl Surface {
 
     /// A cat above a Dock that can host it stands on it, even near an end after the
     /// Dock shrinks; a floor cat only walks beside it, so it can't step up onto it.
-    fn span(self, x: f64, margin: f64) -> ([f64; 2], bool) {
+    pub fn span(self, x: f64, margin: f64) -> ([f64; 2], bool) {
         let [left, right] = self.floor;
         // A cat on its way in from beyond an edge walks on what that edge offers.
         let x = x.max(left).min(right);
@@ -593,8 +595,10 @@ impl CatSchedule {
         if (self.state, self.stage) == (Climb, Stage::Exit) {
             return elapsed * SLIDE_MS as f64 / self.clock.duration as f64;
         }
-        if self.state == Alight {
-            return self.jump_phase();
+        match self.state {
+            Alight => return self.jump_phase(),
+            Dash => return self.bound_at().0,
+            _ => {}
         }
         // Only stretch the airborne interval. Recovery keeps its cue spacing.
         if self.state != Land || self.reduced {
@@ -789,6 +793,7 @@ impl CatSchedule {
             }
             Crouch => self.clock.reset(CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
+            Dash => self.clock.reset(self.bound_ms()),
             Climb => self.clock.reset(self.climb_ms()),
             Alight => self.clock.reset(self.jump_ms(clip.duration[0])),
             _ => {}
@@ -803,7 +808,7 @@ impl CatSchedule {
         let phase = self.clock.elapsed / self.clock.duration as f64;
         let distance = match self.state {
             Start | Walk | Stop => self.timing.gait_distance(self.state, phase),
-            Dash => self.bound_offset(phase),
+            Dash => self.bound_at().1,
             _ => return 0.,
         };
         self.facing.sign() * distance
@@ -1109,6 +1114,7 @@ impl CatSchedule {
         let fell = self.dock
             && !dock
             && !events.iter().any(|e| matches!(e, Event::PickedUp))
+            && !self.diving()
             && self.fall();
         self.dock = dock;
         if self.plow || self.visiting || self.working && self.ball.is_some_and(|b| !b.user_thrown) {
