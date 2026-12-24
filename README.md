@@ -1,60 +1,68 @@
-<p align="center"><img src="assets/art/brand/icons/winter/AppIcon.svg" width="112" alt=""></p>
+<img src=".github/media/icon.svg" width="80" alt="">
 
 # Mistle
 
-Mistle brings weather to your desktop. Snow falls over everything you have open, piles up on your real windows and the Dock, and slides off when you pull a window away. A cat called Kiri lives up there too.
+Mistle brings weather to your desktop. Snow falls over everything you have open, piles up on your windows and on the Dock or the taskbar, and slides off when you pull a window away. A cat called Kiri lives up there too.
 
 It's free, it needs no account and it never asks to record your screen.
 
-![Snow days for your desktop: Kiri, a snowman and a decorated tree under the northern lights](.github/media/snow-days.jpg)
+**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** · [Website](https://getmistle.app) · [What's new](CHANGELOG.md)
+
+![Snow on two windows and the Dock, where Kiri and a snowman sit next to a decorated tree](.github/media/desktop.webp)
 
 ## What it does
 
 - **Snow with somewhere to land.** It collects on window tops, the Dock and the bottom of the screen. Sweep it with the pointer, or call the little plow.
 - **Weather that changes by itself.** Let snow and wind come and go, or stop the falling snow and keep the rest.
-- **Snow you can work under.** It fades in front of your windows, so text stays easy to read. Bring it back to full there, or hide it.
+- **Snow you can work under.** It fades in front of your windows, so text stays easy to read. A slider sets how much of it shows.
 - **Things to build.** Roll a snowball and it grows. Stack two or three for a snowman. Drop either from high up and it falls apart.
-- **Kiri.** A 3D cat that walks along your windows and the Dock, naps, chases snowballs and shakes the snow off. You can pick Kiri up, choose one of four coats and change the name.
 - **A tree to decorate.** Twelve ornaments, a star, gift boxes and a string of lights that can twinkle, fade or chase down the branches.
-- **Four winter wallpapers** that follow the time of day and never stand still: drifting clouds, mist and chimney smoke, then northern lights, a lighthouse and flickering lanterns after dark.
+- **A visitor.** Now and then Hesper walks by with a lantern.
+- **A minute to yourself.** Hide Everything Else leaves only the wallpaper and the snow. Press Esc and your windows are back where they were.
 - **Postcards.** Save a picture or a short clip of your scene. Your windows are never in it.
 
 Clicks go straight through the snow to the app underneath. Mistle stops drawing in full screen and in Mission Control, uses fewer flakes on battery, and follows Reduce Motion.
 
+## Kiri
+
+Kiri is a 3D cat who walks along your windows and the Dock, naps, plays with snowballs and shakes the snow off. When the plow comes, Kiri runs for the nearest tree or window and watches it go by. You can pick Kiri up, choose one of four coats and change the name.
+
 ![Kiri in ginger, black, white and gray](.github/media/kiri.webp)
 
-![A postcard made in Mistle: a decorated tree and a snowman under the northern lights](.github/media/postcard.jpg)
+## Wallpapers
+
+Four winter scenes follow the time of day and never stand still. Clouds, mist and chimney smoke drift by day. After dark come northern lights, a lighthouse and flickering lanterns.
+
+![The four wallpapers side by side, from dawn to night](.github/media/wallpapers.webp)
 
 ## Get it
 
-Mistle needs macOS 14 or later and runs on Apple silicon and Intel. Download the disk image from [Releases](https://github.com/efekoca/mistle/releases), open it and drag Mistle to Applications. When there's a new version, Mistle tells you and installs it once you say yes.
+**Mac.** You need macOS 14 or later, on Apple silicon or Intel. [Download Mistle.dmg](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg), open it and drag Mistle to Applications. When there's a new version, Mistle tells you and installs it once you say yes.
 
-If you ever want to remove it, open the General tab in Settings and choose Prepare to Remove Mistle first. That puts your own wallpaper back before you delete the app.
+**Windows.** The Windows version lives in this repository as well. It works, but it isn't ready to download yet.
 
-The Windows version lives in this repository as well. It works, but it isn't ready to download yet.
+If you ever want to remove Mistle, open the General tab in Settings and choose Prepare to Remove Mistle first. That puts your own wallpaper back before you delete the app.
 
 ## How it's built
 
-Two processes and no game engine.
+There are two processes and no game engine.
 
-| | |
-|---|---|
-| **The agent** | Written in Rust. It draws the overlay, tracks windows, runs the simulation and owns every setting. |
-| **Home** | The settings window, in SwiftUI. It's a remote control: it sends the agent one JSON object per line over a Unix socket and never touches a setting itself. |
+- **The agent** is written in Rust. It draws the overlay, tracks windows, runs the simulation and owns every setting.
+- **Home** is the settings window, in SwiftUI on the Mac and WebView2 on Windows. It works like a remote control. It sends the agent one JSON object per line and never changes a setting itself.
 
-The snow is simulated and drawn on the GPU with Metal on the Mac and Direct3D 11 on Windows, from the same WGSL shaders. Behavior lives in two shared crates that know nothing about either platform, so a snowball weighs the same on both. The compiler keeps unsafe code out of them and a test keeps them free of system libraries.
+The snow is simulated and drawn on the GPU, with Metal on the Mac and Direct3D 11 on Windows, from the same WGSL shaders. Behavior lives in two shared crates that know nothing about either platform, so a snowball weighs the same on both. The compiler keeps unsafe code out of them and a test keeps them free of system libraries.
 
-```
-crates/effects-core    snow, objects, the cat's mind, settings, the protocol
-crates/effects-render  what each frame contains, and the pile height fields
-crates/platform-mac    AppKit, Metal, window tracking
-crates/platform-win    Win32, Direct3D 11, DirectComposition
-crates/agent           the binary that puts them together
-crates/home-win        Home for Windows
-apps/home              Home for the Mac
-shaders                WGSL, compiled to Metal and HLSL at build time
-tools/cat-rig          the rig that Kiri's frames are rendered from
-```
+| Folder | What's in it |
+|:---|:---|
+| [`crates/effects-core`](crates/effects-core) | snow, objects, the cat's mind, settings and the protocol |
+| [`crates/effects-render`](crates/effects-render) | what each frame contains, and how deep the snow lies |
+| [`crates/platform-mac`](crates/platform-mac) | AppKit, Metal and window tracking |
+| [`crates/platform-win`](crates/platform-win) | Win32, Direct3D 11 and DirectComposition |
+| [`crates/agent`](crates/agent) | the program that puts them together |
+| [`crates/home-win`](crates/home-win) | Home for Windows |
+| [`apps/home`](apps/home) | Home for the Mac |
+| [`shaders`](shaders) | WGSL, compiled to Metal and HLSL at build time |
+| [`tools/cat-rig`](tools/cat-rig) | the 3D rig that Kiri's frames are rendered from |
 
 Being quiet is a feature, so it has a budget. In our reference scene (one Retina display at 60 Hz, 3,000 flakes, 30 frames a second) the agent may use at most 50 ms of CPU time per second. We last measured 42 to 48 ms with Kiri on screen. A paused display does no GPU work at all.
 

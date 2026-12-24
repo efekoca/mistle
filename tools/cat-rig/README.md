@@ -29,8 +29,8 @@ The first one is where most mistakes show up. It walks through the movements and
 
 ## Where things are
 
-| | |
-|---|---|
+| Files | What they hold |
+|:---|:---|
 | `model.js`, `kitten.js`, `shape.js`, `fluff.js`, `coats.js` | the body, the fur and the four coats |
 | `motion.js`, `walk.js`, `play.js`, `*-pose.js` | single movements |
 | `desktop.js`, `desktop-*.js`, `life.js`, `life-*.js` | the tracks the app plays, built from those movements |
