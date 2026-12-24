@@ -835,24 +835,20 @@ final class SettingsTabsTests: XCTestCase {
         }
     }
 
-    func testReadingComfortPicker() throws {
-        _ = NSApplication.shared
+    func testReadingComfortAtEachEndAndWithoutIt() throws {
         var state = PictureTests.state
-        let titles = WindowSnow.allCases.map(\.title)
-        XCTAssertNil(picker(titles, in: host(.snow, state: state, width: 520, height: 420, scheme: .light)))
-        for (index, snow) in WindowSnow.allCases.enumerated() {
-            state.windowSnow = snow
-            var sent: [Command] = []
-            let view = host(.snow, state: state, width: 520, height: 420, scheme: .light) { sent.append($0) }
-            let picker = try XCTUnwrap(picker(titles, in: view))
-            XCTAssertEqual(picker.selectedSegment, index)
-            XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
-            XCTAssertTrue(sent.isEmpty)
-            let next = (index + 1) % titles.count
-            picker.selectedSegment = next
-            XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
-            XCTAssertEqual(sent, [.setWindowSnow(WindowSnow.allCases[next])])
+        var heights: [Int?: CGFloat] = [:]
+        for percent in [nil, 0, 65, 100] {
+            state.windowSnow = percent
+            let section = VStack { WindowsSection(state: state) { _ in XCTFail("Rendering sent a command") } }
+                .padding(16).frame(width: 340).homeStyle()
+            let name = "reading_comfort_\(percent.map(String.init) ?? "older")"
+            for scheme in [ColorScheme.light, .dark] {
+                heights[percent] = try PictureTests().draw(section, "\(name)_\(scheme)", scheme: scheme).height
+            }
         }
+        let older = try XCTUnwrap(heights[nil])
+        for percent in [0, 65, 100] { XCTAssertGreaterThan(try XCTUnwrap(heights[percent]), older + 80) }
     }
 
     private func host(_ tab: SettingsTab, state: AgentState, width: CGFloat, height: CGFloat, scheme: ColorScheme,

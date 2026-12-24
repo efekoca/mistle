@@ -27,7 +27,6 @@ use effects_core::star_path::Stage;
 use effects_core::weather::Weather;
 use effects_core::{
     DEFAULT_WIND, Density, FlakeMode, FlakeSize, Rect, SnowmanStyle, WINDS, Wind, Window,
-    WindowSnow,
 };
 
 pub const SNOW_WGSL: &str = concat!(
@@ -80,9 +79,6 @@ pub const WORKGROUP: usize = 64;
 /// flakes. Provisional, not yet tuned on screen.
 const REDUCED_WIND: f32 = 0.4;
 const REDUCED_FRONT: f32 = 0.3;
-
-/// The share of its opacity a flake loses in front of a window with soft snow there.
-const SOFT_VEIL: f32 = 0.7;
 
 /// Far flakes fade around a window while it moves, since their mask trails it on screen by a few
 /// frames. Seconds to fade out, to stay faded after the last move and to come back.
@@ -598,12 +594,9 @@ impl Snow {
         };
     }
 
-    pub fn set_window_snow(&mut self, snow: WindowSnow) {
-        self.params.veil = match snow {
-            WindowSnow::Full => 0.0,
-            WindowSnow::Soft => SOFT_VEIL,
-            WindowSnow::Off => 1.0,
-        };
+    /// Lets `percent` of the falling snow show in front of windows.
+    pub fn set_window_snow(&mut self, percent: u8) {
+        self.params.veil = 1.0 - f32::from(percent.min(100)) / 100.0;
     }
 
     pub fn set_fps(&mut self, fps: f32) {

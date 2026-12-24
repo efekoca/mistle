@@ -111,19 +111,6 @@ public enum ObjectLayer: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// How much falling snow shows in front of application windows.
-public enum WindowSnow: String, Codable, CaseIterable, Sendable {
-    case full, soft, off
-
-    public var title: String {
-        switch self {
-        case .full: "Full Snow"
-        case .soft: "Soft Snow"
-        case .off: "No Snow"
-        }
-    }
-}
-
 public enum SnowmanStyle: String, Codable, CaseIterable, Sendable {
     case plain
     case topHat = "top_hat"
@@ -171,7 +158,8 @@ public enum Command: Codable, Equatable, Sendable {
     case endBreak
     case setDockSupport(Bool)
     case setKeepWindowsClean(Bool)
-    case setWindowSnow(WindowSnow)
+    /// Percent of the falling snow that shows in front of windows.
+    case setWindowSnow(Int)
     case setScreen(key: String, on: Bool)
     /// Puts the winter wallpaper on every screen, or what they showed before back.
     case setWallpaper(Bool)
@@ -217,7 +205,7 @@ public enum Command: Codable, Equatable, Sendable {
     case quit
 
     private enum Key: String, CodingKey {
-        case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level, snow
+        case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level
         case tree, gifts, percent, layer, style, coat, all, screen, code, reportMs
     }
 
@@ -239,7 +227,7 @@ public enum Command: Codable, Equatable, Sendable {
         case "end_break": self = .endBreak
         case "set_dock_support": self = .setDockSupport(try c.decode(Bool.self, forKey: .on))
         case "set_keep_windows_clean": self = .setKeepWindowsClean(try c.decode(Bool.self, forKey: .on))
-        case "set_window_snow": self = .setWindowSnow(try c.decode(WindowSnow.self, forKey: .snow))
+        case "set_window_snow": self = .setWindowSnow(try c.decode(Int.self, forKey: .percent))
         case "set_screen":
             self = .setScreen(key: try c.decode(String.self, forKey: .key), on: try c.decode(Bool.self, forKey: .on))
         case "set_tree": self = .setTree(try c.decode(TreeDesign.self, forKey: .tree))
@@ -335,9 +323,9 @@ public enum Command: Codable, Equatable, Sendable {
         case .setKeepWindowsClean(let on):
             try c.encode("set_keep_windows_clean", forKey: .type)
             try c.encode(on, forKey: .on)
-        case .setWindowSnow(let snow):
+        case .setWindowSnow(let percent):
             try c.encode("set_window_snow", forKey: .type)
-            try c.encode(snow, forKey: .snow)
+            try c.encode(percent, forKey: .percent)
         case .setScreen(let key, let on):
             try c.encode("set_screen", forKey: .type)
             try c.encode(key, forKey: .key)
@@ -474,7 +462,7 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var dockSupport: DockSupport
     public var keepWindowsClean: Bool
     /// Older v3 agents always show full snow in front of windows.
-    public var windowSnow: WindowSnow?
+    public var windowSnow: Int?
     public var screens: [Screen]
     public var previewing: Bool
     public var tree: TreeDesign?

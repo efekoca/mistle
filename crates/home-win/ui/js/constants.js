@@ -23,12 +23,6 @@ export const FLAKE_SIZES = [
   { id: "medium", title: "Medium" },
 ];
 
-export const WINDOW_SNOW = [
-  { id: "full", title: "Full Snow" },
-  { id: "soft", title: "Soft Snow" },
-  { id: "off", title: "No Snow" },
-];
-
 export const OBJECT_LAYERS = [
   { id: "behind", title: "Behind" },
   { id: "moving", title: "While Moving" },

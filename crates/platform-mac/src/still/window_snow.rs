@@ -1,6 +1,6 @@
-//! Falling snow in front of application windows, at each strength a user can choose.
+//! Falling snow in front of application windows, from all of it down to none.
 
-use effects_core::{FlakeMode, FlakeSize, WindowSnow};
+use effects_core::{FlakeMode, FlakeSize};
 
 use super::*;
 
@@ -32,14 +32,14 @@ fn snow_fades_in_front_of_windows_and_nowhere_else() {
         (FlakeMode::Natural, FlakeSize::Small),
         (FlakeMode::Rich, FlakeSize::Medium),
     ] {
-        let [full, soft, off] = [WindowSnow::Full, WindowSnow::Soft, WindowSnow::Off].map(|snow| {
+        let [full, most, some, none] = [100, 60, 30, 0].map(|percent| {
             let image = render_with(
                 WIDTH,
                 HEIGHT,
                 SECONDS * 30,
                 |_, sky| {
                     sky.set_flakes(style, size);
-                    sky.set_window_snow(snow);
+                    sky.set_window_snow(percent);
                 },
                 |_| {
                     vec![Window {
@@ -51,13 +51,18 @@ fn snow_fades_in_front_of_windows_and_nowhere_else() {
                 // Flakes land in no fixed order, so two runs would build slightly different piles.
                 |_, params| params.deposit = 0.0,
             );
-            image.save(&format!("window_snow_{style:?}_{snow:?}").to_lowercase());
+            image.save(&format!("window_snow_{style:?}_{percent}").to_lowercase());
             // A flake is still changing when it has just crossed an edge.
             (split(&image, grown(-50.0)).0, split(&image, grown(50.0)).1)
         });
-        let share = soft.0 as f64 / full.0 as f64;
-        assert!((0.27..0.33).contains(&share), "{style:?}: {share:.3}");
-        assert_eq!(off.0, 0, "{style:?}");
-        assert!(soft.1 == full.1 && off.1 == full.1, "{style:?}");
+        for (picture, wanted) in [(&most, 0.6), (&some, 0.3)] {
+            let share = picture.0 as f64 / full.0 as f64;
+            assert!((share - wanted).abs() < 0.03, "{style:?}: {share:.3}");
+        }
+        assert_eq!(none.0, 0, "{style:?}");
+        assert!(
+            [most.1, some.1, none.1].iter().all(|o| *o == full.1),
+            "{style:?}"
+        );
     }
 }

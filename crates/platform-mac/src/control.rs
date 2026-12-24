@@ -25,7 +25,8 @@ use effects_core::recipe::Recipe;
 use effects_core::wallpaper::MotionScene;
 use effects_core::weather::{Automatic, Chosen, Weather};
 use effects_core::{
-    CatCoat, DEFAULT_FPS, DEFAULT_WIND, DENSITIES, FRAME_RATES, Settings, WINDS, WindowSnow,
+    CatCoat, DEFAULT_FPS, DEFAULT_WIND, DEFAULT_WINDOW_SNOW, DENSITIES, FRAME_RATES, Settings,
+    WINDS,
 };
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
@@ -39,7 +40,7 @@ use objc2_quartz_core::CACurrentMediaTime;
 pub(crate) static WEATHER: Mutex<Chosen> = Mutex::new(Chosen::DEFAULT);
 pub(crate) static FPS: AtomicU32 = AtomicU32::new(DEFAULT_FPS);
 pub(crate) static CLEAN: AtomicBool = AtomicBool::new(false);
-pub(crate) static WINDOW_SNOW: Mutex<WindowSnow> = Mutex::new(WindowSnow::Soft);
+pub(crate) static WINDOW_SNOW: AtomicU8 = AtomicU8::new(DEFAULT_WINDOW_SNOW);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
 static CAT_ENABLED: AtomicBool = AtomicBool::new(false);
 static CAT_COAT: AtomicU8 = AtomicU8::new(CatCoat::Ginger as u8);
@@ -896,7 +897,7 @@ fn show() {
     RESTING_WIND.store(rests(saving, &settings, preview), Relaxed);
     HELD_WIND.store(held_share(&settings, preview), Relaxed);
     CLEAN.store(settings.keep_windows_clean, Relaxed);
-    *WINDOW_SNOW.lock().unwrap() = settings.window_snow();
+    WINDOW_SNOW.store(settings.window_snow(), Relaxed);
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
     let enabled = settings.cat_enabled() && crate::snow::cat_available();

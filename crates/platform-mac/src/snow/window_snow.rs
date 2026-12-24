@@ -1,6 +1,6 @@
 //! How each flake fades in front of application windows, read back from the GPU.
 
-use effects_core::{DENSITIES, Rect, Window, WindowSnow};
+use effects_core::{DENSITIES, Rect, Window};
 use effects_render::{PARTICLE_BYTES, Snow};
 
 use super::crystals::Stage;
@@ -41,14 +41,15 @@ fn flakes_fade_gradually_whatever_windows_and_the_setting_do() {
     snow.set_dock(Some(Rect::new(150.0, 340.0, 300.0, 60.0)));
     let window = |x, y| Some(Rect::new(x, y, 320.0, 220.0));
     let mut last: Vec<Flake> = Vec::new();
-    for (frame, strength, veil) in [
-        (window(20.0, 40.0), WindowSnow::Soft, 0.7),
-        (window(240.0, 70.0), WindowSnow::Soft, 0.7),
-        (None, WindowSnow::Soft, 0.7),
-        (window(100.0, 40.0), WindowSnow::Off, 1.0),
-        (window(100.0, 40.0), WindowSnow::Full, 0.0),
+    for (frame, percent, veil) in [
+        (window(20.0, 40.0), 30, 0.7),
+        (window(240.0, 70.0), 30, 0.7),
+        (None, 30, 0.7),
+        (window(100.0, 40.0), 0, 1.0),
+        (window(100.0, 40.0), 60, 0.4),
+        (window(100.0, 40.0), 100, 0.0),
     ] {
-        snow.set_window_snow(strength);
+        snow.set_window_snow(percent);
         let windows: Vec<_> = frame
             .map(|frame| Window {
                 id: 1,
@@ -66,7 +67,7 @@ fn flakes_fade_gradually_whatever_windows_and_the_setting_do() {
             stage.draw(&params);
             let now = flakes(&stage, params.count);
             for (was, is) in last.iter().zip(&now).filter(|(a, b)| a.seed == b.seed) {
-                assert!((is.veil - was.veil).abs() < 0.05, "{strength:?} {step}");
+                assert!((is.veil - was.veil).abs() < 0.05, "{percent} {step}");
             }
             last = now;
             if step < 30 {
@@ -77,9 +78,9 @@ fn flakes_fade_gradually_whatever_windows_and_the_setting_do() {
             assert!(frame.is_none() || last.iter().filter(faded).count() > 50);
             for flake in &last {
                 if faded(&flake) {
-                    assert!((flake.veil - veil).abs() < 1e-4, "{strength:?} {step}");
+                    assert!((flake.veil - veil).abs() < 1e-4, "{percent} {step}");
                 } else if flake.depth <= BACK || !outer.is_some_and(|r| r.contains(flake.at)) {
-                    assert_eq!(flake.veil, 0.0, "{strength:?} {step}");
+                    assert_eq!(flake.veil, 0.0, "{percent} {step}");
                 }
             }
         }

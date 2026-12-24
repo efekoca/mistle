@@ -244,19 +244,44 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testWindowSnowCommandsAndLegacyState() throws {
-        XCTAssertEqual(WindowSnow.allCases.map(\.title), ["Full Snow", "Soft Snow", "No Snow"])
         var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
-        for (snow, token) in [(WindowSnow.full, "full"), (.soft, "soft"), (.off, "off"), (nil, nil)] {
-            fields["window_snow"] = token
+        for percent in [100, 30, 0, nil] {
+            fields["window_snow"] = percent
             let data = try JSONSerialization.data(withJSONObject: fields)
             let state = try Wire.decoder().decode(AgentState.self, from: data)
-            XCTAssertEqual(state.windowSnow, snow)
+            XCTAssertEqual(state.windowSnow, percent)
             XCTAssertEqual(try json(Wire.encoder().encode(Message.state(state))), try json(data))
-            guard let snow, let token else { continue }
-            let line = Wire.line(.setWindowSnow(snow))
-            XCTAssertEqual(try json(line), ["type": "set_window_snow", "snow": token])
-            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setWindowSnow(snow))
+            guard let percent else { continue }
+            let line = Wire.line(.setWindowSnow(percent))
+            XCTAssertEqual(try json(line), ["type": "set_window_snow", "percent": percent])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setWindowSnow(percent))
         }
+    }
+
+    func testReadingComfortSendsEachStepOnceWhileItMoves() {
+        var edit = WindowSnowEdit()
+        var sent: [Command] = []
+        // The agent is still answering the first step when the last one goes out.
+        func move(_ position: Double, saved: Int = 30) {
+            if let command = edit.move(to: position, saved: saved) { sent.append(command) }
+        }
+        edit.editingChanged(true, saved: 30)
+        for position in [30, 32.4, 32.6, 34, 37.4, 37.5, 41] { move(position) }
+        XCTAssertEqual(sent, [.setWindowSnow(35), .setWindowSnow(40)])
+        XCTAssertEqual(edit.position, 41)
+        for late in [30, 35, 40] { XCTAssertEqual(edit.percent(saved: late), 40) }
+        edit.settle()
+        XCTAssertEqual(edit.position, 41, "A knob that is held still stays under the pointer")
+        edit.editingChanged(false, saved: 35)
+        XCTAssertEqual(edit.position, 40)
+        edit.settle()
+        XCTAssertEqual(edit, WindowSnowEdit())
+        XCTAssertEqual(edit.percent(saved: 65), 65)
+
+        // Keyboard and VoiceOver steps arrive outside a drag.
+        sent = []
+        for position in [45.0, 50, 45, 45, 0] { move(position, saved: 40) }
+        XCTAssertEqual(sent, [45, 50, 45, 0].map(Command.setWindowSnow))
     }
 
     func testSnowmanStylesAndLegacyState() throws {

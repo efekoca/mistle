@@ -70,6 +70,8 @@ const store = {
     lastMemoryPreviewing: false,
     lastMemoryKey: null,
     treeSizeDraft: null,
+    windowSnowDraft: null,
+    windowSnowTimer: null,
     treePositionReset: false,
     treePositionResetTimer: null,
     treeGifts: initialTreeGifts,
@@ -523,6 +525,7 @@ function renderApp() {
       reduceMotion,
       uiState: store.uiState,
       send: sendAgentCommand,
+      getLatestState: () => store.state,
       requestRender: (fid) => scheduleRender(fid),
     });
   } else if (store.activeTab === "objects") {
@@ -825,6 +828,7 @@ onHostMessage((msg) => {
         }
         store.uiState.treePositionReset = false;
         store.uiState.treeSizeDraft = null;
+        store.uiState.windowSnowDraft = null;
         store.uiState.pendingRecipeTryUntil = 0;
         store.uiState.pendingGalleryFocusId = null;
       }

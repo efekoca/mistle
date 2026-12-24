@@ -30,7 +30,6 @@ use effects_core::wallpaper::schedule::{NextChange, TimeOfDay};
 use effects_core::weather::{Automatic, Chosen, RestingWind, Weather};
 use effects_core::{
     CatCoat, DEFAULT_WIND, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, Rect, Settings, WINDS,
-    WindowSnow,
 };
 use effects_render::{Params, SLOTS, Snow};
 
@@ -170,7 +169,7 @@ struct SnowConfig {
     held_share: f32,
     fps: u32,
     clean_windows: bool,
-    window_snow: WindowSnow,
+    window_snow: u8,
     flake_mode: FlakeMode,
     flake_size: FlakeSize,
     reduce_motion: bool,
@@ -2656,7 +2655,7 @@ mod tests {
         s.set_fps(20);
         s.dock_support = true;
         s.keep_windows_clean = true;
-        s.window_snow = Some(WindowSnow::Full);
+        s.window_snow = Some(65);
         s.effects_break = Some(EffectsBreak::start(10, Clock::new(UNIX_EPOCH, None)).unwrap());
         s.wallpaper = true;
         s.wallpaper_scene = Some("pine-valley".into());
@@ -2683,7 +2682,7 @@ mod tests {
         assert_eq!(state.wind_held, Some(false));
         assert!(state.paused && state.power_saving && state.keep_windows_clean);
         assert_eq!(state.dock_support, DockSupport::Exact);
-        assert_eq!(state.window_snow, Some(WindowSnow::Full));
+        assert_eq!(state.window_snow, Some(65));
         assert_eq!(state.break_max_minutes, Some(MAX_MINUTES));
         assert_eq!(state.break_until_ms, Some(600_000));
         assert_eq!(state.paused_manually, Some(false));
@@ -3506,9 +3505,8 @@ mod tests {
         let expected_rested = weather::rested(WINDS[initial.weather.wind].1, 0.5);
         assert_eq!(snow.params().wind, expected_rested.swirl);
         assert_eq!(snow.params().drift, expected_rested.drift);
-        assert_eq!(initial.window_snow, WindowSnow::Soft);
-        let soft = snow.params().veil;
-        assert!(soft > 0.0 && soft < 1.0);
+        assert_eq!(initial.window_snow, effects_core::DEFAULT_WINDOW_SNOW);
+        assert!((snow.params().veil - 0.7).abs() < 1e-6);
 
         let mut applied = initial;
         let half = weather;
@@ -3530,7 +3528,7 @@ mod tests {
         next_settings.set_wind(3);
         next_settings.set_fps(60);
         next_settings.keep_windows_clean = true;
-        next_settings.window_snow = Some(WindowSnow::Off);
+        next_settings.window_snow = Some(0);
         let next_system = SystemState {
             power: PowerState {
                 on_battery: true,
@@ -3875,7 +3873,7 @@ mod tests {
         right.set_density(DENSITIES[3].1);
         right.set_wind(WINDS[3].1);
         right.set_power_scale(0.5);
-        right.set_window_snow(WindowSnow::Off);
+        right.set_window_snow(0);
 
         // On wake, `Ledger::retry` follows the window to left's newest buffer and clears the
         // guard bit in `clear_mask` while adopting wake-time settings.

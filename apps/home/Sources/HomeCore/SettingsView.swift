@@ -373,28 +373,104 @@ struct ScreensSection: View {
     }
 }
 
+struct WindowSnowEdit: Hashable {
+    /// Where the knob is. It rests between two steps only while it is dragged.
+    private(set) var position: Double?
+    private var dragging = false
+
+    func percent(saved: Int) -> Int {
+        position.map { Int(($0 / 5).rounded()) * 5 } ?? saved
+    }
+
+    /// Every new step goes out at once, so that the snow changes along with the knob.
+    mutating func move(to position: Double, saved: Int) -> Command? {
+        let before = percent(saved: saved)
+        self.position = position
+        let percent = percent(saved: saved)
+        if !dragging { self.position = Double(percent) }
+        return percent == before ? nil : .setWindowSnow(percent)
+    }
+
+    mutating func editingChanged(_ editing: Bool, saved: Int) {
+        dragging = editing
+        if !editing { position = Double(percent(saved: saved)) }
+    }
+
+    mutating func settle() {
+        if !dragging { position = nil }
+    }
+}
+
+private struct ReadingComfort: View {
+    let saved: Int
+    let send: (Command) -> Void
+    @State private var edit = WindowSnowEdit()
+
+    private var note: String {
+        switch edit.percent(saved: saved) {
+        case 0: "Snow disappears in front of your windows and stays full on the desktop."
+        case 100: "Snow is as bright in front of your windows as on the desktop."
+        default: "Snow fades in front of your windows and stays full on the desktop."
+        }
+    }
+
+    private func move(to position: Double) {
+        if let command = edit.move(to: min(max(position, 0), 100), saved: saved) { send(command) }
+    }
+
+    private func press(_ change: Int) -> KeyPress.Result {
+        move(to: Double(edit.percent(saved: saved) + change))
+        return .handled
+    }
+
+    var body: some View {
+        let percent = edit.percent(saved: saved)
+        let knob = Binding(get: { edit.position ?? Double(saved) }, set: move)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Reading Comfort")
+                Spacer()
+                Text("\(percent)%").monospacedDigit()
+            }
+            .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                // A step would draw a row of tick marks here, and without one the system moves by 10.
+                Slider(value: knob, in: 0...100) { edit.editingChanged($0, saved: saved) }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .onKeyPress(keys: [.leftArrow, .downArrow]) { _ in press(-5) }
+                    .onKeyPress(keys: [.rightArrow, .upArrow]) { _ in press(5) }
+                    .accessibilityRepresentation {
+                        Slider(value: knob, in: 0...100, step: 5)
+                            .accessibilityLabel("Reading Comfort")
+                            .accessibilityValue("\(percent) percent")
+                            .accessibilityHint("Sets how much snow shows in front of windows on every screen.")
+                    }
+                HStack {
+                    Note("No Snow")
+                    Spacer()
+                    Note("Full Snow")
+                }
+                .accessibilityHidden(true)
+            }
+            Note(note).padding(.top, 4)
+        }
+        // Answers to earlier steps still arrive after the last one and must not move the knob.
+        .task(id: [edit, saved] as [AnyHashable]) {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { edit.settle() }
+        }
+    }
+}
+
 struct WindowsSection: View {
     let state: AgentState
     let send: (Command) -> Void
 
-    private func note(_ snow: WindowSnow) -> String {
-        switch snow {
-        case .full: "Snow is as bright in front of your windows as on the desktop."
-        case .soft: "Snow fades in front of your windows and stays full on the desktop."
-        case .off: "Snow disappears in front of your windows and stays full on the desktop."
-        }
-    }
-
     var body: some View {
         Card(spacing: 4) {
             Heading("Windows").padding(.bottom, 4)
-            if let snow = state.windowSnow {
-                ChoiceRow(label: "Reading Comfort", choices: WindowSnow.allCases, title: \.title, selection: Binding(
-                    get: { snow }, set: { if $0 != snow { send(.setWindowSnow($0)) } }
-                ))
-                .accessibilityHint("Sets how much snow shows in front of windows on every screen.")
-                Note(note(snow)).padding(.top, 4)
-            }
+            if let snow = state.windowSnow { ReadingComfort(saved: snow, send: send).padding(.top, 6) }
             let divided = state.windowSnow != nil
             Toggle(isOn: Binding(get: { state.keepWindowsClean }, set: { send(.setKeepWindowsClean($0)) })) {
                 HStack(spacing: 8) {

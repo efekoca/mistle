@@ -179,8 +179,9 @@ impl Ticker {
             s.snow.borrow_mut().follow(&weather);
         }
         s.snow.borrow_mut().set_clean_windows(CLEAN.load(Relaxed));
-        let window_snow = *WINDOW_SNOW.lock().unwrap();
-        s.snow.borrow_mut().set_window_snow(window_snow);
+        s.snow
+            .borrow_mut()
+            .set_window_snow(WINDOW_SNOW.load(Relaxed));
         let reduce = REDUCE_MOTION.load(Relaxed);
         if s.reduce_motion.replace(reduce) != reduce {
             s.snow.borrow_mut().set_reduce_motion(reduce);

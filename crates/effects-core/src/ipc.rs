@@ -10,7 +10,7 @@ use crate::recipe::Recipe;
 use crate::tree::{Tree, TreeGifts};
 use crate::{
     CatCoat, DENSITIES, FRAME_RATES, FlakeMode, FlakeSize, MotionLevel, ObjectLayer, Settings,
-    SnowmanStyle, WINDS, WindowSnow,
+    SnowmanStyle, WINDS,
 };
 
 /// Raised whenever a change would break the other side.
@@ -56,8 +56,9 @@ pub enum Command {
     SetKeepWindowsClean {
         on: bool,
     },
+    /// How much of the falling snow still shows in front of windows, from 0 to 100.
     SetWindowSnow {
-        snow: WindowSnow,
+        percent: u16,
     },
     SetTree {
         tree: Tree,
@@ -234,7 +235,7 @@ pub struct State {
     pub dock_support: DockSupport,
     pub keep_windows_clean: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_snow: Option<WindowSnow>,
+    pub window_snow: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<Tree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,6 +444,9 @@ impl Command {
             Command::SetFps { fps } if !FRAME_RATES.contains(fps) => {
                 Err(format!("unsupported frame rate '{fps}'"))
             }
+            Command::SetWindowSnow { percent } if *percent > 100 => {
+                Err("Choose how much snow shows from 0% to 100%.".into())
+            }
             Command::SetTreeSize { percent } if !crate::tree::valid_size(*percent) => {
                 Err("Choose a tree size from 60% to 150% in steps of 5%.".into())
             }
@@ -525,7 +529,7 @@ impl Settings {
             Command::EndBreak => self.effects_break = None,
             Command::SetDockSupport { on } => self.dock_support = *on,
             Command::SetKeepWindowsClean { on } => self.keep_windows_clean = *on,
-            Command::SetWindowSnow { snow } => self.window_snow = Some(*snow),
+            Command::SetWindowSnow { percent } => self.window_snow = u8::try_from(*percent).ok(),
             Command::SetTree { tree } => self.tree = Some(*tree),
             Command::SetTreeGifts { gifts } => self.tree_gifts = Some(*gifts),
             Command::SetTreeSize { percent } => self.tree_size = Some(*percent),
@@ -747,7 +751,7 @@ mod tests {
             flake_mode: Some(FlakeMode::Rich),
             flake_size: Some(FlakeSize::Medium),
             fps: Some(60),
-            window_snow: Some(WindowSnow::Off),
+            window_snow: Some(0),
             object_layer: Some(ObjectLayer::Front),
             wallpaper_motion_level: Some(MotionLevel::Vivid),
             wallpaper_motion_details: Some(true),
@@ -778,7 +782,7 @@ mod tests {
         assert_eq!(state.tree, Some(Tree::default()));
         assert_eq!(state.tree_gifts, Some(TreeGifts::default()));
         assert_eq!(state.tree_size, Some(100));
-        assert_eq!(state.window_snow, Some(WindowSnow::Soft));
+        assert_eq!(state.window_snow, Some(crate::DEFAULT_WINDOW_SNOW));
         assert_eq!(state.object_layer, Some(ObjectLayer::Behind));
         assert_eq!(state.snowman_style, Some(SnowmanStyle::TopHat));
         assert_eq!(state.flake_mode, Some(FlakeMode::Subtle));
@@ -874,22 +878,26 @@ mod tests {
     }
 
     #[test]
-    fn window_snow_commands_persist_the_exact_wire_tokens() {
+    fn window_snow_is_a_share_from_none_to_all() {
         let mut settings = Settings::default();
-        assert_eq!(settings.window_snow(), WindowSnow::Soft);
-        for (token, snow) in [
-            ("full", WindowSnow::Full),
-            ("off", WindowSnow::Off),
-            ("soft", WindowSnow::Soft),
-        ] {
-            let line = format!(r#"{{"type":"set_window_snow","snow":"{token}"}}"#);
-            let command = Command::parse(&line).unwrap();
-            assert_eq!(command, Command::SetWindowSnow { snow });
-            settings.apply(&command).unwrap();
+        let set = |s: &mut Settings, percent: u32| {
+            let line = format!(r#"{{"type":"set_window_snow","percent":{percent}}}"#);
+            s.apply(&Command::parse(&line)?)
+        };
+        for percent in [100, 0, 65, 30] {
+            set(&mut settings, percent).unwrap();
             let saved = serde_json::to_value(&settings).unwrap();
-            assert_eq!(saved["window_snow"], token);
+            assert_eq!(saved["window_snow"], percent);
             settings = serde_json::from_value(saved).unwrap();
-            assert_eq!(settings.window_snow(), snow);
+            assert_eq!(u32::from(settings.window_snow()), percent);
+        }
+        let before = settings.clone();
+        for percent in [101, 256, 1000] {
+            assert_eq!(
+                set(&mut settings, percent),
+                Err("Choose how much snow shows from 0% to 100%.".into())
+            );
+            assert_eq!(settings, before);
         }
     }
 
@@ -1294,9 +1302,12 @@ mod tests {
             r#"{"type":"set_object_layer","layer":{"front":null}}"#,
             r#"{"type":"set_object_layer","layer":null}"#,
             r#"{"type":"set_object_layer"}"#,
-            r#"{"type":"set_window_snow","snow":"future"}"#,
-            r#"{"type":"set_window_snow","snow":"Soft"}"#,
-            r#"{"type":"set_window_snow","snow":true}"#,
+            r#"{"type":"set_window_snow","percent":101}"#,
+            r#"{"type":"set_window_snow","percent":-5}"#,
+            r#"{"type":"set_window_snow","percent":30.5}"#,
+            r#"{"type":"set_window_snow","percent":"30"}"#,
+            r#"{"type":"set_window_snow","percent":null}"#,
+            r#"{"type":"set_window_snow","snow":"soft"}"#,
             r#"{"type":"set_window_snow"}"#,
             r#"{"type":"set_snowman_style","style":"future"}"#,
             r#"{"type":"set_snowman_style","style":{"plain":null}}"#,

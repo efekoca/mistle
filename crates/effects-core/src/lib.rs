@@ -131,6 +131,8 @@ impl Wind {
 pub const FRAME_RATES: [u32; 4] = [15, 20, 30, 60];
 pub const DEFAULT_FPS: u32 = 30;
 
+pub const DEFAULT_WINDOW_SNOW: u8 = 30;
+
 /// Strength of the scene animation when wallpaper motion is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase", try_from = "String")]
@@ -174,29 +176,6 @@ impl TryFrom<String> for ObjectLayer {
             "moving" => Ok(Self::Moving),
             "front" => Ok(Self::Front),
             _ => Err("unknown object layer"),
-        }
-    }
-}
-
-/// How much falling snow shows in front of application windows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase", try_from = "String")]
-pub enum WindowSnow {
-    Full,
-    #[default]
-    Soft,
-    Off,
-}
-
-impl TryFrom<String> for WindowSnow {
-    type Error = &'static str;
-
-    fn try_from(token: String) -> Result<Self, Self::Error> {
-        match token.as_str() {
-            "full" => Ok(Self::Full),
-            "soft" => Ok(Self::Soft),
-            "off" => Ok(Self::Off),
-            _ => Err("unknown window snow"),
         }
     }
 }
@@ -340,11 +319,12 @@ pub struct Settings {
     /// Windows catch no snow.
     #[serde(deserialize_with = "saved_preference")]
     pub keep_windows_clean: bool,
+    /// Percent of the falling snow that shows in front of windows.
     #[serde(
         deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
-    pub window_snow: Option<WindowSnow>,
+    pub window_snow: Option<u8>,
     /// Keys of the screens without snow.
     pub screens_off: Vec<String>,
     #[serde(skip_serializing_if = "screens::DisplayKeys::is_empty")]
@@ -500,8 +480,10 @@ impl Settings {
             .unwrap_or(100)
     }
 
-    pub fn window_snow(&self) -> WindowSnow {
-        self.window_snow.unwrap_or_default()
+    pub fn window_snow(&self) -> u8 {
+        self.window_snow
+            .filter(|&percent| percent <= 100)
+            .unwrap_or(DEFAULT_WINDOW_SNOW)
     }
 
     pub fn object_layer(&self) -> ObjectLayer {
@@ -743,13 +725,40 @@ mod tests {
     }
 
     #[test]
-    fn older_or_unknown_window_snow_is_soft_and_is_not_written() {
-        for file in ["{}", r#"{"window_snow":"future"}"#, r#"{"window_snow":7}"#] {
-            let settings: Settings = serde_json::from_str(file).unwrap();
-            assert_eq!(settings.window_snow(), WindowSnow::Soft, "{file}");
-            assert_eq!(settings, Settings::default(), "{file}");
-            let saved = serde_json::to_value(&settings).unwrap();
-            assert!(saved.get("window_snow").is_none(), "{file}");
+    fn older_or_unknown_window_snow_falls_back_and_keeps_the_other_settings() {
+        let mut file = serde_json::json!({ "tree_size": 125 });
+        let old: Settings = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(old.window_snow(), DEFAULT_WINDOW_SNOW);
+        assert!(
+            serde_json::to_value(&old)
+                .unwrap()
+                .get("window_snow")
+                .is_none()
+        );
+        for bad in [
+            serde_json::json!("full"),
+            serde_json::json!("soft"),
+            serde_json::json!("off"),
+            serde_json::json!(-5),
+            serde_json::json!(30.5),
+            serde_json::json!(300),
+            serde_json::json!(true),
+        ] {
+            file["window_snow"] = bad;
+            let loaded: Settings = serde_json::from_value(file.clone()).unwrap();
+            assert_eq!(loaded, old, "{file}");
+        }
+        for (saved, shown) in [
+            (0, 0),
+            (7, 7),
+            (100, 100),
+            (101, DEFAULT_WINDOW_SNOW),
+            (255, DEFAULT_WINDOW_SNOW),
+        ] {
+            file["window_snow"] = saved.into();
+            let loaded: Settings = serde_json::from_value(file.clone()).unwrap();
+            assert_eq!(loaded.window_snow(), shown, "{file}");
+            assert_eq!(loaded.tree_size(), 125);
         }
     }
 

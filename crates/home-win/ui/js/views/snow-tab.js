@@ -5,7 +5,6 @@
 import {
   FLAKE_MODES,
   FLAKE_SIZES,
-  WINDOW_SNOW,
   computeBreakControls,
   disambiguateScreenNames,
   normalizeWindowsStatus,
@@ -30,11 +29,6 @@ const RESTING_WIND_NOTE =
 const STEADY_WIND_NOTE = "Your wind stays the same all day.";
 const AUTOMATIC_NOTE =
   "Snow and wind come and go by themselves, with clear spells between. Choosing a density or a wind turns this off.";
-const WINDOW_SNOW_NOTES = {
-  full: "Snow is as bright in front of your windows as on the desktop.",
-  soft: "Snow fades in front of your windows and stays full on the desktop.",
-  off: "Snow disappears in front of your windows and stays full on the desktop.",
-};
 const FLAKE_STYLE_HINT =
   "Natural uses only soft flakes. Subtle adds a few crystals. Rich makes the crystals stand out.";
 
@@ -57,13 +51,14 @@ export function renderSnowTab({
   reduceMotion = false,
   uiState,
   send,
+  getLatestState,
   requestRender,
 }) {
   const nodes = [];
   nodes.push(renderEffectsCard({ state, isDark, uiState, send, requestRender }));
   nodes.push(renderSnowfallCard({ state, reduceMotion, send }));
   nodes.push(renderDisplaysCard({ state, send }));
-  nodes.push(renderWindowsTaskbarCard({ state, send }));
+  nodes.push(renderWindowsTaskbarCard({ state, uiState, send, getLatestState, requestRender }));
   return nodes;
 }
 
@@ -546,22 +541,87 @@ function renderDisplaysCard({ state, send }) {
   );
 }
 
-function renderWindowsTaskbarCard({ state, send }) {
-  const windowSnow = state.window_snow;
-  const reading = windowSnow
-    ? h(
-        "div",
-        { className: "col", style: { gap: "8px" } },
-        createChoiceRow({
-          label: "Reading Comfort",
-          choices: WINDOW_SNOW,
-          value: windowSnow,
-          focusPrefix: "snow-window-snow",
-          title: "Sets how much snow shows in front of windows on every display.",
-          onChange: (snow) => send({ type: "set_window_snow", snow }),
-        }),
-        createNote(WINDOW_SNOW_NOTES[windowSnow])
-      )
+function windowSnowNote(percent) {
+  if (percent === 0) {
+    return "Snow disappears in front of your windows and stays full on the desktop.";
+  }
+  if (percent === 100) {
+    return "Snow is as bright in front of your windows as on the desktop.";
+  }
+  return "Snow fades in front of your windows and stays full on the desktop.";
+}
+
+function renderReadingComfort({ state, uiState, send, getLatestState, requestRender }) {
+  let percent = uiState.windowSnowDraft ?? state.window_snow;
+  const value = h("span", { className: "tabular", text: `${percent}%` });
+  const note = h("p", {
+    className: "note",
+    style: { marginTop: "4px" },
+    text: windowSnowNote(percent),
+  });
+
+  // Answers to earlier steps still arrive after the last one and must not move the knob.
+  const keepDraftUntilAnswersStop = () => {
+    const answer = getLatestState()?.window_snow;
+    clearTimeout(uiState.windowSnowTimer);
+    uiState.windowSnowTimer = setTimeout(() => {
+      if (getLatestState()?.window_snow !== answer) {
+        keepDraftUntilAnswersStop();
+        return;
+      }
+      uiState.windowSnowDraft = null;
+      requestRender();
+    }, 500);
+  };
+
+  const slider = h("input", {
+    type: "range",
+    className: "slider-input",
+    style: { margin: "0" },
+    min: 0,
+    max: 100,
+    step: 5,
+    value: percent,
+    "aria-label": "Reading Comfort",
+    "aria-valuetext": `${percent} percent`,
+    title: "Sets how much snow shows in front of windows on every display.",
+    dataset: { focusId: "snow-window-snow" },
+    onInput: (e) => {
+      const next = Number.parseInt(e.target.value, 10);
+      if (next === percent) return;
+      percent = next;
+      value.textContent = `${next}%`;
+      note.textContent = windowSnowNote(next);
+      e.target.setAttribute("aria-valuetext", `${next} percent`);
+      uiState.windowSnowDraft = next;
+      keepDraftUntilAnswersStop();
+      send({ type: "set_window_snow", percent: next });
+    },
+  });
+
+  return h(
+    "div",
+    { className: "col" },
+    h(
+      "div",
+      { className: "row field-label", "aria-hidden": "true" },
+      h("span", { text: "Reading Comfort" }),
+      value
+    ),
+    slider,
+    h(
+      "div",
+      { className: "row note", "aria-hidden": "true" },
+      h("span", { text: "No Snow" }),
+      h("span", { text: "Full Snow" })
+    ),
+    note
+  );
+}
+
+function renderWindowsTaskbarCard({ state, uiState, send, getLatestState, requestRender }) {
+  const reading = Number.isInteger(state.window_snow)
+    ? renderReadingComfort({ state, uiState, send, getLatestState, requestRender })
     : null;
 
   const keepClean = createSwitch({
