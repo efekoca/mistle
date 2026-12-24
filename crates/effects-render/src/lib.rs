@@ -43,6 +43,9 @@ pub const SHATTER_WGSL: &str = include_str!("../../../shaders/shatter.wgsl");
 /// windows.
 pub const SLOTS: usize = 16;
 pub const DOCK: usize = SLOTS - 1;
+/// Windows that can hide the snow behind them, with the Dock: more than have a pile, since panels
+/// and small windows hide it too.
+pub const RECTS: usize = 32;
 /// The window slots, as a mask.
 const WINDOW_SLOTS: u32 = (1 << DOCK) - 2;
 const PLOW_FIRS: u32 = 1 << 3;
@@ -260,7 +263,7 @@ pub struct Params {
     /// The wind's drift to the right at the height of a gust, in points per second.
     pub drift: f32,
     pub surface: [Surface; SLOTS],
-    pub rect: [[f32; 4]; SLOTS],
+    pub rect: [[f32; 4]; RECTS],
     pub fade_rect: [f32; 4],
     /// The pointer's path this frame, from x, y to x, y, and the velocity of the snow it sweeps.
     pub sweep: [f32; 4],
@@ -342,7 +345,9 @@ pub struct Params {
     pub veil: f32,
     /// Balls in the user's hand or in flight. The hosts draw them in front of the cat.
     pub held_balls: u32,
-    pub padding: [f32; 2],
+    /// Bit i: the window at `rect[i]` catches snow, so it takes some from the edges behind it.
+    pub catching: u32,
+    pub padding: f32,
 }
 
 /// Ambient snow height cap in points, matching `max_height` in snow.wgsl.
@@ -449,6 +454,8 @@ pub struct Snow {
     power_scale: f32,
     wind: Wind,
     reduce_motion: bool,
+    /// Windows that float over the others and catch no snow.
+    panels: Vec<u32>,
     /// Last step's mask rectangles by window.
     masks: Vec<(u32, [f32; 4])>,
     /// Sole owner of the current drag fade, including its hold and release.
@@ -526,6 +533,7 @@ impl Snow {
             power_scale: 1.0,
             wind: WINDS[DEFAULT_WIND].1,
             reduce_motion: false,
+            panels: Vec::new(),
             masks: Vec::new(),
             fade_window: None,
             last_move: f64::NEG_INFINITY,
@@ -913,6 +921,12 @@ impl Snow {
         }
     }
 
+    /// The windows that float over the others, for the next steps: they hide the snow behind them
+    /// and catch none.
+    pub fn set_panels(&mut self, panels: &[u32]) {
+        panels.clone_into(&mut self.panels);
+    }
+
     /// Advances one frame. `windows` are front to back, in this screen's coordinates; `held` are
     /// windows that still exist off screen. A window keeps its slot and pile while it is in
     /// either; a newly assigned slot starts empty, and a held one is given up only when a visible
@@ -943,17 +957,19 @@ impl Snow {
         }
         let catching: Vec<&Window> = windows
             .iter()
-            .filter(|w| catches_snow(&w.frame))
+            .filter(|w| catches_snow(&w.frame) && !self.panels.contains(&w.id))
             .take(DOCK - 1)
             .collect();
         let mut spill = 0;
         for s in 1..DOCK {
             let Some(o) = self.owners[s] else { continue };
-            if windows.iter().any(|w| w.id == o.id) {
+            // A window that starts to float drops its pile as if it had closed.
+            let floats = self.panels.contains(&o.id);
+            if !floats && windows.iter().any(|w| w.id == o.id) {
                 continue;
             }
             let handed = self.handing.contains(&o.id);
-            if !handed && held.contains(&o.id) {
+            if !floats && !handed && held.contains(&o.id) {
                 continue;
             }
             if !handed && (o.live_at + 1 == frame || self.spilling.contains(&o.id)) {
@@ -995,8 +1011,20 @@ impl Snow {
             p.rect[0] = [d.x as f32, d.y as f32, d.width as f32, d.height as f32];
             order = 1;
         }
-        let mut masks = Vec::with_capacity(catching.len());
-        for w in &catching {
+        p.catching = 0;
+        let mut masks = Vec::with_capacity(windows.len().min(RECTS));
+        let mut next = catching.iter().peekable();
+        // The other windows share what the catching ones leave, from the front.
+        const { assert!(DOCK <= RECTS && RECTS <= u32::BITS as usize) };
+        let mut spare = RECTS - order as usize - catching.len();
+        for w in windows {
+            let catches = next.next_if(|c| std::ptr::eq(**c, w)).is_some();
+            if !catches {
+                if spare == 0 {
+                    continue;
+                }
+                spare -= 1;
+            }
             // A closing window can still own the last slot for its spill this frame.
             // The new window already occludes the desktop, even before it gets a pile.
             let f = w.frame;
@@ -1004,6 +1032,10 @@ impl Snow {
             p.rect[order as usize] = [f.x as f32, f.y as f32, f.width as f32, f.height as f32];
             masks.push((w.id, p.rect[order as usize]));
             order += 1;
+            if !catches {
+                continue;
+            }
+            p.catching |= 1 << window_order;
             let owned = self
                 .owners
                 .iter()
@@ -2790,15 +2822,105 @@ mod tests {
         assert_eq!(snow.params().hold_mask, 0);
     }
 
-    #[test]
-    fn small_windows_catch_no_snow() {
-        let mut snow = Snow::new(1512.0, 982.0, DENSITIES[1].1, 30.0);
-        let tooltip = Window {
-            id: 3,
-            frame: Rect::new(0.0, 0.0, 100.0, 30.0),
+    /// A small bar across the top edge of `window(_, x)`.
+    fn bar(id: u32, x: f64) -> Window {
+        Window {
+            id,
+            frame: Rect::new(x + 100.0, 85.0, 200.0, 30.0),
             seen: 0.0,
-        };
-        assert_eq!(snow.step(&[tooltip], &[]).rects, 0);
+        }
+    }
+
+    #[test]
+    fn small_windows_hide_the_pile_behind_them_and_catch_no_snow() {
+        let mut snow = snow();
+        let p = *snow.step(&[bar(3, 0.0), window(7, 0.0)], &[]);
+        assert_eq!((p.rects, p.catching), (2, 0b10));
+        assert_eq!(
+            p.rect[..2],
+            [[100., 85., 200., 30.], [0., 100., 400., 300.]]
+        );
+        assert_eq!((p.surface[1].order, p.surface[0].order), (1, 2));
+        assert_eq!(p.surface[2], Surface::default());
+        assert_eq!(snow.piles().map(|(id, ..)| id).collect::<Vec<_>>(), [7]);
+    }
+
+    #[test]
+    fn a_panel_hides_the_piles_behind_it_and_has_none() {
+        let mut snow = snow();
+        snow.set_dock(Some(Rect::new(374.0, 896.0, 764.0, 86.0)));
+        snow.set_panels(&[5]);
+        // The panel is large enough to catch snow, and lies between two app windows.
+        let windows = [window(9, 500.0), window(5, 100.0), window(7, 0.0)];
+        let p = *snow.step(&windows, &[]);
+        assert_eq!((p.rects, p.catching), (4, 0b1010));
+        assert_eq!(p.rect[2], [100., 100., 400., 300.]);
+        let orders = [1, 2, 3, 0].map(|s| (p.surface[s].order, p.surface[s].width));
+        assert_eq!(orders, [(1, 400.), (3, 400.), (0, 0.), (4, 1512.)]);
+        assert_eq!(p.clear_mask, 0b110 | 1 << DOCK);
+
+        // Gone, it has nothing to drop.
+        let p = *snow.step(&[windows[0], windows[2]], &[]);
+        assert_eq!((p.rects, p.debris), (3, 0));
+        assert_eq!((p.surface[2].order, p.surface[3]), (2, Surface::default()));
+        assert!(p.surface.iter().all(|s| s.shed == 0.));
+    }
+
+    #[test]
+    fn a_window_that_starts_to_float_drops_its_pile_once() {
+        let mut snow = snow();
+        let windows = [window(7, 0.0)];
+        snow.step(&windows, &[]);
+        snow.set_panels(&[7]);
+        let p = *snow.step(&windows, &[]);
+        assert_eq!((p.rects, p.surface[1].shed), (1, SPILL));
+        assert_eq!(snow.piles().count(), 0);
+        assert_eq!(snow.step(&windows, &[]).surface[1], Surface::default());
+        // Back among the others, it starts afresh.
+        snow.set_panels(&[]);
+        assert_eq!(snow.step(&windows, &[]).clear_mask, 0b10);
+    }
+
+    #[test]
+    fn with_more_windows_than_rectangles_the_catching_and_the_front_ones_keep_theirs() {
+        let mut snow = snow();
+        snow.set_dock(Some(Rect::new(374.0, 896.0, 764.0, 86.0)));
+        let bars = |ids: Range<u32>| ids.map(|id| bar(id, f64::from(id)));
+        let catching = (1..=20).map(|id| window(id, 0.0));
+        let windows: Vec<_> = bars(100..110)
+            .chain(catching)
+            .chain(bars(200..220))
+            .collect();
+        let p = *snow.step(&windows, &[]);
+        assert_eq!(p.rects as usize, RECTS);
+        // The Dock, 10 bars, 14 windows with a pile, 6 without and the first bar behind them.
+        assert_eq!(p.catching, 0x3fff << 11);
+        let piles: Vec<_> = snow.piles().map(|(id, ..)| id).collect();
+        assert_eq!(piles, (1..=14).collect::<Vec<_>>());
+        assert_eq!((p.surface[1].order, p.surface[14].order), (11, 24));
+        assert_eq!(p.rect[31][0], 300.0);
+
+        // Tiny ones in front leave room for every window with a pile.
+        let windows: Vec<_> = bars(100..150)
+            .chain((1..=14).map(|id| window(id, 0.0)))
+            .collect();
+        let p = *snow.step(&windows, &[]);
+        assert_eq!((p.rects as usize, p.catching), (RECTS, 0x3fff << 18));
+        assert_eq!((p.surface[1].order, p.surface[14].order), (18, 31));
+        assert_eq!(p.hold_mask, 0);
+    }
+
+    #[test]
+    fn far_flakes_fade_around_a_moving_panel() {
+        let mut snow = snow();
+        snow.set_panels(&[5]);
+        snow.step(&[bar(5, 0.0), window(7, 0.0)], &[]);
+        let p = *snow.step(&[bar(5, 300.0), window(7, 0.0)], &[]);
+        let [x, _, width, _] = p.fade_rect;
+        assert!(
+            p.fade > 0.0 && x < 100.0 && x + width > 600.0,
+            "{x} {width}"
+        );
     }
 
     /// Byte offsets of every member of the WGSL struct `name`, and its size.
@@ -2839,6 +2961,7 @@ mod tests {
     fn constants_match_the_shader() {
         for (name, value) in [
             ("SLOTS", SLOTS as f64),
+            ("RECTS", RECTS as f64),
             ("DOCK", DOCK as f64),
             ("COLS", COLS as f64),
             ("PEAKS_OFFSET", PEAKS_OFFSET as f64),
@@ -2931,9 +3054,11 @@ mod tests {
             heap,
             supply,
             veil,
-            held_balls
+            held_balls,
+            catching
         );
         assert_eq!(members, rust);
+        assert!(span <= 4096, "exceeds Metal setBytes limit: {span}");
         let (members, span) = wgsl_layout("Surface");
         assert_eq!(span as usize, size_of::<Surface>());
         let rust =

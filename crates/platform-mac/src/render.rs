@@ -213,6 +213,7 @@ impl Ticker {
             };
             let Snapshot {
                 windows,
+                panels,
                 held,
                 minimised,
                 trail,
@@ -243,6 +244,7 @@ impl Ticker {
                 snow.spill(id);
             }
             crate::dock::set_snow_dock(&mut snow, dock);
+            snow.set_panels(panels);
             let now = CACurrentMediaTime();
             let size = snow.params().screen.map(f64::from);
             let dt = f64::from(snow.params().dt);
@@ -297,7 +299,7 @@ impl Ticker {
                                 cat.freeze(desk);
                                 return None;
                             }
-                            cat.limit_window_perches(s.work_area.get(), &[]);
+                            cat.limit_window_perches(s.work_area.get(), panels);
                             Some(cat::Play {
                                 cat,
                                 idle,

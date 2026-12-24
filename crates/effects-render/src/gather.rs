@@ -215,6 +215,7 @@ impl Snow {
         }
         desk.set_reduce_motion(self.reduce_motion);
         desk.set_clean_windows(self.clean);
+        desk.set_panels(&self.panels);
         let visible = object_windows(layer, windows);
         self.collect(desk, visible, now, scooped);
         let need_shatter_windows =

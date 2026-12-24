@@ -47,6 +47,7 @@ enum Action {
     Fling,
     Resize,
     Restack,
+    Float,
     Minimise,
     Restore,
     Dock,
@@ -61,13 +62,14 @@ enum Action {
     Nothing,
 }
 
-const ACTIONS: [Action; 18] = [
+const ACTIONS: [Action; 19] = [
     Action::Open,
     Action::Close,
     Action::Move,
     Action::Fling,
     Action::Resize,
     Action::Restack,
+    Action::Float,
     Action::Minimise,
     Action::Restore,
     Action::Dock,
@@ -109,6 +111,7 @@ struct World {
     desk: Desk,
     layer: ObjectLayer,
     windows: Vec<Window>,
+    panels: Vec<u32>,
     minimised: Vec<u32>,
     opened: u32,
     gesture: Option<Gesture>,
@@ -140,6 +143,7 @@ impl World {
             desk: Desk::new(width, height, &[]),
             layer: ObjectLayer::Moving,
             windows: Vec::new(),
+            panels: Vec::new(),
             minimised: Vec::new(),
             opened: 0,
             gesture: None,
@@ -288,6 +292,14 @@ impl World {
                 w.seen = self.now;
             }
             (Action::Restack, Some(i)) => self.windows.swap(0, i),
+            (Action::Float, Some(i)) => {
+                let id = self.windows[i].id;
+                match self.panels.iter().position(|&p| p == id) {
+                    Some(at) => _ = self.panels.remove(at),
+                    None => self.panels.push(id),
+                }
+                self.snow.set_panels(&self.panels);
+            }
             (Action::Minimise, Some(i)) => self.minimised.push(self.windows.remove(i).id),
             (Action::Restore, _) => {
                 if let Some(id) = self.minimised.pop() {
@@ -454,6 +466,10 @@ impl World {
         rule(
             piles.iter().all(|&(_, slot)| (1..DOCK).contains(&slot)),
             "a window owns the floor or the Dock",
+        )?;
+        rule(
+            piles.iter().all(|(id, _)| !self.panels.contains(id)),
+            "a panel has a pile",
         )?;
         piles.sort_unstable();
         rule(

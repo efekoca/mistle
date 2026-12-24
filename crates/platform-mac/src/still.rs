@@ -14,6 +14,7 @@ use crate::snow::Scene;
 
 mod dock_edge;
 mod object_window;
+mod panel;
 mod plow;
 mod soft_ball;
 mod weather;
@@ -74,6 +75,11 @@ impl Image {
 
     /// Writes the image composited over a grey `backdrop`, 0 to 255.
     fn save_on(&self, name: &str, backdrop: f64) {
+        self.save_over(name, |_, _| backdrop);
+    }
+
+    /// Like `save_on`, over the grey at each point.
+    fn save_over(&self, name: &str, backdrop: impl Fn(f64, f64) -> f64) {
         let height = self.bgra.len() / 4 / self.width;
         let row = (self.width * 3).next_multiple_of(4);
         let size = 54 + row * height;
@@ -87,8 +93,10 @@ impl Image {
         bmp.extend_from_slice(&[0; 24]);
         for y in (0..height).rev() {
             let start = bmp.len();
-            for px in self.bgra[y * self.width * 4..(y + 1) * self.width * 4].chunks_exact(4) {
+            let line = &self.bgra[y * self.width * 4..(y + 1) * self.width * 4];
+            for (x, px) in line.chunks_exact(4).enumerate() {
                 let a = f64::from(px[3]) / 255.0;
+                let backdrop = backdrop(x as f64 / SCALE, y as f64 / SCALE);
                 bmp.extend(
                     px[..3]
                         .iter()
@@ -316,6 +324,15 @@ fn a_window_in_front_of_a_taller_one_still_catches_snow() {
     let (front_alone, back_alone) = (alone(WINDOW), alone(back));
     let image = render(SECONDS * 30, |_| vec![WINDOW, back], |_| Vec::new());
     image.save("front_window");
+    let panel = render_with(
+        WIDTH,
+        HEIGHT,
+        SECONDS * 30,
+        |_, snow| snow.set_panels(&[WINDOW.id]),
+        |_| vec![WINDOW, back],
+        |_| Vec::new(),
+        |_, _| (),
+    );
     let front = |image: &Image| pile_height(image, 230.0, 570.0);
     let (above, beside) = (
         |image: &Image| pile_on(image, 30.0, 230.0, 570.0),
@@ -325,16 +342,18 @@ fn a_window_in_front_of_a_taller_one_still_catches_snow() {
         front(&image) / front(&front_alone),
         above(&image) / above(&back_alone),
         beside(&image) / beside(&back_alone),
+        above(&panel) / above(&back_alone),
     ];
     println!(
-        "piles as shares of each window's alone: the front window {:.2}, the one behind above it {:.2} and beside it {:.2}",
-        shares[0], shares[1], shares[2]
+        "piles as shares of each window's alone: the front window {:.2}, the one behind above it {:.2} and beside it {:.2}, above a panel {:.2}",
+        shares[0], shares[1], shares[2], shares[3]
     );
     // Above the front window the two share the window layer; beside it the edge behind catches
     // as if alone.
     assert!(shares[0] > 0.5 && shares[0] < 0.9);
     assert!(shares[1] > 0.2 && shares[1] < 0.7);
     assert!((shares[2] - 1.0).abs() < 0.15);
+    assert!((shares[3] - 1.0).abs() < 0.05, "a panel catches no snow");
 }
 
 #[test]

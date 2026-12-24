@@ -95,6 +95,8 @@ mod tests {
             },
             layer: 0,
             pid: 1,
+            visible: true,
+            panel: false,
         }
     }
 

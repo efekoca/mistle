@@ -32,9 +32,10 @@ const SPACES: NSWindowCollectionBehavior = NSWindowCollectionBehavior::CanJoinAl
     .union(NSWindowCollectionBehavior::Stationary)
     .union(NSWindowCollectionBehavior::IgnoresCycle);
 
-/// The overlay: shows `layer`, above every app window.
+/// The overlay: shows `layer` over the app windows and the Dock. The menu bar, menus and popovers
+/// lie over it, so that no snow crosses them; what floats lower down is masked.
 pub(crate) fn panel(mtm: MainThreadMarker, frame: CGRect, layer: &CALayer) -> Retained<NSPanel> {
-    let panel = bare(mtm, frame, CGWindowLevelKey::OverlayWindowLevelKey, 0);
+    let panel = bare(mtm, frame, CGWindowLevelKey::DockWindowLevelKey, 1);
     let view = panel.contentView().expect("content view");
     // Layer-hosting view: assign the layer before enabling wantsLayer.
     view.setLayer(Some(layer));

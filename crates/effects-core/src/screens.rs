@@ -73,12 +73,15 @@ impl DisplayKeys {
     }
 }
 
-/// The latest poll's app windows (layer 0).
+/// The latest poll's app windows and the panels floating over them.
 #[derive(Default)]
 pub struct Snapshot {
     /// On screen, front to back, in global coordinates with the origin at the top-left of the
     /// main screen.
     pub windows: Vec<Window>,
+    /// Those of `windows` that float over the others: they hide what is behind them, but catch no
+    /// snow and carry nothing.
+    pub panels: Vec<u32>,
     /// Off screen but not closed: hidden, on another Space, or minimised unless Accessibility
     /// says so.
     pub held: Vec<u32>,
@@ -107,13 +110,14 @@ impl Snapshot {
             frame: w.frame.relative_to(frame),
             ..*w
         };
+        local.panels.clone_from(&self.panels);
         local.held.clone_from(&self.held);
         local.minimised.clone_from(&self.minimised);
         local.windows.clear();
         for w in &self.windows {
             if w.frame.intersects(frame) {
                 local.windows.push(relative(w));
-            } else {
+            } else if !self.panels.contains(&w.id) {
                 local.held.push(w.id);
             }
         }
@@ -287,6 +291,28 @@ mod tests {
     }
 
     #[test]
+    fn a_panel_keeps_its_place_among_the_windows_and_has_no_pile_to_wait_with() {
+        let at = |id, x| Window {
+            id,
+            frame: Rect::new(x, 0.0, 400.0, 300.0),
+            seen: 0.0,
+        };
+        let snapshot = Snapshot {
+            windows: vec![at(5, 100.0), at(1, 0.0), at(6, 2000.0), at(2, 1900.0)],
+            panels: vec![5, 6],
+            ..Snapshot::default()
+        };
+        let screen = |x| Rect::new(x, 0.0, 1512.0, 982.0);
+        let mut local = Snapshot::default();
+        for (x, here, held) in [(0.0, [5, 1], [2]), (1512.0, [6, 2], [1])] {
+            snapshot.project(&screen(x), &mut local);
+            let ids: Vec<_> = local.windows.iter().map(|w| w.id).collect();
+            assert_eq!((ids, &local.held[..]), (here.to_vec(), &held[..]));
+            assert_eq!(local.panels, [5, 6]);
+        }
+    }
+
+    #[test]
     fn projecting_again_replaces_all_readings_without_losing_window_order() {
         let frame = Rect::new(500.0, -100.0, 800.0, 600.0);
         let window = |id| Window {
@@ -296,6 +322,7 @@ mod tests {
         };
         let mut snapshot = Snapshot {
             windows: vec![window(5), window(2)],
+            panels: vec![5],
             held: vec![4],
             minimised: vec![7],
             ..Snapshot::default()
@@ -308,10 +335,13 @@ mod tests {
             [5, 2]
         );
         assert_eq!(local.trail[0].frame, Rect::new(0.0, 0.0, 800.0, 600.0));
-        assert_eq!(local.minimised, [7]);
+        assert_eq!(
+            (&local.panels[..], &local.minimised[..]),
+            (&[5][..], &[7][..])
+        );
         let storage = local.windows.capacity();
         Snapshot::default().project(&frame, &mut local);
-        assert!(local.windows.is_empty() && local.held.is_empty());
+        assert!(local.windows.is_empty() && local.held.is_empty() && local.panels.is_empty());
         assert!(local.trail.is_empty() && local.minimised.is_empty());
         assert_eq!(local.windows.capacity(), storage);
     }

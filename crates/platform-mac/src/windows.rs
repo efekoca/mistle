@@ -1,8 +1,10 @@
-//! App window frames from the window list, polled off the main thread, and the window-list signals
-//! for pausing a screen. While the mouse button is down on a window, only that window is followed,
-//! at display rate, since it may be dragged. Needs no permission.
+//! Frames of the app windows and the panels floating over them, from the window list, polled off the
+//! main thread, and the window-list signals for pausing a screen. While the mouse button is down on
+//! a window, only that window is followed, at display rate, since it may be dragged. Needs no
+//! permission.
 
 use std::ffi::c_void;
+use std::ops::RangeInclusive;
 use std::ptr::NonNull;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
@@ -21,7 +23,7 @@ use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSScreen};
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFString, CFType, CGRect};
 use objc2_core_graphics::{
     CGEvent, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo,
-    CGWindowListCreate, CGWindowListCreateDescriptionFromArray, CGWindowListOption,
+    CGWindowListCreate, CGWindowListCreateDescriptionFromArray, CGWindowListOption, kCGWindowAlpha,
     kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
 
@@ -42,10 +44,12 @@ pub(crate) struct WindowList {
 pub(crate) const MAX_AGE: Duration = Duration::from_millis(500);
 
 impl WindowList {
-    fn record(&mut self, poll: Polling, at: Instant, windows: Option<Vec<Window>>) {
+    /// `windows` are front to back, with the ids of the panels among them.
+    fn record(&mut self, poll: Polling, at: Instant, windows: Option<(Vec<Window>, Vec<u32>)>) {
         self.failed = windows.is_none();
-        if let Some(windows) = windows {
+        if let Some((windows, panels)) = windows {
             self.snapshot.windows = windows;
+            self.snapshot.panels = panels;
             self.last_success = Some((poll, at));
         }
     }
@@ -240,10 +244,22 @@ pub(crate) fn perch_area(frame: CGRect, visible: CGRect, safe_top: f64) -> Rect 
     Rect::new(left, top, right - left, height - top)
 }
 
+/// Layers above the app windows and below the overlay, which lies just above the Dock's, at 20.
+const FLOATING: RangeInclusive<i64> = 1..=19;
+/// The smallest panel worth hiding snow behind, in points.
+const PANEL: (f64, f64) = (24.0, 16.0);
+/// The share of a screen's width and height that only a see-through helper is expected to cover:
+/// some leave out the menu bar and the Dock.
+const HELPER: (f64, f64) = (0.9, 0.8);
+
 struct Listed {
     window: Window,
     layer: i64,
     pid: i32,
+    /// Its alpha is above zero.
+    visible: bool,
+    /// Whether it `floats` over the app windows, as seen when the whole list was read.
+    panel: bool,
 }
 
 impl Listed {
@@ -254,6 +270,35 @@ impl Listed {
     fn overview_window(&self) -> bool {
         matches!(self.layer, 18 | 19) && self.pid != std::process::id() as i32
     }
+
+    fn floating_layer(&self) -> bool {
+        FLOATING.contains(&self.layer) && self.pid != std::process::id() as i32
+    }
+
+    /// A panel: it hides the snow behind it. The list doesn't say which windows are see-through.
+    fn floats(&self, areas: &[Area]) -> bool {
+        let f = self.window.frame;
+        self.floating_layer()
+            && self.visible
+            && f.width >= PANEL.0
+            && f.height >= PANEL.1
+            && !areas.iter().any(|a| covers_most(a.frame, f))
+            && !draws_overviews(self.pid)
+    }
+
+    /// Whether the snow has to know it. An invisible app window hides nothing, but one that is
+    /// fading keeps its pile.
+    fn matters(&self) -> bool {
+        self.panel
+            || self.app_window()
+                && (self.visible || effects_render::catches_snow(&self.window.frame))
+    }
+}
+
+fn covers_most(screen: Rect, r: Rect) -> bool {
+    let width = (r.x + r.width).min(screen.x + screen.width) - r.x.max(screen.x);
+    let height = (r.y + r.height).min(screen.y + screen.height) - r.y.max(screen.y);
+    width >= HELPER.0 * screen.width && height >= HELPER.1 * screen.height
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -362,12 +407,12 @@ impl Cadence {
     }
 }
 
-/// What to poll while the left button is held on an app window, and just after.
+/// What to poll while the left button is held on a window, and just after.
 #[derive(Default)]
 struct Press {
     /// Where the button went down, while it is down.
     at: Option<(f64, f64)>,
-    /// The front app window there.
+    /// The front window there.
     target: Option<u32>,
     follows: u32,
     /// Polls since the window's frame last changed.
@@ -573,7 +618,7 @@ pub(crate) fn poll(
             COUNTERS.full_polls.fetch_add(1, Relaxed);
             let (number, areas) = AREAS.lock().unwrap().clone();
             let read_at = Instant::now();
-            let read = list_windows(shown());
+            let read = list_windows(shown(), &areas);
             let current = || poll == polling();
             if !current() {
                 continue;
@@ -619,12 +664,12 @@ pub(crate) fn poll(
             } else if !fast && returning {
                 // An early resume needs fresh windows, but presence and Accessibility queries
                 // would hold up the polls watching for it.
-                let windows = app_windows(&list);
+                let windows = snow_windows(&list);
                 poll.publish(&POLLING, &shared, |state| {
                     state.record(poll, read_at, Some(windows));
                 });
             } else {
-                let windows = app_windows(&list);
+                let windows = snow_windows(&list);
                 // Only windows that can own a pile are worth holding.
                 let catching: Vec<(u32, i32, Rect)> = list
                     .iter()
@@ -717,9 +762,11 @@ pub(crate) fn poll(
     THREAD.set(thread.thread().clone()).expect("one poller");
 }
 
-fn app_windows(list: &[Listed]) -> Vec<Window> {
-    let apps = list.iter().filter(|w| w.app_window());
-    apps.map(|w| w.window).collect()
+/// The windows the snow has to know, front to back, and the ids of the panels among them.
+fn snow_windows(list: &[Listed]) -> (Vec<Window>, Vec<u32>) {
+    let windows = list.iter().filter(|w| w.matters()).map(|w| w.window);
+    let panels = list.iter().filter(|w| w.panel).map(|w| w.window.id);
+    (windows.collect(), panels.collect())
 }
 
 fn spans(area: &Area, r: Rect, top: f64) -> bool {
@@ -734,16 +781,9 @@ fn signals(area: &Area, list: &[Listed]) -> Signals {
     let covered = list
         .iter()
         .any(|w| w.app_window() && spans(area, w.window.frame, area.menu_bar));
-    // Mission Control is a WindowManager window at layer 19 over the screen, Show Desktop one at 18.
-    // Before WindowManager drew them (macOS 14), both were the Dock's, at layer 18.
-    let overview = list.iter().any(|w| {
-        w.overview_window()
-            && spans(area, w.window.frame, 0.0)
-            && matches!(
-                process_name(w.pid).as_deref(),
-                Some("WindowManager" | "Dock")
-            )
-    });
+    let overview = list
+        .iter()
+        .any(|w| w.overview_window() && spans(area, w.window.frame, 0.0) && draws_overviews(w.pid));
     Signals {
         covered,
         overview,
@@ -751,11 +791,18 @@ fn signals(area: &Area, list: &[Listed]) -> Signals {
     }
 }
 
-/// The front app window at `at`.
+/// Mission Control is a WindowManager window at layer 19 over the screen, with its row of desktops at
+/// 14 and 15, and Show Desktop one at 18. Before WindowManager drew them (macOS 14), both were the
+/// Dock's, at layer 18.
+fn draws_overviews(pid: i32) -> bool {
+    matches!(process_name(pid).as_deref(), Some("WindowManager" | "Dock"))
+}
+
+/// The front app window or panel at `at`.
 fn under(at: (f64, f64), list: &[Listed]) -> Option<u32> {
     let (x, y) = at;
     list.iter()
-        .filter(|w| w.app_window())
+        .filter(|w| w.matters())
         .find(|w| {
             let f = w.window.frame;
             x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height
@@ -765,7 +812,11 @@ fn under(at: (f64, f64), list: &[Listed]) -> Option<u32> {
 
 /// Updates one window's frame in the snapshot with a query for it alone.
 fn follow(id: u32, poll: Polling, shared: &Windows) -> Option<Rect> {
-    let read = describe(&[id])?.first().filter(|w| w.app_window())?.window;
+    let read = describe(&[id])?;
+    let read = read
+        .first()
+        .filter(|w| w.app_window() || w.floating_layer())?
+        .window;
     poll.publish(&POLLING, shared, |state| {
         let snapshot = &mut state.snapshot;
         if let Some(w) = snapshot.windows.iter_mut().find(|w| w.id == id) {
@@ -820,7 +871,7 @@ fn shown() -> CGWindowListOption {
 
 #[cfg(test)]
 fn on_screen() -> Vec<Listed> {
-    list_windows(shown()).expect("on-screen windows")
+    list_windows(shown(), &[]).expect("on-screen windows")
 }
 
 /// Whether the windows on screen are still those of `list`, in its order.
@@ -832,10 +883,10 @@ fn same_order(list: &[Listed]) -> bool {
     })
 }
 
-/// Whether two lists agree on the windows the poller uses: app windows and overviews. Other
+/// Whether two lists agree on the windows the poller uses: app windows, panels and overviews. Other
 /// layers, such as menu bar items that change width, would keep a still list from calming.
 fn same_list(a: &[Listed], b: &[Listed]) -> bool {
-    let used = |w: &&Listed| w.app_window() || w.overview_window();
+    let used = |w: &&Listed| w.app_window() || w.panel || w.overview_window();
     let key = |w: &Listed| (w.window.id, w.layer, w.window.frame);
     a.iter()
         .filter(used)
@@ -843,8 +894,12 @@ fn same_list(a: &[Listed], b: &[Listed]) -> bool {
         .eq(b.iter().filter(used).map(key))
 }
 
-fn list_windows(option: CGWindowListOption) -> Option<Vec<Listed>> {
-    CGWindowListCopyWindowInfo(option, 0).map(|list| parse_all(&list))
+fn list_windows(option: CGWindowListOption, areas: &[Area]) -> Option<Vec<Listed>> {
+    let mut list = parse_all(&*CGWindowListCopyWindowInfo(option, 0)?);
+    for w in &mut list {
+        w.panel = w.floats(areas);
+    }
+    Some(list)
 }
 
 fn parse_all(list: &CFArray) -> Vec<Listed> {
@@ -857,7 +912,8 @@ fn parse_all(list: &CFArray) -> Vec<Listed> {
 }
 
 fn parse(dict: &CFDictionary<CFString, CFType>) -> Option<Listed> {
-    let number = |key: &CFString| dict.get(key)?.downcast::<CFNumber>().ok()?.as_i64();
+    let value = |key: &CFString| dict.get(key)?.downcast::<CFNumber>().ok();
+    let number = |key: &CFString| value(key)?.as_i64();
     let bounds = dict
         .get(unsafe { kCGWindowBounds })?
         .downcast::<CFDictionary>()
@@ -872,6 +928,8 @@ fn parse(dict: &CFDictionary<CFString, CFType>) -> Option<Listed> {
         },
         layer: number(unsafe { kCGWindowLayer })?,
         pid: number(unsafe { kCGWindowOwnerPID })? as i32,
+        visible: value(unsafe { kCGWindowAlpha }).and_then(|a| a.as_f64()) != Some(0.0),
+        panel: false,
     })
 }
 
@@ -906,14 +964,98 @@ mod tests {
     }
 
     #[test]
-    fn only_app_windows_and_overviews_count_as_a_change() {
+    fn only_app_windows_panels_and_overviews_count_as_a_change() {
         let frame = Rect::new(0.0, 0.0, 400.0, 300.0);
         let moved = Rect { x: 10.0, ..frame };
-        let both = |layer| (vec![listed(layer, frame)], vec![listed(layer, moved)]);
-        for (layer, counts) in [(0, true), (19, true), (24, false), (25, false)] {
-            let (a, b) = both(layer);
-            assert_eq!(!same_list(&a, &b), counts, "layer {layer}");
+        for (layer, counts) in [
+            (0, true),
+            (3, true),
+            (19, true),
+            (20, false),
+            (24, false),
+            (25, false),
+        ] {
+            let list = [listed(layer, frame)];
+            assert!(same_list(&list, &[listed(layer, frame)]));
+            assert_eq!(!same_list(&list, &[listed(layer, moved)]), counts);
+            assert_eq!(!same_list(&list, &[]), counts, "layer {layer}");
         }
+        // Too small to matter, such as a badge that keeps moving.
+        let badge = |x| [listed(3, Rect::new(x, 0.0, 20.0, 20.0))];
+        assert!(same_list(&badge(0.0), &badge(5.0)));
+    }
+
+    #[test]
+    fn panels_float_between_the_app_windows_and_the_overlay() {
+        let bar = Rect::new(300.0, 90.0, 320.0, 60.0);
+        for (layers, float) in [
+            (&[-1, 0][..], false),
+            (&[1, 3, 8, 18, 19], true),
+            (&[20, 21, 24, 25, 101], false),
+        ] {
+            for &layer in layers {
+                assert_eq!(listed(layer, bar).panel, float, "layer {layer}");
+            }
+        }
+        let panel = |change: fn(&mut Listed)| {
+            let mut w = listed(3, bar);
+            change(&mut w);
+            w.floats(&[AREA])
+        };
+        assert!(panel(|_| ()));
+        assert!(!panel(|w| w.visible = false));
+        assert!(!panel(|w| w.pid = std::process::id() as i32));
+        assert!(!panel(|w| w.window.frame.width = 23.0));
+        assert!(!panel(|w| w.window.frame.height = 15.0));
+    }
+
+    #[test]
+    fn a_floating_window_over_a_whole_screen_is_a_see_through_helper() {
+        let [main, right, _] = three_screens();
+        let floats = |x, y, width, height| {
+            Listed {
+                panel: false,
+                ..listed(3, Rect::new(x, y, width, height))
+            }
+            .floats(&[main, right])
+        };
+        assert!(!floats(0.0, 0.0, 1512.0, 982.0));
+        assert!(!floats(0.0, 0.0, 3432.0, 1080.0), "over both screens");
+        // Between the menu bar and the Dock, below or beside.
+        assert!(!floats(1512.0, 25.0, 1920.0, 955.0));
+        assert!(!floats(80.0, 33.0, 1432.0, 949.0));
+        // A drop-down terminal, a sidebar and a large picture in picture are not.
+        assert!(floats(0.0, 33.0, 1512.0, 500.0));
+        assert!(floats(0.0, 33.0, 400.0, 949.0));
+        assert!(floats(1600.0, 100.0, 1280.0, 720.0));
+    }
+
+    #[test]
+    fn the_snow_gets_the_app_windows_and_panels_in_the_lists_order() {
+        let bar = Rect::new(300.0, 90.0, 320.0, 60.0);
+        let window = Rect::new(200.0, 120.0, 600.0, 400.0);
+        let list: Vec<Listed> = [
+            (24, true, Rect::new(0.0, 0.0, 1512.0, 33.0)),
+            (3, true, bar),
+            (3, false, bar),
+            (0, true, Rect::new(400.0, 200.0, 90.0, 24.0)),
+            // An invisible strip, and a window that is fading in or out.
+            (0, false, Rect::new(200.0, 120.0, 600.0, 32.0)),
+            (0, false, window),
+            (0, true, window),
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|((layer, visible, frame), id)| {
+            let mut w = listed(layer, frame);
+            (w.window.id, w.visible) = (id, visible);
+            w.panel = w.floats(&[AREA]);
+            w
+        })
+        .collect();
+        let (windows, panels) = snow_windows(&list);
+        let ids: Vec<u32> = windows.iter().map(|w| w.id).collect();
+        assert_eq!((ids, panels), (vec![2, 4, 6, 7], vec![2]));
     }
 
     #[test]
@@ -994,8 +1136,9 @@ mod tests {
         menu_bar: 33.0,
     };
 
+    /// As the poller lists it with `AREA` as the only screen.
     fn listed(layer: i64, frame: Rect) -> Listed {
-        Listed {
+        let mut w = Listed {
             window: Window {
                 id: 1,
                 frame,
@@ -1003,18 +1146,22 @@ mod tests {
             },
             layer,
             pid: 1,
-        }
+            visible: true,
+            panel: false,
+        };
+        w.panel = w.floats(&[AREA]);
+        w
     }
 
     #[test]
     fn our_control_panel_never_owns_a_pile_or_covers_the_desktop() {
-        for layer in [crate::menu::panel_level() as i64, 0, 18, 19] {
+        for layer in [crate::menu::panel_level() as i64, 0, 3, 18, 19] {
             let panel = Listed {
                 pid: std::process::id() as i32,
                 ..listed(layer, AREA.frame)
             };
             let list = [panel];
-            assert!(!list[0].app_window());
+            assert!(!list[0].app_window() && !list[0].floating_layer());
             assert!(same_list(&list, &[]));
             assert_eq!(under((100., 150.), &list), None);
             assert_eq!(signals(&AREA, &list), Signals::default());
@@ -1023,33 +1170,29 @@ mod tests {
     }
 
     #[test]
-    fn a_press_finds_the_front_app_window() {
-        let window = |id, layer, x| Listed {
-            window: Window {
-                id,
-                frame: Rect::new(x, 100.0, 400.0, 300.0),
-                seen: 0.0,
-            },
-            layer,
-            pid: 1,
+    fn a_press_finds_the_front_app_window_or_panel() {
+        let window = |id, layer, x| {
+            let mut w = listed(layer, Rect::new(x, 100.0, 400.0, 300.0));
+            w.window.id = id;
+            w
         };
-        // Front to back: a palette over two overlapping app windows.
-        let list = [window(1, 3, 0.0), window(2, 0, 100.0), window(3, 0, 0.0)];
+        // Front to back: a menu and a palette over two overlapping app windows.
+        let list = [
+            window(4, 101, 0.0),
+            window(1, 3, 200.0),
+            window(2, 0, 100.0),
+            window(3, 0, 0.0),
+        ];
+        assert_eq!(under((250.0, 200.0), &list), Some(1));
         assert_eq!(under((150.0, 200.0), &list), Some(2));
         assert_eq!(under((50.0, 200.0), &list), Some(3));
         assert_eq!(under((50.0, 50.0), &list), None);
     }
 
     fn app_window(id: u32, x: f64) -> Listed {
-        Listed {
-            window: Window {
-                id,
-                frame: Rect::new(x, 100.0, 400.0, 300.0),
-                seen: 0.0,
-            },
-            layer: 0,
-            pid: 1,
-        }
+        let mut w = listed(0, Rect::new(x, 100.0, 400.0, 300.0));
+        w.window.id = id;
+        w
     }
 
     #[test]
@@ -1147,7 +1290,7 @@ mod tests {
         let now = Instant::now();
         let mut poll = poll_at(Rate::Fast);
         let mut state = WindowList::default();
-        state.record(poll, now, Some(Vec::new()));
+        state.record(poll, now, Some(Default::default()));
         assert!(state.cat_idle(poll, now).is_none());
         state.idle = Some(Duration::from_secs(25));
         let sample = state.cat_idle(poll, now).unwrap();
@@ -1170,15 +1313,18 @@ mod tests {
         let mut state = WindowList::default();
         assert!(!state.fresh(poll, now));
         let w = app_window(2, 50.).window;
-        state.record(poll, now, Some(vec![w]));
+        state.record(poll, now, Some((vec![w], vec![2])));
         assert!(state.fresh(poll, now));
         assert!(!state.fresh(poll, now + MAX_AGE + INTERVAL));
         state.record(poll, now + INTERVAL, None);
-        assert_eq!(state.snapshot.windows, [w]);
+        assert_eq!(
+            (&state.snapshot.windows[..], &state.snapshot.panels[..]),
+            (&[w][..], &[2][..])
+        );
         assert_eq!(state.last_success.unwrap().1, now);
         assert!(!state.fresh(poll, now + INTERVAL));
-        state.record(poll, now + INTERVAL, Some(Vec::new()));
-        assert!(state.snapshot.windows.is_empty());
+        state.record(poll, now + INTERVAL, Some(Default::default()));
+        assert!(state.snapshot.windows.is_empty() && state.snapshot.panels.is_empty());
         assert!(state.fresh(poll, now + INTERVAL));
         poll.space_changed();
         assert!(!state.fresh(poll, now + INTERVAL));
@@ -1435,7 +1581,7 @@ mod tests {
     #[test]
     fn off_screen_windows_exist() {
         let shown: Vec<u32> = on_screen().iter().map(|w| w.window.id).collect();
-        let mut off: Vec<u32> = list_windows(CGWindowListOption::OptionAll)
+        let mut off: Vec<u32> = list_windows(CGWindowListOption::OptionAll, &[])
             .expect("all windows")
             .iter()
             .filter(|w| w.app_window() && !shown.contains(&w.window.id))
@@ -1470,6 +1616,12 @@ mod tests {
             ..listed(18, AREA.frame)
         };
         assert!(signals(&AREA, &[overview]).overview);
+        // Nor are the smaller windows it is made of panels.
+        for layer in [14, 15, 18, 19] {
+            let other = listed(layer, Rect::new(100.0, 100.0, 300.0, 200.0));
+            assert!(other.panel);
+            assert!(!Listed { pid: dock, ..other }.floats(&[AREA]), "{layer}");
+        }
     }
 
     #[test]

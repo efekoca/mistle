@@ -529,6 +529,7 @@ pub struct Desk {
     last_dock: Option<Rect>,
     reduced_motion: bool,
     clean_windows: bool,
+    panels: Vec<u32>,
     next_shatter_id: u64,
     shatter_windows: Option<Vec<Window>>,
     pending_shatters: Vec<ShatterEvent>,
@@ -561,6 +562,7 @@ impl Desk {
             last_dock: None,
             reduced_motion: false,
             clean_windows: false,
+            panels: Vec::new(),
             next_shatter_id: 1,
             shatter_windows: None,
             pending_shatters: Vec::new(),
@@ -612,6 +614,11 @@ impl Desk {
 
     pub fn set_clean_windows(&mut self, clean: bool) {
         self.clean_windows = clean;
+    }
+
+    /// The windows that float over the others: nothing breaks on them, or on what they hide.
+    pub fn set_panels(&mut self, panels: &[u32]) {
+        panels.clone_into(&mut self.panels);
     }
 
     /// Whether anything in the air could shatter where it lands.
@@ -1685,17 +1692,12 @@ impl Desk {
         }
         if !self.clean_windows {
             let source = self.shatter_windows.as_deref().unwrap_or(windows);
-            let mut catching = [None; crate::MAX_SNOW_WINDOWS];
-            let mut count = 0;
-            for w in source.iter().filter(|w| crate::catches_snow(&w.frame)) {
-                catching[count] = Some(w);
-                count += 1;
-                if count == catching.len() {
-                    break;
-                }
-            }
-            for idx in 0..count {
-                let w = catching[idx].unwrap();
+            let catching = source
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| crate::catches_snow(&w.frame) && !self.panels.contains(&w.id))
+                .take(crate::MAX_SNOW_WINDOWS);
+            for (i, w) in catching {
                 let f = w.frame;
                 if f.y <= 0.0 || f.y >= self.floor {
                     continue;
@@ -1710,11 +1712,7 @@ impl Desk {
                 if self.last_dock.is_some_and(|d| d.contains(hit_pt)) {
                     continue;
                 }
-                if catching[..idx]
-                    .iter()
-                    .flatten()
-                    .any(|front| front.frame.contains(hit_pt))
-                {
+                if source[..i].iter().any(|front| front.frame.contains(hit_pt)) {
                     continue;
                 }
                 consider(ShatterImpact {
@@ -4307,6 +4305,47 @@ mod tests {
         );
         assert_eq!(occ_events.len(), 1);
         assert_eq!(occ_events[0].surface, ShatterSurface::Window(1));
+    }
+
+    #[test]
+    fn a_snowman_breaks_neither_on_a_panel_nor_on_the_edge_it_hides() {
+        let window = |id, y| Window {
+            id,
+            frame: Rect::new(200.0, y, 320.0, 140.0),
+            seen: 0.0,
+        };
+        // A bar too small to catch snow hides the edge just as well.
+        let bar = Window {
+            id: 3,
+            frame: Rect::new(320.0, 300.0, 80.0, 40.0),
+            seen: 0.0,
+        };
+        for (front, panels, breaks_on) in [
+            (window(3, 260.0), &[][..], ShatterSurface::Window(3)),
+            (window(3, 260.0), &[3], ShatterSurface::Floor),
+            (window(3, 340.0), &[3], ShatterSurface::Window(1)),
+            (bar, &[], ShatterSurface::Floor),
+        ] {
+            let mut desk = Desk::new(
+                800.0,
+                500.0,
+                &[Saved {
+                    x: 360.0,
+                    radii: vec![22.0, 15.0],
+                }],
+            );
+            desk.set_panels(panels);
+            let b = desk.balls().next().unwrap();
+            assert!(desk.grab([b.x, b.y], 0.0));
+            desk.drag([360.0, 0.0], 0.1);
+            desk.release(0.5);
+            let mut broken = Vec::new();
+            for _ in 0..120 {
+                desk.step_on_desktop(1.0 / 60.0, None, &[front, window(1, 320.0)]);
+                broken.extend(desk.take_shatters().iter().map(|s| s.surface));
+            }
+            assert_eq!(broken, [breaks_on], "{:?} {panels:?}", front.frame);
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@
 const SLOTS: u32 = 16u;
 // Slot 0 is the screen bottom and the last the Dock; the rest belong to windows.
 const DOCK: u32 = SLOTS - 1u;
+const RECTS: u32 = 32u;
 const COLS: u32 = 1024u;
 const COL_W: f32 = 2.0;
 const BLADE_FADE: f32 = 76.0;
@@ -100,8 +101,9 @@ struct Params {
     // its swirl.
     drift: f32,
     surface: array<Surface, 16>,
-    // The Dock, then window rectangles front to back: x, y, width, height.
-    rect: array<vec4f, 16>,
+    // The Dock, then window rectangles front to back: x, y, width, height. Panels and small windows
+    // are among them, though they catch no snow.
+    rect: array<vec4f, RECTS>,
     fade_rect: vec4f,
     // The pointer's path this frame, from x, y to x, y, and the velocity of the snow it sweeps.
     sweep: vec4f,
@@ -167,6 +169,8 @@ struct Params {
     veil: f32,
     // Balls in the user's hand or in flight. The hosts draw them in front of the cat.
     held_balls: u32,
+    // Bit r: the window at rect[r] catches snow, so it takes some from the edges behind it.
+    catching: u32,
 }
 
 struct Particle {
@@ -408,10 +412,10 @@ fn depth(s: u32, x: f32) -> f32 {
     }
     let surf = params.surface[s];
     var d = WINDOW_LAYER;
-    // Past the Dock, which comes first when there is one.
-    for (var r = select(0u, 1u, params.surface[DOCK].width > 0.0); r < min(surf.order, params.rects); r++) {
+    for (var r = 0u; r < min(surf.order, params.rects); r++) {
         let w = params.rect[r];
-        if x >= w.x && x < w.x + w.z && w.y > surf.y {
+        let catches = (params.catching & (1u << r)) != 0u;
+        if catches && x >= w.x && x < w.x + w.z && w.y > surf.y {
             d = mix(BACK, d, BEHIND);
         }
     }
