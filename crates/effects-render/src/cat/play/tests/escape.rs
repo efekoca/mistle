@@ -349,7 +349,7 @@ fn it_comes_down_once_the_plow_is_out_of_sight() {
         (1168., dock, &tree(985.), ["slideOut86", "slideOut"]),
     ];
     for (x, dock, build, slides) in scenes {
-        for fps in [15, 60] {
+        for fps in RATES {
             let mut s = Scene::new(fps, x, dock);
             build(&mut s);
             s.cling();
