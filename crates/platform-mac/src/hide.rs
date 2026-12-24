@@ -1,14 +1,14 @@
 //! "Hide Everything Else": other apps' windows, the desktop's icons and widgets, the Dock and the
-//! menu bar go out of sight, until Esc, the menu or a switch to another app brings them back.
+//! menu bar go out of sight, until Esc or a switch to another app brings them back.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSApplicationDidBecomeActiveNotification,
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy as Policy,
     NSApplicationDidResignActiveNotification, NSApplicationPresentationOptions as Options,
     NSBackingStoreType, NSColor, NSEvent, NSPanel, NSRunningApplication, NSScreen,
     NSWindowStyleMask, NSWorkspace,
@@ -46,6 +46,11 @@ define_class!(
                 end();
             }
         }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {
+            remind();
+        }
     }
 );
 
@@ -75,7 +80,9 @@ struct Away {
     front: Option<i32>,
     curtains: Vec<Retained<Curtain>>,
     hint: Retained<NSPanel>,
-    _switches: [Observers; 2],
+    /// When the hint was last shown.
+    reminded: Cell<Instant>,
+    _switch: Observers,
 }
 
 thread_local! {
@@ -104,40 +111,36 @@ pub(crate) fn start(mtm: MainThreadMarker) {
     if active() {
         return;
     }
-    let app = NSApplication::sharedApplication(mtm);
-    let center = NSNotificationCenter::defaultCenter;
-    let (became, resigned) = unsafe {
-        (
-            NSApplicationDidBecomeActiveNotification,
-            NSApplicationDidResignActiveNotification,
-        )
-    };
     let curtains: Vec<_> = NSScreen::screens(mtm)
         .iter()
         .map(|screen| Curtain::new(mtm, screen.frame()))
         .collect();
+    let hint = menu::hint(mtm, hit::pointer_frame(mtm));
+    hint.setAlphaValue(0.0);
     AWAY.set(Some(Away {
         apps: None,
         front: in_front(),
         curtains: curtains.clone(),
-        hint: menu::hint(mtm, hit::pointer_frame(mtm)),
-        _switches: [
-            observe(center(), &[became], clear),
-            observe(center(), &[resigned], end),
-        ],
+        hint,
+        reminded: Cell::new(Instant::now()),
+        _switch: observe(
+            NSNotificationCenter::defaultCenter(),
+            &[unsafe { NSApplicationDidResignActiveNotification }],
+            end,
+        ),
     }));
-    app.activate();
+    let app = NSApplication::sharedApplication(mtm);
+    // When the app that was in front hides, macOS brings the next one forward even though an
+    // accessory app is before it. Only an ordinary app keeps its place.
+    app.setActivationPolicy(Policy::Regular);
+    // macOS 27 doesn't listen to `activate` after a key press.
+    #[expect(deprecated)]
+    app.activateIgnoringOtherApps(true);
     for curtain in &curtains {
         curtain.orderFrontRegardless();
     }
     focus();
-    clear();
-    after(4 * PATIENCE, || {
-        // `isActive` can say so before macOS has agreed.
-        if !NSApplication::sharedApplication(main_thread()).isActive() || in_front().is_some() {
-            end();
-        }
-    });
+    clear(Instant::now());
 }
 
 /// Lets Esc work again after the control panel had the keys.
@@ -151,37 +154,54 @@ pub(crate) fn focus() {
 
 /// Hides everything once Mistle is in front: only then does the Dock hide for it, and macOS does
 /// not pick another app to take over from the one that was.
-fn clear() {
+fn clear(since: Instant) {
     let mtm = main_thread();
     let app = NSApplication::sharedApplication(mtm);
-    let waiting = AWAY.with_borrow(|away| away.as_ref().is_some_and(|a| a.apps.is_none()));
-    if !app.isActive() || !waiting {
+    if AWAY.with_borrow(|away| away.as_ref().is_none_or(|a| a.apps.is_some())) {
+        return;
+    }
+    // `isActive` can say so before macOS has agreed.
+    if !app.isActive() || in_front().is_some() {
+        if since.elapsed() < 4 * PATIENCE {
+            after(STEP, move || clear(since));
+        } else {
+            end();
+        }
         return;
     }
     let apps: Vec<i32> = windows::owners().concat();
-    app.setPresentationOptions(Options::AutoHideDock | Options::AutoHideMenuBar);
+    // The gentler `AutoHideMenuBar` leaves the bar there on macOS 27.
+    app.setPresentationOptions(Options::HideDock | Options::HideMenuBar);
     for app in apps.iter().filter_map(running) {
         app.hide();
     }
     hide_items(&desktop(), &NSUserDefaults::standardUserDefaults());
     dock::hide(mtm, true);
-    let hint = AWAY.with_borrow_mut(|away| {
-        let away = away.as_mut()?;
-        away.apps = Some(apps);
-        Some(away.hint.clone())
+    AWAY.with_borrow_mut(|away| {
+        if let Some(away) = away {
+            away.apps = Some(apps);
+        }
     });
-    if let Some(hint) = hint {
-        hint.setAlphaValue(0.0);
-        hint.orderFrontRegardless();
-        pause::set_alpha(&hint, 1.0, 0.4, None);
-        after(HINT, || {
-            AWAY.with_borrow(|away| {
-                if let Some(away) = away {
-                    pause::set_alpha(&away.hint, 0.0, 0.8, None);
-                }
-            });
+    remind();
+}
+
+/// Says how to get back, when the mode starts and on a click on the wallpaper.
+fn remind() {
+    AWAY.with_borrow(|away| {
+        let Some(away) = away else { return };
+        away.reminded.set(Instant::now());
+        away.hint.orderFrontRegardless();
+        pause::set_alpha(&away.hint, 1.0, 0.4, None);
+    });
+    after(HINT, || {
+        AWAY.with_borrow(|away| {
+            if let Some(away) = away
+                && away.reminded.get().elapsed() >= HINT
+            {
+                pause::set_alpha(&away.hint, 0.0, 0.8, None);
+            }
         });
-    }
+    });
 }
 
 /// Brings everything back.
@@ -193,7 +213,7 @@ pub(crate) fn end() {
     for curtain in &away.curtains {
         curtain.orderOut(None);
     }
-    let Some(mut left) = away.apps else { return };
+    let mut left = away.apps.unwrap_or_default();
     let ours = app.isActive();
     let front = if ours {
         let still_runs = |pid: &i32| running(pid).is_some();
@@ -220,10 +240,18 @@ pub(crate) fn end() {
 
 /// Shows the apps in `left`, front to back, one after the other, `coming` being on its way.
 fn bring_back(mut left: Vec<i32>, mut coming: Option<(i32, Instant)>) {
+    let app = NSApplication::sharedApplication(main_thread());
+    // Before another app has the front, macOS would pick one itself.
+    if !active() && !app.isActive() {
+        app.setActivationPolicy(Policy::Accessory);
+    }
     let [windows, panels] = windows::owners();
     let shown = |pid| windows.contains(&pid) || panels.contains(&pid);
     if coming.is_none_or(|(pid, since)| shown(pid) || since.elapsed() > PATIENCE) {
         if left.is_empty() {
+            if !active() {
+                app.setActivationPolicy(Policy::Accessory);
+            }
             return;
         }
         let pid = left.remove(next(left.len(), windows.is_empty()));
