@@ -79,6 +79,21 @@ impl Surface {
             None => (self.floor, false),
         }
     }
+
+    /// Where a Dock that has grown into the `beside` part of the floor leaves a cat at `x`: it
+    /// pushes her along instead of coming up under her, as long as there is room.
+    fn beside_dock(self, x: f64, beside: [f64; 2]) -> f64 {
+        let [left, right] = self.floor;
+        match self.dock_span() {
+            Some([_, b]) if beside[0] > left && b > beside[0] && right - b >= 2. * NOSE => {
+                x.max(b + NOSE)
+            }
+            Some([a, _]) if beside[1] < right && a < beside[1] && a - left >= 2. * NOSE => {
+                x.min(a - NOSE)
+            }
+            _ => x,
+        }
+    }
 }
 
 fn fits([a, b]: [f64; 2], x: f64, margin: f64) -> bool {
@@ -1120,9 +1135,13 @@ impl CatSchedule {
             }
         }
         self.turn_margin = input.surface.turn_margin;
-        let (span, dock) = input
-            .surface
-            .span(self.x + self.walk_offset(), self.timing.edge_margin);
+        let mut x = self.x + self.walk_offset();
+        if !self.dock && !self.fleeing() && !matches!(self.state, Carried | Dangle) {
+            let aside = input.surface.beside_dock(x, self.span);
+            self.x += aside - x;
+            x = aside;
+        }
+        let (span, dock) = input.surface.span(x, self.timing.edge_margin);
         self.span = span;
         // A complete pickup and drop can change supports between two samples.
         let fell = self.dock

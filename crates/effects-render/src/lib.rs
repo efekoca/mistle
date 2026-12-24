@@ -12,6 +12,7 @@ pub mod bake;
 pub mod cat;
 pub mod character;
 mod density;
+mod dock;
 pub mod flake_atlas;
 mod gather;
 pub mod lights;

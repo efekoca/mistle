@@ -295,14 +295,26 @@ fn piles_near_cat() -> u32 {
     return piles;
 }
 
+// On the floor she is in front of the end of the Dock, which is always the first rectangle.
+fn over_dock(pt: vec2f, front: bool) -> bool {
+    if cat.slot != 0u || params.surface[DOCK].width == 0.0 || !inside(pt, params.rect[0]) {
+        return false;
+    }
+    for (var r = 1u; r < params.rects && !front; r++) {
+        if inside(pt, params.rect[r]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 @fragment
 fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
     let px = max(fwidth(in.world.y), 1e-3);
     let pixel = min(3.0 * max(length(dpdx(in.atlas)), length(dpdy(in.atlas))), 3.0);
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     var shown: f32;
-    if front && cat.from_slot == DOCK && cat.slot != DOCK {
-        // On her way down from the Dock she is in front of its end.
+    if over_dock(in.world, front) {
         shown = 1.0;
     } else if !front && in.clip.x > 0.0 {
         // The supporting window's fade never replaces real occluders.

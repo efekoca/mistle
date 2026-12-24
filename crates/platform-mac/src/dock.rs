@@ -18,7 +18,7 @@ use objc2_app_kit::{
     NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification,
     NSRunningApplication, NSScreen, NSWindow, NSWorkspace,
     NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidLaunchApplicationNotification,
-    NSWorkspaceDidTerminateApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceWillLaunchApplicationNotification,
 };
 use objc2_core_foundation::{CFDictionary, CFNumber, CFString, CFType, CGPoint, CGRect};
 use objc2_core_graphics::{
@@ -211,6 +211,13 @@ static PID: AtomicI32 = AtomicI32::new(0);
 static EDGE: AtomicU8 = AtomicU8::new(Edge::Bottom as u8);
 static AUTOHIDE: AtomicBool = AtomicBool::new(false);
 static STALE: AtomicBool = AtomicBool::new(true);
+/// As last counted, when an app started or quit: counting takes as long as finding the Dock's ends.
+static TILES: Mutex<Option<Tiles>> = Mutex::new(None);
+/// What the main thread tells the poller about its hit tests: one is still to come, they have
+/// found the Dock's ends before, and the last one found them elsewhere.
+static READING: AtomicBool = AtomicBool::new(false);
+static MEASURED: AtomicBool = AtomicBool::new(false);
+static MOVED: AtomicBool = AtomicBool::new(false);
 
 /// Refreshes each screen's bottom Dock or asks the poller to read it through Accessibility.
 pub(crate) fn update(mtm: MainThreadMarker) {
@@ -225,13 +232,13 @@ pub(crate) fn update(mtm: MainThreadMarker) {
     }
     EDGE.store(tiles.edge as u8, Relaxed);
     AUTOHIDE.store(tiles.autohide, Relaxed);
+    *TILES.lock().unwrap() = Some(tiles);
     STALE.store(true, Relaxed);
     crate::refresh_work_areas(mtm);
-    if crate::ax::on() {
-        crate::windows::poll_now();
-        return;
+    if !crate::ax::on() {
+        read_bottom(mtm, pid, tiles);
     }
-    read_bottom(mtm, pid, tiles);
+    crate::windows::poll_now();
 }
 
 fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
@@ -239,13 +246,17 @@ fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
     for (screen, dock) in NSScreen::screens(mtm).iter().zip(docks.iter()) {
         let (f, v) = (screen.frame(), screen.visibleFrame());
         let inset = v.origin.y - f.origin.y;
+        let last = *dock.lock().unwrap();
         let rect = strip(f.size.width, f.size.height, inset, tiles, || {
-            measure(mtm, pid, f, inset)
+            let ends = measure(mtm, pid, f, inset);
+            let found = MEASURED.fetch_or(ends.is_some(), Relaxed);
+            // Another Space or a menu over the Dock hides its ends only for a moment.
+            ends.or(last.filter(|_| found).map(|d| (d.x, d.width)))
         });
-        let mut previous = dock.lock().unwrap();
-        if *previous != rect {
+        if last != rect {
             crate::stats::event(format!("dock (bottom): strip {rect:?}"));
-            *previous = rect;
+            *dock.lock().unwrap() = rect;
+            MOVED.store(true, Relaxed);
             crate::render::check_visit_path();
         }
     }
@@ -358,36 +369,87 @@ fn near(areas: &[Area], edge: Edge, (x, y): (f64, f64)) -> bool {
     })
 }
 
+/// How closely the poller follows the Dock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pace {
+    Rest,
+    /// It may start to move.
+    Settling,
+    Moving,
+}
+
+/// How long to keep reading the Dock after a trigger or a change: it animates as tiles come and go,
+/// and one reading can catch it halfway.
+const SETTLE: Duration = Duration::from_secs(1);
+/// How long two readings may agree while it moves: it starts and stops slowly.
+const LULL: Duration = Duration::from_millis(200);
+
+#[derive(Default)]
+struct Settle {
+    until: Option<Instant>,
+    moving_until: Option<Instant>,
+}
+
+impl Settle {
+    fn trigger(&mut self, now: Instant) {
+        self.until = Some(now + SETTLE);
+    }
+
+    /// It moves, or is about to, as an app has just started or quit.
+    fn moves(&mut self, now: Instant) {
+        self.trigger(now);
+        self.moving_until = Some(now + LULL);
+    }
+
+    fn pace(&self, now: Instant) -> Pace {
+        let before = |t: Option<Instant>| t.is_some_and(|t| now < t);
+        if before(self.moving_until) {
+            Pace::Moving
+        } else if before(self.until) {
+            Pace::Settling
+        } else {
+            Pace::Rest
+        }
+    }
+}
+
 /// Finds the Dock again after it quits, on the window poller's thread: not every system says when
 /// it starts again (macOS 14 does not).
 #[derive(Default)]
 pub(crate) struct Watch {
     next: Option<Instant>,
-    bottom_due: Option<Instant>,
+    settle: Settle,
 }
 
 impl Watch {
-    // A minimised window changes the Dock without starting or quitting an app.
-    // Coalesce changes and measure once, after the tiles have finished moving.
-    fn due(&mut self, now: Instant, changed: bool) -> bool {
-        if changed {
-            self.bottom_due = Some(now + SETTLE);
+    fn pace(&mut self, now: Instant, moves: bool, changed: bool) -> Pace {
+        if moves {
+            self.settle.moves(now);
+        } else if changed {
+            self.settle.trigger(now);
         }
-        self.bottom_due.take_if(|due| now >= *due).is_some()
+        self.settle.pace(now)
     }
 
-    pub fn refresh_bottom(&mut self, changed: bool) {
+    /// Reads the bottom Dock again while it may be moving: an app started or quit, or `changed`, as
+    /// a minimised window has a tile too.
+    pub fn refresh_bottom(&mut self, changed: bool) -> Pace {
         if EDGE.load(Relaxed) != Edge::Bottom as u8 || AUTOHIDE.load(Relaxed) {
-            return;
+            return Pace::Rest;
         }
-        if self.due(Instant::now(), STALE.swap(false, Relaxed) || changed) {
+        let moves = STALE.swap(false, Relaxed) | MOVED.swap(false, Relaxed);
+        let pace = self.pace(Instant::now(), moves, changed);
+        if pace != Pace::Rest && !READING.swap(true, Relaxed) {
             DispatchQueue::main().exec_async(|| {
-                if !crate::ax::on() {
+                READING.store(false, Relaxed);
+                let tiles = *TILES.lock().unwrap();
+                if let Some(tiles) = tiles.filter(|_| !crate::ax::on()) {
                     let mtm = MainThreadMarker::new().expect("main queue");
-                    read_bottom(mtm, PID.load(Relaxed), tiles());
+                    read_bottom(mtm, PID.load(Relaxed), tiles);
                 }
             });
         }
+        pace
     }
 
     pub fn check(&mut self) {
@@ -412,12 +474,8 @@ pub(crate) struct Exact {
     last: Option<Option<Rect>>,
     near_edge: Option<(f64, f64)>,
     sliding_until: Option<Instant>,
-    settling_until: Option<Instant>,
+    settle: Settle,
 }
-
-/// How long to keep reading the Dock after a trigger or a change: it animates as tiles come and go,
-/// and one reading can catch it halfway.
-const SETTLE: Duration = Duration::from_secs(1);
 
 impl Exact {
     fn needs_read(&mut self, now: Instant, near_edge: Option<(f64, f64)>, changed: bool) -> bool {
@@ -427,23 +485,22 @@ impl Exact {
             self.sliding_until = Some(now + SLIDE);
         }
         if changed {
-            self.settling_until = Some(now + SETTLE);
+            self.settle.trigger(now);
         }
         self.last.is_none()
             || self.sliding_until.is_some_and(|t| now < t)
-            || self.settling_until.is_some_and(|t| now < t)
+            || self.settle.pace(now) != Pace::Rest
     }
 
     /// Reads the Dock again when something may have moved it: an app started or quit, the screens
     /// or the Space changed, `windows_changed` (a minimised window has a tile too), or, for a
-    /// Dock that hides, the pointer near its edge. Returns whether it keeps reading: the Dock may be
-    /// moving.
+    /// Dock that hides, the pointer near its edge.
     pub fn follow(
         &mut self,
         areas: &[Area],
         pointer: Option<(f64, f64)>,
         windows_changed: bool,
-    ) -> bool {
+    ) -> Pace {
         let now = Instant::now();
         let edge = match EDGE.load(Relaxed) {
             1 => Edge::Left,
@@ -451,18 +508,17 @@ impl Exact {
             _ => Edge::Bottom,
         };
         let near_edge = pointer.filter(|&p| AUTOHIDE.load(Relaxed) && near(areas, edge, p));
-        if !self.needs_read(
-            now,
-            near_edge,
-            STALE.swap(false, Relaxed) || windows_changed,
-        ) {
-            return false;
+        if STALE.swap(false, Relaxed) {
+            self.settle.moves(now);
+        }
+        if !self.needs_read(now, near_edge, windows_changed) {
+            return Pace::Rest;
         }
         let strip = crate::ax::dock_strip(PID.load(Relaxed));
         if self.last != Some(strip) {
             crate::stats::event(format!("dock (exact): strip {strip:?}"));
             self.last = Some(strip);
-            self.settling_until = Some(now + SETTLE);
+            self.settle.moves(now);
         }
         let placed = place(areas, strip);
         for (dock, at) in DOCKS.lock().unwrap().iter().zip(placed) {
@@ -472,7 +528,10 @@ impl Exact {
                 crate::render::check_visit_path();
             }
         }
-        true
+        match self.settle.pace(now) {
+            Pace::Moving => Pace::Moving,
+            _ => Pace::Settling,
+        }
     }
 
     /// Forgets the last reading, so that turning the exact path on again reads at once.
@@ -482,7 +541,7 @@ impl Exact {
 }
 
 /// Keeps each screen's Dock current: when apps start or quit, and when the screens or the Space
-/// change.
+/// change. An app's tile grows in before the app has launched.
 pub(crate) fn follow(
     mtm: MainThreadMarker,
     docks: Vec<Slot<Dock>>,
@@ -511,6 +570,9 @@ pub(crate) fn follow(
     };
     vec![
         permission,
+        observe(&workspace, unsafe {
+            NSWorkspaceWillLaunchApplicationNotification
+        }),
         observe(&workspace, unsafe {
             NSWorkspaceDidLaunchApplicationNotification
         }),
@@ -550,15 +612,16 @@ mod tests {
     }
 
     #[test]
-    fn a_burst_of_minimisings_needs_just_one_read_after_the_last_change() {
+    fn the_dock_is_followed_from_a_trigger_until_it_has_stood_still() {
         let mut watch = Watch::default();
         let now = Instant::now();
-        assert!(!watch.due(now, false));
-        assert!(!watch.due(now, true));
-        assert!(!watch.due(now + SETTLE / 2, true));
-        assert!(!watch.due(now + SETTLE, false));
-        assert!(watch.due(now + SETTLE * 2, false));
-        assert!(!watch.due(now + SETTLE * 3, false));
+        assert_eq!(watch.pace(now, false, false), Pace::Rest);
+        assert_eq!(watch.pace(now, false, true), Pace::Settling);
+        let moved = now + SETTLE / 2;
+        assert_eq!(watch.pace(moved, true, false), Pace::Moving);
+        assert_eq!(watch.pace(moved + LULL / 2, false, false), Pace::Moving);
+        assert_eq!(watch.pace(moved + LULL, false, false), Pace::Settling);
+        assert_eq!(watch.pace(moved + SETTLE, false, false), Pace::Rest);
     }
 
     #[test]

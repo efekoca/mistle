@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
+use crate::dock::Pace;
 use crate::stats::COUNTERS;
 use block2::RcBlock;
 use effects_core::screens::{Area, Signals, Snapshot};
@@ -522,7 +523,8 @@ pub(crate) fn poll_space() -> Polling {
     poll
 }
 
-/// Until when a full-screen app may be sliding off a screen, polled every `RETURN_INTERVAL`.
+/// Until when a full-screen app may be sliding off a screen, polled every `RETURN_INTERVAL` as is a
+/// Dock on the move.
 static RETURN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 const RETURN_INTERVAL: Duration = Duration::from_millis(40);
 
@@ -582,6 +584,7 @@ pub(crate) fn poll(
         let mut next_visit_check = Instant::now();
         let mut idle = crate::render::hesper::Idle::default();
         loop {
+            let mut pace = Pace::Rest;
             let poll = polling();
             if poll.rate == Rate::Off {
                 slides.clear();
@@ -695,9 +698,7 @@ pub(crate) fn poll(
                     }
                     if fast && current() {
                         let changed = !ids.iter().copied().eq(last_ids.iter().map(|w| w.0));
-                        if exact.follow(&areas, pointer(), changed) {
-                            cadence.saw(true);
-                        }
+                        pace = exact.follow(&areas, pointer(), changed);
                     }
                 } else {
                     departures.0.clear();
@@ -705,8 +706,11 @@ pub(crate) fn poll(
                     if fast {
                         let changed =
                             fresh || !ids.iter().copied().eq(last_ids.iter().map(|w| w.0));
-                        dock.refresh_bottom(changed);
+                        pace = dock.refresh_bottom(changed);
                     }
+                }
+                if pace != Pace::Rest {
+                    cadence.saw(true);
                 }
                 minimised.retain(|(_, t)| t.elapsed() < MINIMISED_FOR);
                 still = catching
@@ -750,7 +754,7 @@ pub(crate) fn poll(
             }
             std::thread::park_timeout(if press.fast() {
                 PRESS_INTERVAL
-            } else if return_watching() {
+            } else if return_watching() || pace == Pace::Moving {
                 RETURN_INTERVAL
             } else if polling().rate == Rate::Slow {
                 Duration::from_millis(500)

@@ -1169,6 +1169,36 @@ fn a_dock_cat_near_an_end_stays_on_a_shrinking_dock() {
 }
 
 #[test]
+fn a_dock_that_grows_beside_the_cat_pushes_her_along() {
+    for (left, right) in [(560., 900.), (100., 440.)] {
+        let mut input = IDLE;
+        input.surface.dock = Some([left, right]);
+        let mut c = cat();
+        assert!(!c.update(0, input, &[]).on_dock);
+        // Two apps start, one after the other.
+        for i in 1..=100 {
+            let by = f64::from(i) * 0.5;
+            input.surface.dock = Some([left - by, right + by]);
+            let f = c.update(100 + i as Ms * 16, input, &[]);
+            assert_eq!((f.state, f.on_dock), (Sit, false));
+            let room = if left > 500. {
+                left - by - f.x
+            } else {
+                f.x - right - by
+            };
+            assert_eq!(room, (60. - by).max(NOSE), "{i}");
+        }
+    }
+    // With nowhere to go she ends up on top.
+    let mut input = IDLE;
+    input.surface.dock = Some([560., 900.]);
+    let mut c = cat();
+    c.update(0, input, &[]);
+    input.surface.dock = Some([40., 960.]);
+    assert!(c.update(16, input, &[]).on_dock);
+}
+
+#[test]
 fn a_scaled_jump_transfers_once_in_either_direction() {
     for facing in [Facing::Left, Facing::Right] {
         for catch in [false, true] {

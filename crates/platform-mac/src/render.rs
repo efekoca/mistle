@@ -243,6 +243,7 @@ impl Ticker {
             for &id in minimised.iter() {
                 snow.spill(id);
             }
+            let dock = snow.dock_towards(dock);
             crate::dock::set_snow_dock(&mut snow, dock);
             snow.set_panels(panels);
             let now = CACurrentMediaTime();
