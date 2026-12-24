@@ -6,7 +6,7 @@ use State::*;
 pub enum State {
     Sit, SitFront, Loaf, LieDown, Sleep, WakeUp, Yawn, SitToStand, Stand, StandToSit,
     Stretch, Start, Walk, Stop, Turn, Crouch, Bat, Pounce, Hug, Shake, Petted, Carried,
-    Dangle, Land, Startled, Alarm, Spin, Dash, Leap, Climb,
+    Dangle, Land, Startled, Alarm, Spin, Dash, Leap, Climb, Alight,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +111,7 @@ pub(super) const SEATED_BEATS: [(Beat, Ms); 4] = [
 pub const SEATED_RETREAT_MS: Ms = 650;
 
 pub struct CatTiming {
-    pub clips: [Clip; 30],
+    pub clips: [Clip; 31],
     pub beats: [BeatTiming; BEAT_COUNT],
     pub quiet_ms: Ms,
     pub beat_gap: Ms,
@@ -199,7 +199,7 @@ const fn clip(state: State, from: &'static [State], duration: Times) -> Clip {
 }
 
 #[rustfmt::skip]
-const CLIPS: [Clip; 30] = [
+const CLIPS: [Clip; 31] = [
     clip(Sit, &[SitFront, Loaf, WakeUp, Yawn, StandToSit, Turn, Crouch, Bat, Pounce,
         Hug, Startled, Shake, Petted], [0, 0]),
     Clip {
@@ -214,7 +214,7 @@ const CLIPS: [Clip; 30] = [
     Clip { markers: &[Marker([2400, 3000], Cue::TuckedTile)], ..clip(WakeUp, &[Sleep], [4400, 5500]) },
     clip(Yawn, &[Sit], [2100, 2600]),
     clip(SitToStand, &[Sit, Yawn], [700, 924]),
-    clip(Stand, &[SitToStand, Stretch, Stop, Turn, Land], [0; 2]),
+    clip(Stand, &[SitToStand, Stretch, Stop, Turn, Land, Alight], [0; 2]),
     clip(StandToSit, &[Stand], [1000, 1320]),
     clip(Stretch, &[Stand], [3550, 2300]),
     clip(Start, &[Stand], START),
@@ -250,6 +250,7 @@ const CLIPS: [Clip; 30] = [
     clip(Dash, &[Alarm, Spin], [460; 2]),
     clip(Leap, &[Dash], [400; 2]),
     clip(Climb, &[Leap], [0; 2]),
+    Clip { markers: &[Marker([230; 2], SwapFacing)], ..clip(Alight, &[Climb], [920; 2]) },
 ];
 
 impl CatTiming {

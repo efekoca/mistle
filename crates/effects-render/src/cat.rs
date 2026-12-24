@@ -375,8 +375,13 @@ impl Drawing {
         u.land_t = landing.map_or(1., |l| l.progress);
         [u.from_dock_x0, u.from_dock_width] = landing.map_or([0.; 2], |l| l.from_dock);
         if self.grip.is_some() {
-            // The snow lets go of the paws as the cat flies off.
-            (u.from_slot, u.land_t) = (lane, refuge::Grip::flown(frame));
+            // The snow lets go of the paws as the cat flies off and takes them again as it lands.
+            u.land_t = refuge::Grip::flown(frame);
+            if frame.state == State::Alight {
+                u.slot = lane;
+            } else {
+                u.from_slot = lane;
+            }
         }
         self.sample_frame(frame, swing, landing);
     }
@@ -819,7 +824,11 @@ impl Cat {
         if held {
             // The hand decides.
         } else if self.flight.is_some() || matches!(self.state, State::Leap | State::Climb) {
-            leave = leave.or(self.keep_hold(now, snow, view, plow, road));
+            match self.keep_hold(snow, view, plow, road) {
+                Some(refuge::Way::Lost(x)) => leave = leave.or(Some(x)),
+                Some(refuge::Way::Down(edge, x)) => self.schedule.climb_down(edge, x, surface),
+                None => {}
+            }
         } else if lane.is_some()
             && plow.on_dock() == lane
             && let Some((refuge, flight)) = self.find_refuge(snow, view, plow, road, cat_x)
@@ -928,7 +937,13 @@ impl Cat {
         self.state = frame.state;
         self.stage = frame.stage;
         let grip = match frame.state {
-            State::Leap | State::Climb => self.flight.map(refuge::Flight::grip),
+            State::Alight if refuge::Grip::flown(&frame) == 1. => {
+                self.flight = None;
+                None
+            }
+            State::Leap | State::Climb | State::Alight => {
+                self.flight.as_mut().map(|flight| flight.grip(&frame, plow))
+            }
             State::Alarm | State::Spin | State::Dash => None,
             _ => {
                 self.flight = None;

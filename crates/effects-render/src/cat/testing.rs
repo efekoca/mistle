@@ -9,7 +9,7 @@ const COATS: [CatCoat; 4] = [
     CatCoat::White,
 ];
 
-/// Synthetic MCAT3D12 frame set with all 105 tracks for tests that do not inspect real renders.
+/// Synthetic MCAT3D13 frame set with all 113 tracks for tests that do not inspect real renders.
 pub fn fixture() -> Vec<u8> {
     let mut data = FrameSet::SIGNATURE.to_vec();
     for &track in frames::TRACKS {
@@ -20,7 +20,7 @@ pub fn fixture() -> Vec<u8> {
         let count = match track {
             "rest" => 3,
             "spring" => 2,
-            "climb" => 16,
+            "climb" | "passIn" | "passOut" | "alight" | "alightOut" => 16,
             "start" | "stop" => 20,
             "walk" => 40,
             _ => frames::fall::steps(track).unwrap_or(1) as u32,
@@ -42,14 +42,24 @@ pub fn fixture() -> Vec<u8> {
             } else {
                 0.5
             };
+            let phase = i as f32 / (count - 1).max(1) as f32;
             let travel = match track {
-                "spring" | "climb" => i as f32 / (count - 1) as f32,
+                "spring" | "climb" => phase,
+                "passIn" | "passOut" => 0.5 * phase,
                 "miss" => 1.,
                 _ => 0.,
             };
+            // The jump turns through the front view.
+            let side = match track {
+                "alight" => 1. - phase,
+                "alightOut" => phase,
+                _ => 1.,
+            };
+            let [head, chest, hips] = [10., 5., -7.].map(|x| x * side);
             for n in [
                 front_near, foot_y, -4., foot_y, front_far, foot_y, -5., foot_y, weight, 0.,
-                weight, 0., 10., -26., 5., -18., -7., -11., 0.75, 1., 1., 0., travel, 21., -8.,
+                weight, 0., head, -26., chest, -18., hips, -11., 0.75, 1., 1., 0., travel, 21.,
+                -8.,
             ] {
                 data.extend(n.to_le_bytes());
             }
@@ -128,7 +138,7 @@ pub fn read_coat(dir: &Path, coat: CatCoat) -> Vec<u8> {
 
 pub fn load_coat(dir: &Path, coat: CatCoat) -> FrameSet {
     let bytes = read_coat(dir, coat);
-    FrameSet::parse(bytes).unwrap_or_else(|| panic!("invalid MCAT3D12 for {coat:?}"))
+    FrameSet::parse(bytes).unwrap_or_else(|| panic!("invalid frames for {coat:?}"))
 }
 
 #[macro_export]

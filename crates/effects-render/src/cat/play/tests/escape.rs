@@ -160,7 +160,7 @@ const ESCAPE: [State; 6] = [
     State::Dash,
     State::Leap,
     State::Climb,
-    State::Land,
+    State::Alight,
 ];
 
 #[test]
@@ -215,6 +215,214 @@ fn it_holds_on_above_the_plow_and_out_of_the_snow() {
     for _ in 0..60 {
         s.step();
         assert!(s.g.cat.pending_paws.is_empty());
+    }
+}
+
+/// Where the cat sits, a window on one side of it, and the way the cat faces up on that.
+const WALLS: [(f64, Rect, Facing); 2] = [
+    (600., Rect::new(900., 300., 500., 590.), Facing::Right),
+    (900., Rect::new(300., 300., 400., 590.), Facing::Left),
+];
+
+/// The side of the window it climbs.
+fn edge(window: Rect, side: Facing) -> f64 {
+    window.x + f64::from(u8::from(side == Facing::Left)) * window.width
+}
+
+#[test]
+fn its_eyes_follow_the_plow_while_its_claws_slip() {
+    for fps in [15, 30, 60] {
+        for (x, window, side) in WALLS {
+            let mut s = Scene::new(fps, x, Some(DOCK_RECT));
+            s.window(window);
+            s.cling();
+            let top = s.g.cat.drawing.uniforms.anchor[1];
+            let (track, before) = match side {
+                Facing::Right => ("passIn", 200.),
+                Facing::Left => ("passOut", 220.),
+            };
+            let mut last = top;
+            let mut frames = 0;
+            while s.step() == State::Climb && s.g.cat.stage == Stage::Hold {
+                frames += 1;
+                let y = s.g.cat.drawing.uniforms.anchor[1];
+                assert!(y > last - 0.5, "{fps} fps {side:?}: up again");
+                last = y;
+                // It has its eyes on the middle of the plow as soon as it has settled.
+                if frames > 6 * fps / 5 {
+                    let [tip, _] = s.plow.approach().unwrap();
+                    let way = (tip - 80. - s.parts()[0][0] + before) / 420.;
+                    let (shown, phase) = s.g.cat.drawing.current_pose().unwrap();
+                    assert_eq!(shown, track);
+                    let lag = way.min(1.) - phase;
+                    assert!(
+                        lag.abs() < 0.06,
+                        "{fps} fps {side:?}: {phase:.2} at {way:.2}"
+                    );
+                }
+            }
+            assert!(frames > 2 * fps && (11. ..15.).contains(&(last - top)));
+        }
+    }
+}
+
+#[test]
+fn it_slides_down_and_jumps_off_in_one_go() {
+    for fps in RATES {
+        for (x, window, side) in WALLS {
+            let mut s = Scene::new(fps, x, Some(DOCK_RECT));
+            s.window(window);
+            s.cling();
+            while s.g.cat.stage == Stage::Hold {
+                s.step();
+            }
+            let mut last = s.g.cat.drawing.uniforms.anchor[1];
+            while s.step() == State::Climb {
+                let y = s.g.cat.drawing.uniforms.anchor[1];
+                assert!(y > last, "{fps} fps {side:?}: {last} -> {y}");
+                last = y;
+            }
+            // Free fall between the push and the lane, never through it.
+            let body = |s: &Scene| {
+                let d = &s.g.cat.drawing;
+                let [a, b] = [1, 2].map(|i| d.parts[i].unwrap().center);
+                f64::from(d.uniforms.anchor[1]) + 0.5 * (a[1] + b[1])
+            };
+            let dt = 1. / fps as f64;
+            let mut path = vec![];
+            while s.g.cat.drawing.uniforms.land_t < 1. {
+                if s.g.cat.drawing.uniforms.land_t > 0. {
+                    path.push(body(&s));
+                }
+                assert_eq!(s.step(), State::Alight);
+            }
+            for w in path.windows(3) {
+                // The schedule counts in whole milliseconds.
+                let bend = w[2] - 2. * w[1] + w[0];
+                assert!((bend - 1800. * dt * dt).abs() < 1., "{fps} fps: {bend}");
+            }
+            let [x, y] = s.g.cat.drawing.uniforms.anchor.map(f64::from);
+            let lands = edge(window, side) - side.sign() * 52.;
+            assert!(y == 916. && (x - lands).abs() < 0.01, "{x} {y}");
+            // Its head points away from the edge now.
+            assert!((s.parts()[0][0] - x) * side.sign() < 0.);
+        }
+    }
+}
+
+#[test]
+fn a_plow_that_never_comes_does_not_keep_it_up_there() {
+    let hold = |s: &mut Scene, ms: usize| {
+        s.cling();
+        for _ in 0..ms * 60 / 1000 {
+            s.step();
+        }
+    };
+    let moments: [&dyn Fn(&mut Scene); 6] = [
+        &|s| s.until(State::Alarm),
+        &|s| s.until(State::Dash),
+        &|s| s.until(State::Climb),
+        &|s| hold(s, 200),
+        &|s| hold(s, 900),
+        &|s| hold(s, 2600),
+    ];
+    for (x, window, _) in WALLS {
+        for (i, moment) in moments.iter().enumerate() {
+            let mut s = Scene::new(60, x, Some(DOCK_RECT));
+            s.window(window);
+            s.start();
+            moment(&mut s);
+            s.plow.cancel();
+            let mut last = s.parts();
+            let mut states = vec![s.g.cat.state];
+            for _ in 0..60 * 7 {
+                let state = s.step();
+                if states.last() != Some(&state) {
+                    states.push(state);
+                }
+                let parts = s.parts();
+                for (now, then) in parts.iter().zip(last) {
+                    let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+                    assert!(moved < 21., "{i}: {state:?} moved {moved:.1} pt");
+                }
+                last = parts;
+            }
+            assert!(states.contains(&State::Alight), "{i}: {states:?}");
+            assert!(!states.contains(&State::Land), "{i}: {states:?}");
+            assert!(s.g.cat.flight.is_none());
+        }
+    }
+}
+
+#[test]
+fn it_waits_for_a_plow_that_is_still_far_off() {
+    for fps in [15, 60] {
+        let mut s = Scene::new(fps, 1400., None);
+        s.window(Rect::new(700., 300., 500., 640.));
+        let mut last = s.parts();
+        let mut tracks = vec![];
+        s.start();
+        while s.step() != State::Alight {
+            let parts = s.parts();
+            for (now, then) in parts.iter().zip(last) {
+                let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+                assert!(moved < 780. / fps as f64 + 8., "{moved:.1} pt at {fps} fps");
+            }
+            last = parts;
+            let track = s.g.cat.drawing.current_track().unwrap();
+            if s.g.cat.state == State::Climb && tracks.last() != Some(&track) {
+                tracks.push(track);
+            }
+        }
+        assert_eq!(
+            tracks,
+            ["climb", "settleIn", "clingIn", "passOut", "slideOut"]
+        );
+    }
+}
+
+#[test]
+fn losing_the_edge_on_the_way_down_costs_no_jump() {
+    for (x, window, _) in WALLS {
+        let mut s = Scene::new(60, x, Some(DOCK_RECT));
+        s.window(window);
+        s.cling();
+        while s.g.cat.stage == Stage::Hold {
+            s.step();
+        }
+        for _ in 0..12 {
+            s.step();
+        }
+        let last = s.parts();
+        s.windows.clear();
+        assert_eq!(s.step(), State::Land);
+        let [head, _] = s.parts();
+        assert!((head[0] - last[0][0]).hypot(head[1] - last[0][1]) < 21.);
+        s.until(State::Stand);
+
+        // Once it is in the air that makes no difference.
+        let mut s = Scene::new(60, x, Some(DOCK_RECT));
+        s.window(window);
+        s.cling();
+        s.until(State::Alight);
+        for _ in 0..12 {
+            s.step();
+        }
+        s.windows.clear();
+        while s.step() == State::Alight {}
+        assert_eq!(s.g.cat.state, State::Stand);
+        assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 916.);
+    }
+}
+
+#[test]
+fn a_small_tree_will_do() {
+    for scale in [0.68, 0.72, 0.8, 1.32] {
+        let mut s = Scene::new(60, 700., None);
+        s.tree([1282., 982.]);
+        s.g.desk.set_tree_layout(scale, 0.);
+        s.step();
+        assert_eq!(pass(&mut s, 60)[..6], ESCAPE, "{scale}");
     }
 }
 
@@ -554,8 +762,11 @@ fn it_gets_away_from_whatever_it_was_doing() {
         "dash",
         "leap",
         "climb",
-        "settle",
-        "cling",
+        "settleOut",
+        "passIn",
+        "slideIn",
+        "alight",
+        "alightOut",
         "reachDash",
         "reachWall",
     ] {

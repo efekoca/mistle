@@ -1,4 +1,5 @@
 use super::*;
+use crate::cat::Cue::SwapFacing;
 
 const SCREEN: Input = Input {
     surface: Surface {
@@ -71,6 +72,107 @@ fn a_run_takes_whole_bounds_and_as_long_as_it_said() {
             // Up there it waits for as long as it takes.
             assert_eq!(f.next_change_ms, None);
         }
+    }
+}
+
+/// Up on an edge 90 points past the leap, on its way down again from there.
+fn descending(cat: &mut CatSchedule, now: &mut Ms, refuge: Refuge) -> f64 {
+    until(cat, now, Climb);
+    *now += STROKE_MS * Ms::from(refuge.strokes);
+    assert_eq!(cat.update(*now, SCREEN, &[]).stage, Stage::Hold);
+    let edge = refuge.leap + cat.facing.sign() * 90.;
+    cat.climb_down(edge, edge - cat.facing.sign() * 52., SCREEN.surface);
+    edge
+}
+
+#[test]
+fn it_slides_down_and_lands_on_its_feet_facing_away_from_the_edge() {
+    for strokes in 1..=3 {
+        for (from, leap) in [(400., 800.), (900., 500.)] {
+            let refuge = Refuge { leap, strokes };
+            let mut cat = alarmed(from, refuge);
+            let mut now = 100;
+            let edge = descending(&mut cat, &mut now, refuge);
+            let side = cat.facing;
+            let land = edge - side.sign() * 52.;
+            // It slides for longer from further up, but through the same poses.
+            let slide = now;
+            let mut last = -1.;
+            while cat.state == Climb {
+                let f = cat.update(now, SCREEN, &[]);
+                assert!((f.stage, f.x) == (Stage::Exit, land) || f.state == Alight);
+                assert!(f.state == Alight || f.local_ms > last && f.local_ms < SLIDE_MS as f64);
+                last = f.local_ms;
+                now += 1;
+            }
+            assert_eq!(now - 1 - slide, 320 + 160 * Ms::from(strokes));
+            let jump = now - 1;
+            let mut turned = 0;
+            last = 0.;
+            loop {
+                let f = cat.update(now, SCREEN, &[]);
+                turned += f.events.iter().filter(|e| e.cue == SwapFacing).count();
+                if f.state == Stand {
+                    break;
+                }
+                assert!(f.state == Alight && f.x == land && f.local_ms > last);
+                assert_eq!(f.facing == side, f.local_ms < 230., "{}", f.local_ms);
+                last = f.local_ms;
+                now += 1;
+            }
+            assert_eq!((now - jump, turned), (920, 1));
+            assert_eq!(cat.facing.sign(), -side.sign());
+            until(&mut cat, &mut now, StandToSit);
+        }
+    }
+}
+
+#[test]
+fn a_jump_to_a_lane_further_off_takes_longer_in_the_air_only() {
+    let refuge = Refuge {
+        leap: 800.,
+        strokes: 1,
+    };
+    for far in [20., 52., 80., 116., 146.] {
+        let mut cat = alarmed(400., refuge);
+        let mut now = 100;
+        let edge = descending(&mut cat, &mut now, refuge);
+        cat.climb_down(edge, edge - far, SCREEN.surface);
+        until(&mut cat, &mut now, Alight);
+        let start = now;
+        let mut at = |phase: f64| {
+            while cat.state == Alight && cat.local_ms() < phase {
+                now += 1;
+                cat.update(now, SCREEN, &[]);
+            }
+            now - start
+        };
+        let [push, land, end] = [150., 420., 920.].map(&mut at);
+        assert_eq!(push, 150);
+        let air = 270. * airtime(far);
+        assert!((land as f64 - 150. - air).abs() < 1.5, "{far}: {land}");
+        assert!((end - land).abs_diff(500) < 2, "{far}: {land} {end}");
+        // Never faster than a cat jumps: 450 points are four metres to this one.
+        assert!(far / air * 1000. < 450., "{far}");
+    }
+}
+
+#[test]
+fn only_a_cat_that_hangs_on_climbs_down() {
+    let refuge = Refuge {
+        leap: 800.,
+        strokes: 2,
+    };
+    let mut cat = alarmed(400., refuge);
+    let mut now = 100;
+    for state in [Alarm, Dash, Leap, Climb] {
+        if state != Alarm {
+            until(&mut cat, &mut now, state);
+        }
+        cat.climb_down(890., 838., SCREEN.surface);
+        let f = cat.update(now, SCREEN, &[]);
+        assert_eq!((f.state, f.stage), (state, Stage::Clip));
+        assert!(f.x != 838.);
     }
 }
 
@@ -177,16 +279,21 @@ fn a_hand_or_a_lost_edge_ends_the_escape_anywhere() {
         leap: 400.,
         strokes: 3,
     };
-    for state in [Alarm, Spin, Dash, Leap, Climb] {
+    let on_the_run = [Alarm, Spin, Dash, Leap, Climb].map(|state| (state, Stage::Clip));
+    let down = [(Climb, Stage::Exit), (Alight, Stage::Clip)];
+    for (state, stage) in on_the_run.into_iter().chain(down) {
         for fall in [false, true] {
             let mut cat = alarmed(700., refuge);
             let mut now = 100;
-            if state != Alarm {
+            if stage == Stage::Exit || state == Alight {
+                descending(&mut cat, &mut now, refuge);
+            }
+            if !matches!((state, stage), (Alarm, _) | (_, Stage::Exit)) {
                 until(&mut cat, &mut now, state);
             }
             now += 150;
             let f = cat.update(now, SCREEN, &[]);
-            assert_eq!(f.state, state);
+            assert_eq!((f.state, f.stage), (state, stage));
             let x = f.x;
             if fall {
                 cat.leave_edge(x, SCREEN.surface, [90.; 2]);
@@ -240,6 +347,19 @@ fn an_escape_under_way_survives_a_pause_and_reduced_motion() {
             [Dash, Leap, Climb]
         );
         assert!((last[0].0 - refuge.leap).abs() < 1e-6);
+
+        // Neither changes the way down.
+        cat.climb_down(790., 738., SCREEN.surface);
+        let halfway = cat.update(now + 400, input, &[Event::Pause]);
+        let (stage, ms) = (halfway.stage, halfway.local_ms);
+        assert_eq!((stage, ms), (Stage::Exit, 400.));
+        now += 60_000;
+        let f = cat.update(now, SCREEN, &[Event::Resume]);
+        assert_eq!((f.stage, f.local_ms), (stage, ms));
+        assert_eq!(cat.update(now + 399, input, &[]).stage, Stage::Exit);
+        assert_eq!(cat.update(now + 400 + 229, input, &[]).local_ms, 229.);
+        assert_eq!(cat.update(now + 400 + 919, input, &[]).state, Alight);
+        assert_eq!(cat.update(now + 400 + 920, input, &[]).state, Stand);
     }
 }
 
@@ -251,7 +371,13 @@ fn losing_the_dock_drops_a_running_cat_but_not_one_on_the_edge() {
         leap: 1100.,
         strokes: 2,
     };
-    for (state, expected) in [(Alarm, Land), (Dash, Land), (Leap, Leap), (Climb, Climb)] {
+    for (state, expected) in [
+        (Alarm, Land),
+        (Dash, Land),
+        (Leap, Leap),
+        (Climb, Climb),
+        (Alight, Land),
+    ] {
         let mut cat = CatSchedule::new(17, 700., CatTiming::default());
         assert!(cat.update(0, docked, &[]).on_dock);
         let mut now = 10;
@@ -259,6 +385,7 @@ fn losing_the_dock_drops_a_running_cat_but_not_one_on_the_edge() {
         while cat.state != state {
             now += 10;
             cat.update(now, docked, &[]);
+            cat.climb_down(1190., 1138., docked.surface);
         }
         let f = cat.update(now + 10, SCREEN, &[]);
         assert_eq!((f.state, f.on_dock), (expected, false));

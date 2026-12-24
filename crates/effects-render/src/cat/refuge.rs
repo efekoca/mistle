@@ -1,15 +1,19 @@
 //! Out of the snowplow's way: up the tree, the side of a window or of the screen.
-//! The schedule times the run and the climb. Where the edge is comes from here.
-use super::*;
+//! The schedule times the run, the climb and the way down. Where the edge is comes from here, and
+//! what the cat does up there until the plow has gone.
+use super::{
+    frames::{Pose, jump},
+    *,
+};
 use effects_core::{
-    cat::{Refuge, STROKE_MS, strain},
+    cat::{JUMP_MS, Refuge, SLIDE_MS, STROKE_MS, airtime, strain},
     objects::Flank,
 };
 
 /// Heights over the lane at which to catch hold, best first.
 const HOLDS: [f64; 3] = [60., 46., 32.];
-/// Hanging this high, the cat clears the plow's roof.
-const CLEAR: f64 = 100.;
+/// Hanging this high, the cat clears the plow's roof even while its claws slip.
+const CLEAR: f64 = 109.;
 /// Points up the edge per stroke, and what the cat takes up above and out from its last hold.
 const STROKE: f64 = 26.;
 const HEAD: f64 = 24.;
@@ -26,8 +30,20 @@ const TOWARDS: f64 = 350.;
 /// The plow's distance when a cat that is up on its paws at last starts to run.
 const NOTICE: f64 = 140.;
 const NARROW: f64 = 30.;
-/// The cat waits this long after the plow has gone past, then lands this far from the edge.
-const WAIT_MS: u64 = 600;
+/// Up on the edge the cat pulls its paws in and looks for the plow. Until that comes it sags and
+/// hauls itself up again, in rounds of about this long.
+const SETTLE_MS: f64 = 540.;
+const ROUND_MS: f64 = 3200.;
+/// Points out from the edge to its head, and from there to the middle of the plow when the cat
+/// starts to follow it by eye. Beyond the edge it looks after it for this far.
+const EYES: f64 = 22.;
+const NEAR: f64 = 200.;
+const GONE: f64 = 220.;
+/// From the tip of the blade back to the middle of the plow.
+const MIDDLE: f64 = 80.;
+/// The share of a stroke by which its claws have slipped by then.
+const SLIP: f64 = 0.5;
+/// The cat lands this far from the edge.
 const LANDING: f64 = 52.;
 /// The leap in milliseconds: the push ends, the forepaws catch hold, the clip ends.
 const PUSH: f64 = 120.;
@@ -67,7 +83,28 @@ pub(super) struct Flight {
     /// The edge as last seen, to follow it.
     origin: [f64; 2],
     plow_seen: bool,
-    clear_since: Option<u64>,
+    watch: Option<Watch>,
+}
+
+/// Waiting for the plow and following it by eye, in milliseconds since the cat has settled.
+#[derive(Clone, Copy)]
+struct Watch {
+    now: f64,
+    round: f64,
+    until: f64,
+    /// It won't come after all.
+    missed: bool,
+    /// The share of its way past that the cat has followed, and what the plow adds to that.
+    seen: f64,
+    pace: f64,
+}
+
+/// What has become of the edge that the cat is on or runs for.
+pub(super) enum Way {
+    /// It is gone. The cat comes down here.
+    Lost(f64),
+    /// The plow is gone. The cat climbs down to the first hold at this edge and lands here.
+    Down(f64, f64),
 }
 
 /// What the drawing needs to turn the pose upright on the edge.
@@ -76,8 +113,11 @@ pub(super) struct Grip {
     hold: [f32; 2],
     up: [f32; 2],
     strokes: f32,
+    side: f32,
     turn: f32,
     takeoff: f32,
+    /// The pose, where it depends on the plow.
+    pub(super) pose: Option<Pose>,
 }
 
 impl Wall {
@@ -149,16 +189,90 @@ impl Wall {
 }
 
 impl Flight {
-    pub(super) fn grip(self) -> Grip {
+    pub(super) fn grip(&mut self, f: &Frame<'_>, plow: &Plow) -> Grip {
         let wall = self.wall;
-        let lean = wall.slope.atan().to_degrees();
+        let side = wall.side.sign();
+        let top = f64::from(wall.strokes);
+        let (strokes, pose) = match (f.state, f.stage) {
+            (State::Climb, Stage::Clip) => ((f.local_ms / STROKE_MS as f64).floor(), None),
+            (State::Climb, Stage::Hold) => (top, Some(self.hang(f.local_ms, plow))),
+            (State::Climb, _) => {
+                let followed = self.watch.is_some_and(|w| w.seen > 0.);
+                let track = match (wall.side, followed) {
+                    (Facing::Right, true) | (Facing::Left, false) => "slideIn",
+                    _ => "slideOut",
+                };
+                let t = (f.local_ms / SLIDE_MS as f64).min(1.);
+                let from = top - if followed { SLIP } else { 0. };
+                (from * (1. - slid(t)), Some((track, t)))
+            }
+            _ => (0., None),
+        };
         Grip {
             hold: wall.hold.map(|v| v as f32),
             up: wall.up().map(|v| v as f32),
-            strokes: wall.strokes.into(),
-            turn: (wall.side.sign() * (lean - 90.)) as f32,
+            strokes: strokes as f32,
+            side: side as f32,
+            turn: (side * (wall.slope.atan().to_degrees() - 90.)) as f32,
             takeoff: self.takeoff as f32,
+            pose,
         }
+    }
+
+    /// The pose this long after the climb.
+    fn hang(&mut self, ms: f64, plow: &Plow) -> Pose {
+        let side = self.wall.side;
+        let [settle, cling, pass] = match side {
+            Facing::Right => ["settleOut", "clingOut", "passIn"],
+            Facing::Left => ["settleIn", "clingIn", "passOut"],
+        };
+        let now = ms - SETTLE_MS;
+        if now < 0. {
+            return (settle, ms / SETTLE_MS);
+        }
+        // How much of its way past the plow has covered, and what it adds per millisecond.
+        let way = plow.approach().map(|[tip, speed]| {
+            let eyes = self.wall.top()[0] - side.sign() * EYES;
+            let before = if side == Facing::Right { NEAR } else { GONE };
+            let past = tip - MIDDLE - eyes + before;
+            [past, speed / 1000.].map(|v| v / (NEAR + GONE))
+        });
+        let w = self.watch.get_or_insert_with(|| {
+            let wait = way.map_or(0., |[past, pace]| (-past / pace).max(0.));
+            let rounds = (wait / ROUND_MS).round();
+            Watch {
+                now,
+                round: wait / rounds.max(1.),
+                until: if rounds > 0. { wait } else { 0. },
+                missed: way.is_none(),
+                seen: 0.,
+                pace: 0.,
+            }
+        });
+        let passed = now - std::mem::replace(&mut w.now, now);
+        if way.is_none() && w.seen == 0. && !w.missed {
+            w.missed = true;
+            w.until = w.until.min((now / w.round).ceil() * w.round);
+        }
+        if now < w.until {
+            return (cling, (now / w.round).fract());
+        }
+        if w.missed {
+            return (cling, 0.);
+        }
+        // Its eyes catch up with the plow, or look a little longer to where that has vanished.
+        let rate = way.map_or(1.5, |[past, pace]| {
+            w.pace = pace;
+            (1. + 8. * (past - w.seen)).clamp(0.3, 5.)
+        });
+        w.seen = (w.seen + rate * w.pace * passed).min(1.);
+        (pass, w.seen)
+    }
+
+    /// Whether the cat has seen enough.
+    fn seen_off(&self) -> bool {
+        self.watch
+            .is_some_and(|w| w.seen >= 1. || w.missed && w.now >= w.until)
     }
 }
 
@@ -214,7 +328,7 @@ impl Cat {
                     takeoff: lane.y,
                     origin: self.edge(wall, snow, view).unwrap_or_default().0,
                     plow_seen: false,
-                    clear_since: None,
+                    watch: None,
                 };
                 best = Some((cost, now, refuge, flight));
             }
@@ -302,40 +416,43 @@ impl Cat {
         }
     }
 
-    /// Follow the edge and wait for the plow to pass. Returns where on the lane to land once
-    /// the edge is gone or the way is clear.
+    /// Follow the edge and wait for the plow to pass.
     pub(super) fn keep_hold(
         &mut self,
-        now: u64,
         snow: &Snow,
         view: View<'_>,
         plow: &Plow,
         lane: Lane,
-    ) -> Option<f64> {
+    ) -> Option<Way> {
         let hanging = matches!(self.state, State::Leap | State::Climb);
+        let jumping = self.state == State::Alight;
         let here = f64::from(self.drawing.uniforms.anchor[0]);
         let Some(mut flight) = self.flight else {
-            return hanging.then_some(here);
+            return hanging.then_some(Way::Lost(here));
         };
-        if !hanging {
+        if !hanging && !jumping {
             flight.takeoff = lane.y;
         }
         let sign = flight.wall.side.sign();
-        let landing = if hanging {
+        let landing = |x: f64| x.max(lane.span[0]).min(lane.span[1]);
+        let fall = landing(if hanging {
             flight.wall.top()[0] - sign * LANDING
         } else if self.state == State::Dash {
             here + sign * 40.
         } else {
             here
-        };
-        let landing = landing.max(lane.span[0]).min(lane.span[1]);
+        });
         let Some((origin, [low, high])) = self.edge(flight.wall, snow, view) else {
-            return Some(landing);
+            return (!jumping).then_some(Way::Lost(fall));
         };
         for (i, at) in flight.wall.hold.iter_mut().enumerate() {
             *at += origin[i] - flight.origin[i];
         }
         flight.origin = origin;
+        self.flight = Some(flight);
+        if jumping {
+            return None;
+        }
         let reach = (flight.wall.hold[0] - flight.leap) * sign;
         let lost = !flight.wall.fits([low.min(lane.y), high])
             || !self.in_sight(snow, view, flight.wall)
@@ -347,12 +464,14 @@ impl Cat {
             || edge + LANDING < lane.span[1]
                 && flight.plow_seen
                 && plow.bounds().is_none_or(|b| b.x > edge + LANDING);
-        flight.clear_since = clear.then(|| flight.clear_since.unwrap_or(now));
-        let done = self.state == State::Climb
-            && self.stage == Stage::Hold
-            && flight.clear_since.is_some_and(|at| now >= at + WAIT_MS);
         self.flight = Some(flight);
-        (lost || done).then_some(landing)
+        if lost {
+            return Some(Way::Lost(fall));
+        }
+        let down = self.stage == Stage::Exit || clear && flight.seen_off();
+        let edge = flight.wall.hold[0];
+        (self.state == State::Climb && down)
+            .then(|| Way::Down(edge, landing(edge - sign * LANDING)))
     }
 }
 
@@ -378,66 +497,113 @@ fn smooth(t: f64) -> f64 {
     t * t * (3. - 2. * t)
 }
 
+/// The share of the way down: the claws hardly give at first, and catch again at the end.
+fn slid(t: f64) -> f64 {
+    let (t2, t3) = (t * t, t * t * t);
+    0.1 * (t3 - 2. * t2 + t) + 3. * t2 - 2. * t3 + 0.3 * (t3 - t2)
+}
+
+/// Turns a point as a picture is turned.
+fn turned(degrees: f32, [x, y]: [f32; 2]) -> [f32; 2] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    [cos * x - sin * y, sin * x + cos * y]
+}
+
+fn sum(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
 impl Grip {
-    /// Degrees by which to turn the pose. The rig turned its light by the same share.
-    pub(super) fn turned(self, f: &Frame<'_>) -> f32 {
-        let share = if f.state == State::Leap {
-            smooth((f.local_ms - PUSH) / (290. - PUSH))
-        } else {
-            1.
+    /// The share of its way up or down the edge to which the pose is turned. The rig turned its
+    /// light by the same share.
+    fn share(state: State, ms: f64) -> f32 {
+        let share = match state {
+            State::Leap => smooth((ms - PUSH) / (290. - PUSH)),
+            State::Alight => 1. - smooth((ms - 50.) / 365.),
+            _ => 1.,
         };
-        self.turn * share as f32
+        share as f32
     }
 
-    /// The share of the flight from the lane to the edge.
-    pub(super) fn flown(f: &Frame<'_>) -> f32 {
-        if f.state == State::Leap {
-            ((f.local_ms - PUSH) / (GRAB - PUSH)).clamp(0., 1.) as f32
+    /// Degrees by which to turn the pose.
+    pub(super) fn turned(self, f: &Frame<'_>) -> f32 {
+        self.turn * Self::share(f.state, f.local_ms)
+    }
+
+    /// In the air from the lane to the edge or back, between these milliseconds.
+    fn flight(state: State) -> [f64; 2] {
+        if state == State::Alight {
+            JUMP_MS.map(|ms| ms as f64)
         } else {
-            1.
+            [PUSH, GRAB]
         }
     }
 
-    /// The leap's phases at which the cat leaves the lane and touches the edge.
-    pub(super) const CONTACTS: [f64; 2] = [PUSH / LEAP, GRAB / LEAP];
+    /// The share of that flight, or 1 while the cat holds on.
+    pub(super) fn flown(f: &Frame<'_>) -> f32 {
+        if !matches!(f.state, State::Leap | State::Alight) {
+            return 1.;
+        }
+        let [off, on] = Self::flight(f.state);
+        ((f.local_ms - off) / (on - off)).clamp(0., 1.) as f32
+    }
 
-    /// The anchor that puts the pose on the lane at `x`, on its way or on the edge. `chest` is
-    /// what the pose turns around, now and at both contacts.
+    /// The poses in which the cat takes off and touches down, and the way it faces then.
+    pub(super) fn contacts(self, state: State) -> [(Pose, f32); 2] {
+        let [off, on] = Self::flight(state);
+        if state == State::Alight {
+            [(jump(off), self.side), (jump(on), -self.side)]
+        } else {
+            [off, on].map(|ms| (("leap", ms / LEAP), self.side))
+        }
+    }
+
+    /// The anchor that puts the pose on the edge or on its way between that and the `lane`. It
+    /// turns around the `chest`. What flies on a parabola is the `middle`, now and at both contacts.
     pub(super) fn anchor(
         self,
         f: &Frame<'_>,
-        x: f32,
+        lane: [f32; 2],
         travel: f32,
-        chest: [f32; 2],
+        [chest, middle]: [[f32; 2]; 2],
         [off, on]: [[f32; 2]; 2],
     ) -> [f32; 2] {
-        let sign = f.facing.sign() as f32;
-        let (sin, cos) = self.turn.to_radians().sin_cos();
-        let turned = |[x, y]: [f32; 2]| [cos * x - sin * y, sin * x + cos * y];
+        let angle = self.turned(f);
         let flown = Self::flown(f);
-        if flown >= 1. {
+        let jumping = f.state == State::Alight;
+        if flown == if jumping { 0. } else { 1. } {
             let strokes = match (f.state, f.stage) {
-                (State::Leap, _) => 0.,
-                (_, Stage::Clip) => (f.local_ms / STROKE_MS as f64).floor() as f32 + travel,
+                (State::Climb, Stage::Clip) => self.strokes + travel,
+                (State::Climb, Stage::Hold) => self.strokes - travel,
                 _ => self.strokes,
             };
-            let at = turned(chest);
+            let at = turned(angle, chest);
             return std::array::from_fn(|i| {
                 self.hold[i] + self.up[i] * STROKE as f32 * strokes + at[i] - chest[i]
             });
         }
-        let push = [x + sign * 18. * travel, self.takeoff];
-        if f.local_ms < PUSH {
-            return push;
-        }
-        let end = turned(on);
-        let seconds = ((GRAB - PUSH) / 1000.) as f32;
-        let arc =
-            0.5 * effects_core::objects::GRAVITY as f32 * seconds.powi(2) * flown * (1. - flown);
+        let [start, end] = Self::flight(f.state);
+        let seconds = (end - start) / 1000.;
+        let (from, to, seconds) = if jumping {
+            let from = turned(self.turn * Self::share(f.state, start), off);
+            let far = f64::from(lane[0] - self.hold[0]);
+            (sum(self.hold, from), sum(lane, on), seconds * airtime(far))
+        } else {
+            let push = [lane[0] + self.side * 18. * travel, self.takeoff];
+            if flown == 0. {
+                return push;
+            }
+            (
+                sum(push, off),
+                sum(self.hold, turned(self.turn, on)),
+                seconds,
+            )
+        };
+        let gravity = effects_core::objects::GRAVITY;
+        let arc = (0.5 * gravity * seconds.powi(2)) as f32 * flown * (1. - flown);
+        let at = turned(angle, [middle[0] - chest[0], middle[1] - chest[1]]);
         std::array::from_fn(|i| {
-            let from = push[i] + off[i];
-            let to = self.hold[i] + end[i];
-            from + (to - from) * flown - [0., arc][i] - chest[i]
+            from[i] + (to[i] - from[i]) * flown - [0., arc][i] - chest[i] - at[i]
         })
     }
 }

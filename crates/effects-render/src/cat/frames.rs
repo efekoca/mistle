@@ -19,8 +19,6 @@ mod life;
 #[cfg(test)]
 mod soak;
 
-/// On the edge the cat pulls its paws in and looks down before it hangs on.
-const SETTLE_MS: f64 = 420.;
 static TIMING: LazyLock<CatTiming> = LazyLock::new(CatTiming::desktop);
 pub(super) const WIDTH: usize = 224;
 pub(super) const HEIGHT: usize = 144;
@@ -131,15 +129,38 @@ pub(super) const TRACKS: &[&str] = &[
     "dash",
     "leap",
     "climb",
-    "settle",
-    "cling",
+    "settleOut",
+    "settleIn",
+    "clingOut",
+    "clingIn",
+    "passIn",
+    "passOut",
+    "slideOut",
+    "slideIn",
+    "alight",
+    "alightOut",
 ];
 
 /// Tracks in which all four paws can be off the ground.
 fn running(id: &str) -> bool {
+    matches!(id, "spin" | "spinOut" | "bolt" | "dash" | "leap") || upright(id)
+}
+
+/// Tracks up on an edge and off it again.
+fn upright(id: &str) -> bool {
     matches!(
         id,
-        "spin" | "spinOut" | "bolt" | "dash" | "leap" | "climb" | "settle" | "cling"
+        "climb"
+            | "settleOut"
+            | "settleIn"
+            | "clingOut"
+            | "clingIn"
+            | "passIn"
+            | "passOut"
+            | "slideOut"
+            | "slideIn"
+            | "alight"
+            | "alightOut"
     )
 }
 
@@ -162,6 +183,19 @@ impl Capture {
     fn chest(&self, sign: f32) -> [f32; 2] {
         let [x, y] = self.centers[1];
         [(x - self.shift) * sign, y]
+    }
+
+    /// What a jump moves along its path: the chest on the way up, the whole body on the way down.
+    fn middle(&self, sign: f32, state: State) -> [f32; 2] {
+        let [x, y] = self.chest(sign);
+        if state != State::Alight {
+            return [x, y];
+        }
+        let [_, chest, hips] = self.centers;
+        [
+            x + 0.5 * sign * (hips[0] - chest[0]),
+            y + 0.5 * (hips[1] - chest[1]),
+        ]
     }
 }
 
@@ -194,7 +228,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D12";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D13";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -421,7 +455,7 @@ impl FrameSet {
     }
 }
 
-type Pose = (&'static str, f64);
+pub(super) type Pose = (&'static str, f64);
 
 // Leave the snow behind on a direct interaction. Before contact the empty
 // reach can unwind. After contact follow the lowering wrist forward so the
@@ -853,6 +887,8 @@ struct Motion {
     reach: Option<fall::Reach>,
     pending_sigh: bool,
     breath_origin: f64,
+    /// The pose up on an edge.
+    hanging: Option<Pose>,
 }
 
 impl Motion {
@@ -954,7 +990,7 @@ impl Motion {
             }
         }
         let f = &local;
-        let mut pose = sample(f);
+        let mut pose = self.hanging.take().unwrap_or_else(|| sample(f));
         let mut angle = swing;
 
         // A seated life gesture or flake reach can be cancelled without leaving
@@ -1549,8 +1585,20 @@ fn sample(f: &Frame<'_>) -> Pose {
         Dash => ("dash", f.local_ms / BOUND_MS as f64),
         Leap => ("leap", t),
         Climb if f.stage == Stage::Clip => ("climb", (f.local_ms / STROKE_MS as f64).fract()),
-        Climb if f.local_ms < SETTLE_MS => ("settle", f.local_ms / SETTLE_MS),
-        Climb => ("cling", ((f.local_ms - SETTLE_MS) % 3200.) / 3200.),
+        // What it does up there depends on the plow.
+        Climb => ("clingOut", 0.),
+        Alight => jump(f.local_ms),
+    }
+}
+
+/// The jump off an edge at this point of its clip. The picture is mirrored between the halves.
+pub(super) fn jump(ms: f64) -> Pose {
+    let clip = TIMING.clip(State::Alight);
+    let [turn, end] = [clip.markers[0].0[0], clip.duration[0]].map(|ms| ms as f64);
+    if ms < turn {
+        ("alight", ms / turn)
+    } else {
+        ("alightOut", (ms - turn) / (end - turn))
     }
 }
 
@@ -1723,13 +1771,18 @@ impl Drawing {
 
     #[cfg(test)]
     pub(super) fn current_track(&self) -> Option<&'static str> {
+        self.current_pose().map(|(track, _)| track)
+    }
+
+    #[cfg(test)]
+    pub(super) fn current_pose(&self) -> Option<Pose> {
         let frames = self.frames.as_ref()?;
         let index = frames.current?;
         frames
             .tracks
             .iter()
             .find(|(_, range)| range.contains(&index))
-            .map(|(&name, _)| name)
+            .map(|(&name, _)| (name, frames.poses[index].phase))
     }
 
     fn clear(&mut self) {
@@ -1752,6 +1805,7 @@ impl Drawing {
             }
         }
         frames.motion.gentle_drop = landing.is_some_and(|l| l.fall_ms <= 225.);
+        frames.motion.hanging = self.grip.and_then(|grip| grip.pose);
         let (pose, swing) = frames.motion.advance(frame, swing);
         let support = frames.support(pose);
         let raised = matches!(frame.state, State::Carried | State::Dangle)
@@ -1761,8 +1815,10 @@ impl Drawing {
                     && (l.progress > 0. || !frames.reaching())
             });
         let sign = frame.facing.sign() as f32;
-        let contacts =
-            refuge::Grip::CONTACTS.map(|t| frames.poses[frames.index(("leap", t))].chest(sign));
+        let contacts = self.grip.map(|grip| {
+            grip.contacts(frame.state)
+                .map(|(pose, sign)| frames.poses[frames.index(pose)].middle(sign, frame.state))
+        });
         let Some(c) = frames.select(pose, raised) else {
             if let Some(source) = frames.source {
                 source.fail("invalid frame stream");
@@ -1771,9 +1827,10 @@ impl Drawing {
             self.clear();
             return;
         };
-        if let Some(grip) = self.grip {
-            let [x, _] = self.uniforms.anchor;
-            self.uniforms.anchor = grip.anchor(frame, x, c.travel, c.chest(sign), contacts);
+        if let (Some(grip), Some(contacts)) = (self.grip, contacts) {
+            let body = [c.chest(sign), c.middle(sign, frame.state)];
+            let lane = self.uniforms.anchor;
+            self.uniforms.anchor = grip.anchor(frame, lane, c.travel, body, contacts);
         }
         // Snap the visual root to the same instant as the feet. The scheduler
         // still advances continuously between captures at every display rate.

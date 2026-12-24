@@ -1,4 +1,5 @@
 //! Away from the snowplow: a coil, a run in whole bounds, a leap at an upright edge and a climb.
+//! Once it has gone, a slide back down and a jump off.
 use super::*;
 
 /// A way off the ground, as the renderer found it.
@@ -14,10 +15,18 @@ impl Refuge {
     fn climb_ms(self) -> Ms {
         STROKE_MS * Ms::from(self.strokes)
     }
+
+    fn slide_ms(self) -> Ms {
+        320 + 160 * Ms::from(self.strokes)
+    }
 }
 
 pub const STROKE_MS: Ms = 260;
 pub const BOUND_MS: Ms = 300;
+/// The slide's `local_ms` runs up to this from any height.
+pub const SLIDE_MS: Ms = 800;
+/// The jump off an edge is in the air between these milliseconds, or longer if it goes far.
+pub const JUMP_MS: Range = [150, 420];
 /// Points covered by the first bound out of the coil, and by each one after it.
 const BOLT: f64 = 86.;
 const BOUND: f64 = 90.;
@@ -27,6 +36,8 @@ pub(super) struct Run {
     refuge: Option<Refuge>,
     bounds: u32,
     stretch: f64,
+    /// See `airtime`.
+    airtime: f64,
 }
 
 /// Whole bounds that end exactly at the leap, and how much longer than usual each one is.
@@ -46,7 +57,7 @@ pub fn strain(distance: f64) -> Option<f64> {
 
 impl CatSchedule {
     pub(super) fn fleeing(&self) -> bool {
-        matches!(self.state, Alarm | Spin | Dash | Leap | Climb)
+        matches!(self.state, Alarm | Spin | Dash | Leap | Climb | Alight)
     }
 
     /// The share of `gather` it takes to get up on all four paws from here.
@@ -131,6 +142,47 @@ impl CatSchedule {
     pub(super) fn climb_ms(&self) -> Ms {
         self.run.refuge.map_or(0, Refuge::climb_ms)
     }
+
+    /// Down again, now that the way is clear: slide to the first hold at `edge` and jump off to `x`.
+    /// Call it on the way as well while the edge moves.
+    pub fn climb_down(&mut self, edge: f64, x: f64, surface: Surface) {
+        if self.state != Climb || self.stage == Stage::Clip {
+            return;
+        }
+        if self.stage == Stage::Hold {
+            self.stage = Stage::Exit;
+            self.clock
+                .reset(self.run.refuge.map_or(SLIDE_MS, Refuge::slide_ms));
+        }
+        self.place(x, surface);
+        self.run.airtime = airtime(self.x - edge);
+    }
+
+    /// When the jump off the edge gets to this point of its clip.
+    pub(super) fn jump_ms(&self, ms: Ms) -> Ms {
+        let [push, land] = JUMP_MS;
+        let air = ms.clamp(push, land) - push;
+        ms + (air as f64 * (self.run.airtime - 1.)) as Ms
+    }
+
+    /// The point of the clip it has got to, on the same side of the turn as the way it faces.
+    pub(super) fn jump_phase(&self) -> f64 {
+        let elapsed = self.clock.elapsed;
+        let [push, land] = JUMP_MS.map(|ms| ms as f64);
+        let air = (elapsed - push).clamp(0., (land - push) * self.run.airtime);
+        let phase = elapsed - air * (1. - 1. / self.run.airtime);
+        let turn = self.timing.clip(Alight).markers[0].0[0] as f64;
+        if self.marker == 0 {
+            phase.min(turn * (1. - f64::EPSILON))
+        } else {
+            phase.max(turn)
+        }
+    }
+}
+
+/// How much longer than `JUMP_MS` a jump over this distance takes.
+pub fn airtime(distance: f64) -> f64 {
+    (distance.abs() / 52.).clamp(1., 3.).powf(0.4)
 }
 
 /// The share of the first bound covered by this share of its time.

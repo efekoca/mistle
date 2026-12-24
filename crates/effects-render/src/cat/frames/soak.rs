@@ -174,7 +174,7 @@ fn fleeing(track: &str) -> bool {
 
 #[derive(Default)]
 struct Stats {
-    states: [usize; State::Climb as usize + 1],
+    states: [usize; State::Alight as usize + 1],
     tracks: BTreeMap<&'static str, usize>,
     transitions: usize,
     joins: usize,
@@ -657,7 +657,7 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
 }
 
 #[test]
-#[ignore = "24 hours per cadence plus scripted interruptions, requires MCAT3D12 captures"]
+#[ignore = "24 hours per cadence plus scripted interruptions, requires the rendered frames"]
 fn desktop_day_and_interruptions() {
     let dir = testing::require_cat_frames!(true);
     let mut set = testing::load_coat(&dir, effects_core::CatCoat::Black);

@@ -246,7 +246,7 @@ impl Cat {
         let drawing = self.visible()?;
         let out_of_reach = match self.state {
             State::Pounce | State::Carried | State::Dangle | State::Startled => true,
-            State::Alarm | State::Spin | State::Dash | State::Leap => true,
+            State::Alarm | State::Spin | State::Dash | State::Leap | State::Alight => true,
             State::Climb => self.stage != Stage::Hold,
             State::Land => !(drawing.uniforms.land_t < 1. && self.schedule.catching_fall()),
             _ => false,

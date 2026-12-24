@@ -108,7 +108,7 @@ fn shed_ms(state: State) -> Option<u64> {
     match state {
         State::Start | State::Walk | State::Stop => Some(SHED_MS),
         State::Hug => Some(HUG_SHED_MS),
-        State::Spin | State::Dash | State::Leap | State::Climb => Some(RUN_SHED_MS),
+        State::Spin | State::Dash | State::Leap | State::Climb | State::Alight => Some(RUN_SHED_MS),
         _ => None,
     }
 }

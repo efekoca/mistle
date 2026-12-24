@@ -14,7 +14,7 @@ use beats::Beats;
 pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
 use behavior::Mood;
 use escape::Run;
-pub use escape::{BOUND_MS, Refuge, STROKE_MS, bolt_phase, strain};
+pub use escape::{BOUND_MS, JUMP_MS, Refuge, SLIDE_MS, STROKE_MS, airtime, bolt_phase, strain};
 use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
 pub use timing::*;
@@ -590,6 +590,12 @@ impl CatSchedule {
             let duration = self.timing.clip(self.state).duration[self.reduced as usize];
             return elapsed * duration as f64 / self.clock.duration as f64;
         }
+        if (self.state, self.stage) == (Climb, Stage::Exit) {
+            return elapsed * SLIDE_MS as f64 / self.clock.duration as f64;
+        }
+        if self.state == Alight {
+            return self.jump_phase();
+        }
         // Only stretch the airborne interval. Recovery keeps its cue spacing.
         if self.state != Land || self.reduced {
             return elapsed;
@@ -616,6 +622,8 @@ impl CatSchedule {
         let mut marker = *markers.get(self.marker)?;
         if self.state == Land {
             marker.0[0] = self.fall_ms + (marker.0[0] - clip.markers[0].0[0]);
+        } else if self.state == Alight {
+            marker.0 = marker.0.map(|ms| self.jump_ms(ms));
         }
         Some(marker)
     }
@@ -782,6 +790,7 @@ impl CatSchedule {
             Crouch => self.clock.reset(CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
             Climb => self.clock.reset(self.climb_ms()),
+            Alight => self.clock.reset(self.jump_ms(clip.duration[0])),
             _ => {}
         }
     }
@@ -903,12 +912,12 @@ impl CatSchedule {
                 let rise = !self.blocked() && self.choose(SitToStand);
                 self.enter(if rise { SitToStand } else { Sit });
             }
-            (SitToStand | Stretch | Stop | Land, _) => self.enter(Stand),
+            (SitToStand | Stretch | Stop | Land | Alight, _) => self.enter(Stand),
             (Stand, _) if self.blocked() || self.snow => self.enter(StandToSit),
             (Stand, _) if self.still_arriving() => self.enter(Start),
             (Stand, _) => match self.stand_from {
                 SitToStand => self.enter(Stretch),
-                Stretch | Land => {
+                Stretch | Land | Alight => {
                     if self.choose(Walk) {
                         self.stroll();
                     } else {
@@ -976,6 +985,7 @@ impl CatSchedule {
             (Alarm | Spin, _) => self.run_off(),
             (Dash, _) => self.bound(),
             (Leap, _) => self.enter(Climb),
+            (Climb, Stage::Exit) => self.enter(Alight),
             (Climb, _) => self.hold(),
         }
     }
@@ -1116,9 +1126,9 @@ impl CatSchedule {
         match self.stage {
             Stage::Hold if self.state != Petted => self.plan_beats(),
             Stage::Hold => {}
+            _ if self.fleeing() => {}
             Stage::Exit => self.clock.retime(clip.exit[mode]),
             Stage::ClearSnow => {}
-            Stage::Clip if self.fleeing() => {}
             Stage::Clip if self.state == Crouch => {
                 if self.clock.duration > CROUCH_HOLD[0] && self.clock.duration == clip.duration[0] {
                     if self.reduced {

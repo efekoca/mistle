@@ -1,11 +1,28 @@
-//! 4-coat × 105-track (26,736-frame) visual & metadata audit for MCAT3D12.
+//! 4-coat × 113-track (28,416-frame) visual & metadata audit for MCAT3D13.
 use super::*;
 use std::{cmp::Reverse, fs, path::PathBuf};
 
 const COATS: [&str; 4] = ["black", "white", "grey", "ginger"];
 const AIR: &[&str] = &[
-    "lift", "hang", "hangHalf", "hangShut", "lower", "fallHang", "fallLift", "scoop", "extend",
-    "climb", "settle", "cling",
+    "lift",
+    "hang",
+    "hangHalf",
+    "hangShut",
+    "lower",
+    "fallHang",
+    "fallLift",
+    "scoop",
+    "extend",
+    "climb",
+    "settleOut",
+    "settleIn",
+    "clingOut",
+    "clingIn",
+    "passIn",
+    "passOut",
+    "slideOut",
+    "slideIn",
+    "alight",
 ];
 const FLOOR_Y: usize = BASE as usize * 2;
 const LAYER: usize = WIDTH * HEIGHT * 4;
@@ -41,9 +58,22 @@ const SEAMS: &[(&str, isize, &str, isize, bool)] = &[
     ("dash", 0, "leap", 0, false),
     ("leap", -1, "climb", 0, false),
     ("climb", -1, "climb", 0, false),
-    ("climb", 0, "settle", 0, false),
-    ("settle", -1, "cling", 0, false),
-    ("cling", -1, "cling", 0, false),
+    ("climb", 0, "settleOut", 0, false),
+    ("climb", 0, "settleIn", 0, false),
+    ("settleOut", -1, "clingOut", 0, false),
+    ("settleIn", -1, "clingIn", 0, false),
+    ("clingOut", -1, "clingOut", 0, false),
+    ("clingIn", -1, "clingIn", 0, false),
+    ("clingOut", 0, "passIn", 0, false),
+    ("clingIn", 0, "passOut", 0, false),
+    ("clingOut", 0, "slideOut", 0, false),
+    ("clingIn", 0, "slideIn", 0, false),
+    ("passIn", -1, "slideIn", 0, false),
+    ("passOut", -1, "slideOut", 0, false),
+    ("slideOut", -1, "alight", 0, false),
+    ("slideIn", -1, "alight", 0, false),
+    ("alight", -1, "alightOut", 0, true),
+    ("alightOut", -1, "stand", 0, false),
 ];
 
 fn stride(t: &str) -> Option<usize> {
@@ -129,7 +159,7 @@ fn islands(m: &[bool], body: &[u8]) -> (usize, f32, u8) {
 }
 
 #[test]
-#[ignore = "decodes all 4 coats x 105 tracks (26736 frames) for artistic & polish invariants"]
+#[ignore = "decodes all 4 coats x 113 tracks (28416 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = testing::require_cat_frames!(true);
     let mut sets =
@@ -239,7 +269,8 @@ fn inspect_all_four_coats() {
                     solid_n += usize::from(solid[i]);
                 }
             }
-            assert!(solid_n >= 100 && (air || track == "leap" || sh_n > 0));
+            let flying = matches!(track, "leap" | "alightOut");
+            assert!(solid_n >= 100 && (air || flying || sh_n > 0));
             empty_snow += usize::from(sn_n == 0);
             fg_zero += usize::from(fg.is_some() && fg_n == 0);
             assert!(snow.chunks_exact(4).enumerate().all(|(i, s)| {

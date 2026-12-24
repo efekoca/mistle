@@ -207,7 +207,7 @@ impl CatSchedule {
         }
     }
 
-    fn place(&mut self, x: f64, surface: Surface) {
+    pub(super) fn place(&mut self, x: f64, surface: Surface) {
         let margin = self.timing.edge_margin;
         self.x = surface.anchor(x, margin);
         (self.span, self.dock) = surface.span(self.x, margin);

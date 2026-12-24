@@ -25,11 +25,15 @@ fn count(id: &str) -> usize {
 /// The row that leads from a pose on the run or on an edge to the common reach.
 pub(super) fn grabbed(pose: Pose) -> Pose {
     let (track, row, rows) = match pose {
+        // By the way it looks: up, out, down, and past the edge.
         ("climb", _) => ("reachWall", 0., 4.),
-        ("settle", t) => ("reachWall", if t < 0.5 { 0. } else { 3. }, 4.),
-        ("cling", t) => ("reachWall", (3. * t + 2.).round() % 3. + 1., 4.),
+        ("settleOut" | "settleIn", ..0.5) => ("reachWall", 0., 4.),
+        ("settleIn" | "clingIn", _) => ("reachWall", 3., 4.),
+        ("passIn", t) => ("reachWall", 1. + (2. * t).round(), 4.),
+        ("passOut", t) => ("reachWall", 3. - (2. * t).round(), 4.),
+        ("settleOut" | "clingOut" | "slideOut" | "slideIn", _) => ("reachWall", 1., 4.),
         ("bolt" | "dash" | "leap", t) => ("reachDash", (5. * t).floor().min(4.), 5.),
-        ("spin" | "spinOut", _) => return ("alarm", 1.),
+        ("spin" | "spinOut" | "alight" | "alightOut", _) => return ("alarm", 1.),
         _ => return pose,
     };
     let last = count(track) as f64;
@@ -87,9 +91,10 @@ impl FrameSet {
             "wash" | "scratch" | "preen" | "watch" => "reachLife",
             "loaf" | "curl" | "sleep" | "wake" => "reachRest",
             "absorb" | "softLand" | "cushion" | "land" | "flinch" | "quietFlinch" | "spring"
-            | "miss" | "alarm" | "alarmStand" | "spin" | "spinOut" => "reachBody",
+            | "miss" | "alarm" | "alarmStand" | "spin" | "spinOut" | "alightOut" => "reachBody",
             "bolt" | "dash" => "reachDash",
-            "leap" | "climb" | "settle" | "cling" => "reachWall",
+            "leap" => "reachWall",
+            track if upright(track) => "reachWall",
             _ => match state {
                 State::SitFront => "reachPivot",
                 State::Loaf | State::LieDown | State::Sleep | State::WakeUp => "reachRest",
