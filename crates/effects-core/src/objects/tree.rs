@@ -1,4 +1,4 @@
-use super::{BTreeMap, Deserialize, Desk, Hold, Rect, Window, shelf};
+use super::{BTreeMap, Deserialize, Desk, Hold, Rect, Window, settle, shelf};
 
 // assets/art/tree.svg is anchored at (65, 200). Only the trunk needs to stand on the Dock.
 const HALF: f64 = 65.0;
@@ -31,6 +31,10 @@ pub(super) struct Placement {
     // Only a completed drag belongs in a snapshot, including one triggered by another screen.
     pub(super) saved_x: Option<f64>,
     pub(super) saved_y: Option<f64>,
+    /// Where a Dock that has left had pushed it to: it doesn't jump back.
+    left_at: Option<f64>,
+    /// How high it still is over its place, and how fast it falls, once the Dock is gone.
+    drop: Option<[f64; 2]>,
 }
 
 impl Default for Placement {
@@ -43,6 +47,8 @@ impl Default for Placement {
             initial_x: None,
             saved_x: None,
             saved_y: None,
+            left_at: None,
+            drop: None,
         }
     }
 }
@@ -148,6 +154,7 @@ impl Desk {
         self.tree.initial_x = None;
         self.unsaved |= self.tree.saved_x.take().is_some();
         self.tree.saved_y = None;
+        (self.tree.left_at, self.tree.drop) = (None, None);
         if matches!(self.hold, Some(Hold::Tree(_))) {
             self.hold = None;
         }
@@ -183,6 +190,25 @@ impl Desk {
         self.tree.initial_x = Some(spot.map_or(fallback, |[x, _]| x));
     }
 
+    /// The Dock has changed under a tree that stood at `stood`: one that loses its support falls.
+    pub(super) fn tree_after_dock(&mut self, stood: Option<[f64; 2]>) {
+        let held = matches!(self.hold, Some(Hold::Tree(_)));
+        let stood = stood.filter(|_| !held);
+        self.tree.left_at = stood.filter(|_| self.last_dock.is_none()).map(|at| at[0]);
+        let speed = self.tree.drop.take().map_or(0., |[_, speed]| speed);
+        if let (Some(from), Some(to)) = (stood, self.tree_base()) {
+            let falls = from[0] == to[0] && to[1] - from[1] > 0.01;
+            self.tree.drop = falls.then_some([to[1] - from[1], speed]);
+        }
+    }
+
+    pub(super) fn drop_tree(&mut self, dt: f64) {
+        if let Some([height, speed]) = &mut self.tree.drop {
+            *height = -settle(-*height, speed, 0., dt);
+        }
+        self.tree.drop = self.tree.drop.filter(|[height, _]| *height > 0.);
+    }
+
     /// Bottom centre in screen points. Apply temporary constraints only to the displayed base.
     pub fn tree_base(&self) -> Option<[f64; 2]> {
         if !self.tree.enabled {
@@ -193,8 +219,10 @@ impl Desk {
         {
             return self.dragged_base(drag);
         }
-        let x = self.tree.saved_x.or(self.tree.initial_x)?;
-        self.tree_position(x, self.tree.saved_y)
+        let tree = &self.tree;
+        let x = tree.left_at.or(tree.saved_x).or(tree.initial_x)?;
+        let [x, y] = self.tree_position(x, tree.saved_y)?;
+        Some([x, y - tree.drop.map_or(0., |[height, _]| height)])
     }
 
     pub fn tree_flank(&self) -> Option<Flank> {
@@ -308,6 +336,7 @@ impl Desk {
         let Some((_, [x, y])) = self.tree_grip(at) else {
             return false;
         };
+        self.tree.drop = None;
         self.hold = Some(Hold::Tree(Drag {
             offset: [x - at[0], y - at[1]],
             start_support: self.tree.saved_y.is_none().then_some(y),
@@ -322,6 +351,7 @@ impl Desk {
         {
             self.tree.saved_x = Some(x);
             self.tree.saved_y = (self.tree_position(x, None) != Some([x, y])).then_some(y);
+            self.tree.left_at = None;
             self.unsaved = true;
         }
     }
@@ -330,7 +360,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::objects::{Desks, Objects, Saved, SnowballScope};
+    use crate::objects::{Desks, GRAVITY, Objects, Saved, SnowballScope};
 
     const DT: f64 = 1.0 / 30.0;
     const SIZE: [f64; 2] = [800.0, 500.0];
@@ -338,7 +368,39 @@ mod tests {
     fn show(desk: &mut Desk) -> [f64; 2] {
         desk.set_tree(true, true);
         assert!(!desk.step_on_desktop(DT, None, &[]));
+        // Long enough for a fall.
+        assert!(!desk.step_on_desktop(1.0, None, &[]));
         desk.tree_base().unwrap()
+    }
+
+    #[test]
+    fn a_dock_that_leaves_lets_the_tree_fall_where_it_stood() {
+        let dock = Rect::new(200.0, 420.0, 400.0, 80.0);
+        // On the Dock, and pushed aside by its right end.
+        for (at, stands) in [(400.0, [400.0, 420.0]), (640.0, [665.0, 500.0])] {
+            let mut desk = Desk::new(800.0, 500.0, &[]);
+            desk.tree.saved_x = Some(at);
+            desk.set_tree(true, true);
+            desk.step_on_desktop(DT, Some(dock), &[]);
+            assert_eq!(desk.tree_base(), Some(stands));
+            let (mut y, mut speed) = (stands[1], 0.0);
+            while y < 500.0 {
+                desk.step_on_desktop(DT, None, &[]);
+                speed += GRAVITY * DT;
+                y = (y + speed * DT).min(500.0);
+                let [x, base] = desk.tree_base().unwrap();
+                assert!(x == stands[0] && (base - y).abs() < 1e-9, "{base} {y}");
+            }
+            desk.step_on_desktop(DT, None, &[]);
+            assert_eq!(desk.tree_base(), Some([stands[0], 500.0]));
+            // Coming back up, the Dock lifts the tree from the floor.
+            for y in [495.0, 460.0, 420.0] {
+                desk.step_on_desktop(DT, Some(Rect { y, ..dock }), &[]);
+                let base = if at == 400.0 { y } else { 500.0 };
+                assert_eq!(desk.tree_base(), Some([stands[0], base]));
+            }
+            assert_eq!(desk.tree.saved_x, Some(at));
+        }
     }
 
     #[test]
@@ -577,8 +639,9 @@ mod tests {
         let left = Some(Rect::new(0.0, 10.0, 90.0, 490.0));
         assert!(!desk.step_on_desktop(DT, left, &[]));
         assert_eq!(desk.tree_base(), Some([155.0, y]));
-        assert_eq!(show(&mut desk), [x, y]);
-        assert!(desk.grab([x, y - 10.0], 0.0));
+        assert_eq!(show(&mut desk), [155.0, y]);
+        assert!(desk.tree.saved_x.is_none() && x < 155.0);
+        assert!(desk.grab([155.0, y - 10.0], 0.0));
         desk.drag([900.0, y], 0.5);
         desk.release(0.5);
         assert!(desk.step(DT));

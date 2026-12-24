@@ -1,7 +1,8 @@
 //! One left-to-right snowplow pass on the bottom Dock or the screen floor.
 
 use crate::Rect;
-use crate::objects::{shelf, support_moved};
+use crate::lane::{Lane, Track};
+use crate::objects::shelf;
 use crate::star_path::{self, Stage};
 
 /// Rigid parts use point coordinates relative to the centre of the two ground contacts.
@@ -43,50 +44,42 @@ pub struct Frame {
     pub stage: Option<Stage>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Lane {
-    left: f64,
-    right: f64,
-    y: f64,
-    dock: bool,
-}
-
-impl Lane {
-    fn new([width, height]: [f64; 2], dock: Option<Rect>) -> Self {
-        if let Some(d) = shelf(dock, height).filter(|d| d.width >= TIP + REAR && d.y >= 90.0) {
-            Self {
-                left: d.x.max(0.0),
-                right: (d.x + d.width).min(width),
-                y: d.y,
-                dock: true,
-            }
-        } else {
-            Self {
-                left: 0.0,
-                right: width,
-                y: height,
-                dock: false,
-            }
+fn lane([width, height]: [f64; 2], dock: Option<Rect>) -> Lane {
+    if let Some(d) = shelf(dock, height).filter(|d| d.width >= TIP + REAR && d.y >= 90.0) {
+        Lane {
+            left: d.x.max(0.0),
+            right: (d.x + d.width).min(width),
+            y: d.y,
+            dock: true,
+        }
+    } else {
+        Lane {
+            left: 0.0,
+            right: width,
+            y: height,
+            dock: false,
         }
     }
+}
 
-    fn length(self) -> f64 {
-        self.right - self.left
-    }
-
-    fn speed(self) -> f64 {
-        ((self.length() + TIP + REAR) / 10.0).clamp(120.0, 175.0)
-    }
+fn speed(lane: Lane) -> f64 {
+    ((lane.length() + TIP + REAR) / 10.0).clamp(120.0, 175.0)
 }
 
 #[derive(Debug)]
 struct Trip {
     automatic: bool,
-    lane: Lane,
+    track: Track,
     travelled: f64,
     elapsed: f64,
     staged: bool,
     exit_right: Option<f64>,
+}
+
+impl Trip {
+    fn tip(&self) -> f64 {
+        self.track.began.left + self.travelled
+    }
 }
 
 /// Per-display clock. Only active simulation frames advance it; sleep never builds up a queue.
@@ -102,28 +95,29 @@ impl Plow {
     }
 
     pub fn on_dock(&self) -> Option<bool> {
-        self.trip.as_ref().map(|t| t.lane.dock)
+        self.trip.as_ref().map(|t| t.track.lane.dock)
     }
 
     /// Screen-space bounding box of the visible plow vehicle, if it is on screen.
     pub fn bounds(&self) -> Option<Rect> {
         let trip = self.trip.as_ref()?;
-        let tip = trip.lane.left + trip.travelled;
+        let lane = trip.track.lane;
+        let tip = trip.tip();
         let rear = tip - TIP - REAR;
-        let right = trip.exit_right.unwrap_or(trip.lane.right);
-        if tip <= trip.lane.left || rear >= right {
+        let right = trip.exit_right.unwrap_or(lane.right);
+        if tip <= lane.left || rear >= right {
             return None;
         }
-        let x0 = rear.max(trip.lane.left);
-        let x1 = (tip + f64::from(BLADE_RUNOUT)).min(trip.lane.right);
+        let x0 = rear.max(lane.left);
+        let x1 = (tip + f64::from(BLADE_RUNOUT)).min(lane.right);
         let height = 90.0;
-        (x1 > x0).then(|| Rect::new(x0, trip.lane.y - height, x1 - x0, height))
+        (x1 > x0).then(|| Rect::new(x0, lane.y - height, x1 - x0, height))
     }
 
     /// Where the blade is, even on its way to the lane, and how fast it goes.
     pub fn approach(&self) -> Option<[f64; 2]> {
         let trip = self.trip.as_ref().filter(|t| t.elapsed > 0.0)?;
-        Some([trip.lane.left + trip.travelled, trip.lane.speed()])
+        Some([trip.tip(), speed(trip.track.began)])
     }
 
     /// The middle of what shows of it, or the end of the lane where it is about to come in.
@@ -131,7 +125,7 @@ impl Plow {
     pub fn sight(&self) -> Option<f64> {
         let [tip, _] = self.approach()?;
         let trip = self.trip.as_ref()?;
-        let Lane { left, right, .. } = trip.lane;
+        let Lane { left, right, .. } = trip.track.lane;
         let rear = tip - TIP - REAR;
         let shows = trip.exit_right.is_none() && rear < right - REMNANT;
         shows.then(|| 0.5 * (tip.clamp(left, right) + rear.clamp(left, right)))
@@ -141,12 +135,12 @@ impl Plow {
     pub fn leaves(&self) -> Option<[f64; 2]> {
         self.sight()?;
         let [tip, speed] = self.approach()?;
-        let end = self.trip.as_ref()?.lane.right - REMNANT;
+        let end = self.trip.as_ref()?.track.lane.right - REMNANT;
         Some([(end + TIP + REAR - tip) / speed, end + 0.5 * REMNANT])
     }
 
     pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
-        self.begin(Lane::new(size, dock), false);
+        self.begin(lane(size, dock), false);
     }
 
     fn begin(&mut self, lane: Lane, automatic: bool) {
@@ -156,7 +150,7 @@ impl Plow {
         self.idle = 0.0;
         self.trip = Some(Trip {
             automatic,
-            lane,
+            track: Track::new(lane),
             travelled: 0.0,
             elapsed: 0.0,
             staged: lane.dock && star_path::fits(lane.length(), lane.y),
@@ -195,29 +189,28 @@ impl Plow {
         } else if !self.running() {
             self.idle += dt;
             if self.idle >= INTERVAL {
-                self.begin(Lane::new(size, dock), true);
+                self.begin(lane(size, dock), true);
             }
         }
         let trip = self.trip.as_mut()?;
-        let lane = Lane::new(size, dock);
-        // The Dock can disappear, or appear under a floor pass. Do not teleport the vehicle
-        // or move snow on a second surface. A changing Dock length just moves its clip edges.
-        if lane.dock != trip.lane.dock || support_moved(lane.dock, lane.y - trip.lane.y) {
+        // A changing Dock length just moves the vehicle's clip edges.
+        if !trip.track.follow(lane(size, dock), dt) {
             self.cancel();
             return None;
         }
+        let lane = trip.track.lane;
 
-        let speed = trip.lane.speed();
+        let speed = speed(trip.track.began);
         trip.staged &= !reduced && star_path::fits(lane.length(), lane.y);
         // After launch even negative travel can be on the snow if the Dock widens.
         if trip.elapsed == 0. {
             let delay = if trip.staged { star_path::GROW } else { 0. };
-            trip.travelled = lane.left - trip.lane.left - speed * delay;
+            trip.travelled = lane.left - trip.track.began.left - speed * delay;
         }
-        let previous = trip.lane.left + trip.travelled;
+        let previous = trip.tip();
         trip.travelled += speed * dt;
         trip.elapsed += dt;
-        let tip = trip.lane.left + trip.travelled;
+        let tip = trip.tip();
         let rear = tip - TIP - REAR;
         // Only the closing fir follows the Dock once the vehicle has left.
         let right = trip.exit_right.unwrap_or(lane.right);
@@ -232,10 +225,11 @@ impl Plow {
         // The bucket still holds snow when the tip crosses the edge. The tire,
         // however, can only leave a track on the lane itself.
         let blade_end = right + f64::from(BLADE_RUNOUT);
+        let landed = trip.track.landed();
         let contact = |behind: f64, end: f64| {
             let from = (previous - behind).max(lane.left) as f32;
             let to = (tip - behind).min(end) as f32;
-            (to > from).then_some([from, to])
+            (landed && to > from).then_some([from, to])
         };
         let lift = smooth((tip - blade_end) / 40.0);
         let phase = trip.elapsed * std::f64::consts::TAU;
@@ -272,11 +266,12 @@ impl Plow {
                 bob: bob as f32,
                 beacon: beacon as f32,
                 // Only the firs remain after the rear clears the original exit.
-                opacity: if stage.is_some() {
-                    f32::from(tip > lane.left && rear < right)
-                } else {
-                    smooth((tip - lane.left).min(right - rear) / BLADE_FADE)
-                },
+                opacity: trip.track.shown as f32
+                    * if stage.is_some() {
+                        f32::from(tip > lane.left && rear < right)
+                    } else {
+                        smooth((tip - lane.left).min(right - rear) / BLADE_FADE)
+                    },
                 reduced,
             },
             sweep: contact(0.0, blade_end),
@@ -351,7 +346,7 @@ mod tests {
     fn fractional_lane_clears_the_last_column_before_the_rear_wheel_leaves() {
         let size = [2560.5, 1080.];
         for dock in [None, Some(Rect::new(83.5, 1000., 1200.75, 80.))] {
-            let lane = Lane::new(size, dock);
+            let lane = lane(size, dock);
             let mut plow = Plow::default();
             plow.start(size, dock);
             let mut blade = lane.left as f32;
@@ -525,19 +520,64 @@ mod tests {
     }
 
     #[test]
-    fn losing_a_surface_cancels_the_pass_without_sweeping_below() {
-        for changed in [None, Some(Rect::new(126., 925., 1260., 57.))] {
-            let mut plow = Plow::default();
-            plow.start(SIZE, DOCK);
-            assert!(
-                plow.step(0.8, SIZE, DOCK, false, false)
-                    .unwrap()
-                    .sweep
-                    .is_some()
-            );
-            assert_eq!(plow.step(0.04, SIZE, changed, false, false), None);
-            assert_eq!(plow.step(0.04, SIZE, DOCK, false, false), None);
+    fn a_dock_that_sinks_ends_the_pass_without_sweeping_below() {
+        let mut plow = Plow::default();
+        plow.start(SIZE, DOCK);
+        let first = plow.step(0.8, SIZE, DOCK, false, false).unwrap();
+        assert!(first.sweep.is_some());
+        let sunk = Some(Rect::new(126., 925., 1260., 57.));
+        assert_eq!(plow.step(0.04, SIZE, sunk, false, false), None);
+        assert_eq!(plow.step(0.04, SIZE, DOCK, false, false), None);
+    }
+
+    #[test]
+    fn a_dock_that_leaves_takes_the_pass_to_the_floor_and_back() {
+        let mut plow = Plow::default();
+        plow.start(SIZE, DOCK);
+        let mut last = plow.step(3., SIZE, DOCK, false, false).unwrap();
+        let mut step = |dock| {
+            let frame = plow.step(1. / 60., SIZE, dock, false, false).unwrap();
+            let speed = (frame.pose.anchor[0] - last.pose.anchor[0]) * 60.;
+            assert!((speed - 142.).abs() < 0.1, "{speed}");
+            assert_eq!((frame.pose.clip, frame.pose.opacity), ([126., 1386.], 1.));
+            last = frame;
+            frame
+        };
+        let mut airborne = 0;
+        loop {
+            let frame = step(None);
+            assert!(!frame.on_dock);
+            if frame.pose.anchor[1] == 982. {
+                let tip = frame.pose.anchor[0] + 100.;
+                assert!((frame.sweep.unwrap()[1] - tip).abs() < 0.001);
+                break;
+            }
+            assert_eq!((frame.sweep, frame.tire), (None, None));
+            airborne += 1;
         }
+        assert!((15..20).contains(&airborne), "{airborne}");
+        let back = step(DOCK);
+        assert!(back.on_dock && back.sweep.is_some());
+        assert_eq!(back.pose.anchor[1], 897.);
+    }
+
+    #[test]
+    fn a_dock_that_comes_up_lets_a_floor_pass_fade() {
+        let mut plow = Plow::default();
+        plow.start(SIZE, None);
+        assert_eq!(
+            plow.step(3., SIZE, None, false, false)
+                .unwrap()
+                .pose
+                .opacity,
+            1.
+        );
+        let mut shown = 1.;
+        while let Some(frame) = plow.step(1. / 60., SIZE, DOCK, false, false) {
+            assert!(frame.pose.opacity < shown && frame.pose.anchor[1] == 982.);
+            shown = frame.pose.opacity;
+        }
+        assert!(shown < 0.1 && !plow.running());
     }
 
     #[test]

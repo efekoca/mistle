@@ -1,7 +1,8 @@
 //! A single visit, timed in active simulation seconds. Only a whole stride
 //! reaches the stop pose, so the same foot starts the next stride.
 
-use crate::objects::{Desk, shelf, support_moved};
+use crate::lane::{Lane, Track};
+use crate::objects::{Desk, shelf};
 use crate::star_path::{self, Stage};
 use crate::visitor::{Motion, Pose, sample};
 use crate::{ObjectLayer, Rect, Window};
@@ -56,16 +57,8 @@ fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Lane {
-    left: f64,
-    right: f64,
-    ground: f64,
-    dock: bool,
-}
-
 impl Lane {
-    fn new([width, height]: [f64; 2], dock: Option<Rect>) -> Option<Self> {
+    fn walkable([width, height]: [f64; 2], dock: Option<Rect>) -> Option<Self> {
         if !width.is_finite()
             || !height.is_finite()
             || width + FIT_EPSILON < MIN_WIDTH
@@ -80,7 +73,7 @@ impl Lane {
                 return Some(Self {
                     left,
                     right,
-                    ground: d.y,
+                    y: d.y,
                     dock: true,
                 });
             }
@@ -88,7 +81,7 @@ impl Lane {
         Some(Self {
             left: 0.,
             right: width,
-            ground: height,
+            y: height,
             dock: false,
         })
     }
@@ -98,8 +91,8 @@ impl Lane {
         let height = HEIGHT + if self.dock { 12. } else { 22. };
         Rect::new(
             self.left,
-            self.ground - height + FIT_EPSILON,
-            self.right - self.left,
+            self.y - height + FIT_EPSILON,
+            self.length(),
             height - 2. * FIT_EPSILON,
         )
     }
@@ -124,7 +117,7 @@ impl Lane {
         let center = (self.left + self.right) * 0.5;
         desk.settled_stacks(visible)
             .filter_map(|(base, radius, snowman)| {
-                if (base.y + base.r - self.ground).abs() > 0.01
+                if (base.y + base.r - self.y).abs() > 0.01
                     || !(self.left..self.right).contains(&base.x)
                     || dock.is_some_and(|r| r.contains([base.x, base.y]))
                 {
@@ -203,7 +196,7 @@ impl Lane {
 
 #[derive(Debug)]
 struct Trip {
-    lane: Lane,
+    track: Track,
     automatic: bool,
     /// An unprompted visit in front of windows, watching for the user's return.
     covered: bool,
@@ -291,7 +284,7 @@ impl Plan {
         objects: Option<(&Desk, ObjectLayer)>,
         arrival: Arrival,
     ) -> Option<Self> {
-        let lane = Lane::new(size, dock)?;
+        let lane = Lane::walkable(size, dock)?;
         let covered = matches!(arrival, Arrival::Surprise { .. }) && !lane.clear(windows);
         let (stop, destination) = if let Some(address) =
             objects.and_then(|(desk, layer)| lane.address(desk, layer, windows, dock))
@@ -358,7 +351,7 @@ impl Plan {
             covered,
             pointer: None,
             ending: None,
-            lane,
+            track: Track::new(lane),
             stop,
             distance: -distance,
             pause: 0.,
@@ -367,7 +360,7 @@ impl Plan {
             // The star and gates extend beyond the band checked for windows.
             staged: !automatic
                 && lane.dock
-                && star_path::fits(lane.right - lane.left, lane.ground)
+                && star_path::fits(lane.length(), lane.y)
                 && stop - lane.left >= BACK + SPEED
                 && lane.right - stop >= FRONT + SPEED,
             departure: None,
@@ -398,7 +391,7 @@ impl Visit {
     }
 
     pub fn on_dock(&self) -> Option<bool> {
-        self.0.as_ref().map(|t| t.lane.dock)
+        self.0.as_ref().map(|t| t.track.lane.dock)
     }
 
     /// Screen-space bounding box of Hesper while visible on the lane.
@@ -408,10 +401,11 @@ impl Visit {
             return None;
         }
         let x = trip.stop + trip.distance;
-        let x0 = (x - BACK).max(trip.lane.left);
-        let x1 = (x + FRONT).min(trip.lane.right);
-        let height = HEIGHT + if trip.lane.dock { 12. } else { 22. };
-        (x1 > x0).then(|| Rect::new(x0, trip.lane.ground - height, x1 - x0, height))
+        let lane = trip.track.lane;
+        let x0 = (x - BACK).max(lane.left);
+        let x1 = (x + FRONT).min(lane.right);
+        let height = HEIGHT + if lane.dock { 12. } else { 22. };
+        (x1 > x0).then(|| Rect::new(x0, lane.y - height, x1 - x0, height))
     }
 
     pub fn lantern_raised(&self) -> bool {
@@ -451,7 +445,7 @@ impl Visit {
     }
 
     pub fn clear_path(size: [f64; 2], dock: Option<Rect>, windows: &[Window]) -> bool {
-        Lane::new(size, dock).is_some_and(|lane| lane.clear(windows))
+        Lane::walkable(size, dock).is_some_and(|lane| lane.clear(windows))
     }
 
     pub fn end(&mut self) {
@@ -468,12 +462,9 @@ impl Visit {
         } else {
             frame.opacity()
         };
-        if let Some(t) = &self.0
-            && let Some(end) = t.ending
-        {
-            return edge * smooth(((end - t.elapsed) / FADE) as f32);
-        }
-        edge
+        let Some(t) = &self.0 else { return edge };
+        let left = t.ending.map_or(1., |end| (end - t.elapsed) / FADE);
+        edge * smooth(left.min(t.track.shown) as f32)
     }
 
     pub fn cancel(&mut self) {
@@ -494,13 +485,10 @@ impl Visit {
         reduced: bool,
     ) -> Option<Frame> {
         let trip = self.0.as_mut()?;
-        let Some(lane) = Lane::new(size, dock) else {
-            self.cancel();
-            return None;
-        };
-        // Follow the same surface without restarting the gait.
-        if lane.dock != trip.lane.dock
-            || support_moved(lane.dock, lane.ground - trip.lane.ground)
+        // Follow the surface without restarting the gait.
+        let followed = Lane::walkable(size, dock).is_some_and(|lane| trip.track.follow(lane, dt));
+        let lane = trip.track.lane;
+        if !followed
             || trip.stop - BACK < lane.left - 1.
             || trip.stop + FRONT > lane.right + 1.
             || trip.ending.is_some_and(|end| trip.elapsed + dt >= end)
@@ -515,7 +503,8 @@ impl Visit {
         } else {
             (SPEED, 1.)
         };
-        trip.staged &= !reduced && star_path::fits(lane.right - lane.left, lane.ground);
+        trip.staged &= !reduced && star_path::fits(lane.length(), lane.y);
+        let width = trip.track.began.length();
         // Add only whole strides outside the Dock so the first planted sole
         // and the phase at the greeting remain identical.
         if trip.staged && trip.elapsed == 0. && trip.stop + trip.distance + FRONT > lane.left - 23.
@@ -538,21 +527,21 @@ impl Visit {
         trip.stage = if trip.staged {
             Stage::visit(
                 clip,
-                lane.ground as f32,
-                trip.lane.ground as f32,
+                lane.y as f32,
+                trip.track.began.y as f32,
                 trip.elapsed,
                 [
                     (x - BACK - lane.left) / speed,
                     (lane.right - x - FRONT) / speed,
                 ],
                 departed,
-                star_path::flight_duration(trip.lane.right - trip.lane.left),
+                star_path::flight_duration(width),
             )
         } else {
             None
         };
         if trip.departure.is_some() {
-            if !trip.staged || departed >= star_path::farewell(trip.lane.right - trip.lane.left) {
+            if !trip.staged || departed >= star_path::farewell(width) {
                 self.cancel();
             }
             return None;
@@ -561,7 +550,8 @@ impl Visit {
         let step = (distance / STEP + 1e-8).floor();
         let contact = (trip.stop + (step + 0.5) * STEP) as f32;
         let landed = step > (previous / STEP + 1e-8).floor();
-        let footprint = (landed && (clip[0]..clip[1]).contains(&contact)).then_some(contact);
+        let inside = (clip[0]..clip[1]).contains(&contact);
+        let footprint = (landed && inside && trip.track.landed()).then_some(contact);
         let mut pose = sample(motion(trip.pause, distance, stretch), reduced);
         if trip.blink.is_some_and(|phase| phase < BLINK_DURATION) {
             pose.blink();
@@ -570,7 +560,7 @@ impl Visit {
         let weight = (0.5 + (x - centre) / (6. * SCALE)).clamp(0., 1.);
         Some(Frame {
             pose,
-            anchor: [x as f32, lane.ground as f32],
+            anchor: [x as f32, lane.y as f32],
             clip,
             on_dock: lane.dock,
             support: [
@@ -710,7 +700,7 @@ mod tests {
     #[test]
     fn a_surprise_on_a_partly_covered_path_watches_for_the_user() {
         for dock in [None, DOCK] {
-            let lane = Lane::new(SCREEN, dock).unwrap();
+            let lane = Lane::walkable(SCREEN, dock).unwrap();
             for edge in [lane.left, lane.right - 1.] {
                 let w = obstacle(edge, lane.band().y, 1., 0.1);
                 assert_eq!(Visit::default().start(SCREEN, dock, &[w]), Greeting::Clear);
@@ -879,7 +869,7 @@ mod tests {
         let dock = Some(Rect::new(148., 76., 88., 68.));
         visit.start(SCREEN, dock, &[]);
         let trip = visit.0.as_ref().unwrap();
-        assert!(!trip.lane.dock);
+        assert!(!trip.track.lane.dock);
         assert_eq!(trip.stop, 106.);
         visit.cancel();
 
@@ -1083,7 +1073,8 @@ mod tests {
         let next = visit.step(0.01, SCREEN, raised, false).unwrap();
         assert!(next.anchor[0] > first.anchor[0]);
         assert_eq!(next.anchor[1] - first.anchor[1], -1.);
-        assert!(visit.step(0.01, SCREEN, None, false).is_none());
+        let sunk = Some(Rect::new(32.5, 100., 311., 44.));
+        assert!(visit.step(0.01, SCREEN, sunk, false).is_none());
         assert!(visit.step(0.01, SCREEN, DOCK, false).is_none());
         visit.start(SCREEN, None, &[]);
         visit.cancel();
@@ -1105,7 +1096,7 @@ mod tests {
             (88.32, 62.55, false),
         ] {
             let dock = Some(Rect::new(-10., y, width + 10., 144. - y));
-            assert_eq!(Lane::new(SCREEN, dock).unwrap().dock, supported);
+            assert_eq!(Lane::walkable(SCREEN, dock).unwrap().dock, supported);
         }
     }
 

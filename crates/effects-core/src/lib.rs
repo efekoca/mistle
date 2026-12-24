@@ -7,6 +7,7 @@ pub mod crash;
 pub mod effects_break;
 pub mod hesper_schedule;
 pub mod ipc;
+mod lane;
 pub mod memory;
 pub mod objects;
 pub mod panel;

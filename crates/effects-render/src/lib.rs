@@ -471,6 +471,7 @@ pub struct Snow {
     /// The Dock and the gap under it, as last set. A Dock gone for now keeps its pile, like a
     /// window.
     dock: Option<Rect>,
+    slide: dock::Slide,
     placement: [Placement; SLOTS],
     /// Each slot's surface when its window last caught snow: where its pile spills from.
     shown: [Surface; SLOTS],
@@ -543,6 +544,7 @@ impl Snow {
             cursor: 0,
             debris_until: f64::NEG_INFINITY,
             dock: None,
+            slide: dock::Slide::default(),
             placement: [Placement::default(); SLOTS],
             shown: [Surface::default(); SLOTS],
             spilling: Vec::new(),
@@ -995,7 +997,10 @@ impl Snow {
         let mut clear = 0;
         let mut order = 0;
         let mut fell = false;
-        if let Some(d) = self.dock {
+        let dock = self
+            .dock
+            .or_else(|| self.slide.sinking(f64::from(p.screen[1])));
+        if let Some(d) = dock {
             if self.placement[DOCK].at.is_none() {
                 clear |= 1 << DOCK;
             }
@@ -1134,7 +1139,7 @@ impl Snow {
             reset &= reset - 1;
         }
         p.clean_mask = if self.clean { WINDOW_SLOTS } else { 0 };
-        let dock_gone = self.dock.is_none() && self.placement[DOCK].at.is_some();
+        let dock_gone = dock.is_none() && self.placement[DOCK].at.is_some();
         p.hold_mask = (1..DOCK)
             .filter(|&s| self.owners[s].is_some_and(|o| o.live_at != frame))
             .fold(u32::from(dock_gone) << DOCK, |mask, s| mask | 1 << s);

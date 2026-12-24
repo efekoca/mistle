@@ -1510,8 +1510,9 @@ impl RenderState {
             for &id in &mon.local.minimised {
                 mon.snow.spill(id);
             }
-            if mon.snow.dock() != mon.taskbar {
-                mon.snow.set_dock(mon.taskbar);
+            let dock = mon.snow.dock_towards(mon.taskbar);
+            if mon.snow.dock() != dock {
+                mon.snow.set_dock(dock);
             }
             let pausing = evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
                 != GateDecision::Proceed;
@@ -1540,21 +1541,14 @@ impl RenderState {
                     }
                     if !mon.visit.running() {
                         scene.transition(&mon.snow, None);
-                    } else if !advance_visit(
-                        scene,
-                        &mut mon.snow,
-                        &mut mon.visit,
-                        mon.taskbar,
-                        reduce,
-                    ) {
+                    } else if !advance_visit(scene, &mut mon.snow, &mut mon.visit, dock, reduce) {
                         event_dirty = true;
                     }
                 } else {
                     let was_running = mon.plow.running();
                     // Without falling snow the next automatic run waits where it was.
                     let pass = if was_running || mon.snow.falling() > 0 {
-                        mon.plow
-                            .step(dt, screen_size, mon.taskbar, automatic, reduce)
+                        mon.plow.step(dt, screen_size, dock, automatic, reduce)
                     } else {
                         mon.plow.hold(automatic, reduce);
                         None

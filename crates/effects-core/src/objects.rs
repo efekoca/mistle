@@ -272,6 +272,18 @@ pub fn support_moved(on_dock: bool, delta_y: f64) -> bool {
     delta_y.abs() > if on_dock { 4.0 } else { 2.0 }
 }
 
+/// Where something at `y` is `dt` later: its support lifts it at once, but it falls to one that
+/// left. `falling` is its speed.
+pub(crate) fn settle(y: f64, falling: &mut f64, support: f64, dt: f64) -> f64 {
+    *falling += GRAVITY * dt;
+    let y = y + *falling * dt;
+    if y < support {
+        return y;
+    }
+    *falling = 0.;
+    support
+}
+
 fn surface_at(ledge: Option<Rect>, floor: f64, x: f64) -> f64 {
     ledge
         .filter(|d| x >= d.x && x < d.x + d.width)
@@ -684,6 +696,7 @@ impl Desk {
             || self.objects.iter().any(|o| o.flight.is_some());
         self.grasp = None;
         self.last_dock = None;
+        self.tree_after_dock(None);
         self.cleared_shatters = true;
         let mut objects = std::mem::take(&mut self.objects);
         for o in &mut objects {
@@ -871,7 +884,9 @@ impl Desk {
         cat: Option<&mut CatBody>,
     ) {
         if self.last_dock != dock {
+            let tree = self.tree_base();
             let was = shelf(std::mem::replace(&mut self.last_dock, dock), self.floor);
+            self.tree_after_dock(tree);
             if let Some(d) = shelf(dock, self.floor) {
                 self.yield_to(d, was);
             }
@@ -1666,6 +1681,7 @@ impl Desk {
             let supported = o.flight.is_none() && (b.y + b.r - base).abs() < 0.01;
             o.pack(dt, self.width, supported, self.reduced_motion);
         }
+        self.drop_tree(dt);
         self.place_tree(windows);
     }
 

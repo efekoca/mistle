@@ -1,15 +1,62 @@
-//! The Dock grows and shrinks smoothly as its tiles come and go, but is read in steps.
+//! The Dock grows and shrinks smoothly as its tiles come and go, but is read in steps. When it
+//! slides off the bottom of the screen and back, only the outcome is read.
 use super::*;
-use effects_core::objects::support_moved;
+use effects_core::objects::{shelf, support_moved};
 
 /// How far the snow trails the Dock's ends, in seconds.
 const LAG: f64 = 0.045;
+/// How long the system takes to slide the Dock out and back in, in seconds.
+const SINK: f64 = 0.2;
+const RISE: f64 = 0.21;
+/// It starts back a moment late, as if it had to come from farther than just out of sight.
+const FAR: f64 = 1.15;
+
+#[derive(Default)]
+pub(super) struct Slide {
+    /// The bottom Dock in its place.
+    up: Option<Rect>,
+    /// How far it is out of the screen: 0 in its place, 1 just out of sight, and up to `FAR`.
+    out: f64,
+}
+
+impl Slide {
+    fn at(&self, dock: Rect, floor: f64) -> Rect {
+        let t = self.out.min(1.);
+        let y = dock.y + (floor - dock.y) * t * t * (3. - 2. * t);
+        Rect { y, ..dock }
+    }
+
+    /// The Dock on its way out. Nothing stands on it any more, but its pile goes with it.
+    pub(super) fn sinking(&self, floor: f64) -> Option<Rect> {
+        self.up
+            .filter(|_| self.out > 0. && self.out < 1.)
+            .map(|dock| self.at(dock, floor))
+    }
+}
 
 impl Snow {
-    /// Where the Dock is this frame, on its way to where it was last read. One that slides in or
-    /// out or changes sides is there at once.
-    pub fn dock_towards(&self, read: Option<Rect>) -> Option<Rect> {
-        let (Some(from), Some(to)) = (self.dock(), read) else {
+    /// Where the Dock is this frame, on its way to where it was last read. Once it starts to
+    /// leave, nothing stands on it; coming back, it lifts what is in its way. One that changes
+    /// sides is there at once.
+    pub fn dock_towards(&mut self, read: Option<Rect>) -> Option<Rect> {
+        let floor = f64::from(self.params.screen[1]);
+        let dt = f64::from(self.params.dt);
+        let slide = &mut self.slide;
+        let up = shelf(read, floor);
+        if read.is_none() {
+            slide.out = (slide.out + dt / SINK).min(FAR);
+            return None;
+        }
+        slide.up = up;
+        slide.out = if up.is_some() {
+            (slide.out - dt / RISE).max(0.)
+        } else {
+            0.
+        };
+        if let Some(dock) = up.filter(|_| slide.out > 0.) {
+            return Some(slide.at(dock, floor));
+        }
+        let (Some(from), Some(to)) = (self.dock, read) else {
             return read;
         };
         let edges = |r: Rect| [r.x, r.y, r.x + r.width, r.y + r.height];
@@ -77,7 +124,8 @@ mod tests {
                 let before = snow.dock().unwrap();
                 // The poller reads every 40 ms.
                 let read = grown((t / 0.04).floor() * 0.04);
-                snow.set_dock(snow.dock_towards(Some(read)));
+                let next = snow.dock_towards(Some(read));
+                snow.set_dock(next);
                 let dock = snow.dock().unwrap();
                 let step = before.x - dock.x;
                 assert!(
@@ -95,6 +143,49 @@ mod tests {
     }
 
     #[test]
+    fn a_dock_that_hides_takes_its_pile_down_and_comes_back_up_with_it() {
+        const HELD: u32 = 1 << DOCK;
+        let up = Rect::new(400., 916., 712., 66.);
+        for hz in [30., 60., 120.] {
+            let mut snow = Snow::new(1512., 982., DENSITIES[0].1, hz);
+            let mut step = |read: Option<Rect>| {
+                let dock = snow.dock_towards(read);
+                snow.set_dock(dock);
+                let p = snow.step(&[], &[]);
+                (dock, p.surface[DOCK], p.hold_mask, p.clear_mask)
+            };
+            assert_eq!(step(Some(up)).0, Some(up), "there from the start");
+            let (mut y, mut frames) = (916., 0.);
+            loop {
+                let (dock, pile, held, cleared) = step(None);
+                assert_eq!((dock, cleared), (None, 0));
+                frames += 1.;
+                if held == HELD {
+                    assert_eq!(pile.width, 0.);
+                    break;
+                }
+                assert!(pile.width == 712. && pile.y > y && pile.y < 982.);
+                y = pile.y;
+            }
+            assert!((frames / hz - 0.2).abs() < 0.04, "{hz}: {frames}");
+            let (mut y, mut frames) = (982., 0.);
+            while y > 916. {
+                let (dock, pile, held, cleared) = step(Some(up));
+                assert_eq!((pile.width, held, cleared), (712., 0, 0));
+                assert_eq!(dock.unwrap().y as f32, pile.y);
+                assert!(pile.y < y || y == 982.);
+                (y, frames) = (pile.y, frames + 1.);
+            }
+            assert!((frames / hz - 0.24).abs() < 0.07, "{hz}: {frames}");
+            // Turned back halfway, it goes on from there.
+            step(None);
+            let low = step(None).1.y;
+            let turned = step(Some(up)).0.unwrap().y as f32;
+            assert!((916. ..low).contains(&turned), "{hz}: {turned} {low}");
+        }
+    }
+
+    #[test]
     fn only_a_dock_that_keeps_its_place_glides() {
         let mut snow = Snow::new(1512., 982., DENSITIES[0].1, 60.);
         let bottom = Rect::new(400., 916., 712., 66.);
@@ -103,6 +194,7 @@ mod tests {
             Some(Rect::new(400., 960., 712., 66.)),
             Some(Rect::new(0., 200., 75., 600.)),
             None,
+            Some(Rect::new(0., 200., 75., 600.)),
             Some(bottom),
         ] {
             assert_eq!(snow.dock_towards(to), to);
