@@ -22,7 +22,7 @@ const rows = {
 };
 // Out of the escape from the snowplow. The app turns the wall's rows level as they open.
 const escapes = {
-  reachWall: [12, [['climb', 0], ...phases('cling', 3)]],
+  reachWall: [12, [['climb', 0], ['clingOut', 0], ['passIn', 0.5], ['clingIn', 0]]],
   reachDash: [8, phases('dash', 5)],
 };
 const counts = (group) => Object.fromEntries(Object.entries(group).map(([id, [steps, starts]]) => [id, steps * starts.length]));

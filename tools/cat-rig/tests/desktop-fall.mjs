@@ -3,6 +3,7 @@ import { createKitten } from '../model.js';
 import { desktopWalk } from '../desktop-walk.js';
 import { desktopTurn } from '../desktop-turn.js';
 import { desktopFlee, fleeTracks } from '../desktop-flee.js';
+import { desktopWall, wallTracks } from '../desktop-wall.js';
 import { clearLife, desktopLife } from '../life.js';
 import { asleepAt, curlFrames, curlPose, wakeAt } from '../curl-pose.js';
 import { upperLength, foreLength, pose, tailLength, tailCount } from '../motion.js';
@@ -27,6 +28,7 @@ for (const [track, count] of Object.entries(fallTracks)) {
         desktopLife(cat, id, f);
         clearLife(cat);
       } else if (Object.hasOwn(fleeTracks, id)) desktopFlee(cat, id, f);
+      else if (Object.hasOwn(wallTracks, id)) desktopWall(cat, id, f);
       else if (track === 'reachTurn' || track === 'reachPivot') desktopTurn(cat, id, f);
       else desktopWalk(cat, id, f);
       openInAir(cat, t);
