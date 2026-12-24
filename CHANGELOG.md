@@ -10,10 +10,10 @@ The first public version, for macOS 14 and later on Apple silicon and Intel.
 - **Weather that changes by itself.** Turn on Automatic and snow and wind come and go, with clear spells between. Or turn Snowfall off and keep everything else.
 - **Reading Comfort.** Snow fades in front of your windows so you can read while it falls, and stays full on the desktop. A slider sets how much shows, from full snow down to none.
 - **Hide Everything Else.** One click in the menu leaves only the wallpaper and the snow: windows, desktop icons, the Dock and the menu bar go out of sight, and Esc brings them back as they were.
-- **Snowballs and snowmen.** Roll a snowball through the snow to make it grow, and stack two or three for a snowman. Drop either from high up and it breaks apart. Kiri leaps on small snowballs and pushes big ones along with her nose.
+- **Snowballs and snowmen.** Roll a snowball through the snow to make it grow, and stack two or three for a snowman. Drop either from high up and it breaks apart. Kiri leaps on small snowballs and nudges big ones along.
 - **Kiri**, a 3D cat who walks along the screen, the Dock and your windows, naps and plays with snowballs. Four coats, and a name you can change. You can turn Kiri off under Objects.
 - **A Christmas tree** with twelve ornaments, a star and gift boxes to arrange, and a string of lights that can stay steady, twinkle, fade, chase down the branches or mix them all.
-- **Hesper**, a visitor with a lantern, and a **snowplow** that clears the snow, snowballs and snowmen in its way. Kiri runs from it, off the end of the Dock if she has to, climbs the nearest tree or window and watches it go by.
+- **Hesper**, a visitor with a lantern, and a **snowplow** that clears the snow, snowballs and snowmen in its way. Kiri runs from it, off the end of the Dock if need be, climbs the nearest tree or window and watches it go by.
 - **Four winter wallpapers** that follow the time of day and move at any hour: drifting clouds and mist, glinting water, chimney smoke and passing geese. After sunset come stars, northern lights, a lighthouse and flickering lanterns.
 - **Postcards.** Save your scene as a picture or a short looping clip.
 - Drawing stops in full screen, Mission Control and games. There are fewer flakes on battery, and Reduce Motion is respected.
