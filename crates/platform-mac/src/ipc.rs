@@ -357,7 +357,8 @@ mod tests {
         }
 
         let extra = UnixStream::connect(&path).unwrap();
-        extra.set_read_timeout(Some(WAIT)).unwrap();
+        // macOS refuses a timeout once the other end has closed, as it may have by now.
+        let _ = extra.set_read_timeout(Some(WAIT));
         let mut extra_in = BufReader::new(extra);
         let mut line = String::new();
         assert_eq!(extra_in.read_line(&mut line).unwrap(), 0);
