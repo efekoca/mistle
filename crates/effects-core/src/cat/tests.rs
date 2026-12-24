@@ -678,14 +678,14 @@ fn play(input: Input, radius: f64) -> CatSchedule {
 }
 
 #[test]
-fn only_direct_throws_override_work_and_oversized_or_reduced_balls_only_get_batted() {
+fn only_direct_throws_override_work_and_large_or_reduced_balls_only_get_batted() {
     let mut c = cat();
     let ambient = Ball {
         user_thrown: false,
         ..ball(525.)
     };
     assert_eq!(c.update(0, WORK, &[Event::BallNear(ambient)]).state, Sit);
-    for (input, radius, contact) in [(REDUCED, 8., 650 + 594), (WORK, 60., 420 + 414)] {
+    for (input, radius, contact) in [(REDUCED, 8., 650 + 594), (WORK, 16., 420 + 414)] {
         let mut c = play(input, radius);
         let f = c.update(contact, input, &[]);
         assert_eq!(f.state, Bat);
@@ -698,6 +698,76 @@ fn only_direct_throws_override_work_and_oversized_or_reduced_balls_only_get_batt
             }]
         );
     }
+}
+
+/// Rolls ball 7 of `radius` up to 560 and lets the cat play until she sits still again. Walking,
+/// she meets the ball where it is, and it stays `gap` ahead of her from there on.
+fn walk_up_to(radius: f64, gap: f64, limits: [f64; 2]) -> (Vec<State>, f64, f64) {
+    let mut c = cat();
+    c.set_limits(limits);
+    let mut at = 560.;
+    let near = |x, speed| {
+        Event::BallNear(Ball {
+            radius,
+            speed,
+            ..ball(x)
+        })
+    };
+    let mut states = vec![c.update(0, WORK, &[near(at, 60.)]).state];
+    for t in (10..12_000).step_by(10) {
+        let f = c.update(t, WORK, &[near(at, 0.)]);
+        let (state, x) = (f.state, f.x);
+        if states.last() != Some(&state) {
+            states.push(state);
+        }
+        if at - x < gap {
+            at = x + gap;
+            c.meet(7);
+        }
+        if state == Sit && c.target().is_none() {
+            return (states, at, x);
+        }
+    }
+    panic!("she never sat down again: {states:?}");
+}
+
+#[test]
+fn she_gets_up_for_a_heavy_ball_and_walks_it_a_few_steps_beside_a_busy_user() {
+    let open = [f64::NEG_INFINITY, f64::INFINITY];
+    let push = [
+        Crouch, SitToStand, Start, Walk, Stop, Stand, StandToSit, Sit,
+    ];
+    for (radius, gap) in [(20., 43.), (34., 57.), (60., 75.)] {
+        let (states, at, _) = walk_up_to(radius, gap, open);
+        assert_eq!(states, push, "{radius}");
+        assert!((570. ..=660.).contains(&at), "{radius}: {at}");
+    }
+    // Against a wall it won't move, and she stays where she is.
+    let (states, at, x) = walk_up_to(34., 57., [f64::NEG_INFINITY, 530.]);
+    assert_eq!((states, at, x), (vec![Crouch, Sit], 560., 500.));
+}
+
+#[test]
+fn a_ball_in_the_way_ends_a_stroll() {
+    let mut c = cat();
+    c.enter(SitToStand);
+    c.enter(Stand);
+    c.enter(Start);
+    c.enter(Walk);
+    c.walk_until = 60_000;
+    let mut x = c.update(0, IDLE, &[]).x;
+    for t in (20..60_000).step_by(20) {
+        if t == 500 {
+            c.meet(3);
+        }
+        let f = c.update(t, IDLE, &[]);
+        x = f.x;
+        if f.state != Walk {
+            assert_eq!((f.state, t), (Stop, 1340));
+            break;
+        }
+    }
+    assert!(x > 520., "{x}");
 }
 
 #[test]

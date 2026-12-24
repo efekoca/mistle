@@ -2,8 +2,21 @@ use super::*;
 
 /// The longest way from a hug back to sitting.
 pub(super) const RISE_MS: Ms = 900;
+/// The largest ball a paw sends rolling.
+const PAW_BALL: f64 = 16.;
+/// How high above the ground the paw strikes.
+const PAW_HEIGHT: f64 = 7.;
+/// How long she walks on once she pushes a ball. The step under way is finished.
+const PUSH_MS: Ms = 1400;
 
 impl Ball {
+    /// How far before its centre a paw meets the ball.
+    fn girth(&self) -> f64 {
+        (PAW_HEIGHT * (2. * self.radius - PAW_HEIGHT))
+            .max(0.)
+            .sqrt()
+    }
+
     /// How much further out and higher the paws hold a ball larger than the
     /// captured one, so that it rests on the snow and clears the chin.
     pub fn grasp_offset(&self) -> [f64; 2] {
@@ -257,21 +270,43 @@ impl CatSchedule {
     pub(super) fn within_paw(&self) -> bool {
         let [near, paw] = self.timing.bat_range;
         self.ball_ahead()
-            .is_some_and(|(b, dx)| (near..paw + b.radius).contains(&dx))
+            .is_some_and(|(b, dx)| b.radius <= PAW_BALL && (near..paw + b.girth()).contains(&dx))
     }
 
-    /// Whether a leap from `step` points ahead catches the ball.
+    /// Whether a leap from `step` points ahead catches the ball. One too big to hold never is.
     pub(super) fn within_leap(&self, step: f64) -> bool {
         let reach = self.timing.captured_grasp + self.timing.max_jump;
         self.ball_ahead()
-            .is_some_and(|(_, dx)| dx - step <= reach - 2.)
+            .is_some_and(|(b, dx)| self.holds(b) && dx - step <= reach - 2.)
+    }
+
+    fn holds(&self, b: Ball) -> bool {
+        b.radius <= self.timing.grasp_radius
+    }
+
+    /// She has walked into ball `id`, which rolls on ahead of her.
+    pub fn meet(&mut self, id: u64) {
+        if self.state != Walk || self.pushing {
+            return;
+        }
+        if self.chase == Some(id) && self.ball.is_some_and(|b| !self.holds(b)) {
+            self.pushing = true;
+            self.walk_until = self.now + PUSH_MS;
+            self.ball = None;
+            self.chase = None;
+        } else if !self.chasing() {
+            // Something in the way ends a stroll.
+            self.stopping = true;
+        }
+    }
+
+    /// How far the balls on her lane let her go each way.
+    pub fn set_limits(&mut self, limits: [f64; 2]) {
+        self.limits = limits;
     }
 
     fn can_leap(&self) -> bool {
         !self.reduced
-            && self
-                .ball
-                .is_some_and(|b| b.radius <= self.timing.grasp_radius)
             && self
                 .ball_ahead()
                 .is_some_and(|(_, dx)| dx >= self.timing.bat_range[0])
@@ -289,9 +324,7 @@ impl CatSchedule {
             && !self.reduced
             && !self.chasing()
             && !self.within_leap(0.)
-            && self
-                .ball
-                .is_some_and(|b| b.user_thrown && b.radius <= self.timing.grasp_radius)
+            && self.ball.is_some_and(|b| b.user_thrown)
             && self.room(self.timing.stroll_distance())
     }
 

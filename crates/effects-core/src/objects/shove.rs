@@ -1,0 +1,243 @@
+//! Loose balls roll out of the way of the cat's body, of the Dock's sides and of one another.
+use super::roll::speed_for;
+use super::*;
+
+/// How deep a ball at rest may sink into her coat before it has to move, in points.
+const FUR: f64 = 1.;
+/// A ball with less than this left to go is against the wall.
+const STUCK: f64 = 0.5;
+
+/// The cat as the balls on her lane feel her: a centre and a radius for each round part.
+pub struct Body {
+    pub parts: [([f64; 2], f64); 3],
+    /// The ball she is playing with is hers to move.
+    pub paws: Option<u64>,
+}
+
+impl Body {
+    /// Where ball `b` would touch her from the left and from the right, at its height.
+    fn span(&self, b: Ball) -> Option<[f64; 2]> {
+        self.parts
+            .iter()
+            .fold(None, |span: Option<[f64; 2]>, &([x, y], r)| {
+                let half = (b.r + r).powi(2) - (b.center_y() - y).powi(2);
+                if half <= 0. {
+                    return span;
+                }
+                let (left, right) = (x - half.sqrt(), x + half.sqrt());
+                Some(span.map_or([left, right], |[a, b]| [a.min(left), b.max(right)]))
+            })
+    }
+}
+
+/// Two balls on the same ground touch closer than their radii when one is smaller.
+pub(super) fn touch(a: Ball, b: Ball) -> f64 {
+    2. * (a.r * b.r).sqrt()
+}
+
+impl Desk {
+    /// Resting or rolling on its own.
+    fn loose(&self, o: &Object) -> bool {
+        o.balls.len() == 1 && !self.holding_balls(o.id) && o.flight.is_none_or(|f| f.rolling)
+    }
+
+    /// What stops a ball on its way from `b` to the side of `sign`. The Dock's top has open ends.
+    fn wall(&self, b: Ball, sign: f64) -> f64 {
+        let edge = if sign > 0. { self.width } else { 0. };
+        let Some(d) = shelf(self.last_dock, self.floor) else {
+            return edge;
+        };
+        let right = d.x + d.width;
+        if b.y + b.r <= d.y + STUCK {
+            sign * f64::INFINITY
+        } else if sign > 0. && b.x < d.x {
+            d.x
+        } else if sign < 0. && b.x >= right {
+            right
+        } else {
+            edge
+        }
+    }
+
+    /// Whatever ball `i` would run into on its way to the side of `sign`, and the room before it.
+    fn ahead(&self, i: usize, sign: f64) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let b = self.objects[i].bottom();
+        self.objects.iter().enumerate().filter_map(move |(k, o)| {
+            let other = o.bottom();
+            let level = (other.y + other.r - b.y - b.r).abs() < STUCK;
+            let further = (other.x - b.x) * sign;
+            (k != i && level && further > 0. && !self.holding_balls(o.id))
+                .then(|| (k, further - touch(b, other)))
+        })
+    }
+
+    /// Rolls ball `i` on by `by` points, and any loose ball in its way. False if it is stuck.
+    fn roll_away(&mut self, i: usize, by: f64) -> bool {
+        let sign = by.signum();
+        let b = self.objects[i].bottom();
+        if (self.wall(b, sign) - b.x) * sign - b.r < STUCK {
+            return false;
+        }
+        let next = self
+            .ahead(i, sign)
+            .filter(|&(_, room)| room < by.abs())
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((k, room)) = next
+            && !(self.loose(&self.objects[k]) && self.roll_away(k, by - sign * room.max(0.)))
+            && room < STUCK
+        {
+            return false;
+        }
+        let speed = speed_for(by.abs());
+        let flight = self.objects[i].flight.get_or_insert_default();
+        if flight.vel[0] * sign < speed {
+            flight.vel = [sign * speed, 0.];
+        }
+        flight.rolling = true;
+        flight.nudged = true;
+        flight.touching_cat = true;
+        true
+    }
+
+    /// Loose balls roll out of her body by the shorter way, or by the other if that is closed.
+    /// Returns one she pushes.
+    pub fn make_way(&mut self, cat: &Body) -> Option<u64> {
+        let mut pushed = None;
+        for i in 0..self.objects.len() {
+            let o = &self.objects[i];
+            let b = o.bottom();
+            if cat.paws == Some(o.id) || !self.loose(o) {
+                continue;
+            }
+            let Some([left, right]) = cat.span(b).map(|span| span.map(|x| x - b.x)) else {
+                continue;
+            };
+            // One already on the move keeps clear, one at rest waits to be pushed.
+            let give = if o.flight.is_some() { 0. } else { FUR };
+            if left >= -give || right <= give {
+                continue;
+            }
+            let id = o.id;
+            // Once on its way it doesn't turn back.
+            let on = match o.flight.filter(|f| f.nudged) {
+                Some(f) => f.vel[0] > 0.,
+                None => right < -left,
+            };
+            let [first, other] = if on { [right, left] } else { [left, right] };
+            if self.roll_away(i, first) || self.roll_away(i, other) {
+                pushed = Some(id);
+            }
+        }
+        pushed
+    }
+
+    /// How far to the left and to the right she can go from `at`: the loose balls ahead of her
+    /// pile up against a wall or a snowman, and there she can push them no further.
+    pub fn limits(&self, [x, ground]: [f64; 2]) -> [f64; 2] {
+        [-1., 1.].map(|sign| {
+            let ahead = || {
+                self.objects.iter().filter(move |o| {
+                    let b = o.bottom();
+                    (b.y + b.r - ground).abs() < STUCK
+                        && (b.x - x) * sign > 0.
+                        && !self.holding_balls(o.id)
+                })
+            };
+            let pile = |end: f64| -> f64 {
+                ahead()
+                    .filter(|o| self.loose(o) && (end - o.bottom().x) * sign > 0.)
+                    .map(|o| 2. * o.bottom().r)
+                    .sum()
+            };
+            let from = Ball {
+                y: ground,
+                r: 0.,
+                ..Ball::new(x, 0.)
+            };
+            let snowmen = ahead()
+                .filter(|o| !self.loose(o))
+                .map(|o| o.bottom().x - sign * o.widest());
+            snowmen
+                .chain([self.wall(from, sign)])
+                .filter_map(|end| {
+                    let pile = pile(end);
+                    (pile > 0.).then_some(end - sign * pile)
+                })
+                .fold(sign * f64::INFINITY, |a, b| {
+                    if (b - a) * sign < 0. { b } else { a }
+                })
+        })
+    }
+
+    /// A Dock that grows from `was` to `d` pushes along what stands beside it.
+    pub(super) fn yield_to(&mut self, d: Rect, was: Option<Rect>) {
+        let sides = |r: Rect| [(r.x, -1.), (r.x + r.width, 1.)];
+        for (k, (side, sign)) in sides(d).into_iter().enumerate() {
+            let before = was.map_or(side, |r| sides(r)[k].0);
+            let mut row: Vec<usize> = (0..self.objects.len())
+                .filter(|&i| {
+                    let o = &self.objects[i];
+                    let b = o.bottom();
+                    let out = |side: f64| (b.x - side) * sign;
+                    (b.y + b.r - self.floor).abs() < STUCK
+                        && !self.holding_balls(o.id)
+                        && out(side).max(out(before)) > 0.
+                })
+                .collect();
+            row.sort_by(|&a, &b| {
+                let x = |i: usize| self.objects[i].bottom().x * sign;
+                x(a).total_cmp(&x(b))
+            });
+            let mut last: Option<Ball> = None;
+            for i in row {
+                let o = &self.objects[i];
+                let (b, wide) = (o.bottom(), o.widest());
+                let x = last.map_or(side + sign * wide, |last| last.x + sign * touch(last, b));
+                if (b.x - x) * sign >= 0. || !(wide..=self.width - wide).contains(&x) {
+                    break;
+                }
+                let o = &mut self.objects[i];
+                o.balls[0].x = x;
+                if o.balls.len() == 1 {
+                    o.balls[0].spin += (x - b.x) / b.r;
+                }
+                o.stack();
+                last = Some(o.bottom());
+                self.unsaved = true;
+            }
+        }
+    }
+
+    /// The Dock's sides and corners turn away what comes down beside it.
+    pub(super) fn round_corner(d: Rect, b: &mut Ball, wide: f64, vel: &mut [f64; 2]) {
+        let right = d.x + d.width;
+        let (corner, sign) = if b.x < d.x {
+            (d.x, -1.)
+        } else if b.x >= right {
+            (right, 1.)
+        } else {
+            return;
+        };
+        let out = (b.x - corner) * sign;
+        let above = d.y - b.y;
+        if above <= 0. {
+            // Beside the glass.
+            if out < wide {
+                b.x = corner + sign * wide;
+                vel[0] = sign * (vel[0] * sign).max(0.);
+            }
+        } else if out.hypot(above) < b.r {
+            // Over the corner, about which it rolls.
+            let long = out.hypot(above);
+            let normal = [sign * out / long, -above / long];
+            b.x = corner + normal[0] * b.r;
+            b.y = d.y + normal[1] * b.r;
+            let into = (vel[0] * normal[0] + vel[1] * normal[1]).min(0.);
+            vel[0] -= into * normal[0];
+            vel[1] -= into * normal[1];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

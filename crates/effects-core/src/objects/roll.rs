@@ -1,5 +1,6 @@
 //! A loose ball rolling freely over the snow.
 use super::play::CatBody;
+use super::shove::touch;
 use super::{Desk, Flight, Rect, surface_at};
 
 /// Snow resists a rolling ball steadily, in points per second squared, and piles up ahead of a
@@ -17,6 +18,11 @@ pub(super) fn roll_for(speed: f64, t: f64) -> (f64, f64) {
     let from = (ratio * speed).atan();
     let to = (from - (DRAG * PLOUGH).sqrt() * t).max(0.0);
     ((to.cos() / from.cos()).ln() / PLOUGH, to.tan() / ratio)
+}
+
+/// The speed that rolls a ball just `distance` points.
+pub(super) fn speed_for(distance: f64) -> f64 {
+    ((2.0 * PLOUGH * distance).exp_m1() * DRAG / PLOUGH).sqrt()
 }
 
 /// Seconds a ball at `speed` takes to cover `distance`; the time to stop if it never does.
@@ -118,8 +124,7 @@ impl Desk {
             {
                 continue;
             }
-            // Two balls on the same ground touch closer than their radii when one is smaller.
-            let near = other.x - sign * 2.0 * (other.r * r).sqrt();
+            let near = other.x - sign * touch(start, other);
             if (end - near) * sign > 0.0 {
                 end = if (near - start.x) * sign > 0.0 {
                     near
@@ -148,6 +153,8 @@ impl Desk {
         ball.y = base - r;
         ball.spin += (end - start.x) / r;
         let rests = !falls && (blocked || left == 0.0);
+        // Over the edge it goes, even if it had only just got there.
+        let left = if falls { left.max(ROLL_MIN) } else { left };
         object.flight = (!rests).then_some(Flight {
             vel: [sign * left, 0.0],
             rolling: !falls,

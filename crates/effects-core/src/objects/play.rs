@@ -5,6 +5,8 @@ use crate::cat::{self, Event};
 
 const REBOUND: f64 = 0.15;
 const REBOUND_MAX: f64 = 90.;
+/// Radius of the largest ball that hops when a paw hits it.
+const TOY: f64 = 10.;
 
 #[derive(Clone, Copy)]
 pub(super) struct Grasp {
@@ -225,7 +227,7 @@ impl Desk {
             let flight = o.flight.unwrap_or_default();
             // Gravity accelerates any airborne drop past impact_speed within 16 pt;
             // track horizontal travel for play while still letting vertical drops register.
-            let speed = if o.flight.is_some() {
+            let speed = if o.flight.is_some() && !flight.nudged {
                 let vx = flight.vel[0].abs();
                 if flight.rolling {
                     vx
@@ -272,10 +274,18 @@ impl Desk {
         })
     }
 
+    /// A paw sends the ball off at `vel`. One larger than a toy only rolls, and slower.
     pub fn bat_with_velocity(&mut self, id: u64, paw: [f64; 2], vel: [f64; 2], view: View<'_>) {
         if let Some(i) = self.touched(id, paw, view) {
+            let size = self.objects[i].bottom().r / TOY;
+            let rolling = size > 1.;
             self.objects[i].flight = Some(Flight {
-                vel,
+                vel: if rolling {
+                    [vel[0] / size.sqrt(), 0.]
+                } else {
+                    vel
+                },
+                rolling,
                 touching_cat: true,
                 ..Flight::default()
             });

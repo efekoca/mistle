@@ -277,6 +277,8 @@ impl CatTiming {
 }
 
 pub const REACH: f64 = 48.;
+/// How far ahead of its root the cat's face is on a walk.
+pub(super) const NOSE: f64 = 26.;
 pub(super) const JUMP: f64 = 28.;
 pub(super) const TAIL_TIP: Ms = 480;
 pub(super) const CROUCH_HOLD: Times = [420, 650];

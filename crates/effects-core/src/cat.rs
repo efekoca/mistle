@@ -263,6 +263,8 @@ pub struct CatSchedule {
     x: f64,
     travel: f64,
     span: [f64; 2],
+    /// Where the balls ahead of her have nowhere left to roll.
+    limits: [f64; 2],
     turn_margin: f64,
     dock: bool,
     turn_from: State,
@@ -293,6 +295,8 @@ pub struct CatSchedule {
     ball: Option<Ball>,
     /// The thrown ball the cat gets up and walks to.
     chase: Option<u64>,
+    /// Walking against a ball too big to hold.
+    pushing: bool,
     caught: bool,
     attached: bool,
     impact: Option<u64>,
@@ -321,6 +325,7 @@ impl CatSchedule {
             x,
             travel: 0.,
             span: [0.; 2],
+            limits: [f64::NEG_INFINITY, f64::INFINITY],
             turn_margin: 0.,
             dock: false,
             turn_from: Sit,
@@ -345,6 +350,7 @@ impl CatSchedule {
             after_snow: None,
             ball: None,
             chase: None,
+            pushing: false,
             caught: false,
             attached: false,
             impact: None,
@@ -761,6 +767,7 @@ impl CatSchedule {
             self.after_snow = None;
         }
         self.struck &= matches!(state, Startled | Sit | Turn);
+        self.pushing = false;
         self.gathering = match self.state {
             _ if state == Alarm => rouse,
             _ if !matches!(state, Petted | Carried) => 0.,
@@ -860,7 +867,14 @@ impl CatSchedule {
             b = b.max(a + 2. * margin + self.timing.cycle_distance);
             a = f64::NEG_INFINITY;
         }
-        fits([a, b], self.x + self.facing.sign() * distance, margin)
+        let to = self.x + self.facing.sign() * distance;
+        let [left, right] = self.limits;
+        let clear = if to < self.x {
+            to - NOSE >= left
+        } else {
+            to + NOSE <= right
+        };
+        clear && fits([a, b], to, margin)
     }
 
     fn still_arriving(&self) -> bool {
@@ -1178,7 +1192,7 @@ impl CatSchedule {
             self.stopping |= if self.chasing() {
                 self.within_leap(self.timing.ramp_distance)
             } else {
-                self.blocked() || self.snow || self.ball.is_some()
+                !self.pushing && (self.blocked() || self.snow || self.ball.is_some())
             };
             if self.clock.elapsed == 0.
                 && (self.stopping

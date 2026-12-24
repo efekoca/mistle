@@ -228,12 +228,14 @@ impl Snow {
                 let before = play.cat.coat();
                 let result = play.step(self, desk, windows, layer, now);
                 play.cat.shed(self, before, layer);
+                desk.sort_around(play.cat.drawn());
                 result
             }
-            None => (
-                desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible),
-                cat::PawPrints::default(),
-            ),
+            None => {
+                let changed = desk.step_on_desktop(f64::from(self.params.dt), self.dock, visible);
+                desk.sort_around(None);
+                (changed, cat::PawPrints::default())
+            }
         };
         if need_shatter_windows {
             desk.set_shatter_windows(None);
@@ -288,7 +290,7 @@ impl Snow {
             *out = [g.path[0] as f32, g.path[1] as f32, radius, slot as f32];
         }
         let grasp = desk.grasp_index().map_or(0, |i| 1 << i);
-        self.params.held_balls = held & !grasp;
+        self.params.held_balls = desk.near_balls() & !grasp;
         self.set_foreground(balls & !grasp, tree);
         if layer == ObjectLayer::Behind {
             self.set_scoop_radii(radii);

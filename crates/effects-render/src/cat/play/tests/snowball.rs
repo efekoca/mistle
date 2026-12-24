@@ -1,5 +1,5 @@
 use super::*;
-use effects_core::objects::NEW_RADIUS;
+use effects_core::objects::{NEW_RADIUS, Saved};
 
 const WORKING_SAMPLES: [Option<IdleSample>; 3] = [
     None,
@@ -49,9 +49,17 @@ fn step_layer(
 }
 
 fn roll_on_floor(g: &mut Game, dx: f64, vx: f64) {
+    roll_ball(g, NEW_RADIUS, dx, vx);
+}
+
+fn roll_ball(g: &mut Game, radius: f64, dx: f64, vx: f64) {
     let x = f64::from(g.cat.drawing.uniforms.anchor[0]) + dx;
-    let y = 324. - NEW_RADIUS;
-    assert!(g.desk.add(x));
+    let y = 324. - radius;
+    let ball = Saved {
+        x,
+        radii: vec![radius],
+    };
+    g.desk = Desk::new(576., 324., &[ball]);
     assert!(g.desk.grab([x, y], 0.));
     g.desk.drag([x - vx * 0.07, y], 0.10);
     g.desk.drag([x, y], 0.17);
@@ -388,6 +396,64 @@ fn a_thrown_ball_is_always_touched_wherever_it_stops() {
         }
         assert!(touched, "the cat missed a ball {d} pt away on side {sign}");
         assert_eq!(g.cat.state, State::Sit, "{d}");
+    }
+}
+
+/// How deep the balls on the ground are in her body, at most.
+fn sunk(g: &Game) -> f64 {
+    let c = &g.cat.drawing.contact;
+    let [head, hips] = c.spine;
+    let parts = [head, c.chest, hips].map(|at| g.cat.drawing.world(at));
+    g.desk
+        .balls()
+        .flat_map(|b| {
+            let deep = move |([x, y], r): ([f64; 2], f64)| r + b.r - (b.x - x).hypot(b.y - y);
+            parts.into_iter().zip(GIRTH).map(deep)
+        })
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+#[test]
+fn a_ball_of_any_size_is_set_in_motion_and_none_rests_inside_her() {
+    for radius in [12., 16., 20., 30., 45.] {
+        for (gap, sign) in [(8., 1.), (45., 1.), (90., 1.), (8., -1.), (45., -1.)] {
+            let case = format!("{radius} pt, {} away", sign * gap);
+            let mut g = fixture_game(30, CatTiming::default());
+            roll_ball(&mut g, radius, sign * (gap + 24. + radius), sign * -140.);
+            let mut touched = false;
+            for _ in 0..25 * 30 {
+                let rest = !g.desk.has_flights();
+                let state = step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]);
+                touched |= rest && g.desk.has_flights();
+                if !matches!(state, State::Bat | State::Startled) {
+                    assert!(sunk(&g) < 4., "{case}: {state:?} {}", sunk(&g));
+                }
+            }
+            assert!(touched, "{case}: never touched");
+            assert_eq!(g.cat.state, State::Sit, "{case}");
+        }
+    }
+}
+
+#[test]
+fn put_down_on_a_ball_she_ends_up_beside_it() {
+    for radius in [9., 20., 45.] {
+        for dx in [-20., -4., 0., 11.] {
+            let mut g = fixture_game(30, CatTiming::default());
+            let ball = Saved {
+                x: 288. + dx,
+                radii: vec![radius],
+            };
+            g.desk = Desk::new(576., 324., &[ball]);
+            let mut near = None;
+            for _ in 0..4 * 30 {
+                step_layer(&mut g, ObjectLayer::Front, &[], WORKING_SAMPLES[1]);
+                // The ball doesn't change sides with her while they overlap.
+                let side = g.desk.near_balls();
+                assert_eq!(*near.get_or_insert(side), side, "{radius} {dx}");
+            }
+            assert!(sunk(&g) < 1.5, "{radius} {dx}: {}", sunk(&g));
+        }
     }
 }
 

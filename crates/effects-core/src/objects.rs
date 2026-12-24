@@ -5,6 +5,7 @@ mod cat;
 mod packing;
 pub mod play;
 mod roll;
+mod shove;
 #[cfg(test)]
 mod soft_tests;
 mod tree;
@@ -16,6 +17,7 @@ use play::CatBody;
 pub use play::Splat;
 pub use roll::Groove;
 use roll::ROLL_MIN;
+pub use shove::Body;
 pub use tree::Flank;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -344,6 +346,8 @@ struct Flight {
     /// A dragged head returned to its own base is still the same snowman.
     dragged_from: Option<u64>,
     touching_cat: bool,
+    /// Rolling only to make way.
+    nudged: bool,
 }
 
 impl Flight {
@@ -369,6 +373,8 @@ struct Object {
     flight: Option<Flight>,
     /// Where the user left it, and where a narrower screen has put it since.
     displaced: Option<[f64; 2]>,
+    /// Drawn in front of the cat.
+    near: bool,
 }
 
 impl Object {
@@ -418,6 +424,13 @@ impl Object {
 
     fn bottom(&self) -> Ball {
         self.balls[0]
+    }
+
+    fn meets(&self, r: &Rect) -> bool {
+        self.balls.iter().any(|b| {
+            let [rx, ry] = b.axes();
+            r.intersects(&Rect::new(b.x - rx, b.center_y() - ry, 2. * rx, 2. * ry))
+        })
     }
 
     /// Whether `other` can come to rest on top.
@@ -586,6 +599,7 @@ impl Desk {
             balls,
             flight: None,
             displaced: None,
+            near: false,
         };
         for (i, ball) in object.balls.iter_mut().enumerate() {
             // Attached to the material through reordering, splitting and joining.
@@ -725,6 +739,7 @@ impl Desk {
                 ..Flight::default()
             }),
             displaced: None,
+            near: false,
         });
         self.next_id += 1;
         self.snowballs_edited = true;
@@ -844,7 +859,10 @@ impl Desk {
         cat: Option<&mut CatBody>,
     ) {
         if self.last_dock != dock {
-            self.last_dock = dock;
+            let was = shelf(std::mem::replace(&mut self.last_dock, dock), self.floor);
+            if let Some(d) = shelf(dock, self.floor) {
+                self.yield_to(d, was);
+            }
             // Neighbours make room for what a narrower screen moved, and get their place back too.
             let squeezed = self.objects.iter().any(|o| o.kept_x() != o.bottom().x);
             for i in 0..self.objects.len() {
@@ -1131,6 +1149,7 @@ impl Desk {
             balls: vec![head],
             flight: None,
             displaced: None,
+            near: false,
         };
         separated.pack(0.0, self.width, true, self.reduced_motion);
         self.objects.push(separated);
@@ -1224,9 +1243,7 @@ impl Desk {
         let mut first = 0;
         for o in &self.objects {
             let count = o.balls.len();
-            if self.grasp_id() != Some(o.id)
-                && (self.holding_balls(o.id) || o.flight.is_some_and(|f| f.released))
-            {
+            if self.in_hand(o) {
                 mask |= ((1 << count) - 1) << first;
             }
             for scoop in self.scoop.iter().chain(&self.dock_scoop) {
@@ -1239,14 +1256,50 @@ impl Desk {
         mask
     }
 
+    /// Held by the user, or on its way from the hand.
+    fn in_hand(&self, o: &Object) -> bool {
+        self.grasp_id() != Some(o.id)
+            && (self.holding_balls(o.id) || o.flight.is_some_and(|f| f.released))
+    }
+
+    /// Puts what is in the hand before the cat, who is drawn inside `cat`, and the rest behind
+    /// her. Nothing changes sides while it overlaps her.
+    pub fn sort_around(&mut self, cat: Option<Rect>) {
+        for i in 0..self.objects.len() {
+            let near = self.in_hand(&self.objects[i]);
+            let o = &mut self.objects[i];
+            if o.near != near && !cat.is_some_and(|cat| o.meets(&cat)) {
+                o.near = near;
+            }
+        }
+    }
+
+    /// The balls before the cat, as in `foreground_balls`.
+    pub fn near_balls(&self) -> u32 {
+        let mut first = 0;
+        self.objects.iter().fold(0, |mask, o| {
+            let balls = ((1 << o.balls.len()) - 1) << first;
+            first += o.balls.len();
+            if o.near { mask | balls } else { mask }
+        })
+    }
+
     /// The object and ball under `at`, the one drawn last first.
     fn under(&self, at: [f64; 2]) -> Option<(usize, usize)> {
-        self.objects
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, o)| self.grasp_id() != Some(o.id))
-            .find_map(|(i, o)| o.balls.iter().rposition(|b| b.contains(at)).map(|j| (i, j)))
+        let found = |near: bool| {
+            self.objects
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, o)| o.near == near && self.grasp_id() != Some(o.id))
+                .find_map(|(i, o)| o.balls.iter().rposition(|b| b.contains(at)).map(|j| (i, j)))
+        };
+        found(true).or_else(|| found(false))
+    }
+
+    /// Whether a ball hides the cat at `at`.
+    fn before_cat(&self, at: [f64; 2]) -> bool {
+        self.under(at).is_some_and(|(i, _)| self.objects[i].near)
     }
 
     /// The ball under `at`.
@@ -1266,7 +1319,7 @@ impl Desk {
         matches!(self.hold, Some(Hold::Tree(_)))
     }
 
-    /// Small interactive hit panel region under `at` in priority order: cat, ball, tree.
+    /// Small interactive hit panel region under `at`, what is drawn last first.
     pub fn hit_area(
         &self,
         at: [f64; 2],
@@ -1280,7 +1333,7 @@ impl Desk {
             return None;
         }
         // Keep this in front-to-back order, the reverse of the drawing pass.
-        let area = if let Some(rect) = self.cat_hit(at) {
+        let area = if let Some(rect) = self.cat_hit(at).filter(|_| !self.before_cat(at)) {
             HitArea {
                 rect,
                 kind: HitKind::Cat,
@@ -1337,9 +1390,9 @@ impl Desk {
         }
     }
 
-    /// The cat takes priority over the balls, and both take priority over the tree behind them.
+    /// The cat takes priority over the balls behind her, and both over the tree behind them.
     pub fn grab(&mut self, at: [f64; 2], seen: f64) -> bool {
-        if self.grab_cat(at, seen) {
+        if !self.before_cat(at) && self.grab_cat(at, seen) {
             return true;
         }
         let Some((i, j)) = self.under(at) else {
@@ -1355,6 +1408,7 @@ impl Desk {
             balls: object.balls.drain(..j).collect(),
             flight: object.flight.take(),
             displaced: object.displaced.take(),
+            near: object.near,
         };
         if !rest.balls.is_empty() {
             self.snowballs_edited = true;
@@ -1412,6 +1466,9 @@ impl Desk {
         } else {
             at[1] + offset[1]
         };
+        if let Some(d) = ledge {
+            Self::round_corner(d, b, r, &mut [0.; 2]);
+        }
         if pressed && lone && b.x != before.x && (before.y + before.r - base).abs() <= LIFT {
             b.spin += (b.x - before.x) / b.r;
             let reach = CONTACT * b.r;
@@ -1491,7 +1548,7 @@ impl Desk {
                 user_released: user,
                 origin_x,
                 dragged_from: (user && trail.len() > 1).then_some(source),
-                touching_cat: false,
+                ..Flight::default()
             });
         }
     }
@@ -1851,6 +1908,9 @@ impl Desk {
         if b.x < r || b.x > width - r {
             b.x = b.x.clamp(r, (width - r).max(r));
             vel[0] = 0.;
+        }
+        if let Some(d) = ledge {
+            Self::round_corner(d, b, r, &mut vel);
         }
         object.flight = Some(Flight { vel, ..flight });
         object.stack();
@@ -2662,35 +2722,39 @@ mod tests {
     }
 
     #[test]
-    fn a_wider_dock_lifts_the_three_covered_balls_and_leaves_the_large_one_alone() {
-        let mut desk = Desk::new(1512.0, 982.0, &[]);
-        for x in [1313.5, 1345.5, 1377.5] {
-            desk.add(x);
-        }
-        desk.add(1435.85);
-        let mut saved = desk.saved();
-        saved[3].radii[0] = 18.12;
-        let mut desk = Desk::new(1512.0, 982.0, &saved);
+    fn a_wider_dock_pushes_what_stands_beside_it_along() {
         let short = Some(Rect::new(254.5, 897.0, 1003.0, 85.0));
-        let wide = Some(Rect::new(126.0, 897.0, 1260.0, 85.0));
-        desk.step_on_desktop(DT, short, &[]);
-        assert!(desk.balls().all(|b| b.y + b.r == 982.0));
-        desk.step_on_desktop(DT, wide, &[]);
-        let balls: Vec<_> = desk.balls().collect();
-        assert_eq!(balls.len(), 4);
-        for b in &balls[..3] {
-            assert_eq!(b.y + b.r, 897.0);
-            assert!(desk.grab([b.x, b.y], 0.0));
-            desk.release(0.1);
-            desk.step_on_desktop(DT, wide, &[]);
-        }
-        assert_eq!(
-            (balls[3].x, balls[3].y, balls[3].r),
-            (1435.85, 982.0 - 18.12, 18.12)
+        let wide = Rect::new(126.0, 897.0, 1260.0, 85.0);
+        let saved = |x: f64, radii: &[f64]| Saved {
+            x,
+            radii: radii.to_vec(),
+        };
+        let mut desk = Desk::new(
+            1512.0,
+            982.0,
+            &[
+                saved(200.0, &[18.0, 12.0]),
+                saved(1313.5, &[8.0]),
+                saved(1345.5, &[8.0]),
+                saved(1377.5, &[8.0]),
+                saved(1435.85, &[18.12]),
+            ],
         );
         desk.step_on_desktop(DT, short, &[]);
-        assert!((0..40).any(|_| desk.step_on_desktop(DT, short, &[])));
-        assert!(desk.balls().all(|b| b.y + b.r == 982.0));
+        let before = desk.saved();
+        desk.step_on_desktop(DT, Some(wide), &[]);
+        let after = desk.saved();
+        // The snowman and the first ball touch the glass, and the rest touch one another.
+        assert_eq!(after[0].x, 126.0 - 18.0);
+        assert_eq!(after[1].x, 1386.0 + 8.0);
+        assert_eq!(after[2].x, after[1].x + 16.0);
+        assert_eq!(after[3].x, after[2].x + 16.0);
+        assert!((after[4].x - after[3].x - 2.0 * (8.0f64 * 18.12).sqrt()).abs() < 1e-9);
+        assert!(!desk.has_flights());
+        // It leaves them there when it shrinks again.
+        desk.step_on_desktop(DT, short, &[]);
+        assert_eq!(desk.saved(), after);
+        assert_ne!(before, after);
     }
 
     #[test]

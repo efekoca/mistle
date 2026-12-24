@@ -602,21 +602,31 @@ impl Cat {
         (!self.hidden && self.drawing.count() != 0).then_some(&self.drawing)
     }
 
+    /// Where she is, with room for the steps she is taking.
     pub fn space(&self) -> Rect {
+        let timing = self.schedule.timing();
+        let step = match self.state {
+            State::Walk => timing.cycle_distance,
+            State::Start | State::Stop => timing.ramp_distance,
+            _ => 0.,
+        };
+        let r = self.bounds();
+        Rect::new(r.x - step, r.y, r.width + 2. * step, r.height)
+    }
+
+    fn bounds(&self) -> Rect {
         let [x, y] = self.drawing.uniforms.anchor.map(f64::from);
         if let (Some(_), Some(body)) = (self.drawing.grip, self.drawing.parts[1]) {
             // Upright on an edge the cat is beside its anchor.
             let [x, y] = [x + body.center[0], y + body.center[1]];
             return Rect::new(x - REACH, y - 60., 2. * REACH, 104.);
         }
-        let timing = self.schedule.timing();
-        let reach = REACH
-            + match self.state {
-                State::Walk => timing.cycle_distance,
-                State::Start | State::Stop => timing.ramp_distance,
-                _ => 0.,
-            };
-        Rect::new(x - reach, y - 52., 2. * reach, 52.)
+        Rect::new(x - REACH, y - 52., 2. * REACH, 52.)
+    }
+
+    /// Where she is drawn, tail and all.
+    pub(crate) fn drawn(&self) -> Option<Rect> {
+        self.visible().map(|_| self.bounds())
     }
 
     /// Samples an isolated clip for offscreen fixtures. Live scenes advance through Play.

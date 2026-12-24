@@ -4,7 +4,7 @@ use effects_core::{
     ObjectLayer, Window,
     cat::{Ball, Cue},
     objects::{
-        Desk,
+        Body, Desk,
         play::{CatBody, View},
     },
 };
@@ -13,6 +13,8 @@ use effects_core::{
 const LEVEL: f64 = 4.;
 /// When the paws let go of the hugged ball.
 const HUG_RELEASE_MS: f64 = 6_440.;
+/// The head, chest and hips as a ball on the ground touches them.
+const GIRTH: [f64; 3] = [12., 9., 11.];
 
 pub struct Play<'a> {
     pub cat: &'a mut Cat,
@@ -24,6 +26,7 @@ pub struct Play<'a> {
 #[derive(Default)]
 pub(super) struct Contact {
     spine: [[f32; 2]; 2],
+    chest: [f32; 2],
     pub(super) socket: Option<[f32; 2]>,
     pub(super) insert: Option<usize>,
     ball: Option<usize>,
@@ -31,9 +34,10 @@ pub(super) struct Contact {
 }
 
 impl Contact {
-    pub(super) fn from_centers([head, _, hips]: [[f32; 2]; 3]) -> Self {
+    pub(super) fn from_centers([head, chest, hips]: [[f32; 2]; 3]) -> Self {
         Self {
             spine: [head, hips],
+            chest,
             ..Self::default()
         }
     }
@@ -82,6 +86,37 @@ impl Cat {
         self.pending_paws.clear();
         self.attention.freeze();
         desk.release_grasp();
+    }
+
+    /// Loose balls roll out of her way while she is on the ground. A run passes in front of them.
+    fn make_way(&mut self, snow: &Snow, desk: &mut Desk) {
+        let grounded = !self.hidden
+            && self.perch.is_none()
+            && !matches!(
+                self.state,
+                State::Carried | State::Dangle | State::Dash | State::Leap | State::Climb
+            );
+        if !grounded {
+            return self.schedule.set_limits([f64::NEG_INFINITY, f64::INFINITY]);
+        }
+        self.drawing.ground(&self.bed, snow);
+        let drawing = &self.drawing;
+        let [head, hips] = drawing.contact.spine;
+        let centers = [head, drawing.contact.chest, hips].map(|at| drawing.world(at));
+        let body = Body {
+            parts: std::array::from_fn(|i| (centers[i], GIRTH[i])),
+            paws: self
+                .schedule
+                .target()
+                .filter(|_| matches!(self.state, State::Pounce | State::Hug))
+                .map(|b| b.id),
+        };
+        if let Some(id) = desk.make_way(&body) {
+            self.schedule.meet(id);
+        }
+        let ground = self.dock_y.unwrap_or(f64::from(snow.params().screen[1]));
+        let x = f64::from(drawing.uniforms.anchor[0]);
+        self.schedule.set_limits(desk.limits([x, ground]));
     }
 
     fn snow_contacts(&mut self, tracked: u32) -> PawPrints {
@@ -206,10 +241,9 @@ impl Play<'_> {
             cat.elapsed_ms = at;
             cat.finish_frame(snow, desk.holding_cat() || desk.holding_ball());
             let paws = cat.snow_contacts(p.track_mask);
-            return (
-                desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles),
-                paws,
-            );
+            let changed = desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
+            cat.make_way(snow, desk);
+            return (changed, paws);
         }
         let mut hit = None;
         let mut caught = None;
@@ -343,6 +377,7 @@ impl Play<'_> {
         cat.elapsed_ms = end;
         cat.finish_frame(snow, true);
         let paws = cat.snow_contacts(p.track_mask);
+        cat.make_way(snow, desk);
         (desk.take_saved(), paws)
     }
 }
