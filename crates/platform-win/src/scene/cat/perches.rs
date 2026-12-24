@@ -56,6 +56,7 @@ impl Desktop {
         }
         let cat = &mut self.resident.cat;
         cat.limit_window_perches(self.monitor.perch_area(), &snapshot.no_perch);
+        self.snow.set_panels(&self.local.panels);
         self.snow.step_objects_with_cat(
             &mut self.desk,
             self.layer,

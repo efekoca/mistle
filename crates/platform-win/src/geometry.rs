@@ -13,6 +13,7 @@ pub const BASE_DPI: f64 = 96.0;
 /// Win32 window style and extended-style bits checked by the window filter.
 pub const WS_CHILD: u32 = 0x4000_0000;
 pub const WS_MAXIMIZE: u32 = 0x0100_0000;
+pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
 pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
@@ -483,6 +484,8 @@ pub fn work_area_covered(work_area: PixelRect, windows: &[PixelWindow]) -> bool 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PixelSnapshot {
     pub windows: Vec<PixelWindow>,
+    /// Those of `windows` that float over the others and catch no snow.
+    pub panels: Vec<u32>,
     /// Visible masks whose top edges cannot support the cat.
     pub no_perch: Arc<[u32]>,
     pub held: Vec<u32>,
@@ -509,13 +512,14 @@ impl PixelSnapshot {
             frame: monitor.pixels_to_local_points(w.frame),
             seen: w.seen,
         };
+        local.panels.clone_from(&self.panels);
         local.held.clone_from(&self.held);
         local.minimised.clone_from(&self.minimised);
         local.windows.clear();
         for w in &self.windows {
             if w.frame.intersects(monitor.frame) {
                 local.windows.push(to_local(w));
-            } else {
+            } else if !self.panels.contains(&w.id) {
                 local.held.push(w.id);
             }
         }
@@ -539,6 +543,8 @@ pub struct WindowCandidate {
     pub pid: u32,
     /// Global physical pixels, including resize borders only on GetWindowRect fallback.
     pub frame: PixelRect,
+    /// Of the monitor it is on, read only for a window that `may_float`.
+    pub work_area: PixelRect,
     /// DWM confirmed both the visible bounds and the uncloaked state.
     pub dwm_confirmed: bool,
     pub visible: bool,
@@ -564,6 +570,20 @@ impl WindowCandidate {
     fn is_opaque(&self) -> bool {
         self.dwm_confirmed && (self.ex_style & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == 0
     }
+
+    /// Whether a window that `may_float` hides what is behind it. Windows doesn't say which are
+    /// see-through: the ones with an alpha of their own per pixel may be, and so may an overlay
+    /// over the whole work area.
+    fn floats(&self) -> bool {
+        let (width, height) = MIN_PANEL_PX;
+        self.visible
+            && !self.iconic
+            && !self.cloaked
+            && self.frame.width() >= width
+            && self.frame.height() >= height
+            && !rect_covers_work_area(self.frame, self.work_area)
+            && ((self.ex_style & WS_EX_LAYERED) == 0 || self.layered_alpha.is_some_and(|a| a != 0))
+    }
 }
 
 /// Result of classifying a top-level window candidate.
@@ -575,9 +595,14 @@ pub enum WindowState {
     Minimised,
     /// Alive app window off the current desktop (cloaked or hidden): may stay in `held`.
     OffDesktop,
+    /// Topmost tool or no-activate window: hides what is behind it, but has no pile of its own.
+    Panel,
     /// Not an app window (own process, shell/system surface, tool window, transparent, zero-sized).
     Ignored,
 }
+
+/// The smallest panel worth hiding snow behind, in physical pixels.
+const MIN_PANEL_PX: (i32, i32) = (48, 32);
 
 /// Whether `class_name` matches one of the excluded shell/system window classes.
 pub fn is_excluded_class(class_name: &str) -> bool {
@@ -614,8 +639,32 @@ pub fn is_candidate_ignored(
     !app_window && click_through_layered
 }
 
+/// Whether identity, styles and class allow a floating panel. No app window passes, and like
+/// `is_candidate_ignored` it needs no DWM query.
+pub fn may_float(pid: u32, own_pid: u32, style: u32, ex_style: u32, class_name: &str) -> bool {
+    pid != own_pid
+        && (style & WS_CHILD) == 0
+        && (ex_style & WS_EX_TOPMOST) != 0
+        && (ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0
+        && (ex_style & (WS_EX_APPWINDOW | WS_EX_TRANSPARENT)) == 0
+        && !is_excluded_class(class_name)
+}
+
 /// Classifies a top-level window candidate.
 pub fn classify_window(candidate: &WindowCandidate, own_pid: u32) -> WindowState {
+    if may_float(
+        candidate.pid,
+        own_pid,
+        candidate.style,
+        candidate.ex_style,
+        &candidate.class_name,
+    ) {
+        return if candidate.floats() {
+            WindowState::Panel
+        } else {
+            WindowState::Ignored
+        };
+    }
     if is_candidate_ignored(
         candidate.pid,
         own_pid,
@@ -679,7 +728,9 @@ impl SnapshotState {
 
     /// True if `id` is currently visible on screen or held off-desktop.
     pub fn knows_window(&self, id: u32) -> bool {
-        self.last_visible.contains(&id) || self.held.contains(&id)
+        self.last_visible.contains(&id)
+            || self.held.contains(&id)
+            || self.snapshot.panels.contains(&id)
     }
 
     /// Clears the drag trail without discarding tracked window presence.
@@ -705,17 +756,22 @@ impl SnapshotState {
         let mut off_desktop_now = Vec::new();
 
         let mut no_perch = Vec::new();
+        self.snapshot.panels.clear();
         for c in candidates {
             match classify_window(c, own_pid) {
-                WindowState::Visible => {
-                    if !c.can_perch() {
+                state @ (WindowState::Visible | WindowState::Panel) => {
+                    let panel = state == WindowState::Panel;
+                    if panel {
+                        self.snapshot.panels.push(c.id);
+                    }
+                    if panel || !c.can_perch() {
                         no_perch.push(c.id);
                     }
                     visible.push(PixelWindow {
                         id: c.id,
                         frame: c.frame,
                         seen,
-                        opaque: c.is_opaque(),
+                        opaque: !panel && c.is_opaque(),
                     });
                 }
                 WindowState::Minimised => minimised_now.push(c.id),
@@ -758,7 +814,9 @@ impl SnapshotState {
         self.minimised
             .retain(|&(id, at)| !is_visible(id) && seen - at < MINIMISED_FOR);
 
-        self.last_visible = visible.iter().map(|w| w.id).collect();
+        let panels = &self.snapshot.panels;
+        let app_windows = visible.iter().filter(|w| !panels.contains(&w.id));
+        self.last_visible = app_windows.map(|w| w.id).collect();
         self.snapshot.windows = visible;
         if self.snapshot.no_perch.as_ref() != no_perch {
             self.snapshot.no_perch = no_perch.into();
@@ -784,16 +842,18 @@ impl SnapshotState {
     }
 
     /// Applies a single-window reading (during a drag) and appends it to `trail`.
-    /// Returns true if the candidate is a visible app window and was recorded.
+    /// Returns true if the candidate is a visible app window or panel and was recorded.
     pub fn apply_single(&mut self, candidate: &WindowCandidate, own_pid: u32, seen: f64) -> bool {
-        if classify_window(candidate, own_pid) != WindowState::Visible {
+        let state = classify_window(candidate, own_pid);
+        if !matches!(state, WindowState::Visible | WindowState::Panel) {
             return false;
         }
+        let panel = state == WindowState::Panel;
         let reading = PixelWindow {
             id: candidate.id,
             frame: candidate.frame,
             seen,
-            opaque: candidate.is_opaque(),
+            opaque: !panel && candidate.is_opaque(),
         };
         if let Some(existing) = self
             .snapshot
@@ -802,7 +862,7 @@ impl SnapshotState {
             .find(|w| w.id == candidate.id)
         {
             *existing = reading;
-            let excluded = !candidate.can_perch();
+            let excluded = panel || !candidate.can_perch();
             if self.snapshot.no_perch.contains(&candidate.id) != excluded {
                 let mut ids = self.snapshot.no_perch.to_vec();
                 if excluded {
@@ -1056,6 +1116,7 @@ pub(crate) mod tests {
             id,
             pid: 1000,
             frame,
+            work_area: PixelRect::new(0, 0, 1920, 1032),
             dwm_confirmed: true,
             visible: true,
             iconic: false,
@@ -1094,6 +1155,118 @@ pub(crate) mod tests {
         let snap = tracker.apply_full(&[w], OWN_PID, 0.3, None);
         assert!(snap.no_perch.is_empty());
         assert_eq!(snap.minimised, [1]);
+    }
+
+    /// A topmost tool window, such as a media player's floating controls.
+    fn panel(id: u32, frame: PixelRect) -> WindowCandidate {
+        WindowCandidate {
+            ex_style: WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            ..candidate(id, frame)
+        }
+    }
+
+    #[test]
+    fn only_topmost_tool_and_no_activate_windows_float() {
+        let frame = PixelRect::new(100, 100, 500, 160);
+        let state = |ex_style, layered_alpha| {
+            let w = WindowCandidate {
+                ex_style,
+                layered_alpha,
+                ..candidate(1, frame)
+            };
+            classify_window(&w, OWN_PID)
+        };
+        let tool = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+        assert_eq!(state(tool, None), WindowState::Panel);
+        for (ex_style, alpha, expected) in [
+            (WS_EX_TOPMOST | WS_EX_NOACTIVATE, None, WindowState::Panel),
+            (tool | WS_EX_LAYERED, Some(200), WindowState::Panel),
+            // Perhaps see-through, invisible, or click-through.
+            (tool | WS_EX_LAYERED, None, WindowState::Ignored),
+            (tool | WS_EX_LAYERED, Some(0), WindowState::Ignored),
+            (tool | WS_EX_TRANSPARENT, None, WindowState::Ignored),
+            // Among the app windows, not over them.
+            (WS_EX_TOOLWINDOW, None, WindowState::Ignored),
+            // App windows kept on top go on catching snow.
+            (WS_EX_TOPMOST, None, WindowState::Visible),
+            (tool | WS_EX_APPWINDOW, None, WindowState::Visible),
+        ] {
+            assert_eq!(state(ex_style, alpha), expected, "{ex_style:#x} {alpha:?}");
+        }
+    }
+
+    #[test]
+    fn a_panel_that_hides_nothing_is_ignored_rather_than_held_or_minimised() {
+        let frame = PixelRect::new(100, 100, 500, 160);
+        let work_area = candidate(1, frame).work_area;
+        type Change = fn(&mut WindowCandidate);
+        let changes: [Change; 9] = [
+            |w| w.pid = OWN_PID,
+            |w| w.style = WS_CHILD,
+            |w| w.class_name = "tooltips_class32".to_owned(),
+            |w| w.visible = false,
+            |w| w.cloaked = true,
+            |w| w.iconic = true,
+            |w| w.frame.right = w.frame.left + 47,
+            |w| w.frame.bottom = w.frame.top + 31,
+            |w| w.frame = w.work_area,
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut w = panel(1, frame);
+            change(&mut w);
+            assert_eq!(classify_window(&w, OWN_PID), WindowState::Ignored, "{i}");
+        }
+        for frame in [
+            PixelRect::from_xywh(100, 100, 48, 32),
+            PixelRect {
+                top: work_area.top + 200,
+                ..work_area
+            },
+        ] {
+            assert_eq!(
+                classify_window(&panel(1, frame), OWN_PID),
+                WindowState::Panel
+            );
+        }
+    }
+
+    #[test]
+    fn panels_keep_their_place_but_are_no_app_windows() {
+        let frame = PixelRect::new(100, 100, 500, 400);
+        let mut state = SnapshotState::default();
+        let mut windows = [panel(5, frame), candidate(1, frame), panel(6, frame)];
+        let snap = state.apply_full(&windows, OWN_PID, 1.0, None);
+        let ids: Vec<u32> = snap.windows.iter().map(|w| w.id).collect();
+        assert_eq!((&ids[..], &snap.panels[..]), (&[5, 1, 6][..], &[5, 6][..]));
+        assert_eq!(&*snap.no_perch, &[5, 6]);
+        assert!(!work_area_covered(frame, &snap.windows[..1]));
+        assert!(work_area_covered(frame, &snap.windows[1..2]));
+        assert!([5, 1, 6].iter().all(|&id| state.knows_window(id)));
+
+        // Dragged alone.
+        windows[0].frame = PixelRect::new(140, 100, 540, 400);
+        assert!(state.apply_single(&windows[0], OWN_PID, 1.016));
+        assert_eq!(state.snapshot().windows[0].frame, windows[0].frame);
+        assert_eq!(&*state.snapshot().no_perch, &[5, 6]);
+
+        // Hidden or closed, they leave nothing behind.
+        windows[0].cloaked = true;
+        let snap = state.apply_full(&windows[..2], OWN_PID, 2.0, None);
+        assert_eq!((snap.windows.len(), snap.panels.len()), (1, 0));
+        assert!(snap.held.is_empty() && snap.minimised.is_empty());
+        assert!(!state.knows_window(5) && !state.knows_window(6));
+
+        // An app window that starts to float is one of them, not a held window.
+        windows[1].ex_style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+        let snap = state.apply_full(&windows[1..2], OWN_PID, 3.0, None);
+        assert_eq!((&snap.panels[..], snap.held.len()), (&[1][..], 0));
+        windows[1].visible = false;
+        assert!(
+            state
+                .apply_full(&windows[1..2], OWN_PID, 4.0, None)
+                .held
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1195,7 +1368,15 @@ pub(crate) mod tests {
                     seen: 1.0,
                     opaque: true,
                 },
+                // A panel on right waits on neither monitor.
+                PixelWindow {
+                    id: 40,
+                    frame: PixelRect::new(3000, 400, 3400, 460),
+                    seen: 1.0,
+                    opaque: false,
+                },
             ],
+            panels: vec![40],
             no_perch: Arc::default(),
             held: vec![99],
             minimised: vec![77],
@@ -1225,7 +1406,7 @@ pub(crate) mod tests {
                 },
             ]
         );
-        assert_eq!(on_left.held, vec![99, 30]);
+        assert_eq!((on_left.held, on_left.panels), (vec![99, 30], vec![40]));
         assert_eq!(on_left.minimised, vec![77]);
         assert_eq!(
             on_left.trail[0].frame,
@@ -1245,6 +1426,11 @@ pub(crate) mod tests {
                 Window {
                     id: 30,
                     frame: Rect::new(0.0, 200.0, 500.0, 300.0),
+                    seen: 1.0,
+                },
+                Window {
+                    id: 40,
+                    frame: Rect::new(540.0, 200.0, 200.0, 30.0),
                     seen: 1.0,
                 },
             ]

@@ -11,6 +11,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -28,7 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINEVENT_SKIPOWNPROCESS, WM_QUIT, WM_USER, WS_CHILD as WIN_WS_CHILD,
     WS_EX_APPWINDOW as WIN_WS_EX_APPWINDOW, WS_EX_LAYERED as WIN_WS_EX_LAYERED,
     WS_EX_NOACTIVATE as WIN_WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW as WIN_WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT as WIN_WS_EX_TRANSPARENT, WS_MAXIMIZE as WIN_WS_MAXIMIZE,
+    WS_EX_TOPMOST as WIN_WS_EX_TOPMOST, WS_EX_TRANSPARENT as WIN_WS_EX_TRANSPARENT,
+    WS_MAXIMIZE as WIN_WS_MAXIMIZE,
 };
 use windows::core::BOOL;
 
@@ -39,8 +43,8 @@ use super::{
 };
 use crate::geometry::{
     Action, Coalescer, PixelRect, SnapshotState, WS_CHILD, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZE, WindowCandidate,
-    WindowEvent, WindowEventKind, is_candidate_ignored,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZE,
+    WindowCandidate, WindowEvent, WindowEventKind, is_candidate_ignored, may_float,
 };
 
 // Compile-time proof that the host-built constant mirrors match Win32 headers.
@@ -61,6 +65,7 @@ const _: () = {
     assert!(super::EVENT_OBJECT_UNCLOAKED == EVENT_OBJECT_UNCLOAKED);
     assert!(WS_CHILD == WIN_WS_CHILD.0);
     assert!(WS_MAXIMIZE == WIN_WS_MAXIMIZE.0);
+    assert!(WS_EX_TOPMOST == WIN_WS_EX_TOPMOST.0);
     assert!(WS_EX_TRANSPARENT == WIN_WS_EX_TRANSPARENT.0);
     assert!(WS_EX_TOOLWINDOW == WIN_WS_EX_TOOLWINDOW.0);
     assert!(WS_EX_APPWINDOW == WIN_WS_EX_APPWINDOW.0);
@@ -641,7 +646,8 @@ fn read_candidate(hwnd: HWND, own_pid: u32, known: bool) -> Option<WindowCandida
         String::new()
     };
 
-    if is_candidate_ignored(pid, own_pid, style, ex_style, &class_name) {
+    let may_float = may_float(pid, own_pid, style, ex_style, &class_name);
+    if !may_float && is_candidate_ignored(pid, own_pid, style, ex_style, &class_name) {
         return None;
     }
 
@@ -661,11 +667,17 @@ fn read_candidate(hwnd: HWND, own_pid: u32, known: bool) -> Option<WindowCandida
     } else {
         (PixelRect::default(), false)
     };
+    let work_area = if may_float {
+        read_work_area(hwnd)?
+    } else {
+        PixelRect::default()
+    };
 
     Some(WindowCandidate {
         id: handle_to_u32(hwnd.0 as usize),
         pid,
         frame,
+        work_area,
         visible,
         iconic,
         cloaked: cloaked == Some(true),
@@ -719,6 +731,20 @@ fn read_window_frame(hwnd: HWND) -> Option<(PixelRect, bool)> {
         PixelRect::new(rect.left, rect.top, rect.right, rect.bottom),
         dwm.is_ok(),
     ))
+}
+
+fn read_work_area(hwnd: HWND) -> Option<PixelRect> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` is a valid writable `MONITORINFO` with its size set, and `MonitorFromWindow`
+    // tolerates any `HWND`.
+    let ok =
+        unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) };
+    let work = info.rcWork;
+    ok.as_bool()
+        .then(|| PixelRect::new(work.left, work.top, work.right, work.bottom))
 }
 
 #[cfg(test)]

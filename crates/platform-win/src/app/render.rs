@@ -1495,6 +1495,7 @@ impl RenderState {
             }
 
             self.global_snapshot.project(&mon.monitor, &mut mon.local);
+            mon.snow.set_panels(&mon.local.panels);
 
             let incoming = if shared {
                 self.window_ids.clear();
