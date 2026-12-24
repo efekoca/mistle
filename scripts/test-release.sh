@@ -20,7 +20,8 @@ cp "$scripts/release.sh" scripts/
 stub "$tmp/bin/cargo" "$step"
 stub "$tmp/bin/gh" '[[ "$2" != view ]] || { [[ -e "$HOME/draft" ]]; exit; }
 echo "gh $2" >> "$STEPS"; touch "$HOME/draft"; [[ ! -e "$HOME/fail-upload" ]] || exit 1
-for f in "$@"; do [[ "$f" != /* || -f "$f" ]] || exit 1; done'
+for f in "$@"; do [[ "$f" != /* || -f "$f" ]] || exit 1; done
+printf "%s\n" "${@##*/}" > "$HOME/sent"; cp "${@: -1}" "$HOME/sums"'
 stub scripts/notices.py :
 stub scripts/bundle.sh 'mkdir -p "$2"; echo bundle >> "$STEPS"'
 stub scripts/test-bundle-updates.sh 'echo updates >> "$STEPS"'
@@ -53,6 +54,11 @@ rm "$tmp/fail-notary"; touch "$tmp/fail-upload"; fails "a failed upload"
 expect "from the notary to GitHub" "notarize --resume,appcast,gh create,"
 rm "$tmp/fail-upload"; release > /dev/null
 expect "only the upload is left" "gh upload,"
+sum=$(echo signed | shasum -a 256 | cut -d' ' -f1)
+for dmg in Mistle-0.1.0.dmg Mistle.dmg; do
+    grep -qx "$dmg" "$tmp/sent" && grep -qx "$sum  $dmg" "$tmp/sums" \
+        || { echo "FAIL: $dmg did not go up with its checksum" >&2; exit 1; }
+done
 [[ -z "$(ls target)" ]] || { echo "FAIL: the finished build was left behind" >&2; exit 1; }
 fails "a version that is already in the archive"
 expect "a finished version" ""
