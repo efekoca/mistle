@@ -415,6 +415,9 @@ fn sunk(g: &Game) -> f64 {
 
 #[test]
 fn a_ball_of_any_size_is_set_in_motion_and_none_rests_inside_her() {
+    // The made-up cat turns around in one frame.
+    let ginger = testing::captures_path().join("ginger.mcat");
+    let limit = if ginger.is_file() { 2.5 } else { 6. };
     for radius in [12., 16., 20., 30., 45.] {
         for (gap, sign) in [(8., 1.), (45., 1.), (90., 1.), (8., -1.), (45., -1.)] {
             let case = format!("{radius} pt, {} away", sign * gap);
@@ -426,7 +429,7 @@ fn a_ball_of_any_size_is_set_in_motion_and_none_rests_inside_her() {
                 let state = step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]);
                 touched |= rest && g.desk.has_flights();
                 if !matches!(state, State::Bat | State::Startled) {
-                    assert!(sunk(&g) < 4., "{case}: {state:?} {}", sunk(&g));
+                    assert!(sunk(&g) < limit, "{case}: {state:?} {}", sunk(&g));
                 }
             }
             assert!(touched, "{case}: never touched");
