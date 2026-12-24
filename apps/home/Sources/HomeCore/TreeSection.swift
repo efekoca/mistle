@@ -326,7 +326,7 @@ struct TreeEditor: View {
         .accessibilityValue(ornament)
         .accessibilityHint("Select this spot, then choose an ornament.")
         .accessibilityAddTraits(selected == index ? .isSelected : [])
-        .help("\(title) · \(ornament)")
+        .help("\(title): \(ornament)")
         .position(x: x * scale, y: (y + 19) * scale)
     }
 

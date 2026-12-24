@@ -1509,8 +1509,8 @@ function renderPostcardCard({ state, postcard, reduceMotion }) {
 
   const metaNote =
     postcard.format === "picture"
-      ? `PNG · ${aspectMeta.width} × ${aspectMeta.height}`
-      : `MP4 · ${postcard.duration}s · ${postcard.fps} fps · Silent`;
+      ? `PNG, ${aspectMeta.width} × ${aspectMeta.height}`
+      : `MP4, ${postcard.duration} s, ${postcard.fps} fps, silent`;
 
   const notice = postcard.loadError || postcard.message;
   let noticeNode = null;
@@ -1618,8 +1618,8 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
           "div",
           { className: "col", style: { gap: "2px" } },
           h("div", { style: { fontWeight: "600", fontSize: "13px" }, text: sceneTitle }),
-          h("div", { style: { fontSize: "12px" }, text: `${r.density} · ${windLabel}` }),
-          createNote(`${treeLabel} · ${styleLabel} snowman · ${flakeLabel} flakes`)
+          h("div", { style: { fontSize: "12px" }, text: `${r.density}, ${windLabel}` }),
+          createNote(`${treeLabel}, ${styleLabel} snowman, ${flakeLabel} flakes`)
         )
       ),
       h(

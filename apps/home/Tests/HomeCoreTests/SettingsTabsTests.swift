@@ -513,7 +513,7 @@ final class SettingsTabsTests: XCTestCase {
         let cases: [(status: String, expected: String)] = [
             ("Off on every screen", "Turn on a display in Snow."),
             ("Paused for game", "Paused while a game is active."),
-            ("Paused for game · Settings not saved", "Paused while a game is active."),
+            ("Paused for game. Settings not saved", "Paused while a game is active."),
             ("Paused for thermal limit", "Paused while this Mac cools down."),
             ("Paused for full screen", "Paused while an app is in full screen."),
             ("Paused for Mission Control", "Paused during Mission Control."),

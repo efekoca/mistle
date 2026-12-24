@@ -105,7 +105,7 @@ private struct RecipeSummary: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(WinterScene(rawValue: recipe.scene)?.title ?? recipe.scene)
                     .font(.headline)
-                Text("\(recipe.density) · \(recipe.windResting ? "Resting breeze" : recipe.wind)")
+                Text("\(recipe.density), \(recipe.windResting ? "Resting breeze" : recipe.wind)")
                 Text(details)
                     .foregroundStyle(Color.soft)
             }
@@ -116,6 +116,6 @@ private struct RecipeSummary: View {
 
     private var details: String {
         let tree = recipe.tree.enabled ? "Tree shown" : "Tree hidden"
-        return "\(tree) · \(recipe.snowmanStyle.title) snowman · \(recipe.flakeMode.title) flakes"
+        return "\(tree), \(recipe.snowmanStyle.title) snowman, \(recipe.flakeMode.title) flakes"
     }
 }

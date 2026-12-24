@@ -6,7 +6,7 @@ Mistle brings weather to your desktop. Snow falls over everything you have open,
 
 It's free, it needs no account and it never asks to record your screen.
 
-**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** · [Website](https://getmistle.app) · [What's new](CHANGELOG.md)
+**[Download for Mac](https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg)** &emsp; [Website](https://getmistle.app) &emsp; [What's new](CHANGELOG.md)
 
 ![Snow on two windows and the Dock, where Kiri and a snowman sit next to a decorated tree](.github/media/desktop.webp)
 

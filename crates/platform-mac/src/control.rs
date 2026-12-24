@@ -1291,19 +1291,19 @@ mod tests {
         assert!(!set_objects_error(Some("Couldn’t save".into())));
         assert_eq!(
             with(|c| c.status().line()).unwrap(),
-            "Paused · Objects not saved"
+            "Paused. Objects not saved"
         );
         with(|c| c.settings_error = Some("Settings".into()));
         set_objects_error(Some("Disk full".into()));
         with(|c| {
             assert_eq!(c.objects_error.as_deref(), Some("Disk full"));
-            assert_eq!(c.status().line(), "Paused · Settings and objects not saved");
+            assert_eq!(c.status().line(), "Paused. Settings and objects not saved");
         })
         .unwrap();
         set_objects_error(None);
         assert_eq!(
             with(|c| c.status().line()).unwrap(),
-            "Paused · Settings not saved"
+            "Paused. Settings not saved"
         );
     }
 
@@ -1677,7 +1677,7 @@ mod tests {
         with(|c| {
             c.status = PanelState::Paused;
             assert_eq!(c.settings_error.as_ref(), Some(&message));
-            assert_eq!(c.status().line(), "Paused · Settings not saved");
+            assert_eq!(c.status().line(), "Paused. Settings not saved");
         })
         .unwrap();
         assert_eq!(Settings::load(&path), disk);

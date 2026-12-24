@@ -1237,7 +1237,7 @@ export function openTreeEditorModal(
             },
             "aria-label": `Gift ${idx + 1} of ${draftGifts.items.length}, ${spec.name}. Drag or use arrow keys to move.`,
             "aria-pressed": String(isSelected),
-            title: `Gift ${idx + 1} · ${spec.name} (drag to move)`,
+            title: `Gift ${idx + 1}: ${spec.name} (drag to move)`,
             dataset: { focusId: `tree-gift-handle:${idx}` },
             onPointerDown: (e) => {
               if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -1356,7 +1356,7 @@ export function openTreeEditorModal(
         if (!visible) return;
 
         const spec = giftStyleSpec(gift.style);
-        selectedGiftLabel.textContent = `Gift ${selectedGiftIndex + 1} of ${count} · ${spec.name}`;
+        selectedGiftLabel.textContent = `Gift ${selectedGiftIndex + 1} of ${count}: ${spec.name}`;
 
         for (const entry of giftStyleButtons) {
           const active = entry.id === gift.style;
@@ -1416,7 +1416,7 @@ export function openTreeEditorModal(
         const currentId = draft.ornaments[selected] | 0;
         const currentName = TREE_ORNAMENT_NAMES[currentId] || "Empty";
         spotStatusEl.hidden = draft.plain;
-        spotStatusEl.textContent = `Spot ${selected + 1} of ${TREE_SLOTS.length} · ${currentName}`;
+        spotStatusEl.textContent = `Spot ${selected + 1} of ${TREE_SLOTS.length}: ${currentName}`;
 
         for (let idx = 0; idx < TREE_SLOTS.length; idx++) {
           const id = draft.ornaments[idx] | 0;
@@ -1431,7 +1431,7 @@ export function openTreeEditorModal(
             `Spot ${idx + 1} of ${TREE_SLOTS.length}, ${TREE_ORNAMENT_NAMES[id]}`
           );
           spotBtn.setAttribute("aria-pressed", String(isSelected));
-          spotBtn.title = `Spot ${idx + 1} · ${TREE_ORNAMENT_NAMES[id]}`;
+          spotBtn.title = `Spot ${idx + 1}: ${TREE_ORNAMENT_NAMES[id]}`;
           spotPluses[idx].hidden = !showPlus;
         }
 

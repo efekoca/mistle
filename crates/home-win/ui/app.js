@@ -643,7 +643,7 @@ function renderConnectionScreen() {
       }),
       h("p", {
         className: "connection-meta tabular selectable",
-        text: `Agent protocol v${agentVer} · Home protocol v${store.protocolVersion}`,
+        text: `Agent protocol v${agentVer}, Home protocol v${store.protocolVersion}`,
       }),
       h(
         "div",

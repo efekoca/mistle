@@ -236,7 +236,7 @@ export function normalizeWindowsStatus(status) {
 
 export function stripStatusSaveSuffix(status) {
   const normalized = normalizeWindowsStatus(status);
-  const idx = normalized.indexOf(" · ");
+  const idx = normalized.indexOf(". ");
   return idx >= 0 ? normalized.slice(0, idx) : normalized;
 }
 

@@ -206,7 +206,7 @@ pub fn format_status_line(status: Status) -> String {
         _ => status.title(),
     };
     match status.warning {
-        Some(warning) => format!("{title} · {warning}"),
+        Some(warning) => format!("{title}. {warning}"),
         None => title.into(),
     }
 }
@@ -216,7 +216,7 @@ pub fn format_status_line(status: Status) -> String {
 pub fn format_tooltip(status: Status, break_line: Option<&str>) -> String {
     let body = match break_line.filter(|line| !line.is_empty()) {
         Some(line) => match status.warning {
-            Some(warning) => format!("{line} · {warning}"),
+            Some(warning) => format!("{line}. {warning}"),
             None => line.into(),
         },
         None => format_status_line(status),
@@ -708,11 +708,11 @@ mod tests {
         let both = build(&s, bctx, 5);
         assert_eq!(
             label(&both.entries()[1]),
-            "Break ends at 00:05 · Effects stay paused"
+            "Break ends at 00:05. Effects stay paused"
         );
         assert_eq!(
             format_panel_tooltip(&both_panel),
-            "Mistle — Break ends at 00:05 · Effects stay paused"
+            "Mistle — Break ends at 00:05. Effects stay paused"
         );
         assert!(has(&both, Action::Resume) && has(&both, Action::EndBreak));
         assert!(!has(&both, Action::Make));
@@ -735,7 +735,7 @@ mod tests {
         );
         assert_eq!(
             label(&busy.entries()[0]),
-            "Snowing · Settings and objects not saved"
+            "Snowing. Settings and objects not saved"
         );
         for blocked in [
             Action::Remove,
@@ -762,7 +762,7 @@ mod tests {
         );
         assert_eq!(
             label(&fs_visit.entries()[0]),
-            "Paused for full screen · Objects not saved"
+            "Paused for full screen. Objects not saved"
         );
         assert!(has(&fs_visit, Action::Remove) && has(&fs_visit, Action::UndoRemove));
         assert!(!has(&fs_visit, Action::EndVisit));
@@ -1115,11 +1115,11 @@ mod tests {
         let warned = State::Overview.status(true, false);
         assert_eq!(
             format_status_line(warned),
-            "Paused for Task View · Settings not saved"
+            "Paused for Task View. Settings not saved"
         );
         assert_eq!(
             format_tooltip(warned, None),
-            "Mistle — Paused for Task View · Settings not saved"
+            "Mistle — Paused for Task View. Settings not saved"
         );
 
         let settings = Settings::default();
@@ -1133,18 +1133,18 @@ mod tests {
         );
         assert_eq!(
             label(&overview.entries()[0]),
-            "Paused for Task View · Settings not saved"
+            "Paused for Task View. Settings not saved"
         );
         assert!(!has(&overview, Action::Make));
 
         let break_warned = State::Break.status(true, false);
         assert_eq!(
             format_tooltip(break_warned, Some("Effects resume at 14:30")),
-            "Mistle — Effects resume at 14:30 · Settings not saved"
+            "Mistle — Effects resume at 14:30. Settings not saved"
         );
         assert_eq!(
             format_tooltip(break_warned, None),
-            "Mistle — Paused for a break · Settings not saved"
+            "Mistle — Paused for a break. Settings not saved"
         );
     }
 

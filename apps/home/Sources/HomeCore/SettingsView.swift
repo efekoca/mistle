@@ -41,7 +41,7 @@ public struct AppVersion: Equatable, Sendable {
 
 enum DisplayAvailability {
     static func unavailableReason(in state: AgentState) -> String {
-        let base = state.status.components(separatedBy: " · ").first ?? state.status
+        let base = state.status.components(separatedBy: ". ").first ?? state.status
         if (!state.screens.isEmpty && state.screens.allSatisfy { !$0.on })
             || base == "Off on every screen"
         {
@@ -662,7 +662,7 @@ struct VersionMismatch: View {
         } description: {
             VStack(spacing: 6) {
                 Text("Quit Mistle from the menu bar, then reopen the updated app.")
-                Text("Agent protocol v\(agentVersion) · Home protocol v\(protocolVersion)")
+                Text("Agent protocol v\(agentVersion), Home protocol v\(protocolVersion)")
                     .font(.caption)
                     .foregroundStyle(Color.soft)
                     .textSelection(.enabled)

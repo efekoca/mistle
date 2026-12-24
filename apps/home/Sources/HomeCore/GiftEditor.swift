@@ -153,7 +153,7 @@ struct GiftControls: View {
         } else if !edit.layout.enabled {
             Note("Turn on Show Gifts to see your gifts again.")
         } else if let gift = edit.current {
-            Text("Gift \(edit.selected + 1) of \(edit.layout.items.count) · \(gift.style.name)").font(.headline)
+            Text("Gift \(edit.selected + 1) of \(edit.layout.items.count): \(gift.style.name)").font(.headline)
             HStack(spacing: 8) {
                 ForEach(TreeGifts.Style.allCases, id: \.self) { style in
                     styleButton(style, active: gift.style == style)

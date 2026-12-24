@@ -89,7 +89,7 @@ impl Status {
 
     pub fn line(self) -> String {
         match self.warning {
-            Some(warning) => format!("{} · {warning}", self.title()),
+            Some(warning) => format!("{}. {warning}", self.title()),
             None => self.title().into(),
         }
     }
@@ -247,7 +247,7 @@ impl BreakLine {
     pub fn text(&self) -> String {
         let line = format!("{}{}", self.prefix, self.time);
         match self.note {
-            Some(note) => format!("{line} · {note}"),
+            Some(note) => format!("{line}. {note}"),
             None => line,
         }
     }
@@ -436,7 +436,7 @@ mod tests {
         let panel = Panel::new(&s, context(), |_| 5);
         assert_eq!(
             panel.break_line.unwrap().text(),
-            "Break ends at 00:05 · Effects stay paused"
+            "Break ends at 00:05. Effects stay paused"
         );
         assert_eq!(panel.primary.action, Action::Resume);
         let mut ended = s.clone();
@@ -650,7 +650,7 @@ mod tests {
         }
         assert_eq!(
             State::Break.status(true, true).line(),
-            "Paused for a break · Settings and objects not saved"
+            "Paused for a break. Settings and objects not saved"
         );
     }
 }

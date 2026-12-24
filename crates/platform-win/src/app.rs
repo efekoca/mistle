@@ -2689,7 +2689,7 @@ mod tests {
         assert_eq!(state.break_max_minutes, Some(MAX_MINUTES));
         assert_eq!(state.break_until_ms, Some(600_000));
         assert_eq!(state.paused_manually, Some(false));
-        assert_eq!(state.status, "Paused for a break · Settings not saved");
+        assert_eq!(state.status, "Paused for a break. Settings not saved");
         assert_eq!(state.settings_error.as_deref(), Some("Save failed"));
         assert!(!state.launch_at_login && state.launch_at_login_available);
         assert_eq!(state.launch_at_login_requires_approval, Some(true));
@@ -3211,7 +3211,7 @@ mod tests {
         // Settings-save warning attaches to the Status line without altering the sleeping glyph.
         assert_eq!(
             PanelState::PowerSaver.status(true, false).line(),
-            "Snowing (power saver) · Settings not saved"
+            "Snowing (power saver). Settings not saved"
         );
         assert_eq!(
             PanelState::FullScreen.status(false, false).line(),
@@ -6175,7 +6175,7 @@ mod tests {
             PanelState::Snowing
                 .status(broken.settings_error.is_some(), false)
                 .line(),
-            "Snowing · Settings not saved"
+            "Snowing. Settings not saved"
         );
         let err = broken.save(|s| s.toured = true).unwrap_err();
         assert_eq!(broken.settings_error.as_deref(), Some(err.as_str()));
@@ -6253,7 +6253,7 @@ mod tests {
             PanelState::Paused
                 .status(store.settings_error.is_some(), false)
                 .line(),
-            "Paused · Settings not saved"
+            "Paused. Settings not saved"
         );
         assert_eq!(Settings::load(&path), disk);
 

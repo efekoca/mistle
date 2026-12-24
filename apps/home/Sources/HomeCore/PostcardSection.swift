@@ -97,7 +97,7 @@ struct PostcardSection: View {
                     options.disabled(job.progress != nil)
                     AdaptiveRow {
                         Note(job.format == .picture
-                             ? "PNG · \(job.aspect.width) × \(job.aspect.height)" : "MOV · 6 seconds · Silent")
+                             ? "PNG, \(job.aspect.width) × \(job.aspect.height)" : "MOV, 6 seconds, silent")
                     } actions: {
                         actions.disabled(job.progress == nil && (scene?.card != card || image == nil || loadError != nil))
                     }
