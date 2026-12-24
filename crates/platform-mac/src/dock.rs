@@ -218,8 +218,11 @@ static PID: AtomicI32 = AtomicI32::new(0);
 static EDGE: AtomicU8 = AtomicU8::new(Edge::Bottom as u8);
 static AUTOHIDE: AtomicBool = AtomicBool::new(false);
 static STALE: AtomicBool = AtomicBool::new(true);
-/// Whether we made the Dock hide.
+/// Whether we made the Dock hide, and when we let it back in.
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+static LET_IN: Mutex<Option<Instant>> = Mutex::new(None);
+/// How long it may take to stand there again. On its way it takes hits over less than its width.
+const RETURN: Duration = Duration::from_millis(700);
 /// As last counted, when an app started or quit: counting takes as long as finding the Dock's ends.
 static TILES: Mutex<Option<Tiles>> = Mutex::new(None);
 /// What the main thread tells the poller about its hit tests: one is still to come, they have
@@ -251,10 +254,15 @@ pub(crate) fn update(mtm: MainThreadMarker) {
     crate::windows::poll_now();
 }
 
+fn returning() -> bool {
+    LET_IN.lock().unwrap().is_some_and(|t| t.elapsed() < RETURN)
+}
+
 /// The Dock starts to hide, as if set to, or comes back to where it was.
 pub(crate) fn hide(mtm: MainThreadMarker, on: bool) {
     thread_local! { static WAS: RefCell<Vec<Option<Rect>>> = const { RefCell::new(Vec::new()) } }
     HIDDEN.store(on, Relaxed);
+    *LET_IN.lock().unwrap() = (!on).then(Instant::now);
     let docks = DOCKS.lock().unwrap();
     if on {
         WAS.set(docks.iter().map(|dock| *dock.lock().unwrap()).collect());
@@ -262,12 +270,19 @@ pub(crate) fn hide(mtm: MainThreadMarker, on: bool) {
         for (dock, was) in docks.iter().zip(WAS.take()) {
             *dock.lock().unwrap() = was;
         }
+        let when = DispatchTime::try_from(RETURN).expect("short delay");
+        let _ = DispatchQueue::main().after(when, || {
+            update(MainThreadMarker::new().expect("main queue"));
+        });
     }
     drop(docks);
     update(mtm);
 }
 
 fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
+    if returning() {
+        return;
+    }
     let docks = DOCKS.lock().unwrap();
     let screens = NSScreen::screens(mtm);
     let inset = |s: &NSScreen| s.visibleFrame().origin.y - s.frame().origin.y;
@@ -542,7 +557,7 @@ impl Exact {
         if STALE.swap(false, Relaxed) {
             self.settle.moves(now);
         }
-        if !self.needs_read(now, near_edge, windows_changed) {
+        if returning() || !self.needs_read(now, near_edge, windows_changed) {
             return Pace::Rest;
         }
         let strip = crate::ax::dock_strip(PID.load(Relaxed));

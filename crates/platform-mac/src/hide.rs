@@ -133,7 +133,8 @@ pub(crate) fn start(mtm: MainThreadMarker) {
     focus();
     clear();
     after(4 * PATIENCE, || {
-        if !NSApplication::sharedApplication(main_thread()).isActive() {
+        // `isActive` can say so before macOS has agreed.
+        if !NSApplication::sharedApplication(main_thread()).isActive() || in_front().is_some() {
             end();
         }
     });
@@ -194,7 +195,14 @@ pub(crate) fn end() {
     }
     let Some(mut left) = away.apps else { return };
     let ours = app.isActive();
-    let front = if ours { away.front } else { in_front() };
+    let front = if ours {
+        let still_runs = |pid: &i32| running(pid).is_some();
+        away.front
+            .filter(still_runs)
+            .or_else(|| left.first().copied())
+    } else {
+        in_front()
+    };
     app.setPresentationOptions(Options::Default);
     show_items();
     dock::hide(mtm, false);
