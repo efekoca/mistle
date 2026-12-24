@@ -77,6 +77,12 @@ fn estimate(width: f64, tiles: Tiles) -> Option<(f64, f64)> {
     (length <= width).then_some(((width - length) / 2.0, length))
 }
 
+/// Whether a Dock that doesn't hide is off every screen, as on a full-screen Space. It is still on
+/// the desktop with all that lies on it, and must be there when the desktop slides back in.
+fn away(autohide: bool, found: impl IntoIterator<Item = bool>) -> bool {
+    !autohide && !found.into_iter().any(|on| on)
+}
+
 /// The Dock window can cover the entire screen, but only its strip accepts hits. Verify the
 /// centre hit against that one window's metadata before looking for the ends.
 fn measure(mtm: MainThreadMarker, pid: i32, frame: CGRect, inset: f64) -> Option<(f64, f64)> {
@@ -243,9 +249,14 @@ pub(crate) fn update(mtm: MainThreadMarker) {
 
 fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
     let docks = DOCKS.lock().unwrap();
-    for (screen, dock) in NSScreen::screens(mtm).iter().zip(docks.iter()) {
-        let (f, v) = (screen.frame(), screen.visibleFrame());
-        let inset = v.origin.y - f.origin.y;
+    let screens = NSScreen::screens(mtm);
+    let inset = |s: &NSScreen| s.visibleFrame().origin.y - s.frame().origin.y;
+    if tiles.edge == Edge::Bottom && away(tiles.autohide, screens.iter().map(|s| inset(&s) > 0.)) {
+        return;
+    }
+    for (screen, dock) in screens.iter().zip(docks.iter()) {
+        let f = screen.frame();
+        let inset = inset(&screen);
         let last = *dock.lock().unwrap();
         let rect = strip(f.size.width, f.size.height, inset, tiles, || {
             let ends = measure(mtm, pid, f, inset);
@@ -520,7 +531,10 @@ impl Exact {
             self.last = Some(strip);
             self.settle.moves(now);
         }
-        let placed = place(areas, strip);
+        let mut placed = place(areas, strip);
+        if away(AUTOHIDE.load(Relaxed), placed.iter().map(Option::is_some)) {
+            placed.clear();
+        }
         for (dock, at) in DOCKS.lock().unwrap().iter().zip(placed) {
             let mut previous = dock.lock().unwrap();
             if *previous != at {
@@ -716,6 +730,13 @@ mod tests {
             strip(1512.0, 982.0, 82.0, crowded, || Some((6.0, 1500.0))),
             Some(Rect::new(6.0, 901.0, 1500.0, 81.0))
         );
+    }
+
+    #[test]
+    fn only_a_dock_that_never_hides_waits_on_the_desktop_behind_a_full_screen_space() {
+        assert!(away(false, [false, false]));
+        assert!(!away(false, [false, true]), "on another screen");
+        assert!(!away(true, [false]));
     }
 
     fn area(x: f64, y: f64, width: f64, height: f64) -> Area {
