@@ -12,12 +12,17 @@ pub(super) struct Removed {
 }
 
 impl Desks {
-    /// Only what one pass of the snowplow breaks comes back together.
+    /// Only what one run of the snowplow breaks comes back together. It crosses every display,
+    /// and each counts its own passes.
     pub(super) fn record_shatter_undo(&mut self, key: &str, shatter: ShatterUndo) {
-        let same = |r: &Removed| r.pass.is_some() && r.pass == shatter.pass;
-        if !self.removed.get(key).is_some_and(same) {
-            self.removed.clear();
-        }
+        self.removed.retain(|k, removed| {
+            shatter.pass.is_some()
+                && if k == key {
+                    removed.pass == shatter.pass
+                } else {
+                    removed.pass.is_some()
+                }
+        });
         let removed = self.removed.entry(key.to_owned()).or_default();
         removed.saved.push(shatter.saved);
         removed.material.extend(shatter.material);

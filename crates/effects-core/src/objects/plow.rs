@@ -169,20 +169,27 @@ mod tests {
         };
         let size = [800., 460.];
         let lane = [0., 800.];
-        desks.kept.screens.insert("A".into(), objects.to_vec());
+        let displays = ["A", "B"].map(|key| (key.to_owned(), size));
+        for (key, _) in &displays {
+            desks.kept.screens.insert(key.clone(), objects.to_vec());
+        }
         for _ in 0..2 {
             // A pass over an empty lane leaves the last one's undo alone.
             for _ in 0..2 {
-                desks.desk("A", size, |d| pass(d, false, lane));
+                for (key, _) in &displays {
+                    desks.desk(key, size, |d| pass(d, false, lane));
+                }
             }
             assert_eq!(desks.to_save().unwrap().1.screens.len(), 0);
-            let counts = desks.undo_counts()["A"];
-            assert_eq!((counts.loose, counts.snowmen), (1, 2));
-            desks
-                .undo_removal(&[("A".into(), size)], |_| Ok(()))
-                .unwrap();
-            assert_eq!(desks.desk("A", size, |d| d.take_undone_shatters().len()), 3);
-            assert_eq!(desks.to_save().unwrap().1.screens["A"], objects);
+            for (key, _) in &displays {
+                let counts = desks.undo_counts()[key];
+                assert_eq!((counts.loose, counts.snowmen), (1, 2));
+            }
+            desks.undo_removal(&displays, |_| Ok(())).unwrap();
+            for (key, _) in &displays {
+                assert_eq!(desks.desk(key, size, |d| d.take_undone_shatters().len()), 3);
+                assert_eq!(desks.to_save().unwrap().1.screens[key], objects);
+            }
         }
     }
 }
