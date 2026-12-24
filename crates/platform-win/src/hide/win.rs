@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{IShellDispatch, Shell};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindowAsync,
+    FindWindowExW, IsWindowVisible, SW_HIDE, SW_SHOWNA, SetTimer, ShowWindowAsync,
 };
 use windows::core::{PCWSTR, w};
 
@@ -23,6 +23,8 @@ use crate::{displays, tracking};
 const HOTKEY: i32 = 1;
 /// The windows leave one after the other, and one of them may come to the front on the way.
 const SETTLE: Duration = Duration::from_secs(1);
+/// How long a minimised window may take to rise after the switch to it, in ms.
+const RISE: u32 = 300;
 
 struct Away {
     control: HWND,
@@ -41,20 +43,22 @@ pub(crate) fn active() -> bool {
     AWAY.with_borrow(Option::is_some)
 }
 
-/// Hides everything; `control` hears Esc from now on.
-pub(crate) fn start(control: HWND, settings: &Path) {
+/// Hides everything; `control` hears Esc from now on. Returns whether it can.
+pub(crate) fn start(control: HWND, settings: &Path) -> bool {
     if active() {
-        return;
+        return false;
     }
     let icons = icons().filter(|&list| unsafe { IsWindowVisible(list) }.as_bool());
-    let touched = Touched {
-        taskbar: !displays::taskbar_hides(),
-        icons: icons.is_some(),
-    };
     let marker = marker(settings);
+    // What could not be brought back the last time is still ours.
+    let kept = Touched::load(&marker).unwrap_or_default();
+    let touched = Touched {
+        taskbar: kept.taskbar || !displays::taskbar_hides(),
+        icons: kept.icons || icons.is_some(),
+    };
     if let Err(err) = touched.save(&marker) {
         eprintln!("Could not note what is hidden: {err}");
-        return;
+        return false;
     }
     let windows = tracking::any_app_window();
     if windows {
@@ -66,9 +70,8 @@ pub(crate) fn start(control: HWND, settings: &Path) {
     if touched.taskbar {
         displays::hide_taskbar(true);
     }
-    if let Err(err) =
-        unsafe { RegisterHotKey(Some(control), HOTKEY, MOD_NOREPEAT, VK_ESCAPE.0.into()) }
-    {
+    let heard = unsafe { RegisterHotKey(Some(control), HOTKEY, MOD_NOREPEAT, VK_ESCAPE.0.into()) };
+    if let Err(err) = &heard {
         eprintln!("RegisterHotKey(Esc) failed: {err}");
     }
     AWAY.set(Some(Away {
@@ -78,12 +81,21 @@ pub(crate) fn start(control: HWND, settings: &Path) {
         touched,
         marker,
     }));
+    heard.is_ok()
 }
 
-/// Whether an app that came to the front ends it.
-pub(crate) fn follow() -> bool {
-    AWAY.with_borrow(|away| away.as_ref().is_some_and(|a| a.since.elapsed() > SETTLE))
-        && tracking::app_in_front()
+/// Whether an app that came to the front ends it. A window that was minimised may still be on its
+/// way up, so `timer` asks `control` to look again.
+pub(crate) fn follow(timer: Option<usize>) -> bool {
+    let control = AWAY.with_borrow(|away| {
+        let away = away.as_ref().filter(|a| a.since.elapsed() > SETTLE);
+        away.map(|a| a.control)
+    });
+    let ends = control.is_some() && tracking::app_in_front();
+    if let Some(timer) = timer.filter(|_| control.is_some() && !ends) {
+        unsafe { SetTimer(control, timer, RISE, None) };
+    }
+    ends
 }
 
 /// Brings everything back.
@@ -173,7 +185,7 @@ mod tests {
             tracking::any_app_window(),
             tracking::app_in_front(),
         );
-        assert!(!active() && !follow());
+        assert!(!active() && !follow(None));
         end();
     }
 }

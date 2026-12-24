@@ -110,6 +110,7 @@ const TIMER_BREAK_EXPIRY: usize = 4;
 const TIMER_WALLPAPER_CHANGE: usize = 5;
 const TIMER_HESPER_POLL: usize = 6;
 const TIMER_MOTION_COVER_PAUSE: usize = 7;
+const TIMER_HIDE_FOLLOW: usize = 8;
 
 const SCREENS_REBUILD_DEBOUNCE_MS: u32 = 100;
 const FULLSCREEN_POLL_INTERVAL_MS: u32 = 250;
@@ -203,7 +204,7 @@ unsafe extern "system" fn foreground_event_proc(
     _: u32,
 ) {
     refresh_foreground(event == EVENT_SYSTEM_SWITCHEND);
-    if hide::follow() {
+    if hide::follow(Some(TIMER_HIDE_FOLLOW)) {
         show_else();
     }
 }
@@ -1165,6 +1166,7 @@ impl App {
             TIMER_WALLPAPER_CHANGE,
             TIMER_HESPER_POLL,
             TIMER_MOTION_COVER_PAUSE,
+            TIMER_HIDE_FOLLOW,
         ] {
             self.set_timer(id, None);
         }
@@ -2257,11 +2259,14 @@ fn hide_else() {
     else {
         return;
     };
-    hide::start(control, &settings);
+    let esc = hide::start(control, &settings);
     if hide::active() {
-        with_tls(&TRAY, |tray| {
-            tray.notify("Everything else is hidden", "Press Esc to show it again");
-        });
+        let back = if esc {
+            "Press Esc to show it again"
+        } else {
+            "Choose Show Everything from the Mistle icon to bring it back"
+        };
+        with_tls(&TRAY, |tray| tray.notify("Everything else is hidden", back));
         rebuild_screens();
     }
 }
@@ -2759,6 +2764,12 @@ unsafe extern "system" fn control_wnd_proc(
             }
             TIMER_WALLPAPER_CHANGE => advance_wallpaper_due(),
             TIMER_HESPER_POLL => poll_hesper_surprise(),
+            TIMER_HIDE_FOLLOW => {
+                apply_timer(hwnd, TIMER_HIDE_FOLLOW, None);
+                if hide::follow(None) {
+                    show_else();
+                }
+            }
             TIMER_MOTION_COVER_PAUSE => {
                 if matches!(
                     try_with_app(|app| {
