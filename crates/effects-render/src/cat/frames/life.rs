@@ -30,6 +30,11 @@ fn pace(track: &str) -> Pace {
             (24, 3), (33, 6), (60, 10), (67, 5), (88, 2), (94, 7),
             (107, 12), (114, 7), (133, 8), (151, 4), (156, 2),
         ],
+        "shove" | "shoveNear" => &[
+            // One paw after the other.
+            (5, 4), (12, 10), (24, 14), (35, 16), (37, 6), (122, 8), (147, 1), (157, 14),
+            (185, 14), (203, 6), (225, 6),
+        ],
         _ => unreachable!(),
     }
 }
@@ -61,6 +66,13 @@ fn splice(track: &str, i: u8) -> (u8, u8) {
         ("preen", 68..=74) => (71, 29),
         ("preen", 75..=83) => (79, 106),
         ("preen", 84..=96) => (92, 29),
+        // Both paws against the ball as she first put them there.
+        ("shove" | "shoveNear", 38..=53) => (38, 37),
+        ("shove" | "shoveNear", 54..=69) => (68, 37),
+        ("shove" | "shoveNear", 70..=85) => (70, 37),
+        ("shove" | "shoveNear", 86..=102) => (101, 37),
+        ("shove" | "shoveNear", 103..=121) => (103, 37),
+        ("shove" | "shoveNear", 122..=156) => (157, 37),
         _ => (i, i),
     }
 }
@@ -222,9 +234,9 @@ mod tests {
         for coat in ["black", "white", "grey", "ginger"] {
             let mut set =
                 FrameSet::parse(std::fs::read(dir.join(format!("{coat}.mcat"))).unwrap()).unwrap();
-            assert_eq!(set.tracks.len(), 117, "{coat}");
-            assert_eq!(set.poses.len(), 7204, "{coat}");
-            for track in TRACKS {
+            assert_eq!(set.tracks.len(), 119, "{coat}");
+            assert_eq!(set.poses.len(), 7656, "{coat}");
+            for track in TRACKS.into_iter().chain(["shove", "shoveNear"]) {
                 let last = pace(track).last().unwrap().0;
                 assert_eq!(set.tracks[track].len(), usize::from(last) + 1);
                 let pose = |i| (track, f64::from(i) / f64::from(last));
@@ -324,6 +336,67 @@ mod tests {
                                     "{hz}Hz {from:?} -> {target} at {pose:?}: {step}"
                                 );
                             }
+                            assert!(t < 1.);
+                            prior = current;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn furthest(from: &[[f32; 2]], to: &[[f32; 2]]) -> f32 {
+        let steps = from.iter().zip(to);
+        steps
+            .map(|([x, y], [u, v])| (x - u).hypot(y - v))
+            .fold(0., f32::max)
+    }
+
+    #[test]
+    fn the_paws_come_off_a_big_ball_without_a_jump() {
+        use State::*;
+        const PUSHES: [&str; 2] = ["shove", "shoveNear"];
+        let last = f64::from(pace("shove").last().unwrap().0);
+        for track in PUSHES {
+            for i in 0..=last as u8 {
+                let retreat = Retreat::new((track, f64::from(i) / last));
+                assert!(retreat.duration() <= MAX_MS, "{i}: {}", retreat.duration());
+                let (_, end) = retreat.sample(MAX_MS);
+                assert_eq!(end, if i < 157 { 0. } else { 1. }, "{track} {i}");
+            }
+        }
+        let dir = testing::require_cat_frames!();
+        let set = testing::load_coat(&dir, effects_core::CatCoat::Black);
+        let [gather, _] = TIMING.gather;
+        let targets = [
+            ("pet", TIMING.clip(Petted).duration[0] + gather, 1.),
+            ("lift", TIMING.clip(Carried).duration[0] + gather / 2, 1.2),
+            (
+                "alarm",
+                TIMING.clip(Alarm).duration[0] + gather * 4 / 5,
+                1.2,
+            ),
+        ];
+        let rates = [(15., 15.5, 4.5), (30., 9.5, 3.), (60., 6., 1.9)];
+        for track in PUSHES {
+            for source in &set.poses[set.tracks[track].clone()] {
+                let from = (track, source.phase);
+                for (target, ms, haste) in targets {
+                    for (hz, paw_limit, center_limit) in rates {
+                        let mut prior = source;
+                        for tick in 1.. {
+                            let t = (f64::from(tick) * 1000. / (hz * ms as f64)).min(1.);
+                            let pose = settle_gesture(from, (target, t)).unwrap();
+                            if pose.0 != track {
+                                break;
+                            }
+                            let current = &set.poses[set.index(pose)];
+                            let paws = furthest(&prior.feet, &current.feet);
+                            let body = furthest(&prior.centers, &current.centers);
+                            assert!(
+                                paws < haste * paw_limit && body < haste * center_limit,
+                                "{hz}Hz {from:?} -> {target} at {pose:?}: {paws} {body}"
+                            );
                             assert!(t < 1.);
                             prior = current;
                         }

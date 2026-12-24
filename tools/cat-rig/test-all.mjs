@@ -22,6 +22,7 @@ const suites = [
   'tests/play.mjs',
   'tests/desktop-fall.mjs',
   'tests/desktop-flee.mjs',
+  'tests/desktop-shove.mjs',
   'tests/carry-pose.mjs',
   'tests/affection.mjs',
   'tests/desktop-idle.mjs',

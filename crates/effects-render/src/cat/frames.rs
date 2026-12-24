@@ -143,6 +143,8 @@ pub(super) const TRACKS: &[&str] = &[
     "slideIn62",
     "slideIn79",
     "slideOut86",
+    "shove",
+    "shoveNear",
 ];
 
 /// Tracks in which all four paws can be off the ground.
@@ -236,7 +238,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D13";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D14";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -367,7 +369,7 @@ impl FrameSet {
                 let stand = &self.poses[self.tracks["stand"].start];
                 return Some((stand.feet.map(|p| p[0]), stand.weights));
             }
-            "wash" | "scratch" | "preen" | "watch" => {
+            "wash" | "scratch" | "preen" | "watch" | "shove" | "shoveNear" => {
                 // Lifting a forepaw (wash) or hind paw (scratch) shifts the
                 // captured contact weights without moving the grounded seat.
                 // Keep the stationary sitting footprint so snow drifts never
@@ -629,9 +631,47 @@ fn settle_turn((track, at): Pose, target: Pose) -> Pose {
 
 const PLANT_SAMPLES: usize = 7;
 
+/// How long it takes to stop in the middle of a step.
+const HALT_MS: f64 = 320.;
+
 // Each row of seven in-betweens in desktop-walk.js links one gait phase
 // to standing. The first frame is the exact last frame on screen. A
 // quick release during that handoff continues along the very same row.
+fn plant_row((track, at): Pose) -> (&'static str, usize, usize, usize) {
+    let (plant, rows) = match track {
+        "start" | "plantStart" => ("plantStart", 12),
+        "walk" | "plantWalk" => ("plantWalk", 24),
+        "stop" | "plantStop" => ("plantStop", 12),
+        _ => unreachable!(),
+    };
+    let last = rows * PLANT_SAMPLES - 1;
+    if track == plant {
+        let index = (at * last as f64).round() as usize;
+        (
+            plant,
+            last,
+            index / PLANT_SAMPLES,
+            index % PLANT_SAMPLES + 1,
+        )
+    } else {
+        let row = (at * rows as f64).floor() as usize;
+        (plant, last, row.min(rows - 1), 0)
+    }
+}
+
+/// The pose this many in-betweens further on the way to standing.
+fn plant(source: Pose, steps: usize) -> Pose {
+    if steps == 0 {
+        return source;
+    }
+    let (track, last, row, done) = plant_row(source);
+    let step = done + steps;
+    if step > PLANT_SAMPLES {
+        return ("stand", 0.);
+    }
+    (track, (row * PLANT_SAMPLES + step - 1) as f64 / last as f64)
+}
+
 fn gather_step(source: Pose, target: Pose) -> Pose {
     const STEP: f64 = 0.26 / (PLANT_SAMPLES + 1) as f64;
     let (track, at) = source;
@@ -670,31 +710,10 @@ fn gather_step(source: Pose, target: Pose) -> Pose {
             }
         }
         _ => {
-            let (plant, rows) = match track {
-                "start" | "plantStart" => ("plantStart", 12),
-                "walk" | "plantWalk" => ("plantWalk", 24),
-                "stop" | "plantStop" => ("plantStop", 12),
-                _ => unreachable!(),
-            };
-            let last = rows * PLANT_SAMPLES - 1;
-            let (row, done) = if track == plant {
-                let index = (at * last as f64).round() as usize;
-                (index / PLANT_SAMPLES, index % PLANT_SAMPLES + 1)
-            } else {
-                let row = (at * rows as f64).floor() as usize;
-                (row.min(rows - 1), 0)
-            };
+            let (.., done) = plant_row((track, at));
             lead = (PLANT_SAMPLES + 1 - done) as f64 * STEP;
             if t < lead {
-                let step = done + (t / STEP).round() as usize;
-                if step == 0 {
-                    return source;
-                }
-                if step <= PLANT_SAMPLES {
-                    let index = row * PLANT_SAMPLES + step - 1;
-                    return (plant, index as f64 / last as f64);
-                }
-                return ("stand", 0.);
+                return plant(source, (t / STEP).round() as usize);
             }
         }
     }
@@ -748,6 +767,7 @@ fn life_duration(track: &str) -> Option<f64> {
         "scratch" => Beat::Scratch,
         "preen" => Beat::Preen,
         "watch" => Beat::Watch,
+        "shove" | "shoveNear" => return Some(TIMING.clip(State::Shove).duration[0] as f64),
         _ => return None,
     };
     Some(TIMING.beats[beat as usize].duration[0] as f64)
@@ -1117,6 +1137,14 @@ impl Motion {
                 )),
             ) if pose.0 == "stalk" => {
                 pose.0 = "standStalk";
+            }
+            // A ball stopped her in the middle of a step.
+            (State::Stand, Stage::Hold, Some(source))
+                if f.local_ms < HALT_MS
+                    && matches!(source, ("start" | "walk", _) | ("stop", ..0.9)) =>
+            {
+                let step = f.local_ms / HALT_MS * (PLANT_SAMPLES + 1) as f64;
+                pose = plant(source, step.round() as usize);
             }
             // Losing the target mid-fold must not complete the entire
             // crouch in one frame. Unwind only the part already played.
@@ -1596,6 +1624,10 @@ fn sample(f: &Frame<'_>) -> Pose {
         // What it does up there depends on the plow.
         Climb => ("clingOut", 0.),
         Alight => jump(f.local_ms),
+        Shove => {
+            let track = if f.close { "shoveNear" } else { "shove" };
+            (track, f.local_ms / clip.duration[0] as f64)
+        }
     }
 }
 
@@ -1883,7 +1915,10 @@ impl Drawing {
             })
         });
         self.contact = play::Contact::from_centers(centers);
-        if matches!(pose.0, "swat" | "lowSwat" | "spring" | "miss" | "cradle") {
+        if matches!(
+            pose.0,
+            "swat" | "lowSwat" | "spring" | "miss" | "cradle" | "shove" | "shoveNear"
+        ) {
             self.contact.socket = Some(world(c.socket));
         }
         if frame.state == State::Hug && pose.0 == "cradle" && pose.1 < 1. {
@@ -1972,6 +2007,7 @@ pub(super) mod tests {
             travel: 0.,
             stride: 0.,
             root_scale: 1.,
+            close: false,
             glance: 1.,
             x: 96.,
             on_dock: false,

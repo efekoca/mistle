@@ -439,6 +439,44 @@ fn a_ball_of_any_size_is_set_in_motion_and_none_rests_inside_her() {
 }
 
 #[test]
+fn a_big_ball_gives_a_little_under_both_paws_and_rolls_back() {
+    let drawn = testing::captures_path().join("ginger.mcat").is_file();
+    for (fps, sign) in [(30, 1.), (60, -1.)] {
+        for (radius, give) in [(18., 15. ..25.), (20., 4. ..6.), (45., 0.5..1.5)] {
+            let case = format!("{radius} pt at {fps} fps");
+            let mut g = fixture_game(fps, CatTiming::default());
+            roll_ball(&mut g, radius, sign * (69. + radius), sign * -140.);
+            let mut home = f64::NAN;
+            let mut most = 0f64;
+            let mut frame = 0;
+            for _ in 0..20 * fps {
+                if step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]) != State::Shove
+                {
+                    continue;
+                }
+                let ball = g.desk.balls().next().unwrap();
+                if frame == 0 {
+                    home = ball.x;
+                }
+                most = most.max((ball.x - home) * sign);
+                let ms = frame * 1000 / fps;
+                frame += 1;
+                if drawn && radius >= 20. && (880..3600).contains(&ms) {
+                    let paw = g.cat.drawing.contact.socket.unwrap();
+                    let [x, y] = g.cat.drawing.world(paw);
+                    let gap = (ball.x - x).hypot(ball.y - y) - ball.r;
+                    assert!((-1. ..5.).contains(&gap), "{case}: {gap} at {ms} ms");
+                }
+            }
+            assert!(give.contains(&most), "{case}: {most}");
+            let left = (g.desk.balls().next().unwrap().x - home) * sign;
+            assert_eq!(left, if radius < 20. { most } else { 0. }, "{case}");
+            assert_eq!(g.cat.state, State::Sit, "{case}");
+        }
+    }
+}
+
+#[test]
 fn put_down_on_a_ball_she_ends_up_beside_it() {
     for radius in [9., 20., 45.] {
         for dx in [-20., -4., 0., 11.] {
@@ -513,4 +551,25 @@ fn a_ball_from_high_up_bounces_off_the_cat_or_breaks_beside_it() {
         }
     }
     assert!(noticed, "the cat never watched a ball that broke");
+}
+
+#[test]
+fn whatever_is_thrown_at_her_gets_an_answer() {
+    use State::*;
+    for fps in [30, 60] {
+        for radius in [12., 16., 34., 60.] {
+            for gap in [0., 10., 25., 60.] {
+                for speed in [120., 240., 260., 450., 700.] {
+                    let mut g = fixture_game(fps, CatTiming::default());
+                    roll_ball(&mut g, radius, 34. + radius + gap, -speed);
+                    let answered = (0..12 * fps).any(|_| {
+                        let state =
+                            step_layer(&mut g, ObjectLayer::Moving, &[], WORKING_SAMPLES[1]);
+                        matches!(state, Bat | Pounce | Shove | Startled)
+                    });
+                    assert!(answered, "{radius} pt, {gap} away at {speed}, {fps} fps");
+                }
+            }
+        }
+    }
 }

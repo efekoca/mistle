@@ -263,7 +263,7 @@ impl Dive {
     }
 }
 
-fn smooth(t: f64) -> f64 {
+pub(super) fn smooth(t: f64) -> f64 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
@@ -279,7 +279,7 @@ impl CatSchedule {
             Stand => 0.,
             Sit if self.beats.current().is_none() => 0.,
             Sleep | LieDown | WakeUp | Hug => 1.6,
-            SitFront | Turn | Loaf | Crouch | Stretch => 0.8,
+            SitFront | Turn | Loaf | Crouch | Stretch | Shove => 0.8,
             _ => 0.45,
         }
     }

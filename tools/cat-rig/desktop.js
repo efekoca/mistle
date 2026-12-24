@@ -19,6 +19,7 @@ import { desktopWall, wallTracks } from './desktop-wall.js';
 import { brace, openInAir } from './desktop-landing.js';
 import { stockings, unfolded } from './carry-fur.js';
 import { desktopPlay, playTracks } from './desktop-play.js';
+import { desktopShove, shoveTracks } from './desktop-shove.js';
 import { lapBall } from './lap-ball.js';
 import { desktopStartle } from './desktop-startle.js';
 import { desktopReach, reachFrames, reachPose, touchFrame } from './reach.js';
@@ -42,6 +43,7 @@ export const tracks = {
   ...fallTracks,
   ...fleeTracks,
   ...wallTracks,
+  ...shoveTracks,
 };
 export const width = 224, height = 144, floor = 110;
 const scale = 36;
@@ -155,6 +157,7 @@ export function captureStage(stage) {
           pose(cat, 0);
           breatheSeated(cat, u);
           break;
+        case 'shove': case 'shoveNear': desktopShove(cat, id, u); break;
         case 'pet': affectionPose(cat, { pet: curve(0, 1, u), side: -0.4 }); break;
         default:
           if (Object.hasOwn(fleeTracks, id)) flight = desktopFlee(cat, id, u);
@@ -204,7 +207,7 @@ export function captureStage(stage) {
     const total = load.reduce((sum, n) => sum + n, 0);
     if (!total && !airborne && !play && !flight) throw Error('No support: ' + id + ' ' + i);
     let socket = [0, 0], front = null;
-    if (id === 'swat' || id === 'lowSwat') socket = project(legs[0].paw);
+    if (id === 'swat' || id === 'lowSwat' || Object.hasOwn(shoveTracks, id)) socket = project(legs[0].paw);
     if (id === 'spring' || id === 'cradle') socket = play.socket;
     if (id === 'cradle') {
       // A second depth cut keeps the visible parts of the clasp in front

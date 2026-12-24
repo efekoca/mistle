@@ -108,15 +108,18 @@ impl Cat {
             paws: self
                 .schedule
                 .target()
-                .filter(|_| matches!(self.state, State::Pounce | State::Hug))
+                .filter(|_| matches!(self.state, State::Pounce | State::Hug | State::Shove))
                 .map(|b| b.id),
+            hit_speed: self.schedule.timing().impact_speed,
         };
-        if let Some(id) = desk.make_way(&body) {
-            self.schedule.meet(id);
+        if let Some(radius) = desk.make_way(&body) {
+            self.schedule.meet(radius);
         }
         let ground = self.dock_y.unwrap_or(f64::from(snow.params().screen[1]));
         let x = f64::from(drawing.uniforms.anchor[0]);
-        self.schedule.set_limits(desk.limits([x, ground]));
+        let target = self.schedule.target().map(|b| b.id);
+        let limits = desk.limits([x, ground], self.schedule.strength(), target);
+        self.schedule.set_limits(limits);
     }
 
     fn snow_contacts(&mut self, tracked: u32) -> PawPrints {
@@ -288,6 +291,7 @@ impl Play<'_> {
             let facing = frame.facing;
             let reduced = frame.reduced;
             let hugged = (frame.state == State::Hug).then_some(frame.local_ms);
+            let shoving = (frame.state == State::Shove).then_some(frame.local_ms);
             let next = frame.next_change_ms;
             let action = frame
                 .events
@@ -358,6 +362,9 @@ impl Play<'_> {
                 break;
             }
             let until = next.map_or(end, |n| (n as f64).min(end));
+            if let (Some(ms), Some(ball)) = (shoving, cat.schedule.target()) {
+                desk.shove(ball.id, facing.sign(), ms);
+            }
             let mut body = CatBody {
                 spine: drawing.contact.spine.map(|s| drawing.world(s)),
                 rebound_speed: captured.then_some(cat.schedule.timing().impact_speed),

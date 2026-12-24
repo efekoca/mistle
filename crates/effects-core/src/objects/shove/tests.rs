@@ -20,6 +20,7 @@ fn cat(x: f64, ground: f64) -> Body {
         parts: [([9., -26.], 12.), ([5., -19.], 9.), ([-7., -11.], 11.)]
             .map(|([dx, dy], r)| ([x + dx, ground + dy], r)),
         paws: None,
+        hit_speed: 1000.,
     }
 }
 
@@ -34,7 +35,7 @@ fn settle(desk: &mut Desk, body: &Body, dock: Option<Rect>) {
 fn overlap(desk: &Desk, body: &Body) -> f64 {
     desk.balls()
         .filter_map(|b| {
-            let [left, right] = body.span(b)?;
+            let [left, right] = body.span(b, 0.)?;
             Some((b.x - left).min(right - b.x).max(0.))
         })
         .fold(0., f64::max)
@@ -64,7 +65,7 @@ fn a_row_of_balls_moves_together_until_it_is_against_the_wall() {
     // Three balls to the edge, one of them large, and she comes from the left.
     let mut desk = desk(&[(700., &[8.]), (740., &[20.]), (800., &[8.])]);
     let mut x = 640.;
-    let stop = desk.limits([x, FLOOR]);
+    let stop = desk.limits([x, FLOOR], 30., None);
     assert_eq!(stop, [f64::NEG_INFINITY, 1000. - 72.]);
     while x + 26. < stop[1] {
         x += 0.5;
@@ -78,6 +79,28 @@ fn a_row_of_balls_moves_together_until_it_is_against_the_wall() {
         assert!(balls.iter().all(|b| b.x <= 1000. - b.r));
     }
     assert!(desk.balls().next().unwrap().x > 900.);
+}
+
+#[test]
+fn a_heavy_ball_comes_to_rest_off_her_coat_and_ends_her_way_before_it() {
+    let body = cat(500., FLOOR);
+    for (r, air) in [(12., 0.), (HEAVY, AIR), (24., AIR), (60., AIR)] {
+        let mut desk = desk(&[(620., &[r])]);
+        desk.objects[0].flight = Some(Flight {
+            vel: [-600., 0.],
+            rolling: true,
+            ..Flight::default()
+        });
+        settle(&mut desk, &body, None);
+        let b = desk.balls().next().unwrap();
+        let gap = b.x - body.span(b, 0.).unwrap()[1];
+        assert!((gap - air).abs() < 1., "{r}: {gap}");
+        // Lying there, it doesn't mind that she comes nearer as she gets up.
+        assert_eq!(desk.make_way(&cat(500. + air, FLOOR)), None);
+    }
+    let desk = desk(&[(700., &[8.]), (740., &[20.])]);
+    let stop = desk.limits([640., FLOOR], HEAVY, None)[1];
+    assert_eq!(stop, 740. - 20. - CLEAR - 16.);
 }
 
 #[test]
@@ -95,12 +118,12 @@ fn a_snowman_stays_and_stops_the_ball_that_is_pushed_at_it() {
     let mut desk = desk(&[(560., &[24., 16.]), (518., &[8.])]);
     let (man, ball) = (desk.saved()[0].x, 8.);
     assert_eq!(
-        desk.limits([440., FLOOR])[1],
+        desk.limits([440., FLOOR], 30., None)[1],
         man - 24. - 2. * ball,
         "she stops where the ball will touch the snowman"
     );
     // Without a ball between them she may pass in front of it.
-    assert_eq!(desk.limits([540., FLOOR])[1], f64::INFINITY);
+    assert_eq!(desk.limits([540., FLOOR], 30., None)[1], f64::INFINITY);
     settle(&mut desk, &cat(490., FLOOR), None);
     assert_eq!(desk.saved()[0].x, man);
     let balls: Vec<Ball> = desk.balls().collect();
@@ -114,7 +137,7 @@ fn on_the_dock_she_pushes_a_ball_off_the_open_end_and_it_rolls_over_the_corner()
     desk.step_on_desktop(DT, Some(dock), &[]);
     assert_eq!(desk.balls().next().unwrap().y, 430. - 14.);
     assert_eq!(
-        desk.limits([700., 430.]),
+        desk.limits([700., 430.], 30., None),
         [f64::NEG_INFINITY, f64::INFINITY]
     );
     let mut x = 730.;

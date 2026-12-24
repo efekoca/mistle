@@ -89,7 +89,7 @@ impl FrameSet {
             "start" | "stop" => "reachStep",
             "turn" | "turnOut" => "reachTurn",
             "sitTurn" | "sitTurnOut" | "front" => "reachPivot",
-            "wash" | "scratch" | "preen" | "watch" => "reachLife",
+            "wash" | "scratch" | "preen" | "watch" | "shove" | "shoveNear" => "reachLife",
             "loaf" | "curl" | "sleep" | "wake" => "reachRest",
             "absorb" | "softLand" | "cushion" | "land" | "flinch" | "quietFlinch" | "spring"
             | "miss" | "alarm" | "alarmStand" | "spin" | "spinOut" | "alightOut" => "reachBody",

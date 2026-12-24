@@ -6,7 +6,13 @@ use crate::cat::{self, Event};
 const REBOUND: f64 = 0.15;
 const REBOUND_MAX: f64 = 90.;
 /// Radius of the largest ball that hops when a paw hits it.
-const TOY: f64 = 10.;
+pub(crate) const TOY: f64 = 10.;
+/// How far a paw's toes reach past its socket to touch a larger one.
+pub(crate) const TOES: f64 = 3.5;
+/// From this radius up a ball doesn't roll along ahead of her, and never touches her face.
+pub(crate) const HEAVY: f64 = 13.;
+/// The room she leaves between her face and a ball she walks up to.
+pub(crate) const CLEAR: f64 = 7.;
 
 #[derive(Clone, Copy)]
 pub(super) struct Grasp {
@@ -196,7 +202,7 @@ impl Desk {
     }
 
     pub fn has_flights(&self) -> bool {
-        self.objects.iter().any(|o| o.flight.is_some())
+        self.rocking.is_some() || self.objects.iter().any(|o| o.flight.is_some())
     }
 
     pub fn grasp_id(&self) -> Option<u64> {
@@ -225,9 +231,11 @@ impl Desk {
                 return None;
             }
             let flight = o.flight.unwrap_or_default();
+            let user_thrown = flight.dragged_from.is_some();
             // Gravity accelerates any airborne drop past impact_speed within 16 pt;
             // track horizontal travel for play while still letting vertical drops register.
-            let speed = if o.flight.is_some() && !flight.nudged {
+            // What she pushes along herself doesn't count.
+            let speed = if o.flight.is_some() && (!flight.nudged || user_thrown) {
                 let vx = flight.vel[0].abs();
                 if flight.rolling {
                     vx
@@ -243,7 +251,7 @@ impl Desk {
                     x: b.x,
                     radius: b.r,
                     speed,
-                    user_thrown: flight.dragged_from.is_some(),
+                    user_thrown,
                 },
                 b.center_y(),
             ))
@@ -276,7 +284,13 @@ impl Desk {
 
     /// A paw sends the ball off at `vel`. One larger than a toy only rolls, and slower.
     pub fn bat_with_velocity(&mut self, id: u64, paw: [f64; 2], vel: [f64; 2], view: View<'_>) {
-        if let Some(i) = self.touched(id, paw, view) {
+        let big = |o: &Object| o.id == id && o.bottom().r > TOY;
+        let toes = if self.objects.iter().any(big) {
+            vel[0].signum() * TOES
+        } else {
+            0.
+        };
+        if let Some(i) = self.touched(id, [paw[0] + toes, paw[1]], view) {
             let size = self.objects[i].bottom().r / TOY;
             let rolling = size > 1.;
             self.objects[i].flight = Some(Flight {

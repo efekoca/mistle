@@ -1,4 +1,4 @@
-//! 4-coat × 117-track (28,816-frame) visual & metadata audit for MCAT3D13.
+//! 4-coat × 119-track (30,624-frame) visual & metadata audit for MCAT3D14.
 use super::*;
 use std::{cmp::Reverse, fs, path::PathBuf};
 
@@ -171,7 +171,7 @@ fn islands(m: &[bool], body: &[u8]) -> (usize, f32, u8) {
 }
 
 #[test]
-#[ignore = "decodes all 4 coats x 117 tracks (28816 frames) for artistic & polish invariants"]
+#[ignore = "decodes all 4 coats x 119 tracks (30624 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = testing::require_cat_frames!(true);
     let mut sets =

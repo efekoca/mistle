@@ -22,7 +22,7 @@ impl Mood {
     pub(super) fn enter(&mut self, state: State, now: Ms) {
         match state {
             Walk | Land => self.movement(now),
-            Bat | Pounce | Hug => {
+            Bat | Pounce | Hug | Shove => {
                 self.lively_until = now + 90_000;
                 self.wary_until = 0;
             }

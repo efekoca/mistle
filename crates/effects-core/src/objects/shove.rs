@@ -1,9 +1,12 @@
 //! Loose balls roll out of the way of the cat's body, of the Dock's sides and of one another.
+use super::play::{CLEAR, HEAVY};
 use super::roll::speed_for;
 use super::*;
 
 /// How deep a ball at rest may sink into her coat before it has to move, in points.
 const FUR: f64 = 1.;
+/// How far from her coat a heavy ball comes to rest.
+const AIR: f64 = 4.;
 /// A ball with less than this left to go is against the wall.
 const STUCK: f64 = 0.5;
 
@@ -12,15 +15,17 @@ pub struct Body {
     pub parts: [([f64; 2], f64); 3],
     /// The ball she is playing with is hers to move.
     pub paws: Option<u64>,
+    /// A ball at this speed runs into her.
+    pub hit_speed: f64,
 }
 
 impl Body {
-    /// Where ball `b` would touch her from the left and from the right, at its height.
-    fn span(&self, b: Ball) -> Option<[f64; 2]> {
+    /// Where ball `b` would come this near to her from the left and from the right, at its height.
+    fn span(&self, b: Ball, near: f64) -> Option<[f64; 2]> {
         self.parts
             .iter()
             .fold(None, |span: Option<[f64; 2]>, &([x, y], r)| {
-                let half = (b.r + r).powi(2) - (b.center_y() - y).powi(2);
+                let half = (b.r + r + near).powi(2) - (b.center_y() - y).powi(2);
                 if half <= 0. {
                     return span;
                 }
@@ -37,12 +42,12 @@ pub(super) fn touch(a: Ball, b: Ball) -> f64 {
 
 impl Desk {
     /// Resting or rolling on its own.
-    fn loose(&self, o: &Object) -> bool {
+    pub(super) fn loose(&self, o: &Object) -> bool {
         o.balls.len() == 1 && !self.holding_balls(o.id) && o.flight.is_none_or(|f| f.rolling)
     }
 
     /// What stops a ball on its way from `b` to the side of `sign`. The Dock's top has open ends.
-    fn wall(&self, b: Ball, sign: f64) -> f64 {
+    pub(super) fn wall(&self, b: Ball, sign: f64) -> f64 {
         let edge = if sign > 0. { self.width } else { 0. };
         let Some(d) = shelf(self.last_dock, self.floor) else {
             return edge;
@@ -60,7 +65,7 @@ impl Desk {
     }
 
     /// Whatever ball `i` would run into on its way to the side of `sign`, and the room before it.
-    fn ahead(&self, i: usize, sign: f64) -> impl Iterator<Item = (usize, f64)> + '_ {
+    pub(super) fn ahead(&self, i: usize, sign: f64) -> impl Iterator<Item = (usize, f64)> + '_ {
         let b = self.objects[i].bottom();
         self.objects.iter().enumerate().filter_map(move |(k, o)| {
             let other = o.bottom();
@@ -100,24 +105,27 @@ impl Desk {
     }
 
     /// Loose balls roll out of her body by the shorter way, or by the other if that is closed.
-    /// Returns one she pushes.
-    pub fn make_way(&mut self, cat: &Body) -> Option<u64> {
-        let mut pushed = None;
+    /// Returns the radius of the largest one she pushes.
+    pub fn make_way(&mut self, cat: &Body) -> Option<f64> {
+        let mut pushed: Option<f64> = None;
         for i in 0..self.objects.len() {
             let o = &self.objects[i];
             let b = o.bottom();
             if cat.paws == Some(o.id) || !self.loose(o) {
                 continue;
             }
-            let Some([left, right]) = cat.span(b).map(|span| span.map(|x| x - b.x)) else {
+            // One already on the move keeps clear, one at rest waits to be pushed.
+            let (near, give) = match o.flight {
+                Some(f) if b.r >= HEAVY && f.vel[0].abs() < cat.hit_speed => (AIR, 0.),
+                Some(_) => (0., 0.),
+                None => (0., FUR),
+            };
+            let Some([left, right]) = cat.span(b, near).map(|span| span.map(|x| x - b.x)) else {
                 continue;
             };
-            // One already on the move keeps clear, one at rest waits to be pushed.
-            let give = if o.flight.is_some() { 0. } else { FUR };
             if left >= -give || right <= give {
                 continue;
             }
-            let id = o.id;
             // Once on its way it doesn't turn back.
             let on = match o.flight.filter(|f| f.nudged) {
                 Some(f) => f.vel[0] > 0.,
@@ -125,15 +133,17 @@ impl Desk {
             };
             let [first, other] = if on { [right, left] } else { [left, right] };
             if self.roll_away(i, first) || self.roll_away(i, other) {
-                pushed = Some(id);
+                pushed = Some(pushed.map_or(b.r, |r| r.max(b.r)));
             }
         }
         pushed
     }
 
-    /// How far to the left and to the right she can go from `at`: the loose balls ahead of her
-    /// pile up against a wall or a snowman, and there she can push them no further.
-    pub fn limits(&self, [x, ground]: [f64; 2]) -> [f64; 2] {
+    /// How far to the left and to the right she can go from `at`: a ball as large as her `strength`
+    /// stops her. The others pile up ahead of her against it, a wall or a snowman, and there she
+    /// can push them no further. The ball she is after is left out.
+    pub fn limits(&self, [x, ground]: [f64; 2], strength: f64, target: Option<u64>) -> [f64; 2] {
+        let heavy = |o: &Object| self.loose(o) && o.bottom().r >= strength;
         [-1., 1.].map(|sign| {
             let ahead = || {
                 self.objects.iter().filter(move |o| {
@@ -141,6 +151,7 @@ impl Desk {
                     (b.y + b.r - ground).abs() < STUCK
                         && (b.x - x) * sign > 0.
                         && !self.holding_balls(o.id)
+                        && target != Some(o.id)
                 })
             };
             let pile = |end: f64| -> f64 {
@@ -154,14 +165,16 @@ impl Desk {
                 r: 0.,
                 ..Ball::new(x, 0.)
             };
-            let snowmen = ahead()
-                .filter(|o| !self.loose(o))
-                .map(|o| o.bottom().x - sign * o.widest());
-            snowmen
-                .chain([self.wall(from, sign)])
-                .filter_map(|end| {
+            let fixed = ahead().filter(|o| !self.loose(o) || heavy(o)).map(|o| {
+                let stops = heavy(o);
+                let wide = o.widest() + if stops { CLEAR } else { 0. };
+                (o.bottom().x - sign * wide, stops)
+            });
+            fixed
+                .chain([(self.wall(from, sign), false)])
+                .filter_map(|(end, stops)| {
                     let pile = pile(end);
-                    (pile > 0.).then_some(end - sign * pile)
+                    (stops || pile > 0.).then_some(end - sign * pile)
                 })
                 .fold(sign * f64::INFINITY, |a, b| {
                     if (b - a) * sign < 0. { b } else { a }

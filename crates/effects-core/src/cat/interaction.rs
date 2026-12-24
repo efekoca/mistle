@@ -1,4 +1,5 @@
 use super::*;
+use crate::objects::play::{HEAVY, TOES, TOY};
 
 /// The longest way from a hug back to sitting.
 pub(super) const RISE_MS: Ms = 900;
@@ -6,15 +7,12 @@ pub(super) const RISE_MS: Ms = 900;
 const PAW_BALL: f64 = 16.;
 /// How high above the ground the paw strikes.
 const PAW_HEIGHT: f64 = 7.;
-/// How long she walks on once she pushes a ball. The step under way is finished.
-const PUSH_MS: Ms = 1400;
 
 impl Ball {
     /// How far before its centre a paw meets the ball.
     fn girth(&self) -> f64 {
-        (PAW_HEIGHT * (2. * self.radius - PAW_HEIGHT))
-            .max(0.)
-            .sqrt()
+        let half = PAW_HEIGHT * (2. * self.radius - PAW_HEIGHT);
+        half.max(0.).sqrt() + if self.radius > TOY { TOES } else { 0. }
     }
 
     /// How much further out and higher the paws hold a ball larger than the
@@ -250,18 +248,26 @@ impl CatSchedule {
             if self.stage != Stage::Exit {
                 self.exit();
             }
-        } else if matches!(self.state, Bat | Pounce | Hug) {
+        } else if matches!(self.state, Bat | Pounce | Hug)
+            || self.state == Shove && !self.ease_off()
+        {
             if self.state == Hug && self.clock.elapsed < self.clock.duration as f64 {
                 self.rising_until = self.now + RISE_MS;
             }
             self.enter(Sit);
         }
         self.ball = None;
-        self.chase = None;
+        // The ball would have stopped her before the edge she is headed for.
+        if self.chase.take().is_some()
+            && matches!(self.state, Start | Walk)
+            && !self.room(self.timing.cycle_distance + self.timing.ramp_distance)
+        {
+            self.enter(Stand);
+        }
     }
 
     /// Distance to the ball ahead of the cat, negative behind it.
-    fn ball_ahead(&self) -> Option<(Ball, f64)> {
+    pub(super) fn ball_ahead(&self) -> Option<(Ball, f64)> {
         let b = self.ball?;
         Some((b, (b.x - self.x) * self.facing.sign()))
     }
@@ -280,23 +286,34 @@ impl CatSchedule {
             .is_some_and(|(b, dx)| self.holds(b) && dx - step <= reach - 2.)
     }
 
-    fn holds(&self, b: Ball) -> bool {
+    pub(super) fn holds(&self, b: Ball) -> bool {
         b.radius <= self.timing.grasp_radius
     }
 
-    /// She has walked into ball `id`, which rolls on ahead of her.
-    pub fn meet(&mut self, id: u64) {
-        if self.state != Walk || self.pushing {
-            return;
+    /// The radius from which a ball stops her. On her way in from beyond the edge none does.
+    pub fn strength(&self) -> f64 {
+        if self.arrival.is_some() {
+            f64::INFINITY
+        } else {
+            HEAVY
         }
-        if self.chase == Some(id) && self.ball.is_some_and(|b| !self.holds(b)) {
-            self.pushing = true;
-            self.walk_until = self.now + PUSH_MS;
-            self.ball = None;
-            self.chase = None;
-        } else if !self.chasing() {
-            // Something in the way ends a stroll.
+    }
+
+    /// She has walked into a ball, which ends a stroll.
+    pub fn meet(&mut self, radius: f64) {
+        if radius >= self.strength() && matches!(self.state, Start | Walk | Stop) {
+            self.enter(Stand);
+        } else if self.state == Walk && !self.chasing() {
             self.stopping = true;
+        }
+    }
+
+    /// As much of `distance` as the ball she is after leaves her.
+    pub(super) fn way(&self, distance: f64) -> f64 {
+        if self.chasing() {
+            distance.min(self.before_ball())
+        } else {
+            distance
         }
     }
 
@@ -325,20 +342,21 @@ impl CatSchedule {
             && !self.chasing()
             && !self.within_leap(0.)
             && self.ball.is_some_and(|b| b.user_thrown)
-            && self.room(self.timing.stroll_distance())
+            && self.room(self.timing.stroll_distance().min(self.before_ball()))
     }
 
     fn notice(&mut self, b: Ball) {
         if self.visiting || self.plow || self.struck || (self.working && !b.user_thrown) {
             return;
         }
-        if !matches!(
-            self.state,
-            Sit | SitFront | Loaf | Stand | Start | Walk | Stop | Turn | Crouch
-        ) {
-            return;
-        }
         let tracking = self.ball.is_some_and(|ball| ball.id == b.id);
+        match self.state {
+            Sit | SitFront | Loaf | Stand | Start | Walk | Stop | Turn | Crouch => {}
+            SitToStand | StandToSit if tracking => {}
+            // It gave way.
+            Shove if tracking && b.speed > 0. => return self.cancel_play(),
+            _ => return,
+        }
         if !tracking && b.speed < self.timing.notice_speed {
             return;
         }
@@ -367,7 +385,15 @@ impl CatSchedule {
                 }
             }
             Sit if self.within_paw() => self.enter(Bat),
-            Sit if self.chasing() && !self.within_leap(0.) => self.enter(SitToStand),
+            Sit if self.can_shove() => {
+                self.close = self.up_close();
+                self.enter(Shove);
+            }
+            // She sits down in front of it first.
+            Stand if self.at_ball() => {}
+            Sit if self.chasing() && !self.within_leap(0.) && !self.at_ball() => {
+                self.enter(SitToStand)
+            }
             Stand if self.chasing() && !self.within_leap(0.) => {
                 if self.room(self.timing.stroll_distance()) {
                     self.enter(Start);
@@ -387,6 +413,8 @@ impl CatSchedule {
                     self.clock.duration = self.timing.clip(Crouch).duration[0];
                 } else if paw {
                     self.enter(Bat);
+                } else if self.can_shove() {
+                    self.exit();
                 }
             }
             _ => {}

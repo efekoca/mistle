@@ -100,7 +100,7 @@ export function dress(cat, pose) {
 }
 
 // Ears back, eyes wide, no smile.
-function face(cat, turn, { fright, flutter, eyes = [0, 0] }) {
+function face(cat, turn, { fright, flutter, squint = 0, eyes = [0, 0] }) {
   const { head, ears } = cat.joint;
   for (const [i, ear] of ears.entries()) {
     const s = i ? 1 : -1;
@@ -108,7 +108,7 @@ function face(cat, turn, { fright, flutter, eyes = [0, 0] }) {
     ear.p.set(s * 0.464, 0.276, -0.092).applyQuaternion(head.q).add(head.p);
     ear.q.premultiply(turn).multiply(q(-fold, s * 0.92 * fold, -s * 0.95 * fold));
     for (const [j, w] of cat.whiskers[i].entries()) w.quaternion.multiply(q(0, s * 0.11 * fright * (1 - 0.18 * j), s * 0.03 * fright));
-    lids(cat, i, 0, 0.012 * fright + eyes[0], 0.004 * fright + eyes[1]);
+    lids(cat, i, squint, 0.012 * fright + eyes[0], 0.004 * fright + eyes[1]);
     cat.gaze[i].clampLength(0, 0.071);
   }
   cat.mouth.morphTargetInfluences[0] *= 1 - fright;

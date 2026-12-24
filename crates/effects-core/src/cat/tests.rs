@@ -107,19 +107,19 @@ fn transitions_match_every_from_list_and_reach_all_states() {
     let timing = CatTiming::default();
     #[rustfmt::skip]
     let edges: &[(State, &[State])] = &[
-        (Sit, &[SitFront, Loaf, Yawn, SitToStand, Turn, Crouch, Bat, Shake, Petted]),
+        (Sit, &[SitFront, Loaf, Yawn, SitToStand, Turn, Crouch, Bat, Shake, Petted, Shove]),
         (SitFront, &[Sit, Petted]), (Loaf, &[Sit, LieDown, Petted]),
         (LieDown, &[Sleep]), (Sleep, &[WakeUp]), (WakeUp, &[Sit]),
         (Yawn, &[SitToStand, Sit]), (SitToStand, &[Stand]),
         (Stand, &[Stretch, Start, StandToSit, Turn, Crouch]), (Stretch, &[Stand]),
-        (Start, &[Walk]), (Walk, &[Stop]), (Stop, &[Stand]), (StandToSit, &[Sit]),
+        (Start, &[Walk, Stand]), (Walk, &[Stop, Stand]), (Stop, &[Stand]), (StandToSit, &[Sit]),
         (Turn, &[Sit, Stand, Crouch]), (Crouch, &[Sit, Bat, Pounce]), (Bat, &[Sit]),
         (Pounce, &[Hug, Sit]), (Hug, &[Sit]), (Shake, &[Sit]), (Petted, &[Loaf, Sit]),
         (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
         (Alarm, &[Spin, Dash]), (Spin, &[Dash]), (Dash, &[Leap]), (Leap, &[Climb]),
-        (Climb, &[Alight]), (Alight, &[Stand]),
+        (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]),
     ];
-    assert_eq!(GROUNDED.len(), 20);
+    assert_eq!(GROUNDED.len(), 21);
     let mut seen = vec![Sit];
     let mut i = 0;
     while i < seen.len() {
@@ -700,74 +700,191 @@ fn only_direct_throws_override_work_and_large_or_reduced_balls_only_get_batted()
     }
 }
 
-/// Rolls ball 7 of `radius` up to 560 and lets the cat play until she sits still again. Walking,
-/// she meets the ball where it is, and it stays `gap` ahead of her from there on.
-fn walk_up_to(radius: f64, gap: f64, limits: [f64; 2]) -> (Vec<State>, f64, f64) {
+/// Rolls ball 7 of `radius` to a stop at `x` and lets the cat play until she sits still again
+/// without it. Returns every state with the time spent in it, where she ends up, and whether she
+/// pushed the ball from close up.
+fn walk_up_to(radius: f64, x: f64, limits: [f64; 2]) -> (Vec<(State, Ms)>, f64, bool) {
     let mut c = cat();
     c.set_limits(limits);
-    let mut at = 560.;
-    let near = |x, speed| {
+    let near = |speed| {
         Event::BallNear(Ball {
             radius,
             speed,
             ..ball(x)
         })
     };
-    let mut states = vec![c.update(0, WORK, &[near(at, 60.)]).state];
-    for t in (10..12_000).step_by(10) {
-        let f = c.update(t, WORK, &[near(at, 0.)]);
-        let (state, x) = (f.state, f.x);
-        if states.last() != Some(&state) {
-            states.push(state);
-        }
-        if at - x < gap {
-            at = x + gap;
-            c.meet(7);
+    let mut states = vec![(c.update(0, WORK, &[near(60.)]).state, 0)];
+    let mut close = false;
+    for t in (10..20_000).step_by(10) {
+        let f = c.update(t, WORK, &[near(0.)]);
+        let (state, at) = (f.state, f.x);
+        close |= state == Shove && f.close;
+        match states.last_mut() {
+            Some((last, ms)) if *last == state => *ms += 10,
+            _ => states.push((state, 10)),
         }
         if state == Sit && c.target().is_none() {
-            return (states, at, x);
+            return (states, at, close);
         }
     }
     panic!("she never sat down again: {states:?}");
 }
 
+const OPEN: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
+
 #[test]
-fn she_gets_up_for_a_heavy_ball_and_walks_it_a_few_steps_beside_a_busy_user() {
-    let open = [f64::NEG_INFINITY, f64::INFINITY];
-    let push = [
-        Crouch, SitToStand, Start, Walk, Stop, Stand, StandToSit, Sit,
-    ];
-    for (radius, gap) in [(20., 43.), (34., 57.), (60., 75.)] {
-        let (states, at, _) = walk_up_to(radius, gap, open);
-        assert_eq!(states, push, "{radius}");
-        assert!((570. ..=660.).contains(&at), "{radius}: {at}");
+fn she_gets_up_for_a_big_ball_stops_at_it_and_tries_to_push_it() {
+    // Seven points further off than where the ball touches her face as she stands.
+    for (radius, stop) in [(13., 42.3), (24., 56.), (34., 65.), (60., 82.6)] {
+        for x in [600., 620., 641., 340.] {
+            let (states, at, close) = walk_up_to(radius, x, OPEN);
+            let away = (x - at).abs();
+            assert!((away - stop).abs() < 0.5, "{radius} {x}: {away}");
+            assert!(!close);
+            let mut order: Vec<State> = states.iter().map(|s| s.0).collect();
+            order.retain(|s| !matches!(s, Turn | Walk));
+            let expected = [Crouch, SitToStand, Start, Stand, StandToSit, Shove, Sit];
+            assert_eq!(order, expected, "{radius} {x}");
+            assert_eq!(states[states.len() - 2], (Shove, 5400));
+        }
     }
-    // Against a wall it won't move, and she stays where she is.
-    let (states, at, x) = walk_up_to(34., 57., [f64::NEG_INFINITY, 530.]);
-    assert_eq!((states, at, x), (vec![Crouch, Sit], 560., 500.));
 }
 
 #[test]
-fn a_ball_in_the_way_ends_a_stroll() {
+fn a_smaller_one_gets_a_paw() {
+    for radius in [10.5, 12., 12.9] {
+        let (states, ..) = walk_up_to(radius, 620., OPEN);
+        let order: Vec<State> = states.iter().map(|s| s.0).collect();
+        assert!(order.ends_with(&[Stand, StandToSit, Bat, Sit]), "{order:?}");
+    }
+    for (radius, dx) in [(10.5, 30.), (13., 35.), (16., 37.5)] {
+        let (states, at, _) = walk_up_to(radius, 500. + dx, OPEN);
+        let order: Vec<State> = states.iter().map(|s| s.0).collect();
+        assert_eq!((order, at), (vec![Bat, Sit], 500.));
+    }
+}
+
+#[test]
+fn she_pushes_a_big_ball_beside_her_without_getting_up() {
+    for (radius, dx, near) in [
+        (17., 40.5, true),
+        (24., 49., true),
+        (24., 57., false),
+        (60., 77., true),
+        (60., 83., false),
+    ] {
+        let (states, at, close) = walk_up_to(radius, 500. + dx, OPEN);
+        let order: Vec<State> = states.iter().map(|s| s.0).collect();
+        assert_eq!((order, at), (vec![Crouch, Shove, Sit], 500.));
+        assert_eq!(close, near, "{radius} {dx}");
+    }
+}
+
+#[test]
+fn a_ball_behind_a_wall_of_balls_stays_out_of_reach() {
+    let (states, at, _) = walk_up_to(34., 620., [f64::NEG_INFINITY, 530.]);
+    assert_eq!((states.len(), states[0].0, at), (2, Crouch, 500.));
+}
+
+/// She has had her paws on ball 7 since `since`, for `ms` of the clip.
+fn shoving(ms: Ms) -> (CatSchedule, Ms) {
     let mut c = cat();
-    c.enter(SitToStand);
-    c.enter(Stand);
-    c.enter(Start);
-    c.enter(Walk);
-    c.walk_until = 60_000;
-    let mut x = c.update(0, IDLE, &[]).x;
-    for t in (20..60_000).step_by(20) {
-        if t == 500 {
-            c.meet(3);
-        }
-        let f = c.update(t, IDLE, &[]);
-        x = f.x;
-        if f.state != Walk {
-            assert_eq!((f.state, t), (Stop, 1340));
-            break;
+    let near = Event::BallNear(Ball {
+        radius: 24.,
+        speed: 0.,
+        ..ball(545.)
+    });
+    c.ball = Some(Ball {
+        radius: 24.,
+        speed: 0.,
+        ..ball(545.)
+    });
+    assert_eq!(c.update(1, WORK, &[near]).state, Shove);
+    assert_eq!(c.update(1 + ms, WORK, &[near]).local_ms, ms as f64);
+    (c, 1 + ms)
+}
+
+#[test]
+fn once_the_ball_is_gone_the_paws_come_down() {
+    let rolls = Event::BallNear(Ball {
+        radius: 24.,
+        speed: 130.,
+        ..ball(550.)
+    });
+    for event in [rolls, Event::BallGone(7), Event::Pressed] {
+        // Not on it yet.
+        let (mut c, t) = shoving(500);
+        assert_eq!(c.update(t + 10, WORK, &[event]).state, Sit);
+        for ms in [900, 1700, 3000] {
+            let (mut c, t) = shoving(ms);
+            let f = c.update(t, WORK, &[event]);
+            assert_eq!(f.state, Shove);
+            let left = 5400. - f.local_ms;
+            assert!((strain(f.local_ms) - strain(ms as f64)).abs() < 1e-9);
+            assert!((1640. ..=1880.).contains(&left), "{ms}: {left}");
+            assert!(c.target().is_none());
+            let end = t + left.ceil() as Ms;
+            assert_eq!(c.update(end - 1, WORK, &[event]).state, Shove);
+            assert_eq!(c.update(end, WORK, &[event]).state, Sit);
         }
     }
-    assert!(x > 520., "{x}");
+    // Reduce Motion doesn't cut it short either.
+    let (mut c, t) = shoving(1200);
+    assert_eq!(c.update(t, REDUCED, &[]).state, Shove);
+    assert_eq!(c.update(t + 2000, REDUCED, &[]).state, Sit);
+}
+
+#[test]
+fn a_ball_taken_away_near_the_edge_stops_her_before_it() {
+    // It lies at the edge and would have stopped her 48 points before it, in the middle of a step.
+    let near = |speed| {
+        Event::BallNear(Ball {
+            radius: 17.,
+            speed,
+            ..ball(983.)
+        })
+    };
+    let mut c = cat();
+    c.x = 880.;
+    c.update(0, WORK, &[near(60.)]);
+    let (mut t, mut x) = (0, 0.);
+    while x < 930. {
+        t += 10;
+        let f = c.update(t, WORK, &[near(0.)]);
+        x = f.x;
+        assert!(t < 10_000, "{:?}", f.state);
+    }
+    let f = c.update(t, WORK, &[Event::BallGone(7)]);
+    assert_eq!((f.state, f.x), (Stand, x));
+    for t in (t..t + 5000).step_by(10) {
+        assert!(c.update(t, WORK, &[]).x <= 1000. - REACH);
+    }
+}
+
+#[test]
+fn a_ball_in_the_way_ends_a_stroll_and_a_big_one_the_step() {
+    for (radius, state, stop) in [(8., Stop, 1340), (24., Stand, 500)] {
+        let mut c = cat();
+        c.enter(SitToStand);
+        c.enter(Stand);
+        c.enter(Start);
+        c.enter(Walk);
+        c.walk_until = 60_000;
+        let mut x = c.update(0, IDLE, &[]).x;
+        for t in (20..60_000).step_by(20) {
+            if t == 500 {
+                c.meet(radius);
+            }
+            let f = c.update(t, IDLE, &[]);
+            assert!((f.x - x).abs() < 0.6, "{x} {}", f.x);
+            x = f.x;
+            if f.state != Walk {
+                assert_eq!((f.state, t), (state, stop));
+                break;
+            }
+        }
+        assert!(x > 510., "{x}");
+    }
 }
 
 #[test]

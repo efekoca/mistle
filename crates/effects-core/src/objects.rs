@@ -5,6 +5,7 @@ mod cat;
 mod packing;
 pub mod play;
 mod plow;
+mod rock;
 mod roll;
 mod shove;
 #[cfg(test)]
@@ -546,6 +547,7 @@ pub struct Desk {
     /// Another display can save while a stack is split or still in flight.
     before_drag: Option<Vec<Saved>>,
     grasp: Option<play::Grasp>,
+    rocking: Option<rock::Rock>,
     /// A drag can cross from one surface to the other between frames.
     scoop: Option<Scoop>,
     dock_scoop: Option<Scoop>,
@@ -586,6 +588,7 @@ impl Desk {
             hold: None,
             before_drag: None,
             grasp: None,
+            rocking: None,
             scoop: None,
             dock_scoop: None,
             roller: None,
@@ -1630,6 +1633,7 @@ impl Desk {
     }
 
     fn advance(&mut self, dt: f64, windows: &[Window], mut cat: Option<&mut CatBody>) {
+        self.rock(dt);
         // Joining a stack can reorder the remaining flights.
         let mut flying = [0; BALLS];
         let mut len = 0;

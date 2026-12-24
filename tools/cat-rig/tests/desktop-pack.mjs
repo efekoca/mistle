@@ -336,7 +336,7 @@ function checkFrame(pixels, values, coat, track, index) {
   }
 }
 
-assert.equal(Object.keys(tracks).length, 117);
+assert.equal(Object.keys(tracks).length, 119);
 assert.deepEqual(Object.keys(tracks).slice(81, 85), gestures);
 assert.deepEqual(gestures.map((id) => [id, tracks[id]]), gestureCounts);
 assert.equal(gestures.reduce((n, id) => n + tracks[id], 0), 664);
@@ -344,7 +344,7 @@ for (const coat of Object.keys(coats)) {
   const data = await readFile(resolve(dir, coat + '.mcat'));
   // The resident hides the preview if even one coat exceeds its per-file limit.
   assert(data.length <= 64 * 1024 * 1024, coat + ' exceeds the Mac preview limit');
-  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D13');
+  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D14');
   let offset = 8, total = 0;
   const edges = {};
   const support = {};
@@ -411,7 +411,7 @@ for (const coat of Object.keys(coats)) {
     else if (track === 'preen' || track === 'watch') checkPlantedSupport(gestureSamples, coat + '/' + track);
   }
   assert.equal(offset, data.length);
-  assert.equal(total, 7204);
+  assert.equal(total, 7656);
   assert(edges.brace[0].subarray(0, width * height * 4).equals(
     edges.lower.at(-1).subarray(0, width * height * 4)), coat + ' airborne contact');
   for (const [a, b, start = -1] of turnSwaps) {

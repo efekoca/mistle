@@ -21,6 +21,7 @@ fn frame(state: State, facing: Facing) -> CatFrame<'static> {
         x: 288.,
         stride: 0.,
         root_scale: 1.,
+        close: false,
         glance: 1.,
         travel: 0.,
         on_dock: false,
