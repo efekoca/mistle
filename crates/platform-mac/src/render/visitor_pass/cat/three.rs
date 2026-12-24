@@ -308,7 +308,7 @@ fn quad_preserves_premultiplied_alpha_snow_occlusion_and_window_mask() {
     assert_eq!(lifted_body[3], 255);
     assert!(lifted_body[2] > lifted_body[0] + 80);
 
-    // 3. Behind clips the quad at window edges. Front still clips at the Dock.
+    // 3. Behind clips the quad at window edges, but on the floor she is before the Dock.
     stage.scene.set_cat_quad_frame(
         [FRAME_W, FRAME_H],
         &bgra,
@@ -348,7 +348,7 @@ fn quad_preserves_premultiplied_alpha_snow_occlusion_and_window_mask() {
     assert!(stage.target.front_pixels().1 == bare);
     stage.snow.set_dock(Some(Rect::new(144., 280., 288., 44.)));
     stage.draw_with_windows(&[], &windows);
-    assert!(stage.target.front_pixels().1.iter().all(|&b| b == 0));
+    assert!(stage.target.front_pixels().1 == bare);
     stage.scene.remove_cat_quad();
 }
 

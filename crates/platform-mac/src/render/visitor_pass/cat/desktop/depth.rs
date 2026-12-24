@@ -171,10 +171,12 @@ fn a_snowman_stands_behind_the_cat_until_someone_picks_it_up() {
         assert_ne!(behind, scene.alone);
         assert_eq!(scene.changed(&behind, &scene.alone), 0, "{style:?}");
 
-        // In the user's hand it comes to the front, and goes back once it stands again.
+        // In the user's hand and clear of her it comes to the front, and goes back once it stands
+        // again.
         let ball = desk.balls().next().unwrap();
         assert!(desk.grab([ball.x, ball.y], 0.));
         desk.drag([ball.x, ball.y - 12.], 0.1);
+        desk.sort_around(None);
         let held = place(&mut scene, &mut desk);
         assert!(
             scene.changed(&held, &scene.alone) > scene.solid.len() / 4,
@@ -185,6 +187,7 @@ fn a_snowman_stands_behind_the_cat_until_someone_picks_it_up() {
         for _ in 0..30 {
             desk.step(1. / 30.);
         }
+        desk.sort_around(None);
         assert!(place(&mut scene, &mut desk) == behind);
     }
 }
