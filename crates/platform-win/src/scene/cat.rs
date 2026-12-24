@@ -1340,20 +1340,15 @@ mod tests {
         };
         let core = CatResource::Core;
         let snow = [core(ResourceId::HeightsRelaxed), core(ResourceId::Tracks)];
+        let constants = vec![core(ResourceId::Params), CatResource::Uniforms];
         assert_eq!(
             resources(&plan.cat_fs),
             (
-                vec![core(ResourceId::Params)],
+                constants.clone(),
                 [&snow[..], &[CatResource::Atlas]].concat()
             )
         );
-        assert_eq!(
-            resources(&plan.ball_fs),
-            (
-                vec![core(ResourceId::Params), CatResource::Uniforms],
-                snow.to_vec()
-            )
-        );
+        assert_eq!(resources(&plan.ball_fs), (constants, snow.to_vec()));
         assert_eq!(plan.cat_fs.samplers.len(), 1);
         assert_eq!(plan.cat_fs.samplers[0].resource, CatResource::LinearSampler);
 
