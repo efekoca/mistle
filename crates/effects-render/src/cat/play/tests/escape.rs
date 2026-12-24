@@ -728,6 +728,22 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
         },
     );
     assert_eq!(pass_through(&mut s), flinch);
+    // A panel floats across its side, and is nothing to climb itself.
+    for (panels, states) in [(&[6][..], flinch), (&[], [State::Sit, State::Alarm])] {
+        let mut s = Scene::new(60, 600., Some(LONG_DOCK));
+        s.window(Rect::new(900., 300., 500., 590.));
+        s.windows.insert(
+            0,
+            Window {
+                id: 6,
+                frame: Rect::new(870., 420., 300., 460.),
+                seen: 0.,
+            },
+        );
+        let screen = Rect::new(0., 0., SCREEN[0], SCREEN[1]);
+        s.g.cat.limit_window_perches(screen, panels);
+        assert_eq!(pass_through(&mut s), states);
+    }
     // Behind the windows this one would hide the cat on the tree.
     let mut s = Scene::new(60, 700., Some(LONG_DOCK));
     s.tree([1282., 982.]);
