@@ -11,7 +11,7 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy as Policy,
     NSApplicationDidResignActiveNotification, NSApplicationPresentationOptions as Options,
     NSBackingStoreType, NSColor, NSEvent, NSPanel, NSRunningApplication, NSScreen,
-    NSWindowStyleMask, NSWorkspace,
+    NSWindowStyleMask, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_core_foundation::CGRect;
 use objc2_core_graphics::CGWindowLevelKey;
@@ -20,7 +20,7 @@ use objc2_foundation::{
     ns_string,
 };
 
-use crate::{Observers, dock, hit, menu, observe, overlay, pause, windows};
+use crate::{Observers, ax, dock, hit, menu, observe, overlay, pause, windows};
 
 const ESCAPE: u16 = 53;
 /// How long to wait for an app to come to the front or to show its windows.
@@ -82,11 +82,13 @@ struct Away {
     hint: Retained<NSPanel>,
     /// When the hint was last shown.
     reminded: Cell<Instant>,
-    _switch: Observers,
+    _follow: [Observers; 2],
 }
 
 thread_local! {
     static AWAY: RefCell<Option<Away>> = const { RefCell::new(None) };
+    /// The apps that still have to come back, front to back.
+    static LEFT: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
 }
 
 fn main_thread() -> MainThreadMarker {
@@ -123,11 +125,18 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         curtains: curtains.clone(),
         hint,
         reminded: Cell::new(Instant::now()),
-        _switch: observe(
-            NSNotificationCenter::defaultCenter(),
-            &[unsafe { NSApplicationDidResignActiveNotification }],
-            end,
-        ),
+        _follow: [
+            observe(
+                NSNotificationCenter::defaultCenter(),
+                &[unsafe { NSApplicationDidResignActiveNotification }],
+                end,
+            ),
+            observe(
+                NSWorkspace::sharedWorkspace().notificationCenter(),
+                &[unsafe { NSWorkspaceActiveSpaceDidChangeNotification }],
+                follow_space,
+            ),
+        ],
     }));
     let app = NSApplication::sharedApplication(mtm);
     // When the app that was in front hides, macOS brings the next one forward even though an
@@ -169,22 +178,44 @@ fn clear(since: Instant) {
         }
         return;
     }
-    let apps: Vec<i32> = windows::owners().concat();
     let own = NSUserDefaults::standardUserDefaults();
     clear_strip(&own);
     // The gentler `AutoHideMenuBar` leaves the bar there on macOS 27.
     app.setPresentationOptions(Options::HideDock | Options::HideMenuBar);
-    for app in apps.iter().filter_map(running) {
-        app.hide();
-    }
-    hide_items(&desktop(), &own);
-    dock::hide(mtm, true);
     AWAY.with_borrow_mut(|away| {
         if let Some(away) = away {
-            away.apps = Some(apps);
+            away.apps = Some(Vec::new());
         }
     });
+    hide_apps(windows::owners().concat());
+    hide_apps(LEFT.take());
+    hide_items(&desktop(), &own);
+    dock::hide(mtm, true);
     remind();
+}
+
+/// Hides the apps of the Space that came up, such as the desktop behind a full-screen app. macOS
+/// may give one of them the front, which ends the mode, so it goes first.
+fn follow_space() {
+    after(PATIENCE, || {
+        if NSApplication::sharedApplication(main_thread()).isActive() {
+            hide_apps(windows::owners().concat());
+        }
+    });
+}
+
+fn hide_apps(more: Vec<i32>) {
+    AWAY.with_borrow_mut(|away| {
+        let Some(apps) = away.as_mut().and_then(|away| away.apps.as_mut()) else {
+            return;
+        };
+        for pid in more {
+            set_hidden(&pid, true);
+            if !apps.contains(&pid) {
+                apps.push(pid);
+            }
+        }
+    });
 }
 
 /// Keeps the wallpaper beside the camera housing. By default macOS blackens that strip while an
@@ -223,9 +254,9 @@ pub(crate) fn end() {
     for curtain in &away.curtains {
         curtain.orderOut(None);
     }
-    let mut left = away.apps.unwrap_or_default();
-    let ours = app.isActive();
-    let front = if ours {
+    let mut left = LEFT.take();
+    left.splice(..0, away.apps.unwrap_or_default());
+    let front = if app.isActive() {
         let still_runs = |pid: &i32| running(pid).is_some();
         away.front
             .filter(still_runs)
@@ -237,40 +268,50 @@ pub(crate) fn end() {
     show_items();
     dock::hide(mtm, false);
     let coming = front.filter(|pid| left.contains(pid));
-    left.retain(|&pid| Some(pid) != coming);
-    if let Some(front) = front.as_ref().and_then(running) {
-        front.unhide();
-        if ours {
-            app.yieldActivationToApplication(&front);
-            front.activateWithOptions(NSApplicationActivationOptions::empty());
-        }
+    LEFT.set(left);
+    if let Some(front) = &front {
+        hand_over(&app, front);
     }
-    bring_back(left, coming.map(|pid| (pid, Instant::now())));
+    bring_back(coming.map(|pid| (pid, Instant::now())));
 }
 
-/// Shows the apps in `left`, front to back, one after the other, `coming` being on its way.
-fn bring_back(mut left: Vec<i32>, mut coming: Option<(i32, Instant)>) {
+/// Shows the app `front`, and lets it take the front from us.
+fn hand_over(app: &NSApplication, front: &i32) {
+    set_hidden(front, false);
+    if app.isActive()
+        && let Some(front) = running(front)
+    {
+        app.yieldActivationToApplication(&front);
+        front.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+}
+
+/// Shows the apps in `LEFT` one after the other, `coming` being on its way.
+fn bring_back(mut coming: Option<(i32, Instant)>) {
+    // Started again: the rest stays hidden.
+    if active() {
+        return;
+    }
     let app = NSApplication::sharedApplication(main_thread());
     // Before another app has the front, macOS would pick one itself.
-    if !active() && !app.isActive() {
+    if !app.isActive() {
         app.setActivationPolicy(Policy::Accessory);
     }
     let [windows, panels] = windows::owners();
     let shown = |pid| windows.contains(&pid) || panels.contains(&pid);
     if coming.is_none_or(|(pid, since)| shown(pid) || since.elapsed() > PATIENCE) {
+        let mut left = LEFT.take();
+        left.retain(|&pid| coming.is_none_or(|(came, _)| came != pid));
         if left.is_empty() {
-            if !active() {
-                app.setActivationPolicy(Policy::Accessory);
-            }
+            app.setActivationPolicy(Policy::Accessory);
             return;
         }
-        let pid = left.remove(next(left.len(), windows.is_empty()));
-        if let Some(app) = running(&pid) {
-            app.unhide();
-        }
+        let pid = left[next(left.len(), windows.is_empty())];
+        LEFT.set(left);
+        set_hidden(&pid, false);
         coming = Some((pid, Instant::now()));
     }
-    after(STEP, move || bring_back(left, coming));
+    after(STEP, move || bring_back(coming));
 }
 
 /// Which of `count` apps, front to back, comes back next. Its windows go right behind the front
@@ -281,17 +322,39 @@ fn next(count: usize, empty: bool) -> usize {
 
 /// Leaves nothing hidden when Mistle quits.
 pub(crate) fn finish() {
-    let Some(Away {
-        apps: Some(apps), ..
+    let mut left = LEFT.take();
+    if let Some(Away {
+        apps: Some(apps),
+        front,
+        ..
     }) = AWAY.take()
-    else {
-        return;
-    };
-    show_items();
-    for app in apps.iter().take(1).chain(apps.iter().skip(1).rev()) {
-        if let Some(app) = running(app) {
-            app.unhide();
+    {
+        show_items();
+        if let Some(front) = &front {
+            hand_over(&NSApplication::sharedApplication(main_thread()), front);
         }
+        left = apps;
+    }
+    for pid in left.iter().rev() {
+        set_hidden(pid, false);
+    }
+}
+
+fn set_hidden(pid: &i32, hidden: bool) {
+    let Some(app) = running(pid) else { return };
+    if hidden {
+        app.hide();
+    } else {
+        app.unhide();
+    }
+    // macOS leaves menu bar apps alone, but with Accessibility they hide their panels themselves.
+    let system = || {
+        app.bundleURL()
+            .and_then(|url| url.path())
+            .is_none_or(|path| path.hasPrefix(ns_string!("/System/")))
+    };
+    if ax::on() && app.activationPolicy() == Policy::Accessory && !system() {
+        ax::set_hidden(*pid, hidden);
     }
 }
 

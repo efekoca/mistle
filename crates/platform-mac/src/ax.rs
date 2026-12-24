@@ -1,5 +1,5 @@
-//! Accessibility: the Dock's exact strip and whether a window was minimised. Used only while the
-//! user has Dock support on and has granted the permission.
+//! Accessibility: the Dock's exact strip, whether a window was minimised, and hiding apps that are
+//! not in the Dock. Used only while the user has Dock support on and has granted the permission.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -26,6 +26,7 @@ unsafe extern "C" {
         attribute: &CFString,
         value: *mut *mut CFType,
     ) -> i32;
+    fn AXUIElementSetAttributeValue(element: &CFType, attribute: &CFString, value: &CFType) -> i32;
     fn AXUIElementSetMessagingTimeout(element: &CFType, seconds: f32) -> i32;
     fn AXValueGetValue(value: &CFType, kind: u32, out: *mut c_void) -> u8;
 }
@@ -121,6 +122,14 @@ pub(crate) fn windows(pid: i32) -> Option<Vec<(bool, Rect)>> {
             .filter_map(|w| Some((flag(w, "AXMinimized"), frame(w)?)))
             .collect(),
     )
+}
+
+/// Has app `pid` hide its own windows or show them again.
+pub(crate) fn set_hidden(pid: i32, hidden: bool) {
+    if let Some(app) = app(pid) {
+        let name = CFString::from_str("AXHidden");
+        unsafe { AXUIElementSetAttributeValue(&app, &name, CFBoolean::new(hidden)) };
+    }
 }
 
 pub(crate) fn on() -> bool {

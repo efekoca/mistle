@@ -8,7 +8,7 @@ Only the latest release gets fixes.
 
 - **Updates.** The update feed and every download are signed with a key that never leaves the maintainer's machine, on top of Apple's Developer ID signature. Mistle refuses anything that doesn't match, before it opens it.
 - **The control socket.** Home talks to the agent through a Unix socket (a named pipe on Windows) that only your own user account can open.
-- **Permissions.** Mistle reads window positions, never their contents. Accessibility is optional and used only to find the Dock.
+- **Permissions.** Mistle reads window positions, never their contents. Accessibility is optional. It helps Mistle find the Dock, notice when a window is minimised and hide the panels of menu bar apps.
 - **Network.** One request a day for the update feed, and none if you turn update checks off.
 
 A way around any of these is exactly the kind of report we'd like to get.
