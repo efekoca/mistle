@@ -9,15 +9,16 @@ use objc2::rc::Retained;
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy as Policy,
-    NSApplicationDidResignActiveNotification, NSApplicationPresentationOptions as Options,
-    NSBackingStoreType, NSColor, NSEvent, NSPanel, NSRunningApplication, NSScreen,
-    NSWindowStyleMask, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSApplicationDidChangeScreenParametersNotification, NSApplicationDidResignActiveNotification,
+    NSApplicationPresentationOptions as Options, NSBackingStoreType, NSColor, NSEvent, NSPanel,
+    NSRunningApplication, NSScreen, NSWindowStyleMask, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_core_foundation::CGRect;
 use objc2_core_graphics::CGWindowLevelKey;
 use objc2_foundation::{
-    NSDictionary, NSMutableDictionary, NSNotificationCenter, NSNumber, NSString, NSUserDefaults,
-    ns_string,
+    NSArray, NSDictionary, NSMutableDictionary, NSNotificationCenter, NSNumber, NSString,
+    NSUserDefaults, ns_string,
 };
 
 use crate::{Observers, ax, dock, hit, menu, observe, overlay, pause, windows};
@@ -82,7 +83,7 @@ struct Away {
     hint: Retained<NSPanel>,
     /// When the hint was last shown.
     reminded: Cell<Instant>,
-    _follow: [Observers; 2],
+    _follow: [Observers; 3],
 }
 
 thread_local! {
@@ -110,19 +111,35 @@ pub(crate) fn active() -> bool {
 }
 
 pub(crate) fn start(mtm: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(mtm);
+    // macOS gives Mistle the front when it opens, and goes on counting it as an accessory app for
+    // as long as it stays there. So the app whose menus are up takes the front once more first.
+    if !active()
+        && app.isActive()
+        && let Some(front) = NSWorkspace::sharedWorkspace().menuBarOwningApplication()
+    {
+        hand_over(&app, &front.processIdentifier());
+    }
+    begin(Instant::now());
+}
+
+/// Starts as soon as another app is in front.
+fn begin(since: Instant) {
     if active() {
         return;
     }
-    let curtains: Vec<_> = NSScreen::screens(mtm)
-        .iter()
-        .map(|screen| Curtain::new(mtm, screen.frame()))
-        .collect();
+    let mtm = main_thread();
+    let app = NSApplication::sharedApplication(mtm);
+    if app.isActive() && since.elapsed() < PATIENCE {
+        after(STEP, move || begin(since));
+        return;
+    }
     let hint = menu::hint(mtm, hit::pointer_frame(mtm));
     hint.setAlphaValue(0.0);
     AWAY.set(Some(Away {
         apps: None,
         front: in_front(),
-        curtains: curtains.clone(),
+        curtains: Vec::new(),
         hint,
         reminded: Cell::new(Instant::now()),
         _follow: [
@@ -132,24 +149,48 @@ pub(crate) fn start(mtm: MainThreadMarker) {
                 end,
             ),
             observe(
+                NSNotificationCenter::defaultCenter(),
+                &[unsafe { NSApplicationDidChangeScreenParametersNotification }],
+                cover,
+            ),
+            observe(
                 NSWorkspace::sharedWorkspace().notificationCenter(),
                 &[unsafe { NSWorkspaceActiveSpaceDidChangeNotification }],
                 follow_space,
             ),
         ],
     }));
-    let app = NSApplication::sharedApplication(mtm);
     // When the app that was in front hides, macOS brings the next one forward even though an
     // accessory app is before it. Only an ordinary app keeps its place.
     app.setActivationPolicy(Policy::Regular);
     // macOS 27 doesn't listen to `activate` after a key press.
     #[expect(deprecated)]
     app.activateIgnoringOtherApps(true);
+    cover();
+    clear(Instant::now());
+}
+
+/// Lays a curtain on each display, now and when the displays change.
+fn cover() {
+    let mtm = main_thread();
+    let screens = NSScreen::screens(mtm);
+    let frames = || screens.iter().map(|screen| screen.frame());
+    let covers = |away: &Away| away.curtains.iter().map(|c| c.frame()).eq(frames());
+    if AWAY.with_borrow(|away| away.as_ref().is_none_or(covers)) {
+        return;
+    }
+    let curtains: Vec<_> = frames().map(|frame| Curtain::new(mtm, frame)).collect();
     for curtain in &curtains {
         curtain.orderFrontRegardless();
     }
+    let before = AWAY.with_borrow_mut(|away| {
+        let away = away.as_mut()?;
+        Some(std::mem::replace(&mut away.curtains, curtains))
+    });
     focus();
-    clear(Instant::now());
+    for curtain in before.into_iter().flatten() {
+        curtain.orderOut(None);
+    }
 }
 
 /// Lets Esc work again after the control panel had the keys.
@@ -205,17 +246,19 @@ fn follow_space() {
 }
 
 fn hide_apps(more: Vec<i32>) {
-    AWAY.with_borrow_mut(|away| {
-        let Some(apps) = away.as_mut().and_then(|away| away.apps.as_mut()) else {
-            return;
-        };
+    let apps = AWAY.with_borrow_mut(|away| {
+        let apps = away.as_mut()?.apps.as_mut()?;
         for pid in more {
             set_hidden(&pid, true);
             if !apps.contains(&pid) {
                 apps.push(pid);
             }
         }
+        Some(apps.clone())
     });
+    if let Some(apps) = apps {
+        note(&apps);
+    }
 }
 
 /// Keeps the wallpaper beside the camera housing. By default macOS blackens that strip while an
@@ -303,6 +346,7 @@ fn bring_back(mut coming: Option<(i32, Instant)>) {
         let mut left = LEFT.take();
         left.retain(|&pid| coming.is_none_or(|(came, _)| came != pid));
         if left.is_empty() {
+            note(&[]);
             app.setActivationPolicy(Policy::Accessory);
             return;
         }
@@ -338,6 +382,37 @@ pub(crate) fn finish() {
     for pid in left.iter().rev() {
         set_hidden(pid, false);
     }
+    note(&[]);
+}
+
+/// Brings back what a run that ended early left hidden.
+pub(crate) fn repair() {
+    show_items();
+    let own = NSUserDefaults::standardUserDefaults();
+    let Some(apps) = own.arrayForKey(ns_string!(HIDDEN)) else {
+        return;
+    };
+    let apps = apps
+        .iter()
+        .filter_map(|pid| Some(pid.downcast_ref::<NSNumber>()?.as_i32()));
+    LEFT.set(apps.collect());
+    bring_back(None);
+}
+
+/// The apps that are hidden, kept until they are back, in case we crash.
+const HIDDEN: &str = "HiddenApps";
+
+fn note(apps: &[i32]) {
+    let own = NSUserDefaults::standardUserDefaults();
+    let apps: Vec<_> = apps.iter().map(|&pid| NSNumber::new_i32(pid)).collect();
+    if apps.is_empty() {
+        own.removeObjectForKey(ns_string!(HIDDEN));
+    } else {
+        let apps = NSArray::from_retained_slice(&apps);
+        unsafe { own.setObject_forKey(Some(&apps), ns_string!(HIDDEN)) };
+    }
+    // The process may be about to exit.
+    own.synchronize();
 }
 
 fn set_hidden(pid: &i32, hidden: bool) {
@@ -396,7 +471,7 @@ fn hide_items(desktop: &NSUserDefaults, own: &NSUserDefaults) {
 }
 
 /// Shows the icons and widgets that were hidden, by this run or by one that ended early.
-pub(crate) fn show_items() {
+fn show_items() {
     restore_items(&desktop(), &NSUserDefaults::standardUserDefaults());
 }
 

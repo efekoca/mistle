@@ -193,7 +193,7 @@ pub fn run(options: Options) {
     // Only the process holding the socket lock owns the crash marker.
     control::start_reports();
     if options.path.is_some() {
-        hide::show_items();
+        hide::repair();
     }
     let _clock = observe(
         NSNotificationCenter::defaultCenter(),
