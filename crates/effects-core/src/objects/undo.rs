@@ -4,23 +4,25 @@ use super::*;
 pub(super) struct Removed {
     saved: Vec<Saved>,
     material: Vec<(f64, f64)>,
-    /// True for a whole-screen `clear()`, false for an additive single-snowman shatter restore.
+    /// True for a whole-screen `clear()`, false to add back what broke.
     replace: bool,
-    shatter_id: Option<u64>,
+    shatters: Vec<u64>,
+    /// The pass of the snowplow that broke them.
+    pass: Option<u64>,
 }
 
 impl Desks {
+    /// Only what one pass of the snowplow breaks comes back together.
     pub(super) fn record_shatter_undo(&mut self, key: &str, shatter: ShatterUndo) {
-        self.removed.clear();
-        self.removed.insert(
-            key.to_owned(),
-            Removed {
-                saved: vec![shatter.saved],
-                material: shatter.material,
-                replace: false,
-                shatter_id: Some(shatter.shatter_id),
-            },
-        );
+        let same = |r: &Removed| r.pass.is_some() && r.pass == shatter.pass;
+        if !self.removed.get(key).is_some_and(same) {
+            self.removed.clear();
+        }
+        let removed = self.removed.entry(key.to_owned()).or_default();
+        removed.saved.push(shatter.saved);
+        removed.material.extend(shatter.material);
+        removed.shatters.push(shatter.shatter_id);
+        removed.pass = shatter.pass;
     }
 
     /// Apply a removal that has already been saved, without queuing a second write.
@@ -35,9 +37,8 @@ impl Desks {
                     key.clone(),
                     Removed {
                         saved: std::mem::take(saved),
-                        material: Vec::new(),
                         replace: true,
-                        shatter_id: None,
+                        ..Removed::default()
                     },
                 );
             }
@@ -51,7 +52,7 @@ impl Desks {
                         saved: desk.saved(),
                         material: desk.balls().map(|b| (b.seed, b.spin)).collect(),
                         replace: true,
-                        shatter_id: None,
+                        ..Removed::default()
                     },
                 );
                 desk.clear();
@@ -160,7 +161,8 @@ impl Desks {
             let mut merged = existing;
             merged.extend(desk.saved());
             objects.screens.insert(key.clone(), merged);
-            prepared.push((key, *size, desk, removed.replace, removed.shatter_id));
+            let shatters = removed.shatters.clone();
+            prepared.push((key, *size, desk, removed.replace, shatters));
             restored.loose += count.loose;
             restored.snowmen += count.snowmen;
         }
@@ -168,7 +170,7 @@ impl Desks {
             return Err("Reconnect or turn on a display with removed snowballs first.".into());
         }
         save((path, objects))?;
-        for (key, size, restored, replace, shatter_id) in prepared {
+        for (key, size, restored, replace, shatters) in prepared {
             self.desk(&key, size, |desk| {
                 if replace {
                     desk.objects = restored.objects;
@@ -179,9 +181,7 @@ impl Desks {
                         desk.next_id += 1;
                         desk.objects.push(object);
                     }
-                    if let Some(id) = shatter_id {
-                        desk.undone_shatters.push(id);
-                    }
+                    desk.undone_shatters.extend(shatters);
                     desk.before_drag = None;
                 }
                 desk.last_dock = None;

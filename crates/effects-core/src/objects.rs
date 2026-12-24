@@ -4,6 +4,7 @@
 mod cat;
 mod packing;
 pub mod play;
+mod plow;
 mod roll;
 mod shove;
 #[cfg(test)]
@@ -15,6 +16,7 @@ pub use cat::{CAT_DRAG_THRESHOLD, CatCarry, CatCommand, CatPart, CatTarget, SNOW
 use packing::{Joint, Packing};
 use play::CatBody;
 pub use play::Splat;
+pub use plow::{BITE, Blade};
 pub use roll::Groove;
 use roll::ROLL_MIN;
 pub use shove::Body;
@@ -297,8 +299,8 @@ pub struct ShatterBall {
     pub seam_below: Option<[f64; 2]>,
 }
 
-/// Emitted when a user-dropped or thrown snowman or snowball hits a surface hard enough to break:
-/// `SHATTER_SPEED`, or `BALL_SHATTER_SPEED` for a single ball.
+/// Emitted when a user-dropped or thrown snowman or snowball hits a surface hard enough to break,
+/// at `SHATTER_SPEED` or `BALL_SHATTER_SPEED` for a single ball, or stands in the snowplow's way.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShatterEvent {
     pub id: u64,
@@ -311,6 +313,8 @@ pub struct ShatterEvent {
     pub remaining_dt: f64,
     /// Bottom-first balls at contact.
     pub balls: Vec<ShatterBall>,
+    /// Broken by the snowplow, whose blade moves on at `velocity`.
+    pub plowed: bool,
     pub reduce_motion: bool,
 }
 
@@ -319,6 +323,8 @@ pub(super) struct ShatterUndo {
     pub shatter_id: u64,
     pub saved: Saved,
     pub material: Vec<(f64, f64)>,
+    /// The pass of the snowplow that broke it.
+    pub pass: Option<u64>,
 }
 
 struct ShatterImpact {
@@ -330,6 +336,7 @@ struct ShatterImpact {
     surface: ShatterSurface,
     surface_y: f64,
     rank: u8,
+    plowed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -546,7 +553,10 @@ pub struct Desk {
     next_shatter_id: u64,
     shatter_windows: Option<Vec<Window>>,
     pending_shatters: Vec<ShatterEvent>,
-    pending_shatter_undo: Option<ShatterUndo>,
+    pending_shatter_undo: Vec<ShatterUndo>,
+    /// The snowplow is on its way; passes so far.
+    plowing: bool,
+    passes: u64,
     undone_shatters: Vec<u64>,
     cleared_shatters: bool,
 }
@@ -579,7 +589,9 @@ impl Desk {
             next_shatter_id: 1,
             shatter_windows: None,
             pending_shatters: Vec::new(),
-            pending_shatter_undo: None,
+            pending_shatter_undo: Vec::new(),
+            plowing: false,
+            passes: 0,
             undone_shatters: Vec::new(),
             cleared_shatters: false,
         };
@@ -1201,7 +1213,7 @@ impl Desk {
         self.grooves.clear();
         self.splats.clear();
         self.pending_shatters.clear();
-        self.pending_shatter_undo = None;
+        self.pending_shatter_undo.clear();
         self.cleared_shatters = true;
     }
 
@@ -1729,6 +1741,7 @@ impl Desk {
                 surface: ShatterSurface::Floor,
                 surface_y: self.floor,
                 rank: 2,
+                plowed: false,
             });
         }
         if let Some(d) = ledge
@@ -1745,6 +1758,7 @@ impl Desk {
                 surface: ShatterSurface::Dock,
                 surface_y: d.y,
                 rank: 1,
+                plowed: false,
             });
         }
         if !self.clean_windows {
@@ -1781,6 +1795,7 @@ impl Desk {
                     surface: ShatterSurface::Window(w.id),
                     surface_y: f.y,
                     rank: 0,
+                    plowed: false,
                 });
             }
         }
@@ -1850,15 +1865,17 @@ impl Desk {
             impact_speed: impact.speed,
             remaining_dt: (dt - impact.t).max(0.0),
             balls: shatter_balls,
+            plowed: impact.plowed,
             reduce_motion: self.reduced_motion,
         });
-        self.pending_shatter_undo = Some(ShatterUndo {
+        self.pending_shatter_undo.push(ShatterUndo {
             shatter_id,
             saved: Saved {
                 x: flight.origin_x,
                 radii,
             },
             material,
+            pass: impact.plowed.then_some(self.passes),
         });
         self.unsaved = true;
         if !self.holding() && self.objects.iter().all(|o| o.flight.is_none()) {
@@ -2236,8 +2253,9 @@ impl Desks {
         let desk = &mut self.desks[i].1;
         desk.fit(size[0], size[1]);
         let out = f(desk);
-        if let Some(shatter) = desk.pending_shatter_undo.take() {
-            desk.snowballs_edited = false;
+        let shatters = std::mem::take(&mut desk.pending_shatter_undo);
+        desk.snowballs_edited &= shatters.is_empty();
+        for shatter in shatters {
             self.record_shatter_undo(key, shatter);
         }
         out

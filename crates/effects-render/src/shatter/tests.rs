@@ -846,6 +846,7 @@ fn overlapping_coat_throws_keep_splats_and_fit_beside_a_burst() {
             impact_speed: 850.,
             remaining_dt: 0.,
             balls,
+            plowed: false,
             reduce_motion: false,
         },
         SnowmanStyle::Plain,
@@ -889,4 +890,71 @@ fn overlapping_coat_throws_keep_splats_and_fit_beside_a_burst() {
     }
     assert_eq!(peak as usize, MAX_SHATTER_POWDER);
     assert!(snow.shatter.is_idle());
+}
+
+#[test]
+fn the_plow_pushes_a_broken_snowman_on_and_leaves_nothing_behind() {
+    use effects_core::plow::Plow;
+    const SIZE: [f64; 2] = [1200., 500.];
+    let dock = Rect::new(250., 420., 700., 80.);
+    let radii = [22., 16., 11.];
+    for (fps, dock, reduced) in [
+        (30, None, false),
+        (60, Some(dock), false),
+        (120, None, false),
+        (60, None, true),
+    ] {
+        let mut snow = Snow::new(1200., 500., DENSITIES[0].1, fps as f32);
+        snow.set_power_scale(0.);
+        snow.set_reduce_motion(reduced);
+        snow.set_snowman_style(SnowmanStyle::TopHat);
+        snow.set_dock(dock);
+        let mut desk = Desk::new(
+            SIZE[0],
+            SIZE[1],
+            &[Saved {
+                x: 500.,
+                radii: radii.to_vec(),
+            }],
+        );
+        let slot = if dock.is_some() { DOCK as u32 } else { 0 };
+        let mut plow = Plow::default();
+        plow.start(SIZE, dock);
+        let (mut gone, mut poured) = (None, 0.);
+        for frame in 0.. {
+            let now = f64::from(frame) / f64::from(fps);
+            let Some(pass) = plow.step(1. / f64::from(fps), SIZE, dock, false, reduced) else {
+                break;
+            };
+            snow.set_plow_frame(Some(&pass));
+            snow.step_objects(&mut desk, ObjectLayer::Moving, &[], now, None);
+            snow.step(&[], &[]);
+            let tip = pass.sweep.map_or(f32::INFINITY, |s| s[1]);
+            if desk.count() == 0 && gone.is_none() {
+                gone = Some(now);
+                assert!((tip - 487.).abs() < 6., "{tip}");
+            }
+            let f = snow.shatter_frame();
+            for d in f.deposits.iter().flat_map(|d| &d.items[..d.count as usize]) {
+                assert_eq!(d.slot, slot);
+                // Several steps make up a frame.
+                assert!(d.x - d.radius > tip - 6., "{fps}: {} at {tip}", d.x);
+                poured += f64::from(d.units) * f64::from(COL_W) / FIXED;
+            }
+            for c in f.chunks.iter().flat_map(|c| &c.items[..c.count as usize]) {
+                assert!(
+                    c.pos_axes[0] > tip - 6.,
+                    "{fps}: {} at {tip}",
+                    c.pos_axes[0]
+                );
+            }
+        }
+        assert!(gone.is_some() && !snow.has_active_shatter());
+        assert_eq!(snow.shatter.accessory_count(), 0, "{fps}");
+        let area: f64 = radii.iter().map(|&r| ball_snow_area(r)).sum();
+        assert!(
+            (0.2..0.5).contains(&(poured / area)),
+            "{fps}: {poured} of {area}"
+        );
+    }
 }

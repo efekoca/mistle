@@ -1,7 +1,9 @@
 //! The pointer and a roller take turns using the same cumulative scoop counter.
 use super::*;
 use effects_core::ObjectLayer;
-use effects_core::objects::{Desk, HitArea, HitKind, NEW_RADIUS, SNOWBALL_AREA, TOUCH, shelf};
+use effects_core::objects::{
+    Blade, Desk, HitArea, HitKind, NEW_RADIUS, SNOWBALL_AREA, TOUCH, shelf,
+};
 
 const MIN_SPEED: f64 = 15.;
 const MAX_SPEED: f64 = 900.;
@@ -218,6 +220,7 @@ impl Snow {
         desk.set_panels(&self.panels);
         let visible = object_windows(layer, windows);
         self.collect(desk, visible, now, scooped);
+        desk.plow(self.blade(), f64::from(self.params.dt));
         let need_shatter_windows =
             layer == ObjectLayer::Front && !windows.is_empty() && desk.has_thrown();
         if need_shatter_windows {
@@ -255,6 +258,14 @@ impl Snow {
         self.pending_paws = paws;
         self.set_desktop(desk, layer);
         changed
+    }
+
+    fn blade(&self) -> Option<Blade> {
+        let p = &self.params;
+        (p.plow_slot < SLOTS as u32).then(|| Blade {
+            path: p.plow.map(f64::from),
+            on_dock: p.plow_slot == DOCK as u32,
+        })
     }
 
     pub fn set_desktop(&mut self, desk: &mut Desk, layer: ObjectLayer) {

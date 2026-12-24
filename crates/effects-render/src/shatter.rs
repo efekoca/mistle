@@ -12,7 +12,7 @@ pub use gpu::*;
 use powder::*;
 
 use effects_core::objects::{
-    GRAVITY, SHATTER_SPEED, ShatterBall, ShatterEvent, ShatterSurface, Splat, ball_snow_area,
+    BITE, GRAVITY, SHATTER_SPEED, ShatterBall, ShatterEvent, ShatterSurface, Splat, ball_snow_area,
 };
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 
@@ -21,6 +21,8 @@ use crate::{DOCK, FIXED, Owner, Params, SLOTS};
 const MAX_BURSTS: usize = 3;
 const MAX_PUFFS: usize = 3;
 const REDUCE_COLLAPSE_SECS: f64 = 0.38;
+/// How thick the snowplow's blade is.
+const BLADE: f64 = 14.;
 
 #[derive(Clone, Copy)]
 struct Rng(u32);
@@ -188,6 +190,16 @@ impl Bed<'_> {
 
     fn offset(&self, slot: usize, x: f64) -> f64 {
         x - f64::from(self.params.surface[slot].x0)
+    }
+
+    /// Where the snowplow's blade has pushed something at `[x, y]` that reaches `r` around it,
+    /// and how fast.
+    fn blade(&self, [x, y]: [f64; 2], r: f64) -> Option<[f64; 2]> {
+        let p = self.params;
+        let ground = p.surface.get(p.plow_slot as usize)?.y;
+        let [from, tip] = p.plow.map(f64::from);
+        let touches = (from - BLADE..tip + r).contains(&x) && y <= f64::from(ground) + 1.;
+        touches.then(|| [tip + r, (tip - from) / f64::from(p.dt)])
     }
 
     fn constrain(&self, x: f64, margin: f64) -> f64 {
@@ -440,7 +452,7 @@ struct Batch<'a> {
 
 impl Batch<'_> {
     fn pour(&mut self, bed: &Bed, slot: usize, x: f64, radius: f64, area: f64) {
-        if area <= 0. {
+        if area <= 0. || radius <= 0. {
             return;
         }
         let width = f64::from(bed.params.surface[slot].col_w);

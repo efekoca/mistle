@@ -1,5 +1,8 @@
 use super::*;
 
+/// The highest pile, in points, that a blade pushes together. The rest goes off to the side.
+const BANK: f64 = 24.;
+
 struct Layer {
     ball: ShatterBall,
     split: f64,
@@ -24,6 +27,13 @@ struct Chunk {
     fraction: f64,
 }
 
+struct Heap {
+    x: f64,
+    radius: f64,
+    /// Of the snow that is packed in the pieces.
+    share: f64,
+}
+
 pub(super) struct Burst {
     pub(super) id: u64,
     surface: ShatterSurface,
@@ -44,6 +54,9 @@ pub(super) struct Burst {
     chunks: Vec<Chunk>,
     powder: Vec<Grain>,
     fall_speed: f64,
+    /// The snowplow pushes it on at this speed, with the blade's edge this far behind its centre.
+    push: f64,
+    behind: f64,
 }
 
 impl Burst {
@@ -62,11 +75,13 @@ impl Burst {
         let mass = e.balls.iter().map(|b| ball_snow_area(b.r)).sum::<f64>();
         let radius = (mass / 0.32).sqrt();
         let force = ((e.impact_speed - SHATTER_SPEED) / 650.).clamp(0., 1.);
-        let carry = e.velocity[0].clamp(-650., 650.) * 0.23;
+        let push = if e.plowed { e.velocity[0] } else { 0. };
+        let carry = (e.velocity[0] - push).clamp(-650., 650.) * 0.23;
         let offset = bed.offset(bed.slot(e.surface).unwrap_or(0), e.impact_x);
         if style != SnowmanStyle::Plain && e.balls.len() >= 2 {
             outfit(accessories, &e, foreground, style, carry, &mut rng);
         }
+        let behind = BITE * e.balls[0].r;
         let mut split = 0.058 - force * 0.012;
         let layers = e
             .balls
@@ -104,6 +119,8 @@ impl Burst {
             chunks: Vec::with_capacity(16),
             powder: Vec::with_capacity(48),
             fall_speed: 0.,
+            push,
+            behind,
         }
     }
 
@@ -112,13 +129,31 @@ impl Burst {
     }
 
     pub(super) fn finish(&self, bed: &Bed, batch: &mut Batch<'_>) {
-        batch.pour(
-            bed,
-            bed.slot(self.surface).unwrap_or(0),
-            self.x,
-            self.radius,
-            self.remaining,
-        );
+        let slot = bed.slot(self.surface).unwrap_or(0);
+        let heap = self.heap(bed, slot);
+        batch.pour(bed, slot, heap.x, heap.radius, self.remaining * heap.share);
+    }
+
+    /// The pile it leaves, all of it ahead of a blade. What the end of the lane has no room for
+    /// goes over with the rest of the load.
+    fn heap(&self, bed: &Bed, slot: usize) -> Heap {
+        if self.push == 0. {
+            return Heap {
+                x: self.x,
+                radius: self.radius,
+                share: 1.,
+            };
+        }
+        let s = &bed.params.surface[slot];
+        let edge = self.x - self.behind;
+        let room = f64::from(s.x0) + f64::from(s.width) - edge;
+        let wide = 0.5 * self.radius;
+        let radius = wide.min(0.5 * room);
+        Heap {
+            x: edge + radius,
+            radius,
+            share: (BANK * wide / self.mass).min(1.),
+        }
     }
 
     pub(super) fn advance(
@@ -135,6 +170,8 @@ impl Burst {
             batch.first = batch.deposits.count as usize;
             self.debt -= STEP;
             self.age += STEP;
+            self.offset += self.push * STEP;
+            self.x += self.push * STEP;
             let support = bed.support(self.surface, self.offset);
             if let Some((_, x, y)) = support {
                 self.x = x;
@@ -143,7 +180,9 @@ impl Burst {
             if self.reduced {
                 if let Some((slot, _, _)) = support {
                     let remaining = self.mass * (1. - smooth(self.age / REDUCE_COLLAPSE_SECS));
-                    batch.pour(bed, slot, self.x, self.radius, self.remaining - remaining);
+                    let heap = self.heap(bed, slot);
+                    let area = (self.remaining - remaining) * heap.share;
+                    batch.pour(bed, slot, heap.x, heap.radius, area);
                     self.remaining = remaining;
                 } else {
                     self.fall_speed += GRAVITY * STEP;
@@ -157,14 +196,27 @@ impl Burst {
                 }
             } else {
                 self.collapse(bed);
+                let base = bed
+                    .slot(self.surface)
+                    .filter(|_| support.is_some() || self.push > 0.);
+                let heap = base.map(|slot| self.heap(bed, slot));
                 for chunk in &mut self.chunks {
                     if let Some((slot, area)) = chunk.advance(bed) {
-                        let (x, r) = if support.is_some_and(|(s, _, _)| s == slot) {
-                            (self.x + self.carry * 0.11, self.radius)
-                        } else {
-                            (chunk.x, (chunk.mass / 0.36).sqrt())
-                        };
-                        batch.pour(bed, slot, x, r, area);
+                        match heap.as_ref().filter(|_| base == Some(slot)) {
+                            Some(h) => {
+                                let x = h.x + self.carry * 0.11;
+                                batch.pour(bed, slot, x, h.radius, area * h.share);
+                            }
+                            // Over the end of the lane, down to the next surface.
+                            None if self.push > 0. => {
+                                let share = heap.as_ref().map_or(1., |h| h.share);
+                                batch.pour(bed, slot, chunk.x, 0.7 * self.radius, area * share);
+                            }
+                            None => {
+                                let r = (chunk.mass / 0.36).sqrt();
+                                batch.pour(bed, slot, chunk.x, r, area);
+                            }
+                        }
                         self.remaining -= area;
                     }
                 }
@@ -216,7 +268,10 @@ impl Burst {
                 (self.mass - self.remaining) / self.radius + under
             };
             let fall = compression + 93. * t + 0.5 * GRAVITY * t * t;
-            l.x = bed.constrain(self.x + self.carry * t * (0.55 + i as f64 * 0.37), b.r);
+            // The higher it is, the less the blade takes it along at once.
+            let lag = 0.16 * i as f64 * self.push;
+            let lean = self.carry * (0.55 + i as f64 * 0.37) - lag;
+            l.x = bed.constrain(self.x + lean * t, b.r);
             l.y = (b.y + fall).min(self.y - b.axes[1] * (1. - 0.32 * l.squash) - height);
             if t >= l.split {
                 l.broken = true;
@@ -244,8 +299,9 @@ impl Burst {
         for (dx, dy, share) in pieces {
             let size = r * f64::sqrt(share);
             let side = dx * flip;
-            let vx =
-                side * (110. + self.force * 40.) * self.rng.range(0.8, 1.35) + self.carry * 0.54;
+            let vx = side * (110. + self.force * 40.) * self.rng.range(0.8, 1.35)
+                + self.carry * 0.54
+                + self.push;
             let ry = size * self.rng.range(0.73, 0.91);
             let bottom = self.y - ry;
             let y = if i == 0 && dy > 0. && share > 0.2 {
@@ -279,7 +335,7 @@ impl Burst {
                 area: 0.,
                 x: l.x + side * r * self.rng.range(0.2, 0.93),
                 y: l.y + self.rng.range(-0.25, 0.55) * r,
-                vx: side * self.rng.range(75., 210.) + self.carry * 0.46,
+                vx: side * self.rng.range(75., 210.) + self.carry * 0.46 + 0.6 * self.push,
                 vy: -self.rng.range(16., if mist { 48. } else { 125. }),
                 radius: if mist {
                     r * 0.83
@@ -380,9 +436,13 @@ impl Burst {
 
 impl Chunk {
     fn advance(&mut self, bed: &Bed) -> Option<(usize, f64)> {
+        let blade = bed.blade([self.x, self.y], 0.6 * self.radii[0]);
+        if let Some([_, speed]) = blade {
+            self.vx = self.vx.max(speed);
+        }
         if let Some((s, offset)) = self.contact {
             self.vx *= 0.952;
-            let dx = self.vx * STEP;
+            let dx = blade.map_or(self.vx * STEP, |[x, _]| x - self.x);
             if let Some((slot, x, y)) = bed.support(s, offset + dx) {
                 self.x = bed.constrain(x, self.radii[0]);
                 self.y = y;
@@ -401,7 +461,8 @@ impl Chunk {
             self.vy = 0.;
         }
         let prev = self.y + self.radii[1];
-        self.x = bed.constrain(self.x + self.vx * STEP, self.radii[0]);
+        let x = blade.map_or(self.x + self.vx * STEP, |[x, _]| x);
+        self.x = bed.constrain(x, self.radii[0]);
         self.vy += GRAVITY * STEP;
         self.y += self.vy * STEP;
         self.angle += 0.64 * self.vx * STEP / self.radii[0];

@@ -118,6 +118,7 @@ pub(super) fn outfit(
     let h = &e.balls[i];
     let b = &e.balls[i - 1];
     let blue = style == SnowmanStyle::Beanie;
+    let push = if e.plowed { e.velocity[0] } else { 0. };
     let small = h.r < 14.;
     let scale = h.r / 20.;
     let spread = (e.balls[0].r / 26.).sqrt();
@@ -143,6 +144,12 @@ pub(super) fn outfit(
         ];
         let x = ball.x + offset[0];
         let y = ball.y + offset[1];
+        // The snowplow throws it all ahead.
+        let [vx, target, reduced_x] = if e.plowed {
+            [0.5 * vx, target, reduced_x].map(f64::abs)
+        } else {
+            [vx, target, reduced_x]
+        };
         out.push(Accessory {
             id: e.id,
             kind,
@@ -151,7 +158,7 @@ pub(super) fn outfit(
             start: [x, y],
             x,
             y,
-            vx: vx * spread * rng.range(0.89, 1.11) + carry * 0.65,
+            vx: vx * spread * rng.range(0.89, 1.11) + carry * 0.65 + push,
             vy: vy * rng.range(0.85, 1.15),
             angle: initial,
             initial,
@@ -333,6 +340,10 @@ impl Accessory {
         self.time += STEP;
         self.vx *= 1. - drag * STEP;
         self.vy += (GRAVITY - self.vy * drag) * STEP;
+        if let Some([x, speed]) = bed.blade([self.x, self.y], 0.) {
+            self.x = x;
+            self.vx = self.vx.max(speed);
+        }
         self.x = bed.constrain(self.x + self.vx * STEP, 0.42 * self.size[0] * self.scale[0]);
         self.y += self.vy * STEP;
         let base = bed
