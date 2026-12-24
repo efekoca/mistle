@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
-use dispatch2::{DispatchQueue, DispatchTime};
+use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use objc2::rc::Retained;
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
@@ -29,6 +29,9 @@ const PATIENCE: Duration = Duration::from_millis(250);
 const STEP: Duration = Duration::from_millis(10);
 /// How long the hint about the way back stays.
 const HINT: Duration = Duration::from_millis(3500);
+/// How long, and how often, to try to get the menu bar back for an app that launches.
+const LAUNCH: Duration = Duration::from_secs(30);
+const TRIES: u32 = 3;
 
 define_class!(
     /// Hears Esc, and keeps a click on the wallpaper from bringing Finder to the front.
@@ -99,6 +102,15 @@ fn main_thread() -> MainThreadMarker {
 fn after(delay: Duration, f: impl FnOnce() + Send + 'static) {
     let when = DispatchTime::try_from(delay).expect("short delay");
     let _ = DispatchQueue::main().after(when, f);
+}
+
+/// Runs `then` as soon as it is `ready`, or when it doesn't get there.
+fn once(ready: fn() -> bool, since: Instant, then: impl FnOnce() + Send + 'static) {
+    if ready() || since.elapsed() > PATIENCE {
+        then();
+    } else {
+        after(STEP, move || once(ready, since, then));
+    }
 }
 
 fn in_front() -> Option<i32> {
@@ -299,13 +311,14 @@ pub(crate) fn end() {
     }
     let mut left = LEFT.take();
     left.splice(..0, away.apps.unwrap_or_default());
-    let front = if app.isActive() {
+    let taken = !app.isActive();
+    let front = if taken {
+        in_front()
+    } else {
         let still_runs = |pid: &i32| running(pid).is_some();
         away.front
             .filter(still_runs)
             .or_else(|| left.first().copied())
-    } else {
-        in_front()
     };
     app.setPresentationOptions(Options::Default);
     show_items();
@@ -315,7 +328,7 @@ pub(crate) fn end() {
     if let Some(front) = &front {
         hand_over(&app, front);
     }
-    bring_back(coming.map(|pid| (pid, Instant::now())));
+    bring_back(coming.map(|pid| (pid, Instant::now())), taken);
 }
 
 /// Shows the app `front`, and lets it take the front from us.
@@ -329,15 +342,16 @@ fn hand_over(app: &NSApplication, front: &i32) {
     }
 }
 
-/// Shows the apps in `LEFT` one after the other, `coming` being on its way.
-fn bring_back(mut coming: Option<(i32, Instant)>) {
+/// Shows the apps in `LEFT` one after the other, `coming` being on its way. `taken` tells whether
+/// an app took the front, rather than being given it.
+fn bring_back(mut coming: Option<(i32, Instant)>, taken: bool) {
     // Started again: the rest stays hidden.
     if active() {
         return;
     }
     let app = NSApplication::sharedApplication(main_thread());
     // Before another app has the front, macOS would pick one itself.
-    if !app.isActive() {
+    if !app.isActive() && !taken {
         app.setActivationPolicy(Policy::Accessory);
     }
     let [windows, panels] = windows::owners();
@@ -347,7 +361,11 @@ fn bring_back(mut coming: Option<(i32, Instant)>) {
         left.retain(|&pid| coming.is_none_or(|(came, _)| came != pid));
         if left.is_empty() {
             note(&[]);
-            app.setActivationPolicy(Policy::Accessory);
+            if taken {
+                return_bar(Instant::now(), None, 0);
+            } else {
+                step_down();
+            }
             return;
         }
         let pid = left[next(left.len(), windows.is_empty())];
@@ -355,7 +373,57 @@ fn bring_back(mut coming: Option<(i32, Instant)>) {
         set_hidden(&pid, false);
         coming = Some((pid, Instant::now()));
     }
-    after(STEP, move || bring_back(coming));
+    after(STEP, move || bring_back(coming, taken));
+}
+
+/// macOS 27 often leaves the menu bar hidden behind an app that took the front while it was still
+/// launching. The bar follows the next ordinary app in front, so once `ready` has launched and the
+/// bar isn't back by itself, Mistle goes there for a moment.
+fn return_bar(since: Instant, ready: Option<i32>, tries: u32) {
+    let mtm = main_thread();
+    let app = NSApplication::sharedApplication(mtm);
+    let done = windows::menu_bar() || !pause::on_desktop(None) || app.isActive();
+    if done || active() || tries == TRIES || since.elapsed() > LAUNCH {
+        step_down();
+        return;
+    }
+    let launched = |pid: &i32| running(pid).is_some_and(|app| app.isFinishedLaunching());
+    let front = in_front().filter(launched);
+    let Some(pid) = front.filter(|_| front == ready) else {
+        after(PATIENCE, move || return_bar(since, front, tries));
+        return;
+    };
+    if running(&pid).is_none_or(|app| app.activationPolicy() != Policy::Regular) {
+        step_down();
+        return;
+    }
+    let frame = NSScreen::mainScreen(mtm).map_or(CGRect::ZERO, |screen| screen.frame());
+    // Without a window, macOS doesn't let Mistle to the front again.
+    let curtain = Curtain::new(mtm, frame);
+    curtain.setTitle(ns_string!(""));
+    curtain.orderFrontRegardless();
+    curtain.makeKeyWindow();
+    #[expect(deprecated)]
+    app.activateIgnoringOtherApps(true);
+    let curtain = MainThreadBound::new(curtain, mtm);
+    once(owns_menu_bar, Instant::now(), move || {
+        let mtm = main_thread();
+        curtain.get(mtm).orderOut(None);
+        hand_over(&NSApplication::sharedApplication(mtm), &pid);
+        after(PATIENCE, move || return_bar(since, None, tries + 1));
+    });
+}
+
+fn owns_menu_bar() -> bool {
+    let owner = NSWorkspace::sharedWorkspace().menuBarOwningApplication();
+    owner.is_some_and(|owner| owner.processIdentifier() == std::process::id() as i32)
+}
+
+/// Mistle becomes an accessory app again.
+fn step_down() {
+    if !active() {
+        NSApplication::sharedApplication(main_thread()).setActivationPolicy(Policy::Accessory);
+    }
 }
 
 /// Which of `count` apps, front to back, comes back next. Its windows go right behind the front
@@ -396,7 +464,7 @@ pub(crate) fn repair() {
         .iter()
         .filter_map(|pid| Some(pid.downcast_ref::<NSNumber>()?.as_i32()));
     LEFT.set(apps.collect());
-    bring_back(None);
+    bring_back(None, false);
 }
 
 /// The apps that are hidden, kept until they are back, in case we crash.

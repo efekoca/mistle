@@ -245,6 +245,8 @@ pub(crate) fn perch_area(frame: CGRect, visible: CGRect, safe_top: f64) -> Rect 
     Rect::new(left, top, right - left, height - top)
 }
 
+/// The menu bar's layer.
+const MENU_BAR: i64 = 24;
 /// Layers above the app windows and below the overlay, which lies just above the Dock's, at 20.
 const FLOATING: RangeInclusive<i64> = 1..=19;
 /// The smallest panel worth hiding snow behind, in points.
@@ -874,6 +876,11 @@ pub(crate) fn process_name(pid: i32) -> Option<String> {
 pub(crate) fn owners() -> [Vec<i32>; 2] {
     let areas = AREAS.lock().unwrap().1.clone();
     owners_in(&list_windows(shown(), &areas).unwrap_or_default())
+}
+
+/// Whether a menu bar is on the screen.
+pub(crate) fn menu_bar() -> bool {
+    list_windows(shown(), &[]).is_none_or(|list| list.iter().any(|w| w.layer == MENU_BAR))
 }
 
 fn owners_in(list: &[Listed]) -> [Vec<i32>; 2] {
