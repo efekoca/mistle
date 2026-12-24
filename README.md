@@ -6,7 +6,7 @@ Mistle brings weather to your desktop. Snow falls over everything you have open,
 
 It's free, it needs no account and it never asks to record your screen.
 
-![A postcard made in Mistle: a decorated tree and a snowman under the northern lights](.github/media/postcard.jpg)
+![Snow days for your desktop: Kiri, a snowman and a decorated tree under the northern lights](.github/media/snow-days.jpg)
 
 ## What it does
 
@@ -22,6 +22,8 @@ It's free, it needs no account and it never asks to record your screen.
 Clicks go straight through the snow to the app underneath. Mistle stops drawing in full screen and in Mission Control, uses fewer flakes on battery, and follows Reduce Motion.
 
 ![Kiri in ginger, black, white and gray](.github/media/kiri.webp)
+
+![A postcard made in Mistle: a decorated tree and a snowman under the northern lights](.github/media/postcard.jpg)
 
 ## Get it
 
