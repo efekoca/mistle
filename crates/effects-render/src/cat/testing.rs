@@ -16,11 +16,12 @@ pub fn fixture() -> Vec<u8> {
         let mut id = [0; 12];
         id[..track.len()].copy_from_slice(track.as_bytes());
         data.extend(id);
-        // Reach tracks divide by `range.len() - 1`; gait, pounce and climb interpolate root progress.
+        // Reach tracks divide by `range.len() - 1`; gait, pounce and climb interpolate root progress,
+        // and tests look for a cat that stands still on the wall.
         let count = match track {
             "rest" => 3,
             "spring" => 2,
-            "climb" | "passIn" | "passOut" | "alight" | "alightOut" => 16,
+            "climb" | "clingIn" | "clingOut" | "passIn" | "passOut" | "alight" | "alightOut" => 16,
             "start" | "stop" => 20,
             "walk" => 40,
             _ => frames::fall::steps(track).unwrap_or(1) as u32,

@@ -261,7 +261,7 @@ fn its_eyes_follow_the_plow_while_its_claws_slip() {
                     );
                 }
             }
-            assert!(frames > 2 * fps && (11. ..15.).contains(&(last - top)));
+            assert!(frames > 2 * fps && (21. ..25.).contains(&(last - top)));
         }
     }
 }
@@ -378,6 +378,42 @@ fn it_waits_for_a_plow_that_is_still_far_off() {
             tracks,
             ["climb", "settleIn", "clingIn", "passOut", "slideOut"]
         );
+    }
+}
+
+#[test]
+fn a_second_plow_sends_it_back_up() {
+    for fps in [15, 60] {
+        let mut s = Scene::new(fps, 600., None);
+        s.cling();
+        let top = s.g.cat.drawing.uniforms.anchor[1];
+        while s.plow.running() {
+            s.step();
+        }
+        s.start();
+        let mut last = (None, 0, s.parts());
+        let (mut back, mut watched) = (false, false);
+        loop {
+            let state = s.step();
+            if !s.plow.running() {
+                break;
+            }
+            assert_eq!((state, s.g.cat.stage), (State::Climb, Stage::Hold));
+            let (pose, parts) = (s.g.cat.drawing.current_pose(), s.parts());
+            let still = if pose == last.0 { last.1 + 1 } else { 0 };
+            assert!(still < fps * 3 / 4, "stuck in {pose:?}");
+            for (now, then) in parts.iter().zip(last.2) {
+                let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+                assert!(moved < 120. / fps as f64 + 1., "{moved:.1} pt at {fps} fps");
+            }
+            last = (pose, still, parts);
+            back |= pose.is_some_and(|(track, _)| track == "clingOut")
+                && (s.g.cat.drawing.uniforms.anchor[1] - top).abs() < 6.;
+            watched |= back && pose.is_some_and(|(track, at)| track == "passIn" && at > 0.5);
+        }
+        assert!(back && watched);
+        s.until(State::Alight);
+        s.until(State::Sit);
     }
 }
 
