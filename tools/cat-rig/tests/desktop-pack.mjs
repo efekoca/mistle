@@ -336,7 +336,7 @@ function checkFrame(pixels, values, coat, track, index) {
   }
 }
 
-assert.equal(Object.keys(tracks).length, 113);
+assert.equal(Object.keys(tracks).length, 117);
 assert.deepEqual(Object.keys(tracks).slice(81, 85), gestures);
 assert.deepEqual(gestures.map((id) => [id, tracks[id]]), gestureCounts);
 assert.equal(gestures.reduce((n, id) => n + tracks[id], 0), 664);
@@ -411,7 +411,7 @@ for (const coat of Object.keys(coats)) {
     else if (track === 'preen' || track === 'watch') checkPlantedSupport(gestureSamples, coat + '/' + track);
   }
   assert.equal(offset, data.length);
-  assert.equal(total, 7104);
+  assert.equal(total, 7204);
   assert(edges.brace[0].subarray(0, width * height * 4).equals(
     edges.lower.at(-1).subarray(0, width * height * 4)), coat + ' airborne contact');
   for (const [a, b, start = -1] of turnSwaps) {

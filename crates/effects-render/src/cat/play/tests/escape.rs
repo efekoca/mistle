@@ -3,6 +3,9 @@ use super::*;
 const SCREEN: [f64; 2] = [1512., 982.];
 const DOCK_RECT: Rect = Rect::new(340., 916., 832., 66.);
 
+/// Sets a scene up or takes it to some moment.
+type Act<'a> = &'a dyn Fn(&mut Scene);
+
 struct Scene {
     g: Game,
     plow: Plow,
@@ -338,7 +341,7 @@ fn it_comes_down_once_the_plow_is_out_of_sight() {
     let window = |x, width| move |s: &mut Scene| s.window(Rect::new(x, 300., width, 590.));
     let tree = |x| move |s: &mut Scene| s.tree([x, 982.]);
     // Edges that the plow doesn't get far past, and the slides from there.
-    let scenes: [(f64, Option<Rect>, &dyn Fn(&mut Scene), [&str; 2]); 5] = [
+    let scenes: [(f64, Option<Rect>, Act, [&str; 2]); 5] = [
         (700., dock, &window(1252., 260.), ["slideIn45", "slideIn"]),
         (600., None, &|_| {}, ["slideIn62", "slideIn"]),
         (700., dock, &window(1112., 300.), ["slideIn79", "slideIn"]),
@@ -395,7 +398,7 @@ fn a_plow_that_never_comes_does_not_keep_it_up_there() {
             s.step();
         }
     };
-    let moments: [&dyn Fn(&mut Scene); 6] = [
+    let moments: [Act; 6] = [
         &|s| s.until(State::Alarm),
         &|s| s.until(State::Dash),
         &|s| s.until(State::Climb),
