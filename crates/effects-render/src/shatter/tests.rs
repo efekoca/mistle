@@ -958,3 +958,30 @@ fn the_plow_pushes_a_broken_snowman_on_and_leaves_nothing_behind() {
         );
     }
 }
+
+#[test]
+fn a_ball_broken_at_the_end_of_the_lane_leaves_with_the_plow() {
+    use effects_core::plow::Plow;
+    const SIZE: [f64; 2] = [1200., 500.];
+    for reduced in [false, true] {
+        let mut snow = Snow::new(1200., 500., DENSITIES[0].1, 60.);
+        snow.set_power_scale(0.);
+        snow.set_reduce_motion(reduced);
+        let ball = Saved {
+            x: 1175.,
+            radii: vec![22.],
+        };
+        let mut desk = Desk::new(SIZE[0], SIZE[1], &[ball]);
+        let mut plow = Plow::default();
+        plow.start(SIZE, None);
+        let mut now = 0.;
+        while let Some(pass) = plow.step(1. / 60., SIZE, None, false, reduced) {
+            snow.set_plow_frame(Some(&pass));
+            snow.step_objects(&mut desk, ObjectLayer::Moving, &[], now, None);
+            snow.step(&[], &[]);
+            now += 1. / 60.;
+        }
+        assert_eq!(desk.count(), 0);
+        assert!(!snow.has_active_shatter(), "{reduced}");
+    }
+}

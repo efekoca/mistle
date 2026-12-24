@@ -184,6 +184,9 @@ impl Burst {
                     let area = (self.remaining - remaining) * heap.share;
                     batch.pour(bed, slot, heap.x, heap.radius, area);
                     self.remaining = remaining;
+                } else if self.x > f64::from(bed.params.screen[0]) {
+                    // The snowplow took the rest along.
+                    self.remaining = 0.;
                 } else {
                     self.fall_speed += GRAVITY * STEP;
                     let prev = self.y;
