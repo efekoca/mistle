@@ -36,10 +36,10 @@ const NARROW: f64 = 30.;
 /// hauls itself up again, in rounds of about this long.
 const SETTLE_MS: f64 = 540.;
 const ROUND_MS: f64 = 3200.;
-/// Hauling itself back up for the next plow, and by how much of the way that is farther off than
-/// the one the cat is looking at.
-const BACK_MS: f64 = 700.;
+/// A plow this share of the way behind what the cat is looking at is another one. The cat hauls
+/// itself back up for it.
 const NEXT: f64 = 0.7;
+const BACK_MS: f64 = 700.;
 /// Points out from the edge to its head, and from there to the middle of the plow when the cat
 /// starts to follow it by eye. Beyond the edge it looks after it for this far.
 const EYES: f64 = 22.;
