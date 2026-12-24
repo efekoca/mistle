@@ -32,6 +32,7 @@ pub(super) fn grabbed(pose: Pose) -> Pose {
         ("passIn", t) => ("reachWall", 1. + (2. * t).round(), 4.),
         ("passOut", t) => ("reachWall", 3. - (2. * t).round(), 4.),
         ("settleOut" | "clingOut" | "slideOut" | "slideIn", _) => ("reachWall", 1., 4.),
+        ("slideIn45" | "slideIn62" | "slideIn79" | "slideOut86", _) => ("reachWall", 2., 4.),
         ("bolt" | "dash" | "leap", t) => ("reachDash", (5. * t).floor().min(4.), 5.),
         ("spin" | "spinOut" | "alight" | "alightOut", _) => return ("alarm", 1.),
         _ => return pose,

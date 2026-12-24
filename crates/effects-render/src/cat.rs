@@ -942,7 +942,9 @@ impl Cat {
                 None
             }
             State::Leap | State::Climb | State::Alight => {
-                self.flight.as_mut().map(|flight| flight.grip(&frame, plow))
+                let travel = |pose| self.drawing.travel(pose);
+                let flight = self.flight.as_mut();
+                flight.map(|flight| flight.grip(&frame, plow, travel))
             }
             State::Alarm | State::Spin | State::Dash => None,
             _ => {

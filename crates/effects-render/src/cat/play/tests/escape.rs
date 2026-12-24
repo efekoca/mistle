@@ -121,6 +121,29 @@ impl Scene {
             [x + dx, y + dy]
         })
     }
+
+    /// The way it looks while it follows the plow by eye, in radians from straight down.
+    fn gaze(&self) -> Option<f64> {
+        let d = &self.g.cat.drawing;
+        let (track, phase) = d.current_pose()?;
+        let (before, upright) = match track {
+            "passIn" => (200., -90f64),
+            "passOut" => (220., 90.),
+            _ => return None,
+        };
+        let [cos, sin] = d.parts[1]?.rotation;
+        let lean = sin.atan2(cos) - upright.to_radians();
+        Some(((420. * phase - before) / 107.).atan() - lean)
+    }
+
+    /// Where its claws are up on the edge. The pose turns around the chest.
+    fn claws(&self) -> [f64; 2] {
+        let d = &self.g.cat.drawing;
+        let chest = d.parts[1].unwrap();
+        let ([x, y], [cos, sin]) = (chest.center, chest.rotation);
+        let [ax, ay] = d.uniforms.anchor.map(f64::from);
+        [ax + x - cos * x + sin * y, ay + y - sin * x - cos * y]
+    }
 }
 
 /// Runs one pass of the plow and returns the states the cat went through.
@@ -236,7 +259,7 @@ fn its_eyes_follow_the_plow_while_its_claws_slip() {
             let mut s = Scene::new(fps, x, Some(DOCK_RECT));
             s.window(window);
             s.cling();
-            let top = s.g.cat.drawing.uniforms.anchor[1];
+            let top = s.claws()[1];
             let (track, before) = match side {
                 Facing::Right => ("passIn", 200.),
                 Facing::Left => ("passOut", 220.),
@@ -245,18 +268,17 @@ fn its_eyes_follow_the_plow_while_its_claws_slip() {
             let mut frames = 0;
             while s.step() == State::Climb && s.g.cat.stage == Stage::Hold {
                 frames += 1;
-                let y = s.g.cat.drawing.uniforms.anchor[1];
-                assert!(y > last - 0.5, "{fps} fps {side:?}: up again");
+                let y = s.claws()[1];
+                assert!(y > last - 0.01, "{fps} fps {side:?}: up again");
                 last = y;
                 // It has its eyes on the middle of the plow as soon as it has settled.
                 if frames > 6 * fps / 5 {
-                    let [tip, _] = s.plow.approach().unwrap();
-                    let way = (tip - 80. - s.parts()[0][0] + before) / 420.;
+                    let way = (s.plow.sight().unwrap() - s.parts()[0][0] + before) / 420.;
                     let (shown, phase) = s.g.cat.drawing.current_pose().unwrap();
                     assert_eq!(shown, track);
                     let lag = way.min(1.) - phase;
                     assert!(
-                        lag.abs() < 0.06,
+                        lag.abs() < 0.08,
                         "{fps} fps {side:?}: {phase:.2} at {way:.2}"
                     );
                 }
@@ -276,9 +298,9 @@ fn it_slides_down_and_jumps_off_in_one_go() {
             while s.g.cat.stage == Stage::Hold {
                 s.step();
             }
-            let mut last = s.g.cat.drawing.uniforms.anchor[1];
+            let mut last = s.claws()[1];
             while s.step() == State::Climb {
-                let y = s.g.cat.drawing.uniforms.anchor[1];
+                let y = s.claws()[1];
                 assert!(y > last, "{fps} fps {side:?}: {last} -> {y}");
                 last = y;
             }
@@ -306,6 +328,61 @@ fn it_slides_down_and_jumps_off_in_one_go() {
             assert!(y == 916. && (x - lands).abs() < 0.01, "{x} {y}");
             // Its head points away from the edge now.
             assert!((s.parts()[0][0] - x) * side.sign() < 0.);
+        }
+    }
+}
+
+#[test]
+fn it_comes_down_once_the_plow_is_out_of_sight() {
+    let dock = Some(DOCK_RECT);
+    let window = |x, width| move |s: &mut Scene| s.window(Rect::new(x, 300., width, 590.));
+    let tree = |x| move |s: &mut Scene| s.tree([x, 982.]);
+    // Edges that the plow doesn't get far past, and the slides from there.
+    let scenes: [(f64, Option<Rect>, &dyn Fn(&mut Scene), [&str; 2]); 5] = [
+        (700., dock, &window(1252., 260.), ["slideIn45", "slideIn"]),
+        (600., None, &|_| {}, ["slideIn62", "slideIn"]),
+        (700., dock, &window(1112., 300.), ["slideIn79", "slideIn"]),
+        (700., dock, &tree(1282.), ["slideIn45", "slideIn"]),
+        (1168., dock, &tree(985.), ["slideOut86", "slideOut"]),
+    ];
+    for (x, dock, build, slides) in scenes {
+        for fps in [15, 60] {
+            let mut s = Scene::new(fps, x, dock);
+            build(&mut s);
+            s.cling();
+            let name = format!("{} at {fps} fps", slides[0]);
+            let (mut tracks, mut followed, mut alone) = (vec![], 0, 0);
+            let mut last = (s.parts(), s.claws()[1]);
+            while s.step() == State::Climb {
+                let track = s.g.cat.drawing.current_track().unwrap();
+                if tracks.last() != Some(&track) {
+                    tracks.push(track);
+                }
+                if let Some(gaze) = s.gaze() {
+                    followed += 1;
+                    if s.plow.sight().is_none() {
+                        alone += 1;
+                    } else if let Some(plow) = s.plow.bounds().filter(|_| followed > fps / 2) {
+                        // Its eyes are on what shows of the plow, or just ahead of that.
+                        let head = s.parts()[0][0];
+                        let [rear, front] = [plow.x, plow.x + plow.width]
+                            .map(|x| gaze - ((x - head) / 107.).atan());
+                        assert!(rear > -0.1 && front < 0.25, "{name}: {rear:.2} {front:.2}");
+                    }
+                }
+                let now = (s.parts(), s.claws()[1]);
+                // It only hauls itself up again while it waits.
+                let waits = track.starts_with("cling");
+                assert!(waits || now.1 > last.1 - 0.01, "{name}: up again");
+                for (now, then) in now.0.iter().zip(last.0) {
+                    let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+                    assert!(moved < 160. / fps as f64 + 1.5, "{name}: {moved:.1} pt");
+                }
+                last = now;
+            }
+            assert_eq!(tracks[tracks.len() - 2..], slides, "{name}");
+            let waited = 1000 * alone / fps;
+            assert!((130..=500).contains(&waited), "{name}: waited {waited} ms");
         }
     }
 }
@@ -386,7 +463,7 @@ fn a_second_plow_sends_it_back_up() {
     for fps in [15, 60] {
         let mut s = Scene::new(fps, 600., None);
         s.cling();
-        let top = s.g.cat.drawing.uniforms.anchor[1];
+        let top = s.claws()[1];
         while s.plow.running() {
             s.step();
         }
@@ -408,7 +485,7 @@ fn a_second_plow_sends_it_back_up() {
             }
             last = (pose, still, parts);
             back |= pose.is_some_and(|(track, _)| track == "clingOut")
-                && (s.g.cat.drawing.uniforms.anchor[1] - top).abs() < 6.;
+                && (s.claws()[1] - top).abs() < 6.;
             watched |= back && pose.is_some_and(|(track, at)| track == "passIn" && at > 0.5);
         }
         assert!(back && watched);

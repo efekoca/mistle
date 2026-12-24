@@ -1,4 +1,4 @@
-//! 4-coat × 113-track (28,416-frame) visual & metadata audit for MCAT3D13.
+//! 4-coat × 117-track (28,816-frame) visual & metadata audit for MCAT3D13.
 use super::*;
 use std::{cmp::Reverse, fs, path::PathBuf};
 
@@ -23,6 +23,10 @@ const AIR: &[&str] = &[
     "slideOut",
     "slideIn",
     "alight",
+    "slideIn45",
+    "slideIn62",
+    "slideIn79",
+    "slideOut86",
 ];
 const FLOOR_Y: usize = BASE as usize * 2;
 const LAYER: usize = WIDTH * HEIGHT * 4;
@@ -70,6 +74,14 @@ const SEAMS: &[(&str, isize, &str, isize, bool)] = &[
     ("clingIn", 0, "slideIn", 0, false),
     ("passIn", -1, "slideIn", 0, false),
     ("passOut", -1, "slideOut", 0, false),
+    ("passIn", 38, "slideIn45", 0, false),
+    ("passIn", 52, "slideIn62", 0, false),
+    ("passIn", 66, "slideIn79", 0, false),
+    ("passOut", 72, "slideOut86", 0, false),
+    ("slideIn45", -1, "slideIn", 24, false),
+    ("slideIn62", -1, "slideIn", 24, false),
+    ("slideIn79", -1, "slideIn", 24, false),
+    ("slideOut86", -1, "slideOut", 24, false),
     ("slideOut", -1, "alight", 0, false),
     ("slideIn", -1, "alight", 0, false),
     ("alight", -1, "alightOut", 0, true),
@@ -159,7 +171,7 @@ fn islands(m: &[bool], body: &[u8]) -> (usize, f32, u8) {
 }
 
 #[test]
-#[ignore = "decodes all 4 coats x 113 tracks (28416 frames) for artistic & polish invariants"]
+#[ignore = "decodes all 4 coats x 117 tracks (28816 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = testing::require_cat_frames!(true);
     let mut sets =

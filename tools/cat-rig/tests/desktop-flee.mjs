@@ -78,6 +78,15 @@ for (const s of [
   }
 }
 
+// Once the plow is out of sight she lets go, and joins the whole slide halfway down.
+for (const [early, pass, frame, slide] of [
+  ['slideIn45', 'passIn', 38, 'slideIn'], ['slideIn62', 'passIn', 52, 'slideIn'], ['slideIn79', 'passIn', 66, 'slideIn'],
+  ['slideOut86', 'passOut', 72, 'slideOut'],
+]) {
+  assert(gap(sample(pass, frame / (wallTracks[pass] - 1)).bones, sample(early, 0).bones) < 1e-6, early + ' starts elsewhere');
+  assert(gap(sample(early, 1).bones, sample(slide, 0.5).bones) < 1e-6, early + ' does not meet ' + slide);
+}
+
 // The picture is mirrored at the top of the hop, so that pose has to be its own reflection.
 const top = sample('spin', 1);
 assert(gap(top.bones, sample('spinOut', 1).bones) < 1e-6, 'the hop comes apart at the top');

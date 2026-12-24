@@ -4,6 +4,7 @@ import * as T from 'three';
 import { desktopWalk } from './desktop-walk.js';
 import { climb, reach, stroke } from './desktop-flee.js';
 import { blend, dress, film, look } from './pose-film.js';
+import { syncBones } from './motion.js';
 import { bridge, snapshot } from './pose-bridge.js';
 import { curve, mix, pi, q, rad, tau, v } from './shape.js';
 
@@ -33,15 +34,49 @@ function down(out) {
   const bearing = Math.atan(out / above), turn = 0.72 * bearing;
   return { nose: [-0.64 * sin(turn), -0.66 * cos(turn), 0.75], crown: [-0.12 - 0.3 * sin(turn), 0.85, 0.35], target: [-sin(bearing), -cos(bearing), 0.55] };
 }
-const gaze = (out) => face(upright, down(out));
 // Where the plow is when she starts to follow it and when she has seen it off.
 export const [near, gone] = [200, -220];
 
+// Looking past the wall she leans out from it. The neck is measured from the chest, the nape from the skull in the skull's own frame.
+function gaze(out) {
+  const lean = curve(110, -150, out);
+  return {
+    chest: [0.78 + 0.1 * lean, 0.46 + 0.05 * lean, -0.06 - 0.1 * lean],
+    neck: [-0.02 - 0.26 * lean, 0.07 + 0.1 * lean, 0.12], nape: [0, -0.47, -0.14 + 0.08 * lean],
+    ...face(upright, down(out)),
+  };
+}
+
+// The collar rests on the trunk. Its front turns halfway after the face.
+function collar(turn) {
+  const y = v(0, 0.9, 1).normalize().lerp(v(0, 1, 0).applyQuaternion(turn), 0.2).normalize();
+  const z = v(0, -1, 0).lerp(v(0, 0, 1).applyQuaternion(turn), 0.5).projectOnPlane(y).normalize();
+  return q().setFromRotationMatrix(new T.Matrix4().makeBasis(y.clone().cross(z), y, z));
+}
+
+// Along the ground `dress` hangs the neck from the head. Up here the head is upright and the body is not:
+// as far as she is `raised`, the neck sits on the shoulders and the skull turns on the neck.
+function wear(cat, { raised, neck: seat, nape, ...pose }) {
+  const turn = new T.Quaternion(...pose.look).normalize();
+  const lean = q(0.4 * pose.chest[2]);
+  const skull = v(...seat).sub(v(...nape).applyQuaternion(lean.clone().invert().multiply(turn)));
+  dress(cat, { ...pose, head: blend(pose.head, skull.toArray(), raised) });
+  const { chest, neck, bell } = cat.joint;
+  const loose = neck.q.clone().invert();
+  const hook = bell.p.clone().sub(neck.p).applyQuaternion(loose);
+  const hang = loose.multiply(bell.q);
+  neck.p.lerp(v(...seat).applyQuaternion(lean).add(chest.p), raised);
+  neck.q.slerp(collar(turn), raised);
+  bell.p.copy(hook).applyQuaternion(neck.q).add(neck.p);
+  bell.q.copy(neck.q).multiply(hang);
+  syncBones(cat);
+}
+
 const hanging = {
-  hip: [0.66, -0.34, 0.02], chest: [0.68, 0.46, 0.04], arch: 0.05,
+  hip: [0.66, -0.34, 0.02], arch: 0.05,
   fore: [[0.34, 0, 0.98, 0, -0.35], [0.36, 0, 0.84, 0, -0.35]],
   hind: [[0.42, 0, -0.42, 0, 0.5], [0.42, 0, -0.24, 0, 0.5]],
-  head: [-0.14, 0.52, 0.4], ...gaze(near),
+  ...gaze(near), raised: 1, head: climb(0).head,
   fright: 0.35, flutter: 0, bell: [0.3, 0], tail: [0.1, 0.1, 0.12, 0.3, 0.6, 0.1, 0.1, 0.1],
 };
 
@@ -77,7 +112,7 @@ function cling(u, side) {
   return {
     ...pose, ...breathe(pose, sin(tau * 2 * u)),
     arch: pose.arch + 0.04 * haul,
-    head: [-0.14, 0.52 + 0.012 * sin(tau * 2 * u), 0.4 + 0.012 * sway(0.1) - 0.03 * haul],
+    neck: [pose.neck[0], pose.neck[1], pose.neck[2] + 0.012 * sway(0.1) - 0.03 * haul],
     fore: hanging.fore.map((paw, i) => clawed(paw, sunk, sags.fore[i], u)),
     hind: hanging.hind.map((paw, i) => clawed(paw, sunk, sags.hind[i], u)),
     tail: plume(sway),
@@ -112,7 +147,7 @@ function pass(u, from, to) {
   return {
     ...pose, ...breathe(pose, breath),
     fright: 0.35 + 0.35 * under, arch: 0.05 + 0.03 * under,
-    head: [-0.14, 0.52 + 0.01 * breath, 0.4 + 0.012 * sway(0.1) + 0.03 * under],
+    neck: [pose.neck[0], pose.neck[1], pose.neck[2] + 0.012 * sway(0.1) + 0.03 * under],
     fore: hanging.fore.map((paw, i) => clawed(paw, sunk, slipping.fore[i], u)),
     hind: hanging.hind.map((paw, i) => clawed(paw, sunk, slipping.hind[i], u)),
     // The tail keeps out of its way.
@@ -124,12 +159,12 @@ function pass(u, from, to) {
 const hold = { ...climb(0) };
 function settle(side) {
   const end = cling(0, side);
-  const glance = (t) => blend({ look: hold.look, eyes: hold.eyes, head: hold.head }, { look: end.look, eyes: end.eyes, head: end.head }, t);
+  const glance = (t) => blend({ look: hold.look, eyes: hold.eyes, raised: 0 }, { look: end.look, eyes: end.eyes, raised: 1 }, t);
   return film([
-    [0, hold],
+    [0, { ...hold, neck: end.neck, nape: end.nape, raised: 0 }],
     [0.22, { hip: [0.7, -0.4, 0.06], chest: [0.66, 0.44, 0.08], arch: 0.08, hind: end.hind, fright: 0.8, ...glance(0.12), tail: [0.12, 0.2, 0.3, 0.42, 0.5, 0.1, 0.1, 0.1] }],
     [0.4, { fore: [hold.fore[0], end.fore[1]], ...glance(0.4) }],
-    [0.62, { hip: [0.64, -0.33, 0.02], chest: [0.665, 0.47, 0.05], arch: 0.045, fore: end.fore, fright: 0.45, ...glance(0.78) }],
+    [0.62, { hip: [0.64, -0.33, 0.02], chest: blend([0.665, 0.47, 0.05], end.chest, 0.6), arch: 0.045, fore: end.fore, fright: 0.45, ...glance(0.78) }],
     [0.82, { ...glance(0.97) }],
     [1, end],
   ]);
@@ -137,21 +172,20 @@ function settle(side) {
 
 // Gathered on the wall over the hind paws, eyes on the place to land.
 const poised = {
-  hip: [0.58, -0.24, -0.12], chest: [0.72, 0.5, 0.02], arch: 0.12,
+  ...hanging, ...gaze(120), hip: [0.58, -0.24, -0.12], chest: [0.76, 0.5, -0.03], arch: 0.12,
   fore: [[0.33, 0, 0.93, 0, -0.35], [0.35, 0, 0.83, 0, -0.35]], hind: [[0.41, 0, 0.06, 0, 0.35], [0.41, 0, 0.14, 0, 0.35]],
-  head: [-0.12, 0.5, 0.38], ...gaze(120),
   fright: 0.55, flutter: 0, bell: [0.1, 0], tail: [0.2, 0.3, 0.4, 0.5, 0.55, 0.1, 0.1, 0.1],
 };
 
 // Her grip goes. She slides down the wall on dragging claws and brakes with the hind paws.
-function slide(side) {
+function slide(start, out) {
   return film([
-    [0, cling(0, side)],
-    [0.2, { hip: [0.62, -0.38, 0.04], chest: [0.62, 0.42, 0.02], arch: 0.03, ...gaze(mix(side, 120, 0.35)), fright: 0.7,
+    [0, start],
+    [0.2, { ...gaze(mix(out, 120, 0.35)), hip: [0.62, -0.38, 0.04], chest: blend(start.chest, [0.68, 0.4, -0.06], 0.5), arch: 0.03, fright: 0.7,
       fore: [[0.34, 0, 1.08, 0, -0.3], [0.36, 0, 0.98, 0, -0.3]], hind: [[0.43, 0, -0.38, 0, 0.5], [0.43, 0, -0.22, 0, 0.5]], tail: [0.12, 0.16, 0.24, 0.42, 0.66, 0.1, 0.1, 0.1] }],
-    [0.5, { hip: [0.58, -0.4, 0.02], chest: [0.6, 0.4, 0], arch: 0.02, ...gaze(110), fright: 0.8, flutter: 0.08, bell: [0.5, 0.05],
+    [0.5, { ...gaze(110), hip: [0.58, -0.4, 0.02], chest: [0.68, 0.4, -0.06], arch: 0.02, fright: 0.8, flutter: 0.08, bell: [0.5, 0.05],
       fore: [[0.35, 0, 1.14, 0, -0.25], [0.37, 0, 1.06, 0, -0.25]], hind: [[0.45, 0, -0.26, 0, 0.5], [0.45, 0, -0.12, 0, 0.5]], tail: [0.24, 0.4, 0.56, 0.7, 0.78, 0.1, 0.1, 0.1] }],
-    [0.8, { hip: [0.55, -0.3, -0.08], chest: [0.66, 0.46, 0.04], arch: 0.1, ...gaze(118),
+    [0.8, { ...gaze(118), hip: [0.55, -0.3, -0.08], chest: [0.72, 0.46, -0.02], arch: 0.1,
       fore: [[0.34, 0, 1.0, 0, -0.3], [0.36, 0, 0.92, 0, -0.3]], hind: [[0.42, 0, 0.0, 0, 0.4], [0.42, 0, 0.09, 0, 0.4]], tail: [0.26, 0.44, 0.6, 0.7, 0.72, 0.1, 0.1, 0.1] }],
     [1, poised],
   ]);
@@ -181,7 +215,7 @@ const off = film([
   [0, poised],
   [70, { hip: [0.62, -0.26, -0.2], chest: [0.92, 0.42, -0.3], arch: 0.08, head: [-0.06, 0.42, 0.42],
     fore: [[0.32, 0.2, 0.86, 0.3, 0.1], [0.34, 0.1, 0.82, 0.2, 0]], fright: 0.8, tail: [0.1, 0.1, 0.15, 0.3, 0.45, 0.05, 0.05, 0.05] }],
-  [150, { hip: [0.92, -0.3, -0.24], chest: [1.2, 0.4, -0.22], arch: 0.02, head: [-0.02, 0.38, 0.44],
+  [150, { hip: [0.92, -0.3, -0.24], chest: [1.2, 0.4, -0.22], arch: 0.02, head: [-0.02, 0.38, 0.44], raised: 0,
     fore: both([0.28, 0.5, 0.56, 0.7, 0.4]), hind: [[0.36, 0, 0.02, 0.75, 1.25], [0.36, 0, 0.08, 0.75, 1.25]], tail: [0.1, 0, 0, 0.1, 0.2, 0, 0, 0] }],
   [230, { hip: [1.1, -0.42, 0], chest: [1.2, 0.4, 0.04], arch: 0.08, head: [0, 0.37, 0.44],
     fore: both([0.26, 0.5, 0.5, 0.65, 0.4]), hind: both([0.32, 0.34, -0.4, 0.8, 1]), tail: [0.4, 0.5, 0.5, 0.4, 0.3, 0, 0, 0] }],
@@ -197,12 +231,20 @@ const off = film([
 
 export const wallTracks = {
   settleOut: 33, settleIn: 33, clingOut: 49, clingIn: 49, passIn: 85, passOut: 85, slideOut: 49, slideIn: 49, alight: 15, alightOut: 43,
+  slideIn45: 25, slideIn62: 25, slideIn79: 25, slideOut86: 25,
 };
+// The plow can drive out of sight before it has passed. Then she lets go from there and joins the slide halfway down.
+function early(frame, from, to) {
+  const u = frame / (wallTracks.passIn - 1);
+  const start = slide(pass(u, from, to), mix(from, to, u));
+  return (t) => start(0.5 * t);
+}
 const poses = {
   settleOut: settle(near), settleIn: settle(gone),
   clingOut: (u) => cling(u, near), clingIn: (u) => cling(u, gone),
   passIn: (u) => pass(u, near, gone), passOut: (u) => pass(u, gone, near),
-  slideOut: slide(near), slideIn: slide(gone),
+  slideOut: slide(cling(0, near), near), slideIn: slide(cling(0, gone), gone),
+  slideIn45: early(38, near, gone), slideIn62: early(52, near, gone), slideIn79: early(66, near, gone), slideOut86: early(72, gone, near),
 };
 
 // The travel is how far she has slipped, in strokes of the climb.
@@ -214,7 +256,7 @@ export function desktopWall(cat, id, u) {
       const ms = after ? mix(jump.swap, jump.end, u) : jump.swap * u;
       const turn = Math.abs(1 - 2 * swung(ms));
       const az = -63 * turn;
-      dress(cat, { ...off(ms), ...face(onScreen(az, roll(ms), after), level(ms)) });
+      wear(cat, { ...off(ms), ...face(onScreen(az, roll(ms), after), level(ms)) });
       if (ms > 730) {
         const start = snapshot(cat);
         desktopWalk(cat, 'stand', 0);
@@ -226,7 +268,7 @@ export function desktopWall(cat, id, u) {
       };
     }
   }
-  dress(cat, poses[id](u));
+  wear(cat, poses[id](u));
   if (id.startsWith('cling')) return { ...wall, travel: sunkBy.cling(u) / stroke };
   if (id.startsWith('pass')) return { ...wall, travel: sunkBy.pass(u) / stroke };
   return wall;

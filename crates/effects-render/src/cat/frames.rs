@@ -139,6 +139,10 @@ pub(super) const TRACKS: &[&str] = &[
     "slideIn",
     "alight",
     "alightOut",
+    "slideIn45",
+    "slideIn62",
+    "slideIn79",
+    "slideOut86",
 ];
 
 /// Tracks in which all four paws can be off the ground.
@@ -161,6 +165,10 @@ fn upright(id: &str) -> bool {
             | "slideIn"
             | "alight"
             | "alightOut"
+            | "slideIn45"
+            | "slideIn62"
+            | "slideIn79"
+            | "slideOut86"
     )
 }
 
@@ -1783,6 +1791,12 @@ impl Drawing {
             .iter()
             .find(|(_, range)| range.contains(&index))
             .map(|(&name, _)| (name, frames.poses[index].phase))
+    }
+
+    /// How far the paws have come in a pose, in the unit of its track.
+    pub(super) fn travel(&self, pose: Pose) -> f32 {
+        let frames = self.frames.as_ref();
+        frames.map_or(0., |frames| frames.poses[frames.index(pose)].travel)
     }
 
     fn clear(&mut self) {

@@ -29,6 +29,9 @@ pub const BLADE_RUNOUT: f32 = 16.0;
 /// Distance in points over which the plow and the snow it carries appear together.
 pub const BLADE_FADE: f64 = 76.0;
 
+/// The last of it hardly shows. It has faded, or the fir at the end of the Dock hides it.
+const REMNANT: f64 = 26.0;
+
 /// One frame of the vehicle, including the blade's path beyond the last snow column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -121,6 +124,17 @@ impl Plow {
     pub fn approach(&self) -> Option<[f64; 2]> {
         let trip = self.trip.as_ref().filter(|t| t.elapsed > 0.0)?;
         Some([trip.lane.left + trip.travelled, trip.lane.speed()])
+    }
+
+    /// The middle of what shows of it, or the end of the lane where it is about to come in.
+    /// `None` once it is out of sight.
+    pub fn sight(&self) -> Option<f64> {
+        let [tip, _] = self.approach()?;
+        let trip = self.trip.as_ref()?;
+        let Lane { left, right, .. } = trip.lane;
+        let rear = tip - TIP - REAR;
+        let shows = trip.exit_right.is_none() && rear < right - REMNANT;
+        shows.then(|| 0.5 * (tip.clamp(left, right) + rear.clamp(left, right)))
     }
 
     pub fn start(&mut self, size: [f64; 2], dock: Option<Rect>) {
@@ -393,6 +407,36 @@ mod tests {
             let tip = from + 3.0 * speed;
             assert!((plow.approach().unwrap()[0] - tip).abs() < 1e-6);
             assert!((bounds.x + bounds.width - tip - f64::from(BLADE_RUNOUT)).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn an_onlooker_never_sees_it_beyond_the_lane() {
+        for (dock, [left, right]) in [(DOCK, [126., 1386.]), (None, [0., SIZE[0]])] {
+            let mut plow = Plow::default();
+            assert_eq!(plow.sight(), None);
+            plow.start(SIZE, dock);
+            let mut seen = vec![];
+            let mut gone = 0.;
+            while plow.step(0.01, SIZE, dock, false, false).is_some() {
+                let Some(x) = plow.sight() else {
+                    gone += 0.01;
+                    continue;
+                };
+                assert_eq!(gone, 0., "back again");
+                if let Some(r) = plow
+                    .bounds()
+                    .filter(|r| r.x > left && r.x + r.width < right)
+                {
+                    let middle = r.x + 0.5 * (r.width - f64::from(BLADE_RUNOUT));
+                    assert!((x - middle).abs() < 1e-6);
+                }
+                seen.push(x);
+            }
+            assert!(seen.is_sorted() && (seen[0] - left).abs() < 1.);
+            assert!((right - seen.last().unwrap() - 0.5 * REMNANT).abs() < 1.);
+            // The fir takes a while to close behind it.
+            assert_eq!(gone > star_path::GROW, dock.is_some());
         }
     }
 

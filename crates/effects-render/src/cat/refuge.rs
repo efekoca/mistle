@@ -40,13 +40,17 @@ const ROUND_MS: f64 = 3200.;
 /// itself back up for it.
 const NEXT: f64 = 0.7;
 const BACK_MS: f64 = 700.;
+/// How the eyes come to rest when the plow drives out of sight, in shares of the way per ms².
+const HASTE: f64 = 4e-6;
+const BRAKE: f64 = 1.6e-6;
 /// Points out from the edge to its head, and from there to the middle of the plow when the cat
 /// starts to follow it by eye. Beyond the edge it looks after it for this far.
-const EYES: f64 = 22.;
+const EYES: f64 = 18.;
 const NEAR: f64 = 200.;
 const GONE: f64 = 220.;
-/// From the tip of the blade back to the middle of the plow.
+/// From the tip of the blade back to the middle of the plow, and how far that is below its head.
 const MIDDLE: f64 = 80.;
+const BELOW_HEAD: f64 = 107.;
 /// The share of a stroke by which its claws have slipped by then, and the most they may slip.
 const SLIP: f64 = 0.5;
 const SLACK: f64 = 0.9;
@@ -91,7 +95,6 @@ pub(super) struct Flight {
     takeoff: f64,
     /// The edge as last seen, to follow it.
     origin: [f64; 2],
-    plow_seen: bool,
     watch: Option<Watch>,
 }
 
@@ -105,9 +108,73 @@ struct Watch {
     until: f64,
     /// It won't come after all.
     missed: bool,
-    /// The share of its way past that the cat has followed, and what the plow adds to that.
+    /// The share of its way past that the cat has followed, and how fast that changes.
     seen: f64,
-    pace: f64,
+    speed: f64,
+    /// Where the eyes come to rest once it is out of sight.
+    stop: Option<f64>,
+}
+
+/// The tracks up on an edge, for a cat that faces it this way.
+struct Tracks {
+    settle: &'static str,
+    cling: &'static str,
+    pass: &'static str,
+    /// The slides, by the share of `pass` that they start from. Halfway down the ones in between
+    /// join the last.
+    slides: &'static [(f64, &'static str)],
+}
+
+const IN: Tracks = Tracks {
+    settle: "settleOut",
+    cling: "clingOut",
+    pass: "passIn",
+    slides: &[
+        (0., "slideOut"),
+        (38. / 84., "slideIn45"),
+        (52. / 84., "slideIn62"),
+        (66. / 84., "slideIn79"),
+        (1., "slideIn"),
+    ],
+};
+const OUT: Tracks = Tracks {
+    settle: "settleIn",
+    cling: "clingIn",
+    pass: "passOut",
+    slides: &[(0., "slideIn"), (72. / 84., "slideOut86"), (1., "slideOut")],
+};
+
+impl Tracks {
+    fn new(side: Facing) -> &'static Self {
+        match side {
+            Facing::Right => &IN,
+            Facing::Left => &OUT,
+        }
+    }
+
+    /// The slide from the pose at this share of `pass`, `t` of the way down.
+    fn slide(&self, seen: f64, t: f64) -> Pose {
+        let last = self.slides.len() - 1;
+        let i = self.first(seen);
+        let (_, track) = self.slides[i];
+        if i == 0 || i == last {
+            (track, t)
+        } else if t < 0.5 {
+            (track, 2. * t)
+        } else {
+            (self.slides[last].1, t)
+        }
+    }
+
+    /// The next share of `pass` at which a slide can start.
+    fn stop(&self, seen: f64) -> f64 {
+        self.slides[self.first(seen)].0
+    }
+
+    fn first(&self, seen: f64) -> usize {
+        let before = self.slides.partition_point(|&(at, _)| at < seen);
+        before.min(self.slides.len() - 1)
+    }
 }
 
 /// What has become of the edge that the cat is on or runs for.
@@ -203,24 +270,28 @@ impl Wall {
 }
 
 impl Flight {
-    pub(super) fn grip(&mut self, f: &Frame<'_>, plow: &Plow) -> Grip {
+    /// `travel` tells how far the claws have slipped in a pose, in strokes.
+    pub(super) fn grip(
+        &mut self,
+        f: &Frame<'_>,
+        plow: &Plow,
+        travel: impl Fn(Pose) -> f32,
+    ) -> Grip {
         let wall = self.wall;
         let side = wall.side.sign();
         let top = f64::from(wall.strokes);
+        let tracks = Tracks::new(wall.side);
         let hang = (f.state == State::Climb && f.stage == Stage::Hold)
             .then(|| self.hang(f.local_ms, plow));
-        let followed = self.watch.is_some_and(|w| w.seen > 0.);
+        let seen = self.watch.map_or(0., |w| w.seen);
+        let slack = if seen > 0. { wall.slip / SLIP } else { 1. };
         let (strokes, pose) = match (f.state, f.stage) {
             (State::Climb, Stage::Clip) => ((f.local_ms / STROKE_MS as f64).floor(), None),
             (State::Climb, Stage::Hold) => (top, hang),
             (State::Climb, _) => {
-                let track = match (wall.side, followed) {
-                    (Facing::Right, true) | (Facing::Left, false) => "slideIn",
-                    _ => "slideOut",
-                };
                 let t = (f.local_ms / SLIDE_MS as f64).min(1.);
-                let from = top - if followed { wall.slip } else { 0. };
-                (from * (1. - slid(t)), Some((track, t)))
+                let from = top - slack * f64::from(travel((tracks.pass, seen)));
+                (from * (1. - slid(t)), Some(tracks.slide(seen, t)))
             }
             _ => (0., None),
         };
@@ -228,7 +299,7 @@ impl Flight {
             hold: wall.hold.map(|v| v as f32),
             up: wall.up().map(|v| v as f32),
             strokes: strokes as f32,
-            slack: if followed { wall.slip / SLIP } else { 1. } as f32,
+            slack: slack as f32,
             side: side as f32,
             turn: (side * (wall.slope.atan().to_degrees() - 90.)) as f32,
             takeoff: self.takeoff as f32,
@@ -239,23 +310,29 @@ impl Flight {
     /// The pose this long after the climb.
     fn hang(&mut self, ms: f64, plow: &Plow) -> Pose {
         let side = self.wall.side;
-        let [settle, cling, pass] = match side {
-            Facing::Right => ["settleOut", "clingOut", "passIn"],
-            Facing::Left => ["settleIn", "clingIn", "passOut"],
-        };
+        let tracks = Tracks::new(side);
         let now = ms - SETTLE_MS;
         if now < 0. {
-            return (settle, ms / SETTLE_MS);
+            return (tracks.settle, ms / SETTLE_MS);
         }
-        // How much of its way past the plow has covered, and what it adds per millisecond.
-        let way = plow.approach().map(|[tip, speed]| {
-            let eyes = self.wall.top()[0] - side.sign() * EYES;
-            let before = if side == Facing::Right { NEAR } else { GONE };
-            let past = tip - MIDDLE - eyes + before;
-            [past, speed / 1000.].map(|v| v / (NEAR + GONE))
-        });
+        // The share of its way past at which the eyes find the plow, the one that it has really
+        // covered, and what it adds per millisecond.
+        let way = plow
+            .sight()
+            .zip(plow.approach())
+            .map(|(middle, [tip, speed])| {
+                let eyes = self.wall.top()[0] - side.sign() * EYES;
+                let before = if side == Facing::Right { NEAR } else { GONE };
+                let share = |out: f64| (out + before) / (NEAR + GONE);
+                // On a slope the whole pose leans, and the gaze with it.
+                let lean = side.sign() * self.wall.slope.atan();
+                let bearing = ((middle - eyes) / BELOW_HEAD).atan() + lean;
+                let out = BELOW_HEAD * bearing.clamp(-1.2, 1.2).tan();
+                let pace = speed / 1000. / (NEAR + GONE);
+                [share(out), share(tip - MIDDLE - eyes), pace]
+            });
         let w = self.watch.get_or_insert_with(|| {
-            let wait = way.map_or(0., |[past, pace]| (-past / pace).max(0.));
+            let wait = way.map_or(0., |[_, past, pace]| (-past / pace).max(0.));
             let rounds = (wait / ROUND_MS).round();
             Watch {
                 now,
@@ -264,7 +341,8 @@ impl Flight {
                 until: if rounds > 0. { wait } else { 0. },
                 missed: way.is_none(),
                 seen: 0.,
-                pace: 0.,
+                speed: 0.,
+                stop: None,
             }
         });
         let passed = now - std::mem::replace(&mut w.now, now);
@@ -275,32 +353,38 @@ impl Flight {
             w.until = w.until.min(rounds.ceil() * w.round);
         }
         if w.waited < w.until {
-            return (cling, rounds.fract());
+            return (tracks.cling, rounds.fract());
         }
-        if way.is_some_and(|[past, _]| w.missed || past < w.seen - NEXT) {
-            w.seen -= passed / BACK_MS * (0.2 + 4. * w.seen * (1. - w.seen));
-            if w.seen <= 0. {
+        if let Some([target, past, pace]) = way {
+            w.stop = None;
+            w.speed = if w.missed || past < w.seen - NEXT {
+                -(0.2 + 4. * w.seen * (1. - w.seen)) / BACK_MS
+            } else {
+                pace * (1. + 8. * (target - w.seen)).clamp(0.3, 5.)
+            };
+            w.seen = (w.seen + w.speed * passed).min(1.);
+            if w.seen <= 0. && w.speed < 0. {
                 self.watch = None;
-                return (cling, 0.);
+                return (tracks.cling, 0.);
             }
-            return (pass, w.seen);
+        } else {
+            // It has driven out of sight. The eyes go on for a moment, to where a slide can start.
+            let speed = w.speed.max(0.);
+            let ahead = w.seen + speed * speed / (4. * BRAKE);
+            let stop = *w.stop.get_or_insert_with(|| tracks.stop(ahead));
+            w.speed = (speed + HASTE * passed).min((2. * BRAKE * (stop - w.seen)).sqrt());
+            w.seen = (w.seen + w.speed * passed).min(stop);
         }
-        if w.missed {
-            return (cling, 0.);
+        if w.seen == 0. {
+            return (tracks.cling, 0.);
         }
-        // Its eyes catch up with the plow, or look a little longer to where that has vanished.
-        let rate = way.map_or(1.5, |[past, pace]| {
-            w.pace = pace;
-            (1. + 8. * (past - w.seen)).clamp(0.3, 5.)
-        });
-        w.seen = (w.seen + rate * w.pace * passed).min(1.);
-        (pass, w.seen)
+        (tracks.pass, w.seen)
     }
 
     /// Whether the cat has seen enough.
     fn seen_off(&self) -> bool {
         self.watch
-            .is_some_and(|w| w.seen >= 1. || w.missed && w.waited >= w.until)
+            .is_some_and(|w| w.seen >= 1. || w.stop == Some(w.seen))
     }
 }
 
@@ -355,7 +439,6 @@ impl Cat {
                     leap,
                     takeoff: lane.y,
                     origin: self.edge(wall, snow, view).unwrap_or_default().0,
-                    plow_seen: false,
                     watch: None,
                 };
                 best = Some((cost, now, refuge, flight));
@@ -485,14 +568,10 @@ impl Cat {
         let lost = !flight.wall.fits([low.min(lane.y), high])
             || !self.in_sight(snow, view, flight.wall)
             || self.state != State::Climb && !(50. ..=120.).contains(&reach);
-        flight.plow_seen |= plow.bounds().is_some();
         let edge = flight.wall.hold[0].max(flight.wall.top()[0]);
-        let clear = !plow.running()
-            || plow.on_dock() != Some(lane.dock)
-            || edge + LANDING < lane.span[1]
-                && flight.plow_seen
-                && plow.bounds().is_none_or(|b| b.x > edge + LANDING);
-        self.flight = Some(flight);
+        let clear = plow.on_dock() != Some(lane.dock)
+            || plow.sight().is_none()
+            || plow.bounds().is_some_and(|b| b.x > edge + LANDING);
         if lost {
             return Some(Way::Lost(fall));
         }
