@@ -74,7 +74,7 @@ The CPU gets back only what the rules need, such as the highest point of each pi
 
 Mistle reads where windows are, and that needs no permission. A thread polls the window list ten times a second and does less when nothing has changed. While you hold the mouse button on a window, only that window is followed, at display speed, because it may be about to move.
 
-There's a single overlay above every window. Flakes that should be behind a window are masked by its rectangle.
+There's a single overlay above the app windows and the Dock. Whatever should be behind a window, a far flake or the pile on another window, is masked by its rectangle. On the Mac, the menu bar, menus and popovers lie above the overlay, so they cover the snow by themselves. Panels that float lower, such as a player's controls, are masked like windows, but no snow settles on them.
 
 The overlay never takes a click. Objects you can grab use one small separate panel that follows the pointer.
 

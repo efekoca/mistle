@@ -10,3 +10,4 @@ All measurements come from the development Mac: M2 Pro, macOS 27.0.1. "ms/s" mea
 4. [One overlay and a window mask](0004-one-overlay.md)
 5. [Colour is premultiplied after encoding](0005-encoded-colour.md)
 6. [Kiri is rendered ahead of time](0006-rendered-cat.md)
+7. [The overlay lies just above the Dock](0007-above-the-dock.md)
