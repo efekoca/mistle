@@ -16,7 +16,7 @@ None of this leaves your computer, and Mistle doesn't save any of it.
 
 ## What it saves
 
-Your settings, your snowmen and decorations, where your previous wallpaper is and any crash reports. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
+Your settings, your snowmen and decorations, where your previous wallpaper is and any crash reports. On Linux, while Hide Everything Else is on, also a list of what it hid, by number and not by name, so that a crash can't leave it hidden. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
 
 ## What goes over the internet
 
