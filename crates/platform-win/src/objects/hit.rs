@@ -20,6 +20,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, ClientToScreen, GetStockObject, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::SystemServices::MK_LBUTTON;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetLastInputInfo, LASTINPUTINFO, ReleaseCapture, SetCapture,
 };
@@ -508,7 +509,7 @@ unsafe extern "system" fn wnd_proc(
         Rc::increment_strong_count(raw);
         Rc::from_raw(raw)
     };
-    handle_message(hwnd, &ctx, msg, lparam).unwrap_or_else(|| {
+    handle_message(hwnd, &ctx, msg, wparam, lparam).unwrap_or_else(|| {
         // SAFETY: Forwarding unhandled messages to the default window procedure.
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     })
@@ -523,7 +524,13 @@ fn mouse_position(hwnd: HWND, lparam: LPARAM, monitor: Monitor) -> Option<[f64; 
         .then(|| monitor.pixel_point_to_local(pt.x, pt.y))
 }
 
-fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Option<LRESULT> {
+fn handle_message(
+    hwnd: HWND,
+    ctx: &HitContext,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> Option<LRESULT> {
     match msg {
         WM_SETCURSOR => {
             let pressed = ctx.state.borrow().pressed;
@@ -581,7 +588,7 @@ fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Opt
             }
             Some(LRESULT(0))
         }
-        WM_MOUSEMOVE => {
+        WM_MOUSEMOVE if wparam.0 & MK_LBUTTON.0 as usize != 0 => {
             let target = {
                 let state = ctx.state.borrow();
                 if !state.pressed {
@@ -609,7 +616,8 @@ fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Opt
             }
             Some(LRESULT(0))
         }
-        WM_LBUTTONUP => {
+        // A release can be lost, as to the lock screen: the pointer then moves without the button.
+        WM_LBUTTONUP | WM_MOUSEMOVE => {
             let (target, last) = {
                 let mut state = ctx.state.borrow_mut();
                 if !state.pressed {
@@ -620,6 +628,7 @@ fn handle_message(hwnd: HWND, ctx: &HitContext, msg: u32, lparam: LPARAM) -> Opt
             };
             let local = target
                 .as_ref()
+                .filter(|_| msg == WM_LBUTTONUP)
                 .and_then(|t| mouse_position(hwnd, lparam, t.monitor));
             // Release capture and hide before calling into the desk or user callbacks;
             // `pressed` is already false so the synchronous `WM_CAPTURECHANGED` is a no-op.
@@ -830,6 +839,65 @@ mod tests {
         // Dropping destroys the HWND cleanly.
         drop(window);
         assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+    }
+
+    #[test]
+    fn a_move_without_the_button_ends_a_drag_whose_release_was_lost() {
+        let store = DesktopStore::open(None, false, None, 0, || {});
+        let tree = Tree {
+            enabled: true,
+            ..Tree::default()
+        };
+        store.set_objects(tree, 100, ObjectLayer::Behind, SnowmanStyle::default());
+        let mut window = HitWindow::new(
+            Arc::clone(&store),
+            &effects_core::Settings::default().cat_label(),
+            Box::new(|| {}),
+            Box::new(|_| {}),
+        )
+        .expect("create hit window");
+        let hwnd = window.hwnd();
+        let monitor = sample_monitor();
+        let key: Arc<str> = Arc::from("primary");
+        let base = || {
+            store
+                .desk(&key, monitor.size_points(), |d, _, _, _| d.tree_base())
+                .expect("a tree")
+        };
+        store.desk(&key, monitor.size_points(), |d, _, _, _| {
+            d.step_on_desktop(1.0, None, &[]);
+        });
+        let send = |msg, buttons, aside: i16| {
+            let at = LPARAM((5 << 16) | (5 + aside) as isize);
+            unsafe { SendMessageW(hwnd, msg, Some(WPARAM(buttons)), Some(at)) };
+        };
+        let left = MK_LBUTTON.0 as usize;
+        let mut pick_up = || {
+            let [x, floor] = base();
+            let trunk = HitArea {
+                rect: Rect::new(x - 5.0, floor - 15.0, 10.0, 10.0),
+                kind: HitKind::Object { front: false },
+            };
+            window.hover(
+                Arc::clone(&key),
+                monitor,
+                Some((trunk, ObjectLayer::Behind)),
+            );
+            send(WM_LBUTTONDOWN, left, 0);
+            assert!(window.is_pressed() && store.holding());
+            [x, floor]
+        };
+
+        let [x, floor] = pick_up();
+        send(WM_MOUSEMOVE, left, 200);
+        assert!(store.holding());
+        send(WM_MOUSEMOVE, 0, 700);
+        assert!(!store.holding());
+        assert_eq!(base(), [x + 200.0, floor]);
+
+        pick_up();
+        send(WM_LBUTTONUP, 0, 0);
+        assert!(!store.holding() && !window.is_pressed());
     }
 
     #[test]

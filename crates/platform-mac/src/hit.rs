@@ -5,8 +5,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
-use dispatch2::{DispatchQueue, DispatchRetained};
+use dispatch2::{DispatchQueue, DispatchRetained, DispatchTime};
 use effects_core::ipc::Snowballs;
 pub(crate) use effects_core::objects::HitKind;
 use effects_core::objects::{Desk, Desks, Objects, SnowballScope};
@@ -544,6 +545,25 @@ enum Phase {
     Down,
     Drag,
     Up,
+    /// The button is up, but its release never came.
+    Lost,
+}
+
+/// Only a release ends a drag, and the system can lose one. Then nothing could be picked up again
+/// on any screen, so look at the button itself: twice, as a release may just be late.
+fn watch_button(was_up: bool) {
+    let when = DispatchTime::try_from(Duration::from_millis(500)).expect("short delay");
+    let _ = DispatchQueue::main().after(when, move || {
+        if !HIT.with(|h| h.borrow().as_ref().is_some_and(|hit| hit.pressed)) {
+            return;
+        }
+        let up = NSEvent::pressedMouseButtons() & 1 == 0;
+        if up && was_up {
+            pointer(Phase::Lost);
+        } else {
+            watch_button(up);
+        }
+    });
 }
 
 /// Hands the pointer to the desk of the object the panel is over.
@@ -576,9 +596,10 @@ fn pointer(phase: Phase) {
                     check_undo = d.holding_ball() && !d.moved_balls();
                     d.drag(local, now);
                 }
-                Phase::Up if hit.pressed => {
+                Phase::Up | Phase::Lost if hit.pressed => {
                     toy = d.moved_balls();
-                    if d.holding_cat() {
+                    // After a lost release the pointer may be anywhere.
+                    if d.holding_cat() && matches!(phase, Phase::Up) {
                         d.drag(local, now);
                     }
                     d.release(now);
@@ -595,6 +616,8 @@ fn pointer(phase: Phase) {
         }
         if !hit.pressed {
             hide(hit);
+        } else if matches!(phase, Phase::Down) {
+            watch_button(false);
         }
     });
 }
