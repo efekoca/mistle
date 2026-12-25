@@ -59,7 +59,6 @@ struct Hooks {
 struct Opening {
     url: Text,
     shim: Text,
-    icon: Text,
 }
 
 unsafe extern "C" {
@@ -252,8 +251,6 @@ pub fn run(tour: bool) -> i32 {
             .filter(|agent| agent.is_file()),
         wallpapers: discover_wallpaper_previews(&folders.wallpapers),
     };
-    let icon = folders.art.join("../icon.png");
-    let icon = icon.to_string_lossy();
     let room = Box::into_raw(Box::new(Room {
         folders,
         events,
@@ -273,7 +270,6 @@ pub fn run(tour: bool) -> i32 {
     let opening = Opening {
         url: Text::of(URL),
         shim: Text::of(SHIM),
-        icon: Text::of(&*icon),
     };
     // SAFETY: both outlive the call, and `room` is never freed: the other threads may still wake
     // the window while the process ends.

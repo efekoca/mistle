@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mistle
+Comment=Snow for your desktop
+Exec=mistle
+Icon=app.getmistle.mistle
+Categories=Utility;
+Keywords=snow;winter;weather;wallpaper;tree;cat;
+StartupNotify=false

@@ -55,7 +55,6 @@ struct Hooks {
 struct Start {
     Text url;
     Text shim;
-    Text icon;
 };
 }
 
@@ -195,8 +194,8 @@ int home_run(const Hooks *to, const Start *start) {
     static char *argv[] = {name, nullptr};
     QApplication app(argc, argv);
     QApplication::setApplicationDisplayName(QStringLiteral("Mistle"));
-    QGuiApplication::setDesktopFileName(QStringLiteral("app.getmistle.mistle.home"));
-    QGuiApplication::setWindowIcon(QIcon(string(start->icon)));
+    QGuiApplication::setDesktopFileName(QStringLiteral("app.getmistle.mistle"));
+    QGuiApplication::setWindowIcon(QIcon::fromTheme(QGuiApplication::desktopFileName()));
 
     // Without a name, it keeps nothing on the disk.
     QWebEngineProfile profile;
