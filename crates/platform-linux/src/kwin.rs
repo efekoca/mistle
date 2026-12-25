@@ -102,6 +102,13 @@ struct Known {
     since: f64,
 }
 
+/// A panel from its top down to the edge of the screen, and how far above the edge it floats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub rect: Rect,
+    pub gap: f64,
+}
+
 /// KWin's latest word on every window, with the small ids the shared crates use. Times are the
 /// caller's monotonic seconds.
 pub struct Windows {
@@ -263,12 +270,12 @@ impl Windows {
         Rect::new(x, y, w, h).relative_to(screen)
     }
 
-    /// The panel along the bottom of `screen` and the gap under it, in the screen's coordinates.
+    /// The panel along the bottom of `screen`, in the screen's coordinates.
     ///
     /// Plasma's panel floats inside its window, by the same margin on every side, until an app
     /// window comes near; then it fills the width and stands on the edge. Its window is the same
     /// either way, but the height it reserves is the panel's own.
-    pub fn panel(&self, screen: &Rect) -> Option<Rect> {
+    pub fn panel(&self, screen: &Rect) -> Option<Bar> {
         let free = self.free(screen);
         let reserved = screen.height - free.y - free.height;
         let shown = |kind| {
@@ -290,17 +297,18 @@ impl Windows {
         }
         let margin = ((frame.height - reserved) / 2.0).max(0.0);
         let near = shown(Kind::App).any(|w| w.intersects(&frame));
-        let (inset, height) = if near {
+        let (gap, height) = if near {
             (0.0, reserved)
         } else {
             (margin, frame.height - margin)
         };
-        Some(Rect::new(
-            frame.x + inset,
+        let rect = Rect::new(
+            frame.x + gap,
             screen.height - height,
-            frame.width - 2.0 * inset,
+            frame.width - 2.0 * gap,
             height,
-        ))
+        );
+        Some(Bar { rect, gap })
     }
 
     /// App windows front to back. Windows elsewhere are held so their snow waits.
@@ -491,21 +499,22 @@ mod tests {
     #[test]
     fn a_panel_catches_snow_where_plasma_draws_it() {
         let (mut windows, report) = listed();
+        let bar = |rect, gap| Some(Bar { rect, gap });
         let flat = Rect::new(0.0, 956.0, 1600.0, 44.0);
-        assert_eq!(windows.panel(&SCREEN), Some(flat));
+        assert_eq!(windows.panel(&SCREEN), bar(flat, 0.0));
         // As Plasma 6.8 reports its floating panel: 46 points high, 8 from every edge.
         let mut floating = with(&report, "{k}", |k| (k.y, k.h) = (938.0, 62.0));
         floating.screens[0].area = Some([0.0, 0.0, 1600.0, 954.0]);
         windows.report(floating.clone(), 2.0);
         assert_eq!(
             windows.panel(&SCREEN),
-            Some(Rect::new(8.0, 946.0, 1584.0, 54.0))
+            bar(Rect::new(8.0, 946.0, 1584.0, 54.0), 8.0)
         );
         let near = with(&floating, "{b}", |w| (w.y, w.h) = (300.0, 654.0));
         windows.report(near, 3.0);
         assert_eq!(
             windows.panel(&SCREEN),
-            Some(Rect::new(0.0, 954.0, 1600.0, 46.0)),
+            bar(Rect::new(0.0, 954.0, 1600.0, 46.0), 0.0),
             "a window near it brings it down"
         );
         floating.screens[0].area = Some([0.0, 0.0, 1600.0, 1000.0]);
@@ -556,7 +565,7 @@ mod tests {
         assert_eq!(windows.panel(&SCREEN), None);
         let second = windows.screen("Virtual-2").unwrap();
         assert_eq!(
-            windows.panel(&second),
+            windows.panel(&second).map(|bar| bar.rect),
             Some(Rect::new(0.0, 956.0, 1600.0, 44.0))
         );
     }

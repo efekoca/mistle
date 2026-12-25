@@ -37,7 +37,7 @@ use crate::control::Control;
 use crate::desktop::{Counts, Desktop, Room, Wish};
 use crate::hesper::Hesper;
 use crate::ipc::Said;
-use crate::kwin::{self, Feed, Windows};
+use crate::kwin::{self, Bar, Feed, Windows};
 use crate::overlay::{Overlay, Page, Place, Size};
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
@@ -50,8 +50,8 @@ mod backdrop;
 
 use backdrop::Backdrop;
 
-/// Breeze rounds its windows this much. Provisional: a theme can change it.
-const WINDOW_RADIUS: f32 = 5.0;
+/// Breeze rounds its windows and its floating panel this much. Provisional: a theme can change it.
+const RADIUS: f32 = 5.0;
 /// Seconds the snow takes to appear, or to disappear when the user stops it.
 const FADE: f64 = 0.3;
 
@@ -216,8 +216,7 @@ impl Fall {
         let [width, height] = size.points.map(|n| n as f32);
         let mut snow = Snow::new(width, height, weather.density, settings.fps() as f32);
         snow.set_wind(weather.wind);
-        snow.set_window_corner_radius(WINDOW_RADIUS);
-        snow.set_dock_corner_radius(0.0);
+        snow.set_window_corner_radius(RADIUS);
         snow.set_power_scale(around.power.flake_scale());
         snow.set_reduce_motion(around.session.reduce_motion);
         let mut fall = Self {
@@ -1205,7 +1204,7 @@ impl App {
             let panel = screen.and_then(|s| self.windows.panel(&s));
             Display {
                 floor: screen.map_or(0.0, |s| s.height),
-                dock: panel.filter(|_| settings.dock_support),
+                dock: panel.map(|bar| bar.rect).filter(|_| settings.dock_support),
                 enabled: known && !settings.screens_off.contains(name),
             }
         });
@@ -1302,8 +1301,12 @@ impl App {
         for &window in &local.minimised {
             snow.spill(window);
         }
-        let panel = self.windows.panel(&frame).filter(|_| settings.dock_support);
-        let panel = snow.dock_towards(panel);
+        let bar = self.windows.panel(&frame).filter(|_| settings.dock_support);
+        if let Some(Bar { gap, .. }) = bar {
+            let radius = if gap > 0.0 { RADIUS } else { 0.0 };
+            snow.set_dock_glass([0.0, 0.0, gap as f32], radius);
+        }
+        let panel = snow.dock_towards(bar.map(|bar| bar.rect));
         snow.set_dock(panel);
         snow.set_panels(&local.panels);
         let pointer = self.feed.as_ref().and_then(Feed::pointer);
