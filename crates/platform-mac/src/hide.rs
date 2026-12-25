@@ -10,8 +10,8 @@ use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy as Policy,
     NSApplicationDidChangeScreenParametersNotification, NSApplicationDidResignActiveNotification,
-    NSApplicationPresentationOptions as Options, NSBackingStoreType, NSColor, NSEvent, NSPanel,
-    NSRunningApplication, NSScreen, NSWindowStyleMask, NSWorkspace,
+    NSApplicationPresentationOptions as Options, NSBackingStoreType, NSColor, NSEvent, NSEventType,
+    NSPanel, NSRunningApplication, NSScreen, NSWindowStyleMask, NSWorkspace,
     NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_core_foundation::CGRect;
@@ -51,9 +51,13 @@ define_class!(
             }
         }
 
-        #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, _event: &NSEvent) {
-            remind();
+        // `mouseDown:` misses the first click on a curtain that isn't key.
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            if event.r#type() == NSEventType::LeftMouseDown {
+                remind();
+            }
+            let _: () = unsafe { msg_send![super(self), sendEvent: event] };
         }
     }
 );
@@ -146,7 +150,7 @@ fn begin(since: Instant) {
         after(STEP, move || begin(since));
         return;
     }
-    let hint = menu::hint(mtm, hit::pointer_frame(mtm));
+    let hint = menu::hint(mtm);
     hint.setAlphaValue(0.0);
     AWAY.set(Some(Away {
         apps: None,
@@ -286,6 +290,7 @@ fn remind() {
     AWAY.with_borrow(|away| {
         let Some(away) = away else { return };
         away.reminded.set(Instant::now());
+        menu::place_hint(&away.hint, hit::pointer_frame(main_thread()));
         away.hint.orderFrontRegardless();
         pause::set_alpha(&away.hint, 1.0, 0.4, None);
     });

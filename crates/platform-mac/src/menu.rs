@@ -66,18 +66,22 @@ thread_local! {
     static PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Says how to bring back what is hidden, low on the screen at `screen`.
-pub(crate) fn hint(mtm: MainThreadMarker, screen: CGRect) -> Retained<NSPanel> {
+/// Says how to bring back what is hidden.
+pub(crate) fn hint(mtm: MainThreadMarker) -> Retained<NSPanel> {
     let hint = view::Hint::new(mtm);
-    let size = hint.frame().size;
-    let at = CGPoint::new(
-        (screen.mid().x - size.width / 2.).round(),
-        (screen.min().y + 0.16 * screen.size.height).round(),
-    );
     let level = CGWindowLevelKey::DesktopIconWindowLevelKey;
-    let panel = overlay::bare(mtm, CGRect::new(at, size), level, 1);
+    let panel = overlay::bare(mtm, hint.frame(), level, 1);
     panel.setContentView(Some(&hint));
     panel
+}
+
+/// Puts the hint low on the screen at `screen`.
+pub(crate) fn place_hint(hint: &NSPanel, screen: CGRect) {
+    let size = hint.frame().size;
+    hint.setFrameOrigin(CGPoint::new(
+        (screen.mid().x - size.width / 2.).round(),
+        (screen.min().y + 0.16 * screen.size.height).round(),
+    ));
 }
 
 fn update_button(items: &Items) {
