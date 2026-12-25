@@ -23,6 +23,22 @@ pub struct CatPart {
 }
 
 impl CatPart {
+    /// Fills the gap to `other`, no wider than the narrower of the two.
+    pub fn joined(self, other: Self) -> Self {
+        let [dx, dy] = [0, 1].map(|i| other.center[i] - self.center[i]);
+        let apart = dx.hypot(dy);
+        let r = self.axes[1].min(other.axes[1]);
+        Self {
+            center: [0, 1].map(|i| 0.5 * (self.center[i] + other.center[i])),
+            axes: [0.5 * apart + r, r],
+            rotation: if apart > 0.0 {
+                [dx / apart, dy / apart]
+            } else {
+                [1.0, 0.0]
+            },
+        }
+    }
+
     fn normalized(self, at: [f64; 2]) -> [f64; 2] {
         let dx = at[0] - self.center[0];
         let dy = at[1] - self.center[1];
@@ -194,7 +210,14 @@ impl CatTarget {
         if at[1] >= self.snow_top_over(at[0], at[0]) {
             return None;
         }
-        let rect = self.parts().iter().find_map(|p| p.inscribed_rect(at))?;
+        let parts = self.parts();
+        // Curled up, the head lies on the chest and leaves a gap before the hips.
+        let joint = match *parts {
+            [_, chest, hips] => Some(chest.joined(hips)),
+            _ => None,
+        };
+        let mut solid = parts.iter().chain(&joint);
+        let rect = solid.find_map(|p| p.inscribed_rect(at))?;
         let mut x0 = rect.x.max(0.0);
         let mut y0 = rect.y.max(0.0);
         let mut x1 = (rect.x + rect.width).min(self.screen[0]);
@@ -477,6 +500,26 @@ mod tests {
             crowded.push_occluder(Rect::new(285.0 + i as f64 * 0.5, 455.0, 4.0, 4.0));
         }
         assert!(crowded.hit_rect(head).is_none());
+    }
+
+    #[test]
+    fn the_gap_between_chest_and_hips_can_be_clicked() {
+        let part = |center, axes| CatPart {
+            center,
+            axes,
+            rotation: [1.0, 0.0],
+        };
+        let chest = part([310.0, 465.0], [7.0, 6.0]);
+        let mut target = CatTarget::new([300.0, 480.0], [800.0, 500.0]);
+        target.push_part(part([322.0, 462.0], [9.0, 7.0]));
+        target.push_part(chest);
+        let middle = [300.0, 467.5];
+        assert!(target.hit_rect(middle).is_none());
+
+        target.push_part(part([290.0, 470.0], [8.0, 7.0]));
+        assert!(target.hit_rect(middle).is_some());
+        assert!(target.hit_rect([300.0, 460.0]).is_none());
+        assert_eq!(chest.joined(chest).axes, [6.0, 6.0]);
     }
 
     #[test]
