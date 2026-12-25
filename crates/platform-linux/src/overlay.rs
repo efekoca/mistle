@@ -223,8 +223,11 @@ pub struct Overlay {
     copying: bool,
 }
 
+/// How an error starts that says so.
+pub const LOST: &str = "lost the compositor";
+
 fn lost(e: impl std::fmt::Display) -> String {
-    format!("lost the compositor: {e}")
+    format!("{LOST}: {e}")
 }
 
 /// Whether it went through; false when the socket is full or empty for now, which is no loss.

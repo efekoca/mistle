@@ -38,7 +38,7 @@ use crate::desktop::{Counts, Desktop, Room, Wish};
 use crate::hesper::Hesper;
 use crate::ipc::Said;
 use crate::kwin::{self, Bar, Feed, Windows};
-use crate::overlay::{Overlay, Page, Place, Size};
+use crate::overlay::{LOST, Overlay, Page, Place, Size};
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
@@ -52,6 +52,10 @@ use backdrop::Backdrop;
 
 /// Breeze rounds its windows and its floating panel this much. Provisional: a theme can change it.
 const RADIUS: f32 = 5.0;
+/// How long KWin may take to start again after a crash.
+const RETURN: Duration = Duration::from_secs(30);
+/// One that goes sooner after Mistle's start may do so because of Mistle, which then stays away.
+const SETTLED: Duration = Duration::from_secs(60);
 /// Seconds the snow takes to appear, or to disappear when the user stops it.
 const FADE: f64 = 0.3;
 
@@ -129,13 +133,39 @@ fn ending() -> io::Result<OwnedFd> {
 }
 
 fn rings(fd: &OwnedFd) -> bool {
+    rings_within(fd, Duration::ZERO)
+}
+
+fn rings_within(fd: &OwnedFd, wait: Duration) -> bool {
     let mut poll = libc::pollfd {
         fd: fd.as_raw_fd(),
         events: libc::POLLIN,
         revents: 0,
     };
     // SAFETY: one valid pollfd.
-    unsafe { libc::poll(&mut poll, 1, 0) > 0 }
+    unsafe { libc::poll(&mut poll, 1, wait.as_millis() as libc::c_int) > 0 }
+}
+
+/// Whether the compositor, which has just gone, starts again before the session ends.
+fn compositor_returns(ending: &OwnedFd) -> bool {
+    let (tell, heard) = mpsc::channel();
+    std::thread::spawn(move || {
+        // Its socket may outlive it, and then nothing answers before it is back.
+        while Overlay::connect().is_err() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let _ = tell.send(());
+    });
+    let lost = Instant::now();
+    while lost.elapsed() < RETURN {
+        if rings_within(ending, Duration::from_millis(100)) {
+            return false;
+        }
+        if heard.try_recv().is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 fn clock() -> Clock {
@@ -354,6 +384,7 @@ pub fn run(options: Options) -> Result<(), String> {
     };
     let reports = options.path.as_deref().and_then(crash::install);
     let path = options.path.clone();
+    let start = Instant::now();
     let ran = attend(
         options,
         server,
@@ -366,6 +397,20 @@ pub fn run(options: Options) -> Result<(), String> {
     // Without a compositor there is nothing left to do, which is no crash.
     if let Some(Err(e)) = reports.map(|reports| reports.finish()) {
         eprintln!("can't note that Mistle ended well: {e}");
+    }
+    if let Err(e) = &ran
+        && e.starts_with(LOST)
+        && start.elapsed() > SETTLED
+        && compositor_returns(&ending)
+        && let Some(program) = login::program()
+    {
+        eprintln!("starting again, as {e}");
+        let e = update::restart(&program, false);
+        return Err(format!("couldn't start again: {e}"));
+    }
+    if let Some(path) = &path {
+        // The lock beside it is still ours. A refused connection says the same, so it may fail.
+        let _ = std::fs::remove_file(path.with_file_name("agent.sock"));
     }
     let Some(image) = ran? else {
         return Ok(());

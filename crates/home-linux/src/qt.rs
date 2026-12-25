@@ -225,7 +225,8 @@ pub fn run(tour: bool) -> i32 {
         token: env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default(),
     };
     let to = events.clone();
-    let first = single::first(&folder.join("home.sock"), &wish, move |wish| {
+    let socket = folder.join("home.sock");
+    let first = single::first(&socket, &wish, move |wish| {
         let _ = to.send(Event::Again(wish));
         // SAFETY: it may be called at any time.
         unsafe { home_wake() };
@@ -273,5 +274,7 @@ pub fn run(tour: bool) -> i32 {
     };
     // SAFETY: both outlive the call, and `room` is never freed: the other threads may still wake
     // the window while the process ends.
-    unsafe { home_run(&hooks, &opening) }
+    let code = unsafe { home_run(&hooks, &opening) };
+    let _ = std::fs::remove_file(socket);
+    code
 }
