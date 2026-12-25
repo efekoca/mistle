@@ -1,5 +1,5 @@
 #!/bin/bash
-# Adds the Linux packages to a release that is already public.
+# Adds the Linux packages to a release that is already public, and makes it the latest one.
 #
 #   scripts/release-linux.sh 0.1.0
 #
@@ -53,11 +53,12 @@ signature=$("${sign[@]}" -p announcement)
 { base64 --decode <<< "$signature" | xxd -p -c 64; cat announcement; } > linux-update.txt
 
 gh release download "$tag" --pattern SHA256SUMS --output SHA256SUMS --clobber
-grep -v '\.AppImage$\|\.deb$' SHA256SUMS > sums || true
+grep -vE '\.(AppImage|deb)$' SHA256SUMS > sums || true
 shasum -a 256 "${packages[@]}" >> sums
 mv sums SHA256SUMS
 # The announcement goes last, when what it announces is there.
 gh release upload "$tag" --clobber "${packages[@]}" ./*.blocks SHA256SUMS
 gh release upload "$tag" --clobber linux-update.txt
+gh release edit "$tag" --latest
 rm -rf "$work"
-echo "$tag has its Linux packages."
+echo "$tag has its Linux packages and is the latest release."

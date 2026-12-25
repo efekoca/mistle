@@ -183,6 +183,14 @@ fn it_looks_once_a_day_and_tells_of_a_version_once() {
     );
     assert_eq!(again.offer(), Offer::Update);
 
+    let day = NOW + 2 * DAY_MS;
+    assert_eq!(again.mind(now, day), Ok(Next::Check), "it goes on");
+    let later = News::Latest(Some(release("99.0.1", b"")));
+    let Next::Tell(told) = again.hear(later, now, day) else {
+        panic!("a later version is news too")
+    };
+    assert!(told.contains("99.0.1"));
+
     again.set_automatic(false).unwrap();
     let mut off = updates(Way::Package, &dir);
     assert!(!off.state().automatic);
@@ -349,6 +357,13 @@ fn a_version_that_runs_takes_the_place_and_no_other_does() {
     assert!((blocks..blocks + 4000).contains(&sent.load(Ordering::Relaxed)));
     assert!(new_image.patch(&url("good"), &part, &here).is_err());
     assert_eq!(fs::read(&here).unwrap(), old);
+
+    let huge = Release {
+        size: u64::MAX,
+        ..new.clone()
+    };
+    let refused = huge.fetch_to(&part, &here).unwrap_err();
+    assert!(refused.contains("There is room for"), "{refused}");
 
     fs::write(&part, b"no program").unwrap();
     assert!(fetch::try_out(&part, "99.0.0").is_err());

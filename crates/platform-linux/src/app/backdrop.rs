@@ -28,6 +28,8 @@ use crate::wallpaper::{Changes, Plasma, Wallpapers};
 const MOMENT: Duration = Duration::from_secs(3);
 /// The clock may be set, and the computer sleep, so the hour is looked up this often.
 const OFTEN: Duration = Duration::from_secs(60);
+/// A Plasma that hasn't answered by now isn't there, or hangs; this long later it is asked again.
+const LATER: Duration = Duration::from_secs(600);
 /// Seconds a window has to hide the desktop before the light behind it goes.
 const HIDDEN: f64 = 1.0;
 
@@ -47,12 +49,18 @@ pub struct Backdrop {
     wallpapers: Wallpapers<Plasma>,
     /// What the pictures keep to, as every client hears it.
     pub kept: Kept,
-    /// Plasma has shown its desktops, so it can be asked without waiting.
-    found: bool,
+    /// When Plasma last gave a sign: right after one, what it is asked for won't keep the snow
+    /// waiting.
+    answered: Option<Instant>,
+    /// Since when it is being asked for one.
+    asked: Option<Instant>,
+    /// Its desktops may show something else than they did.
+    stale: bool,
     /// When to put right what is on the desktops.
     settle: Option<Instant>,
-    /// When to look for the next picture.
+    /// When to look for the next picture, and whether there is one.
     look: Instant,
+    turn: bool,
     /// Plasma has written down something, perhaps a picture that the user chose.
     pub changes: Option<Changes>,
     /// Made with the first light.
@@ -74,9 +82,12 @@ impl Backdrop {
         Self {
             wallpapers: Wallpapers::new(library.unwrap_or_default(), folder, Plasma),
             kept: Kept::new(settings.map(WallpaperTime::load).unwrap_or_default().into()),
-            found: false,
+            answered: None,
+            asked: None,
+            stale: false,
             settle: None,
             look: Instant::now(),
+            turn: false,
             changes: Changes::follow()
                 .inspect_err(|e| eprintln!("can't follow the desktop's settings: {e}"))
                 .ok(),
@@ -94,9 +105,9 @@ impl Backdrop {
         settings.wallpaper || !settings.wallpaper_before.0.is_empty()
     }
 
-    pub fn found_desktops(&mut self) {
-        self.found = true;
-        self.settle = Some(Instant::now());
+    pub fn hear_plasma(&mut self) {
+        self.asked = None;
+        self.answered = Some(Instant::now());
     }
 
     pub fn settle_soon(&mut self) {
@@ -112,7 +123,9 @@ impl Backdrop {
 }
 
 impl App {
-    pub fn await_desktops(&self) {
+    /// Has `Event::Desktops` come once Plasma has its desktops up and answers.
+    pub fn await_desktops(&mut self) {
+        self.backdrop.asked = Some(Instant::now());
         let mailbox = self.mailbox.clone();
         when_ready(move || mailbox.post(Event::Desktops));
     }
@@ -123,14 +136,10 @@ impl App {
         next.apply(command)?;
         let time = self.backdrop.time();
         let control = &mut self.control;
-        let done = self
-            .backdrop
-            .wallpapers
-            .change(&old, next, time, |s| control.keep_wallpaper(s));
-        // The hours are followed from now on, whether or not Plasma was there at the start.
-        self.backdrop.found |= done.is_ok();
         self.changed = true;
-        done
+        self.backdrop
+            .wallpapers
+            .change(&old, next, time, |s| control.keep_wallpaper(s))
     }
 
     /// Changes to the scene of a recipe.
@@ -157,34 +166,61 @@ impl App {
 
     /// Does what is due and says when to come back.
     pub fn mind_wallpaper(&mut self) -> Option<Duration> {
-        if !self.backdrop.found || !self.backdrop.has_work(self.control.settings()) {
+        // Read in any case: what waits there would keep waking the loop.
+        self.backdrop.stale |= self.backdrop.changes.as_ref().is_some_and(Changes::any);
+        if !self.backdrop.has_work(self.control.settings()) {
             return None;
-        }
-        if self.backdrop.changes.as_ref().is_some_and(Changes::any) {
-            self.backdrop.wallpapers.refresh();
         }
         let now = Instant::now();
         let time = self.backdrop.time();
-        let control = &mut self.control;
-        let mut done = Ok(());
-        if self.backdrop.settle.is_some_and(|at| at <= now) {
-            let settings = control.settings().clone();
-            let keep = |s: &Settings| control.keep_wallpaper(s);
-            done = self.backdrop.wallpapers.settle(&settings, time, keep);
-            self.backdrop.settle = done.is_err().then(|| now + OFTEN);
-            self.changed = true;
+        let Backdrop {
+            wallpapers,
+            answered,
+            asked,
+            stale,
+            settle,
+            look,
+            turn,
+            ..
+        } = &mut self.backdrop;
+        if *look <= now {
+            *look = now + OFTEN;
+            *turn = wallpapers.is_due(self.control.settings(), time);
         }
-        if done.is_ok() && self.backdrop.look <= now {
-            self.backdrop.look = now + OFTEN;
-            if self.backdrop.wallpapers.is_due(control.settings(), time) {
-                done = self.backdrop.wallpapers.turn(control.settings(), time);
+        let settles = settle.is_some_and(|at| at <= now);
+        if settles || *turn || *stale {
+            if answered.take().is_some_and(|at| now - at < MOMENT) {
+                self.freshen(settles, now, time);
+            } else if asked.is_none_or(|at| now - at >= LATER) {
+                self.await_desktops();
             }
         }
+        // While Plasma is being asked, its answer wakes the loop.
+        let settle = self.backdrop.settle.filter(|at| *at > now);
+        let next = settle.into_iter().chain([self.backdrop.look]).min();
+        next.map(|at| at.saturating_duration_since(now))
+    }
+
+    fn freshen(&mut self, settles: bool, now: Instant, time: TimeOfDay) {
+        let control = &mut self.control;
+        let wallpapers = &mut self.backdrop.wallpapers;
+        self.backdrop.stale = false;
+        let turns = std::mem::take(&mut self.backdrop.turn);
+        let settings = control.settings().clone();
+        let done = if settles {
+            let done = wallpapers.settle(&settings, time, |s| control.keep_wallpaper(s));
+            self.backdrop.settle = done.is_err().then(|| now + OFTEN);
+            self.changed = true;
+            done
+        } else if turns {
+            wallpapers.turn(&settings, time)
+        } else {
+            wallpapers.refresh();
+            Ok(())
+        };
         if let Err(e) = done {
             eprintln!("wallpaper: {e}");
         }
-        let next = self.backdrop.settle.into_iter().chain([self.backdrop.look]);
-        next.min().map(|at| at.saturating_duration_since(now))
     }
 
     /// Draws the light over the wallpaper where it is due, on the screens that show snow; says when

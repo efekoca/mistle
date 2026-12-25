@@ -101,7 +101,7 @@ jobs:
               apt-get update -q >/dev/null
               apt-get install -y -q /packages/mistle_*.deb >/dev/null 2>&1
               mistle --version
-              ! ldd /usr/bin/mistle-home | grep "not found"
+              if ldd /usr/bin/mistle-home | grep "not found"; then exit 1; fi
               dpkg --verify mistle
               apt-get remove -y -q mistle >/dev/null 2>&1
               test ! -e /usr/share/mistle'

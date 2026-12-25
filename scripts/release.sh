@@ -84,5 +84,8 @@ rm -rf "$work"
 cat <<DONE
 
 $tag is a draft. To make it public, for new downloads and installed copies alike:
-  gh release edit $tag --draft=false --latest
+  gh release edit $tag --draft=false --latest=false
+  scripts/release-linux.sh $version
+The second step packs it for Linux and makes it the latest release, which is where the website and
+installed copies look. Without Linux: gh release edit $tag --latest
 DONE

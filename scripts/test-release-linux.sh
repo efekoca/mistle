@@ -28,7 +28,7 @@ case "$1 $2" in
             echo blocks > "$dir/Mistle-${m%:*}.AppImage.blocks"
             echo "deb for $m" > "$dir/mistle_${m#*:}.deb"
         done ;;
-    "release download") echo "0  Mistle.dmg" > SHA256SUMS ;;
+    "release download") cp "$PUBLIC/SHA256SUMS" SHA256SUMS 2>/dev/null || echo "0  Mistle.dmg" > SHA256SUMS ;;
     "release upload") shift 4; cp "$@" "$PUBLIC" ;;
 esac
 E2
@@ -44,7 +44,9 @@ release || fail "the release"
 [[ "$(grep -c "workflow run" "$STEPS")" == 1 ]] || fail "it was packed twice"
 [[ "$(ls "$PUBLIC" | LC_ALL=C sort | xargs)" == "Mistle-aarch64.AppImage Mistle-aarch64.AppImage.blocks Mistle-x86_64.AppImage Mistle-x86_64.AppImage.blocks SHA256SUMS linux-update.txt mistle_amd64.deb mistle_arm64.deb" ]] || fail "$(ls "$PUBLIC")"
 (cd "$PUBLIC" && grep -v dmg SHA256SUMS | shasum -a 256 --check --quiet) || fail "the checksums"
-[[ "$(wc -l < "$PUBLIC/SHA256SUMS" | xargs)" == 5 ]] || fail "the Mac's checksum went"
+[[ "$(tail -1 "$STEPS")" == "release edit" ]] || fail "it became the latest release too soon, or never"
+release || fail "the same release again"
+[[ "$(wc -l < "$PUBLIC/SHA256SUMS" | xargs)" == 5 ]] || fail "the checksums: $(cat "$PUBLIC/SHA256SUMS")"
 
 swift - "$SPARKLE_KEY_FILE" > "$tmp/public.hex" <<'E2'
 import CryptoKit

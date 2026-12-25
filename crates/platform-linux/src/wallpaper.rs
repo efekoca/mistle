@@ -239,6 +239,14 @@ impl<S: Shell> Wallpapers<S> {
             return persist(&next);
         }
         let desks = self.shell.desks()?;
+        if ask == Ask::Change && !next.wallpaper && !desks.is_empty() {
+            // Plasma deletes a desktop with its activity, and keeps one that no screen shows.
+            for kept in next.wallpaper_before.keys() {
+                if !desks.iter().any(|desk| key(desk.id) == kept) {
+                    while next.wallpaper_before.take(&kept).is_some() {}
+                }
+            }
+        }
         let mut displays = Vec::new();
         let mut ids = Vec::new();
         for desk in &desks {
@@ -677,6 +685,18 @@ mod tests {
         }
         room.change(12, |s| s.wallpaper = false).unwrap();
         assert_eq!(room.shown(), OWN);
+    }
+
+    #[test]
+    fn a_desktop_that_was_deleted_is_not_waited_for() {
+        let mut room = Room::new("deleted");
+        room.change(12, |s| s.wallpaper = true).unwrap();
+        room.shell.0.borrow_mut().remove(1);
+        room.settle();
+        assert!(room.settings.wallpaper_before.get("desktop-7").is_some());
+        room.change(12, |s| s.wallpaper = false).unwrap();
+        assert_eq!(room.shown(), [OWN[0], OWN[2]]);
+        assert!(room.settings.wallpaper_before.0.is_empty());
     }
 
     #[test]

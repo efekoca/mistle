@@ -34,7 +34,8 @@ pub trait Shell {
     fn paste(&self) -> String;
     /// Asks where to save; the answer comes back as [`Event::Picked`].
     fn pick(&self, title: &str, filter: &str, name: &str);
-    fn open(&self, url: &str) -> bool;
+    /// Opens an address, or the file at a path, with the program the user has for it.
+    fn open(&self, what: &str) -> bool;
     fn reveal(&self, file: &Path) -> bool;
     /// To the agent.
     fn send(&self, line: &[u8]);
@@ -313,10 +314,9 @@ impl<S: Shell> Host<S> {
                 }
             }
             UiToHost::OpenLastSavedPostcard { request_id } => {
-                let opened = self.saved.as_ref().is_some_and(|file| {
-                    let url = format!("file://{}", file.display());
-                    file.is_file() && self.shell.open(&url)
-                });
+                let saved = self.saved.as_ref();
+                let opened = saved
+                    .is_some_and(|file| file.is_file() && self.shell.open(&file.to_string_lossy()));
                 self.result(request_id, opened.then_some(()).ok_or(NO_CARD.into()));
             }
             UiToHost::ShowLastSavedPostcard { request_id } => {

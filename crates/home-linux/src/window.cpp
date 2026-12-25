@@ -16,6 +16,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QScreen>
+#include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyleHints>
@@ -33,7 +34,10 @@
 #include <QWebEngineView>
 #include <QWindow>
 
+#include <csignal>
 #include <mutex>
+#include <sys/eventfd.h>
+#include <unistd.h>
 
 extern "C" {
 struct Text {
@@ -163,6 +167,15 @@ QPointer<View> view;
 std::mutex gate;
 QObject *loop = nullptr;
 
+// Rings when the session ends or a new version wants the window gone.
+int bell = -1;
+
+void ring(int) {
+    const uint64_t one = 1;
+    // Only a bell that already rings refuses it.
+    [[maybe_unused]] const ssize_t rang = write(bell, &one, sizeof one);
+}
+
 void open_gate(QObject *to) {
     const std::lock_guard<std::mutex> hold(gate);
     loop = to;
@@ -238,6 +251,12 @@ int home_run(const Hooks *to, const Start *start) {
     open_gate(&app);
     // For whatever came before the gate was open.
     home_wake();
+    bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    QSocketNotifier ending(bell, QSocketNotifier::Read);
+    QObject::connect(&ending, &QSocketNotifier::activated, &app, [] { QCoreApplication::exit(); });
+    // The web engine sets these back when it starts, so this comes after it.
+    for (const int end : {SIGTERM, SIGINT, SIGHUP})
+        signal(end, ring);
     const int code = QApplication::exec();
     open_gate(nullptr);
     // The page has to go before its profile.
@@ -338,7 +357,12 @@ void home_pick(Text title, Text filter, Text name) {
     dialog->open();
 }
 
-bool home_open(Text url) { return QDesktopServices::openUrl(QUrl(string(url))); }
+// Opens an address, or the file at a path.
+bool home_open(Text what) {
+    const QString at = string(what);
+    return QDesktopServices::openUrl(at.startsWith(QLatin1Char('/')) ? QUrl::fromLocalFile(at)
+                                                                     : QUrl(at));
+}
 
 // Shows a file in the file manager.
 bool home_reveal(Text path) {

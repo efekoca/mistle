@@ -37,6 +37,8 @@ const RETRY: Duration = Duration::from_secs(60 * 60);
 const OFTEN: Duration = Duration::from_secs(10);
 const LONGEST_FEED: u64 = 64 * 1024;
 const FILE: &str = "updates.json";
+/// The new image beside the old one, until it is whole.
+const PART: &str = ".Mistle.part";
 
 /// How this copy of Mistle came here, and so how a new one does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,7 +141,7 @@ impl Release {
     /// Puts this version in the place of the AppImage at `image`, which may be running.
     fn install(&self, image: &Path) -> Result<(), String> {
         let folder = image.parent().ok_or("The AppImage has no folder.")?;
-        let part = folder.join(format!(".Mistle-{}.part", self.version));
+        let part = folder.join(PART);
         let installed = self.fetch_to(&part, image).and_then(|()| {
             fetch::try_out(&part, &self.version)?;
             fs::rename(&part, image).map_err(|e| replacing(image, &e))
@@ -156,7 +158,9 @@ impl Release {
         const UNFINISHED: &str =
             "Couldn’t download the update. Check your internet connection, then try again.";
         // Says why nothing can be put here before a long download does.
-        fs::File::create(part).map_err(|e| replacing(part, &e))?;
+        fs::File::create(part)
+            .and_then(|file| has_room(&file, self.size))
+            .map_err(|e| replacing(part, &e))?;
         match self.patch(&self.url(), part, image) {
             Ok(()) if self.describes(part).unwrap_or(false) => return Ok(()),
             Ok(()) => eprintln!("update: the parts don't fit, so all of it comes"),
@@ -187,6 +191,32 @@ impl Release {
             fetch::part(url, part)
         })
     }
+}
+
+/// Whether `size` bytes more fit where `file` is.
+#[cfg(unix)]
+fn has_room(file: &fs::File, size: u64) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the descriptor is open for the whole call, which fills in the plain data of `disk`.
+    let (known, disk) = unsafe {
+        let mut disk = std::mem::zeroed::<libc::statvfs>();
+        (libc::fstatvfs(file.as_raw_fd(), &mut disk) == 0, disk)
+    };
+    #[allow(clippy::unnecessary_cast)]
+    let free = (disk.f_bavail as u64).saturating_mul(disk.f_frsize as u64);
+    if known && free < size {
+        return Err(io::Error::other(format!(
+            "There is room for {} MB, and it takes {} MB.",
+            free / 1_000_000,
+            size / 1_000_000
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn has_room(_: &fs::File, _: u64) -> io::Result<()> {
+    Ok(())
 }
 
 fn replacing(file: &Path, e: &io::Error) -> String {
@@ -287,6 +317,10 @@ impl Updates {
     /// For the agent that owns the folder of `settings`.
     pub fn new(way: Way, settings: &Path, now: Instant) -> Self {
         let path = settings.with_file_name(FILE);
+        if let Way::Image(image) = &way {
+            // From a download that ended with Mistle.
+            let _ = fs::remove_file(image.with_file_name(PART));
+        }
         Self {
             way,
             kept: Kept::load(&path),
@@ -329,7 +363,7 @@ impl Updates {
 
     /// The day's check when it is due, or how long until then.
     pub fn mind(&mut self, now: Instant, unix_ms: u64) -> Result<Next, Duration> {
-        if !self.kept.automatic || self.step != Step::Resting || self.release.is_some() {
+        if !self.kept.automatic || self.step != Step::Resting {
             return Ok(Next::Nothing);
         }
         // A clock set back must not keep the next check years away.
@@ -444,7 +478,14 @@ pub fn latest() -> News {
 
 /// Takes as long as the download does.
 pub fn install(release: &Release, image: &Path) -> News {
-    News::Installed(release.install(image))
+    // Since it was found it may have been packed again, or a later one have come.
+    let latest = match latest() {
+        News::Latest(latest) => {
+            latest.filter(|latest| version(&latest.version) >= version(&release.version))
+        }
+        _ => None,
+    };
+    News::Installed(latest.as_ref().unwrap_or(release).install(image))
 }
 
 /// The program that has taken the place of the one this process runs.

@@ -3,6 +3,7 @@
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
 
@@ -10,6 +11,8 @@ use std::{env, fs, io, thread};
 const NOT_LOADED: i32 = 127;
 /// A window that ends in trouble within this time never opened.
 const OPENING: Duration = Duration::from_secs(20);
+/// How long a second start waits to hear that its window can't come.
+const MISSED: Duration = Duration::from_secs(3);
 
 /// Set for a new version of Mistle when the window was open in the old one.
 pub const REOPEN: &str = "MISTLE_REOPEN_HOME";
@@ -78,10 +81,18 @@ pub fn close(folder: &std::path::Path) -> bool {
     true
 }
 
-/// Opens the settings of the agent that already runs; true if they could be started.
-pub fn reached() -> bool {
+/// Opens the settings of the agent that already runs; true if they could be started. `failed` is
+/// told if they end at once.
+pub fn reached(failed: impl FnOnce(&str)) -> bool {
     let token = env::var("XDG_ACTIVATION_TOKEN").ok();
-    open(false, token, |why| eprintln!("{why}")).is_ok()
+    let (tell, heard) = mpsc::channel();
+    let opened = open(false, token, move |why| {
+        let _ = tell.send(why);
+    });
+    if let Ok(why) = heard.recv_timeout(MISSED) {
+        failed(&why);
+    }
+    opened.is_ok()
 }
 
 fn trouble(end: ExitStatus, after: Duration) -> Option<String> {

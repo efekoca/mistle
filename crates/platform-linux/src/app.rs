@@ -184,12 +184,19 @@ fn clock() -> Clock {
     Clock::new(SystemTime::now(), uptime)
 }
 
+unsafe extern "C" {
+    fn tzset();
+}
+
 /// Local wall-clock seconds from the epoch to `unix` seconds.
 fn local_seconds_at(unix: u64) -> i64 {
     let at = unix as libc::time_t;
-    // SAFETY: `tm` is plain data that `localtime_r` fills in.
+    // SAFETY: `tm` is plain data that `localtime_r` fills in; nothing changes the environment,
+    // which `tzset` reads.
     let offset = unsafe {
         let mut tm = std::mem::zeroed::<libc::tm>();
+        // `localtime_r` alone keeps to the time zone of its first call.
+        tzset();
         libc::localtime_r(&at, &mut tm);
         tm.tm_gmtoff
     };
@@ -387,7 +394,7 @@ pub fn run(options: Options) -> Result<(), String> {
         });
     let server = match server {
         // Whoever starts it again looks for its settings.
-        Err(_) if options.path.is_some() && home::reached() => return Ok(()),
+        Err(_) if options.path.is_some() && home::reached(last_word) => return Ok(()),
         server => server?,
     };
     let reports = options.path.as_deref().and_then(crash::install);
@@ -551,8 +558,7 @@ fn attend(
     login::refresh();
     app.control.scenes = app.backdrop.scenes();
     app.control.moves = !app.overlay.copies(&app.painter);
-    let owes = app.curtain.as_ref().is_some_and(Curtain::owes);
-    if owes || app.backdrop.has_work(app.control.settings()) {
+    if app.curtain.as_ref().is_some_and(Curtain::owes) {
         app.await_desktops();
     }
     app.control.home = home::program().is_some();
@@ -620,7 +626,7 @@ impl App {
                 let before = self.covered();
                 match event {
                     kwin::Event::Windows(report) => {
-                        if report.activity != self.windows.activity {
+                        if self.windows.shows_elsewhere(&report) {
                             self.backdrop.settle_soon();
                         }
                         self.windows.report(report, at);
@@ -666,7 +672,7 @@ impl App {
                 }
             }
             Event::Desktops => {
-                self.backdrop.found_desktops();
+                self.backdrop.hear_plasma();
                 if let Some(curtain) = self.curtain.as_mut().filter(|c| c.owes()) {
                     curtain.open(None);
                 }

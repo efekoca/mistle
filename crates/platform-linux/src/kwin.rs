@@ -185,6 +185,18 @@ impl Windows {
         window.here && !window.minimized && !window.hidden && (desktop || !self.showing_desktop)
     }
 
+    /// Whether `report` has another activity or other screens than the last one: then other
+    /// desktops show, or the same ones elsewhere.
+    pub fn shows_elsewhere(&self, report: &Report) -> bool {
+        let at = |s: &Screen| (s.name.clone(), [s.x, s.y, s.w, s.h]);
+        report.activity != self.activity
+            || !report
+                .screens
+                .iter()
+                .map(at)
+                .eq(self.screens.iter().map(at))
+    }
+
     pub fn report(&mut self, report: Report, now: f64) {
         self.activity = report.activity;
         self.screens = report.screens;

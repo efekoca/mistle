@@ -166,6 +166,8 @@ pub fn restart(image: &Path, home: bool) -> io::Error {
     for name in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
         next.env_remove(name);
     }
+    // The last restart may have set it for this version.
+    next.env_remove(crate::home::REOPEN);
     if home {
         next.env(crate::home::REOPEN, "1");
     }

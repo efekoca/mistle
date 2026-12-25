@@ -12,6 +12,9 @@ const ENTRY: &str = "app.getmistle.mistle.desktop";
 /// there it is the image itself.
 pub fn program() -> Option<PathBuf> {
     let program = env::current_exe().ok()?;
+    // Linux says so once a renewed package has put another one there.
+    let there = program.to_str().and_then(|p| p.strip_suffix(" (deleted)"));
+    let program = there.map(PathBuf::from).unwrap_or(program);
     let program = image(&program).unwrap_or(program);
     program.is_absolute().then_some(program)
 }

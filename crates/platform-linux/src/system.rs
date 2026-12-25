@@ -40,11 +40,14 @@ pub(crate) fn has_no_pci_card(drm: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 mod bus {
-    use std::future::Future;
+    use std::future::{Future, poll_fn};
+    use std::io::ErrorKind;
+    use std::pin::Pin;
+    use std::task::Poll;
     use std::thread;
 
     use effects_core::power::{PowerState, Thermal};
-    use zbus::export::ordered_stream::OrderedStreamExt;
+    use zbus::export::ordered_stream::{OrderedStream, PollResult};
     use zbus::message::Type;
     use zbus::zvariant::DynamicType;
     use zbus::{Connection, MatchRule, MessageStream, OwnedVariant, Variant, fdo};
@@ -173,16 +176,26 @@ mod bus {
         Ok(news)
     }
 
-    /// Waits for the next signal; replies to our own questions pass by too.
+    /// Waits for the next signal, and takes all that has come by then: the replies to our own
+    /// questions pass by too, and with too many waiting the bus would read no more.
     async fn heard(news: &mut MessageStream) -> zbus::Result<()> {
-        loop {
-            let message = news.next().await.ok_or(zbus::Error::InputOutput(
-                std::io::Error::from(std::io::ErrorKind::BrokenPipe).into(),
-            ))??;
-            if message.message_type() == Type::Signal {
-                return Ok(());
+        let mut signal = false;
+        poll_fn(|cx| {
+            loop {
+                match Pin::new(&mut *news).poll_next_before(cx, None) {
+                    Poll::Ready(PollResult::Item { data, .. }) => {
+                        signal |= data?.message_type() == Type::Signal;
+                    }
+                    Poll::Ready(_) => {
+                        let gone = std::io::Error::from(ErrorKind::BrokenPipe);
+                        return Poll::Ready(Err(zbus::Error::InputOutput(gone.into())));
+                    }
+                    Poll::Pending if signal => return Poll::Ready(Ok(())),
+                    Poll::Pending => return Poll::Pending,
+                }
             }
-        }
+        })
+        .await
     }
 
     async fn call<T>(
