@@ -4,7 +4,7 @@
 use std::ffi::{CStr, CString};
 use std::ops::Range;
 
-use ash::{khr, vk};
+use ash::{ext, khr, vk};
 use wayland_client::Connection;
 
 use crate::shaders::{self, Binding, Kind, Stage};
@@ -110,19 +110,22 @@ impl Gpu {
         let windows = [khr::surface::NAME, khr::wayland_surface::NAME];
         // SAFETY: `entry` is loaded.
         let offered = unsafe { entry.enumerate_instance_extension_properties(None) };
-        let connection = connection.filter(|_| offered.is_ok_and(|o| offers(&o, &windows)));
-        let names = windows.map(CStr::as_ptr);
-        let names = if connection.is_some() {
-            &names[..]
-        } else {
-            &[]
-        };
+        let offered = offered.unwrap_or_default();
+        let connection = connection.filter(|_| offers(&offered, &windows));
+        let wide = offers(&offered, &[ext::swapchain_colorspace::NAME]);
+        let mut names = Vec::new();
+        if connection.is_some() {
+            names.extend(windows);
+            // Lets us say ourselves what colours a surface has.
+            names.extend(wide.then_some(ext::swapchain_colorspace::NAME));
+        }
+        let names: Vec<_> = names.into_iter().map(CStr::as_ptr).collect();
         // SAFETY: the create info and all it points to outlive the call.
         let instance = check("create a Vulkan instance", unsafe {
             entry.create_instance(
                 &vk::InstanceCreateInfo::default()
                     .application_info(&app)
-                    .enabled_extension_names(names),
+                    .enabled_extension_names(&names),
                 None,
             )
         })?;

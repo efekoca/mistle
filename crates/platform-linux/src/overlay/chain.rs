@@ -26,6 +26,8 @@ pub struct Chain {
     taken: Option<u32>,
     /// The compositor or the driver wants other images.
     stale: bool,
+    /// The driver says nothing about the colours, so that we can.
+    silent: bool,
 }
 
 struct Page {
@@ -42,8 +44,14 @@ fn presenter(gpu: &Gpu) -> Result<&Presenter> {
 }
 
 impl Chain {
-    /// `surface` has to outlive this and may show nothing else meanwhile.
-    pub fn new(painter: &Painter, surface: &WlSurface, size: [u32; 2]) -> Result<Self> {
+    /// `surface` has to outlive this and may show nothing else meanwhile. With `silent`, the
+    /// driver is asked to leave its colours to us.
+    pub fn new(
+        painter: &Painter,
+        surface: &WlSurface,
+        size: [u32; 2],
+        silent: bool,
+    ) -> Result<Self> {
         let gpu = &painter.gpu;
         let vulkan = presenter(gpu)?;
         let info = vk::WaylandSurfaceCreateInfoKHR::default()
@@ -70,10 +78,16 @@ impl Chain {
             free: vk::Semaphore::null(),
             taken: None,
             stale: false,
+            silent,
         };
         chain.free = free?;
         chain.build(size)?;
         Ok(chain)
+    }
+
+    /// Whether the surface's colours are ours to tell.
+    pub fn leaves_colours(&self) -> bool {
+        self.silent
     }
 
     /// Makes the images, in place of older ones if there are any.
@@ -111,11 +125,19 @@ impl Chain {
         if !can.supported_composite_alpha.contains(alpha) {
             return Err("this GPU shows no transparency on Wayland".into());
         }
-        let colours = vk::ColorSpaceKHR::SRGB_NONLINEAR;
-        if !formats.contains(&vk::SurfaceFormatKHR {
-            format: FORMAT,
-            color_space: colours,
-        }) {
+        let shown = |color_space| {
+            formats.contains(&vk::SurfaceFormatKHR {
+                format: FORMAT,
+                color_space,
+            })
+        };
+        self.silent &= shown(vk::ColorSpaceKHR::PASS_THROUGH_EXT);
+        let colours = if self.silent {
+            vk::ColorSpaceKHR::PASS_THROUGH_EXT
+        } else {
+            vk::ColorSpaceKHR::SRGB_NONLINEAR
+        };
+        if !shown(colours) {
             return Err("this GPU doesn't show our colours on Wayland".into());
         }
         // The other mode may wait inside the driver for a screen that is off.

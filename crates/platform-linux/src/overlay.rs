@@ -15,6 +15,7 @@ use wayland_client::protocol::{
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1;
 use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1;
+use wayland_protocols::wp::color_management::v1::client::wp_color_management_surface_v1::WpColorManagementSurfaceV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
     self, WpFractionalScaleV1,
@@ -31,6 +32,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 use crate::scene::{Painter, Target};
 
 mod chain;
+mod colour;
 mod hand;
 mod shm;
 
@@ -75,6 +77,8 @@ struct Cover {
     sheets: Option<shm::Sheets>,
     /// Where it takes the pointer: a rectangle, then those cut out of it.
     reach: Vec<[i32; 4]>,
+    /// While it says what colours the pictures have.
+    told: Option<WpColorManagementSurfaceV1>,
 }
 
 /// Where the next picture goes.
@@ -115,6 +119,9 @@ impl Drop for Cover {
     fn drop(&mut self) {
         // It draws on the surface.
         self.chain = None;
+        if let Some(told) = &self.told {
+            told.destroy();
+        }
         if let Some((viewport, scale)) = &self.fine {
             scale.destroy();
             viewport.destroy();
@@ -142,6 +149,7 @@ struct State {
     layer_shell: ZwlrLayerShellV1,
     fine: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
     veils: Option<WpAlphaModifierV1>,
+    colours: Option<colour::Colours>,
     outputs: Vec<Output>,
     hand: Option<hand::Hand>,
     /// Taken away once the events at hand are through, since that calls into the driver.
@@ -211,6 +219,10 @@ impl Overlay {
                 .ok()
                 .zip(globals.bind(&handle, 1..=1, ()).ok()),
             veils: globals.bind(&handle, 1..=1, ()).ok(),
+            colours: globals
+                .bind(&handle, 1..=1, ())
+                .ok()
+                .map(colour::Colours::new),
             outputs: Vec::new(),
             hand: globals
                 .bind(&handle, 1..=5, ())
@@ -231,6 +243,11 @@ impl Overlay {
             copying: false,
         };
         overlay.queue.roundtrip(&mut overlay.state).map_err(lost)?;
+        let handle = overlay.queue.handle();
+        let colours = overlay.state.colours.as_mut();
+        if colours.is_some_and(|c| c.describe(&handle)) {
+            overlay.queue.roundtrip(&mut overlay.state).map_err(lost)?;
+        }
         Ok(overlay)
     }
 
@@ -311,6 +328,7 @@ impl Overlay {
             chain: None,
             sheets: None,
             reach: Vec::new(),
+            told: None,
         });
     }
 
@@ -328,11 +346,19 @@ impl Overlay {
         if self.copying || painter.gpu.presenter.is_none() {
             return Some(Page::Copied);
         }
-        let cover = self.cover(id)?;
+        let handle = self.queue.handle();
+        let colours = self.state.colours.as_ref().filter(|c| c.ready());
+        let outputs = &mut self.state.outputs;
+        let cover = outputs.iter_mut().find(|o| o.id == id)?.cover.as_mut()?;
         let page = match &mut cover.chain {
             Some(chain) => chain.take(size.pixels),
-            none => chain::Chain::new(painter, &cover.surface, size.pixels)
-                .and_then(|chain| none.insert(chain).take(size.pixels)),
+            none => chain::Chain::new(painter, &cover.surface, size.pixels, colours.is_some())
+                .and_then(|chain| {
+                    if chain.leaves_colours() {
+                        cover.told = colours.and_then(|c| c.tell(&cover.surface, &handle));
+                    }
+                    none.insert(chain).take(size.pixels)
+                }),
         };
         match page {
             Ok(target) => target.map(Page::Straight),
@@ -366,7 +392,9 @@ impl Overlay {
     ) -> Result<(), String> {
         let handle = self.queue.handle();
         let shm = self.state.shm.clone();
-        let Some(cover) = self.cover(id) else {
+        let outputs = &mut self.state.outputs;
+        let cover = outputs.iter_mut().find(|o| o.id == id);
+        let Some(cover) = cover.and_then(|o| o.cover.as_mut()) else {
             return Ok(());
         };
         let Some(pixels) = pixels else {
@@ -386,6 +414,10 @@ impl Overlay {
         let Some(buffer) = sheets.fill(pixels) else {
             return Ok(());
         };
+        if cover.told.is_none() {
+            let colours = self.state.colours.as_ref();
+            cover.told = colours.and_then(|c| c.tell(&cover.surface, &handle));
+        }
         let [width, height] = size.pixels.map(|n| n as i32);
         cover.surface.attach(Some(buffer), 0, 0);
         cover.surface.damage_buffer(0, 0, width, height);
