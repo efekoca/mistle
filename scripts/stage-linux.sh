@@ -3,6 +3,8 @@
 # Usage: scripts/stage-linux.sh <prefix>
 # Needs `cargo build --release -p agent -p home-linux` first, and rsvg-convert.
 # CAT3D=<folder> takes Kiri's frames from there (default: assets/art/cat-3d, if it exists).
+# WALLPAPERS=<folder> takes the wallpapers from there (default: target/windows-wallpapers, if it
+# exists), where scripts/export-windows-wallpapers.sh puts them on a Mac.
 set -euo pipefail
 [[ $# == 1 ]] || { echo "Usage: scripts/stage-linux.sh <prefix>" >&2; exit 1; }
 prefix=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -37,6 +39,13 @@ if [[ -d $cat3d ]]; then
     done
 else
     echo "No frames in $cat3d: Kiri stays away." >&2
+fi
+
+wallpapers=${WALLPAPERS:-target/windows-wallpapers}
+if [[ -d $wallpapers ]]; then
+    install -D -m 644 -t "$share/wallpapers" "$wallpapers"/*.{json,jpg}
+else
+    echo "No pictures in $wallpapers: there is no Winter Wallpaper." >&2
 fi
 
 doc=$prefix/share/doc/mistle

@@ -40,7 +40,7 @@ use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray};
-use crate::{Options, games, home, ipc};
+use crate::{Options, games, home, ipc, login};
 
 mod backdrop;
 
@@ -416,6 +416,7 @@ pub fn run(options: Options) -> Result<(), String> {
         })
     };
     app.tray = tray.inspect_err(|e| eprintln!("no tray icon: {e}")).ok();
+    login::refresh();
     app.control.scenes = app.backdrop.scenes();
     if app.backdrop.has_work(app.control.settings()) {
         app.await_desktops();
@@ -756,6 +757,11 @@ impl App {
             Command::SetWallpaper { .. } | Command::SetWallpaperScene { .. } => {
                 return self.change_wallpaper(&command);
             }
+            Command::SetLaunchAtLogin { on } => {
+                login::set(*on)?;
+                self.changed = true;
+                return Ok(());
+            }
             // First, so that a recipe changes nothing at all where this fails.
             Command::ApplyRecipe { code } => self.take_scene(code)?,
             _ => {}
@@ -844,6 +850,8 @@ impl App {
 
     fn state(&mut self) -> Message {
         self.control.owed = self.owed_pictures();
+        // The desktop's own settings can turn it off too.
+        self.control.starts = login::starts_mistle();
         let counts = self.counts();
         Message::State(Box::new(self.control.state(&self.screens(), &counts)))
     }

@@ -5,12 +5,17 @@ use std::path::{Path, PathBuf};
 
 /// The folder in the user's configuration folder.
 pub fn folder() -> PathBuf {
+    config().join("mistle")
+}
+
+/// The configuration folder of all programs.
+pub fn config() -> PathBuf {
     chosen("XDG_CONFIG_HOME", ".config")
 }
 
 /// The folder for what Mistle makes and other programs read.
 pub fn data() -> PathBuf {
-    chosen("XDG_DATA_HOME", ".local/share")
+    chosen("XDG_DATA_HOME", ".local/share").join("mistle")
 }
 
 fn chosen(variable: &str, usual: &str) -> PathBuf {
@@ -22,7 +27,6 @@ fn folder_in(chosen: Option<OsString>, usual: &str, home: Option<OsString>) -> P
     absolute(chosen)
         .or_else(|| absolute(home).map(|home| home.join(usual)))
         .unwrap_or_else(|| Path::new(".").into())
-        .join("mistle")
 }
 
 #[cfg(test)]
@@ -30,13 +34,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_folder_is_in_the_configuration_folder() {
+    fn a_chosen_folder_counts_when_it_is_a_whole_path() {
         let dir = |s: &str| Some(OsString::from(s));
         for (config, home, expected) in [
-            (dir("/c"), dir("/h"), "/c/mistle"),
-            (None, dir("/h"), "/h/.config/mistle"),
-            (dir("relative"), dir("/h"), "/h/.config/mistle"),
-            (None, None, "./mistle"),
+            (dir("/c"), dir("/h"), "/c"),
+            (None, dir("/h"), "/h/.config"),
+            (dir("relative"), dir("/h"), "/h/.config"),
+            (None, None, "."),
         ] {
             assert_eq!(folder_in(config, ".config", home), Path::new(expected));
         }

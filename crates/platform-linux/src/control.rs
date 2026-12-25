@@ -53,6 +53,8 @@ pub struct Control {
     /// The wallpapers at hand, and the screens that wait for the user's own picture.
     pub scenes: Vec<String>,
     pub owed: Vec<String>,
+    /// Whether the desktop starts Mistle; `None` where it can't.
+    pub starts: Option<bool>,
     /// What crosses the screens now, and whether anything could.
     pub event: panel::Event,
     pub lively: bool,
@@ -98,6 +100,7 @@ impl Control {
             home: false,
             scenes: Vec::new(),
             owed: Vec::new(),
+            starts: None,
             event: panel::Event::Idle,
             lively: false,
         };
@@ -324,8 +327,8 @@ impl Control {
             wallpaper_motion_details: None,
             wallpaper_motion_scenes: None,
             updates: None,
-            launch_at_login: false,
-            launch_at_login_available: false,
+            launch_at_login: self.starts == Some(true),
+            launch_at_login_available: self.starts.is_some(),
             launch_at_login_requires_approval: None,
             power_saving: self.saving,
             wind_resting: Some(self.rests()),
@@ -580,7 +583,7 @@ mod tests {
         in_folder("refuse", |path| {
             let mut c = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
             for command in [
-                Command::SetLaunchAtLogin { on: true },
+                Command::CheckForUpdates,
                 Command::SetLaunchAtLogin { on: true },
                 Command::CheckForUpdates,
             ] {
