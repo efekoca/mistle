@@ -21,6 +21,20 @@ const PLACES: [(&str, &str); 2] = [
     ),
 ];
 
+/// Clips need a video encoder, which Mistle has none of here. The page's pieces about them.
+const CLIPS: [(&str, &str); 4] = [
+    (
+        "    createSegments({\n      label: \"Postcard format\",",
+        "    null && createSegments({\n      label: \"Postcard format\",",
+    ),
+    (
+        ".postcard-options {\n  display: grid;\n  grid-template-columns: 1fr 1fr;",
+        ".postcard-options {\n  display: grid;",
+    ),
+    ("as a picture or a looping clip.", "as a picture."),
+    ("Picture & MP4 Clips", "Pictures"),
+];
+
 /// Where the files that came with the program are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folders {
@@ -72,15 +86,13 @@ impl Folders {
 }
 
 fn placed(text: &str) -> Cow<'_, str> {
-    PLACES
-        .iter()
-        .fold(text.into(), |text: Cow<'_, str>, (there, here)| {
-            if text.contains(there) {
-                text.replace(there, here).into()
-            } else {
-                text
-            }
-        })
+    (PLACES.iter().chain(&CLIPS)).fold(text.into(), |text: Cow<'_, str>, (there, here)| {
+        if text.contains(there) {
+            text.replace(there, here).into()
+        } else {
+            text
+        }
+    })
 }
 
 fn kind(path: &str) -> Option<&'static str> {
@@ -108,6 +120,13 @@ mod tests {
     fn text(folders: &Folders, path: &str) -> String {
         let (_, bytes) = folders.file(path).unwrap_or_else(|| panic!("no {path}"));
         String::from_utf8(bytes.into_owned()).unwrap()
+    }
+
+    #[test]
+    fn every_piece_that_changes_is_still_on_the_page() {
+        for (there, _) in PLACES.iter().chain(&CLIPS) {
+            assert!(sources().any(|(_, text)| text.contains(there)), "{there}");
+        }
     }
 
     #[test]

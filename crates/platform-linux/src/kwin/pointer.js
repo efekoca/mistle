@@ -27,3 +27,4 @@ workspace.cursorPosChanged.connect(() => {
     if (timer.active) moved = true;
     else tell();
 });
+tell();

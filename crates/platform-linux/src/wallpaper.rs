@@ -136,12 +136,22 @@ impl<S: Shell> Wallpapers<S> {
     }
 
     fn ours(&self, look: &Look) -> bool {
-        let folder = url(&self.folder);
-        look.plugin == PICTURE
-            && look
-                .image
-                .strip_prefix(&folder)
-                .is_some_and(|file| file.starts_with('/'))
+        look.plugin == PICTURE && self.names_ours(look)
+    }
+
+    fn names_ours(&self, look: &Look) -> bool {
+        let file = look.image.strip_prefix(&url(&self.folder));
+        file.is_some_and(|file| file.starts_with('/'))
+    }
+
+    /// Takes our picture out of the settings of a desktop where the user has since chosen another
+    /// kind of wallpaper, or it would show again as soon as they go back to a picture.
+    fn forget(&self, desk: &Desk, before: Option<&str>) {
+        let own = before.and_then(|text| serde_json::from_str(text).ok());
+        if let Some(own) = own.filter(|own: &Look| self.names_ours(&desk.look) && own.is_there()) {
+            let plugin = desk.look.plugin.clone();
+            let _ = self.shell.dress(desk.id, &Look { plugin, ..own });
+        }
     }
 
     /// The picture of the hour for `desk`, at hand in the folder.
@@ -240,6 +250,7 @@ impl<S: Shell> Wallpapers<S> {
                     continue;
                 }
             } else if !ours {
+                self.forget(desk, before);
                 if ask != Ask::Leave {
                     while next.wallpaper_before.take(&key).is_some() {}
                 }
@@ -625,6 +636,15 @@ mod tests {
         room.change(12, |s| s.wallpaper = false).unwrap();
         assert_eq!(room.shown(), ["Honeywave", "org.kde.color", "Next"]);
         assert!(room.settings.wallpaper_before.0.is_empty());
+
+        // The kind of wallpaper was changed, and our picture stayed behind in its settings.
+        let mut room = Room::new("kind");
+        room.change(12, |s| s.wallpaper = true).unwrap();
+        room.shell.0.borrow_mut()[0].look.plugin = "org.kde.color".into();
+        room.change(12, |s| s.wallpaper = false).unwrap();
+        let desks = room.shell.0.borrow();
+        assert_eq!(desks[0].look.plugin, "org.kde.color");
+        assert!(desks[0].look.image.ends_with("mine.jpg"));
     }
 
     #[test]
