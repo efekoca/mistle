@@ -1,5 +1,6 @@
-//! One layer-shell surface per output, above app windows. It never takes the keyboard, and the
-//! pointer only on what the user can pick up; everything else goes to what is under it.
+//! Layer-shell surfaces on every output: one above app windows, and two right above the desktop
+//! while the wallpaper moves. None takes the keyboard, and only the upper one the pointer, on what
+//! the user can pick up; everything else goes to what is under it.
 
 use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, BorrowedFd};
@@ -31,6 +32,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 use crate::scene::{Painter, Target};
+use effects_render::motion::canvas;
 
 mod chain;
 mod colour;
@@ -48,6 +50,29 @@ pub struct Size {
     pub pixels: [u32; 2],
 }
 
+/// What a surface is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    /// The snow, above app windows.
+    Front,
+    /// The light of the wallpaper, on all of the desktop.
+    Back,
+    /// The geese, on these rows of the desktop: the first one and how many, in points.
+    Sky([u32; 2]),
+}
+
+const PLACES: usize = 3;
+
+impl Place {
+    fn index(self) -> usize {
+        match self {
+            Self::Front => 0,
+            Self::Back => 1,
+            Self::Sky(_) => 2,
+        }
+    }
+}
+
 /// A connected screen, covered or not.
 pub struct Output {
     output: WlOutput,
@@ -56,11 +81,13 @@ pub struct Output {
     /// The connector, such as `DP-1`: what KWin's window script calls it too.
     pub name: String,
     pub description: String,
-    cover: Option<Cover>,
+    /// By `Place`.
+    covers: [Option<Cover>; PLACES],
 }
 
 struct Cover {
     id: u32,
+    place: Place,
     surface: WlSurface,
     layer: ZwlrLayerSurfaceV1,
     /// Lets a picture be finer than the surface is large.
@@ -110,9 +137,11 @@ impl Cover {
 
     fn size(&self) -> Option<Size> {
         let points = self.points?;
+        let pixels = points.map(|n| (n * self.scale + WHOLE / 2) / WHOLE);
+        let stretches = self.place == Place::Back && self.fine.is_some();
         Some(Size {
             points,
-            pixels: points.map(|n| (n * self.scale + WHOLE / 2) / WHOLE),
+            pixels: if stretches { canvas(pixels) } else { pixels },
         })
     }
 }
@@ -138,7 +167,7 @@ impl Drop for Cover {
 
 impl Drop for Output {
     fn drop(&mut self) {
-        self.cover = None;
+        self.covers = Default::default();
         if self.output.version() >= 3 {
             self.output.release();
         }
@@ -167,14 +196,14 @@ impl State {
             id,
             name: String::new(),
             description: String::new(),
-            cover: None,
+            covers: Default::default(),
         });
     }
 
     fn cover(&mut self, id: u32) -> Option<&mut Cover> {
         self.outputs
             .iter_mut()
-            .filter_map(|o| o.cover.as_mut())
+            .flat_map(|o| o.covers.iter_mut().flatten())
             .find(|c| c.id == id)
     }
 }
@@ -270,25 +299,31 @@ impl Overlay {
         &self.state.outputs
     }
 
-    fn cover(&mut self, output: u32) -> Option<&mut Cover> {
+    fn cover(&mut self, output: u32, place: Place) -> Option<&mut Cover> {
         let output = self.state.outputs.iter_mut().find(|o| o.id == output)?;
-        output.cover.as_mut()
+        output.covers[place.index()].as_mut()
     }
 
-    /// Puts a surface over output `id`, or takes it away. A surface shows nothing before its
-    /// first picture, and one that is gone costs the compositor nothing.
-    pub fn show(&mut self, id: u32, on: bool) {
+    /// Whether pictures go through memory, which is too much for more than the snow.
+    pub fn copies(&self, painter: &Painter) -> bool {
+        self.copying || painter.gpu.presenter.is_none()
+    }
+
+    /// Puts a surface at `place` on output `id`, or takes it away. A surface shows nothing before
+    /// its first picture, and one that is gone costs the compositor nothing.
+    pub fn show(&mut self, id: u32, place: Place, on: bool) {
         let handle = self.queue.handle();
         let state = &mut self.state;
         let Some(output) = state.outputs.iter_mut().find(|o| o.id == id) else {
             return;
         };
-        if on == output.cover.is_some() {
+        let cover = &mut output.covers[place.index()];
+        if on == cover.is_some() {
             return;
         }
         if !on {
-            output.cover = None;
-            if let Some(hand) = &mut state.hand {
+            *cover = None;
+            if let Some(hand) = state.hand.as_mut().filter(|_| place == Place::Front) {
                 hand.surface_gone(id);
             }
             return;
@@ -299,14 +334,24 @@ impl Overlay {
         let layer = state.layer_shell.get_layer_surface(
             &surface,
             Some(&output.output),
-            Layer::Top,
+            match place {
+                Place::Front => Layer::Top,
+                Place::Back | Place::Sky(_) => Layer::Bottom,
+            },
             // KWin takes this for the kind of window: anything but a panel would vanish when the
             // desktop is shown and slide away when it changes.
             "dock".into(),
             &handle,
             id,
         );
-        layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+        let row = Anchor::Top | Anchor::Left | Anchor::Right;
+        if let Place::Sky([top, height]) = place {
+            layer.set_anchor(row);
+            layer.set_size(0, height);
+            layer.set_margin(top as i32, 0, 0, 0);
+        } else {
+            layer.set_anchor(row | Anchor::Bottom);
+        }
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         let nothing = state.compositor.create_region(&handle, ());
@@ -321,8 +366,9 @@ impl Overlay {
         let veils = state.veils.as_ref();
         let veil = veils.map(|v| v.get_surface(&surface, &handle, ()));
         surface.commit();
-        output.cover = Some(Cover {
+        *cover = Some(Cover {
             id,
+            place,
             surface,
             layer,
             fine,
@@ -338,24 +384,25 @@ impl Overlay {
         });
     }
 
-    /// The size to draw output `id` at, when it wants a picture now.
-    pub fn wants(&self, id: u32) -> Option<Size> {
+    /// The size to draw at, when `place` on output `id` wants a picture now.
+    pub fn wants(&self, id: u32, place: Place) -> Option<Size> {
         let output = self.state.outputs.iter().find(|o| o.id == id)?;
-        let cover = output.cover.as_ref()?;
+        let cover = output.covers[place.index()].as_ref()?;
         let free = cover.sheets.as_ref().is_none_or(shm::Sheets::has_free);
         cover.size().filter(|_| !cover.waiting && free)
     }
 
-    /// Where to draw output `id`'s next picture, of the `size` that `wants` gave; `None` when
-    /// there is no room for one right now.
-    pub fn page(&mut self, id: u32, size: Size, painter: &Painter) -> Option<Page> {
-        if self.copying || painter.gpu.presenter.is_none() {
+    /// Where to draw the next picture for `place` on output `id`, of the `size` that `wants` gave;
+    /// `None` when there is no room for one right now.
+    pub fn page(&mut self, id: u32, place: Place, size: Size, painter: &Painter) -> Option<Page> {
+        if self.copies(painter) {
             return Some(Page::Copied);
         }
         let handle = self.queue.handle();
         let colours = self.state.colours.as_ref().filter(|c| c.ready());
         let outputs = &mut self.state.outputs;
-        let cover = outputs.iter_mut().find(|o| o.id == id)?.cover.as_mut()?;
+        let output = outputs.iter_mut().find(|o| o.id == id)?;
+        let cover = output.covers[place.index()].as_mut()?;
         let page = match &mut cover.chain {
             Some(chain) => chain.take(size.pixels),
             none => chain::Chain::new(painter, &cover.surface, size.pixels, colours.is_some())
@@ -379,11 +426,10 @@ impl Overlay {
     fn copy(&mut self, why: &str) {
         eprintln!("copying every picture to the screen: {why}");
         self.copying = true;
-        for output in &mut self.state.outputs {
-            if let Some(cover) = &mut output.cover {
-                cover.chain = None;
-                cover.waiting = false;
-            }
+        let outputs = self.state.outputs.iter_mut();
+        for cover in outputs.flat_map(|o| o.covers.iter_mut().flatten()) {
+            cover.chain = None;
+            cover.waiting = false;
         }
     }
 
@@ -392,6 +438,7 @@ impl Overlay {
     pub fn present(
         &mut self,
         id: u32,
+        place: Place,
         size: Size,
         strength: f64,
         pixels: Option<&[u8]>,
@@ -400,7 +447,7 @@ impl Overlay {
         let shm = self.state.shm.clone();
         let outputs = &mut self.state.outputs;
         let cover = outputs.iter_mut().find(|o| o.id == id);
-        let Some(cover) = cover.and_then(|o| o.cover.as_mut()) else {
+        let Some(cover) = cover.and_then(|o| o.covers[place.index()].as_mut()) else {
             return Ok(());
         };
         let Some(pixels) = pixels else {
@@ -490,7 +537,7 @@ impl Overlay {
     /// Takes every surface away and waits until the compositor has.
     pub fn close(&mut self) {
         for output in &mut self.state.outputs {
-            output.cover = None;
+            output.covers = Default::default();
         }
         let _ = self.queue.roundtrip(&mut self.state);
     }

@@ -16,6 +16,7 @@ mod dock;
 pub mod flake_atlas;
 mod gather;
 pub mod lights;
+pub mod motion;
 pub use gather::{faded_at, object_windows};
 pub mod piles;
 pub mod plow;

@@ -13,13 +13,6 @@ pub struct Library {
     scenes: Vec<String>,
 }
 
-/// A picture, and the size of the drawing it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Picture {
-    pub file: PathBuf,
-    pub size: [u32; 2],
-}
-
 fn filled(path: &Path) -> bool {
     path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
 }
@@ -66,7 +59,7 @@ impl Library {
     }
 
     /// What `scene` shows at `now` on a screen of this size, or of these proportions.
-    pub fn picture(&self, scene: &str, size: [u32; 2], now: TimeOfDay) -> Option<Picture> {
+    pub fn picture(&self, scene: &str, size: [u32; 2], now: TimeOfDay) -> Option<PathBuf> {
         let variants: Vec<_> = self
             .entries
             .iter()
@@ -74,11 +67,16 @@ impl Library {
             .map(|(v, _)| v.clone())
             .collect();
         let best = pick(size[0], size[1], &variants)?;
-        let (variant, schedule) = self.entries.iter().find(|(v, _)| v == best)?;
-        Some(Picture {
-            file: self.folder.join(schedule.at(now)?.file),
-            size: [variant.width, variant.height],
-        })
+        let (_, schedule) = self.entries.iter().find(|(v, _)| v == best)?;
+        Some(self.folder.join(schedule.at(now)?.file))
+    }
+
+    /// The size of the drawing that the picture called `file` is, if it belongs to `scene`.
+    pub fn size(&self, scene: &str, file: &str) -> Option<[u32; 2]> {
+        let (variant, _) = self.entries.iter().find(|(variant, schedule)| {
+            variant.belongs_to(scene) && schedule.frames().iter().any(|f| f.file == file)
+        })?;
+        Some([variant.width, variant.height])
     }
 }
 
@@ -108,10 +106,10 @@ mod tests {
         let shown = |size, hour| {
             let now = TimeOfDay::from_hm(hour, 0).unwrap();
             let picture = library.picture("pine-valley", size, now)?;
-            Some((
-                picture.file.file_name()?.to_str()?.to_owned(),
-                picture.size[0],
-            ))
+            let name = picture.file_name()?.to_str()?.to_owned();
+            let [width, _] = library.size("pine-valley", &name)?;
+            assert_eq!(library.size("aurora-fjord", &name), None);
+            Some((name, width))
         };
         let expected = |file: &str, width| Some((file.to_owned(), width));
         let normal = "pine-valley-3840x2160";

@@ -11,7 +11,11 @@ use effects_core::wallpaper::schedule::TimeOfDay;
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
+mod changes;
+#[cfg(target_os = "linux")]
 mod plasma;
+#[cfg(target_os = "linux")]
+pub use changes::Changes;
 #[cfg(target_os = "linux")]
 pub use plasma::{Plasma, when_ready};
 
@@ -146,14 +150,14 @@ impl<S: Shell> Wallpapers<S> {
         let [_, _, width, height] = desk.at.ok_or(MISSING)?;
         let size = [width, height].map(|side| side.round() as u32);
         let picture = self.library.picture(scene, size, now).ok_or(MISSING)?;
-        let name = picture.file.file_name().ok_or(MISSING)?;
+        let name = picture.file_name().ok_or(MISSING)?;
         let file = self.folder.join(name);
         let length = |path: &Path| path.metadata().ok().map(|m| m.len());
-        if length(&file) != length(&picture.file) {
+        if length(&file) != length(&picture) {
             // Another name first: Plasma may be reading what is there.
             let part = file.with_extension("part");
             std::fs::create_dir_all(&self.folder)
-                .and_then(|()| std::fs::copy(&picture.file, &part))
+                .and_then(|()| std::fs::copy(&picture, &part))
                 .and_then(|_| std::fs::rename(&part, &file))
                 .map_err(|e| format!("Couldn’t copy the wallpaper to your home folder. {e}"))?;
         }
@@ -303,7 +307,7 @@ impl<S: Shell> Wallpapers<S> {
 
     /// What `scene` shows at `now` on any screen, to tell one part of the day from another.
     fn hour_of(&self, scene: &str, now: TimeOfDay) -> Option<PathBuf> {
-        Some(self.library.picture(scene, [16, 9], now)?.file)
+        self.library.picture(scene, [16, 9], now)
     }
 
     /// Whether the time has come for the scene's next picture.
@@ -327,6 +331,23 @@ impl<S: Shell> Wallpapers<S> {
         self.look_again();
         self.hour = self.hour_of(settings.scene(), now);
         Ok(())
+    }
+
+    /// Finds out what the desktops show now.
+    pub fn refresh(&mut self) {
+        if let Ok(desks) = self.shell.desks() {
+            self.desks = desks;
+        }
+    }
+
+    /// The size of the drawing on the screen whose upper left corner is at `x`, `y`, if one of
+    /// `scene` shows there.
+    pub fn drawing(&self, scene: &str, [x, y]: [f64; 2]) -> Option<[u32; 2]> {
+        let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+        let shows = |desk: &&Desk| desk.at.is_some_and(|at| near(at[0], x) && near(at[1], y));
+        let look = &self.desks.iter().find(shows)?.look;
+        let name = look.image.rsplit('/').next().filter(|_| self.ours(look))?;
+        self.library.size(scene, name)
     }
 
     /// Which desktops wait for the user's own picture, by the name of the screen where one shows
@@ -575,6 +596,10 @@ mod tests {
         let night = DAY.map(|name| name.replace("-0.", "-1."));
         assert_eq!(room.shown(), night);
         assert_eq!(room.kept(), night[..2], "the day's pictures went");
+        let size = |room: &Room, scene| room.wallpapers.drawing(scene, [1920.0, 0.0]);
+        assert_eq!(size(&room, "aurora-fjord"), Some([3840, 2400]));
+        assert_eq!(size(&room, "pine-valley"), None);
+        assert_eq!(room.wallpapers.drawing("aurora-fjord", [7.0, 0.0]), None);
         room.change(23, |s| s.wallpaper_scene = Some("pine-valley".into()))
             .unwrap();
         assert_eq!(room.shown()[0], "pine-valley-3840x2160-1.jpg");

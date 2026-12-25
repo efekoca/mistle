@@ -224,6 +224,20 @@ impl Windows {
         })
     }
 
+    /// Whether one app window hides all of the desktop on `screen` that the panels leave free.
+    pub fn hides_desktop(&self, screen: &Rect) -> bool {
+        let free = self.free(screen);
+        self.known.iter().any(|k| {
+            let f = k.window.frame().relative_to(screen);
+            k.window.kind == Kind::App
+                && self.shown(&k.window)
+                && f.x <= free.x
+                && f.y <= free.y
+                && f.x + f.width >= free.x + free.width
+                && f.y + f.height >= free.y + free.height
+        })
+    }
+
     /// The part of `screen` without the panels at its top and sides, in its own coordinates. A
     /// panel at the bottom doesn't count: beside it there is room.
     pub fn open(&self, screen: &Rect) -> Rect {
@@ -324,6 +338,23 @@ mod tests {
             {"id":"{o}","pid":99,"kind":"app","x":0,"y":0,"w":1600,"h":1000,"fullscreen":false,"minimized":false,"here":true,"moving":false},
             {"id":"{k}","pid":10,"kind":"dock","x":0,"y":956,"w":1600,"h":44,"fullscreen":false,"minimized":false,"here":true,"moving":false}
         ],"t":1766700000000}"#;
+
+    #[test]
+    fn a_maximised_window_hides_the_desktop_and_a_screens_corner_names_it() {
+        let mut windows = Windows::new(99);
+        let mut list: Report = serde_json::from_str(LIST).unwrap();
+        let screen = Rect::new(0.0, 0.0, 1600.0, 1000.0);
+        windows.report(list.clone(), 0.0);
+        assert!(!windows.hides_desktop(&screen));
+        let big = list.windows.iter_mut().find(|w| w.id == "{b}").unwrap();
+        (big.x, big.y, big.w, big.h) = (0.0, 0.0, 1600.0, 956.0);
+        windows.report(list, 1.0);
+        assert!(windows.hides_desktop(&screen));
+        windows.showing_desktop = true;
+        assert!(!windows.hides_desktop(&screen));
+        assert_eq!(windows.screen_at(0.0, 0.4), Some("Virtual-1"));
+        assert_eq!(windows.screen_at(1600.0, 0.0), None);
+    }
 
     fn frames(s: &Snapshot) -> Vec<(u32, [f64; 4])> {
         s.windows

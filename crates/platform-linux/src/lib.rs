@@ -16,6 +16,8 @@ pub mod ipc;
 pub mod kwin;
 pub mod login;
 #[cfg(target_os = "linux")]
+pub mod motion;
+#[cfg(target_os = "linux")]
 pub mod overlay;
 #[cfg(target_os = "linux")]
 pub mod scene;

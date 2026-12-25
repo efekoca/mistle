@@ -155,6 +155,27 @@ impl Painter {
         }))
     }
 
+    /// Strips of premultiplied colour, for any target.
+    pub fn graphics(&self, vs: &str, fs: &str) -> Result<Pipeline> {
+        (self.gpu).graphics(vs, fs, self.pass, vk::BlendFactor::ONE)
+    }
+
+    /// What `draw` makes, as bytes B, G, R, A.
+    #[cfg(test)]
+    pub fn picture(
+        &self,
+        size: [u32; 2],
+        draw: impl FnOnce(&Target) -> Result<()>,
+    ) -> Result<Vec<u8>> {
+        let canvas = Canvas::new(self, size)?;
+        let (image, picture) = (canvas.image.image, canvas.picture.buffer);
+        draw(&canvas.target)?;
+        self.gpu.run(|d, c| read_back(d, c, image, picture, size))?;
+        let bytes = self.gpu.read(&canvas.picture).to_vec();
+        canvas.destroy(&self.gpu);
+        Ok(bytes)
+    }
+
     fn pipeline(&self, pass: Pass) -> Result<&Pipeline> {
         // Their parts overlap, and must fade as one thing.
         let source = match pass {
@@ -911,14 +932,8 @@ fn plows(params: &Params) -> bool {
 
 type Bound<'a> = (&'a Pipeline, &'a [vk::DescriptorSet]);
 
-/// `solid` is how far the snowplow or Hesper has appeared.
-fn paint(
-    d: &ash::Device,
-    c: vk::CommandBuffer,
-    target: &Target,
-    strokes: &[(Bound<'_>, Stroke)],
-    solid: f32,
-) {
+/// Starts drawing on all of a clear `target`.
+pub fn begin(d: &ash::Device, c: vk::CommandBuffer, target: &Target) {
     let [width, height] = target.size.map(|n| n as f32);
     let area = vk::Rect2D::default().extent(extent(target.size));
     let clear = [vk::ClearValue::default()];
@@ -936,6 +951,21 @@ fn paint(
         d.cmd_begin_render_pass(c, &begin, vk::SubpassContents::INLINE);
         d.cmd_set_viewport(c, 0, &viewport);
         d.cmd_set_scissor(c, 0, &[area]);
+        d.cmd_set_blend_constants(c, &[0.0; 4]);
+    }
+}
+
+/// `solid` is how far the snowplow or Hesper has appeared.
+fn paint(
+    d: &ash::Device,
+    c: vk::CommandBuffer,
+    target: &Target,
+    strokes: &[(Bound<'_>, Stroke)],
+    solid: f32,
+) {
+    begin(d, c, target);
+    // SAFETY: as above.
+    unsafe {
         d.cmd_set_blend_constants(c, &[0.0, 0.0, 0.0, solid]);
         for ((pipeline, sets), stroke) in strokes {
             let instances = &stroke.instances;

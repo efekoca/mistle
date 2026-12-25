@@ -10,7 +10,7 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 };
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 
-use super::{Overlay, State};
+use super::{Overlay, Place, State};
 use crate::desktop::Touch;
 
 /// The left button, as the kernel numbers it.
@@ -126,7 +126,7 @@ impl Overlay {
         });
         let handle = self.queue.handle();
         let compositor = self.state.compositor.clone();
-        let Some(cover) = self.cover(id).filter(|c| c.reach != reach) else {
+        let Some(cover) = self.cover(id, Place::Front).filter(|c| c.reach != reach) else {
             return;
         };
         let region = compositor.create_region(&handle, ());
@@ -193,7 +193,7 @@ impl Dispatch<WlPointer, ()> for State {
         let outputs = &state.outputs;
         let output = |surface: &WlSurface| {
             let covers =
-                |o: &&super::Output| o.cover.as_ref().is_some_and(|c| c.surface == *surface);
+                |o: &&super::Output| o.covers.iter().flatten().any(|c| c.surface == *surface);
             outputs.iter().find(covers).map(|o| o.id)
         };
         if let Some(hand) = &mut state.hand {

@@ -53,6 +53,8 @@ pub struct Control {
     /// The wallpapers at hand, and the screens that wait for the user's own picture.
     pub scenes: Vec<String>,
     pub owed: Vec<String>,
+    /// The wallpaper can move.
+    pub moves: bool,
     /// Whether the desktop starts Mistle; `None` where it can't.
     pub starts: Option<bool>,
     /// What crosses the screens now, and whether anything could.
@@ -100,6 +102,7 @@ impl Control {
             home: false,
             scenes: Vec::new(),
             owed: Vec::new(),
+            moves: false,
             starts: None,
             event: panel::Event::Idle,
             lively: false,
@@ -322,10 +325,14 @@ impl Control {
             wallpaper_scene: (!self.scenes.is_empty()).then(|| s.scene().to_owned()),
             wallpaper_blocker: None,
             wallpaper_changing: None,
-            wallpaper_motion: None,
-            wallpaper_motion_level: None,
-            wallpaper_motion_details: None,
-            wallpaper_motion_scenes: None,
+            wallpaper_motion: Some(s.wallpaper_motion()),
+            wallpaper_motion_level: Some(s.wallpaper_motion_level()),
+            wallpaper_motion_details: Some(s.wallpaper_motion_details()),
+            wallpaper_motion_scenes: Some(if self.moves {
+                self.scenes.clone()
+            } else {
+                Vec::new()
+            }),
             updates: None,
             launch_at_login: self.starts == Some(true),
             launch_at_login_available: self.starts.is_some(),
@@ -450,6 +457,9 @@ fn supported(command: &Command) -> bool {
             | Command::SetCatEnabled { .. }
             | Command::SetCatCoat { .. }
             | Command::SetCatName { .. }
+            | Command::SetWallpaperMotion { .. }
+            | Command::SetWallpaperMotionLevel { .. }
+            | Command::SetWallpaperMotionDetails { .. }
             | Command::ResetEffects
             | Command::Preview { .. }
             | Command::EndPreview

@@ -35,7 +35,7 @@ use crate::desktop::{Counts, Desktop, Room, Wish};
 use crate::hesper::Hesper;
 use crate::ipc::Said;
 use crate::kwin::{self, Feed, Windows};
-use crate::overlay::{Overlay, Page, Size};
+use crate::overlay::{Overlay, Page, Place, Size};
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
@@ -418,6 +418,7 @@ pub fn run(options: Options) -> Result<(), String> {
     app.tray = tray.inspect_err(|e| eprintln!("no tray icon: {e}")).ok();
     login::refresh();
     app.control.scenes = app.backdrop.scenes();
+    app.control.moves = !app.overlay.copies(&app.painter);
     if app.backdrop.has_work(app.control.settings()) {
         app.await_desktops();
     }
@@ -441,10 +442,12 @@ pub fn run(options: Options) -> Result<(), String> {
         app.touch();
         app.changed |= app.control.check_break(clock());
         let frame = app.frame()?;
-        let timeout = [frame, app.mind_wallpaper()].into_iter().flatten().min();
+        let timeouts = [frame, app.mind_wallpaper(), app.enliven()?];
         app.publish();
+        let mut others = vec![mailbox.bell.as_fd(), ending.as_fd()];
+        others.extend(app.backdrop.changes.as_ref().map(AsFd::as_fd));
         app.overlay
-            .wait(timeout, &[mailbox.bell.as_fd(), ending.as_fd()])?;
+            .wait(timeouts.into_iter().flatten().min(), &others)?;
     }
 }
 
@@ -933,7 +936,7 @@ impl App {
                     fall.seen = 0.0;
                 }
             }
-            self.overlay.show(*id, on || leaving);
+            self.overlay.show(*id, Place::Front, on || leaving);
             showing |= on;
             if !(on || leaving) {
                 self.stop(*id, name, taken);
@@ -956,7 +959,7 @@ impl App {
         self.changed |= std::mem::replace(&mut self.here, here.clone()) != here;
         let ready: Vec<(u32, String, Size)> = outputs
             .into_iter()
-            .filter_map(|(id, name)| Some((id, name, self.overlay.wants(id)?)))
+            .filter_map(|(id, name)| Some((id, name, self.overlay.wants(id, Place::Front)?)))
             .collect();
         // A break ends by the wall clock, which may be set meanwhile: look every minute.
         let wake = settings.effects_break.map(|b| {
@@ -1069,7 +1072,7 @@ impl App {
         }
         let shared = self.falls.len() > 1;
         let fall = self.falls.get_mut(&id).expect("made above");
-        let Some(page) = self.overlay.page(id, size, &self.painter) else {
+        let Some(page) = self.overlay.page(id, Place::Front, size, &self.painter) else {
             return Ok(());
         };
         let [width, height] = size.points.map(f64::from);
@@ -1253,7 +1256,8 @@ impl App {
             }
             Page::Copied => Some(scene.picture(size.pixels, step)?),
         };
-        self.overlay.present(id, size, eased(*seen), picture)?;
+        self.overlay
+            .present(id, Place::Front, size, eased(*seen), picture)?;
         if let (Some(resident), Some(bed)) = (resident, bed) {
             resident.cat.set_bed(&scene.bed(), bed);
         }
