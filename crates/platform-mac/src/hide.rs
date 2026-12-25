@@ -21,7 +21,7 @@ use objc2_foundation::{
     NSUserDefaults, ns_string,
 };
 
-use crate::{Observers, ax, dock, hit, menu, observe, overlay, pause, windows};
+use crate::{Observers, ax, dock, menu, observe, overlay, pause, windows};
 
 const ESCAPE: u16 = 53;
 /// How long to wait for an app to come to the front or to show its windows.
@@ -290,7 +290,7 @@ fn remind() {
     AWAY.with_borrow(|away| {
         let Some(away) = away else { return };
         away.reminded.set(Instant::now());
-        menu::place_hint(&away.hint, hit::pointer_frame(main_thread()));
+        menu::place_hint(&away.hint);
         away.hint.orderFrontRegardless();
         pause::set_alpha(&away.hint, 1.0, 0.4, None);
     });

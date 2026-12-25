@@ -19,7 +19,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
-use objc2_foundation::{NSPointInRect, NSString, ns_string};
+use objc2_foundation::{NSString, ns_string};
 use objc2_quartz_core::CACurrentMediaTime;
 
 use crate::overlay;
@@ -244,20 +244,11 @@ pub(crate) fn reset_tree_positions() -> Result<(), String> {
     )
 }
 
-pub(crate) fn pointer_screen(mtm: MainThreadMarker) -> Option<(String, f64)> {
-    snowball_screen(mtm, None, &[]).ok()
-}
-
-/// The frame of the screen the pointer is on, in AppKit's coordinates.
-pub(crate) fn pointer_frame(mtm: MainThreadMarker) -> CGRect {
+pub(crate) fn under_pointer(mtm: MainThreadMarker) -> Option<Retained<NSScreen>> {
     let at = NSEvent::mouseLocation();
-    let frames: Vec<_> = NSScreen::screens(mtm).iter().map(|s| s.frame()).collect();
-    let on = |f: &&CGRect| NSPointInRect(at, **f);
-    *frames
+    NSScreen::screens(mtm)
         .iter()
-        .find(on)
-        .or(frames.first())
-        .unwrap_or(&CGRect::ZERO)
+        .find(|s| screen_frame(s.frame()).contains([at.x, -at.y]))
 }
 
 pub(crate) fn snowball_screen(
@@ -270,7 +261,7 @@ pub(crate) fn snowball_screen(
     let frames = screens
         .iter()
         .map(|s| (crate::screen_key(&s), screen_frame(s.frame())));
-    effects_core::objects::snowball_screen(screen, off, [at.x, at.y], frames)
+    effects_core::objects::snowball_screen(screen, off, [at.x, -at.y], frames)
 }
 
 pub(crate) fn placement_failed(reason: &str) {
@@ -280,13 +271,12 @@ pub(crate) fn placement_failed(reason: &str) {
     crate::run_alert(&alert);
 }
 
+/// `frame` with y turned down. A pointer at the top edge of a screen has the y where AppKit's frame
+/// ends, and is still on that screen.
 fn screen_frame(frame: CGRect) -> Rect {
-    Rect::new(
-        frame.origin.x,
-        frame.origin.y,
-        frame.size.width,
-        frame.size.height,
-    )
+    let CGRect { origin, size } = frame;
+    let top = -(origin.y + size.height);
+    Rect::new(origin.x, top, size.width, size.height)
 }
 
 /// Read both counts from the same frame. An empty screen never offers a global removal.
@@ -828,16 +818,14 @@ mod tests {
 
     #[test]
     fn the_pointer_selects_one_of_two_vertically_stacked_displays() {
-        let frame = |y| {
-            screen_frame(CGRect::new(
-                CGPoint::new(-300.0, y),
-                CGSize::new(1280.0, 800.0),
-            ))
+        let on = |bottom, [x, y]: [f64; 2]| {
+            let size = CGSize::new(1280.0, 800.0);
+            screen_frame(CGRect::new(CGPoint::new(-300.0, bottom), size)).contains([x, -y])
         };
-        for (y, upper) in [(-800.0, false), (-0.1, false), (0.0, true), (799.0, true)] {
-            assert_eq!(frame(-800.0).contains([105.0, y]), !upper);
-            assert_eq!(frame(0.0).contains([105.0, y]), upper);
+        for (y, upper) in [(-799.9, false), (0.0, false), (0.1, true), (800.0, true)] {
+            assert_eq!(on(-800.0, [105.0, y]), !upper, "{y}");
+            assert_eq!(on(0.0, [105.0, y]), upper, "{y}");
         }
-        assert!(!frame(0.0).contains([980.0, 100.0]));
+        assert!(!on(0.0, [980.0, 100.0]));
     }
 }

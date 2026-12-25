@@ -2,6 +2,12 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- On macOS 27, a second click on the menu bar icon closes the menu again.
+- With the pointer at the very top edge of the screen, the menu opens on the display you clicked, and **Remove Snowballs** is available.
+- **Hide Everything Else** with more than one display: a click on any of them says how to get back, on the display you clicked.
+
 ## 1.0.0
 
 The first public version, for macOS 14 and later on Apple silicon and Intel.

@@ -5,7 +5,7 @@ mod window;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use dispatch2::DispatchQueue;
 use effects_core::Settings;
@@ -17,9 +17,10 @@ use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSEventMask,
-    NSImage, NSPanel, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
+    NSImage, NSPanel, NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem,
+    NSVariableStatusItemLength,
 };
-use objc2_core_foundation::{CGPoint, CGRect};
+use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{NSObjectProtocol, NSString, ns_string};
 
@@ -41,10 +42,14 @@ define_class!(
     impl MenuTarget {
         #[unsafe(method(togglePanel:))]
         fn toggle(&self, button: &NSStatusBarButton) {
-            if close().is_some() {
+            let screen = hit::under_pointer(self.mtm()).map(|s| crate::screen_key(&s));
+            close();
+            if let Some((at, on)) = CLOSED.take()
+                && at.elapsed() < SAME_CLICK
+                && on == screen
+            {
                 return;
             }
-            let screen = hit::pointer_screen(self.mtm()).map(|(key, _)| key);
             let Some(panel) = OpenPanel::new(button, screen) else { return };
             OPEN.with_borrow_mut(|open| *open = Some(panel.clone()));
             panel.show();
@@ -63,8 +68,13 @@ struct Items {
 thread_local! {
     static ITEMS: OnceCell<Items> = const { OnceCell::new() };
     static OPEN: RefCell<Option<Rc<OpenPanel>>> = const { RefCell::new(None) };
+    static CLOSED: RefCell<Option<(Instant, Option<String>)>> = const { RefCell::new(None) };
     static PENDING: Cell<bool> = const { Cell::new(false) };
 }
+
+/// On macOS 27 a click on the icon reaches the menu bar's own process first, so it closes the panel
+/// as a click elsewhere would. When it then arrives here, it must not open the panel again.
+const SAME_CLICK: Duration = Duration::from_millis(300);
 
 /// Says how to bring back what is hidden.
 pub(crate) fn hint(mtm: MainThreadMarker) -> Retained<NSPanel> {
@@ -75,8 +85,12 @@ pub(crate) fn hint(mtm: MainThreadMarker) -> Retained<NSPanel> {
     panel
 }
 
-/// Puts the hint low on the screen at `screen`.
-pub(crate) fn place_hint(hint: &NSPanel, screen: CGRect) {
+/// Puts the hint low on the screen the pointer is on.
+pub(crate) fn place_hint(hint: &NSPanel) {
+    let screen = hit::under_pointer(hint.mtm()).or_else(|| NSScreen::mainScreen(hint.mtm()));
+    let Some(screen) = screen.map(|s| s.frame()) else {
+        return;
+    };
     let size = hint.frame().size;
     hint.setFrameOrigin(CGPoint::new(
         (screen.mid().x - size.width / 2.).round(),
@@ -165,6 +179,7 @@ pub(crate) fn refresh_panel() {
 
 fn close() -> Option<Rc<OpenPanel>> {
     let panel = OPEN.with_borrow_mut(Option::take)?;
+    CLOSED.set(Some((Instant::now(), panel.screen.clone())));
     panel.hide();
     hide::focus();
     Some(panel)

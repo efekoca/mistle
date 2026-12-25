@@ -8,7 +8,7 @@ use objc2::runtime::AnyObject;
 use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSBackingStoreType, NSColor, NSEvent,
-    NSEventMask, NSEventType, NSPanel, NSScreen, NSScrollView, NSStatusBarButton, NSWindow,
+    NSEventMask, NSEventType, NSPanel, NSScrollView, NSStatusBarButton, NSWindow,
     NSWindowAnimationBehavior, NSWindowCollectionBehavior as Behavior, NSWindowStyleMask,
     NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
 };
@@ -16,6 +16,7 @@ use objc2_foundation::{NSNotificationCenter, NSPoint, NSPointInRect, NSRect, NSS
 
 use super::view::{PanelView, WIDTH};
 use super::{ITEMS, OPEN, close, model, perform};
+use crate::hit;
 
 define_class!(
     #[unsafe(super(NSPanel))]
@@ -55,17 +56,14 @@ struct Anchor {
 impl Anchor {
     fn at(button: &NSStatusBarButton, window: &NSWindow) -> Option<Self> {
         let icon = window.convertRectToScreen(button.convertRect_toView(button.bounds(), None));
-        let at = NSEvent::mouseLocation();
-        let screen = NSScreen::screens(button.mtm())
-            .iter()
-            .find(|s| NSPointInRect(at, s.frame()))
-            .or_else(|| window.screen())?;
+        let screen = hit::under_pointer(button.mtm()).or_else(|| window.screen())?;
         let visible = screen.visibleFrame();
         let (x, top) = if NSPointInRect(icon.mid(), screen.frame()) {
             (icon.mid().x, icon.min().y)
         } else {
             // macOS may mirror the status item into another screen's menu bar.
-            (at.x, screen.frame().max().y - icon.size.height)
+            let top = screen.frame().max().y - icon.size.height;
+            (NSEvent::mouseLocation().x, top)
         };
         Some(Self {
             visible,
