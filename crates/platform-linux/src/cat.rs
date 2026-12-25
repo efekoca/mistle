@@ -7,7 +7,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use effects_core::cat::{CatTiming, IdleSample};
-use effects_core::{CatCoat, Rect, Window, objects::CatTarget, plow::Plow, visit::Visit};
+use effects_core::{CatCoat, Rect, Window, objects::CatTarget};
+use effects_core::{plow::Plow, star_path::Stage, visit::Visit};
 use effects_render::Snow;
 use effects_render::cat::{Captures, Cat, Load, Loader, Play, captures_dir};
 
@@ -43,8 +44,6 @@ pub struct Resident {
     pub output: u32,
     pub cat: Cat,
     loader: Loader,
-    // It doesn't come to Linux yet, and she would heed it.
-    visit: Visit,
 }
 
 impl Resident {
@@ -56,7 +55,6 @@ impl Resident {
             output,
             cat,
             loader: Loader::default(),
-            visit: Visit::default(),
         }
     }
 
@@ -66,22 +64,34 @@ impl Resident {
     }
 
     /// `idle` is how long the user has touched nothing, if the desktop tells.
-    pub fn play<'a>(&'a mut self, idle: Option<Duration>, plow: &'a Plow) -> Play<'a> {
+    pub fn play<'a>(
+        &'a mut self,
+        idle: Option<Duration>,
+        visit: &'a Visit,
+        plow: &'a Plow,
+    ) -> Play<'a> {
         Play {
             cat: &mut self.cat,
             idle: idle.map(|idle| IdleSample {
                 idle_ms: idle.as_millis() as u64,
                 stale: false,
             }),
-            visit: &self.visit,
+            visit,
             plow,
         }
     }
 
     /// Where the pointer can take hold of her, if it is near.
-    pub fn target(&self, snow: &Snow, windows: &[Window], plow: &Plow) -> Option<CatTarget> {
+    pub fn target(
+        &self,
+        snow: &Snow,
+        windows: &[Window],
+        visit: &Visit,
+        plow: &Plow,
+        stage: Option<Stage>,
+    ) -> Option<CatTarget> {
         let near = self.cat.pointer_near(snow);
-        near.then(|| self.cat.hit_target(snow, windows, &self.visit, plow, None))?
+        near.then(|| self.cat.hit_target(snow, windows, visit, plow, stage))?
     }
 
     /// The room for sitting on windows: `open` is the screen without its panels.

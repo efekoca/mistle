@@ -119,15 +119,11 @@ impl Shown {
             enabled: true,
         }));
         menu.push(Entry::Separator);
-        let (balls, events): (Vec<_>, Vec<_>) = panel
-            .tiles
-            .into_iter()
-            .filter(|b| !matches!(b.action, Action::Invite | Action::EndVisit))
-            .partition(|b| matches!(b.action, Action::Make | Action::Remove));
-        let balls = balls.into_iter().chain(panel.undo_remove);
+        let [make, remove, plow, hesper] = panel.tiles;
+        let balls = [make, remove].into_iter().chain(panel.undo_remove);
         menu.extend(balls.map(|b| item(b, Mark::None)));
         menu.push(Entry::Separator);
-        menu.extend(events.into_iter().map(|b| item(b, Mark::None)));
+        menu.extend([plow, hesper].map(|b| item(b, Mark::None)));
         menu.push(Entry::Separator);
         menu.push(item(panel.quit, Mark::None));
         Self {
@@ -197,6 +193,7 @@ mod tests {
                 "Undo Remove Snowballs",
                 "-",
                 "Run Snowplow",
+                "Invite Hesper",
                 "-",
                 "Quit"
             ]

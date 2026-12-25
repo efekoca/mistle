@@ -151,7 +151,9 @@ impl Desktop {
     }
 
     /// The user's hand on the screen `key`.
-    pub fn touch(&mut self, key: &str, room: Room, touch: Touch, now: f64) {
+    /// True once a ball the user moved is let go.
+    pub fn touch(&mut self, key: &str, room: Room, touch: Touch, now: f64) -> bool {
+        let mut played = false;
         let layer = self.layer;
         let held = self.held.as_deref() == Some(key);
         let holds = self.on(key, room, |desk| match touch {
@@ -169,6 +171,7 @@ impl Desktop {
                     if desk.holding_cat() {
                         desk.drag(at, now);
                     }
+                    played = desk.moved_balls();
                     desk.release(now);
                 }
                 false
@@ -179,6 +182,7 @@ impl Desktop {
         } else if held {
             self.held = None;
         }
+        played
     }
 
     /// The cat has left, wherever she was.

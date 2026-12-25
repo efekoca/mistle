@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ash::vk;
 use effects_core::effects_break::Clock;
+use effects_core::hesper_schedule::{Activity, Calendar, returned};
 use effects_core::ipc::server::{Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
 use effects_core::objects::{SnowballScope, snowball_screen};
@@ -19,6 +20,7 @@ use effects_core::plow::Plow;
 use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
 use effects_core::star_path::Stage;
+use effects_core::visit::{Arrival, Plan, Visit};
 use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
 use effects_render::cat::{Display, HourCache, display};
@@ -28,6 +30,7 @@ use effects_render::{Snow, has_heap, object_windows, tree};
 use crate::cat::{self, Resident};
 use crate::control::Control;
 use crate::desktop::{Counts, Desktop, Room, Wish};
+use crate::hesper::Hesper;
 use crate::kwin::{self, Feed, Windows};
 use crate::overlay::{Overlay, Page, Size};
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
@@ -139,9 +142,21 @@ fn local_minutes_at(unix: u64) -> f64 {
     (at + offset) as f64 / 60.0
 }
 
-fn local_minutes() -> f64 {
+fn unix_seconds() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    local_minutes_at(now.unwrap_or_default().as_secs())
+    now.unwrap_or_default().as_secs()
+}
+
+fn local_minutes() -> f64 {
+    local_minutes_at(unix_seconds())
+}
+
+fn calendar() -> Calendar {
+    let unix_seconds = unix_seconds();
+    Calendar {
+        day: (local_minutes_at(unix_seconds) / 1440.0) as i32,
+        unix_seconds,
+    }
 }
 
 /// A screen's snow. It outlives the surface it is shown on, so a pause keeps the piles.
@@ -162,7 +177,8 @@ struct Fall {
     /// The generation of the packed piles whose peaks the last frame measured.
     packed: Option<u64>,
     plow: Plow,
-    /// The firs it comes from and goes to.
+    visit: Visit,
+    /// The firs and gates either comes from and goes to.
     stage: Option<Stage>,
 }
 
@@ -197,6 +213,7 @@ impl Fall {
             drawn: 0.0,
             packed: None,
             plow: Plow::default(),
+            visit: Visit::default(),
             stage: None,
         };
         fall.set(settings);
@@ -216,7 +233,19 @@ impl Fall {
     fn lively(&self) -> bool {
         self.shown && self.stays
     }
+
+    fn event(&self) -> panel::Event {
+        if self.plow.running() {
+            panel::Event::Plow
+        } else if self.visit.running() {
+            panel::Event::Hesper
+        } else {
+            panel::Event::Idle
+        }
+    }
 }
+
+const NOT_NOW: &str = "Wait for snow to resume on a display, then try again.";
 
 /// How far snow has appeared `passed` seconds after it was at `seen`.
 fn faded(seen: f64, stays: bool, passed: f64) -> f64 {
@@ -253,6 +282,7 @@ struct App {
     /// Kiri, while a screen has her.
     resident: Option<Resident>,
     hour: HourCache,
+    hesper: Hesper,
     server: Option<Server>,
     tray: Option<Tray>,
     /// The outputs as the last frame found them.
@@ -313,6 +343,13 @@ pub fn run(options: Options) -> Result<(), String> {
         let told = move |saved| mailbox.post(Event::Saved(saved));
         Desktop::load(options.path.clone(), &options.settings, told).map_err(|e| e.to_string())?
     };
+    let seed = SystemTime::now().duration_since(UNIX_EPOCH);
+    let hesper = Hesper::new(
+        options.path.as_deref(),
+        options.settings.hesper_auto(),
+        seed.unwrap_or_default().as_nanos() as u64,
+        calendar(),
+    );
     let mut control = Control::new(options.settings, options.path, clock(), 0.0);
     control.objects_error = desktop.load_error();
     let start = Instant::now();
@@ -329,6 +366,7 @@ pub fn run(options: Options) -> Result<(), String> {
         desktop,
         resident: None,
         hour: HourCache::new(),
+        hesper,
         server,
         tray: None,
         outputs: Vec::new(),
@@ -425,8 +463,10 @@ impl App {
         let now = self.seconds(Instant::now());
         for (output, touch) in self.overlay.touches() {
             let name = self.outputs.iter().find(|(id, _)| *id == output);
-            if let (Some((_, name)), Some(fall)) = (name, self.falls.get(&output)) {
-                self.desktop.touch(name, fall.room, touch, now);
+            if let (Some((_, name)), Some(fall)) = (name, self.falls.get(&output))
+                && self.desktop.touch(name, fall.room, touch, now)
+            {
+                self.hesper.toy(Duration::from_secs_f64(now), name);
             }
         }
     }
@@ -463,7 +503,9 @@ impl App {
         let panel = fall.snow.dock();
         self.changed = true;
         self.desktop
-            .grant(wish(x), &key, fall.room, panel, windows, still)
+            .grant(wish(x), &key, fall.room, panel, windows, still)?;
+        self.hesper.toy(self.start.elapsed(), &key);
+        Ok(())
     }
 
     /// Does what a command asks of the things on the desktop; gives back one that asks something
@@ -493,6 +535,13 @@ impl App {
                 self.desktop.undo_removal(&on)
             }
             Command::RunSnowplow => self.run_plow(),
+            Command::InviteHesper => self.call_hesper(None),
+            Command::EndHesperVisit => {
+                for fall in self.falls.values_mut() {
+                    fall.visit.end();
+                }
+                Ok(())
+            }
             Command::ResetTreePositions => {
                 self.desktop.reset_tree_positions();
                 Ok(())
@@ -510,7 +559,7 @@ impl App {
         }
         let mut lively = self.falls.values_mut().filter(|f| f.lively()).peekable();
         if lively.peek().is_none() {
-            return Err("Wait for snow to resume on a display, then try again.".into());
+            return Err(NOT_NOW.into());
         }
         let started = lively.fold(false, |started, fall| {
             fall.plow.start(fall.room.size, fall.snow.dock());
@@ -520,6 +569,81 @@ impl App {
             return Err("The snowplow needs a wider stretch of snow.".into());
         }
         Ok(())
+    }
+
+    /// Lets Hesper walk where there is most room: invited, or as a `surprise` with the screen he
+    /// would like best.
+    fn call_hesper(&mut self, surprise: Option<Option<String>>) -> Result<(), String> {
+        if !self.control.event.admits(panel::Event::Hesper)? {
+            return Ok(());
+        }
+        let layer = self.control.settings().object_layer();
+        let mut lively = false;
+        let mut best: Option<(u32, Plan)> = None;
+        for (id, name) in &self.outputs {
+            let Some(fall) = self.falls.get(id).filter(|fall| fall.lively()) else {
+                continue;
+            };
+            lively = true;
+            let arrival = match &surprise {
+                None => Arrival::Invited,
+                Some(likes) => Arrival::Surprise {
+                    preferred: likes.as_ref() == Some(name),
+                },
+            };
+            let (dock, windows) = (fall.snow.dock(), &fall.local.windows);
+            let plan = self.desktop.on(name, fall.room, |desk| {
+                Plan::new(fall.room.size, dock, windows, Some((desk, layer)), arrival)
+            });
+            let resident = self.resident.as_ref().filter(|r| r.output == *id);
+            let plan = plan.map(|plan| match resident {
+                Some(resident) => plan.avoid(resident.cat.space(), windows, dock),
+                None => plan,
+            });
+            let better = |plan: &Plan| {
+                let best = best.as_ref();
+                best.is_none_or(|(_, best)| plan.priority() > best.priority())
+            };
+            best = plan.filter(better).map(|plan| (*id, plan)).or(best);
+        }
+        let Some((id, plan)) = best else {
+            return Err(if lively {
+                "Hesper needs a little more space on the panel or along the bottom of the screen."
+            } else {
+                NOT_NOW
+            }
+            .into());
+        };
+        let fall = self.falls.get_mut(&id).expect("planned on it");
+        fall.visit = plan.start();
+        self.hesper.started(self.start.elapsed(), calendar());
+        Ok(())
+    }
+
+    /// Lets Hesper come unasked when it is time and nobody is at the desk.
+    fn expect_hesper(&mut self) {
+        let now = self.start.elapsed();
+        let day = calendar().day;
+        let may = Activity {
+            power_allows: self.around.power.allows_surprises(),
+            event_running: self.control.event != panel::Event::Idle,
+            // Whoever moves a window is at the desk.
+            window_held: false,
+            object_held: self.desktop.holding(),
+        };
+        let due = self.hesper.due(now, day);
+        let walks = self.control.event == panel::Event::Hesper;
+        if self.resident.is_none() && !due && !walks {
+            self.overlay.forget_idle();
+        }
+        if due && may.allows_visit() {
+            let idle = self.overlay.idle(cat::quiet());
+            if self.hesper.ready(now, day, idle) {
+                let likes = self.hesper.preferred().map(str::to_owned);
+                // Without room he tries again later.
+                let _ = self.call_hesper(Some(likes));
+            }
+        }
     }
 
     fn obey(&mut self, command: Command) -> Result<(), String> {
@@ -647,6 +771,14 @@ impl App {
             .collect()
     }
 
+    /// Finds out what crosses the screens now.
+    fn note_event(&mut self) {
+        let mut events = self.falls.values().map(Fall::event);
+        let event = events.find(|event| *event != panel::Event::Idle);
+        let event = event.unwrap_or(panel::Event::Idle);
+        self.changed |= std::mem::replace(&mut self.control.event, event) != event;
+    }
+
     /// Shows, hides and draws what is due; returns how long the loop may sleep.
     fn frame(&mut self) -> Result<Option<Duration>, String> {
         let settings = self.control.settings().clone();
@@ -686,11 +818,13 @@ impl App {
                 self.stop(*id, name, taken);
             }
         }
-        let running = self.falls.values().any(|f| f.plow.running());
-        let event = [panel::Event::Idle, panel::Event::Plow][usize::from(running)];
-        self.changed |= std::mem::replace(&mut self.control.event, event) != event;
         let lively = self.falls.values().any(Fall::lively);
         self.changed |= std::mem::replace(&mut self.control.lively, lively) != lively;
+        self.note_event();
+        let since = self.start.elapsed();
+        self.hesper.set(since, lively, settings.hesper_auto());
+        self.expect_hesper();
+        self.note_event();
         let cats = cat::available();
         self.changed |= std::mem::replace(&mut self.control.cats, cats) != cats;
         let home = self.home(&settings, &outputs);
@@ -739,10 +873,12 @@ impl App {
             return;
         }
         fall.snow.hide_pointer();
-        // A pause may last for good, and so must nothing that runs.
+        // A pause may last for good, and nothing may wait in it.
         fall.plow.cancel();
+        fall.visit.cancel();
         fall.stage = None;
         fall.snow.set_plow_frame(None);
+        fall.snow.set_visit(None);
         if let Some(resident) = self.resident.as_mut().filter(|r| r.output == id) {
             self.desktop.on(name, fall.room, |desk| {
                 resident.cat.freeze(desk);
@@ -777,9 +913,6 @@ impl App {
         if lives.is_some() && home != lives {
             self.resident = None;
             self.desktop.cancel_cat();
-        }
-        if home.is_none() {
-            self.overlay.forget_idle();
         }
         home
     }
@@ -836,6 +969,7 @@ impl App {
             drawn,
             packed,
             plow,
+            visit,
             stage,
             ..
         } = fall;
@@ -866,34 +1000,52 @@ impl App {
         let panel = snow.dock_towards(panel);
         snow.set_dock(panel);
         snow.set_panels(&local.panels);
+        let pointer = self.feed.as_ref().and_then(Feed::pointer);
+        let idle = (at_home || visit.running())
+            .then(|| self.overlay.idle(cat::quiet()))
+            .flatten();
         let still = self.around.session.reduce_motion;
         let by_itself = settings.snowplow_auto.unwrap_or(false)
             && self.around.power.flake_scale() >= 1.0
             && *stays;
-        // Without falling snow the next run of its own waits where it was.
-        let pass = if plow.running() || snow.falling() > 0 {
-            let dt = f64::from(snow.params().dt);
+        let dt = f64::from(snow.params().dt);
+        // Without falling snow, or while Hesper walks, the next run of its own waits where it was.
+        let hesper = self.control.event == panel::Event::Hesper;
+        let pass = if !hesper && (plow.running() || snow.falling() > 0) {
             plow.step(dt, room.size, panel, by_itself, still)
         } else {
             plow.hold(by_itself, still);
             None
         };
-        *stage = snow.transition(*stage, pass.and_then(|pass| pass.stage));
         snow.set_plow_frame(pass.as_ref());
+        let mut visitor = None;
+        if visit.running() {
+            // Unasked, he must not walk in front of windows, or not while somebody looks.
+            if let Some([x, y]) = pointer.filter(|&at| frame.contains(at)) {
+                visit.watch([x - frame.x, y - frame.y]);
+            }
+            let back = visit.covered() && idle.is_some_and(returned);
+            let blocked = visit.guarded() && !Visit::clear_path(room.size, panel, &local.windows);
+            if back || blocked {
+                visit.end();
+            }
+            let step = visit.step(dt, room.size, panel, still);
+            snow.set_visit(step.as_ref());
+            visitor = step.map(|step| (step, visit.opacity(&step)));
+        }
+        let next = pass.and_then(|pass| pass.stage).or_else(|| visit.stage());
+        *stage = snow.transition(*stage, next);
         if at_home && self.resident.is_none() {
             self.resident = Some(Resident::new(id, now.to_bits(), snow));
         }
         let mut resident = self.resident.as_mut().filter(|r| r.output == id);
-        let mut idle = None;
         if let Some(resident) = &mut resident {
             if resident.wear(settings.cat_coat()) {
                 scene.forget_pose();
             }
             let hour = || (local_minutes() / 60.0).rem_euclid(24.0) as u8;
             resident.cat.set_local_hour(self.hour.hour(now, hour));
-            idle = self.overlay.idle(cat::quiet());
         }
-        let pointer = self.feed.as_ref().and_then(Feed::pointer);
         match pointer.filter(|&at| *stays && frame.contains(at)) {
             Some([x, y]) => snow.set_pointer(now, [x - frame.x, y - frame.y]),
             None => snow.hide_pointer(),
@@ -907,7 +1059,7 @@ impl App {
                     return None;
                 }
                 resident.keep_within(open, &local.panels);
-                Some(resident.play(idle, plow))
+                Some(resident.play(idle, visit, plow))
             });
             let windows = &local.windows;
             let edited = snow.step_objects_with_cat(desk, layer, windows, now, scooped, play);
@@ -930,7 +1082,7 @@ impl App {
         if let Some(resident) = &mut resident {
             resident.cat.sync_window_surface(snow);
             grip = resident
-                .target(snow, &local.windows, plow)
+                .target(snow, &local.windows, visit, plow, *stage)
                 .filter(|_| *stays);
         }
         let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
@@ -963,6 +1115,7 @@ impl App {
                 bed: bed.map(|bed| bed.upper_slot()),
             }),
             plow: pass.map(|pass| pass.pose),
+            visitor,
             stage: *stage,
         };
         let picture = match page {

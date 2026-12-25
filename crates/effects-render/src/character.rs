@@ -1,4 +1,5 @@
 //! Shared point-space rig instances. The atlas contains three texels per point.
+use bytemuck::{Pod, Zeroable};
 use effects_core::{visitor, visitor::Part};
 
 pub fn shader() -> String {
@@ -11,7 +12,7 @@ pub fn shader() -> String {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
 pub struct Sprite {
     origin: [f32; 2],
     size: [f32; 2],

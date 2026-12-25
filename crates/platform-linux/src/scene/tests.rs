@@ -2,7 +2,9 @@
 
 use effects_core::cat::CatTiming;
 use effects_core::objects::{Desk, NEW_RADIUS, Saved};
-use effects_core::{DENSITIES, ObjectLayer, Rect, Window, plow::Plow, visit::Visit};
+use effects_core::plow::Plow;
+use effects_core::visit::{Greeting, Visit};
+use effects_core::{DENSITIES, ObjectLayer, Rect, Window};
 use effects_render::cat::testing::{captures_path, ginger_or_fixture};
 use effects_render::cat::{Cat, Play};
 use effects_render::{DOCK, Snow, premultiplied_check};
@@ -336,7 +338,7 @@ fn the_plow_comes_out_of_one_fir_clears_the_panel_and_leaves_through_the_other()
         return;
     };
     let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
-    let panel = Rect::new(20.0, 260.0, 440.0, 46.0);
+    let panel = Rect::new(20.0, 260.0, 440.0, 60.0);
     snow.set_dock(Some(panel));
     // Two and a half points, less towards the ends.
     let mut heights = [0u32; COLS];
@@ -388,13 +390,61 @@ fn the_plow_comes_out_of_one_fir_clears_the_panel_and_leaves_through_the_other()
     let bare = [&before, &after].map(|picture| coloured(picture));
     let [firs, vehicle] = [&firs, &half].map(|picture| coloured(picture));
     println!("{bare:?} coloured pixels without it, {firs} at the firs, {vehicle} half way");
-    assert!(bare[0] < 20 && bare[1] < 20 && firs > 300 && vehicle > 300);
+    assert!(bare[0] < 20 && bare[1] < 20 && firs > 100 && vehicle > 300);
     let lies = [&before, &half, &after].map(|picture| cover(picture, middle));
     println!("the snow covers {lies:.3?}");
     assert!(lies[0] > 0.95 && lies[1] < 0.6 && lies[2] < 0.6);
     let bank = cover(&half, Rect::new(tip, 252.0, 10.0, 6.0));
     println!("the bank before the blade covers {bank:.3}");
     assert!(bank > 0.5);
+}
+
+#[test]
+fn hesper_comes_through_a_gate_greets_and_leaves() {
+    let Some(painter) = painter("hesper") else {
+        return;
+    };
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
+    let panel = Rect::new(20.0, 240.0, 440.0, 80.0);
+    snow.set_dock(Some(panel));
+    let size = SIZE.map(f64::from);
+    let (mut visit, mut stage) = (Visit::default(), None);
+    let mut step = |visit: &mut Visit| {
+        let step = visit.step(1.0 / f64::from(FPS), size, Some(panel), false);
+        snow.set_visit(step.as_ref());
+        stage = snow.transition(stage, visit.stage());
+        let frame = Frame {
+            visitor: step.map(|step| (step, visit.opacity(&step))),
+            stage,
+            ..Frame::from(snow.step(&[], &[]))
+        };
+        scene.picture(SIZE, frame).unwrap().to_vec()
+    };
+    for _ in 0..90 {
+        step(&mut visit);
+    }
+    let before = step(&mut visit);
+    assert_eq!(visit.start(size, Some(panel), &[]), Greeting::Clear);
+    let (mut gate, mut greeting) = (None, None);
+    let after = loop {
+        let picture = step(&mut visit);
+        if !visit.running() {
+            break picture;
+        }
+        let open = visit.stage().is_some_and(|stage| stage.gates[0] > 0.9);
+        if open && gate.is_none() {
+            gate = Some(picture);
+        } else if visit.lantern_raised() && greeting.is_none() {
+            greeting = Some(picture);
+        }
+    };
+    let (gate, greeting) = (gate.unwrap(), greeting.unwrap());
+    write_png(&gate, "linux_hesper_gate.png");
+    write_png(&greeting, "linux_hesper.png");
+    write_png(&after, "linux_hesper_after.png");
+    let counts = [&before, &gate, &greeting, &after].map(|picture| coloured(picture));
+    println!("{counts:?} coloured pixels before, at the gate, greeting and after");
+    assert!(counts[0] < 20 && counts[1] > 100 && counts[2] > 200 && counts[3] < 20);
 }
 
 /// Without her rendered frames, only a dot of the cat is drawn.

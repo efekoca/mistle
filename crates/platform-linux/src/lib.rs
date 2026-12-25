@@ -8,6 +8,7 @@ mod cat;
 pub mod control;
 pub mod desktop;
 pub mod games;
+pub mod hesper;
 #[cfg(unix)]
 pub mod ipc;
 pub mod kwin;

@@ -22,6 +22,7 @@ pub mod plow;
 pub mod shatter;
 pub mod star_path;
 pub mod tree;
+pub mod visitor;
 
 use bytemuck::{Pod, Zeroable};
 pub use effects_core::catches_snow;

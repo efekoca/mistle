@@ -190,15 +190,15 @@ impl Control {
             automatic_weather: Some(s.automatic_weather),
             snowplow_auto: Some(s.snowplow_auto.unwrap_or(false)),
             snowplow_running: Some(self.event == panel::Event::Plow),
-            snowplow_available: Some(self.lively),
+            snowplow_available: Some(self.lively && self.event != panel::Event::Hesper),
             cat_enabled: self.cats.then(|| s.cat_enabled()),
             cat_coat: self.cats.then(|| s.cat_coat()),
             cat_name: self.cats.then(|| s.cat_name().to_owned()),
             cat_default_name: self.cats.then(|| DEFAULT_CAT_NAME.to_owned()),
             cat_name_limit: self.cats.then_some(CAT_NAME_LIMIT),
-            hesper_auto: None,
-            hesper_running: None,
-            hesper_available: None,
+            hesper_auto: Some(s.hesper_auto()),
+            hesper_running: Some(self.event == panel::Event::Hesper),
+            hesper_available: Some(self.lively && self.event != panel::Event::Plow),
             screens: screens
                 .iter()
                 .map(|(key, name, covered)| ipc::Screen {
@@ -334,6 +334,7 @@ fn supported(command: &Command) -> bool {
             | Command::SetObjectLayer { .. }
             | Command::SetSnowmanStyle { .. }
             | Command::SetSnowplowAuto { .. }
+            | Command::SetHesperAuto { .. }
             | Command::SetCatEnabled { .. }
             | Command::SetCatCoat { .. }
             | Command::SetCatName { .. }
@@ -394,8 +395,8 @@ mod tests {
             let mut c = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
             for command in [
                 Command::SetWallpaper { on: true },
-                Command::SetHesperAuto { enabled: true },
-                Command::InviteHesper,
+                Command::SetLaunchAtLogin { on: true },
+                Command::CheckForUpdates,
             ] {
                 assert!(c.apply(command, clock(0), 0.0).is_err());
             }

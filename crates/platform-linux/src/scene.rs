@@ -7,14 +7,14 @@ use std::rc::Rc;
 
 use ash::vk;
 use effects_core::star_path::Stage;
-use effects_core::{SnowmanStyle, plow::Pose as PlowPose};
+use effects_core::{SnowmanStyle, plow::Pose as PlowPose, visit::Frame as VisitFrame};
 use effects_render::cat::{self, CAT_MAX_VERTICES, FrameSet};
 use effects_render::shatter::{
     ShatterAccessories, ShatterClumps, ShatterDeposits, ShatterFrame, ShatterPowders,
 };
 use effects_render::{
     BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
-    WORKGROUP, atlas, ball_runs, flake_atlas, has_heap, plow, star_path, tree,
+    WORKGROUP, atlas, ball_runs, flake_atlas, has_heap, plow, star_path, tree, visitor,
 };
 
 use crate::shaders::PLOW_SCALE;
@@ -28,10 +28,12 @@ pub const FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 /// One slot's row of heights or slopes.
 const ROW: usize = COLS * size_of::<u32>();
 
-/// What the snowmen wear, and the parts of the tree and the snowplow: B, G, R, A, premultiplied.
+/// What the snowmen wear, and the parts of the tree, the snowplow and Hesper: B, G, R, A,
+/// premultiplied.
 static OUTFITS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/snowman.deflate"));
 static TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tree.deflate"));
 static PLOW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plow.deflate"));
+static VISITOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/visitor.deflate"));
 /// The firs at the ends of the panel, the same way.
 static FIR: &[u8] = include_bytes!("../../../assets/art/baked/star-fir.deflate");
 /// A snowman's ball and the eight things on it.
@@ -44,6 +46,8 @@ enum Pass {
     Move,
     Settle,
     Gather,
+    /// Hesper's boots leave prints.
+    Boots,
     /// The cat's paws and belly press the snow.
     Paws,
     Deposit,
@@ -66,17 +70,19 @@ enum Pass {
     /// Snow knocked off something.
     Clumps,
     Powder,
+    Hesper,
     FirsBefore,
     Flakes,
 }
 
-const PASSES: usize = 22;
+const PASSES: usize = 24;
 /// A compute shader, or a vertex and a fragment shader.
 const SHADERS: [&[&str]; PASSES] = [
     &["init"],
     &["update"],
     &["relax"],
     &["gather"],
+    &["press_boot"],
     &["press_paw"],
     &["deposit_shatter"],
     &["plow_step"],
@@ -93,6 +99,7 @@ const SHADERS: [&[&str]; PASSES] = [
     &["ball_vs", "cat_ball_fs"],
     &["shatter_clump_vs", "shatter_clump_fs"],
     &["shatter_powder_vs", "shatter_powder_fs"],
+    &["visitor_vs", "visitor_fs"],
     &["path_vs", "path_fs"],
     &["flake_vs", "flake_fs"],
 ];
@@ -119,6 +126,7 @@ pub struct Painter {
     tree: OnceCell<Image>,
     plow: OnceCell<Image>,
     fir: OnceCell<Image>,
+    visitor: OnceCell<Image>,
     sampler: vk::Sampler,
 }
 
@@ -139,6 +147,7 @@ impl Painter {
             tree: OnceCell::new(),
             plow: OnceCell::new(),
             fir: OnceCell::new(),
+            visitor: OnceCell::new(),
             sampler: gpu.linear_sampler()?,
             pass,
             screen_pass,
@@ -147,9 +156,9 @@ impl Painter {
     }
 
     fn pipeline(&self, pass: Pass) -> Result<&Pipeline> {
-        // The parts of the snowplow overlap, and must fade as one thing.
+        // Their parts overlap, and must fade as one thing.
         let source = match pass {
-            Pass::Plow => vk::BlendFactor::CONSTANT_ALPHA,
+            Pass::Plow | Pass::Hesper => vk::BlendFactor::CONSTANT_ALPHA,
             _ => vk::BlendFactor::ONE,
         };
         once(&self.pipelines[pass as usize], || {
@@ -177,6 +186,7 @@ impl Painter {
             // The shader makes its own smaller sizes.
             Pass::Tree => once(&self.tree, || unpack(TREE, atlas::TREE_SIZE, 1)),
             Pass::Plow => once(&self.plow, || unpack(PLOW, atlas::PLOW_SIZE, 1)),
+            Pass::Hesper => once(&self.visitor, || unpack(VISITOR, atlas::VISITOR_SIZE, 1)),
             Pass::FirsBehind | Pass::FirsBefore => {
                 once(&self.fir, || unpack(FIR, atlas::STAR_FIR_SIZE, 1))
             }
@@ -197,6 +207,7 @@ impl Drop for Painter {
             &self.tree,
             &self.plow,
             &self.fir,
+            &self.visitor,
         ];
         for image in art.into_iter().filter_map(OnceCell::get) {
             self.gpu.destroy_image(image);
@@ -359,6 +370,8 @@ pub struct Frame<'a> {
     pub tree: &'a [tree::Sprite],
     pub cat: Option<Look<'a>>,
     pub plow: Option<PlowPose>,
+    /// Hesper and how far he shows. He and the snowplow never come at once.
+    pub visitor: Option<(VisitFrame, f32)>,
     /// The ends of the panel while something passes between them.
     pub stage: Option<Stage>,
 }
@@ -381,6 +394,7 @@ impl<'a> From<&'a Params> for Frame<'a> {
             tree: &[],
             cat: None,
             plow: None,
+            visitor: None,
             stage: None,
         }
     }
@@ -436,6 +450,7 @@ struct Loose {
     cat_vertices: Buffer,
     tree: Buffer,
     plow: Buffer,
+    visitor: Buffer,
     /// Behind, then before.
     firs: [Buffer; 2],
     outfit: Buffer,
@@ -455,6 +470,7 @@ impl Loose {
             cat_vertices: gpu.buffer(vertices, vk::BufferUsageFlags::STORAGE_BUFFER)?,
             tree: uniform(size_of::<[tree::Sprite; tree::CAPACITY]>())?,
             plow: uniform(size_of::<[plow::Sprite; plow::PARTS]>())?,
+            visitor: uniform(size_of::<visitor::Sprites>())?,
             firs: [
                 uniform(size_of::<star_path::Uniforms>())?,
                 uniform(size_of::<star_path::Uniforms>())?,
@@ -468,12 +484,13 @@ impl Loose {
         })
     }
 
-    fn all(&self) -> [&Buffer; 12] {
+    fn all(&self) -> [&Buffer; 13] {
         let [behind, before] = &self.firs;
         [
             behind,
             before,
             &self.plow,
+            &self.visitor,
             &self.cat,
             &self.cat_vertices,
             &self.tree,
@@ -595,6 +612,7 @@ impl Scene {
                     (0, 9) => Resource::Buffer(loose.plow.buffer),
                     (0, 12) => Resource::Buffer(grains(0)),
                     (0, 13 | 14) => Resource::Buffer(grains(1)),
+                    (0, 15) => Resource::Buffer(loose.visitor.buffer),
                     (0, 16) => {
                         let before = usize::from(pass == Pass::FirsBefore);
                         Resource::Buffer(loose.firs[before].buffer)
@@ -668,6 +686,7 @@ impl Scene {
     fn strokes(&self, frame: &Frame<'_>) -> Vec<Stroke> {
         let (gpu, loose, params) = (&self.painter.gpu, &self.loose, frame.params);
         let mut strokes = Vec::new();
+        let staged = frame.stage.is_some();
         let firs = |stage: Stage, before| {
             let told = star_path::uniforms(&stage, before);
             gpu.write(
@@ -746,6 +765,12 @@ impl Scene {
             gpu.write(&loose.powder, 0, bytemuck::bytes_of(powder));
             strokes.push(Stroke::new(Pass::Powder, 0..powder.count as usize));
         }
+        let hesper = frame.visitor.filter(|(_, opacity)| *opacity > 0.0);
+        let hesper = hesper.and_then(|(frame, _)| visitor::sprites(&frame, params, staged));
+        if let Some(parts) = hesper {
+            gpu.write(&loose.visitor, 0, bytemuck::cast_slice(&parts));
+            strokes.push(Stroke::new(Pass::Hesper, 0..parts.len()));
+        }
         strokes.extend(frame.stage.map(|stage| firs(stage, true)));
         let flying = (params.count + params.debris) as usize;
         strokes.push(Stroke::new(Pass::Flakes, 0..flying));
@@ -796,6 +821,7 @@ impl Scene {
         let gathers = params.gather_slot < SLOTS as u32;
         let touches = [
             (Pass::Gather, gathers),
+            (Pass::Boots, params.foot_load > 0.0),
             (Pass::Paws, params.has_paw_prints()),
             (Pass::Deposit, deposits.is_some()),
             (Pass::Push, plows(params)),
@@ -850,8 +876,9 @@ impl Scene {
             if let Some(pose) = self.pose.as_ref().filter(|_| posed) {
                 upload(d, c, &pose.staging, &pose.image, Pose::SIZE);
             }
-            let solid = frame.plow.map_or(1.0, |pose| pose.opacity.clamp(0.0, 1.0));
-            paint(d, c, target, &strokes, solid);
+            let plow = frame.plow.map(|pose| pose.opacity);
+            let solid = frame.visitor.map(|(_, opacity)| opacity).or(plow);
+            paint(d, c, target, &strokes, solid.unwrap_or(1.0).clamp(0.0, 1.0));
             if let Some(upper) = frame.cat.and_then(|cat| cat.bed) {
                 let row = |to: usize, from: usize| {
                     vk::BufferCopy::default()
@@ -881,7 +908,7 @@ fn plows(params: &Params) -> bool {
 
 type Bound<'a> = (&'a Pipeline, &'a [vk::DescriptorSet]);
 
-/// `solid` is how far the snowplow has appeared.
+/// `solid` is how far the snowplow or Hesper has appeared.
 fn paint(
     d: &ash::Device,
     c: vk::CommandBuffer,
