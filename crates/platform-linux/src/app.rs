@@ -15,18 +15,18 @@ use ash::vk;
 use effects_core::effects_break::Clock;
 use effects_core::ipc::server::{Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
-use effects_core::objects::{Desks, Objects};
+use effects_core::objects::{Desks, Objects, PlacementError, snowball_screen};
 use effects_core::panel::Action;
 use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
 use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
 use effects_render::piles::Ledger;
-use effects_render::{Snow, has_heap};
+use effects_render::{Snow, has_heap, object_windows};
 
 use crate::control::Control;
 use crate::kwin::{self, Feed, Windows};
-use crate::overlay::{Overlay, Page, Size};
+use crate::overlay::{Overlay, Page, Size, Touch};
 use crate::scene::{Painter, Scene};
 use crate::system::{self, Change, Session};
 use crate::tray::{Shown, Tray};
@@ -272,6 +272,8 @@ struct App {
     /// What lies on each screen, by its key.
     desks: Desks,
     saver: Saver,
+    /// The user holds something from the desktop.
+    held: bool,
     server: Option<Server>,
     tray: Option<Tray>,
     /// The outputs as the last frame found them.
@@ -345,6 +347,7 @@ pub fn run(options: Options) -> Result<(), String> {
         ledger: Ledger::default(),
         desks,
         saver: Saver::start(mailbox.clone()).map_err(|e| e.to_string())?,
+        held: false,
         server,
         tray: None,
         outputs: Vec::new(),
@@ -371,6 +374,7 @@ pub fn run(options: Options) -> Result<(), String> {
             app.overlay.close();
             return Ok(());
         }
+        app.touch();
         app.changed |= app.control.check_break(clock());
         let timeout = app.frame()?;
         app.publish();
@@ -434,7 +438,69 @@ impl App {
         Heard::Fine
     }
 
+    /// Lets the user's hand move what it holds.
+    fn touch(&mut self) {
+        let now = self.seconds(Instant::now());
+        let layer = self.control.settings().object_layer();
+        for (output, touch) in self.overlay.touches() {
+            let name = self.outputs.iter().find(|(id, _)| *id == output);
+            let (Some((_, name)), Some(fall)) = (name, self.falls.get(&output)) else {
+                continue;
+            };
+            let held = &mut self.held;
+            self.desks
+                .desk(name, fall.points.map(f64::from), |desk| match touch {
+                    Touch::Down(at) => {
+                        *held = desk.hit_area(at, &[], None, layer, false).is_some()
+                            && desk.grab(at, now);
+                    }
+                    Touch::Drag(at) if *held => desk.drag(at, now),
+                    Touch::Up(at) if std::mem::take(held) => {
+                        if desk.holding_cat() {
+                            desk.drag(at, now);
+                        }
+                        desk.release(now);
+                    }
+                    _ => {}
+                });
+        }
+    }
+
+    /// Puts a snowball on the screen called `screen`, or on the one the pointer is on.
+    fn make_snowball(&mut self, screen: Option<&str>) -> Result<(), String> {
+        let screens: Vec<(String, Rect)> = self
+            .outputs
+            .iter()
+            .filter_map(|(_, name)| Some((name.clone(), self.windows.screen(name)?)))
+            .collect();
+        let pointer = self.feed.as_ref().and_then(Feed::pointer);
+        let pointer = pointer.unwrap_or([f64::NAN; 2]);
+        let settings = self.control.settings();
+        let (key, x) = snowball_screen(screen, &settings.screens_off, pointer, screens)?;
+        let output = self.outputs.iter().find(|(_, name)| *name == key);
+        let fall = output.and_then(|(id, _)| self.falls.get(id));
+        let fall = fall.ok_or("Try again on a connected display.")?;
+        let windows = object_windows(settings.object_layer(), &fall.local.windows);
+        let (dock, still) = (fall.snow.dock(), self.around.session.reduce_motion);
+        self.desks
+            .desk(&key, fall.points.map(f64::from), |desk| {
+                desk.make_snowball(x, dock, windows, still)
+            })
+            .map_err(|e| {
+                match e {
+                    PlacementError::Full => "This display has reached its snowball limit.",
+                    PlacementError::NoRoom => {
+                        "Make some space along the bottom of the screen and try again."
+                    }
+                }
+                .into()
+            })
+    }
+
     fn obey(&mut self, command: Command) -> Result<(), String> {
+        if let Command::MakeSnowball { screen } = &command {
+            return self.make_snowball(screen.as_deref());
+        }
         let now = self.seconds(Instant::now());
         let before = self.state();
         let result = self.control.apply(command, clock(), now);
@@ -682,6 +748,16 @@ impl App {
         });
         if edited {
             self.saver.save(&self.desks);
+        }
+        if !self.held {
+            let windows = object_windows(layer, &local.windows);
+            let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
+            let area = self.desks.desk(name, [width, height], |desk| {
+                let params = snow.params();
+                params.desktop_hover(desk, pointer?, &local.windows, panel, layer)
+            });
+            let covers = windows.iter().map(|w| w.frame).chain(panel);
+            self.overlay.reach(id, area.map(|a| a.rect), covers);
         }
         snow.track(local.trail.make_contiguous());
         snow.step(&local.windows, &local.held);

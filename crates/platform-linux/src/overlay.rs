@@ -1,5 +1,5 @@
-//! One layer-shell surface per output, above app windows. It takes no pointer input and never
-//! the keyboard, so every click and key goes to what is under it.
+//! One layer-shell surface per output, above app windows. It never takes the keyboard, and the
+//! pointer only on what the user can pick up; everything else goes to what is under it.
 
 use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, BorrowedFd};
@@ -31,7 +31,10 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 use crate::scene::{Painter, Target};
 
 mod chain;
+mod hand;
 mod shm;
+
+pub use hand::Touch;
 
 /// Scales come in this many parts to the point.
 const WHOLE: u32 = 120;
@@ -72,6 +75,8 @@ struct Cover {
     /// One of these brings the pictures.
     chain: Option<chain::Chain>,
     sheets: Option<shm::Sheets>,
+    /// Where it takes the pointer: a rectangle, then those cut out of it.
+    reach: Vec<[i32; 4]>,
 }
 
 /// Where the next picture goes.
@@ -140,6 +145,7 @@ struct State {
     fine: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
     veils: Option<WpAlphaModifierV1>,
     outputs: Vec<Output>,
+    hand: Option<hand::Hand>,
     /// Taken away once the events at hand are through, since that calls into the driver.
     gone: Vec<Output>,
     covers: u32,
@@ -208,6 +214,10 @@ impl Overlay {
                 .zip(globals.bind(&handle, 1..=1, ()).ok()),
             veils: globals.bind(&handle, 1..=1, ()).ok(),
             outputs: Vec::new(),
+            hand: globals
+                .bind(&handle, 1..=5, ())
+                .ok()
+                .map(|seat| hand::Hand::new(seat, globals.bind(&handle, 1..=1, ()).ok())),
             gone: Vec::new(),
             covers: 0,
         };
@@ -257,6 +267,9 @@ impl Overlay {
         }
         if !on {
             output.cover = None;
+            if let Some(hand) = &mut state.hand {
+                hand.surface_gone(id);
+            }
             return;
         }
         state.covers += 1;
@@ -299,6 +312,7 @@ impl Overlay {
             waiting: false,
             chain: None,
             sheets: None,
+            reach: Vec::new(),
         });
     }
 

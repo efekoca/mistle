@@ -170,8 +170,8 @@ impl Control {
             tree: None,
             tree_gifts: None,
             tree_size: None,
-            object_layer: None,
-            snowman_style: None,
+            object_layer: Some(s.object_layer()),
+            snowman_style: Some(s.snowman_style()),
             flake_mode: Some(s.flake_mode()),
             flake_size: Some(s.flake_size()),
             snowfall: Some(s.snowfall()),
@@ -316,6 +316,8 @@ fn supported(command: &Command) -> bool {
             | Command::SetSnowfall { .. }
             | Command::SetAutomaticWeather { .. }
             | Command::SetScreen { .. }
+            | Command::SetObjectLayer { .. }
+            | Command::SetSnowmanStyle { .. }
             | Command::ResetEffects
     )
 }
