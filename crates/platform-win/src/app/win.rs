@@ -389,6 +389,7 @@ impl App {
         let s = &self.store.settings;
         self.desktop
             .set_objects(s.tree(), s.tree_size(), s.object_layer(), s.snowman_style());
+        self.desktop.set_tree_gifts(self.store.tree_gifts);
     }
 
     fn sync_top_insets(&self) {
@@ -2522,6 +2523,7 @@ fn run_inner(options: Options) -> Result<(), String> {
         store.settings.object_layer(),
         store.settings.snowman_style(),
     );
+    desktop.set_tree_gifts(store.tree_gifts);
     desktop.set_top_insets(
         resolved_monitors
             .monitors

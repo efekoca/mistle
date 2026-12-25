@@ -28,7 +28,7 @@ use effects_core::hesper_schedule::{self, Calendar, Visits};
 use effects_core::ipc::{self, Snowballs};
 use effects_core::memory::Memories;
 use effects_core::objects::{Desk, Desks, Objects};
-use effects_core::tree::Tree;
+use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 #[cfg(test)]
 use effects_render::{faded_at, object_windows};
@@ -202,6 +202,7 @@ struct DesktopState {
     desks: Desks,
     objects_error: Option<String>,
     tree: Tree,
+    gifts: TreeGifts,
     layer: ObjectLayer,
     style: SnowmanStyle,
     tree_scale: f64,
@@ -327,6 +328,7 @@ impl DesktopStore {
                 desks,
                 objects_error,
                 tree: Tree::default(),
+                gifts: TreeGifts::default(),
                 layer: ObjectLayer::default(),
                 style: SnowmanStyle::default(),
                 tree_scale: 1.0,
@@ -457,6 +459,10 @@ impl DesktopStore {
         state.tree_scale = f64::from(percent) / 100.0;
     }
 
+    pub fn set_tree_gifts(&self, gifts: TreeGifts) {
+        self.inner.desktop.lock().unwrap().gifts = gifts;
+    }
+
     pub fn set_top_insets(&self, insets: Vec<(String, f64)>) {
         self.inner.desktop.lock().unwrap().top_insets = insets;
     }
@@ -473,6 +479,7 @@ impl DesktopStore {
     ) -> T {
         let mut state = self.inner.desktop.lock().unwrap();
         let tree = state.tree;
+        let gifts = state.gifts;
         let layer = state.layer;
         let style = state.style;
         let scale = state.tree_scale;
@@ -484,6 +491,7 @@ impl DesktopStore {
         state.desks.desk(key, size, |desk| {
             desk.set_tree(tree.enabled, tree.star);
             desk.set_tree_layout(scale, top);
+            desk.set_tree_gifts(tree.visible_gifts(&gifts));
             f(desk, tree, layer, style)
         })
     }
@@ -802,6 +810,7 @@ mod tests {
     use effects_core::ipc::Light;
     use effects_core::objects::{CatPart, CatTarget, Saved};
     use effects_core::screens::Display;
+    use effects_core::tree::TreeGift;
     use effects_core::{DENSITIES, WINDS};
 
     use super::*;
@@ -1416,6 +1425,29 @@ mod tests {
         assert!(store.holding());
         assert!(store.cancel_cat(Some("A")));
         assert!(!store.holding());
+    }
+
+    #[test]
+    fn the_tree_makes_room_for_the_boxes_shown() {
+        let store = DesktopStore::open(None, false, None, 1, || {});
+        let stands = |gifts, plain| {
+            let tree = Tree {
+                enabled: true,
+                plain,
+                ..Tree::default()
+            };
+            store.set_objects(tree, 100, ObjectLayer::default(), SnowmanStyle::default());
+            store.set_tree_gifts(gifts);
+            store.desk("A", [800.0, 500.0], |desk, _, _, _| {
+                let bar = Rect::new(20.0, 420.0, 760.0, 80.0);
+                desk.step_on_desktop(1.0, Some(bar), &[]);
+                desk.tree_base()
+            })
+        };
+        let far = TreeGifts::new(true, &[TreeGift { style: 3, x: -12.0 }]);
+        assert_eq!(stands(TreeGifts::default(), false), Some([113.0, 420.0]));
+        assert_eq!(stands(far, false), Some([137.0, 420.0]));
+        assert_eq!(stands(far, true), Some([113.0, 420.0]));
     }
 
     #[test]
