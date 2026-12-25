@@ -1,7 +1,7 @@
 //! Vulkan through `ash`: one device and queue, buffers and images, pipelines built from the
 //! SPIR-V table, and work submitted and waited on.
 
-use std::ffi::{CString, c_void};
+use std::ffi::CString;
 use std::ops::Range;
 
 use ash::vk;
@@ -16,7 +16,6 @@ fn check<T>(what: &str, result: std::result::Result<T, vk::Result>) -> Result<T>
 
 pub struct Gpu {
     // Kept so the loader stays mapped while `instance` uses it.
-    _library: Library,
     _entry: ash::Entry,
     instance: ash::Instance,
     memory: vk::PhysicalDeviceMemoryProperties,
@@ -24,44 +23,6 @@ pub struct Gpu {
     pub device: ash::Device,
     queue: vk::Queue,
     commands: vk::CommandPool,
-}
-
-struct Library(*mut c_void);
-
-impl Drop for Library {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` came from `dlopen` and nothing loaded from it outlives `Gpu`.
-        unsafe { libc::dlclose(self.0) };
-    }
-}
-
-/// Opens the system's Vulkan loader at run time, so a machine without one gets an error instead
-/// of a program that won't start.
-fn load() -> Result<(Library, ash::Entry)> {
-    for name in [c"libvulkan.so.1", c"libvulkan.so"] {
-        // SAFETY: `name` is a NUL-terminated library name.
-        let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-        if handle.is_null() {
-            continue;
-        }
-        let library = Library(handle);
-        // SAFETY: `handle` is open; the symbol name is NUL-terminated.
-        let symbol = unsafe { libc::dlsym(handle, c"vkGetInstanceProcAddr".as_ptr()) };
-        if symbol.is_null() {
-            continue;
-        }
-        // SAFETY: the loader exports `vkGetInstanceProcAddr` with exactly this signature.
-        let get_instance_proc_addr: vk::PFN_vkGetInstanceProcAddr =
-            unsafe { std::mem::transmute(symbol) };
-        // SAFETY: the function pointer stays valid while `library` is open.
-        let entry = unsafe {
-            ash::Entry::from_static_fn(ash::StaticFn {
-                get_instance_proc_addr,
-            })
-        };
-        return Ok((library, entry));
-    }
-    Err("no Vulkan loader (libvulkan.so.1)".into())
 }
 
 pub struct Buffer {
@@ -99,7 +60,9 @@ impl Gpu {
     /// The device that draws and computes for the least power: a second, faster GPU would stay
     /// awake for as long as snow falls. A software one comes last.
     pub fn new() -> Result<Self> {
-        let (library, entry) = load()?;
+        // SAFETY: the system's Vulkan loader is sound to load, and `Gpu` keeps it loaded. Doing it at
+        // run time gives a machine without one an error instead of a program that won't start.
+        let entry = unsafe { ash::Entry::load() }.map_err(|e| format!("Vulkan: {e}"))?;
         let app = vk::ApplicationInfo::default()
             .application_name(c"Mistle")
             .api_version(vk::API_VERSION_1_1);
@@ -166,7 +129,6 @@ impl Gpu {
             )
         })?;
         Ok(Self {
-            _library: library,
             _entry: entry,
             instance,
             memory,
