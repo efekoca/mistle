@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 use std::{env, fmt, fs};
 
 use zbus::export::ordered_stream::OrderedStreamExt;
@@ -33,6 +34,9 @@ impl fmt::Display for Error {
         }
     }
 }
+
+/// Held while a script is on its way into KWin.
+static LOADING: Mutex<()> = Mutex::new(());
 
 /// In the compositor's points; `None` until it moves.
 type Pointer = Arc<Mutex<Option<[f64; 2]>>>;
@@ -82,6 +86,7 @@ impl Feed {
                     while let Ok(later) = asked.try_recv() {
                         on = later;
                     }
+                    let _alone = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
                     let done = zbus::block_on(async {
                         if on {
                             load(&bus, &POINTER).await
@@ -138,6 +143,7 @@ impl Mover {
     }
 
     fn run(&self, script: &Script) -> Result<(), String> {
+        let _alone = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
         // KWin answers once the script is through.
         let ran = zbus::block_on(async {
             load(&self.0, script).await?;
@@ -228,29 +234,43 @@ async fn watch_desktop(connection: &Connection, on: &Heard) -> zbus::Result<()> 
     Ok(())
 }
 
-/// Runs `script` in KWin, in place of one that an earlier run left behind.
+/// Runs `script` in KWin, in place of one that an earlier run left behind. Only one at a time may
+/// be on its way.
 async fn load(connection: &Connection, script: &Script) -> zbus::Result<()> {
     let file = script_file(script);
     fs::write(&file, &*script.source)
         .map_err(|e| zbus::Error::Failure(format!("write {}: {e}", file.display())))?;
-    let file = file.to_string_lossy().into_owned();
-    // KWin numbers a script by how many there are. After others have gone that can be the number
-    // of one that is still there, and what is said to the new one goes to the other. Every script
-    // that is loaded beside it leads to the next number.
-    let taken = numbers(&introspect(connection).await?);
     let mut spares = Vec::new();
+    let file = file.to_string_lossy();
+    let ran = run_alone(connection, &file, script.name, &mut spares).await;
+    for spare in spares {
+        unload(connection, &spare).await?;
+    }
+    ran
+}
+
+/// KWin numbers a script by how many there are. After others have gone that can be the number of
+/// one that is still there, and what is said to the new one goes to the other. Every one of the
+/// `spares`, which are loaded but never run, leads to the next number.
+async fn run_alone(
+    connection: &Connection,
+    file: &str,
+    name: &str,
+    spares: &mut Vec<String>,
+) -> zbus::Result<()> {
+    unload(connection, name).await?;
+    let taken = numbers(&introspect(connection).await?);
     let id = loop {
-        unload(connection, script.name).await?;
-        let id = add(connection, &file, script.name).await?;
+        let id = add(connection, file, name).await?;
         if !taken.contains(&id) {
             break id;
         }
-        unload(connection, script.name).await?;
-        let spare = format!("mistle-spare-{id}");
-        add(connection, &file, &spare).await?;
-        spares.push(spare);
+        unload(connection, name).await?;
+        spares.push(format!("mistle-spare-{id}"));
+        unload(connection, &spares[spares.len() - 1]).await?;
+        add(connection, file, &spares[spares.len() - 1]).await?;
     };
-    let ran = connection
+    connection
         .call_method(
             Some("org.kde.KWin"),
             format!("/Scripting/Script{id}").as_str(),
@@ -258,11 +278,8 @@ async fn load(connection: &Connection, script: &Script) -> zbus::Result<()> {
             "run",
             &(),
         )
-        .await;
-    for spare in spares {
-        unload(connection, &spare).await?;
-    }
-    ran.map(drop)
+        .await
+        .map(drop)
 }
 
 async fn add(connection: &Connection, file: &str, name: &str) -> zbus::Result<i32> {
@@ -280,11 +297,20 @@ async fn introspect(connection: &Connection) -> zbus::Result<String> {
     answer.await?.body().deserialize()
 }
 
+/// Returns once KWin has let go of it: until then it takes no other of that name.
 async fn unload(connection: &Connection, name: &str) -> zbus::Result<()> {
-    scripting(connection, "unloadScript", &(name,))
-        .await?
-        .body()
-        .deserialize::<bool>()?;
+    let ask = async |method| {
+        let answer = scripting(connection, method, &(name,)).await?;
+        answer.body().deserialize::<bool>()
+    };
+    if ask("unloadScript").await? {
+        for _ in 0..100 {
+            if !ask("isScriptLoaded").await? {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
     Ok(())
 }
 

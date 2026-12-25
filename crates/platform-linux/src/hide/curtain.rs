@@ -71,7 +71,10 @@ impl Curtain {
             let Some(mut hidden) = Hidden::load(marker) else {
                 return Ok(());
             };
-            mover.bring_back(&hidden.windows, front.as_deref())?;
+            // Where that fails the windows are still on the panel, which has to come back.
+            if let Err(e) = mover.bring_back(&hidden.windows, front.as_deref()) {
+                eprintln!("hiding everything else: {e}");
+            }
             hidden.windows.clear();
             let shown = run(&showing(&hidden));
             if shown == Ok(true) {
