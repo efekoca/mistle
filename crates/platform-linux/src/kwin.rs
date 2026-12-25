@@ -12,12 +12,24 @@ mod bus;
 #[cfg(target_os = "linux")]
 pub use bus::{Error, Event, Feed};
 
-pub const SCRIPT: &str = include_str!("kwin/windows.js");
+/// JavaScript that runs inside KWin.
+pub struct Script {
+    /// What KWin keeps it under, so a later run can unload one a crash left behind.
+    pub name: &'static str,
+    pub source: &'static str,
+}
+
+pub const WINDOWS: Script = Script {
+    name: "mistle-windows",
+    source: include_str!("kwin/windows.js"),
+};
+pub const POINTER: Script = Script {
+    name: "mistle-pointer",
+    source: include_str!("kwin/pointer.js"),
+};
 pub const SERVICE: &str = "app.getmistle.mistle";
 pub const PATH: &str = "/app/getmistle/mistle/Windows";
 pub const INTERFACE: &str = "app.getmistle.mistle.Windows";
-/// The name KWin keeps the script under, so a later run can unload one a crash left behind.
-pub const PLUGIN: &str = "mistle-windows";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -429,12 +441,15 @@ mod tests {
     }
 
     #[test]
-    fn the_script_names_the_service_it_reports_to() {
-        for name in [SERVICE, PATH, INTERFACE] {
-            assert!(SCRIPT.contains(&format!("\"{name}\"")), "{name}");
-        }
-        for method in ["\"Windows\"", "\"Frame\""] {
-            assert!(SCRIPT.contains(method), "{method}");
+    fn the_scripts_name_the_service_they_report_to() {
+        for (script, methods) in [
+            (&WINDOWS, &["Windows", "Frame"][..]),
+            (&POINTER, &["Pointer"]),
+        ] {
+            for name in [SERVICE, PATH, INTERFACE].iter().chain(methods) {
+                let quoted = format!("\"{name}\"");
+                assert!(script.source.contains(&quoted), "{}: {name}", script.name);
+            }
         }
     }
 }

@@ -1,12 +1,14 @@
-//! Serves the script's reports on the session bus and loads the script into KWin.
+//! Serves the scripts' reports on the session bus and loads the scripts into KWin.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::{env, fmt, fs, thread};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::{env, fmt, fs};
 
 use zbus::{Connection, connection, interface};
 
-use super::{PATH, PLUGIN, Report, Reported, SCRIPT, SERVICE};
+use super::{PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS};
 
 pub enum Event {
     Windows(Report),
@@ -29,21 +31,30 @@ impl fmt::Display for Error {
     }
 }
 
-/// Keeps the script in KWin until it is dropped.
+/// In the compositor's points; `None` until it moves.
+type Pointer = Arc<Mutex<Option<[f64; 2]>>>;
+
+/// Keeps the scripts in KWin until it is dropped.
 pub struct Feed {
     connection: Connection,
+    pointer: Pointer,
+    /// Whether to follow the pointer, as last asked for, and who sees to it: KWin may take its time.
+    follows: bool,
+    follow: Option<(Sender<bool>, JoinHandle<()>)>,
 }
 
 impl Feed {
     /// Claims the service name, then loads the script. Reports go to `on`, on the bus thread.
     pub fn start(on: impl Fn(Event) + Send + Sync + 'static) -> Result<Self, Error> {
         let (ready, started) = mpsc::channel();
+        let pointer = Pointer::default();
+        let listener = Listener(Box::new(on), pointer.clone());
         thread::Builder::new()
             .name("kwin".into())
             .spawn(move || {
                 // The connection's tasks run on this thread's runtime, so it waits here for good.
                 zbus::block_on(async move {
-                    let served = serve(Box::new(on)).await;
+                    let served = serve(listener).await;
                     let ok = served.is_ok();
                     let _ = ready.send(served);
                     if ok {
@@ -55,23 +66,72 @@ impl Feed {
         let connection = started
             .recv()
             .map_err(|_| Error::Other("the KWin thread ended".into()))??;
-        Ok(Self { connection })
+        let (follow, asked) = mpsc::channel();
+        let bus = connection.clone();
+        let follower = thread::Builder::new()
+            .name("pointer".into())
+            .spawn(move || {
+                while let Ok(mut on) = asked.recv() {
+                    while let Ok(later) = asked.try_recv() {
+                        on = later;
+                    }
+                    let done = zbus::block_on(async {
+                        if on {
+                            load(&bus, &POINTER).await
+                        } else {
+                            unload(&bus, &POINTER).await
+                        }
+                    });
+                    if let Err(e) = done {
+                        eprintln!("the pointer won't sweep snow: {e}");
+                    }
+                }
+            })
+            .map_err(|e| Error::Other(e.to_string()))?;
+        Ok(Self {
+            connection,
+            pointer,
+            follows: false,
+            follow: Some((follow, follower)),
+        })
+    }
+
+    /// Where the pointer is, once it has moved while being followed.
+    pub fn pointer(&self) -> Option<[f64; 2]> {
+        *self.pointer.lock().expect("no panic while held")
+    }
+
+    /// Following it costs KWin and Mistle a little whenever it moves.
+    pub fn follow_pointer(&mut self, on: bool) {
+        if std::mem::replace(&mut self.follows, on) == on {
+            return;
+        }
+        *self.pointer.lock().expect("no panic while held") = None;
+        if let Some((follow, _)) = &self.follow {
+            let _ = follow.send(on);
+        }
     }
 }
 
 impl Drop for Feed {
     fn drop(&mut self) {
-        if let Err(e) = zbus::block_on(scripting(&self.connection, "unloadScript", &(PLUGIN,)))
-            .and_then(|reply| reply.body().deserialize::<bool>())
-        {
-            eprintln!("unload the KWin script: {e}");
+        if let Some((follow, follower)) = self.follow.take() {
+            drop(follow);
+            let _ = follower.join();
+        }
+        let unloaded = zbus::block_on(async {
+            unload(&self.connection, &POINTER).await?;
+            unload(&self.connection, &WINDOWS).await
+        });
+        if let Err(e) = unloaded {
+            eprintln!("unload the KWin scripts: {e}");
         }
     }
 }
 
 type Heard = Box<dyn Fn(Event) + Send + Sync>;
 
-struct Listener(Heard);
+struct Listener(Heard, Pointer);
 
 #[interface(name = "app.getmistle.mistle.Windows")]
 impl Listener {
@@ -81,6 +141,14 @@ impl Listener {
 
     fn frame(&self, window: &str) {
         self.forward(serde_json::from_str(window).map(Event::Moved));
+    }
+
+    /// Nothing waits for this: the next frame looks.
+    fn pointer(&self, at: &str) {
+        match serde_json::from_str(at) {
+            Ok(at) => *self.1.lock().expect("no panic while held") = Some(at),
+            Err(e) => eprintln!("a KWin report didn't parse: {e}"),
+        }
     }
 }
 
@@ -93,49 +161,58 @@ impl Listener {
     }
 }
 
-async fn serve(on: Heard) -> Result<Connection, Error> {
+async fn serve(listener: Listener) -> Result<Connection, Error> {
     // By default a second Mistle would take the name, and the reports, from the first.
     let connection = connection::Builder::session()
         .name(SERVICE)
         .allow_name_replacements(false)
         .replace_existing_names(false)
-        .serve_at(PATH, Listener(on))
+        .serve_at(PATH, listener)
         .build()
         .await
         .map_err(|e| match e {
             zbus::Error::NameTaken => Error::Taken,
             e => Error::Other(format!("claim {SERVICE} on the session bus: {e}")),
         })?;
-    let file = script_file();
-    fs::write(&file, SCRIPT).map_err(|e| Error::Other(format!("write {}: {e}", file.display())))?;
-    let file = file.to_string_lossy().into_owned();
-    let load = async {
-        scripting(&connection, "unloadScript", &(PLUGIN,))
-            .await?
-            .body()
-            .deserialize::<bool>()?;
-        let id: i32 = scripting(&connection, "loadScript", &(file.as_str(), PLUGIN))
-            .await?
-            .body()
-            .deserialize()?;
-        if id < 0 {
-            return Err(zbus::Error::Failure(format!("KWin refused it ({id})")));
-        }
-        let path = format!("/Scripting/Script{id}");
-        connection
-            .call_method(
-                Some("org.kde.KWin"),
-                path.as_str(),
-                Some("org.kde.kwin.Script"),
-                "run",
-                &(),
-            )
-            .await?;
-        Ok(())
-    };
-    load.await
-        .map_err(|e: zbus::Error| Error::Other(format!("load the window script into KWin: {e}")))?;
+    load(&connection, &WINDOWS)
+        .await
+        .map_err(|e| Error::Other(format!("load the window script into KWin: {e}")))?;
     Ok(connection)
+}
+
+/// Runs `script` in KWin, in place of one that an earlier run left behind.
+async fn load(connection: &Connection, script: &Script) -> zbus::Result<()> {
+    let file = script_file(script);
+    fs::write(&file, script.source)
+        .map_err(|e| zbus::Error::Failure(format!("write {}: {e}", file.display())))?;
+    let file = file.to_string_lossy().into_owned();
+    unload(connection, script).await?;
+    let id: i32 = scripting(connection, "loadScript", &(file.as_str(), script.name))
+        .await?
+        .body()
+        .deserialize()?;
+    if id < 0 {
+        return Err(zbus::Error::Failure(format!("KWin refused it ({id})")));
+    }
+    let path = format!("/Scripting/Script{id}");
+    connection
+        .call_method(
+            Some("org.kde.KWin"),
+            path.as_str(),
+            Some("org.kde.kwin.Script"),
+            "run",
+            &(),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn unload(connection: &Connection, script: &Script) -> zbus::Result<()> {
+    scripting(connection, "unloadScript", &(script.name,))
+        .await?
+        .body()
+        .deserialize::<bool>()?;
+    Ok(())
 }
 
 async fn scripting<B>(
@@ -157,10 +234,10 @@ where
         .await
 }
 
-fn script_file() -> PathBuf {
+fn script_file(script: &Script) -> PathBuf {
     env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .unwrap_or_else(env::temp_dir)
-        .join("mistle-windows.js")
+        .join(format!("{}.js", script.name))
 }

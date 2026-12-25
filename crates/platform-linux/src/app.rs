@@ -192,6 +192,8 @@ struct App {
     overlay: Overlay,
     painter: Rc<Painter>,
     windows: Windows,
+    /// `None` where there is no KWin.
+    feed: Option<Feed>,
     /// By output.
     falls: HashMap<u32, Fall>,
     ledger: Ledger<vk::Buffer>,
@@ -236,8 +238,8 @@ pub fn run(options: Options) -> Result<(), String> {
         let mailbox = mailbox.clone();
         Feed::start(move |event| mailbox.post(Event::Kwin(Instant::now(), event)))
     };
-    // Dropping the feed takes the script out of KWin.
-    let _feed = match feed {
+    // Dropping the feed takes its scripts out of KWin.
+    let feed = match feed {
         Ok(feed) => Some(feed),
         Err(e @ kwin::Error::Taken) => return Err(e.to_string()),
         Err(e) => {
@@ -251,6 +253,7 @@ pub fn run(options: Options) -> Result<(), String> {
         overlay,
         painter,
         windows: Windows::new(std::process::id()),
+        feed,
         falls: HashMap::new(),
         ledger: Ledger::default(),
         server,
@@ -386,6 +389,7 @@ impl App {
             self.outputs.clone_from(&outputs);
             self.changed = true;
         }
+        let mut showing = false;
         for ((id, name), covered) in outputs.iter().zip(self.covered()) {
             let on = !settings.effects_paused() && !settings.screens_off.contains(name) && !covered;
             // A full-screen app or a break gets the screen at once.
@@ -399,6 +403,10 @@ impl App {
                 }
             }
             self.overlay.show(*id, on || leaving);
+            showing |= on;
+        }
+        if let Some(feed) = &mut self.feed {
+            feed.follow_pointer(showing);
         }
         let ready: Vec<(u32, String, Size)> = outputs
             .into_iter()
@@ -498,6 +506,11 @@ impl App {
         snow.set_dock(panel);
         snow.set_panels(&local.panels);
         snow.track(local.trail.make_contiguous());
+        let pointer = self.feed.as_ref().and_then(Feed::pointer);
+        match pointer.filter(|&at| frame.contains(at)) {
+            Some([x, y]) => snow.set_pointer(now, [x - frame.x, y - frame.y]),
+            None => snow.hide_pointer(),
+        }
         snow.step(&local.windows, &local.held);
         let copies = Ledger::copies(&incoming, snow);
         let picture = match page {

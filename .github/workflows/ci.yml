@@ -157,7 +157,7 @@ jobs:
         env:
           MISTLE_REQUIRE_VULKAN: 1
           VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
-          VK_LAYER_ENABLES: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
+          VK_KHRONOS_VALIDATION_VALIDATE_SYNC: 1
           # Without this the layer says nothing about storage buffers, such as a missing barrier.
           VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC: 1
           VK_LAYER_LOG_FILENAME: ${{ github.workspace }}/target/vulkan.log
