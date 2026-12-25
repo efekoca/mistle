@@ -11,6 +11,7 @@ Fixes for what turned up after the first release.
 - With Stage Manager, snow no longer hangs in the air above the small windows at the side, and a window has its snow back when you return to it.
 - On a MacBook Pro with two graphics processors, Mistle uses the one that saves power.
 - With more than one display, **Hide Everything Else** says how to get back on the display you click.
+- On macOS 27 with more than one display, the app you were using is in front again when everything comes back.
 - While everything else is hidden and an alert from macOS is open, Esc works again after a click on the wallpaper.
 - With the pointer at the very top edge of the screen, the menu opens on the display you clicked and **Remove Snowballs** is available.
 - The settings keep their full width beside a scroll bar that always shows.

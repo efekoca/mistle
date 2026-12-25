@@ -17,8 +17,8 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGRect;
 use objc2_core_graphics::CGWindowLevelKey;
 use objc2_foundation::{
-    NSArray, NSDictionary, NSMutableDictionary, NSNotificationCenter, NSNumber, NSString,
-    NSUserDefaults, ns_string,
+    NSArray, NSDictionary, NSMutableDictionary, NSNotificationCenter, NSNumber, NSProcessInfo,
+    NSString, NSUserDefaults, ns_string,
 };
 
 use crate::{Observers, ax, dock, menu, observe, overlay, pause, windows};
@@ -320,9 +320,6 @@ pub(crate) fn end() {
     let mtm = main_thread();
     let app = NSApplication::sharedApplication(mtm);
     away.hint.orderOut(None);
-    for curtain in &away.curtains {
-        curtain.orderOut(None);
-    }
     let mut left = LEFT.take();
     left.splice(..0, away.apps.unwrap_or_default());
     let taken = !app.isActive();
@@ -339,10 +336,25 @@ pub(crate) fn end() {
     dock::hide(mtm, false);
     let coming = front.filter(|pid| left.contains(pid));
     LEFT.set(left);
-    if let Some(front) = &front {
-        hand_over(&app, front);
-    }
-    bring_back(coming.map(|pid| (pid, Instant::now())), taken);
+    // While the menu bar is on its way back, macOS may give the front to another display's app.
+    let can_leave = || {
+        let app = NSApplication::sharedApplication(main_thread());
+        !front_per_display() || !app.isActive() || windows::menu_bar()
+    };
+    let curtains = MainThreadBound::new(away.curtains, mtm);
+    once(can_leave, Instant::now(), move || {
+        let mtm = main_thread();
+        // Without a window, Mistle doesn't keep the front.
+        for curtain in curtains.get(mtm) {
+            curtain.orderOut(None);
+        }
+        if !active()
+            && let Some(front) = &front
+        {
+            hand_over(&NSApplication::sharedApplication(mtm), front);
+        }
+        bring_back(coming.map(|pid| (pid, Instant::now())), front, taken);
+    });
 }
 
 /// Shows the app `front`, and lets it take the front from us.
@@ -357,8 +369,8 @@ fn hand_over(app: &NSApplication, front: &i32) {
 }
 
 /// Shows the apps in `LEFT` one after the other, `coming` being on its way. `taken` tells whether
-/// an app took the front, rather than being given it.
-fn bring_back(mut coming: Option<(i32, Instant)>, taken: bool) {
+/// the app `front` took the front, rather than being given it.
+fn bring_back(mut coming: Option<(i32, Instant)>, front: Option<i32>, taken: bool) {
     // Started again: the rest stays hidden.
     if active() {
         return;
@@ -375,10 +387,10 @@ fn bring_back(mut coming: Option<(i32, Instant)>, taken: bool) {
         left.retain(|&pid| coming.is_none_or(|(came, _)| came != pid));
         if left.is_empty() {
             note(&[]);
-            if taken {
-                return_bar(Instant::now(), None, 0);
-            } else {
-                step_down();
+            match front.filter(lost_front) {
+                Some(front) => pass(front, || return_bar(Instant::now(), None, 0)),
+                None if taken => return_bar(Instant::now(), None, 0),
+                None => step_down(),
             }
             return;
         }
@@ -387,7 +399,40 @@ fn bring_back(mut coming: Option<(i32, Instant)>, taken: bool) {
         set_hidden(&pid, false);
         coming = Some((pid, Instant::now()));
     }
-    after(STEP, move || bring_back(coming, taken));
+    after(STEP, move || bring_back(coming, front, taken));
+}
+
+/// Whether macOS gave the front to another display's app instead of `pid`.
+fn lost_front(pid: &i32) -> bool {
+    front_per_display() && ordinary(pid) && in_front().is_some_and(|front| front != *pid)
+}
+
+/// Whether macOS remembers an app in front for each display, as it does since version 27.
+fn front_per_display() -> bool {
+    let macos = NSProcessInfo::processInfo().operatingSystemVersion();
+    macos.majorVersion >= 27 && NSScreen::screens(main_thread()).len() > 1
+}
+
+/// Takes the front for a moment and gives it to the app `pid`.
+fn pass(pid: i32, then: impl FnOnce() + Send + 'static) {
+    let mtm = main_thread();
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(Policy::Regular);
+    let frame = NSScreen::mainScreen(mtm).map_or(CGRect::ZERO, |screen| screen.frame());
+    // Without a window, macOS doesn't let Mistle to the front again.
+    let curtain = Curtain::new(mtm, frame);
+    curtain.setTitle(ns_string!(""));
+    curtain.orderFrontRegardless();
+    curtain.makeKeyWindow();
+    #[expect(deprecated)]
+    app.activateIgnoringOtherApps(true);
+    let curtain = MainThreadBound::new(curtain, mtm);
+    once(owns_menu_bar, Instant::now(), move || {
+        let mtm = main_thread();
+        curtain.get(mtm).orderOut(None);
+        hand_over(&NSApplication::sharedApplication(mtm), &pid);
+        after(PATIENCE, then);
+    });
 }
 
 /// macOS 27 often leaves the menu bar hidden behind an app that took the front while it was still
@@ -407,25 +452,11 @@ fn return_bar(since: Instant, ready: Option<i32>, tries: u32) {
         after(PATIENCE, move || return_bar(since, front, tries));
         return;
     };
-    if running(&pid).is_none_or(|app| app.activationPolicy() != Policy::Regular) {
+    if !ordinary(&pid) {
         step_down();
         return;
     }
-    let frame = NSScreen::mainScreen(mtm).map_or(CGRect::ZERO, |screen| screen.frame());
-    // Without a window, macOS doesn't let Mistle to the front again.
-    let curtain = Curtain::new(mtm, frame);
-    curtain.setTitle(ns_string!(""));
-    curtain.orderFrontRegardless();
-    curtain.makeKeyWindow();
-    #[expect(deprecated)]
-    app.activateIgnoringOtherApps(true);
-    let curtain = MainThreadBound::new(curtain, mtm);
-    once(owns_menu_bar, Instant::now(), move || {
-        let mtm = main_thread();
-        curtain.get(mtm).orderOut(None);
-        hand_over(&NSApplication::sharedApplication(mtm), &pid);
-        after(PATIENCE, move || return_bar(since, None, tries + 1));
-    });
+    pass(pid, move || return_bar(since, None, tries + 1));
 }
 
 /// Whether the menu bar is away although nobody hides it: neither the user's settings, nor the app
@@ -488,7 +519,7 @@ pub(crate) fn repair() {
         .iter()
         .filter_map(|pid| Some(pid.downcast_ref::<NSNumber>()?.as_i32()));
     LEFT.set(apps.collect());
-    bring_back(None, false);
+    bring_back(None, None, false);
 }
 
 /// The apps that are hidden, kept until they are back, in case we crash.
@@ -523,6 +554,11 @@ fn set_hidden(pid: &i32, hidden: bool) {
     if ax::on() && app.activationPolicy() == Policy::Accessory && !system() {
         ax::set_hidden(*pid, hidden);
     }
+}
+
+/// Whether `pid` still runs and has a place in the Dock and a menu bar of its own.
+fn ordinary(pid: &i32) -> bool {
+    running(pid).is_some_and(|app| app.activationPolicy() == Policy::Regular)
 }
 
 fn running(pid: &i32) -> Option<Retained<NSRunningApplication>> {
