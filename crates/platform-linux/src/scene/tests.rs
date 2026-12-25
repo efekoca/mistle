@@ -374,7 +374,8 @@ fn the_cat_is_drawn_in_the_snow_and_told_how_deep_it_is() {
     println!("told of the snow {told} times");
     assert!(told > 250);
     let floor = scene.bed()[0];
-    assert!(floor.iter().filter(|&&h| h > 0).count() > COLS / 4);
+    // The floor has a column every two points.
+    assert!(floor[..240].iter().filter(|&&h| h > 0).count() > 120);
     if captures_path().join("ginger.mcat").is_file() {
         let space = cat.space();
         let body = Rect::new(space.x + 24.0, space.y + 16.0, space.width - 48.0, 30.0);
