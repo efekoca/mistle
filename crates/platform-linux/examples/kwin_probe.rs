@@ -18,7 +18,7 @@ fn main() {
     println!("loaded the window script");
     let mut windows = Windows::new(std::process::id());
     let start = Instant::now();
-    let (mut lists, mut moves, mut unknown) = (0u32, 0u32, 0u32);
+    let (mut lists, mut moves, mut unknown, mut dragged) = (0u32, 0u32, 0u32, 0u32);
     let mut late = Vec::new();
     loop {
         let left = secs - start.elapsed().as_secs_f64();
@@ -49,9 +49,18 @@ fn main() {
                 moves += 1;
                 late.push(at - w.t);
                 println!(
-                    "move: {} {} {} {} {} moving={}",
-                    w.id, w.x, w.y, w.w, w.h, w.moving
+                    "move at {:.3}s: {} {} {} {} {} moving={}",
+                    start.elapsed().as_secs_f64(),
+                    w.id,
+                    w.x,
+                    w.y,
+                    w.w,
+                    w.h,
+                    w.moving
                 );
+                if w.moving {
+                    dragged += 1;
+                }
                 if !windows.moved(w) {
                     unknown += 1;
                 }
@@ -72,6 +81,7 @@ fn main() {
         "seconds": secs,
         "lists": lists,
         "moves": moves,
+        "moves_while_dragged": dragged,
         "moves_before_any_list": unknown,
         "late_ms": { "p50": at(0.5), "p95": at(0.95), "max": late.last() },
         "windows": windows.snapshot(0.0).windows.len(),

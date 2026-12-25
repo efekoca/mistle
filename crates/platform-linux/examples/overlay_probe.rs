@@ -1,7 +1,7 @@
-//! Covers every output with a test pattern for a while: white dots and a band at half alpha. With
-//! a point, clicks there halfway through, to show the click reaches the window under the overlay.
+//! Covers every output with a test pattern for a while: white dots and a band at half alpha.
+//! Halfway through it can click, or drag from one point to another, through the overlay.
 //!
-//! `overlay_probe <seconds> [<x> <y>]`
+//! `overlay_probe <seconds> [click <x> <y> | drag <x0> <y0> <x1> <y1>]`
 
 #[cfg(target_os = "linux")]
 fn main() {
@@ -11,10 +11,16 @@ fn main() {
 
     let args: Vec<String> = std::env::args().collect();
     let secs: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
-    let click: Option<(f64, f64)> = args
-        .get(2)
-        .zip(args.get(3))
-        .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+    let points: Vec<f64> = args.iter().skip(3).filter_map(|a| a.parse().ok()).collect();
+    let gesture = match (args.get(2).map(String::as_str), points.as_slice()) {
+        (Some("click"), &[x, y]) => Some(fake::Gesture::Click((x, y))),
+        (Some("drag"), &[x0, y0, x1, y1]) => Some(fake::Gesture::Drag((x0, y0), (x1, y1))),
+        (None, _) => None,
+        _ => {
+            eprintln!("usage: overlay_probe <seconds> [click <x> <y> | drag <x0> <y0> <x1> <y1>]");
+            std::process::exit(2);
+        }
+    };
     let mut overlay = Overlay::new().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
@@ -31,15 +37,14 @@ fn main() {
     }
     println!("showing");
     let start = Instant::now();
-    let mut clicker = click.map(|_| fake::Clicker::new(&overlay.connection));
+    let mut pending = gesture.map(|g| (g, fake::Clicker::new(&overlay.connection)));
     while start.elapsed().as_secs_f64() < secs {
         overlay.pump(Duration::from_millis(50)).unwrap();
-        if let (Some(at), Some(c)) = (click, clicker.as_mut())
-            && start.elapsed().as_secs_f64() > secs / 2.0
+        if start.elapsed().as_secs_f64() > secs / 2.0
+            && let Some((gesture, mut clicker)) = pending.take()
         {
-            c.click(at);
-            println!("clicked at {at:?}");
-            clicker = None;
+            clicker.perform(gesture);
+            println!("{gesture:?} done at {:.3}s", start.elapsed().as_secs_f64());
         }
     }
     println!("done");
@@ -115,6 +120,12 @@ mod fake {
     use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
     use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 
+    #[derive(Clone, Copy, Debug)]
+    pub enum Gesture {
+        Click((f64, f64)),
+        Drag((f64, f64), (f64, f64)),
+    }
+
     /// KWin's fake input, which it grants only when started with permission checks off.
     pub struct Clicker {
         queue: EventQueue<State>,
@@ -133,11 +144,30 @@ mod fake {
             Self { queue, input }
         }
 
-        pub fn click(&mut self, (x, y): (f64, f64)) {
+        pub fn perform(&mut self, gesture: Gesture) {
             const BTN_LEFT: u32 = 0x110;
-            self.input.pointer_motion_absolute(x, y);
-            self.input.button(BTN_LEFT, 1);
-            self.input.button(BTN_LEFT, 0);
+            match gesture {
+                Gesture::Click((x, y)) => {
+                    self.input.pointer_motion_absolute(x, y);
+                    self.input.button(BTN_LEFT, 1);
+                    self.input.button(BTN_LEFT, 0);
+                }
+                Gesture::Drag((x0, y0), (x1, y1)) => {
+                    self.input.pointer_motion_absolute(x0, y0);
+                    self.input.button(BTN_LEFT, 1);
+                    self.queue.roundtrip(&mut State).unwrap();
+                    // Half a second at 60 Hz, as a hand would.
+                    let steps = 30;
+                    for i in 1..=steps {
+                        let t = f64::from(i) / f64::from(steps);
+                        self.input
+                            .pointer_motion_absolute(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+                        self.queue.roundtrip(&mut State).unwrap();
+                        std::thread::sleep(std::time::Duration::from_millis(16));
+                    }
+                    self.input.button(BTN_LEFT, 0);
+                }
+            }
             self.queue.roundtrip(&mut State).unwrap();
         }
     }
