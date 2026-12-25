@@ -649,11 +649,16 @@ mod tests {
 
     #[test]
     fn only_the_items_that_were_shown_are_hidden_and_they_return_as_they_were_set() {
-        let suites = ["app.getmistle.test.desktop", "app.getmistle.test.own"]
-            .map(|name| format!("{name}.{}", std::process::id()))
-            .map(|name| NSString::from_str(&name));
-        let [desktop, own] = suites.each_ref().map(|name| {
-            NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(name)).unwrap()
+        // macOS keeps an emptied preferences file, so the same names serve every run.
+        let suites = [
+            ns_string!("app.getmistle.test.desktop"),
+            ns_string!("app.getmistle.test.own"),
+        ];
+        let [desktop, own] = suites.map(|name| {
+            let store =
+                NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(name)).unwrap();
+            store.removePersistentDomainForName(name);
+            store
         });
         let [icons, widgets] = [
             ns_string!("StandardHideDesktopIcons"),
@@ -681,7 +686,7 @@ mod tests {
             }
             assert!(own.dictionaryForKey(&NSString::from_str(TOUCHED)).is_none());
         }
-        for (store, name) in [&desktop, &own].into_iter().zip(&suites) {
+        for (store, name) in [&desktop, &own].into_iter().zip(suites) {
             store.removePersistentDomainForName(name);
         }
     }
