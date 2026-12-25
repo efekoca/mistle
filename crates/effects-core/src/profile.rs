@@ -29,11 +29,11 @@ fn folder_in(chosen: Option<OsString>, usual: &str, home: Option<OsString>) -> P
         .unwrap_or_else(|| Path::new(".").into())
 }
 
-#[cfg(test)]
+// Windows takes no path without a drive for a whole one.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn a_chosen_folder_counts_when_it_is_a_whole_path() {
         let dir = |s: &str| Some(OsString::from(s));
