@@ -10,7 +10,7 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use effects_core::ipc::Snowballs;
 pub(crate) use effects_core::objects::HitKind;
 use effects_core::objects::{Desk, Desks, Objects, SnowballScope};
-use effects_core::tree::Tree;
+use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -38,6 +38,7 @@ struct Desktop {
     desks: Desks,
     error: Option<String>,
     tree: Tree,
+    gifts: TreeGifts,
     layer: ObjectLayer,
     style: SnowmanStyle,
     tree_scale: f64,
@@ -56,6 +57,10 @@ pub(crate) fn set_objects(tree: Tree, percent: u16, layer: ObjectLayer, style: S
     desktop.layer = layer;
     desktop.style = style;
     desktop.tree_scale = f64::from(percent) / 100.0;
+}
+
+pub(crate) fn set_tree_gifts(gifts: TreeGifts) {
+    DESKTOP.lock().unwrap().gifts = gifts;
 }
 
 /// Refresh on AppKit screen changes, including changes to menu bar visibility.
@@ -113,6 +118,7 @@ pub(crate) fn desk<T>(
 ) -> T {
     let mut desktop = DESKTOP.lock().unwrap();
     let tree = desktop.tree;
+    let gifts = desktop.gifts;
     let layer = desktop.layer;
     let style = desktop.style;
     let scale = desktop.tree_scale;
@@ -124,6 +130,7 @@ pub(crate) fn desk<T>(
     desktop.desks.desk(key, size, |desk| {
         desk.set_tree(tree.enabled, tree.star);
         desk.set_tree_layout(scale, top);
+        desk.set_tree_gifts(tree.visible_gifts(&gifts));
         f(desk, tree, layer, style)
     })
 }
@@ -599,10 +606,43 @@ pub(crate) static PROFILE: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+    use effects_core::tree::TreeGift;
 
     fn saved() {
         save();
         flush();
+    }
+
+    #[test]
+    fn the_tree_makes_room_on_the_dock_for_the_boxes_shown() {
+        let _profile = PROFILE.lock().unwrap();
+        load(None);
+        let stands = |gifts, plain| {
+            let tree = Tree {
+                enabled: true,
+                plain,
+                ..Tree::default()
+            };
+            set_objects(tree, 100, ObjectLayer::default(), SnowmanStyle::default());
+            set_tree_gifts(gifts);
+            desk("A", [800., 500.], |desk, _, _, _| {
+                let dock = Rect::new(20., 420., 760., 80.);
+                desk.step_on_desktop(1., Some(dock), &[]);
+                desk.tree_base()
+            })
+        };
+        let far = TreeGifts::new(true, &[TreeGift { style: 3, x: -12. }]);
+        assert_eq!(stands(TreeGifts::default(), false), Some([113., 420.]));
+        assert_eq!(stands(far, false), Some([137., 420.]));
+        assert_eq!(stands(far, true), Some([113., 420.]));
+        set_objects(
+            Tree::default(),
+            100,
+            ObjectLayer::default(),
+            SnowmanStyle::default(),
+        );
+        set_tree_gifts(TreeGifts::default());
+        load(None);
     }
 
     #[test]

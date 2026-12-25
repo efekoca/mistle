@@ -35,3 +35,17 @@ pub fn gift_sprite_spec(style: u8) -> Option<([f32; 4], f32, f32)> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use effects_core::tree::TreeGift;
+
+    #[test]
+    fn boxes_are_as_wide_as_the_desk_takes_them_to_be() {
+        for style in 1..=3 {
+            let half = TreeGift { style, x: 0.0 }.half_width();
+            assert_eq!(gift_sprite_spec(style).unwrap().1, half);
+        }
+    }
+}

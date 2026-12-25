@@ -51,6 +51,14 @@ impl Tree {
     pub fn visible_star(&self) -> bool {
         self.star && !self.plain
     }
+
+    pub fn visible_gifts<'a>(&self, gifts: &'a TreeGifts) -> &'a [TreeGift] {
+        if self.plain || !gifts.enabled {
+            &[]
+        } else {
+            gifts.items()
+        }
+    }
 }
 
 fn ornaments<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 13], D::Error> {

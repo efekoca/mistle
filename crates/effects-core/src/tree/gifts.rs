@@ -23,6 +23,15 @@ impl TreeGift {
         let x = if rounded == 0.0 { 0.0 } else { rounded };
         Some(Self { style, x })
     }
+
+    /// Half the width of its box, in points of tree.svg.
+    pub fn half_width(self) -> f32 {
+        match self.style {
+            1 => 17.0,
+            2 => 14.0,
+            _ => 20.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

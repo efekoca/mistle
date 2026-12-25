@@ -912,6 +912,7 @@ fn show() {
         settings.object_layer(),
         settings.snowman_style(),
     );
+    crate::hit::set_tree_gifts(settings.tree_gifts());
     crate::ambient::set_motion(
         settings.wallpaper_motion_level(),
         settings.wallpaper_motion_details(),

@@ -699,7 +699,7 @@ impl Desk {
             || self.objects.iter().any(|o| o.flight.is_some());
         self.grasp = None;
         self.last_dock = None;
-        self.tree_after_dock(None);
+        self.tree_after_dock(None, None);
         self.cleared_shatters = true;
         let mut objects = std::mem::take(&mut self.objects);
         for o in &mut objects {
@@ -888,8 +888,9 @@ impl Desk {
     ) {
         if self.last_dock != dock {
             let tree = self.tree_base();
-            let was = shelf(std::mem::replace(&mut self.last_dock, dock), self.floor);
-            self.tree_after_dock(tree);
+            let was = std::mem::replace(&mut self.last_dock, dock);
+            self.tree_after_dock(tree, was);
+            let was = shelf(was, self.floor);
             if let Some(d) = shelf(dock, self.floor) {
                 self.yield_to(d, was);
             }
@@ -1470,7 +1471,7 @@ impl Desk {
             Some(Hold::Balls {
                 id, offset, trail, ..
             }) => (*id, *offset, trail),
-            Some(Hold::Tree(drag)) => return drag.move_to(at),
+            Some(Hold::Tree(_)) => return self.drag_tree(at),
             Some(Hold::Cat(_)) => return self.drag_cat(at, seen),
             None => return,
         };
@@ -1685,7 +1686,7 @@ impl Desk {
             let supported = o.flight.is_none() && (b.y + b.r - base).abs() < 0.01;
             o.pack(dt, self.width, supported, self.reduced_motion);
         }
-        self.drop_tree(dt);
+        self.settle_tree(dt);
         self.place_tree(windows);
     }
 
