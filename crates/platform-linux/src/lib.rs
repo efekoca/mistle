@@ -56,6 +56,12 @@ pub fn run(options: Options) {
     // An AppImage starts it under another name, and lists of programs would show that.
     // SAFETY: a plain call with a string that ends in a zero.
     unsafe { libc::prctl(libc::PR_SET_NAME, c"mistle".as_ptr()) };
+    if system::has_no_pci_card(std::path::Path::new("/sys/class/drm")) {
+        // Mesa's layer that sorts the cards takes the compositor's to be on PCI, and crashes where
+        // it isn't. With no such card there is nothing to sort.
+        // SAFETY: no other thread runs yet.
+        unsafe { std::env::set_var("NODEVICE_SELECT", "1") };
+    }
     if let Err(e) = app::run(options) {
         eprintln!("Mistle stopped: {e}");
         std::process::exit(1);

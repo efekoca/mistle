@@ -1,6 +1,9 @@
 //! What the desktop says about power, motion and its lock screen, heard over D-Bus. A service that
 //! isn't there counts as nothing to report.
 
+use std::fs;
+use std::path::Path;
+
 use effects_core::power::PowerState;
 
 #[cfg(target_os = "linux")]
@@ -24,6 +27,15 @@ pub struct Session {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn takes_no_time(factor: &str) -> bool {
     factor.trim().parse::<f64>().is_ok_and(|f| f <= 0.0)
+}
+
+/// Whether graphics cards are listed in `drm`, but none on the PCI bus, as on most ARM computers.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn has_no_pci_card(drm: &Path) -> bool {
+    let cards = fs::read_dir(drm).into_iter().flatten().flatten();
+    let buses = cards.filter_map(|card| fs::read_link(card.path().join("device/subsystem")).ok());
+    let mut buses = buses.peekable();
+    buses.peek().is_some() && !buses.any(|bus| bus.ends_with("pci"))
 }
 
 #[cfg(target_os = "linux")]
@@ -226,5 +238,23 @@ mod tests {
         for (factor, still) in [("0", true), ("0.0", true), ("0.5", false), ("", false)] {
             assert_eq!(takes_no_time(factor), still, "{factor:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_machine_counts_as_one_without_a_pci_card_only_when_it_has_others() {
+        let drm = std::env::temp_dir().join(format!("mistle-drm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&drm);
+        assert!(!has_no_pci_card(&drm));
+        fs::create_dir_all(&drm).unwrap();
+        fs::write(drm.join("version"), "drm").unwrap();
+        for (card, bus, without) in [("card0", "platform", true), ("card1", "pci", false)] {
+            let device = drm.join(card).join("device");
+            fs::create_dir_all(&device).unwrap();
+            let bus = Path::new("../../../../bus").join(bus);
+            std::os::unix::fs::symlink(bus, device.join("subsystem")).unwrap();
+            assert_eq!(has_no_pci_card(&drm), without, "{card}");
+        }
+        fs::remove_dir_all(drm).unwrap();
     }
 }
