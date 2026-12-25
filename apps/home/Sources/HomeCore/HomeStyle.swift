@@ -250,7 +250,8 @@ private struct HomeSwitch: ToggleStyle {
         }
         .buttonStyle(PressStyle())
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+            // The native switch style has no place on the screen before macOS 26.
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.button)
         }
     }
 }
