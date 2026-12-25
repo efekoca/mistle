@@ -1,6 +1,6 @@
 //! The windows go and return through the shell, which keeps their order and state. Behind a window
-//! that was switched to they return one by one instead. The taskbar hides itself and the icons' list
-//! is hidden where it is.
+//! that was switched to, or when Explorer has restarted and forgotten them, they return one by one
+//! instead. The taskbar hides itself and the icons' list is hidden where it is.
 
 use std::cell::RefCell;
 use std::fs;
@@ -14,8 +14,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{IShellDispatch, Shell};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetForegroundWindow, IsWindowVisible, SW_HIDE, SW_SHOWNA, SetTimer,
-    ShowWindowAsync,
+    FindWindowExW, GetForegroundWindow, GetShellWindow, IsWindowVisible, SW_HIDE, SW_SHOWNA,
+    SetTimer, ShowWindowAsync,
 };
 use windows::core::{PCWSTR, w};
 
@@ -37,6 +37,8 @@ struct Away {
     since: Instant,
     /// The windows that were on show, the front one first.
     windows: Vec<HWND>,
+    /// The desktop of the Explorer that minimised them.
+    shell: HWND,
     /// How many times more to look whether the app that was switched to has come up.
     looks: u32,
     touched: Touched,
@@ -86,6 +88,7 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
         control,
         since: Instant::now(),
         windows,
+        shell: unsafe { GetShellWindow() },
         looks: 0,
         touched,
         marker,
@@ -139,13 +142,15 @@ pub(crate) fn end() {
     restore(away.touched, &away.marker);
     if let Some(chosen) = chosen {
         // The shell would activate one of the others over the one the user switched to.
-        tracking::return_behind(&away.windows, chosen);
+        tracking::return_behind(&away.windows, Some(chosen));
+    } else if unsafe { GetShellWindow() } != away.shell {
+        tracking::return_behind(&away.windows, None);
     } else if !away.windows.is_empty() {
         minimise(false);
     }
 }
 
-/// Brings back what a run that ended early left hidden.
+/// Brings back what a run that ended early left hidden, or what Explorer was not there to show.
 pub(crate) fn repair(settings: &Path) {
     let marker = marker(settings);
     if let Some(touched) = Touched::load(&marker) {
@@ -161,8 +166,9 @@ fn restore(touched: Touched, marker: &Path) {
     }
     if touched.taskbar {
         displays::hide_taskbar(false);
-        if displays::taskbar_hides() {
-            eprintln!("The taskbar still hides; trying again at the next start");
+        // Explorer may have kept it hiding for when it returns.
+        if displays::taskbar().is_invalid() || displays::taskbar_hides() {
+            eprintln!("The taskbar still hides; trying again when it or Mistle restarts");
             return;
         }
     }
