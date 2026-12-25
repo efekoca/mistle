@@ -50,6 +50,12 @@ impl Node {
         self.under.into_iter().find_map(|node| node.find(id))
     }
 
+    /// This one and all below it.
+    fn flat(self) -> Vec<(i32, Bits)> {
+        let under = self.under.into_iter().flat_map(Self::flat);
+        std::iter::once((self.id, self.bits)).chain(under).collect()
+    }
+
     fn layout(self) -> Layout {
         let under = self.under.into_iter().map(|n| owned(n.layout()));
         (self.id, self.bits, under.collect())
@@ -132,16 +138,14 @@ impl Tray {
     }
 
     pub fn show(&self, shown: Shown) {
-        let (icon, tip, revision) = {
+        let (icon, tip, menu) = {
             let mut state = self.state.lock().expect("no panic while held");
             if state.shown == shown {
                 return;
             }
             let icon = state.shown.sleeping != shown.sleeping;
             let tip = state.shown.tip != shown.tip;
-            state.shown = shown;
-            state.revision += 1;
-            (icon, tip, state.revision)
+            (icon, tip, state.change(shown))
         };
         let told = zbus::block_on(async {
             let server = self.connection.object_server();
@@ -152,8 +156,15 @@ impl Tray {
             if tip {
                 Item::new_tool_tip(item.signal_emitter()).await?;
             }
-            let menu: InterfaceRef<Menu> = server.interface(MENU).await?;
-            Menu::layout_updated(menu.signal_emitter(), revision, 0).await
+            let to: InterfaceRef<Menu> = server.interface(MENU).await?;
+            let to = to.signal_emitter();
+            if !menu.changed.is_empty() {
+                Menu::items_properties_updated(to, menu.changed, Vec::new()).await?;
+            }
+            if let Some(revision) = menu.rebuilt {
+                Menu::layout_updated(to, revision, 0).await?;
+            }
+            zbus::Result::Ok(())
         });
         if let Err(e) = told {
             eprintln!("update the tray menu: {e}");
@@ -286,7 +297,32 @@ struct Menu {
     chosen: Box<dyn Fn(Action) + Send + Sync>,
 }
 
+/// What to tell about a menu that is different now.
+struct News {
+    /// Entries that say something else. Plasma looks again at the entries of a submenu it has
+    /// already opened only for this.
+    changed: Vec<(i32, Bits)>,
+    /// The new revision, when entries came or went.
+    rebuilt: Option<u32>,
+}
+
 impl State {
+    fn change(&mut self, shown: Shown) -> News {
+        let before = self.root().flat();
+        self.shown = shown;
+        let after = self.root().flat();
+        let ids = |nodes: &[(i32, Bits)]| nodes.iter().map(|&(id, _)| id).collect::<Vec<_>>();
+        let rebuilt = (ids(&before) != ids(&after)).then(|| {
+            self.revision += 1;
+            self.revision
+        });
+        let was = |(id, bits): &(i32, Bits)| before.iter().any(|(i, b)| i == id && b != bits);
+        News {
+            changed: after.into_iter().filter(was).collect(),
+            rebuilt,
+        }
+    }
+
     fn number(&mut self, key: Key) -> i32 {
         let known = self.keys.iter().position(|&k| k == key);
         let i = known.unwrap_or_else(|| {
@@ -448,6 +484,13 @@ impl Menu {
     }
 
     #[zbus(signal)]
+    async fn items_properties_updated(
+        emitter: &SignalEmitter<'_>,
+        updated: Vec<(i32, Bits)>,
+        removed: Vec<(i32, Vec<String>)>,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
     async fn layout_updated(
         emitter: &SignalEmitter<'_>,
         revision: u32,
@@ -512,6 +555,42 @@ mod tests {
         let wind = state.root().find(before[3]).unwrap();
         assert_eq!(wind.bits["label"], owned("Wind"));
         assert_eq!(wind.under.len(), 1);
+    }
+
+    #[test]
+    fn a_choice_in_a_submenu_is_told_entry_by_entry() {
+        let shown = |chosen: usize| Shown {
+            menu: vec![Entry::Submenu {
+                name: "Wind",
+                text: format!("Wind — {chosen}"),
+                entries: (0..3)
+                    .map(|i| Entry::Item {
+                        text: i.to_string(),
+                        mark: Mark::Radio(i == chosen),
+                        action: Some(Action::Wind(i)),
+                    })
+                    .collect(),
+            }],
+            tip: String::new(),
+            sleeping: false,
+        };
+        let mut state = State {
+            shown: shown(0),
+            revision: 1,
+            keys: Vec::new(),
+        };
+        let news = state.change(shown(2));
+        assert_eq!(news.rebuilt, None, "the same entries");
+        let said = |key| {
+            let of = |(_, bits): &(i32, Bits)| bits.get(key).cloned();
+            news.changed.iter().filter_map(of).collect::<Vec<_>>()
+        };
+        assert_eq!(said("label"), [owned("Wind — 2"), owned("0"), owned("2")]);
+        assert_eq!(said("toggle-state"), [owned(0), owned(1)]);
+        let mut more = shown(2);
+        more.menu.push(Entry::Separator);
+        let news = state.change(more);
+        assert_eq!((news.rebuilt, news.changed.len()), (Some(2), 0));
     }
 
     #[test]
