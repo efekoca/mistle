@@ -101,6 +101,7 @@ jobs:
         run: |
           scripts/test-release.sh
           scripts/test-release-mac.sh
+          scripts/test-release-linux.sh
           scripts/test-appcast.sh
           scripts/test-bundle-wallpapers.sh
           scripts/test-package-windows.sh

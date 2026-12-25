@@ -67,6 +67,20 @@ fn only_what_we_signed_counts() {
     );
 }
 
+/// Run by scripts/test-release-linux.sh with what a release put up.
+#[test]
+fn a_release_is_announced_the_way_we_read_it() {
+    let Some(folder) = env::var_os("MISTLE_ANNOUNCED").map(PathBuf::from) else {
+        return;
+    };
+    let feed = fs::read_to_string(folder.join("linux-update.txt")).unwrap();
+    let key = env::var("MISTLE_ANNOUNCED_KEY").unwrap();
+    let release = Release::read(&feed, &key, "x86_64").unwrap();
+    assert_eq!(release.version, "99.0.0");
+    let image = folder.join("Mistle-x86_64.AppImage");
+    assert!(release.describes(&image).unwrap());
+}
+
 #[test]
 fn the_key_is_the_one_the_mac_has() {
     let script = include_str!("../../../../scripts/bundle.sh");
