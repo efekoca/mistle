@@ -53,6 +53,8 @@ pub struct Control {
     /// The wallpapers at hand, and the screens that wait for the user's own picture.
     pub scenes: Vec<String>,
     pub owed: Vec<String>,
+    /// When Mistle crashed, while the user hasn't looked at the note about it.
+    pub crash: Option<u64>,
     /// The wallpaper can move.
     pub moves: bool,
     /// Whether the desktop starts Mistle; `None` where it can't.
@@ -102,6 +104,7 @@ impl Control {
             home: false,
             scenes: Vec::new(),
             owed: Vec::new(),
+            crash: None,
             moves: false,
             starts: None,
             event: panel::Event::Idle,
@@ -348,7 +351,7 @@ impl Control {
             objects_error: self.objects_error.clone(),
             undo_snowballs: counts.undo,
             restored_snowballs: self.restored,
-            crash_report_ms: None,
+            crash_report_ms: self.crash,
             wallpaper_restore_keys: Some(self.owed.clone()),
             applied: None,
         }

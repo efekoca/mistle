@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ash::vk;
+use effects_core::crash::Reports;
 use effects_core::effects_break::Clock;
 use effects_core::hesper_schedule::{Activity, Calendar, returned};
 use effects_core::ipc::server::{Client, Event as ServerEvent, Server};
@@ -40,7 +41,7 @@ use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray};
-use crate::{Options, games, home, ipc, login};
+use crate::{Options, crash, games, home, ipc, login};
 
 mod backdrop;
 
@@ -305,6 +306,7 @@ struct App {
     server: Option<Server>,
     tray: Option<Tray>,
     backdrop: Backdrop,
+    reports: Option<Reports>,
     /// The outputs as the last frame found them.
     outputs: Vec<(u32, String)>,
     /// The screen the pointer is on, where a menu would open.
@@ -344,6 +346,33 @@ pub fn run(options: Options) -> Result<(), String> {
         Err(_) if options.path.is_some() && home::reached() => return Ok(()),
         server => server?,
     };
+    let reports = options.path.as_deref().and_then(crash::install);
+    let ran = attend(
+        options,
+        server,
+        backdrop,
+        mailbox,
+        inbox,
+        &ending,
+        reports.clone(),
+    );
+    // Without a compositor there is nothing left to do, which is no crash.
+    if let Some(Err(e)) = reports.map(|reports| reports.finish()) {
+        eprintln!("can't note that Mistle ended well: {e}");
+    }
+    ran
+}
+
+/// Everything from the first picture to the last, as the one agent.
+fn attend(
+    options: Options,
+    server: Option<Server>,
+    backdrop: Backdrop,
+    mailbox: Mailbox,
+    inbox: Receiver<Event>,
+    ending: &OwnedFd,
+    reports: Option<Reports>,
+) -> Result<(), String> {
     let overlay = Overlay::connect()?;
     // For trying the slower way, which some drivers need, on any machine.
     let copying = std::env::var_os("MISTLE_COPY_FRAMES").is_some();
@@ -403,6 +432,7 @@ pub fn run(options: Options) -> Result<(), String> {
         server,
         tray: None,
         backdrop,
+        reports,
         outputs: Vec::new(),
         here: None,
         changed: true,
@@ -435,7 +465,7 @@ pub fn run(options: Options) -> Result<(), String> {
                 return Ok(());
             }
         }
-        if rings(&ending) {
+        if rings(ending) {
             app.overlay.close();
             return Ok(());
         }
@@ -760,6 +790,14 @@ impl App {
             Command::SetWallpaper { .. } | Command::SetWallpaperScene { .. } => {
                 return self.change_wallpaper(&command);
             }
+            Command::DismissCrashReport { report_ms } => {
+                if let Some(reports) = &mut self.reports {
+                    let dismissed = reports.dismiss(*report_ms);
+                    dismissed.map_err(|e| format!("Couldn’t dismiss the report. {e}"))?;
+                }
+                self.changed = true;
+                return Ok(());
+            }
             Command::SetLaunchAtLogin { on } => {
                 login::set(*on)?;
                 self.changed = true;
@@ -853,6 +891,7 @@ impl App {
 
     fn state(&mut self) -> Message {
         self.control.owed = self.owed_pictures();
+        self.control.crash = self.reports.as_ref().and_then(Reports::unreviewed);
         // The desktop's own settings can turn it off too.
         self.control.starts = login::starts_mistle();
         let counts = self.counts();

@@ -6,6 +6,7 @@ mod app;
 #[cfg(target_os = "linux")]
 mod cat;
 pub mod control;
+pub mod crash;
 pub mod desktop;
 pub mod games;
 pub mod hesper;
