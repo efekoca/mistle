@@ -10,6 +10,8 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 - The cat keeps the name you type when you press Return.
 - **Prepare to Remove Mistle…** closes the settings window when Mistle quits at the end.
 - On a MacBook Pro with two graphics processors, Mistle uses the one that saves power.
+- The settings keep their full width beside a scroll bar that always shows.
+- VoiceOver and Voice Control find the switches in the settings in the right place on macOS 14 and 15.
 
 ## 1.0.0
 
