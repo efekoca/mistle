@@ -66,7 +66,7 @@ use super::{
     recovery_pause_decision, resolve_home_exe_current, resolve_tray_make_screen,
     resolve_wallpaper_timer, restore_wallpaper_on_exit_with, sync_tracking_counters,
     sync_wallpaper_with, system_time_to_unix_ms, system_transition_rechecks_break, take_tray_sync,
-    unix_ms_to_filetime_ticks, update_resolved_monitors, window_corner_radius,
+    taskbar_wait, unix_ms_to_filetime_ticks, update_resolved_monitors, window_corner_radius,
 };
 use crate::ambient;
 use crate::displays::ResolvedMonitors;
@@ -113,6 +113,8 @@ const TIMER_MOTION_COVER_PAUSE: usize = 7;
 const TIMER_HIDE_FOLLOW: usize = 8;
 
 const SCREENS_REBUILD_DEBOUNCE_MS: u32 = 100;
+/// The taskbar is back in its place well before this after it was told to stay.
+const TASKBAR_RETURN: Duration = Duration::from_secs(1);
 const FULLSCREEN_POLL_INTERVAL_MS: u32 = 250;
 const HESPER_POLL_INTERVAL_MS: u32 = 1_000;
 const DEFERRED_DRAIN_LIMIT: usize = 16;
@@ -302,6 +304,10 @@ struct App {
     store: SettingsStore,
     system: SystemState,
     layout: DisplayLayout,
+    /// The layout from before Hide Everything Else, while it is on.
+    layout_shown: Option<DisplayLayout>,
+    /// Until when the taskbar may be on its way back to where `layout` already has it.
+    taskbar_due: Option<Instant>,
     resolved_monitors: ResolvedMonitors,
     friendly_names: Vec<String>,
     monitor_rects: Vec<Rect>,
@@ -1075,7 +1081,16 @@ impl App {
             return false;
         }
         self.friendly_names = names;
-        match plan_layout_change(&self.layout, &next_layout) {
+        let action = plan_layout_change(&self.layout, &next_layout);
+        if let Some(due) = self.taskbar_due {
+            if let Some(wait) = taskbar_wait(action, due.saturating_duration_since(Instant::now()))
+            {
+                self.set_timer(TIMER_SCREENS_REBUILD, Some(wait));
+                return false;
+            }
+            self.taskbar_due = None;
+        }
+        match action {
             LayoutAction::Noop => return false,
             LayoutAction::UpdateTaskbars => {
                 if update_resolved_monitors(
@@ -1115,6 +1130,18 @@ impl App {
             self.tracker.refresh();
         }
         true
+    }
+
+    /// Lifts what stands on the taskbar as it starts back. Explorer is too busy sliding it to
+    /// answer, and reports it only once it is there.
+    fn expect_taskbar(&mut self) {
+        let Some(shown) = self.layout_shown.take() else {
+            return;
+        };
+        if plan_layout_change(&self.layout, &shown) == LayoutAction::UpdateTaskbars {
+            self.apply_screen_layout(shown, self.friendly_names.clone());
+            self.taskbar_due = Some(Instant::now() + TASKBAR_RETURN);
+        }
     }
 
     fn recovery_preference(&self) -> DriverPreference {
@@ -2010,10 +2037,19 @@ fn handle_time_change() {
 }
 
 fn handle_explorer_restarted() {
-    match try_with_app(App::notify_explorer_restarted) {
-        BorrowApp::Ran(()) => {
+    match try_with_app(|app| {
+        app.notify_explorer_restarted();
+        app.store.path.clone()
+    }) {
+        BorrowApp::Ran(settings) => {
             TASKBAR_HOOK.set(EventHook::taskbar());
             refresh_wallpaper_ownership();
+            // The new one shows the taskbar and the icons, and cannot bring the windows back.
+            if hide::active() {
+                show_else();
+            } else if let Some(settings) = settings {
+                hide::repair(&settings);
+            }
         }
         BorrowApp::Busy => defer(|d| d.explorer_restarted = true),
         BorrowApp::Absent => {}
@@ -2306,9 +2342,13 @@ fn handle_action(action: Action) {
 }
 
 fn hide_else() {
-    let BorrowApp::Ran((control, Some(settings))) =
-        try_with_app(|app| (app.control_hwnd, app.store.path.clone()))
-    else {
+    let BorrowApp::Ran((control, Some(settings))) = try_with_app(|app| {
+        if !hide::active() {
+            app.layout_shown = Some(app.layout.clone());
+            app.taskbar_due = None;
+        }
+        (app.control_hwnd, app.store.path.clone())
+    }) else {
         return;
     };
     let esc = hide::start(control, &settings);
@@ -2324,6 +2364,9 @@ fn hide_else() {
 }
 
 fn show_else() {
+    if hide::active() {
+        let _ = try_with_app(App::expect_taskbar);
+    }
     hide::end();
     with_tls(&TRAY, |tray| tray.notify("", ""));
     rebuild_screens();
@@ -2585,6 +2628,8 @@ fn run_inner(options: Options) -> Result<(), String> {
             layout,
             resolved_monitors,
             friendly_names,
+            layout_shown: None,
+            taskbar_due: None,
             monitor_rects: built.rects,
             monitor_keys: built.keys,
             overlays: built.windows,

@@ -1000,6 +1000,13 @@ fn plan_layout_change(before: &DisplayLayout, after: &DisplayLayout) -> LayoutAc
     }
 }
 
+/// How long to wait before believing a reading that has the taskbar elsewhere, while it may still be
+/// on its way back for `left`.
+fn taskbar_wait(action: LayoutAction, left: Duration) -> Option<u32> {
+    (action == LayoutAction::UpdateTaskbars && !left.is_zero())
+        .then(|| clamp_timer_ms(left.as_millis()))
+}
+
 fn clamp_timer_ms(ms: u128) -> u32 {
     ms.clamp(USER_TIMER_MIN as u128, USER_TIMER_MAX as u128) as u32
 }
@@ -4159,6 +4166,19 @@ mod tests {
             taskbars: vec![bar],
         };
         assert_eq!(plan_layout_change(&base, &added), LayoutAction::RebuildAll);
+    }
+
+    #[test]
+    fn only_a_taskbar_on_its_way_back_keeps_its_reading_waiting() {
+        let left = Duration::from_millis(400);
+        for (action, left, wait) in [
+            (LayoutAction::UpdateTaskbars, left, Some(400)),
+            (LayoutAction::UpdateTaskbars, Duration::ZERO, None),
+            (LayoutAction::Noop, left, None),
+            (LayoutAction::RebuildAll, left, None),
+        ] {
+            assert_eq!(taskbar_wait(action, left), wait);
+        }
     }
 
     #[test]
