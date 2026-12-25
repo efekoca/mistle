@@ -1,0 +1,141 @@
+.download {
+  --backdrop: var(--pine);
+  color: var(--cream);
+  padding: 13vw var(--pad) 22px;
+}
+
+.download h2 {
+  font-size: 13.7vw;
+  margin-left: -0.04em;
+}
+
+.giant-button-spot {
+  position: relative;
+  z-index: 3;
+  margin-top: calc(4vw + 100px);
+}
+
+.giant-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 17.5vw;
+  border-radius: 4.2vw;
+  background: var(--gold);
+  color: var(--navy);
+  font-weight: 800;
+  font-size: 9.05vw;
+  letter-spacing: -0.055em;
+  line-height: 1;
+  text-decoration: none;
+  box-shadow:
+    0 1.7vw 0 #c9922a,
+    0 4vw 5vw -1vw rgba(2, 22, 20, 0.6);
+  transition:
+    transform 0.14s,
+    box-shadow 0.14s;
+}
+
+.giant-button span {
+  position: relative;
+  z-index: 2;
+  padding-bottom: 0.08em;
+}
+
+.giant-button:hover {
+  background: #ffd062;
+}
+
+.giant-button:active {
+  transform: translateY(1.3vw);
+  box-shadow:
+    0 0.4vw 0 #c9922a,
+    0 1.4vw 2vw -0.4vw rgba(2, 22, 20, 0.6);
+}
+
+.giant-button:active ~ .sleeping-kiri,
+.giant-button-spot:active .sleeping-kiri {
+  transform: translateY(1.3vw);
+}
+
+.sleeping-kiri {
+  position: absolute;
+  z-index: 3;
+  right: 0.9vw;
+  bottom: calc(100% - 1.3vw);
+  width: 36vw;
+  height: auto;
+  transition: transform 0.14s;
+  pointer-events: none;
+  filter: drop-shadow(0 0.4vw 0.35vw rgba(60, 80, 130, 0.42));
+}
+
+.download-notes {
+  width: 37vw;
+  margin-top: 9vw;
+  display: grid;
+  gap: 0.95em;
+}
+
+.app-icon {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+@media (max-width: 900px) {
+  .download {
+    padding-top: max(18vw, 112px);
+  }
+
+  .download h2 {
+    font-size: calc(var(--column) * 0.27);
+  }
+
+  .giant-button-spot {
+    margin-top: 47vw;
+  }
+
+  .giant-button {
+    height: 26vw;
+    border-radius: 7vw;
+    font-size: calc(var(--column) * 0.108);
+    box-shadow:
+      0 2.6vw 0 #c9922a,
+      0 7vw 9vw -2vw rgba(2, 22, 20, 0.6);
+  }
+  .giant-button:active {
+    transform: translateY(2vw);
+    box-shadow:
+      0 0.6vw 0 #c9922a,
+      0 2vw 4vw -1vw rgba(2, 22, 20, 0.6);
+  }
+  .giant-button:active ~ .sleeping-kiri,
+  .giant-button-spot:active .sleeping-kiri {
+    transform: translateY(2vw);
+  }
+
+  .sleeping-kiri {
+    right: 2vw;
+    width: 68vw;
+    bottom: calc(100% - 2.4vw);
+  }
+
+  .download-notes {
+    width: auto;
+    gap: 1em;
+    margin-top: 13vw;
+  }
+
+  .app-icon {
+    position: relative;
+    left: calc(-57vw - var(--pad));
+    right: auto;
+    width: 170vw;
+    margin-top: -5vw;
+  }
+}

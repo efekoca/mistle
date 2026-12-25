@@ -1,0 +1,117 @@
+.weather {
+  --window-face: #1a2547;
+  --mark-ink: var(--window-face);
+  --backdrop: var(--window-face);
+  color: var(--cream);
+  padding: 12.6vw var(--pad) 13vw;
+}
+
+.corner {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: -27vw;
+  width: 100vw;
+  aspect-ratio: 8/5;
+  mask-image: linear-gradient(#000 74%, transparent 99%);
+}
+
+.corner img,
+.corner canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.corner canvas {
+  touch-action: pan-y;
+}
+
+.weather h2 {
+  z-index: 3;
+  font-size: calc(var(--vw) * 12.59);
+  white-space: nowrap;
+  margin-left: -0.04em;
+}
+
+.weather .copy {
+  grid-template-columns: 1fr 1fr 1.36fr;
+  gap: 3.6vw;
+  margin-top: 3.4vw;
+  align-items: start;
+}
+
+.weather-settings {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  justify-content: space-between;
+  gap: 0 2vw;
+}
+
+.weather-settings legend {
+  padding: 0;
+  font-size: 0.9em;
+  margin-bottom: 0.2em;
+}
+
+.weather-settings span {
+  font-size: 1.2em;
+  min-height: max(40px, 1.7em);
+}
+
+.weather-settings fieldset {
+  transition: opacity 0.4s;
+}
+
+.weather-settings.is-clear fieldset {
+  opacity: 0.5;
+}
+
+@media (min-width: 901px) and (max-width: 1180px) {
+  .weather .copy {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .weather-settings {
+    grid-column: 1/-1;
+    justify-content: start;
+    gap: 0 8vw;
+    margin-top: 1.4vw;
+  }
+}
+
+@media (max-width: 900px) {
+  .weather {
+    padding: 35vw var(--pad) max(20vw, 130px);
+  }
+
+  .corner {
+    left: -10vw;
+    top: -32vw;
+    width: 160vw;
+  }
+
+  .weather h2 {
+    font-size: calc(var(--column) * 0.219);
+    white-space: normal;
+  }
+
+  .weather .copy {
+    grid-template-columns: none;
+    gap: 1em;
+    margin-top: 7vw;
+  }
+
+  .weather-settings {
+    grid-template-columns: auto auto;
+    justify-content: start;
+    gap: 4vw 13vw;
+    margin-top: 2vw;
+  }
+
+  .weather-settings span {
+    font-size: 1.2em;
+    min-height: 44px;
+  }
+}

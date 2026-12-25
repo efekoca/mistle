@@ -1,0 +1,146 @@
+.windows > .snowbank {
+  --snowbank: var(--snowbank-top);
+}
+
+.windows {
+  --backdrop: var(--ice);
+  height: 89vw;
+  padding: 12vw var(--pad) 0;
+}
+
+.windows h2 {
+  font-size: calc(var(--vw) * 11.3);
+  line-height: 0.94;
+  letter-spacing: -0.055em;
+  margin-left: -0.03em;
+}
+
+.window {
+  --window-unit: 1vw;
+  position: absolute;
+  z-index: 4;
+  border-radius: calc(var(--window-unit) * 1.5);
+  padding: calc(var(--window-unit) * 4.7) calc(var(--window-unit) * 2.6)
+    calc(var(--window-unit) * 2.4);
+  font-size: clamp(17px, 1.78vw, 48px);
+  line-height: 1.36;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  box-shadow:
+    0 calc(var(--window-unit) * 2.6) calc(var(--window-unit) * 4.4) calc(var(--window-unit) * -1.4)
+      rgba(14, 40, 74, 0.42),
+    0 calc(var(--window-unit) * 0.3) calc(var(--window-unit) * 0.9) rgba(14, 40, 74, 0.16);
+}
+
+.window p {
+  position: relative;
+  z-index: 2;
+  text-wrap: balance;
+}
+
+.window-buttons {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--window-unit) * 3.9);
+  background:
+    radial-gradient(
+      circle at calc(var(--window-unit) * 2.12) calc(var(--window-unit) * 2.125),
+      #ff5f57 0 calc(var(--window-unit) * 0.5),
+      transparent calc(var(--window-unit) * 0.54)
+    ),
+    radial-gradient(
+      circle at calc(var(--window-unit) * 3.8) calc(var(--window-unit) * 2.125),
+      #febc2e 0 calc(var(--window-unit) * 0.5),
+      transparent calc(var(--window-unit) * 0.54)
+    ),
+    radial-gradient(
+      circle at calc(var(--window-unit) * 5.48) calc(var(--window-unit) * 2.125),
+      #28c840 0 calc(var(--window-unit) * 0.5),
+      transparent calc(var(--window-unit) * 0.54)
+    );
+}
+
+.window-one {
+  left: 62.2vw;
+  top: 13.4vw;
+  width: 33.4vw;
+  min-height: 19.4vw;
+  background: var(--navy);
+  color: var(--cream);
+}
+
+.window-two {
+  left: 9vw;
+  top: calc(49.2vw + 26px);
+  width: 32vw;
+  min-height: 16.4vw;
+  background: var(--white);
+}
+
+.window-three {
+  left: 58.2vw;
+  top: 45.4vw;
+  width: 35vw;
+  min-height: 16.4vw;
+  background: var(--ruby);
+  color: #fff1ea;
+}
+
+.is-movable {
+  cursor: grab;
+  touch-action: pan-y pinch-zoom;
+}
+
+.is-movable.is-held {
+  cursor: grabbing;
+}
+
+.is-movable .window-buttons {
+  touch-action: none;
+}
+
+@media (max-width: 900px) {
+  .windows {
+    height: auto;
+    padding: max(17vw, 104px) var(--pad) 42vw;
+  }
+
+  .windows h2 {
+    font-size: calc(var(--column) * 0.1975);
+    line-height: 0.91;
+  }
+
+  .window {
+    position: relative;
+    left: auto;
+    top: auto;
+    width: auto;
+    min-height: 0;
+    border-radius: 5vw;
+    padding: 16.4vw 6vw 6.4vw;
+    font-size: clamp(18px, 4.8vw, 33px);
+    box-shadow:
+      0 7vw 11vw -4vw rgba(14, 40, 74, 0.42),
+      0 0.8vw 2.4vw rgba(14, 40, 74, 0.16);
+  }
+
+  .window-buttons {
+    height: 15vw;
+    background:
+      radial-gradient(circle at 6.4vw 7.4vw, #ff5f57 0 1.45vw, transparent 1.56vw),
+      radial-gradient(circle at 11.2vw 7.4vw, #febc2e 0 1.45vw, transparent 1.56vw),
+      radial-gradient(circle at 16vw 7.4vw, #28c840 0 1.45vw, transparent 1.56vw);
+  }
+
+  .window-one {
+    margin: max(21vw, 84px) 0 0 9vw;
+  }
+
+  .window-two {
+    margin: 17vw 13vw 0 0;
+  }
+
+  .window-three {
+    margin: 17vw 0 0 5vw;
+  }
+}

@@ -1,6 +1,9 @@
 * text=auto eol=lf
 *.png binary
 *.jpg binary
+*.webp binary
+*.avif binary
+*.woff2 binary
 *.heic binary
 *.icns binary
 *.ico binary

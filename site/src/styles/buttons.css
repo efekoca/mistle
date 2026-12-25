@@ -1,0 +1,100 @@
+.menu-download {
+  display: inline-flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 0 22px;
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--ground);
+  font-weight: 750;
+  text-decoration: none;
+  transition:
+    background-color var(--ground-turn),
+    color 0.12s linear 0.2s,
+    transform 0.14s;
+}
+
+.menu-download:hover {
+  transform: translateY(-1px);
+}
+
+.menu-download:active {
+  transform: translateY(1px);
+}
+
+.hero-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+}
+
+.hero-download span {
+  font-size: 0.9em;
+  line-height: 1.38;
+  text-wrap: balance;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: max(12px, 0.55em);
+  min-height: max(64px, 2.9em);
+  padding: 0 max(28px, 1.3em) 0 max(22px, 1em);
+  border-radius: max(18px, 0.82em);
+  color: var(--button-ink);
+  font-weight: 800;
+  font-size: 1.14em;
+  letter-spacing: -0.015em;
+  text-decoration: none;
+  position: relative;
+  isolation: isolate;
+  transition:
+    transform 0.12s,
+    color 0.12s linear 0.2s;
+}
+
+.button::before,
+.button::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--button);
+  transition:
+    translate 0.12s,
+    background-color var(--ground-turn);
+}
+
+.button::after {
+  z-index: -2;
+  background: var(--button-side);
+  translate: 0 6px;
+}
+
+.button svg {
+  width: max(25px, 1.16em);
+  height: max(25px, 1.16em);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.button:hover {
+  transform: translateY(-2px);
+}
+
+.button:hover::after {
+  translate: 0 8px;
+}
+
+.button:active {
+  transform: translateY(5px);
+}
+
+.button:active::after {
+  translate: 0 1px;
+}

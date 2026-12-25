@@ -1,0 +1,267 @@
+.wallpapers {
+  --sky: #f3a08c;
+  --sky-ink: #4c1c4b;
+  --disc: #fff0c9;
+  --mark-ink: var(--sky);
+  --sky-turn: 0.85s var(--ease-slow);
+  --ink-turn: 0.12s linear 0.315s;
+  --backdrop: var(--sky);
+  color: var(--sky-ink);
+  display: flex;
+  flex-direction: column;
+  padding: 12.6vw var(--pad) 40.98vw;
+  transition:
+    background-color var(--sky-turn),
+    color var(--ink-turn);
+}
+
+.wallpapers .options-mark span {
+  transition: color var(--sky-turn);
+}
+
+.view-settings.is-waiting .options-mark {
+  animation: wait 0.7s 0.1s ease-in-out infinite alternate;
+}
+
+@keyframes wait {
+  to {
+    opacity: 0.55;
+  }
+}
+
+.wallpapers[data-time='dawn'] {
+  --sky: #f6c3b4;
+  --sky-ink: #4a2350;
+  --disc: #fff6dc;
+}
+
+.wallpapers[data-time='day'] {
+  --sky: #7cc6ee;
+  --sky-ink: #0b2f5c;
+  --disc: #fff3bf;
+}
+
+.wallpapers[data-time='night'] {
+  --sky: #101c46;
+  --sky-ink: #bfe9ff;
+  --disc: #f3f6ff;
+  --ink-turn: 0.12s linear 0.245s;
+}
+
+.wallpapers .copy {
+  --clearance: max(5vw, 80px);
+  width: 50vw;
+  min-height: calc(19.8vw - var(--clearance));
+  margin-bottom: var(--clearance);
+  align-content: start;
+  font-weight: 600;
+}
+
+.view-settings {
+  position: absolute;
+  right: var(--pad);
+  top: 12.2vw;
+  display: grid;
+  grid-template-columns: 7.2em 11.4em;
+  gap: 0 1.6vw;
+}
+
+.wallpapers h2 {
+  order: 1;
+  align-self: center;
+  text-align: center;
+  font-size: calc(var(--vw) * 11.7);
+  white-space: nowrap;
+  line-height: 0.86;
+}
+
+.landscape {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.landscape picture {
+  transition: opacity var(--sky-turn);
+}
+
+.landscape.is-turning picture {
+  mix-blend-mode: plus-lighter;
+}
+
+.landscape picture + picture {
+  position: absolute;
+  inset: 0;
+}
+
+.landscape canvas {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+
+.landscape canvas.is-on {
+  opacity: 1;
+}
+
+.sky {
+  --disc-unit: 1vw;
+  position: absolute;
+  z-index: 0;
+  left: 50%;
+  bottom: 5.5vw;
+  width: 0;
+  height: 0;
+}
+
+.sky i {
+  position: absolute;
+  width: calc(var(--disc-unit) * 15);
+  height: calc(var(--disc-unit) * 15);
+  margin: calc(var(--disc-unit) * -7.5);
+  border-radius: 50%;
+  background: var(--disc);
+  transition:
+    transform 1.4s var(--ease-slow),
+    background-color var(--sky-turn),
+    opacity var(--sky-turn);
+  transform: rotate(var(--angle)) translateY(-54vw);
+}
+
+.sun {
+  --angle: 44deg;
+}
+
+.moon {
+  --angle: -58deg;
+  opacity: 0;
+}
+
+.wallpapers[data-time='dawn'] .sun {
+  --angle: -40deg;
+}
+
+.wallpapers[data-time='day'] .sun {
+  --angle: -14deg;
+}
+
+.wallpapers[data-time='night'] .sun {
+  --angle: 74deg;
+  opacity: 0;
+}
+
+.wallpapers[data-time='night'] .moon {
+  --angle: -30deg;
+  opacity: 1;
+}
+
+.sky .moon {
+  background:
+    radial-gradient(
+      circle at 33% 36%,
+      #4b62ad 0 calc(var(--disc-unit) * 1.7),
+      transparent calc(var(--disc-unit) * 1.75)
+    ),
+    radial-gradient(
+      circle at 64% 63%,
+      #4d65b1 0 calc(var(--disc-unit) * 2.3),
+      transparent calc(var(--disc-unit) * 2.35)
+    ),
+    radial-gradient(
+      circle at 68% 28%,
+      #4d65b1 0 calc(var(--disc-unit) * 0.9),
+      transparent calc(var(--disc-unit) * 0.95)
+    ),
+    radial-gradient(
+      circle at 36% 74%,
+      #4d65b1 0 calc(var(--disc-unit) * 0.7),
+      transparent calc(var(--disc-unit) * 0.75)
+    ),
+    #5b74c4;
+  box-shadow: 0 0 calc(var(--disc-unit) * 7) rgba(120, 150, 240, 0.42);
+}
+
+@media (min-width: 1181px) {
+  .wallpapers .copy {
+    grid-template-columns: 1fr 1fr;
+    gap: 3vw;
+    width: 57vw;
+  }
+}
+
+@media (max-width: 900px) {
+  .wallpapers {
+    padding: max(18vw, 112px) var(--pad) 95vw;
+  }
+
+  .wallpapers .copy {
+    width: auto;
+    min-height: 0;
+    margin-bottom: 0;
+  }
+
+  .view-settings {
+    position: relative;
+    right: auto;
+    top: auto;
+    margin-top: 6vw;
+    justify-content: start;
+    gap: 0 4vw;
+  }
+
+  .wallpapers h2 {
+    align-self: auto;
+    margin: 10vw 0 0 -0.03em;
+    text-align: left;
+    font-size: calc(var(--column) * 0.191);
+    white-space: normal;
+    line-height: 0.9;
+  }
+
+  .landscape {
+    left: -46vw;
+    right: auto;
+    width: 198vw;
+  }
+
+  .sky {
+    --disc-unit: 2vw;
+    bottom: 30vw;
+  }
+
+  .sky i {
+    transform: rotate(var(--angle)) translateY(-96vw);
+  }
+
+  .sun {
+    --angle: 20deg;
+  }
+
+  .moon {
+    --angle: -34deg;
+  }
+
+  .wallpapers[data-time='dawn'] .sun {
+    --angle: -17deg;
+  }
+
+  .wallpapers[data-time='day'] .sun {
+    --angle: 17deg;
+  }
+
+  .wallpapers[data-time='night'] .sun {
+    --angle: 44deg;
+  }
+
+  .wallpapers[data-time='night'] .moon {
+    --angle: 19deg;
+  }
+}

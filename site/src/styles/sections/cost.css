@@ -1,0 +1,65 @@
+.cost {
+  --backdrop: var(--sapphire);
+  padding-top: 0.1px;
+}
+
+.fifty {
+  position: relative;
+  z-index: 1;
+  margin-top: -5vw;
+  pointer-events: none;
+  mask-image: linear-gradient(#000 78%, transparent 99%);
+}
+
+.cost-paper {
+  --backdrop: #d3d8e5;
+  position: relative;
+  margin-top: -17vw;
+  padding: 6.4vw var(--pad) 15vw;
+  color: var(--navy);
+}
+
+.cost-paper::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  background:
+    radial-gradient(70vw 26vw at 0 100%, #eceef2 0, rgba(236, 238, 242, 0) 100%),
+    linear-gradient(94deg, #dcdfe8 0, var(--backdrop) 45%, #c8cfe0 100%);
+}
+
+.cost-paper h2 {
+  z-index: 2;
+  font-size: 7vw;
+}
+
+.cost-paper dl {
+  margin-top: 3.4vw;
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .cost {
+    padding-top: 5vw;
+  }
+
+  .fifty {
+    left: calc(-17vw);
+    width: 126vw;
+    margin-top: 0;
+  }
+
+  .cost-paper {
+    margin-top: -21vw;
+    padding: 8.6vw var(--pad) max(20vw, 130px);
+  }
+
+  .cost-paper h2 {
+    font-size: calc(var(--column) * 0.133);
+  }
+
+  .cost-paper dl {
+    margin-top: 8vw;
+  }
+}
