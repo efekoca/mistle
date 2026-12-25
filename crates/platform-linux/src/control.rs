@@ -348,6 +348,7 @@ fn supported(command: &Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use effects_core::ipc::Snowballs;
     use std::path::Path;
 
     fn clock(seconds: u64) -> Clock {
@@ -470,6 +471,32 @@ mod tests {
                 .screens
                 .iter()
                 .all(|s| !s.on && s.paused_reason.is_none())
+        );
+    }
+
+    #[test]
+    fn snowballs_are_offered_for_removal_only_where_they_lie() {
+        let c = Control::new(Settings::default(), None, clock(0), 0.0);
+        let one = Snowballs {
+            loose: 1,
+            ..Snowballs::default()
+        };
+        let counts = Counts {
+            all: one,
+            undo: None,
+            screens: vec![
+                ("a".into(), Snowballs::default(), None),
+                ("b".into(), one, None),
+            ],
+        };
+        let offered = |here| {
+            let panel = c.panel(&screens([false; 2]), &counts, here, |_| 0);
+            let [_, remove, ..] = panel.tiles;
+            remove.availability == panel::Availability::Enabled
+        };
+        assert_eq!(
+            [Some("a"), Some("b"), None].map(offered),
+            [false, true, false]
         );
     }
 
