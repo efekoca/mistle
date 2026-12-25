@@ -9,6 +9,7 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 - **Hide Everything Else** with more than one display: a click on any of them says how to get back, on the display you clicked.
 - The cat keeps the name you type when you press Return.
 - **Prepare to Remove Mistle…** closes the settings window when Mistle quits at the end.
+- On a MacBook Pro with two graphics processors, Mistle uses the one that saves power.
 
 ## 1.0.0
 

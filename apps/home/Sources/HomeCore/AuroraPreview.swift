@@ -127,7 +127,9 @@ final class AuroraPass {
     private let snowDetail: MTLRenderPipelineState
 
     init?(libraryURL: URL) {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+        // As in the agent: the GPU that saves power on a Mac with two.
+        let integrated = MTLCopyAllDevices().first { $0.isLowPower && !$0.isRemovable && !$0.isHeadless }
+        guard let device = integrated ?? MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
             let library = try? device.makeLibrary(URL: libraryURL)
         else { return nil }
         let descriptor = MTLRenderPipelineDescriptor()

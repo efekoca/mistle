@@ -138,6 +138,7 @@ plist() { # <path> <identifier> <name> <executable> <extra keys>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIconName</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>$min_macos</string>
+<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 $5
 </dict></plist>
 PLIST

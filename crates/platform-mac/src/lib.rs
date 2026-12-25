@@ -57,7 +57,7 @@ use objc2_foundation::{
     NSObjectProtocol, NSString, NSSystemClockDidChangeNotification,
     NSSystemTimeZoneDidChangeNotification, ns_string,
 };
-use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
+use objc2_metal::{MTLCommandQueue, MTLCopyAllDevices, MTLCreateSystemDefaultDevice, MTLDevice};
 use objc2_quartz_core::CACurrentMediaTime;
 use windows::Windows;
 
@@ -203,7 +203,7 @@ pub fn run(options: Options) {
         control::check_break,
     );
     control::check_break();
-    let Some(rig) = Rig::new(MTLCreateSystemDefaultDevice()) else {
+    let Some(rig) = Rig::new(gpu()) else {
         control::finish_reports();
         eprintln!("Cannot start Mistle: Metal device or command queue unavailable.");
         return;
@@ -278,6 +278,14 @@ pub fn run(options: Options) {
     }
     app.run();
     control::finish_reports();
+}
+
+/// A Mac with two GPUs would keep the fast one, its default, awake for as long as snow falls.
+fn gpu() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
+    MTLCopyAllDevices()
+        .iter()
+        .find(|gpu| gpu.isLowPower() && !gpu.isRemovable() && !gpu.isHeadless())
+        .or_else(|| MTLCreateSystemDefaultDevice())
 }
 
 /// What every screen's overlay is made from.
@@ -604,6 +612,15 @@ mod tests {
             settings_in(Some("/tmp/profile".into())),
             PathBuf::from("/tmp/profile/Library/Application Support/Mistle/settings.json")
         );
+    }
+
+    #[test]
+    fn the_only_gpu_is_the_default_one() {
+        if MTLCopyAllDevices().count() == 1 {
+            let id =
+                |gpu: Option<Retained<ProtocolObject<dyn MTLDevice>>>| gpu.unwrap().registryID();
+            assert_eq!(id(gpu()), id(MTLCreateSystemDefaultDevice()));
+        }
     }
 
     #[test]
