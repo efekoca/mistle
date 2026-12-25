@@ -41,6 +41,8 @@ fn wget(url: &str, to: &OsStr) -> Command {
 
 fn run(mut command: Command) -> io::Result<Output> {
     command.stdin(Stdio::null());
+    #[cfg(unix)]
+    crate::child::heeding(&mut command);
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -86,15 +88,14 @@ pub fn text(url: &str, longest: u64) -> Result<String, String> {
 pub fn try_out(image: &Path, version: &str) -> Result<(), String> {
     const WONT_RUN: &str = "The new version doesn’t run on this system, so Mistle kept this one.";
     allow_running(image).map_err(|e| super::replacing(image, &e))?;
+    let mut trial = Command::new(image);
+    trial.arg("--version").stdin(Stdio::null());
+    trial.stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(unix)]
+    crate::child::heeding(&mut trial);
     let start = Instant::now();
     let mut child = loop {
-        let child = Command::new(image)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        match child {
+        match trial.spawn() {
             // Another thread was starting a program while the file was still open for writing.
             Err(e)
                 if e.kind() == io::ErrorKind::ExecutableFileBusy
@@ -133,10 +134,9 @@ fn allow_running(image: &Path) -> io::Result<()> {
 /// Opens the download page in the browser.
 #[cfg(target_os = "linux")]
 pub fn open_page() -> io::Result<()> {
-    let mut child = Command::new("xdg-open")
-        .arg(super::PAGE)
-        .stdin(Stdio::null())
-        .spawn()?;
+    let mut open = Command::new("xdg-open");
+    open.arg(super::PAGE).stdin(Stdio::null());
+    let mut child = crate::child::heeding(&mut open).spawn()?;
     thread::spawn(move || child.wait());
     Ok(())
 }
@@ -154,6 +154,7 @@ pub fn restart(image: &Path, home: bool) -> io::Error {
     if home {
         next.env(crate::home::REOPEN, "1");
     }
+    crate::child::heeding(&mut next);
     // SAFETY: a plain call. The old image is unmounted once the last of its files is closed, its
     // runtime's own pipe among them.
     unsafe {

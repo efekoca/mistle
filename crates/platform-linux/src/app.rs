@@ -399,7 +399,9 @@ fn attend(
     // For trying the slower way, which some drivers need, on any machine.
     let copying = std::env::var_os("MISTLE_COPY_FRAMES").is_some();
     let painter = Painter::new((!copying).then_some(overlay.connection())).inspect_err(|_| {
-        last_word("Mistle needs a graphics driver with Vulkan. Install one, then start Mistle again.");
+        last_word(
+            "Mistle needs a graphics driver with Vulkan. Install one, then start Mistle again.",
+        );
     })?;
     let way = match painter.gpu.presenter {
         Some(_) => "straight to the screen",

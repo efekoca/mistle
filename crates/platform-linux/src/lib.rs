@@ -5,6 +5,8 @@
 mod app;
 #[cfg(target_os = "linux")]
 mod cat;
+#[cfg(unix)]
+mod child;
 pub mod control;
 pub mod crash;
 pub mod desktop;

@@ -219,7 +219,8 @@ async fn notify(connection: &Connection, text: &str) -> zbus::Result<()> {
     let icon = own.as_deref().unwrap_or(ID);
     let hints = HashMap::from([("desktop-entry", Variant::from(ID))]);
     let actions = Vec::<&str>::new();
-    let note = ("Mistle", 0u32, icon, text, "", actions, hints, -1i32);
+    let (title, more) = super::told(text);
+    let note = ("Mistle", 0u32, icon, &*title, &*more, actions, hints, -1i32);
     let told = connection.call_method(Some(NAME), path, Some(NAME), "Notify", &note);
     told.await.map(drop)
 }

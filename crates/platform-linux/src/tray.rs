@@ -47,6 +47,15 @@ impl Choice {
     }
 }
 
+/// A notification's title and what is under it: the first sentence, then the rest.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn told(text: &str) -> (String, String) {
+    let (title, more) = text.split_once(". ").unwrap_or((text, ""));
+    // The text under the title may have markup, the title may not.
+    let more = more.replace('&', "&amp;").replace('<', "&lt;");
+    (title.trim_end_matches('.').into(), more)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
     /// Something to choose, or to read when it has no action.
@@ -181,6 +190,16 @@ mod tests {
             Entry::Separator => "-",
         };
         entries.iter().map(text).collect()
+    }
+
+    #[test]
+    fn a_notification_has_its_first_sentence_as_the_title() {
+        let both = |title: &str, more: &str| (title.to_owned(), more.to_owned());
+        assert_eq!(
+            told("Mistle 1.1.0 is available. Choose <it> now."),
+            both("Mistle 1.1.0 is available", "Choose &lt;it> now.")
+        );
+        assert_eq!(told("Not now."), both("Not now", ""));
     }
 
     #[test]

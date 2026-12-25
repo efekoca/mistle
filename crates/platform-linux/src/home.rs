@@ -35,7 +35,7 @@ pub fn open(
         command.env("XDG_ACTIVATION_TOKEN", token);
     }
     let start = Instant::now();
-    let mut child = command.spawn()?;
+    let mut child = crate::child::heeding(&mut command).spawn()?;
     thread::spawn(move || {
         if let Ok(end) = child.wait()
             && let Some(why) = trouble(end, start.elapsed())
