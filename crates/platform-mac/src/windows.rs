@@ -893,7 +893,10 @@ pub(crate) fn process_name(pid: i32) -> Option<String> {
 /// panels.
 pub(crate) fn owners() -> [Vec<i32>; 2] {
     let areas = AREAS.lock().unwrap().1.clone();
-    owners_in(&list_windows(shown(), &areas).unwrap_or_default())
+    let mut owners = owners_in(&list_windows(shown(), &areas).unwrap_or_default());
+    // Stage Manager's pictures of the windows it sets aside.
+    owners[0].retain(|&pid| !draws_overviews(pid));
+    owners
 }
 
 /// Whether a menu bar is on the screen.
