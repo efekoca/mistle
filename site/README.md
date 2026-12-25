@@ -16,7 +16,7 @@ npm run check-live   # compares every file on https://getmistle.app with dist/, 
 
 ## A new version of the app
 
-The site stays as it is. The download links lead to `Mistle.dmg` in the latest release on GitHub. Installed copies of Mistle look for updates at `/appcast.xml`, and `public/.htaccess` sends them to the feed in the same release.
+The site stays as it is. The download links lead to `Mistle.dmg` in the latest release on GitHub. On Linux they lead to the AppImage there. Installed copies of Mistle look for updates at `/appcast.xml`, on Linux at `/linux-update.txt`, and `public/.htaccess` sends them to the feed in the same release.
 
 If the size of the download has changed, set `megabytes` in `release.json`, build and upload the contents of `dist/`. `npm run check-live` tells you when that is needed.
 

@@ -37,7 +37,7 @@
     box-shadow 0.14s;
 }
 
-.giant-button span {
+.giant-button > span {
   position: relative;
   z-index: 2;
   padding-bottom: 0.08em;

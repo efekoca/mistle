@@ -6,7 +6,7 @@
     <title>Mistle: snow days for your desktop</title>
     <meta
       name="description"
-      content="Mistle makes it snow on your desktop. Flakes pile up on your open windows until you brush them off, and a cat named Kiri walks around up there. Free for macOS 14 or later."
+      content="Mistle makes it snow on your desktop. Flakes pile up on your open windows until you brush them off, and a cat named Kiri walks around up there. Free for macOS 14 or later and for Linux with KDE Plasma."
     />
     <link rel="canonical" href="https://getmistle.app/" />
     <meta name="theme-color" content="#0a5a50" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Snow days for your desktop" />
     <meta
       property="og:description"
-      content="Mistle makes it snow on your desktop, and the snow piles up on your open windows. Free for macOS 14 or later."
+      content="Mistle makes it snow on your desktop, and the snow piles up on your open windows. Free for macOS 14 or later and for Linux with KDE Plasma."
     />
     <meta property="og:image" content="https://getmistle.app/og.png" />
     <meta property="og:image:width" content="1200" />
@@ -50,7 +50,7 @@
         ],
         "image": "https://getmistle.app/og.png",
         "applicationCategory": "DesktopEnhancementApplication",
-        "operatingSystem": "macOS 14 or later",
+        "operatingSystem": "macOS 14 or later, Linux",
         "fileSize": "{{megabytes}} MB",
         "downloadUrl": "https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg",
         "releaseNotes": "https://github.com/efekoca/mistle/releases",
@@ -116,11 +116,14 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" />
                 </svg>
-                Download for Mac
+                <span>
+                  Download for
+                  <span data-system>Mac</span>
+                </span>
               </a>
               <span>
-                Free, {{megabytes}}&nbsp;MB. macOS&nbsp;14 or later, Apple silicon and Intel. The
-                Windows version isn’t ready yet.
+                Free, for macOS&nbsp;14 or later and for Linux with KDE&nbsp;Plasma. About
+                {{megabytes}}&nbsp;MB. The Windows version isn’t ready yet.
               </span>
             </div>
           </div>
@@ -683,15 +686,26 @@
             data-deep="72"
             href="https://github.com/efekoca/mistle/releases/latest"
           >
-            <span>Download for Mac</span>
+            <span>
+              Download for
+              <span data-system>Mac</span>
+            </span>
           </a>
         </div>
         <div class="download-notes">
-          <p class="statement">Free, for macOS&nbsp;14 or later</p>
+          <p class="statement">Free, for macOS and Linux</p>
           <p>
-            It runs on Apple silicon and Intel. Open the disk image and drag Mistle to Applications.
-            When there is a new version, Mistle tells you and installs it once you say yes. Releases
-            are signed with a Developer ID and notarized by Apple.
+            On the Mac it needs macOS&nbsp;14 or later, on Apple silicon or Intel. Open the disk
+            image and drag Mistle to Applications. When there is a new version, Mistle tells you and
+            installs it once you say yes. Releases are signed with a Developer ID and notarized by
+            Apple.
+          </p>
+          <p>
+            On Linux it needs KDE&nbsp;Plasma&nbsp;6.3 or later in the Wayland session, on x86_64 or
+            ARM64. Allow the AppImage to run and open it. It updates itself too, and downloads only
+            what changed. The
+            <a href="https://github.com/efekoca/mistle/releases/latest#assets">release page</a>
+            also has a .deb for Debian and Kubuntu.
           </p>
           <p>
             The Windows version lives in the same repository. It works, but it isn’t ready to

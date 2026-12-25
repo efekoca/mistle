@@ -6,7 +6,8 @@ import release from './release.json' with { type: 'json' };
 
 const site = new URL(process.argv[2] ?? 'https://getmistle.app');
 const { hostname } = site;
-const DMG = 'https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg';
+const RELEASES = 'https://github.com/efekoca/mistle/releases';
+const DMG = `${RELEASES}/latest/download/Mistle.dmg`;
 const FOREVER = 'max-age=31536000';
 const AT_ONCE = 6;
 
@@ -172,6 +173,21 @@ await check('Mistle can be downloaded', async () => {
 });
 await check('appcast.xml offers the same file', async () => {
     const response = await open('/appcast.xml', { redirect: 'follow' });
+
+    await check('linux-update.txt offers a version that is there', async () => {
+        const response = await open('/linux-update.txt', { redirect: 'follow' });
+        const [, announced = ''] = (await response.text()).split('\n');
+        const { version, images } = JSON.parse(announced) as {
+            version: string;
+            images: Record<string, { size: number }>;
+        };
+        for (const [machine, { size }] of Object.entries(images)) {
+            const image = `${RELEASES}/download/v${version}/Mistle-${machine}.AppImage`;
+            const { headers } = await fetch(image, { method: 'HEAD' });
+            expect(Number(headers.get('content-length')) === size, `${image} isn't ${size} bytes`);
+        }
+        return version;
+    });
     expect(response.ok, `answered ${response.status}`);
     expect((await response.text()).includes(`length="${bytes}"`), 'offers another one');
 });
