@@ -669,12 +669,12 @@ impl CatSchedule {
     }
 
     fn step(&mut self) {
-        if let Some(Marker(times, cue)) = self.next_marker() {
-            if self.clock.until(times[self.reduced as usize]) == 0 {
-                self.marker += 1;
-                self.fire(cue);
-                return;
-            }
+        if let Some(Marker(times, cue)) = self.next_marker()
+            && self.clock.until(times[self.reduced as usize]) == 0
+        {
+            self.marker += 1;
+            self.fire(cue);
+            return;
         }
         if self.state_delay() == 0 {
             self.finish();

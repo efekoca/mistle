@@ -1174,16 +1174,16 @@ impl Snow {
             p.track_mask |= 1 << slot;
             paw_out += 1;
         }
-        if let Some(s) = p.surface.get(p.plow_slot as usize) {
-            if s.width == 0.0 || p.plow[1] <= s.x0 || p.plow[0] >= s.x0 + s.width + BLADE_RUNOUT {
-                p.plow_slot = SLOTS as u32;
-                // Reject the cut without changing the edge treatment of the pass.
-                p.plow_flags = if p.plow_flags & PLOW_FIRS != 0 {
-                    p.plow_flags & !1
-                } else {
-                    0
-                };
-            }
+        if let Some(s) = p.surface.get(p.plow_slot as usize)
+            && (s.width == 0.0 || p.plow[1] <= s.x0 || p.plow[0] >= s.x0 + s.width + BLADE_RUNOUT)
+        {
+            p.plow_slot = SLOTS as u32;
+            // Reject the cut without changing the edge treatment of the pass.
+            p.plow_flags = if p.plow_flags & PLOW_FIRS != 0 {
+                p.plow_flags & !1
+            } else {
+                0
+            };
         }
         let pointer_sweep = self
             .pointer_last

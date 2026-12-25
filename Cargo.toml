@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "1.0.1"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "GPL-3.0-only"
 repository = "https://github.com/efekoca/mistle"
 publish = false
@@ -15,6 +15,9 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# Pixels in fours and `% 16 == 0` read well as they are.
+chunks_exact_to_as_chunks = "allow"
+manual_is_multiple_of = "allow"
 
 [profile.dev.package."*"]
 opt-level = 2
