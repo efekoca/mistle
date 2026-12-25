@@ -58,7 +58,8 @@ use backdrop::Backdrop;
 const RADIUS: f32 = 5.0;
 /// How long KWin may take to start again after a crash.
 const RETURN: Duration = Duration::from_secs(30);
-/// One that goes sooner after Mistle's start may do so because of Mistle, which then stays away.
+/// What goes wrong sooner after Mistle's start would do so again, or is because of Mistle, which
+/// then stays away.
 const SETTLED: Duration = Duration::from_secs(60);
 /// Seconds the snow takes to appear, or to disappear when the user stops it.
 const FADE: f64 = 0.3;
@@ -405,10 +406,10 @@ pub fn run(options: Options) -> Result<(), String> {
     if let Some(Err(e)) = reports.map(|reports| reports.finish()) {
         eprintln!("can't note that Mistle ended well: {e}");
     }
+    // A driver that was reset takes its device along, and only a new one draws again.
     if let Err(e) = &ran
-        && e.starts_with(LOST)
         && start.elapsed() > SETTLED
-        && compositor_returns(&ending)
+        && (!e.starts_with(LOST) || compositor_returns(&ending))
         && let Some(program) = login::program()
     {
         eprintln!("starting again, as {e}");

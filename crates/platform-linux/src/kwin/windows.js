@@ -51,8 +51,26 @@ function send(method, value) {
     callDBus(service, path, iface, method, JSON.stringify(value));
 }
 
+const areas = () => JSON.stringify(workspace.screens.map(area));
+
+// A panel takes its room, or gives it back, a little after it moves, and KWin has no signal for
+// that. So this looks for a few seconds after everything that happens.
+const LOOKS = 20;
+let looks = 0;
+let sent = "";
+const later = new QTimer();
+later.interval = 250;
+later.timeout.connect(() => {
+    looks -= 1;
+    if (areas() !== sent) all();
+    if (looks <= 0) later.stop();
+});
+
 // `gone` is still in the stacking order while `windowRemoved` runs.
 function all(gone) {
+    sent = areas();
+    looks = LOOKS;
+    if (!later.active) later.start();
     send("Windows", {
         activity: String(workspace.currentActivity),
         screens: workspace.screens.map(s => ({
@@ -70,7 +88,7 @@ function all(gone) {
 }
 
 function watch(w) {
-    w.frameGeometryChanged.connect(() => send("Frame", describe(w)));
+    w.frameGeometryChanged.connect(() => (w.dock ? all() : send("Frame", describe(w))));
     w.interactiveMoveResizeStarted.connect(() => all());
     w.interactiveMoveResizeFinished.connect(() => all());
     w.fullScreenChanged.connect(() => all());

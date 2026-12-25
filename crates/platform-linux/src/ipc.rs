@@ -203,7 +203,12 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
         fs::remove_file(&path).unwrap();
         drop(UnixListener::bind(&path).unwrap());
-        assert!(UnixStream::connect(&path).is_err(), "nobody listens there");
+        // A program that another test starts has the socket too until it is on its way.
+        let refused = (0..200).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            UnixStream::connect(&path).is_err()
+        });
+        assert!(refused, "nobody listens there");
         let (_server, _heard) = serve(&path).unwrap();
         UnixStream::connect(&path).unwrap();
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
