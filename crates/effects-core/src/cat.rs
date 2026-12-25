@@ -200,7 +200,7 @@ pub struct Frame<'a> {
     pub stride: f64,
     /// Horizontal travel only. Registration offsets stay in artwork units.
     pub root_scale: f32,
-    /// The ball she pushes is right before her face.
+    /// The ball she pushes is right before her face, or the edge that she leaps at.
     pub close: bool,
     /// One signed fraction of the authored head range per glance.
     pub glance: f32,
@@ -528,7 +528,7 @@ impl CatSchedule {
                 Startled if self.rear => -1.,
                 _ => 1.,
             },
-            close: self.close,
+            close: self.close || self.state == Leap && self.springs(),
             on_dock: self.dock,
             reduced: self.reduced,
             beat: self.beats.current().or_else(|| {

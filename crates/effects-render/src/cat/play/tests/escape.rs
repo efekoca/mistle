@@ -162,7 +162,7 @@ fn pass(s: &mut Scene, fps: usize) -> Vec<State> {
         let state = s.step();
         if states.last() != Some(&state) {
             states.push(state);
-            assert!(states.len() < 12, "{states:?}");
+            assert!(states.len() < 16, "{states:?}");
         }
         let parts = s.parts();
         for (now, then) in parts.iter().zip(last) {
@@ -271,7 +271,7 @@ fn a_window_or_the_edge_of_the_screen_does_as_well_as_a_tree() {
         s.window(Rect::new(900., 300., 500., 590.));
         assert_eq!(pass(&mut s, fps)[..6], ESCAPE);
         // The floor, and a taskbar as wide as the screen.
-        for lane in [None, Some(Rect::new(0., 934., SCREEN[0], 48.))] {
+        for lane in [None, Some(TASKBAR)] {
             let mut s = Scene::new(fps, 600., lane);
             assert_eq!(pass(&mut s, fps)[..6], ESCAPE, "{lane:?}");
             let [x, y] = s.g.cat.drawing.uniforms.anchor;
@@ -496,8 +496,8 @@ fn a_plow_that_never_comes_does_not_keep_it_up_there() {
 #[test]
 fn it_waits_for_a_plow_that_is_still_far_off() {
     for fps in [15, 60] {
-        let mut s = Scene::new(fps, 1400., None);
-        s.window(Rect::new(700., 300., 500., 640.));
+        let mut s = Scene::new(fps, 1300., Some(LONG_DOCK));
+        s.window(Rect::new(600., 300., 500., 590.));
         let mut last = s.parts();
         let mut tracks = vec![];
         s.start();
@@ -736,7 +736,7 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
         0,
         Window {
             id: 6,
-            frame: Rect::new(700., 200., 400., 660.),
+            frame: Rect::new(700., 200., 400., 600.),
             seen: 0.,
         },
     );
@@ -763,9 +763,70 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
     s.layer = ObjectLayer::Behind;
     s.window(Rect::new(1180., 300., 300., 530.));
     assert_eq!(pass_through(&mut s), flinch);
-    // The plow comes up right beside it.
-    let mut s = Scene::new(60, 100., None);
+    // The plow is right beside it by the time it looks up.
+    let mut s = Scene::new(60, 200., None);
+    s.start();
+    s.plow.step(0.9, SCREEN, None, false, false);
     assert_eq!(pass_through(&mut s), flinch);
+}
+
+/// A taskbar as wide as the screen.
+const TASKBAR: Rect = Rect::new(0., 934., SCREEN[0], 48.);
+
+#[test]
+fn it_gets_away_from_right_where_the_plow_comes_in() {
+    let sleepy = || CatTiming {
+        sit_to_loaf: [100; 2],
+        loaf_to_lie_down: [100; 2],
+        ..CatTiming::default()
+    };
+    for (lane, left) in [(Some(DOCK_RECT), 340.), (Some(TASKBAR), 0.), (None, 0.)] {
+        for (i, fps) in (0..8).zip(RATES.into_iter().cycle()) {
+            let x = left + 48. + 21. * f64::from(i);
+            let mut s = Scene::new(fps, x, lane);
+            assert_eq!(pass(&mut s, fps)[..5], ESCAPE[..5], "{fps} fps from {x}");
+        }
+        for x in [48., 130.] {
+            let mut s = Scene::facing(Facing::Right, 30, left + x, lane, sleepy);
+            s.idle = Some(IdleSample {
+                idle_ms: 30 * 60_000,
+                stale: false,
+            });
+            s.until(State::Sleep);
+            let states = pass(&mut s, 30);
+            assert_eq!(states[0], State::Sleep);
+            assert_eq!(states[1..5], ESCAPE[1..5], "from {x}, asleep");
+        }
+    }
+}
+
+#[test]
+fn from_the_foot_of_an_edge_it_leaps_right_up() {
+    let up = [
+        State::Sit,
+        State::Alarm,
+        State::Leap,
+        State::Climb,
+        State::Alight,
+    ];
+    // Beside the tree and under it, where there is nowhere to run on so long a Dock.
+    for (x, fps) in (1060..=1340).step_by(28).zip(RATES.into_iter().cycle()) {
+        let side = if x <= 1200 {
+            Facing::Right
+        } else {
+            Facing::Left
+        };
+        let x = f64::from(x);
+        let mut s = Scene::facing(side, fps, x, Some(LONG_DOCK), CatTiming::default);
+        s.tree([1200., 916.]);
+        assert_eq!(pass(&mut s, fps)[..5], up, "{fps} fps from {x}");
+        assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 916.);
+    }
+    // And at the end of the floor.
+    for (x, fps) in (1396..=1464).step_by(17).zip(RATES.into_iter().cycle()) {
+        let mut s = Scene::new(fps, f64::from(x), None);
+        assert_eq!(pass(&mut s, fps)[..5], up, "{fps} fps from {x}");
+    }
 }
 
 /// The first two states of a cat that stays on the lane.

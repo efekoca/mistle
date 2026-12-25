@@ -2,6 +2,10 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- Kiri gets away from the snowplow even right where it drives in. Before, the cat sometimes only flinched there.
+
 ## 1.0.2
 
 Small fixes, most of them around the Dock.

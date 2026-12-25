@@ -514,6 +514,8 @@ fn approaching_plow_with_desktop_timing_triggers_3d_startle_watch_and_recovery()
     cat.step(&snow, working, &visit, &plow);
     assert!(cat.drawing.preview_frame().is_some());
     plow.start(SIZE, snow.dock());
+    // It is too close already to run from.
+    plow.step(0.5, SIZE, snow.dock(), false, false);
 
     let mut saw_startled = false;
     let mut saw_watch_clip = false;

@@ -7,8 +7,10 @@ use crate::objects::GRAVITY;
 /// A way off the ground, as the renderer found it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Refuge {
-    /// Where on the lane the leap starts.
+    /// Where on the lane the leap starts. A cat that is there already springs from its coil.
     pub leap: f64,
+    /// The way it faces the edge.
+    pub side: Facing,
     /// Strokes up the edge after the forepaws have caught hold of it.
     pub strokes: u8,
     /// The end of the Dock, if the leap starts from the floor beyond it.
@@ -27,6 +29,7 @@ impl Refuge {
         let way = (self.leap - from).abs();
         match self.drop {
             Some(drop) => Route::over(way, (drop.end - from).abs(), drop.height),
+            None if way <= THERE => Some((0., Route::default())),
             None => {
                 let route = Route::new(way);
                 STRETCH
@@ -76,6 +79,8 @@ pub const JUMP_MS: Range = [150, 420];
 const BOLT: f64 = 86.;
 const BOUND: f64 = 90.;
 const BOLT_MS: Ms = 460;
+/// This close to its leap the cat doesn't run. It may still have been walking.
+const THERE: f64 = 6.;
 /// How much shorter or longer than usual the bounds may be.
 const STRETCH: std::ops::RangeInclusive<f64> = 0.72..=1.3;
 /// The milliseconds of the first and of a later bound in which the body is stretched out in the air.
@@ -104,7 +109,7 @@ pub(super) struct Run {
     airtime: f64,
 }
 
-/// Whole bounds that end exactly at the leap.
+/// Whole bounds that end exactly at the leap. None at all have no `stretch`.
 #[derive(Clone, Copy, Default)]
 struct Route {
     /// After the first one out of the coil.
@@ -176,6 +181,18 @@ impl Route {
             _ => 0.,
         };
         self.stretch * (BOLT + BOUND * f64::from(before)) + farther
+    }
+
+    fn total(&self) -> Ms {
+        if self.is_run() {
+            (0..=self.bounds).map(|i| self.duration(i)).sum()
+        } else {
+            0
+        }
+    }
+
+    fn is_run(&self) -> bool {
+        self.stretch > 0.
     }
 
     fn duration(&self, i: u32) -> Ms {
@@ -299,11 +316,10 @@ impl CatSchedule {
         let ms = |state| self.timing.clip(state).duration[0];
         let (_, route) = refuge.route(x)?;
         let mut alarm = ms(Alarm) + (self.timing.gather[0] as f64 * self.rouse()) as Ms;
-        if (refuge.leap - x) * self.facing.sign() < 0. {
+        if refuge.side != self.facing {
             alarm += ms(Spin);
         }
-        let run: Ms = (0..=route.bounds).map(|i| route.duration(i)).sum();
-        Some([alarm, run + ms(Leap) + refuge.climb_ms()])
+        Some([alarm, route.total() + ms(Leap) + refuge.climb_ms()])
     }
 
     pub(super) fn flee(&mut self, refuge: Refuge) {
@@ -318,15 +334,19 @@ impl CatSchedule {
 
     pub(super) fn run_off(&mut self) {
         let refuge = self.run.refuge;
-        let behind = |r: Refuge| (r.leap - self.x) * self.facing.sign() < 0.;
-        if self.state == Alarm && refuge.is_some_and(behind) {
+        if self.state == Alarm && refuge.is_some_and(|refuge| refuge.side != self.facing) {
             self.enter(Spin);
         } else {
             let route = refuge.and_then(|refuge| refuge.route(self.x));
             self.run.route = route.map_or_else(Route::default, |(_, route)| route);
             self.run.bound = 0;
-            self.enter(Dash);
+            self.enter(if self.springs() { Leap } else { Dash });
         }
+    }
+
+    /// Leaps from where it is.
+    pub(super) fn springs(&self) -> bool {
+        !self.run.route.is_run()
     }
 
     pub(super) fn bound(&mut self) {

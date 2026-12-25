@@ -852,7 +852,7 @@ impl Cat {
             }
         } else if plow.running()
             && lane == Some(lane_at(cat_x).dock)
-            && let Some((refuge, flight)) = {
+            && let Some((refuge, flight, held)) = {
                 let under = lane_at(cat_x);
                 let lanes = [under, lane_at(under.span[1] + 1.)];
                 self.find_refuge(snow, view, plow, lanes, cat_x)
@@ -861,6 +861,7 @@ impl Cat {
             events[n] = Event::Flee(refuge);
             n += 1;
             self.flight = Some(flight);
+            plow.hold_off(held);
         }
         let mut from = self.drawing.uniforms.anchor;
         let mut prev_slot = self.drawing.uniforms.slot;
