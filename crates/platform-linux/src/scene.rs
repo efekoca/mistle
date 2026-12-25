@@ -1,11 +1,13 @@
 //! Draws `effects_render`'s snow with Vulkan: what every screen shares, and one screen's
 //! simulation with the picture it makes.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use ash::vk;
 use effects_render::{
-    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, Params, SLOTS, WORKGROUP, flake_atlas,
+    BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
+    WORKGROUP, ball_runs, flake_atlas, has_heap,
 };
 
 use crate::vulkan::{
@@ -17,7 +19,7 @@ use wayland_client::Connection;
 pub const FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 /// One slot's row of heights or slopes.
 const ROW: usize = COLS * size_of::<u32>();
-const PASSES: usize = 5;
+const PASSES: usize = 6;
 
 /// The device and what is made once for all screens.
 pub struct Painter {
@@ -25,7 +27,7 @@ pub struct Painter {
     /// Leaves the picture to be read back, or to be shown.
     pass: vk::RenderPass,
     pub screen_pass: vk::RenderPass,
-    /// Seeding, moving and settling, then the piles and the flakes.
+    /// Seeding, moving and settling, then the piles, the snowballs and the flakes.
     pipelines: [Pipeline; PASSES],
     atlas: Image,
     sampler: vk::Sampler,
@@ -47,6 +49,7 @@ impl Painter {
                 gpu.compute("update")?,
                 gpu.compute("relax")?,
                 gpu.graphics("snow_vs", "snow_fs", pass)?,
+                gpu.graphics("ball_vs", "ball_fs", pass)?,
                 gpu.graphics("flake_vs", "flake_fs", pass)?,
             ],
             atlas: crystals(&gpu)?,
@@ -215,7 +218,11 @@ pub struct Scene {
     particles: Buffer,
     /// Heights before and after settling; they trade places every frame.
     heights: [Buffer; 2],
+    /// Counts up, and wraps; `taken` is what `scooped` last read.
     scooped: Buffer,
+    taken: u32,
+    /// How high each packed pile stands.
+    peaks: Buffer,
     tracks: Buffer,
     pool: vk::DescriptorPool,
     /// Each pass's sets, for either of `heights` coming first.
@@ -236,6 +243,7 @@ impl Scene {
         let particles = gpu.private_buffer((MAX_PARTICLES + DEBRIS) * PARTICLE_BYTES, storage)?;
         let heights = [bed()?, bed()?];
         let scooped = gpu.buffer(size_of::<u32>(), storage)?;
+        let peaks = gpu.readback_buffer(PEAK_BYTES)?;
         let tracks = gpu.private_buffer(SLOTS * ROW, storage)?;
         let pool = gpu.descriptor_pool(2 * PASSES as u32)?;
         let bind = |current: usize| -> Result<[Vec<vk::DescriptorSet>; PASSES]> {
@@ -263,6 +271,8 @@ impl Scene {
             particles,
             heights,
             scooped,
+            taken: 0,
+            peaks,
             tracks,
             pool,
             sets,
@@ -274,6 +284,17 @@ impl Scene {
     /// The piles as the last frame left them.
     pub fn piles(&self) -> vk::Buffer {
         self.heights[1 - self.current].buffer
+    }
+
+    /// Snow the pointer has taken since the last call.
+    pub fn scooped(&mut self) -> u32 {
+        let total = bytemuck::pod_read_unaligned::<u32>(self.painter.gpu.read(&self.scooped));
+        total.wrapping_sub(std::mem::replace(&mut self.taken, total))
+    }
+
+    /// The peaks of the last frame, if any pile was packed then.
+    pub fn peaks(&self) -> [u32; SLOTS] {
+        bytemuck::pod_read_unaligned(self.painter.gpu.read(&self.peaks))
     }
 
     /// Like `render`, into memory: premultiplied B, G, R, A.
@@ -318,8 +339,15 @@ impl Scene {
         let gpu = &self.painter.gpu;
         gpu.write(&self.params, 0, bytemuck::bytes_of(params));
         let flying = (params.count + params.debris) as usize;
-        let [init, update, relax, piles, flakes] =
+        let [init, update, relax, piles, balls, flakes] =
             std::array::from_fn(|i| (&self.painter.pipelines[i], &self.sets[current][i][..]));
+        // What the user holds or throws comes in front.
+        let held = params.held_balls;
+        let mut passes = vec![(piles, 0..SLOTS)];
+        for mask in [!held, held] {
+            passes.extend(ball_runs(params.ball_count, mask).map(|run| (balls, run)));
+        }
+        passes.push((flakes, 0..flying));
         gpu.run_between(target.between, |d, c| {
             let settle = || barrier(d, c, Work::ComputeOrCopy, Work::ComputeOrCopy);
             settle();
@@ -349,7 +377,17 @@ impl Scene {
                 barrier(d, c, Work::Compute, Work::Compute);
             }
             dispatch(d, c, relax, SLOTS * COLS);
-            paint(d, c, target, [(piles, SLOTS), (flakes, flying)]);
+            barrier(d, c, Work::Compute, Work::CopyOrHost);
+            if has_heap(params) {
+                let peaks = [vk::BufferCopy::default()
+                    .src_offset((PEAKS_OFFSET * size_of::<u32>()) as u64)
+                    .size(PEAK_BYTES as u64)];
+                let from = self.heights[1 - current].buffer;
+                // SAFETY: `c` is recording and both buffers hold the range.
+                unsafe { d.cmd_copy_buffer(c, from, self.peaks.buffer, &peaks) };
+                barrier(d, c, Work::Copy, Work::Host);
+            }
+            paint(d, c, target, &passes);
             if let Some((image, picture)) = read {
                 read_back(d, c, image, picture, target.size);
             }
@@ -362,7 +400,12 @@ impl Scene {
 
 type Bound<'a> = (&'a Pipeline, &'a [vk::DescriptorSet]);
 
-fn paint(d: &ash::Device, c: vk::CommandBuffer, target: &Target, passes: [(Bound, usize); 2]) {
+fn paint(
+    d: &ash::Device,
+    c: vk::CommandBuffer,
+    target: &Target,
+    passes: &[(Bound<'_>, Range<usize>)],
+) {
     let [width, height] = target.size.map(|n| n as f32);
     let area = vk::Rect2D::default().extent(extent(target.size));
     let clear = [vk::ClearValue::default()];
@@ -381,11 +424,12 @@ fn paint(d: &ash::Device, c: vk::CommandBuffer, target: &Target, passes: [(Bound
         d.cmd_set_viewport(c, 0, &viewport);
         d.cmd_set_scissor(c, 0, &[area]);
         for ((pipeline, sets), instances) in passes {
-            if instances > 0 {
+            if !instances.is_empty() {
+                let (first, count) = (instances.start as u32, instances.len() as u32);
                 let point = pipeline.bind_point;
                 d.cmd_bind_pipeline(c, point, pipeline.pipeline);
                 d.cmd_bind_descriptor_sets(c, point, pipeline.layout, 0, sets, &[]);
-                d.cmd_draw(c, 4, instances as u32, 0, 0);
+                d.cmd_draw(c, 4, count, 0, first);
             }
         }
         d.cmd_end_render_pass(c);
@@ -445,6 +489,7 @@ impl Drop for Scene {
             a,
             b,
             &self.scooped,
+            &self.peaks,
             &self.tracks,
         ] {
             gpu.destroy_buffer(buffer);

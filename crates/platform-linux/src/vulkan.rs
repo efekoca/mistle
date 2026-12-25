@@ -889,6 +889,9 @@ const COPY: (vk::PipelineStageFlags, vk::AccessFlags) = (
     ),
 );
 
+const HOST: (vk::PipelineStageFlags, vk::AccessFlags) =
+    (vk::PipelineStageFlags::HOST, vk::AccessFlags::HOST_READ);
+
 /// What touches memory before or after a barrier.
 #[derive(Clone, Copy)]
 pub enum Work {
@@ -898,6 +901,7 @@ pub enum Work {
     ComputeOrCopy,
     /// The CPU, once it has waited.
     Host,
+    CopyOrHost,
 }
 
 impl Work {
@@ -906,7 +910,8 @@ impl Work {
             Self::Compute => COMPUTE,
             Self::Copy => COPY,
             Self::ComputeOrCopy => (COMPUTE.0 | COPY.0, COMPUTE.1 | COPY.1),
-            Self::Host => (vk::PipelineStageFlags::HOST, vk::AccessFlags::HOST_READ),
+            Self::Host => HOST,
+            Self::CopyOrHost => (COPY.0 | HOST.0, COPY.1 | HOST.1),
         }
     }
 }

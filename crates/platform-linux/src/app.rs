@@ -4,22 +4,25 @@
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ash::vk;
 use effects_core::effects_break::Clock;
 use effects_core::ipc::server::{Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
+use effects_core::objects::{Desks, Objects};
 use effects_core::panel::Action;
 use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
 use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
-use effects_render::Snow;
 use effects_render::piles::Ledger;
+use effects_render::{Snow, has_heap};
 
 use crate::control::Control;
 use crate::kwin::{self, Feed, Windows};
@@ -40,6 +43,8 @@ enum Event {
     System(Change),
     /// From the tray menu.
     Chosen(Action),
+    /// How writing the objects went.
+    Saved(Result<(), String>),
 }
 
 /// Wakes the loop from another thread.
@@ -136,6 +141,47 @@ fn local_minutes() -> f64 {
     local_minutes_at(now.unwrap_or_default().as_secs())
 }
 
+/// Writes the objects in order, away from the loop: every write waits for the disk.
+struct Saver {
+    queue: Option<Sender<(PathBuf, Objects)>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Saver {
+    fn start(mailbox: Mailbox) -> io::Result<Self> {
+        let (queue, asked) = mpsc::channel::<(PathBuf, Objects)>();
+        let thread = thread::Builder::new()
+            .name("objects".into())
+            .spawn(move || {
+                while let Ok((path, objects)) = asked.recv() {
+                    let saved = objects.save(&path);
+                    let saved = saved.map_err(|e| format!("Couldn't save desktop positions. {e}"));
+                    mailbox.post(Event::Saved(saved));
+                }
+            })?;
+        Ok(Self {
+            queue: Some(queue),
+            thread: Some(thread),
+        })
+    }
+
+    fn save(&self, desks: &Desks) {
+        if let (Some(queue), Some(objects)) = (&self.queue, desks.to_save()) {
+            let _ = queue.send(objects);
+        }
+    }
+}
+
+impl Drop for Saver {
+    /// Waits for what is still to be written.
+    fn drop(&mut self) {
+        self.queue = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// A screen's snow. It outlives the surface it is shown on, so a pause keeps the piles.
 struct Fall {
     points: [u32; 2],
@@ -148,6 +194,8 @@ struct Fall {
     stays: bool,
     /// When the last picture was drawn.
     drawn: f64,
+    /// The generation of the packed piles whose peaks the last frame measured.
+    packed: Option<u64>,
 }
 
 impl Fall {
@@ -174,6 +222,7 @@ impl Fall {
             seen: 0.0,
             stays: true,
             drawn: 0.0,
+            packed: None,
         };
         fall.set(settings);
         Ok(fall)
@@ -185,6 +234,7 @@ impl Fall {
             .set_flakes(settings.flake_mode(), settings.flake_size());
         self.snow.set_clean_windows(settings.keep_windows_clean);
         self.snow.set_window_snow(settings.window_snow());
+        self.snow.set_snowman_style(settings.snowman_style());
     }
 }
 
@@ -219,6 +269,9 @@ struct App {
     /// By output.
     falls: HashMap<u32, Fall>,
     ledger: Ledger<vk::Buffer>,
+    /// What lies on each screen, by its key.
+    desks: Desks,
+    saver: Saver,
     server: Option<Server>,
     tray: Option<Tray>,
     /// The outputs as the last frame found them.
@@ -274,9 +327,14 @@ pub fn run(options: Options) -> Result<(), String> {
         let mailbox = mailbox.clone();
         system::follow(move |change| mailbox.post(Event::System(change)));
     }
+    let desks = Desks::load(options.path.clone());
+    let mut control = Control::new(options.settings, options.path, clock(), 0.0);
+    control.objects_error = desks.load_error().map(|e| {
+        format!("Couldn't read desktop positions. Check objects.json and restart Mistle. {e}")
+    });
     let start = Instant::now();
     let mut app = App {
-        control: Control::new(options.settings, options.path, clock(), 0.0),
+        control,
         overlay,
         painter,
         windows: Windows::new(std::process::id()),
@@ -285,6 +343,8 @@ pub fn run(options: Options) -> Result<(), String> {
         front: None,
         falls: HashMap::new(),
         ledger: Ledger::default(),
+        desks,
+        saver: Saver::start(mailbox.clone()).map_err(|e| e.to_string())?,
         server,
         tray: None,
         outputs: Vec::new(),
@@ -365,6 +425,11 @@ impl App {
             }
             Event::Client(ServerEvent::Left(_)) => {}
             Event::System(change) => self.heed(change),
+            Event::Saved(saved) => {
+                let error = saved.err();
+                self.changed |= self.control.objects_error != error;
+                self.control.objects_error = error;
+            }
         }
         Heard::Fine
     }
@@ -575,6 +640,7 @@ impl App {
             seen,
             stays,
             drawn,
+            packed,
             ..
         } = fall;
         // The first picture in a while counts as one frame, so that it starts faint.
@@ -586,6 +652,9 @@ impl App {
             *shown = weather;
         }
         snapshot.project(&frame, local);
+        if let Some(generation) = packed.take() {
+            snow.apply_peaks(&scene.peaks(), generation);
+        }
         // Only with more than one screen may a pile change screen.
         let screen = id as usize;
         let incoming = if shared {
@@ -601,13 +670,22 @@ impl App {
         let panel = snow.dock_towards(panel);
         snow.set_dock(panel);
         snow.set_panels(&local.panels);
-        snow.track(local.trail.make_contiguous());
         let pointer = self.feed.as_ref().and_then(Feed::pointer);
         match pointer.filter(|&at| frame.contains(at)) {
             Some([x, y]) => snow.set_pointer(now, [x - frame.x, y - frame.y]),
             None => snow.hide_pointer(),
         }
+        let layer = settings.object_layer();
+        let scooped = Some(scene.scooped());
+        let edited = self.desks.desk(name, [width, height], |desk| {
+            snow.step_objects(desk, layer, &local.windows, now, scooped)
+        });
+        if edited {
+            self.saver.save(&self.desks);
+        }
+        snow.track(local.trail.make_contiguous());
         snow.step(&local.windows, &local.held);
+        *packed = has_heap(snow.params()).then(|| snow.heap_generation());
         let copies = Ledger::copies(&incoming, snow);
         let picture = match page {
             Page::Straight(target) => {

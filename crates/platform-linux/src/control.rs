@@ -20,6 +20,8 @@ pub struct Control {
     /// written over.
     saved: Result<Settings, String>,
     settings_error: Option<String>,
+    /// Why what lies on the desktop can't be read or saved.
+    pub objects_error: Option<String>,
     /// The automatic weather since it was turned on.
     automatic: Option<Automatic>,
     resting: RestingWind,
@@ -50,6 +52,7 @@ impl Control {
             settings,
             path,
             settings_error: saved.as_ref().err().cloned(),
+            objects_error: None,
             saved,
             resting: RestingWind::new(),
             share: 1.0,
@@ -221,7 +224,7 @@ impl Control {
             memory: None,
             recipe: None,
             recipe_trial: None,
-            objects_error: None,
+            objects_error: self.objects_error.clone(),
             undo_snowballs: None,
             restored_snowballs: None,
             crash_report_ms: None,
@@ -266,7 +269,7 @@ impl Control {
 
     fn status(&self, screens: &[(String, String, bool)]) -> panel::Status {
         self.standing(screens)
-            .status(self.settings_error.is_some(), false)
+            .status(self.settings_error.is_some(), self.objects_error.is_some())
             .over(&self.settings)
     }
 

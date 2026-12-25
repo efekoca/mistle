@@ -1,6 +1,7 @@
 //! Draws snow without a window and checks its pixels, like the stills on the other systems.
 
-use effects_core::{DENSITIES, Rect, Window};
+use effects_core::objects::{Desk, NEW_RADIUS};
+use effects_core::{DENSITIES, ObjectLayer, Rect, Window};
 use effects_render::{Snow, premultiplied_check};
 
 use super::*;
@@ -162,4 +163,46 @@ fn write_png(bgra: &[u8], name: &str) {
         .unwrap()
         .write_image_data(&rgba)
         .unwrap();
+}
+
+#[test]
+fn snow_pushed_along_the_floor_packs_into_a_ball() {
+    let Some(painter) = painter("snow_ball") else {
+        return;
+    };
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
+    let mut desk = Desk::new(f64::from(SIZE[0]), f64::from(SIZE[1]), &[]);
+    // Two and a half points everywhere.
+    let bed = painter.gpu.buffer(ROW, vk::BufferUsageFlags::TRANSFER_SRC);
+    let bed = bed.unwrap();
+    painter
+        .gpu
+        .write(&bed, 0, bytemuck::cast_slice(&[640u32; COLS]));
+    snow.set_pointer(0.0, [40.0, 317.0]);
+    scene
+        .picture(SIZE, snow.step(&[], &[]), &[(bed.buffer, 0, 0)])
+        .unwrap();
+    let mut picture = Vec::new();
+    let mut formed = None;
+    for frame in 1..=120 {
+        let now = f64::from(frame) / f64::from(FPS);
+        match formed {
+            None => snow.set_pointer(now, [40.0 + 120.0 * now, 317.0]),
+            Some(_) => snow.hide_pointer(),
+        }
+        let scooped = scene.scooped();
+        snow.step_objects(&mut desk, ObjectLayer::Behind, &[], now, Some(scooped));
+        if desk.count() == 1 && formed.is_none() {
+            formed = Some(frame);
+        }
+        let params = *snow.step(&[], &[]);
+        picture = scene.picture(SIZE, &params, &[]).unwrap().to_vec();
+    }
+    painter.gpu.destroy_buffer(&bed);
+    write_png(&picture, "linux_snow_ball.png");
+    println!("a ball after {formed:?} frames");
+    let ball = desk.balls().next().expect("a ball");
+    assert!(ball.r >= NEW_RADIUS);
+    let middle = Rect::new(ball.x - 4.0, ball.y - 4.0, 8.0, 8.0);
+    assert!(cover(&picture, middle) > 0.98, "the ball is drawn");
 }
