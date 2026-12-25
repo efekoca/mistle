@@ -42,7 +42,7 @@ use crate::overlay::{Overlay, Page, Place, Size};
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
-use crate::tray::{Choice, Shown, Tray};
+use crate::tray::{Choice, Shown, Tray, last_word};
 use crate::update::{self, Offer, Updates, Way};
 use crate::{Options, crash, games, home, ipc, login, screens};
 
@@ -390,10 +390,17 @@ fn attend(
     ending: &OwnedFd,
     reports: Option<Reports>,
 ) -> Result<Option<PathBuf>, String> {
-    let overlay = Overlay::connect()?;
+    let overlay = Overlay::connect().inspect_err(|_| {
+        last_word(match std::env::var_os("WAYLAND_DISPLAY") {
+            None => "Mistle needs a Wayland session. Choose Plasma (Wayland) where you log in.",
+            Some(_) => "Mistle needs KDE Plasma. This desktop can’t show it yet.",
+        });
+    })?;
     // For trying the slower way, which some drivers need, on any machine.
     let copying = std::env::var_os("MISTLE_COPY_FRAMES").is_some();
-    let painter = Painter::new((!copying).then_some(overlay.connection()))?;
+    let painter = Painter::new((!copying).then_some(overlay.connection())).inspect_err(|_| {
+        last_word("Mistle needs a graphics driver with Vulkan. Install one, then start Mistle again.");
+    })?;
     let way = match painter.gpu.presenter {
         Some(_) => "straight to the screen",
         None => "copying every picture",

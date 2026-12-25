@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use std::{env, fs, io, thread};
 
 use zbus::export::ordered_stream::OrderedStreamExt;
@@ -144,12 +145,7 @@ impl Tray {
         let (connection, why) = (self.connection.clone(), why.to_owned());
         // The service that shows it may have to start first.
         thread::spawn(move || {
-            const NAME: &str = "org.freedesktop.Notifications";
-            let path = "/org/freedesktop/Notifications";
-            let (actions, hints) = (Vec::<&str>::new(), HashMap::<&str, Variant>::new());
-            let note = ("Mistle", 0u32, "", &*why, "", actions, hints, -1i32);
-            let told = connection.call_method(Some(NAME), path, Some(NAME), "Notify", &note);
-            if let Err(e) = zbus::block_on(told) {
+            if let Err(e) = zbus::block_on(notify(&connection, &why)) {
                 eprintln!("{why} (no notification: {e})");
             }
         });
@@ -194,6 +190,38 @@ impl Tray {
             eprintln!("update the tray menu: {e}");
         }
     }
+}
+
+/// Shows why the agent ends before it has shown anything.
+pub fn last_word(why: &str) {
+    let (done, end) = std::sync::mpsc::channel();
+    let why = why.to_owned();
+    thread::spawn(move || {
+        let told = zbus::block_on(async { notify(&Connection::session().await?, &why).await });
+        if let Err(e) = told {
+            eprintln!("{why} (no notification: {e})");
+        }
+        let _ = done.send(());
+    });
+    let _ = end.recv_timeout(Duration::from_secs(5));
+}
+
+async fn notify(connection: &Connection, text: &str) -> zbus::Result<()> {
+    const NAME: &str = "org.freedesktop.Notifications";
+    const ID: &str = "app.getmistle.mistle";
+    let path = "/org/freedesktop/Notifications";
+    // An AppImage isn't in the desktop's icon theme.
+    let own = env::current_exe().ok().and_then(|program| {
+        let share = program.parent()?.parent()?.join("share/icons");
+        let icon = share.join(format!("hicolor/256x256/apps/{ID}.png"));
+        icon.is_file().then(|| icon.to_string_lossy().into_owned())
+    });
+    let icon = own.as_deref().unwrap_or(ID);
+    let hints = HashMap::from([("desktop-entry", Variant::from(ID))]);
+    let actions = Vec::<&str>::new();
+    let note = ("Mistle", 0u32, icon, text, "", actions, hints, -1i32);
+    let told = connection.call_method(Some(NAME), path, Some(NAME), "Notify", &note);
+    told.await.map(drop)
 }
 
 /// Tells the tray about the icon each time one appears, which may be long after the agent starts.

@@ -9,7 +9,7 @@ use crate::update::Offer;
 #[cfg(target_os = "linux")]
 mod bus;
 #[cfg(target_os = "linux")]
-pub use bus::Tray;
+pub use bus::{Tray, last_word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
