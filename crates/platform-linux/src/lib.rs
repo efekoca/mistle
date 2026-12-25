@@ -14,6 +14,7 @@ pub mod overlay;
 pub mod scene;
 pub mod shaders;
 pub mod system;
+pub mod tray;
 #[cfg(target_os = "linux")]
 pub mod vulkan;
 

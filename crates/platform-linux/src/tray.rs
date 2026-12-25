@@ -1,0 +1,179 @@
+//! The icon in the system tray and its menu, both offered over D-Bus: the desktop draws them.
+
+use effects_core::panel::{Action, BREAK_TITLE, Button, GAUGE_TITLES, Panel};
+
+#[cfg(target_os = "linux")]
+mod bus;
+#[cfg(target_os = "linux")]
+pub use bus::Tray;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    Check(bool),
+    Radio(bool),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// Something to choose, or to read when it has no action.
+    Item {
+        text: String,
+        mark: Mark,
+        action: Option<Action>,
+    },
+    Submenu {
+        /// The same whatever `text` says now.
+        name: &'static str,
+        text: String,
+        entries: Vec<Entry>,
+    },
+    Separator,
+}
+
+/// What the tray shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub menu: Vec<Entry>,
+    pub tip: String,
+    pub sleeping: bool,
+}
+
+impl Shown {
+    /// Leaves out what Linux can't do yet.
+    pub fn new(panel: &Panel, user_paused: bool) -> Self {
+        let say = |text: String| Entry::Item {
+            text,
+            mark: Mark::None,
+            action: None,
+        };
+        let item = |b: Button, mark| Entry::Item {
+            text: match b.action {
+                Action::Dock => "Panel Support",
+                _ => b.label,
+            }
+            .into(),
+            mark,
+            action: Some(b.action),
+        };
+        let gauge = |title, buttons: &[Button]| Entry::Submenu {
+            name: title,
+            text: match buttons.iter().find(|b| b.checked) {
+                Some(active) => format!("{title} — {}", active.label),
+                None => title.into(),
+            },
+            entries: buttons
+                .iter()
+                .map(|&b| item(b, Mark::Radio(b.checked)))
+                .collect(),
+        };
+        let line = panel.status.line();
+        let rest = panel.break_line.as_ref().map(|b| b.text());
+        let tip = format!("Mistle — {}", rest.as_ref().unwrap_or(&line));
+
+        let mut menu = vec![say(line)];
+        menu.extend(rest.map(say));
+        menu.push(Entry::Separator);
+        menu.push(item(panel.primary, Mark::None));
+        menu.extend(panel.end_break.map(|b| item(b, Mark::None)));
+        menu.extend(panel.durations().map(|breaks| Entry::Submenu {
+            name: BREAK_TITLE,
+            text: BREAK_TITLE.into(),
+            entries: breaks.map(|b| item(b, Mark::None)).into(),
+        }));
+        menu.push(Entry::Separator);
+        menu.push(gauge(GAUGE_TITLES[0], &panel.density));
+        menu.push(gauge(GAUGE_TITLES[1], &panel.wind));
+        menu.push(Entry::Separator);
+        let switches = panel.switches.iter().filter(|b| b.action != Action::Tree);
+        menu.extend(switches.map(|&b| item(b, Mark::Check(b.checked))));
+        menu.push(Entry::Separator);
+        menu.push(item(panel.quit, Mark::None));
+        Self {
+            menu,
+            tip,
+            sleeping: panel.status.state.sleeping(user_paused),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use effects_core::Settings;
+    use effects_core::panel::{Context, Event, State};
+
+    fn shown(settings: &Settings, state: State) -> Shown {
+        let context = Context {
+            status: state.status(false, false).over(settings),
+            event: Event::Idle,
+            event_available: false,
+            can_remove: false,
+            has_home: false,
+            can_undo_remove: false,
+            can_hide_else: false,
+            else_hidden: false,
+        };
+        let panel = Panel::new(settings, context, |_| 14 * 60 + 5);
+        Shown::new(&panel, settings.paused)
+    }
+
+    fn texts(entries: &[Entry]) -> Vec<&str> {
+        let text = |e| match e {
+            &Entry::Item { ref text, .. } | &Entry::Submenu { ref text, .. } => text.as_str(),
+            Entry::Separator => "-",
+        };
+        entries.iter().map(text).collect()
+    }
+
+    #[test]
+    fn the_menu_offers_only_what_works_here() {
+        let settings = Settings::default();
+        let s = shown(&settings, State::Snowing);
+        let density = format!(
+            "Density — {}",
+            effects_core::DENSITIES[settings.density()].0
+        );
+        let wind = format!("Wind — {}", effects_core::WINDS[settings.wind()].0);
+        assert_eq!(
+            texts(&s.menu),
+            [
+                "Snowing",
+                "-",
+                "Pause Effects",
+                "Take a Break",
+                "-",
+                &density,
+                &wind,
+                "-",
+                "Snowfall",
+                "Automatic",
+                "Panel Support",
+                "-",
+                "Quit"
+            ]
+        );
+        assert_eq!((&*s.tip, s.sleeping), ("Mistle — Snowing", false));
+    }
+
+    #[test]
+    fn a_break_says_when_it_ends_and_offers_to_end_it() {
+        let mut settings = Settings::default();
+        let start = effects_core::ipc::Command::StartBreak { minutes: 30 };
+        settings.apply(&start).unwrap();
+        let s = shown(&settings, State::Break);
+        assert_eq!(
+            texts(&s.menu)[..4],
+            [
+                "Paused for a break",
+                "Effects resume at 14:05",
+                "-",
+                "End Break"
+            ]
+        );
+        assert_eq!(
+            (&*s.tip, s.sleeping),
+            ("Mistle — Effects resume at 14:05", true)
+        );
+    }
+}

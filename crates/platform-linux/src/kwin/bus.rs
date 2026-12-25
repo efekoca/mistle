@@ -6,13 +6,16 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::{env, fmt, fs};
 
-use zbus::{Connection, connection, interface};
+use zbus::export::ordered_stream::OrderedStreamExt;
+use zbus::{Connection, Proxy, connection, interface};
 
 use super::{PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS};
 
 pub enum Event {
     Windows(Report),
     Moved(Reported),
+    /// KWin hides every window to show the desktop, or no longer does.
+    ShowingDesktop(bool),
 }
 
 #[derive(Debug)]
@@ -48,16 +51,20 @@ impl Feed {
     pub fn start(on: impl Fn(Event) + Send + Sync + 'static) -> Result<Self, Error> {
         let (ready, started) = mpsc::channel();
         let pointer = Pointer::default();
-        let listener = Listener(Box::new(on), pointer.clone());
+        let on: Heard = Arc::new(on);
+        let listener = Listener(on.clone(), pointer.clone());
         thread::Builder::new()
             .name("kwin".into())
             .spawn(move || {
                 // The connection's tasks run on this thread's runtime, so it waits here for good.
                 zbus::block_on(async move {
                     let served = serve(listener).await;
-                    let ok = served.is_ok();
+                    let bus = served.as_ref().ok().cloned();
                     let _ = ready.send(served);
-                    if ok {
+                    if let Some(bus) = bus {
+                        if let Err(e) = watch_desktop(&bus, &on).await {
+                            eprintln!("can't tell when the desktop is shown: {e}");
+                        }
                         std::future::pending::<()>().await;
                     }
                 });
@@ -129,7 +136,7 @@ impl Drop for Feed {
     }
 }
 
-type Heard = Box<dyn Fn(Event) + Send + Sync>;
+type Heard = Arc<dyn Fn(Event) + Send + Sync>;
 
 struct Listener(Heard, Pointer);
 
@@ -178,6 +185,19 @@ async fn serve(listener: Listener) -> Result<Connection, Error> {
         .await
         .map_err(|e| Error::Other(format!("load the window script into KWin: {e}")))?;
     Ok(connection)
+}
+
+/// Scripts have no way to tell that KWin hides the windows to show the desktop.
+async fn watch_desktop(connection: &Connection, on: &Heard) -> zbus::Result<()> {
+    let kwin = Proxy::new(connection, "org.kde.KWin", "/KWin", "org.kde.KWin").await?;
+    let mut changes = kwin.receive_signal("showingDesktopChanged").await?;
+    on(Event::ShowingDesktop(
+        kwin.get_property("showingDesktop").await?,
+    ));
+    while let Some(change) = changes.next().await {
+        on(Event::ShowingDesktop(change.body().deserialize()?));
+    }
+    Ok(())
 }
 
 /// Runs `script` in KWin, in place of one that an earlier run left behind.

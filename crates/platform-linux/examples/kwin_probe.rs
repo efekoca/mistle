@@ -73,6 +73,10 @@ fn main() {
                     unknown += 1;
                 }
             }
+            Ok((_, Event::ShowingDesktop(on))) => {
+                println!("showing the desktop: {on}");
+                windows.showing_desktop = on;
+            }
             Err(RecvTimeoutError::Timeout) => break,
             Err(RecvTimeoutError::Disconnected) => {
                 eprintln!("the feed stopped");

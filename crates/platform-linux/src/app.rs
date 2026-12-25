@@ -13,6 +13,7 @@ use ash::vk;
 use effects_core::effects_break::Clock;
 use effects_core::ipc::server::{Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
+use effects_core::panel::Action;
 use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
 use effects_core::weather::Weather;
@@ -25,6 +26,7 @@ use crate::kwin::{self, Feed, Windows};
 use crate::overlay::{Overlay, Page, Size};
 use crate::scene::{Painter, Scene};
 use crate::system::{self, Change, Session};
+use crate::tray::{Shown, Tray};
 use crate::{Options, games, ipc};
 
 /// Breeze rounds its windows this much. Provisional: a theme can change it.
@@ -36,6 +38,8 @@ enum Event {
     Kwin(Instant, kwin::Event),
     Client(ServerEvent),
     System(Change),
+    /// From the tray menu.
+    Chosen(Action),
 }
 
 /// Wakes the loop from another thread.
@@ -115,19 +119,21 @@ fn clock() -> Clock {
     Clock::new(SystemTime::now(), uptime)
 }
 
-/// Local wall-clock minutes since the epoch.
-fn local_minutes() -> f64 {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as libc::time_t;
+/// Local wall-clock minutes from the epoch to `unix` seconds.
+fn local_minutes_at(unix: u64) -> f64 {
+    let at = unix as libc::time_t;
     // SAFETY: `tm` is plain data that `localtime_r` fills in.
     let offset = unsafe {
         let mut tm = std::mem::zeroed::<libc::tm>();
-        libc::localtime_r(&now, &mut tm);
+        libc::localtime_r(&at, &mut tm);
         tm.tm_gmtoff
     };
-    (now + offset) as f64 / 60.0
+    (at + offset) as f64 / 60.0
+}
+
+fn local_minutes() -> f64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    local_minutes_at(now.unwrap_or_default().as_secs())
 }
 
 /// A screen's snow. It outlives the surface it is shown on, so a pause keeps the piles.
@@ -214,9 +220,10 @@ struct App {
     falls: HashMap<u32, Fall>,
     ledger: Ledger<vk::Buffer>,
     server: Option<Server>,
+    tray: Option<Tray>,
     /// The outputs as the last frame found them.
     outputs: Vec<(u32, String)>,
-    /// Clients have yet to hear of a change.
+    /// Clients and the tray have yet to hear of a change.
     changed: bool,
     start: Instant,
     /// When the next frame is due.
@@ -279,11 +286,19 @@ pub fn run(options: Options) -> Result<(), String> {
         falls: HashMap::new(),
         ledger: Ledger::default(),
         server,
+        tray: None,
         outputs: Vec::new(),
-        changed: false,
+        changed: true,
         start,
         due: start,
     };
+    let tray = {
+        let mailbox = mailbox.clone();
+        Tray::start(app.shown(), move |action| {
+            mailbox.post(Event::Chosen(action))
+        })
+    };
+    app.tray = tray.inspect_err(|e| eprintln!("no tray icon: {e}")).ok();
     loop {
         mailbox.silence();
         for event in inbox.try_iter() {
@@ -325,6 +340,7 @@ impl App {
                     kwin::Event::Moved(window) => {
                         self.windows.moved(window, at);
                     }
+                    kwin::Event::ShowingDesktop(on) => self.windows.showing_desktop = on,
                 }
                 self.changed |= self.covered() != before;
                 self.watch_for_games();
@@ -335,22 +351,34 @@ impl App {
             }
             Event::Client(ServerEvent::Said(_, Command::Quit)) => return Heard::Quit,
             Event::Client(ServerEvent::Said(client, command)) => {
-                let now = self.seconds(Instant::now());
-                let before = self.state();
-                let result = self.control.apply(command, clock(), now);
-                for fall in self.falls.values_mut() {
-                    fall.set(self.control.settings());
-                }
-                // A choice that couldn't be saved still runs; a refused one changed nothing.
-                self.changed |= result.is_ok() || self.state() != before;
-                if let Err(message) = result {
+                if let Err(message) = self.obey(command) {
                     self.answer(client, Message::Error { message });
+                }
+            }
+            Event::Chosen(Action::Quit) => return Heard::Quit,
+            Event::Chosen(action) => {
+                if let Some(command) = action.command(self.control.settings())
+                    && let Err(e) = self.obey(command)
+                {
+                    eprintln!("{e}");
                 }
             }
             Event::Client(ServerEvent::Left(_)) => {}
             Event::System(change) => self.heed(change),
         }
         Heard::Fine
+    }
+
+    fn obey(&mut self, command: Command) -> Result<(), String> {
+        let now = self.seconds(Instant::now());
+        let before = self.state();
+        let result = self.control.apply(command, clock(), now);
+        for fall in self.falls.values_mut() {
+            fall.set(self.control.settings());
+        }
+        // A choice that couldn't be saved still runs; a refused one changed nothing.
+        self.changed |= result.is_ok() || self.state() != before;
+        result
     }
 
     fn heed(&mut self, change: Change) {
@@ -388,9 +416,14 @@ impl App {
     }
 
     fn publish(&mut self) {
-        let changed = std::mem::take(&mut self.changed);
-        if let Some(server) = self.server.as_ref().filter(|s| changed && s.has_clients()) {
+        if !std::mem::take(&mut self.changed) {
+            return;
+        }
+        if let Some(server) = self.server.as_ref().filter(|s| s.has_clients()) {
             server.broadcast(&self.state());
+        }
+        if let Some(tray) = &self.tray {
+            tray.show(self.shown());
         }
     }
 
@@ -408,8 +441,18 @@ impl App {
     }
 
     fn state(&self) -> Message {
-        let screens: Vec<_> = self
-            .overlay
+        Message::State(Box::new(self.control.state(&self.screens())))
+    }
+
+    fn shown(&self) -> Shown {
+        let minute = |unix_ms| local_minutes_at(unix_ms / 1000) as u64 % 1440;
+        let panel = self.control.panel(&self.screens(), minute);
+        Shown::new(&panel, self.control.settings().paused)
+    }
+
+    /// Key, name and whether a full-screen window covers it.
+    fn screens(&self) -> Vec<(String, String, bool)> {
+        self.overlay
             .outputs()
             .iter()
             .zip(self.covered())
@@ -421,8 +464,7 @@ impl App {
                 };
                 (o.name.clone(), name.clone(), covered)
             })
-            .collect();
-        Message::State(Box::new(self.control.state(&screens)))
+            .collect()
     }
 
     /// Shows, hides and draws what is due; returns how long the loop may sleep.

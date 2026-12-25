@@ -266,7 +266,9 @@ impl Overlay {
             &surface,
             Some(&output.output),
             Layer::Top,
-            "mistle".into(),
+            // KWin takes this for the kind of window: anything but a panel would vanish when the
+            // desktop is shown and slide away when it changes.
+            "dock".into(),
             &handle,
             id,
         );

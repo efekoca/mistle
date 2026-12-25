@@ -1,0 +1,521 @@
+//! `StatusNotifierItem` for the icon and `com.canonical.dbusmenu` for the menu: what Plasma's tray
+//! speaks, and other desktops' with it.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::{env, fs, io, thread};
+
+use effects_core::panel::Action;
+use zbus::export::ordered_stream::OrderedStreamExt;
+use zbus::object_server::{InterfaceRef, SignalEmitter};
+use zbus::{Connection, ObjectPath, OwnedVariant, Variant, connection, fdo, interface};
+
+use super::{Entry, Mark, Shown};
+
+const ITEM: &str = "/StatusNotifierItem";
+const MENU: &str = "/MenuBar";
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+
+/// What the desktop looks up in the icon folder. The style lets Plasma draw it in its text colour.
+const ICONS: [(&str, &str, &str); 2] = [
+    (
+        "mistle-tray",
+        include_str!("../../../../assets/art/brand/menubar/glyph.svg"),
+        "1",
+    ),
+    (
+        "mistle-tray-paused",
+        include_str!("../../../../assets/art/brand/menubar/glyph-paused.svg"),
+        "0.45",
+    ),
+];
+
+type Bits = HashMap<&'static str, OwnedVariant>;
+/// A menu entry the way it is sent, with what is under it.
+type Layout = (i32, Bits, Vec<OwnedVariant>);
+
+struct Node {
+    id: i32,
+    bits: Bits,
+    under: Vec<Node>,
+}
+
+impl Node {
+    /// The node numbered `id`, here or below.
+    fn find(self, id: i32) -> Option<Self> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.under.into_iter().find_map(|node| node.find(id))
+    }
+
+    fn layout(self) -> Layout {
+        let under = self.under.into_iter().map(|n| owned(n.layout()));
+        (self.id, self.bits, under.collect())
+    }
+}
+
+fn owned(value: impl Into<Variant<'static>>) -> OwnedVariant {
+    let value: Variant<'static> = value.into();
+    value.try_into().expect("no file descriptor")
+}
+
+struct State {
+    shown: Shown,
+    revision: u32,
+    /// Every entry the menu has had; its place here plus one is its number. Plasma takes a number
+    /// it knows for the same kind of entry as before, and a late click must still mean what it said.
+    keys: Vec<Key>,
+}
+
+/// What stays the same about an entry when the menu changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Key {
+    Choice(Action),
+    Submenu(&'static str),
+    /// Counted from the top; only the menu itself has these, not the submenus.
+    Text(usize),
+    Separator(usize),
+}
+
+type Shared = Arc<Mutex<State>>;
+
+pub struct Tray {
+    state: Shared,
+    connection: Connection,
+}
+
+impl Tray {
+    /// Offers the icon to the desktop, now and whenever its tray starts anew. Choices go to `on`,
+    /// on the bus thread.
+    pub fn start(
+        shown: Shown,
+        on: impl Fn(Action) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        let icons = write_icons().map_err(|e| format!("write the tray icon: {e}"))?;
+        let state = Arc::new(Mutex::new(State {
+            shown,
+            revision: 1,
+            keys: Vec::new(),
+        }));
+        let item = Item {
+            state: state.clone(),
+            icons: icons.to_string_lossy().into_owned(),
+        };
+        let menu = Menu {
+            state: state.clone(),
+            chosen: Box::new(on),
+        };
+        let (ready, started) = std::sync::mpsc::channel();
+        thread::Builder::new()
+            .name("tray".into())
+            .spawn(move || {
+                let served = zbus::block_on(async move {
+                    let connection = connection::Builder::session()
+                        .serve_at(ITEM, item)
+                        .serve_at(MENU, menu)
+                        .build()
+                        .await?;
+                    let _ = ready.send(connection.clone());
+                    register(&connection).await
+                });
+                if let Err(e) = served {
+                    eprintln!("no tray icon: {e}");
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let connection = started
+            .recv()
+            .map_err(|_| "the session bus can't be reached".to_owned())?;
+        Ok(Self { state, connection })
+    }
+
+    pub fn show(&self, shown: Shown) {
+        let (icon, tip, revision) = {
+            let mut state = self.state.lock().expect("no panic while held");
+            if state.shown == shown {
+                return;
+            }
+            let icon = state.shown.sleeping != shown.sleeping;
+            let tip = state.shown.tip != shown.tip;
+            state.shown = shown;
+            state.revision += 1;
+            (icon, tip, state.revision)
+        };
+        let told = zbus::block_on(async {
+            let server = self.connection.object_server();
+            let item: InterfaceRef<Item> = server.interface(ITEM).await?;
+            if icon {
+                Item::new_icon(item.signal_emitter()).await?;
+            }
+            if tip {
+                Item::new_tool_tip(item.signal_emitter()).await?;
+            }
+            let menu: InterfaceRef<Menu> = server.interface(MENU).await?;
+            Menu::layout_updated(menu.signal_emitter(), revision, 0).await
+        });
+        if let Err(e) = told {
+            eprintln!("update the tray menu: {e}");
+        }
+    }
+}
+
+/// Tells the tray about the icon each time one appears, which may be long after the agent starts.
+async fn register(connection: &Connection) -> zbus::Result<()> {
+    let daemon = fdo::DBusProxy::new(connection).await?;
+    let watcher = [(0, WATCHER)];
+    let mut owners = daemon
+        .receive_name_owner_changed_with_args(&watcher)
+        .await?;
+    loop {
+        // Fails while there is no tray.
+        let _ = connection
+            .call_method(
+                Some(WATCHER),
+                "/StatusNotifierWatcher",
+                Some(WATCHER),
+                "RegisterStatusNotifierItem",
+                &(ITEM,),
+            )
+            .await;
+        loop {
+            let Some(change) = owners.next().await else {
+                return Ok(());
+            };
+            if change.args()?.new_owner().is_some() {
+                break;
+            }
+        }
+    }
+}
+
+/// A folder of our own that the desktop looks for the icon in.
+fn write_icons() -> io::Result<PathBuf> {
+    let dir = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(env::temp_dir)
+        .join("mistle-icons");
+    fs::create_dir_all(&dir)?;
+    for (name, svg, opacity) in ICONS {
+        let style = format!(
+            "<style type=\"text/css\" id=\"current-color-scheme\">\
+             .ColorScheme-Text {{ color: #232629; }}</style>\
+             <path class=\"ColorScheme-Text\" opacity=\"{opacity}\""
+        );
+        fs::write(
+            dir.join(format!("{name}.svg")),
+            svg.replacen("<path", &style, 1),
+        )?;
+    }
+    Ok(dir)
+}
+
+struct Item {
+    state: Shared,
+    icons: String,
+}
+
+type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
+
+#[interface(name = "org.kde.StatusNotifierItem")]
+impl Item {
+    #[zbus(property)]
+    fn category(&self) -> &str {
+        "ApplicationStatus"
+    }
+
+    #[zbus(property)]
+    fn id(&self) -> &str {
+        "mistle"
+    }
+
+    #[zbus(property)]
+    fn title(&self) -> &str {
+        "Mistle"
+    }
+
+    #[zbus(property)]
+    fn status(&self) -> &str {
+        "Active"
+    }
+
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> &str {
+        &self.icons
+    }
+
+    #[zbus(property)]
+    fn icon_name(&self) -> &str {
+        let state = self.state.lock().expect("no panic while held");
+        ICONS[usize::from(state.shown.sleeping)].0
+    }
+
+    #[zbus(property)]
+    fn tool_tip(&self) -> (String, Pixmaps, String, String) {
+        let state = self.state.lock().expect("no panic while held");
+        (
+            String::new(),
+            Vec::new(),
+            state.shown.tip.clone(),
+            String::new(),
+        )
+    }
+
+    /// There is no window to open, so any click opens the menu.
+    #[zbus(property)]
+    fn item_is_menu(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn menu(&self) -> ObjectPath<'_> {
+        ObjectPath::from_static_str_unchecked(MENU)
+    }
+
+    #[zbus(signal)]
+    async fn new_icon(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn new_tool_tip(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+struct Menu {
+    state: Shared,
+    chosen: Box<dyn Fn(Action) + Send + Sync>,
+}
+
+impl State {
+    fn number(&mut self, key: Key) -> i32 {
+        let known = self.keys.iter().position(|&k| k == key);
+        let i = known.unwrap_or_else(|| {
+            self.keys.push(key);
+            self.keys.len() - 1
+        });
+        i as i32 + 1
+    }
+
+    fn nodes(&mut self, entries: &[Entry]) -> Vec<Node> {
+        let (mut texts, mut separators) = (0, 0);
+        let next = |count: &mut usize| {
+            *count += 1;
+            *count
+        };
+        let node = |entry: &Entry| {
+            let mut bits = Bits::new();
+            let mut set = |key, value: Variant<'static>| {
+                bits.insert(key, owned(value));
+            };
+            let mut under = Vec::new();
+            let key = match entry {
+                Entry::Separator => {
+                    set("type", "separator".into());
+                    Key::Separator(next(&mut separators))
+                }
+                Entry::Item { text, mark, action } => {
+                    set("label", label(text).into());
+                    set("enabled", action.is_some().into());
+                    let toggle = match mark {
+                        Mark::None => None,
+                        Mark::Check(on) => Some(("checkmark", on)),
+                        Mark::Radio(on) => Some(("radio", on)),
+                    };
+                    if let Some((kind, &on)) = toggle {
+                        set("toggle-type", kind.into());
+                        set("toggle-state", i32::from(on).into());
+                    }
+                    action.map_or_else(|| Key::Text(next(&mut texts)), Key::Choice)
+                }
+                Entry::Submenu {
+                    name,
+                    text,
+                    entries,
+                } => {
+                    set("label", label(text).into());
+                    set("children-display", "submenu".into());
+                    under = self.nodes(entries);
+                    Key::Submenu(name)
+                }
+            };
+            Node {
+                id: self.number(key),
+                bits,
+                under,
+            }
+        };
+        entries.iter().map(node).collect()
+    }
+
+    fn root(&mut self) -> Node {
+        let menu = self.shown.menu.clone();
+        Node {
+            id: 0,
+            bits: Bits::from([("children-display", owned("submenu"))]),
+            under: self.nodes(&menu),
+        }
+    }
+}
+
+/// An underscore would mark the next letter as the item's key.
+fn label(text: &str) -> String {
+    text.replace('_', "__")
+}
+
+#[interface(name = "com.canonical.dbusmenu")]
+impl Menu {
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        3
+    }
+
+    #[zbus(property)]
+    fn status(&self) -> &str {
+        "normal"
+    }
+
+    #[zbus(property)]
+    fn text_direction(&self) -> &str {
+        "ltr"
+    }
+
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Always the whole depth: there are two levels.
+    fn get_layout(
+        &self,
+        parent: i32,
+        _depth: i32,
+        _names: Vec<String>,
+    ) -> fdo::Result<(u32, Layout)> {
+        let mut state = self.state.lock().expect("no panic while held");
+        let node = state
+            .root()
+            .find(parent)
+            .ok_or_else(|| fdo::Error::InvalidArgs(format!("no menu entry {parent}")))?;
+        Ok((state.revision, node.layout()))
+    }
+
+    fn get_group_properties(&self, ids: Vec<i32>, _names: Vec<String>) -> Vec<(i32, Bits)> {
+        let mut state = self.state.lock().expect("no panic while held");
+        ids.into_iter()
+            .filter_map(|id| state.root().find(id))
+            .map(|node| (node.id, node.bits))
+            .collect()
+    }
+
+    fn get_property(&self, id: i32, name: &str) -> fdo::Result<OwnedVariant> {
+        let mut state = self.state.lock().expect("no panic while held");
+        state
+            .root()
+            .find(id)
+            .and_then(|mut node| node.bits.remove(name))
+            .ok_or_else(|| fdo::Error::InvalidArgs(format!("no {name} on menu entry {id}")))
+    }
+
+    fn event(&self, id: i32, kind: &str, _data: OwnedVariant, _time: u32) {
+        if kind != "clicked" {
+            return;
+        }
+        let key = {
+            let state = self.state.lock().expect("no panic while held");
+            let place = usize::try_from(id - 1).ok();
+            place.and_then(|i| state.keys.get(i).copied())
+        };
+        if let Some(Key::Choice(action)) = key {
+            (self.chosen)(action);
+        }
+    }
+
+    /// Returns the entries it doesn't know.
+    fn event_group(&self, events: Vec<(i32, String, OwnedVariant, u32)>) -> Vec<i32> {
+        for (id, kind, data, time) in events {
+            self.event(id, &kind, data, time);
+        }
+        Vec::new()
+    }
+
+    /// The menu is always up to date.
+    fn about_to_show(&self, _id: i32) -> bool {
+        false
+    }
+
+    fn about_to_show_group(&self, _ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
+        (Vec::new(), Vec::new())
+    }
+
+    #[zbus(signal)]
+    async fn layout_updated(
+        emitter: &SignalEmitter<'_>,
+        revision: u32,
+        parent: i32,
+    ) -> zbus::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zbus::zvariant::Type;
+
+    fn item(text: &str, action: Option<Action>) -> Entry {
+        Entry::Item {
+            text: text.into(),
+            mark: Mark::None,
+            action,
+        }
+    }
+
+    #[test]
+    fn a_number_never_changes_its_meaning() {
+        let shown = |menu| Shown {
+            menu,
+            tip: String::new(),
+            sleeping: false,
+        };
+        let wind = |text: &str| Entry::Submenu {
+            name: "Wind",
+            text: text.into(),
+            entries: vec![item("Calm", Some(Action::Wind(0)))],
+        };
+        let mut state = State {
+            shown: shown(vec![
+                item("Snowing", None),
+                Entry::Separator,
+                item("Pause", Some(Action::Pause)),
+                wind("Wind — Calm"),
+            ]),
+            revision: 1,
+            keys: Vec::new(),
+        };
+        let numbers = |state: &mut State| state.root().under.iter().map(|n| n.id).collect();
+        let before: Vec<i32> = numbers(&mut state);
+        state.shown = shown(vec![
+            item("Paused for a break", None),
+            item("Effects resume at 14:05", None),
+            Entry::Separator,
+            item("Resume", Some(Action::Resume)),
+            wind("Wind"),
+        ]);
+        let after: Vec<i32> = numbers(&mut state);
+        assert_eq!(
+            [after[0], after[2], after[4]],
+            [before[0], before[1], before[3]]
+        );
+        assert!([after[1], after[3]].iter().all(|n| !before.contains(n)));
+        assert!(
+            state.root().find(before[2]).is_none(),
+            "nothing to pause now"
+        );
+        let wind = state.root().find(before[3]).unwrap();
+        assert_eq!(wind.bits["label"], owned("Wind"));
+        assert_eq!(wind.under.len(), 1);
+    }
+
+    #[test]
+    fn the_layout_has_the_type_that_menus_expect() {
+        assert_eq!(<(u32, Layout)>::SIGNATURE.to_string(), "(u(ia{sv}av))");
+    }
+}

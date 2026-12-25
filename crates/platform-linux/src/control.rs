@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use effects_core::effects_break::{Clock, MAX_MINUTES};
 use effects_core::ipc::{self, Command, DockSupport};
-use effects_core::panel;
+use effects_core::panel::{self, Panel};
 use effects_core::weather::{Automatic, Chosen, RestingWind, Weather};
 use effects_core::{DENSITIES, FRAME_RATES, Settings, WINDS};
 
@@ -155,11 +155,7 @@ impl Control {
             break_max_minutes: Some(MAX_MINUTES),
             break_until_ms: s.effects_break.map(|b| b.until_ms),
             paused_manually: s.effects_break.map(|_| s.paused),
-            status: self
-                .status(screens)
-                .status(self.settings_error.is_some(), false)
-                .over(s)
-                .line(),
+            status: self.status(screens).line(),
             settings_error: self.settings_error.clone(),
             dock_support: if s.dock_support {
                 DockSupport::Exact
@@ -248,7 +244,33 @@ impl Control {
         }
     }
 
-    fn status(&self, screens: &[(String, String, bool)]) -> panel::State {
+    /// The tray menu's model; `minute` tells the local minute of the day at a Unix time in
+    /// milliseconds.
+    pub fn panel(
+        &self,
+        screens: &[(String, String, bool)],
+        minute: impl FnOnce(u64) -> u64,
+    ) -> Panel {
+        let context = panel::Context {
+            status: self.status(screens),
+            event: panel::Event::Idle,
+            event_available: false,
+            can_remove: false,
+            has_home: false,
+            can_undo_remove: false,
+            can_hide_else: false,
+            else_hidden: false,
+        };
+        Panel::new(&self.settings, context, minute)
+    }
+
+    fn status(&self, screens: &[(String, String, bool)]) -> panel::Status {
+        self.standing(screens)
+            .status(self.settings_error.is_some(), false)
+            .over(&self.settings)
+    }
+
+    fn standing(&self, screens: &[(String, String, bool)]) -> panel::State {
         let s = &self.settings;
         let mut on = screens
             .iter()
@@ -264,6 +286,8 @@ impl Control {
             panel::State::Game
         } else if on.all(|&(_, _, covered)| covered) {
             panel::State::FullScreen
+        } else if self.saving {
+            panel::State::PowerSaver
         } else {
             panel::State::Snowing
         }
@@ -399,6 +423,9 @@ mod tests {
             Some("Paused while an app is in full screen.")
         );
         assert_eq!(state.screens[1].paused_reason, None);
+        c.saving = true;
+        let state = c.state(&screens([true, false]));
+        assert_eq!(state.status, "Snowing (power saver)");
         assert_eq!(
             c.state(&screens([true; 2])).status,
             "Paused for full screen"

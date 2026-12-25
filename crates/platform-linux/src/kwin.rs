@@ -109,15 +109,13 @@ pub struct Windows {
     /// Back to front.
     known: Vec<Known>,
     trail: VecDeque<Window>,
+    /// KWin hides them all to show the desktop.
+    pub showing_desktop: bool,
 }
 
 impl Reported {
     fn frame(&self) -> Rect {
         Rect::new(self.x, self.y, self.w, self.h)
-    }
-
-    fn shown(&self) -> bool {
-        self.here && !self.minimized && !self.hidden
     }
 }
 
@@ -129,7 +127,13 @@ impl Windows {
             screens: Vec::new(),
             known: Vec::new(),
             trail: VecDeque::new(),
+            showing_desktop: false,
         }
+    }
+
+    fn shown(&self, window: &Reported) -> bool {
+        let desktop = matches!(window.kind, Kind::Dock | Kind::Desktop);
+        window.here && !window.minimized && !window.hidden && (desktop || !self.showing_desktop)
     }
 
     pub fn report(&mut self, report: Report, now: f64) {
@@ -198,7 +202,7 @@ impl Windows {
         self.known.iter().any(|k| {
             let f = k.window.frame();
             k.window.fullscreen
-                && k.window.shown()
+                && self.shown(&k.window)
                 && f.x <= screen.x
                 && f.y <= screen.y
                 && f.x + f.width >= screen.x + screen.width
@@ -220,7 +224,7 @@ impl Windows {
         let shown = |kind| {
             self.known
                 .iter()
-                .filter(move |k| k.window.kind == kind && k.window.shown())
+                .filter(move |k| k.window.kind == kind && self.shown(&k.window))
                 .map(|k| k.window.frame().relative_to(screen))
         };
         let frame = shown(Kind::Dock).find(|f| {
@@ -261,7 +265,7 @@ impl Windows {
             }
             if window.minimized {
                 snapshot.minimised.push(*id);
-            } else if !window.shown() {
+            } else if !self.shown(window) {
                 snapshot.held.push(*id);
             } else {
                 snapshot.windows.push(Window {
@@ -395,6 +399,21 @@ mod tests {
         assert!(!windows.full_screen(&SCREEN));
         windows.report(with(&full, "{b}", |w| w.here = false), 4.0);
         assert!(!windows.full_screen(&SCREEN));
+        windows.report(full, 5.0);
+        windows.showing_desktop = true;
+        assert!(!windows.full_screen(&SCREEN));
+    }
+
+    #[test]
+    fn showing_the_desktop_holds_the_snow_of_every_window() {
+        let (mut windows, _) = listed();
+        windows.showing_desktop = true;
+        let s = windows.snapshot(2.0);
+        assert!(s.windows.is_empty() && s.panels.is_empty());
+        assert_eq!((s.held, s.minimised), (vec![6, 5, 4, 2], vec![3]));
+        assert!(windows.panel(&SCREEN).is_some(), "the panel stays");
+        windows.showing_desktop = false;
+        assert_eq!(windows.snapshot(3.0).windows.len(), 3);
     }
 
     #[test]
