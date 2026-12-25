@@ -294,6 +294,7 @@ struct App {
     foreground: ForegroundTracker,
     game_cache: GameCache,
     wallpaper: Option<WinManager>,
+    wallpaper_watch: Option<wallpaper::Watch>,
     wallpaper_library: Option<Library>,
     wallpaper_owned: Vec<(String, bool)>,
     wallpaper_in_flight: bool,
@@ -1390,6 +1391,13 @@ fn open_wallpaper_manager() -> Option<WinManager> {
             None
         }
     }
+}
+
+/// Settings and `IDesktopWallpaper` change the picture without a `WM_SETTINGCHANGE`.
+fn watch_wallpaper(window: UiWindow) -> Option<wallpaper::Watch> {
+    wallpaper::Watch::start(move || window.post(WM_APP_WALLPAPER_CHECK, 0))
+        .inspect_err(|err| eprintln!("Cannot watch the desktop wallpaper: {err}"))
+        .ok()
 }
 
 struct WallpaperJob {
@@ -2559,6 +2567,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             foreground,
             game_cache,
             wallpaper: None,
+            wallpaper_watch: None,
             wallpaper_library: None,
             wallpaper_owned: Vec::new(),
             wallpaper_in_flight: false,
@@ -2601,6 +2610,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             app.wallpaper_scenes = manager.library().scenes().to_vec();
             app.wallpaper_library = Some(manager.library().clone());
             app.wallpaper = Some(manager);
+            app.wallpaper_watch = watch_wallpaper(ui_window);
         }
         app.sync_pause_and_tracking();
         app.request_login(None);

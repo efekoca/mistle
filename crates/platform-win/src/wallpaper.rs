@@ -2,6 +2,8 @@
 //! frames and local-time schedules.
 
 #[cfg(windows)]
+mod watch;
+#[cfg(windows)]
 mod win;
 
 use std::fs::{self, File, OpenOptions};
@@ -984,6 +986,8 @@ impl<B: Backend> Manager<B> {
     }
 }
 
+#[cfg(windows)]
+pub use watch::Watch;
 #[cfg(windows)]
 pub(crate) use win::ComApartment;
 #[cfg(windows)]
