@@ -84,6 +84,8 @@ pub struct Screen {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Report {
+    #[serde(default)]
+    pub activity: String,
     pub screens: Vec<Screen>,
     /// Back to front.
     pub windows: Vec<Reported>,
@@ -105,6 +107,8 @@ struct Known {
 pub struct Windows {
     own_pid: u32,
     next_id: u32,
+    /// The current one's id: Plasma keeps other desktops for each.
+    pub activity: String,
     screens: Vec<Screen>,
     /// Back to front.
     known: Vec<Known>,
@@ -124,6 +128,7 @@ impl Windows {
         Self {
             own_pid,
             next_id: 1,
+            activity: String::new(),
             screens: Vec::new(),
             known: Vec::new(),
             trail: VecDeque::new(),
@@ -137,6 +142,7 @@ impl Windows {
     }
 
     pub fn report(&mut self, report: Report, now: f64) {
+        self.activity = report.activity;
         self.screens = report.screens;
         let mut old = std::mem::take(&mut self.known);
         for window in report.windows {
@@ -195,6 +201,14 @@ impl Windows {
     pub fn screen(&self, name: &str) -> Option<Rect> {
         let s = self.screens.iter().find(|s| s.name == name)?;
         Some(Rect::new(s.x, s.y, s.w, s.h))
+    }
+
+    /// The screen whose upper left corner is at `x`, `y`.
+    pub fn screen_at(&self, x: f64, y: f64) -> Option<&str> {
+        let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+        let mut screens = self.screens.iter();
+        let screen = screens.find(|s| near(s.x, x) && near(s.y, y))?;
+        Some(&screen.name)
     }
 
     /// Whether a full-screen window fills `screen`.

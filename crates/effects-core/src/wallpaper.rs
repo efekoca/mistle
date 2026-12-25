@@ -1,9 +1,11 @@
 //! Which wallpaper file suits a screen, and what each screen showed before ours.
 
 pub mod change;
+pub mod library;
 pub mod motion;
 pub mod schedule;
 pub mod skein;
+pub mod time;
 
 use std::path::Path;
 

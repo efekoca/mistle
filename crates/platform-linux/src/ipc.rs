@@ -14,26 +14,42 @@ use std::thread;
 use std::time::Duration;
 
 use effects_core::ipc::server::{Client, Event, Server};
+use effects_core::wallpaper::time::WallpaperTime;
+
+mod hour;
+
+pub use hour::Kept;
+use hour::{Heard, Told};
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What clients do.
+pub enum Said {
+    Shared(Event),
+    /// Not in the shared protocol.
+    SetWallpaperTime(Client, WallpaperTime),
+}
 
 fn attach(
     server: &Server,
     id: Client,
     stream: UnixStream,
-    on: Arc<impl Fn(&Server, Event) + Send + Sync + 'static>,
+    kept: Kept,
+    on: Arc<impl Fn(Said) + Send + Sync + 'static>,
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-    let writer = stream.try_clone()?;
+    let writer = Told(stream.try_clone()?, kept);
     let closer = stream.try_clone()?;
+    let asked = on.clone();
+    let reader = Heard::new(stream, move |time| asked(Said::SetWallpaperTime(id, time)));
     server.join(
         id,
-        stream,
+        reader,
         writer,
         move || {
             let _ = closer.shutdown(Shutdown::Both);
         },
-        on,
+        Arc::new(move |_: &Server, event| on(Said::Shared(event))),
     )
 }
 
@@ -63,11 +79,12 @@ fn lock(path: &Path) -> io::Result<File> {
 }
 
 /// Listens at `path`, which only this user may reach, and hands what clients do to `on`, on the
-/// clients' threads; lines that are not commands are answered here. Fails if another agent holds
-/// `path`.
+/// clients' threads; lines that are not commands are answered here. Every state goes out with the
+/// time `kept` for the wallpaper. Fails if another agent holds `path`.
 pub fn listen(
     path: &Path,
-    on: impl Fn(&Server, Event) + Send + Sync + 'static,
+    kept: Kept,
+    on: impl Fn(Said) + Send + Sync + 'static,
 ) -> io::Result<Server> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -97,7 +114,7 @@ pub fn listen(
         let next = AtomicU64::new(1);
         for stream in listener.incoming().flatten() {
             let id = next.fetch_add(1, Relaxed);
-            if let Err(e) = attach(&s, id, stream, on.clone()) {
+            if let Err(e) = attach(&s, id, stream, kept.clone(), on.clone()) {
                 eprintln!("ipc client {id}: {e}");
             }
         }
@@ -126,8 +143,10 @@ mod tests {
     fn serve(path: &Path) -> io::Result<(Server, Receiver<Event>)> {
         let (events, heard) = channel();
         let events = Mutex::new(events);
-        let server = listen(path, move |_, e| {
-            let _ = events.lock().unwrap().send(e);
+        let server = listen(path, Kept::default(), move |said| {
+            if let Said::Shared(event) = said {
+                let _ = events.lock().unwrap().send(event);
+            }
         })?;
         Ok((server, heard))
     }

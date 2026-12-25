@@ -22,6 +22,7 @@ use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
 use effects_core::star_path::Stage;
 use effects_core::visit::{Arrival, Plan, Visit};
+use effects_core::wallpaper::time::WallpaperTime;
 use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
 use effects_render::cat::{Display, HourCache, display};
@@ -32,6 +33,7 @@ use crate::cat::{self, Resident};
 use crate::control::Control;
 use crate::desktop::{Counts, Desktop, Room, Wish};
 use crate::hesper::Hesper;
+use crate::ipc::Said;
 use crate::kwin::{self, Feed, Windows};
 use crate::overlay::{Overlay, Page, Size};
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
@@ -39,6 +41,10 @@ use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray};
 use crate::{Options, games, home, ipc};
+
+mod backdrop;
+
+use backdrop::Backdrop;
 
 /// Breeze rounds its windows this much. Provisional: a theme can change it.
 const WINDOW_RADIUS: f32 = 5.0;
@@ -48,6 +54,10 @@ const FADE: f64 = 0.3;
 enum Event {
     Kwin(Instant, kwin::Event),
     Client(ServerEvent),
+    /// A client asks for another time of day on the wallpaper.
+    Hour(Client, WallpaperTime),
+    /// Plasma has its desktops up.
+    Desktops,
     System(Change),
     /// From the tray menu.
     Chosen(Choice),
@@ -134,8 +144,8 @@ fn clock() -> Clock {
     Clock::new(SystemTime::now(), uptime)
 }
 
-/// Local wall-clock minutes from the epoch to `unix` seconds.
-fn local_minutes_at(unix: u64) -> f64 {
+/// Local wall-clock seconds from the epoch to `unix` seconds.
+fn local_seconds_at(unix: u64) -> i64 {
     let at = unix as libc::time_t;
     // SAFETY: `tm` is plain data that `localtime_r` fills in.
     let offset = unsafe {
@@ -143,7 +153,11 @@ fn local_minutes_at(unix: u64) -> f64 {
         libc::localtime_r(&at, &mut tm);
         tm.tm_gmtoff
     };
-    (at + offset) as f64 / 60.0
+    at + offset
+}
+
+fn local_minutes_at(unix: u64) -> f64 {
+    local_seconds_at(unix) as f64 / 60.0
 }
 
 fn unix_seconds() -> u64 {
@@ -290,6 +304,7 @@ struct App {
     hesper: Hesper,
     server: Option<Server>,
     tray: Option<Tray>,
+    backdrop: Backdrop,
     /// The outputs as the last frame found them.
     outputs: Vec<(u32, String)>,
     /// The screen the pointer is on, where a menu would open.
@@ -304,14 +319,19 @@ struct App {
 pub fn run(options: Options) -> Result<(), String> {
     let ending = ending().map_err(|e| format!("signals: {e}"))?;
     let (mailbox, inbox) = Mailbox::new().map_err(|e| format!("eventfd: {e}"))?;
+    let backdrop = Backdrop::new(options.path.as_deref());
     // Whoever holds the socket is the one agent; nothing else may start before that is settled.
     let server = options
         .path
         .as_deref()
         .map(|path| {
             let mailbox = mailbox.clone();
-            ipc::listen(&path.with_file_name("agent.sock"), move |_, event| {
-                mailbox.post(Event::Client(event));
+            let kept = backdrop.kept.clone();
+            ipc::listen(&path.with_file_name("agent.sock"), kept, move |said| {
+                mailbox.post(match said {
+                    Said::Shared(event) => Event::Client(event),
+                    Said::SetWallpaperTime(client, time) => Event::Hour(client, time),
+                });
             })
         })
         .transpose()
@@ -382,6 +402,7 @@ pub fn run(options: Options) -> Result<(), String> {
         hesper,
         server,
         tray: None,
+        backdrop,
         outputs: Vec::new(),
         here: None,
         changed: true,
@@ -395,6 +416,10 @@ pub fn run(options: Options) -> Result<(), String> {
         })
     };
     app.tray = tray.inspect_err(|e| eprintln!("no tray icon: {e}")).ok();
+    app.control.scenes = app.backdrop.scenes();
+    if app.backdrop.has_work(app.control.settings()) {
+        app.await_desktops();
+    }
     app.control.home = home::program().is_some();
     if app.control.home && app.control.owes_tour() {
         app.open_home(true);
@@ -404,6 +429,7 @@ pub fn run(options: Options) -> Result<(), String> {
         for event in inbox.try_iter() {
             if app.hear(event) == Heard::Quit {
                 app.overlay.close();
+                app.leave_wallpaper();
                 return Ok(());
             }
         }
@@ -413,7 +439,8 @@ pub fn run(options: Options) -> Result<(), String> {
         }
         app.touch();
         app.changed |= app.control.check_break(clock());
-        let timeout = app.frame()?;
+        let frame = app.frame()?;
+        let timeout = [frame, app.mind_wallpaper()].into_iter().flatten().min();
         app.publish();
         app.overlay
             .wait(timeout, &[mailbox.bell.as_fd(), ending.as_fd()])?;
@@ -437,7 +464,12 @@ impl App {
                 let at = self.seconds(at);
                 let before = self.covered();
                 match event {
-                    kwin::Event::Windows(report) => self.windows.report(report, at),
+                    kwin::Event::Windows(report) => {
+                        if report.activity != self.windows.activity {
+                            self.backdrop.settle_soon();
+                        }
+                        self.windows.report(report, at);
+                    }
                     kwin::Event::Moved(window) => {
                         self.windows.moved(window, at);
                     }
@@ -473,6 +505,12 @@ impl App {
                     Ok(()) => {}
                 }
             }
+            Event::Hour(client, time) => {
+                if let Err(message) = self.set_hour(time) {
+                    self.answer(client, Message::Error { message });
+                }
+            }
+            Event::Desktops => self.backdrop.found_desktops(),
             Event::Chosen(Choice::Panel(Action::Quit)) => return Heard::Quit,
             Event::Chosen(Choice::Panel(Action::Settings)) => self.open_home(false),
             Event::Homeless(why) => self.tell(&why),
@@ -714,6 +752,14 @@ impl App {
             Ok(done) => return done,
             Err(command) => command,
         };
+        match &command {
+            Command::SetWallpaper { .. } | Command::SetWallpaperScene { .. } => {
+                return self.change_wallpaper(&command);
+            }
+            // First, so that a recipe changes nothing at all where this fails.
+            Command::ApplyRecipe { code } => self.take_scene(code)?,
+            _ => {}
+        }
         let now = self.seconds(Instant::now());
         let before = self.state();
         let forget = command.invalidates_snowball_undo();
@@ -797,6 +843,7 @@ impl App {
     }
 
     fn state(&mut self) -> Message {
+        self.control.owed = self.owed_pictures();
         let counts = self.counts();
         Message::State(Box::new(self.control.state(&self.screens(), &counts)))
     }
@@ -860,6 +907,7 @@ impl App {
             self.desktop
                 .keep_screens(|key| outputs.iter().any(|(_, name)| name == key));
             self.outputs.clone_from(&outputs);
+            self.backdrop.settle_soon();
             self.changed = true;
         }
         let mut showing = false;

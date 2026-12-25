@@ -174,7 +174,8 @@ pub(super) fn save<T: Profile>(path: &Path, value: &T) -> io::Result<()> {
     replace(path, &bytes)
 }
 
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Puts `bytes` in place of the file at `path`, all or nothing.
+pub(super) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut temp = path.with_extension("partial");
     let mut n = 0;
     let mut file = loop {

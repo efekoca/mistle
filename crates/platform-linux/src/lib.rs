@@ -23,6 +23,7 @@ pub mod system;
 pub mod tray;
 #[cfg(target_os = "linux")]
 pub mod vulkan;
+pub mod wallpaper;
 
 use std::path::PathBuf;
 

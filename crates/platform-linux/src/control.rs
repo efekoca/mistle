@@ -1,7 +1,7 @@
 //! What the agent is set to do: the settings as it runs them, the ones it saves, and its answers
 //! to commands.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use effects_core::cat::{CAT_NAME_LIMIT, DEFAULT_CAT_NAME};
 use effects_core::effects_break::{Clock, MAX_MINUTES};
@@ -50,6 +50,9 @@ pub struct Control {
     pub cats: bool,
     /// There is a settings window to open.
     pub home: bool,
+    /// The wallpapers at hand, and the screens that wait for the user's own picture.
+    pub scenes: Vec<String>,
+    pub owed: Vec<String>,
     /// What crosses the screens now, and whether anything could.
     pub event: panel::Event,
     pub lively: bool,
@@ -93,6 +96,8 @@ impl Control {
             game: false,
             cats: false,
             home: false,
+            scenes: Vec::new(),
+            owed: Vec::new(),
             event: panel::Event::Idle,
             lively: false,
         };
@@ -102,6 +107,11 @@ impl Control {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// Where the settings are saved.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     /// Carries out a command that changes a setting, or what a client looks at.
@@ -167,6 +177,21 @@ impl Control {
             self.memories = Some(next);
         }
         saved
+    }
+
+    /// Runs by what `next` says of the wallpaper once that is saved.
+    pub fn keep_wallpaper(&mut self, next: &Settings) -> Result<(), String> {
+        if self.path.is_none() {
+            return Err("Wallpaper settings are unavailable.".into());
+        }
+        let copy = |to: &mut Settings| {
+            to.wallpaper = next.wallpaper;
+            to.wallpaper_scene.clone_from(&next.wallpaper_scene);
+            to.wallpaper_before.clone_from(&next.wallpaper_before);
+        };
+        self.save(copy)?;
+        copy(&mut self.settings);
+        Ok(())
     }
 
     /// Ends a break whose time is up; true if there was one.
@@ -288,10 +313,10 @@ impl Control {
                 })
                 .collect(),
             previewing: self.preview.is_some(),
-            wallpaper: false,
-            wallpaper_available: false,
-            wallpaper_scenes: Vec::new(),
-            wallpaper_scene: None,
+            wallpaper: s.wallpaper,
+            wallpaper_available: !self.scenes.is_empty(),
+            wallpaper_scenes: self.scenes.clone(),
+            wallpaper_scene: (!self.scenes.is_empty()).then(|| s.scene().to_owned()),
             wallpaper_blocker: None,
             wallpaper_changing: None,
             wallpaper_motion: None,
@@ -314,7 +339,7 @@ impl Control {
             undo_snowballs: counts.undo,
             restored_snowballs: self.restored,
             crash_report_ms: None,
-            wallpaper_restore_keys: None,
+            wallpaper_restore_keys: Some(self.owed.clone()),
             applied: None,
         }
     }
@@ -434,7 +459,6 @@ fn supported(command: &Command) -> bool {
 mod tests {
     use super::*;
     use effects_core::ipc::Snowballs;
-    use std::path::Path;
 
     fn clock(seconds: u64) -> Clock {
         Clock {
@@ -556,7 +580,7 @@ mod tests {
         in_folder("refuse", |path| {
             let mut c = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
             for command in [
-                Command::SetWallpaper { on: true },
+                Command::SetLaunchAtLogin { on: true },
                 Command::SetLaunchAtLogin { on: true },
                 Command::CheckForUpdates,
             ] {

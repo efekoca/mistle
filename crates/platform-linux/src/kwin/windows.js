@@ -54,6 +54,7 @@ function send(method, value) {
 // `gone` is still in the stacking order while `windowRemoved` runs.
 function all(gone) {
     send("Windows", {
+        activity: String(workspace.currentActivity),
         screens: workspace.screens.map(s => ({
             name: s.name,
             x: s.geometry.x,
