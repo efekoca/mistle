@@ -20,7 +20,14 @@ case "$1 $2" in
     "release view") echo false ;;
     "workflow run") echo "https://github.com/efekoca/mistle/actions/runs/42" ;;
     "run watch") [[ "$3" == 42 && ! -e "$FAIL" ]] ;;
-    "run download") mkdir "${@: -1}"; echo image > "${@: -1}/Mistle-x86_64.AppImage"; echo deb > "${@: -1}/mistle_amd64.deb" ;;
+    "run download")
+        for m in x86_64:amd64 aarch64:arm64; do
+            dir="${@: -1}/linux-packages-${m%:*}"
+            mkdir -p "$dir"
+            echo "image for $m" > "$dir/Mistle-${m%:*}.AppImage"
+            echo blocks > "$dir/Mistle-${m%:*}.AppImage.blocks"
+            echo "deb for $m" > "$dir/mistle_${m#*:}.deb"
+        done ;;
     "release download") echo "0  Mistle.dmg" > SHA256SUMS ;;
     "release upload") shift 4; cp "$@" "$PUBLIC" ;;
 esac
@@ -35,9 +42,9 @@ touch "$FAIL"
 rm "$FAIL"
 release || fail "the release"
 [[ "$(grep -c "workflow run" "$STEPS")" == 1 ]] || fail "it was packed twice"
-[[ "$(ls "$PUBLIC" | LC_ALL=C sort | xargs)" == "Mistle-x86_64.AppImage SHA256SUMS linux-update.txt mistle_amd64.deb" ]] || fail "$(ls "$PUBLIC")"
+[[ "$(ls "$PUBLIC" | LC_ALL=C sort | xargs)" == "Mistle-aarch64.AppImage Mistle-aarch64.AppImage.blocks Mistle-x86_64.AppImage Mistle-x86_64.AppImage.blocks SHA256SUMS linux-update.txt mistle_amd64.deb mistle_arm64.deb" ]] || fail "$(ls "$PUBLIC")"
 (cd "$PUBLIC" && grep -v dmg SHA256SUMS | shasum -a 256 --check --quiet) || fail "the checksums"
-[[ "$(wc -l < "$PUBLIC/SHA256SUMS" | xargs)" == 3 ]] || fail "the Mac's checksum went"
+[[ "$(wc -l < "$PUBLIC/SHA256SUMS" | xargs)" == 5 ]] || fail "the Mac's checksum went"
 
 swift - "$SPARKLE_KEY_FILE" > "$tmp/public.hex" <<'E2'
 import CryptoKit

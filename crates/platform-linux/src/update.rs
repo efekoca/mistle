@@ -11,6 +11,7 @@ use effects_core::ipc;
 use serde::{Deserialize, Serialize};
 
 mod fetch;
+mod patch;
 
 /// A test of the updater can be built to look somewhere else.
 const FEED: &str = match option_env!("MISTLE_FEED") {
@@ -139,7 +140,7 @@ impl Release {
     fn install(&self, image: &Path) -> Result<(), String> {
         let folder = image.parent().ok_or("The AppImage has no folder.")?;
         let part = folder.join(format!(".Mistle-{}.part", self.version));
-        let installed = self.fetch_to(&part).and_then(|()| {
+        let installed = self.fetch_to(&part, image).and_then(|()| {
             fetch::try_out(&part, &self.version)?;
             fs::rename(&part, image).map_err(|e| replacing(image, &e))
         });
@@ -149,11 +150,18 @@ impl Release {
         installed
     }
 
-    fn fetch_to(&self, part: &Path) -> Result<(), String> {
+    /// Gets this version into the file `part`: what changed since the one in `image` where that
+    /// is enough, or all of it.
+    fn fetch_to(&self, part: &Path, image: &Path) -> Result<(), String> {
         const UNFINISHED: &str =
             "Couldn’t download the update. Check your internet connection, then try again.";
         // Says why nothing can be put here before a long download does.
         fs::File::create(part).map_err(|e| replacing(part, &e))?;
+        match self.patch(&self.url(), part, image) {
+            Ok(()) if self.describes(part).unwrap_or(false) => return Ok(()),
+            Ok(()) => eprintln!("update: the parts don't fit, so all of it comes"),
+            Err(e) => eprintln!("update: all of it comes, as {e}"),
+        }
         fetch::file(&self.url(), part, self.size).map_err(|e| {
             eprintln!("update: {e}");
             UNFINISHED
@@ -163,6 +171,21 @@ impl Release {
             Ok(false) => Err("The update arrived damaged. Try again.".into()),
             Err(e) => Err(replacing(part, &e)),
         }
+    }
+
+    fn patch(&self, url: &str, part: &Path, image: &Path) -> Result<(), String> {
+        let list = format!("{url}.blocks");
+        let list = fetch::text(&list, patch::longest_list(self.size))?;
+        let blocks = patch::digests(&list, self.size).ok_or("the list of its blocks is odd")?;
+        let open = || fs::File::open(image).map_err(|e| e.to_string());
+        let found = patch::found(open()?, &blocks).map_err(|e| e.to_string())?;
+        let parts = patch::missing(&found, self.size).ok_or("too much of it changed")?;
+        let bytes: u64 = parts.iter().map(|p| p.end - p.start).sum();
+        eprintln!("update: {bytes} of {} bytes changed", self.size);
+        let mut new = fs::File::create(part).map_err(|e| e.to_string())?;
+        patch::build(&mut open()?, &mut new, &found, &parts, |part| {
+            fetch::part(url, part)
+        })
     }
 }
 

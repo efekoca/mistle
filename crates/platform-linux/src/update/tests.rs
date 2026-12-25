@@ -67,6 +67,37 @@ fn only_what_we_signed_counts() {
     );
 }
 
+#[test]
+fn only_what_changed_is_asked_for_unless_that_is_too_much() {
+    let b = patch::BLOCK;
+    let size = 100 * b + 5;
+    let mut found: Vec<Option<u64>> = (0..101).map(|i| Some(i * b)).collect();
+    assert_eq!(patch::missing(&found, size), Some(vec![]));
+    for i in [0, 40, 42, 100] {
+        found[i] = None;
+    }
+    let parts = vec![0..b, 40 * b..43 * b, 100 * b..size];
+    assert_eq!(
+        patch::missing(&found, size),
+        Some(parts),
+        "near ones as one"
+    );
+    for i in (0..101).step_by(5) {
+        found[i] = None;
+    }
+    assert_eq!(patch::missing(&found, size), None, "too many");
+    let all = vec![None; 400];
+    assert_eq!(patch::missing(&all, 400 * b), None, "too much");
+
+    let line = "ab".repeat(32);
+    assert_eq!(
+        patch::digests(&format!("{line}\n"), b),
+        Some(vec![[0xab; 32]])
+    );
+    assert_eq!(patch::digests(&line, b + 1), None, "one is missing");
+    assert_eq!(patch::digests("no", 1), None);
+}
+
 /// Run by scripts/test-release-linux.sh with what a release put up.
 #[test]
 fn a_release_is_announced_the_way_we_read_it() {
@@ -75,10 +106,12 @@ fn a_release_is_announced_the_way_we_read_it() {
     };
     let feed = fs::read_to_string(folder.join("linux-update.txt")).unwrap();
     let key = env::var("MISTLE_ANNOUNCED_KEY").unwrap();
-    let release = Release::read(&feed, &key, "x86_64").unwrap();
-    assert_eq!(release.version, "99.0.0");
-    let image = folder.join("Mistle-x86_64.AppImage");
-    assert!(release.describes(&image).unwrap());
+    for arch in ["x86_64", "aarch64"] {
+        let release = Release::read(&feed, &key, arch).unwrap();
+        assert_eq!(release.version, "99.0.0");
+        let image = folder.join(format!("Mistle-{arch}.AppImage"));
+        assert!(release.describes(&image).unwrap());
+    }
 }
 
 #[test]
@@ -224,6 +257,8 @@ fn a_renewed_package_counts_once_it_is_all_there() {
 fn a_version_that_runs_takes_the_place_and_no_other_does() {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     if std::process::Command::new("curl")
         .arg("-V")
@@ -238,7 +273,19 @@ fn a_version_that_runs_takes_the_place_and_no_other_does() {
     let address = format!("http://{}", listener.local_addr().unwrap());
     let good = b"#!/bin/sh\necho Mistle 99.0.0\n".to_vec();
     let other = b"#!/bin/sh\necho Mistle 98.0.0\n".to_vec();
-    let served = [good.clone(), other.clone()];
+    // An image whose middle changed and whose end moved a block further.
+    let blocks: Vec<Vec<u8>> = (0..40).map(|n| vec![n; patch::BLOCK as usize]).collect();
+    let old = [&blocks[..30].concat(), &b"the end"[..]].concat();
+    let changed = [&blocks[..9], &blocks[35..37], &blocks[11..31]].concat();
+    let image = [&changed.concat(), &b"another end"[..]].concat();
+    let list: String = image
+        .chunks(patch::BLOCK as usize)
+        .map(|b| hex(&hmac_sha256::Hash::hash(b)) + "\n")
+        .collect();
+    let new_image = release("99.0.0", &image);
+    let served = [good.clone(), other.clone(), image, list.into_bytes()];
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = sent.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut line = String::new();
@@ -246,19 +293,32 @@ fn a_version_that_runs_takes_the_place_and_no_other_does() {
             reader.read_line(&mut line).unwrap();
             let path = line.split(' ').nth(1).unwrap().to_owned();
             assert!(!path.contains("mistle-user"));
+            let mut range = None;
             while line.trim() != "" {
                 line.clear();
                 reader.read_line(&mut line).unwrap();
+                if let Some(asked) = line.trim_end().strip_prefix("Range: bytes=") {
+                    let (from, to) = asked.split_once('-').unwrap();
+                    range = Some(from.parse().unwrap()..to.parse::<usize>().unwrap() + 1);
+                }
             }
             let body = match &*path {
                 "/good" => &served[0],
                 "/other" => &served[1],
+                "/image" => &served[2],
+                "/image.blocks" => &served[3],
                 _ => {
                     let _ = (&stream).write_all(b"HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n");
                     continue;
                 }
             };
-            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+            let (status, body) = match range {
+                Some(range) => ("206 Partial Content", &body[range]),
+                None => ("200 OK", &body[..]),
+            };
+            count.fetch_add(body.len(), Ordering::Relaxed);
+            let length = body.len();
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n");
             let _ = (&stream).write_all(&[head.as_bytes(), body].concat());
         }
     });
@@ -278,6 +338,18 @@ fn a_version_that_runs_takes_the_place_and_no_other_does() {
     assert!(fetch::try_out(&part, "98.0.0").is_err());
     fetch::file(&url("other"), &part, 100).unwrap();
     assert!(!new.describes(&part).unwrap(), "as long, but not the same");
+
+    let here = dir.join("here");
+    fs::write(&here, &old).unwrap();
+    sent.store(0, Ordering::Relaxed);
+    new_image.patch(&url("image"), &part, &here).unwrap();
+    assert!(new_image.describes(&part).unwrap());
+    // Two blocks in the middle, one at the end with the odd bytes, and the list.
+    let blocks = 3 * patch::BLOCK as usize;
+    assert!((blocks..blocks + 4000).contains(&sent.load(Ordering::Relaxed)));
+    assert!(new_image.patch(&url("good"), &part, &here).is_err());
+    assert_eq!(fs::read(&here).unwrap(), old);
+
     fs::write(&part, b"no program").unwrap();
     assert!(fetch::try_out(&part, "99.0.0").is_err());
     fs::remove_dir_all(dir).unwrap();

@@ -21,7 +21,7 @@ fail() { echo "$*" >&2; exit 1; }
 [[ -f "$key" ]] || fail "The Sparkle key is missing: $key"
 [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == false ]] || fail "Publish $tag first."
 work="$root/target/release-linux-$version"
-packages=(Mistle-x86_64.AppImage mistle_amd64.deb)
+packages=({Mistle-x86_64,Mistle-aarch64}.AppImage mistle_{amd64,arm64}.deb)
 
 # A run cut short goes on from here with the packages it already has.
 if [[ ! -d "$work/packages" ]]; then
@@ -32,15 +32,19 @@ if [[ ! -d "$work/packages" ]]; then
     gh run watch "$(cat "$work/run")" --exit-status --compact ||
         fail "Packing failed. Delete $work to pack again."
     rm -rf "$work/part"
-    gh run download "$(cat "$work/run")" --name linux-packages --dir "$work/part"
-    mv "$work/part" "$work/packages"
+    gh run download "$(cat "$work/run")" --pattern 'linux-packages-*' --dir "$work/part"
+    mkdir "$work/part/all"
+    mv "$work"/part/linux-packages-*/* "$work/part/all"
+    mv "$work/part/all" "$work/packages"
 fi
 cd "$work/packages"
-[[ -f ${packages[0]} && -f ${packages[1]} ]] || fail "A package is missing in $PWD."
+for file in "${packages[@]}" Mistle-{x86_64,aarch64}.AppImage.blocks; do
+    [[ -f $file ]] || fail "$file is missing in $PWD."
+done
 
-sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
-printf '{"version":"%s","images":{"x86_64":{"size":%d,"sha256":"%s"}}}\n' \
-    "$version" "$(stat -f %z "${packages[0]}")" "$(sha "${packages[0]}")" > announcement
+image() { printf '"%s":{"size":%d,"sha256":"%s"}' "$1" "$(stat -f %z "$2")" "$(shasum -a 256 "$2" | cut -d' ' -f1)"; }
+printf '{"version":"%s","images":{%s,%s}}\n' "$version" \
+    "$(image x86_64 "${packages[0]}")" "$(image aarch64 "${packages[1]}")" > announcement
 rm -rf "$work/sdk"
 "$root/scripts/fetch-sparkle.sh" "$work/sdk"
 sign=("$work/sdk/bin/sign_update" --ed-key-file "$key")
@@ -49,11 +53,11 @@ signature=$("${sign[@]}" -p announcement)
 { base64 --decode <<< "$signature" | xxd -p -c 64; cat announcement; } > linux-update.txt
 
 gh release download "$tag" --pattern SHA256SUMS --output SHA256SUMS --clobber
-grep -v 'Mistle-x86_64\.AppImage\|mistle_amd64\.deb' SHA256SUMS > sums || true
+grep -v '\.AppImage$\|\.deb$' SHA256SUMS > sums || true
 shasum -a 256 "${packages[@]}" >> sums
 mv sums SHA256SUMS
 # The announcement goes last, when what it announces is there.
-gh release upload "$tag" --clobber "${packages[@]}" SHA256SUMS
+gh release upload "$tag" --clobber "${packages[@]}" ./*.blocks SHA256SUMS
 gh release upload "$tag" --clobber linux-update.txt
 rm -rf "$work"
 echo "$tag has its Linux packages."

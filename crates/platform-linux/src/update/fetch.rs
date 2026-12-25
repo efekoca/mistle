@@ -2,6 +2,7 @@
 //! certificates and its fixes.
 
 use std::ffi::OsStr;
+use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -58,10 +59,16 @@ fn run(mut command: Command) -> io::Result<Output> {
 }
 
 fn get(url: &str, to: &OsStr, longest: u64) -> Result<Vec<u8>, String> {
-    let ran = match run(curl(url, to, longest)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => run(wget(url, to)),
-        ran => ran,
-    };
+    done(
+        url,
+        match run(curl(url, to, longest)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => run(wget(url, to)),
+            ran => ran,
+        },
+    )
+}
+
+fn done(url: &str, ran: io::Result<Output>) -> Result<Vec<u8>, String> {
     let ran = ran.map_err(|e| format!("neither curl nor wget runs: {e}"))?;
     if !ran.status.success() {
         let why = String::from_utf8_lossy(&ran.stderr);
@@ -73,6 +80,14 @@ fn get(url: &str, to: &OsStr, longest: u64) -> Result<Vec<u8>, String> {
 /// Gets `url`, which is `size` bytes long, into the file `to`.
 pub fn file(url: &str, to: &Path, size: u64) -> Result<(), String> {
     get(url, to.as_os_str(), size).map(drop)
+}
+
+/// Gets some of the bytes of `url`. Only curl can stop where they end.
+pub fn part(url: &str, part: &Range<u64>) -> Result<Vec<u8>, String> {
+    let mut curl = curl(url, OsStr::new("-"), part.end - part.start);
+    curl.arg("--range")
+        .arg(format!("{}-{}", part.start, part.end - 1));
+    done(url, run(curl))
 }
 
 pub fn text(url: &str, longest: u64) -> Result<String, String> {
