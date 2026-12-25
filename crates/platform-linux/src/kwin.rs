@@ -52,6 +52,15 @@ if (front) workspace.activeWindow = front;
     }
 }
 
+/// The numbers of KWin's scripts, from what it tells about `/Scripting`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn numbers(introspected: &str) -> Vec<i32> {
+    let nodes = introspected.split("<node name=\"Script").skip(1);
+    nodes
+        .filter_map(|node| node.split('"').next()?.parse().ok())
+        .collect()
+}
+
 pub const SERVICE: &str = "app.getmistle.mistle";
 pub const PATH: &str = "/app/getmistle/mistle/Windows";
 pub const INTERFACE: &str = "app.getmistle.mistle.Windows";
@@ -477,6 +486,20 @@ mod tests {
         assert!(script.contains("= false;") && script.contains(r#"find("{b}")"#));
         windows.report(with(&report, "{b}", |w| w.active = false), 2.0);
         assert_eq!(windows.front_id(), None);
+    }
+
+    #[test]
+    fn kwin_tells_which_script_numbers_are_taken() {
+        let told = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "">
+<node>
+  <interface name="org.kde.kwin.Scripting">
+    <method name="loadScript"/>
+  </interface>
+  <node name="Script1"/>
+  <node name="Script12"/>
+</node>"#;
+        assert_eq!(numbers(told), [1, 12]);
+        assert!(numbers("<node/>").is_empty());
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::{env, fmt, fs};
 use zbus::export::ordered_stream::OrderedStreamExt;
 use zbus::{Connection, Proxy, connection, interface};
 
-use super::{PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS, stowing};
+use super::{PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS, numbers, stowing};
 
 pub enum Event {
     Windows(Report),
@@ -86,7 +86,7 @@ impl Feed {
                         if on {
                             load(&bus, &POINTER).await
                         } else {
-                            unload(&bus, &POINTER).await
+                            unload(&bus, POINTER.name).await
                         }
                     });
                     if let Err(e) = done {
@@ -141,7 +141,7 @@ impl Mover {
         // KWin answers once the script is through.
         let ran = zbus::block_on(async {
             load(&self.0, script).await?;
-            unload(&self.0, script).await
+            unload(&self.0, script.name).await
         });
         let _ = fs::remove_file(script_file(script));
         ran.map_err(|e| format!("move the windows: {e}"))
@@ -155,8 +155,8 @@ impl Drop for Feed {
             let _ = follower.join();
         }
         let unloaded = zbus::block_on(async {
-            unload(&self.connection, &POINTER).await?;
-            unload(&self.connection, &WINDOWS).await
+            unload(&self.connection, POINTER.name).await?;
+            unload(&self.connection, WINDOWS.name).await
         });
         if let Err(e) = unloaded {
             eprintln!("unload the KWin scripts: {e}");
@@ -234,29 +234,54 @@ async fn load(connection: &Connection, script: &Script) -> zbus::Result<()> {
     fs::write(&file, &*script.source)
         .map_err(|e| zbus::Error::Failure(format!("write {}: {e}", file.display())))?;
     let file = file.to_string_lossy().into_owned();
-    unload(connection, script).await?;
-    let id: i32 = scripting(connection, "loadScript", &(file.as_str(), script.name))
-        .await?
-        .body()
-        .deserialize()?;
-    if id < 0 {
-        return Err(zbus::Error::Failure(format!("KWin refused it ({id})")));
-    }
-    let path = format!("/Scripting/Script{id}");
-    connection
+    // KWin numbers a script by how many there are. After others have gone that can be the number
+    // of one that is still there, and what is said to the new one goes to the other. Every script
+    // that is loaded beside it leads to the next number.
+    let taken = numbers(&introspect(connection).await?);
+    let mut spares = Vec::new();
+    let id = loop {
+        unload(connection, script.name).await?;
+        let id = add(connection, &file, script.name).await?;
+        if !taken.contains(&id) {
+            break id;
+        }
+        unload(connection, script.name).await?;
+        let spare = format!("mistle-spare-{id}");
+        add(connection, &file, &spare).await?;
+        spares.push(spare);
+    };
+    let ran = connection
         .call_method(
             Some("org.kde.KWin"),
-            path.as_str(),
+            format!("/Scripting/Script{id}").as_str(),
             Some("org.kde.kwin.Script"),
             "run",
             &(),
         )
-        .await?;
-    Ok(())
+        .await;
+    for spare in spares {
+        unload(connection, &spare).await?;
+    }
+    ran.map(drop)
 }
 
-async fn unload(connection: &Connection, script: &Script) -> zbus::Result<()> {
-    scripting(connection, "unloadScript", &(script.name,))
+async fn add(connection: &Connection, file: &str, name: &str) -> zbus::Result<i32> {
+    let answer = scripting(connection, "loadScript", &(file, name)).await?;
+    match answer.body().deserialize()? {
+        id @ 0.. => Ok(id),
+        id => Err(zbus::Error::Failure(format!("KWin refused it ({id})"))),
+    }
+}
+
+async fn introspect(connection: &Connection) -> zbus::Result<String> {
+    let interface = Some("org.freedesktop.DBus.Introspectable");
+    let kwin = Some("org.kde.KWin");
+    let answer = connection.call_method(kwin, "/Scripting", interface, "Introspect", &());
+    answer.await?.body().deserialize()
+}
+
+async fn unload(connection: &Connection, name: &str) -> zbus::Result<()> {
+    scripting(connection, "unloadScript", &(name,))
         .await?
         .body()
         .deserialize::<bool>()?;
