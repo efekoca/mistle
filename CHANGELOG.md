@@ -12,6 +12,7 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 - On a MacBook Pro with two graphics processors, Mistle uses the one that saves power.
 - The settings keep their full width beside a scroll bar that always shows.
 - VoiceOver and Voice Control find the switches in the settings in the right place on macOS 14 and 15.
+- With Stage Manager, snow no longer hangs in the air above the small windows at the side, and a window has its snow back when you return to it.
 
 ## 1.0.0
 

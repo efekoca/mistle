@@ -97,6 +97,7 @@ mod tests {
             pid: 1,
             visible: true,
             panel: false,
+            aside: false,
         }
     }
 

@@ -265,6 +265,8 @@ struct Listed {
     visible: bool,
     /// Whether it `floats` over the app windows, as seen when the whole list was read.
     panel: bool,
+    /// Whether Stage Manager has set it aside.
+    aside: bool,
 }
 
 impl Listed {
@@ -301,6 +303,14 @@ impl Listed {
         self.panel
             || self.app_window()
                 && (self.visible || effects_render::catches_snow(&self.window.frame))
+    }
+
+    /// Whether it can own a pile.
+    fn catches(&self) -> bool {
+        self.app_window()
+            && !self.panel
+            && !self.aside
+            && effects_render::catches_snow(&self.window.frame)
     }
 }
 
@@ -684,7 +694,7 @@ pub(crate) fn poll(
                 // Only windows that can own a pile are worth holding.
                 let catching: Vec<(u32, i32, Rect)> = list
                     .iter()
-                    .filter(|w| w.app_window() && effects_render::catches_snow(&w.window.frame))
+                    .filter(|w| w.catches())
                     .map(|w| (w.window.id, w.pid, w.window.frame))
                     .collect();
                 let ids: Vec<u32> = catching.iter().map(|w| w.0).collect();
@@ -774,9 +784,11 @@ pub(crate) fn poll(
     THREAD.set(thread.thread().clone()).expect("one poller");
 }
 
-/// The windows the snow has to know, front to back, and the ids of the panels among them.
+/// The windows the snow has to know, front to back, and the ids of the panels among them. A window
+/// set aside is left out, like one on another Space, so its pile waits for it.
 fn snow_windows(list: &[Listed]) -> (Vec<Window>, Vec<u32>) {
-    let windows = list.iter().filter(|w| w.matters()).map(|w| w.window);
+    let windows = list.iter().filter(|w| w.matters() && !w.aside);
+    let windows = windows.map(|w| w.window);
     let panels = list.iter().filter(|w| w.panel).map(|w| w.window.id);
     (windows.collect(), panels.collect())
 }
@@ -935,7 +947,26 @@ fn list_windows(option: CGWindowListOption, areas: &[Area]) -> Option<Vec<Listed
     for w in &mut list {
         w.panel = w.floats(areas);
     }
+    set_aside(&mut list, |pid| {
+        process_name(pid).as_deref() == Some("WindowManager")
+    });
     Some(list)
+}
+
+/// Stage Manager shows a window it sets aside as a small tilted picture, WindowManager's, right in
+/// front of the window and with the same frame. Snow would lie level in the air above it.
+fn set_aside(list: &mut [Listed], draws_pictures: impl Fn(i32) -> bool) {
+    for back in 1..list.len() {
+        let [picture, window] = [&list[back - 1], &list[back]];
+        if picture.app_window()
+            && window.app_window()
+            && picture.window.frame == window.window.frame
+            && draws_pictures(picture.pid)
+        {
+            list[back - 1].panel = true;
+            list[back].aside = true;
+        }
+    }
 }
 
 fn parse_all(list: &CFArray) -> Vec<Listed> {
@@ -966,6 +997,7 @@ fn parse(dict: &CFDictionary<CFString, CFType>) -> Option<Listed> {
         pid: number(unsafe { kCGWindowOwnerPID })? as i32,
         visible: value(unsafe { kCGWindowAlpha }).and_then(|a| a.as_f64()) != Some(0.0),
         panel: false,
+        aside: false,
     })
 }
 
@@ -1113,6 +1145,40 @@ mod tests {
     }
 
     #[test]
+    fn a_window_set_aside_waits_like_one_on_another_space_behind_its_picture() {
+        const STAGE: i32 = 9;
+        let full = Rect::new(220.0, 100.0, 900.0, 600.0);
+        let small = Rect::new(16.0, 369.0, 146.0, 121.0);
+        let icon = Rect::new(-6.0, 441.0, 64.0, 64.0);
+        // The window in use, an icon with a picture and its window, and two windows of one size.
+        let mut list: Vec<Listed> = [
+            (2, full),
+            (STAGE, icon),
+            (STAGE, small),
+            (5, small),
+            (6, full),
+            (7, full),
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|((pid, frame), id)| {
+            let mut w = listed(0, frame);
+            (w.window.id, w.pid) = (id, pid);
+            w
+        })
+        .collect();
+        set_aside(&mut list, |pid| pid == STAGE);
+        let (windows, panels) = snow_windows(&list);
+        let ids: Vec<u32> = windows.iter().map(|w| w.id).collect();
+        assert_eq!((ids, panels), (vec![1, 2, 3, 5, 6], vec![3]));
+        let catching = list.iter().filter(|w| w.catches());
+        let catching: Vec<u32> = catching.map(|w| w.window.id).collect();
+        assert_eq!(catching, [1, 5, 6]);
+        // Its app is still on the screen.
+        assert!(owners_in(&list)[0].contains(&5));
+    }
+
+    #[test]
     fn window_numbers_come_in_the_order_of_the_full_list() {
         // A window may open or move between the two queries: one agreeing try is enough.
         assert!((0..3).any(|_| same_order(&on_screen())));
@@ -1202,6 +1268,7 @@ mod tests {
             pid: 1,
             visible: true,
             panel: false,
+            aside: false,
         };
         w.panel = w.floats(&[AREA]);
         w
