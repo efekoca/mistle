@@ -24,7 +24,7 @@ def shipped(target):
     data = json.loads(subprocess.check_output(command, cwd=ROOT))
     packages = {package["id"]: package for package in data["packages"]}
     nodes = {node["id"]: node["deps"] for node in data["resolve"]["nodes"]}
-    todo = [i for i, package in packages.items() if package["name"] in ("agent", "home-win")]
+    todo = [i for i, package in packages.items() if package["name"] in ("agent", "home-win", "home-linux")]
     seen = set()
     while todo:
         current = todo.pop()
@@ -55,7 +55,11 @@ groups = {}
 for (name, version), package in sorted(crates.items()):
     text = "\n".join(line.rstrip() for line in licence(package).strip().splitlines())
     groups.setdefault(text, []).append(f"{name} {version}")
-for name, file in [("The Rust standard library", "rust.txt"), ("Microsoft WebView2 Loader (Windows)", "webview2-loader.txt")]:
+for name, file in [
+    ("The Rust standard library", "rust.txt"),
+    ("Microsoft WebView2 Loader (Windows)", "webview2-loader.txt"),
+    ("The AppImage runtime (Linux)", "appimage-runtime.txt"),
+]:
     groups[(EXTRA / file).read_text(encoding="utf-8").strip()] = [name]
 
 rule = "\n\n" + "=" * 80 + "\n\n"

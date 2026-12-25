@@ -195,7 +195,12 @@ int home_run(const Hooks *to, const Start *start) {
     QApplication app(argc, argv);
     QApplication::setApplicationDisplayName(QStringLiteral("Mistle"));
     QGuiApplication::setDesktopFileName(QStringLiteral("app.getmistle.mistle"));
-    QGuiApplication::setWindowIcon(QIcon::fromTheme(QGuiApplication::desktopFileName()));
+    // An AppImage isn't in the desktop's icon theme.
+    const QString own = QCoreApplication::applicationDirPath() +
+                        QStringLiteral("/../share/icons/hicolor/256x256/apps/") +
+                        QGuiApplication::desktopFileName() + QStringLiteral(".png");
+    QGuiApplication::setWindowIcon(
+        QIcon::fromTheme(QGuiApplication::desktopFileName(), QIcon(own)));
 
     // Without a name, it keeps nothing on the disk.
     QWebEngineProfile profile;

@@ -1,0 +1,106 @@
+# The Linux packages: an AppImage and a .deb, each started once where it has to run.
+# By hand: gh workflow run linux.yml [-f release=v1.2.3]
+name: Linux packages
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Pack this published release, with Kiri's frames from its Mac app. Empty packs the branch, with the frames of the latest release.
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  art:
+    name: Wallpapers and Kiri's frames
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release }}
+          persist-credentials: false
+      - run: scripts/export-windows-wallpapers.sh art/wallpapers
+      - name: Kiri's frames, from the Mac app
+        run: |
+          gh release download $RELEASE -p Mistle.dmg -D "$RUNNER_TEMP"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/Mistle.dmg"
+          mkdir -p art/cat-3d
+          find "$RUNNER_TEMP/dmg" -name '*.mcat' -exec cp {} art/cat-3d \;
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          shasum -a 256 art/cat-3d/{ginger,grey,black,white}.mcat
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-art
+          path: art
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  package:
+    needs: art
+    runs-on: ubuntu-latest
+    # The oldest system the packages are for.
+    container: debian:13
+    timeout-minutes: 30
+    steps:
+      - name: Install what builds and packs it
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends build-essential ca-certificates curl dpkg-dev git \
+            librsvg2-bin qt6-webengine-dev squashfs-tools >/dev/null
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: debian-13
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-art
+          path: art
+      - run: cargo build --locked --release -p agent -p home-linux
+      - run: CAT3D=art/cat-3d WALLPAPERS=art/wallpapers scripts/stage-linux.sh stage
+      - run: scripts/package-linux.sh stage packages
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-packages
+          path: packages
+          retention-days: 5
+          compression-level: 0
+          if-no-files-found: error
+
+  try:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-packages
+      - name: The .deb installs where it should, with everything the window needs
+        run: |
+          for system in debian:13 ubuntu:26.04; do
+            docker run --rm -v "$PWD:/packages:ro" "$system" sh -ec '
+              apt-get update -q >/dev/null
+              apt-get install -y -q /packages/mistle_amd64.deb >/dev/null 2>&1
+              mistle --version
+              ! ldd /usr/bin/mistle-home | grep "not found"
+              dpkg --verify mistle
+              apt-get remove -y -q mistle >/dev/null 2>&1
+              test ! -e /usr/share/mistle'
+          done
+      - name: The AppImage mounts itself and runs
+        run: |
+          chmod +x Mistle-x86_64.AppImage
+          ./Mistle-x86_64.AppImage --version
