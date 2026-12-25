@@ -83,7 +83,7 @@ Kiri's rendered frames are too large for Git, so a source build runs without the
 
 ## Privacy
 
-Mistle reads where your windows are, not what's in them. It doesn't collect anything. The only thing it ever asks the internet is whether there's a new version, once a day, and you can turn that off.
+Mistle reads where your windows are, not what's in them. It doesn't collect anything. The only thing it ever asks the internet is whether there's a new version, once a day, and you can turn that off. [PRIVACY.md](PRIVACY.md) has the details.
 
 Found a security problem? Please [report it privately](SECURITY.md).
 
