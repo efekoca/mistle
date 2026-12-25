@@ -2,7 +2,15 @@
 
 use std::borrow::Cow;
 
-const WORDS: [(&str, &str); 26] = [
+const WORDS: [(&str, &str); 28] = [
+    (
+        "No internet access, no telemetry, no screen recording, and no keyboard monitoring.",
+        "No telemetry, no screen recording, and no keyboard monitoring.",
+    ),
+    (
+        "Settings and optional crash reports stay in your app data folder on this PC. Nothing leaves it.",
+        "Settings and optional crash reports stay in your home folder. Checking for updates sends nothing but Mistle’s version, and you can turn it off.",
+    ),
     (
         "You can now uninstall it from Windows Settings, Apps, Installed apps.",
         "You can now remove it with your software manager, or delete its AppImage.",

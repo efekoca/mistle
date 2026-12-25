@@ -4,6 +4,8 @@ use effects_core::Settings;
 use effects_core::ipc::Command;
 use effects_core::panel::{Action, Availability, BREAK_TITLE, Button, GAUGE_TITLES, Panel};
 
+use crate::update::Offer;
+
 #[cfg(target_os = "linux")]
 mod bus;
 #[cfg(target_os = "linux")]
@@ -73,7 +75,7 @@ pub struct Shown {
 
 impl Shown {
     /// Leaves out what Linux can't do yet. `cats` when there is one to let in.
-    pub fn new(panel: &Panel, settings: &Settings, cats: bool) -> Self {
+    pub fn new(panel: &Panel, settings: &Settings, cats: bool, offer: Offer) -> Self {
         let say = |text: String| Entry::Item {
             text,
             mark: Mark::None,
@@ -137,6 +139,10 @@ impl Shown {
         let surprises = settings.hesper_auto();
         menu.push(switch("Surprise Visits", surprises, Choice::Surprises));
         menu.push(Entry::Separator);
+        menu.extend(panel.update.map(|b| match offer {
+            Offer::Installing => say("Installing Update…".into()),
+            _ => item(b, Mark::None),
+        }));
         let settings_entry = (panel.settings.availability == Availability::Enabled)
             .then(|| item(panel.settings, Mark::None));
         menu.extend(settings_entry);
@@ -166,7 +172,7 @@ mod tests {
             else_hidden: false,
         };
         let panel = Panel::new(settings, context, |_| 14 * 60 + 5);
-        Shown::new(&panel, settings, true)
+        Shown::new(&panel, settings, true, Offer::None)
     }
 
     fn texts(entries: &[Entry]) -> Vec<&str> {

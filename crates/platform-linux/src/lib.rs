@@ -25,6 +25,7 @@ pub mod scene;
 pub mod shaders;
 pub mod system;
 pub mod tray;
+pub mod update;
 #[cfg(target_os = "linux")]
 pub mod vulkan;
 pub mod wallpaper;

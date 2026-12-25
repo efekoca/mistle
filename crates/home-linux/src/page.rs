@@ -35,6 +35,19 @@ const CLIPS: [(&str, &str); 4] = [
     ("Picture & MP4 Clips", "Pictures"),
 ];
 
+/// The card about new versions, which the other systems don’t need.
+const UPDATES: (&str, &str) = ("js/linux/updates.js", include_str!("updates.js"));
+const CARD: [(&str, &str); 2] = [
+    (
+        "import { openRemovalWizardModal } from \"./removal-modal.js\";",
+        "import { openRemovalWizardModal } from \"./removal-modal.js\";\nimport { updatesCards } from \"../linux/updates.js\";",
+    ),
+    (
+        "  // 5. About\n",
+        "  nodes.push(...updatesCards(state.updates, send));\n\n  // 5. About\n",
+    ),
+];
+
 /// Where the files that came with the program are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folders {
@@ -77,7 +90,7 @@ impl Folders {
                 .then(|| fs::read(folder.join(rest)).ok())?
                 .map(|bytes| (kind, bytes.into()));
         }
-        let (_, text) = UI.iter().find(|(name, _)| *name == path)?;
+        let (_, text) = files().find(|(name, _)| *name == path)?;
         Some((
             kind,
             words::here(&placed(text)).into_owned().into_bytes().into(),
@@ -85,14 +98,21 @@ impl Folders {
     }
 }
 
+pub(crate) fn files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    UI.iter().copied().chain([UPDATES])
+}
+
 fn placed(text: &str) -> Cow<'_, str> {
-    (PLACES.iter().chain(&CLIPS)).fold(text.into(), |text: Cow<'_, str>, (there, here)| {
-        if text.contains(there) {
-            text.replace(there, here).into()
-        } else {
-            text
-        }
-    })
+    (PLACES.iter().chain(&CLIPS).chain(&CARD)).fold(
+        text.into(),
+        |text: Cow<'_, str>, (there, here)| {
+            if text.contains(there) {
+                text.replace(there, here).into()
+            } else {
+                text
+            }
+        },
+    )
 }
 
 fn kind(path: &str) -> Option<&'static str> {
@@ -109,9 +129,7 @@ fn kind(path: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-pub(crate) fn sources() -> impl Iterator<Item = (&'static str, &'static str)> {
-    UI.iter().copied()
-}
+pub(crate) use files as sources;
 
 #[cfg(test)]
 mod tests {
@@ -124,7 +142,7 @@ mod tests {
 
     #[test]
     fn every_piece_that_changes_is_still_on_the_page() {
-        for (there, _) in PLACES.iter().chain(&CLIPS) {
+        for (there, _) in PLACES.iter().chain(&CLIPS).chain(&CARD) {
             assert!(sources().any(|(_, text)| text.contains(there)), "{there}");
         }
     }

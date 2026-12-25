@@ -11,6 +11,9 @@ const NOT_LOADED: i32 = 127;
 /// A window that ends in trouble within this time never opened.
 const OPENING: Duration = Duration::from_secs(20);
 
+/// Set for a new version of Mistle when the window was open in the old one.
+pub const REOPEN: &str = "MISTLE_REOPEN_HOME";
+
 /// Beside the agent, unless it was left out.
 pub fn program() -> Option<PathBuf> {
     let program = env::current_exe().ok()?.with_file_name("mistle-home");
@@ -27,6 +30,7 @@ pub fn open(
     let program = program().ok_or(io::ErrorKind::NotFound)?;
     let mut command = Command::new(program);
     command.args(tour.then_some("--tour")).stdin(Stdio::null());
+    command.env_remove(REOPEN);
     if let Some(token) = token {
         command.env("XDG_ACTIVATION_TOKEN", token);
     }
@@ -40,6 +44,38 @@ pub fn open(
         }
     });
     Ok(())
+}
+
+/// Ends the window of the agent whose folder is `folder`; true if there was one.
+#[cfg(target_os = "linux")]
+pub fn close(folder: &std::path::Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let Ok(stream) = std::os::unix::net::UnixStream::connect(folder.join("home.sock")) else {
+        return false;
+    };
+    // SAFETY: plain calls; `peer` is as large as `size` says.
+    let ends = |signal| unsafe {
+        let mut peer: libc::ucred = std::mem::zeroed();
+        let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+        let (level, name) = (libc::SOL_SOCKET, libc::SO_PEERCRED);
+        let known = libc::getsockopt(
+            stream.as_raw_fd(),
+            level,
+            name,
+            (&raw mut peer).cast(),
+            &mut size,
+        );
+        known != 0 || peer.pid <= 0 || libc::kill(peer.pid, signal) != 0
+    };
+    let mut gone = ends(libc::SIGTERM);
+    for _ in 0..40 {
+        if gone {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+        gone = ends(0);
+    }
+    true
 }
 
 /// Opens the settings of the agent that already runs; true if they could be started.

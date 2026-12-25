@@ -26,6 +26,12 @@ use platform_win as platform;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // An update says what it is before it takes the place of the version that runs.
+    #[cfg(target_os = "linux")]
+    if args.iter().any(|a| a == "--version") {
+        println!("Mistle {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let measuring = args.iter().any(|a| a == "--measure");
     #[cfg(windows)]
     if measuring {

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -41,6 +42,7 @@ use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray};
+use crate::update::{self, Offer, Updates, Way};
 use crate::{Options, crash, games, home, ipc, login};
 
 mod backdrop;
@@ -66,6 +68,7 @@ enum Event {
     Saved(Result<(), String>),
     /// Why the settings window didn't open.
     Homeless(String),
+    Update(update::News),
 }
 
 /// Wakes the loop from another thread.
@@ -307,6 +310,7 @@ struct App {
     tray: Option<Tray>,
     backdrop: Backdrop,
     reports: Option<Reports>,
+    updates: Option<Updates>,
     /// The outputs as the last frame found them.
     outputs: Vec<(u32, String)>,
     /// The screen the pointer is on, where a menu would open.
@@ -347,6 +351,7 @@ pub fn run(options: Options) -> Result<(), String> {
         server => server?,
     };
     let reports = options.path.as_deref().and_then(crash::install);
+    let path = options.path.clone();
     let ran = attend(
         options,
         server,
@@ -360,10 +365,19 @@ pub fn run(options: Options) -> Result<(), String> {
     if let Some(Err(e)) = reports.map(|reports| reports.finish()) {
         eprintln!("can't note that Mistle ended well: {e}");
     }
-    ran
+    let Some(image) = ran? else {
+        return Ok(());
+    };
+    let home = path
+        .as_deref()
+        .and_then(Path::parent)
+        .is_some_and(home::close);
+    let e = update::restart(&image, home);
+    Err(format!("the new version didn't start: {e}"))
 }
 
-/// Everything from the first picture to the last, as the one agent.
+/// Everything from the first picture to the last, as the one agent. Gives back the program to go
+/// on with after an update.
 fn attend(
     options: Options,
     server: Option<Server>,
@@ -372,7 +386,7 @@ fn attend(
     inbox: Receiver<Event>,
     ending: &OwnedFd,
     reports: Option<Reports>,
-) -> Result<(), String> {
+) -> Result<Option<PathBuf>, String> {
     let overlay = Overlay::connect()?;
     // For trying the slower way, which some drivers need, on any machine.
     let copying = std::env::var_os("MISTLE_COPY_FRAMES").is_some();
@@ -382,10 +396,19 @@ fn attend(
         None => "copying every picture",
     };
     eprintln!("drawing on {}, {way}", painter.gpu.name);
-    let feed = {
+    let follow = || {
         let mailbox = mailbox.clone();
         Feed::start(move |event| mailbox.post(Event::Kwin(Instant::now(), event)))
     };
+    let mut feed = follow();
+    // The Mistle before this one may just be leaving the bus.
+    for _ in 0..10 {
+        if !matches!(feed, Err(kwin::Error::Taken)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        feed = follow();
+    }
     // Dropping the feed takes its scripts out of KWin.
     let feed = match feed {
         Ok(feed) => Some(feed),
@@ -411,9 +434,12 @@ fn attend(
         seed.unwrap_or_default().as_nanos() as u64,
         calendar(),
     );
+    let start = Instant::now();
+    let folder = options.path.as_deref();
+    let updates = Way::here().zip(folder);
+    let updates = updates.map(|(way, path)| Updates::new(way, path, start));
     let mut control = Control::new(options.settings, options.path, clock(), 0.0);
     control.objects_error = desktop.load_error();
-    let start = Instant::now();
     let mut app = App {
         mailbox: mailbox.clone(),
         control,
@@ -433,6 +459,7 @@ fn attend(
         tray: None,
         backdrop,
         reports,
+        updates,
         outputs: Vec::new(),
         here: None,
         changed: true,
@@ -455,24 +482,38 @@ fn attend(
     app.control.home = home::program().is_some();
     if app.control.home && app.control.owes_tour() {
         app.open_home(true);
+    } else if std::env::var_os(home::REOPEN).is_some() {
+        app.open_home(false);
     }
     loop {
         mailbox.silence();
         for event in inbox.try_iter() {
-            if app.hear(event) == Heard::Quit {
-                app.overlay.close();
-                app.leave_wallpaper();
-                return Ok(());
+            match app.hear(event) {
+                Heard::Fine => {}
+                Heard::Quit => {
+                    app.overlay.close();
+                    app.leave_wallpaper();
+                    return Ok(None);
+                }
+                Heard::Replaced(image) => {
+                    app.overlay.close();
+                    return Ok(Some(image));
+                }
             }
         }
         if rings(ending) {
             app.overlay.close();
-            return Ok(());
+            return Ok(None);
         }
         app.touch();
         app.changed |= app.control.check_break(clock());
         let frame = app.frame()?;
-        let timeouts = [frame, app.mind_wallpaper(), app.enliven()?];
+        let timeouts = [
+            frame,
+            app.mind_wallpaper(),
+            app.enliven()?,
+            app.mind_updates(),
+        ];
         app.publish();
         let mut others = vec![mailbox.bell.as_fd(), ending.as_fd()];
         others.extend(app.backdrop.changes.as_ref().map(AsFd::as_fd));
@@ -485,6 +526,8 @@ fn attend(
 enum Heard {
     Fine,
     Quit,
+    /// A new version lies in the place of the program at this path.
+    Replaced(PathBuf),
 }
 
 impl App {
@@ -548,6 +591,16 @@ impl App {
             Event::Chosen(Choice::Panel(Action::Quit)) => return Heard::Quit,
             Event::Chosen(Choice::Panel(Action::Settings)) => self.open_home(false),
             Event::Homeless(why) => self.tell(&why),
+            Event::Update(news) => {
+                let time = clock().unix_ms;
+                let updates = self.updates.as_mut();
+                let next = updates.map(|u| u.hear(news, Instant::now(), time));
+                self.changed = true;
+                match next {
+                    Some(update::Next::Restart(image)) => return Heard::Replaced(image),
+                    next => self.update(next.unwrap_or(update::Next::Nothing)),
+                }
+            }
             Event::Chosen(choice) => {
                 if let Some(command) = choice.command(self.control.settings())
                     && let Err(e) = self.obey(command, None)
@@ -564,6 +617,41 @@ impl App {
             }
         }
         Heard::Fine
+    }
+
+    /// Looks for a new version when it is time; says when to come back.
+    fn mind_updates(&mut self) -> Option<Duration> {
+        let updates = self.updates.as_mut()?;
+        match updates.mind(Instant::now(), clock().unix_ms) {
+            Ok(next) => {
+                self.update(next);
+                None
+            }
+            Err(wait) => Some(wait),
+        }
+    }
+
+    fn update(&mut self, next: update::Next) {
+        let mailbox = self.mailbox.clone();
+        self.changed |= next != update::Next::Nothing;
+        match next {
+            update::Next::Nothing | update::Next::Restart(_) => {}
+            update::Next::Tell(what) => self.tell(&what),
+            update::Next::Check => {
+                std::thread::spawn(move || mailbox.post(Event::Update(update::latest())));
+            }
+            update::Next::Install(release, image) => {
+                std::thread::spawn(move || {
+                    mailbox.post(Event::Update(update::install(&release, &image)));
+                });
+            }
+            update::Next::OpenPage => {
+                if let Err(e) = update::open_page() {
+                    eprintln!("open the download page: {e}");
+                    self.tell(&format!("Get the new version from {}", update::PAGE));
+                }
+            }
+        }
     }
 
     /// Shows `why` something the user asked for didn't happen.
@@ -798,6 +886,17 @@ impl App {
                 self.changed = true;
                 return Ok(());
             }
+            Command::CheckForUpdates | Command::SetAutomaticChecks { .. } => {
+                let updates = self.updates.as_mut();
+                let updates = updates.ok_or("Updates are unavailable in this build.")?;
+                self.changed = true;
+                if let Command::SetAutomaticChecks { on } = command {
+                    return updates.set_automatic(on);
+                }
+                let next = updates.ask();
+                self.update(next);
+                return Ok(());
+            }
             Command::SetLaunchAtLogin { on } => {
                 login::set(*on)?;
                 self.changed = true;
@@ -894,6 +993,7 @@ impl App {
         self.control.crash = self.reports.as_ref().and_then(Reports::unreviewed);
         // The desktop's own settings can turn it off too.
         self.control.starts = login::starts_mistle();
+        self.control.updates = self.updates.as_ref().map(Updates::state);
         let counts = self.counts();
         Message::State(Box::new(self.control.state(&self.screens(), &counts)))
     }
@@ -912,8 +1012,11 @@ impl App {
         let minute = |unix_ms| local_minutes_at(unix_ms / 1000) as u64 % 1440;
         let counts = self.counts();
         let here = self.here.as_deref();
+        let offer = self.updates.as_ref().map(Updates::offer);
+        let offer = offer.unwrap_or_default();
         let panel = self.control.panel(&self.screens(), &counts, here, minute);
-        Shown::new(&panel, self.control.settings(), self.control.cats)
+        let panel = panel.with_update(offer != Offer::None);
+        Shown::new(&panel, self.control.settings(), self.control.cats, offer)
     }
 
     /// Key, name and whether a full-screen window covers it.

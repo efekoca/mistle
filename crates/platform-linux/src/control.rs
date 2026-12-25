@@ -59,6 +59,8 @@ pub struct Control {
     pub moves: bool,
     /// Whether the desktop starts Mistle; `None` where it can't.
     pub starts: Option<bool>,
+    /// `None` where new versions come another way.
+    pub updates: Option<ipc::Updates>,
     /// What crosses the screens now, and whether anything could.
     pub event: panel::Event,
     pub lively: bool,
@@ -107,6 +109,7 @@ impl Control {
             crash: None,
             moves: false,
             starts: None,
+            updates: None,
             event: panel::Event::Idle,
             lively: false,
         };
@@ -336,7 +339,7 @@ impl Control {
             } else {
                 Vec::new()
             }),
-            updates: None,
+            updates: self.updates.clone(),
             launch_at_login: self.starts == Some(true),
             launch_at_login_available: self.starts.is_some(),
             launch_at_login_requires_approval: None,

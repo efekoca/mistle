@@ -11,18 +11,20 @@ const ENTRY: &str = "app.getmistle.mistle.desktop";
 /// The program to start Mistle with. An AppImage runs from a folder that is gone when it ends, so
 /// there it is the image itself.
 pub fn program() -> Option<PathBuf> {
-    program_in(
-        env::current_exe().ok()?,
-        env::var_os("APPDIR"),
-        env::var_os("APPIMAGE"),
-    )
+    let program = env::current_exe().ok()?;
+    let program = image(&program).unwrap_or(program);
+    program.is_absolute().then_some(program)
 }
 
-fn program_in(exe: PathBuf, dir: Option<OsString>, image: Option<OsString>) -> Option<PathBuf> {
+/// The AppImage that the running `program` is in.
+pub fn image(program: &Path) -> Option<PathBuf> {
+    image_in(program, env::var_os("APPDIR"), env::var_os("APPIMAGE"))
+}
+
+fn image_in(program: &Path, dir: Option<OsString>, image: Option<OsString>) -> Option<PathBuf> {
     // Whatever an AppImage starts inherits these, so they may be another program's.
-    let image = dir.zip(image).filter(|(dir, _)| exe.starts_with(dir));
-    let program = image.map_or(exe, |(_, image)| image.into());
-    program.is_absolute().then_some(program)
+    let (_, image) = dir.zip(image).filter(|(dir, _)| program.starts_with(dir))?;
+    Some(PathBuf::from(image)).filter(|image| image.is_absolute())
 }
 
 fn entry() -> PathBuf {
@@ -130,24 +132,17 @@ mod tests {
     #[test]
     fn an_image_is_started_as_a_whole() {
         let os = |s: &str| Some(OsString::from(s));
-        let run = |exe: &str, dir, image| {
-            let program = program_in(exe.into(), dir, image);
-            program.map(|p| p.to_str().unwrap().to_owned())
-        };
+        let run = |exe: &str, dir, image| image_in(Path::new(exe), dir, image);
         let mounted = "/tmp/.mount_x/usr/bin/mistle";
         let image = "/home/u/Mistle.AppImage";
-        assert_eq!(
-            run(mounted, os("/tmp/.mount_x"), os(image)).as_deref(),
-            Some(image)
-        );
-        assert_eq!(
-            run("/usr/bin/mistle", os("/tmp/.mount_x"), os(image)).as_deref(),
-            Some("/usr/bin/mistle")
-        );
-        assert_eq!(
-            run("/usr/bin/mistle", None, None).as_deref(),
-            Some("/usr/bin/mistle")
-        );
-        assert_eq!(run("mistle", None, None), None);
+        let found = run(mounted, os("/tmp/.mount_x"), os(image));
+        assert_eq!(found, Some(image.into()));
+        for (exe, dir, image) in [
+            ("/usr/bin/mistle", os("/tmp/.mount_x"), os(image)),
+            ("/usr/bin/mistle", None, None),
+            (mounted, os("/tmp/.mount_x"), None),
+        ] {
+            assert_eq!(run(exe, dir, image), None);
+        }
     }
 }

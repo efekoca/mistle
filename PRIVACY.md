@@ -22,6 +22,7 @@ Your settings, your snowmen and decorations, where your previous wallpaper is an
 
 - **On Windows**, Mistle sends nothing. New versions come through the Microsoft Store. The settings window uses Microsoft WebView2, which comes from Microsoft and follows the privacy settings of Windows.
 - **On the Mac**, Mistle asks getmistle.app once a day whether there is a new version. The answer and the update itself come from GitHub. The question says which version of Mistle you have. As with any website, both also see your IP address and the language of your Mac. The log of getmistle.app keeps the address for a while. You can turn the question off under Updates in the General tab.
+- **On Linux**, Mistle asks the same question once a day, through the curl or wget that came with your system, and you turn it off in the same place. If a software store or your distribution packed your copy, it doesn't ask. The settings window uses your system's Qt WebEngine.
 
 If you get Mistle from the Microsoft Store, Microsoft shows us how many people installed it and may pass on crash data that Windows collects. The [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement) covers that.
 
