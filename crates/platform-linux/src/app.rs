@@ -387,15 +387,25 @@ pub fn run(options: Options) -> Result<(), String> {
                 });
             })
         })
-        .transpose()
-        .map_err(|e| match e.kind() {
-            io::ErrorKind::AddrInUse => "Mistle is already running".to_owned(),
-            _ => format!("couldn't open Mistle's folder: {e}"),
-        });
+        .transpose();
     let server = match server {
+        Ok(server) => server,
         // Whoever starts it again looks for its settings.
-        Err(_) if options.path.is_some() && home::reached(last_word) => return Ok(()),
-        server => server?,
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            return if home::reached(last_word) {
+                Ok(())
+            } else {
+                Err("Mistle is already running".into())
+            };
+        }
+        Err(e) => {
+            let folder = options.path.as_deref().and_then(Path::parent);
+            let folder = folder.unwrap_or(Path::new("")).display();
+            last_word(&format!(
+                "Mistle can’t use its settings folder, {folder}. Make sure it belongs to you, then start Mistle again."
+            ));
+            return Err(format!("couldn't open {folder}: {e}"));
+        }
     };
     let reports = options.path.as_deref().and_then(crash::install);
     let path = options.path.clone();
