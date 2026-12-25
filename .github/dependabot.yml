@@ -4,21 +4,34 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       rust:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # webview2-com is built on the same version, so the two have to move together.
+      - dependency-name: windows
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: npm
     directory: /tools/cat-rig
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       cat-rig:
         patterns: ["*"]
+    ignore:
+      # Kiri's frames come out of this version. Another one means rendering all of them again.
+      - dependency-name: three
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
