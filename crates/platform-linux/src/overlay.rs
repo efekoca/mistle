@@ -1,9 +1,11 @@
 //! One layer-shell surface per output, above app windows. It takes no pointer input and never
 //! the keyboard, so every click and key goes to what is under it.
 
+use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::time::Duration;
 
+use wayland_client::backend::WaylandError;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_buffer::WlBuffer, wl_callback, wl_callback::WlCallback,
@@ -92,6 +94,15 @@ pub struct Overlay {
 
 fn lost(e: impl std::fmt::Display) -> String {
     format!("lost the compositor: {e}")
+}
+
+/// Whether it went through; false when the socket is full or empty for now, which is no loss.
+fn passed<T>(result: Result<T, WaylandError>) -> Result<bool, String> {
+    match result {
+        Ok(_) => Ok(true),
+        Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => Ok(false),
+        Err(e) => Err(lost(e)),
+    }
 }
 
 impl Overlay {
@@ -217,7 +228,7 @@ impl Overlay {
         if self.queue.dispatch_pending(&mut self.state).map_err(lost)? > 0 {
             return Ok(());
         }
-        self.queue.flush().map_err(lost)?;
+        let sent = passed(self.queue.flush())?;
         let Some(guard) = self.queue.prepare_read() else {
             return Ok(());
         };
@@ -229,6 +240,9 @@ impl Overlay {
                 revents: 0,
             })
             .collect();
+        if !sent {
+            fds[0].events |= libc::POLLOUT;
+        }
         let limit = timeout.map(|t| libc::timespec {
             tv_sec: t.as_secs() as libc::time_t,
             tv_nsec: libc::c_long::from(t.subsec_nanos() as i32),
@@ -243,8 +257,8 @@ impl Overlay {
                 std::ptr::null(),
             )
         };
-        if ready > 0 && fds[0].revents != 0 {
-            guard.read().map_err(lost)?;
+        if ready > 0 && fds[0].revents & !libc::POLLOUT != 0 {
+            passed(guard.read())?;
         } else {
             drop(guard);
         }

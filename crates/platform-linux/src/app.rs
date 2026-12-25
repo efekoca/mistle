@@ -173,6 +173,10 @@ struct App {
     falls: HashMap<u32, Fall>,
     ledger: Ledger<vk::Buffer>,
     server: Option<Server>,
+    /// The outputs as the last frame found them.
+    outputs: Vec<(u32, String)>,
+    /// Clients have yet to hear of a change.
+    changed: bool,
     start: Instant,
     /// When the next frame is due.
     due: Instant,
@@ -221,6 +225,8 @@ pub fn run(options: Options) -> Result<(), String> {
         falls: HashMap::new(),
         ledger: Ledger::default(),
         server,
+        outputs: Vec::new(),
+        changed: false,
         start,
         due: start,
     };
@@ -236,10 +242,9 @@ pub fn run(options: Options) -> Result<(), String> {
             app.overlay.close();
             return Ok(());
         }
-        if app.control.check_break(clock()) {
-            app.publish();
-        }
+        app.changed |= app.control.check_break(clock());
         let timeout = app.frame()?;
+        app.publish();
         app.overlay
             .wait(timeout, &[mailbox.bell.as_fd(), ending.as_fd()])?;
     }
@@ -267,9 +272,7 @@ impl App {
                         self.windows.moved(window, at);
                     }
                 }
-                if self.covered() != before {
-                    self.publish();
-                }
+                self.changed |= self.covered() != before;
             }
             Event::Client(ServerEvent::Joined(client))
             | Event::Client(ServerEvent::Said(client, Command::Refresh)) => {
@@ -278,11 +281,13 @@ impl App {
             Event::Client(ServerEvent::Said(_, Command::Quit)) => return Heard::Quit,
             Event::Client(ServerEvent::Said(client, command)) => {
                 let now = self.seconds(Instant::now());
+                let before = self.state();
                 let result = self.control.apply(command, clock(), now);
                 for fall in self.falls.values_mut() {
                     fall.set(self.control.settings());
                 }
-                self.publish();
+                // A choice that couldn't be saved still runs; a refused one changed nothing.
+                self.changed |= result.is_ok() || self.state() != before;
                 if let Err(message) = result {
                     self.answer(client, Message::Error { message });
                 }
@@ -298,8 +303,9 @@ impl App {
         }
     }
 
-    fn publish(&self) {
-        if let Some(server) = self.server.as_ref().filter(|s| s.has_clients()) {
+    fn publish(&mut self) {
+        let changed = std::mem::take(&mut self.changed);
+        if let Some(server) = self.server.as_ref().filter(|s| changed && s.has_clients()) {
             server.broadcast(&self.state());
         }
     }
@@ -344,11 +350,12 @@ impl App {
             .iter()
             .map(|o| (o.id, o.name.clone()))
             .collect();
-        let known = self.falls.len();
-        self.falls
-            .retain(|id, _| outputs.iter().any(|(output, _)| output == id));
-        if self.falls.len() != known {
+        if outputs != self.outputs {
+            self.falls
+                .retain(|id, _| outputs.iter().any(|(output, _)| output == id));
             self.forget_piles();
+            self.outputs.clone_from(&outputs);
+            self.changed = true;
         }
         for ((id, name), covered) in outputs.iter().zip(self.covered()) {
             let on = !settings.effects_paused() && !settings.screens_off.contains(name) && !covered;

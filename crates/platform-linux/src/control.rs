@@ -32,7 +32,10 @@ impl Control {
     pub fn new(settings: Settings, path: Option<PathBuf>, clock: Clock, now: f64) -> Self {
         let saved = path
             .as_deref()
-            .map_or_else(|| Ok(Settings::default()), Settings::recover)
+            .map_or_else(
+                || Ok(Settings::default()),
+                |path| Settings::recover_with_dock_default(path, true),
+            )
             .map_err(|e| {
                 format!(
                     "Couldn't read your settings. Check the file and restart Mistle to save changes. {e}"
@@ -320,6 +323,10 @@ mod tests {
             let saved = Settings::recover(path).unwrap();
             assert_eq!(saved.density(), 3);
             assert_eq!(saved.fps(), Settings::default().fps());
+            assert!(
+                saved.dock_support,
+                "snow lies on the panel unless told not to"
+            );
         });
     }
 
