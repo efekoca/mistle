@@ -19,6 +19,7 @@ pub mod lights;
 pub use gather::{faded_at, object_windows};
 pub mod piles;
 pub mod shatter;
+pub mod tree;
 
 use bytemuck::{Pod, Zeroable};
 pub use effects_core::catches_snow;

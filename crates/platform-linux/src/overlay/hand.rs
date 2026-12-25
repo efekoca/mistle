@@ -11,18 +11,10 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 
 use super::{Overlay, State};
+use crate::desktop::Touch;
 
 /// The left button, as the kernel numbers it.
 const LEFT: u32 = 0x110;
-
-/// What the left button does, in the points of the screen where it went down. A drag may leave
-/// that screen.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Touch {
-    Down([f64; 2]),
-    Drag([f64; 2]),
-    Up([f64; 2]),
-}
 
 pub(super) struct Hand {
     // Pointers come from it for as long as it lives.

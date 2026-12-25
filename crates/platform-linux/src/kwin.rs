@@ -77,9 +77,9 @@ pub struct Screen {
     pub y: f64,
     pub w: f64,
     pub h: f64,
-    /// Height at the bottom that maximised windows leave to the panel.
+    /// What a maximised window fills, as x, y, width and height: the rest belongs to panels.
     #[serde(default)]
-    pub reserved: f64,
+    pub area: Option<[f64; 4]>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -210,17 +210,29 @@ impl Windows {
         })
     }
 
+    /// The part of `screen` without the panels at its top and sides, in its own coordinates. A
+    /// panel at the bottom doesn't count: beside it there is room.
+    pub fn open(&self, screen: &Rect) -> Rect {
+        let free = self.free(screen);
+        Rect::new(free.x, free.y, free.width, screen.height - free.y)
+    }
+
+    /// What a maximised window fills of `screen`, in its coordinates.
+    fn free(&self, screen: &Rect) -> Rect {
+        let at = |s: &&Screen| (s.x, s.y) == (screen.x, screen.y);
+        let area = self.screens.iter().find(at).and_then(|s| s.area);
+        let [x, y, w, h] = area.unwrap_or([screen.x, screen.y, screen.width, screen.height]);
+        Rect::new(x, y, w, h).relative_to(screen)
+    }
+
     /// The panel along the bottom of `screen` and the gap under it, in the screen's coordinates.
     ///
     /// Plasma's panel floats inside its window, by the same margin on every side, until an app
     /// window comes near; then it fills the width and stands on the edge. Its window is the same
     /// either way, but the height it reserves is the panel's own.
     pub fn panel(&self, screen: &Rect) -> Option<Rect> {
-        let reserved = self
-            .screens
-            .iter()
-            .find(|s| (s.x, s.y) == (screen.x, screen.y))?
-            .reserved;
+        let free = self.free(screen);
+        let reserved = screen.height - free.y - free.height;
         let shown = |kind| {
             self.known
                 .iter()
@@ -287,7 +299,7 @@ mod tests {
     use super::*;
 
     /// One list as the script sends it.
-    const LIST: &str = r#"{"screens":[{"name":"Virtual-1","x":0,"y":0,"w":1600,"h":1000,"reserved":44}],
+    const LIST: &str = r#"{"screens":[{"name":"Virtual-1","x":0,"y":0,"w":1600,"h":1000,"area":[0,0,1600,956]}],
         "windows":[
             {"id":"{d}","pid":10,"kind":"desktop","x":0,"y":0,"w":1600,"h":1000,"fullscreen":false,"minimized":false,"here":true,"moving":false},
             {"id":"{a}","pid":11,"kind":"app","x":100,"y":80,"w":640,"h":480,"fullscreen":false,"minimized":false,"here":true,"moving":false},
@@ -423,7 +435,7 @@ mod tests {
         assert_eq!(windows.panel(&SCREEN), Some(flat));
         // As Plasma 6.8 reports its floating panel: 46 points high, 8 from every edge.
         let mut floating = with(&report, "{k}", |k| (k.y, k.h) = (938.0, 62.0));
-        floating.screens[0].reserved = 46.0;
+        floating.screens[0].area = Some([0.0, 0.0, 1600.0, 954.0]);
         windows.report(floating.clone(), 2.0);
         assert_eq!(
             windows.panel(&SCREEN),
@@ -436,9 +448,28 @@ mod tests {
             Some(Rect::new(0.0, 954.0, 1600.0, 46.0)),
             "a window near it brings it down"
         );
-        floating.screens[0].reserved = 0.0;
+        floating.screens[0].area = Some([0.0, 0.0, 1600.0, 1000.0]);
         windows.report(floating, 4.0);
         assert_eq!(windows.panel(&SCREEN), None, "one that hides itself");
+    }
+
+    #[test]
+    fn panels_at_the_top_and_the_sides_take_their_room() {
+        let (mut windows, mut report) = listed();
+        assert_eq!(windows.open(&SCREEN), SCREEN, "one at the bottom does not");
+        report.screens[0] = Screen {
+            x: 1600.0,
+            area: Some([1650.0, 30.0, 1550.0, 926.0]),
+            ..report.screens[0].clone()
+        };
+        windows.report(report, 2.0);
+        let second = Rect {
+            x: 1600.0,
+            ..SCREEN
+        };
+        let open = Rect::new(50.0, 30.0, 1550.0, 970.0);
+        assert_eq!(windows.open(&second), open);
+        assert_eq!(windows.open(&SCREEN), SCREEN, "KWin has yet to tell");
     }
 
     #[test]
@@ -458,6 +489,7 @@ mod tests {
         two.screens.push(Screen {
             name: "Virtual-2".into(),
             x: 1600.0,
+            area: Some([1600.0, 0.0, 1600.0, 956.0]),
             ..two.screens[0].clone()
         });
         windows.report(two, 4.0);

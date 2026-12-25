@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use naga::back::{pipeline_constants, spv};
@@ -16,12 +16,19 @@ fn main() {
     let spirv = out.join("spirv");
     fs::create_dir_all(&spirv).expect("create the SPIR-V folder");
 
-    let outfits = "../../assets/art/Snowman.png";
-    println!("cargo::rerun-if-changed={outfits}");
-    let pixels = effects_render::bake::snowman(outfits.as_ref())
-        .unwrap_or_else(|e| panic!("bake {outfits}: {e}"));
-    let packed = effects_render::atlas::compress(&pixels);
-    fs::write(out.join("snowman.deflate"), packed).expect("write the snowmen's outfits");
+    type Bake = fn(&Path) -> effects_render::bake::Result<Vec<u8>>;
+    let bakers: [(&str, Bake); 2] = [
+        ("Snowman", effects_render::bake::snowman),
+        ("Tree", effects_render::bake::tree),
+    ];
+    for (name, bake) in bakers {
+        let art = format!("../../assets/art/{name}.png");
+        println!("cargo::rerun-if-changed={art}");
+        let pixels = bake(art.as_ref()).unwrap_or_else(|e| panic!("bake {art}: {e}"));
+        let packed = effects_render::atlas::compress(&pixels);
+        let file = format!("{}.deflate", name.to_ascii_lowercase());
+        fs::write(out.join(file), packed).expect("write the art");
+    }
 
     // The same module the Mac and Windows builds translate.
     let wgsl = [

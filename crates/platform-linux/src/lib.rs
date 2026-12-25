@@ -4,6 +4,7 @@
 #[cfg(target_os = "linux")]
 mod app;
 pub mod control;
+pub mod desktop;
 pub mod games;
 #[cfg(unix)]
 pub mod ipc;

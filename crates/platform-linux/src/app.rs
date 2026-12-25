@@ -4,29 +4,28 @@
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ash::vk;
 use effects_core::effects_break::Clock;
 use effects_core::ipc::server::{Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
-use effects_core::objects::{Desks, Objects, PlacementError, snowball_screen};
+use effects_core::objects::{SnowballScope, snowball_screen};
 use effects_core::panel::Action;
 use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
 use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
 use effects_render::piles::Ledger;
-use effects_render::{Snow, has_heap, object_windows};
+use effects_render::{Snow, has_heap, object_windows, tree};
 
 use crate::control::Control;
+use crate::desktop::{Counts, Desktop, Room, Wish};
 use crate::kwin::{self, Feed, Windows};
-use crate::overlay::{Overlay, Page, Size, Touch};
+use crate::overlay::{Overlay, Page, Size};
 use crate::scene::{Frame, Painter, Scene, outfit};
 use crate::system::{self, Change, Session};
 use crate::tray::{Shown, Tray};
@@ -141,50 +140,10 @@ fn local_minutes() -> f64 {
     local_minutes_at(now.unwrap_or_default().as_secs())
 }
 
-/// Writes the objects in order, away from the loop: every write waits for the disk.
-struct Saver {
-    queue: Option<Sender<(PathBuf, Objects)>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Saver {
-    fn start(mailbox: Mailbox) -> io::Result<Self> {
-        let (queue, asked) = mpsc::channel::<(PathBuf, Objects)>();
-        let thread = thread::Builder::new()
-            .name("objects".into())
-            .spawn(move || {
-                while let Ok((path, objects)) = asked.recv() {
-                    let saved = objects.save(&path);
-                    let saved = saved.map_err(|e| format!("Couldn't save desktop positions. {e}"));
-                    mailbox.post(Event::Saved(saved));
-                }
-            })?;
-        Ok(Self {
-            queue: Some(queue),
-            thread: Some(thread),
-        })
-    }
-
-    fn save(&self, desks: &Desks) {
-        if let (Some(queue), Some(objects)) = (&self.queue, desks.to_save()) {
-            let _ = queue.send(objects);
-        }
-    }
-}
-
-impl Drop for Saver {
-    /// Waits for what is still to be written.
-    fn drop(&mut self) {
-        self.queue = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
 /// A screen's snow. It outlives the surface it is shown on, so a pause keeps the piles.
 struct Fall {
     points: [u32; 2],
+    room: Room,
     scene: Scene,
     snow: Snow,
     local: Snapshot,
@@ -215,6 +174,10 @@ impl Fall {
         snow.set_reduce_motion(around.session.reduce_motion);
         let mut fall = Self {
             points: size.points,
+            room: Room {
+                size: size.points.map(f64::from),
+                top: 0.0,
+            },
             scene: Scene::new(painter)?,
             snow,
             local: Snapshot::default(),
@@ -269,11 +232,7 @@ struct App {
     /// By output.
     falls: HashMap<u32, Fall>,
     ledger: Ledger<vk::Buffer>,
-    /// What lies on each screen, by its key.
-    desks: Desks,
-    saver: Saver,
-    /// The user holds something from the desktop.
-    held: bool,
+    desktop: Desktop,
     server: Option<Server>,
     tray: Option<Tray>,
     /// The outputs as the last frame found them.
@@ -329,11 +288,13 @@ pub fn run(options: Options) -> Result<(), String> {
         let mailbox = mailbox.clone();
         system::follow(move |change| mailbox.post(Event::System(change)));
     }
-    let desks = Desks::load(options.path.clone());
+    let desktop = {
+        let mailbox = mailbox.clone();
+        let told = move |saved| mailbox.post(Event::Saved(saved));
+        Desktop::load(options.path.clone(), &options.settings, told).map_err(|e| e.to_string())?
+    };
     let mut control = Control::new(options.settings, options.path, clock(), 0.0);
-    control.objects_error = desks.load_error().map(|e| {
-        format!("Couldn't read desktop positions. Check objects.json and restart Mistle. {e}")
-    });
+    control.objects_error = desktop.load_error();
     let start = Instant::now();
     let mut app = App {
         control,
@@ -345,9 +306,7 @@ pub fn run(options: Options) -> Result<(), String> {
         front: None,
         falls: HashMap::new(),
         ledger: Ledger::default(),
-        desks,
-        saver: Saver::start(mailbox.clone()).map_err(|e| e.to_string())?,
-        held: false,
+        desktop,
         server,
         tray: None,
         outputs: Vec::new(),
@@ -411,7 +370,8 @@ impl App {
             }
             Event::Client(ServerEvent::Joined(client))
             | Event::Client(ServerEvent::Said(client, Command::Refresh)) => {
-                self.answer(client, self.state());
+                let state = self.state();
+                self.answer(client, state);
             }
             Event::Client(ServerEvent::Said(_, Command::Quit)) => return Heard::Quit,
             Event::Client(ServerEvent::Said(client, command)) => {
@@ -441,69 +401,98 @@ impl App {
     /// Lets the user's hand move what it holds.
     fn touch(&mut self) {
         let now = self.seconds(Instant::now());
-        let layer = self.control.settings().object_layer();
         for (output, touch) in self.overlay.touches() {
             let name = self.outputs.iter().find(|(id, _)| *id == output);
-            let (Some((_, name)), Some(fall)) = (name, self.falls.get(&output)) else {
-                continue;
-            };
-            let held = &mut self.held;
-            self.desks
-                .desk(name, fall.points.map(f64::from), |desk| match touch {
-                    Touch::Down(at) => {
-                        *held = desk.hit_area(at, &[], None, layer, false).is_some()
-                            && desk.grab(at, now);
-                    }
-                    Touch::Drag(at) if *held => desk.drag(at, now),
-                    Touch::Up(at) if std::mem::take(held) => {
-                        if desk.holding_cat() {
-                            desk.drag(at, now);
-                        }
-                        desk.release(now);
-                    }
-                    _ => {}
-                });
+            if let (Some((_, name)), Some(fall)) = (name, self.falls.get(&output)) {
+                self.desktop.touch(name, fall.room, touch, now);
+            }
         }
     }
 
-    /// Puts a snowball on the screen called `screen`, or on the one the pointer is on.
-    fn make_snowball(&mut self, screen: Option<&str>) -> Result<(), String> {
+    /// Where the pointer was last seen; nowhere before it has moved.
+    fn pointer(&self) -> [f64; 2] {
+        let pointer = self.feed.as_ref().and_then(Feed::pointer);
+        pointer.unwrap_or([f64::NAN; 2])
+    }
+
+    /// The key of the screen called `screen`, or of the one the pointer is on, and a place there.
+    fn target(&self, screen: Option<&str>) -> Result<(String, f64), String> {
         let screens: Vec<(String, Rect)> = self
             .outputs
             .iter()
             .filter_map(|(_, name)| Some((name.clone(), self.windows.screen(name)?)))
             .collect();
-        let pointer = self.feed.as_ref().and_then(Feed::pointer);
-        let pointer = pointer.unwrap_or([f64::NAN; 2]);
-        let settings = self.control.settings();
-        let (key, x) = snowball_screen(screen, &settings.screens_off, pointer, screens)?;
+        let off = &self.control.settings().screens_off;
+        Ok(snowball_screen(screen, off, self.pointer(), screens)?)
+    }
+
+    fn grant(
+        &mut self,
+        screen: Option<&str>,
+        wish: impl FnOnce(f64) -> Wish,
+    ) -> Result<(), String> {
+        let (key, x) = self.target(screen)?;
         let output = self.outputs.iter().find(|(_, name)| *name == key);
         let fall = output.and_then(|(id, _)| self.falls.get(id));
         let fall = fall.ok_or("Try again on a connected display.")?;
-        let windows = object_windows(settings.object_layer(), &fall.local.windows);
-        let (dock, still) = (fall.snow.dock(), self.around.session.reduce_motion);
-        self.desks
-            .desk(&key, fall.points.map(f64::from), |desk| {
-                desk.make_snowball(x, dock, windows, still)
-            })
-            .map_err(|e| {
-                match e {
-                    PlacementError::Full => "This display has reached its snowball limit.",
-                    PlacementError::NoRoom => {
-                        "Make some space along the bottom of the screen and try again."
-                    }
-                }
-                .into()
-            })
+        let layer = self.control.settings().object_layer();
+        let windows = object_windows(layer, &fall.local.windows);
+        let still = self.around.session.reduce_motion;
+        let panel = fall.snow.dock();
+        self.changed = true;
+        self.desktop
+            .grant(wish(x), &key, fall.room, panel, windows, still)
+    }
+
+    /// Does what a command asks of the things on the desktop; gives back one that asks something
+    /// else.
+    fn arrange(&mut self, command: Command) -> Result<Result<(), String>, Command> {
+        let done = match command {
+            Command::MakeSnowball { screen } => self.grant(screen.as_deref(), Wish::Snowball),
+            Command::StackSnowballs { screen } => self.grant(screen.as_deref(), |_| Wish::Stack),
+            Command::SeparateSnowman { screen } => {
+                self.grant(screen.as_deref(), |_| Wish::Separate)
+            }
+            Command::RemoveSnowballs { all: true, screen } => match screen {
+                Some(_) => Err("Choose one display or all displays.".into()),
+                None => self.desktop.remove_snowballs(SnowballScope::All),
+            },
+            Command::RemoveSnowballs { all: false, screen } => self
+                .target(screen.as_deref())
+                .and_then(|(key, _)| self.desktop.remove_snowballs(SnowballScope::Screen(&key))),
+            Command::UndoRemoveSnowballs => {
+                let off = &self.control.settings().screens_off;
+                let on: Vec<_> = self
+                    .outputs
+                    .iter()
+                    .filter(|(_, name)| !off.contains(name))
+                    .filter_map(|(id, name)| Some((name.clone(), self.falls.get(id)?.room.size)))
+                    .collect();
+                self.desktop.undo_removal(&on)
+            }
+            Command::ResetTreePositions => {
+                self.desktop.reset_tree_positions();
+                Ok(())
+            }
+            other => return Err(other),
+        };
+        self.changed = true;
+        Ok(done)
     }
 
     fn obey(&mut self, command: Command) -> Result<(), String> {
-        if let Command::MakeSnowball { screen } = &command {
-            return self.make_snowball(screen.as_deref());
-        }
+        let command = match self.arrange(command) {
+            Ok(done) => return done,
+            Err(command) => command,
+        };
         let now = self.seconds(Instant::now());
         let before = self.state();
+        let forget = command.invalidates_snowball_undo();
         let result = self.control.apply(command, clock(), now);
+        if forget && result.is_ok() {
+            self.desktop.forget_removal();
+        }
+        self.desktop.set(self.control.settings());
         for fall in self.falls.values_mut() {
             fall.set(self.control.settings());
         }
@@ -550,11 +539,17 @@ impl App {
         if !std::mem::take(&mut self.changed) {
             return;
         }
-        if let Some(server) = self.server.as_ref().filter(|s| s.has_clients()) {
-            server.broadcast(&self.state());
+        if self.server.as_ref().is_some_and(Server::has_clients) {
+            let state = self.state();
+            if let Some(server) = &self.server {
+                server.broadcast(&state);
+            }
         }
-        if let Some(tray) = &self.tray {
-            tray.show(self.shown());
+        if self.tray.is_some() {
+            let shown = self.shown();
+            if let Some(tray) = &self.tray {
+                tray.show(shown);
+            }
         }
     }
 
@@ -571,13 +566,25 @@ impl App {
             .collect()
     }
 
-    fn state(&self) -> Message {
-        Message::State(Box::new(self.control.state(&self.screens())))
+    fn state(&mut self) -> Message {
+        let counts = self.counts();
+        Message::State(Box::new(self.control.state(&self.screens(), &counts)))
     }
 
-    fn shown(&self) -> Shown {
+    fn counts(&mut self) -> Counts {
+        let keys: Vec<String> = self
+            .overlay
+            .outputs()
+            .iter()
+            .map(|o| o.name.clone())
+            .collect();
+        self.desktop.counts(&keys)
+    }
+
+    fn shown(&mut self) -> Shown {
         let minute = |unix_ms| local_minutes_at(unix_ms / 1000) as u64 % 1440;
-        let panel = self.control.panel(&self.screens(), minute);
+        let counts = self.counts();
+        let panel = self.control.panel(&self.screens(), &counts, minute);
         Shown::new(&panel, self.control.settings().paused)
     }
 
@@ -611,6 +618,8 @@ impl App {
             self.falls
                 .retain(|id, _| outputs.iter().any(|(output, _)| output == id));
             self.forget_piles();
+            self.desktop
+                .keep_screens(|key| outputs.iter().any(|(_, name)| name == key));
             self.outputs.clone_from(&outputs);
             self.changed = true;
         }
@@ -698,7 +707,9 @@ impl App {
             .windows
             .screen(name)
             .unwrap_or(Rect::new(0.0, 0.0, width, height));
+        fall.room.top = self.windows.open(&frame).y;
         let Fall {
+            room,
             scene,
             snow,
             local,
@@ -743,25 +754,34 @@ impl App {
         }
         let layer = settings.object_layer();
         let scooped = Some(scene.scooped());
-        let (edited, heads) = self.desks.desk(name, [width, height], |desk| {
+        let (edited, heads, stand) = self.desktop.on(name, *room, |desk| {
             let edited = snow.step_objects(desk, layer, &local.windows, now, scooped);
-            (edited, desk.snowman_heads())
+            let stand = desk.tree_base().map(|base| tree::Stand {
+                base,
+                scale: desk.tree_scale(),
+            });
+            (edited, desk.snowman_heads(), stand)
         });
         if edited {
-            self.saver.save(&self.desks);
+            self.desktop.save();
+            self.changed = true;
         }
-        if !self.held {
+        let tree = stand.map_or_else(Vec::new, |stand| {
+            let still = self.around.session.reduce_motion;
+            tree::sprites(&settings.tree(), true, stand, still, now)
+        });
+        snow.track(local.trail.make_contiguous());
+        snow.step(&local.windows, &local.held);
+        if !self.desktop.holding() {
             let windows = object_windows(layer, &local.windows);
             let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
-            let area = self.desks.desk(name, [width, height], |desk| {
+            let area = self.desktop.on(name, *room, |desk| {
                 let params = snow.params();
                 params.desktop_hover(desk, pointer?, &local.windows, panel, layer)
             });
             let covers = windows.iter().map(|w| w.frame).chain(panel);
             self.overlay.reach(id, area.map(|a| a.rect), covers);
         }
-        snow.track(local.trail.make_contiguous());
-        snow.step(&local.windows, &local.held);
         *packed = has_heap(snow.params()).then(|| snow.heap_generation());
         let copies = Ledger::copies(&incoming, snow);
         let step = Frame {
@@ -769,6 +789,7 @@ impl App {
             copies: &copies,
             shatter: snow.shatter_frame(),
             outfit: outfit(heads, settings.snowman_style()),
+            tree: &tree,
         };
         let picture = match page {
             Page::Straight(target) => {

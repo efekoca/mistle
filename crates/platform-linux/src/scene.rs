@@ -1,6 +1,7 @@
 //! Draws `effects_render`'s snow with Vulkan: what every screen shares, and one screen's
 //! simulation with the picture it makes.
 
+use std::cell::OnceCell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -11,7 +12,7 @@ use effects_render::shatter::{
 };
 use effects_render::{
     BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, PEAK_BYTES, PEAKS_OFFSET, Params, SLOTS,
-    WORKGROUP, atlas, ball_runs, flake_atlas, has_heap,
+    WORKGROUP, atlas, ball_runs, flake_atlas, has_heap, tree,
 };
 
 use crate::vulkan::{
@@ -24,9 +25,9 @@ pub const FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 /// One slot's row of heights or slopes.
 const ROW: usize = COLS * size_of::<u32>();
 
-/// What the snowmen wear: 960 by 576 pixels, B, G, R, A, premultiplied.
+/// What the snowmen wear, and the parts of the tree: B, G, R, A, premultiplied.
 static OUTFITS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/snowman.deflate"));
-const OUTFITS_SIZE: [u32; 2] = [960, 576];
+static TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tree.deflate"));
 /// A snowman's ball and the eight things on it.
 const PARTS: usize = 9;
 
@@ -39,6 +40,7 @@ enum Pass {
     Gather,
     Deposit,
     Piles,
+    Tree,
     Balls,
     Snowmen,
     /// The pieces of a broken snowman.
@@ -50,7 +52,7 @@ enum Pass {
     Flakes,
 }
 
-const PASSES: usize = 13;
+const PASSES: usize = 14;
 /// A compute shader, or a vertex and a fragment shader.
 const SHADERS: [&[&str]; PASSES] = [
     &["init"],
@@ -59,6 +61,7 @@ const SHADERS: [&[&str]; PASSES] = [
     &["gather"],
     &["deposit_shatter"],
     &["snow_vs", "snow_fs"],
+    &["tree_vs", "tree_fs"],
     &["ball_vs", "ball_fs"],
     &["snowman_vs", "snowman_fs"],
     &["shatter_clump_vs", "shatter_clump_fs"],
@@ -68,16 +71,26 @@ const SHADERS: [&[&str]; PASSES] = [
     &["flake_vs", "flake_fs"],
 ];
 
-/// The device and what is made once for all screens.
+/// What `cell` holds, made the first time it is asked for.
+fn once<T>(cell: &OnceCell<T>, make: impl FnOnce() -> Result<T>) -> Result<&T> {
+    if let Some(made) = cell.get() {
+        return Ok(made);
+    }
+    let made = make()?;
+    Ok(cell.get_or_init(|| made))
+}
+
+/// The device and what all screens share. Most of it waits until something that needs it shows.
 pub struct Painter {
     pub gpu: Rc<Gpu>,
     /// Leaves the picture to be read back, or to be shown.
     pass: vk::RenderPass,
     pub screen_pass: vk::RenderPass,
     /// By `Pass`.
-    pipelines: Vec<Pipeline>,
-    crystals: Image,
-    outfits: Image,
+    pipelines: [OnceCell<Pipeline>; PASSES],
+    crystals: OnceCell<Image>,
+    outfits: OnceCell<Image>,
+    tree: OnceCell<Image>,
     sampler: vk::Sampler,
 }
 
@@ -92,36 +105,57 @@ impl Painter {
             vk::RenderPass::null()
         };
         Ok(Rc::new(Self {
-            pipelines: SHADERS
-                .iter()
-                .map(|names| match names {
-                    [compute] => gpu.compute(compute),
-                    [vs, fs] => gpu.graphics(vs, fs, pass),
-                    other => unreachable!("{other:?}"),
-                })
-                .collect::<Result<_>>()?,
-            crystals: crystals(&gpu)?,
-            outfits: {
-                let [width, height] = OUTFITS_SIZE;
-                let pixels = atlas::decompress(OUTFITS, (width * height * 4) as usize);
-                // Down to a sixteenth, for a new snowball on a coarse screen.
-                image(&gpu, &pixels, OUTFITS_SIZE, 1, 5, FORMAT)?
-            },
+            pipelines: Default::default(),
+            crystals: OnceCell::new(),
+            outfits: OnceCell::new(),
+            tree: OnceCell::new(),
             sampler: gpu.linear_sampler()?,
             pass,
             screen_pass,
             gpu,
         }))
     }
+
+    fn pipeline(&self, pass: Pass) -> Result<&Pipeline> {
+        once(&self.pipelines[pass as usize], || {
+            match SHADERS[pass as usize] {
+                [compute] => self.gpu.compute(compute),
+                [vs, fs] => self.gpu.graphics(vs, fs, self.pass),
+                other => unreachable!("{other:?}"),
+            }
+        })
+    }
+
+    /// What `pass` paints with.
+    fn art(&self, pass: Pass) -> Result<Option<&Image>> {
+        let unpack = |packed, [width, height]: [usize; 2], levels| {
+            let pixels = atlas::decompress(packed, width * height * 4);
+            let size = [width as u32, height as u32];
+            image(&self.gpu, &pixels, size, 1, levels, FORMAT)
+        };
+        match pass {
+            Pass::Flakes => once(&self.crystals, || crystals(&self.gpu)),
+            // Down to a sixteenth, for a new snowball on a coarse screen.
+            Pass::Snowmen | Pass::Accessories => {
+                once(&self.outfits, || unpack(OUTFITS, atlas::SNOWMAN_SIZE, 5))
+            }
+            // The shader makes its own smaller sizes.
+            Pass::Tree => once(&self.tree, || unpack(TREE, atlas::TREE_SIZE, 1)),
+            _ => return Ok(None),
+        }
+        .map(Some)
+    }
 }
 
 impl Drop for Painter {
     fn drop(&mut self) {
-        for pipeline in &self.pipelines {
+        for pipeline in self.pipelines.iter().filter_map(OnceCell::get) {
             self.gpu.destroy_pipeline(pipeline);
         }
-        self.gpu.destroy_image(&self.crystals);
-        self.gpu.destroy_image(&self.outfits);
+        let art = [&self.crystals, &self.outfits, &self.tree];
+        for image in art.into_iter().filter_map(OnceCell::get) {
+            self.gpu.destroy_image(image);
+        }
         // SAFETY: `run` waits for the GPU, and every scene is gone by now.
         unsafe {
             self.gpu.device.destroy_sampler(self.sampler, None);
@@ -276,6 +310,8 @@ pub struct Frame<'a> {
     pub copies: &'a [(vk::Buffer, usize, usize)],
     pub shatter: ShatterFrame<'a>,
     pub outfit: [u32; 2],
+    /// The pieces of the tree, back to front.
+    pub tree: &'a [tree::Sprite],
 }
 
 impl<'a> From<&'a Params> for Frame<'a> {
@@ -285,6 +321,7 @@ impl<'a> From<&'a Params> for Frame<'a> {
             copies: &[],
             shatter: ShatterFrame::default(),
             outfit: [0, 0],
+            tree: &[],
         }
     }
 }
@@ -298,8 +335,9 @@ pub fn outfit(heads: u32, style: SnowmanStyle) -> [u32; 2] {
     }
 }
 
-/// What the shaders read about broken snowmen, and what whole ones wear.
+/// What the shaders read about the tree, broken snowmen and what whole ones wear.
 struct Loose {
+    tree: Buffer,
     outfit: Buffer,
     deposits: Buffer,
     chunks: Buffer,
@@ -312,6 +350,7 @@ impl Loose {
     fn new(gpu: &Gpu) -> Result<Self> {
         let uniform = |size| gpu.buffer(size, vk::BufferUsageFlags::UNIFORM_BUFFER);
         Ok(Self {
+            tree: uniform(size_of::<[tree::Sprite; tree::CAPACITY]>())?,
             outfit: uniform(size_of::<[u32; 2]>())?,
             deposits: uniform(size_of::<ShatterDeposits>())?,
             chunks: uniform(size_of::<ShatterClumps>())?,
@@ -321,8 +360,9 @@ impl Loose {
         })
     }
 
-    fn all(&self) -> [&Buffer; 6] {
+    fn all(&self) -> [&Buffer; 7] {
         [
+            &self.tree,
             &self.outfit,
             &self.deposits,
             &self.chunks,
@@ -351,7 +391,7 @@ pub struct Scene {
     loose: Loose,
     pool: vk::DescriptorPool,
     /// By `Pass`, for either of `heights` coming first.
-    sets: [Vec<Vec<vk::DescriptorSet>>; 2],
+    sets: [[OnceCell<Vec<vk::DescriptorSet>>; PASSES]; 2],
     /// Which of `heights` the last frame settled from.
     current: usize,
     seeded: bool,
@@ -372,36 +412,6 @@ impl Scene {
         let tracks = gpu.private_buffer(SLOTS * ROW, storage)?;
         let pool = gpu.descriptor_pool(2 * PASSES as u32)?;
         let loose = Loose::new(gpu)?;
-        let bind = |current: usize| -> Result<Vec<Vec<vk::DescriptorSet>>> {
-            let bound = painter
-                .pipelines
-                .iter()
-                .enumerate()
-                .map(|(pass, pipeline)| {
-                    gpu.bind(pool, pipeline, &|b| match (b.group, b.binding) {
-                        (0, 0) => Resource::Buffer(params.buffer),
-                        (0, 1 | 4) => Resource::Buffer(particles.buffer),
-                        (0, 2) => Resource::Buffer(heights[current].buffer),
-                        (0, 3 | 5) => Resource::Buffer(heights[1 - current].buffer),
-                        (0, 6) => Resource::Buffer(scooped.buffer),
-                        (0, 10 | 11) => Resource::Buffer(tracks.buffer),
-                        (0, 17) => Resource::Buffer(loose.outfit.buffer),
-                        (0, 21) => Resource::Buffer(loose.deposits.buffer),
-                        (0, 22) if pass == Pass::Chunks as usize => {
-                            Resource::Buffer(loose.chunks.buffer)
-                        }
-                        (0, 22) => Resource::Buffer(loose.clumps.buffer),
-                        (0, 23) => Resource::Buffer(loose.powder.buffer),
-                        (0, 24) => Resource::Buffer(loose.accessories.buffer),
-                        (1, 0) => Resource::Image(painter.outfits.view),
-                        (1, 2) => Resource::Image(painter.crystals.view),
-                        (1, 1 | 3) => Resource::Sampler(painter.sampler),
-                        other => panic!("nothing to bind at {other:?}"),
-                    })
-                });
-            bound.collect()
-        };
-        let sets = [bind(0)?, bind(1)?];
         Ok(Self {
             painter: painter.clone(),
             canvas: None,
@@ -414,10 +424,41 @@ impl Scene {
             tracks,
             loose,
             pool,
-            sets,
+            sets: Default::default(),
             current: 0,
             seeded: false,
         })
+    }
+
+    /// `pass` with what it reads, settling from the height buffer `current`.
+    fn bound(&self, pass: Pass, current: usize) -> Result<Bound<'_>> {
+        let painter = &self.painter;
+        let pipeline = painter.pipeline(pass)?;
+        let sets = once(&self.sets[current][pass as usize], || {
+            let art = painter.art(pass)?;
+            let loose = &self.loose;
+            painter
+                .gpu
+                .bind(self.pool, pipeline, &|b| match (b.group, b.binding) {
+                    (0, 0) => Resource::Buffer(self.params.buffer),
+                    (0, 1 | 4) => Resource::Buffer(self.particles.buffer),
+                    (0, 2) => Resource::Buffer(self.heights[current].buffer),
+                    (0, 3 | 5) => Resource::Buffer(self.heights[1 - current].buffer),
+                    (0, 6) => Resource::Buffer(self.scooped.buffer),
+                    (0, 8) => Resource::Buffer(loose.tree.buffer),
+                    (0, 10 | 11) => Resource::Buffer(self.tracks.buffer),
+                    (0, 17) => Resource::Buffer(loose.outfit.buffer),
+                    (0, 21) => Resource::Buffer(loose.deposits.buffer),
+                    (0, 22) if pass == Pass::Chunks => Resource::Buffer(loose.chunks.buffer),
+                    (0, 22) => Resource::Buffer(loose.clumps.buffer),
+                    (0, 23) => Resource::Buffer(loose.powder.buffer),
+                    (0, 24) => Resource::Buffer(loose.accessories.buffer),
+                    (1, 0 | 2) => Resource::Image(art.expect("the pass has art").view),
+                    (1, 1 | 3) => Resource::Sampler(painter.sampler),
+                    other => panic!("nothing to bind at {other:?}"),
+                })
+        })?;
+        Ok((pipeline, sets))
     }
 
     /// The piles as the last frame left them.
@@ -461,6 +502,10 @@ impl Scene {
     fn passes(&self, frame: &Frame<'_>) -> Vec<(Pass, Range<usize>)> {
         let (gpu, loose, params) = (&self.painter.gpu, &self.loose, frame.params);
         let mut passes = vec![(Pass::Piles, 0..SLOTS)];
+        if !frame.tree.is_empty() {
+            gpu.write(&loose.tree, 0, bytemuck::cast_slice(frame.tree));
+            passes.push((Pass::Tree, 0..frame.tree.len()));
+        }
         // What the user holds or throws comes in front of the rest.
         let held = params.held_balls;
         let dressed = params.ball_count >= 2 && frame.outfit[0] != 0;
@@ -509,29 +554,30 @@ impl Scene {
         let gpu = &self.painter.gpu;
         gpu.write(&self.params, 0, bytemuck::bytes_of(params));
         let flying = (params.count + params.debris) as usize;
-        let bound = |pass: Pass| -> Bound<'_> {
-            let i = pass as usize;
-            (&self.painter.pipelines[i], &self.sets[current][i])
-        };
-        let passes: Vec<_> = self
+        let bound = |pass| self.bound(pass, current);
+        let passes = self
             .passes(&frame)
             .into_iter()
-            .map(|(pass, instances)| (bound(pass), instances))
-            .collect();
+            .map(|(pass, instances)| Ok((bound(pass)?, instances)))
+            .collect::<Result<Vec<_>>>()?;
         let deposits = frame.shatter.deposits.filter(|d| d.count > 0);
         if let Some(deposits) = deposits {
             gpu.write(&self.loose.deposits, 0, bytemuck::bytes_of(deposits));
         }
+        let seeds = (!self.seeded).then(|| bound(Pass::Seed)).transpose()?;
+        let moves = (flying > 0).then(|| bound(Pass::Move)).transpose()?;
+        let settles = bound(Pass::Settle)?;
+        let gathers = params.gather_slot < SLOTS as u32;
+        let touches = [(Pass::Gather, gathers), (Pass::Deposit, deposits.is_some())]
+            .into_iter()
+            .filter(|(_, on)| *on)
+            .map(|(pass, _)| bound(pass))
+            .collect::<Result<Vec<_>>>()?;
         gpu.run_between(target.between, |d, c| {
             let settle = || barrier(d, c, Work::ComputeOrCopy, Work::ComputeOrCopy);
             settle();
-            if !self.seeded {
-                dispatch(
-                    d,
-                    c,
-                    bound(Pass::Seed),
-                    (MAX_PARTICLES + DEBRIS).max(BED_SIZE),
-                );
+            if let Some(seeds) = seeds {
+                dispatch(d, c, seeds, (MAX_PARTICLES + DEBRIS).max(BED_SIZE));
                 settle();
             }
             for &(from, there, here) in copies {
@@ -551,17 +597,14 @@ impl Scene {
             if !copies.is_empty() {
                 settle();
             }
-            if flying > 0 {
-                dispatch(d, c, bound(Pass::Move), flying);
+            if let Some(moves) = moves {
+                dispatch(d, c, moves, flying);
                 barrier(d, c, Work::Compute, Work::Compute);
             }
-            dispatch(d, c, bound(Pass::Settle), SLOTS * COLS);
-            let gathers = params.gather_slot < SLOTS as u32;
-            for (pass, on) in [(Pass::Gather, gathers), (Pass::Deposit, deposits.is_some())] {
-                if on {
-                    barrier(d, c, Work::Compute, Work::Compute);
-                    dispatch(d, c, bound(pass), 1);
-                }
+            dispatch(d, c, settles, SLOTS * COLS);
+            for touch in touches {
+                barrier(d, c, Work::Compute, Work::Compute);
+                dispatch(d, c, touch, 1);
             }
             barrier(d, c, Work::Compute, Work::CopyOrHost);
             if has_heap(params) {

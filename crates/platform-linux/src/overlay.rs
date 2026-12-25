@@ -34,8 +34,6 @@ mod chain;
 mod hand;
 mod shm;
 
-pub use hand::Touch;
-
 /// Scales come in this many parts to the point.
 const WHOLE: u32 = 120;
 

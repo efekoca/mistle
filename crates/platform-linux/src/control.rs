@@ -9,6 +9,8 @@ use effects_core::panel::{self, Panel};
 use effects_core::weather::{Automatic, Chosen, RestingWind, Weather};
 use effects_core::{DENSITIES, FRAME_RATES, Settings, WINDS};
 
+use crate::desktop::Counts;
+
 /// Seconds between looks at the resting wind, which changes far slower than that.
 const SHARE_EVERY: f64 = 30.0;
 
@@ -143,8 +145,9 @@ impl Control {
     }
 
     /// `screens` in order: key, name, and whether a full-screen window covers it.
-    pub fn state(&self, screens: &[(String, String, bool)]) -> ipc::State {
+    pub fn state(&self, screens: &[(String, String, bool)], counts: &Counts) -> ipc::State {
         let s = &self.settings;
+        let lying = |key: &String| counts.screens.iter().find(|(k, ..)| k == key);
         let on = |key: &String| !s.screens_off.contains(key);
         ipc::State {
             version: ipc::VERSION,
@@ -167,9 +170,9 @@ impl Control {
             },
             keep_windows_clean: s.keep_windows_clean,
             window_snow: Some(s.window_snow()),
-            tree: None,
+            tree: Some(s.tree()),
             tree_gifts: None,
-            tree_size: None,
+            tree_size: Some(s.tree_size()),
             object_layer: Some(s.object_layer()),
             snowman_style: Some(s.snowman_style()),
             flake_mode: Some(s.flake_mode()),
@@ -197,8 +200,8 @@ impl Control {
                         .then(|| self.paused_reason(*covered))
                         .flatten()
                         .map(str::to_owned),
-                    snowballs: None,
-                    undo_snowballs: None,
+                    snowballs: lying(key).map(|&(_, here, _)| here),
+                    undo_snowballs: lying(key).and_then(|&(.., undo)| undo),
                 })
                 .collect(),
             previewing: false,
@@ -219,13 +222,13 @@ impl Control {
             power_saving: self.saving,
             wind_resting: Some(self.rests()),
             wind_held: Some(s.held_share().is_some()),
-            snowballs: None,
+            snowballs: Some(counts.all),
             snowman: None,
             memory: None,
             recipe: None,
             recipe_trial: None,
             objects_error: self.objects_error.clone(),
-            undo_snowballs: None,
+            undo_snowballs: counts.undo,
             restored_snowballs: None,
             crash_report_ms: None,
             wallpaper_restore_keys: None,
@@ -252,15 +255,16 @@ impl Control {
     pub fn panel(
         &self,
         screens: &[(String, String, bool)],
+        counts: &Counts,
         minute: impl FnOnce(u64) -> u64,
     ) -> Panel {
         let context = panel::Context {
             status: self.status(screens),
             event: panel::Event::Idle,
-            event_available: false,
-            can_remove: false,
+            event_available: true,
+            can_remove: counts.all != ipc::Snowballs::default(),
             has_home: false,
-            can_undo_remove: false,
+            can_undo_remove: counts.undo.is_some(),
             can_hide_else: false,
             else_hidden: false,
         };
@@ -316,6 +320,8 @@ fn supported(command: &Command) -> bool {
             | Command::SetSnowfall { .. }
             | Command::SetAutomaticWeather { .. }
             | Command::SetScreen { .. }
+            | Command::SetTree { .. }
+            | Command::SetTreeSize { .. }
             | Command::SetObjectLayer { .. }
             | Command::SetSnowmanStyle { .. }
             | Command::ResetEffects
@@ -395,7 +401,7 @@ mod tests {
             assert!(c.apply(Command::SetFps { fps: 60 }, clock(0), 0.0).is_err());
             assert_eq!(c.settings().fps(), 60, "it still runs");
             assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
-            let state = c.state(&screens([false; 2]));
+            let state = c.state(&screens([false; 2]), &Counts::default());
             assert!(state.settings_error.is_some());
             assert_eq!(state.status, "Snowing. Settings not saved");
         });
@@ -404,7 +410,7 @@ mod tests {
     #[test]
     fn a_break_ends_on_time_and_leaves_a_pause_alone() {
         let mut c = Control::new(Settings::default(), None, clock(0), 0.0);
-        let status = |c: &Control| c.state(&screens([false; 2])).status;
+        let status = |c: &Control| c.state(&screens([false; 2]), &Counts::default()).status;
         c.apply(Command::StartBreak { minutes: 1 }, clock(0), 0.0)
             .unwrap();
         assert_eq!(status(&c), "Paused for a break");
@@ -421,7 +427,7 @@ mod tests {
     #[test]
     fn the_status_names_what_stops_every_screen() {
         let mut c = Control::new(Settings::default(), None, clock(0), 0.0);
-        let state = c.state(&screens([true, false]));
+        let state = c.state(&screens([true, false]), &Counts::default());
         assert_eq!(state.status, "Snowing");
         assert_eq!(
             state.screens[0].paused_reason.as_deref(),
@@ -429,10 +435,10 @@ mod tests {
         );
         assert_eq!(state.screens[1].paused_reason, None);
         c.saving = true;
-        let state = c.state(&screens([true, false]));
+        let state = c.state(&screens([true, false]), &Counts::default());
         assert_eq!(state.status, "Snowing (power saver)");
         assert_eq!(
-            c.state(&screens([true; 2])).status,
+            c.state(&screens([true; 2]), &Counts::default()).status,
             "Paused for full screen"
         );
         for key in ["a", "b"] {
@@ -440,7 +446,7 @@ mod tests {
             c.apply(Command::SetScreen { key, on }, clock(0), 0.0)
                 .unwrap();
         }
-        let state = c.state(&screens([true; 2]));
+        let state = c.state(&screens([true; 2]), &Counts::default());
         assert_eq!(state.status, "Off on every screen");
         assert!(
             state
@@ -465,7 +471,7 @@ mod tests {
             c.apply(Command::HoldWind { share: None }, clock(1), 1.0)
                 .unwrap();
             assert_eq!(c.weather(100.0, || panic!("held")).wind, night);
-            let state = c.state(&[]);
+            let state = c.state(&[], &Counts::default());
             assert_eq!(
                 (state.wind_resting, state.wind_held),
                 (Some(false), Some(true))

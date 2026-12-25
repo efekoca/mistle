@@ -282,3 +282,47 @@ fn a_snowman_wears_its_hat_and_breaks_when_dropped() {
     println!("the heap covers {heap:.3}");
     assert!(heap > 0.9, "it lies in a heap");
 }
+
+#[test]
+fn a_tree_stands_on_the_floor_with_its_lights_on() {
+    let Some(painter) = painter("tree") else {
+        return;
+    };
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
+    let tree = effects_core::tree::Tree {
+        enabled: true,
+        ..Default::default()
+    };
+    let stand = tree::Stand {
+        base: [240.0, 320.0],
+        scale: 1.0,
+    };
+    let sprites = tree::sprites(&tree, true, stand, true, 0.0);
+    let params = *snow.step(&[], &[]);
+    let mut show = |tree| {
+        let frame = Frame {
+            tree,
+            ..Frame::from(&params)
+        };
+        scene.picture(SIZE, frame).unwrap().to_vec()
+    };
+    let bare = show(&[]);
+    let picture = show(&sprites);
+    write_png(&picture, "linux_tree.png");
+    let trunk = Rect::new(234.0, 300.0, 12.0, 18.0);
+    assert!(cover(&bare, trunk) < 0.2 && cover(&picture, trunk) > 0.99);
+    let beside = Rect::new(120.0, 200.0, 40.0, 100.0);
+    assert!((cover(&bare, beside) - cover(&picture, beside)).abs() < 0.05);
+    // The needles are green, the balls red and the lights warm.
+    let pixels = || {
+        picture
+            .chunks_exact(4)
+            .map(|px| [px[2], px[1], px[0]].map(i32::from))
+    };
+    let green = pixels().filter(|[r, g, b]| g - r > 20 && g - b > 5).count();
+    let red = pixels()
+        .filter(|[r, g, b]| r - g > 80 && r - b > 40)
+        .count();
+    println!("{green} green pixels, {red} red ones");
+    assert!(green > 3000 && red > 100);
+}

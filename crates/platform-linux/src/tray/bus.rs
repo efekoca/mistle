@@ -349,9 +349,14 @@ impl State {
                     set("type", "separator".into());
                     Key::Separator(next(&mut separators))
                 }
-                Entry::Item { text, mark, action } => {
+                Entry::Item {
+                    text,
+                    mark,
+                    action,
+                    enabled,
+                } => {
                     set("label", label(text).into());
-                    set("enabled", action.is_some().into());
+                    set("enabled", (*enabled).into());
                     let toggle = match mark {
                         Mark::None => None,
                         Mark::Check(on) => Some(("checkmark", on)),
@@ -507,6 +512,7 @@ mod tests {
         Entry::Item {
             text: text.into(),
             mark: Mark::None,
+            enabled: action.is_some(),
             action,
         }
     }
@@ -568,6 +574,7 @@ mod tests {
                         text: i.to_string(),
                         mark: Mark::Radio(i == chosen),
                         action: Some(Action::Wind(i)),
+                        enabled: true,
                     })
                     .collect(),
             }],

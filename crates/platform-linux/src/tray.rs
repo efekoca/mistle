@@ -1,6 +1,6 @@
 //! The icon in the system tray and its menu, both offered over D-Bus: the desktop draws them.
 
-use effects_core::panel::{Action, BREAK_TITLE, Button, GAUGE_TITLES, Panel};
+use effects_core::panel::{Action, Availability, BREAK_TITLE, Button, GAUGE_TITLES, Panel};
 
 #[cfg(target_os = "linux")]
 mod bus;
@@ -21,6 +21,7 @@ pub enum Entry {
         text: String,
         mark: Mark,
         action: Option<Action>,
+        enabled: bool,
     },
     Submenu {
         /// The same whatever `text` says now.
@@ -46,15 +47,19 @@ impl Shown {
             text,
             mark: Mark::None,
             action: None,
+            enabled: false,
         };
         let item = |b: Button, mark| Entry::Item {
             text: match b.action {
                 Action::Dock => "Panel Support",
+                // It asks nothing first: the entry after it takes it back.
+                Action::Remove => "Remove Snowballs",
                 _ => b.label,
             }
             .into(),
             mark,
             action: Some(b.action),
+            enabled: b.availability == Availability::Enabled,
         };
         let gauge = |title, buttons: &[Button]| Entry::Submenu {
             name: title,
@@ -85,8 +90,11 @@ impl Shown {
         menu.push(gauge(GAUGE_TITLES[0], &panel.density));
         menu.push(gauge(GAUGE_TITLES[1], &panel.wind));
         menu.push(Entry::Separator);
-        let switches = panel.switches.iter().filter(|b| b.action != Action::Tree);
-        menu.extend(switches.map(|&b| item(b, Mark::Check(b.checked))));
+        menu.extend(panel.switches.map(|b| item(b, Mark::Check(b.checked))));
+        menu.push(Entry::Separator);
+        let snowballs = |b: &Button| matches!(b.action, Action::Make | Action::Remove);
+        let tiles = panel.tiles.into_iter().filter(snowballs);
+        menu.extend(tiles.chain(panel.undo_remove).map(|b| item(b, Mark::None)));
         menu.push(Entry::Separator);
         menu.push(item(panel.quit, Mark::None));
         Self {
@@ -107,10 +115,10 @@ mod tests {
         let context = Context {
             status: state.status(false, false).over(settings),
             event: Event::Idle,
-            event_available: false,
+            event_available: state == State::Snowing,
             can_remove: false,
             has_home: false,
-            can_undo_remove: false,
+            can_undo_remove: state == State::Snowing,
             can_hide_else: false,
             else_hidden: false,
         };
@@ -149,10 +157,22 @@ mod tests {
                 "Snowfall",
                 "Automatic",
                 "Panel Support",
+                "Christmas Tree",
+                "-",
+                "Make a Snowball",
+                "Remove Snowballs",
+                "Undo Remove Snowballs",
                 "-",
                 "Quit"
             ]
         );
+        let enabled = |wanted: &str| {
+            s.menu
+                .iter()
+                .any(|e| matches!(e, Entry::Item { text, enabled: true, .. } if text == wanted))
+        };
+        assert!(enabled("Make a Snowball") && enabled("Quit"));
+        assert!(!enabled("Remove Snowballs") && !enabled("Snowing"));
         assert_eq!((&*s.tip, s.sleeping), ("Mistle — Snowing", false));
     }
 

@@ -40,10 +40,10 @@ function describe(w) {
     };
 }
 
-// How much of the screen's bottom a maximised window leaves free.
-function reserved(s) {
+// What a maximised window fills.
+function area(s) {
     const a = workspace.clientArea(KWin.MaximizeArea, s, workspace.currentDesktop);
-    return s.geometry.y + s.geometry.height - a.y - a.height;
+    return [a.x, a.y, a.width, a.height];
 }
 
 function send(method, value) {
@@ -60,7 +60,7 @@ function all(gone) {
             y: s.geometry.y,
             w: s.geometry.width,
             h: s.geometry.height,
-            reserved: reserved(s),
+            area: area(s),
         })),
         windows: workspace.stackingOrder
             .filter(w => !gone || String(w.internalId) !== String(gone.internalId))
