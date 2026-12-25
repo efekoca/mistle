@@ -78,6 +78,8 @@ pub struct Counts {
     pub undo: Option<Snowballs>,
     /// The same by screen.
     pub screens: Vec<(String, Snowballs, Option<Snowballs>)>,
+    /// The balls' radii of the tallest snowman, bottom first.
+    pub tallest: Option<Vec<f32>>,
 }
 
 /// What can be asked for on one screen.
@@ -231,13 +233,12 @@ impl Desktop {
     }
 
     /// Brings back what was removed from the screens that are on, given with their sizes.
-    pub fn undo_removal(&mut self, on: &[(String, [f64; 2])]) -> Result<(), String> {
+    pub fn undo_removal(&mut self, on: &[(String, [f64; 2])]) -> Result<Snowballs, String> {
         let saver = &self.saver;
         self.desks.undo_removal(on, |objects| {
             saver.save(objects);
             Ok(())
-        })?;
-        Ok(())
+        })
     }
 
     pub fn forget_removal(&mut self) {
@@ -269,6 +270,10 @@ impl Desktop {
             all: SnowballScope::All.counts(&self.desks),
             undo: (undone != Snowballs::default()).then_some(undone),
             screens,
+            tallest: self
+                .desks
+                .snowman_on(keys.iter().map(String::as_str))
+                .map(|radii| radii.into_iter().map(|r| r as f32).collect()),
         }
     }
 }

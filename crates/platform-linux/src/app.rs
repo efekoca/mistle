@@ -12,9 +12,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ash::vk;
 use effects_core::effects_break::Clock;
 use effects_core::hesper_schedule::{Activity, Calendar, returned};
-use effects_core::ipc::server::{Event as ServerEvent, Server};
+use effects_core::ipc::server::{Client, Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
-use effects_core::objects::{SnowballScope, snowball_screen};
+use effects_core::memory::Memories;
+use effects_core::objects::{Desk, SnowballScope, snowball_screen};
 use effects_core::panel::{self, Action};
 use effects_core::plow::Plow;
 use effects_core::power::PowerState;
@@ -452,8 +453,24 @@ impl App {
             }
             Event::Client(ServerEvent::Said(_, Command::Quit)) => return Heard::Quit,
             Event::Client(ServerEvent::Said(client, command)) => {
-                if let Err(message) = self.obey(command) {
-                    self.answer(client, Message::Error { message });
+                let step = matches!(
+                    command,
+                    Command::SetLaunchAtLogin { on: false }
+                        | Command::SetWallpaper { on: false }
+                        | Command::SetPaused { paused: true }
+                )
+                .then(|| command.clone());
+                match self.obey(command, Some(client)) {
+                    Err(message) => self.answer(client, Message::Error { message }),
+                    // Removing Mistle goes on only once a step is done and saved.
+                    Ok(()) if step.is_some() => {
+                        let Message::State(mut state) = self.state() else {
+                            unreachable!("a state is asked for");
+                        };
+                        state.applied = step;
+                        self.answer(client, Message::State(state));
+                    }
+                    Ok(()) => {}
                 }
             }
             Event::Chosen(Choice::Panel(Action::Quit)) => return Heard::Quit,
@@ -461,12 +478,12 @@ impl App {
             Event::Homeless(why) => self.tell(&why),
             Event::Chosen(choice) => {
                 if let Some(command) = choice.command(self.control.settings())
-                    && let Err(e) = self.obey(command)
+                    && let Err(e) = self.obey(command, None)
                 {
                     self.tell(&e);
                 }
             }
-            Event::Client(ServerEvent::Left(_)) => {}
+            Event::Client(ServerEvent::Left(client)) => self.changed |= self.control.left(client),
             Event::System(change) => self.heed(change),
             Event::Saved(saved) => {
                 let error = saved.err();
@@ -540,6 +557,11 @@ impl App {
         self.changed = true;
         self.desktop
             .grant(wish(x), &key, fall.room, panel, windows, still)?;
+        // Built with a button, a snowman is as much the user's as with the hand.
+        let formed = self.desktop.on(&key, fall.room, Desk::take_new_snowman);
+        if let Some(balls) = formed {
+            self.control.offer(balls, local_minutes(), &fall.weather);
+        }
         self.hesper.toy(self.start.elapsed(), &key);
         Ok(())
     }
@@ -568,8 +590,12 @@ impl App {
                     .filter(|(_, name)| !off.contains(name))
                     .filter_map(|(id, name)| Some((name.clone(), self.falls.get(id)?.room.size)))
                     .collect();
-                self.desktop.undo_removal(&on)
+                self.desktop.undo_removal(&on).map(|restored| {
+                    self.control.restored = Some(restored);
+                })
             }
+            Command::KeepMemory => self.control.edit_memory(Memories::keep),
+            Command::ForgetMemory => self.control.edit_memory(Memories::forget),
             Command::RunSnowplow => self.run_plow(),
             Command::InviteHesper => self.call_hesper(None),
             Command::EndHesperVisit => {
@@ -682,7 +708,8 @@ impl App {
         }
     }
 
-    fn obey(&mut self, command: Command) -> Result<(), String> {
+    /// Does what `command` asks, `from` a client or the tray.
+    fn obey(&mut self, command: Command, from: Option<Client>) -> Result<(), String> {
         let command = match self.arrange(command) {
             Ok(done) => return done,
             Err(command) => command,
@@ -690,7 +717,7 @@ impl App {
         let now = self.seconds(Instant::now());
         let before = self.state();
         let forget = command.invalidates_snowball_undo();
-        let result = self.control.apply(command, clock(), now);
+        let result = self.control.apply(command, from, clock(), now);
         if forget && result.is_ok() {
             self.desktop.forget_removal();
         }
@@ -731,7 +758,7 @@ impl App {
         self.control.game = game;
     }
 
-    fn answer(&self, client: effects_core::ipc::server::Client, message: Message) {
+    fn answer(&self, client: Client, message: Message) {
         if let Some(server) = &self.server {
             server.send(client, &message);
         }
@@ -753,6 +780,7 @@ impl App {
                 tray.show(shown);
             }
         }
+        self.control.restored = None;
     }
 
     /// Which outputs a full-screen window covers.
@@ -1092,7 +1120,7 @@ impl App {
         }
         let layer = settings.object_layer();
         let scooped = Some(scene.scooped());
-        let (edited, heads, stand) = self.desktop.on(name, *room, |desk| {
+        let (edited, formed, heads, stand) = self.desktop.on(name, *room, |desk| {
             let play = resident.as_mut().and_then(|resident| {
                 if !*stays {
                     resident.cat.freeze(desk);
@@ -1107,8 +1135,12 @@ impl App {
                 base,
                 scale: desk.tree_scale(),
             });
-            (edited, desk.snowman_heads(), stand)
+            let formed = edited.then(|| desk.take_new_snowman()).flatten();
+            (edited, formed, desk.snowman_heads(), stand)
         });
+        if let Some(balls) = formed {
+            self.control.offer(balls, local_minutes(), shown);
+        }
         if edited {
             self.desktop.save();
             self.changed = true;

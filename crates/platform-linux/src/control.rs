@@ -5,13 +5,19 @@ use std::path::PathBuf;
 
 use effects_core::cat::{CAT_NAME_LIMIT, DEFAULT_CAT_NAME};
 use effects_core::effects_break::{Clock, MAX_MINUTES};
+use effects_core::ipc::server::Client;
 use effects_core::ipc::{self, Command, DockSupport};
+use effects_core::memory::Memories;
 use effects_core::panel::{self, Panel};
-use effects_core::weather::{Automatic, Chosen, RestingWind, Weather};
+use effects_core::preview::{self, Preview};
+use effects_core::recipe::Recipe;
+use effects_core::weather::{Automatic, RestingWind, Weather};
 use effects_core::{DENSITIES, FRAME_RATES, Settings, WINDS};
 
 use crate::desktop::Counts;
 
+/// Beside the settings.
+const MEMORY: &str = "memory.json";
 /// Seconds between looks at the resting wind, which changes far slower than that.
 const SHARE_EVERY: f64 = 30.0;
 
@@ -25,6 +31,12 @@ pub struct Control {
     settings_error: Option<String>,
     /// Why what lies on the desktop can't be read or saved.
     pub objects_error: Option<String>,
+    /// The snowman's card. `None` where nothing is saved, or when its file can't be read.
+    memories: Option<Memories>,
+    memory_error: Option<String>,
+    preview: Option<Preview>,
+    /// What an undo has just brought back; told once.
+    pub restored: Option<ipc::Snowballs>,
     /// The automatic weather since it was turned on.
     automatic: Option<Automatic>,
     resting: RestingWind,
@@ -57,12 +69,22 @@ impl Control {
                     "Couldn't read your settings. Check the file and restart Mistle to save changes. {e}"
                 )
             });
+        let memories = path
+            .as_deref()
+            .map(|path| Memories::recover(&path.with_file_name(MEMORY)))
+            .transpose();
         let mut control = Self {
             automatic: Automatic::follow(None, settings.automatic_weather, now),
             settings,
             path,
             settings_error: saved.as_ref().err().cloned(),
             objects_error: None,
+            memory_error: memories.as_ref().err().map(|e| {
+                format!("Couldn’t read your memory. Check {MEMORY} and restart Mistle. {e}")
+            }),
+            memories: memories.ok().flatten(),
+            preview: None,
+            restored: None,
             saved,
             resting: RestingWind::new(),
             share: 1.0,
@@ -82,8 +104,14 @@ impl Control {
         &self.settings
     }
 
-    /// Carries out a command that changes a setting.
-    pub fn apply(&mut self, command: Command, clock: Clock, now: f64) -> Result<(), String> {
+    /// Carries out a command that changes a setting, or what a client looks at.
+    pub fn apply(
+        &mut self,
+        command: Command,
+        from: Option<Client>,
+        clock: Clock,
+        now: f64,
+    ) -> Result<(), String> {
         if !supported(&command) {
             return Err("Mistle can't do this on Linux yet.".into());
         }
@@ -95,9 +123,50 @@ impl Control {
         };
         self.settings.apply_at(&command, clock)?;
         self.automatic = Automatic::follow(self.automatic, self.settings.automatic_weather, now);
+        self.preview = Preview::after(self.preview.take(), &command, from);
+        // A look around leaves the file alone.
+        if matches!(
+            command,
+            Command::Preview { .. } | Command::EndPreview | Command::PreviewRecipe { .. }
+        ) {
+            return Ok(());
+        }
         self.save(|saved| {
             saved.apply_at(&command, clock).expect("validated command");
         })
+    }
+
+    /// Its preview goes with a client; true if there was one.
+    pub fn left(&mut self, client: Client) -> bool {
+        self.preview.take_if(|p| p.client == client).is_some()
+    }
+
+    /// Offers a card for the snowman of `balls` balls that the user has just built at `minutes`,
+    /// local time, in `weather`.
+    pub fn offer(&mut self, balls: usize, minutes: f64, weather: &Weather) {
+        let (style, density) = (self.settings.snowman_style(), weather.presets.0);
+        let drift = weather.wind.drift;
+        let offer = |cards: &mut Memories| {
+            cards.offer(minutes.floor() as i64, balls, style, density, drift)
+        };
+        // A failed save stays in `memory_error`.
+        let _ = self.edit_memory(offer);
+    }
+
+    pub fn edit_memory(&mut self, edit: impl FnOnce(&mut Memories) -> bool) -> Result<(), String> {
+        const NONE: &str = "Memories are unavailable.";
+        let path = self.path.as_ref().ok_or(NONE)?.with_file_name(MEMORY);
+        let mut next = self.memories.clone().ok_or(NONE)?;
+        if !edit(&mut next) {
+            return Ok(());
+        }
+        let saved = next.save(&path);
+        let saved = saved.map_err(|e| format!("Couldn’t save your memory. {e}"));
+        self.memory_error = saved.as_ref().err().cloned();
+        if saved.is_ok() {
+            self.memories = Some(next);
+        }
+        saved
     }
 
     /// Ends a break whose time is up; true if there was one.
@@ -135,17 +204,16 @@ impl Control {
         result
     }
 
-    /// A profile that never picked a wind lets it rest over the day. A run that saves nothing
-    /// keeps the wind it was given.
+    /// A run that saves nothing keeps the wind it was given.
     fn rests(&self) -> bool {
-        self.path.is_some() && self.settings.wind.is_none()
+        self.path.is_some() && preview::rests(&self.settings, self.preview.as_ref())
     }
 
     fn shown_share(&self) -> f32 {
         if self.rests() {
             self.share
         } else {
-            self.settings.held_share().unwrap_or(1.0)
+            preview::held_share(&self.settings, self.preview.as_ref())
         }
     }
 
@@ -155,14 +223,8 @@ impl Control {
             self.share_due = now + SHARE_EVERY;
             self.share = self.resting.update(now, minutes(), false) as f32;
         }
-        Chosen {
-            density: self.settings.density(),
-            wind: self.settings.wind(),
-            snowfall: self.settings.snowfall(),
-            automatic: self.automatic,
-            preview: false,
-        }
-        .at(now, self.shown_share())
+        preview::weather(&self.settings, self.preview.as_ref(), self.automatic)
+            .at(now, self.shown_share())
     }
 
     /// `screens` in order: key, name, and whether a full-screen window covers it.
@@ -183,7 +245,7 @@ impl Control {
             break_until_ms: s.effects_break.map(|b| b.until_ms),
             paused_manually: s.effects_break.map(|_| s.paused),
             status: self.status(screens).line(),
-            settings_error: self.settings_error.clone(),
+            settings_error: self.unsaved(),
             dock_support: if s.dock_support {
                 DockSupport::Exact
             } else {
@@ -225,7 +287,7 @@ impl Control {
                     undo_snowballs: lying(key).and_then(|&(.., undo)| undo),
                 })
                 .collect(),
-            previewing: false,
+            previewing: self.preview.is_some(),
             wallpaper: false,
             wallpaper_available: false,
             wallpaper_scenes: Vec::new(),
@@ -244,17 +306,23 @@ impl Control {
             wind_resting: Some(self.rests()),
             wind_held: Some(s.held_share().is_some()),
             snowballs: Some(counts.all),
-            snowman: None,
-            memory: None,
-            recipe: None,
-            recipe_trial: None,
+            snowman: counts.tallest.clone(),
+            memory: self.memories.as_ref().and_then(Memories::visible).cloned(),
+            recipe: Some(Recipe::of(s).code()),
+            recipe_trial: self.preview.as_ref().and_then(|p| p.recipe.clone()),
             objects_error: self.objects_error.clone(),
             undo_snowballs: counts.undo,
-            restored_snowballs: None,
+            restored_snowballs: self.restored,
             crash_report_ms: None,
             wallpaper_restore_keys: None,
             applied: None,
         }
+    }
+
+    fn unsaved(&self) -> Option<String> {
+        let errors = [&self.settings_error, &self.memory_error];
+        let errors: Vec<&str> = errors.into_iter().flatten().map(String::as_str).collect();
+        (!errors.is_empty()).then(|| errors.join("\n"))
     }
 
     /// Why a screen that is on shows no effects, in the words the other systems use.
@@ -355,6 +423,10 @@ fn supported(command: &Command) -> bool {
             | Command::SetCatCoat { .. }
             | Command::SetCatName { .. }
             | Command::ResetEffects
+            | Command::Preview { .. }
+            | Command::EndPreview
+            | Command::PreviewRecipe { .. }
+            | Command::ApplyRecipe { .. }
     )
 }
 
@@ -393,7 +465,7 @@ mod tests {
             run.set_fps(60);
             let mut c = Control::new(run, Some(path.into()), clock(0), 0.0);
             let name = "Heavy".to_owned();
-            c.apply(Command::SetDensity { name }, clock(0), 0.0)
+            c.apply(Command::SetDensity { name }, None, clock(0), 0.0)
                 .unwrap();
             assert_eq!((c.settings().density(), c.settings().fps()), (3, 60));
             let saved = Settings::recover(path).unwrap();
@@ -404,6 +476,62 @@ mod tests {
                 "snow lies on the panel unless told not to"
             );
         });
+    }
+
+    #[test]
+    fn a_preview_is_seen_until_its_client_ends_it_or_leaves_and_never_saved() {
+        in_folder("preview", |path| {
+            let mut c = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
+            let preview = || Command::Preview {
+                density: Some("Heavy".into()),
+                wind: Some("Blizzard".into()),
+            };
+            let falls = |c: &mut Control| c.weather(0.0, || 720.0).presets;
+            let own = falls(&mut c);
+            for leave in [false, true] {
+                c.apply(preview(), Some(7), clock(0), 0.0).unwrap();
+                assert_eq!(falls(&mut c), (3, 3));
+                let state = c.state(&[], &Counts::default());
+                assert!(state.previewing && state.wind_resting == Some(false));
+                assert_eq!(state.density, DENSITIES[own.0].0, "the choice stays");
+                c.apply(Command::EndPreview, Some(8), clock(0), 0.0)
+                    .unwrap();
+                assert!(!c.left(8), "another client's");
+                if leave {
+                    assert!(c.left(7));
+                } else {
+                    c.apply(Command::EndPreview, Some(7), clock(0), 0.0)
+                        .unwrap();
+                }
+                assert_eq!(falls(&mut c), own);
+            }
+            assert!(!path.exists());
+        });
+    }
+
+    #[test]
+    fn a_snowmans_card_is_offered_kept_and_forgotten() {
+        in_folder("memory", |path| {
+            let start = || Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
+            let mut c = start();
+            let weather = c.weather(0.0, || 720.0);
+            c.offer(2, 720.0, &weather);
+            let shown = |c: &Control| c.state(&[], &Counts::default()).memory;
+            assert_eq!(shown(&c).map(|m| (m.balls, m.kept)), Some((2, false)));
+            c.edit_memory(Memories::keep).unwrap();
+            let mut c = start();
+            assert_eq!(shown(&c).map(|m| m.kept), Some(true));
+            c.edit_memory(Memories::forget).unwrap();
+            assert_eq!(shown(&start()), None);
+            std::fs::write(path.with_file_name(MEMORY), "[").unwrap();
+            let _ = std::fs::remove_file(path.with_file_name(format!("{MEMORY}.bak")));
+            let mut c = start();
+            let error = c.state(&[], &Counts::default()).settings_error;
+            println!("{error:?}");
+            assert_eq!(c.edit_memory(Memories::keep).is_err(), error.is_some());
+        });
+        let mut c = Control::new(Settings::default(), None, clock(0), 0.0);
+        assert!(c.edit_memory(Memories::keep).is_err(), "nothing is saved");
     }
 
     #[test]
@@ -432,10 +560,13 @@ mod tests {
                 Command::SetLaunchAtLogin { on: true },
                 Command::CheckForUpdates,
             ] {
-                assert!(c.apply(command, clock(0), 0.0).is_err());
+                assert!(c.apply(command, None, clock(0), 0.0).is_err());
             }
             let fps = Command::SetFps { fps: 1 };
-            assert!(c.apply(fps, clock(0), 0.0).is_err(), "not a frame rate");
+            assert!(
+                c.apply(fps, None, clock(0), 0.0).is_err(),
+                "not a frame rate"
+            );
             assert_eq!(c.settings(), &Settings::default());
             assert!(!path.exists());
         });
@@ -446,7 +577,10 @@ mod tests {
         in_folder("broken", |path| {
             std::fs::write(path, "{").unwrap();
             let mut c = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
-            assert!(c.apply(Command::SetFps { fps: 60 }, clock(0), 0.0).is_err());
+            assert!(
+                c.apply(Command::SetFps { fps: 60 }, None, clock(0), 0.0)
+                    .is_err()
+            );
             assert_eq!(c.settings().fps(), 60, "it still runs");
             assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
             let state = c.state(&screens([false; 2]), &Counts::default());
@@ -459,14 +593,14 @@ mod tests {
     fn a_break_ends_on_time_and_leaves_a_pause_alone() {
         let mut c = Control::new(Settings::default(), None, clock(0), 0.0);
         let status = |c: &Control| c.state(&screens([false; 2]), &Counts::default()).status;
-        c.apply(Command::StartBreak { minutes: 1 }, clock(0), 0.0)
+        c.apply(Command::StartBreak { minutes: 1 }, None, clock(0), 0.0)
             .unwrap();
         assert_eq!(status(&c), "Paused for a break");
         assert!(!c.check_break(clock(59)));
         assert!(c.check_break(clock(60)));
         assert!(!c.check_break(clock(61)));
         assert_eq!(status(&c), "Snowing");
-        c.apply(Command::SetPaused { paused: true }, clock(62), 0.0)
+        c.apply(Command::SetPaused { paused: true }, None, clock(62), 0.0)
             .unwrap();
         assert_eq!(status(&c), "Paused");
         assert!(!c.check_break(clock(63)));
@@ -491,7 +625,7 @@ mod tests {
         );
         for key in ["a", "b"] {
             let (key, on) = (key.to_owned(), false);
-            c.apply(Command::SetScreen { key, on }, clock(0), 0.0)
+            c.apply(Command::SetScreen { key, on }, None, clock(0), 0.0)
                 .unwrap();
         }
         let state = c.state(&screens([true; 2]), &Counts::default());
@@ -514,6 +648,7 @@ mod tests {
         let counts = Counts {
             all: one,
             undo: None,
+            tallest: None,
             screens: vec![
                 ("a".into(), Snowballs::default(), None),
                 ("b".into(), one, None),
@@ -542,7 +677,7 @@ mod tests {
                 night,
                 "the share is kept between looks"
             );
-            c.apply(Command::HoldWind { share: None }, clock(1), 1.0)
+            c.apply(Command::HoldWind { share: None }, None, clock(1), 1.0)
                 .unwrap();
             assert_eq!(c.weather(100.0, || panic!("held")).wind, night);
             let state = c.state(&[], &Counts::default());
@@ -551,7 +686,8 @@ mod tests {
                 (Some(false), Some(true))
             );
             let name = "Windy".to_owned();
-            c.apply(Command::SetWind { name }, clock(2), 2.0).unwrap();
+            c.apply(Command::SetWind { name }, None, clock(2), 2.0)
+                .unwrap();
             assert_eq!(c.weather(200.0, || panic!("chosen")).wind, WINDS[2].1);
         });
     }
