@@ -60,12 +60,12 @@ function all(gone) {
 
 function watch(w) {
     w.frameGeometryChanged.connect(() => send("Frame", describe(w)));
-    w.interactiveMoveResizeStarted.connect(all);
-    w.interactiveMoveResizeFinished.connect(all);
-    w.fullScreenChanged.connect(all);
-    w.minimizedChanged.connect(all);
-    w.desktopsChanged.connect(all);
-    w.activitiesChanged.connect(all);
+    w.interactiveMoveResizeStarted.connect(() => all());
+    w.interactiveMoveResizeFinished.connect(() => all());
+    w.fullScreenChanged.connect(() => all());
+    w.minimizedChanged.connect(() => all());
+    w.desktopsChanged.connect(() => all());
+    w.activitiesChanged.connect(() => all());
 }
 
 workspace.windowList().forEach(watch);
