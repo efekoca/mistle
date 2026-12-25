@@ -60,7 +60,7 @@ target/stage/bin/mistle                         # the whole app
 
 A few rules keep the code easy to maintain:
 
-- Behavior goes in `effects-core` or `effects-render`, so both platforms get it. System calls and `unsafe` stay in the `platform-` crates and `home-win`. [ARCHITECTURE.md](ARCHITECTURE.md) shows how the crates fit together.
+- Behavior goes in `effects-core` or `effects-render`, so every platform gets it. System calls and `unsafe` stay in the `platform-` and `home-` crates. [ARCHITECTURE.md](ARCHITECTURE.md) shows how the crates fit together.
 - AppKit runs on the main thread, and the main thread never waits for the GPU.
 - The overlay never takes a click. Objects you can drag have a small panel of their own.
 - Mistle never asks for Screen Recording. Accessibility is optional and only for the Dock.
