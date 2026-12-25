@@ -4,6 +4,7 @@ use crate::Rect;
 use crate::lane::{Lane, Track};
 use crate::objects::shelf;
 use crate::star_path::{self, Stage};
+use std::cell::Cell;
 
 /// Rigid parts use point coordinates relative to the centre of the two ground contacts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +24,10 @@ const REAR: f64 = 60.0;
 const RADIUS: f64 = 17.0;
 const REAR_AXLE: f64 = 33.0;
 const INTERVAL: f64 = 12.0 * 60.0;
+/// The longest it holds off for a cat in its way, in seconds, and the points of it that hardly
+/// show as it comes in.
+const PATIENCE: f64 = 3.0;
+const UNSEEN: f64 = 12.0;
 
 /// Keep pushing until the curved face (9 pt behind the tip) and its load clear the edge.
 pub const BLADE_RUNOUT: f32 = 16.0;
@@ -71,6 +76,8 @@ struct Trip {
     automatic: bool,
     track: Track,
     travelled: f64,
+    /// Points it holds back by. The cat asks for that, and only borrows the plow.
+    held: Cell<f64>,
     elapsed: f64,
     staged: bool,
     exit_right: Option<f64>,
@@ -78,7 +85,7 @@ struct Trip {
 
 impl Trip {
     fn tip(&self) -> f64 {
-        self.track.began.left + self.travelled
+        self.track.began.left + self.travelled - self.held.get()
     }
 }
 
@@ -120,6 +127,23 @@ impl Plow {
         Some([trip.tip(), speed(trip.track.began)])
     }
 
+    /// The seconds by which it can still hold off. None are left once it shows.
+    pub fn patience(&self) -> f64 {
+        let hidden = |t: &&Trip| t.tip() <= t.track.lane.left + UNSEEN;
+        self.trip
+            .as_ref()
+            .filter(hidden)
+            .map_or(0., |t| PATIENCE - t.held.get() / speed(t.track.began))
+    }
+
+    /// Come in this many seconds later.
+    pub fn hold_off(&self, seconds: f64) {
+        if let Some(trip) = &self.trip {
+            let points = speed(trip.track.began) * seconds.min(self.patience());
+            trip.held.set(trip.held.get() + points);
+        }
+    }
+
     /// The middle of what shows of it, or the end of the lane where it is about to come in.
     /// `None` once it is out of sight.
     pub fn sight(&self) -> Option<f64> {
@@ -152,6 +176,7 @@ impl Plow {
             automatic,
             track: Track::new(lane),
             travelled: 0.0,
+            held: Cell::new(0.0),
             elapsed: 0.0,
             staged: lane.dock && star_path::fits(lane.length(), lane.y),
             exit_right: None,
@@ -410,6 +435,42 @@ mod tests {
             let tip = from + 3.0 * speed;
             assert!((plow.approach().unwrap()[0] - tip).abs() < 1e-6);
             assert!((bounds.x + bounds.width - tip - f64::from(BLADE_RUNOUT)).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn it_holds_off_for_a_while_but_only_out_of_sight() {
+        for dock in [DOCK, None] {
+            let mut plow = Plow::default();
+            assert_eq!(plow.patience(), 0.);
+            plow.start(SIZE, dock);
+            plow.step(0.01, SIZE, dock, false, false);
+            assert_eq!(plow.patience(), PATIENCE);
+            let [tip, speed] = plow.approach().unwrap();
+            plow.hold_off(1.2);
+            assert_eq!(plow.approach().unwrap()[0], tip - 1.2 * speed);
+            // Asked for more than it has left.
+            plow.hold_off(9.);
+            assert_eq!(plow.patience(), 0.);
+            assert!((plow.approach().unwrap()[0] - (tip - PATIENCE * speed)).abs() < 1e-9);
+            assert_eq!(plow.bounds(), None);
+
+            let mut waited = 0.01;
+            while plow.bounds().is_none() {
+                // The firs are up all the while.
+                let stage = plow.step(0.01, SIZE, dock, false, false).unwrap().stage;
+                waited += 0.01;
+                assert_eq!(stage.is_some(), dock.is_some());
+            }
+            let grow = if dock.is_some() { star_path::GROW } else { 0. };
+            assert!((waited - PATIENCE - grow).abs() < 0.02, "{waited}");
+            while plow.approach().unwrap()[0] < 200. {
+                plow.step(0.01, SIZE, dock, false, false);
+            }
+            let here = plow.approach();
+            assert_eq!(plow.patience(), 0.);
+            plow.hold_off(1.);
+            assert_eq!(plow.approach(), here);
         }
     }
 

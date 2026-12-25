@@ -782,6 +782,12 @@ fn life_duration(track: &str) -> Option<f64> {
     Some(TIMING.beats[beat as usize].duration[0] as f64)
 }
 
+// Out of the coil the hind legs are on their way already.
+fn spring_phase(t: f64) -> f64 {
+    const PUSH: f64 = 0.3;
+    t + 0.125 * (1. - t / PUSH).max(0.)
+}
+
 // A startle is a reflex: the recoil is over within an eighth of a second. The
 // rest of the clip, where the cat works out what happened, takes its time.
 fn startle_phase(ms: f64, duration: f64) -> f64 {
@@ -1628,6 +1634,7 @@ fn sample(f: &Frame<'_>) -> Pose {
         }
         Dash if f.stage == Stage::Clip => ("bolt", bolt_phase(t)),
         Dash => ("dash", f.local_ms / BOUND_MS as f64),
+        Leap if f.close => ("leap", spring_phase(t)),
         Leap => ("leap", t),
         Climb if f.stage == Stage::Clip => ("climb", (f.local_ms / STROKE_MS as f64).fract()),
         // What it does up there depends on the plow.

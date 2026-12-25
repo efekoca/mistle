@@ -116,7 +116,7 @@ fn transitions_match_every_from_list_and_reach_all_states() {
         (Turn, &[Sit, Stand, Crouch]), (Crouch, &[Sit, Bat, Pounce]), (Bat, &[Sit]),
         (Pounce, &[Hug, Sit]), (Hug, &[Sit]), (Shake, &[Sit]), (Petted, &[Loaf, Sit]),
         (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
-        (Alarm, &[Spin, Dash]), (Spin, &[Dash]), (Dash, &[Leap]), (Leap, &[Climb]),
+        (Alarm, &[Spin, Dash, Leap]), (Spin, &[Dash, Leap]), (Dash, &[Leap]), (Leap, &[Climb]),
         (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]),
     ];
     assert_eq!(GROUNDED.len(), 21);

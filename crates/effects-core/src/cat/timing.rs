@@ -248,7 +248,7 @@ const CLIPS: [Clip; 32] = [
     clip(Alarm, GROUNDED, [500; 2]),
     Clip { markers: &[Marker([200; 2], SwapFacing)], ..clip(Spin, &[Alarm], [400; 2]) },
     clip(Dash, &[Alarm, Spin], [460; 2]),
-    clip(Leap, &[Dash], [400; 2]),
+    clip(Leap, &[Alarm, Spin, Dash], [400; 2]),
     clip(Climb, &[Leap], [0; 2]),
     Clip { markers: &[Marker([230; 2], SwapFacing)], ..clip(Alight, &[Climb], [920; 2]) },
     clip(Shove, &[Sit], [5400, 0]),
