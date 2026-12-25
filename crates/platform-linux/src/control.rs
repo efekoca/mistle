@@ -25,6 +25,10 @@ pub struct Control {
     resting: RestingWind,
     share: f32,
     share_due: f64,
+    /// Fewer flakes fall, to use less power.
+    pub saving: bool,
+    /// A game is in front.
+    pub game: bool,
 }
 
 impl Control {
@@ -50,6 +54,8 @@ impl Control {
             resting: RestingWind::new(),
             share: 1.0,
             share_due: now,
+            saving: false,
+            game: false,
         };
         control.check_break(clock);
         control
@@ -211,7 +217,7 @@ impl Control {
             launch_at_login: false,
             launch_at_login_available: false,
             launch_at_login_requires_approval: None,
-            power_saving: false,
+            power_saving: self.saving,
             wind_resting: Some(self.rests()),
             wind_held: Some(s.held_share().is_some()),
             snowballs: None,
@@ -235,6 +241,8 @@ impl Control {
             Some("Effects are paused on every display.")
         } else if s.effects_break.is_some() {
             Some("Paused for a break.")
+        } else if self.game {
+            Some("Paused while a game is active.")
         } else {
             covered.then_some("Paused while an app is in full screen.")
         }
@@ -252,6 +260,8 @@ impl Control {
             panel::State::Paused
         } else if s.effects_break.is_some() {
             panel::State::Break
+        } else if self.game {
+            panel::State::Game
         } else if on.all(|&(_, _, covered)| covered) {
             panel::State::FullScreen
         } else {

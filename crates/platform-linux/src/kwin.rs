@@ -47,6 +47,9 @@ pub struct Reported {
     pub id: String,
     pub pid: u32,
     pub kind: Kind,
+    /// What KWin calls its app.
+    #[serde(default)]
+    pub class: String,
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -175,6 +178,13 @@ impl Windows {
     /// The window with the keyboard.
     pub fn active(&self) -> Option<u32> {
         self.known.iter().find(|k| k.window.active).map(|k| k.id)
+    }
+
+    /// The process and the class of the app in front.
+    pub fn in_front(&self) -> Option<(u32, &str)> {
+        let front = self.known.iter().find(|k| k.window.active)?;
+        let app = matches!(front.window.kind, Kind::App | Kind::Above);
+        app.then_some((front.window.pid, &front.window.class))
     }
 
     /// Where KWin has the screen called `name`.

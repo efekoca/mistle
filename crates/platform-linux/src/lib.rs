@@ -4,6 +4,7 @@
 #[cfg(target_os = "linux")]
 mod app;
 pub mod control;
+pub mod games;
 #[cfg(unix)]
 pub mod ipc;
 pub mod kwin;
@@ -12,6 +13,7 @@ pub mod overlay;
 #[cfg(target_os = "linux")]
 pub mod scene;
 pub mod shaders;
+pub mod system;
 #[cfg(target_os = "linux")]
 pub mod vulkan;
 

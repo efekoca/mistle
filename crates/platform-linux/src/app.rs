@@ -13,6 +13,7 @@ use ash::vk;
 use effects_core::effects_break::Clock;
 use effects_core::ipc::server::{Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
+use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
 use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
@@ -23,7 +24,8 @@ use crate::control::Control;
 use crate::kwin::{self, Feed, Windows};
 use crate::overlay::{Overlay, Page, Size};
 use crate::scene::{Painter, Scene};
-use crate::{Options, ipc};
+use crate::system::{self, Change, Session};
+use crate::{Options, games, ipc};
 
 /// Breeze rounds its windows this much. Provisional: a theme can change it.
 const WINDOW_RADIUS: f32 = 5.0;
@@ -33,6 +35,7 @@ const FADE: f64 = 0.3;
 enum Event {
     Kwin(Instant, kwin::Event),
     Client(ServerEvent),
+    System(Change),
 }
 
 /// Wakes the loop from another thread.
@@ -147,12 +150,15 @@ impl Fall {
         size: Size,
         weather: Weather,
         settings: &Settings,
+        around: Around,
     ) -> Result<Self, String> {
         let [width, height] = size.points.map(|n| n as f32);
         let mut snow = Snow::new(width, height, weather.density, settings.fps() as f32);
         snow.set_wind(weather.wind);
         snow.set_window_corner_radius(WINDOW_RADIUS);
         snow.set_dock_corner_radius(0.0);
+        snow.set_power_scale(around.power.flake_scale());
+        snow.set_reduce_motion(around.session.reduce_motion);
         let mut fall = Self {
             points: size.points,
             scene: Scene::new(painter)?,
@@ -187,6 +193,13 @@ fn eased(seen: f64) -> f64 {
     seen * seen * (3.0 - 2.0 * seen)
 }
 
+/// What the system says, as far as the snow heeds it.
+#[derive(Clone, Copy, Default)]
+struct Around {
+    power: PowerState,
+    session: Session,
+}
+
 struct App {
     control: Control,
     overlay: Overlay,
@@ -194,6 +207,9 @@ struct App {
     windows: Windows,
     /// `None` where there is no KWin.
     feed: Option<Feed>,
+    around: Around,
+    /// The app in front, by process and class.
+    front: Option<(u32, String)>,
     /// By output.
     falls: HashMap<u32, Fall>,
     ledger: Ledger<vk::Buffer>,
@@ -247,6 +263,10 @@ pub fn run(options: Options) -> Result<(), String> {
             None
         }
     };
+    {
+        let mailbox = mailbox.clone();
+        system::follow(move |change| mailbox.post(Event::System(change)));
+    }
     let start = Instant::now();
     let mut app = App {
         control: Control::new(options.settings, options.path, clock(), 0.0),
@@ -254,6 +274,8 @@ pub fn run(options: Options) -> Result<(), String> {
         painter,
         windows: Windows::new(std::process::id()),
         feed,
+        around: Around::default(),
+        front: None,
         falls: HashMap::new(),
         ledger: Ledger::default(),
         server,
@@ -305,6 +327,7 @@ impl App {
                     }
                 }
                 self.changed |= self.covered() != before;
+                self.watch_for_games();
             }
             Event::Client(ServerEvent::Joined(client))
             | Event::Client(ServerEvent::Said(client, Command::Refresh)) => {
@@ -325,8 +348,37 @@ impl App {
                 }
             }
             Event::Client(ServerEvent::Left(_)) => {}
+            Event::System(change) => self.heed(change),
         }
         Heard::Fine
+    }
+
+    fn heed(&mut self, change: Change) {
+        match change {
+            Change::Power(power) => {
+                self.around.power = power;
+                self.changed |= self.control.saving != power.saving();
+                self.control.saving = power.saving();
+            }
+            Change::Session(session) => self.around.session = session,
+        }
+        for fall in self.falls.values_mut() {
+            fall.snow.ease_power_scale(self.around.power.flake_scale());
+            fall.snow
+                .set_reduce_motion(self.around.session.reduce_motion);
+        }
+    }
+
+    /// Looks whether a game is in front, once for every app that comes there.
+    fn watch_for_games(&mut self) {
+        let front = self.windows.in_front();
+        if front == self.front.as_ref().map(|(pid, class)| (*pid, &**class)) {
+            return;
+        }
+        let game = front.is_some_and(|(pid, class)| games::is_game(pid, class));
+        self.front = front.map(|(pid, class)| (pid, class.to_owned()));
+        self.changed |= self.control.game != game;
+        self.control.game = game;
     }
 
     fn answer(&self, client: effects_core::ipc::server::Client, message: Message) {
@@ -390,10 +442,12 @@ impl App {
             self.changed = true;
         }
         let mut showing = false;
+        let elsewhere = self.control.game || self.around.session.locked;
         for ((id, name), covered) in outputs.iter().zip(self.covered()) {
-            let on = !settings.effects_paused() && !settings.screens_off.contains(name) && !covered;
-            // A full-screen app or a break gets the screen at once.
-            let fades = self.overlay.fades() && !covered && settings.effects_break.is_none();
+            let taken = covered || elsewhere;
+            let on = !settings.effects_paused() && !settings.screens_off.contains(name) && !taken;
+            // Whatever else needs the screen gets it at once.
+            let fades = self.overlay.fades() && !taken && settings.effects_break.is_none();
             let fall = self.falls.get_mut(id);
             let leaving = !on && fades && fall.as_ref().is_some_and(|f| f.seen > 0.0);
             if let Some(fall) = fall {
@@ -455,7 +509,7 @@ impl App {
         now: f64,
     ) -> Result<(), String> {
         if self.falls.get(&id).is_none_or(|f| f.points != size.points) {
-            let fall = Fall::new(&self.painter, size, weather, settings)?;
+            let fall = Fall::new(&self.painter, size, weather, settings, self.around)?;
             if self.falls.insert(id, fall).is_some() {
                 self.forget_piles();
             }

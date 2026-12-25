@@ -26,6 +26,7 @@ function describe(w) {
         id: String(w.internalId),
         pid: w.pid,
         kind: kind(w),
+        class: String(w.resourceClass),
         x: g.x,
         y: g.y,
         w: g.width,
