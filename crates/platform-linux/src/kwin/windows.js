@@ -68,6 +68,8 @@ function watch(w) {
     w.minimizedChanged.connect(() => all());
     w.desktopsChanged.connect(() => all());
     w.activitiesChanged.connect(() => all());
+    // Activation comes before the raise, so the list sent then still has the old order.
+    if (w.stackingOrderChanged) w.stackingOrderChanged.connect(() => all());
 }
 
 workspace.windowList().forEach(watch);
