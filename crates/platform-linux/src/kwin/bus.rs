@@ -1,9 +1,8 @@
 //! Serves the script's reports on the session bus and loads the script into KWin.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{SystemTime, UNIX_EPOCH};
-use std::{env, fs, thread};
+use std::sync::mpsc;
+use std::{env, fmt, fs, thread};
 
 use zbus::{Connection, connection, interface};
 
@@ -14,24 +13,37 @@ pub enum Event {
     Moved(Reported),
 }
 
-/// Reports as they arrive, each with its arrival time in milliseconds since the Unix epoch.
+#[derive(Debug)]
+pub enum Error {
+    /// Another Mistle holds the service name.
+    Taken,
+    Other(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Taken => write!(f, "another Mistle is already running"),
+            Self::Other(e) => f.write_str(e),
+        }
+    }
+}
+
+/// Keeps the script in KWin until it is dropped.
 pub struct Feed {
-    pub events: Receiver<(f64, Event)>,
     connection: Connection,
 }
 
 impl Feed {
-    /// Claims the service name, then loads the script. Fails when another Mistle holds the name or
-    /// KWin isn't on the bus.
-    pub fn start() -> Result<Self, String> {
-        let (sender, events) = mpsc::channel();
+    /// Claims the service name, then loads the script. Reports go to `on`, on the bus thread.
+    pub fn start(on: impl Fn(Event) + Send + Sync + 'static) -> Result<Self, Error> {
         let (ready, started) = mpsc::channel();
         thread::Builder::new()
             .name("kwin".into())
             .spawn(move || {
                 // The connection's tasks run on this thread's runtime, so it waits here for good.
                 zbus::block_on(async move {
-                    let served = serve(sender).await;
+                    let served = serve(Box::new(on)).await;
                     let ok = served.is_ok();
                     let _ = ready.send(served);
                     if ok {
@@ -39,11 +51,11 @@ impl Feed {
                     }
                 });
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Error::Other(e.to_string()))?;
         let connection = started
             .recv()
-            .map_err(|_| "the KWin thread ended".to_owned())??;
-        Ok(Self { events, connection })
+            .map_err(|_| Error::Other("the KWin thread ended".into()))??;
+        Ok(Self { connection })
     }
 }
 
@@ -57,7 +69,9 @@ impl Drop for Feed {
     }
 }
 
-struct Listener(Sender<(f64, Event)>);
+type Heard = Box<dyn Fn(Event) + Send + Sync>;
+
+struct Listener(Heard);
 
 #[interface(name = "app.getmistle.mistle.Windows")]
 impl Listener {
@@ -73,23 +87,27 @@ impl Listener {
 impl Listener {
     fn forward(&self, event: serde_json::Result<Event>) {
         match event {
-            Ok(event) => {
-                let _ = self.0.send((now_ms(), event));
-            }
+            Ok(event) => (self.0)(event),
             Err(e) => eprintln!("a KWin report didn't parse: {e}"),
         }
     }
 }
 
-async fn serve(sender: Sender<(f64, Event)>) -> Result<Connection, String> {
+async fn serve(on: Heard) -> Result<Connection, Error> {
+    // By default a second Mistle would take the name, and the reports, from the first.
     let connection = connection::Builder::session()
         .name(SERVICE)
-        .serve_at(PATH, Listener(sender))
+        .allow_name_replacements(false)
+        .replace_existing_names(false)
+        .serve_at(PATH, Listener(on))
         .build()
         .await
-        .map_err(|e| format!("claim {SERVICE} on the session bus: {e}"))?;
+        .map_err(|e| match e {
+            zbus::Error::NameTaken => Error::Taken,
+            e => Error::Other(format!("claim {SERVICE} on the session bus: {e}")),
+        })?;
     let file = script_file();
-    fs::write(&file, SCRIPT).map_err(|e| format!("write {}: {e}", file.display()))?;
+    fs::write(&file, SCRIPT).map_err(|e| Error::Other(format!("write {}: {e}", file.display())))?;
     let file = file.to_string_lossy().into_owned();
     let load = async {
         scripting(&connection, "unloadScript", &(PLUGIN,))
@@ -116,7 +134,7 @@ async fn serve(sender: Sender<(f64, Event)>) -> Result<Connection, String> {
         Ok(())
     };
     load.await
-        .map_err(|e: zbus::Error| format!("load the window script into KWin: {e}"))?;
+        .map_err(|e: zbus::Error| Error::Other(format!("load the window script into KWin: {e}")))?;
     Ok(connection)
 }
 
@@ -145,10 +163,4 @@ fn script_file() -> PathBuf {
         .filter(|dir| dir.is_absolute())
         .unwrap_or_else(env::temp_dir)
         .join("mistle-windows.js")
-}
-
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }

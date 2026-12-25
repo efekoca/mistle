@@ -4,14 +4,20 @@
 
 #[cfg(target_os = "linux")]
 fn main() {
-    use std::sync::mpsc::RecvTimeoutError;
-    use std::time::{Duration, Instant};
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use platform_linux::kwin::{Event, Feed, Windows};
 
     let args: Vec<String> = std::env::args().collect();
     let secs: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
-    let feed = Feed::start().unwrap_or_else(|e| {
+    let (sender, events) = mpsc::channel();
+    let _feed = Feed::start(move |event| {
+        // KWin dates its reports in milliseconds since the epoch.
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let _ = sender.send((at.as_secs_f64() * 1000.0, event));
+    })
+    .unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
@@ -25,14 +31,15 @@ fn main() {
         if left <= 0.0 {
             break;
         }
-        match feed.events.recv_timeout(Duration::from_secs_f64(left)) {
+        match events.recv_timeout(Duration::from_secs_f64(left)) {
             Ok((at, Event::Windows(report))) => {
                 lists += 1;
                 late.push(at - report.t);
                 let screens = report.screens.len();
                 let full = report.windows.iter().filter(|w| w.fullscreen).count();
-                windows.report(report);
-                let s = windows.snapshot(start.elapsed().as_secs_f64());
+                let now = start.elapsed().as_secs_f64();
+                windows.report(report, now);
+                let s = windows.snapshot(now);
                 println!(
                     "list at {:.1}s: {screens} screens, {} windows, {} held, {} minimised, {full} full screen, active {:?}",
                     start.elapsed().as_secs_f64(),
@@ -62,7 +69,7 @@ fn main() {
                 if w.moving {
                     dragged += 1;
                 }
-                if !windows.moved(w) {
+                if !windows.moved(w, start.elapsed().as_secs_f64()) {
                     unknown += 1;
                 }
             }

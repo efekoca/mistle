@@ -32,6 +32,7 @@ function describe(w) {
         h: g.height,
         fullscreen: w.fullScreen,
         minimized: w.minimized,
+        hidden: w.hidden === true,
         here: here(w),
         active: w.active,
         moving: w.move || w.resize,
@@ -66,6 +67,7 @@ function watch(w) {
     w.interactiveMoveResizeFinished.connect(() => all());
     w.fullScreenChanged.connect(() => all());
     w.minimizedChanged.connect(() => all());
+    if (w.hiddenChanged) w.hiddenChanged.connect(() => all());
     w.desktopsChanged.connect(() => all());
     w.activitiesChanged.connect(() => all());
     // Activation comes before the raise, so the list sent then still has the old order.

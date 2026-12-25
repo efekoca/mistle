@@ -1,16 +1,16 @@
 //! Window frames from KWin. A script loaded into KWin at run time reports every window over
 //! D-Bus: a full list when windows come, go or restack, and one window as it moves.
 
-use std::collections::HashMap;
+use std::collections::VecDeque;
 
-use effects_core::screens::Snapshot;
+use effects_core::screens::{Snapshot, TRAIL};
 use effects_core::{Rect, Window};
 use serde::Deserialize;
 
 #[cfg(target_os = "linux")]
 mod bus;
 #[cfg(target_os = "linux")]
-pub use bus::{Event, Feed};
+pub use bus::{Error, Event, Feed};
 
 pub const SCRIPT: &str = include_str!("kwin/windows.js");
 pub const SERVICE: &str = "app.getmistle.mistle";
@@ -41,6 +41,9 @@ pub struct Reported {
     pub h: f64,
     pub fullscreen: bool,
     pub minimized: bool,
+    /// Tucked away by KWin, like a panel that hides itself.
+    #[serde(default)]
+    pub hidden: bool,
     /// On the current virtual desktop and activity.
     pub here: bool,
     /// Has the keyboard.
@@ -70,70 +73,156 @@ pub struct Report {
     pub t: f64,
 }
 
-/// KWin's latest word on every window, with the small ids the shared crates use.
+/// A window that moved this recently, in seconds, is where it was then; one that has stood still
+/// longer is there now. Moves come at the compositor's 60 Hz or faster.
+const SETTLED: f64 = 0.025;
+/// A panel that floats this far above the screen's edge still stands on it.
+const FLOATING: f64 = 32.0;
+
+struct Known {
+    id: u32,
+    window: Reported,
+    /// When it was first seen where it is.
+    since: f64,
+}
+
+/// KWin's latest word on every window, with the small ids the shared crates use. Times are the
+/// caller's monotonic seconds.
 pub struct Windows {
     own_pid: u32,
-    ids: HashMap<String, u32>,
     next_id: u32,
-    latest: Vec<Reported>,
+    screens: Vec<Screen>,
+    /// Back to front.
+    known: Vec<Known>,
+    trail: VecDeque<Window>,
+}
+
+impl Reported {
+    fn frame(&self) -> Rect {
+        Rect::new(self.x, self.y, self.w, self.h)
+    }
+
+    fn shown(&self) -> bool {
+        self.here && !self.minimized && !self.hidden
+    }
 }
 
 impl Windows {
     pub fn new(own_pid: u32) -> Self {
         Self {
             own_pid,
-            ids: HashMap::new(),
             next_id: 1,
-            latest: Vec::new(),
+            screens: Vec::new(),
+            known: Vec::new(),
+            trail: VecDeque::new(),
         }
     }
 
-    pub fn report(&mut self, report: Report) {
-        self.ids
-            .retain(|id, _| report.windows.iter().any(|w| &w.id == id));
-        self.latest = report.windows;
+    pub fn report(&mut self, report: Report, now: f64) {
+        self.screens = report.screens;
+        let mut old = std::mem::take(&mut self.known);
+        for window in report.windows {
+            if window.pid == self.own_pid {
+                continue;
+            }
+            let was = old
+                .iter()
+                .position(|k| k.window.id == window.id)
+                .map(|i| old.swap_remove(i));
+            let (id, since) = match was {
+                Some(k) if k.window.frame() == window.frame() => (k.id, k.since),
+                Some(k) => (k.id, now),
+                None => {
+                    self.next_id += 1;
+                    (self.next_id - 1, now)
+                }
+            };
+            self.known.push(Known { id, window, since });
+        }
     }
 
     /// Takes one window's new frame; false when no list has named it yet.
-    pub fn moved(&mut self, window: Reported) -> bool {
-        match self.latest.iter_mut().find(|w| w.id == window.id) {
-            Some(known) => {
-                *known = window;
-                true
-            }
-            None => false,
+    pub fn moved(&mut self, window: Reported, now: f64) -> bool {
+        let Some(known) = self.known.iter_mut().find(|k| k.window.id == window.id) else {
+            return false;
+        };
+        if known.window.frame() != window.frame() {
+            known.since = now;
         }
+        if self.trail.len() == TRAIL {
+            self.trail.pop_front();
+        }
+        self.trail.push_back(Window {
+            id: known.id,
+            frame: window.frame(),
+            seen: now,
+        });
+        known.window = window;
+        true
     }
 
-    /// The window with the keyboard, by its small id, once a snapshot has named it.
+    /// The window with the keyboard.
     pub fn active(&self) -> Option<u32> {
-        let w = self.latest.iter().find(|w| w.active)?;
-        self.ids.get(&w.id).copied()
+        self.known.iter().find(|k| k.window.active).map(|k| k.id)
+    }
+
+    /// Where KWin has the screen called `name`.
+    pub fn screen(&self, name: &str) -> Option<Rect> {
+        let s = self.screens.iter().find(|s| s.name == name)?;
+        Some(Rect::new(s.x, s.y, s.w, s.h))
+    }
+
+    /// Whether a full-screen window fills `screen`.
+    pub fn full_screen(&self, screen: &Rect) -> bool {
+        self.known.iter().any(|k| {
+            let f = k.window.frame();
+            k.window.fullscreen
+                && k.window.shown()
+                && f.x <= screen.x
+                && f.y <= screen.y
+                && f.x + f.width >= screen.x + screen.width
+                && f.y + f.height >= screen.y + screen.height
+        })
+    }
+
+    /// The panel along the bottom of `screen` and the gap under it, in the screen's coordinates.
+    pub fn panel(&self, screen: &Rect) -> Option<Rect> {
+        self.known
+            .iter()
+            .filter(|k| k.window.kind == Kind::Dock && k.window.shown())
+            .map(|k| k.window.frame().relative_to(screen))
+            .find(|f| {
+                f.width > f.height
+                    && f.x < screen.width
+                    && f.x + f.width > 0.0
+                    && f.y < screen.height
+                    && (screen.height - f.y - f.height).abs() <= FLOATING
+            })
+            .map(|f| Rect::new(f.x, f.y, f.width, screen.height - f.y))
     }
 
     /// App windows front to back. Windows elsewhere are held so their snow waits.
-    pub fn snapshot(&mut self, seen: f64) -> Snapshot {
-        let mut snapshot = Snapshot::default();
-        for w in self.latest.iter().rev() {
-            if w.pid == self.own_pid || !matches!(w.kind, Kind::App | Kind::Above) {
+    pub fn snapshot(&self, now: f64) -> Snapshot {
+        let mut snapshot = Snapshot {
+            trail: self.trail.clone(),
+            ..Snapshot::default()
+        };
+        for Known { id, window, since } in self.known.iter().rev() {
+            if !matches!(window.kind, Kind::App | Kind::Above) {
                 continue;
             }
-            let id = *self.ids.entry(w.id.clone()).or_insert_with(|| {
-                self.next_id += 1;
-                self.next_id - 1
-            });
-            if w.minimized {
-                snapshot.minimised.push(id);
-            } else if !w.here {
-                snapshot.held.push(id);
+            if window.minimized {
+                snapshot.minimised.push(*id);
+            } else if !window.shown() {
+                snapshot.held.push(*id);
             } else {
                 snapshot.windows.push(Window {
-                    id,
-                    frame: Rect::new(w.x, w.y, w.w, w.h),
-                    seen,
+                    id: *id,
+                    frame: window.frame(),
+                    seen: if now - since < SETTLED { *since } else { now },
                 });
-                if w.kind == Kind::Above {
-                    snapshot.panels.push(id);
+                if window.kind == Kind::Above {
+                    snapshot.panels.push(*id);
                 }
             }
         }
@@ -168,70 +257,126 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn a_list_becomes_app_windows_front_to_back() {
+    const SCREEN: Rect = Rect::new(0.0, 0.0, 1600.0, 1000.0);
+
+    fn listed() -> (Windows, Report) {
         let mut windows = Windows::new(99);
-        windows.report(serde_json::from_str(LIST).unwrap());
-        let s = windows.snapshot(2.0);
-        // Ids go out front to back, held and minimised windows included.
-        assert_eq!(
-            frames(&s),
-            [
-                (1, [20.0, 20.0, 200.0, 60.0]),
-                (2, [400.0, 300.0, 500.0, 400.0]),
-                (5, [100.0, 80.0, 640.0, 480.0]),
-            ]
-        );
-        assert_eq!(s.panels, [1]);
-        assert_eq!(s.held, [3]);
-        assert_eq!(s.minimised, [4]);
-        assert!(s.windows.iter().all(|w| w.seen == 2.0));
-        assert_eq!(windows.active(), Some(2));
+        let report: Report = serde_json::from_str(LIST).unwrap();
+        windows.report(report.clone(), 1.0);
+        (windows, report)
+    }
+
+    /// Window `id` of `report`, changed by `edit`.
+    fn with(report: &Report, id: &str, edit: impl FnOnce(&mut Reported)) -> Report {
+        let mut report = report.clone();
+        edit(report.windows.iter_mut().find(|w| w.id == id).unwrap());
+        report
     }
 
     #[test]
-    fn a_move_changes_one_frame_and_keeps_ids() {
-        let mut windows = Windows::new(99);
-        windows.report(serde_json::from_str(LIST).unwrap());
-        let before = windows.snapshot(0.0);
-        let moved = r#"{"id":"{a}","pid":11,"kind":"app","x":130,"y":90,"w":640,"h":480,
-            "fullscreen":false,"minimized":false,"here":true,"moving":true,"t":1766700000016}"#;
-        assert!(windows.moved(serde_json::from_str(moved).unwrap()));
-        let after = windows.snapshot(0.0);
-        assert_eq!(frames(&after)[..2], frames(&before)[..2]);
-        assert_eq!(frames(&after)[2], (5, [130.0, 90.0, 640.0, 480.0]));
+    fn a_list_becomes_app_windows_front_to_back() {
+        let (windows, _) = listed();
+        let s = windows.snapshot(2.0);
+        assert_eq!(
+            frames(&s),
+            [
+                (6, [20.0, 20.0, 200.0, 60.0]),
+                (5, [400.0, 300.0, 500.0, 400.0]),
+                (2, [100.0, 80.0, 640.0, 480.0]),
+            ]
+        );
+        assert_eq!(s.panels, [6]);
+        assert_eq!(s.held, [4]);
+        assert_eq!(s.minimised, [3]);
+        assert_eq!(windows.active(), Some(5));
+        assert_eq!(windows.screen("Virtual-1"), Some(SCREEN));
+        assert_eq!(windows.screen("DP-1"), None);
+    }
+
+    #[test]
+    fn a_moving_window_is_dated_by_its_last_move_and_a_still_one_by_the_clock() {
+        let (mut windows, report) = listed();
+        let mut window = report.windows[1].clone();
+        window.x = 130.0;
+        assert!(windows.moved(window.clone(), 5.0));
+        let seen = |s: Snapshot| s.windows.iter().map(|w| w.seen).collect::<Vec<_>>();
+        assert_eq!(seen(windows.snapshot(5.01)), [5.01, 5.01, 5.0]);
+        assert_eq!(seen(windows.snapshot(5.1)), [5.1; 3]);
+        // The same place again, moved or listed, doesn't count as a move.
+        assert!(windows.moved(window.clone(), 5.2));
+        windows.report(with(&report, "{a}", |w| w.x = 130.0), 5.3);
+        assert_eq!(seen(windows.snapshot(5.3)), [5.3; 3]);
+        let trail = windows.snapshot(5.3).trail;
+        assert_eq!(
+            trail.iter().map(|w| (w.id, w.seen)).collect::<Vec<_>>(),
+            [(2, 5.0), (2, 5.2)]
+        );
     }
 
     #[test]
     fn a_move_before_any_list_is_refused() {
         let mut windows = Windows::new(99);
-        let moved: Reported = serde_json::from_str(
-            r#"{"id":"{a}","pid":11,"kind":"app","x":1,"y":2,"w":3,"h":4,
-            "fullscreen":false,"minimized":false,"here":true,"moving":true}"#,
-        )
-        .unwrap();
-        assert!(!windows.moved(moved));
+        let (_, report) = listed();
+        assert!(!windows.moved(report.windows[1].clone(), 0.0));
         assert!(windows.snapshot(0.0).windows.is_empty());
     }
 
     #[test]
-    fn closed_windows_free_their_ids_and_new_ones_get_fresh_ids() {
-        let mut windows = Windows::new(99);
-        let mut report: Report = serde_json::from_str(LIST).unwrap();
-        windows.report(report.clone());
-        windows.snapshot(0.0);
+    fn kept_windows_keep_their_ids_and_new_ones_get_unused_ids() {
+        let (mut windows, mut report) = listed();
         report.windows.retain(|w| w.id != "{b}");
         let mut new = report.windows[1].clone();
         new.id = "{n}".into();
         report.windows.push(new);
-        windows.report(report);
-        let s = windows.snapshot(0.0);
-        assert!(!windows.ids.contains_key("{b}"));
-        assert_eq!(
-            s.windows[0].id, 6,
-            "the newest window is in front with an unused id"
+        windows.report(report, 2.0);
+        let ids: Vec<_> = windows.snapshot(2.0).windows.iter().map(|w| w.id).collect();
+        assert_eq!(ids, [8, 6, 2]);
+    }
+
+    #[test]
+    fn only_a_shown_window_that_fills_the_screen_is_full_screen() {
+        let (mut windows, report) = listed();
+        assert!(!windows.full_screen(&SCREEN));
+        let full = with(&report, "{b}", |w| {
+            (w.x, w.y, w.w, w.h, w.fullscreen) = (0.0, 0.0, 1600.0, 1000.0, true);
+        });
+        windows.report(full.clone(), 2.0);
+        assert!(windows.full_screen(&SCREEN));
+        assert!(!windows.full_screen(&Rect::new(1600.0, 0.0, 1600.0, 1000.0)));
+        windows.report(with(&full, "{b}", |w| w.minimized = true), 3.0);
+        assert!(!windows.full_screen(&SCREEN));
+        windows.report(with(&full, "{b}", |w| w.here = false), 4.0);
+        assert!(!windows.full_screen(&SCREEN));
+    }
+
+    #[test]
+    fn a_panel_at_the_bottom_catches_snow_down_to_the_edge() {
+        let (mut windows, report) = listed();
+        let on_floor = Rect::new(0.0, 956.0, 1600.0, 44.0);
+        assert_eq!(windows.panel(&SCREEN), Some(on_floor));
+        windows.report(
+            with(&report, "{k}", |w| (w.y, w.x, w.w) = (948.0, 300.0, 1000.0)),
+            2.0,
         );
-        assert_eq!(s.windows[2].id, 5, "the kept window keeps its id");
+        assert_eq!(
+            windows.panel(&SCREEN),
+            Some(Rect::new(300.0, 948.0, 1000.0, 52.0)),
+            "a floating panel covers the gap under it"
+        );
+        for (x, y, w, h) in [(0.0, 0.0, 1600.0, 44.0), (0.0, 0.0, 44.0, 1000.0)] {
+            windows.report(
+                with(&report, "{k}", |k| (k.x, k.y, k.w, k.h) = (x, y, w, h)),
+                3.0,
+            );
+            assert_eq!(windows.panel(&SCREEN), None, "at the top or on a side");
+        }
+        windows.report(with(&report, "{k}", |w| w.hidden = true), 4.0);
+        assert_eq!(windows.panel(&SCREEN), None);
+        // On the second screen it is in that screen's coordinates.
+        windows.report(with(&report, "{k}", |w| w.x = 1600.0), 5.0);
+        assert_eq!(windows.panel(&SCREEN), None);
+        let second = Rect::new(1600.0, 0.0, 1600.0, 1000.0);
+        assert_eq!(windows.panel(&second), Some(on_floor));
     }
 
     #[test]
