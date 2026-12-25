@@ -35,7 +35,7 @@ touch "$FAIL"
 rm "$FAIL"
 release || fail "the release"
 [[ "$(grep -c "workflow run" "$STEPS")" == 1 ]] || fail "it was packed twice"
-[[ "$(ls "$PUBLIC" | xargs)" == "Mistle-x86_64.AppImage SHA256SUMS linux-update.txt mistle_amd64.deb" ]] || fail "$(ls "$PUBLIC")"
+[[ "$(ls "$PUBLIC" | LC_ALL=C sort | xargs)" == "Mistle-x86_64.AppImage SHA256SUMS linux-update.txt mistle_amd64.deb" ]] || fail "$(ls "$PUBLIC")"
 (cd "$PUBLIC" && grep -v dmg SHA256SUMS | shasum -a 256 --check --quiet) || fail "the checksums"
 [[ "$(wc -l < "$PUBLIC/SHA256SUMS" | xargs)" == 3 ]] || fail "the Mac's checksum went"
 
