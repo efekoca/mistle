@@ -18,7 +18,9 @@ mod gather;
 pub mod lights;
 pub use gather::{faded_at, object_windows};
 pub mod piles;
+pub mod plow;
 pub mod shatter;
+pub mod star_path;
 pub mod tree;
 
 use bytemuck::{Pod, Zeroable};

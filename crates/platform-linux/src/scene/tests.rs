@@ -5,7 +5,7 @@ use effects_core::objects::{Desk, NEW_RADIUS, Saved};
 use effects_core::{DENSITIES, ObjectLayer, Rect, Window, plow::Plow, visit::Visit};
 use effects_render::cat::testing::{captures_path, ginger_or_fixture};
 use effects_render::cat::{Cat, Play};
-use effects_render::{Snow, premultiplied_check};
+use effects_render::{DOCK, Snow, premultiplied_check};
 
 use super::*;
 
@@ -218,6 +218,12 @@ fn snow_pushed_along_the_floor_packs_into_a_ball() {
     assert!(cover(&picture, middle) > 0.98, "the ball is drawn");
 }
 
+/// How many pixels are far from grey, which snow is close to.
+fn coloured(pixels: &[u8]) -> usize {
+    let spread = |px: &&[u8]| px[..3].iter().max().unwrap() - px[..3].iter().min().unwrap() > 60;
+    pixels.chunks_exact(4).filter(spread).count()
+}
+
 #[test]
 fn a_snowman_wears_its_hat_and_breaks_when_dropped() {
     let Some(painter) = painter("snowman") else {
@@ -247,12 +253,6 @@ fn a_snowman_wears_its_hat_and_breaks_when_dropped() {
             picture = scene.picture(SIZE, frame).unwrap().to_vec();
         }
         picture
-    };
-    // Snow is close to grey; red and gold cloth is not.
-    let coloured = |pixels: &[u8]| {
-        let spread =
-            |px: &&[u8]| px[..3].iter().max().unwrap() - px[..3].iter().min().unwrap() > 60;
-        pixels.chunks_exact(4).filter(spread).count()
     };
     let plain = run(&mut desk, &mut snow, SnowmanStyle::Plain, 5);
     let dressed = run(&mut desk, &mut snow, SnowmanStyle::TopHat, 5);
@@ -328,6 +328,73 @@ fn a_tree_stands_on_the_floor_with_its_lights_on() {
         .count();
     println!("{green} green pixels, {red} red ones");
     assert!(green > 3000 && red > 100);
+}
+
+#[test]
+fn the_plow_comes_out_of_one_fir_clears_the_panel_and_leaves_through_the_other() {
+    let Some(painter) = painter("snow_plow") else {
+        return;
+    };
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
+    let panel = Rect::new(20.0, 260.0, 440.0, 46.0);
+    snow.set_dock(Some(panel));
+    // Two and a half points, less towards the ends.
+    let mut heights = [0u32; COLS];
+    for (i, height) in heights[..220].iter_mut().enumerate() {
+        *height = 640.min((i + 1).min(220 - i) as u32 * 128);
+    }
+    let bed = painter.gpu.buffer(ROW, vk::BufferUsageFlags::TRANSFER_SRC);
+    let bed = bed.unwrap();
+    painter.gpu.write(&bed, 0, bytemuck::cast_slice(&heights));
+    snow.step(&[], &[]);
+    let seed = Frame {
+        copies: &[(bed.buffer, 0, DOCK)],
+        ..Frame::from(snow.params())
+    };
+    scene.picture(SIZE, seed).unwrap();
+
+    let size = SIZE.map(f64::from);
+    let (mut plow, mut stage) = (Plow::default(), None);
+    let mut step = |plow: &mut Plow| {
+        let pass = plow.step(1.0 / f64::from(FPS), size, Some(panel), false, false);
+        stage = snow.transition(stage, pass.and_then(|pass| pass.stage));
+        snow.set_plow_frame(pass.as_ref());
+        let frame = Frame {
+            plow: pass.map(|pass| pass.pose),
+            stage,
+            ..Frame::from(snow.step(&[], &[]))
+        };
+        let tip = pass.map(|pass| f64::from(pass.pose.anchor[0]) + 100.0);
+        (tip, scene.picture(SIZE, frame).unwrap().to_vec())
+    };
+    let middle = Rect::new(100.0, 258.0, 60.0, 2.0);
+    let (_, before) = step(&mut plow);
+    plow.start(size, Some(panel));
+    let (mut firs, mut half) = (None, None);
+    let after = loop {
+        let (tip, picture) = step(&mut plow);
+        match tip {
+            None => break picture,
+            Some(tip) if tip > 20.0 && firs.is_none() => firs = Some(picture),
+            Some(tip) if tip > 260.0 && half.is_none() => half = Some((tip, picture)),
+            Some(_) => {}
+        }
+    };
+    painter.gpu.destroy_buffer(&bed);
+    let (firs, (tip, half)) = (firs.unwrap(), half.unwrap());
+    write_png(&firs, "linux_plow_firs.png");
+    write_png(&half, "linux_plow.png");
+    write_png(&after, "linux_plow_after.png");
+    let bare = [&before, &after].map(|picture| coloured(picture));
+    let [firs, vehicle] = [&firs, &half].map(|picture| coloured(picture));
+    println!("{bare:?} coloured pixels without it, {firs} at the firs, {vehicle} half way");
+    assert!(bare[0] < 20 && bare[1] < 20 && firs > 300 && vehicle > 300);
+    let lies = [&before, &half, &after].map(|picture| cover(picture, middle));
+    println!("the snow covers {lies:.3?}");
+    assert!(lies[0] > 0.95 && lies[1] < 0.6 && lies[2] < 0.6);
+    let bank = cover(&half, Rect::new(tip, 252.0, 10.0, 6.0));
+    println!("the bank before the blade covers {bank:.3}");
+    assert!(bank > 0.5);
 }
 
 /// Without her rendered frames, only a dot of the cat is drawn.

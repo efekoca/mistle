@@ -539,8 +539,15 @@ impl Gpu {
         Ok(made)
     }
 
-    /// Triangle strips blended as premultiplied colour, into `pass`.
-    pub fn graphics(&self, vs: &str, fs: &str, pass: vk::RenderPass) -> Result<Pipeline> {
+    /// Triangle strips blended as premultiplied colour, into `pass`. `source` is how much of the
+    /// colour is taken; all of it still covers what is behind.
+    pub fn graphics(
+        &self,
+        vs: &str,
+        fs: &str,
+        pass: vk::RenderPass,
+        source: vk::BlendFactor,
+    ) -> Result<Pipeline> {
         let find = |n: &str| shaders::entry(n).ok_or_else(|| format!("no entry point {n}"));
         let (vs_entry, fs_entry) = (find(vs)?, find(fs)?);
         let mut made = self.layout(&[vs_entry, fs_entry], vk::PipelineBindPoint::GRAPHICS)?;
@@ -569,16 +576,19 @@ impl Gpu {
             .rasterization_samples(vk::SampleCountFlags::TYPE_1);
         let blend = [vk::PipelineColorBlendAttachmentState::default()
             .blend_enable(true)
-            .src_color_blend_factor(vk::BlendFactor::ONE)
+            .src_color_blend_factor(source)
             .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
             .color_blend_op(vk::BlendOp::ADD)
-            .src_alpha_blend_factor(vk::BlendFactor::ONE)
+            .src_alpha_blend_factor(source)
             .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
             .alpha_blend_op(vk::BlendOp::ADD)
             .color_write_mask(vk::ColorComponentFlags::RGBA)];
         let blending = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
-        let dynamic = vk::PipelineDynamicStateCreateInfo::default()
-            .dynamic_states(&[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]);
+        let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&[
+            vk::DynamicState::VIEWPORT,
+            vk::DynamicState::SCISSOR,
+            vk::DynamicState::BLEND_CONSTANTS,
+        ]);
         let info = vk::GraphicsPipelineCreateInfo::default()
             .stages(&stage_infos)
             .vertex_input_state(&vertex_input)

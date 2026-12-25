@@ -43,9 +43,8 @@ pub struct Resident {
     pub output: u32,
     pub cat: Cat,
     loader: Loader,
-    // Neither comes to Linux yet, and she would heed both.
+    // It doesn't come to Linux yet, and she would heed it.
     visit: Visit,
-    plow: Plow,
 }
 
 impl Resident {
@@ -58,7 +57,6 @@ impl Resident {
             cat,
             loader: Loader::default(),
             visit: Visit::default(),
-            plow: Plow::default(),
         }
     }
 
@@ -68,7 +66,7 @@ impl Resident {
     }
 
     /// `idle` is how long the user has touched nothing, if the desktop tells.
-    pub fn play(&mut self, idle: Option<Duration>) -> Play<'_> {
+    pub fn play<'a>(&'a mut self, idle: Option<Duration>, plow: &'a Plow) -> Play<'a> {
         Play {
             cat: &mut self.cat,
             idle: idle.map(|idle| IdleSample {
@@ -76,17 +74,14 @@ impl Resident {
                 stale: false,
             }),
             visit: &self.visit,
-            plow: &self.plow,
+            plow,
         }
     }
 
     /// Where the pointer can take hold of her, if it is near.
-    pub fn target(&self, snow: &Snow, windows: &[Window]) -> Option<CatTarget> {
+    pub fn target(&self, snow: &Snow, windows: &[Window], plow: &Plow) -> Option<CatTarget> {
         let near = self.cat.pointer_near(snow);
-        near.then(|| {
-            self.cat
-                .hit_target(snow, windows, &self.visit, &self.plow, None)
-        })?
+        near.then(|| self.cat.hit_target(snow, windows, &self.visit, plow, None))?
     }
 
     /// The room for sitting on windows: `open` is the screen without its panels.

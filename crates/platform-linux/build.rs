@@ -17,7 +17,8 @@ fn main() {
     fs::create_dir_all(&spirv).expect("create the SPIR-V folder");
 
     type Bake = fn(&Path) -> effects_render::bake::Result<Vec<u8>>;
-    let bakers: [(&str, Bake); 2] = [
+    let bakers: [(&str, Bake); 3] = [
+        ("Plow", effects_render::bake::plow),
         ("Snowman", effects_render::bake::snowman),
         ("Tree", effects_render::bake::tree),
     ];
@@ -30,6 +31,7 @@ fn main() {
         fs::write(out.join(file), packed).expect("write the art");
     }
 
+    let plow = plow();
     // The same module the Mac and Windows builds translate.
     let wgsl = [
         effects_render::SNOW_WGSL,
@@ -38,7 +40,7 @@ fn main() {
         include_str!("../../shaders/shatter.wgsl"),
         include_str!("../../shaders/star-gate.wgsl"),
         include_str!("../../shaders/star-path.wgsl"),
-        include_str!("../../shaders/plow.wgsl"),
+        &plow,
         &effects_render::character::shader(),
         include_str!("../../shaders/granular.wgsl"),
         include_str!("../../shaders/plow-snow.wgsl"),
@@ -114,8 +116,32 @@ fn main() {
         )
         .unwrap();
     }
-    table.push_str("];\n");
+    writeln!(table, "];\npub const PLOW_SCALE: f32 = {PLOW_SCALE};").unwrap();
     fs::write(out.join("spirv.rs"), table).expect("write the entry point table");
+}
+
+/// Plasma's panel is about as high as the Windows taskbar, and lower than the Mac's Dock, so the
+/// snowplow has the size it has on Windows.
+const PLOW_SCALE: &str = "0.58";
+
+/// `plow.wgsl` with every part drawn at `PLOW_SCALE`.
+fn plow() -> String {
+    let mut wgsl = include_str!("../../shaders/plow.wgsl").to_owned();
+    let changes = [
+        (
+            "sprite.pivot + turn * (local - sprite.pivot);",
+            format!("(sprite.pivot + turn * (local - sprite.pivot)) * {PLOW_SCALE};"),
+        ),
+        (
+            "fwidth(in.world.y) * 3.0;",
+            format!("fwidth(in.world.y) * (3.0 / {PLOW_SCALE});"),
+        ),
+    ];
+    for (from, to) in changes {
+        assert_eq!(wgsl.matches(from).count(), 1, "plow.wgsl: {from}");
+        wgsl = wgsl.replace(from, &to);
+    }
+    wgsl
 }
 
 fn kind(module: &naga::Module, var: &naga::GlobalVariable) -> &'static str {

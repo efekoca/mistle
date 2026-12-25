@@ -14,9 +14,11 @@ use effects_core::effects_break::Clock;
 use effects_core::ipc::server::{Event as ServerEvent, Server};
 use effects_core::ipc::{Command, Message};
 use effects_core::objects::{SnowballScope, snowball_screen};
-use effects_core::panel::Action;
+use effects_core::panel::{self, Action};
+use effects_core::plow::Plow;
 use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
+use effects_core::star_path::Stage;
 use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
 use effects_render::cat::{Display, HourCache, display};
@@ -159,6 +161,9 @@ struct Fall {
     drawn: f64,
     /// The generation of the packed piles whose peaks the last frame measured.
     packed: Option<u64>,
+    plow: Plow,
+    /// The firs it comes from and goes to.
+    stage: Option<Stage>,
 }
 
 impl Fall {
@@ -191,6 +196,8 @@ impl Fall {
             shown: true,
             drawn: 0.0,
             packed: None,
+            plow: Plow::default(),
+            stage: None,
         };
         fall.set(settings);
         Ok(fall)
@@ -203,6 +210,11 @@ impl Fall {
         self.snow.set_clean_windows(settings.keep_windows_clean);
         self.snow.set_window_snow(settings.window_snow());
         self.snow.set_snowman_style(settings.snowman_style());
+    }
+
+    /// It shows its snow and goes on doing so.
+    fn lively(&self) -> bool {
+        self.shown && self.stays
     }
 }
 
@@ -480,6 +492,7 @@ impl App {
                     .collect();
                 self.desktop.undo_removal(&on)
             }
+            Command::RunSnowplow => self.run_plow(),
             Command::ResetTreePositions => {
                 self.desktop.reset_tree_positions();
                 Ok(())
@@ -488,6 +501,25 @@ impl App {
         };
         self.changed = true;
         Ok(done)
+    }
+
+    /// Sends the snowplow along every screen that has room for it.
+    fn run_plow(&mut self) -> Result<(), String> {
+        if !self.control.event.admits(panel::Event::Plow)? {
+            return Ok(());
+        }
+        let mut lively = self.falls.values_mut().filter(|f| f.lively()).peekable();
+        if lively.peek().is_none() {
+            return Err("Wait for snow to resume on a display, then try again.".into());
+        }
+        let started = lively.fold(false, |started, fall| {
+            fall.plow.start(fall.room.size, fall.snow.dock());
+            started | fall.plow.running()
+        });
+        if !started {
+            return Err("The snowplow needs a wider stretch of snow.".into());
+        }
+        Ok(())
     }
 
     fn obey(&mut self, command: Command) -> Result<(), String> {
@@ -654,6 +686,11 @@ impl App {
                 self.stop(*id, name, taken);
             }
         }
+        let running = self.falls.values().any(|f| f.plow.running());
+        let event = [panel::Event::Idle, panel::Event::Plow][usize::from(running)];
+        self.changed |= std::mem::replace(&mut self.control.event, event) != event;
+        let lively = self.falls.values().any(Fall::lively);
+        self.changed |= std::mem::replace(&mut self.control.lively, lively) != lively;
         let cats = cat::available();
         self.changed |= std::mem::replace(&mut self.control.cats, cats) != cats;
         let home = self.home(&settings, &outputs);
@@ -702,6 +739,10 @@ impl App {
             return;
         }
         fall.snow.hide_pointer();
+        // A pause may last for good, and so must nothing that runs.
+        fall.plow.cancel();
+        fall.stage = None;
+        fall.snow.set_plow_frame(None);
         if let Some(resident) = self.resident.as_mut().filter(|r| r.output == id) {
             self.desktop.on(name, fall.room, |desk| {
                 resident.cat.freeze(desk);
@@ -794,6 +835,8 @@ impl App {
             stays,
             drawn,
             packed,
+            plow,
+            stage,
             ..
         } = fall;
         // The first picture in a while counts as one frame, so that it starts faint.
@@ -823,6 +866,20 @@ impl App {
         let panel = snow.dock_towards(panel);
         snow.set_dock(panel);
         snow.set_panels(&local.panels);
+        let still = self.around.session.reduce_motion;
+        let by_itself = settings.snowplow_auto.unwrap_or(false)
+            && self.around.power.flake_scale() >= 1.0
+            && *stays;
+        // Without falling snow the next run of its own waits where it was.
+        let pass = if plow.running() || snow.falling() > 0 {
+            let dt = f64::from(snow.params().dt);
+            plow.step(dt, room.size, panel, by_itself, still)
+        } else {
+            plow.hold(by_itself, still);
+            None
+        };
+        *stage = snow.transition(*stage, pass.and_then(|pass| pass.stage));
+        snow.set_plow_frame(pass.as_ref());
         if at_home && self.resident.is_none() {
             self.resident = Some(Resident::new(id, now.to_bits(), snow));
         }
@@ -850,7 +907,7 @@ impl App {
                     return None;
                 }
                 resident.keep_within(open, &local.panels);
-                Some(resident.play(idle))
+                Some(resident.play(idle, plow))
             });
             let windows = &local.windows;
             let edited = snow.step_objects_with_cat(desk, layer, windows, now, scooped, play);
@@ -865,7 +922,6 @@ impl App {
             self.changed = true;
         }
         let tree = stand.map_or_else(Vec::new, |stand| {
-            let still = self.around.session.reduce_motion;
             tree::sprites(&settings.tree(), true, stand, still, now)
         });
         snow.track(local.trail.make_contiguous());
@@ -873,7 +929,9 @@ impl App {
         let mut grip = None;
         if let Some(resident) = &mut resident {
             resident.cat.sync_window_surface(snow);
-            grip = resident.target(snow, &local.windows).filter(|_| *stays);
+            grip = resident
+                .target(snow, &local.windows, plow)
+                .filter(|_| *stays);
         }
         let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
         let area = self.desktop.on(name, *room, |desk| {
@@ -904,6 +962,8 @@ impl App {
                 drawing,
                 bed: bed.map(|bed| bed.upper_slot()),
             }),
+            plow: pass.map(|pass| pass.pose),
+            stage: *stage,
         };
         let picture = match page {
             Page::Straight(target) => {

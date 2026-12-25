@@ -36,6 +36,9 @@ pub struct Control {
     pub game: bool,
     /// There are frames to draw a cat from.
     pub cats: bool,
+    /// What crosses the screens now, and whether anything could.
+    pub event: panel::Event,
+    pub lively: bool,
 }
 
 impl Control {
@@ -65,6 +68,8 @@ impl Control {
             saving: false,
             game: false,
             cats: false,
+            event: panel::Event::Idle,
+            lively: false,
         };
         control.check_break(clock);
         control
@@ -183,9 +188,9 @@ impl Control {
             flake_size: Some(s.flake_size()),
             snowfall: Some(s.snowfall()),
             automatic_weather: Some(s.automatic_weather),
-            snowplow_auto: None,
-            snowplow_running: None,
-            snowplow_available: None,
+            snowplow_auto: Some(s.snowplow_auto.unwrap_or(false)),
+            snowplow_running: Some(self.event == panel::Event::Plow),
+            snowplow_available: Some(self.lively),
             cat_enabled: self.cats.then(|| s.cat_enabled()),
             cat_coat: self.cats.then(|| s.cat_coat()),
             cat_name: self.cats.then(|| s.cat_name().to_owned()),
@@ -264,8 +269,8 @@ impl Control {
     ) -> Panel {
         let context = panel::Context {
             status: self.status(screens),
-            event: panel::Event::Idle,
-            event_available: true,
+            event: self.event,
+            event_available: self.lively,
             can_remove: counts.all != ipc::Snowballs::default(),
             has_home: false,
             can_undo_remove: counts.undo.is_some(),
@@ -328,6 +333,7 @@ fn supported(command: &Command) -> bool {
             | Command::SetTreeSize { .. }
             | Command::SetObjectLayer { .. }
             | Command::SetSnowmanStyle { .. }
+            | Command::SetSnowplowAuto { .. }
             | Command::SetCatEnabled { .. }
             | Command::SetCatCoat { .. }
             | Command::SetCatName { .. }
@@ -388,7 +394,7 @@ mod tests {
             let mut c = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
             for command in [
                 Command::SetWallpaper { on: true },
-                Command::RunSnowplow,
+                Command::SetHesperAuto { enabled: true },
                 Command::InviteHesper,
             ] {
                 assert!(c.apply(command, clock(0), 0.0).is_err());

@@ -119,9 +119,15 @@ impl Shown {
             enabled: true,
         }));
         menu.push(Entry::Separator);
-        let snowballs = |b: &Button| matches!(b.action, Action::Make | Action::Remove);
-        let tiles = panel.tiles.into_iter().filter(snowballs);
-        menu.extend(tiles.chain(panel.undo_remove).map(|b| item(b, Mark::None)));
+        let (balls, events): (Vec<_>, Vec<_>) = panel
+            .tiles
+            .into_iter()
+            .filter(|b| !matches!(b.action, Action::Invite | Action::EndVisit))
+            .partition(|b| matches!(b.action, Action::Make | Action::Remove));
+        let balls = balls.into_iter().chain(panel.undo_remove);
+        menu.extend(balls.map(|b| item(b, Mark::None)));
+        menu.push(Entry::Separator);
+        menu.extend(events.into_iter().map(|b| item(b, Mark::None)));
         menu.push(Entry::Separator);
         menu.push(item(panel.quit, Mark::None));
         Self {
@@ -189,6 +195,8 @@ mod tests {
                 "Make a Snowball",
                 "Remove Snowballs",
                 "Undo Remove Snowballs",
+                "-",
+                "Run Snowplow",
                 "-",
                 "Quit"
             ]
