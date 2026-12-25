@@ -187,7 +187,6 @@ fn snow_pushed_along_the_floor_packs_into_a_ball() {
     painter
         .gpu
         .write(&bed, 0, bytemuck::cast_slice(&[640u32; COLS]));
-    snow.set_pointer(0.0, [40.0, 317.0]);
     let frame = Frame {
         copies: &[(bed.buffer, 0, 0)],
         ..Frame::from(snow.step(&[], &[]))
@@ -198,7 +197,8 @@ fn snow_pushed_along_the_floor_packs_into_a_ball() {
     for frame in 1..=120 {
         let now = f64::from(frame) / f64::from(FPS);
         match formed {
-            None => snow.set_pointer(now, [40.0 + 120.0 * now, 317.0]),
+            // Inside the snow: a pointer above it gathers nothing.
+            None => snow.set_pointer(now, [40.0 + 120.0 * now, 319.0]),
             Some(_) => snow.hide_pointer(),
         }
         let scooped = scene.scooped();
