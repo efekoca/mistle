@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 
 use effects_core::ipc::Snowballs;
 use effects_core::objects::{Desk, Desks, Objects, PlacementError, SnowballScope};
-use effects_core::tree::Tree;
+use effects_core::tree::{Tree, TreeGifts};
 use effects_core::{ObjectLayer, Rect, Settings, Window};
 
 const NO_ROOM: &str = "Make some space along the bottom of the screen and try again.";
@@ -95,6 +95,7 @@ pub struct Desktop {
     /// By the screen's key.
     desks: Desks,
     tree: Tree,
+    gifts: TreeGifts,
     tree_scale: f64,
     layer: ObjectLayer,
     /// The screen whose object the user holds.
@@ -112,6 +113,7 @@ impl Desktop {
         let mut desktop = Self {
             desks: Desks::load(path),
             tree: Tree::default(),
+            gifts: TreeGifts::default(),
             tree_scale: 1.0,
             layer: ObjectLayer::default(),
             held: None,
@@ -129,6 +131,7 @@ impl Desktop {
 
     pub fn set(&mut self, settings: &Settings) {
         self.tree = settings.tree();
+        self.gifts = settings.tree_gifts();
         self.tree_scale = f64::from(settings.tree_size()) / 100.0;
         self.layer = settings.object_layer();
     }
@@ -142,6 +145,7 @@ impl Desktop {
         self.desks.desk(key, room.size, |desk| {
             desk.set_tree(self.tree.enabled, self.tree.visible_star());
             desk.set_tree_layout(self.tree_scale, room.top);
+            desk.set_tree_gifts(self.tree.visible_gifts(&self.gifts));
             f(desk)
         })
     }
@@ -282,6 +286,7 @@ impl Desktop {
 mod tests {
     use super::*;
     use effects_core::ipc::Command;
+    use effects_core::tree::TreeGift;
 
     const ROOM: Room = Room {
         size: [800.0, 500.0],
@@ -337,6 +342,31 @@ mod tests {
             desktop.reset_tree_positions();
             step(&mut desktop, 2);
             assert_eq!(base(&mut desktop), first);
+        });
+    }
+
+    #[test]
+    fn the_tree_makes_room_on_the_panel_for_its_gifts() {
+        in_folder("gifts", |path| {
+            let mut settings = Settings::default();
+            let tree = Tree {
+                enabled: true,
+                ..settings.tree()
+            };
+            settings.apply(&Command::SetTree { tree }).unwrap();
+            let mut desktop = load(&path, &settings);
+            let mut stands = |settings: &Settings| {
+                desktop.set(settings);
+                desktop.on("A", ROOM, |desk| {
+                    let panel = Rect::new(20.0, 420.0, 760.0, 80.0);
+                    desk.step_on_desktop(1.0, Some(panel), &[]);
+                    desk.tree_base()
+                })
+            };
+            assert_eq!(stands(&settings), Some([113.0, 420.0]));
+            let gifts = TreeGifts::new(true, &[TreeGift { style: 3, x: -12.0 }]);
+            settings.apply(&Command::SetTreeGifts { gifts }).unwrap();
+            assert_eq!(stands(&settings), Some([137.0, 420.0]));
         });
     }
 
