@@ -55,6 +55,7 @@ define_class!(
         #[unsafe(method(sendEvent:))]
         fn send_event(&self, event: &NSEvent) {
             if event.r#type() == NSEventType::LeftMouseDown {
+                self.take_keys();
                 remind();
             }
             let _: () = unsafe { msg_send![super(self), sendEvent: event] };
@@ -78,6 +79,14 @@ impl Curtain {
             "Everything else is hidden. Press Escape to show it again."
         ));
         curtain
+    }
+
+    /// An alert of macOS takes the keys without AppKit hearing of it: to AppKit the curtain stays
+    /// key, and it asks for nothing until the curtain has been away.
+    fn take_keys(&self) {
+        self.orderOut(None);
+        self.orderFrontRegardless();
+        self.makeKeyWindow();
     }
 }
 
