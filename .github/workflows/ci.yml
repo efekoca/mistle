@@ -1,5 +1,3 @@
-# Every push to main and every pull request, once the repository is public.
-# While it is private only a manual run (`gh workflow run ci.yml`) spends Actions minutes.
 name: CI
 
 on:
@@ -21,7 +19,6 @@ env:
 jobs:
   checks:
     name: Format and dependencies
-    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,7 +36,6 @@ jobs:
 
   rig:
     name: Kiri's rig
-    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -59,7 +55,6 @@ jobs:
 
   site:
     name: Website
-    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -80,7 +75,6 @@ jobs:
 
   mac:
     name: macOS
-    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -104,7 +98,12 @@ jobs:
       - name: Test the wallpaper packer
         run: swift test --package-path tools/dynamic-heic
       - name: Test the release scripts
-        run: scripts/test-release.sh && scripts/test-release-mac.sh && scripts/test-bundle-wallpapers.sh && scripts/test-package-windows.sh
+        run: |
+          scripts/test-release.sh
+          scripts/test-release-mac.sh
+          scripts/test-appcast.sh
+          scripts/test-bundle-wallpapers.sh
+          scripts/test-package-windows.sh
       - name: Build the app and test the finished bundle
         run: |
           scripts/bundle.sh
@@ -120,7 +119,6 @@ jobs:
 
   intel:
     name: macOS (Intel)
-    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
@@ -135,13 +133,12 @@ jobs:
 
   windows:
     name: Windows
-    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     uses: ./.github/workflows/windows.yml
 
   # The one check the main branch requires, so jobs can be added without touching its rules.
   ok:
     name: CI passed
-    if: always() && (github.event_name == 'workflow_dispatch' || !github.event.repository.private)
+    if: always()
     needs: [checks, rig, site, mac, intel, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 2
