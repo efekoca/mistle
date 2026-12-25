@@ -1,0 +1,15 @@
+.js-only,
+.motion-only {
+  display: none !important;
+}
+
+.menu-bar {
+  position: absolute;
+}
+
+@media (min-width: 901px) {
+  .weather .copy {
+    grid-template-columns: 1fr 1fr;
+    width: 62vw;
+  }
+}

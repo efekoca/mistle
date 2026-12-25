@@ -1,0 +1,108 @@
+.menu-bar {
+  --inset: 6vw;
+  position: fixed;
+  /* Safari paints its toolbar like a fixed bar as wide as the window, and then never changes it. */
+  inset: 0 var(--inset) auto;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: clamp(18px, 2.4vw, 46px);
+  padding-block: 14px;
+  height: 78px;
+  color: var(--ink);
+  font-weight: 600;
+  transition:
+    transform 0.36s var(--ease),
+    color var(--ink-turn);
+}
+
+.menu-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(var(--inset) * -1);
+  z-index: -1;
+  transition: background-color 0.3s;
+}
+
+.menu-bar.is-away {
+  transform: translateY(-102%);
+}
+
+.menu-bar.is-solid {
+  --backdrop: var(--navy);
+  color: var(--cream);
+}
+
+.menu-bar.is-solid::before {
+  background: var(--backdrop);
+}
+
+.menu-bar .brand {
+  margin-left: calc(var(--pad) - var(--inset));
+}
+
+.menu-download {
+  margin-right: calc(var(--pad) - var(--inset));
+}
+
+.menu-bar.is-solid .menu-download {
+  background: var(--gold);
+  color: var(--navy);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  text-decoration: none;
+  font-weight: 800;
+  font-size: 1.32em;
+  letter-spacing: -0.03em;
+  margin-right: auto;
+}
+
+.menu-bar nav {
+  display: flex;
+  gap: clamp(16px, 2.2vw, 42px);
+}
+
+.menu-bar nav a,
+footer nav a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.menu-bar nav a::after,
+footer nav a::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 9px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.28s var(--ease);
+}
+
+.menu-bar nav a:hover::after,
+footer nav a:hover::after {
+  transform: none;
+}
+
+@media (max-width: 700px) {
+  .menu-bar {
+    height: 64px;
+    padding-block: 9px;
+  }
+
+  .menu-bar nav {
+    display: none;
+  }
+}

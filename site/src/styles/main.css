@@ -1,0 +1,17 @@
+@import './base.css';
+@import './snow.css';
+@import './menu-bar.css';
+@import './buttons.css';
+@import './options.css';
+@import './sections/hero.css';
+@import './sections/windows.css';
+@import './sections/weather.css';
+@import './sections/snowmen.css';
+@import './sections/kiri.css';
+@import './sections/tree.css';
+@import './sections/wallpapers.css';
+@import './sections/privacy.css';
+@import './sections/cost.css';
+@import './sections/download.css';
+@import './footer.css';
+@import './preferences.css';

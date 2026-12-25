@@ -1,0 +1,33 @@
+DirectoryIndex index.html
+ErrorDocument 404 /404.html
+Redirect 302 /appcast.xml https://github.com/efekoca/mistle/releases/latest/download/appcast.xml
+
+AddDefaultCharset utf-8
+AddType image/avif .avif
+AddType image/webp .webp
+AddType image/svg+xml .svg
+AddType font/woff2 .woff2
+AddType text/javascript .js
+AddType application/xml .xml
+
+<IfModule mod_headers.c>
+  Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; worker-src blob:; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  Header always set Permissions-Policy "camera=(), geolocation=(), microphone=()"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Strict-Transport-Security "max-age=63072000"
+  Header always set X-Content-Type-Options "nosniff"
+
+  Header set Cache-Control "no-cache"
+  <If "%{REQUEST_URI} =~ m#^/(assets-[0-9a-f]+/|mistle-[0-9a-f]+\.js$)#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
+</IfModule>
+
+<IfModule mod_brotli.c>
+  AddOutputFilterByType BROTLI_COMPRESS;DEFLATE text/html text/plain text/javascript application/xml image/svg+xml
+</IfModule>
+<IfModule !mod_brotli.c>
+  <IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/javascript application/xml image/svg+xml
+  </IfModule>
+</IfModule>

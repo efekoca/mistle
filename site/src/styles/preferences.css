@@ -1,0 +1,72 @@
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    animation: none !important;
+  }
+
+  .motion-only {
+    display: none !important;
+  }
+}
+
+@media (min-width: 901px) and (prefers-reduced-motion: reduce) {
+  .weather .copy {
+    grid-template-columns: 1fr 1fr;
+    width: 62vw;
+  }
+}
+
+@media (forced-colors: active) {
+  .window,
+  .button,
+  .menu-download,
+  .giant-button,
+  .accounts {
+    border: 2px solid;
+  }
+
+  .accounts {
+    background: Canvas;
+  }
+
+  .headline-rest {
+    position: relative;
+  }
+
+  .button::before,
+  .button::after,
+  .options-hint {
+    display: none;
+  }
+
+  .options-mark,
+  .coats span::before,
+  .switches span::before,
+  .switches span::after {
+    forced-color-adjust: none;
+  }
+
+  .options-mark,
+  .switches input:checked + span::before {
+    background: Highlight;
+  }
+
+  .options-mark span {
+    color: HighlightText;
+  }
+
+  .switches span::before {
+    background: CanvasText;
+  }
+
+  .switches span::after {
+    background: Canvas;
+  }
+}

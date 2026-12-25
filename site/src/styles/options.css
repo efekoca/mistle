@@ -1,0 +1,246 @@
+.coats legend {
+  padding: 0;
+  font-size: 0.9em;
+}
+
+.coats label {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+
+.coats input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.coats label span {
+  position: relative;
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 0.5em;
+  min-height: max(44px, 1.6em);
+  font-weight: 800;
+  font-size: 1.42em;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.options {
+  position: relative;
+}
+
+.coats label span::before {
+  content: '';
+  width: 0.78em;
+  height: 0.78em;
+  border-radius: 50%;
+  background: var(--fur);
+  transition: scale 0.32s var(--ease-snap);
+}
+
+.coats label:active span::before {
+  scale: 0.86;
+}
+
+.options-ring {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  font-size: 1.42em;
+}
+
+.options-ring::before {
+  content: '';
+  position: absolute;
+  width: 1.28em;
+  height: 1.28em;
+  left: -0.64em;
+  top: -0.64em;
+  border: 0.14em solid currentColor;
+  border-radius: 50%;
+}
+
+.coats input:focus-visible + span::after {
+  content: '';
+  position: absolute;
+  inset: 0.05em -0.42em;
+  border-radius: 0.5em;
+  outline: 3px solid currentColor;
+}
+
+.coats label:nth-of-type(1) {
+  --fur: #f58a3c;
+}
+
+.coats label:nth-of-type(2) {
+  --fur: #23263a;
+}
+
+.coats label:nth-of-type(3) {
+  --fur: #f4f8ff;
+}
+
+.coats label:nth-of-type(4) {
+  --fur: #8f94a8;
+}
+
+.view-settings label,
+.weather-settings label {
+  position: relative;
+  display: block;
+}
+
+.view-settings input,
+.weather-settings input {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.view-settings span,
+.weather-settings span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  min-height: max(44px, 1.6em);
+  font-weight: 800;
+  font-size: 1.36em;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.options-mark,
+.options-hint {
+  position: absolute;
+  top: 0;
+  overflow: hidden;
+  background: currentColor;
+  pointer-events: none;
+}
+
+.options-mark {
+  z-index: 2;
+  clip-path: inset(0 100% 100% 0);
+}
+
+.options-mark span {
+  color: var(--mark-ink);
+}
+
+.options-hint {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.options-hint.is-on {
+  opacity: 0.14;
+}
+
+.options:active .options-hint.is-on {
+  opacity: 0.24;
+}
+
+.view-settings input:focus-visible + span::after,
+.weather-settings fieldset input:focus-visible + span::after {
+  content: '';
+  position: absolute;
+  inset: 0.07em -0.5em;
+  border-radius: 0.44em;
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}
+
+.switches input:focus-visible + span {
+  outline: 3px solid currentColor;
+  outline-offset: 4px;
+  border-radius: 0.4em;
+}
+
+.switches {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding-top: 1.7em;
+}
+
+.switches span::before {
+  content: '';
+  flex: none;
+  width: 2.1em;
+  height: 1.24em;
+  border-radius: 1em;
+  margin-right: 0.5em;
+  background: rgba(252, 228, 196, 0.42);
+  transition: background-color 0.28s;
+}
+
+.switches span::after {
+  content: '';
+  position: absolute;
+  left: 0.19em;
+  width: 0.86em;
+  height: 0.86em;
+  border-radius: 1em;
+  background: var(--window-face);
+  transition:
+    translate 0.36s var(--ease-snap),
+    width 0.2s;
+}
+
+.switches input:checked + span::before {
+  background-color: var(--gold);
+}
+
+.switches input:checked + span::after {
+  translate: 0.86em 0;
+}
+
+.switches label:active span::after {
+  width: 1.1em;
+}
+
+.switches label:active input:checked + span::after {
+  translate: 0.62em 0;
+}
+
+@media (hover: hover) {
+  .coats label:hover span::before {
+    scale: 1.14;
+  }
+  .coats label:active span::before {
+    scale: 0.9;
+  }
+  .switches label:hover span::before {
+    background-color: rgba(252, 228, 196, 0.56);
+  }
+  .switches label:hover input:checked + span::before {
+    background-color: #ffd46f;
+  }
+}
+
+@media (max-width: 900px) {
+  .switches {
+    grid-column: 1/-1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 6vw;
+    padding-top: 0;
+  }
+}

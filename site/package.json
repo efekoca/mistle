@@ -1,0 +1,29 @@
+{
+  "name": "mistle-site",
+  "version": "1.0.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "dev": "node --watch-path=src --watch-path=public build.ts",
+    "check-live": "node check-live.ts",
+    "check": "tsc && prettier --check .",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
+    "prettier": "3.10.3",
+    "three": "0.180.0",
+    "typescript": "7.1.2"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "printWidth": 100,
+    "htmlWhitespaceSensitivity": "ignore"
+  }
+}

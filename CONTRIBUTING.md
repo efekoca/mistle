@@ -30,6 +30,7 @@ cargo test --workspace
 swift test --package-path apps/home             # if you touched Home
 swift test --package-path tools/dynamic-heic    # if you touched the wallpaper packer
 npm test --prefix tools/cat-rig                 # if you touched Kiri's rig, after npm ci
+npm run check --prefix site                     # if you touched the website, after npm ci
 ```
 
 The tests draw real frames without opening a window and save them under `target/stills`. Look at them when you change something visible.

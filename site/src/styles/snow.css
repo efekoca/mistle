@@ -1,0 +1,60 @@
+.snowbank {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  height: var(--snowbank);
+  top: calc(var(--snowbank) * -0.5);
+  background: url(assets/edge-a-1300.webp) center/var(--snowbank-size) no-repeat;
+  background-image: image-set(
+    url(assets/edge-a-2600.avif) type('image/avif'),
+    url(assets/edge-a-1300.webp) type('image/webp')
+  );
+  pointer-events: none;
+  filter: drop-shadow(0 0.5vw 0.7vw rgba(8, 20, 44, 0.26));
+}
+
+.snowbank.is-uneven {
+  background-image: url(assets/edge-b-1300.webp);
+  background-image: image-set(
+    url(assets/edge-b-2600.avif) type('image/avif'),
+    url(assets/edge-b-1300.webp) type('image/webp')
+  );
+}
+
+.headline-snow {
+  position: relative;
+  display: inline-block;
+}
+
+[data-snow] {
+  position: relative;
+}
+
+.snow-pile {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.snowfall {
+  position: absolute;
+  inset: 0;
+  contain: strict;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.snowfall canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  will-change: transform;
+}
+
+.snowfall i {
+  position: absolute;
+  visibility: hidden;
+  height: 100lvh;
+}

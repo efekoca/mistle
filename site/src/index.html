@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="en" data-coat="ginger">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Mistle: snow days for your desktop</title>
+    <meta
+      name="description"
+      content="Mistle makes it snow on your desktop. Flakes pile up on your open windows until you brush them off, and a cat named Kiri walks around up there. Free for macOS 14 or later."
+    />
+    <link rel="canonical" href="https://getmistle.app/" />
+    <meta name="theme-color" content="#0a5a50" />
+    <link rel="icon" href="assets/brand/app-icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="assets/brand/icon-64.png" sizes="64x64" type="image/png" />
+    <link rel="apple-touch-icon" href="assets/brand/icon-180.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Mistle" />
+    <meta property="og:url" content="https://getmistle.app/" />
+    <meta property="og:title" content="Snow days for your desktop" />
+    <meta
+      property="og:description"
+      content="Mistle makes it snow on your desktop, and the snow piles up on your open windows. Free for macOS 14 or later."
+    />
+    <meta property="og:image" content="https://getmistle.app/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Kiri, a ginger 3D cat, sitting in the snow under the words Snow days for your desktop"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@getmistle" />
+    <link rel="stylesheet" href="styles/main.css" />
+    <noscript>
+      <link rel="stylesheet" href="styles/no-script.css" />
+    </noscript>
+    <script src="scripts/main.ts" defer></script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Mistle",
+        "description": "Snow for your desktop. It piles up on your open windows until you brush it off, and a cat named Kiri walks around up there.",
+        "url": "https://getmistle.app/",
+        "sameAs": [
+          "https://www.youtube.com/@getmistle",
+          "https://x.com/getmistle",
+          "https://www.instagram.com/getmistle/",
+          "https://www.tiktok.com/@getmistle"
+        ],
+        "image": "https://getmistle.app/og.png",
+        "applicationCategory": "DesktopEnhancementApplication",
+        "operatingSystem": "macOS 14 or later",
+        "fileSize": "{{megabytes}} MB",
+        "downloadUrl": "https://github.com/efekoca/mistle/releases/latest/download/Mistle.dmg",
+        "releaseNotes": "https://github.com/efekoca/mistle/releases",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="menu-bar">
+      <a class="brand" href="#top">
+        <img draggable="false" src="assets/brand/mark-on-dark.svg" width="36" height="36" alt="" />
+        <span>Mistle</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="#snow">Snow</a>
+        <a href="#kiri">Kiri</a>
+        <a href="#wallpapers">Wallpapers</a>
+        <a href="#privacy">Privacy</a>
+        <a href="https://github.com/efekoca/mistle">GitHub</a>
+      </nav>
+      <a class="menu-download" href="https://github.com/efekoca/mistle/releases/latest">Download</a>
+    </header>
+
+    <main id="main">
+      <section class="section hero" id="top">
+        <div class="hero-frame">
+          <h1>
+            <span class="headline-snow" data-snow="text">Snow days</span>
+            <span class="headline-rest">for your desktop</span>
+          </h1>
+          <div class="live-kiri">
+            <picture>
+              <source
+                type="image/avif"
+                srcset="assets/kiri-ginger-700.avif 700w, assets/kiri-ginger-1400.avif 1400w"
+                sizes="(max-width: 900px) 88vw, 49vw"
+              />
+              <img
+                draggable="false"
+                src="assets/kiri-ginger-700.webp"
+                width="1400"
+                height="1400"
+                fetchpriority="high"
+                alt="Kiri, a ginger 3D cat with a green collar and a gold bell, sitting in the snow under the headline"
+              />
+            </picture>
+          </div>
+          <div class="hero-lead">
+            <p>
+              Mistle makes it snow over everything you have open. Flakes land on your windows, on
+              the Dock or the taskbar, and stay until you brush them off. A cat named Kiri comes
+              with it.
+            </p>
+            <div class="hero-download">
+              <a class="button" href="https://github.com/efekoca/mistle/releases/latest">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" />
+                </svg>
+                Download for Mac
+              </a>
+              <span>
+                Free, {{megabytes}}&nbsp;MB. macOS&nbsp;14 or later, Apple silicon and Intel. The
+                Windows version isn’t ready yet.
+              </span>
+            </div>
+          </div>
+          <div class="window wardrobe js-only" data-snow="box" data-deep="62">
+            <i class="window-buttons"></i>
+            <fieldset class="coats">
+              <legend>Kiri’s coat</legend>
+              <div class="options">
+                <label>
+                  <input type="radio" name="coat" value="ginger" checked />
+                  <span>Ginger</span>
+                </label>
+                <label>
+                  <input type="radio" name="coat" value="black" />
+                  <span>Black</span>
+                </label>
+                <label>
+                  <input type="radio" name="coat" value="white" />
+                  <span>White</span>
+                </label>
+                <label>
+                  <input type="radio" name="coat" value="grey" />
+                  <span>Gray</span>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+        </div>
+      </section>
+
+      <section class="section windows" id="snow">
+        <i class="snowbank" aria-hidden="true"></i>
+        <h2>
+          Every open
+          <br />
+          window
+          <br />
+          gets some
+        </h2>
+        <div class="window window-one" data-snow="box" data-deep="78">
+          <i class="window-buttons"></i>
+          <p>
+            Mistle looks up where your windows are and piles snow along their top edges. It adds up
+            while you work, a few flakes at a time.
+          </p>
+        </div>
+        <div class="window window-two" data-snow="box" data-deep="72">
+          <i class="window-buttons"></i>
+          <p>
+            Pull a window away and the snow it was carrying slides off the edge.
+            <span class="js-only motion-only">These three move, so go ahead.</span>
+          </p>
+        </div>
+        <div class="window window-three" data-snow="box" data-deep="76">
+          <i class="window-buttons"></i>
+          <p>
+            Flakes fade in front of your windows, so you can keep reading. Clicks go through the
+            snow, and a button under a drift still works.
+          </p>
+        </div>
+      </section>
+
+      <section class="section weather" id="weather">
+        <div class="corner">
+          <picture>
+            <source
+              type="image/avif"
+              srcset="assets/corner-1400.avif 1400w, assets/corner-2400.avif 2400w"
+              sizes="(max-width: 900px) 190vw, 100vw"
+            />
+            <img
+              draggable="false"
+              loading="lazy"
+              src="assets/corner-1400.webp"
+              width="2400"
+              height="1500"
+              alt="The corner of a dark window up close, with snow along its top edge and a cap of snow on each of the red, yellow and green buttons"
+            />
+          </picture>
+        </div>
+
+        <h2>This snow sticks</h2>
+        <div class="copy">
+          <p>
+            It stays put until something moves it. Your pointer works as a broom.
+            <span class="js-only">The three buttons up there could use a wipe.</span>
+            For bigger jobs there is a snowplow that clears the Dock or the bottom of the screen. It
+            comes when you call it, or after every 12&nbsp;minutes of snow.
+          </p>
+          <p>
+            How much falls and how hard it blows is up to you. Switch on Automatic and the weather
+            changes by itself, with clear spells between.
+            <span class="motion-only">This page takes the same settings:</span>
+          </p>
+          <form class="weather-settings js-only motion-only">
+            <fieldset>
+              <legend>Snow</legend>
+              <div class="options">
+                <label>
+                  <input type="radio" name="snow" value="0" />
+                  <span>Very light</span>
+                </label>
+                <label>
+                  <input type="radio" name="snow" value="1" checked />
+                  <span>Light</span>
+                </label>
+                <label>
+                  <input type="radio" name="snow" value="2" />
+                  <span>Moderate</span>
+                </label>
+                <label>
+                  <input type="radio" name="snow" value="3" />
+                  <span>Heavy</span>
+                </label>
+                <label>
+                  <input type="radio" name="snow" value="4" />
+                  <span>Very heavy</span>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Wind</legend>
+              <div class="options">
+                <label>
+                  <input type="radio" name="wind" value="0" />
+                  <span>Calm</span>
+                </label>
+                <label>
+                  <input type="radio" name="wind" value="1" checked />
+                  <span>Breeze</span>
+                </label>
+                <label>
+                  <input type="radio" name="wind" value="2" />
+                  <span>Windy</span>
+                </label>
+                <label>
+                  <input type="radio" name="wind" value="3" />
+                  <span>Blizzard</span>
+                </label>
+              </div>
+            </fieldset>
+            <div class="switches">
+              <label>
+                <input type="checkbox" role="switch" name="snowfall" checked />
+                <span>Snowfall</span>
+              </label>
+              <label>
+                <input type="checkbox" role="switch" name="automatic" />
+                <span>Automatic</span>
+              </label>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="section snowmen" id="snowmen">
+        <i class="snowbank is-uneven" aria-hidden="true"></i>
+        <h2>
+          Stack two,
+          <br />
+          add a hat
+        </h2>
+        <div class="copy">
+          <p>
+            Grab a small snowball and roll it along the bottom of the screen. It picks up snow as it
+            goes. Put one ball on another, or a third on top of that, and you have a snowman.
+          </p>
+          <p>
+            A top hat, a beanie or a bare head is up to you. Drop the snowman from high enough and
+            it goes back to being snow.
+          </p>
+        </div>
+        <div class="shelf">
+          <img
+            draggable="false"
+            class="walking-kiri"
+            loading="lazy"
+            src="assets/grey-walk.webp"
+            width="760"
+            height="558"
+            alt="Kiri in gray, following a snowball"
+          />
+          <canvas class="snowball" width="10" height="10" aria-hidden="true"></canvas>
+          <picture class="snowman">
+            <source
+              type="image/avif"
+              srcset="assets/snowman-600.avif 600w, assets/snowman-1200.avif 1200w"
+              sizes="(max-width: 900px) 64vw, 34vw"
+            />
+            <img
+              draggable="false"
+              loading="lazy"
+              src="assets/snowman-600.webp"
+              width="1200"
+              height="1628"
+              alt="A snowman in a top hat and a red knitted scarf"
+            />
+          </picture>
+        </div>
+      </section>
+
+      <section class="section kiri" id="kiri">
+        <i class="snowbank" aria-hidden="true"></i>
+        <h2 class="kiri-word"><span data-snow="text" data-deep=".075">Kiri</span></h2>
+        <div class="kiri-coats" aria-hidden="true">
+          <label class="on-k" for="c-ginger">
+            <img
+              draggable="false"
+              loading="lazy"
+              src="assets/ginger-stretch.webp"
+              width="1000"
+              height="677"
+              alt=""
+            />
+          </label>
+          <label class="on-i" for="c-black">
+            <img
+              draggable="false"
+              loading="lazy"
+              src="assets/black-front.webp"
+              width="560"
+              height="709"
+              alt=""
+            />
+          </label>
+          <label class="on-r" for="c-white">
+            <img
+              draggable="false"
+              loading="lazy"
+              src="assets/white-curl.webp"
+              width="800"
+              height="518"
+              alt=""
+            />
+          </label>
+          <label class="on-j" for="c-grey">
+            <img
+              draggable="false"
+              loading="lazy"
+              src="assets/grey-front.webp"
+              width="560"
+              height="709"
+              alt=""
+            />
+          </label>
+        </div>
+        <div class="copy">
+          <p class="statement">There is only one Kiri, but there are four coats</p>
+          <fieldset class="coats js-only">
+            <legend class="visually-hidden">Coat</legend>
+            <div class="options">
+              <label>
+                <input type="radio" id="c-ginger" name="coat2" value="ginger" checked />
+                <span>Ginger</span>
+              </label>
+              <label>
+                <input type="radio" id="c-black" name="coat2" value="black" />
+                <span>Black</span>
+              </label>
+              <label>
+                <input type="radio" id="c-white" name="coat2" value="white" />
+                <span>White</span>
+              </label>
+              <label>
+                <input type="radio" id="c-grey" name="coat2" value="grey" />
+                <span>Gray</span>
+              </label>
+            </div>
+          </fieldset>
+          <p>
+            The cat walks along your windows, sleeps on the Dock, chases snowballs, runs from the
+            snowplow and shakes off the snow. Click to pet Kiri, or drag to set the cat down on
+            another window.
+          </p>
+          <p>
+            The coat, the name and whether there is a cat at all are up to you. All three are under
+            Objects in Settings.
+          </p>
+        </div>
+      </section>
+
+      <section class="section tree" id="tree">
+        <i class="snowbank is-uneven" aria-hidden="true"></i>
+        <picture class="branch">
+          <source
+            type="image/avif"
+            srcset="assets/branch-700.avif 700w, assets/branch-1400.avif 1400w"
+            sizes="(max-width: 900px) 104vw, 52vw"
+          />
+          <img
+            draggable="false"
+            loading="lazy"
+            src="assets/branch-700.webp"
+            width="1400"
+            height="1750"
+            alt="A snowy fir branch with a brass bell, a red ball with a gold star and a blue ball with a zigzag"
+          />
+        </picture>
+        <h2>
+          Twelve
+          <br />
+          ornaments,
+          <br />
+          thirteen
+          <br />
+          spots
+        </h2>
+        <div class="copy">
+          <p>
+            So one of them goes up twice, or a spot stays empty. Click a place on the tree and pick
+            a ball, a bell or a bow for it. The lights can twinkle, fade or chase down the branches,
+            and the star, the gift boxes and the snow are optional.
+          </p>
+          <p>
+            When you like what you see, save the scene as a postcard. It can be a picture or a short
+            clip, and your windows are never in it.
+          </p>
+        </div>
+        <figure class="postcard">
+          <img
+            draggable="false"
+            loading="lazy"
+            src="assets/postcard.webp"
+            width="1280"
+            height="720"
+            alt="A postcard saved from Mistle: a lit tree with gifts and a snowman under the northern lights"
+          />
+        </figure>
+        <picture class="gifts">
+          <source
+            type="image/avif"
+            srcset="assets/gifts-1100.avif 1100w, assets/gifts-2200.avif 2200w"
+            sizes="(max-width: 900px) 130vw, 66vw"
+          />
+          <img
+            draggable="false"
+            loading="lazy"
+            src="assets/gifts-1100.webp"
+            width="2200"
+            height="1144"
+            alt="A green gift box with a cream bow, a red ball with a gold star, a blue ball and a brass bell, half buried in snow"
+          />
+        </picture>
+      </section>
+
+      <section class="section wallpapers" id="wallpapers" data-time="dusk">
+        <i class="snowbank" aria-hidden="true"></i>
+        <h2>
+          The light changes
+          <br />
+          when yours does
+        </h2>
+        <div class="copy">
+          <p>
+            Alpine Village, Pine Valley, Aurora Fjord and Lantern Bridge are drawn four times each:
+            dawn, day, dusk and night. Set one as your wallpaper and it follows your clock. The
+            picture never holds still. Clouds and mist drift by, chimneys smoke and water glints.
+          </p>
+          <p>
+            After sunset come the northern lights, a lighthouse and lanterns that flicker. To see
+            nothing but the view, choose Hide Everything Else in Mistle’s menu. Your windows, icons
+            and the Dock step aside until you press Esc.
+          </p>
+        </div>
+        <form class="view-settings js-only">
+          <fieldset>
+            <legend class="visually-hidden">Time</legend>
+            <div class="options">
+              <label>
+                <input type="radio" name="time" value="dawn" />
+                <span>Dawn</span>
+              </label>
+              <label>
+                <input type="radio" name="time" value="day" />
+                <span>Day</span>
+              </label>
+              <label>
+                <input type="radio" name="time" value="dusk" checked />
+                <span>Dusk</span>
+              </label>
+              <label>
+                <input type="radio" name="time" value="night" />
+                <span>Night</span>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend class="visually-hidden">Place</legend>
+            <div class="options">
+              <label>
+                <input type="radio" name="place" value="alpine-village" />
+                <span>Alpine Village</span>
+              </label>
+              <label>
+                <input type="radio" name="place" value="pine-valley" checked />
+                <span>Pine Valley</span>
+              </label>
+              <label>
+                <input type="radio" name="place" value="aurora-fjord" />
+                <span>Aurora Fjord</span>
+              </label>
+              <label>
+                <input type="radio" name="place" value="lantern-bridge" />
+                <span>Lantern Bridge</span>
+              </label>
+            </div>
+          </fieldset>
+        </form>
+        <div class="sky" aria-hidden="true">
+          <i class="sun"></i>
+          <i class="moon"></i>
+        </div>
+        <div class="landscape">
+          <picture>
+            <source
+              type="image/avif"
+              srcset="
+                assets/places/pine-valley-dusk-1000.avif 1000w,
+                assets/places/pine-valley-dusk-2000.avif 2000w
+              "
+              sizes="(max-width: 900px) 200vw, 100vw"
+            />
+            <img
+              draggable="false"
+              loading="lazy"
+              src="assets/places/pine-valley-dusk-1000.webp"
+              width="2000"
+              height="1125"
+              alt="Mistle’s Pine Valley wallpaper: snowy mountains, a frozen lake and a cabin among the pines"
+            />
+          </picture>
+          <canvas width="16" height="9" aria-hidden="true"></canvas>
+        </div>
+      </section>
+
+      <section class="section privacy" id="privacy">
+        <i class="snowbank is-uneven" aria-hidden="true"></i>
+        <h2>
+          Kiri can’t read,
+          <br />
+          Mistle doesn’t
+        </h2>
+        <p class="privacy-lead">
+          To know where snow should land, Mistle looks at where each window is, how big it is and
+          which app it belongs to. It never looks at titles or at what is inside, and it never asks
+          to record your screen.
+        </p>
+        <picture class="ledge">
+          <source
+            type="image/avif"
+            srcset="assets/ledge-1400.avif 1400w, assets/ledge-2400.avif 2400w"
+            sizes="(max-width: 900px) 220vw, 100vw"
+          />
+          <img
+            draggable="false"
+            loading="lazy"
+            src="assets/ledge-1400.webp"
+            width="2400"
+            height="1500"
+            alt=""
+          />
+        </picture>
+        <img
+          draggable="false"
+          class="shy-kiri"
+          loading="lazy"
+          src="assets/black-shut.webp"
+          width="1400"
+          height="939"
+          alt="Kiri in black, sitting on a snowy window with both eyes closed"
+        />
+        <dl>
+          <div>
+            <dt>No account</dt>
+            <dd>There is nothing to sign up for and nothing is collected.</dd>
+          </div>
+          <div>
+            <dt>One question a day</dt>
+            <dd>
+              Mistle asks the internet whether there is a new version. You can turn that off, too.
+            </dd>
+          </div>
+          <div>
+            <dt>One optional permission</dt>
+            <dd>Only Dock Support uses Accessibility, and only when you switch it on.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="section cost" id="cost">
+        <i class="snowbank" aria-hidden="true"></i>
+        <picture class="fifty">
+          <source
+            type="image/avif"
+            srcset="assets/fifty-1400.avif 1400w, assets/fifty-2400.avif 2400w"
+            sizes="(max-width: 900px) 150vw, 100vw"
+          />
+          <img
+            draggable="false"
+            loading="lazy"
+            src="assets/fifty-1400.webp"
+            width="2400"
+            height="1350"
+            alt=""
+          />
+        </picture>
+        <div class="cost-paper">
+          <h2>
+            <span class="visually-hidden">50 ms</span>
+            of CPU time a&nbsp;second,
+            <br />
+            at the very most
+          </h2>
+          <dl>
+            <div>
+              <dt>Measured</dt>
+              <dd>
+                That is the ceiling for one 60&nbsp;Hz Retina display with 3,000 flakes at 30 frames
+                a second. The last measurement was 42 to 48&nbsp;ms, with Kiri on screen.
+              </dd>
+            </div>
+            <div>
+              <dt>Full screen</dt>
+              <dd>
+                Mistle stops drawing in full screen and in Mission Control. A paused display does no
+                GPU work at all.
+              </dd>
+            </div>
+            <div>
+              <dt>Battery</dt>
+              <dd>
+                Unplugged, it draws fewer flakes. If you use Reduce Motion, wind and lights calm
+                down and the wallpaper holds still.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="section download" id="download">
+        <i class="snowbank is-uneven" aria-hidden="true"></i>
+        <h2>
+          Press it
+          <br />
+          anyway
+        </h2>
+        <div class="giant-button-spot">
+          <img
+            draggable="false"
+            class="sleeping-kiri"
+            loading="lazy"
+            src="assets/ginger-curl.webp"
+            width="1000"
+            height="647"
+            alt="Kiri, curled up and asleep on top of the download button"
+          />
+          <a
+            class="giant-button"
+            data-snow="box"
+            data-deep="72"
+            href="https://github.com/efekoca/mistle/releases/latest"
+          >
+            <span>Download for Mac</span>
+          </a>
+        </div>
+        <div class="download-notes">
+          <p class="statement">Free, for macOS&nbsp;14 or later</p>
+          <p>
+            It runs on Apple silicon and Intel. Open the disk image and drag Mistle to Applications.
+            When there is a new version, Mistle tells you and installs it once you say yes. Releases
+            are signed with a Developer ID and notarized by Apple.
+          </p>
+          <p>
+            The Windows version lives in the same repository. It works, but it isn’t ready to
+            download yet.
+          </p>
+        </div>
+        <picture class="app-icon">
+          <source
+            type="image/avif"
+            srcset="assets/tile-1400.avif 1400w, assets/tile-2400.avif 2400w"
+            sizes="(max-width: 900px) 200vw, 100vw"
+          />
+          <img
+            draggable="false"
+            loading="lazy"
+            src="assets/tile-1400.webp"
+            width="2400"
+            height="1500"
+            alt="Mistle’s app icon, a snowball in a red scarf, standing in deep snow with more snow on top"
+          />
+        </picture>
+        <footer>
+          <a class="brand" href="#top">
+            <img
+              draggable="false"
+              src="assets/brand/mark-on-light.svg"
+              width="34"
+              height="34"
+              alt=""
+            />
+            <span>Mistle</span>
+          </a>
+          <nav aria-label="Footer">
+            <a href="https://github.com/efekoca/mistle">GitHub</a>
+            <a href="https://github.com/efekoca/mistle/releases">Release notes</a>
+            <a href="#privacy">Privacy</a>
+            <a href="https://github.com/efekoca/mistle/blob/main/LICENSE">License</a>
+            <a href="https://github.com/efekoca/mistle/blob/main/SECURITY.md">Security</a>
+          </nav>
+          <div class="accounts">
+            <a href="https://www.youtube.com/@getmistle" aria-label="Mistle on YouTube">
+              <svg viewBox="-0.5 -0.5 25 25" aria-hidden="true">
+                <path
+                  d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"
+                />
+              </svg>
+            </a>
+            <a href="https://x.com/getmistle" aria-label="Mistle on X">
+              <svg viewBox="-1 -1 26 26" aria-hidden="true">
+                <path
+                  d="M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z"
+                />
+              </svg>
+            </a>
+            <a href="https://www.instagram.com/getmistle/" aria-label="Mistle on Instagram">
+              <svg viewBox="-1.5 -1.5 27 27" aria-hidden="true">
+                <path
+                  d="M7.0301.084c-1.2768.0602-2.1487.264-2.911.5634-.7888.3075-1.4575.72-2.1228 1.3877-.6652.6677-1.075 1.3368-1.3802 2.127-.2954.7638-.4956 1.6365-.552 2.914-.0564 1.2775-.0689 1.6882-.0626 4.947.0062 3.2586.0206 3.6671.0825 4.9473.061 1.2765.264 2.1482.5635 2.9107.308.7889.72 1.4573 1.388 2.1228.6679.6655 1.3365 1.0743 2.1285 1.38.7632.295 1.6361.4961 2.9134.552 1.2773.056 1.6884.069 4.9462.0627 3.2578-.0062 3.668-.0207 4.9478-.0814 1.28-.0607 2.147-.2652 2.9098-.5633.7889-.3086 1.4578-.72 2.1228-1.3881.665-.6682 1.0745-1.3378 1.3795-2.1284.2957-.7632.4966-1.636.552-2.9124.056-1.2809.0692-1.6898.063-4.948-.0063-3.2583-.021-3.6668-.0817-4.9465-.0607-1.2797-.264-2.1487-.5633-2.9117-.3084-.7889-.72-1.4568-1.3876-2.1228C21.2982 1.33 20.628.9208 19.8378.6165 19.074.321 18.2017.1197 16.9244.0645 15.6471.0093 15.236-.005 11.977.0014 8.718.0076 8.31.0215 7.0301.0839m.1402 21.6932c-1.17-.0509-1.8053-.2453-2.2287-.408-.5606-.216-.96-.4771-1.3819-.895-.422-.4178-.6811-.8186-.9-1.378-.1644-.4234-.3624-1.058-.4171-2.228-.0595-1.2645-.072-1.6442-.079-4.848-.007-3.2037.0053-3.583.0607-4.848.05-1.169.2456-1.805.408-2.2282.216-.5613.4762-.96.895-1.3816.4188-.4217.8184-.6814 1.3783-.9003.423-.1651 1.0575-.3614 2.227-.4171 1.2655-.06 1.6447-.072 4.848-.079 3.2033-.007 3.5835.005 4.8495.0608 1.169.0508 1.8053.2445 2.228.408.5608.216.96.4754 1.3816.895.4217.4194.6816.8176.9005 1.3787.1653.4217.3617 1.056.4169 2.2263.0602 1.2655.0739 1.645.0796 4.848.0058 3.203-.0055 3.5834-.061 4.848-.051 1.17-.245 1.8055-.408 2.2294-.216.5604-.4763.96-.8954 1.3814-.419.4215-.8181.6811-1.3783.9-.4224.1649-1.0577.3617-2.2262.4174-1.2656.0595-1.6448.072-4.8493.079-3.2045.007-3.5825-.006-4.848-.0608M16.953 5.5864A1.44 1.44 0 1 0 18.39 4.144a1.44 1.44 0 0 0-1.437 1.4424M5.8385 12.012c.0067 3.4032 2.7706 6.1557 6.173 6.1493 3.4026-.0065 6.157-2.7701 6.1506-6.1733-.0065-3.4032-2.771-6.1565-6.174-6.1498-3.403.0067-6.156 2.771-6.1496 6.1738M8 12.0077a4 4 0 1 1 4.008 3.9921A3.9996 3.9996 0 0 1 8 12.0077"
+                />
+              </svg>
+            </a>
+            <a href="https://www.tiktok.com/@getmistle" aria-label="Mistle on TikTok">
+              <svg viewBox="-1.5 -1.5 27 27" aria-hidden="true">
+                <path
+                  d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"
+                />
+              </svg>
+            </a>
+          </div>
+          <small>
+            The code is GNU GPL v3. The name, the icon, Kiri, Hesper and the other artwork aren’t
+            covered by it.
+          </small>
+        </footer>
+      </section>
+    </main>
+  </body>
+</html>

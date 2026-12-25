@@ -1,0 +1,85 @@
+@import './base.css';
+@import './snow.css';
+@import './menu-bar.css';
+@import './buttons.css';
+@import './preferences.css';
+
+/* Safari on an iPhone gives the area behind its toolbar the color of the page. */
+@supports (-webkit-touch-callout: none) {
+  html {
+    background: var(--snow);
+  }
+}
+
+body {
+  color: var(--ink);
+}
+
+.not-found,
+.top-edge {
+  background-color: var(--ground);
+}
+
+.not-found {
+  --kiri-size: min(38vw + 80px, 62svh);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 26px;
+  min-height: 100svh;
+  padding: 18px var(--pad) 0;
+}
+
+.not-found h1 {
+  margin: 5vh 0 0 -0.04em;
+  font-size: min(15.2vw, 19svh);
+}
+
+.drift {
+  --snowbank-size: 100% var(--snowbank);
+  position: relative;
+  align-self: stretch;
+  height: calc(var(--snowbank) * 0.56);
+  margin: auto calc(var(--pad) * -1) 0;
+}
+
+.drift .snowbank {
+  z-index: 1;
+  top: 0;
+  height: 100%;
+  background-position: top;
+}
+
+.drift::before {
+  z-index: 2;
+}
+
+.drift::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  right: calc(5vw + var(--kiri-size) * 0.05);
+  bottom: calc(var(--snowbank) * 0.18 - var(--kiri-size) * 0.035);
+  width: calc(var(--kiri-size) * 0.9);
+  height: calc(var(--kiri-size) * 0.13);
+  background: radial-gradient(closest-side, rgba(48, 64, 122, 0.6) 40%, rgba(48, 64, 122, 0));
+}
+
+.napping-kiri {
+  position: absolute;
+  z-index: 3;
+  right: 5vw;
+  bottom: calc(var(--snowbank) * 0.18);
+  width: var(--kiri-size);
+  height: auto;
+}
+
+@media (max-width: 650px) {
+  .not-found .button {
+    margin-bottom: calc(var(--kiri-size) * 0.65 - var(--snowbank) * 0.38);
+  }
+
+  .drift {
+    --snowbank-size: auto var(--snowbank);
+  }
+}

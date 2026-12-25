@@ -1,0 +1,92 @@
+footer {
+  --backdrop: var(--snow);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: 27vw;
+  padding-top: 20px;
+  color: var(--navy);
+  font-size: 0.94em;
+}
+
+footer::before {
+  z-index: -1;
+  inset: auto calc(var(--pad) * -1) -22px;
+}
+
+footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+  margin-right: auto;
+  font-weight: 600;
+}
+
+footer small {
+  flex-basis: 100%;
+  font-size: 0.92em;
+  padding-bottom: 6px;
+}
+
+.accounts {
+  display: flex;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 19px;
+  background: linear-gradient(rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.5));
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.7),
+    0 0 0 0.5px rgba(60, 80, 130, 0.18),
+    0 2px 4px rgba(60, 80, 130, 0.08),
+    0 16px 28px -12px rgba(50, 70, 130, 0.42);
+}
+
+.accounts a {
+  display: grid;
+  place-items: center;
+  width: max(44px, 2.1em);
+  aspect-ratio: 1;
+  border-radius: 14px;
+  outline-offset: 0;
+  transition:
+    background-color 0.2s,
+    color 0.2s,
+    scale 0.2s var(--ease);
+}
+
+.accounts a:active {
+  scale: 0.92;
+}
+
+.accounts svg {
+  width: 50%;
+  fill: currentColor;
+}
+
+@media (hover: hover) {
+  .accounts a:hover {
+    background: var(--navy);
+    color: #fff;
+  }
+}
+
+@media (max-width: 900px) {
+  footer {
+    margin-top: -31vw;
+    min-height: 31vw;
+    align-content: start;
+    padding-top: 0;
+  }
+
+  footer::before {
+    top: 4vw;
+    height: auto;
+    background: linear-gradient(transparent, var(--snow) 24vw);
+  }
+
+  footer nav,
+  footer small {
+    order: 1;
+  }
+}

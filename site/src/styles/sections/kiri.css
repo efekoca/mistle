@@ -1,0 +1,111 @@
+.kiri {
+  --letter: calc(var(--vw) * 39.7);
+  --backdrop: var(--ground);
+  color: var(--ink);
+  height: max(57vw, 720px);
+  transition:
+    background-color var(--ground-turn),
+    color var(--ink-turn);
+}
+
+.kiri-word {
+  position: absolute;
+  left: calc(var(--pad) - 0.5vw);
+  bottom: 0;
+  font-size: var(--letter);
+  line-height: 1;
+  letter-spacing: -0.03em;
+  height: 0.86em;
+}
+
+.kiri-word span {
+  display: block;
+  line-height: 0.86;
+}
+
+.kiri-coats {
+  position: absolute;
+  z-index: 3;
+  left: calc(var(--pad) - 0.5vw);
+  bottom: 0;
+  font-size: var(--letter);
+}
+
+.kiri-coats label {
+  position: absolute;
+  cursor: pointer;
+}
+
+.kiri-coats img {
+  width: 100%;
+  height: auto;
+  transition: translate 0.3s var(--ease);
+  filter: drop-shadow(0 0.28vw 0.22vw rgba(50, 70, 120, 0.34));
+}
+
+.kiri-coats label:hover img {
+  translate: 0 -0.5vw;
+}
+
+.on-k {
+  left: 0.022em;
+  bottom: 0.782em;
+  width: 0.575em;
+}
+
+.on-i {
+  left: 0.72em;
+  bottom: 0.79em;
+  width: 0.262em;
+}
+
+.on-r {
+  left: 1.003em;
+  bottom: 0.58em;
+  width: 0.385em;
+}
+
+.on-j {
+  left: 1.364em;
+  bottom: 0.79em;
+  width: 0.262em;
+}
+
+.kiri .copy {
+  position: absolute;
+  right: var(--pad);
+  top: 11.6vw;
+  width: calc(var(--vw) * 25.4);
+  gap: 1.1em;
+}
+
+.kiri .options {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  gap: 0 2.2vw;
+}
+
+@media (max-width: 900px) {
+  .kiri {
+    --letter: calc(var(--vw) * 55.4);
+    height: auto;
+    padding: max(18vw, 112px) var(--pad) calc(var(--letter) * 1.46);
+  }
+
+  .kiri .copy {
+    position: relative;
+    right: auto;
+    top: auto;
+    width: auto;
+  }
+
+  .kiri .options {
+    gap: 0 9vw;
+  }
+
+  .kiri-word,
+  .kiri-coats {
+    left: calc(var(--pad) - 1vw);
+  }
+}

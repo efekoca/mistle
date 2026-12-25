@@ -63,6 +63,7 @@ The snow is simulated and drawn on the GPU, with Metal on the Mac and Direct3D 1
 | [`apps/home`](apps/home) | Home for the Mac |
 | [`shaders`](shaders) | WGSL, compiled to Metal and HLSL at build time |
 | [`tools/cat-rig`](tools/cat-rig) | the 3D rig that Kiri's frames are rendered from |
+| [`site`](site) | the website, [getmistle.app](https://getmistle.app) |
 
 Being quiet is a feature, so it has a budget. In our reference scene (one Retina display at 60 Hz, 3,000 flakes, 30 frames a second) the agent may use at most 50 ms of CPU time per second. We last measured 42 to 48 ms with Kiri on screen. A paused display does no GPU work at all.
 
