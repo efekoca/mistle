@@ -149,11 +149,20 @@ jobs:
         with:
           cache-on-failure: true
       - name: Software Vulkan and SPIR-V tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 spirv-tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 vulkan-validationlayers spirv-tools
       - name: Lint
-        run: cargo clippy --locked -p platform-linux --all-targets -- -D warnings
+        run: cargo clippy --locked -p platform-linux -p agent --all-targets -- -D warnings
       - name: Test
-        run: MISTLE_REQUIRE_VULKAN=1 cargo test --locked -p platform-linux
+        run: cargo test --locked -p platform-linux -p agent
+        env:
+          MISTLE_REQUIRE_VULKAN: 1
+          VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+          VK_LAYER_ENABLES: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
+          VK_LAYER_LOG_FILENAME: ${{ github.workspace }}/target/vulkan.log
+      - name: Vulkan is used as its rules say
+        run: |
+          test -f target/vulkan.log
+          if grep "VUID\|SYNC-HAZARD" target/vulkan.log; then exit 1; fi
       - name: Every shader is valid SPIR-V for Vulkan
         run: find target/debug -path '*platform-linux*/out/spirv/*.spv' -print0 | xargs -0 -n1 spirv-val --target-env vulkan1.1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

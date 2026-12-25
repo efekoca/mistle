@@ -58,6 +58,7 @@ The snow is simulated and drawn on the GPU, with Metal on the Mac and Direct3D 1
 | [`crates/effects-render`](crates/effects-render) | what each frame contains, and how deep the snow lies |
 | [`crates/platform-mac`](crates/platform-mac) | AppKit, Metal and window tracking |
 | [`crates/platform-win`](crates/platform-win) | Win32, Direct3D 11 and DirectComposition |
+| [`crates/platform-linux`](crates/platform-linux) | Wayland, Vulkan and KWin's window positions; not released yet |
 | [`crates/agent`](crates/agent) | the program that puts them together |
 | [`crates/home-win`](crates/home-win) | Home for Windows |
 | [`apps/home`](apps/home) | Home for the Mac |

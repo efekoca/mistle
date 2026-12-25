@@ -1,15 +1,16 @@
 //! One layer-shell surface per output, above app windows. It takes no pointer input and never
 //! the keyboard, so every click and key goes to what is under it.
 
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::time::Duration;
 
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output, wl_output::WlOutput,
-    wl_region::WlRegion, wl_registry, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+    wl_buffer, wl_buffer::WlBuffer, wl_callback, wl_callback::WlCallback,
+    wl_compositor::WlCompositor, wl_output, wl_output::WlOutput, wl_region::WlRegion, wl_registry,
+    wl_registry::WlRegistry, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
 };
-use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
     Layer, ZwlrLayerShellV1,
 };
@@ -17,148 +18,261 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
 };
 
-pub struct Screen {
-    pub output: WlOutput,
+mod shm;
+
+/// A connected screen, covered or not.
+pub struct Output {
+    output: WlOutput,
+    /// Its number in the registry, never used twice.
+    pub id: u32,
+    /// The connector, such as `DP-1`: what KWin's window script calls it too.
     pub name: String,
-    pub surface: WlSurface,
-    layer: ZwlrLayerSurfaceV1,
-    /// The size the compositor gave the surface, in logical pixels; zero until it has.
-    pub size: [u32; 2],
-    pub closed: bool,
+    pub description: String,
+    cover: Option<Cover>,
 }
 
-impl Drop for Screen {
+struct Cover {
+    id: u32,
+    surface: WlSurface,
+    layer: ZwlrLayerSurfaceV1,
+    /// In logical pixels, once the compositor has said.
+    size: Option<[u32; 2]>,
+    /// Shown, and the compositor has not asked for the next picture yet.
+    waiting: bool,
+    sheets: Option<shm::Sheets>,
+}
+
+impl Drop for Cover {
     fn drop(&mut self) {
         self.layer.destroy();
         self.surface.destroy();
     }
 }
 
-pub struct State {
-    pub compositor: WlCompositor,
-    pub shm: WlShm,
+impl Drop for Output {
+    fn drop(&mut self) {
+        self.cover = None;
+        if self.output.version() >= 3 {
+            self.output.release();
+        }
+    }
+}
+
+struct State {
+    compositor: WlCompositor,
+    shm: WlShm,
     layer_shell: ZwlrLayerShellV1,
-    pub screens: Vec<Screen>,
+    outputs: Vec<Output>,
+    covers: u32,
+}
+
+impl State {
+    fn bind(&mut self, registry: &WlRegistry, handle: &QueueHandle<Self>, id: u32, version: u32) {
+        self.outputs.push(Output {
+            output: registry.bind(id, version.min(4), handle, ()),
+            id,
+            name: String::new(),
+            description: String::new(),
+            cover: None,
+        });
+    }
+
+    fn cover(&mut self, id: u32) -> Option<&mut Cover> {
+        self.outputs
+            .iter_mut()
+            .filter_map(|o| o.cover.as_mut())
+            .find(|c| c.id == id)
+    }
 }
 
 pub struct Overlay {
-    pub connection: Connection,
     queue: EventQueue<State>,
-    pub handle: QueueHandle<State>,
-    pub state: State,
+    state: State,
+}
+
+fn lost(e: impl std::fmt::Display) -> String {
+    format!("lost the compositor: {e}")
 }
 
 impl Overlay {
-    /// Covers every output; returns once each surface has its size.
-    pub fn new() -> Result<Self, String> {
+    /// Connects and learns the outputs; nothing is shown yet.
+    pub fn connect() -> Result<Self, String> {
         let connection = Connection::connect_to_env().map_err(|e| format!("Wayland: {e}"))?;
         let (globals, queue) = registry_queue_init::<State>(&connection)
             .map_err(|e| format!("Wayland registry: {e}"))?;
         let handle = queue.handle();
-        let compositor: WlCompositor = globals
-            .bind(&handle, 4..=6, ())
-            .map_err(|e| format!("wl_compositor: {e}"))?;
-        let shm: WlShm = globals
-            .bind(&handle, 1..=1, ())
-            .map_err(|e| format!("wl_shm: {e}"))?;
-        let layer_shell: ZwlrLayerShellV1 = globals
-            .bind(&handle, 1..=4, ())
-            .map_err(|e| format!("the compositor has no layer shell: {e}"))?;
-        let outputs: Vec<WlOutput> = globals.contents().with_list(|list| {
-            list.iter()
-                .filter(|g| g.interface == "wl_output")
-                .map(|g| {
-                    globals
-                        .registry()
-                        .bind(g.name, g.version.min(4), &handle, ())
-                })
-                .collect()
-        });
         let mut state = State {
-            compositor,
-            shm,
-            layer_shell,
-            screens: Vec::new(),
+            compositor: globals
+                .bind(&handle, 4..=6, ())
+                .map_err(|e| format!("wl_compositor: {e}"))?,
+            shm: globals
+                .bind(&handle, 1..=1, ())
+                .map_err(|e| format!("wl_shm: {e}"))?,
+            layer_shell: globals
+                .bind(&handle, 1..=4, ())
+                .map_err(|_| "this desktop can't show Mistle: it has no layer shell".to_owned())?,
+            outputs: Vec::new(),
+            covers: 0,
         };
-        // Each output's name arrives while the surfaces wait for their sizes.
-        for (i, output) in outputs.into_iter().enumerate() {
-            let surface = state.compositor.create_surface(&handle, ());
-            let layer = state.layer_shell.get_layer_surface(
-                &surface,
-                Some(&output),
-                Layer::Top,
-                "mistle".into(),
-                &handle,
-                i,
-            );
-            layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
-            layer.set_exclusive_zone(-1);
-            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-            let nothing = state.compositor.create_region(&handle, ());
-            surface.set_input_region(Some(&nothing));
-            nothing.destroy();
-            surface.commit();
-            state.screens.push(Screen {
-                output,
-                name: String::new(),
-                surface,
-                layer,
-                size: [0, 0],
-                closed: false,
-            });
+        for global in globals.contents().clone_list() {
+            if global.interface == "wl_output" {
+                state.bind(globals.registry(), &handle, global.name, global.version);
+            }
         }
-        let mut overlay = Self {
-            connection,
-            queue,
-            handle,
-            state,
-        };
-        while overlay
-            .state
-            .screens
-            .iter()
-            .any(|s| s.size == [0, 0] && !s.closed)
-        {
-            overlay
-                .queue
-                .blocking_dispatch(&mut overlay.state)
-                .map_err(|e| format!("Wayland: {e}"))?;
-        }
+        let mut overlay = Self { queue, state };
+        overlay.queue.roundtrip(&mut overlay.state).map_err(lost)?;
         Ok(overlay)
     }
 
-    /// Sends what is queued, then handles events for at most `wait`.
-    pub fn pump(&mut self, wait: Duration) -> Result<(), String> {
-        let lost = |e: &dyn std::fmt::Display| format!("Wayland: {e}");
-        self.queue.flush().map_err(|e| lost(&e))?;
-        if let Some(guard) = self.queue.prepare_read() {
-            let mut fd = libc::pollfd {
-                fd: guard.connection_fd().as_raw_fd(),
+    pub fn outputs(&self) -> &[Output] {
+        &self.state.outputs
+    }
+
+    /// Puts a surface over output `id`, or takes it away. A surface shows nothing before its
+    /// first picture, and one that is gone costs the compositor nothing.
+    pub fn show(&mut self, id: u32, on: bool) {
+        let handle = self.queue.handle();
+        let state = &mut self.state;
+        let Some(output) = state.outputs.iter_mut().find(|o| o.id == id) else {
+            return;
+        };
+        if on == output.cover.is_some() {
+            return;
+        }
+        if !on {
+            output.cover = None;
+            return;
+        }
+        state.covers += 1;
+        let id = state.covers;
+        let surface = state.compositor.create_surface(&handle, ());
+        let layer = state.layer_shell.get_layer_surface(
+            &surface,
+            Some(&output.output),
+            Layer::Top,
+            "mistle".into(),
+            &handle,
+            id,
+        );
+        layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        let nothing = state.compositor.create_region(&handle, ());
+        surface.set_input_region(Some(&nothing));
+        nothing.destroy();
+        surface.commit();
+        output.cover = Some(Cover {
+            id,
+            surface,
+            layer,
+            size: None,
+            waiting: false,
+            sheets: None,
+        });
+    }
+
+    /// The size to draw output `id` at, when it wants a picture now.
+    pub fn wants(&self, id: u32) -> Option<[u32; 2]> {
+        let output = self.state.outputs.iter().find(|o| o.id == id)?;
+        let cover = output.cover.as_ref()?;
+        let free = cover.sheets.as_ref().is_none_or(shm::Sheets::has_free);
+        cover.size.filter(|_| !cover.waiting && free)
+    }
+
+    /// Shows `pixels`, premultiplied B, G, R, A of the size `wants` gave.
+    pub fn present(&mut self, id: u32, pixels: &[u8]) -> Result<(), String> {
+        let handle = self.queue.handle();
+        let state = &mut self.state;
+        let cover = state
+            .outputs
+            .iter_mut()
+            .find(|o| o.id == id)
+            .and_then(|o| o.cover.as_mut());
+        let Some((cover, size)) = cover.and_then(|c| c.size.map(|size| (c, size))) else {
+            return Ok(());
+        };
+        let sheets = match &mut cover.sheets {
+            Some(sheets) if sheets.size == size => sheets,
+            stale => stale.insert(shm::Sheets::new(&state.shm, &handle, cover.id, size)?),
+        };
+        let Some(buffer) = sheets.fill(pixels) else {
+            return Ok(());
+        };
+        let [width, height] = size.map(|n| n as i32);
+        cover.surface.attach(Some(buffer), 0, 0);
+        cover.surface.damage_buffer(0, 0, width, height);
+        cover.surface.frame(&handle, cover.id);
+        cover.surface.commit();
+        cover.waiting = true;
+        Ok(())
+    }
+
+    /// Sends what is queued, then handles events until something comes, `others` can be read or
+    /// `timeout` is over.
+    pub fn wait(
+        &mut self,
+        timeout: Option<Duration>,
+        others: &[BorrowedFd<'_>],
+    ) -> Result<(), String> {
+        if self.queue.dispatch_pending(&mut self.state).map_err(lost)? > 0 {
+            return Ok(());
+        }
+        self.queue.flush().map_err(lost)?;
+        let Some(guard) = self.queue.prepare_read() else {
+            return Ok(());
+        };
+        let mut fds: Vec<libc::pollfd> = std::iter::once(guard.connection_fd().as_raw_fd())
+            .chain(others.iter().map(AsRawFd::as_raw_fd))
+            .map(|fd| libc::pollfd {
+                fd,
                 events: libc::POLLIN,
                 revents: 0,
-            };
-            // SAFETY: `fd` is one valid pollfd for the duration of the call.
-            let ready = unsafe { libc::poll(&mut fd, 1, wait.as_millis() as i32) };
-            if ready > 0 {
-                guard.read().map_err(|e| lost(&e))?;
-            }
+            })
+            .collect();
+        let limit = timeout.map(|t| libc::timespec {
+            tv_sec: t.as_secs() as libc::time_t,
+            tv_nsec: libc::c_long::from(t.subsec_nanos() as i32),
+        });
+        let limit = limit.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+        // SAFETY: `fds` and `limit` outlive the call, and every descriptor in `fds` is open.
+        let ready = unsafe {
+            libc::ppoll(
+                fds.as_mut_ptr(),
+                fds.len() as libc::nfds_t,
+                limit,
+                std::ptr::null(),
+            )
+        };
+        if ready > 0 && fds[0].revents != 0 {
+            guard.read().map_err(lost)?;
+        } else {
+            drop(guard);
         }
-        self.queue
-            .dispatch_pending(&mut self.state)
-            .map_err(|e| lost(&e))?;
+        self.queue.dispatch_pending(&mut self.state).map_err(lost)?;
         Ok(())
+    }
+
+    /// Takes every surface away and waits until the compositor has.
+    pub fn close(&mut self) {
+        for output in &mut self.state.outputs {
+            output.cover = None;
+        }
+        let _ = self.queue.roundtrip(&mut self.state);
     }
 }
 
-impl Dispatch<ZwlrLayerSurfaceV1, usize> for State {
+impl Dispatch<ZwlrLayerSurfaceV1, u32> for State {
     fn event(
         state: &mut Self,
         layer: &ZwlrLayerSurfaceV1,
         event: zwlr_layer_surface_v1::Event,
-        &screen: &usize,
+        &id: &u32,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        let Some(cover) = state.cover(id) else {
+            return;
+        };
         match event {
             zwlr_layer_surface_v1::Event::Configure {
                 serial,
@@ -166,10 +280,46 @@ impl Dispatch<ZwlrLayerSurfaceV1, usize> for State {
                 height,
             } => {
                 layer.ack_configure(serial);
-                state.screens[screen].size = [width, height];
+                cover.size = Some([width, height]).filter(|s| !s.contains(&0));
             }
-            zwlr_layer_surface_v1::Event::Closed => state.screens[screen].closed = true,
+            // Its output is going, or the compositor doesn't want it. Either way it stays shut
+            // until the output leaves or the screen is shown anew.
+            zwlr_layer_surface_v1::Event::Closed => cover.size = None,
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlCallback, u32> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        &id: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event
+            && let Some(cover) = state.cover(id)
+        {
+            cover.waiting = false;
+        }
+    }
+}
+
+impl Dispatch<WlBuffer, (u32, usize)> for State {
+    fn event(
+        state: &mut Self,
+        buffer: &WlBuffer,
+        event: wl_buffer::Event,
+        &(id, sheet): &(u32, usize),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event
+            && let Some(sheets) = state.cover(id).and_then(|c| c.sheets.as_mut())
+        {
+            sheets.release(buffer, sheet);
         }
     }
 }
@@ -183,30 +333,41 @@ impl Dispatch<WlOutput, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = event
-            && let Some(screen) = state.screens.iter_mut().find(|s| &s.output == output)
-        {
-            screen.name = name;
+        let Some(known) = state.outputs.iter_mut().find(|o| &o.output == output) else {
+            return;
+        };
+        match event {
+            wl_output::Event::Name { name } => known.name = name,
+            wl_output::Event::Description { description } => known.description = description,
+            _ => {}
         }
     }
 }
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+impl Dispatch<WlRegistry, GlobalListContents> for State {
     fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
+        state: &mut Self,
+        registry: &WlRegistry,
+        event: wl_registry::Event,
         _: &GlobalListContents,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        handle: &QueueHandle<Self>,
     ) {
+        match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == "wl_output" => state.bind(registry, handle, name, version),
+            wl_registry::Event::GlobalRemove { name } => state.outputs.retain(|o| o.id != name),
+            _ => {}
+        }
     }
 }
 
 delegate_noop!(State: ignore WlCompositor);
 delegate_noop!(State: ignore WlShm);
 delegate_noop!(State: ignore WlShmPool);
-delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: ignore WlSurface);
 delegate_noop!(State: ignore WlRegion);
 delegate_noop!(State: ignore ZwlrLayerShellV1);

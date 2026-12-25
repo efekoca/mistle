@@ -9,7 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "THIRD-PARTY-NOTICES.txt"
 EXTRA = ROOT / "packaging/licenses"
-TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+TARGETS = [
+    "aarch64-apple-darwin", "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
+]
 # Crates published without their licence file.
 UPSTREAM = {r"(objc2|block2|dispatch2)": "objc2.txt", r"webview2-com": "webview2-rs.txt"}
 ORDER = ["mit", "zlib", ""]

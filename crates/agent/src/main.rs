@@ -11,11 +11,14 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(any(target_os = "macos", windows))]
 mod measure;
 #[cfg(test)]
 #[path = "../windows/res.rs"]
 mod res;
 
+#[cfg(target_os = "linux")]
+use platform_linux as platform;
 #[cfg(target_os = "macos")]
 use platform_mac as platform;
 #[cfg(windows)]
@@ -42,7 +45,8 @@ fn main() {
         }
     };
     let path = (!measuring).then(platform::settings_path);
-    let mut settings = initial_settings(path.as_deref(), cfg!(windows));
+    // Only the Mac needs a permission to know where its Dock is.
+    let mut settings = initial_settings(path.as_deref(), cfg!(not(target_os = "macos")));
     if let Err(err) = overrides(&args, &mut settings) {
         eprintln!("{err}");
         std::process::exit(2);
@@ -110,7 +114,7 @@ fn parse_measure_args(args: &[String]) -> Result<Option<MeasureArgs>, String> {
 }
 
 fn overrides(args: &[String], settings: &mut effects_core::Settings) -> Result<(), String> {
-    apply_overrides(args, settings, !cfg!(windows))
+    apply_overrides(args, settings, cfg!(target_os = "macos"))
 }
 
 fn apply_overrides(

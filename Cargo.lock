@@ -13,6 +13,7 @@ name = "agent"
 version = "1.0.1"
 dependencies = [
  "effects-core",
+ "platform-linux",
  "platform-mac",
  "platform-win",
 ]

@@ -40,6 +40,7 @@ effects-render    flakes, piles, what each frame contains
      ▲
 platform-mac      AppKit, Metal, window tracking
 platform-win      Win32, Direct3D 11, DirectComposition
+platform-linux    Wayland, Vulkan, KWin's window positions
      ▲
 agent             picks the platform and starts it
 

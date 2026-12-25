@@ -16,5 +16,8 @@ effects-core = { path = "../effects-core" }
 [target.'cfg(target_os = "macos")'.dependencies]
 platform-mac = { path = "../platform-mac" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+platform-linux = { path = "../platform-linux" }
+
 [target.'cfg(windows)'.dependencies]
 platform-win = { path = "../platform-win" }

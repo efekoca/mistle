@@ -1,14 +1,12 @@
-//! Vulkan through `ash`: one device and queue, buffers the CPU writes in place, pipelines built
-//! from the SPIR-V table, and work submitted and waited on.
+//! Vulkan through `ash`: one device and queue, buffers and images, pipelines built from the
+//! SPIR-V table, and work submitted and waited on.
 
 use std::ffi::{CString, c_void};
+use std::ops::Range;
 
 use ash::vk;
 
 use crate::shaders::{self, Binding, Kind, Stage};
-
-#[cfg(test)]
-mod still;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -26,7 +24,6 @@ pub struct Gpu {
     pub device: ash::Device,
     queue: vk::Queue,
     commands: vk::CommandPool,
-    descriptors: vk::DescriptorPool,
 }
 
 struct Library(*mut c_void);
@@ -70,6 +67,7 @@ fn load() -> Result<(Library, ash::Entry)> {
 pub struct Buffer {
     pub buffer: vk::Buffer,
     memory: vk::DeviceMemory,
+    /// Null for a buffer only the GPU sees.
     mapped: *mut u8,
     pub size: usize,
 }
@@ -98,7 +96,8 @@ pub enum Resource {
 }
 
 impl Gpu {
-    /// The first device that can draw and compute, a real GPU before a software one.
+    /// The device that draws and computes for the least power: a second, faster GPU would stay
+    /// awake for as long as snow falls. A software one comes last.
     pub fn new() -> Result<Self> {
         let (library, entry) = load()?;
         let app = vk::ApplicationInfo::default()
@@ -128,7 +127,12 @@ impl Gpu {
             Some((physical, family as u32, properties))
         });
         let Some((physical, family, properties)) =
-            candidates.min_by_key(|(_, _, p)| p.device_type == vk::PhysicalDeviceType::CPU)
+            candidates.min_by_key(|(_, _, p)| match p.device_type {
+                vk::PhysicalDeviceType::INTEGRATED_GPU => 0,
+                vk::PhysicalDeviceType::DISCRETE_GPU => 1,
+                vk::PhysicalDeviceType::CPU => 3,
+                _ => 2,
+            })
         else {
             // SAFETY: nothing was made from `instance`.
             unsafe { instance.destroy_instance(None) };
@@ -161,6 +165,20 @@ impl Gpu {
                 None,
             )
         })?;
+        Ok(Self {
+            _library: library,
+            _entry: entry,
+            instance,
+            memory,
+            name,
+            device,
+            queue,
+            commands,
+        })
+    }
+
+    /// Room for the descriptor sets of `users` pipelines' worth of bindings.
+    pub fn descriptor_pool(&self, users: u32) -> Result<vk::DescriptorPool> {
         let sizes = [
             vk::DescriptorType::UNIFORM_BUFFER,
             vk::DescriptorType::STORAGE_BUFFER,
@@ -171,27 +189,16 @@ impl Gpu {
         .map(|ty| {
             vk::DescriptorPoolSize::default()
                 .ty(ty)
-                .descriptor_count(256)
+                .descriptor_count(8 * users)
         });
         // SAFETY: the create info outlives the call.
-        let descriptors = check("make a descriptor pool", unsafe {
-            device.create_descriptor_pool(
+        check("make a descriptor pool", unsafe {
+            self.device.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(128)
+                    .max_sets(2 * users)
                     .pool_sizes(&sizes),
                 None,
             )
-        })?;
-        Ok(Self {
-            _library: library,
-            _entry: entry,
-            instance,
-            memory,
-            name,
-            device,
-            queue,
-            commands,
-            descriptors,
         })
     }
 
@@ -220,8 +227,12 @@ impl Gpu {
         })
     }
 
-    /// A buffer in memory both sides see, mapped for its whole life and zeroed.
-    pub fn buffer(&self, size: usize, usage: vk::BufferUsageFlags) -> Result<Buffer> {
+    fn unmapped(
+        &self,
+        size: usize,
+        usage: vk::BufferUsageFlags,
+        wanted: vk::MemoryPropertyFlags,
+    ) -> Result<Buffer> {
         let info = vk::BufferCreateInfo::default()
             .size(size as u64)
             .usage(usage)
@@ -232,36 +243,65 @@ impl Gpu {
         })?;
         // SAFETY: `buffer` was made by this device.
         let needs = unsafe { self.device.get_buffer_memory_requirements(buffer) };
-        let memory = self.allocate(
-            needs,
-            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-        )?;
-        // SAFETY: `memory` is fresh, host visible and at least `needs.size` long.
-        let mapped = unsafe {
-            check(
-                "bind a buffer",
-                self.device.bind_buffer_memory(buffer, memory, 0),
-            )?;
-            check(
-                "map a buffer",
-                self.device
-                    .map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()),
-            )?
-            .cast::<u8>()
-        };
-        // SAFETY: the mapping covers `size` bytes and nothing else uses it yet.
-        unsafe { std::ptr::write_bytes(mapped, 0, size) };
+        let memory = self.allocate(needs, wanted)?;
+        // SAFETY: `memory` is fresh and fits what `buffer` needs.
+        check("bind a buffer", unsafe {
+            self.device.bind_buffer_memory(buffer, memory, 0)
+        })?;
         Ok(Buffer {
             buffer,
             memory,
-            mapped,
+            mapped: std::ptr::null_mut(),
             size,
         })
     }
 
+    /// A buffer only the GPU sees, with nothing in it yet.
+    pub fn private_buffer(&self, size: usize, usage: vk::BufferUsageFlags) -> Result<Buffer> {
+        self.unmapped(size, usage, vk::MemoryPropertyFlags::DEVICE_LOCAL)
+    }
+
+    /// A buffer in memory both sides see, mapped for its whole life and zeroed.
+    pub fn buffer(&self, size: usize, usage: vk::BufferUsageFlags) -> Result<Buffer> {
+        self.mapped(size, usage, vk::MemoryPropertyFlags::empty())
+    }
+
+    /// Like `buffer`, in memory the CPU reads quickly if there is any.
+    pub fn readback_buffer(&self, size: usize) -> Result<Buffer> {
+        let usage = vk::BufferUsageFlags::TRANSFER_DST;
+        self.mapped(size, usage, vk::MemoryPropertyFlags::HOST_CACHED)
+            .or_else(|_| self.buffer(size, usage))
+    }
+
+    fn mapped(
+        &self,
+        size: usize,
+        usage: vk::BufferUsageFlags,
+        also: vk::MemoryPropertyFlags,
+    ) -> Result<Buffer> {
+        let shared = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let mut buffer = self.unmapped(size, usage, shared | also)?;
+        // SAFETY: the memory is host visible, unmapped and at least `size` long; nothing else
+        // uses it yet.
+        unsafe {
+            buffer.mapped = check(
+                "map a buffer",
+                self.device.map_memory(
+                    buffer.memory,
+                    0,
+                    vk::WHOLE_SIZE,
+                    vk::MemoryMapFlags::empty(),
+                ),
+            )?
+            .cast::<u8>();
+            std::ptr::write_bytes(buffer.mapped, 0, size);
+        }
+        Ok(buffer)
+    }
+
     pub fn write(&self, buffer: &Buffer, offset: usize, bytes: &[u8]) {
         assert!(
-            offset + bytes.len() <= buffer.size,
+            !buffer.mapped.is_null() && offset + bytes.len() <= buffer.size,
             "write past a buffer's end"
         );
         // SAFETY: the range is inside the mapping, which is coherent; the GPU is idle on it while
@@ -271,9 +311,12 @@ impl Gpu {
         }
     }
 
-    pub fn read(&self, buffer: &Buffer) -> Vec<u8> {
-        // SAFETY: the mapping covers `size` bytes; the caller waited for the GPU.
-        unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size).to_vec() }
+    /// What the GPU last wrote there.
+    pub fn read<'a>(&self, buffer: &'a Buffer) -> &'a [u8] {
+        assert!(!buffer.mapped.is_null(), "read a buffer only the GPU sees");
+        // SAFETY: the mapping covers `size` bytes; `run` waited for the GPU, and nothing submits
+        // more work for a buffer while it is borrowed.
+        unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size) }
     }
 
     /// A device-local 2D image, an array when `layers` is above one.
@@ -281,6 +324,7 @@ impl Gpu {
         &self,
         [width, height]: [u32; 2],
         layers: u32,
+        levels: u32,
         format: vk::Format,
         usage: vk::ImageUsageFlags,
     ) -> Result<Image> {
@@ -292,7 +336,7 @@ impl Gpu {
                 height,
                 depth: 1,
             })
-            .mip_levels(1)
+            .mip_levels(levels)
             .array_layers(layers)
             .samples(vk::SampleCountFlags::TYPE_1)
             .tiling(vk::ImageTiling::OPTIMAL)
@@ -319,7 +363,7 @@ impl Gpu {
                         .image(image)
                         .view_type(view_type)
                         .format(format)
-                        .subresource_range(colour_range(layers)),
+                        .subresource_range(colour_range(layers, 0..levels)),
                     None,
                 ),
             )?;
@@ -359,8 +403,8 @@ impl Gpu {
         })
     }
 
-    /// Set layouts for the groups `entries` bind, numbered as in WGSL, with empty sets for gaps.
-    /// A pipeline without its pipeline yet: set layouts and bindings for what `entries` use.
+    /// A pipeline without its pipeline yet: bindings for what `entries` use, and set layouts for
+    /// their groups, numbered as in WGSL with empty sets for gaps.
     fn layout(
         &self,
         entries: &[&shaders::Entry],
@@ -506,7 +550,8 @@ impl Gpu {
         Ok(made)
     }
 
-    /// One colour attachment of `format`, cleared to transparent, left ready to copy from.
+    /// One colour attachment of `format`, cleared to transparent, left ready to copy from. It
+    /// waits for compute that ran before it.
     pub fn render_pass(&self, format: vk::Format) -> Result<vk::RenderPass> {
         let attachments = [vk::AttachmentDescription::default()
             .format(format)
@@ -521,9 +566,32 @@ impl Gpu {
         let subpasses = [vk::SubpassDescription::default()
             .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
             .color_attachments(&colour)];
+        let shaders =
+            vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER;
+        let dependencies = [
+            vk::SubpassDependency::default()
+                .src_subpass(vk::SUBPASS_EXTERNAL)
+                .src_stage_mask(vk::PipelineStageFlags::COMPUTE_SHADER)
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_subpass(0)
+                .dst_stage_mask(shaders | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+                .dst_access_mask(
+                    vk::AccessFlags::SHADER_READ
+                        | vk::AccessFlags::COLOR_ATTACHMENT_READ
+                        | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                ),
+            vk::SubpassDependency::default()
+                .src_subpass(0)
+                .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+                .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+                .dst_subpass(vk::SUBPASS_EXTERNAL)
+                .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ),
+        ];
         let info = vk::RenderPassCreateInfo::default()
             .attachments(&attachments)
-            .subpasses(&subpasses);
+            .subpasses(&subpasses)
+            .dependencies(&dependencies);
         // SAFETY: the create info outlives the call.
         check("make a render pass", unsafe {
             self.device.create_render_pass(&info, None)
@@ -549,14 +617,16 @@ impl Gpu {
         })
     }
 
-    /// Descriptor sets for `pipeline`, each binding taken from `resources` by group and binding.
+    /// Descriptor sets for `pipeline` from `pool`, each binding taken from `resources` by group
+    /// and binding.
     pub fn bind(
         &self,
+        pool: vk::DescriptorPool,
         pipeline: &Pipeline,
         resources: &dyn Fn(Binding) -> Resource,
     ) -> Result<Vec<vk::DescriptorSet>> {
         let info = vk::DescriptorSetAllocateInfo::default()
-            .descriptor_pool(self.descriptors)
+            .descriptor_pool(pool)
             .set_layouts(&pipeline.sets);
         // SAFETY: the allocate info outlives the call.
         let sets = check("allocate descriptor sets", unsafe {
@@ -664,7 +734,6 @@ impl Drop for Gpu {
         // the caller's to destroy first.
         unsafe {
             let _ = self.device.device_wait_idle();
-            self.device.destroy_descriptor_pool(self.descriptors, None);
             self.device.destroy_command_pool(self.commands, None);
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
@@ -673,7 +742,7 @@ impl Drop for Gpu {
 }
 
 impl Gpu {
-    pub fn destroy_buffer(&self, buffer: Buffer) {
+    pub fn destroy_buffer(&self, buffer: &Buffer) {
         // SAFETY: the caller waited for the GPU to finish with `buffer`.
         unsafe {
             self.device.destroy_buffer(buffer.buffer, None);
@@ -681,7 +750,7 @@ impl Gpu {
         }
     }
 
-    pub fn destroy_image(&self, image: Image) {
+    pub fn destroy_image(&self, image: &Image) {
         // SAFETY: as above.
         unsafe {
             self.device.destroy_image_view(image.view, None);
@@ -690,22 +759,23 @@ impl Gpu {
         }
     }
 
-    pub fn destroy_pipeline(&self, pipeline: Pipeline) {
+    pub fn destroy_pipeline(&self, pipeline: &Pipeline) {
         // SAFETY: as above.
         unsafe {
             self.device.destroy_pipeline(pipeline.pipeline, None);
             self.device.destroy_pipeline_layout(pipeline.layout, None);
-            for set in pipeline.sets {
+            for &set in &pipeline.sets {
                 self.device.destroy_descriptor_set_layout(set, None);
             }
         }
     }
 }
 
-pub fn colour_range(layers: u32) -> vk::ImageSubresourceRange {
+pub fn colour_range(layers: u32, levels: Range<u32>) -> vk::ImageSubresourceRange {
     vk::ImageSubresourceRange::default()
         .aspect_mask(vk::ImageAspectFlags::COLOR)
-        .level_count(1)
+        .base_mip_level(levels.start)
+        .level_count(levels.end - levels.start)
         .layer_count(layers)
 }
 
@@ -727,17 +797,53 @@ fn descriptor_type(kind: Kind) -> vk::DescriptorType {
     }
 }
 
-/// Makes compute writes visible to what reads them next, in compute or in drawing.
-pub fn barrier(device: &ash::Device, commands: vk::CommandBuffer, next: vk::PipelineStageFlags) {
+const COMPUTE: (vk::PipelineStageFlags, vk::AccessFlags) = (
+    vk::PipelineStageFlags::COMPUTE_SHADER,
+    vk::AccessFlags::from_raw(
+        vk::AccessFlags::SHADER_READ.as_raw() | vk::AccessFlags::SHADER_WRITE.as_raw(),
+    ),
+);
+const COPY: (vk::PipelineStageFlags, vk::AccessFlags) = (
+    vk::PipelineStageFlags::TRANSFER,
+    vk::AccessFlags::from_raw(
+        vk::AccessFlags::TRANSFER_READ.as_raw() | vk::AccessFlags::TRANSFER_WRITE.as_raw(),
+    ),
+);
+
+/// What touches memory before or after a barrier.
+#[derive(Clone, Copy)]
+pub enum Work {
+    Compute,
+    Copy,
+    /// Both, as at the start of a frame that follows another.
+    ComputeOrCopy,
+    /// The CPU, once it has waited.
+    Host,
+}
+
+impl Work {
+    fn masks(self) -> (vk::PipelineStageFlags, vk::AccessFlags) {
+        match self {
+            Self::Compute => COMPUTE,
+            Self::Copy => COPY,
+            Self::ComputeOrCopy => (COMPUTE.0 | COPY.0, COMPUTE.1 | COPY.1),
+            Self::Host => (vk::PipelineStageFlags::HOST, vk::AccessFlags::HOST_READ),
+        }
+    }
+}
+
+/// Lets `after` see what `before` wrote.
+pub fn barrier(device: &ash::Device, commands: vk::CommandBuffer, before: Work, after: Work) {
+    let (from, to) = (before.masks(), after.masks());
     let memory = [vk::MemoryBarrier::default()
-        .src_access_mask(vk::AccessFlags::SHADER_WRITE)
-        .dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE)];
+        .src_access_mask(from.1)
+        .dst_access_mask(to.1)];
     // SAFETY: `commands` is recording.
     unsafe {
         device.cmd_pipeline_barrier(
             commands,
-            vk::PipelineStageFlags::COMPUTE_SHADER,
-            next,
+            from.0,
+            to.0,
             vk::DependencyFlags::empty(),
             &memory,
             &[],

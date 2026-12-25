@@ -42,10 +42,11 @@ cargo clippy -p effects-core -p effects-render -p platform-win -p agent -p home-
   --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
-On Linux there's no app to run, but the shared crates build and their tests pass:
+Linux is still in the making. The agent runs on KDE Plasma's Wayland session and draws snow, without the menu, Home or the objects yet:
 
 ```sh
-cargo test -p effects-core -p effects-render
+cargo run -p agent
+cargo test -p effects-core -p effects-render -p platform-linux -p agent
 ```
 
 ## What we care about, in order
@@ -57,7 +58,7 @@ cargo test -p effects-core -p effects-render
 
 A few rules keep the code easy to maintain:
 
-- Behavior goes in `effects-core` or `effects-render`, so both platforms get it. System calls and `unsafe` stay in `platform-mac`, `platform-win` and `home-win`. [ARCHITECTURE.md](ARCHITECTURE.md) shows how the crates fit together.
+- Behavior goes in `effects-core` or `effects-render`, so both platforms get it. System calls and `unsafe` stay in the `platform-` crates and `home-win`. [ARCHITECTURE.md](ARCHITECTURE.md) shows how the crates fit together.
 - AppKit runs on the main thread, and the main thread never waits for the GPU.
 - The overlay never takes a click. Objects you can drag have a small panel of their own.
 - Mistle never asks for Screen Recording. Accessibility is optional and only for the Dock.
