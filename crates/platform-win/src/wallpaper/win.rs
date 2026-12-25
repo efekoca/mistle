@@ -146,7 +146,8 @@ impl Backend for DesktopWallpaperBackend {
                     continue;
                 }
             };
-            let Some(id) = take_pwstr(raw_id) else {
+            // Windows names no monitor while none is connected.
+            let Some(id) = take_pwstr(raw_id).filter(|id| !id.is_empty()) else {
                 continue;
             };
             let Ok(id_wide) = encode_wide_z(&id) else {
