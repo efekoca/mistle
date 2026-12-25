@@ -352,6 +352,7 @@ dependencies = [
  "cc",
  "effects-core",
  "home-win",
+ "serde",
  "serde_json",
 ]
 

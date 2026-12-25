@@ -3,7 +3,11 @@
   const host = new EventTarget();
   const waiting = [];
   let say = (text) => waiting.push(text);
-  host.postMessage = (message) => say(JSON.stringify(message));
+  const send = (message) => say(JSON.stringify(message));
+  const clip = clipEncoder(host, send, (data) =>
+    host.dispatchEvent(new MessageEvent("message", { data }))
+  );
+  host.postMessage = (message) => clip(message) || send(message);
   window.chrome = window.chrome || {};
   Object.defineProperty(window.chrome, "webview", { value: host });
   new QWebChannel(qt.webChannelTransport, ({ objects }) => {

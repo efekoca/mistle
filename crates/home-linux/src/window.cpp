@@ -324,8 +324,11 @@ void home_pick(Text title, Text filter, Text name) {
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setAcceptMode(QFileDialog::AcceptSave);
     dialog->setNameFilter(string(filter));
-    dialog->setDefaultSuffix(string(name).section(QLatin1Char('.'), -1));
-    dialog->setDirectory(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
+    const QString kind = string(name).section(QLatin1Char('.'), -1);
+    dialog->setDefaultSuffix(kind);
+    dialog->setDirectory(QStandardPaths::writableLocation(
+        kind == QLatin1String("mp4") ? QStandardPaths::MoviesLocation
+                                     : QStandardPaths::PicturesLocation));
     dialog->selectFile(string(name));
     QObject::connect(dialog, &QFileDialog::finished, view, [dialog](int result) {
         const QStringList files = dialog->selectedFiles();

@@ -10,7 +10,7 @@ include!(concat!(env!("OUT_DIR"), "/ui.rs"));
 
 /// The page and its pictures share one origin, so nothing has to cross between two.
 pub const URL: &str = "mistle://home/index.html";
-pub const SHIM: &str = include_str!("shim.js");
+pub const SHIM: &str = concat!(include_str!("clips.js"), include_str!("shim.js"));
 
 /// Where the page expects its pictures, and where they are here.
 const PLACES: [(&str, &str); 2] = [
@@ -19,20 +19,6 @@ const PLACES: [(&str, &str); 2] = [
         "https://wallpapers.mistle.local",
         "mistle://home/wallpapers",
     ),
-];
-
-/// Clips need a video encoder, which Mistle has none of here. The page's pieces about them.
-const CLIPS: [(&str, &str); 4] = [
-    (
-        "    createSegments({\n      label: \"Postcard format\",",
-        "    null && createSegments({\n      label: \"Postcard format\",",
-    ),
-    (
-        ".postcard-options {\n  display: grid;\n  grid-template-columns: 1fr 1fr;",
-        ".postcard-options {\n  display: grid;",
-    ),
-    ("as a picture or a looping clip.", "as a picture."),
-    ("Picture & MP4 Clips", "Pictures"),
 ];
 
 /// The card about new versions, which the other systems don’t need.
@@ -103,16 +89,13 @@ pub(crate) fn files() -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 fn placed(text: &str) -> Cow<'_, str> {
-    (PLACES.iter().chain(&CLIPS).chain(&CARD)).fold(
-        text.into(),
-        |text: Cow<'_, str>, (there, here)| {
-            if text.contains(there) {
-                text.replace(there, here).into()
-            } else {
-                text
-            }
-        },
-    )
+    (PLACES.iter().chain(&CARD)).fold(text.into(), |text: Cow<'_, str>, (there, here)| {
+        if text.contains(there) {
+            text.replace(there, here).into()
+        } else {
+            text
+        }
+    })
 }
 
 fn kind(path: &str) -> Option<&'static str> {
@@ -142,7 +125,7 @@ mod tests {
 
     #[test]
     fn every_piece_that_changes_is_still_on_the_page() {
-        for (there, _) in PLACES.iter().chain(&CLIPS).chain(&CARD) {
+        for (there, _) in PLACES.iter().chain(&CARD) {
             assert!(sources().any(|(_, text)| text.contains(there)), "{there}");
         }
     }

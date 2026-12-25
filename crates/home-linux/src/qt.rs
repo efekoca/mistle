@@ -275,6 +275,8 @@ pub fn run(tour: bool) -> i32 {
     // SAFETY: both outlive the call, and `room` is never freed: the other threads may still wake
     // the window while the process ends.
     let code = unsafe { home_run(&hooks, &opening) };
+    // A clip that isn't whole goes with the host. No hook is called any more.
+    drop(unsafe { (*room).host.take() });
     let _ = std::fs::remove_file(socket);
     code
 }

@@ -15,9 +15,12 @@ use home_win::protocol::{
     HostToUi, LineError, PreviewMode, UiToHost, WallpaperPreviewInfo, format_command_line,
     format_set_wallpaper_time_line, parse_ui_message,
 };
+use home_win::video::Mp4ExportParams;
 use home_win::webview::{NavigationAction, classify_navigation};
+use serde::Deserialize;
 
 use crate::agent::Heard;
+use crate::movie::{Colours, Movie};
 use crate::single::Wish;
 
 /// What the window and the desktop around it can do.
@@ -56,6 +59,24 @@ pub enum Event {
     Again(Wish),
 }
 
+/// A clip, from the page's wish on.
+enum Clip {
+    /// Until the user says where to; `true` once the page has given up.
+    Asked(u64, Mp4ExportParams, bool),
+    Made(u64, Box<Movie>),
+}
+
+/// A picture of a clip, as the web engine encoded it for `clips.js`.
+#[derive(Deserialize)]
+struct Picture {
+    job_id: u64,
+    key: bool,
+    data: String,
+    /// What a decoder has to know first, with the first picture.
+    format: Option<String>,
+    colours: Option<Colours>,
+}
+
 /// What the page needs to know from the start.
 pub struct Start {
     /// The user's Mistle folder.
@@ -81,6 +102,7 @@ pub struct Host<S> {
     tour: Cell<bool>,
     /// A picture that waits for its place.
     saving: Option<(u64, Vec<u8>)>,
+    clip: Option<Clip>,
     saved: Option<PathBuf>,
 }
 
@@ -99,6 +121,7 @@ impl<S: Shell> Host<S> {
             toured,
             tour: Cell::new(start.tour || !toured),
             saving: None,
+            clip: None,
             saved: None,
             folder: start.folder,
         }
@@ -108,7 +131,10 @@ impl<S: Shell> Host<S> {
         match event {
             Event::Page(line) => match parse_ui_message(&line) {
                 Ok(message) => self.answer(message),
-                Err(e) => eprintln!("the page: {e}"),
+                Err(e) => match serde_json::from_str(&line) {
+                    Ok(picture) => self.picture(picture),
+                    Err(_) => eprintln!("the page: {e}"),
+                },
             },
             Event::Agent(Heard::Opened) => self.agent.on_pipe_opened(),
             Event::Agent(Heard::Line(line)) => {
@@ -127,7 +153,8 @@ impl<S: Shell> Host<S> {
                     self.shell.open(&url);
                 }
             }
-            Event::Picked(place) => self.save(place),
+            Event::Picked(place) if self.saving.is_some() => self.save(place),
+            Event::Picked(place) => self.start_clip(place),
             Event::Seen(visible) => {
                 if self.visible != visible {
                     self.visible = visible;
@@ -272,8 +299,8 @@ impl<S: Shell> Host<S> {
                 suggested_name,
                 png_base64,
             } => {
-                if self.saving.is_some() {
-                    return self.result(request_id, Err("A save dialog is already open.".into()));
+                if self.asks() {
+                    return self.result(request_id, Err(ASKING.into()));
                 }
                 match picture(&png_base64) {
                     Ok(png) => {
@@ -297,16 +324,104 @@ impl<S: Shell> Host<S> {
                 let shown = saved.is_some_and(|file| file.is_file() && self.shell.reveal(file));
                 self.result(request_id, shown.then_some(()).ok_or(NO_CARD.into()));
             }
-            UiToHost::BeginMp4Export { job_id, .. } => self.post(&[HostToUi::ExportDone {
+            UiToHost::BeginMp4Export {
                 job_id,
-                ok: false,
-                cancelled: false,
-                error: Some("Mistle can’t save clips on Linux yet.".into()),
-            }]),
-            UiToHost::PushMp4Frame { .. }
-            | UiToHost::PushMp4FrameSlot { .. }
-            | UiToHost::FinishMp4Export { .. }
-            | UiToHost::CancelMp4Export { .. } => {}
+                width,
+                height,
+                fps,
+                total_frames,
+                suggested_name,
+            } => {
+                let params = Mp4ExportParams::validate(width, height, fps, total_frames);
+                let params = params.and_then(|params| match self.clip {
+                    _ if self.asks() => Err(ASKING.into()),
+                    Some(_) => Err("Another clip export is already in progress.".into()),
+                    None => Ok(params),
+                });
+                match params {
+                    Ok(params) => {
+                        self.clip = Some(Clip::Asked(job_id, params, false));
+                        let name =
+                            sanitize_suggested_filename(&suggested_name, ".mp4", "Postcard.mp4");
+                        let title = "Save Postcard Clip";
+                        self.shell.pick(title, "MP4 Video (*.mp4)", &name);
+                    }
+                    Err(e) => self.clip_done(job_id, Err(Some(e))),
+                }
+            }
+            UiToHost::FinishMp4Export { job_id } => {
+                let done = match self.clip.take_if(|clip| clip.job() == job_id) {
+                    Some(Clip::Made(_, movie)) => movie.finish(),
+                    _ => return,
+                };
+                let done = done.map(|place| self.saved = Some(place));
+                self.clip_done(job_id, done.map_err(|e| Some(unsaved(&e))));
+            }
+            UiToHost::CancelMp4Export { job_id } => match &mut self.clip {
+                Some(Clip::Asked(job, _, given_up)) if *job == job_id => *given_up = true,
+                Some(Clip::Made(job, _)) if *job == job_id => {
+                    self.clip = None;
+                    self.clip_done(job_id, Err(None));
+                }
+                _ => {}
+            },
+            // `clips.js` keeps these to itself.
+            UiToHost::PushMp4Frame { .. } | UiToHost::PushMp4FrameSlot { .. } => {}
+        }
+    }
+
+    /// Whether a save dialog is open.
+    fn asks(&self) -> bool {
+        self.saving.is_some() || matches!(self.clip, Some(Clip::Asked(..)))
+    }
+
+    /// Without an error it was the user who ended it.
+    fn clip_done(&self, job_id: u64, result: Result<(), Option<String>>) {
+        self.post(&[HostToUi::ExportDone {
+            job_id,
+            ok: result.is_ok(),
+            cancelled: result == Err(None),
+            error: result.err().flatten(),
+        }]);
+    }
+
+    fn start_clip(&mut self, place: Option<PathBuf>) {
+        let Some(Clip::Asked(job_id, params, given_up)) = self.clip.take() else {
+            return;
+        };
+        let Some(place) = place.filter(|_| !given_up) else {
+            return self.clip_done(job_id, Err(None));
+        };
+        match Movie::create(&place, job_id, params) {
+            Ok(movie) => {
+                self.clip = Some(Clip::Made(job_id, Box::new(movie)));
+                self.post(&[HostToUi::ExportProgress {
+                    job_id,
+                    fraction: 0.0,
+                }]);
+            }
+            Err(e) => self.clip_done(job_id, Err(Some(unsaved(&e)))),
+        }
+    }
+
+    fn picture(&mut self, picture: Picture) {
+        let Some(Clip::Made(job_id, movie)) = &mut self.clip else {
+            return;
+        };
+        if *job_id != picture.job_id {
+            return;
+        }
+        let add = || {
+            if let Some(format) = &picture.format {
+                let format = decode_base64_bounded(format, 1024)?;
+                movie.describe(format, picture.colours.unwrap_or_default());
+            }
+            let data = decode_base64_bounded(&picture.data, MAX_PICTURE_BYTES)?;
+            movie.push(&data, picture.key).map_err(|e| unsaved(&e))
+        };
+        if let Err(e) = add() {
+            self.clip = None;
+            self.clip_done(picture.job_id, Err(Some(e)));
         }
     }
 
@@ -349,11 +464,25 @@ impl<S: Shell> Host<S> {
     }
 }
 
+impl Clip {
+    fn job(&self) -> u64 {
+        let (Self::Asked(job, ..) | Self::Made(job, _)) = self;
+        *job
+    }
+}
+
+/// Far more than one encoded picture takes.
+const MAX_PICTURE_BYTES: usize = 32 << 20;
+const ASKING: &str = "A save dialog is already open.";
 const GONE: &str = "The report is no longer available.";
 const NO_CARD: &str = "The saved postcard is no longer there.";
 
 fn tour_file(folder: &Path) -> PathBuf {
     folder.join("home-tour.json")
+}
+
+fn unsaved(e: &std::io::Error) -> String {
+    format!("Couldn’t save the clip: {e}")
 }
 
 fn picture(base64: &str) -> Result<Vec<u8>, String> {
@@ -401,7 +530,13 @@ mod tests {
                 HostToUi::AgentMessage { .. } => "state".into(),
                 HostToUi::ActionResult { ok, error, .. } => format!("result {ok} {error:?}"),
                 HostToUi::ClipboardText { text, .. } => format!("clipboard {text:?}"),
-                HostToUi::ExportDone { ok, .. } => format!("export {ok}"),
+                HostToUi::ExportProgress { fraction, .. } => format!("progress {fraction}"),
+                HostToUi::ExportDone {
+                    ok,
+                    cancelled,
+                    error,
+                    ..
+                } => format!("clip {ok} {cancelled} {error:?}"),
                 other => format!("{other:?}"),
             });
         }
@@ -546,6 +681,83 @@ mod tests {
             ]
         );
         assert!(validate_png_bytes(&fs::read(&place).unwrap()).is_ok());
+        fs::remove_dir_all(&host.folder).unwrap();
+    }
+
+    #[test]
+    fn a_clip_is_saved_where_the_user_says_or_leaves_nothing() {
+        let (shell, mut host) = host("clip");
+        host.hear(page(r#"{"type":"ready"}"#));
+        shell.took();
+        let files = |host: &Host<Fake>| fs::read_dir(&host.folder).unwrap().count();
+        let begin = |job: u64| {
+            page(&format!(
+                r#"{{"type":"begin_mp4_export","job_id":{job},"width":64,"height":48,"fps":30,"total_frames":2,"suggested_name":"Postcard.mp4"}}"#
+            ))
+        };
+        let picture = |job: u64, format: &str| {
+            page(&format!(
+                r#"{{"type":"clip_picture","job_id":{job},"key":true,"data":"AAAAAWU=","format":{format},"colours":null}}"#
+            ))
+        };
+        let step = |what: &str, job: u64| {
+            page(&format!(r#"{{"type":"{what}_mp4_export","job_id":{job}}}"#))
+        };
+        fs::create_dir_all(&host.folder).unwrap();
+        let place = host.folder.join("Clip.mp4");
+
+        host.hear(begin(1));
+        host.hear(begin(2));
+        host.hear(Event::Picked(None));
+        host.hear(begin(3));
+        host.hear(step("cancel", 3));
+        host.hear(Event::Picked(Some(place.clone())));
+        let asking = format!("clip false false {:?}", Some(ASKING));
+        assert_eq!(
+            shell.took(),
+            [
+                "pick Postcard.mp4",
+                &asking,
+                "clip false true None",
+                "pick Postcard.mp4",
+                "clip false true None"
+            ]
+        );
+
+        host.hear(begin(4));
+        host.hear(Event::Picked(Some(place.clone())));
+        host.hear(picture(4, r#""AWQAMw==""#));
+        assert_eq!(files(&host), 1);
+        host.hear(step("cancel", 4));
+        assert_eq!(files(&host), 0);
+
+        host.hear(begin(5));
+        host.hear(Event::Picked(Some(place.clone())));
+        host.hear(picture(5, r#""AWQAMw==""#));
+        host.hear(picture(4, "null"));
+        host.hear(picture(5, "null"));
+        host.hear(step("finish", 5));
+        host.hear(page(
+            r#"{"type":"show_last_saved_postcard","request_id":9}"#,
+        ));
+        assert_eq!(
+            shell.took()[1..],
+            [
+                "progress 0".to_owned(),
+                "clip false true None".into(),
+                "pick Postcard.mp4".into(),
+                "progress 0".into(),
+                "clip true false None".into(),
+                format!("reveal {}", place.display()),
+                "result true None".into()
+            ]
+        );
+        assert_eq!(files(&host), 1);
+
+        let nowhere = host.folder.join("gone/Clip.mp4");
+        host.hear(begin(6));
+        host.hear(Event::Picked(Some(nowhere)));
+        assert!(shell.took()[1].starts_with("clip false false Some(\"Couldn’t save the clip"));
         fs::remove_dir_all(&host.folder).unwrap();
     }
 

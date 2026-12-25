@@ -1,6 +1,7 @@
 //! Mistle's window on Linux: the page that `home-win` carries, in the desktop's own Qt WebEngine.
 //! Only [`qt`] needs Linux; the rest builds, and is tested, on every Unix.
 
+pub mod movie;
 pub mod page;
 mod words;
 
