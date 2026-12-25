@@ -1,6 +1,7 @@
 //! Translates each WGSL entry point into its own SPIR-V module for Vulkan, and lists the bindings
 //! each one uses so pipeline layouts can be built without reflection at run time.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::{env, fs};
@@ -73,8 +74,9 @@ fn main() {
             shader_stage: ep.stage,
             entry_point: ep.name.clone(),
         };
-        let words = spv::write_vec(&compact, &compact_info, &options, Some(&pipeline))
+        let mut words = spv::write_vec(&compact, &compact_info, &options, Some(&pipeline))
             .unwrap_or_else(|e| panic!("SPIR-V for {}: {e}", ep.name));
+        strip_workgroup_layout(&mut words, &ep.name);
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         let file = format!("{}.spv", ep.name);
         fs::write(spirv.join(&file), bytes).unwrap_or_else(|e| panic!("write {file}: {e}"));
@@ -118,4 +120,81 @@ fn kind(module: &naga::Module, var: &naga::GlobalVariable) -> &'static str {
         (_, AddressSpace::Storage { .. }) => "ReadOnlyStorage",
         (ty, space) => panic!("{:?}: no binding kind for {ty:?} in {space:?}", var.name),
     }
+}
+
+/// Vulkan forbids explicit layout on types in workgroup memory, which naga emits anyway. Drops
+/// `Offset` and `ArrayStride` from types only workgroup variables reach; a type buffers share
+/// would need its own copy, so that stops the build instead.
+fn strip_workgroup_layout(words: &mut Vec<u32>, name: &str) {
+    const ARRAY: u32 = 28;
+    const RUNTIME_ARRAY: u32 = 29;
+    const STRUCT: u32 = 30;
+    const POINTER: u32 = 32;
+    const DECORATE: u32 = 71;
+    const MEMBER_DECORATE: u32 = 72;
+    const ARRAY_STRIDE: u32 = 6;
+    const OFFSET: u32 = 35;
+    const WORKGROUP: u32 = 4;
+
+    let mut at = 5;
+    let mut instructions = Vec::new();
+    while at < words.len() {
+        let count = (words[at] >> 16) as usize;
+        assert!(count > 0, "{name}: malformed SPIR-V");
+        instructions.push(at..at + count);
+        at += count;
+    }
+    let op = |i: &std::ops::Range<usize>| words[i.start] & 0xffff;
+    let mut children: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+    let (mut shared, mut private) = (Vec::new(), Vec::new());
+    for i in &instructions {
+        let w = &words[i.clone()];
+        match op(i) {
+            ARRAY | RUNTIME_ARRAY => {
+                children.insert(w[1], vec![w[2]]);
+            }
+            STRUCT => {
+                children.insert(w[1], w[2..].to_vec());
+            }
+            POINTER if w[2] == WORKGROUP => private.push(w[3]),
+            POINTER => shared.push(w[3]),
+            _ => {}
+        }
+    }
+    let reach = |mut todo: Vec<u32>| {
+        let mut seen = BTreeSet::new();
+        while let Some(id) = todo.pop() {
+            if seen.insert(id) {
+                todo.extend(children.get(&id).into_iter().flatten());
+            }
+        }
+        seen
+    };
+    let (shared, private) = (reach(shared), reach(private));
+    let strip: BTreeSet<u32> = private.difference(&shared).copied().collect();
+    let laid_out = |i: &std::ops::Range<usize>| {
+        let w = &words[i.clone()];
+        match op(i) {
+            DECORATE => w[2] == ARRAY_STRIDE && private.contains(&w[1]),
+            MEMBER_DECORATE => w[3] == OFFSET && private.contains(&w[1]),
+            _ => false,
+        }
+    };
+    for i in instructions.iter().filter(|i| laid_out(i)) {
+        assert!(
+            strip.contains(&words[i.start + 1]),
+            "{name}: a laid-out type is in workgroup memory and in a buffer"
+        );
+    }
+    let kept: Vec<u32> = words[..5]
+        .iter()
+        .copied()
+        .chain(
+            instructions
+                .iter()
+                .filter(|i| !laid_out(i))
+                .flat_map(|i| words[i.clone()].to_vec()),
+        )
+        .collect();
+    *words = kept;
 }

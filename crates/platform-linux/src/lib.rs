@@ -3,3 +3,5 @@
 
 pub mod kwin;
 pub mod shaders;
+#[cfg(target_os = "linux")]
+pub mod vulkan;
