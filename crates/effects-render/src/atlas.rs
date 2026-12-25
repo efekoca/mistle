@@ -1,6 +1,7 @@
 //! Lossless storage for embedded texture atlases.
 
 pub const TREE_SIZE: [usize; 2] = [1200, 732];
+pub const GIFTS_SIZE: [usize; 2] = [324, 132];
 pub const PLOW_SIZE: [usize; 2] = [660, 309];
 pub const VISITOR_SIZE: [usize; 2] = [468, 240];
 pub const SNOWMAN_SIZE: [usize; 2] = [960, 576];

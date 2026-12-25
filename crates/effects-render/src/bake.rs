@@ -10,7 +10,7 @@ use std::path::Path;
 
 use png::{BitDepth, ColorType, Info, Transformations};
 
-use crate::atlas::{PLOW_SIZE, SNOWMAN_SIZE, TREE_SIZE, VISITOR_SIZE};
+use crate::atlas::{GIFTS_SIZE, PLOW_SIZE, SNOWMAN_SIZE, TREE_SIZE, VISITOR_SIZE};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -370,6 +370,18 @@ fn decode_bgra(
 /// Bake `Tree.png` into premultiplied Display P3 BGRA bytes.
 pub fn tree(path: &Path) -> Result<Vec<u8>> {
     tree_in(path, TargetColorSpace::DisplayP3)
+}
+
+/// Bake `Tree.png` with `Gifts.png` right below it, padded to its width, into premultiplied
+/// Display P3 BGRA bytes.
+pub fn tree_over_gifts(tree_png: &Path, gifts_png: &Path) -> Result<Vec<u8>> {
+    let mut pixels = tree(tree_png)?;
+    let gifts = decode_bgra(gifts_png, GIFTS_SIZE, TargetColorSpace::DisplayP3, "gifts")?;
+    for row in gifts.chunks_exact(4 * GIFTS_SIZE[0]) {
+        pixels.extend(row);
+        pixels.resize(pixels.len() + 4 * (TREE_SIZE[0] - GIFTS_SIZE[0]), 0);
+    }
+    Ok(pixels)
 }
 
 /// Bake `Tree.png` into premultiplied BGRA bytes in `target`.

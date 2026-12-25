@@ -17,10 +17,14 @@ fn main() {
     fs::create_dir_all(&spirv).expect("create the SPIR-V folder");
 
     type Bake = fn(&Path) -> effects_render::bake::Result<Vec<u8>>;
+    const GIFTS: &str = "../../assets/art/Gifts.png";
+    println!("cargo::rerun-if-changed={GIFTS}");
     let bakers: [(&str, Bake); 4] = [
         ("Plow", effects_render::bake::plow),
         ("Snowman", effects_render::bake::snowman),
-        ("Tree", effects_render::bake::tree),
+        ("Tree", |tree| {
+            effects_render::bake::tree_over_gifts(tree, GIFTS.as_ref())
+        }),
         ("Visitor", effects_render::bake::visitor),
     ];
     for (name, bake) in bakers {

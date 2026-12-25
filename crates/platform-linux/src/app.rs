@@ -1114,7 +1114,7 @@ impl App {
             self.changed = true;
         }
         let tree = stand.map_or_else(Vec::new, |stand| {
-            tree::sprites(&settings.tree(), true, stand, still, now)
+            tree::sprites(&settings.tree(), &settings.tree_gifts(), stand, still, now)
         });
         snow.track(local.trail.make_contiguous());
         snow.step(&local.windows, &local.held);

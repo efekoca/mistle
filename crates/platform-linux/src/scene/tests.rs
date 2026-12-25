@@ -3,6 +3,7 @@
 use effects_core::cat::CatTiming;
 use effects_core::objects::{Desk, NEW_RADIUS, Saved};
 use effects_core::plow::Plow;
+use effects_core::tree::{TreeGift, TreeGifts};
 use effects_core::visit::{Greeting, Visit};
 use effects_core::{DENSITIES, ObjectLayer, Rect, Window};
 use effects_render::cat::testing::{captures_path, ginger_or_fixture};
@@ -302,7 +303,7 @@ fn a_tree_stands_on_the_floor_with_its_lights_on() {
         base: [240.0, 320.0],
         scale: 1.0,
     };
-    let sprites = tree::sprites(&tree, true, stand, true, 0.0);
+    let sprites = tree::sprites(&tree, &TreeGifts::default(), stand, true, 0.0);
     let params = *snow.step(&[], &[]);
     let mut show = |tree| {
         let frame = Frame {
@@ -330,6 +331,14 @@ fn a_tree_stands_on_the_floor_with_its_lights_on() {
         .count();
     println!("{green} green pixels, {red} red ones");
     assert!(green > 3000 && red > 100);
+
+    // A box of the user's own, clear of the tree.
+    let far = TreeGifts::new(true, &[TreeGift { style: 1, x: 142.0 }]);
+    let with = show(&tree::sprites(&tree, &far, stand, true, 0.0));
+    write_png(&with, "linux_tree_gift.png");
+    let gift = Rect::new(303.0, 292.0, 26.0, 26.0);
+    println!("the box covers {:.3}", cover(&with, gift));
+    assert!(cover(&with, gift) > 0.9 && cover(&bare, gift) < 0.2);
 }
 
 #[test]

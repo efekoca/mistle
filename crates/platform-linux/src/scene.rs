@@ -184,7 +184,10 @@ impl Painter {
                 once(&self.outfits, || unpack(OUTFITS, atlas::SNOWMAN_SIZE, 5))
             }
             // The shader makes its own smaller sizes.
-            Pass::Tree => once(&self.tree, || unpack(TREE, atlas::TREE_SIZE, 1)),
+            Pass::Tree => once(&self.tree, || {
+                let [width, height] = atlas::TREE_SIZE;
+                unpack(TREE, [width, height + atlas::GIFTS_SIZE[1]], 1)
+            }),
             Pass::Plow => once(&self.plow, || unpack(PLOW, atlas::PLOW_SIZE, 1)),
             Pass::Hesper => once(&self.visitor, || unpack(VISITOR, atlas::VISITOR_SIZE, 1)),
             Pass::FirsBehind | Pass::FirsBefore => {

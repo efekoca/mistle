@@ -1,8 +1,9 @@
 //! What the desktop's Christmas tree is drawn from, piece by piece.
 
 use bytemuck::{Pod, Zeroable};
-use effects_core::tree::{Lights, MAX_GIFTS, Tree};
+use effects_core::tree::{Lights, MAX_GIFTS, Tree, TreeGifts};
 
+use crate::atlas::{TREE_SIZE, gift_sprite_spec};
 use crate::lights::{self, BULBS};
 
 /// Body centres in tree.svg, in slot order.
@@ -46,8 +47,14 @@ pub struct Stand {
 }
 
 /// The pieces of `tree` back to front, its lights as they burn at `now` seconds. With `reduced`
-/// motion they burn steadily. `gifts` are the ones that come with the tree.
-pub fn sprites(tree: &Tree, gifts: bool, stand: Stand, reduced: bool, now: f64) -> Vec<Sprite> {
+/// motion they burn steadily. The gifts' own picture lies right below the tree's.
+pub fn sprites(
+    tree: &Tree,
+    gifts: &TreeGifts,
+    stand: Stand,
+    reduced: bool,
+    now: f64,
+) -> Vec<Sprite> {
     let Stand {
         base: [x, y],
         scale,
@@ -69,8 +76,15 @@ pub fn sprites(tree: &Tree, gifts: bool, stand: Stand, reduced: bool, now: f64) 
     if tree.plain {
         return sprites;
     }
-    if gifts {
+    if *gifts == TreeGifts::default() {
         push([0., 160.], [265., 163., 130., 40.], 0.);
+    } else if gifts.enabled {
+        for gift in gifts.items() {
+            if let Some(([u, v, w, h], half, y)) = gift_sprite_spec(gift.style) {
+                let below = (TREE_SIZE[1] / 3) as f32;
+                push([gift.x - half, y], [u, below + v, w, h], 0.);
+            }
+        }
     }
     if tree.lights != Lights::Off {
         push([0., 0.], [265., 1., 130., 160.], 0.);
@@ -102,7 +116,7 @@ pub fn sprites(tree: &Tree, gifts: bool, stand: Stand, reduced: bool, now: f64) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use effects_core::tree::LightMode;
+    use effects_core::tree::{LightMode, TreeGift};
 
     const STAND: Stand = Stand {
         base: [100., 300.],
@@ -120,16 +134,32 @@ mod tests {
     #[test]
     fn a_full_tree_fits_the_shader_and_a_plain_one_is_only_itself() {
         assert_eq!(size_of::<Sprite>(), 32);
-        let all = sprites(&full(), true, STAND, false, 0.);
+        let own = TreeGifts::default();
+        let all = sprites(&full(), &own, STAND, false, 0.);
         assert_eq!(all.len(), CAPACITY + 1 - MAX_GIFTS);
+        let many = TreeGifts::new(true, &[TreeGift { style: 3, x: 40. }; MAX_GIFTS + 1]);
+        assert_eq!(sprites(&full(), &many, STAND, false, 0.).len(), CAPACITY);
         let shader = include_str!("../../../shaders/tree.wgsl");
         assert!(shader.contains(&format!("array<TreeSprite, {CAPACITY}>")));
         let plain = Tree {
             plain: true,
             ..full()
         };
-        assert_eq!(sprites(&plain, true, STAND, false, 0.), all[..1]);
+        assert_eq!(sprites(&plain, &many, STAND, false, 0.), all[..1]);
         assert_eq!(all[0].origin, [2.5, 0.]);
+    }
+
+    #[test]
+    fn chosen_gifts_stand_where_they_were_put() {
+        let gifts = |enabled| TreeGifts::new(enabled, &[TreeGift { style: 1, x: 65. }]);
+        let shown = |gifts: &TreeGifts| sprites(&full(), gifts, STAND, false, 0.);
+        let [with, without] = [true, false].map(|on| shown(&gifts(on)));
+        let gift = with[1];
+        assert_eq!((gift.tile, gift.size), ([1., 252.], [34., 34.]));
+        // Its middle is the tree's, and its foot on the same floor.
+        assert_eq!(gift.origin[0] + 17. * 1.5, STAND.base[0] as f32);
+        assert_eq!(gift.origin[1] + 34. * 1.5, STAND.base[1] as f32);
+        assert_eq!(with.len(), without.len() + 1);
     }
 
     #[test]
@@ -137,7 +167,7 @@ mod tests {
         let mut tree = full();
         tree.light_mode = LightMode::Chase;
         let burning = |reduced| {
-            let all = sprites(&tree, false, STAND, reduced, 2.5);
+            let all = sprites(&tree, &TreeGifts::new(false, &[]), STAND, reduced, 2.5);
             all[2..2 + 2 * BULBS.len()].to_vec()
         };
         let lit = burning(false);

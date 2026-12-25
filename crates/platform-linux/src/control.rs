@@ -192,7 +192,7 @@ impl Control {
             keep_windows_clean: s.keep_windows_clean,
             window_snow: Some(s.window_snow()),
             tree: Some(s.tree()),
-            tree_gifts: None,
+            tree_gifts: Some(s.tree_gifts()),
             tree_size: Some(s.tree_size()),
             object_layer: Some(s.object_layer()),
             snowman_style: Some(s.snowman_style()),
@@ -345,6 +345,7 @@ fn supported(command: &Command) -> bool {
             | Command::SetAutomaticWeather { .. }
             | Command::SetScreen { .. }
             | Command::SetTree { .. }
+            | Command::SetTreeGifts { .. }
             | Command::SetTreeSize { .. }
             | Command::SetObjectLayer { .. }
             | Command::SetSnowmanStyle { .. }
