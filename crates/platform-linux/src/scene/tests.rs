@@ -348,7 +348,10 @@ fn the_plow_comes_out_of_one_fir_clears_the_panel_and_leaves_through_the_other()
     let bed = painter.gpu.buffer(ROW, vk::BufferUsageFlags::TRANSFER_SRC);
     let bed = bed.unwrap();
     painter.gpu.write(&bed, 0, bytemuck::cast_slice(&heights));
-    snow.step(&[], &[]);
+    // The first step with a panel empties its slot.
+    for _ in 0..2 {
+        snow.step(&[], &[]);
+    }
     let seed = Frame {
         copies: &[(bed.buffer, 0, DOCK)],
         ..Frame::from(snow.params())
@@ -418,17 +421,21 @@ fn hesper_comes_through_a_gate_greets_and_leaves() {
             stage,
             ..Frame::from(snow.step(&[], &[]))
         };
-        scene.picture(SIZE, frame).unwrap().to_vec()
+        (
+            stage.is_some(),
+            scene.picture(SIZE, frame).unwrap().to_vec(),
+        )
     };
     for _ in 0..90 {
         step(&mut visit);
     }
-    let before = step(&mut visit);
+    let (_, before) = step(&mut visit);
     assert_eq!(visit.start(size, Some(panel), &[]), Greeting::Clear);
     let (mut gate, mut greeting) = (None, None);
     let after = loop {
-        let picture = step(&mut visit);
-        if !visit.running() {
+        let (staged, picture) = step(&mut visit);
+        // The fir stays a moment longer than he does.
+        if !visit.running() && !staged {
             break picture;
         }
         let open = visit.stage().is_some_and(|stage| stage.gates[0] > 0.9);
