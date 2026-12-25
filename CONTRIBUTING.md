@@ -42,11 +42,13 @@ cargo clippy -p effects-core -p effects-render -p platform-win -p agent -p home-
   --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
-Linux is still in the making. The agent runs on KDE Plasma's Wayland session and draws snow, without the menu, Home or the objects yet:
+On Linux, Mistle runs in KDE Plasma's Wayland session. The settings window is built around the system's Qt WebEngine: install `qt6-webengine-dev` on Debian and Ubuntu, `qt6-qtwebengine-devel` on Fedora. The icons need `rsvg-convert`.
 
 ```sh
-cargo run -p agent
-cargo test -p effects-core -p effects-render -p platform-linux -p agent
+cargo run -p agent                              # everything but the settings and the wallpapers
+cargo test -p effects-core -p effects-render -p platform-linux -p home-linux -p agent
+cargo build --release -p agent -p home-linux && scripts/stage-linux.sh target/stage
+target/stage/bin/mistle                         # the whole app
 ```
 
 ## What we care about, in order

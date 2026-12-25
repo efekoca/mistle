@@ -61,6 +61,7 @@ The snow is simulated and drawn on the GPU, with Metal on the Mac and Direct3D 1
 | [`crates/platform-linux`](crates/platform-linux) | Wayland, Vulkan and KWin's window positions; not released yet |
 | [`crates/agent`](crates/agent) | the program that puts them together |
 | [`crates/home-win`](crates/home-win) | Home for Windows |
+| [`crates/home-linux`](crates/home-linux) | the same page in a Linux window |
 | [`apps/home`](apps/home) | Home for the Mac |
 | [`shaders`](shaders) | WGSL, compiled to Metal and HLSL at build time |
 | [`tools/cat-rig`](tools/cat-rig) | the 3D rig that Kiri's frames are rendered from |
