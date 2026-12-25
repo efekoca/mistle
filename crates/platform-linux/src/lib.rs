@@ -2,3 +2,4 @@
 //! tests run on the Mac too; modules that call the system are `cfg(target_os = "linux")`.
 
 pub mod kwin;
+pub mod shaders;

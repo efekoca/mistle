@@ -1,0 +1,121 @@
+//! Translates each WGSL entry point into its own SPIR-V module for Vulkan, and lists the bindings
+//! each one uses so pipeline layouts can be built without reflection at run time.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::{env, fs};
+
+use naga::back::{pipeline_constants, spv};
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+use naga::{AddressSpace, ImageClass, ShaderStage, StorageAccess, TypeInner};
+
+fn main() {
+    println!("cargo::rerun-if-changed=../../shaders");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let spirv = out.join("spirv");
+    fs::create_dir_all(&spirv).expect("create the SPIR-V folder");
+
+    // The same module the Mac and Windows builds translate.
+    let wgsl = [
+        effects_render::SNOW_WGSL,
+        include_str!("../../shaders/tree.wgsl"),
+        include_str!("../../shaders/snowman.wgsl"),
+        include_str!("../../shaders/shatter.wgsl"),
+        include_str!("../../shaders/star-gate.wgsl"),
+        include_str!("../../shaders/star-path.wgsl"),
+        include_str!("../../shaders/plow.wgsl"),
+        &effects_render::character::shader(),
+        include_str!("../../shaders/granular.wgsl"),
+        include_str!("../../shaders/plow-snow.wgsl"),
+        include_str!("../../shaders/aurora.wgsl"),
+        include_str!("../../shaders/cozy.wgsl"),
+        include_str!("../../shaders/water-details.wgsl"),
+        include_str!("../../shaders/snow-details.wgsl"),
+        include_str!("../../shaders/air.wgsl"),
+        include_str!("../../shaders/skein.wgsl"),
+    ]
+    .join("\n");
+    let module = naga::front::wgsl::parse_str(&wgsl)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+    let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+
+    let options = spv::Options {
+        lang_version: (1, 3),
+        flags: spv::WriterFlags::ADJUST_COORDINATE_SPACE
+            | spv::WriterFlags::LABEL_VARYINGS
+            | spv::WriterFlags::CLAMP_FRAG_DEPTH,
+        ..Default::default()
+    };
+    let mut table = String::from("pub const ENTRY_POINTS: &[Entry] = &[\n");
+    for ep in &module.entry_points {
+        let (compact, compact_info) = pipeline_constants::process_overrides(
+            &module,
+            &info,
+            Some((ep.stage, &ep.name)),
+            &naga::back::PipelineConstants::default(),
+        )
+        .unwrap_or_else(|e| panic!("compact {}: {e}", ep.name));
+        let used = compact_info.get_entry_point(0);
+        let mut bindings: Vec<(u32, u32, &str)> = compact
+            .global_variables
+            .iter()
+            .filter(|(handle, _)| !used[*handle].is_empty())
+            .filter_map(|(_, var)| {
+                let b = var.binding?;
+                Some((b.group, b.binding, kind(&compact, var)))
+            })
+            .collect();
+        bindings.sort();
+
+        let pipeline = spv::PipelineOptions {
+            shader_stage: ep.stage,
+            entry_point: ep.name.clone(),
+        };
+        let words = spv::write_vec(&compact, &compact_info, &options, Some(&pipeline))
+            .unwrap_or_else(|e| panic!("SPIR-V for {}: {e}", ep.name));
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let file = format!("{}.spv", ep.name);
+        fs::write(spirv.join(&file), bytes).unwrap_or_else(|e| panic!("write {file}: {e}"));
+
+        let stage = match ep.stage {
+            ShaderStage::Vertex => "Vertex",
+            ShaderStage::Fragment => "Fragment",
+            ShaderStage::Compute => "Compute",
+            other => panic!("{}: no {other:?} stage on Vulkan here", ep.name),
+        };
+        let listed: String = bindings
+            .iter()
+            .map(|(group, binding, kind)| {
+                format!("Binding {{ group: {group}, binding: {binding}, kind: Kind::{kind} }}, ")
+            })
+            .collect();
+        writeln!(
+            table,
+            "    Entry {{ name: {:?}, stage: Stage::{stage}, spirv: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/spirv/{file}\")), bindings: &[{listed}] }},",
+            ep.name
+        )
+        .unwrap();
+    }
+    table.push_str("];\n");
+    fs::write(out.join("spirv.rs"), table).expect("write the entry point table");
+}
+
+fn kind(module: &naga::Module, var: &naga::GlobalVariable) -> &'static str {
+    match (&module.types[var.ty].inner, var.space) {
+        (TypeInner::Sampler { .. }, _) => "Sampler",
+        (
+            TypeInner::Image {
+                class: ImageClass::Storage { .. },
+                ..
+            },
+            _,
+        ) => "StorageImage",
+        (TypeInner::Image { .. }, _) => "SampledImage",
+        (_, AddressSpace::Uniform) => "Uniform",
+        (_, AddressSpace::Storage { access }) if access.contains(StorageAccess::STORE) => "Storage",
+        (_, AddressSpace::Storage { .. }) => "ReadOnlyStorage",
+        (ty, space) => panic!("{:?}: no binding kind for {ty:?} in {space:?}", var.name),
+    }
+}
