@@ -27,7 +27,7 @@ use effects_render::{Snow, has_heap, object_windows};
 use crate::control::Control;
 use crate::kwin::{self, Feed, Windows};
 use crate::overlay::{Overlay, Page, Size, Touch};
-use crate::scene::{Painter, Scene};
+use crate::scene::{Frame, Painter, Scene, outfit};
 use crate::system::{self, Change, Session};
 use crate::tray::{Shown, Tray};
 use crate::{Options, games, ipc};
@@ -743,8 +743,9 @@ impl App {
         }
         let layer = settings.object_layer();
         let scooped = Some(scene.scooped());
-        let edited = self.desks.desk(name, [width, height], |desk| {
-            snow.step_objects(desk, layer, &local.windows, now, scooped)
+        let (edited, heads) = self.desks.desk(name, [width, height], |desk| {
+            let edited = snow.step_objects(desk, layer, &local.windows, now, scooped);
+            (edited, desk.snowman_heads())
         });
         if edited {
             self.saver.save(&self.desks);
@@ -763,12 +764,18 @@ impl App {
         snow.step(&local.windows, &local.held);
         *packed = has_heap(snow.params()).then(|| snow.heap_generation());
         let copies = Ledger::copies(&incoming, snow);
+        let step = Frame {
+            params: snow.params(),
+            copies: &copies,
+            shatter: snow.shatter_frame(),
+            outfit: outfit(heads, settings.snowman_style()),
+        };
         let picture = match page {
             Page::Straight(target) => {
-                scene.render(snow.params(), &copies, &target)?;
+                scene.render(step, &target)?;
                 None
             }
-            Page::Copied => Some(scene.picture(size.pixels, snow.params(), &copies)?),
+            Page::Copied => Some(scene.picture(size.pixels, step)?),
         };
         self.overlay.present(id, size, eased(*seen), picture)?;
         if shared {

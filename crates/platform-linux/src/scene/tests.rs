@@ -1,6 +1,6 @@
 //! Draws snow without a window and checks its pixels, like the stills on the other systems.
 
-use effects_core::objects::{Desk, NEW_RADIUS};
+use effects_core::objects::{Desk, NEW_RADIUS, Saved};
 use effects_core::{DENSITIES, ObjectLayer, Rect, Window};
 use effects_render::{Snow, premultiplied_check};
 
@@ -75,7 +75,7 @@ fn snow_piles_up_and_stays_on_a_window_that_moves() {
             now += 1.0 / f64::from(FPS);
             at = window(at.frame.x + dx, 180.0, now);
             let params = *snow.step(&[at], &[]);
-            picture = scene.picture(SIZE, &params, &[]).unwrap().to_vec();
+            picture = scene.picture(SIZE, (&params).into()).unwrap().to_vec();
         }
         (picture, at)
     };
@@ -116,7 +116,11 @@ fn a_pile_follows_its_window_to_another_screen() {
             let params = *snow.step(windows, if here { &[] } else { &[7] });
             let copies = effects_render::piles::Ledger::copies(&incoming, snow);
             assert_eq!(copies.len(), usize::from(frame == 301 && i == 1));
-            *picture = scene.picture(SIZE, &params, &copies).unwrap().to_vec();
+            let frame = Frame {
+                copies: &copies,
+                ..Frame::from(&params)
+            };
+            *picture = scene.picture(SIZE, frame).unwrap().to_vec();
             ledger.after(i, snow, scene.piles(), now);
         }
     }
@@ -136,10 +140,12 @@ fn a_finer_screen_shows_the_same_snow_in_more_pixels() {
         sum as f64 / 255.0 / (pixels.len() / 4) as f64
     };
     for _ in 0..30 {
-        scene.picture(SIZE, snow.step(&[], &[]), &[]).unwrap();
+        scene.picture(SIZE, snow.step(&[], &[]).into()).unwrap();
     }
-    let coarse = share(scene.picture(SIZE, snow.step(&[], &[]), &[]).unwrap());
-    let fine = scene.picture([720, 480], snow.step(&[], &[]), &[]).unwrap();
+    let coarse = share(scene.picture(SIZE, snow.step(&[], &[]).into()).unwrap());
+    let fine = scene
+        .picture([720, 480], snow.step(&[], &[]).into())
+        .unwrap();
     assert_eq!(fine.len(), 720 * 480 * 4);
     let fine = share(fine);
     println!("covers {coarse:.4}, then {fine:.4}");
@@ -179,9 +185,11 @@ fn snow_pushed_along_the_floor_packs_into_a_ball() {
         .gpu
         .write(&bed, 0, bytemuck::cast_slice(&[640u32; COLS]));
     snow.set_pointer(0.0, [40.0, 317.0]);
-    scene
-        .picture(SIZE, snow.step(&[], &[]), &[(bed.buffer, 0, 0)])
-        .unwrap();
+    let frame = Frame {
+        copies: &[(bed.buffer, 0, 0)],
+        ..Frame::from(snow.step(&[], &[]))
+    };
+    scene.picture(SIZE, frame).unwrap();
     let mut picture = Vec::new();
     let mut formed = None;
     for frame in 1..=120 {
@@ -196,7 +204,7 @@ fn snow_pushed_along_the_floor_packs_into_a_ball() {
             formed = Some(frame);
         }
         let params = *snow.step(&[], &[]);
-        picture = scene.picture(SIZE, &params, &[]).unwrap().to_vec();
+        picture = scene.picture(SIZE, (&params).into()).unwrap().to_vec();
     }
     painter.gpu.destroy_buffer(&bed);
     write_png(&picture, "linux_snow_ball.png");
@@ -205,4 +213,72 @@ fn snow_pushed_along_the_floor_packs_into_a_ball() {
     assert!(ball.r >= NEW_RADIUS);
     let middle = Rect::new(ball.x - 4.0, ball.y - 4.0, 8.0, 8.0);
     assert!(cover(&picture, middle) > 0.98, "the ball is drawn");
+}
+
+#[test]
+fn a_snowman_wears_its_hat_and_breaks_when_dropped() {
+    let Some(painter) = painter("snowman") else {
+        return;
+    };
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
+    let stack = Saved {
+        x: 240.0,
+        radii: vec![24.0, 17.0],
+    };
+    let mut desk = Desk::new(f64::from(SIZE[0]), f64::from(SIZE[1]), &[stack]);
+    let mut frame = 0;
+    let mut run = |desk: &mut Desk, snow: &mut Snow, style, frames: u32| {
+        let mut picture = Vec::new();
+        for _ in 0..frames {
+            frame += 1;
+            let now = f64::from(frame) / f64::from(FPS);
+            let scooped = scene.scooped();
+            snow.step_objects(desk, ObjectLayer::Behind, &[], now, Some(scooped));
+            let outfit = outfit(desk.snowman_heads(), style);
+            snow.step(&[], &[]);
+            let frame = Frame {
+                shatter: snow.shatter_frame(),
+                outfit,
+                ..Frame::from(snow.params())
+            };
+            picture = scene.picture(SIZE, frame).unwrap().to_vec();
+        }
+        picture
+    };
+    // Snow is close to grey; red and gold cloth is not.
+    let coloured = |pixels: &[u8]| {
+        let spread =
+            |px: &&[u8]| px[..3].iter().max().unwrap() - px[..3].iter().min().unwrap() > 60;
+        pixels.chunks_exact(4).filter(spread).count()
+    };
+    let plain = run(&mut desk, &mut snow, SnowmanStyle::Plain, 5);
+    let dressed = run(&mut desk, &mut snow, SnowmanStyle::TopHat, 5);
+    write_png(&dressed, "linux_snowman.png");
+    let (bare, cloth) = (coloured(&plain), coloured(&dressed));
+    println!("{bare} coloured pixels, then {cloth}");
+    assert!(bare < 20 && cloth > 100);
+
+    let clock = |frame: u32| f64::from(frame) / f64::from(FPS);
+    assert!(desk.grab([240.0, 296.0], clock(10)));
+    for step in 1..=20 {
+        desk.drag([240.0, 296.0 - 12.0 * f64::from(step)], clock(10 + step));
+        run(&mut desk, &mut snow, SnowmanStyle::TopHat, 1);
+    }
+    desk.drag([240.0, 56.0], clock(31));
+    run(&mut desk, &mut snow, SnowmanStyle::TopHat, 10);
+    desk.release(clock(41));
+    let broken = (0..60).find_map(|_| {
+        let picture = run(&mut desk, &mut snow, SnowmanStyle::TopHat, 1);
+        snow.has_active_shatter().then_some(picture)
+    });
+    assert!(broken.is_some(), "it broke");
+    let pieces = run(&mut desk, &mut snow, SnowmanStyle::TopHat, 4);
+    write_png(&pieces, "linux_snowman_broken.png");
+    assert_eq!(desk.count(), 0);
+    assert!(coloured(&pieces) > 50, "the hat flies off");
+    let rest = run(&mut desk, &mut snow, SnowmanStyle::TopHat, 60);
+    write_png(&rest, "linux_snowman_heap.png");
+    let heap = cover(&rest, Rect::new(225.0, 316.0, 30.0, 4.0));
+    println!("the heap covers {heap:.3}");
+    assert!(heap > 0.9, "it lies in a heap");
 }

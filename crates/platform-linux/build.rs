@@ -16,6 +16,13 @@ fn main() {
     let spirv = out.join("spirv");
     fs::create_dir_all(&spirv).expect("create the SPIR-V folder");
 
+    let outfits = "../../assets/art/Snowman.png";
+    println!("cargo::rerun-if-changed={outfits}");
+    let pixels = effects_render::bake::snowman(outfits.as_ref())
+        .unwrap_or_else(|e| panic!("bake {outfits}: {e}"));
+    let packed = effects_render::atlas::compress(&pixels);
+    fs::write(out.join("snowman.deflate"), packed).expect("write the snowmen's outfits");
+
     // The same module the Mac and Windows builds translate.
     let wgsl = [
         effects_render::SNOW_WGSL,
