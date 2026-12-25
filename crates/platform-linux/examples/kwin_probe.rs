@@ -30,10 +30,11 @@ fn main() {
                 lists += 1;
                 late.push(at - report.t);
                 let screens = report.screens.len();
+                let full = report.windows.iter().filter(|w| w.fullscreen).count();
                 windows.report(report);
                 let s = windows.snapshot(start.elapsed().as_secs_f64());
                 println!(
-                    "list at {:.1}s: {screens} screens, {} windows, {} held, {} minimised, active {:?}",
+                    "list at {:.1}s: {screens} screens, {} windows, {} held, {} minimised, {full} full screen, active {:?}",
                     start.elapsed().as_secs_f64(),
                     s.windows.len(),
                     s.held.len(),
