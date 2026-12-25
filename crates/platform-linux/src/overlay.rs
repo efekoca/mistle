@@ -13,6 +13,8 @@ use wayland_client::protocol::{
     wl_registry::WlRegistry, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
+use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1;
+use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
     self, WpFractionalScaleV1,
@@ -58,6 +60,8 @@ struct Cover {
     layer: ZwlrLayerSurfaceV1,
     /// Lets a picture be finer than the surface is large.
     fine: Option<(WpViewport, WpFractionalScaleV1)>,
+    /// Lets the compositor fade the pictures.
+    veil: Option<WpAlphaModifierSurfaceV1>,
     /// Pixels to a point, in parts of `WHOLE`.
     scale: u32,
     /// In points, once the compositor has said.
@@ -79,8 +83,12 @@ pub enum Page {
 }
 
 impl Cover {
-    /// What goes with the next picture: how large it is shown, and to say when to draw another.
-    fn ask(&mut self, size: Size, handle: &QueueHandle<State>) {
+    /// What goes with the next picture: how large and how strongly, from 0 to 1, it is shown, and
+    /// to say when to draw another.
+    fn ask(&mut self, size: Size, strength: f64, handle: &QueueHandle<State>) {
+        if let Some(veil) = &self.veil {
+            veil.set_multiplier((strength.clamp(0.0, 1.0) * f64::from(u32::MAX)) as u32);
+        }
         if let Some((viewport, _)) = &self.fine
             && self.shown.replace(size) != Some(size)
         {
@@ -108,6 +116,9 @@ impl Drop for Cover {
             scale.destroy();
             viewport.destroy();
         }
+        if let Some(veil) = &self.veil {
+            veil.destroy();
+        }
         self.layer.destroy();
         self.surface.destroy();
     }
@@ -127,6 +138,7 @@ struct State {
     shm: WlShm,
     layer_shell: ZwlrLayerShellV1,
     fine: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
+    veils: Option<WpAlphaModifierV1>,
     outputs: Vec<Output>,
     /// Taken away once the events at hand are through, since that calls into the driver.
     gone: Vec<Output>,
@@ -194,6 +206,7 @@ impl Overlay {
                 .bind(&handle, 1..=1, ())
                 .ok()
                 .zip(globals.bind(&handle, 1..=1, ()).ok()),
+            veils: globals.bind(&handle, 1..=1, ()).ok(),
             outputs: Vec::new(),
             gone: Vec::new(),
             covers: 0,
@@ -215,6 +228,11 @@ impl Overlay {
 
     pub fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    /// Whether pictures can be shown at less than their full strength.
+    pub fn fades(&self) -> bool {
+        self.state.veils.is_some()
     }
 
     pub fn outputs(&self) -> &[Output] {
@@ -264,12 +282,15 @@ impl Overlay {
                 scales.get_fractional_scale(&surface, &handle, id),
             )
         });
+        let veils = state.veils.as_ref();
+        let veil = veils.map(|v| v.get_surface(&surface, &handle, ()));
         surface.commit();
         output.cover = Some(Cover {
             id,
             surface,
             layer,
             fine,
+            veil,
             scale: WHOLE,
             points: None,
             shown: None,
@@ -320,16 +341,22 @@ impl Overlay {
         }
     }
 
-    /// Shows the page that `page` gave, drawn by now. A copied one comes as `pixels`,
-    /// premultiplied B, G, R, A.
-    pub fn present(&mut self, id: u32, size: Size, pixels: Option<&[u8]>) -> Result<(), String> {
+    /// Shows the page that `page` gave, drawn by now, at `strength` from 0 to 1. A copied one comes
+    /// as `pixels`, premultiplied B, G, R, A.
+    pub fn present(
+        &mut self,
+        id: u32,
+        size: Size,
+        strength: f64,
+        pixels: Option<&[u8]>,
+    ) -> Result<(), String> {
         let handle = self.queue.handle();
         let shm = self.state.shm.clone();
         let Some(cover) = self.cover(id) else {
             return Ok(());
         };
         let Some(pixels) = pixels else {
-            cover.ask(size, &handle);
+            cover.ask(size, strength, &handle);
             match cover.chain.as_mut().map(chain::Chain::show) {
                 // The driver has committed the surface.
                 Some(Ok(true)) => {}
@@ -348,7 +375,7 @@ impl Overlay {
         let [width, height] = size.pixels.map(|n| n as i32);
         cover.surface.attach(Some(buffer), 0, 0);
         cover.surface.damage_buffer(0, 0, width, height);
-        cover.ask(size, &handle);
+        cover.ask(size, strength, &handle);
         cover.surface.commit();
         Ok(())
     }
@@ -547,6 +574,8 @@ delegate_noop!(State: ignore WlShmPool);
 delegate_noop!(State: ignore WlSurface);
 delegate_noop!(State: ignore WlRegion);
 delegate_noop!(State: ignore ZwlrLayerShellV1);
+delegate_noop!(State: ignore WpAlphaModifierV1);
+delegate_noop!(State: ignore WpAlphaModifierSurfaceV1);
 delegate_noop!(State: ignore WpViewporter);
 delegate_noop!(State: ignore WpViewport);
 delegate_noop!(State: ignore WpFractionalScaleManagerV1);

@@ -27,6 +27,8 @@ use crate::{Options, ipc};
 
 /// Breeze rounds its windows this much. Provisional: a theme can change it.
 const WINDOW_RADIUS: f32 = 5.0;
+/// Seconds the snow takes to appear, or to disappear when the user stops it.
+const FADE: f64 = 0.3;
 
 enum Event {
     Kwin(Instant, kwin::Event),
@@ -132,6 +134,11 @@ struct Fall {
     snow: Snow,
     local: Snapshot,
     weather: Weather,
+    /// How far it has appeared, from 0 to 1, and whether it is to stay.
+    seen: f64,
+    stays: bool,
+    /// When the last picture was drawn.
+    drawn: f64,
 }
 
 impl Fall {
@@ -152,6 +159,9 @@ impl Fall {
             snow,
             local: Snapshot::default(),
             weather,
+            seen: 0.0,
+            stays: true,
+            drawn: 0.0,
         };
         fall.set(settings);
         Ok(fall)
@@ -164,6 +174,17 @@ impl Fall {
         self.snow.set_clean_windows(settings.keep_windows_clean);
         self.snow.set_window_snow(settings.window_snow());
     }
+}
+
+/// How far snow has appeared `passed` seconds after it was at `seen`.
+fn faded(seen: f64, stays: bool, passed: f64) -> f64 {
+    let step = if stays { passed } else { -passed } / FADE;
+    (seen + step).clamp(0.0, 1.0)
+}
+
+/// Starts and ends gently.
+fn eased(seen: f64) -> f64 {
+    seen * seen * (3.0 - 2.0 * seen)
 }
 
 struct App {
@@ -367,7 +388,17 @@ impl App {
         }
         for ((id, name), covered) in outputs.iter().zip(self.covered()) {
             let on = !settings.effects_paused() && !settings.screens_off.contains(name) && !covered;
-            self.overlay.show(*id, on);
+            // A full-screen app or a break gets the screen at once.
+            let fades = self.overlay.fades() && !covered && settings.effects_break.is_none();
+            let fall = self.falls.get_mut(id);
+            let leaving = !on && fades && fall.as_ref().is_some_and(|f| f.seen > 0.0);
+            if let Some(fall) = fall {
+                fall.stays = on;
+                if !on && !leaving {
+                    fall.seen = 0.0;
+                }
+            }
+            self.overlay.show(*id, on || leaving);
         }
         let ready: Vec<(u32, String, Size)> = outputs
             .into_iter()
@@ -437,8 +468,15 @@ impl App {
             snow,
             local,
             weather: shown,
+            seen,
+            stays,
+            drawn,
             ..
         } = fall;
+        // The first picture in a while counts as one frame, so that it starts faint.
+        let frame_time = 1.5 / f64::from(settings.fps());
+        let passed = (now - std::mem::replace(drawn, now)).min(frame_time);
+        *seen = faded(*seen, *stays, passed);
         if *shown != weather {
             snow.follow(&weather);
             *shown = weather;
@@ -469,10 +507,24 @@ impl App {
             }
             Page::Copied => Some(scene.picture(size.pixels, snow.params(), &copies)?),
         };
-        self.overlay.present(id, size, picture)?;
+        self.overlay.present(id, size, eased(*seen), picture)?;
         if shared {
             self.ledger.after(screen, snow, scene.piles(), now);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fade_turned_round_goes_on_from_where_it_was() {
+        let half = faded(0.0, true, FADE / 2.0);
+        assert_eq!(eased(half), 0.5);
+        assert_eq!(faded(half, false, FADE / 4.0), 0.25);
+        assert_eq!(faded(half, true, FADE), 1.0);
+        assert_eq!(faded(half, false, FADE), 0.0);
     }
 }
