@@ -179,6 +179,32 @@ fn whoever_asks_hears_the_answer() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn a_renewed_package_counts_once_it_is_all_there() {
+    let dir = folder("renewed");
+    let mut u = updates(Way::Package, &dir);
+    let now = Instant::now();
+    let new = || Some(PathBuf::from("/usr/bin/mistle"));
+    assert!(
+        u.renewed(now, new).is_none(),
+        "the rest may still be coming"
+    );
+    assert!(u.renewed(now, new).is_none(), "too soon");
+    let Some(news) = u.renewed(now + OFTEN, new) else {
+        panic!("it was there twice")
+    };
+    assert_eq!(
+        u.hear(news, now, NOW),
+        Next::Restart("/usr/bin/mistle".into())
+    );
+    assert!(u.renewed(now + 2 * OFTEN, || None).is_none());
+    let mut image = updates(Way::Image(dir.join("a")), &dir);
+    for n in 0..3 {
+        assert!(image.renewed(now + n * OFTEN, new).is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_version_that_runs_takes_the_place_and_no_other_does() {

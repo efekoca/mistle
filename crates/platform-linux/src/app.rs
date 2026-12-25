@@ -622,6 +622,9 @@ impl App {
     /// Looks for a new version when it is time; says when to come back.
     fn mind_updates(&mut self) -> Option<Duration> {
         let updates = self.updates.as_mut()?;
+        if let Some(news) = updates.renewed(Instant::now(), update::successor) {
+            self.mailbox.post(Event::Update(news));
+        }
         match updates.mind(Instant::now(), clock().unix_ms) {
             Ok(next) => {
                 self.update(next);

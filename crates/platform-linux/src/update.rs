@@ -33,6 +33,7 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const SETTLED: Duration = Duration::from_secs(60);
 /// After a check that didn't get through.
 const RETRY: Duration = Duration::from_secs(60 * 60);
+const OFTEN: Duration = Duration::from_secs(10);
 const LONGEST_FEED: u64 = 64 * 1024;
 const FILE: &str = "updates.json";
 
@@ -209,6 +210,8 @@ pub enum News {
     /// The latest version, if the feed could be reached and read.
     Latest(Option<Release>),
     Installed(Result<(), String>),
+    /// A package put another program in the place of this one, at this path.
+    Replaced(PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +255,9 @@ pub struct Updates {
     release: Option<Release>,
     /// No check by itself before this.
     not_before: Instant,
+    /// When to look next whether the program was replaced, and whether it was at the last look.
+    look: Instant,
+    replaced: bool,
 }
 
 impl Updates {
@@ -265,6 +271,8 @@ impl Updates {
             step: Step::Resting,
             release: None,
             not_before: now + SETTLED,
+            look: now,
+            replaced: false,
         }
     }
 
@@ -312,6 +320,22 @@ impl Updates {
         Ok(Next::Check)
     }
 
+    /// Whether the package was renewed while this version ran. `program` finds out; it is believed
+    /// the second time, when the rest of the package must be there too.
+    pub fn renewed(
+        &mut self,
+        now: Instant,
+        program: impl FnOnce() -> Option<PathBuf>,
+    ) -> Option<News> {
+        if self.way != Way::Package || now < self.look {
+            return None;
+        }
+        self.look = now + OFTEN;
+        let program = program();
+        let before = std::mem::replace(&mut self.replaced, program.is_some());
+        program.filter(|_| before).map(News::Replaced)
+    }
+
     /// The user asks: for the news, or for the version already found.
     pub fn ask(&mut self) -> Next {
         match (self.step, self.release.clone()) {
@@ -344,6 +368,7 @@ impl Updates {
                 Next::Restart(image.clone())
             }
             News::Installed(Err(why)) => Next::Tell(why),
+            News::Replaced(program) => Next::Restart(program),
             News::Latest(None) => {
                 self.not_before = now + RETRY;
                 let why =
@@ -397,6 +422,14 @@ pub fn latest() -> News {
 /// Takes as long as the download does.
 pub fn install(release: &Release, image: &Path) -> News {
     News::Installed(release.install(image))
+}
+
+/// The program that has taken the place of the one this process runs.
+#[cfg(target_os = "linux")]
+pub fn successor() -> Option<PathBuf> {
+    let program = fs::read_link("/proc/self/exe").ok()?;
+    let program = Path::new(program.to_str()?.strip_suffix(" (deleted)")?);
+    program.is_file().then(|| program.into())
 }
 
 #[cfg(target_os = "linux")]
