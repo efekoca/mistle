@@ -720,8 +720,8 @@ pub(crate) fn app_windows() -> Vec<HWND> {
 
 /// Brings those of `windows` that are minimised back behind `front`, in the order they had, and
 /// activates none of them.
-pub(crate) fn return_behind(windows: &[HWND], front: HWND) {
-    let away = |w: &&HWND| **w != front && unsafe { IsIconic(**w) }.as_bool();
+pub(crate) fn return_behind(windows: &[HWND], front: Option<HWND>) {
+    let away = |w: &&HWND| Some(**w) != front && unsafe { IsIconic(**w) }.as_bool();
     let windows: Vec<_> = windows.iter().filter(away).map(|w| w.0 as usize).collect();
     // Each has to be back before the next one, and its app may take its time.
     thread::spawn(move || {
