@@ -13,7 +13,7 @@ use ash::vk;
 use effects_core::effects_break::Clock;
 use effects_core::hesper_schedule::{Activity, Calendar, returned};
 use effects_core::ipc::server::{Event as ServerEvent, Server};
-use effects_core::ipc::{Command, Message, Snowballs};
+use effects_core::ipc::{Command, Message};
 use effects_core::objects::{SnowballScope, snowball_screen};
 use effects_core::panel::{self, Action};
 use effects_core::plow::Plow;
@@ -288,6 +288,8 @@ struct App {
     tray: Option<Tray>,
     /// The outputs as the last frame found them.
     outputs: Vec<(u32, String)>,
+    /// The screen the pointer is on, where a menu would open.
+    here: Option<String>,
     /// Clients and the tray have yet to hear of a change.
     changed: bool,
     start: Instant,
@@ -371,6 +373,7 @@ pub fn run(options: Options) -> Result<(), String> {
         server,
         tray: None,
         outputs: Vec::new(),
+        here: None,
         changed: true,
         start,
         due: start,
@@ -442,11 +445,7 @@ impl App {
             }
             Event::Chosen(Choice::Panel(Action::Quit)) => return Heard::Quit,
             Event::Chosen(choice) => {
-                let command = match choice {
-                    Choice::Panel(Action::Remove) => Some(self.removal()),
-                    choice => choice.command(self.control.settings()),
-                };
-                if let Some(command) = command
+                if let Some(command) = choice.command(self.control.settings())
                     && let Err(e) = self.obey(command)
                     && let Some(tray) = &self.tray
                 {
@@ -492,19 +491,6 @@ impl App {
             .collect();
         let off = &self.control.settings().screens_off;
         Ok(snowball_screen(screen, off, self.pointer(), screens)?)
-    }
-
-    /// Clears the screen the pointer is on, or every screen when nothing lies there.
-    fn removal(&mut self) -> Command {
-        let counts = self.counts();
-        let here = self.target(None).ok().map(|(key, _)| key).filter(|key| {
-            let mut lying = counts.screens.iter();
-            lying.any(|(on, balls, _)| on == key && *balls != Snowballs::default())
-        });
-        Command::RemoveSnowballs {
-            all: here.is_none(),
-            screen: here,
-        }
     }
 
     fn grant(
@@ -769,7 +755,8 @@ impl App {
     fn shown(&mut self) -> Shown {
         let minute = |unix_ms| local_minutes_at(unix_ms / 1000) as u64 % 1440;
         let counts = self.counts();
-        let panel = self.control.panel(&self.screens(), &counts, minute);
+        let here = self.here.as_deref();
+        let panel = self.control.panel(&self.screens(), &counts, here, minute);
         Shown::new(&panel, self.control.settings(), self.control.cats)
     }
 
@@ -850,6 +837,8 @@ impl App {
         if let Some(feed) = &mut self.feed {
             feed.follow_pointer(showing);
         }
+        let here = self.target(None).ok().map(|(key, _)| key);
+        self.changed |= std::mem::replace(&mut self.here, here.clone()) != here;
         let ready: Vec<(u32, String, Size)> = outputs
             .into_iter()
             .filter_map(|(id, name)| Some((id, name, self.overlay.wants(id)?)))

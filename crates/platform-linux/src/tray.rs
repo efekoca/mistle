@@ -22,14 +22,24 @@ pub enum Choice {
     Panel(Action),
     /// Lets the cat in or out.
     Cat,
+    /// Whether Hesper comes unasked.
+    Surprises,
 }
 
 impl Choice {
     pub fn command(self, settings: &Settings) -> Option<Command> {
         match self {
+            // On the screen the menu is on, without asking first: the entry after it takes it back.
+            Self::Panel(Action::Remove) => Some(Command::RemoveSnowballs {
+                all: false,
+                screen: None,
+            }),
             Self::Panel(action) => action.command(settings),
             Self::Cat => Some(Command::SetCatEnabled {
                 enabled: !settings.cat_enabled(),
+            }),
+            Self::Surprises => Some(Command::SetHesperAuto {
+                enabled: !settings.hesper_auto(),
             }),
         }
     }
@@ -73,7 +83,6 @@ impl Shown {
         let item = |b: Button, mark| Entry::Item {
             text: match b.action {
                 Action::Dock => "Panel Support",
-                // It asks nothing first: the entry after it takes it back.
                 Action::Remove => "Remove Snowballs",
                 _ => b.label,
             }
@@ -111,19 +120,22 @@ impl Shown {
         menu.push(gauge(GAUGE_TITLES[0], &panel.density));
         menu.push(gauge(GAUGE_TITLES[1], &panel.wind));
         menu.push(Entry::Separator);
-        menu.extend(panel.switches.map(|b| item(b, Mark::Check(b.checked))));
-        menu.extend(cats.then(|| Entry::Item {
-            text: settings.cat_name().to_owned(),
-            mark: Mark::Check(settings.cat_enabled()),
-            action: Some(Choice::Cat),
+        let switch = |text: &str, on, choice| Entry::Item {
+            text: text.into(),
+            mark: Mark::Check(on),
+            action: Some(choice),
             enabled: true,
-        }));
+        };
+        menu.extend(panel.switches.map(|b| item(b, Mark::Check(b.checked))));
+        menu.extend(cats.then(|| switch(settings.cat_name(), settings.cat_enabled(), Choice::Cat)));
         menu.push(Entry::Separator);
         let [make, remove, plow, hesper] = panel.tiles;
         let balls = [make, remove].into_iter().chain(panel.undo_remove);
         menu.extend(balls.map(|b| item(b, Mark::None)));
         menu.push(Entry::Separator);
         menu.extend([plow, hesper].map(|b| item(b, Mark::None)));
+        let surprises = settings.hesper_auto();
+        menu.push(switch("Surprise Visits", surprises, Choice::Surprises));
         menu.push(Entry::Separator);
         menu.push(item(panel.quit, Mark::None));
         Self {
@@ -194,6 +206,7 @@ mod tests {
                 "-",
                 "Run Snowplow",
                 "Invite Hesper",
+                "Surprise Visits",
                 "-",
                 "Quit"
             ]
@@ -208,7 +221,7 @@ mod tests {
         assert_eq!((&*s.tip, s.sleeping), ("Mistle — Snowing", false));
     }
 
-    /// The agent itself sees to these two; any other entry without a command would do nothing.
+    /// The agent itself sees to quitting; any other entry without a command would do nothing.
     #[test]
     fn every_entry_does_something() {
         let settings = Settings::default();
@@ -220,7 +233,7 @@ mod tests {
             })
             .filter(|choice| choice.command(&settings).is_none())
             .collect();
-        assert_eq!(idle, [Action::Remove, Action::Quit].map(Choice::Panel));
+        assert_eq!(idle, [Choice::Panel(Action::Quit)]);
     }
 
     #[test]

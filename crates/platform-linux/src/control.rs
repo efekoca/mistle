@@ -259,19 +259,22 @@ impl Control {
         }
     }
 
-    /// The tray menu's model; `minute` tells the local minute of the day at a Unix time in
-    /// milliseconds.
+    /// The tray menu's model for the screen `here`; `minute` tells the local minute of the day at
+    /// a Unix time in milliseconds.
     pub fn panel(
         &self,
         screens: &[(String, String, bool)],
         counts: &Counts,
+        here: Option<&str>,
         minute: impl FnOnce(u64) -> u64,
     ) -> Panel {
+        let mut lying = counts.screens.iter();
         let context = panel::Context {
             status: self.status(screens),
             event: self.event,
             event_available: self.lively,
-            can_remove: counts.all != ipc::Snowballs::default(),
+            can_remove: lying
+                .any(|(key, balls, _)| Some(&**key) == here && *balls != ipc::Snowballs::default()),
             has_home: false,
             can_undo_remove: counts.undo.is_some(),
             can_hide_else: false,
