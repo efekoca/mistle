@@ -21,7 +21,7 @@ use effects_render::piles::Ledger;
 
 use crate::control::Control;
 use crate::kwin::{self, Feed, Windows};
-use crate::overlay::{Overlay, Size};
+use crate::overlay::{Overlay, Page, Size};
 use crate::scene::{Painter, Scene};
 use crate::{Options, ipc};
 
@@ -148,7 +148,7 @@ impl Fall {
         snow.set_dock_corner_radius(0.0);
         let mut fall = Self {
             points: size.points,
-            scene: Scene::new(painter, size.pixels)?,
+            scene: Scene::new(painter)?,
             snow,
             local: Snapshot::default(),
             weather,
@@ -203,8 +203,14 @@ pub fn run(options: Options) -> Result<(), String> {
             _ => format!("couldn't open Mistle's folder: {e}"),
         })?;
     let overlay = Overlay::connect()?;
-    let painter = Painter::new()?;
-    eprintln!("drawing on {}", painter.gpu.name);
+    // For trying the slower way, which some drivers need, on any machine.
+    let copying = std::env::var_os("MISTLE_COPY_FRAMES").is_some();
+    let painter = Painter::new((!copying).then_some(overlay.connection()))?;
+    let way = match painter.gpu.presenter {
+        Some(_) => "straight to the screen",
+        None => "copying every picture",
+    };
+    eprintln!("drawing on {}, {way}", painter.gpu.name);
     let feed = {
         let mailbox = mailbox.clone();
         Feed::start(move |event| mailbox.post(Event::Kwin(Instant::now(), event)))
@@ -417,7 +423,9 @@ impl App {
         }
         let shared = self.falls.len() > 1;
         let fall = self.falls.get_mut(&id).expect("made above");
-        fall.scene.resize(size.pixels)?;
+        let Some(page) = self.overlay.page(id, size, &self.painter) else {
+            return Ok(());
+        };
         let [width, height] = size.points.map(f64::from);
         // Before KWin's first report, or without KWin, there are no windows to place anyway.
         let frame = self
@@ -454,7 +462,13 @@ impl App {
         snow.track(local.trail.make_contiguous());
         snow.step(&local.windows, &local.held);
         let copies = Ledger::copies(&incoming, snow);
-        let picture = scene.render(snow.params(), &copies)?;
+        let picture = match page {
+            Page::Straight(target) => {
+                scene.render(snow.params(), &copies, &target)?;
+                None
+            }
+            Page::Copied => Some(scene.picture(size.pixels, snow.params(), &copies)?),
+        };
         self.overlay.present(id, size, picture)?;
         if shared {
             self.ledger.after(screen, snow, scene.piles(), now);

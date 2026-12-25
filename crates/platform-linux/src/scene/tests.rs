@@ -10,7 +10,7 @@ const FPS: f32 = 30.0;
 
 /// `None` skips the test on a machine without Vulkan, unless it has to have it.
 fn painter(test: &str) -> Option<Rc<Painter>> {
-    match Painter::new() {
+    match Painter::new(None) {
         Ok(painter) => {
             println!("{test} draws on {}", painter.gpu.name);
             Some(painter)
@@ -65,7 +65,7 @@ fn snow_piles_up_and_stays_on_a_window_that_moves() {
     let Some(painter) = painter("snow_still") else {
         return;
     };
-    let (mut scene, mut snow) = (Scene::new(&painter, SIZE).unwrap(), snow());
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
     let mut now = 0.0;
     let mut run = |scene: &mut Scene, frames: u32, x: f64, dx: f64| {
         let mut picture = Vec::new();
@@ -74,7 +74,7 @@ fn snow_piles_up_and_stays_on_a_window_that_moves() {
             now += 1.0 / f64::from(FPS);
             at = window(at.frame.x + dx, 180.0, now);
             let params = *snow.step(&[at], &[]);
-            picture = scene.render(&params, &[]).unwrap().to_vec();
+            picture = scene.picture(SIZE, &params, &[]).unwrap().to_vec();
         }
         (picture, at)
     };
@@ -101,7 +101,7 @@ fn a_pile_follows_its_window_to_another_screen() {
         return;
     };
     let mut ledger = effects_render::piles::Ledger::default();
-    let mut screens = [(); 2].map(|()| (Scene::new(&painter, SIZE).unwrap(), snow(), Vec::new()));
+    let mut screens = [(); 2].map(|()| (Scene::new(&painter).unwrap(), snow(), Vec::new()));
     let at = window(100.0, 180.0, 0.0);
     // Ten seconds on the first screen, then one frame on the second.
     for frame in 1..=301 {
@@ -115,7 +115,7 @@ fn a_pile_follows_its_window_to_another_screen() {
             let params = *snow.step(windows, if here { &[] } else { &[7] });
             let copies = effects_render::piles::Ledger::copies(&incoming, snow);
             assert_eq!(copies.len(), usize::from(frame == 301 && i == 1));
-            *picture = scene.render(&params, &copies).unwrap().to_vec();
+            *picture = scene.picture(SIZE, &params, &copies).unwrap().to_vec();
             ledger.after(i, snow, scene.piles(), now);
         }
     }
@@ -129,17 +129,16 @@ fn a_finer_screen_shows_the_same_snow_in_more_pixels() {
     let Some(painter) = painter("snow_fine") else {
         return;
     };
-    let (mut scene, mut snow) = (Scene::new(&painter, SIZE).unwrap(), snow());
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
     let share = |pixels: &[u8]| {
         let sum: u64 = pixels.chunks_exact(4).map(|px| u64::from(px[3])).sum();
         sum as f64 / 255.0 / (pixels.len() / 4) as f64
     };
     for _ in 0..30 {
-        scene.render(snow.step(&[], &[]), &[]).unwrap();
+        scene.picture(SIZE, snow.step(&[], &[]), &[]).unwrap();
     }
-    let coarse = share(scene.render(snow.step(&[], &[]), &[]).unwrap());
-    scene.resize([720, 480]).unwrap();
-    let fine = scene.render(snow.step(&[], &[]), &[]).unwrap();
+    let coarse = share(scene.picture(SIZE, snow.step(&[], &[]), &[]).unwrap());
+    let fine = scene.picture([720, 480], snow.step(&[], &[]), &[]).unwrap();
     assert_eq!(fine.len(), 720 * 480 * 4);
     let fine = share(fine);
     println!("covers {coarse:.4}, then {fine:.4}");

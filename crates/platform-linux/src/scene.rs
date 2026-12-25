@@ -8,18 +8,23 @@ use effects_render::{
     BED_SIZE, COLS, DEBRIS, MAX_PARTICLES, PARTICLE_BYTES, Params, SLOTS, WORKGROUP, flake_atlas,
 };
 
-use crate::vulkan::{Buffer, Gpu, Image, Pipeline, Resource, Result, Work, barrier, colour_range};
+use crate::vulkan::{
+    Buffer, Gpu, Image, Pipeline, Resource, Result, Work, barrier, colour_range, extent,
+};
+use wayland_client::Connection;
 
 /// Bytes B, G, R, A in memory.
-const FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
+pub const FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 /// One slot's row of heights or slopes.
 const ROW: usize = COLS * size_of::<u32>();
 const PASSES: usize = 5;
 
 /// The device and what is made once for all screens.
 pub struct Painter {
-    pub gpu: Gpu,
+    pub gpu: Rc<Gpu>,
+    /// Leaves the picture to be read back, or to be shown.
     pass: vk::RenderPass,
+    pub screen_pass: vk::RenderPass,
     /// Seeding, moving and settling, then the piles and the flakes.
     pipelines: [Pipeline; PASSES],
     atlas: Image,
@@ -27,9 +32,15 @@ pub struct Painter {
 }
 
 impl Painter {
-    pub fn new() -> Result<Rc<Self>> {
-        let gpu = Gpu::new()?;
-        let pass = gpu.render_pass(FORMAT)?;
+    /// With a `connection`, pictures can go straight to its surfaces if the GPU can do that.
+    pub fn new(connection: Option<&Connection>) -> Result<Rc<Self>> {
+        let gpu = Rc::new(Gpu::new(connection)?);
+        let pass = gpu.render_pass(FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL)?;
+        let screen_pass = if gpu.presenter.is_some() {
+            gpu.render_pass(FORMAT, vk::ImageLayout::PRESENT_SRC_KHR)?
+        } else {
+            vk::RenderPass::null()
+        };
         Ok(Rc::new(Self {
             pipelines: [
                 gpu.compute("init")?,
@@ -41,6 +52,7 @@ impl Painter {
             atlas: crystals(&gpu)?,
             sampler: gpu.linear_sampler()?,
             pass,
+            screen_pass,
             gpu,
         }))
     }
@@ -55,7 +67,9 @@ impl Drop for Painter {
         // SAFETY: `run` waits for the GPU, and every scene is gone by now.
         unsafe {
             self.gpu.device.destroy_sampler(self.sampler, None);
-            self.gpu.device.destroy_render_pass(self.pass, None);
+            for pass in [self.pass, self.screen_pass] {
+                self.gpu.device.destroy_render_pass(pass, None);
+            }
         }
     }
 }
@@ -146,15 +160,20 @@ fn crystals(gpu: &Gpu) -> Result<Image> {
     Ok(atlas)
 }
 
-fn extent([width, height]: [u32; 2]) -> vk::Extent2D {
-    vk::Extent2D { width, height }
+/// What a screen's snow is drawn into, in its own pixels.
+#[derive(Clone, Copy)]
+pub struct Target {
+    pub pass: vk::RenderPass,
+    pub framebuffer: vk::Framebuffer,
+    pub size: [u32; 2],
+    /// To wait for before drawing, and to signal once it is drawn.
+    pub between: Option<[vk::Semaphore; 2]>,
 }
 
-/// What a screen's snow is drawn into, in its own pixels.
+/// A target whose picture the CPU can read.
 struct Canvas {
-    size: [u32; 2],
-    target: Image,
-    framebuffer: vk::Framebuffer,
+    target: Target,
+    image: Image,
     picture: Buffer,
 }
 
@@ -162,20 +181,27 @@ impl Canvas {
     fn new(painter: &Painter, size: [u32; 2]) -> Result<Self> {
         let gpu = &painter.gpu;
         let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC;
-        let target = gpu.image(size, 1, 1, FORMAT, usage)?;
+        let image = gpu.image(size, 1, 1, FORMAT, usage)?;
         Ok(Self {
-            framebuffer: gpu.framebuffer(painter.pass, &target, size)?,
+            target: Target {
+                pass: painter.pass,
+                framebuffer: gpu.framebuffer(painter.pass, image.view, size)?,
+                size,
+                between: None,
+            },
             picture: gpu.readback_buffer(size[0] as usize * size[1] as usize * 4)?,
-            size,
-            target,
+            image,
         })
     }
 
     /// Only once the GPU is done with it.
     fn destroy(&self, gpu: &Gpu) {
         // SAFETY: the caller waited for the GPU.
-        unsafe { gpu.device.destroy_framebuffer(self.framebuffer, None) };
-        gpu.destroy_image(&self.target);
+        unsafe {
+            gpu.device
+                .destroy_framebuffer(self.target.framebuffer, None)
+        };
+        gpu.destroy_image(&self.image);
         gpu.destroy_buffer(&self.picture);
     }
 }
@@ -183,7 +209,8 @@ impl Canvas {
 /// One screen's snow.
 pub struct Scene {
     painter: Rc<Painter>,
-    canvas: Canvas,
+    /// Only for pictures that are read back.
+    canvas: Option<Canvas>,
     params: Buffer,
     particles: Buffer,
     /// Heights before and after settling; they trade places every frame.
@@ -199,8 +226,7 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// `size` is in pixels; the snow itself lives in points, whatever the screen's scale.
-    pub fn new(painter: &Rc<Painter>, size: [u32; 2]) -> Result<Self> {
+    pub fn new(painter: &Rc<Painter>) -> Result<Self> {
         let gpu = &painter.gpu;
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let copied =
@@ -211,7 +237,6 @@ impl Scene {
         let heights = [bed()?, bed()?];
         let scooped = gpu.buffer(size_of::<u32>(), storage)?;
         let tracks = gpu.private_buffer(SLOTS * ROW, storage)?;
-        let canvas = Canvas::new(painter, size)?;
         let pool = gpu.descriptor_pool(2 * PASSES as u32)?;
         let bind = |current: usize| -> Result<[Vec<vk::DescriptorSet>; PASSES]> {
             let mut sets = [const { Vec::new() }; PASSES];
@@ -233,7 +258,7 @@ impl Scene {
         let sets = [bind(0)?, bind(1)?];
         Ok(Self {
             painter: painter.clone(),
-            canvas,
+            canvas: None,
             params,
             particles,
             heights,
@@ -246,34 +271,56 @@ impl Scene {
         })
     }
 
-    /// Draws at another size from now on; the snow stays as it is.
-    pub fn resize(&mut self, size: [u32; 2]) -> Result<()> {
-        if self.canvas.size != size {
-            let new = Canvas::new(&self.painter, size)?;
-            std::mem::replace(&mut self.canvas, new).destroy(&self.painter.gpu);
-        }
-        Ok(())
-    }
-
     /// The piles as the last frame left them.
     pub fn piles(&self) -> vk::Buffer {
         self.heights[1 - self.current].buffer
     }
 
+    /// Like `render`, into memory: premultiplied B, G, R, A.
+    pub fn picture(
+        &mut self,
+        size: [u32; 2],
+        params: &Params,
+        copies: &[(vk::Buffer, usize, usize)],
+    ) -> Result<&[u8]> {
+        if self.canvas.as_ref().is_none_or(|c| c.target.size != size) {
+            let new = Canvas::new(&self.painter, size)?;
+            if let Some(old) = self.canvas.replace(new) {
+                old.destroy(&self.painter.gpu);
+            }
+        }
+        let canvas = self.canvas.as_ref().expect("made above");
+        let (target, read) = (canvas.target, (canvas.image.image, canvas.picture.buffer));
+        self.draw(params, copies, &target, Some(read))?;
+        let canvas = self.canvas.as_ref().expect("made above");
+        Ok(self.painter.gpu.read(&canvas.picture))
+    }
+
     /// Takes over the piles in `copies` (buffer, slot there, slot here), advances the snow by one
-    /// step and draws it. Returns the picture as premultiplied B, G, R, A.
+    /// step and draws it. The snow lives in points, whatever the target's size in pixels.
     pub fn render(
         &mut self,
         params: &Params,
         copies: &[(vk::Buffer, usize, usize)],
-    ) -> Result<&[u8]> {
+        target: &Target,
+    ) -> Result<()> {
+        self.draw(params, copies, target, None)
+    }
+
+    fn draw(
+        &mut self,
+        params: &Params,
+        copies: &[(vk::Buffer, usize, usize)],
+        target: &Target,
+        read: Option<(vk::Image, vk::Buffer)>,
+    ) -> Result<()> {
         let current = 1 - self.current;
         let gpu = &self.painter.gpu;
         gpu.write(&self.params, 0, bytemuck::bytes_of(params));
         let flying = (params.count + params.debris) as usize;
         let [init, update, relax, piles, flakes] =
             std::array::from_fn(|i| (&self.painter.pipelines[i], &self.sets[current][i][..]));
-        gpu.run(|d, c| {
+        gpu.run_between(target.between, |d, c| {
             let settle = || barrier(d, c, Work::ComputeOrCopy, Work::ComputeOrCopy);
             settle();
             if !self.seeded {
@@ -302,62 +349,69 @@ impl Scene {
                 barrier(d, c, Work::Compute, Work::Compute);
             }
             dispatch(d, c, relax, SLOTS * COLS);
-            self.draw(d, c, [(piles, SLOTS), (flakes, flying)]);
+            paint(d, c, target, [(piles, SLOTS), (flakes, flying)]);
+            if let Some((image, picture)) = read {
+                read_back(d, c, image, picture, target.size);
+            }
         })?;
         self.seeded = true;
         self.current = current;
-        Ok(gpu.read(&self.canvas.picture))
-    }
-
-    fn draw(&self, d: &ash::Device, c: vk::CommandBuffer, passes: [(Bound, usize); 2]) {
-        let size = self.canvas.size;
-        let [width, height] = size.map(|n| n as f32);
-        let area = vk::Rect2D::default().extent(extent(size));
-        let clear = [vk::ClearValue::default()];
-        let begin = vk::RenderPassBeginInfo::default()
-            .render_pass(self.painter.pass)
-            .framebuffer(self.canvas.framebuffer)
-            .render_area(area)
-            .clear_values(&clear);
-        let viewport = [vk::Viewport::default()
-            .width(width)
-            .height(height)
-            .max_depth(1.0)];
-        let copy = [vk::BufferImageCopy::default()
-            .image_subresource(
-                vk::ImageSubresourceLayers::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .layer_count(1),
-            )
-            .image_extent(extent(size).into())];
-        // SAFETY: `c` is recording and every handle belongs to this device; the render pass
-        // leaves the image ready to copy from.
-        unsafe {
-            d.cmd_begin_render_pass(c, &begin, vk::SubpassContents::INLINE);
-            d.cmd_set_viewport(c, 0, &viewport);
-            d.cmd_set_scissor(c, 0, &[area]);
-            for ((pipeline, sets), instances) in passes {
-                if instances > 0 {
-                    let point = pipeline.bind_point;
-                    d.cmd_bind_pipeline(c, point, pipeline.pipeline);
-                    d.cmd_bind_descriptor_sets(c, point, pipeline.layout, 0, sets, &[]);
-                    d.cmd_draw(c, 4, instances as u32, 0, 0);
-                }
-            }
-            d.cmd_end_render_pass(c);
-            d.cmd_copy_image_to_buffer(
-                c,
-                self.canvas.target.image,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                self.canvas.picture.buffer,
-                &copy,
-            );
-        }
-        barrier(d, c, Work::Copy, Work::Host);
+        Ok(())
     }
 }
 
 type Bound<'a> = (&'a Pipeline, &'a [vk::DescriptorSet]);
+
+fn paint(d: &ash::Device, c: vk::CommandBuffer, target: &Target, passes: [(Bound, usize); 2]) {
+    let [width, height] = target.size.map(|n| n as f32);
+    let area = vk::Rect2D::default().extent(extent(target.size));
+    let clear = [vk::ClearValue::default()];
+    let begin = vk::RenderPassBeginInfo::default()
+        .render_pass(target.pass)
+        .framebuffer(target.framebuffer)
+        .render_area(area)
+        .clear_values(&clear);
+    let viewport = [vk::Viewport::default()
+        .width(width)
+        .height(height)
+        .max_depth(1.0)];
+    // SAFETY: `c` is recording and every handle belongs to this device.
+    unsafe {
+        d.cmd_begin_render_pass(c, &begin, vk::SubpassContents::INLINE);
+        d.cmd_set_viewport(c, 0, &viewport);
+        d.cmd_set_scissor(c, 0, &[area]);
+        for ((pipeline, sets), instances) in passes {
+            if instances > 0 {
+                let point = pipeline.bind_point;
+                d.cmd_bind_pipeline(c, point, pipeline.pipeline);
+                d.cmd_bind_descriptor_sets(c, point, pipeline.layout, 0, sets, &[]);
+                d.cmd_draw(c, 4, instances as u32, 0, 0);
+            }
+        }
+        d.cmd_end_render_pass(c);
+    }
+}
+
+/// Copies a canvas, as its pass left it, to where the CPU reads.
+fn read_back(
+    d: &ash::Device,
+    c: vk::CommandBuffer,
+    image: vk::Image,
+    picture: vk::Buffer,
+    size: [u32; 2],
+) {
+    let copy = [vk::BufferImageCopy::default()
+        .image_subresource(
+            vk::ImageSubresourceLayers::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .layer_count(1),
+        )
+        .image_extent(extent(size).into())];
+    let ready = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+    // SAFETY: `c` is recording, both handles belong to this device, and the buffer holds the image.
+    unsafe { d.cmd_copy_image_to_buffer(c, image, ready, picture, &copy) };
+    barrier(d, c, Work::Copy, Work::Host);
+}
 
 fn dispatch(
     d: &ash::Device,
@@ -381,7 +435,9 @@ impl Drop for Scene {
         unsafe {
             gpu.device.destroy_descriptor_pool(self.pool, None);
         }
-        self.canvas.destroy(gpu);
+        if let Some(canvas) = &self.canvas {
+            canvas.destroy(gpu);
+        }
         let [a, b] = &self.heights;
         for buffer in [
             &self.params,

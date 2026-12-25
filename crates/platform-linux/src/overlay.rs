@@ -26,6 +26,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
 };
 
+use crate::scene::{Painter, Target};
+
+mod chain;
 mod shm;
 
 /// Scales come in this many parts to the point.
@@ -62,10 +65,32 @@ struct Cover {
     shown: Option<Size>,
     /// Shown, and the compositor has not asked for the next picture yet.
     waiting: bool,
+    /// One of these brings the pictures.
+    chain: Option<chain::Chain>,
     sheets: Option<shm::Sheets>,
 }
 
+/// Where the next picture goes.
+pub enum Page {
+    /// Straight to the screen.
+    Straight(Target),
+    /// To memory, and from there to the compositor.
+    Copied,
+}
+
 impl Cover {
+    /// What goes with the next picture: how large it is shown, and to say when to draw another.
+    fn ask(&mut self, size: Size, handle: &QueueHandle<State>) {
+        if let Some((viewport, _)) = &self.fine
+            && self.shown.replace(size) != Some(size)
+        {
+            let [width, height] = size.points.map(|n| n as i32);
+            viewport.set_destination(width, height);
+        }
+        self.surface.frame(handle, self.id);
+        self.waiting = true;
+    }
+
     fn size(&self) -> Option<Size> {
         let points = self.points?;
         Some(Size {
@@ -77,6 +102,8 @@ impl Cover {
 
 impl Drop for Cover {
     fn drop(&mut self) {
+        // It draws on the surface.
+        self.chain = None;
         if let Some((viewport, scale)) = &self.fine {
             scale.destroy();
             viewport.destroy();
@@ -101,6 +128,8 @@ struct State {
     layer_shell: ZwlrLayerShellV1,
     fine: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
     outputs: Vec<Output>,
+    /// Taken away once the events at hand are through, since that calls into the driver.
+    gone: Vec<Output>,
     covers: u32,
 }
 
@@ -124,8 +153,11 @@ impl State {
 }
 
 pub struct Overlay {
-    queue: EventQueue<State>,
     state: State,
+    queue: EventQueue<State>,
+    connection: Connection,
+    /// The GPU can't bring its pictures to the screen itself.
+    copying: bool,
 }
 
 fn lost(e: impl std::fmt::Display) -> String {
@@ -163,6 +195,7 @@ impl Overlay {
                 .ok()
                 .zip(globals.bind(&handle, 1..=1, ()).ok()),
             outputs: Vec::new(),
+            gone: Vec::new(),
             covers: 0,
         };
         for global in globals.contents().clone_list() {
@@ -170,13 +203,27 @@ impl Overlay {
                 state.bind(globals.registry(), &handle, global.name, global.version);
             }
         }
-        let mut overlay = Self { queue, state };
+        let mut overlay = Self {
+            state,
+            queue,
+            connection,
+            copying: false,
+        };
         overlay.queue.roundtrip(&mut overlay.state).map_err(lost)?;
         Ok(overlay)
     }
 
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
     pub fn outputs(&self) -> &[Output] {
         &self.state.outputs
+    }
+
+    fn cover(&mut self, output: u32) -> Option<&mut Cover> {
+        let output = self.state.outputs.iter_mut().find(|o| o.id == output)?;
+        output.cover.as_mut()
     }
 
     /// Puts a surface over output `id`, or takes it away. A surface shows nothing before its
@@ -227,6 +274,7 @@ impl Overlay {
             points: None,
             shown: None,
             waiting: false,
+            chain: None,
             sheets: None,
         });
     }
@@ -239,43 +287,77 @@ impl Overlay {
         cover.size().filter(|_| !cover.waiting && free)
     }
 
-    /// Shows `pixels`, premultiplied B, G, R, A of the `size` that `wants` gave.
-    pub fn present(&mut self, id: u32, size: Size, pixels: &[u8]) -> Result<(), String> {
+    /// Where to draw output `id`'s next picture, of the `size` that `wants` gave; `None` when
+    /// there is no room for one right now.
+    pub fn page(&mut self, id: u32, size: Size, painter: &Painter) -> Option<Page> {
+        if self.copying || painter.gpu.presenter.is_none() {
+            return Some(Page::Copied);
+        }
+        let cover = self.cover(id)?;
+        let page = match &mut cover.chain {
+            Some(chain) => chain.take(size.pixels),
+            none => chain::Chain::new(painter, &cover.surface, size.pixels)
+                .and_then(|chain| none.insert(chain).take(size.pixels)),
+        };
+        match page {
+            Ok(target) => target.map(Page::Straight),
+            Err(e) => {
+                self.copy(&e);
+                Some(Page::Copied)
+            }
+        }
+    }
+
+    /// From now on pictures go through memory, which every compositor takes.
+    fn copy(&mut self, why: &str) {
+        eprintln!("copying every picture to the screen: {why}");
+        self.copying = true;
+        for output in &mut self.state.outputs {
+            if let Some(cover) = &mut output.cover {
+                cover.chain = None;
+                cover.waiting = false;
+            }
+        }
+    }
+
+    /// Shows the page that `page` gave, drawn by now. A copied one comes as `pixels`,
+    /// premultiplied B, G, R, A.
+    pub fn present(&mut self, id: u32, size: Size, pixels: Option<&[u8]>) -> Result<(), String> {
         let handle = self.queue.handle();
-        let state = &mut self.state;
-        let cover = state
-            .outputs
-            .iter_mut()
-            .find(|o| o.id == id)
-            .and_then(|o| o.cover.as_mut());
-        let Some(cover) = cover else {
+        let shm = self.state.shm.clone();
+        let Some(cover) = self.cover(id) else {
+            return Ok(());
+        };
+        let Some(pixels) = pixels else {
+            cover.ask(size, &handle);
+            match cover.chain.as_mut().map(chain::Chain::show) {
+                // The driver has committed the surface.
+                Some(Ok(true)) => {}
+                Some(Err(e)) => self.copy(&e),
+                _ => cover.waiting = false,
+            }
             return Ok(());
         };
         let sheets = match &mut cover.sheets {
             Some(sheets) if sheets.size == size.pixels => sheets,
-            stale => stale.insert(shm::Sheets::new(
-                &state.shm,
-                &handle,
-                cover.id,
-                size.pixels,
-            )?),
+            stale => stale.insert(shm::Sheets::new(&shm, &handle, cover.id, size.pixels)?),
         };
         let Some(buffer) = sheets.fill(pixels) else {
             return Ok(());
         };
-        if let Some((viewport, _)) = &cover.fine
-            && cover.shown.replace(size) != Some(size)
-        {
-            let [width, height] = size.points.map(|n| n as i32);
-            viewport.set_destination(width, height);
-        }
         let [width, height] = size.pixels.map(|n| n as i32);
         cover.surface.attach(Some(buffer), 0, 0);
         cover.surface.damage_buffer(0, 0, width, height);
-        cover.surface.frame(&handle, cover.id);
+        cover.ask(size, &handle);
         cover.surface.commit();
-        cover.waiting = true;
         Ok(())
+    }
+
+    /// Handles the events that have come; whether there were any.
+    fn dispatch(&mut self) -> Result<bool, String> {
+        let handled = self.queue.dispatch_pending(&mut self.state).map_err(lost)?;
+        self.state.gone.clear();
+        Ok(handled > 0)
     }
 
     /// Sends what is queued, then handles events until something comes, `others` can be read or
@@ -285,7 +367,7 @@ impl Overlay {
         timeout: Option<Duration>,
         others: &[BorrowedFd<'_>],
     ) -> Result<(), String> {
-        if self.queue.dispatch_pending(&mut self.state).map_err(lost)? > 0 {
+        if self.dispatch()? {
             return Ok(());
         }
         let sent = passed(self.queue.flush())?;
@@ -322,7 +404,7 @@ impl Overlay {
         } else {
             drop(guard);
         }
-        self.queue.dispatch_pending(&mut self.state).map_err(lost)?;
+        self.dispatch()?;
         Ok(())
     }
 
@@ -450,7 +532,10 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
                 interface,
                 version,
             } if interface == "wl_output" => state.bind(registry, handle, name, version),
-            wl_registry::Event::GlobalRemove { name } => state.outputs.retain(|o| o.id != name),
+            wl_registry::Event::GlobalRemove { name } => {
+                let gone = state.outputs.extract_if(.., |o| o.id == name);
+                state.gone.extend(gone);
+            }
             _ => {}
         }
     }

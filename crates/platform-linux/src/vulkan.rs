@@ -1,16 +1,17 @@
 //! Vulkan through `ash`: one device and queue, buffers and images, pipelines built from the
 //! SPIR-V table, and work submitted and waited on.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::ops::Range;
 
-use ash::vk;
+use ash::{khr, vk};
+use wayland_client::Connection;
 
 use crate::shaders::{self, Binding, Kind, Stage};
 
 pub type Result<T> = std::result::Result<T, String>;
 
-fn check<T>(what: &str, result: std::result::Result<T, vk::Result>) -> Result<T> {
+pub fn check<T>(what: &str, result: std::result::Result<T, vk::Result>) -> Result<T> {
     result.map_err(|e| format!("{what}: {e}"))
 }
 
@@ -21,7 +22,9 @@ pub struct Gpu {
     memory: vk::PhysicalDeviceMemoryProperties,
     pub name: String,
     pub device: ash::Device,
-    queue: vk::Queue,
+    pub queue: vk::Queue,
+    /// When it can show pictures itself; without, they are read back and copied.
+    pub presenter: Option<Presenter>,
     commands: vk::CommandPool,
 }
 
@@ -56,45 +59,110 @@ pub enum Resource {
     Sampler(vk::Sampler),
 }
 
+/// Shows pictures on the compositor's surfaces.
+pub struct Presenter {
+    /// Drivers use it for as long as the instance lives.
+    connection: Connection,
+    pub wayland: khr::wayland_surface::Instance,
+    pub surfaces: khr::surface::Instance,
+    pub chains: khr::swapchain::Device,
+    pub physical: vk::PhysicalDevice,
+    pub family: u32,
+}
+
+impl Presenter {
+    pub fn display(&self) -> *mut vk::wl_display {
+        self.connection.backend().display_ptr().cast()
+    }
+}
+
+/// The first queue family of `physical` that draws and computes.
+fn family(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Option<u32> {
+    // SAFETY: `physical` came from this instance.
+    let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
+    let wanted = vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE;
+    let found = families
+        .iter()
+        .position(|f| f.queue_flags.contains(wanted))?;
+    Some(found as u32)
+}
+
+/// Whether `named` are all among what is `offered`.
+fn offers(offered: &[vk::ExtensionProperties], named: &[&CStr]) -> bool {
+    named.iter().all(|name| {
+        offered
+            .iter()
+            .any(|e| e.extension_name_as_c_str() == Ok(name))
+    })
+}
+
 impl Gpu {
     /// The device that draws and computes for the least power: a second, faster GPU would stay
-    /// awake for as long as snow falls. A software one comes last.
-    pub fn new() -> Result<Self> {
-        // SAFETY: the system's Vulkan loader is sound to load, and `Gpu` keeps it loaded. Doing it at
-        // run time gives a machine without one an error instead of a program that won't start.
+    /// awake for as long as snow falls. A software one comes last. With a `connection`, one that
+    /// can show its pictures there itself is preferred, and gets a `presenter`.
+    pub fn new(connection: Option<&Connection>) -> Result<Self> {
+        // SAFETY: the system's Vulkan loader is sound to load, and `Gpu` keeps it loaded. Doing it
+        // at run time gives a machine without one an error instead of a program that won't start.
         let entry = unsafe { ash::Entry::load() }.map_err(|e| format!("Vulkan: {e}"))?;
         let app = vk::ApplicationInfo::default()
             .application_name(c"Mistle")
             .api_version(vk::API_VERSION_1_1);
-        // SAFETY: the create info and the application info it points to outlive the call.
+        let windows = [khr::surface::NAME, khr::wayland_surface::NAME];
+        // SAFETY: `entry` is loaded.
+        let offered = unsafe { entry.enumerate_instance_extension_properties(None) };
+        let connection = connection.filter(|_| offered.is_ok_and(|o| offers(&o, &windows)));
+        let names = windows.map(CStr::as_ptr);
+        let names = if connection.is_some() {
+            &names[..]
+        } else {
+            &[]
+        };
+        // SAFETY: the create info and all it points to outlive the call.
         let instance = check("create a Vulkan instance", unsafe {
             entry.create_instance(
-                &vk::InstanceCreateInfo::default().application_info(&app),
+                &vk::InstanceCreateInfo::default()
+                    .application_info(&app)
+                    .enabled_extension_names(names),
                 None,
             )
         })?;
+        let wayland = khr::wayland_surface::Instance::new(&entry, &instance);
+        let presents = |physical, family| {
+            connection.is_some_and(|c| {
+                let display = c.backend().display_ptr().cast();
+                // SAFETY: `physical` came from this instance, which has the extension, and the
+                // display is live.
+                unsafe {
+                    instance
+                        .enumerate_device_extension_properties(physical)
+                        .is_ok_and(|o| offers(&o, &[khr::swapchain::NAME]))
+                        && wayland.get_physical_device_wayland_presentation_support(
+                            physical,
+                            family,
+                            &mut *display,
+                        )
+                }
+            })
+        };
         // SAFETY: `instance` is valid.
         let devices = check("list GPUs", unsafe {
             instance.enumerate_physical_devices()
         })?;
         let candidates = devices.iter().filter_map(|&physical| {
+            let family = family(&instance, physical)?;
             // SAFETY: `physical` came from this instance.
-            let families =
-                unsafe { instance.get_physical_device_queue_family_properties(physical) };
-            let wanted = vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE;
-            let family = families
-                .iter()
-                .position(|f| f.queue_flags.contains(wanted))?;
-            // SAFETY: as above.
             let properties = unsafe { instance.get_physical_device_properties(physical) };
-            Some((physical, family as u32, properties))
+            Some((physical, family, properties, presents(physical, family)))
         });
-        let Some((physical, family, properties)) =
-            candidates.min_by_key(|(_, _, p)| match p.device_type {
-                vk::PhysicalDeviceType::INTEGRATED_GPU => 0,
-                vk::PhysicalDeviceType::DISCRETE_GPU => 1,
-                vk::PhysicalDeviceType::CPU => 3,
-                _ => 2,
+        let Some((physical, family, properties, presents)) =
+            candidates.min_by_key(|(_, _, properties, presents)| {
+                let software = properties.device_type == vk::PhysicalDeviceType::CPU;
+                let power = match properties.device_type {
+                    vk::PhysicalDeviceType::INTEGRATED_GPU => 0,
+                    vk::PhysicalDeviceType::DISCRETE_GPU => 1,
+                    _ => 2,
+                };
+                (software, !presents, power)
             })
         else {
             // SAFETY: nothing was made from `instance`.
@@ -108,11 +176,15 @@ impl Gpu {
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
             .queue_priorities(&[1.0])];
+        let names = [khr::swapchain::NAME.as_ptr()];
+        let names = if presents { &names[..] } else { &[] };
         // SAFETY: the create info outlives the call; `physical` belongs to `instance`.
         let device = check("open the GPU", unsafe {
             instance.create_device(
                 physical,
-                &vk::DeviceCreateInfo::default().queue_create_infos(&queues),
+                &vk::DeviceCreateInfo::default()
+                    .queue_create_infos(&queues)
+                    .enabled_extension_names(names),
                 None,
             )
         })?;
@@ -128,6 +200,14 @@ impl Gpu {
                 None,
             )
         })?;
+        let presenter = connection.filter(|_| presents).map(|connection| Presenter {
+            connection: connection.clone(),
+            surfaces: khr::surface::Instance::new(&entry, &instance),
+            chains: khr::swapchain::Device::new(&instance, &device),
+            wayland,
+            physical,
+            family,
+        });
         Ok(Self {
             _entry: entry,
             instance,
@@ -135,6 +215,7 @@ impl Gpu {
             name,
             device,
             queue,
+            presenter,
             commands,
         })
     }
@@ -313,28 +394,36 @@ impl Gpu {
                 "bind an image",
                 self.device.bind_image_memory(image, memory, 0),
             )?;
-            let view_type = if layers > 1 {
-                vk::ImageViewType::TYPE_2D_ARRAY
-            } else {
-                vk::ImageViewType::TYPE_2D
-            };
-            let view = check(
-                "make an image view",
-                self.device.create_image_view(
-                    &vk::ImageViewCreateInfo::default()
-                        .image(image)
-                        .view_type(view_type)
-                        .format(format)
-                        .subresource_range(colour_range(layers, 0..levels)),
-                    None,
-                ),
-            )?;
             Ok(Image {
                 image,
                 memory,
-                view,
+                view: self.view(image, format, layers, levels)?,
             })
         }
+    }
+
+    /// All of an image, which is seen as an array when `layers` is above one.
+    pub fn view(
+        &self,
+        image: vk::Image,
+        format: vk::Format,
+        layers: u32,
+        levels: u32,
+    ) -> Result<vk::ImageView> {
+        let view_type = if layers > 1 {
+            vk::ImageViewType::TYPE_2D_ARRAY
+        } else {
+            vk::ImageViewType::TYPE_2D
+        };
+        let info = vk::ImageViewCreateInfo::default()
+            .image(image)
+            .view_type(view_type)
+            .format(format)
+            .subresource_range(colour_range(layers, 0..levels));
+        // SAFETY: the create info outlives the call, and `image` belongs to this device.
+        check("make an image view", unsafe {
+            self.device.create_image_view(&info, None)
+        })
     }
 
     pub fn linear_sampler(&self) -> Result<vk::Sampler> {
@@ -512,16 +601,20 @@ impl Gpu {
         Ok(made)
     }
 
-    /// One colour attachment of `format`, cleared to transparent, left ready to copy from. It
-    /// waits for compute that ran before it.
-    pub fn render_pass(&self, format: vk::Format) -> Result<vk::RenderPass> {
+    /// One colour attachment of `format`, cleared to transparent and left in `layout`. It waits for
+    /// compute that ran before it. A pipeline made for one of these fits all of the same format.
+    pub fn render_pass(
+        &self,
+        format: vk::Format,
+        layout: vk::ImageLayout,
+    ) -> Result<vk::RenderPass> {
         let attachments = [vk::AttachmentDescription::default()
             .format(format)
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(vk::AttachmentLoadOp::CLEAR)
             .store_op(vk::AttachmentStoreOp::STORE)
             .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)];
+            .final_layout(layout)];
         let colour = [vk::AttachmentReference::default()
             .attachment(0)
             .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)];
@@ -533,10 +626,11 @@ impl Gpu {
         let dependencies = [
             vk::SubpassDependency::default()
                 .src_subpass(vk::SUBPASS_EXTERNAL)
-                .src_stage_mask(vk::PipelineStageFlags::COMPUTE_SHADER)
+                // A screen's image is free from this stage on.
+                .src_stage_mask(vk::PipelineStageFlags::COMPUTE_SHADER | DRAWN_ON)
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_subpass(0)
-                .dst_stage_mask(shaders | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+                .dst_stage_mask(shaders | DRAWN_ON)
                 .dst_access_mask(
                     vk::AccessFlags::SHADER_READ
                         | vk::AccessFlags::COLOR_ATTACHMENT_READ
@@ -544,7 +638,7 @@ impl Gpu {
                 ),
             vk::SubpassDependency::default()
                 .src_subpass(0)
-                .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+                .src_stage_mask(DRAWN_ON)
                 .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
                 .dst_subpass(vk::SUBPASS_EXTERNAL)
                 .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
@@ -563,10 +657,10 @@ impl Gpu {
     pub fn framebuffer(
         &self,
         pass: vk::RenderPass,
-        image: &Image,
+        view: vk::ImageView,
         [width, height]: [u32; 2],
     ) -> Result<vk::Framebuffer> {
-        let views = [image.view];
+        let views = [view];
         let info = vk::FramebufferCreateInfo::default()
             .render_pass(pass)
             .attachments(&views)
@@ -646,6 +740,15 @@ impl Gpu {
 
     /// Records commands, submits them and waits until the GPU is done.
     pub fn run(&self, record: impl FnOnce(&ash::Device, vk::CommandBuffer)) -> Result<()> {
+        self.run_between(None, record)
+    }
+
+    /// Like `run`; draws only after the first semaphore and signals the second one.
+    pub fn run_between(
+        &self,
+        semaphores: Option<[vk::Semaphore; 2]>,
+        record: impl FnOnce(&ash::Device, vk::CommandBuffer),
+    ) -> Result<()> {
         let info = vk::CommandBufferAllocateInfo::default()
             .command_pool(self.commands)
             .level(vk::CommandBufferLevel::PRIMARY)
@@ -672,7 +775,14 @@ impl Gpu {
                     .create_fence(&vk::FenceCreateInfo::default(), None),
             )?;
             let buffers = [buffer];
-            let submit = [vk::SubmitInfo::default().command_buffers(&buffers)];
+            let [free, drawn] = semaphores.unwrap_or_default().map(|s| [s]);
+            let mut submit = [vk::SubmitInfo::default().command_buffers(&buffers)];
+            if semaphores.is_some() {
+                submit[0] = submit[0]
+                    .wait_semaphores(&free)
+                    .wait_dst_stage_mask(&[DRAWN_ON])
+                    .signal_semaphores(&drawn);
+            }
             let done = check(
                 "submit",
                 self.device.queue_submit(self.queue, &submit, fence),
@@ -733,6 +843,10 @@ impl Gpu {
     }
 }
 
+pub fn extent([width, height]: [u32; 2]) -> vk::Extent2D {
+    vk::Extent2D { width, height }
+}
+
 pub fn colour_range(layers: u32, levels: Range<u32>) -> vk::ImageSubresourceRange {
     vk::ImageSubresourceRange::default()
         .aspect_mask(vk::ImageAspectFlags::COLOR)
@@ -758,6 +872,9 @@ fn descriptor_type(kind: Kind) -> vk::DescriptorType {
         Kind::Sampler => vk::DescriptorType::SAMPLER,
     }
 }
+
+/// Where a pass touches its attachment, from clearing it on.
+const DRAWN_ON: vk::PipelineStageFlags = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
 
 const COMPUTE: (vk::PipelineStageFlags, vk::AccessFlags) = (
     vk::PipelineStageFlags::COMPUTE_SHADER,
