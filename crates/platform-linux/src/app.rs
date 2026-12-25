@@ -36,9 +36,11 @@ use crate::cat::{self, Resident};
 use crate::control::Control;
 use crate::desktop::{Counts, Desktop, Room, Wish};
 use crate::hesper::Hesper;
+use crate::hide::Curtain;
 use crate::ipc::Said;
 use crate::kwin::{self, Bar, Feed, Windows};
 use crate::overlay::{LOST, Overlay, Page, Place, Size};
+use crate::plasma::when_ready;
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
@@ -46,8 +48,10 @@ use crate::tray::{Choice, Shown, Tray, last_word};
 use crate::update::{self, Offer, Updates, Way};
 use crate::{Options, crash, games, home, ipc, login, screens};
 
+mod away;
 mod backdrop;
 
+use away::Away;
 use backdrop::Backdrop;
 
 /// Breeze rounds its windows and its floating panel this much. Provisional: a theme can change it.
@@ -341,6 +345,9 @@ struct App {
     backdrop: Backdrop,
     reports: Option<Reports>,
     updates: Option<Updates>,
+    /// Hides everything else; needs KWin and a place for its note.
+    curtain: Option<Curtain>,
+    away: Option<Away>,
     /// The screens as their keys were last chosen.
     displays: Vec<Monitor>,
     /// The outputs as the last frame found them, with the keys of their screens.
@@ -494,8 +501,16 @@ fn attend(
     let folder = options.path.as_deref();
     let updates = Way::here().zip(folder);
     let updates = updates.map(|(way, path)| Updates::new(way, path, start));
+    let curtain = feed.as_ref().zip(folder).map(|(feed, path)| {
+        let mailbox = mailbox.clone();
+        Curtain::new(path, feed.mover(), move || {
+            let mailbox = mailbox.clone();
+            when_ready(move || mailbox.post(Event::Desktops));
+        })
+    });
     let mut control = Control::new(options.settings, options.path, clock(), 0.0);
     control.objects_error = desktop.load_error();
+    control.can_hide = curtain.is_some();
     let mut app = App {
         mailbox: mailbox.clone(),
         control,
@@ -516,6 +531,8 @@ fn attend(
         backdrop,
         reports,
         updates,
+        curtain,
+        away: None,
         displays: Vec::new(),
         outputs: Vec::new(),
         here: None,
@@ -533,7 +550,8 @@ fn attend(
     login::refresh();
     app.control.scenes = app.backdrop.scenes();
     app.control.moves = !app.overlay.copies(&app.painter);
-    if app.backdrop.has_work(app.control.settings()) {
+    let owes = app.curtain.as_ref().is_some_and(Curtain::owes);
+    if owes || app.backdrop.has_work(app.control.settings()) {
         app.await_desktops();
     }
     app.control.home = home::program().is_some();
@@ -564,9 +582,11 @@ fn attend(
         }
         app.touch();
         app.changed |= app.control.check_break(clock());
+        let away = app.mind_away();
         let frame = app.frame()?;
         let timeouts = [
             frame,
+            away,
             app.mind_wallpaper(),
             app.enliven()?,
             app.mind_updates(),
@@ -644,9 +664,16 @@ impl App {
                     self.answer(client, Message::Error { message });
                 }
             }
-            Event::Desktops => self.backdrop.found_desktops(),
+            Event::Desktops => {
+                self.backdrop.found_desktops();
+                if let Some(curtain) = self.curtain.as_mut().filter(|c| c.owes()) {
+                    curtain.open(None);
+                }
+            }
             Event::Chosen(Choice::Panel(Action::Quit)) => return Heard::Quit,
             Event::Chosen(Choice::Panel(Action::Settings)) => self.open_home(false),
+            Event::Chosen(Choice::Panel(Action::HideElse)) => self.hide_else(),
+            Event::Chosen(Choice::Panel(Action::ShowElse)) => self.show_else(),
             Event::Homeless(why) => self.tell(&why),
             Event::Update(news) => {
                 let time = clock().unix_ms;
@@ -1074,7 +1101,10 @@ impl App {
         let here = self.here.as_deref();
         let offer = self.updates.as_ref().map(Updates::offer);
         let offer = offer.unwrap_or_default();
-        let panel = self.control.panel(&self.screens(), &counts, here, minute);
+        let away = self.away.is_some();
+        let panel = self
+            .control
+            .panel(&self.screens(), &counts, here, away, minute);
         let panel = panel.with_update(offer != Offer::None);
         Shown::new(&panel, self.control.settings(), self.control.cats, offer)
     }

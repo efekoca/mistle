@@ -12,6 +12,7 @@ pub mod crash;
 pub mod desktop;
 pub mod games;
 pub mod hesper;
+pub mod hide;
 #[cfg(unix)]
 pub mod home;
 #[cfg(unix)]
@@ -22,6 +23,8 @@ pub mod login;
 pub mod motion;
 #[cfg(target_os = "linux")]
 pub mod overlay;
+#[cfg(target_os = "linux")]
+pub mod plasma;
 #[cfg(target_os = "linux")]
 pub mod scene;
 pub mod screens;

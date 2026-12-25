@@ -83,7 +83,7 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// Leaves out what Linux can't do yet. `cats` when there is one to let in.
+    /// `cats` when there is one to let in.
     pub fn new(panel: &Panel, settings: &Settings, cats: bool, offer: Offer) -> Self {
         let say = |text: String| Entry::Item {
             text,
@@ -152,6 +152,7 @@ impl Shown {
             Offer::Installing => say("Installing Update…".into()),
             _ => item(b, Mark::None),
         }));
+        menu.push(item(panel.hide_else, Mark::None));
         let settings_entry = (panel.settings.availability == Availability::Enabled)
             .then(|| item(panel.settings, Mark::None));
         menu.extend(settings_entry);
@@ -177,8 +178,8 @@ mod tests {
             can_remove: false,
             has_home: true,
             can_undo_remove: state == State::Snowing,
-            can_hide_else: false,
-            else_hidden: false,
+            can_hide_else: true,
+            else_hidden: state == State::Paused,
         };
         let panel = Panel::new(settings, context, |_| 14 * 60 + 5);
         Shown::new(&panel, settings, true, Offer::None)
@@ -236,6 +237,7 @@ mod tests {
                 "Invite Hesper",
                 "Surprise Visits",
                 "-",
+                "Hide Everything Else",
                 "Settings…",
                 "Quit"
             ]
@@ -247,10 +249,12 @@ mod tests {
         };
         assert!(enabled("Make a Snowball") && enabled("Quit"));
         assert!(!enabled("Remove Snowballs") && !enabled("Snowing"));
+        assert!(enabled("Hide Everything Else"));
+        assert!(texts(&shown(&settings, State::Paused).menu).contains(&"Show Everything"));
         assert_eq!((&*s.tip, s.sleeping), ("Mistle — Snowing", false));
     }
 
-    /// The agent itself sees to these two; any other entry without a command would do nothing.
+    /// The agent itself sees to these; any other entry without a command would do nothing.
     #[test]
     fn every_entry_does_something() {
         let settings = Settings::default();
@@ -262,7 +266,10 @@ mod tests {
             })
             .filter(|choice| choice.command(&settings).is_none())
             .collect();
-        assert_eq!(idle, [Action::Settings, Action::Quit].map(Choice::Panel));
+        assert_eq!(
+            idle,
+            [Action::HideElse, Action::Settings, Action::Quit].map(Choice::Panel)
+        );
     }
 
     #[test]

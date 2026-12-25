@@ -17,7 +17,7 @@ mod plasma;
 #[cfg(target_os = "linux")]
 pub use changes::Changes;
 #[cfg(target_os = "linux")]
-pub use plasma::{Plasma, when_ready};
+pub use plasma::Plasma;
 
 /// Plasma's plugin that shows one picture.
 const PICTURE: &str = "org.kde.image";

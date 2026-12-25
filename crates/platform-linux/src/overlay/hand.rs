@@ -78,7 +78,10 @@ impl Hand {
                 self.lift();
                 self.entered = serial;
                 self.over = output(&surface).map(|o| (o, [surface_x, surface_y]));
-                self.show(Shape::Grab);
+                self.show(match self.over {
+                    Some(_) => Shape::Grab,
+                    None => Shape::Default,
+                });
             }
             wl_pointer::Event::Leave { .. } => self.lift(),
             wl_pointer::Event::Motion {
@@ -159,11 +162,15 @@ impl Dispatch<WlSeat, ()> for State {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        let (Some(hand), wl_seat::Event::Capabilities { capabilities }) = (&mut state.hand, event)
-        else {
+        let wl_seat::Event::Capabilities { capabilities } = event else {
             return;
         };
-        let has = matches!(capabilities, WEnum::Value(c) if c.contains(Capability::Pointer));
+        let has = |what| matches!(capabilities, WEnum::Value(c) if c.contains(what));
+        state.keyboard(seat, has(Capability::Keyboard));
+        let has = has(Capability::Pointer);
+        let Some(hand) = &mut state.hand else {
+            return;
+        };
         if has && hand.pointer.is_none() {
             let pointer = seat.get_pointer(handle, ());
             let device = hand.shapes.as_ref();

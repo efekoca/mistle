@@ -9,7 +9,7 @@ use std::{env, fmt, fs};
 use zbus::export::ordered_stream::OrderedStreamExt;
 use zbus::{Connection, Proxy, connection, interface};
 
-use super::{PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS};
+use super::{PATH, POINTER, Report, Reported, SERVICE, Script, WINDOWS, stowing};
 
 pub enum Event {
     Windows(Report),
@@ -108,6 +108,10 @@ impl Feed {
         *self.pointer.lock().expect("no panic while held")
     }
 
+    pub fn mover(&self) -> Mover {
+        Mover(self.connection.clone())
+    }
+
     /// Following it costs KWin and Mistle a little whenever it moves.
     pub fn follow_pointer(&mut self, on: bool) {
         if std::mem::replace(&mut self.follows, on) == on {
@@ -117,6 +121,30 @@ impl Feed {
         if let Some((follow, _)) = &self.follow {
             let _ = follow.send(on);
         }
+    }
+}
+
+/// Minimises windows and brings them back.
+#[derive(Clone)]
+pub struct Mover(Connection);
+
+impl Mover {
+    pub fn stow(&self, windows: &[String]) -> Result<(), String> {
+        self.run(&stowing(windows, true, None))
+    }
+
+    pub fn bring_back(&self, windows: &[String], front: Option<&str>) -> Result<(), String> {
+        self.run(&stowing(windows, false, front))
+    }
+
+    fn run(&self, script: &Script) -> Result<(), String> {
+        // KWin answers once the script is through.
+        let ran = zbus::block_on(async {
+            load(&self.0, script).await?;
+            unload(&self.0, script).await
+        });
+        let _ = fs::remove_file(script_file(script));
+        ran.map_err(|e| format!("move the windows: {e}"))
     }
 }
 
@@ -203,7 +231,7 @@ async fn watch_desktop(connection: &Connection, on: &Heard) -> zbus::Result<()> 
 /// Runs `script` in KWin, in place of one that an earlier run left behind.
 async fn load(connection: &Connection, script: &Script) -> zbus::Result<()> {
     let file = script_file(script);
-    fs::write(&file, script.source)
+    fs::write(&file, &*script.source)
         .map_err(|e| zbus::Error::Failure(format!("write {}: {e}", file.display())))?;
     let file = file.to_string_lossy().into_owned();
     unload(connection, script).await?;

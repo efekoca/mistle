@@ -1,6 +1,7 @@
 //! Window frames from KWin. A script loaded into KWin at run time reports every window over
 //! D-Bus: a full list when windows come, go or restack, and one window as it moves.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use effects_core::screens::{Snapshot, TRAIL};
@@ -10,23 +11,47 @@ use serde::Deserialize;
 #[cfg(target_os = "linux")]
 mod bus;
 #[cfg(target_os = "linux")]
-pub use bus::{Error, Event, Feed};
+pub use bus::{Error, Event, Feed, Mover};
 
 /// JavaScript that runs inside KWin.
 pub struct Script {
     /// What KWin keeps it under, so a later run can unload one a crash left behind.
     pub name: &'static str,
-    pub source: &'static str,
+    pub source: Cow<'static, str>,
 }
 
 pub const WINDOWS: Script = Script {
     name: "mistle-windows",
-    source: include_str!("kwin/windows.js"),
+    source: Cow::Borrowed(include_str!("kwin/windows.js")),
 };
 pub const POINTER: Script = Script {
     name: "mistle-pointer",
-    source: include_str!("kwin/pointer.js"),
+    source: Cow::Borrowed(include_str!("kwin/pointer.js")),
 };
+
+/// Minimises `windows`, which come back to front, or brings them back. Then `front`, if it is
+/// there, gets the keyboard. It runs once.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn stowing(windows: &[String], away: bool, front: Option<&str>) -> Script {
+    let source = format!(
+        r#"const all = workspace.windowList();
+const find = id => all.find(w => String(w.internalId) === id);
+for (const id of {windows}) {{
+    const w = find(id);
+    if (w) w.minimized = {away};
+}}
+const front = find({front});
+if (front) workspace.activeWindow = front;
+"#,
+        windows = serde_json::json!(windows),
+        front = serde_json::json!(front),
+    );
+    Script {
+        name: "mistle-stow",
+        source: source.into(),
+    }
+}
+
 pub const SERVICE: &str = "app.getmistle.mistle";
 pub const PATH: &str = "/app/getmistle/mistle/Windows";
 pub const INTERFACE: &str = "app.getmistle.mistle.Windows";
@@ -200,11 +225,26 @@ impl Windows {
         self.known.iter().find(|k| k.window.active).map(|k| k.id)
     }
 
+    fn front(&self) -> Option<&Reported> {
+        let front = self.known.iter().find(|k| k.window.active)?;
+        matches!(front.window.kind, Kind::App | Kind::Above).then_some(&front.window)
+    }
+
     /// The process and the class of the app in front.
     pub fn in_front(&self) -> Option<(u32, &str)> {
-        let front = self.known.iter().find(|k| k.window.active)?;
-        let app = matches!(front.window.kind, Kind::App | Kind::Above);
-        app.then_some((front.window.pid, &front.window.class))
+        self.front().map(|front| (front.pid, &*front.class))
+    }
+
+    /// What KWin calls the app window in front.
+    pub fn front_id(&self) -> Option<&str> {
+        self.front().map(|front| &*front.id)
+    }
+
+    /// What KWin calls the app windows on show, back to front.
+    pub fn on_show(&self) -> Vec<String> {
+        let shown = self.known.iter().map(|k| &k.window);
+        let shown = shown.filter(|w| matches!(w.kind, Kind::App | Kind::Above) && self.shown(w));
+        shown.map(|w| w.id.clone()).collect()
     }
 
     pub fn set_keys(&mut self, keys: Vec<(String, String)>) {
@@ -423,6 +463,20 @@ mod tests {
         windows.set_keys(vec![("Virtual-1".into(), "ab-cd-0".into())]);
         assert_eq!(windows.screen("ab-cd-0"), Some(SCREEN));
         assert_eq!(windows.screen_at(x, y), Some("ab-cd-0"));
+    }
+
+    #[test]
+    fn the_windows_on_show_can_be_stowed_and_the_one_in_front_comes_back_last() {
+        let (mut windows, report) = listed();
+        assert_eq!(windows.on_show(), ["{a}", "{b}", "{p}"]);
+        assert_eq!(windows.front_id(), Some("{b}"));
+        let script = stowing(&windows.on_show(), true, None).source;
+        assert!(script.contains(r#"of ["{a}","{b}","{p}"])"#) && script.contains("= true;"));
+        assert!(script.contains("find(null)"));
+        let script = stowing(&[], false, windows.front_id()).source;
+        assert!(script.contains("= false;") && script.contains(r#"find("{b}")"#));
+        windows.report(with(&report, "{b}", |w| w.active = false), 2.0);
+        assert_eq!(windows.front_id(), None);
     }
 
     #[test]

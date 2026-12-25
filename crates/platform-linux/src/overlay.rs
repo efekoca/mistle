@@ -1,6 +1,6 @@
 //! Layer-shell surfaces on every output: one above app windows, and two right above the desktop
-//! while the wallpaper moves. None takes the keyboard, and only the upper one the pointer, on what
-//! the user can pick up; everything else goes to what is under it.
+//! while the wallpaper moves. None of them takes the keyboard, and only the upper one the pointer,
+//! on what the user can pick up; everything else goes to what is under it.
 
 use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, BorrowedFd};
@@ -38,6 +38,7 @@ mod chain;
 mod colour;
 mod hand;
 mod idle;
+mod keys;
 mod shm;
 
 /// Scales come in this many parts to the point.
@@ -188,6 +189,7 @@ struct State {
     outputs: Vec<Output>,
     hand: Option<hand::Hand>,
     idle: Option<idle::Idle>,
+    keys: keys::Keys,
     /// Taken away once the events at hand are through, since that calls into the driver.
     gone: Vec<Output>,
     covers: u32,
@@ -273,6 +275,7 @@ impl Overlay {
                 .zip(seat.clone())
                 .map(|(notifier, seat)| idle::Idle::new(notifier, seat)),
             hand: seat.map(|seat| hand::Hand::new(seat, globals.bind(&handle, 1..=1, ()).ok())),
+            keys: keys::Keys::default(),
             gone: Vec::new(),
             covers: 0,
         };
@@ -553,6 +556,7 @@ impl Overlay {
 
     /// Takes every surface away and waits until the compositor has.
     pub fn close(&mut self) {
+        self.listen(false);
         for output in &mut self.state.outputs {
             output.covers = Default::default();
         }

@@ -1,0 +1,134 @@
+//! Moves everything out of sight and back, one step after the other on threads of its own: KWin
+//! and Plasma may take their time.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+
+use effects_core::profile;
+
+use super::{Hidden, asking, hiding, marker, showing};
+use crate::kwin::Mover;
+use crate::plasma;
+
+/// Drops only after what it hid is back, or left for the next run in the file.
+pub struct Curtain {
+    marker: PathBuf,
+    mover: Mover,
+    drawn: bool,
+    last: Option<JoinHandle<()>>,
+    /// Called when something stays hidden because Plasma isn't there.
+    owing: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Curtain {
+    pub fn new(settings: &Path, mover: Mover, owing: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            marker: marker(settings),
+            mover,
+            drawn: false,
+            last: None,
+            owing: Arc::new(owing),
+        }
+    }
+
+    pub fn is_drawn(&self) -> bool {
+        self.drawn
+    }
+
+    /// Whether an earlier run left something hidden.
+    pub fn owes(&self) -> bool {
+        !self.drawn && self.marker.exists()
+    }
+
+    /// Hides `windows`, which come back to front, and Plasma's icons and panels.
+    pub fn draw(&mut self, windows: Vec<String>) {
+        self.drawn = true;
+        let mover = self.mover.clone();
+        self.then(move |marker| {
+            // Without Plasma there are still the windows.
+            let seen = ask().unwrap_or_else(|e| {
+                eprintln!("can't tell what the desktop shows: {e}");
+                Hidden::default()
+            });
+            let kept = Hidden::load(marker).unwrap_or_default();
+            let hidden = Hidden { windows, ..seen }.and(kept);
+            // What nothing remembers must not go.
+            hidden
+                .save(marker)
+                .map_err(|e| format!("note what is hidden: {e}"))?;
+            mover.stow(&hidden.windows)?;
+            run(&hiding(&hidden)).map(drop)
+        });
+    }
+
+    /// Brings everything back, and the keyboard to the window `front`.
+    pub fn open(&mut self, front: Option<String>) {
+        self.drawn = false;
+        let (mover, owing) = (self.mover.clone(), self.owing.clone());
+        self.then(move |marker| {
+            let Some(mut hidden) = Hidden::load(marker) else {
+                return Ok(());
+            };
+            mover.bring_back(&hidden.windows, front.as_deref())?;
+            hidden.windows.clear();
+            let shown = run(&showing(&hidden));
+            if shown == Ok(true) {
+                return fs::remove_file(marker).map_err(|e| format!("forget what was hidden: {e}"));
+            }
+            hidden
+                .save(marker)
+                .map_err(|e| format!("note what is still hidden: {e}"))?;
+            if shown? {
+                return Ok(());
+            }
+            owing();
+            Err("Plasma isn’t there to show its panels and icons".into())
+        });
+    }
+
+    fn then(&mut self, step: impl FnOnce(&Path) -> Result<(), String> + Send + 'static) {
+        let before = self.last.take();
+        let marker = self.marker.clone();
+        let work = move || {
+            if let Some(before) = before {
+                let _ = before.join();
+            }
+            if let Err(e) = step(&marker) {
+                eprintln!("hiding everything else: {e}");
+            }
+        };
+        self.last = thread::Builder::new()
+            .name("curtain".into())
+            .spawn(work)
+            .inspect_err(|e| eprintln!("hiding everything else: {e}"))
+            .ok();
+    }
+}
+
+impl Drop for Curtain {
+    fn drop(&mut self) {
+        if self.drawn {
+            self.open(None);
+        }
+        if let Some(last) = self.last.take() {
+            let _ = last.join();
+        }
+    }
+}
+
+fn ask() -> Result<Hidden, String> {
+    let answer = plasma::evaluate(&asking())?.ok_or("Plasma isn’t there")?;
+    let rc = fs::read_to_string(profile::config().join("plasmashellrc"));
+    Hidden::parse(&answer, &rc.unwrap_or_default())
+}
+
+/// False without Plasma.
+fn run(script: &str) -> Result<bool, String> {
+    match plasma::evaluate(script)?.as_deref().map(str::trim) {
+        Some("") => Ok(true),
+        Some(said) => Err(format!("Plasma answered: {said}")),
+        None => Ok(false),
+    }
+}

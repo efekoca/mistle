@@ -21,7 +21,8 @@ use super::{App, Event, clock, eased, local_seconds_at, unix_seconds};
 use crate::ipc::Kept;
 use crate::motion::Motion;
 use crate::overlay::{Page, Place};
-use crate::wallpaper::{Changes, Plasma, Wallpapers, when_ready};
+use crate::plasma::when_ready;
+use crate::wallpaper::{Changes, Plasma, Wallpapers};
 
 /// Plasma makes the desktop of a new screen or activity a moment after KWin has it.
 const MOMENT: Duration = Duration::from_secs(3);

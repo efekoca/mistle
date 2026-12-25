@@ -51,6 +51,8 @@ pub struct Control {
     pub cats: bool,
     /// There is a settings window to open.
     pub home: bool,
+    /// Everything but the effects can be put out of sight.
+    pub can_hide: bool,
     /// The wallpapers at hand, and the screens that wait for the user's own picture.
     pub scenes: Vec<String>,
     pub owed: Vec<String>,
@@ -105,6 +107,7 @@ impl Control {
             game: false,
             cats: false,
             home: false,
+            can_hide: false,
             scenes: Vec::new(),
             owed: Vec::new(),
             crash: None,
@@ -391,13 +394,15 @@ impl Control {
         }
     }
 
-    /// The tray menu's model for the screen `here`; `minute` tells the local minute of the day at
+    /// The tray menu's model for the screen `here`, with everything else on show or `else_hidden`;
+    /// `minute` tells the local minute of the day at
     /// a Unix time in milliseconds.
     pub fn panel(
         &self,
         screens: &[(String, String, bool)],
         counts: &Counts,
         here: Option<&str>,
+        else_hidden: bool,
         minute: impl FnOnce(u64) -> u64,
     ) -> Panel {
         let mut lying = counts.screens.iter();
@@ -409,8 +414,8 @@ impl Control {
                 .any(|(key, balls, _)| Some(&**key) == here && *balls != ipc::Snowballs::default()),
             has_home: self.home,
             can_undo_remove: counts.undo.is_some(),
-            can_hide_else: false,
-            else_hidden: false,
+            can_hide_else: self.can_hide,
+            else_hidden,
         };
         Panel::new(&self.settings, context, minute)
     }
@@ -709,7 +714,7 @@ mod tests {
             ],
         };
         let offered = |here| {
-            let panel = c.panel(&screens([false; 2]), &counts, here, |_| 0);
+            let panel = c.panel(&screens([false; 2]), &counts, here, false, |_| 0);
             let [_, remove, ..] = panel.tiles;
             remove.availability == panel::Availability::Enabled
         };
