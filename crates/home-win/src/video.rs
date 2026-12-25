@@ -422,7 +422,8 @@ mod win {
         MFVideoPrimaries_BT709, MFVideoTransFunc_709, MFVideoTransferMatrix_BT709,
     };
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
-    use windows::core::PCWSTR;
+    use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    use windows::core::{PCWSTR, w};
 
     use super::job_sync::{JobShared, NextWork, PushResult};
     use super::{
@@ -688,6 +689,16 @@ mod win {
     struct MfGuard;
     impl MfGuard {
         fn init() -> Result<Self, String> {
+            // Both load on first use (see build.rs), and a call into a missing one would crash.
+            for dll in [w!("mfplat.dll"), w!("mfreadwrite.dll")] {
+                // SAFETY: A static name, looked up in the system folder only.
+                unsafe { LoadLibraryExW(dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.map_err(
+                    |_| {
+                        "Videos need the Media Feature Pack. Add it under Optional features in \
+                         Windows Settings and try again."
+                    },
+                )?;
+            }
             // SAFETY: Initializes Media Foundation on this worker thread.
             unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }
                 .map_err(|e| format!("MFStartup failed: {e}"))?;

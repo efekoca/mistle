@@ -35,6 +35,15 @@ fn main() {
         manifest.display()
     );
 
+    // The N editions of Windows come without Media Foundation. Only the video export needs it, so
+    // the window has to open without these.
+    for dll in ["mfplat.dll", "mfreadwrite.dll"] {
+        println!("cargo::rustc-link-arg-bins=/DELAYLOAD:{dll}");
+    }
+    println!("cargo::rustc-link-arg-bins=delayimp.lib");
+    // The program's own test build calls neither of them.
+    println!("cargo::rustc-link-arg-bins=/IGNORE:4199");
+
     let repo_root = manifest_dir
         .parent()
         .and_then(|p| p.parent())
