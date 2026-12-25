@@ -36,6 +36,7 @@ final class RemovalFlow: Identifiable {
     private(set) var attempt = 0
 
     var busy: Bool { results[current] == .working || results[current] == .confirming }
+    var quitting: Bool { current == .quit && busy }
     var canContinue: Bool { current != .quit && results[current] != nil && !busy }
     var complete: Bool {
         Step.allCases.dropLast().allSatisfy { step in

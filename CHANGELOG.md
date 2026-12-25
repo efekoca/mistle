@@ -8,6 +8,7 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 - With the pointer at the very top edge of the screen, the menu opens on the display you clicked, and **Remove Snowballs** is available.
 - **Hide Everything Else** with more than one display: a click on any of them says how to get back, on the display you clicked.
 - The cat keeps the name you type when you press Return.
+- **Prepare to Remove Mistle…** closes the settings window when Mistle quits at the end.
 
 ## 1.0.0
 

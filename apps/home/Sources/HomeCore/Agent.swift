@@ -122,9 +122,7 @@ public final class Agent {
             MainActor.assumeIsolated {
                 guard let self, let connection, self.connection === connection else { return }
                 if let data, !self.read(data) { return self.drop() }
-                if complete, error == nil, self.removal?.current == .quit, self.removal?.busy == true {
-                    NSApplication.shared.terminate(nil)
-                } else if complete || error != nil {
+                if complete || error != nil {
                     self.drop()
                 } else {
                     self.receive()
@@ -167,6 +165,11 @@ public final class Agent {
 
     /// Forgets the agent, and looks for it again in a second (or sooner while starting it).
     private func drop() {
+        if removal?.quitting == true {
+            // The guide is a sheet, and AppKit doesn't quit under a sheet unless told that it may.
+            NSApplication.shared.windows.forEach { $0.preventsApplicationTerminationWhenModal = false }
+            NSApplication.shared.terminate(nil)
+        }
         removal?.fail("Lost contact with Mistle. Retry after it reconnects.")
         connection?.cancel()
         connection = nil

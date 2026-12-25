@@ -165,6 +165,61 @@ extension AgentTests {
     }
 }
 
+extension AgentTests {
+    final class Quitter: NSObject, NSApplicationDelegate {
+        var asked = 0
+        func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+            asked += 1
+            return .terminateCancel
+        }
+    }
+
+    func testQuittingInTheGuideClosesHomeUnderTheOpenSheet() async throws {
+        let quitter = Quitter()
+        NSApplication.shared.delegate = quitter
+        defer { NSApplication.shared.delegate = nil }
+        // A sheet brings its window on screen, so both are clear.
+        let windows = (0..<2).map { _ in
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1, height: 1), styleMask: .borderless,
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.backgroundColor = .clear
+            window.hasShadow = false
+            return window
+        }
+        windows[0].beginSheet(windows[1]) { _ in }
+        defer {
+            windows[0].endSheet(windows[1])
+            windows[0].close()
+        }
+
+        let fake = try FakeAgent()
+        let agent = Agent(path: fake.path)
+        var state = PictureTests.state
+        state.launchAtLoginRequiresApproval = false
+        state.wallpaperRestoreKeys = []
+        state.paused = true
+        agent.connect()
+        await Task.detached { fake.accept() }.value
+        fake.say(String(decoding: try Wire.encoder().encode(Message.state(state)), as: UTF8.self))
+        await until { agent.state != nil }
+        let flow = RemovalFlow()
+        for _ in 0..<3 {
+            state.applied = flow.start()
+            flow.receive(state)
+        }
+        agent.removal = flow
+        agent.send(try XCTUnwrap(flow.start()))
+        let line = await Task.detached { fake.hear() }.value
+        XCTAssertEqual(try Wire.decoder().decode(Command.self, from: Data(line.utf8)), .quit)
+        XCTAssertNotNil(windows[0].attachedSheet)
+        XCTAssertEqual(quitter.asked, 0)
+        fake.leave()
+        await until { agent.state == nil }
+        XCTAssertEqual(quitter.asked, 1)
+    }
+}
+
 extension PictureTests {
     func testRemovalGuidePictures() throws {
         let flow = RemovalFlow()
