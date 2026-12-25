@@ -14,7 +14,7 @@ mod win;
 #[cfg(windows)]
 pub use win::Tracker;
 #[cfg(windows)]
-pub(crate) use win::{any_app_window, app_in_front};
+pub(crate) use win::{app_in_front, app_windows, return_behind};
 
 /// Shared global window snapshot updated by the tracker thread and projected per monitor by the
 /// renderer.

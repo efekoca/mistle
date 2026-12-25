@@ -171,6 +171,27 @@ fn islands(m: &[bool], body: &[u8]) -> (usize, f32, u8) {
 }
 
 #[test]
+fn the_joint_between_chest_and_hips_stays_inside_the_fur() {
+    let dir = testing::require_cat_frames!();
+    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Ginger);
+    for &track in TRACKS {
+        for idx in set.tracks[track].clone().step_by(12) {
+            let phase = set.poses[idx].phase;
+            let c = set.select((track, phase), false).unwrap();
+            let [_, chest, hips] = c.parts(c.centers, [1., 0.]);
+            let joint = chest.joined(hips);
+            let ([cos, sin], [rx, ry]) = (joint.rotation, joint.axes);
+            for (i, p) in set.pixels[..LAYER].chunks_exact(4).enumerate() {
+                let x = (i % WIDTH) as f64 * 0.5 - WIDTH as f64 * 0.25 - joint.center[0];
+                let y = (i / WIDTH) as f64 * 0.5 - f64::from(BASE) - joint.center[1];
+                let inside = ((cos * x + sin * y) / rx).hypot((cos * y - sin * x) / ry) < 0.95;
+                assert!(p[3] >= 192 || !inside, "{track}:{phase} [{x}, {y}]");
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "decodes all 4 coats x 119 tracks (30624 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = testing::require_cat_frames!(true);

@@ -189,6 +189,15 @@ struct Capture {
 }
 
 impl Capture {
+    /// The head, chest and hips a click can land on, for where their centers are drawn.
+    fn parts(&self, centers: [[f32; 2]; 3], rotation: [f32; 2]) -> [CatPart; 3] {
+        std::array::from_fn(|i| CatPart {
+            center: centers[i].map(f64::from),
+            axes: [[12., 9.], [7., 7.], [8., 7.]][i].map(|r| r * f64::from(self.fit[i])),
+            rotation: rotation.map(f64::from),
+        })
+    }
+
     /// Where the pose turns, seen from its anchor.
     fn chest(&self, sign: f32) -> [f32; 2] {
         let [x, y] = self.centers[1];
@@ -1907,13 +1916,7 @@ impl Drawing {
             ]
         };
         let centers = c.centers.map(world);
-        self.parts = std::array::from_fn(|i| {
-            Some(CatPart {
-                center: centers[i].map(f64::from),
-                axes: [[12., 9.], [7., 7.], [8., 7.]][i].map(|r| r * f64::from(c.fit[i])),
-                rotation: [f64::from(cos), f64::from(sin)],
-            })
-        });
+        self.parts = c.parts(centers, [cos, sin]).map(Some);
         self.contact = play::Contact::from_centers(centers);
         if matches!(
             pose.0,

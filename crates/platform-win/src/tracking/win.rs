@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
@@ -24,10 +24,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_SWITCHEND,
     EVENT_SYSTEM_SWITCHSTART, EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
     GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetLayeredWindowAttributes, GetWindow,
-    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, MWMO_INPUTAVAILABLE,
-    MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
-    PostThreadMessageW, QS_ALLINPUT, TranslateMessage, WINEVENT_OUTOFCONTEXT,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HWND_BOTTOM, IsHungAppWindow,
+    IsIconic, IsWindowVisible, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG,
+    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PM_NOREMOVE, PM_REMOVE,
+    PeekMessageW, PostThreadMessageW, QS_ALLINPUT, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SetWindowPos, ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_QUIT, WM_USER, WS_CHILD as WIN_WS_CHILD,
     WS_EX_APPWINDOW as WIN_WS_EX_APPWINDOW, WS_EX_LAYERED as WIN_WS_EX_LAYERED,
     WS_EX_NOACTIVATE as WIN_WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW as WIN_WS_EX_TOOLWINDOW,
@@ -701,18 +702,44 @@ pub(crate) fn app_in_front() -> bool {
     shows_app(unsafe { GetForegroundWindow() })
 }
 
-/// Whether any app has a window on show.
-pub(crate) fn any_app_window() -> bool {
+/// The apps' windows on show, the front one first.
+pub(crate) fn app_windows() -> Vec<HWND> {
     unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> BOOL {
-        let app = shows_app(hwnd);
-        // SAFETY: `found` points to the local below for the synchronous duration of `EnumWindows`.
-        unsafe { *(found.0 as *mut bool) = app };
-        BOOL::from(!app)
+        if shows_app(hwnd) {
+            // SAFETY: `found` points to the local below for the synchronous duration of
+            // `EnumWindows`.
+            unsafe { &mut *(found.0 as *mut Vec<HWND>) }.push(hwnd);
+        }
+        TRUE
     }
-    let mut found = false;
-    // SAFETY: As above. It fails when `look` stops it.
+    let mut found = Vec::new();
+    // SAFETY: As above.
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut found as isize)) };
     found
+}
+
+/// Brings those of `windows` that are minimised back behind `front`, in the order they had, and
+/// activates none of them.
+pub(crate) fn return_behind(windows: &[HWND], front: HWND) {
+    let away = |w: &&HWND| **w != front && unsafe { IsIconic(**w) }.as_bool();
+    let windows: Vec<_> = windows.iter().filter(away).map(|w| w.0 as usize).collect();
+    // Each has to be back before the next one, and its app may take its time.
+    thread::spawn(move || {
+        for window in windows.into_iter().map(|w| HWND(w as *mut _)) {
+            // SAFETY: All of these tolerate windows that are gone.
+            unsafe {
+                if IsHungAppWindow(window).as_bool() {
+                    continue;
+                }
+                let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+                // At the bottom, a window would no longer stay on top.
+                if GetWindowLongW(window, GWL_EXSTYLE) as u32 & WIN_WS_EX_TOPMOST.0 == 0 {
+                    let still = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                    let _ = SetWindowPos(window, Some(HWND_BOTTOM), 0, 0, 0, 0, still);
+                }
+            }
+        }
+    });
 }
 
 fn read_cloaked(hwnd: HWND) -> Option<bool> {

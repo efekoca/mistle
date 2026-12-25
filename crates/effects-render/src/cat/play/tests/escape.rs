@@ -222,6 +222,19 @@ fn it_jumps_off_a_dock_with_nothing_to_climb() {
 }
 
 #[test]
+fn from_the_dock_it_gets_to_the_edge_of_the_screen_too() {
+    for dock in [DOCK_RECT, SHORT_DOCK] {
+        let starts = (dock.x as i32 + 30..(dock.x + dock.width) as i32 - 30).step_by(97);
+        for (x, fps) in starts.zip(RATES.into_iter().cycle()) {
+            let mut s = Scene::new(fps, f64::from(x), Some(dock));
+            assert_eq!(pass(&mut s, fps)[..6], ESCAPE, "{fps} fps from {x}");
+            let [x, y] = s.g.cat.drawing.uniforms.anchor;
+            assert!(x > 1400. && y == 982., "{x}");
+        }
+    }
+}
+
+#[test]
 fn from_the_floor_beside_the_dock_it_runs_as_well() {
     let starts = (130..=400).step_by(27).chain((1100..=1390).step_by(29));
     for (x, fps) in starts.zip(RATES.into_iter().cycle()) {

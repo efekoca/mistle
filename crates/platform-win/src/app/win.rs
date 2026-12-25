@@ -37,15 +37,15 @@ use windows::Win32::System::Time::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_FOREGROUND,
-    EVENT_SYSTEM_SWITCHEND, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetLayeredWindowAttributes, GetMessageW, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, KillTimer,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, PostQuitMessage, RegisterWindowMessageW,
-    ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer, TranslateMessage, USER_TIMER_MAXIMUM,
-    USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE,
-    WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER,
-    WS_CAPTION, WS_EX_LAYERED, WS_MAXIMIZE,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_SWITCHEND, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
+    GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes, GetMessageW, GetWindowLongW,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, KillTimer,
+    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, OBJID_WINDOW, PostQuitMessage,
+    RegisterWindowMessageW, ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer, TranslateMessage,
+    USER_TIMER_MAXIMUM, USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_CLOSE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMECHANGE,
+    WM_TIMER, WS_CAPTION, WS_EX_LAYERED, WS_MAXIMIZE,
 };
 use windows::core::{PCWSTR, PWSTR, s, w};
 
@@ -137,7 +137,8 @@ thread_local! {
     static WATCHER: RefCell<Option<Watcher>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static TRACKING_PENDING: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
-    static FOREGROUND_HOOK: RefCell<Option<ForegroundHook>> = const { RefCell::new(None) };
+    static FOREGROUND_HOOK: RefCell<Option<EventHook>> = const { RefCell::new(None) };
+    static TASKBAR_HOOK: RefCell<Option<EventHook>> = const { RefCell::new(None) };
     static DEFERRED: Cell<DeferredUiEvents> = const { Cell::new(DeferredUiEvents::new()) };
     static DRAINING_DEFERRED: Cell<bool> = const { Cell::new(false) };
 }
@@ -157,20 +158,38 @@ fn clear_tls<T>(key: &'static LocalKey<RefCell<Option<T>>>) {
     });
 }
 
-struct ForegroundHook(Vec<HWINEVENTHOOK>);
+type EventProc = unsafe extern "system" fn(HWINEVENTHOOK, u32, HWND, i32, i32, u32, u32);
 
-impl ForegroundHook {
-    fn install() -> Option<Self> {
-        let mut hooks = Vec::with_capacity(2);
-        for event in [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_SWITCHEND] {
+struct EventHook(Vec<HWINEVENTHOOK>);
+
+impl EventHook {
+    fn foreground() -> Option<Self> {
+        let events = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_SWITCHEND];
+        Self::install(&events, foreground_event_proc, 0, 0)
+    }
+
+    /// Follows the taskbar itself. Windows only reports a new work area once it has slid away.
+    fn taskbar() -> Option<Self> {
+        let mut process = 0;
+        let thread =
+            unsafe { GetWindowThreadProcessId(displays::taskbar(), Some(&raw mut process)) };
+        let events = [EVENT_OBJECT_LOCATIONCHANGE];
+        (thread != 0)
+            .then(|| Self::install(&events, taskbar_event_proc, process, thread))
+            .flatten()
+    }
+
+    fn install(events: &[u32], proc: EventProc, process: u32, thread: u32) -> Option<Self> {
+        let mut hooks = Vec::with_capacity(events.len());
+        for &event in events {
             let hook = unsafe {
                 SetWinEventHook(
                     event,
                     event,
                     None,
-                    Some(foreground_event_proc),
-                    0,
-                    0,
+                    Some(proc),
+                    process,
+                    thread,
                     WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
                 )
             };
@@ -184,7 +203,7 @@ impl ForegroundHook {
     }
 }
 
-impl Drop for ForegroundHook {
+impl Drop for EventHook {
     fn drop(&mut self) {
         for hook in self.0.drain(..) {
             if !hook.0.is_null() && !unsafe { UnhookWinEvent(hook) }.as_bool() {
@@ -204,8 +223,28 @@ unsafe extern "system" fn foreground_event_proc(
     _: u32,
 ) {
     refresh_foreground(event == EVENT_SYSTEM_SWITCHEND);
-    if hide::follow(Some(TIMER_HIDE_FOLLOW)) {
+    if hide::follow(TIMER_HIDE_FOLLOW, true) {
         show_else();
+    }
+}
+
+unsafe extern "system" fn taskbar_event_proc(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    object: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if object != OBJID_WINDOW.0 || hwnd != displays::taskbar() {
+        return;
+    }
+    let hides = displays::taskbar_hides();
+    match try_with_app(|app| app.layout.taskbars.iter().any(|t| t.auto_hide != hides)) {
+        BorrowApp::Ran(true) => rebuild_screens(),
+        BorrowApp::Ran(false) | BorrowApp::Absent => {}
+        BorrowApp::Busy => defer(|d| d.rebuild_screens = true),
     }
 }
 
@@ -294,6 +333,7 @@ struct App {
     foreground: ForegroundTracker,
     game_cache: GameCache,
     wallpaper: Option<WinManager>,
+    wallpaper_watch: Option<wallpaper::Watch>,
     wallpaper_library: Option<Library>,
     wallpaper_owned: Vec<(String, bool)>,
     wallpaper_in_flight: bool,
@@ -1392,6 +1432,13 @@ fn open_wallpaper_manager() -> Option<WinManager> {
     }
 }
 
+/// Settings and `IDesktopWallpaper` change the picture without a `WM_SETTINGCHANGE`.
+fn watch_wallpaper(window: UiWindow) -> Option<wallpaper::Watch> {
+    wallpaper::Watch::start(move || window.post(WM_APP_WALLPAPER_CHECK, 0))
+        .inspect_err(|err| eprintln!("Cannot watch the desktop wallpaper: {err}"))
+        .ok()
+}
+
 struct WallpaperJob {
     manager: WinManager,
     targets: Vec<MonitorTarget>,
@@ -1964,7 +2011,10 @@ fn handle_time_change() {
 
 fn handle_explorer_restarted() {
     match try_with_app(App::notify_explorer_restarted) {
-        BorrowApp::Ran(()) => refresh_wallpaper_ownership(),
+        BorrowApp::Ran(()) => {
+            TASKBAR_HOOK.set(EventHook::taskbar());
+            refresh_wallpaper_ownership();
+        }
         BorrowApp::Busy => defer(|d| d.explorer_restarted = true),
         BorrowApp::Absent => {}
     }
@@ -2003,8 +2053,10 @@ fn handle_tracking_update(poll_notification: bool) {
 
 fn rebuild_screens() {
     match try_with_app(|app| {
-        app.set_timer(TIMER_SCREENS_REBUILD, None);
-        !app.recovering
+        // What stands on the taskbar goes down with it, not behind it.
+        let wait = hide::taskbar_leaving();
+        app.set_timer(TIMER_SCREENS_REBUILD, wait);
+        !app.recovering && wait.is_none()
     }) {
         BorrowApp::Ran(true) => {}
         BorrowApp::Ran(false) | BorrowApp::Absent => return,
@@ -2273,6 +2325,7 @@ fn hide_else() {
 
 fn show_else() {
     hide::end();
+    with_tls(&TRAY, |tray| tray.notify("", ""));
     rebuild_screens();
 }
 
@@ -2292,6 +2345,7 @@ fn shutdown_app(post_quit: bool, exit: ExitKind) {
     DEFERRED.with(|cell| cell.set(DeferredUiEvents::new()));
     hide::end();
     clear_tls(&FOREGROUND_HOOK);
+    clear_tls(&TASKBAR_HOOK);
     clear_tls(&TRAY);
     clear_tls(&WATCHER);
     if let Some(app) = app {
@@ -2559,6 +2613,7 @@ fn run_inner(options: Options) -> Result<(), String> {
             foreground,
             game_cache,
             wallpaper: None,
+            wallpaper_watch: None,
             wallpaper_library: None,
             wallpaper_owned: Vec::new(),
             wallpaper_in_flight: false,
@@ -2578,7 +2633,8 @@ fn run_inner(options: Options) -> Result<(), String> {
     });
 
     WATCHER.with(|cell| *cell.borrow_mut() = Some(watcher));
-    FOREGROUND_HOOK.with(|cell| *cell.borrow_mut() = ForegroundHook::install());
+    FOREGROUND_HOOK.set(EventHook::foreground());
+    TASKBAR_HOOK.set(EventHook::taskbar());
 
     let wallpaper = saving.then(open_wallpaper_manager).flatten();
     // Poll notification state fresh after COM/shell startup and schedule a short follow-up poll
@@ -2594,13 +2650,14 @@ fn run_inner(options: Options) -> Result<(), String> {
             app.render
                 .send(RenderCommand::UpdateConfig(app.current_config()));
         }
-        // Re-read foreground after `ForegroundHook::install()` so any switch during startup is
+        // Re-read foreground after installing `FOREGROUND_HOOK` so any switch during startup is
         // never missed.
         app.refresh_foreground_local();
         if let Some(manager) = wallpaper {
             app.wallpaper_scenes = manager.library().scenes().to_vec();
             app.wallpaper_library = Some(manager.library().clone());
             app.wallpaper = Some(manager);
+            app.wallpaper_watch = watch_wallpaper(ui_window);
         }
         app.sync_pause_and_tracking();
         app.request_login(None);
@@ -2766,7 +2823,7 @@ unsafe extern "system" fn control_wnd_proc(
             TIMER_HESPER_POLL => poll_hesper_surprise(),
             TIMER_HIDE_FOLLOW => {
                 apply_timer(hwnd, TIMER_HIDE_FOLLOW, None);
-                if hide::follow(None) {
+                if hide::follow(TIMER_HIDE_FOLLOW, false) {
                     show_else();
                 }
             }

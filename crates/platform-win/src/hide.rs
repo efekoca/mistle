@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 #[cfg(windows)]
-pub(crate) use win::{active, end, follow, repair, start};
+pub(crate) use win::{active, end, follow, repair, start, taskbar_leaving};
 
 /// What was put away besides the windows, kept in a file until it is back, in case we crash.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
