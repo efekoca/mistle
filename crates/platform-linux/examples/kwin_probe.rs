@@ -33,7 +33,8 @@ fn main() {
                 windows.report(report);
                 let s = windows.snapshot(start.elapsed().as_secs_f64());
                 println!(
-                    "list: {screens} screens, {} windows, {} held, {} minimised",
+                    "list at {:.1}s: {screens} screens, {} windows, {} held, {} minimised",
+                    start.elapsed().as_secs_f64(),
                     s.windows.len(),
                     s.held.len(),
                     s.minimised.len()
