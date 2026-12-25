@@ -208,6 +208,21 @@ mod tests {
         assert_eq!((&*s.tip, s.sleeping), ("Mistle — Snowing", false));
     }
 
+    /// The agent itself sees to these two; any other entry without a command would do nothing.
+    #[test]
+    fn every_entry_does_something() {
+        let settings = Settings::default();
+        let choices = shown(&settings, State::Snowing).menu.into_iter();
+        let idle: Vec<Choice> = choices
+            .filter_map(|entry| match entry {
+                Entry::Item { action, .. } => action,
+                _ => None,
+            })
+            .filter(|choice| choice.command(&settings).is_none())
+            .collect();
+        assert_eq!(idle, [Action::Remove, Action::Quit].map(Choice::Panel));
+    }
+
     #[test]
     fn a_break_says_when_it_ends_and_offers_to_end_it() {
         let mut settings = Settings::default();

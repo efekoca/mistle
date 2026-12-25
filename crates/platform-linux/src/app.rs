@@ -13,7 +13,7 @@ use ash::vk;
 use effects_core::effects_break::Clock;
 use effects_core::hesper_schedule::{Activity, Calendar, returned};
 use effects_core::ipc::server::{Event as ServerEvent, Server};
-use effects_core::ipc::{Command, Message};
+use effects_core::ipc::{Command, Message, Snowballs};
 use effects_core::objects::{SnowballScope, snowball_screen};
 use effects_core::panel::{self, Action};
 use effects_core::plow::Plow;
@@ -441,10 +441,15 @@ impl App {
             }
             Event::Chosen(Choice::Panel(Action::Quit)) => return Heard::Quit,
             Event::Chosen(choice) => {
-                if let Some(command) = choice.command(self.control.settings())
+                let command = match choice {
+                    Choice::Panel(Action::Remove) => Some(self.removal()),
+                    choice => choice.command(self.control.settings()),
+                };
+                if let Some(command) = command
                     && let Err(e) = self.obey(command)
+                    && let Some(tray) = &self.tray
                 {
-                    eprintln!("{e}");
+                    tray.tell(&e);
                 }
             }
             Event::Client(ServerEvent::Left(_)) => {}
@@ -486,6 +491,19 @@ impl App {
             .collect();
         let off = &self.control.settings().screens_off;
         Ok(snowball_screen(screen, off, self.pointer(), screens)?)
+    }
+
+    /// Clears the screen the pointer is on, or every screen when nothing lies there.
+    fn removal(&mut self) -> Command {
+        let counts = self.counts();
+        let here = self.target(None).ok().map(|(key, _)| key).filter(|key| {
+            let mut lying = counts.screens.iter();
+            lying.any(|(on, balls, _)| on == key && *balls != Snowballs::default())
+        });
+        Command::RemoveSnowballs {
+            all: here.is_none(),
+            screen: here,
+        }
     }
 
     fn grant(

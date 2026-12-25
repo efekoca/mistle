@@ -136,6 +136,22 @@ impl Tray {
         Ok(Self { state, connection })
     }
 
+    /// Shows `why` as a notification: a choice from the menu did nothing.
+    pub fn tell(&self, why: &str) {
+        let (connection, why) = (self.connection.clone(), why.to_owned());
+        // The service that shows it may have to start first.
+        thread::spawn(move || {
+            const NAME: &str = "org.freedesktop.Notifications";
+            let path = "/org/freedesktop/Notifications";
+            let (actions, hints) = (Vec::<&str>::new(), HashMap::<&str, Variant>::new());
+            let note = ("Mistle", 0u32, "", &*why, "", actions, hints, -1i32);
+            let told = connection.call_method(Some(NAME), path, Some(NAME), "Notify", &note);
+            if let Err(e) = zbus::block_on(told) {
+                eprintln!("{why} (no notification: {e})");
+            }
+        });
+    }
+
     pub fn show(&self, shown: Shown) {
         let (icon, tip, menu) = {
             let mut state = self.state.lock().expect("no panic while held");
