@@ -27,7 +27,7 @@ const BELOW: f64 = 8.;
 const REACHES: [f64; 9] = [85., 78., 92., 71., 99., 64., 106., 57., 112.];
 /// The hind paws push off this far from the end of the lane at the latest.
 const TAKEOFF: f64 = 14.;
-/// The farthest run, and the farthest one towards the plow.
+/// The farthest run to a tree or a window, and the farthest one towards the plow.
 const RUN: f64 = 900.;
 const TOWARDS: f64 = 350.;
 /// The plow's distance when a cat that is up on its paws at last starts to run.
@@ -715,7 +715,14 @@ fn leap(wall: Wall, lane: Lane, drop: Option<Drop>, from: f64) -> Option<Refuge>
             } else {
                 refuge.leap - a
             };
-            let strain = (end >= TAKEOFF && (0. ..=RUN).contains(&way))
+            // The way along a taskbar or off a Dock to the edge of the screen may be long. The cat
+            // is faster than the plow, and whoever asks checks the time.
+            let farthest = if wall.edge == Edge::Screen {
+                f64::INFINITY
+            } else {
+                RUN
+            };
+            let strain = (end >= TAKEOFF && (0. ..=farthest).contains(&way))
                 .then(|| refuge.strain(from))
                 .flatten()?;
             Some((strain + (reach - REACHES[0]).abs() / 100., refuge))
