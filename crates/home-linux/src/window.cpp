@@ -214,7 +214,8 @@ int home_run(const Hooks *to, const Start *start) {
     channel.registerObject(QStringLiteral("bridge"), &bridge);
     page.setWebChannel(&channel);
     QFile library(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
-    library.open(QIODevice::ReadOnly);
+    if (!library.open(QIODevice::ReadOnly))
+        qWarning("Qt has no web channel for the page");
     QWebEngineScript shim;
     shim.setInjectionPoint(QWebEngineScript::DocumentCreation);
     shim.setWorldId(QWebEngineScript::MainWorld);

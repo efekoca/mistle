@@ -66,10 +66,11 @@ impl Agent {
 
     /// Hangs up, and calls again without waiting.
     pub fn redial(&self) {
-        let _ = self.again.send(());
+        // The old line first: the new one may be there as soon as it is asked for.
         if let Some(open) = &*self.line.lock().unwrap_or_else(PoisonError::into_inner) {
             let _ = open.shutdown(Shutdown::Both);
         }
+        let _ = self.again.send(());
     }
 }
 

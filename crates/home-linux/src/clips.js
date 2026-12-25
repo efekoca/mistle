@@ -23,6 +23,40 @@ const clipEncoder = (host, send, tell) => {
     return btoa(text);
   };
 
+  // How bright a point is in HD video, BT.709.
+  const light = (point) =>
+    (11966 * (point & 255) + 40254 * ((point >> 8) & 255) + 4064 * ((point >> 16) & 255) +
+      1081344) >> 16;
+
+  // The page's red, green and blue as HD video has them: the brightness of every point, then the
+  // blue and the red of every four. The web engine would take the numbers of older video.
+  const converted = (rgbx, width, height) => {
+    const from = new Uint32Array(rgbx.buffer, rgbx.byteOffset, width * height);
+    const to = new Uint8Array((width * height * 3) / 2);
+    let blues = width * height;
+    let reds = blues + blues / 4;
+    for (let row = 0; row < height; row += 2) {
+      for (let i = row * width, end = i + width; i < end; i += 2) {
+        const a = from[i];
+        const b = from[i + 1];
+        const c = from[i + width];
+        const d = from[i + width + 1];
+        to[i] = light(a);
+        to[i + 1] = light(b);
+        to[i + width] = light(c);
+        to[i + width + 1] = light(d);
+        // Side by side, each has room for the sum of four.
+        const both = (a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff);
+        const red = both & 0xffff;
+        const blue = both >> 16;
+        const green = ((a >> 8) & 255) + ((b >> 8) & 255) + ((c >> 8) & 255) + ((d >> 8) & 255);
+        to[blues++] = (28785 * blue - 6596 * red - 22189 * green + 33685504) >> 18;
+        to[reds++] = (28785 * red - 26145 * green - 2640 * blue + 33685504) >> 18;
+      }
+    }
+    return to;
+  };
+
   const settings = ({ width, height, fps }) => ({
     codec: "avc1.640033",
     width,
@@ -109,8 +143,10 @@ const clipEncoder = (host, send, tell) => {
     const { width, height, fps } = mine;
     const size = width * height * 4;
     try {
-      const picture = new VideoFrame(new Uint8Array(mine.memory, slot * size, size), {
-        format: "RGBX",
+      const drawn = new Uint8Array(mine.memory, slot * size, size);
+      const picture = new VideoFrame(converted(drawn, width, height), {
+        format: "I420",
+        colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false },
         codedWidth: width,
         codedHeight: height,
         timestamp: Math.round((frame_index * 1e6) / fps),
