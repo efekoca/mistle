@@ -36,7 +36,7 @@ fn sole_height(slot: u32, x: f32) -> f32 {
         sum += w * column_height(slot, c + i, last);
         weight += w;
     }
-    let h = sum / weight;
+    let h = sum / weight * floor_end(slot, x).x;
     if slot == DOCK {
         // The visible bed in snow_fs thins and curves down at both ends.
         let u = x - surf.x0;

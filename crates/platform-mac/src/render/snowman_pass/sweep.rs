@@ -221,17 +221,28 @@ fn metered_sweep_to_the_left() {
 
 #[test]
 fn lifting_the_pointer_above_snow_leaves_the_segment_intact() {
-    let mut stage = Stage::new(1);
-    let mut desk = Desk::new(W as f64, H as f64, &[]);
-    stage.snow.set_pointer(0., [120., 269.]);
-    stage.paint(&[], &[seed(&stage, 0, DEPTH)]);
-    sample(&mut stage, &mut desk, 0.1, [140., 267.]);
-    assert_eq!(stage.snow.params().gather_slot, 0);
-    assert_eq!(stage.scene.scooped(), 0);
-    assert_eq!(
-        stage.scene.test_heights(&stage.queue)[0][60..70],
-        [DEPTH; 10]
-    );
+    for (dock, depth, [from, to]) in [
+        (None, DEPTH, [[120., 269.], [140., 267.]]),
+        // Beside the Dock, less of the pile shows.
+        (
+            Some(Rect::new(30., 210., 300., 60.)),
+            10 * 256,
+            [[333., 262.], [346., 269.]],
+        ),
+    ] {
+        let mut stage = Stage::new(1);
+        let mut desk = Desk::new(W as f64, H as f64, &[]);
+        stage.snow.set_dock(dock);
+        stage.snow.step(&[], &[]);
+        stage.snow.set_pointer(0., from);
+        stage.paint(&[], &[seed(&stage, 0, depth)]);
+        sample(&mut stage, &mut desk, 0.1, to);
+        assert_eq!(stage.snow.params().gather_slot, 0);
+        assert_eq!(stage.scene.scooped(), 0);
+        let columns = (from[0].min(to[0]) / 2.) as usize..(from[0].max(to[0]) / 2.) as usize;
+        let heights = &stage.scene.test_heights(&stage.queue)[0][columns];
+        assert!(heights.iter().all(|&h| h == depth), "{dock:?}: {heights:?}");
+    }
 }
 
 #[test]

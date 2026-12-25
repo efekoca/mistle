@@ -1208,6 +1208,7 @@ mod tests {
         check_scalar("supply", offset_of!(Params, supply), 16);
         check_scalar("veil", offset_of!(Params, veil), 4);
         check_scalar("catching", offset_of!(Params, catching), 4);
+        check_scalar("floor_round", offset_of!(Params, floor_round), 4);
         assert_eq!(offset_of!(Params, veil) + 16, size_of::<Params>());
     }
 

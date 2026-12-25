@@ -10,6 +10,22 @@ const SINK: f64 = 0.2;
 const RISE: f64 = 0.21;
 /// It starts back a moment late, as if it had to come from farther than just out of sight.
 const FAR: f64 = 1.15;
+/// How far beside the Dock the floor's pile starts to curve down, in points.
+pub(super) const FLOOR_END: f32 = 30.;
+
+/// `Params::floor_round` for the Dock where it is, so that the pile takes its shape as it comes up.
+pub(super) fn floor_round(dock: Option<Rect>, floor: f32) -> f32 {
+    shelf(dock, floor.into()).map_or(0., |d| ((floor - d.y as f32) / FLOOR_END).clamp(0., 1.))
+}
+
+impl Params {
+    /// The share of its height that the floor's pile shows at `x`, as `floor_end` in snow.wgsl.
+    pub(crate) fn floor_share(&self, x: f32) -> f32 {
+        let [left, _, width, _] = self.rect[0];
+        let rest = 1. - ((left - x).max(x - left - width) / FLOOR_END).clamp(0., 1.);
+        1. - self.floor_round * (1. - (1. - rest * rest).sqrt())
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Slide {
@@ -183,6 +199,46 @@ mod tests {
             let turned = step(Some(up)).0.unwrap().y as f32;
             assert!((916. ..low).contains(&turned), "{hz}: {turned} {low}");
         }
+    }
+
+    #[test]
+    fn the_floor_snow_rounds_off_as_the_dock_comes_up() {
+        let mut snow = Snow::new(1512., 982., DENSITIES[0].1, 60.);
+        let up = Rect::new(400., 916., 712., 66.);
+        // The share that shows 40, 30, 6 and no points beside the Dock, on both sides.
+        let mut shares = |read: Option<Rect>| {
+            let dock = snow.dock_towards(read);
+            snow.set_dock(dock);
+            let p = snow.step(&[], &[]);
+            [40., 30., 6., 0.].map(|d| {
+                let [left, right] = [p.floor_share(400. - d), p.floor_share(1112. + d)];
+                assert!((left - right).abs() < 1e-5);
+                left
+            })
+        };
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        assert!(near(shares(Some(up)), [1., 1., 0.6, 0.]));
+        let mut last = 0.;
+        while last < 1. {
+            let [far, _, _, edge] = shares(None);
+            assert!(
+                far == 1. && edge >= last && edge - last < 0.3,
+                "{edge} {last}"
+            );
+            last = edge;
+        }
+        while last > 0. {
+            let [far, _, _, edge] = shares(Some(up));
+            assert!(
+                far == 1. && edge <= last && last - edge < 0.4,
+                "{edge} {last}"
+            );
+            last = edge;
+        }
+        // One at the side leaves the floor as it is.
+        let side = Rect::new(0., 200., 75., 600.);
+        assert_eq!(shares(Some(side)), [1.; 4]);
+        assert_eq!(shares(None), [1.; 4]);
     }
 
     #[test]

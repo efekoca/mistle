@@ -128,11 +128,12 @@ impl Bed {
         }
     }
 
-    fn row(&self, slot: usize, surface: Surface, p: &Params) -> Row<'_> {
+    fn row<'a>(&'a self, slot: usize, surface: Surface, params: &'a Params) -> Row<'a> {
         Row {
             heights: &self.rows[usize::from(slot != 0)],
             surface,
-            corner: (slot == DOCK).then_some(p.dock_corner),
+            slot,
+            params,
         }
     }
 
@@ -209,7 +210,8 @@ impl Bed {
 struct Row<'a> {
     heights: &'a [u32; COLS],
     surface: Surface,
-    corner: Option<[f32; 4]>,
+    slot: usize,
+    params: &'a Params,
 }
 
 impl Row<'_> {
@@ -219,7 +221,11 @@ impl Row<'_> {
     }
 
     fn profile(&self, x: f32, height: f32) -> (f32, f32) {
-        if let Some([r, end, slope, square]) = self.corner {
+        if self.slot == 0 {
+            return (height * self.params.floor_share(self.surface.x0 + x), 0.);
+        }
+        if self.slot == DOCK {
+            let [r, end, slope, square] = self.params.dock_corner;
             let d = x.min(self.surface.width - x);
             if d <= end {
                 return (0., 0.);
@@ -276,6 +282,23 @@ impl Row<'_> {
 mod tests {
     use super::*;
     use effects_core::DENSITIES;
+
+    #[test]
+    fn the_floor_thins_out_beside_the_dock() {
+        let mut snow = Snow::new(256., 144., DENSITIES[0].1, 60.);
+        snow.set_dock(Some(Rect::new(100., 80., 100., 64.)));
+        snow.step(&[], &[]);
+        let bed = Bed {
+            rows: [[10 * FIXED as u32; COLS]; 2],
+            frame: Some(BedFrame::from(&snow)),
+        };
+        for (x, height) in [(60., 10.), (94., 6.), (206., 6.), (240., 10.)] {
+            let sole = bed.row(0, snow.params().surface[0], snow.params());
+            assert!((sole.sole_height(x) - height).abs() < 1e-3, "{x}");
+            assert!((bed.snow_top(snow.params(), 0, x) - 144. + height).abs() < 1e-3);
+        }
+        assert_eq!(bed.snow_top(snow.params(), 0, 100.), f32::INFINITY);
+    }
 
     #[test]
     fn bed_freshness_keeps_exact_frame_windows_after_days_of_uptime() {

@@ -348,7 +348,8 @@ pub struct Params {
     pub held_balls: u32,
     /// Bit i: the window at `rect[i]` catches snow, so it takes some from the edges behind it.
     pub catching: u32,
-    pub padding: f32,
+    /// How round the floor's pile ends beside the Dock: 0 without one at the bottom, 1 once it is up.
+    pub floor_round: f32,
 }
 
 /// Ambient snow height cap in points, matching `max_height` in snow.wgsl.
@@ -1017,6 +1018,7 @@ impl Snow {
             p.rect[0] = [d.x as f32, d.y as f32, d.width as f32, d.height as f32];
             order = 1;
         }
+        p.floor_round = dock::floor_round(dock, p.screen[1]);
         p.catching = 0;
         let mut masks = Vec::with_capacity(windows.len().min(RECTS));
         let mut next = catching.iter().peekable();
@@ -2980,6 +2982,7 @@ mod tests {
             ("CLOCK_TURNS", CLOCK_TURNS),
             ("SPILL", SPILL.into()),
             ("FIXED", FIXED),
+            ("FLOOR_END", dock::FLOOR_END.into()),
             ("BALLS", BALLS as f64),
             ("BLADE_FADE", effects_core::plow::BLADE_FADE),
             (
@@ -3061,7 +3064,8 @@ mod tests {
             supply,
             veil,
             held_balls,
-            catching
+            catching,
+            floor_round
         );
         assert_eq!(members, rust);
         assert!(span <= 4096, "exceeds Metal setBytes limit: {span}");

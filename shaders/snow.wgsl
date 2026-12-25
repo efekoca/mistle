@@ -171,6 +171,8 @@ struct Params {
     held_balls: u32,
     // Bit r: the window at rect[r] catches snow, so it takes some from the edges behind it.
     catching: u32,
+    // How round the floor's pile ends beside the Dock: 0 without one at the bottom, 1 once it is up.
+    floor_round: f32,
 }
 
 struct Particle {
@@ -351,6 +353,28 @@ fn corner_profile(d: f32, curve: vec4f) -> vec4f {
                  dx / max(dy, 1e-3), 6.0 * t * (1.0 - t) * curve.z);
 }
 
+const FLOOR_END: f32 = 30.0;
+
+// The share of a pile's height that shows at `x`, and its slope: the floor's pile curves down to
+// nothing beside the Dock instead of being cut off by it.
+fn floor_end(slot: u32, x: f32) -> vec2f {
+    if slot != 0u || params.floor_round == 0.0 {
+        return vec2f(1.0, 0.0);
+    }
+    let dock = params.rect[0];
+    let before = dock.x - x;
+    let after = x - dock.x - dock.z;
+    let d = max(before, after);
+    if d <= 0.0 {
+        return vec2f(1.0 - params.floor_round, 0.0);
+    }
+    let rest = 1.0 - min(d / FLOOR_END, 1.0);
+    let share = sqrt(1.0 - rest * rest);
+    let slope = rest / (max(share, 0.05) * FLOOR_END);
+    return vec2f(mix(1.0, share, params.floor_round),
+                 params.floor_round * select(slope, -slope, before > after));
+}
+
 // Linear light to the sRGB transfer curve, which Display P3 shares. The compositor blends the stored
 // bytes as encoded and premultiplied, so colour is computed linear and stored as (encode(c) * a, a).
 fn encode(c: vec3f) -> vec3f {
@@ -437,7 +461,7 @@ fn land_on(s: u32, prev: vec2f, p: Particle, area: f32) -> bool {
     let units = atomicLoad(&heights[idx]);
     let h = f32(units) / FIXED;
     var base = surf.y;
-    var top = base - h;
+    var top = base - h * floor_end(s, p.pos.x).x;
     let d = min(u, surf.width - u);
     let curve = surface_corner(s);
     if s != 0u && d < curve.x {
@@ -577,7 +601,8 @@ fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: ve
     let surf = params.surface[slot];
     var s = pcg(slot * COLS + clump) ^ pcg(bitcast<u32>(params.time));
     var p: Particle;
-    p.pos = vec2f(surf.x0 + (f32(c) + rand(&s)) * surf.col_w, surf.y - base - h * rand(&s));
+    p.pos.x = surf.x0 + (f32(c) + rand(&s)) * surf.col_w;
+    p.pos.y = surf.y - (base + h * rand(&s)) * floor_end(slot, p.pos.x).x;
     if snow_hidden(p.pos, surf.order) {
         return;
     }
@@ -602,10 +627,11 @@ fn within(t: vec2f, a: f32, d: f32, lo: f32, hi: f32) -> vec2f {
     return vec2f(max(t.x, min(u, v)), min(t.y, max(u, v)));
 }
 
-// The height the column at `x` keeps after the pointer's path this frame, or -1 if the path
-// misses it. The pointer sweeps the snow from its depth up, and reaches a pile only from above the
-// surface's edge: never through its own window.
-fn swept(x: f32, y: f32) -> f32 {
+// The stored height the column of slot `s` at `x` keeps after the pointer's path this frame, or -1
+// if the path misses it. The pointer sweeps the snow from its depth up, and reaches a pile only from
+// above the surface's edge: never through its own window.
+fn swept(s: u32, x: f32) -> f32 {
+    let y = params.surface[s].y;
     let r = params.reach;
     let a = params.sweep.xy;
     let d = params.sweep.zw - a;
@@ -614,7 +640,7 @@ fn swept(x: f32, y: f32) -> f32 {
     if t.x > t.y {
         return -1.0;
     }
-    return max(y - max(a.y + t.x * d.y, a.y + t.y * d.y) - r, 0.0);
+    return max(y - max(a.y + t.x * d.y, a.y + t.y * d.y) - r, 0.0) / max(floor_end(s, x).x, 0.05);
 }
 
 // A hard crop in the middle of the desktop cuts straight through a moving
@@ -685,7 +711,7 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     }
     let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
     if (params.sweep_mask & (1u << s)) != 0u {
-        let keep = i32(swept(x, surf.y) * FIXED);
+        let keep = i32(swept(s, x) * FIXED);
         let mid = surf.y - 0.5 * f32(h + keep) / FIXED;
         if keep >= 0 && h > keep && !snow_hidden(vec2f(x, mid), surf.order) {
             if h - keep >= i32(FIXED / 4.0) {
@@ -916,7 +942,7 @@ fn gather() {
         let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
         let pt = mix(a, b, saturate((x - a.x) / (b.x - a.x)));
         let h = f32(atomicLoad(&relaxed[offset + u32(c)])) / FIXED;
-        let top = surf.y - h;
+        let top = surf.y - h * floor_end(slot, x).x;
         if pt.y <= top || (c == first && a.y <= top) || (c == last && b.y <= top)
             || snow_hidden(pt, surf.order) || object_visibility(pt, params.foreground_balls == 0xffffffffu) == 0.0 {
             return;
@@ -929,7 +955,7 @@ fn gather() {
         let idx = offset + u32(c);
         let h = atomicLoad(&relaxed[idx]);
         let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
-        let keep = max(u32(f32(h) * SCOOP_KEEP), u32(max(swept(x, surf.y), 0.0) * FIXED));
+        let keep = max(u32(f32(h) * SCOOP_KEEP), u32(max(swept(slot, x), 0.0) * FIXED));
         let want = (left + u32(rem) - 1u) / u32(rem);
         let cut = min(want, h - min(h, keep));
         atomicStore(&relaxed[idx], h - cut);
@@ -994,7 +1020,8 @@ fn pile_height(slot: u32, x: f32) -> vec2f {
     let d = 1.5 * (p1 - p2) + 0.5 * (p3 - p0);
     var h = p1 + t * (a + t * (b + t * d));
     let slope = mix(a, 0.5 * (p3 - p1), t) * surf.inv_col_w;
-    return select(vec2f(0.0), vec2f(h, slope), h > 0.0);
+    let end = floor_end(slot, x);
+    return select(vec2f(0.0), vec2f(h * end.x, slope * end.x + h * end.y), h > 0.0);
 }
 
 // The pile where it meets one point of the screen.
