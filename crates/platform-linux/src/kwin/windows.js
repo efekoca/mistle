@@ -31,6 +31,7 @@ function describe(w) {
         fullscreen: w.fullScreen,
         minimized: w.minimized,
         here: here(w),
+        active: w.active,
         moving: w.move || w.resize,
     };
 }

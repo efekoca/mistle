@@ -43,6 +43,9 @@ pub struct Reported {
     pub minimized: bool,
     /// On the current virtual desktop and activity.
     pub here: bool,
+    /// Has the keyboard.
+    #[serde(default)]
+    pub active: bool,
     pub moving: bool,
     /// When KWin sent it, in milliseconds since the Unix epoch.
     #[serde(default)]
@@ -102,6 +105,12 @@ impl Windows {
         }
     }
 
+    /// The window with the keyboard, by its small id, once a snapshot has named it.
+    pub fn active(&self) -> Option<u32> {
+        let w = self.latest.iter().find(|w| w.active)?;
+        self.ids.get(&w.id).copied()
+    }
+
     /// App windows front to back. Windows elsewhere are held so their snow waits.
     pub fn snapshot(&mut self, seen: f64) -> Snapshot {
         let mut snapshot = Snapshot::default();
@@ -143,7 +152,7 @@ mod tests {
             {"id":"{a}","pid":11,"kind":"app","x":100,"y":80,"w":640,"h":480,"fullscreen":false,"minimized":false,"here":true,"moving":false},
             {"id":"{m}","pid":11,"kind":"app","x":0,"y":0,"w":300,"h":200,"fullscreen":false,"minimized":true,"here":true,"moving":false},
             {"id":"{e}","pid":12,"kind":"app","x":5,"y":5,"w":300,"h":200,"fullscreen":false,"minimized":false,"here":false,"moving":false},
-            {"id":"{b}","pid":12,"kind":"app","x":400,"y":300,"w":500,"h":400,"fullscreen":false,"minimized":false,"here":true,"moving":false},
+            {"id":"{b}","pid":12,"kind":"app","x":400,"y":300,"w":500,"h":400,"fullscreen":false,"minimized":false,"here":true,"active":true,"moving":false},
             {"id":"{p}","pid":13,"kind":"above","x":20,"y":20,"w":200,"h":60,"fullscreen":false,"minimized":false,"here":true,"moving":false},
             {"id":"{o}","pid":99,"kind":"app","x":0,"y":0,"w":1600,"h":1000,"fullscreen":false,"minimized":false,"here":true,"moving":false},
             {"id":"{k}","pid":10,"kind":"dock","x":0,"y":956,"w":1600,"h":44,"fullscreen":false,"minimized":false,"here":true,"moving":false}
@@ -177,6 +186,7 @@ mod tests {
         assert_eq!(s.held, [3]);
         assert_eq!(s.minimised, [4]);
         assert!(s.windows.iter().all(|w| w.seen == 2.0));
+        assert_eq!(windows.active(), Some(2));
     }
 
     #[test]
