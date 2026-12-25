@@ -68,6 +68,8 @@ fn owned(value: impl Into<Variant<'static>>) -> OwnedVariant {
 
 struct State {
     shown: Shown,
+    /// The desktop's leave to open a window, from the last click.
+    token: Option<String>,
     revision: u32,
     /// Every entry the menu has had; its place here plus one is its number. Plasma takes a number
     /// it knows for the same kind of entry as before, and a late click must still mean what it said.
@@ -101,6 +103,7 @@ impl Tray {
         let icons = write_icons().map_err(|e| format!("write the tray icon: {e}"))?;
         let state = Arc::new(Mutex::new(State {
             shown,
+            token: None,
             revision: 1,
             keys: Vec::new(),
         }));
@@ -150,6 +153,12 @@ impl Tray {
                 eprintln!("{why} (no notification: {e})");
             }
         });
+    }
+
+    /// The leave to open a window that came with the last click.
+    pub fn token(&self) -> Option<String> {
+        let mut state = self.state.lock().expect("no panic while held");
+        state.token.take()
     }
 
     pub fn show(&self, shown: Shown) {
@@ -289,7 +298,7 @@ impl Item {
         )
     }
 
-    /// There is no window to open, so any click opens the menu.
+    /// Everything is in the menu, so any click opens it.
     #[zbus(property)]
     fn item_is_menu(&self) -> bool {
         true
@@ -298,6 +307,11 @@ impl Item {
     #[zbus(property)]
     fn menu(&self) -> ObjectPath<'_> {
         ObjectPath::from_static_str_unchecked(MENU)
+    }
+
+    fn provide_xdg_activation_token(&self, token: String) {
+        let mut state = self.state.lock().expect("no panic while held");
+        state.token = Some(token);
     }
 
     #[zbus(signal)]
@@ -552,6 +566,7 @@ mod tests {
                 item("Pause", Some(Choice::Panel(Action::Pause))),
                 wind("Wind — Calm"),
             ]),
+            token: None,
             revision: 1,
             keys: Vec::new(),
         };
@@ -599,6 +614,7 @@ mod tests {
         };
         let mut state = State {
             shown: shown(0),
+            token: None,
             revision: 1,
             keys: Vec::new(),
         };

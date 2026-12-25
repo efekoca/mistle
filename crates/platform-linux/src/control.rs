@@ -36,6 +36,8 @@ pub struct Control {
     pub game: bool,
     /// There are frames to draw a cat from.
     pub cats: bool,
+    /// There is a settings window to open.
+    pub home: bool,
     /// What crosses the screens now, and whether anything could.
     pub event: panel::Event,
     pub lively: bool,
@@ -68,6 +70,7 @@ impl Control {
             saving: false,
             game: false,
             cats: false,
+            home: false,
             event: panel::Event::Idle,
             lively: false,
         };
@@ -107,6 +110,15 @@ impl Control {
             let _ = self.save(|saved| saved.effects_break = after);
         }
         before.is_some() && after.is_none()
+    }
+
+    /// True once for a profile that has not seen the tour, if that can be remembered.
+    pub fn owes_tour(&mut self) -> bool {
+        if self.path.is_none() || self.settings.toured {
+            return false;
+        }
+        self.settings.toured = true;
+        self.save(|saved| saved.toured = true).is_ok()
     }
 
     /// Only what `edit` changes is written, so command-line choices stay out of the file.
@@ -275,7 +287,7 @@ impl Control {
             event_available: self.lively,
             can_remove: lying
                 .any(|(key, balls, _)| Some(&**key) == here && *balls != ipc::Snowballs::default()),
-            has_home: false,
+            has_home: self.home,
             can_undo_remove: counts.undo.is_some(),
             can_hide_else: false,
             else_hidden: false,
@@ -390,6 +402,23 @@ mod tests {
                 saved.dock_support,
                 "snow lies on the panel unless told not to"
             );
+        });
+    }
+
+    #[test]
+    fn the_tour_is_owed_once() {
+        in_folder("tour", |path| {
+            let start = || {
+                let settings = Settings::recover(path).unwrap();
+                Control::new(settings, Some(path.into()), clock(0), 0.0)
+            };
+            assert!(start().owes_tour());
+            assert!(!start().owes_tour());
+        });
+        in_folder("broken-tour", |path| {
+            std::fs::write(path, "{").unwrap();
+            let mut broken = Control::new(Settings::default(), Some(path.into()), clock(0), 0.0);
+            assert!(!broken.owes_tour(), "it would come back every time");
         });
     }
 

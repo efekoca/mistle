@@ -37,7 +37,7 @@ use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray};
-use crate::{Options, games, ipc};
+use crate::{Options, games, home, ipc};
 
 /// Breeze rounds its windows this much. Provisional: a theme can change it.
 const WINDOW_RADIUS: f32 = 5.0;
@@ -52,6 +52,8 @@ enum Event {
     Chosen(Choice),
     /// How writing the objects went.
     Saved(Result<(), String>),
+    /// Why the settings window didn't open.
+    Homeless(String),
 }
 
 /// Wakes the loop from another thread.
@@ -267,6 +269,7 @@ struct Around {
 }
 
 struct App {
+    mailbox: Mailbox,
     control: Control,
     overlay: Overlay,
     painter: Rc<Painter>,
@@ -314,7 +317,12 @@ pub fn run(options: Options) -> Result<(), String> {
         .map_err(|e| match e.kind() {
             io::ErrorKind::AddrInUse => "Mistle is already running".to_owned(),
             _ => format!("couldn't open Mistle's folder: {e}"),
-        })?;
+        });
+    let server = match server {
+        // Whoever starts it again looks for its settings.
+        Err(_) if options.path.is_some() && home::reached() => return Ok(()),
+        server => server?,
+    };
     let overlay = Overlay::connect()?;
     // For trying the slower way, which some drivers need, on any machine.
     let copying = std::env::var_os("MISTLE_COPY_FRAMES").is_some();
@@ -357,6 +365,7 @@ pub fn run(options: Options) -> Result<(), String> {
     control.objects_error = desktop.load_error();
     let start = Instant::now();
     let mut app = App {
+        mailbox: mailbox.clone(),
         control,
         overlay,
         painter,
@@ -385,6 +394,10 @@ pub fn run(options: Options) -> Result<(), String> {
         })
     };
     app.tray = tray.inspect_err(|e| eprintln!("no tray icon: {e}")).ok();
+    app.control.home = home::program().is_some();
+    if app.control.home && app.control.owes_tour() {
+        app.open_home(true);
+    }
     loop {
         mailbox.silence();
         for event in inbox.try_iter() {
@@ -444,12 +457,13 @@ impl App {
                 }
             }
             Event::Chosen(Choice::Panel(Action::Quit)) => return Heard::Quit,
+            Event::Chosen(Choice::Panel(Action::Settings)) => self.open_home(false),
+            Event::Homeless(why) => self.tell(&why),
             Event::Chosen(choice) => {
                 if let Some(command) = choice.command(self.control.settings())
                     && let Err(e) = self.obey(command)
-                    && let Some(tray) = &self.tray
                 {
-                    tray.tell(&e);
+                    self.tell(&e);
                 }
             }
             Event::Client(ServerEvent::Left(_)) => {}
@@ -461,6 +475,23 @@ impl App {
             }
         }
         Heard::Fine
+    }
+
+    /// Shows `why` something the user asked for didn't happen.
+    fn tell(&self, why: &str) {
+        match &self.tray {
+            Some(tray) => tray.tell(why),
+            None => eprintln!("{why}"),
+        }
+    }
+
+    fn open_home(&self, tour: bool) {
+        let mailbox = self.mailbox.clone();
+        let token = self.tray.as_ref().and_then(Tray::token);
+        let failed = move |why| mailbox.post(Event::Homeless(why));
+        if let Err(e) = home::open(tour, token, failed) {
+            self.tell(&format!("Settings couldn’t open: {e}"));
+        }
     }
 
     /// Lets the user's hand move what it holds.

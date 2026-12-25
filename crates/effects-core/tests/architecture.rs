@@ -7,7 +7,13 @@ use std::process::Command;
 use serde_json::Value;
 
 /// The only crates that may contain unsafe code. A crate added later is held to the rule.
-const SYSTEM_LAYERS: [&str; 4] = ["platform-mac", "platform-win", "platform-linux", "home-win"];
+const SYSTEM_LAYERS: [&str; 5] = [
+    "platform-mac",
+    "platform-win",
+    "platform-linux",
+    "home-win",
+    "home-linux",
+];
 
 struct Graph {
     metadata: Value,
@@ -103,6 +109,8 @@ fn crates_depend_only_downwards() {
         ("effects-core", &[][..]),
         ("effects-render", &["effects-core"][..]),
         ("home-win", &["effects-core"][..]),
+        // The same page, and what stands behind it on any system.
+        ("home-linux", &["effects-core", "home-win"][..]),
         ("platform-mac", &["effects-core", "effects-render"][..]),
         ("platform-win", &["effects-core", "effects-render"][..]),
         ("platform-linux", &["effects-core", "effects-render"][..]),

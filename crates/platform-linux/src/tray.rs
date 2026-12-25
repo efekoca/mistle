@@ -137,6 +137,9 @@ impl Shown {
         let surprises = settings.hesper_auto();
         menu.push(switch("Surprise Visits", surprises, Choice::Surprises));
         menu.push(Entry::Separator);
+        let settings_entry = (panel.settings.availability == Availability::Enabled)
+            .then(|| item(panel.settings, Mark::None));
+        menu.extend(settings_entry);
         menu.push(item(panel.quit, Mark::None));
         Self {
             menu,
@@ -157,7 +160,7 @@ mod tests {
             event: Event::Idle,
             event_available: state == State::Snowing,
             can_remove: false,
-            has_home: false,
+            has_home: true,
             can_undo_remove: state == State::Snowing,
             can_hide_else: false,
             else_hidden: false,
@@ -208,6 +211,7 @@ mod tests {
                 "Invite Hesper",
                 "Surprise Visits",
                 "-",
+                "Settings…",
                 "Quit"
             ]
         );
@@ -221,7 +225,7 @@ mod tests {
         assert_eq!((&*s.tip, s.sleeping), ("Mistle — Snowing", false));
     }
 
-    /// The agent itself sees to quitting; any other entry without a command would do nothing.
+    /// The agent itself sees to these two; any other entry without a command would do nothing.
     #[test]
     fn every_entry_does_something() {
         let settings = Settings::default();
@@ -233,7 +237,7 @@ mod tests {
             })
             .filter(|choice| choice.command(&settings).is_none())
             .collect();
-        assert_eq!(idle, [Choice::Panel(Action::Quit)]);
+        assert_eq!(idle, [Action::Settings, Action::Quit].map(Choice::Panel));
     }
 
     #[test]

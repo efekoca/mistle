@@ -1,0 +1,142 @@
+//! What the page says on Linux where its words are Windows'. Longer phrases come first.
+
+use std::borrow::Cow;
+
+const WORDS: [(&str, &str); 26] = [
+    (
+        "You can now uninstall it from Windows Settings, Apps, Installed apps.",
+        "You can now remove it with your software manager, or delete its AppImage.",
+    ),
+    (
+        "You can now uninstall it from Windows Settings → Apps → Installed apps.",
+        "You can now remove it with your software manager.",
+    ),
+    (
+        "Or right-click Mistle in the Start menu and select Uninstall.",
+        "If you use the AppImage, delete the file.",
+    ),
+    (
+        "right-click Mistle in the Start menu → Uninstall, or open Settings → Apps → Installed apps.",
+        "remove Mistle with your software manager, or delete its AppImage.",
+    ),
+    (
+        "Check Mistle under Settings → Apps → Startup.",
+        "Check Mistle in System Settings → Autostart.",
+    ),
+    (
+        "Turning it off brings a slideshow or Windows Spotlight back as a still picture.",
+        "Turning it off brings your own wallpaper back.",
+    ),
+    (
+        "Couldn’t open Windows Startup Apps settings. Open Settings → Apps → Startup manually.",
+        "Couldn’t open System Settings. Open Autostart there yourself.",
+    ),
+    (
+        "Windows Startup is disabled or awaiting approval. Turn on Mistle in Settings → Apps → Startup.",
+        "Mistle isn’t allowed to start by itself. Turn it on in System Settings → Autostart.",
+    ),
+    ("Open Startup Apps", "Open Autostart"),
+    (
+        "Waiting for Windows to confirm",
+        "Waiting for the desktop to confirm",
+    ),
+    (
+        "along the top edge of the Windows taskbar and adjusts automatically when the taskbar auto-hides or moves.",
+        "along the top edge of the panel and adjusts when the panel moves.",
+    ),
+    ("the Windows taskbar", "the panel"),
+    (
+        "The taskbar stays accessible.",
+        "The panel stays accessible.",
+    ),
+    ("the taskbar", "the panel"),
+    ("Taskbar Support", "Panel Support"),
+    ("Windows & Taskbar", "Windows & Panel"),
+    ("Window & taskbar layout", "Window & panel layout"),
+    ("Windows tells Mistle", "KWin tells Mistle"),
+    ("the Windows clipboard", "the clipboard"),
+    ("Windows Power Saver", "Power Save mode"),
+    ("in Power Saver", "in Power Save mode"),
+    ("while Power Saver or", "while Power Save mode or"),
+    ("when you sign in to Windows", "when you log in"),
+    ("in File Explorer", "in the file manager"),
+    (
+        "while your PC is on battery",
+        "while your computer is on battery",
+    ),
+    ("Mistle Home for Windows", "Mistle Home"),
+];
+
+pub fn here(text: &str) -> Cow<'_, str> {
+    WORDS
+        .iter()
+        .fold(text.into(), |text: Cow<'_, str>, (there, here)| {
+            if text.contains(there) {
+                text.replace(there, here).into()
+            } else {
+                text
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page::sources;
+
+    #[test]
+    fn every_phrase_is_still_on_the_page() {
+        for (i, (there, _)) in WORDS.iter().enumerate() {
+            let found = sources().any(|(_, text)| {
+                let before = WORDS[..i].iter();
+                let text = before.fold(text.to_owned(), |t, (a, b)| t.replace(a, b));
+                text.contains(there)
+            });
+            assert!(found, "the page no longer says: {there}");
+        }
+    }
+
+    /// Words that are Windows' own, in what a line shows; names in the code don't count.
+    #[test]
+    fn nothing_on_the_page_speaks_of_windows_the_system() {
+        const OURS: [&str; 2] = ["Keep Windows Clean", "Windows & Panel"];
+        const THEIRS: [&str; 8] = [
+            "taskbar",
+            "Taskbar",
+            "Start menu",
+            "Explorer",
+            "Startup",
+            "Installed apps",
+            "Power Saver",
+            "Windows",
+        ];
+        for (name, text) in sources().filter(|(name, _)| name.ends_with(".js")) {
+            let text = here(text);
+            for line in text.lines().map(str::trim) {
+                if ["*", "/*", "//"].iter().any(|mark| line.starts_with(mark)) {
+                    continue;
+                }
+                let quote = |c| matches!(c, '"' | '`');
+                let (Some(from), Some(to)) = (line.find(quote), line.rfind(quote)) else {
+                    continue;
+                };
+                let mut said = line[from..to].to_owned();
+                for phrase in OURS {
+                    said = said.replace(phrase, "");
+                }
+                let mut words = THEIRS.iter();
+                let whole = |word: &&&str| {
+                    said.match_indices(**word).any(|(at, found)| {
+                        let around = [
+                            said[..at].chars().next_back(),
+                            said[at + found.len()..].chars().next(),
+                        ];
+                        let joins = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+                        !around.into_iter().flatten().any(joins)
+                    })
+                };
+                assert_eq!(words.find(whole), None, "{name}: {line}");
+            }
+        }
+    }
+}

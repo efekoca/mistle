@@ -148,12 +148,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-      - name: Software Vulkan and SPIR-V tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 vulkan-validationlayers spirv-tools
+      - name: Software Vulkan, SPIR-V tools and Qt
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 vulkan-validationlayers spirv-tools qt6-webengine-dev
       - name: Lint
-        run: cargo clippy --locked -p platform-linux -p agent --all-targets -- -D warnings
+        run: cargo clippy --locked -p platform-linux -p home-linux -p agent --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked -p platform-linux -p agent
+        run: cargo test --locked -p platform-linux -p home-linux -p agent
         env:
           MISTLE_REQUIRE_VULKAN: 1
           VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
