@@ -2,6 +2,18 @@
 
 What changed for people using Mistle, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## 1.0.2
+
+Small fixes, most of them around the Dock.
+
+- The Christmas tree stands on the Dock with all of its gifts. At the very end, one of them used to hang in the air.
+- When the Dock grows or shrinks, the tree glides to its new place instead of jumping.
+- Snow lies on the round corners of the Dock at every Dock size, also when the Dock is at the side of the screen.
+- At the bottom of the screen, snow ends in a curve beside the Dock instead of a straight edge.
+- If macOS misses that you let go of the mouse button, what you were dragging is put down. Before, it stayed in your hand and you couldn't pick up anything else.
+- Kiri runs from the snowplow however wide the Dock is.
+- You can pick Kiri up by the middle while the cat is curled up.
+
 ## 1.0.1
 
 Fixes for what turned up after the first release.

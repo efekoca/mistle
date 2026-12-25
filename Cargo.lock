@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "effects-core",
  "platform-linux",
@@ -193,7 +193,7 @@ checksum = "635a2c55660028df17abb43c09bcf7b7e04cad40f7cd4c6faf2f5edc8b0b7843"
 
 [[package]]
 name = "effects-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "effects-render"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytemuck",
  "effects-core",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "home-win"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64",
  "effects-core",
@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "platform-mac"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "block2",
  "dispatch2",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "platform-win"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "effects-core",
  "effects-render",
