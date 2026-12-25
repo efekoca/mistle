@@ -152,7 +152,7 @@ fn path_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Pa
 @fragment
 fn path_fs(in: PathOut) -> @location(0) vec4f {
     let px = fwidth(in.world.y);
-    let shown = object_visibility(in.world, true);
+    let shown = object_visibility(in.world, true, px);
     if shown <= 0.0 { return vec4f(0.0); }
     let p = in.local;
     let s = in.style;

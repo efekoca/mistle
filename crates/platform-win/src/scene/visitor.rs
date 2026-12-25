@@ -69,8 +69,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// Whether the visitor's swept bounds are clipped away, off screen, or fully covered by the
-    /// taskbar/Dock surface.
+    /// Whether the visitor's swept bounds are clipped away or off screen.
     pub fn hidden(&self, params: &Params) -> bool {
         // Swept bounds include the lantern, filtered sole edges and room for
         // a full snow bed. Leave partial coverage to the fragment shader.
@@ -79,11 +78,7 @@ impl Frame {
         let right = (x + FRONT as f32).min(self.clip[1]).min(params.screen[0]);
         let top = (y - VISITOR_HEIGHT as f32 - 32.0).max(0.0);
         let bottom = (y + 2.0).min(params.screen[1]);
-        let covers = |[rx, ry, rw, rh]: [f32; 4]| {
-            rx <= left && rx + rw >= right && ry <= top && ry + rh >= bottom
-        };
         !(left < right && top < bottom)
-            || (params.surface[DOCK].width > 0.0 && covers(params.rect[0]))
     }
 }
 
@@ -541,14 +536,6 @@ mod tests {
             1.0,
             &params
         ));
-
-        // Fully covered by Dock hides the visitor, while a plain app window does not.
-        params.rect[0] = [26.0, 0.0, 80.0, 96.0];
-        params.rects = 1;
-        params.surface[DOCK].width = 80.0;
-        assert!(!is_visible(&frame, 1.0, &params));
-        params.surface[DOCK].width = 0.0;
-        assert!(is_visible(&frame, 1.0, &params));
 
         // Feather: star stage requests curved gate cut (-1), Dock edge tapers 0..=16, floor = 0.
         assert_eq!(feather(true, &params, ANCHOR, CLIP), -1.0);

@@ -387,6 +387,32 @@ fn lift_follows_the_loaded_paws_across_a_step_in_the_bed() {
 }
 
 #[test]
+fn the_cat_stands_on_the_round_end_of_the_floor_snow() {
+    let mut frame = vec![0u8; FRAME_BYTES];
+    srgb_rgba_to_p3_bgra(&synthetic_frame(0), FRAME_W, FRAME_H, &mut frame);
+    // Its paws are 36 and 6 pt from the Dock, where three fifths of the depth are left.
+    let mut stage = Stage::new(STAGE_SIZE, STAGE_SCALE, STAGE_FPS, None);
+    stage.snow.set_dock(Some(Rect::new(306., 280., 200., 44.)));
+    let mut top = |support: Support, depth: u32| {
+        stage.scene.set_cat_quad_frame(
+            [FRAME_W, FRAME_H],
+            &frame,
+            QUAD_SIZE_PT,
+            ORIGIN_PX,
+            ANCHOR_PT,
+            support,
+        );
+        stage.crown(depth) as f32 / STAGE_SCALE as f32
+    };
+    let paws = [-18., 12., 0., 0.];
+    let bare = top([paws, [1., 0., 0., 0.]], 0);
+    for (weights, expected) in [([1., 0., 0., 0.], 11.2), ([0., 1., 0., 0.], 6.72)] {
+        let lift = bare - top([paws, weights], 16);
+        assert!((lift - expected).abs() <= 0.5, "{weights:?}: {lift}");
+    }
+}
+
+#[test]
 fn record_streams_raw_frames_through_real_stage() {
     struct TempFile(std::path::PathBuf);
     impl Drop for TempFile {

@@ -99,13 +99,12 @@ fn deposit_shatter() {
 
 fn shatter_visibility(world: vec2f, slot: u32, foreground: bool, px: f32) -> f32 {
     if foreground {
-        let dock = params.surface[DOCK].width > 0.0 && slot != DOCK && inside(world, params.rect[0]);
-        return select(1.0, 0.0, dock);
+        return select(1.0, past_glass(world, px), slot != DOCK && at_dock(world));
     }
     if slot > 0u && slot < SLOTS {
         return uncovered(world, params.surface[slot].order, params.window_corner.x, px);
     }
-    return object_visibility(world, false);
+    return object_visibility(world, false, px);
 }
 
 struct ShatterClumpOut {

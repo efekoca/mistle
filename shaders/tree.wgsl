@@ -87,7 +87,7 @@ fn thrown_light(in: TreeOut) -> vec4f {
 @fragment
 fn tree_fs(in: TreeOut) -> @location(0) vec4f {
     let pixel = fwidth(in.atlas.y) * 3.0;
-    let shown = object_visibility(in.world, params.foreground_tree != 0u);
+    let shown = object_visibility(in.world, params.foreground_tree != 0u, fwidth(in.world.y));
     if shown <= 0.0 {
         return vec4f(0.0);
     }

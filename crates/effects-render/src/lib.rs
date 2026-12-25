@@ -306,6 +306,8 @@ pub struct Params {
     pub window_corner: [f32; 4],
     /// The Dock's glass has a different curvature from a window's title bar.
     pub dock_corner: [f32; 4],
+    /// The Dock's glass in its rectangle: the gaps on its left, right and lower side, and its radius.
+    pub dock_glass: [f32; 4],
     /// Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     pub balls: [[f32; 4]; BALLS],
     /// Bit i follows the same drawing order as balls. Only active objects cross app windows.
@@ -353,7 +355,8 @@ pub struct Params {
     pub held_balls: u32,
     /// Bit i: the window at `rect[i]` catches snow, so it takes some from the edges behind it.
     pub catching: u32,
-    pub padding: f32,
+    /// How round the floor's pile ends beside the Dock: 0 without one at the bottom, 1 once it is up.
+    pub floor_round: f32,
 }
 
 /// Ambient snow height cap in points, matching `max_height` in snow.wgsl.
@@ -568,7 +571,7 @@ impl Snow {
             pending_paws: cat::PawPrints::default(),
         };
         snow.set_window_corner_radius(10.0);
-        snow.set_dock_corner_radius(10.0);
+        snow.set_dock_glass([0.0; 3], 10.0);
         snow.set_flakes(FlakeMode::default(), FlakeSize::default());
         snow.apply();
         snow
@@ -624,8 +627,12 @@ impl Snow {
         self.params.window_corner = corner_profile(radius);
     }
 
-    pub fn set_dock_corner_radius(&mut self, radius: f32) {
+    /// The Dock's glass has round corners and stands off the sides of its rectangle: `gaps` are on
+    /// its left, on its right and below. Its snow follows it, and what is behind it shows past it.
+    pub fn set_dock_glass(&mut self, gaps: [f32; 3], radius: f32) {
+        let [left, right, below] = gaps;
         self.params.dock_corner = corner_profile(radius);
+        self.params.dock_glass = [left, right, below, radius];
     }
 
     pub fn set_power_scale(&mut self, scale: f32) {
@@ -1009,10 +1016,11 @@ impl Snow {
             if self.placement[DOCK].at.is_none() {
                 clear |= 1 << DOCK;
             }
+            let [left, right, ..] = p.dock_glass;
             p.surface[DOCK] = Surface {
-                x0: d.x as f32,
+                x0: d.x as f32 + left,
                 y: d.y as f32,
-                ..Surface::with_width(d.width as f32)
+                ..Surface::with_width(d.width as f32 - left - right)
             };
             if let Some((shift, had)) = self.placement[DOCK].place(d.x, &p.surface[DOCK]) {
                 let cursor = p.surface[DOCK].resize(shift, had, self.cursor);
@@ -1022,6 +1030,7 @@ impl Snow {
             p.rect[0] = [d.x as f32, d.y as f32, d.width as f32, d.height as f32];
             order = 1;
         }
+        p.floor_round = dock::floor_round(dock, p.screen[1]);
         p.catching = 0;
         let mut masks = Vec::with_capacity(windows.len().min(RECTS));
         let mut next = catching.iter().peekable();
@@ -2985,6 +2994,7 @@ mod tests {
             ("CLOCK_TURNS", CLOCK_TURNS),
             ("SPILL", SPILL.into()),
             ("FIXED", FIXED),
+            ("FLOOR_END", dock::FLOOR_END.into()),
             ("BALLS", BALLS as f64),
             ("BLADE_FADE", effects_core::plow::BLADE_FADE),
             (
@@ -3041,6 +3051,7 @@ mod tests {
             boots,
             window_corner,
             dock_corner,
+            dock_glass,
             balls,
             foreground_balls,
             foreground_tree,
@@ -3066,7 +3077,8 @@ mod tests {
             supply,
             veil,
             held_balls,
-            catching
+            catching,
+            floor_round
         );
         assert_eq!(members, rust);
         assert!(span <= 4096, "exceeds Metal setBytes limit: {span}");

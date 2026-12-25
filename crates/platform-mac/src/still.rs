@@ -111,6 +111,15 @@ impl Image {
     }
 }
 
+/// How far `at` is from the Dock's glass, in points; negative behind it.
+pub(crate) fn off_glass(params: &Params, at: [f64; 2]) -> f64 {
+    let [x, y, width, height] = params.rect[0].map(f64::from);
+    let [left, right, below, radius] = params.dock_glass.map(f64::from);
+    let off = |v: f64, from: f64, to: f64| v - v.clamp(from + radius, to - radius);
+    let dx = off(at[0], x + left, x + width - right);
+    dx.hypot(off(at[1], y, y + height - below)) - radius
+}
+
 /// Renders `frames` frames; `windows(frame)` and `held(frame)` give each frame's window lists.
 fn render(
     frames: usize,

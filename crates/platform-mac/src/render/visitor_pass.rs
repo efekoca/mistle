@@ -323,37 +323,21 @@ fn boots_rise_with_the_bed_on_the_dock_and_the_floor() {
 fn dock_snow_does_not_lift_a_boot_past_the_visible_bed() {
     // At a 13.8 pt step, the planted soles either side of the 88 pt stop
     // land at x = 25.9 and 163.9 near the two rounded corners.
-    for (width, dock, x, expected) in [
-        (192, Rect::new(24., 96., 142., 48.), 25.9, 0.),
-        (192, Rect::new(24., 96., 142., 48.), 163.9, 0.),
+    for (width, dock, radius, x, expected) in [
+        (192, Rect::new(24., 96., 142., 48.), 16., 25.9, 0.),
+        (192, Rect::new(24., 96., 142., 48.), 16., 163.9, 0.),
         // Six points into a 10 pt radius, the 12 pt bed rises about 4 pt
         // before sole overlap. At a 16 pt radius that snow is still below the lip.
-        (192, Rect::new(19.9, 114., 150.2, 30.), 25.9, 3.65),
-        (
-            192,
-            Rect::new(19.9, 96., 150.2, 48.),
-            25.9,
-            if objc2::available!(macos = 26.0) {
-                0.
-            } else {
-                3.65
-            },
-        ),
+        (192, Rect::new(19.9, 96., 150.2, 48.), 10., 25.9, 3.65),
+        (192, Rect::new(19.9, 96., 150.2, 48.), 16., 25.9, 0.),
         // The wider arc lifts the sole further in, at ten points from its edge.
-        (
-            192,
-            Rect::new(15.9, 96., 158.2, 48.),
-            25.9,
-            if objc2::available!(macos = 26.0) {
-                3.94
-            } else {
-                11.65
-            },
-        ),
+        (192, Rect::new(15.9, 96., 158.2, 48.), 10., 25.9, 11.65),
+        (192, Rect::new(15.9, 96., 158.2, 48.), 16., 25.9, 3.94),
         // A Dock wider than 2048 pt stretches its columns and keeps its snow to the end.
-        (2220, Rect::new(8., 96., 2200., 48.), 2101.5, 11.65),
+        (2220, Rect::new(8., 96., 2200., 48.), 16., 2101.5, 11.65),
     ] {
         let mut stage = Stage::new([width, 144], 2, 60, Some(dock));
+        stage.snow.set_dock_glass([0.; 3], radius);
         stage.visit.start([width as f64, 144.], Some(dock), &[]);
         loop {
             assert!(advance_visit(

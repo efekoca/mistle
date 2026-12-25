@@ -189,15 +189,31 @@ pub(crate) fn tiles() -> Tiles {
 
 pub(crate) type Dock = Arc<Mutex<Option<Rect>>>;
 
-/// A side Dock keeps its short top edge. On newer systems the horizontal
-/// glass curves over roughly 28 pt on an 85 pt strip, less on smaller Docks.
-fn snow_radius(dock: Rect, glass: bool) -> f32 {
-    let radius = if glass && dock.width > dock.height {
-        (dock.height / 3.).clamp(10., 28.)
+/// The circle that fits the corners of the Dock's glass best where snow lies on them, read off the
+/// screen at every other tile size: it grows in steps since macOS 26, with the tiles before.
+fn glass_radius(thickness: f64, steps: bool) -> f64 {
+    if steps {
+        return match thickness {
+            ..43. => 11.25,
+            ..59. => 14.25,
+            ..79. => 21.5,
+            ..143. => 27.5,
+            _ => 47.75,
+        };
+    }
+    let padding = if thickness < 60. { 11. } else { 15. };
+    (0.32 * (thickness - padding)).max(0.)
+}
+
+/// The gaps between the glass and its strip: on the left, on the right and below.
+fn glass_gaps(strip: Rect) -> [f64; 3] {
+    if strip.width > strip.height {
+        [0., 0., GAP]
+    } else if strip.x <= 0. {
+        [GAP, 0., 0.]
     } else {
-        10.
-    };
-    radius.min(0.5 * dock.width) as f32
+        [0., GAP, 0.]
+    }
 }
 
 pub(crate) fn set_snow_dock(snow: &mut effects_render::Snow, dock: Option<Rect>) {
@@ -206,7 +222,10 @@ pub(crate) fn set_snow_dock(snow: &mut effects_render::Snow, dock: Option<Rect>)
     }
     snow.set_dock(dock);
     if let Some(d) = dock {
-        snow.set_dock_corner_radius(snow_radius(d, objc2::available!(macos = 26.0)));
+        let thickness = (d.width.min(d.height) - GAP).max(0.);
+        let radius = glass_radius(thickness, objc2::available!(macos = 26.0));
+        let radius = radius.min(0.5 * thickness) as f32;
+        snow.set_dock_glass(glass_gaps(d).map(|v| v as f32), radius);
     }
 }
 
@@ -391,6 +410,10 @@ const EDGE_GAP: f64 = 40.0;
 /// on the strip's top hung this far above the glass (measured on screen, macOS 27, tile size 56,
 /// at the bottom and on the left; the top end of a side Dock matches).
 const GLASS: f64 = 5.0;
+
+/// The gap between the glass and the screen edge it stands on, at every tile size on macOS 15, 26
+/// and 27.
+const GAP: f64 = 5.0;
 
 /// How close to its edge the pointer must come for a hidden Dock to show, with room for the Dock
 /// itself, and how long after it leaves the Dock may still be sliding away.
@@ -642,22 +665,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn glass_scales_with_the_bottom_strip_and_never_overlaps_its_other_corner() {
-        let bottom = Rect::new(158., 897., 1196., 85.);
-        assert_eq!(snow_radius(bottom, true), 28.);
-        assert_eq!(snow_radius(bottom, false), 10.);
-        assert_eq!(
-            snow_radius(
-                Rect {
-                    height: 54.,
-                    ..bottom
-                },
-                true
-            ),
-            18.
-        );
-        assert_eq!(snow_radius(Rect::new(0., 160., 85., 662.), true), 10.);
-        assert_eq!(snow_radius(Rect::new(0., 160., 16., 662.), true), 8.);
+    fn the_glass_is_as_round_as_on_screen() {
+        // Glass and radius at tile sizes 16, 28, 30, 44, 46, 58, 60, 122 and 124 on macOS 26 and 27.
+        for (thickness, read) in [
+            (30., 11.25),
+            (42., 11.25),
+            (44., 14.25),
+            (58., 14.25),
+            (60., 21.5),
+            (78., 21.5),
+            (80., 27.5),
+            (142., 27.5),
+            (144., 47.75),
+        ] {
+            assert_eq!(glass_radius(thickness, true), read);
+        }
+        // At 16, 28, 44, 48, 64, 96 and 128 on macOS 15.
+        for (thickness, read) in [
+            (26., 5.25),
+            (39., 8.),
+            (55., 13.25),
+            (63., 15.25),
+            (79., 20.25),
+            (111., 30.5),
+            (144., 41.5),
+        ] {
+            let off = glass_radius(thickness, false) - read;
+            assert!(off.abs() < 1., "{thickness}: {off}");
+        }
+    }
+
+    #[test]
+    fn the_glass_stands_off_the_edge_its_dock_is_on() {
+        assert_eq!(glass_gaps(Rect::new(158., 897., 1196., 85.)), [0., 0., 5.]);
+        assert_eq!(glass_gaps(Rect::new(0., 160., 85., 662.)), [5., 0., 0.]);
+        assert_eq!(glass_gaps(Rect::new(1427., 160., 85., 662.)), [0., 5., 0.]);
     }
 
     #[test]

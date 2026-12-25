@@ -41,6 +41,7 @@ fn plow_snow_fs(in: PlowSnowOut) -> @location(0) vec4f {
     let slot = params.plow_slot;
     let surf = params.surface[slot];
     let up = surf.y - in.world.y;
+    let px = fwidth(in.world.y);
     let p = in.cell;
     let d = plow_sample(p);
     let above = plow_sample(p + vec2f(0.0, 3.0));
@@ -59,7 +60,7 @@ fn plow_snow_fs(in: PlowSnowOut) -> @location(0) vec4f {
     if coverage <= 0.0 || in.world.x < surf.x0 || in.world.x >= surf.x0 + surf.width || up < 0.0 {
         return vec4f(0.0);
     }
-    let shown = object_visibility(in.world, true);
+    let shown = object_visibility(in.world, true, px);
     if shown <= 0.0 { return vec4f(0.0); }
 
     // Orient a softly rounded face from the outward density gradient.

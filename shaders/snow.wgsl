@@ -131,6 +131,8 @@ struct Params {
     // Radius, inset at 45 degrees, inverse taper width and radius squared.
     window_corner: vec4f,
     dock_corner: vec4f,
+    // The Dock's glass in its rectangle: the gaps on its left, right and lower side, and its radius.
+    dock_glass: vec4f,
     // Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     balls: array<vec4f, 24>,
     foreground_balls: u32,
@@ -171,6 +173,8 @@ struct Params {
     held_balls: u32,
     // Bit r: the window at rect[r] catches snow, so it takes some from the edges behind it.
     catching: u32,
+    // How round the floor's pile ends beside the Dock: 0 without one at the bottom, 1 once it is up.
+    floor_round: f32,
 }
 
 struct Particle {
@@ -290,8 +294,26 @@ fn inside(pt: vec2f, r: vec4f) -> bool {
     return pt.x >= r.x && pt.x < r.x + r.z && pt.y >= r.y && pt.y < r.y + r.w;
 }
 
-// Snow can peek through an upper corner, but never through the Dock.
-// Only the drawn pile needs partial pixel coverage. Physics samples points.
+// The Dock, when present, is always the first rectangle. Without it the first can be an app.
+fn at_dock(pt: vec2f) -> bool {
+    return params.surface[DOCK].width > 0.0 && inside(pt, params.rect[0]);
+}
+
+// How much of what is behind the Dock shows at `pt`, in a pixel `px` points wide: its glass has
+// round corners and floats off the edge of the screen. To physics it fills its rectangle.
+fn past_glass(pt: vec2f, px: f32) -> f32 {
+    if px == 0.0 {
+        return 0.0;
+    }
+    let r = params.rect[0];
+    let g = params.dock_glass;
+    let q = max(r.xy + vec2f(g.x, 0.0) - pt, pt - r.xy - r.zw + g.yz) + g.w;
+    let outside = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - g.w;
+    return saturate(0.5 + outside / px);
+}
+
+// Snow can peek through an upper corner of a window.
+// Only what is drawn needs partial pixel coverage. Physics samples points.
 fn uncovered(pt: vec2f, order: u32, radius: f32, px: f32) -> f32 {
     var visible = 1.0;
     for (var r = 0u; r < min(order, params.rects); r++) {
@@ -299,8 +321,15 @@ fn uncovered(pt: vec2f, order: u32, radius: f32, px: f32) -> f32 {
         if !inside(pt, rect) {
             continue;
         }
+        if r == 0u && at_dock(pt) {
+            visible = past_glass(pt, px);
+            if visible > 0.0 {
+                continue;
+            }
+            return 0.0;
+        }
         let dy = pt.y - rect.y;
-        if dy < radius && (r != 0u || params.surface[DOCK].width == 0.0) {
+        if dy < radius {
             let d = min(pt.x - rect.x, rect.x + rect.z - pt.x);
             if d < radius {
                 let delta = vec2f(radius - d, radius - dy);
@@ -320,17 +349,16 @@ fn uncovered(pt: vec2f, order: u32, radius: f32, px: f32) -> f32 {
     return visible;
 }
 
-// The Dock, when present, is always the first rectangle. Without it the first
-// rectangle can be an app, so don't clip foreground art against it.
-fn object_visibility(pt: vec2f, foreground: bool) -> f32 {
+// Foreground art is in front of the windows but still behind the Dock.
+fn object_visibility(pt: vec2f, foreground: bool, px: f32) -> f32 {
     if foreground {
-        let dock = params.surface[DOCK].width > 0.0 && inside(pt, params.rect[0]);
-        return select(1.0, 0.0, dock);
+        return select(1.0, past_glass(pt, px), at_dock(pt));
     }
-    if uncovered(pt, params.rects, 0.0, 0.0) == 0.0 { return 0.0; }
+    let visible = uncovered(pt, params.rects, 0.0, px);
+    if visible == 0.0 { return 0.0; }
     let r = params.fade_rect;
     let outside = length(max(max(r.xy - pt, pt - r.xy - r.zw), vec2f(0.0)));
-    return 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
+    return visible * (1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside)));
 }
 
 fn snow_hidden(pt: vec2f, order: u32) -> bool {
@@ -349,6 +377,28 @@ fn corner_profile(d: f32, curve: vec4f) -> vec4f {
     // Downward offset, thickness fraction and their inward slopes (up positive).
     return vec4f(curve.x - dy, t * t * (3.0 - 2.0 * t),
                  dx / max(dy, 1e-3), 6.0 * t * (1.0 - t) * curve.z);
+}
+
+const FLOOR_END: f32 = 30.0;
+
+// The share of a pile's height that shows at `x`, and its slope: the floor's pile curves down to
+// nothing beside the Dock instead of being cut off by it.
+fn floor_end(slot: u32, x: f32) -> vec2f {
+    if slot != 0u || params.floor_round == 0.0 {
+        return vec2f(1.0, 0.0);
+    }
+    let dock = params.rect[0];
+    let before = dock.x - x;
+    let after = x - dock.x - dock.z;
+    let d = max(before, after);
+    if d <= 0.0 {
+        return vec2f(1.0 - params.floor_round, 0.0);
+    }
+    let rest = 1.0 - min(d / FLOOR_END, 1.0);
+    let share = sqrt(1.0 - rest * rest);
+    let slope = rest / (max(share, 0.05) * FLOOR_END);
+    return vec2f(mix(1.0, share, params.floor_round),
+                 params.floor_round * select(slope, -slope, before > after));
 }
 
 // Linear light to the sRGB transfer curve, which Display P3 shares. The compositor blends the stored
@@ -437,7 +487,7 @@ fn land_on(s: u32, prev: vec2f, p: Particle, area: f32) -> bool {
     let units = atomicLoad(&heights[idx]);
     let h = f32(units) / FIXED;
     var base = surf.y;
-    var top = base - h;
+    var top = base - h * floor_end(s, p.pos.x).x;
     let d = min(u, surf.width - u);
     let curve = surface_corner(s);
     if s != 0u && d < curve.x {
@@ -577,7 +627,8 @@ fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: ve
     let surf = params.surface[slot];
     var s = pcg(slot * COLS + clump) ^ pcg(bitcast<u32>(params.time));
     var p: Particle;
-    p.pos = vec2f(surf.x0 + (f32(c) + rand(&s)) * surf.col_w, surf.y - base - h * rand(&s));
+    p.pos.x = surf.x0 + (f32(c) + rand(&s)) * surf.col_w;
+    p.pos.y = surf.y - (base + h * rand(&s)) * floor_end(slot, p.pos.x).x;
     if snow_hidden(p.pos, surf.order) {
         return;
     }
@@ -602,10 +653,11 @@ fn within(t: vec2f, a: f32, d: f32, lo: f32, hi: f32) -> vec2f {
     return vec2f(max(t.x, min(u, v)), min(t.y, max(u, v)));
 }
 
-// The height the column at `x` keeps after the pointer's path this frame, or -1 if the path
-// misses it. The pointer sweeps the snow from its depth up, and reaches a pile only from above the
-// surface's edge: never through its own window.
-fn swept(x: f32, y: f32) -> f32 {
+// The stored height the column of slot `s` at `x` keeps after the pointer's path this frame, or -1
+// if the path misses it. The pointer sweeps the snow from its depth up, and reaches a pile only from
+// above the surface's edge: never through its own window.
+fn swept(s: u32, x: f32) -> f32 {
+    let y = params.surface[s].y;
     let r = params.reach;
     let a = params.sweep.xy;
     let d = params.sweep.zw - a;
@@ -614,7 +666,7 @@ fn swept(x: f32, y: f32) -> f32 {
     if t.x > t.y {
         return -1.0;
     }
-    return max(y - max(a.y + t.x * d.y, a.y + t.y * d.y) - r, 0.0);
+    return max(y - max(a.y + t.x * d.y, a.y + t.y * d.y) - r, 0.0) / max(floor_end(s, x).x, 0.05);
 }
 
 // A hard crop in the middle of the desktop cuts straight through a moving
@@ -685,7 +737,7 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     }
     let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
     if (params.sweep_mask & (1u << s)) != 0u {
-        let keep = i32(swept(x, surf.y) * FIXED);
+        let keep = i32(swept(s, x) * FIXED);
         let mid = surf.y - 0.5 * f32(h + keep) / FIXED;
         if keep >= 0 && h > keep && !snow_hidden(vec2f(x, mid), surf.order) {
             if h - keep >= i32(FIXED / 4.0) {
@@ -710,7 +762,7 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     if (wall || s == DOCK) && x >= scoop.x && x < scoop.y {
         // The Dock pile can be in front of the window hiding the roller.
         let radius = select(params.scoop_radii.x, params.scoop_radii.y, s == DOCK);
-        if radius > 0.0 && object_visibility(vec2f(x, surf.y - radius), false) == 0.0 {
+        if radius > 0.0 && object_visibility(vec2f(x, surf.y - radius), false, 0.0) == 0.0 {
             return out;
         }
         let keep = i32(f32(out) * SCOOP_KEEP);
@@ -724,7 +776,7 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
                 break;
             }
             if u32(g.w) == s && x >= g.x && x < g.y
-                && (g.z == 0.0 || object_visibility(vec2f(x, surf.y - g.z), false) > 0.0) {
+                && (g.z == 0.0 || object_visibility(vec2f(x, surf.y - g.z), false, 0.0) > 0.0) {
                 out = i32(f32(out) * GROOVE_KEEP);
             }
         }
@@ -916,9 +968,9 @@ fn gather() {
         let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
         let pt = mix(a, b, saturate((x - a.x) / (b.x - a.x)));
         let h = f32(atomicLoad(&relaxed[offset + u32(c)])) / FIXED;
-        let top = surf.y - h;
+        let top = surf.y - h * floor_end(slot, x).x;
         if pt.y <= top || (c == first && a.y <= top) || (c == last && b.y <= top)
-            || snow_hidden(pt, surf.order) || object_visibility(pt, params.foreground_balls == 0xffffffffu) == 0.0 {
+            || snow_hidden(pt, surf.order) || object_visibility(pt, params.foreground_balls == 0xffffffffu, 0.0) == 0.0 {
             return;
         }
         if c == last { break; }
@@ -929,7 +981,7 @@ fn gather() {
         let idx = offset + u32(c);
         let h = atomicLoad(&relaxed[idx]);
         let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
-        let keep = max(u32(f32(h) * SCOOP_KEEP), u32(max(swept(x, surf.y), 0.0) * FIXED));
+        let keep = max(u32(f32(h) * SCOOP_KEEP), u32(max(swept(slot, x), 0.0) * FIXED));
         let want = (left + u32(rem) - 1u) / u32(rem);
         let cut = min(want, h - min(h, keep));
         atomicStore(&relaxed[idx], h - cut);
@@ -994,7 +1046,8 @@ fn pile_height(slot: u32, x: f32) -> vec2f {
     let d = 1.5 * (p1 - p2) + 0.5 * (p3 - p0);
     var h = p1 + t * (a + t * (b + t * d));
     let slope = mix(a, 0.5 * (p3 - p1), t) * surf.inv_col_w;
-    return select(vec2f(0.0), vec2f(h, slope), h > 0.0);
+    let end = floor_end(slot, x);
+    return select(vec2f(0.0), vec2f(h * end.x, slope * end.x + h * end.y), h > 0.0);
 }
 
 // The pile where it meets one point of the screen.
@@ -1270,7 +1323,7 @@ fn shade_ball(world: vec2f, b: vec4f, foreground: u32, shape: vec4f, seams: vec4
     if edge >= RIM || (shape.z > 0.0 && d.y >= shape.y) {
         return vec4f(0.0);
     }
-    let shown = object_visibility(world, foreground != 0u);
+    let shown = object_visibility(world, foreground != 0u, px);
     if shown <= 0.0 {
         return vec4f(0.0);
     }

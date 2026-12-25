@@ -91,5 +91,5 @@ fn snowman_fs(in: SnowmanOut) -> @location(0) vec4f {
             * ball_cover(in.world.x, in.world.y, in.cover);
     }
     let pixel = textureSample(tree_atlas, tree_linear, in.uv);
-    return pixel * object_visibility(in.world, in.foreground != 0u);
+    return pixel * object_visibility(in.world, in.foreground != 0u, fwidth(in.world.y));
 }

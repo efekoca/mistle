@@ -1,5 +1,6 @@
 use super::*;
 use crate::overlay::Target;
+use crate::still::off_glass;
 use effects_core::tree::{LightMode, TreeGift};
 use effects_core::{DENSITIES, Rect, Window};
 use effects_render::Snow;
@@ -560,10 +561,11 @@ fn windows_dock_and_balls_cover_the_tree_and_drags_fade_it() {
             .zip(masked.chunks_exact(4))
             .enumerate()
         {
-            let at = [(i % (W * 2)) as f64 / 2., (i / (W * 2)) as f64 / 2.];
-            if window.frame.contains(at) || dock.contains(at) {
+            let at = [i % (W * 2), i / (W * 2)].map(|n| (n as f64 + 0.5) / 2.);
+            let off = 2. * off_glass(&canvas.params, at);
+            if window.frame.contains(at) || off <= -0.5 {
                 assert_eq!(b, [0; 4]);
-            } else {
+            } else if off >= 0.5 {
                 assert_eq!(b, a);
             }
         }

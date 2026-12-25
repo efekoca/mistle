@@ -1,5 +1,6 @@
 use super::*;
 use crate::overlay::Target;
+use crate::still::off_glass;
 use effects_core::visitor::{Motion, sample};
 use effects_core::{DENSITIES, Rect, Window, plow, tree::Tree, visit::Visit};
 use effects_render::Snow;
@@ -301,14 +302,8 @@ fn fully_hidden_visitors_do_not_load_the_atlas() {
     each_canvas(|canvas, _| {
         let pose = Some(sample(STAND, false));
         let blank = canvas.draw(None);
-        // This covers the scaled sweep but leaves both ends of the original exposed.
         canvas.params.rect[0] = [26., 0., 80., H as f32];
         canvas.params.rects = 1;
-        canvas.params.surface[effects_render::DOCK].width = 80.;
-        assert!(canvas.draw(pose) == blank);
-        assert!(canvas.scene.visitor_gpu.get().is_none(), "covered by Dock");
-
-        canvas.params.surface[effects_render::DOCK].width = 0.;
         canvas.params.fade = 1.;
         canvas.params.fade_rect = canvas.params.rect[0];
         canvas.anchor[1] = -4.;
@@ -331,9 +326,9 @@ fn the_lane_and_dock_clip_the_visit_even_in_front_of_a_dragged_window() {
             frame: Rect::new(62., -19., 120., 60.),
             seen: 0.,
         };
-        let dock = Rect::new(61., 69., 17., 27.);
         let mut snow = Snow::new(W as f32, H as f32, DENSITIES[0].1, 30.);
-        snow.set_dock(Some(dock));
+        snow.set_dock(Some(Rect::new(61., 69., 17., 27.)));
+        snow.set_dock_glass([0.; 3], 8.);
         canvas.params = *snow.step(&[window], &[]);
         canvas.params.count = 0;
         assert_eq!(canvas.params.rects, 2);
@@ -343,11 +338,12 @@ fn the_lane_and_dock_clip_the_visit_even_in_front_of_a_dragged_window() {
         for (i, (a, b)) in full.chunks_exact(4).zip(masked.chunks_exact(4)).enumerate() {
             let point = |n: usize| (n as f64 + 0.5) / s as f64;
             let p = [point(i % (W * s)), point(i / (W * s))];
-            let masks = [p[0] < 40.1, p[0] >= 96.9, dock.contains(p)];
+            let off = off_glass(&canvas.params, p) * s as f64;
+            let masks = [p[0] < 40.1, p[0] >= 96.9, off <= -0.5];
             if let Some(mask) = masks.iter().position(|&hidden| hidden) {
                 covered[mask] += usize::from(a[3] > 0);
                 assert_eq!(b, [0; 4], "{p:?}");
-            } else {
+            } else if off >= 0.5 {
                 assert_eq!(a, b, "{p:?}");
             }
         }

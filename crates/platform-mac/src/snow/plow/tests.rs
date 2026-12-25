@@ -1,5 +1,6 @@
 use super::*;
 use crate::overlay::Target;
+use crate::still::off_glass;
 use effects_core::{DENSITIES, Rect, Window, plow::Plow, tree::Tree};
 use effects_render::Snow;
 use objc2::AllocAnyThread;
@@ -389,9 +390,10 @@ fn only_the_lane_and_dock_clip_the_plow_during_a_window_drag() {
         {
             let point = |i: usize| (i as f64 + 0.5) / s as f64;
             let p = [point(i % (W * s)), point(i / (W * s))];
-            if !(42.6..149.4).contains(&p[0]) || dock.contains(p) {
+            let off = off_glass(&canvas.params, p) * s as f64;
+            if !(42.6..149.4).contains(&p[0]) || off <= -0.5 {
                 assert_eq!(b, [0; 4], "{p:?}");
-            } else {
+            } else if off >= 0.5 {
                 assert_eq!(b, a, "{p:?}");
             }
         }

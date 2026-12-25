@@ -243,8 +243,8 @@ fn create_snow(
         config.fps as f32,
     );
     snow.set_window_corner_radius(window_radius);
-    // `Snow::new` defaults to the rounded macOS Dock radius; Windows taskbars are square.
-    snow.set_dock_corner_radius(0.0);
+    // `Snow::new` defaults to a rounded Dock; Windows taskbars are square.
+    snow.set_dock_glass([0.0; 3], 0.0);
     snow.set_wind(weather.wind);
     snow.set_flakes(config.flake_mode, config.flake_size);
     snow.set_clean_windows(config.clean_windows);
