@@ -70,11 +70,16 @@ struct CatNameEdit {
         }
     }
 
+    /// Keeps the draft until the agent has the name. The old one, shown meanwhile in a field being
+    /// edited, comes back as if it had been typed.
     mutating func commit(name: String, placeholder: String, limit: Int) -> Command? {
         guard draft != nil, singleLine, count <= limit else { return nil }
-        let value = trimmed
-        draft = nil
-        return (value.isEmpty ? placeholder : value) == name ? nil : .setCatName(value)
+        settle(name: name, placeholder: placeholder)
+        return draft == nil ? nil : .setCatName(trimmed)
+    }
+
+    mutating func settle(name: String, placeholder: String) {
+        if (trimmed.isEmpty ? placeholder : trimmed) == name { draft = nil }
     }
 }
 
@@ -112,6 +117,7 @@ private struct CatNameField: View {
                         .accessibilityHint("Use up to \(limit) characters. Leave blank for \(placeholder).")
                         .onSubmit(commit)
                         .onChange(of: focused) { _, active in if !active { commit() } }
+                        .onChange(of: name) { edit.settle(name: name, placeholder: placeholder) }
                         .onDisappear(perform: commit)
                     Text("\(count)/\(limit)").homeFont(11).monospacedDigit().fixedSize()
                         .foregroundStyle(invalid ? Color.red : Color.soft)

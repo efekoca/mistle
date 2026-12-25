@@ -784,13 +784,16 @@ final class SettingsTabsTests: XCTestCase {
         try render(.objects, state: state, width: 340, height: 900, name: "cat_named")
     }
 
-    func testCatNameDraftCommitsOnceAndCountsWholeCharacters() {
+    func testCatNameDraftLastsUntilTheAgentHasItAndCountsWholeCharacters() {
         var edit = CatNameEdit()
         let name = "Pati"
         let full = String(repeating: "👩🏾‍🚀", count: 24)
         edit.draft = "  " + full + " "
         XCTAssertEqual(edit.count, 24)
         XCTAssertEqual(edit.commit(name: name, placeholder: "Kit", limit: 24), .setCatName(full))
+        XCTAssertNotNil(edit.draft)
+        edit.settle(name: full, placeholder: "Kit")
+        XCTAssertNil(edit.draft)
         XCTAssertNil(edit.commit(name: name, placeholder: "Kit", limit: 24))
         for text in [full + "a", "Pati\n", "A\u{2028}B", "a\tb", " Pati "] {
             edit.draft = text
