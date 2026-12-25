@@ -62,7 +62,9 @@ pub struct Screen {
     pub y: f64,
     pub w: f64,
     pub h: f64,
-    pub scale: f64,
+    /// Height at the bottom that maximised windows leave to the panel.
+    #[serde(default)]
+    pub reserved: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -76,9 +78,6 @@ pub struct Report {
 /// A window that moved this recently, in seconds, is where it was then; one that has stood still
 /// longer is there now. Moves come at the compositor's 60 Hz or faster.
 const SETTLED: f64 = 0.025;
-/// A panel that floats this far above the screen's edge still stands on it.
-const FLOATING: f64 = 32.0;
-
 struct Known {
     id: u32,
     window: Reported,
@@ -186,19 +185,46 @@ impl Windows {
     }
 
     /// The panel along the bottom of `screen` and the gap under it, in the screen's coordinates.
+    ///
+    /// Plasma's panel floats inside its window, by the same margin on every side, until an app
+    /// window comes near; then it fills the width and stands on the edge. Its window is the same
+    /// either way, but the height it reserves is the panel's own.
     pub fn panel(&self, screen: &Rect) -> Option<Rect> {
-        self.known
+        let reserved = self
+            .screens
             .iter()
-            .filter(|k| k.window.kind == Kind::Dock && k.window.shown())
-            .map(|k| k.window.frame().relative_to(screen))
-            .find(|f| {
-                f.width > f.height
-                    && f.x < screen.width
-                    && f.x + f.width > 0.0
-                    && f.y < screen.height
-                    && (screen.height - f.y - f.height).abs() <= FLOATING
-            })
-            .map(|f| Rect::new(f.x, f.y, f.width, screen.height - f.y))
+            .find(|s| (s.x, s.y) == (screen.x, screen.y))?
+            .reserved;
+        let shown = |kind| {
+            self.known
+                .iter()
+                .filter(move |k| k.window.kind == kind && k.window.shown())
+                .map(|k| k.window.frame().relative_to(screen))
+        };
+        let frame = shown(Kind::Dock).find(|f| {
+            f.width > f.height
+                && f.x < screen.width
+                && f.x + f.width > 0.0
+                && f.y < screen.height
+                && (screen.height - f.y - f.height).abs() < 1.0
+        })?;
+        // A panel that hides itself reserves nothing, so nothing tells how high it stands.
+        if reserved <= 0.0 {
+            return None;
+        }
+        let margin = ((frame.height - reserved) / 2.0).max(0.0);
+        let near = shown(Kind::App).any(|w| w.intersects(&frame));
+        let (inset, height) = if near {
+            (0.0, reserved)
+        } else {
+            (margin, frame.height - margin)
+        };
+        Some(Rect::new(
+            frame.x + inset,
+            screen.height - height,
+            frame.width - 2.0 * inset,
+            height,
+        ))
     }
 
     /// App windows front to back. Windows elsewhere are held so their snow waits.
@@ -235,7 +261,7 @@ mod tests {
     use super::*;
 
     /// One list as the script sends it.
-    const LIST: &str = r#"{"screens":[{"name":"Virtual-1","x":0,"y":0,"w":1600,"h":1000,"scale":1}],
+    const LIST: &str = r#"{"screens":[{"name":"Virtual-1","x":0,"y":0,"w":1600,"h":1000,"reserved":44}],
         "windows":[
             {"id":"{d}","pid":10,"kind":"desktop","x":0,"y":0,"w":1600,"h":1000,"fullscreen":false,"minimized":false,"here":true,"moving":false},
             {"id":"{a}","pid":11,"kind":"app","x":100,"y":80,"w":640,"h":480,"fullscreen":false,"minimized":false,"here":true,"moving":false},
@@ -350,33 +376,56 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_at_the_bottom_catches_snow_down_to_the_edge() {
+    fn a_panel_catches_snow_where_plasma_draws_it() {
         let (mut windows, report) = listed();
-        let on_floor = Rect::new(0.0, 956.0, 1600.0, 44.0);
-        assert_eq!(windows.panel(&SCREEN), Some(on_floor));
-        windows.report(
-            with(&report, "{k}", |w| (w.y, w.x, w.w) = (948.0, 300.0, 1000.0)),
-            2.0,
-        );
+        let flat = Rect::new(0.0, 956.0, 1600.0, 44.0);
+        assert_eq!(windows.panel(&SCREEN), Some(flat));
+        // As Plasma 6.8 reports its floating panel: 46 points high, 8 from every edge.
+        let mut floating = with(&report, "{k}", |k| (k.y, k.h) = (938.0, 62.0));
+        floating.screens[0].reserved = 46.0;
+        windows.report(floating.clone(), 2.0);
         assert_eq!(
             windows.panel(&SCREEN),
-            Some(Rect::new(300.0, 948.0, 1000.0, 52.0)),
-            "a floating panel covers the gap under it"
+            Some(Rect::new(8.0, 946.0, 1584.0, 54.0))
         );
+        let near = with(&floating, "{b}", |w| (w.y, w.h) = (300.0, 654.0));
+        windows.report(near, 3.0);
+        assert_eq!(
+            windows.panel(&SCREEN),
+            Some(Rect::new(0.0, 954.0, 1600.0, 46.0)),
+            "a window near it brings it down"
+        );
+        floating.screens[0].reserved = 0.0;
+        windows.report(floating, 4.0);
+        assert_eq!(windows.panel(&SCREEN), None, "one that hides itself");
+    }
+
+    #[test]
+    fn only_a_shown_panel_at_the_bottom_of_its_screen_counts() {
+        let (mut windows, report) = listed();
         for (x, y, w, h) in [(0.0, 0.0, 1600.0, 44.0), (0.0, 0.0, 44.0, 1000.0)] {
             windows.report(
                 with(&report, "{k}", |k| (k.x, k.y, k.w, k.h) = (x, y, w, h)),
-                3.0,
+                2.0,
             );
             assert_eq!(windows.panel(&SCREEN), None, "at the top or on a side");
         }
-        windows.report(with(&report, "{k}", |w| w.hidden = true), 4.0);
+        windows.report(with(&report, "{k}", |w| w.hidden = true), 3.0);
         assert_eq!(windows.panel(&SCREEN), None);
         // On the second screen it is in that screen's coordinates.
-        windows.report(with(&report, "{k}", |w| w.x = 1600.0), 5.0);
+        let mut two = with(&report, "{k}", |w| w.x = 1600.0);
+        two.screens.push(Screen {
+            name: "Virtual-2".into(),
+            x: 1600.0,
+            ..two.screens[0].clone()
+        });
+        windows.report(two, 4.0);
         assert_eq!(windows.panel(&SCREEN), None);
-        let second = Rect::new(1600.0, 0.0, 1600.0, 1000.0);
-        assert_eq!(windows.panel(&second), Some(on_floor));
+        let second = windows.screen("Virtual-2").unwrap();
+        assert_eq!(
+            windows.panel(&second),
+            Some(Rect::new(0.0, 956.0, 1600.0, 44.0))
+        );
     }
 
     #[test]

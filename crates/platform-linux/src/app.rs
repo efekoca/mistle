@@ -21,7 +21,7 @@ use effects_render::piles::Ledger;
 
 use crate::control::Control;
 use crate::kwin::{self, Feed, Windows};
-use crate::overlay::Overlay;
+use crate::overlay::{Overlay, Size};
 use crate::scene::{Painter, Scene};
 use crate::{Options, ipc};
 
@@ -127,6 +127,7 @@ fn local_minutes() -> f64 {
 
 /// A screen's snow. It outlives the surface it is shown on, so a pause keeps the piles.
 struct Fall {
+    points: [u32; 2],
     scene: Scene,
     snow: Snow,
     local: Snapshot,
@@ -136,17 +137,18 @@ struct Fall {
 impl Fall {
     fn new(
         painter: &Rc<Painter>,
-        size: [u32; 2],
+        size: Size,
         weather: Weather,
         settings: &Settings,
     ) -> Result<Self, String> {
-        let [width, height] = size.map(|n| n as f32);
+        let [width, height] = size.points.map(|n| n as f32);
         let mut snow = Snow::new(width, height, weather.density, settings.fps() as f32);
         snow.set_wind(weather.wind);
         snow.set_window_corner_radius(WINDOW_RADIUS);
         snow.set_dock_corner_radius(0.0);
         let mut fall = Self {
-            scene: Scene::new(painter, size)?,
+            points: size.points,
+            scene: Scene::new(painter, size.pixels)?,
             snow,
             local: Snapshot::default(),
             weather,
@@ -361,7 +363,7 @@ impl App {
             let on = !settings.effects_paused() && !settings.screens_off.contains(name) && !covered;
             self.overlay.show(*id, on);
         }
-        let ready: Vec<(u32, String, [u32; 2])> = outputs
+        let ready: Vec<(u32, String, Size)> = outputs
             .into_iter()
             .filter_map(|(id, name)| Some((id, name, self.overlay.wants(id)?)))
             .collect();
@@ -401,13 +403,13 @@ impl App {
         &mut self,
         id: u32,
         name: &str,
-        size: [u32; 2],
+        size: Size,
         settings: &Settings,
         weather: Weather,
         snapshot: &Snapshot,
         now: f64,
     ) -> Result<(), String> {
-        if self.falls.get(&id).is_none_or(|f| f.scene.size != size) {
+        if self.falls.get(&id).is_none_or(|f| f.points != size.points) {
             let fall = Fall::new(&self.painter, size, weather, settings)?;
             if self.falls.insert(id, fall).is_some() {
                 self.forget_piles();
@@ -415,7 +417,8 @@ impl App {
         }
         let shared = self.falls.len() > 1;
         let fall = self.falls.get_mut(&id).expect("made above");
-        let [width, height] = size.map(f64::from);
+        fall.scene.resize(size.pixels)?;
+        let [width, height] = size.points.map(f64::from);
         // Before KWin's first report, or without KWin, there are no windows to place anyway.
         let frame = self
             .windows
@@ -426,6 +429,7 @@ impl App {
             snow,
             local,
             weather: shown,
+            ..
         } = fall;
         if *shown != weather {
             snow.follow(&weather);
@@ -451,7 +455,7 @@ impl App {
         snow.step(&local.windows, &local.held);
         let copies = Ledger::copies(&incoming, snow);
         let picture = scene.render(snow.params(), &copies)?;
-        self.overlay.present(id, picture)?;
+        self.overlay.present(id, size, picture)?;
         if shared {
             self.ledger.after(screen, snow, scene.piles(), now);
         }

@@ -39,6 +39,12 @@ function describe(w) {
     };
 }
 
+// How much of the screen's bottom a maximised window leaves free.
+function reserved(s) {
+    const a = workspace.clientArea(KWin.MaximizeArea, s, workspace.currentDesktop);
+    return s.geometry.y + s.geometry.height - a.y - a.height;
+}
+
 function send(method, value) {
     value.t = Date.now();
     callDBus(service, path, iface, method, JSON.stringify(value));
@@ -53,7 +59,7 @@ function all(gone) {
             y: s.geometry.y,
             w: s.geometry.width,
             h: s.geometry.height,
-            scale: s.devicePixelRatio,
+            reserved: reserved(s),
         })),
         windows: workspace.stackingOrder
             .filter(w => !gone || String(w.internalId) !== String(gone.internalId))

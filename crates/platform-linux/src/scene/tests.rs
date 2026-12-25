@@ -54,6 +54,12 @@ fn crest(w: Window) -> Rect {
     Rect::new(f.x + 40.0, f.y - 2.0, f.width - 80.0, 2.0)
 }
 
+/// `metal` is what the Mac draws for the same steps. An empty edge shows about 0.07.
+fn close(what: &str, drawn: f64, metal: f64) {
+    println!("{what}: {drawn:.3}, Metal {metal:.3}");
+    assert!((drawn - metal).abs() < 0.06, "{what}");
+}
+
 #[test]
 fn snow_piles_up_and_stays_on_a_window_that_moves() {
     let Some(painter) = painter("snow_still") else {
@@ -77,23 +83,16 @@ fn snow_piles_up_and_stays_on_a_window_that_moves() {
     let (translucent, over) = premultiplied_check(&pixels);
     assert_eq!(over, 0, "colour above alpha: not premultiplied");
     assert!(translucent > 200, "only {translucent} soft pixels");
-    let before = cover(&pixels, crest(at));
-    let floor = cover(&pixels, Rect::new(0.0, 318.0, 480.0, 2.0));
-    println!("window {before:.2}, floor {floor:.2}");
-    assert!(before > 0.8, "the window caught {before:.2}");
-    assert!(floor > 0.8, "the floor caught {floor:.2}");
+    close("window", cover(&pixels, crest(at)), 0.259);
+    let floor = Rect::new(0.0, 318.0, 480.0, 2.0);
+    close("floor", cover(&pixels, floor), 0.698);
 
     // Slowly enough to throw nothing off.
     let (pixels, at) = run(&mut scene, 60, 60.0, 1.0);
     write_png(&pixels, "linux_snow_moved.png");
-    let after = cover(&pixels, crest(at));
-    println!("moved to {}, still {after:.2}", at.frame.x);
-    assert!(after > 0.8, "the pile stayed behind: {after:.2}");
-    let bare = Rect::new(62.0, 178.0, 50.0, 2.0);
-    assert!(
-        cover(&pixels, bare) < 0.2,
-        "snow hangs where the window was"
-    );
+    close("window after moving", cover(&pixels, crest(at)), 0.278);
+    let left = Rect::new(62.0, 178.0, 50.0, 2.0);
+    close("where it was", cover(&pixels, left), 0.076);
 }
 
 #[test]
@@ -121,9 +120,30 @@ fn a_pile_follows_its_window_to_another_screen() {
         }
     }
     write_png(&screens[1].2, "linux_snow_transfer.png");
-    let brought = cover(&screens[1].2, crest(at));
-    println!("brought {brought:.2}");
-    assert!(brought > 0.8, "the pile stayed on the first screen");
+    // As high as the first test's after the same time, give or take where the flakes fell.
+    close("brought", cover(&screens[1].2, crest(at)), 0.259);
+}
+
+#[test]
+fn a_finer_screen_shows_the_same_snow_in_more_pixels() {
+    let Some(painter) = painter("snow_fine") else {
+        return;
+    };
+    let (mut scene, mut snow) = (Scene::new(&painter, SIZE).unwrap(), snow());
+    let share = |pixels: &[u8]| {
+        let sum: u64 = pixels.chunks_exact(4).map(|px| u64::from(px[3])).sum();
+        sum as f64 / 255.0 / (pixels.len() / 4) as f64
+    };
+    for _ in 0..30 {
+        scene.render(snow.step(&[], &[]), &[]).unwrap();
+    }
+    let coarse = share(scene.render(snow.step(&[], &[]), &[]).unwrap());
+    scene.resize([720, 480]).unwrap();
+    let fine = scene.render(snow.step(&[], &[]), &[]).unwrap();
+    assert_eq!(fine.len(), 720 * 480 * 4);
+    let fine = share(fine);
+    println!("covers {coarse:.4}, then {fine:.4}");
+    assert!((fine / coarse - 1.0).abs() < 0.1);
 }
 
 /// Writes premultiplied B, G, R, A as R, G, B, A to `target/stills`.

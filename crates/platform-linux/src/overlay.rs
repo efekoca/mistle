@@ -13,6 +13,12 @@ use wayland_client::protocol::{
     wl_registry::WlRegistry, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
+    self, WpFractionalScaleV1,
+};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
     Layer, ZwlrLayerShellV1,
 };
@@ -21,6 +27,16 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 mod shm;
+
+/// Scales come in this many parts to the point.
+const WHOLE: u32 = 120;
+
+/// How large a picture is on screen, and how finely it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub points: [u32; 2],
+    pub pixels: [u32; 2],
+}
 
 /// A connected screen, covered or not.
 pub struct Output {
@@ -37,15 +53,34 @@ struct Cover {
     id: u32,
     surface: WlSurface,
     layer: ZwlrLayerSurfaceV1,
-    /// In logical pixels, once the compositor has said.
-    size: Option<[u32; 2]>,
+    /// Lets a picture be finer than the surface is large.
+    fine: Option<(WpViewport, WpFractionalScaleV1)>,
+    /// Pixels to a point, in parts of `WHOLE`.
+    scale: u32,
+    /// In points, once the compositor has said.
+    points: Option<[u32; 2]>,
+    shown: Option<Size>,
     /// Shown, and the compositor has not asked for the next picture yet.
     waiting: bool,
     sheets: Option<shm::Sheets>,
 }
 
+impl Cover {
+    fn size(&self) -> Option<Size> {
+        let points = self.points?;
+        Some(Size {
+            points,
+            pixels: points.map(|n| (n * self.scale + WHOLE / 2) / WHOLE),
+        })
+    }
+}
+
 impl Drop for Cover {
     fn drop(&mut self) {
+        if let Some((viewport, scale)) = &self.fine {
+            scale.destroy();
+            viewport.destroy();
+        }
         self.layer.destroy();
         self.surface.destroy();
     }
@@ -64,6 +99,7 @@ struct State {
     compositor: WlCompositor,
     shm: WlShm,
     layer_shell: ZwlrLayerShellV1,
+    fine: Option<(WpViewporter, WpFractionalScaleManagerV1)>,
     outputs: Vec<Output>,
     covers: u32,
 }
@@ -122,6 +158,10 @@ impl Overlay {
             layer_shell: globals
                 .bind(&handle, 1..=4, ())
                 .map_err(|_| "this desktop can't show Mistle: it has no layer shell".to_owned())?,
+            fine: globals
+                .bind(&handle, 1..=1, ())
+                .ok()
+                .zip(globals.bind(&handle, 1..=1, ()).ok()),
             outputs: Vec::new(),
             covers: 0,
         };
@@ -171,27 +211,36 @@ impl Overlay {
         let nothing = state.compositor.create_region(&handle, ());
         surface.set_input_region(Some(&nothing));
         nothing.destroy();
+        let fine = state.fine.as_ref().map(|(viewporter, scales)| {
+            (
+                viewporter.get_viewport(&surface, &handle, ()),
+                scales.get_fractional_scale(&surface, &handle, id),
+            )
+        });
         surface.commit();
         output.cover = Some(Cover {
             id,
             surface,
             layer,
-            size: None,
+            fine,
+            scale: WHOLE,
+            points: None,
+            shown: None,
             waiting: false,
             sheets: None,
         });
     }
 
     /// The size to draw output `id` at, when it wants a picture now.
-    pub fn wants(&self, id: u32) -> Option<[u32; 2]> {
+    pub fn wants(&self, id: u32) -> Option<Size> {
         let output = self.state.outputs.iter().find(|o| o.id == id)?;
         let cover = output.cover.as_ref()?;
         let free = cover.sheets.as_ref().is_none_or(shm::Sheets::has_free);
-        cover.size.filter(|_| !cover.waiting && free)
+        cover.size().filter(|_| !cover.waiting && free)
     }
 
-    /// Shows `pixels`, premultiplied B, G, R, A of the size `wants` gave.
-    pub fn present(&mut self, id: u32, pixels: &[u8]) -> Result<(), String> {
+    /// Shows `pixels`, premultiplied B, G, R, A of the `size` that `wants` gave.
+    pub fn present(&mut self, id: u32, size: Size, pixels: &[u8]) -> Result<(), String> {
         let handle = self.queue.handle();
         let state = &mut self.state;
         let cover = state
@@ -199,17 +248,28 @@ impl Overlay {
             .iter_mut()
             .find(|o| o.id == id)
             .and_then(|o| o.cover.as_mut());
-        let Some((cover, size)) = cover.and_then(|c| c.size.map(|size| (c, size))) else {
+        let Some(cover) = cover else {
             return Ok(());
         };
         let sheets = match &mut cover.sheets {
-            Some(sheets) if sheets.size == size => sheets,
-            stale => stale.insert(shm::Sheets::new(&state.shm, &handle, cover.id, size)?),
+            Some(sheets) if sheets.size == size.pixels => sheets,
+            stale => stale.insert(shm::Sheets::new(
+                &state.shm,
+                &handle,
+                cover.id,
+                size.pixels,
+            )?),
         };
         let Some(buffer) = sheets.fill(pixels) else {
             return Ok(());
         };
-        let [width, height] = size.map(|n| n as i32);
+        if let Some((viewport, _)) = &cover.fine
+            && cover.shown.replace(size) != Some(size)
+        {
+            let [width, height] = size.points.map(|n| n as i32);
+            viewport.set_destination(width, height);
+        }
+        let [width, height] = size.pixels.map(|n| n as i32);
         cover.surface.attach(Some(buffer), 0, 0);
         cover.surface.damage_buffer(0, 0, width, height);
         cover.surface.frame(&handle, cover.id);
@@ -294,12 +354,29 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for State {
                 height,
             } => {
                 layer.ack_configure(serial);
-                cover.size = Some([width, height]).filter(|s| !s.contains(&0));
+                cover.points = Some([width, height]).filter(|s| !s.contains(&0));
             }
             // Its output is going, or the compositor doesn't want it. Either way it stays shut
             // until the output leaves or the screen is shown anew.
-            zwlr_layer_surface_v1::Event::Closed => cover.size = None,
+            zwlr_layer_surface_v1::Event::Closed => cover.points = None,
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<WpFractionalScaleV1, u32> for State {
+    fn event(
+        state: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        &id: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
+            && let Some(cover) = state.cover(id)
+        {
+            cover.scale = scale.max(1);
         }
     }
 }
@@ -385,3 +462,6 @@ delegate_noop!(State: ignore WlShmPool);
 delegate_noop!(State: ignore WlSurface);
 delegate_noop!(State: ignore WlRegion);
 delegate_noop!(State: ignore ZwlrLayerShellV1);
+delegate_noop!(State: ignore WpViewporter);
+delegate_noop!(State: ignore WpViewport);
+delegate_noop!(State: ignore WpFractionalScaleManagerV1);

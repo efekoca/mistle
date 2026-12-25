@@ -150,19 +150,46 @@ fn extent([width, height]: [u32; 2]) -> vk::Extent2D {
     vk::Extent2D { width, height }
 }
 
+/// What a screen's snow is drawn into, in its own pixels.
+struct Canvas {
+    size: [u32; 2],
+    target: Image,
+    framebuffer: vk::Framebuffer,
+    picture: Buffer,
+}
+
+impl Canvas {
+    fn new(painter: &Painter, size: [u32; 2]) -> Result<Self> {
+        let gpu = &painter.gpu;
+        let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC;
+        let target = gpu.image(size, 1, 1, FORMAT, usage)?;
+        Ok(Self {
+            framebuffer: gpu.framebuffer(painter.pass, &target, size)?,
+            picture: gpu.readback_buffer(size[0] as usize * size[1] as usize * 4)?,
+            size,
+            target,
+        })
+    }
+
+    /// Only once the GPU is done with it.
+    fn destroy(&self, gpu: &Gpu) {
+        // SAFETY: the caller waited for the GPU.
+        unsafe { gpu.device.destroy_framebuffer(self.framebuffer, None) };
+        gpu.destroy_image(&self.target);
+        gpu.destroy_buffer(&self.picture);
+    }
+}
+
 /// One screen's snow.
 pub struct Scene {
     painter: Rc<Painter>,
-    pub size: [u32; 2],
+    canvas: Canvas,
     params: Buffer,
     particles: Buffer,
     /// Heights before and after settling; they trade places every frame.
     heights: [Buffer; 2],
     scooped: Buffer,
     tracks: Buffer,
-    target: Image,
-    framebuffer: vk::Framebuffer,
-    picture: Buffer,
     pool: vk::DescriptorPool,
     /// Each pass's sets, for either of `heights` coming first.
     sets: [[Vec<vk::DescriptorSet>; PASSES]; 2],
@@ -172,7 +199,7 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// `size` is in points, which is also how finely the snow is drawn.
+    /// `size` is in pixels; the snow itself lives in points, whatever the screen's scale.
     pub fn new(painter: &Rc<Painter>, size: [u32; 2]) -> Result<Self> {
         let gpu = &painter.gpu;
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
@@ -184,10 +211,7 @@ impl Scene {
         let heights = [bed()?, bed()?];
         let scooped = gpu.buffer(size_of::<u32>(), storage)?;
         let tracks = gpu.private_buffer(SLOTS * ROW, storage)?;
-        let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC;
-        let target = gpu.image(size, 1, 1, FORMAT, usage)?;
-        let framebuffer = gpu.framebuffer(painter.pass, &target, size)?;
-        let picture = gpu.readback_buffer(size[0] as usize * size[1] as usize * 4)?;
+        let canvas = Canvas::new(painter, size)?;
         let pool = gpu.descriptor_pool(2 * PASSES as u32)?;
         let bind = |current: usize| -> Result<[Vec<vk::DescriptorSet>; PASSES]> {
             let mut sets = [const { Vec::new() }; PASSES];
@@ -209,20 +233,26 @@ impl Scene {
         let sets = [bind(0)?, bind(1)?];
         Ok(Self {
             painter: painter.clone(),
-            size,
+            canvas,
             params,
             particles,
             heights,
             scooped,
             tracks,
-            target,
-            framebuffer,
-            picture,
             pool,
             sets,
             current: 0,
             seeded: false,
         })
+    }
+
+    /// Draws at another size from now on; the snow stays as it is.
+    pub fn resize(&mut self, size: [u32; 2]) -> Result<()> {
+        if self.canvas.size != size {
+            let new = Canvas::new(&self.painter, size)?;
+            std::mem::replace(&mut self.canvas, new).destroy(&self.painter.gpu);
+        }
+        Ok(())
     }
 
     /// The piles as the last frame left them.
@@ -276,21 +306,22 @@ impl Scene {
         })?;
         self.seeded = true;
         self.current = current;
-        Ok(gpu.read(&self.picture))
+        Ok(gpu.read(&self.canvas.picture))
     }
 
     fn draw(&self, d: &ash::Device, c: vk::CommandBuffer, passes: [(Bound, usize); 2]) {
-        let [width, height] = self.size;
-        let area = vk::Rect2D::default().extent(extent(self.size));
+        let size = self.canvas.size;
+        let [width, height] = size.map(|n| n as f32);
+        let area = vk::Rect2D::default().extent(extent(size));
         let clear = [vk::ClearValue::default()];
         let begin = vk::RenderPassBeginInfo::default()
             .render_pass(self.painter.pass)
-            .framebuffer(self.framebuffer)
+            .framebuffer(self.canvas.framebuffer)
             .render_area(area)
             .clear_values(&clear);
         let viewport = [vk::Viewport::default()
-            .width(width as f32)
-            .height(height as f32)
+            .width(width)
+            .height(height)
             .max_depth(1.0)];
         let copy = [vk::BufferImageCopy::default()
             .image_subresource(
@@ -298,7 +329,7 @@ impl Scene {
                     .aspect_mask(vk::ImageAspectFlags::COLOR)
                     .layer_count(1),
             )
-            .image_extent(extent(self.size).into())];
+            .image_extent(extent(size).into())];
         // SAFETY: `c` is recording and every handle belongs to this device; the render pass
         // leaves the image ready to copy from.
         unsafe {
@@ -316,9 +347,9 @@ impl Scene {
             d.cmd_end_render_pass(c);
             d.cmd_copy_image_to_buffer(
                 c,
-                self.target.image,
+                self.canvas.target.image,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                self.picture.buffer,
+                self.canvas.picture.buffer,
                 &copy,
             );
         }
@@ -349,9 +380,8 @@ impl Drop for Scene {
         // SAFETY: `run` waits for the GPU, so nothing is in use.
         unsafe {
             gpu.device.destroy_descriptor_pool(self.pool, None);
-            gpu.device.destroy_framebuffer(self.framebuffer, None);
         }
-        gpu.destroy_image(&self.target);
+        self.canvas.destroy(gpu);
         let [a, b] = &self.heights;
         for buffer in [
             &self.params,
@@ -360,7 +390,6 @@ impl Drop for Scene {
             b,
             &self.scooped,
             &self.tracks,
-            &self.picture,
         ] {
             gpu.destroy_buffer(buffer);
         }
