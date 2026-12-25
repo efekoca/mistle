@@ -25,7 +25,7 @@ use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
 use effects_render::cat::{Display, HourCache, display};
 use effects_render::piles::Ledger;
-use effects_render::{Snow, has_heap, object_windows, tree};
+use effects_render::{Snow, has_heap, object_windows, plow as vehicle, tree};
 
 use crate::cat::{self, Resident};
 use crate::control::Control;
@@ -34,6 +34,7 @@ use crate::hesper::Hesper;
 use crate::kwin::{self, Feed, Windows};
 use crate::overlay::{Overlay, Page, Size};
 use crate::scene::{Frame, Look, Painter, Scene, outfit};
+use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray};
 use crate::{Options, games, ipc};
@@ -1030,7 +1031,8 @@ impl App {
         // Without falling snow, or while Hesper walks, the next run of its own waits where it was.
         let hesper = self.control.event == panel::Event::Hesper;
         let pass = if !hesper && (plow.running() || snow.falling() > 0) {
-            plow.step(dt, room.size, panel, by_itself, still)
+            let pass = plow.step(dt, room.size, panel, by_itself, still);
+            pass.map(|pass| vehicle::scaled(pass, PLOW_SCALE))
         } else {
             plow.hold(by_itself, still);
             None

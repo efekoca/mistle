@@ -1,7 +1,7 @@
 //! What the snowplow is drawn from: nine rigid parts.
 
 use bytemuck::{Pod, Zeroable};
-use effects_core::plow::Pose;
+use effects_core::plow::{Frame, Pose};
 
 /// How much of the snow solver's state `granular.wgsl` keeps, and its map of packed snow.
 pub const STATE_BYTES: usize = 256 * 32 + 16;
@@ -10,6 +10,8 @@ pub const DENSITY_BYTES: usize = 256 * 128 * size_of::<u32>();
 pub const PARTS: usize = 9;
 /// From the anchor to the tip of the lowered blade.
 const TIP: f32 = 100.;
+/// From the tip back to the rear axle.
+const AXLE: f32 = 133.;
 
 /// Mirrors `PlowSprite` in `plow.wgsl`. Everything but `origin` is in the art's own points.
 #[repr(C)]
@@ -29,6 +31,17 @@ pub fn shows(pose: &Pose, scale: f32) -> bool {
     let [left, right] = pose.clip;
     let tip = pose.anchor[0] + TIP;
     pose.opacity > 0. && left < right && tip + 4. * scale > left && tip - 160. * scale < right
+}
+
+/// `frame` for a plow of `scale`: its back wheel presses the snow closer to the blade.
+pub fn scaled(frame: Frame, scale: f32) -> Frame {
+    let shift = AXLE * (1. - scale);
+    let [left, right] = frame.pose.clip;
+    let tire = frame.tire.filter(|_| left < right).and_then(|path| {
+        let [from, to] = path.map(|x| (x + shift).clamp(left, right));
+        (from < to).then_some([from, to])
+    });
+    Frame { tire, ..frame }
 }
 
 /// The parts back to front, `scale` times their size about the tip of the blade, which is where
@@ -97,6 +110,29 @@ mod tests {
         }
         let [whole, half] = [1., 0.5].map(|s| sprites(&POSE, s)[0].origin[1]);
         assert_eq!([900. - whole, 900. - half], [70., 35.]);
+    }
+
+    #[test]
+    fn the_track_starts_under_the_back_wheel_and_ends_with_the_lane() {
+        let track = |tire| {
+            let frame = Frame {
+                pose: POSE,
+                sweep: Some([395., 400.]),
+                tire,
+                on_dock: true,
+                stage: None,
+            };
+            let wheel = &sprites(&POSE, 0.5)[3];
+            let axle = wheel.origin[0] + 0.5 * wheel.pivot[0];
+            assert_eq!(scaled(frame, 1.).tire, tire);
+            (scaled(frame, 0.5).tire, axle)
+        };
+        let (path, axle) = track(Some([262., 267.]));
+        assert_eq!(path, Some([328.5, 333.5]));
+        assert_eq!(axle, 333.5);
+        assert_eq!(track(Some([1230., 1240.])).0, Some([1296.5, 1300.]));
+        assert_eq!(track(Some([1240., 1250.])).0, None);
+        assert_eq!(track(None).0, None);
     }
 
     #[test]
