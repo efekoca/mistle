@@ -81,6 +81,10 @@ pub struct Output {
     /// The connector, such as `DP-1`: what KWin's window script calls it too.
     pub name: String,
     pub description: String,
+    pub make: String,
+    pub model: String,
+    /// What the user's things on this screen are kept under.
+    pub key: String,
     /// By `Place`.
     covers: [Option<Cover>; PLACES],
 }
@@ -196,6 +200,9 @@ impl State {
             id,
             name: String::new(),
             description: String::new(),
+            make: String::new(),
+            model: String::new(),
+            key: String::new(),
             covers: Default::default(),
         });
     }
@@ -297,6 +304,13 @@ impl Overlay {
 
     pub fn outputs(&self) -> &[Output] {
         &self.state.outputs
+    }
+
+    /// Keys for `outputs`, in their order.
+    pub fn set_keys(&mut self, keys: Vec<String>) {
+        for (output, key) in self.state.outputs.iter_mut().zip(keys) {
+            output.key = key;
+        }
     }
 
     fn cover(&mut self, output: u32, place: Place) -> Option<&mut Cover> {
@@ -638,6 +652,9 @@ impl Dispatch<WlOutput, ()> for State {
         match event {
             wl_output::Event::Name { name } => known.name = name,
             wl_output::Event::Description { description } => known.description = description,
+            wl_output::Event::Geometry { make, model, .. } => {
+                (known.make, known.model) = (make, model);
+            }
             _ => {}
         }
     }

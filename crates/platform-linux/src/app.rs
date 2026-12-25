@@ -21,6 +21,7 @@ use effects_core::objects::{Desk, SnowballScope, snowball_screen};
 use effects_core::panel::{self, Action};
 use effects_core::plow::Plow;
 use effects_core::power::PowerState;
+use effects_core::screens::Display as Monitor;
 use effects_core::screens::Snapshot;
 use effects_core::star_path::Stage;
 use effects_core::visit::{Arrival, Plan, Visit};
@@ -43,7 +44,7 @@ use crate::shaders::PLOW_SCALE;
 use crate::system::{self, Change, Session};
 use crate::tray::{Choice, Shown, Tray};
 use crate::update::{self, Offer, Updates, Way};
-use crate::{Options, crash, games, home, ipc, login};
+use crate::{Options, crash, games, home, ipc, login, screens};
 
 mod backdrop;
 
@@ -311,7 +312,9 @@ struct App {
     backdrop: Backdrop,
     reports: Option<Reports>,
     updates: Option<Updates>,
-    /// The outputs as the last frame found them.
+    /// The screens as their keys were last chosen.
+    displays: Vec<Monitor>,
+    /// The outputs as the last frame found them, with the keys of their screens.
     outputs: Vec<(u32, String)>,
     /// The screen the pointer is on, where a menu would open.
     here: Option<String>,
@@ -460,6 +463,7 @@ fn attend(
         backdrop,
         reports,
         updates,
+        displays: Vec::new(),
         outputs: Vec::new(),
         here: None,
         changed: true,
@@ -985,7 +989,7 @@ impl App {
             .iter()
             .map(|o| {
                 self.windows
-                    .screen(&o.name)
+                    .screen(&o.key)
                     .is_some_and(|frame| self.windows.full_screen(&frame))
             })
             .collect()
@@ -1006,7 +1010,7 @@ impl App {
             .overlay
             .outputs()
             .iter()
-            .map(|o| o.name.clone())
+            .map(|o| o.key.clone())
             .collect();
         self.desktop.counts(&keys)
     }
@@ -1034,9 +1038,30 @@ impl App {
                 } else {
                     &o.description
                 };
-                (o.name.clone(), name.clone(), covered)
+                (o.key.clone(), name.clone(), covered)
             })
             .collect()
+    }
+
+    /// Gives every screen the key it had before, on whatever connector it is now.
+    fn know_screens(&mut self) {
+        let outputs = self.overlay.outputs();
+        let displays: Vec<Monitor> = outputs
+            .iter()
+            .map(|o| screens::display(&o.make, &o.model, &o.name))
+            .collect();
+        // Without a name yet, the rest is on its way.
+        if displays == self.displays || outputs.iter().any(|o| o.name.is_empty()) {
+            return;
+        }
+        let mut known = self.control.settings().display_keys.clone();
+        let keys = known.resolve(&self.displays, &displays);
+        let names = outputs.iter().map(|o| o.name.clone());
+        self.windows
+            .set_keys(names.zip(keys.iter().cloned()).collect());
+        self.overlay.set_keys(keys);
+        self.control.remember_displays(known);
+        self.displays = displays;
     }
 
     /// Finds out what crosses the screens now.
@@ -1049,12 +1074,13 @@ impl App {
 
     /// Shows, hides and draws what is due; returns how long the loop may sleep.
     fn frame(&mut self) -> Result<Option<Duration>, String> {
+        self.know_screens();
         let settings = self.control.settings().clone();
         let outputs: Vec<(u32, String)> = self
             .overlay
             .outputs()
             .iter()
-            .map(|o| (o.id, o.name.clone()))
+            .map(|o| (o.id, o.key.clone()))
             .collect();
         if outputs != self.outputs {
             self.falls

@@ -22,6 +22,7 @@ pub mod motion;
 pub mod overlay;
 #[cfg(target_os = "linux")]
 pub mod scene;
+pub mod screens;
 pub mod shaders;
 pub mod system;
 pub mod tray;

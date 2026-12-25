@@ -11,6 +11,7 @@ use effects_core::memory::Memories;
 use effects_core::panel::{self, Panel};
 use effects_core::preview::{self, Preview};
 use effects_core::recipe::Recipe;
+use effects_core::screens::DisplayKeys;
 use effects_core::weather::{Automatic, RestingWind, Weather};
 use effects_core::{DENSITIES, FRAME_RATES, Settings, WINDS};
 
@@ -204,6 +205,16 @@ impl Control {
         self.save(copy)?;
         copy(&mut self.settings);
         Ok(())
+    }
+
+    pub fn remember_displays(&mut self, keys: DisplayKeys) {
+        if keys == self.settings.display_keys {
+            return;
+        }
+        self.settings.display_keys = keys.clone();
+        if let Err(e) = self.save(|saved| saved.display_keys = keys) {
+            eprintln!("{e}");
+        }
     }
 
     /// Ends a break whose time is up; true if there was one.

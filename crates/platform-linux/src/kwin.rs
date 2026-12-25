@@ -110,6 +110,8 @@ pub struct Windows {
     /// The current one's id: Plasma keeps other desktops for each.
     pub activity: String,
     screens: Vec<Screen>,
+    /// Connectors with the keys of the screens on them.
+    keys: Vec<(String, String)>,
     /// Back to front.
     known: Vec<Known>,
     trail: VecDeque<Window>,
@@ -130,6 +132,7 @@ impl Windows {
             next_id: 1,
             activity: String::new(),
             screens: Vec::new(),
+            keys: Vec::new(),
             known: Vec::new(),
             trail: VecDeque::new(),
             showing_desktop: false,
@@ -197,18 +200,25 @@ impl Windows {
         app.then_some((front.window.pid, &front.window.class))
     }
 
-    /// Where KWin has the screen called `name`.
-    pub fn screen(&self, name: &str) -> Option<Rect> {
+    pub fn set_keys(&mut self, keys: Vec<(String, String)>) {
+        self.keys = keys;
+    }
+
+    /// Where KWin has the screen with this key, which is its connector's name if it has no other.
+    pub fn screen(&self, key: &str) -> Option<Rect> {
+        let named = self.keys.iter().find(|(_, k)| k == key);
+        let name = named.map_or(key, |(name, _)| name);
         let s = self.screens.iter().find(|s| s.name == name)?;
         Some(Rect::new(s.x, s.y, s.w, s.h))
     }
 
-    /// The screen whose upper left corner is at `x`, `y`.
+    /// The key of the screen whose upper left corner is at `x`, `y`.
     pub fn screen_at(&self, x: f64, y: f64) -> Option<&str> {
         let near = |a: f64, b: f64| (a - b).abs() < 1.0;
         let mut screens = self.screens.iter();
         let screen = screens.find(|s| near(s.x, x) && near(s.y, y))?;
-        Some(&screen.name)
+        let named = self.keys.iter().find(|(name, _)| *name == screen.name);
+        Some(named.map_or(&screen.name, |(_, key)| key))
     }
 
     /// Whether a full-screen window fills `screen`.
@@ -384,7 +394,7 @@ mod tests {
 
     #[test]
     fn a_list_becomes_app_windows_front_to_back() {
-        let (windows, _) = listed();
+        let (mut windows, _) = listed();
         let s = windows.snapshot(2.0);
         assert_eq!(
             frames(&s),
@@ -400,6 +410,11 @@ mod tests {
         assert_eq!(windows.active(), Some(5));
         assert_eq!(windows.screen("Virtual-1"), Some(SCREEN));
         assert_eq!(windows.screen("DP-1"), None);
+        let [x, y] = windows.screen("Virtual-1").map(|s| [s.x, s.y]).unwrap();
+        assert_eq!(windows.screen_at(x, y), Some("Virtual-1"));
+        windows.set_keys(vec![("Virtual-1".into(), "ab-cd-0".into())]);
+        assert_eq!(windows.screen("ab-cd-0"), Some(SCREEN));
+        assert_eq!(windows.screen_at(x, y), Some("ab-cd-0"));
     }
 
     #[test]
