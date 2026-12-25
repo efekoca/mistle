@@ -91,7 +91,7 @@ const clipEncoder = (host, send, tell) => {
       can = (await VideoEncoder.isConfigSupported(settings(message))).supported;
     } catch {}
     if (clip !== mine) return;
-    if (!can) return fail("This computer’s Qt can’t make MP4 clips. Save a picture instead.");
+    if (!can) return fail("This computer has no H.264 encoder for clips. Save a picture instead.");
     mine.known = true;
     send(message);
   };
