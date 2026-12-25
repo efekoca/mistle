@@ -347,7 +347,7 @@ checksum = "85cee263a262c89b17538eb1e14bda909041bd04697952806b2e5511afa42fc6"
 
 [[package]]
 name = "home-linux"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "cc",
  "effects-core",
@@ -724,7 +724,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform-linux"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ash",
  "bytemuck",
