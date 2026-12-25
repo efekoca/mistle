@@ -8,8 +8,8 @@ use windows::Win32::Foundation::{
     TRUE,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
-    MonitorFromRect, MonitorFromWindow,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MONITORINFOEXW, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::System::Registry::{HKEY, KEY_READ, RRF_RT_REG_BINARY, RegGetValueW};
 use windows::Win32::UI::HiDpi::{
@@ -131,8 +131,7 @@ pub fn taskbars(monitors: &[Monitor]) -> Vec<Taskbar> {
     let auto_hide = taskbar_hides();
     let mut result = Vec::new();
 
-    // SAFETY: Static UTF-16 class name.
-    let tray = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.unwrap_or_default();
+    let tray = taskbar();
     let (ok, data) = appbar_msg(ABM_GETTASKBARPOS, tray, 0);
     if ok != 0 {
         let rect = pixel_rect(data.rc);
@@ -196,15 +195,44 @@ pub fn taskbars(monitors: &[Monitor]) -> Vec<Taskbar> {
     result
 }
 
+/// The main taskbar's window.
+pub(crate) fn taskbar() -> HWND {
+    // SAFETY: Static UTF-16 class name.
+    unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.unwrap_or_default()
+}
+
 /// Whether the taskbar is set to hide itself.
 pub(crate) fn taskbar_hides() -> bool {
     appbar_msg(ABM_GETSTATE, HWND::default(), 0).0 & ABS_AUTOHIDE as usize != 0
 }
 
+/// Whether the taskbar stands where it does when it doesn't hide.
+pub(crate) fn taskbar_shows() -> bool {
+    let tray = taskbar();
+    let mut bar = RECT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `bar` and `info` are valid writable locals; both calls tolerate a stale window.
+    let ok = unsafe {
+        GetWindowRect(tray, &mut bar).is_ok()
+            && GetMonitorInfoW(
+                MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST),
+                &raw mut info,
+            )
+            .as_bool()
+    };
+    let screen = info.rcMonitor;
+    ok && bar.left >= screen.left
+        && bar.top >= screen.top
+        && bar.right <= screen.right
+        && bar.bottom <= screen.bottom
+}
+
 /// Sets whether the taskbar hides itself.
 pub(crate) fn hide_taskbar(on: bool) {
-    // SAFETY: Static UTF-16 class name.
-    let tray = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.unwrap_or_default();
+    let tray = taskbar();
     appbar_msg(ABM_SETSTATE, tray, if on { ABS_AUTOHIDE } else { 0 });
 }
 

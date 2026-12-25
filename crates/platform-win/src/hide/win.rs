@@ -1,5 +1,6 @@
-//! The windows go and return through the shell, which keeps their order and state; the taskbar
-//! hides itself and the icons' list is hidden where it is.
+//! The windows go and return through the shell, which keeps their order and state. Behind a window
+//! that was switched to they return one by one instead. The taskbar hides itself and the icons' list
+//! is hidden where it is.
 
 use std::cell::RefCell;
 use std::fs;
@@ -13,7 +14,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{IShellDispatch, Shell};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, IsWindowVisible, SW_HIDE, SW_SHOWNA, SetTimer, ShowWindowAsync,
+    FindWindowExW, GetForegroundWindow, IsWindowVisible, SW_HIDE, SW_SHOWNA, SetTimer,
+    ShowWindowAsync,
 };
 use windows::core::{PCWSTR, w};
 
@@ -23,14 +25,20 @@ use crate::{displays, tracking};
 const HOTKEY: i32 = 1;
 /// The windows leave one after the other, and one of them may come to the front on the way.
 const SETTLE: Duration = Duration::from_secs(1);
-/// How long a minimised window may take to rise after the switch to it, in ms.
+/// A window may take a while to rise after the switch to it, and an app to show its first one: how
+/// often to look again, in ms, and how many times.
 const RISE: u32 = 300;
+const LOOKS: u32 = 10;
+/// How long the floor may wait for the taskbar to slide away.
+const SLIDE: Duration = Duration::from_secs(5);
 
 struct Away {
     control: HWND,
     since: Instant,
-    /// Whether there were windows to minimise.
-    windows: bool,
+    /// The windows that were on show, the front one first.
+    windows: Vec<HWND>,
+    /// How many times more to look whether the app that was switched to has come up.
+    looks: u32,
     touched: Touched,
     marker: PathBuf,
 }
@@ -60,8 +68,8 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
         eprintln!("Could not note what is hidden: {err}");
         return false;
     }
-    let windows = tracking::any_app_window();
-    if windows {
+    let windows = tracking::app_windows();
+    if !windows.is_empty() {
         minimise(true);
     }
     if let Some(list) = icons {
@@ -78,6 +86,7 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
         control,
         since: Instant::now(),
         windows,
+        looks: 0,
         touched,
         marker,
     }));
@@ -85,17 +94,39 @@ pub(crate) fn start(control: HWND, settings: &Path) -> bool {
 }
 
 /// Whether an app that came to the front ends it. A window that was minimised may still be on its
-/// way up, so `timer` asks `control` to look again.
-pub(crate) fn follow(timer: Option<usize>) -> bool {
-    let control = AWAY.with_borrow(|away| {
-        let away = away.as_ref().filter(|a| a.since.elapsed() > SETTLE);
-        away.map(|a| a.control)
+/// way up, and an app may not show its first one yet, so `timer` asks `control` to look again.
+/// `switched` tells that another window has just come to the front.
+pub(crate) fn follow(timer: usize, switched: bool) -> bool {
+    let control = AWAY.with_borrow_mut(|away| {
+        let away = away.as_mut().filter(|a| a.since.elapsed() > SETTLE)?;
+        if switched {
+            away.looks = LOOKS;
+        }
+        Some((away.control, away.looks > 0))
     });
-    let ends = control.is_some() && tracking::app_in_front();
-    if let Some(timer) = timer.filter(|_| control.is_some() && !ends) {
-        unsafe { SetTimer(control, timer, RISE, None) };
+    let Some((control, again)) = control else {
+        return false;
+    };
+    let ends = tracking::app_in_front();
+    if again && !ends {
+        AWAY.with_borrow_mut(|away| {
+            if let Some(away) = away {
+                away.looks -= 1;
+            }
+        });
+        unsafe { SetTimer(Some(control), timer, RISE, None) };
     }
     ends
+}
+
+/// While the taskbar that is to hide still shows, how long what stands on it may wait for it to
+/// leave, in ms.
+pub(crate) fn taskbar_leaving() -> Option<u32> {
+    let left = AWAY.with_borrow(|away| {
+        let away = away.as_ref().filter(|a| a.touched.taskbar)?;
+        SLIDE.checked_sub(away.since.elapsed())
+    })?;
+    displays::taskbar_shows().then_some(left.as_millis() as u32)
 }
 
 /// Brings everything back.
@@ -104,8 +135,12 @@ pub(crate) fn end() {
     if let Err(err) = unsafe { UnregisterHotKey(Some(away.control), HOTKEY) } {
         eprintln!("UnregisterHotKey(Esc) failed: {err}");
     }
+    let chosen = tracking::app_in_front().then(|| unsafe { GetForegroundWindow() });
     restore(away.touched, &away.marker);
-    if away.windows {
+    if let Some(chosen) = chosen {
+        // The shell would activate one of the others over the one the user switched to.
+        tracking::return_behind(&away.windows, chosen);
+    } else if !away.windows.is_empty() {
         minimise(false);
     }
 }
@@ -180,12 +215,8 @@ mod tests {
 
     #[test]
     fn looking_for_icons_and_apps_changes_nothing() {
-        let _ = (
-            icons(),
-            tracking::any_app_window(),
-            tracking::app_in_front(),
-        );
-        assert!(!active() && !follow(None));
+        let _ = (icons(), tracking::app_windows(), tracking::app_in_front());
+        assert!(!active() && !follow(0, true) && taskbar_leaving().is_none());
         end();
     }
 }

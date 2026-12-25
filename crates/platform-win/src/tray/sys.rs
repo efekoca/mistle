@@ -524,7 +524,8 @@ impl Tray {
             .set_status(self.inner.hwnd, status, user_paused, break_line);
     }
 
-    /// Shows a short note beside the notification area, unless Windows holds notes back now.
+    /// Shows a short note beside the notification area, unless Windows holds notes back now. An
+    /// empty one takes the last one away.
     pub fn notify(&self, title: &str, text: &str) {
         self.inner
             .icon
