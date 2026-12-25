@@ -127,7 +127,7 @@ mod fake {
         pub fn new(connection: &Connection) -> Self {
             let (globals, queue) = registry_queue_init::<State>(connection).unwrap();
             let input: OrgKdeKwinFakeInput = globals
-                .bind(&queue.handle(), 4..=6, ())
+                .bind(&queue.handle(), 4..=5, ())
                 .expect("org_kde_kwin_fake_input");
             input.authenticate("Mistle probe".into(), "click through the overlay".into());
             Self { queue, input }
