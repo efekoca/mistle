@@ -5,6 +5,7 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 ## Unreleased
 
 - Kiri gets away from the snowplow even right where it drives in. Before, the cat sometimes only flinched there.
+- On the Mac, a small bar in **Hide Everything Else** makes a snowball, runs the snowplow or invites Hesper. It shows at the start and when you click the wallpaper.
 
 ## 1.0.2
 

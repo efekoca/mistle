@@ -18,7 +18,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSSize, NSString, ns_string};
 
-use view::{Hint, Move, PanelView, WIDTH};
+use view::{Bar, Move, PanelView, WIDTH};
 
 thread_local! {
     static CHOSEN: Cell<Option<Action>> = const { Cell::new(None) };
@@ -171,14 +171,34 @@ fn stills(mtm: MainThreadMarker) {
         let name = if dark { "alone_dark" } else { "alone" };
         save(&PanelView::new(mtm, hidden, |_| {}), name, dark, 2);
     }
-    let hint = picture(&Hint::new(mtm), "hint", false, 2);
-    let [wide, high] = [hint.pixelsWide(), hint.pixelsHigh()];
-    assert!(
-        hint.colorAtX_y(wide / 2, high / 2)
-            .unwrap()
-            .alphaComponent()
-            > 0.9
-    );
+}
+
+fn bar(mtm: MainThreadMarker) {
+    let tiles = |event| model(State::Snowing, event, 2, 1).stage();
+    let bar = Bar::new(mtm, tiles(Event::Idle), |action| CHOSEN.set(Some(action)));
+    let press = |i| bar.subviews().objectAtIndex(i).accessibilityPerformPress();
+    for (event, chosen) in [
+        (
+            Event::Idle,
+            [Action::Make, Action::Plow, Action::Invite].map(Some),
+        ),
+        (Event::Plow, [Some(Action::Make), None, None]),
+        (
+            Event::Hesper,
+            [Some(Action::Make), None, Some(Action::EndVisit)],
+        ),
+    ] {
+        bar.update(tiles(event));
+        let name = format!("bar_{event:?}").to_lowercase();
+        let picture = picture(&bar, &name, false, 2);
+        let [wide, high] = [picture.pixelsWide(), picture.pixelsHigh()];
+        let middle = picture.colorAtX_y(wide / 2, high / 2).unwrap();
+        assert!(middle.alphaComponent() > 0.9);
+        for (i, chosen) in chosen.into_iter().enumerate() {
+            assert_eq!(press(i), chosen.is_some(), "{event:?} {i}");
+            assert_eq!(CHOSEN.take(), chosen);
+        }
+    }
 }
 
 fn glyphs() {
@@ -428,6 +448,7 @@ pub(super) fn run() {
         scrolling(mtm);
         accessibility(mtm);
         stills(mtm);
+        bar(mtm);
         println!("test panel_still ... ok");
     });
 }

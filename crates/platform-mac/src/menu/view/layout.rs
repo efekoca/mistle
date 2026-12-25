@@ -35,6 +35,18 @@ pub struct Control {
     pub group: Group,
 }
 
+/// The tiles on the bar, and its size.
+pub const BAR: usize = 3;
+pub const BAR_SIZE: NSSize = NSSize::new(316., 136.);
+
+pub fn bar(tiles: [Button; BAR]) -> [Control; BAR] {
+    std::array::from_fn(|i| Control {
+        button: tiles[i],
+        frame: rect(12. + 100. * i as f64, 12., 92., TILE),
+        group: Group::Tiles,
+    })
+}
+
 pub struct Layout {
     pub model: Panel,
     pub bounds: NSRect,

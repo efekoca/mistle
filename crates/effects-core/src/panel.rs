@@ -376,6 +376,12 @@ impl Panel {
         }
     }
 
+    /// The tiles that also show while everything else is hidden.
+    pub fn stage(&self) -> [Button; 3] {
+        let [make, _, plow, visit] = self.tiles;
+        [make, plow, visit]
+    }
+
     pub fn durations(&self) -> Option<[Button; 3]> {
         self.break_line
             .is_none()
