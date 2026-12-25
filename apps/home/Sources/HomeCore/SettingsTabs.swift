@@ -83,8 +83,11 @@ struct SettingsTabs: View {
             }
             ScrollView {
                 VStack(spacing: 12) { sections(for: current) }
-                    .padding([.horizontal, .bottom], 16)
+                    .padding([.leading, .bottom], 16)
                     .padding(.top, 12)
+                    // As wide as the tabs above, also beside a scroll bar that always shows.
+                    .frame(maxWidth: HomeWindow.width - 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .id(current)
         }
