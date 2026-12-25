@@ -137,11 +137,38 @@ jobs:
     name: Windows
     uses: ./.github/workflows/windows.yml
 
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Software Vulkan and SPIR-V tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 spirv-tools
+      - name: Lint
+        run: cargo clippy --locked -p platform-linux --all-targets -- -D warnings
+      - name: Test
+        run: MISTLE_REQUIRE_VULKAN=1 cargo test --locked -p platform-linux
+      - name: Every shader is valid SPIR-V for Vulkan
+        run: find target/debug -path '*platform-linux*/out/spirv/*.spv' -print0 | xargs -0 -n1 spirv-val --target-env vulkan1.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: linux-stills
+          path: target/stills
+          retention-days: 5
+          if-no-files-found: ignore
+
   # The one check the main branch requires, so jobs can be added without touching its rules.
   ok:
     name: CI passed
     if: always()
-    needs: [checks, rig, site, mac, intel, windows]
+    needs: [checks, rig, site, mac, intel, windows, linux]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
