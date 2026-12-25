@@ -8,6 +8,8 @@ const iface = "app.getmistle.mistle.Windows";
 function kind(w) {
     if (w.desktopWindow) return "desktop";
     if (w.dock) return "dock";
+    // Layer-shell surfaces (overlays, OSDs) report as normal windows; these give them away.
+    if (!w.moveable && !w.resizeable && w.skipTaskbar) return "other";
     if (w.normalWindow || w.dialog) return w.keepAbove ? "above" : "app";
     return "other";
 }
