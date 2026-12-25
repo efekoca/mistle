@@ -83,7 +83,8 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
     // One screen pixel in atlas texels, independent of joint rotation.
     let pixel = 3.0 * length(dpdx(in.atlas));
     let px = max(fwidth(in.world.y), 1e-3);
-    if in.opacity <= 0.0 || in.world.x < in.clip.x || in.world.x >= in.clip.y || object_visibility(in.world, true) == 0.0 {
+    let shown = object_visibility(in.world, true, px);
+    if in.opacity <= 0.0 || in.world.x < in.clip.x || in.world.x >= in.clip.y || shown == 0.0 {
         return vec4f(0.0);
     }
     var edge = 1.0;
@@ -100,7 +101,7 @@ fn visitor_fs(in: VisitorOut) -> @location(0) vec4f {
         let buried = bank(slot, in.world, px).cover;
         edge *= 1.0 - buried * uncovered(in.world, params.surface[slot].order, params.window_corner.x, px);
     }
-    return tree_sample(in.atlas, pixel) * (in.opacity * edge);
+    return tree_sample(in.atlas, pixel) * (in.opacity * edge * shown);
 }
 
 struct Cat {
@@ -295,9 +296,9 @@ fn piles_near_cat() -> u32 {
     return piles;
 }
 
-// On the floor she is in front of the end of the Dock, which is always the first rectangle.
+// On the floor she is in front of the end of the Dock.
 fn over_dock(pt: vec2f, front: bool) -> bool {
-    if cat.slot != 0u || params.surface[DOCK].width == 0.0 || !inside(pt, params.rect[0]) {
+    if cat.slot != 0u || !at_dock(pt) {
         return false;
     }
     for (var r = 1u; r < params.rects && !front; r++) {
@@ -318,9 +319,9 @@ fn cat_fs(in: VisitorOut) -> @location(0) vec4f {
         shown = 1.0;
     } else if !front && in.clip.x > 0.0 {
         // The supporting window's fade never replaces real occluders.
-        shown = uncovered(in.world, params.rects, 0.0, 0.0);
+        shown = uncovered(in.world, params.rects, 0.0, px);
     } else {
-        shown = object_visibility(in.world, front);
+        shown = object_visibility(in.world, front, px);
     }
     if shown == 0.0 || in.opacity <= 0.0 {
         return vec4f(0.0);

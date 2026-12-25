@@ -131,6 +131,8 @@ struct Params {
     // Radius, inset at 45 degrees, inverse taper width and radius squared.
     window_corner: vec4f,
     dock_corner: vec4f,
+    // The Dock's glass in its rectangle: the gaps on its left, right and lower side, and its radius.
+    dock_glass: vec4f,
     // Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     balls: array<vec4f, 24>,
     foreground_balls: u32,
@@ -292,8 +294,26 @@ fn inside(pt: vec2f, r: vec4f) -> bool {
     return pt.x >= r.x && pt.x < r.x + r.z && pt.y >= r.y && pt.y < r.y + r.w;
 }
 
-// Snow can peek through an upper corner, but never through the Dock.
-// Only the drawn pile needs partial pixel coverage. Physics samples points.
+// The Dock, when present, is always the first rectangle. Without it the first can be an app.
+fn at_dock(pt: vec2f) -> bool {
+    return params.surface[DOCK].width > 0.0 && inside(pt, params.rect[0]);
+}
+
+// How much of what is behind the Dock shows at `pt`, in a pixel `px` points wide: its glass has
+// round corners and floats off the edge of the screen. To physics it fills its rectangle.
+fn past_glass(pt: vec2f, px: f32) -> f32 {
+    if px == 0.0 {
+        return 0.0;
+    }
+    let r = params.rect[0];
+    let g = params.dock_glass;
+    let q = max(r.xy + vec2f(g.x, 0.0) - pt, pt - r.xy - r.zw + g.yz) + g.w;
+    let outside = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - g.w;
+    return saturate(0.5 + outside / px);
+}
+
+// Snow can peek through an upper corner of a window.
+// Only what is drawn needs partial pixel coverage. Physics samples points.
 fn uncovered(pt: vec2f, order: u32, radius: f32, px: f32) -> f32 {
     var visible = 1.0;
     for (var r = 0u; r < min(order, params.rects); r++) {
@@ -301,8 +321,15 @@ fn uncovered(pt: vec2f, order: u32, radius: f32, px: f32) -> f32 {
         if !inside(pt, rect) {
             continue;
         }
+        if r == 0u && at_dock(pt) {
+            visible = past_glass(pt, px);
+            if visible > 0.0 {
+                continue;
+            }
+            return 0.0;
+        }
         let dy = pt.y - rect.y;
-        if dy < radius && (r != 0u || params.surface[DOCK].width == 0.0) {
+        if dy < radius {
             let d = min(pt.x - rect.x, rect.x + rect.z - pt.x);
             if d < radius {
                 let delta = vec2f(radius - d, radius - dy);
@@ -322,17 +349,16 @@ fn uncovered(pt: vec2f, order: u32, radius: f32, px: f32) -> f32 {
     return visible;
 }
 
-// The Dock, when present, is always the first rectangle. Without it the first
-// rectangle can be an app, so don't clip foreground art against it.
-fn object_visibility(pt: vec2f, foreground: bool) -> f32 {
+// Foreground art is in front of the windows but still behind the Dock.
+fn object_visibility(pt: vec2f, foreground: bool, px: f32) -> f32 {
     if foreground {
-        let dock = params.surface[DOCK].width > 0.0 && inside(pt, params.rect[0]);
-        return select(1.0, 0.0, dock);
+        return select(1.0, past_glass(pt, px), at_dock(pt));
     }
-    if uncovered(pt, params.rects, 0.0, 0.0) == 0.0 { return 0.0; }
+    let visible = uncovered(pt, params.rects, 0.0, px);
+    if visible == 0.0 { return 0.0; }
     let r = params.fade_rect;
     let outside = length(max(max(r.xy - pt, pt - r.xy - r.zw), vec2f(0.0)));
-    return 1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside));
+    return visible * (1.0 - params.fade * (1.0 - smoothstep(0.0, 16.0, outside)));
 }
 
 fn snow_hidden(pt: vec2f, order: u32) -> bool {
@@ -736,7 +762,7 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
     if (wall || s == DOCK) && x >= scoop.x && x < scoop.y {
         // The Dock pile can be in front of the window hiding the roller.
         let radius = select(params.scoop_radii.x, params.scoop_radii.y, s == DOCK);
-        if radius > 0.0 && object_visibility(vec2f(x, surf.y - radius), false) == 0.0 {
+        if radius > 0.0 && object_visibility(vec2f(x, surf.y - radius), false, 0.0) == 0.0 {
             return out;
         }
         let keep = i32(f32(out) * SCOOP_KEEP);
@@ -750,7 +776,7 @@ fn relax_column(s: u32, c: u32, n: u32, blade: u32, repose: vec2i) -> i32 {
                 break;
             }
             if u32(g.w) == s && x >= g.x && x < g.y
-                && (g.z == 0.0 || object_visibility(vec2f(x, surf.y - g.z), false) > 0.0) {
+                && (g.z == 0.0 || object_visibility(vec2f(x, surf.y - g.z), false, 0.0) > 0.0) {
                 out = i32(f32(out) * GROOVE_KEEP);
             }
         }
@@ -944,7 +970,7 @@ fn gather() {
         let h = f32(atomicLoad(&relaxed[offset + u32(c)])) / FIXED;
         let top = surf.y - h * floor_end(slot, x).x;
         if pt.y <= top || (c == first && a.y <= top) || (c == last && b.y <= top)
-            || snow_hidden(pt, surf.order) || object_visibility(pt, params.foreground_balls == 0xffffffffu) == 0.0 {
+            || snow_hidden(pt, surf.order) || object_visibility(pt, params.foreground_balls == 0xffffffffu, 0.0) == 0.0 {
             return;
         }
         if c == last { break; }
@@ -1297,7 +1323,7 @@ fn shade_ball(world: vec2f, b: vec4f, foreground: u32, shape: vec4f, seams: vec4
     if edge >= RIM || (shape.z > 0.0 && d.y >= shape.y) {
         return vec4f(0.0);
     }
-    let shown = object_visibility(world, foreground != 0u);
+    let shown = object_visibility(world, foreground != 0u, px);
     if shown <= 0.0 {
         return vec4f(0.0);
     }

@@ -76,11 +76,7 @@ impl Frame {
         let right = (x + FRONT as f32).min(self.clip[1]).min(p.screen[0]);
         let top = (y - VISITOR_HEIGHT as f32 - 32.).max(0.);
         let bottom = (y + 2.).min(p.screen[1]);
-        let covers =
-            |[x, y, w, h]: [f32; 4]| x <= left && x + w >= right && y <= top && y + h >= bottom;
-        left >= right
-            || top >= bottom
-            || (p.surface[effects_render::DOCK].width > 0. && covers(p.rect[0]))
+        left >= right || top >= bottom
     }
 }
 

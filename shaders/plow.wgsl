@@ -36,7 +36,7 @@ fn plow_fs(in: PlowOut) -> @location(0) vec4f {
     // Rigid rotation leaves pixel width unchanged. Use the tree's 3× filter
     // with the plow sheet bound at the same texture slot for this draw.
     let pixel = fwidth(in.world.y) * 3.0;
-    let shown = object_visibility(in.world, true);
+    let shown = object_visibility(in.world, true, fwidth(in.world.y));
     if in.world.x < in.clip.x || in.world.x >= in.clip.y || shown <= 0.0 {
         return vec4f(0.0);
     }

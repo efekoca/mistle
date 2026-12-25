@@ -301,6 +301,8 @@ pub struct Params {
     pub window_corner: [f32; 4],
     /// The Dock's glass has a different curvature from a window's title bar.
     pub dock_corner: [f32; 4],
+    /// The Dock's glass in its rectangle: the gaps on its left, right and lower side, and its radius.
+    pub dock_glass: [f32; 4],
     /// Desktop objects' balls in drawing order: centre, radius and how far each has rolled.
     pub balls: [[f32; 4]; BALLS],
     /// Bit i follows the same drawing order as balls. Only active objects cross app windows.
@@ -564,7 +566,7 @@ impl Snow {
             pending_paws: cat::PawPrints::default(),
         };
         snow.set_window_corner_radius(10.0);
-        snow.set_dock_corner_radius(10.0);
+        snow.set_dock_glass([0.0; 3], 10.0);
         snow.set_flakes(FlakeMode::default(), FlakeSize::default());
         snow.apply();
         snow
@@ -620,8 +622,12 @@ impl Snow {
         self.params.window_corner = corner_profile(radius);
     }
 
-    pub fn set_dock_corner_radius(&mut self, radius: f32) {
+    /// The Dock's glass has round corners and stands off the sides of its rectangle: `gaps` are on
+    /// its left, on its right and below. Its snow follows it, and what is behind it shows past it.
+    pub fn set_dock_glass(&mut self, gaps: [f32; 3], radius: f32) {
+        let [left, right, below] = gaps;
         self.params.dock_corner = corner_profile(radius);
+        self.params.dock_glass = [left, right, below, radius];
     }
 
     pub fn set_power_scale(&mut self, scale: f32) {
@@ -1005,10 +1011,11 @@ impl Snow {
             if self.placement[DOCK].at.is_none() {
                 clear |= 1 << DOCK;
             }
+            let [left, right, ..] = p.dock_glass;
             p.surface[DOCK] = Surface {
-                x0: d.x as f32,
+                x0: d.x as f32 + left,
                 y: d.y as f32,
-                ..Surface::with_width(d.width as f32)
+                ..Surface::with_width(d.width as f32 - left - right)
             };
             if let Some((shift, had)) = self.placement[DOCK].place(d.x, &p.surface[DOCK]) {
                 let cursor = p.surface[DOCK].resize(shift, had, self.cursor);
@@ -3039,6 +3046,7 @@ mod tests {
             boots,
             window_corner,
             dock_corner,
+            dock_glass,
             balls,
             foreground_balls,
             foreground_tree,

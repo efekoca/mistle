@@ -56,8 +56,10 @@ fn crossing(manual: bool) {
             })
             .sum::<usize>()
         };
-        // The settled bed can cast a soft shadow onto the Dock.
-        assert_eq!(count(64..576, 131..216, 150), 0, "inside Dock at {tick}");
+        // The settled bed can cast a soft shadow onto the Dock. The foot of a fir shows past its
+        // round corners.
+        let inside = count(92..548, 131..211, 150) + count(64..576, 159..183, 150);
+        assert_eq!(inside, 0, "inside Dock at {tick}");
         let check = |part: &str, x, y, minimum| {
             let pixels = count(x, y, 150);
             assert!(

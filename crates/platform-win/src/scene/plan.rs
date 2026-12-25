@@ -1163,6 +1163,7 @@ mod tests {
         check_scalar("boots", offset_of!(Params, boots), 16);
         check_scalar("window_corner", offset_of!(Params, window_corner), 16);
         check_scalar("dock_corner", offset_of!(Params, dock_corner), 16);
+        check_scalar("dock_glass", offset_of!(Params, dock_glass), 16);
         check_array("balls", offset_of!(Params, balls), size_of::<[f32; 4]>());
         check_scalar("foreground_balls", offset_of!(Params, foreground_balls), 4);
         check_scalar("foreground_tree", offset_of!(Params, foreground_tree), 4);
