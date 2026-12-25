@@ -105,7 +105,9 @@ jobs:
           scripts/test-bundle-wallpapers.sh
           scripts/test-package-windows.sh
       - name: Build the app and test the finished bundle
+        # The cache keeps an earlier bundle's empty folders, which bundle.sh won't replace.
         run: |
+          rm -rf target/bundle
           scripts/bundle.sh
           scripts/test-bundle-updates.sh target/bundle/Mistle.app
           scripts/test-bundle-events.sh target/bundle/Mistle.app
