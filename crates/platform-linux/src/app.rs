@@ -19,16 +19,18 @@ use effects_core::power::PowerState;
 use effects_core::screens::Snapshot;
 use effects_core::weather::Weather;
 use effects_core::{Rect, Settings};
+use effects_render::cat::{Display, HourCache, display};
 use effects_render::piles::Ledger;
 use effects_render::{Snow, has_heap, object_windows, tree};
 
+use crate::cat::{self, Resident};
 use crate::control::Control;
 use crate::desktop::{Counts, Desktop, Room, Wish};
 use crate::kwin::{self, Feed, Windows};
 use crate::overlay::{Overlay, Page, Size};
-use crate::scene::{Frame, Painter, Scene, outfit};
+use crate::scene::{Frame, Look, Painter, Scene, outfit};
 use crate::system::{self, Change, Session};
-use crate::tray::{Shown, Tray};
+use crate::tray::{Choice, Shown, Tray};
 use crate::{Options, games, ipc};
 
 /// Breeze rounds its windows this much. Provisional: a theme can change it.
@@ -41,7 +43,7 @@ enum Event {
     Client(ServerEvent),
     System(Change),
     /// From the tray menu.
-    Chosen(Action),
+    Chosen(Choice),
     /// How writing the objects went.
     Saved(Result<(), String>),
 }
@@ -151,6 +153,8 @@ struct Fall {
     /// How far it has appeared, from 0 to 1, and whether it is to stay.
     seen: f64,
     stays: bool,
+    /// There is a surface for it.
+    shown: bool,
     /// When the last picture was drawn.
     drawn: f64,
     /// The generation of the packed piles whose peaks the last frame measured.
@@ -184,6 +188,7 @@ impl Fall {
             weather,
             seen: 0.0,
             stays: true,
+            shown: true,
             drawn: 0.0,
             packed: None,
         };
@@ -233,6 +238,9 @@ struct App {
     falls: HashMap<u32, Fall>,
     ledger: Ledger<vk::Buffer>,
     desktop: Desktop,
+    /// Kiri, while a screen has her.
+    resident: Option<Resident>,
+    hour: HourCache,
     server: Option<Server>,
     tray: Option<Tray>,
     /// The outputs as the last frame found them.
@@ -307,6 +315,8 @@ pub fn run(options: Options) -> Result<(), String> {
         falls: HashMap::new(),
         ledger: Ledger::default(),
         desktop,
+        resident: None,
+        hour: HourCache::new(),
         server,
         tray: None,
         outputs: Vec::new(),
@@ -379,9 +389,9 @@ impl App {
                     self.answer(client, Message::Error { message });
                 }
             }
-            Event::Chosen(Action::Quit) => return Heard::Quit,
-            Event::Chosen(action) => {
-                if let Some(command) = action.command(self.control.settings())
+            Event::Chosen(Choice::Panel(Action::Quit)) => return Heard::Quit,
+            Event::Chosen(choice) => {
+                if let Some(command) = choice.command(self.control.settings())
                     && let Err(e) = self.obey(command)
                 {
                     eprintln!("{e}");
@@ -585,7 +595,7 @@ impl App {
         let minute = |unix_ms| local_minutes_at(unix_ms / 1000) as u64 % 1440;
         let counts = self.counts();
         let panel = self.control.panel(&self.screens(), &counts, minute);
-        Shown::new(&panel, self.control.settings().paused)
+        Shown::new(&panel, self.control.settings(), self.control.cats)
     }
 
     /// Key, name and whether a full-screen window covers it.
@@ -640,7 +650,13 @@ impl App {
             }
             self.overlay.show(*id, on || leaving);
             showing |= on;
+            if !(on || leaving) {
+                self.stop(*id, name, taken);
+            }
         }
+        let cats = cat::available();
+        self.changed |= std::mem::replace(&mut self.control.cats, cats) != cats;
+        let home = self.home(&settings, &outputs);
         if let Some(feed) = &mut self.feed {
             feed.follow_pointer(showing);
         }
@@ -669,9 +685,62 @@ impl App {
         let weather = self.control.weather(seconds, local_minutes);
         let snapshot = self.windows.snapshot(seconds);
         for (id, name, size) in ready {
-            self.draw(id, &name, size, &settings, weather, &snapshot, seconds)?;
+            let at_home = home == Some(id);
+            self.draw(
+                id, &name, size, &settings, weather, &snapshot, at_home, seconds,
+            )?;
         }
         Ok(Some(Duration::ZERO))
+    }
+
+    /// A screen has just stopped showing snow; `taken` when something else covers it.
+    fn stop(&mut self, id: u32, name: &str, taken: bool) {
+        let Some(fall) = self.falls.get_mut(&id) else {
+            return;
+        };
+        if !std::mem::take(&mut fall.shown) {
+            return;
+        }
+        fall.snow.hide_pointer();
+        if let Some(resident) = self.resident.as_mut().filter(|r| r.output == id) {
+            self.desktop.on(name, fall.room, |desk| {
+                resident.cat.freeze(desk);
+                desk.cancel_cat();
+            });
+            if !taken {
+                resident.cat.notify_snowfall_stopped();
+            }
+        }
+    }
+
+    /// The output Kiri belongs on now. From any other one she is gone at once.
+    fn home(&mut self, settings: &Settings, outputs: &[(u32, String)]) -> Option<u32> {
+        let displays = outputs.iter().map(|(_, name)| {
+            let screen = self.windows.screen(name);
+            // Where the panel is decides how she comes in, so KWin has to have told.
+            let known = screen.is_some() || self.feed.is_none();
+            let panel = screen.and_then(|s| self.windows.panel(&s));
+            Display {
+                floor: screen.map_or(0.0, |s| s.height),
+                dock: panel.filter(|_| settings.dock_support),
+                enabled: known && !settings.screens_off.contains(name),
+            }
+        });
+        let lives = self.resident.as_ref().map(|r| r.output);
+        let current = outputs.iter().position(|(id, _)| Some(*id) == lives);
+        let home = if self.control.cats && settings.cat_enabled() {
+            display(current, displays).map(|i| outputs[i].0)
+        } else {
+            None
+        };
+        if lives.is_some() && home != lives {
+            self.resident = None;
+            self.desktop.cancel_cat();
+        }
+        if home.is_none() {
+            self.overlay.forget_idle();
+        }
+        home
     }
 
     /// The ledger names buffers, and those of a scene that is gone must not be read again.
@@ -688,12 +757,17 @@ impl App {
         settings: &Settings,
         weather: Weather,
         snapshot: &Snapshot,
+        at_home: bool,
         now: f64,
     ) -> Result<(), String> {
         if self.falls.get(&id).is_none_or(|f| f.points != size.points) {
             let fall = Fall::new(&self.painter, size, weather, settings, self.around)?;
-            if self.falls.insert(id, fall).is_some() {
+            if let Some(old) = self.falls.insert(id, fall) {
                 self.forget_piles();
+                if let Some(resident) = self.resident.as_mut().filter(|r| r.output == id) {
+                    let [from, to] = [old.points, size.points].map(|p| f64::from(p[0]));
+                    resident.cat.rebind_display(from, to);
+                }
             }
         }
         let shared = self.falls.len() > 1;
@@ -707,7 +781,9 @@ impl App {
             .windows
             .screen(name)
             .unwrap_or(Rect::new(0.0, 0.0, width, height));
-        fall.room.top = self.windows.open(&frame).y;
+        let open = self.windows.open(&frame);
+        fall.room.top = open.y;
+        fall.shown = true;
         let Fall {
             room,
             scene,
@@ -747,15 +823,37 @@ impl App {
         let panel = snow.dock_towards(panel);
         snow.set_dock(panel);
         snow.set_panels(&local.panels);
+        if at_home && self.resident.is_none() {
+            self.resident = Some(Resident::new(id, now.to_bits(), snow));
+        }
+        let mut resident = self.resident.as_mut().filter(|r| r.output == id);
+        let mut idle = None;
+        if let Some(resident) = &mut resident {
+            if resident.wear(settings.cat_coat()) {
+                scene.forget_pose();
+            }
+            let hour = || (local_minutes() / 60.0).rem_euclid(24.0) as u8;
+            resident.cat.set_local_hour(self.hour.hour(now, hour));
+            idle = self.overlay.idle(cat::quiet());
+        }
         let pointer = self.feed.as_ref().and_then(Feed::pointer);
-        match pointer.filter(|&at| frame.contains(at)) {
+        match pointer.filter(|&at| *stays && frame.contains(at)) {
             Some([x, y]) => snow.set_pointer(now, [x - frame.x, y - frame.y]),
             None => snow.hide_pointer(),
         }
         let layer = settings.object_layer();
         let scooped = Some(scene.scooped());
         let (edited, heads, stand) = self.desktop.on(name, *room, |desk| {
-            let edited = snow.step_objects(desk, layer, &local.windows, now, scooped);
+            let play = resident.as_mut().and_then(|resident| {
+                if !*stays {
+                    resident.cat.freeze(desk);
+                    return None;
+                }
+                resident.keep_within(open, &local.panels);
+                Some(resident.play(idle))
+            });
+            let windows = &local.windows;
+            let edited = snow.step_objects_with_cat(desk, layer, windows, now, scooped, play);
             let stand = desk.tree_base().map(|base| tree::Stand {
                 base,
                 scale: desk.tree_scale(),
@@ -772,16 +870,28 @@ impl App {
         });
         snow.track(local.trail.make_contiguous());
         snow.step(&local.windows, &local.held);
+        let mut grip = None;
+        if let Some(resident) = &mut resident {
+            resident.cat.sync_window_surface(snow);
+            grip = resident.target(snow, &local.windows).filter(|_| *stays);
+        }
+        let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
+        let area = self.desktop.on(name, *room, |desk| {
+            desk.set_cat(grip);
+            let params = snow.params();
+            params.desktop_hover(desk, pointer?, &local.windows, panel, layer)
+        });
         if !self.desktop.holding() {
             let windows = object_windows(layer, &local.windows);
-            let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
-            let area = self.desktop.on(name, *room, |desk| {
-                let params = snow.params();
-                params.desktop_hover(desk, pointer?, &local.windows, panel, layer)
-            });
             let covers = windows.iter().map(|w| w.frame).chain(panel);
             self.overlay.reach(id, area.map(|a| a.rect), covers);
         }
+        let cat = resident.as_ref().map(|r| &r.cat);
+        let drawing = cat.and_then(|cat| cat.visible());
+        let drawing = drawing.filter(|drawing| drawing.preview_frame().is_some());
+        let bed = cat
+            .filter(|cat| drawing.is_some() && cat.wants_bed())
+            .map(|cat| cat.bed_frame(snow.params(), snow.frame()));
         *packed = has_heap(snow.params()).then(|| snow.heap_generation());
         let copies = Ledger::copies(&incoming, snow);
         let step = Frame {
@@ -790,6 +900,10 @@ impl App {
             shatter: snow.shatter_frame(),
             outfit: outfit(heads, settings.snowman_style()),
             tree: &tree,
+            cat: drawing.map(|drawing| Look {
+                drawing,
+                bed: bed.map(|bed| bed.upper_slot()),
+            }),
         };
         let picture = match page {
             Page::Straight(target) => {
@@ -799,6 +913,9 @@ impl App {
             Page::Copied => Some(scene.picture(size.pixels, step)?),
         };
         self.overlay.present(id, size, eased(*seen), picture)?;
+        if let (Some(resident), Some(bed)) = (resident, bed) {
+            resident.cat.set_bed(&scene.bed(), bed);
+        }
         if shared {
             self.ledger.after(screen, snow, scene.piles(), now);
         }

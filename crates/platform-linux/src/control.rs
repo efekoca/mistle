@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use effects_core::cat::{CAT_NAME_LIMIT, DEFAULT_CAT_NAME};
 use effects_core::effects_break::{Clock, MAX_MINUTES};
 use effects_core::ipc::{self, Command, DockSupport};
 use effects_core::panel::{self, Panel};
@@ -33,6 +34,8 @@ pub struct Control {
     pub saving: bool,
     /// A game is in front.
     pub game: bool,
+    /// There are frames to draw a cat from.
+    pub cats: bool,
 }
 
 impl Control {
@@ -61,6 +64,7 @@ impl Control {
             share_due: now,
             saving: false,
             game: false,
+            cats: false,
         };
         control.check_break(clock);
         control
@@ -182,11 +186,11 @@ impl Control {
             snowplow_auto: None,
             snowplow_running: None,
             snowplow_available: None,
-            cat_enabled: None,
-            cat_coat: None,
-            cat_name: None,
-            cat_default_name: None,
-            cat_name_limit: None,
+            cat_enabled: self.cats.then(|| s.cat_enabled()),
+            cat_coat: self.cats.then(|| s.cat_coat()),
+            cat_name: self.cats.then(|| s.cat_name().to_owned()),
+            cat_default_name: self.cats.then(|| DEFAULT_CAT_NAME.to_owned()),
+            cat_name_limit: self.cats.then_some(CAT_NAME_LIMIT),
             hesper_auto: None,
             hesper_running: None,
             hesper_available: None,
@@ -324,6 +328,9 @@ fn supported(command: &Command) -> bool {
             | Command::SetTreeSize { .. }
             | Command::SetObjectLayer { .. }
             | Command::SetSnowmanStyle { .. }
+            | Command::SetCatEnabled { .. }
+            | Command::SetCatCoat { .. }
+            | Command::SetCatName { .. }
             | Command::ResetEffects
     )
 }
@@ -382,7 +389,7 @@ mod tests {
             for command in [
                 Command::SetWallpaper { on: true },
                 Command::RunSnowplow,
-                Command::SetCatEnabled { enabled: true },
+                Command::InviteHesper,
             ] {
                 assert!(c.apply(command, clock(0), 0.0).is_err());
             }

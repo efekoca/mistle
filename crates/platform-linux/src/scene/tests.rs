@@ -1,7 +1,10 @@
 //! Draws snow without a window and checks its pixels, like the stills on the other systems.
 
+use effects_core::cat::CatTiming;
 use effects_core::objects::{Desk, NEW_RADIUS, Saved};
-use effects_core::{DENSITIES, ObjectLayer, Rect, Window};
+use effects_core::{DENSITIES, ObjectLayer, Rect, Window, plow::Plow, visit::Visit};
+use effects_render::cat::testing::{captures_path, ginger_or_fixture};
+use effects_render::cat::{Cat, Play};
 use effects_render::{Snow, premultiplied_check};
 
 use super::*;
@@ -325,4 +328,58 @@ fn a_tree_stands_on_the_floor_with_its_lights_on() {
         .count();
     println!("{green} green pixels, {red} red ones");
     assert!(green > 3000 && red > 100);
+}
+
+/// Without her rendered frames, only a dot of the cat is drawn.
+#[test]
+fn the_cat_is_drawn_in_the_snow_and_told_how_deep_it_is() {
+    let Some(painter) = painter("cat") else {
+        return;
+    };
+    let (mut scene, mut snow) = (Scene::new(&painter).unwrap(), snow());
+    let mut desk = Desk::new(f64::from(SIZE[0]), f64::from(SIZE[1]), &[]);
+    let mut cat = Cat::new(1, &snow, CatTiming::default());
+    cat.set_frames(Some(ginger_or_fixture()));
+    let (visit, plow) = (Visit::default(), Plow::default());
+    let (mut told, mut picture) = (0, Vec::new());
+    for frame in 1..=300 {
+        let now = f64::from(frame) / f64::from(FPS);
+        let play = Some(Play {
+            cat: &mut cat,
+            idle: None,
+            visit: &visit,
+            plow: &plow,
+        });
+        let scooped = Some(scene.scooped());
+        snow.step_objects_with_cat(&mut desk, ObjectLayer::Behind, &[], now, scooped, play);
+        snow.step(&[], &[]);
+        cat.sync_window_surface(&snow);
+        let bed = cat.bed_frame(snow.params(), snow.frame());
+        let look = cat.visible().map(|drawing| Look {
+            drawing,
+            bed: Some(bed.upper_slot()),
+        });
+        let frame = Frame {
+            cat: look,
+            ..Frame::from(snow.params())
+        };
+        let drawn = look.is_some_and(|look| look.drawing.preview_frame().is_some());
+        picture = scene.picture(SIZE, frame).unwrap().to_vec();
+        if drawn {
+            told += 1;
+            cat.set_bed(&scene.bed(), bed);
+        }
+    }
+    write_png(&picture, "linux_cat.png");
+    println!("told of the snow {told} times");
+    assert!(told > 250);
+    let floor = scene.bed()[0];
+    assert!(floor.iter().filter(|&&h| h > 0).count() > COLS / 4);
+    if captures_path().join("ginger.mcat").is_file() {
+        let space = cat.space();
+        let body = Rect::new(space.x + 24.0, space.y + 16.0, space.width - 48.0, 30.0);
+        let fur = cover(&picture, body);
+        println!("she covers {fur:.3} of {body:?}");
+        assert!(fur > 0.4);
+    }
 }

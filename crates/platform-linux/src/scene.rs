@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use ash::vk;
 use effects_core::SnowmanStyle;
+use effects_render::cat::{self, CAT_MAX_VERTICES, FrameSet};
 use effects_render::shatter::{
     ShatterAccessories, ShatterClumps, ShatterDeposits, ShatterFrame, ShatterPowders,
 };
@@ -38,6 +39,8 @@ enum Pass {
     Move,
     Settle,
     Gather,
+    /// The cat's paws and belly press the snow.
+    Paws,
     Deposit,
     Piles,
     Tree,
@@ -46,19 +49,23 @@ enum Pass {
     /// The pieces of a broken snowman.
     Chunks,
     Accessories,
+    Cat,
+    /// The ball between her paws.
+    CatBall,
     /// Snow knocked off something.
     Clumps,
     Powder,
     Flakes,
 }
 
-const PASSES: usize = 14;
+const PASSES: usize = 17;
 /// A compute shader, or a vertex and a fragment shader.
 const SHADERS: [&[&str]; PASSES] = [
     &["init"],
     &["update"],
     &["relax"],
     &["gather"],
+    &["press_paw"],
     &["deposit_shatter"],
     &["snow_vs", "snow_fs"],
     &["tree_vs", "tree_fs"],
@@ -66,6 +73,8 @@ const SHADERS: [&[&str]; PASSES] = [
     &["snowman_vs", "snowman_fs"],
     &["shatter_clump_vs", "shatter_clump_fs"],
     &["shatter_acc_vs", "shatter_acc_fs"],
+    &["cat_vs", "cat_fs"],
+    &["ball_vs", "cat_ball_fs"],
     &["shatter_clump_vs", "shatter_clump_fs"],
     &["shatter_powder_vs", "shatter_powder_fs"],
     &["flake_vs", "flake_fs"],
@@ -312,6 +321,15 @@ pub struct Frame<'a> {
     pub outfit: [u32; 2],
     /// The pieces of the tree, back to front.
     pub tree: &'a [tree::Sprite],
+    pub cat: Option<Look<'a>>,
+}
+
+/// The cat as a frame shows her.
+#[derive(Clone, Copy)]
+pub struct Look<'a> {
+    pub drawing: &'a cat::Drawing,
+    /// The slot whose snow she wants to know about besides the floor's, if any.
+    pub bed: Option<usize>,
 }
 
 impl<'a> From<&'a Params> for Frame<'a> {
@@ -322,6 +340,7 @@ impl<'a> From<&'a Params> for Frame<'a> {
             shatter: ShatterFrame::default(),
             outfit: [0, 0],
             tree: &[],
+            cat: None,
         }
     }
 }
@@ -335,8 +354,45 @@ pub fn outfit(heads: u32, style: SnowmanStyle) -> [u32; 2] {
     }
 }
 
-/// What the shaders read about the tree, broken snowmen and what whole ones wear.
+/// The picture of the cat, on the GPU and on its way there.
+struct Pose {
+    image: Image,
+    staging: Buffer,
+    /// Which of her frames it is.
+    shown: Option<usize>,
+}
+
+impl Pose {
+    const SIZE: [u32; 2] = [FrameSet::SIZE[0] as u32, FrameSet::SIZE[1] as u32];
+
+    fn new(gpu: &Gpu) -> Result<Self> {
+        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
+        let bytes = FrameSet::SIZE[0] * FrameSet::SIZE[1] * 4;
+        Ok(Self {
+            image: gpu.image(Self::SIZE, 1, 1, FORMAT, usage)?,
+            staging: gpu.buffer(bytes, vk::BufferUsageFlags::TRANSFER_SRC)?,
+            shown: None,
+        })
+    }
+
+    /// Whether frame `index` with its `pixels` has to be uploaded; then they wait in `staging`.
+    fn change(&mut self, gpu: &Gpu, index: usize, pixels: &[u8]) -> bool {
+        if self.shown.replace(index) == Some(index) {
+            return false;
+        }
+        gpu.write(&self.staging, 0, pixels);
+        // Some frames are shorter than others, and the shader looks a little past their edge.
+        let margin = 2 * FrameSet::SIZE[0] * 4;
+        let below = pixels.len()..(pixels.len() + margin).min(self.staging.size);
+        gpu.write(&self.staging, below.start, &vec![0; below.len()]);
+        true
+    }
+}
+
+/// What the shaders read about the cat, the tree, broken snowmen and what whole ones wear.
 struct Loose {
+    cat: Buffer,
+    cat_vertices: Buffer,
     tree: Buffer,
     outfit: Buffer,
     deposits: Buffer,
@@ -349,7 +405,10 @@ struct Loose {
 impl Loose {
     fn new(gpu: &Gpu) -> Result<Self> {
         let uniform = |size| gpu.buffer(size, vk::BufferUsageFlags::UNIFORM_BUFFER);
+        let vertices = CAT_MAX_VERTICES * size_of::<cat::Vertex>();
         Ok(Self {
+            cat: uniform(size_of::<cat::Uniforms>())?,
+            cat_vertices: gpu.buffer(vertices, vk::BufferUsageFlags::STORAGE_BUFFER)?,
             tree: uniform(size_of::<[tree::Sprite; tree::CAPACITY]>())?,
             outfit: uniform(size_of::<[u32; 2]>())?,
             deposits: uniform(size_of::<ShatterDeposits>())?,
@@ -360,8 +419,10 @@ impl Loose {
         })
     }
 
-    fn all(&self) -> [&Buffer; 7] {
+    fn all(&self) -> [&Buffer; 9] {
         [
+            &self.cat,
+            &self.cat_vertices,
             &self.tree,
             &self.outfit,
             &self.deposits,
@@ -370,6 +431,23 @@ impl Loose {
             &self.powder,
             &self.accessories,
         ]
+    }
+}
+
+/// A strip or more of four vertices each.
+struct Stroke {
+    pass: Pass,
+    vertex: usize,
+    instances: Range<usize>,
+}
+
+impl Stroke {
+    fn new(pass: Pass, instances: Range<usize>) -> Self {
+        Self {
+            pass,
+            vertex: 0,
+            instances,
+        }
     }
 }
 
@@ -388,6 +466,10 @@ pub struct Scene {
     /// How high each packed pile stands.
     peaks: Buffer,
     tracks: Buffer,
+    /// The snow under the cat: the floor's row, then the one she asked for.
+    bed: Buffer,
+    /// Once there has been a cat.
+    pose: Option<Pose>,
     loose: Loose,
     pool: vk::DescriptorPool,
     /// By `Pass`, for either of `heights` coming first.
@@ -403,10 +485,11 @@ impl Scene {
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let copied =
             storage | vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
-        let bed = || gpu.private_buffer(BED_SIZE * size_of::<u32>(), copied);
+        let heights = || gpu.private_buffer(BED_SIZE * size_of::<u32>(), copied);
         let params = gpu.buffer(size_of::<Params>(), vk::BufferUsageFlags::UNIFORM_BUFFER)?;
         let particles = gpu.private_buffer((MAX_PARTICLES + DEBRIS) * PARTICLE_BYTES, storage)?;
-        let heights = [bed()?, bed()?];
+        let heights = [heights()?, heights()?];
+        let bed = gpu.readback_buffer(2 * ROW)?;
         let scooped = gpu.buffer(size_of::<u32>(), storage)?;
         let peaks = gpu.readback_buffer(PEAK_BYTES)?;
         let tracks = gpu.private_buffer(SLOTS * ROW, storage)?;
@@ -422,6 +505,8 @@ impl Scene {
             taken: 0,
             peaks,
             tracks,
+            bed,
+            pose: None,
             loose,
             pool,
             sets: Default::default(),
@@ -435,7 +520,10 @@ impl Scene {
         let painter = &self.painter;
         let pipeline = painter.pipeline(pass)?;
         let sets = once(&self.sets[current][pass as usize], || {
-            let art = painter.art(pass)?;
+            let art = match pass {
+                Pass::Cat => self.pose.as_ref().map(|pose| &pose.image),
+                _ => painter.art(pass)?,
+            };
             let loose = &self.loose;
             painter
                 .gpu
@@ -448,6 +536,8 @@ impl Scene {
                     (0, 8) => Resource::Buffer(loose.tree.buffer),
                     (0, 10 | 11) => Resource::Buffer(self.tracks.buffer),
                     (0, 17) => Resource::Buffer(loose.outfit.buffer),
+                    (0, 18) => Resource::Buffer(loose.cat.buffer),
+                    (0, 19) => Resource::Buffer(loose.cat_vertices.buffer),
                     (0, 21) => Resource::Buffer(loose.deposits.buffer),
                     (0, 22) if pass == Pass::Chunks => Resource::Buffer(loose.chunks.buffer),
                     (0, 22) => Resource::Buffer(loose.clumps.buffer),
@@ -470,6 +560,18 @@ impl Scene {
     pub fn scooped(&mut self) -> u32 {
         let total = bytemuck::pod_read_unaligned::<u32>(self.painter.gpu.read(&self.scooped));
         total.wrapping_sub(std::mem::replace(&mut self.taken, total))
+    }
+
+    /// The two rows of snow that the last frame's `Look` asked for.
+    pub fn bed(&self) -> [[u32; COLS]; 2] {
+        bytemuck::pod_read_unaligned(self.painter.gpu.read(&self.bed))
+    }
+
+    /// The cat has other frames under the same numbers.
+    pub fn forget_pose(&mut self) {
+        if let Some(pose) = &mut self.pose {
+            pose.shown = None;
+        }
     }
 
     /// The peaks of the last frame, if any pile was packed then.
@@ -499,66 +601,99 @@ impl Scene {
     }
 
     /// Writes down what `frame` has besides the snow, and lists what to draw, back to front.
-    fn passes(&self, frame: &Frame<'_>) -> Vec<(Pass, Range<usize>)> {
+    fn strokes(&self, frame: &Frame<'_>) -> Vec<Stroke> {
         let (gpu, loose, params) = (&self.painter.gpu, &self.loose, frame.params);
-        let mut passes = vec![(Pass::Piles, 0..SLOTS)];
+        let mut strokes = vec![Stroke::new(Pass::Piles, 0..SLOTS)];
         if !frame.tree.is_empty() {
             gpu.write(&loose.tree, 0, bytemuck::cast_slice(frame.tree));
-            passes.push((Pass::Tree, 0..frame.tree.len()));
+            strokes.push(Stroke::new(Pass::Tree, 0..frame.tree.len()));
         }
         // What the user holds or throws comes in front of the rest.
         let held = params.held_balls;
+        let grasp = frame.cat.and_then(|cat| cat.drawing.ball_layer());
+        let grasp = grasp.map(|(ball, _)| ball);
+        let hugged = grasp.map_or(0, |ball| 1 << ball);
         let dressed = params.ball_count >= 2 && frame.outfit[0] != 0;
         let balls = |mask| {
             ball_runs(params.ball_count, mask).map(move |run| {
                 if dressed {
-                    (Pass::Snowmen, run.start * PARTS..run.end * PARTS)
+                    Stroke::new(Pass::Snowmen, run.start * PARTS..run.end * PARTS)
                 } else {
-                    (Pass::Balls, run)
+                    Stroke::new(Pass::Balls, run)
                 }
             })
         };
         if dressed {
             gpu.write(&loose.outfit, 0, bytemuck::bytes_of(&frame.outfit));
         }
-        passes.extend(balls(!held));
+        strokes.extend(balls(!(held | hugged)));
         if let Some(chunks) = frame.shatter.chunks {
             gpu.write(&loose.chunks, 0, bytemuck::bytes_of(chunks));
-            passes.push((Pass::Chunks, 0..chunks.count as usize));
+            strokes.push(Stroke::new(Pass::Chunks, 0..chunks.count as usize));
         }
         if let Some(accessories) = frame.shatter.accessories {
             gpu.write(&loose.accessories, 0, bytemuck::bytes_of(accessories));
-            passes.push((Pass::Accessories, 0..accessories.count as usize));
+            let count = accessories.count as usize;
+            strokes.push(Stroke::new(Pass::Accessories, 0..count));
         }
-        passes.extend(balls(held));
+        // Nothing that stands on the snow hides the cat. What the user holds or throws can.
+        if let Some(Look { drawing, .. }) = frame.cat {
+            gpu.write(&loose.cat, 0, bytemuck::bytes_of(&drawing.uniforms));
+            let vertices = drawing.vertices();
+            gpu.write(&loose.cat_vertices, 0, bytemuck::cast_slice(vertices));
+            let layer = |vertex| Stroke {
+                vertex,
+                ..Stroke::new(Pass::Cat, 0..1)
+            };
+            strokes.extend([layer(0), layer(4)]);
+            // Her near paws cover the ball she hugs.
+            if let Some(ball) = grasp {
+                strokes.push(Stroke::new(Pass::CatBall, ball..ball + 1));
+                strokes.push(layer(8));
+            }
+        }
+        strokes.extend(balls(held & !hugged));
         if let Some(clumps) = frame.shatter.clumps {
             gpu.write(&loose.clumps, 0, bytemuck::bytes_of(clumps));
-            passes.push((Pass::Clumps, 0..clumps.count as usize));
+            strokes.push(Stroke::new(Pass::Clumps, 0..clumps.count as usize));
         }
         if let Some(powder) = frame.shatter.powder {
             gpu.write(&loose.powder, 0, bytemuck::bytes_of(powder));
-            passes.push((Pass::Powder, 0..powder.count as usize));
+            strokes.push(Stroke::new(Pass::Powder, 0..powder.count as usize));
         }
-        passes.push((Pass::Flakes, 0..(params.count + params.debris) as usize));
-        passes
+        let flying = (params.count + params.debris) as usize;
+        strokes.push(Stroke::new(Pass::Flakes, 0..flying));
+        strokes
     }
 
     fn draw(
         &mut self,
-        frame: Frame<'_>,
+        mut frame: Frame<'_>,
         target: &Target,
         read: Option<(vk::Image, vk::Buffer)>,
     ) -> Result<()> {
+        // Until her frames are loaded there is nothing to show.
+        let picture = frame.cat.and_then(|cat| cat.drawing.preview_frame());
+        frame.cat = frame.cat.filter(|_| picture.is_some());
+        let mut posed = false;
+        if let Some((index, pixels)) = picture {
+            let gpu = &self.painter.gpu;
+            if self.pose.is_none() {
+                self.pose = Some(Pose::new(gpu)?);
+            }
+            let pose = self.pose.as_mut().expect("made above");
+            posed = pose.change(gpu, index, pixels);
+        }
         let Frame { params, copies, .. } = frame;
         let current = 1 - self.current;
         let gpu = &self.painter.gpu;
         gpu.write(&self.params, 0, bytemuck::bytes_of(params));
         let flying = (params.count + params.debris) as usize;
         let bound = |pass| self.bound(pass, current);
-        let passes = self
-            .passes(&frame)
+        let strokes = self
+            .strokes(&frame)
             .into_iter()
-            .map(|(pass, instances)| Ok((bound(pass)?, instances)))
+            .map(|stroke| Ok((bound(stroke.pass)?, stroke)))
             .collect::<Result<Vec<_>>>()?;
         let deposits = frame.shatter.deposits.filter(|d| d.count > 0);
         if let Some(deposits) = deposits {
@@ -568,11 +703,15 @@ impl Scene {
         let moves = (flying > 0).then(|| bound(Pass::Move)).transpose()?;
         let settles = bound(Pass::Settle)?;
         let gathers = params.gather_slot < SLOTS as u32;
-        let touches = [(Pass::Gather, gathers), (Pass::Deposit, deposits.is_some())]
-            .into_iter()
-            .filter(|(_, on)| *on)
-            .map(|(pass, _)| bound(pass))
-            .collect::<Result<Vec<_>>>()?;
+        let touches = [
+            (Pass::Gather, gathers),
+            (Pass::Paws, params.has_paw_prints()),
+            (Pass::Deposit, deposits.is_some()),
+        ]
+        .into_iter()
+        .filter(|(_, on)| *on)
+        .map(|(pass, _)| bound(pass))
+        .collect::<Result<Vec<_>>>()?;
         gpu.run_between(target.between, |d, c| {
             let settle = || barrier(d, c, Work::ComputeOrCopy, Work::ComputeOrCopy);
             settle();
@@ -616,7 +755,22 @@ impl Scene {
                 unsafe { d.cmd_copy_buffer(c, from, self.peaks.buffer, &peaks) };
                 barrier(d, c, Work::Copy, Work::Host);
             }
-            paint(d, c, target, &passes);
+            if let Some(pose) = self.pose.as_ref().filter(|_| posed) {
+                upload(d, c, &pose.staging, &pose.image, Pose::SIZE);
+            }
+            paint(d, c, target, &strokes);
+            if let Some(upper) = frame.cat.and_then(|cat| cat.bed) {
+                let row = |to: usize, from: usize| {
+                    vk::BufferCopy::default()
+                        .src_offset((from * ROW) as u64)
+                        .dst_offset((to * ROW) as u64)
+                        .size(ROW as u64)
+                };
+                let (from, rows) = (&self.heights[1 - current], [row(0, 0), row(1, upper)]);
+                // SAFETY: `c` is recording and both buffers hold the rows.
+                unsafe { d.cmd_copy_buffer(c, from.buffer, self.bed.buffer, &rows) };
+                barrier(d, c, Work::Copy, Work::Host);
+            }
             if let Some((image, picture)) = read {
                 read_back(d, c, image, picture, target.size);
             }
@@ -629,12 +783,7 @@ impl Scene {
 
 type Bound<'a> = (&'a Pipeline, &'a [vk::DescriptorSet]);
 
-fn paint(
-    d: &ash::Device,
-    c: vk::CommandBuffer,
-    target: &Target,
-    passes: &[(Bound<'_>, Range<usize>)],
-) {
+fn paint(d: &ash::Device, c: vk::CommandBuffer, target: &Target, strokes: &[(Bound<'_>, Stroke)]) {
     let [width, height] = target.size.map(|n| n as f32);
     let area = vk::Rect2D::default().extent(extent(target.size));
     let clear = [vk::ClearValue::default()];
@@ -652,17 +801,52 @@ fn paint(
         d.cmd_begin_render_pass(c, &begin, vk::SubpassContents::INLINE);
         d.cmd_set_viewport(c, 0, &viewport);
         d.cmd_set_scissor(c, 0, &[area]);
-        for ((pipeline, sets), instances) in passes {
+        for ((pipeline, sets), stroke) in strokes {
+            let instances = &stroke.instances;
             if !instances.is_empty() {
                 let (first, count) = (instances.start as u32, instances.len() as u32);
                 let point = pipeline.bind_point;
                 d.cmd_bind_pipeline(c, point, pipeline.pipeline);
                 d.cmd_bind_descriptor_sets(c, point, pipeline.layout, 0, sets, &[]);
-                d.cmd_draw(c, 4, count, 0, first);
+                d.cmd_draw(c, 4, count, stroke.vertex as u32, first);
             }
         }
         d.cmd_end_render_pass(c);
     }
+}
+
+/// Replaces the whole of `image` with what `staging` holds.
+fn upload(d: &ash::Device, c: vk::CommandBuffer, staging: &Buffer, image: &Image, size: [u32; 2]) {
+    use vk::{AccessFlags as Access, ImageLayout as Layout, PipelineStageFlags as Stage};
+    let turn = |[old, new]: [Layout; 2], from: (Stage, Access), to: (Stage, Access)| {
+        let turned = [vk::ImageMemoryBarrier::default()
+            .old_layout(old)
+            .new_layout(new)
+            .src_access_mask(from.1)
+            .dst_access_mask(to.1)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(image.image)
+            .subresource_range(colour_range(1, 0..1))];
+        let none = vk::DependencyFlags::empty();
+        // SAFETY: `c` is recording and the image belongs to this device.
+        unsafe { d.cmd_pipeline_barrier(c, from.0, to.0, none, &[], &[], &turned) };
+    };
+    let nothing = (Stage::FRAGMENT_SHADER, Access::empty());
+    let written = (Stage::TRANSFER, Access::TRANSFER_WRITE);
+    let read = (Stage::FRAGMENT_SHADER, Access::SHADER_READ);
+    const READY: Layout = Layout::TRANSFER_DST_OPTIMAL;
+    turn([Layout::UNDEFINED, READY], nothing, written);
+    let copy = [vk::BufferImageCopy::default()
+        .image_subresource(
+            vk::ImageSubresourceLayers::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .layer_count(1),
+        )
+        .image_extent(extent(size).into())];
+    // SAFETY: as above, and `staging` holds the whole image.
+    unsafe { d.cmd_copy_buffer_to_image(c, staging.buffer, image.image, READY, &copy) };
+    turn([READY, Layout::SHADER_READ_ONLY_OPTIMAL], written, read);
 }
 
 /// Copies a canvas, as its pass left it, to where the CPU reads.
@@ -711,6 +895,10 @@ impl Drop for Scene {
         if let Some(canvas) = &self.canvas {
             canvas.destroy(gpu);
         }
+        if let Some(pose) = &self.pose {
+            gpu.destroy_image(&pose.image);
+            gpu.destroy_buffer(&pose.staging);
+        }
         let [a, b] = &self.heights;
         for buffer in [
             &self.params,
@@ -720,6 +908,7 @@ impl Drop for Scene {
             &self.scooped,
             &self.peaks,
             &self.tracks,
+            &self.bed,
         ]
         .into_iter()
         .chain(self.loose.all())

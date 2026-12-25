@@ -2,6 +2,7 @@
 #[cfg(test)]
 use crate::COL_W;
 use crate::{COLS, DOCK, SLOTS, Snow};
+use bytemuck::{Pod, Zeroable};
 use effects_core::{
     Rect,
     cat::{
@@ -115,7 +116,7 @@ fn dock_surface(snow: &Snow) -> [f32; 2] {
 }
 
 #[repr(C)]
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Uniforms {
     pub anchor: [f32; 2],
     slot: u32,
@@ -299,7 +300,7 @@ impl Footfalls {
 pub const CAT_MAX_VERTICES: usize = 12;
 pub const CAT_MAX_INDICES: usize = 18;
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub struct Vertex {
     pub world: [f32; 2],

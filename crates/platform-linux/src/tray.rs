@@ -1,5 +1,7 @@
 //! The icon in the system tray and its menu, both offered over D-Bus: the desktop draws them.
 
+use effects_core::Settings;
+use effects_core::ipc::Command;
 use effects_core::panel::{Action, Availability, BREAK_TITLE, Button, GAUGE_TITLES, Panel};
 
 #[cfg(target_os = "linux")]
@@ -14,13 +16,32 @@ pub enum Mark {
     Radio(bool),
 }
 
+/// What an entry does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Panel(Action),
+    /// Lets the cat in or out.
+    Cat,
+}
+
+impl Choice {
+    pub fn command(self, settings: &Settings) -> Option<Command> {
+        match self {
+            Self::Panel(action) => action.command(settings),
+            Self::Cat => Some(Command::SetCatEnabled {
+                enabled: !settings.cat_enabled(),
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
     /// Something to choose, or to read when it has no action.
     Item {
         text: String,
         mark: Mark,
-        action: Option<Action>,
+        action: Option<Choice>,
         enabled: bool,
     },
     Submenu {
@@ -41,8 +62,8 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// Leaves out what Linux can't do yet.
-    pub fn new(panel: &Panel, user_paused: bool) -> Self {
+    /// Leaves out what Linux can't do yet. `cats` when there is one to let in.
+    pub fn new(panel: &Panel, settings: &Settings, cats: bool) -> Self {
         let say = |text: String| Entry::Item {
             text,
             mark: Mark::None,
@@ -58,7 +79,7 @@ impl Shown {
             }
             .into(),
             mark,
-            action: Some(b.action),
+            action: Some(Choice::Panel(b.action)),
             enabled: b.availability == Availability::Enabled,
         };
         let gauge = |title, buttons: &[Button]| Entry::Submenu {
@@ -91,6 +112,12 @@ impl Shown {
         menu.push(gauge(GAUGE_TITLES[1], &panel.wind));
         menu.push(Entry::Separator);
         menu.extend(panel.switches.map(|b| item(b, Mark::Check(b.checked))));
+        menu.extend(cats.then(|| Entry::Item {
+            text: settings.cat_name().to_owned(),
+            mark: Mark::Check(settings.cat_enabled()),
+            action: Some(Choice::Cat),
+            enabled: true,
+        }));
         menu.push(Entry::Separator);
         let snowballs = |b: &Button| matches!(b.action, Action::Make | Action::Remove);
         let tiles = panel.tiles.into_iter().filter(snowballs);
@@ -100,7 +127,7 @@ impl Shown {
         Self {
             menu,
             tip,
-            sleeping: panel.status.state.sleeping(user_paused),
+            sleeping: panel.status.state.sleeping(settings.paused),
         }
     }
 }
@@ -108,7 +135,6 @@ impl Shown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use effects_core::Settings;
     use effects_core::panel::{Context, Event, State};
 
     fn shown(settings: &Settings, state: State) -> Shown {
@@ -123,7 +149,7 @@ mod tests {
             else_hidden: false,
         };
         let panel = Panel::new(settings, context, |_| 14 * 60 + 5);
-        Shown::new(&panel, settings.paused)
+        Shown::new(&panel, settings, true)
     }
 
     fn texts(entries: &[Entry]) -> Vec<&str> {
@@ -158,6 +184,7 @@ mod tests {
                 "Automatic",
                 "Panel Support",
                 "Christmas Tree",
+                "Kiri",
                 "-",
                 "Make a Snowball",
                 "Remove Snowballs",

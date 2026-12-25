@@ -10,7 +10,8 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_buffer::WlBuffer, wl_callback, wl_callback::WlCallback,
     wl_compositor::WlCompositor, wl_output, wl_output::WlOutput, wl_region::WlRegion, wl_registry,
-    wl_registry::WlRegistry, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+    wl_registry::WlRegistry, wl_seat::WlSeat, wl_shm::WlShm, wl_shm_pool::WlShmPool,
+    wl_surface::WlSurface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::wp::alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1;
@@ -34,6 +35,7 @@ use crate::scene::{Painter, Target};
 mod chain;
 mod colour;
 mod hand;
+mod idle;
 mod shm;
 
 /// Scales come in this many parts to the point.
@@ -152,6 +154,7 @@ struct State {
     colours: Option<colour::Colours>,
     outputs: Vec<Output>,
     hand: Option<hand::Hand>,
+    idle: Option<idle::Idle>,
     /// Taken away once the events at hand are through, since that calls into the driver.
     gone: Vec<Output>,
     covers: u32,
@@ -204,6 +207,7 @@ impl Overlay {
         let (globals, queue) = registry_queue_init::<State>(&connection)
             .map_err(|e| format!("Wayland registry: {e}"))?;
         let handle = queue.handle();
+        let seat: Option<WlSeat> = globals.bind(&handle, 1..=5, ()).ok();
         let mut state = State {
             compositor: globals
                 .bind(&handle, 4..=6, ())
@@ -224,10 +228,12 @@ impl Overlay {
                 .ok()
                 .map(colour::Colours::new),
             outputs: Vec::new(),
-            hand: globals
-                .bind(&handle, 1..=5, ())
+            idle: globals
+                .bind(&handle, 1..=1, ())
                 .ok()
-                .map(|seat| hand::Hand::new(seat, globals.bind(&handle, 1..=1, ()).ok())),
+                .zip(seat.clone())
+                .map(|(notifier, seat)| idle::Idle::new(notifier, seat)),
+            hand: seat.map(|seat| hand::Hand::new(seat, globals.bind(&handle, 1..=1, ()).ok())),
             gone: Vec::new(),
             covers: 0,
         };

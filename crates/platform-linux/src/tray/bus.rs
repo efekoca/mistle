@@ -6,12 +6,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::{env, fs, io, thread};
 
-use effects_core::panel::Action;
 use zbus::export::ordered_stream::OrderedStreamExt;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::{Connection, ObjectPath, OwnedVariant, Variant, connection, fdo, interface};
 
-use super::{Entry, Mark, Shown};
+use super::{Choice, Entry, Mark, Shown};
 
 const ITEM: &str = "/StatusNotifierItem";
 const MENU: &str = "/MenuBar";
@@ -78,7 +77,7 @@ struct State {
 /// What stays the same about an entry when the menu changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Key {
-    Choice(Action),
+    Choice(Choice),
     Submenu(&'static str),
     /// Counted from the top; only the menu itself has these, not the submenus.
     Text(usize),
@@ -97,7 +96,7 @@ impl Tray {
     /// on the bus thread.
     pub fn start(
         shown: Shown,
-        on: impl Fn(Action) + Send + Sync + 'static,
+        on: impl Fn(Choice) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let icons = write_icons().map_err(|e| format!("write the tray icon: {e}"))?;
         let state = Arc::new(Mutex::new(State {
@@ -294,7 +293,7 @@ impl Item {
 
 struct Menu {
     state: Shared,
-    chosen: Box<dyn Fn(Action) + Send + Sync>,
+    chosen: Box<dyn Fn(Choice) + Send + Sync>,
 }
 
 /// What to tell about a menu that is different now.
@@ -506,9 +505,10 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use effects_core::panel::Action;
     use zbus::zvariant::Type;
 
-    fn item(text: &str, action: Option<Action>) -> Entry {
+    fn item(text: &str, action: Option<Choice>) -> Entry {
         Entry::Item {
             text: text.into(),
             mark: Mark::None,
@@ -527,13 +527,13 @@ mod tests {
         let wind = |text: &str| Entry::Submenu {
             name: "Wind",
             text: text.into(),
-            entries: vec![item("Calm", Some(Action::Wind(0)))],
+            entries: vec![item("Calm", Some(Choice::Panel(Action::Wind(0))))],
         };
         let mut state = State {
             shown: shown(vec![
                 item("Snowing", None),
                 Entry::Separator,
-                item("Pause", Some(Action::Pause)),
+                item("Pause", Some(Choice::Panel(Action::Pause))),
                 wind("Wind — Calm"),
             ]),
             revision: 1,
@@ -545,7 +545,7 @@ mod tests {
             item("Paused for a break", None),
             item("Effects resume at 14:05", None),
             Entry::Separator,
-            item("Resume", Some(Action::Resume)),
+            item("Resume", Some(Choice::Panel(Action::Resume))),
             wind("Wind"),
         ]);
         let after: Vec<i32> = numbers(&mut state);
@@ -573,7 +573,7 @@ mod tests {
                     .map(|i| Entry::Item {
                         text: i.to_string(),
                         mark: Mark::Radio(i == chosen),
-                        action: Some(Action::Wind(i)),
+                        action: Some(Choice::Panel(Action::Wind(i))),
                         enabled: true,
                     })
                     .collect(),

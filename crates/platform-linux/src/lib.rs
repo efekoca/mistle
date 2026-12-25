@@ -3,6 +3,8 @@
 
 #[cfg(target_os = "linux")]
 mod app;
+#[cfg(target_os = "linux")]
+mod cat;
 pub mod control;
 pub mod desktop;
 pub mod games;

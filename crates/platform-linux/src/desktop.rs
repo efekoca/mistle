@@ -181,6 +181,13 @@ impl Desktop {
         }
     }
 
+    /// The cat has left, wherever she was.
+    pub fn cancel_cat(&mut self) {
+        if self.desks.cancel_cat(None) {
+            self.held = None;
+        }
+    }
+
     /// The user holds nothing on a screen that is gone.
     pub fn keep_screens(&mut self, there: impl Fn(&str) -> bool) {
         self.held.take_if(|key| !there(key));
