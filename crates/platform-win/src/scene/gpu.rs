@@ -744,9 +744,9 @@ impl Scene {
         }
     }
 
-    /// Current screen-point bounds of the resident cat, if present.
-    pub fn cat_space(&self) -> Option<effects_core::Rect> {
-        self.cat.as_deref().map(cat::Resident::space)
+    /// Where a visitor finds the resident cat, if present.
+    pub fn cat_place(&self) -> Option<effects_core::visit::CatPlace> {
+        self.cat.as_deref().map(cat::Resident::place)
     }
 
     /// Clickable hit target for the resident cat when the pointer is nearby.
@@ -1241,6 +1241,21 @@ impl Scene {
         pass.draw(shared, next, resident, plan)
     }
 
+    fn draw_visitor(&mut self, params: &Params, next: usize, frame: visitor::Frame, stage: bool) {
+        if !visitor::is_visible(&frame, self.visitor_opacity, params) {
+            return;
+        }
+        let shared = &mut self.shared;
+        let Some(pass) = self.visitor_gpu.get_or_init("visitor", || {
+            visitor::Pass::new(&shared.device, &shared.context)
+        }) else {
+            return;
+        };
+        let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+        shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+        pass.draw(shared, next, frame, self.visitor_opacity, stage, params);
+    }
+
     /// Draws the balls whose bit is set in `mask`, in snowmen's clothes when `dressed`.
     fn draw_balls(&self, params: &Params, next: usize, dressed: bool, mask: u32) {
         for range in ball_runs(params.ball_count, mask) {
@@ -1393,6 +1408,12 @@ impl Scene {
                 pass.draw_accessories(&self.shared, next, accessories, snowman_pass.atlas_srv());
             }
         }
+        if let Some(frame) = self.visitor
+            && let Some(pose) = frame.pose.behind()
+        {
+            let sleeve = visitor::Frame { pose, ..frame };
+            self.draw_visitor(params, next, sleeve, stage.is_some());
+        }
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
         let drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
         let in_paws = if drew_cat { grasp } else { 0 };
@@ -1413,22 +1434,8 @@ impl Scene {
             }
         }
         // Hesper walks in front of the cat too, and through the near half of the star gate.
-        if let Some(frame) = self.visitor
-            && visitor::is_visible(&frame, self.visitor_opacity, params)
-            && let Some(pass) = self.visitor_gpu.get_or_init("visitor", || {
-                visitor::Pass::new(&self.shared.device, &self.shared.context)
-            })
-        {
-            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
-            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
-            pass.draw(
-                &self.shared,
-                next,
-                frame,
-                self.visitor_opacity,
-                stage.is_some(),
-                params,
-            );
+        if let Some(frame) = self.visitor {
+            self.draw_visitor(params, next, frame, stage.is_some());
         }
         if let Some(path) = stage
             && let Some(pass) = self.stage_gpu.as_ref()

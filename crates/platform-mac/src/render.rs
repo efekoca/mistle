@@ -794,8 +794,8 @@ fn try_start_event<'a>(
                 });
                 let plan = crate::hit::desk(&s.key, size, |desk, _, layer, _| {
                     let plan = Plan::new(size, dock, &windows, Some((desk, layer)), arrival)?;
-                    Some(if let Some(space) = s.scene.cat_space() {
-                        plan.avoid(space, &windows, dock)
+                    Some(if let Some(cat) = s.scene.cat_place() {
+                        plan.meet(cat, &windows, dock)
                     } else {
                         plan
                     })

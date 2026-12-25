@@ -1,6 +1,7 @@
 //! What the cat stands in front of, and what may pass in front of her.
 use super::*;
 use effects_core::objects::Saved;
+use effects_core::visitor::{Motion, Petting, sample};
 use effects_core::{SnowmanStyle, plow::Pose, tree::Tree};
 use effects_render::shatter::{ClumpGpu, ShatterClumps, ShatterFrame};
 
@@ -146,6 +147,34 @@ fn nothing_that_stands_on_the_snow_hides_the_cat() {
             },
             |s| s.scene.set_shatter(ShatterFrame::default()),
         );
+    }
+}
+
+#[test]
+fn hesper_reaches_around_the_cat() {
+    let _ = testing::require_cat_frames!();
+    for scale in [1, 2] {
+        let scene = Scene::new(scale, None);
+        let anchor = [scene.x as f32 - 40., scene.base as f32];
+        let clip = [0., W as f32];
+        let petting = Petting {
+            approach: 5.,
+            stroke: 0.5,
+            crown: [48., -30.],
+            ground: 0.,
+            breath: 0.,
+        };
+        let whole = sample(Motion::Pet(petting), false);
+        let mut sleeve = whole;
+        sleeve.parts.iter_mut().for_each(|part| part.opacity = 0.);
+        let leave = |s: &Stage| s.scene.set_visitor(None, anchor, clip);
+        scene.stays_whole(
+            "The sleeve",
+            |s| s.scene.set_visitor(Some(sleeve), anchor, clip),
+            leave,
+        );
+        scene.stage.scene.set_visitor(Some(whole), anchor, clip);
+        assert!(scene.changed(&scene.draw(), &scene.alone) > 40 * scale * scale);
     }
 }
 

@@ -151,6 +151,10 @@ pub enum Event {
     Caught(u64),
     BallGone(u64),
     HesperStart,
+    /// Hesper has come for the cat, and is this near.
+    HesperNear {
+        x: f64,
+    },
     LanternRaised,
     HesperEnd,
     PlowPassing(bool),
@@ -301,6 +305,9 @@ pub struct CatSchedule {
     visiting: bool,
     watch: bool,
     lantern: bool,
+    /// Where Hesper is, who has come for the cat, and whether the cat has been stroked yet.
+    guest: Option<f64>,
+    greeted: bool,
     plow: bool,
     plow_reacted: bool,
     plow_watch: bool,
@@ -359,6 +366,8 @@ impl CatSchedule {
             visiting: false,
             watch: false,
             lantern: false,
+            guest: None,
+            greeted: false,
             plow: false,
             plow_reacted: false,
             plow_watch: false,
@@ -917,12 +926,54 @@ impl CatSchedule {
         )
     }
 
+    /// Whether a guest has got behind her.
+    fn behind(&self, x: f64) -> bool {
+        (x - self.x) * self.facing.sign() < -PASSING
+    }
+
+    /// Hesper is on the way to her.
+    fn expects_guest(&self) -> bool {
+        self.guest.is_some() && !self.greeted
+    }
+
+    /// She can still shake off her snow before Hesper is there.
+    fn has_time_before_guest(&self) -> bool {
+        let far = |x: f64| (x - self.x).abs() > PASSING + crate::visit::GAP;
+        self.expects_guest() && self.guest.is_some_and(far)
+    }
+
+    /// Where she waits for Hesper. `None` while she is held, in the air or on the run.
+    pub fn seat(&self) -> Option<f64> {
+        let further = match self.state {
+            Carried | Dangle | Startled | Pounce => return None,
+            Alarm | Spin | Dash | Leap | Climb | Alight => return None,
+            Start => 2. * self.timing.ramp_distance,
+            Walk => self.timing.cycle_distance + self.timing.ramp_distance,
+            Stop => self.timing.ramp_distance,
+            _ => 0.,
+        };
+        let turns = self.facing == Facing::Left || self.can_turn();
+        turns.then(|| self.x + self.facing.sign() * further)
+    }
+
+    /// She sits there turned to her guest.
+    pub fn receives(&self) -> bool {
+        let sits = matches!(
+            (self.state, self.stage),
+            (Sit, Stage::Hold) | (Petted, Stage::Clip | Stage::Hold)
+        );
+        let turned = |x| (x - self.x) * self.facing.sign() > 0.;
+        sits && !self.beats.finishing_sit_action() && self.guest.is_some_and(turned)
+    }
+
     fn finish(&mut self) {
         match (self.state, self.stage) {
             (_, Stage::ClearSnow) | (Shake, _) => self.finish_snow(),
             (SitFront | Loaf | Crouch, Stage::Exit) => self.enter(Sit),
             (Petted, Stage::Exit) => {
-                let loaf = self.arrival.is_none() && self.choose(Loaf);
+                // The cat looks after a guest who leaves.
+                let settles = self.arrival.is_none() && self.guest.is_none();
+                let loaf = settles && self.choose(Loaf);
                 self.enter(if loaf { Loaf } else { Sit });
             }
             (Sit, _) => self.enter(Loaf),
@@ -1234,6 +1285,7 @@ impl CatSchedule {
             && self.stage != Stage::Exit
             && (self.ball.is_some()
                 || self.state == Loaf && self.watch && !self.working && !self.plow
+                || self.expects_guest()
                 || self.state == SitFront && !self.visiting && !(self.plow && self.plow_reacted))
         {
             self.exit();
@@ -1242,17 +1294,21 @@ impl CatSchedule {
         } else if self.state == Loaf && self.stage == Stage::Hold && self.snow && !self.blocked() {
             self.after_snow = Some(AfterSnow::Loaf(self.clock.until(self.clock.duration)));
             self.exit();
+        } else if self.state == Sleep && self.expects_guest() && self.beats.current().is_none() {
+            self.enter(WakeUp);
         } else if self.state == Sit
             && self.stage == Stage::Hold
             && !self.beats.finishing_sit_action()
         {
-            if self.watch && !self.plow && !self.working {
+            if self.guest.is_some_and(|x| self.behind(x)) && self.can_turn() {
+                self.enter(Turn);
+            } else if self.watch && !self.plow && !self.working {
                 self.watch = false;
                 self.enter(SitFront);
             } else if self.plow_watch && self.plow {
                 self.plow_watch = false;
                 self.enter(SitFront);
-            } else if self.snow && !self.blocked() {
+            } else if self.snow && (!self.blocked() || self.has_time_before_guest()) {
                 self.after_snow
                     .get_or_insert(AfterSnow::Sit(self.clock.until(self.clock.duration)));
                 self.lose_snow();

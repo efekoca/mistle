@@ -993,8 +993,8 @@ impl RenderState {
                             arrival,
                         )?;
                         Some(
-                            if let Some(space) = mon.scene.as_ref().and_then(Scene::cat_space) {
-                                plan.avoid(space, &mon.local.windows, mon.taskbar)
+                            if let Some(cat) = mon.scene.as_ref().and_then(Scene::cat_place) {
+                                plan.meet(cat, &mon.local.windows, mon.taskbar)
                             } else {
                                 plan
                             },

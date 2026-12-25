@@ -54,6 +54,7 @@ impl CatSchedule {
     // Lane occupancy can change even while the active clock is frozen.
     pub(super) fn signals(&mut self, events: &[Event]) {
         let blocked = self.blocked();
+        self.guest = None;
         for &event in events {
             match event {
                 Event::Pause => {
@@ -64,6 +65,7 @@ impl CatSchedule {
                 Event::SnowfallStopped => self.beats.cancel_snow_watch_pending(),
                 Event::HesperStart => {
                     self.visiting = true;
+                    self.greeted = false;
                     self.watch =
                         !matches!(self.state, Sleep | LieDown | Carried | Dangle | SitFront);
                 }
@@ -71,6 +73,10 @@ impl CatSchedule {
                     self.visiting = false;
                     self.watch = false;
                     self.lantern = false;
+                }
+                Event::HesperNear { x } => {
+                    self.guest = Some(x);
+                    self.watch = false;
                 }
                 Event::LanternRaised => self.lantern = self.visiting,
                 Event::PlowPassing(active) => {
@@ -186,6 +192,7 @@ impl CatSchedule {
     }
 
     fn pet(&mut self) {
+        self.greeted |= self.guest.is_some();
         if GROUNDED.contains(&self.state) {
             self.mood.pet(self.now);
         }

@@ -1,7 +1,7 @@
 use super::*;
 use effects_core::DENSITIES;
 use effects_core::cat::Beat;
-use effects_core::visit::{Arrival, Plan};
+use effects_core::visit::{Arrival, CatPlace, Plan};
 
 const IDLE: Option<IdleSample> = Some(IdleSample {
     idle_ms: 25_000,
@@ -93,7 +93,7 @@ fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     let space = cat.space();
     let mut visit = Plan::new(SIZE, None, &[], None, Arrival::Invited)
         .unwrap()
-        .avoid(space, &[], None)
+        .meet(CatPlace { space, seat: None }, &[], None)
         .start();
     let mut blink = 0;
     let mut watching = false;
@@ -116,6 +116,50 @@ fn a_greeting_reserves_the_cat_and_the_lantern_prompts_one_slow_blink() {
     }
     assert!(watching && exiting && raised);
     assert_eq!(blink, 1);
+}
+
+#[test]
+fn hesper_comes_to_the_cat_and_strokes_it_whatever_it_was_doing() {
+    let dock = Some(Rect::new(60., 240., 780., 60.));
+    let plow = Plow::default();
+    for (dock, idle, seed) in [(None, IDLE, 1), (dock, IDLE, 2), (dock, None, 3)] {
+        let mut snow = Snow::new(900., 300., DENSITIES[0].1, 30.);
+        snow.set_dock(dock);
+        // The walk is over and the cat back in its seat by the time Hesper is there.
+        let walk = idle.map(|_| State::Walk);
+        let rest = [State::Sit, State::Loaf, State::LieDown, State::Sleep];
+        for before in rest.into_iter().chain(walk) {
+            let mut cat = Cat::new(seed, &snow, CatTiming::default());
+            cat.set_frames(Some(testing::fixture_frames()));
+            while cat.step(&snow, idle, &Visit::default(), &plow).state != before {}
+            let place = cat.place();
+            let mut visit = Plan::new([900., 300.], dock, &[], None, Arrival::Invited)
+                .unwrap()
+                .meet(place, &[], dock)
+                .start();
+            let mut states = vec![before];
+            let (mut stroked, mut petted) = (0, 0);
+            while visit.running() {
+                visit.step(1. / 30., [900., 300.], dock, false);
+                let f = cat.step(&snow, idle, &visit, &plow);
+                if states.last() != Some(&f.state) {
+                    states.push(f.state);
+                }
+                if visit.strokes() {
+                    let at = (f.x - place.seat.unwrap()).abs();
+                    assert!(at < 0.01 && f.facing == Facing::Left, "{before:?} {at}");
+                    stroked += 1;
+                    petted += usize::from(f.state == State::Petted);
+                }
+                assert!(cat.visible().is_some());
+            }
+            assert!((78..=82).contains(&stroked), "{before:?} {stroked}");
+            assert_eq!(petted, stroked);
+            // It looks after Hesper.
+            let after = [State::Petted, State::Sit, State::Turn, State::Sit];
+            assert!(states.ends_with(&after), "{states:?}");
+        }
+    }
 }
 
 #[test]

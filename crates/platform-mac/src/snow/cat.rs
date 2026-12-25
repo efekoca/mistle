@@ -1,6 +1,10 @@
 use super::*;
-use effects_core::{CatCoat, Rect};
-use effects_core::{Window, objects::CatTarget, plow::Plow, visit::Visit};
+use effects_core::{
+    CatCoat, Window,
+    objects::CatTarget,
+    plow::Plow,
+    visit::{CatPlace, Visit},
+};
 use effects_render::cat::{CAT_MAX_VERTICES, Captures, Load, Loader, Vertex, captures_dir};
 use effects_render::{
     Snow,
@@ -69,8 +73,8 @@ impl Scene {
         self.cat.take();
     }
 
-    pub(crate) fn cat_space(&self) -> Option<Rect> {
-        self.cat.borrow().as_ref().map(|r| r.cat.space())
+    pub(crate) fn cat_place(&self) -> Option<CatPlace> {
+        self.cat.borrow().as_ref().map(|r| r.cat.place())
     }
 
     pub(crate) fn cat_hit_target(

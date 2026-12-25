@@ -218,6 +218,7 @@ impl Cat {
 
     pub(super) fn finish_frame(&mut self, snow: &Snow, active: bool) {
         self.needs_bed = active
+            || self.passing.guest
             || self.perch.is_some()
             || self.flight.is_some()
             || matches!(self.state, State::Carried | State::Dangle | State::Land)

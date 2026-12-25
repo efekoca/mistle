@@ -1,11 +1,16 @@
 //! A single visit, timed in active simulation seconds. Only a whole stride
 //! reaches the stop pose, so the same foot starts the next stride.
 
+mod meeting;
+
 use crate::lane::{Lane, Track};
 use crate::objects::{Desk, shelf};
 use crate::star_path::{self, Stage};
+use crate::visitor::petting::LANTERN_AT;
 use crate::visitor::{Motion, Pose, sample};
 use crate::{ObjectLayer, Rect, Window};
+use meeting::{LOOKED, Meeting};
+use std::cell::Cell;
 
 // Art units to screen points, including the sweeping scarf and raised lantern.
 pub const SCALE: f64 = crate::visitor::RIG.scale;
@@ -29,6 +34,29 @@ const BLINK_DURATION: f64 = 0.12;
 const FADE: f64 = 0.45;
 // A surprise in front of windows leaves once the pointer moves this far.
 const NOTICED: f64 = 3.;
+/// How far ahead of the greeting the cat sits that Hesper strokes.
+pub(crate) const GAP: f64 = 53.;
+/// Hesper needs this much way to change step for a cat that has moved.
+const AHEAD: f64 = 3. * CYCLE;
+
+/// The cat as a visit finds it.
+#[derive(Clone, Copy, Debug)]
+pub struct CatPlace {
+    /// Where it is, with room for the steps it is taking.
+    pub space: Rect,
+    /// Where it waits for Hesper, unless it is in no position to.
+    pub seat: Option<f64>,
+}
+
+/// The cat that Hesper has come for, at this moment.
+#[derive(Clone, Copy, Debug)]
+pub struct Host {
+    pub seat: f64,
+    /// The top of its head above the ground Hesper stands on, once it sits there turned to Hesper.
+    pub crown: Option<[f64; 2]>,
+    /// How much higher that ground is where the lantern goes, when the snow is known.
+    pub ground: Option<f64>,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
@@ -95,6 +123,11 @@ impl Lane {
             self.length(),
             height - 2. * FIT_EPSILON,
         )
+    }
+
+    /// Whether Hesper can stand there with the cat ahead.
+    fn meets(&self, stop: f64) -> bool {
+        stop - BACK >= self.left && stop + GAP <= self.right
     }
 
     fn clear(&self, windows: &[Window]) -> bool {
@@ -212,10 +245,67 @@ struct Trip {
     staged: bool,
     departure: Option<f64>,
     stage: Option<Stage>,
+    meeting: Option<Meeting>,
+    /// The cat only borrows the visit to say where it is.
+    host: Cell<Option<Host>>,
+    /// By how much the steps are ahead of the distance, and the way over which that wears off.
+    skew: [f64; 2],
 }
 
 impl Trip {
-    fn advance(&mut self, dt: f64, speed: f64, stretch: f64) {
+    /// The distance that the steps show.
+    fn gait(&self) -> f64 {
+        let [skew, way] = self.skew;
+        self.distance + skew * (self.distance / way).clamp(0., 1.)
+    }
+
+    /// How far Hesper has stepped up to the cat.
+    fn stepped(&self) -> f64 {
+        self.meeting.as_ref().map_or(0., Meeting::stepped) * STEP
+    }
+
+    /// Goes where the cat has moved to, as long as there is way enough left.
+    fn follow(&mut self, cat: Host) {
+        let stop = cat.seat - GAP;
+        let x = self.stop + self.distance;
+        if self.distance < 0.
+            && (stop - self.stop).abs() > 0.5
+            && stop - x >= AHEAD
+            && self.track.lane.meets(stop)
+        {
+            let gait = self.gait();
+            (self.stop, self.distance) = (stop, x - stop);
+            let ahead = (gait - self.distance + CYCLE / 2.).rem_euclid(CYCLE) - CYCLE / 2.;
+            self.skew = [ahead, self.distance];
+        }
+    }
+
+    /// Spends the time that the cat takes. Returns what is left of it.
+    fn meet(&mut self, dt: f64, cat: Option<Host>) -> f64 {
+        let Some(meeting) = self.meeting.as_mut().filter(|m| !m.over()) else {
+            return dt;
+        };
+        let settling = (BLEND + LOOKED - self.pause).clamp(0., dt);
+        self.pause += settling;
+        if settling == dt {
+            return 0.;
+        }
+        let from = [self.stop, self.track.lane.y];
+        let cat = cat.map(|cat| Host {
+            crown: cat
+                .crown
+                .map(|[x, y]| [(x - from[0]) / SCALE, (y - from[1]) / SCALE]),
+            ground: cat.ground.map(|h| h / SCALE),
+            ..cat
+        });
+        let left = meeting.step(dt - settling, cat);
+        if meeting.over() && meeting.began() {
+            self.pause = BLEND + SETTLE;
+        }
+        left
+    }
+
+    fn advance(&mut self, dt: f64, speed: f64, stretch: f64, cat: Option<Host>) {
         let approach = (-self.distance / speed).max(0.);
         // Predict arrival once. Changing speed must not restart a blink.
         let blink = self.blink.get_or_insert(-approach / stretch - BLEND - 0.42);
@@ -235,9 +325,17 @@ impl Trip {
                 *blink = (remaining - (smile + 0.60)).rem_euclid(BLINK_PERIOD);
             }
         }
+        let remaining = self.meet(remaining, cat);
         let resting = remaining.min(PAUSE - self.pause);
         self.pause += resting;
         self.distance = self.distance.max(0.) + (remaining - resting) * stretch * speed;
+    }
+
+    fn motion(&self, stretch: f64) -> Motion {
+        match &self.meeting {
+            Some(meeting) if self.pause >= BLEND + LOOKED && !meeting.over() => meeting.motion(),
+            _ => motion(self.pause, self.gait(), stretch),
+        }
     }
 }
 
@@ -259,6 +357,7 @@ enum Destination {
     Open,
     Ball,
     Snowman,
+    Cat,
 }
 
 #[derive(Clone, Copy)]
@@ -306,8 +405,27 @@ impl Plan {
         })
     }
 
+    /// Goes to a cat that can wait on the lane, and keeps out of the way of any other.
+    pub fn meet(mut self, cat: CatPlace, windows: &[Window], dock: Option<Rect>) -> Self {
+        let level = (cat.space.y + cat.space.height - self.lane.y).abs() < 1.;
+        let open = |stop: f64| {
+            let space = Rect {
+                x: stop - BACK,
+                width: BACK + GAP,
+                ..self.lane.band()
+            };
+            !windows.iter().any(|w| w.frame.intersects(&space))
+        };
+        let stop = cat.seat.map(|x| x - GAP);
+        if let Some(stop) = stop.filter(|&x| level && self.lane.meets(x) && open(x)) {
+            (self.stop, self.destination) = (stop, Destination::Cat);
+            return self;
+        }
+        self.avoid(cat.space, windows, dock)
+    }
+
     /// Reserve the cat's last stride without treating it as a covering window.
-    pub fn avoid(mut self, cat: Rect, windows: &[Window], dock: Option<Rect>) -> Self {
+    fn avoid(mut self, cat: Rect, windows: &[Window], dock: Option<Rect>) -> Self {
         let space = Rect {
             x: self.stop - BACK,
             width: BACK + FRONT,
@@ -339,9 +457,9 @@ impl Plan {
         let Self {
             lane,
             stop,
+            destination,
             arrival,
             covered,
-            ..
         } = self;
         let automatic = matches!(arrival, Arrival::Surprise { .. });
         // Include the furthest reach of the lantern before the first visible step.
@@ -365,6 +483,9 @@ impl Plan {
                 && lane.right - stop >= FRONT + SPEED,
             departure: None,
             stage: None,
+            meeting: (destination == Destination::Cat).then(Meeting::default),
+            host: Cell::default(),
+            skew: [0., -1.],
         }))
     }
 }
@@ -414,10 +535,37 @@ impl Visit {
             .is_some_and(|t| t.pause >= BLEND + SETTLE + 0.30)
     }
 
+    /// Where Hesper is, if the visit is for the cat.
+    pub fn guest(&self) -> Option<f64> {
+        let t = self.0.as_ref()?;
+        t.meeting.as_ref().map(|_| t.stop + t.distance)
+    }
+
+    /// Where Hesper sets the lantern down for the cat.
+    pub fn lantern(&self) -> Option<f64> {
+        let t = self.0.as_ref()?;
+        t.meeting
+            .as_ref()
+            .map(|_| t.stop + f64::from(LANTERN_AT) * SCALE)
+    }
+
+    /// The cat that Hesper has come for, for the next step.
+    pub fn welcome(&self, cat: Option<Host>) {
+        if let Some(t) = &self.0 {
+            t.host.set(cat);
+        }
+    }
+
+    /// Hesper strokes the cat.
+    pub fn strokes(&self) -> bool {
+        let meeting = self.0.as_ref().and_then(|t| t.meeting.as_ref());
+        meeting.is_some_and(Meeting::strokes)
+    }
+
     /// Only very short lanes can leave no separate place for the cat.
     pub fn greeting_span(&self) -> Option<[f64; 2]> {
         let t = self.0.as_ref()?;
-        (t.distance == 0.).then_some([t.stop - BACK, t.stop + FRONT])
+        (t.distance == 0. && t.meeting.is_none()).then_some([t.stop - BACK, t.stop + FRONT])
     }
 
     pub fn automatic(&self) -> bool {
@@ -512,12 +660,17 @@ impl Visit {
             trip.distance -= CYCLE;
         }
         trip.elapsed += dt;
-        let previous = trip.distance;
-        if trip.departure.is_none() {
-            trip.advance(dt, speed, stretch);
+        let cat = trip.host.take().filter(|_| trip.meeting.is_some());
+        if let Some(cat) = cat {
+            trip.follow(cat);
         }
-        let distance = trip.distance;
-        let x = trip.stop + distance;
+        let previous = trip.gait() + trip.stepped();
+        if trip.departure.is_none() {
+            trip.advance(dt, speed, stretch, cat);
+        }
+        let ahead = trip.stepped();
+        let gait = trip.gait() + ahead;
+        let x = trip.stop + trip.distance;
         let clip = [lane.left as f32, lane.right as f32];
         let past = (x - BACK - lane.right) / speed;
         if past >= 0. {
@@ -547,17 +700,18 @@ impl Visit {
             return None;
         }
 
-        let step = (distance / STEP + 1e-8).floor();
-        let contact = (trip.stop + (step + 0.5) * STEP) as f32;
+        let feet = x + ahead;
+        let step = (gait / STEP + 1e-8).floor();
+        let contact = (feet + (step + 0.5) * STEP - gait) as f32;
         let landed = step > (previous / STEP + 1e-8).floor();
         let inside = (clip[0]..clip[1]).contains(&contact);
         let footprint = (landed && inside && trip.track.landed()).then_some(contact);
-        let mut pose = sample(motion(trip.pause, distance, stretch), reduced);
+        let mut pose = sample(trip.motion(stretch), reduced);
         if trip.blink.is_some_and(|phase| phase < BLINK_DURATION) {
             pose.blink();
         }
-        let centre = trip.stop + (distance / STEP).round() * STEP;
-        let weight = (0.5 + (x - centre) / (6. * SCALE)).clamp(0., 1.);
+        let centre = feet + (gait / STEP).round() * STEP - gait;
+        let weight = (0.5 + (feet - centre) / (6. * SCALE)).clamp(0., 1.);
         Some(Frame {
             pose,
             anchor: [x as f32, lane.y as f32],

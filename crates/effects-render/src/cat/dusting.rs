@@ -79,7 +79,7 @@ impl Cat {
 }
 
 impl Drawing {
-    fn sheltered(&self, view: View<'_>, bed: &Bed, snow: &Snow) -> bool {
+    pub(super) fn sheltered(&self, view: View<'_>, bed: &Bed, snow: &Snow) -> bool {
         if self.count() == 0 {
             return true;
         }

@@ -480,3 +480,21 @@ fn overlapping_windows_pick_the_smallest_visible_gap() {
     assert_eq!(picked.id, cover.id);
     assert_eq!(picked.y(), cover.frame.y);
 }
+
+#[test]
+fn a_cat_behind_a_window_waits_for_nobody() {
+    let mut game = Game::new(30, CatTiming::default());
+    game.step();
+    let x = f64::from(game.cat.drawing.uniforms.anchor[0]);
+    let window = |x| Window {
+        id: 1,
+        frame: Rect::new(x, 200., 160., 124.),
+        seen: 0.,
+    };
+    for (at, seat) in [(x + 60., Some(x)), (x - 80., None), (x - 240., Some(x))] {
+        for _ in 0..2 {
+            game.tick(&[window(at)], None);
+        }
+        assert_eq!(game.cat.place().seat, seat, "{at}");
+    }
+}

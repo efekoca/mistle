@@ -5,7 +5,7 @@ use crate::objects::{HitKind, hit_area_to_pixel_rect, hover_due};
 use effects_core::cat::{CatTiming, IdleSample, State};
 use effects_core::objects::{Desk, HitArea};
 use effects_core::screens::Snapshot;
-use effects_core::{DENSITIES, ObjectLayer};
+use effects_core::{DENSITIES, ObjectLayer, Rect};
 use effects_render::{DOCK, cat::Play};
 
 struct Desktop {
