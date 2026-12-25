@@ -22,7 +22,7 @@ body:
     id: version
     attributes:
       label: Mistle version
-      description: Home → General → About
+      description: Settings → General → About
     validations:
       required: true
   - type: input
@@ -36,5 +36,5 @@ body:
     id: report
     attributes:
       label: Crash report
-      description: If Mistle quit unexpectedly, Home → General shows a report you can copy. Read it before you paste it here.
+      description: If Mistle quit unexpectedly, Settings → General shows a report you can copy. Read it before you paste it here.
       render: text

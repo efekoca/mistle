@@ -112,6 +112,6 @@ Tests with `still` in the name draw a whole scene without a window, check its pi
 
 ## What still needs work
 
-- `crates/platform-win/src/app.rs` is almost 8,000 lines and does too many jobs.
+- `crates/platform-win/src/app.rs` is more than 8,000 lines and does too many jobs.
 - `effects-core/src/objects.rs` and `effects-render/src/lib.rs` should be split as well.
 - The Windows version has had far less time on real machines than the Mac one.
