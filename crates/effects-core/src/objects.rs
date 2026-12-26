@@ -2313,6 +2313,11 @@ impl Desks {
         Some((path, objects))
     }
 
+    /// A release can happen after the last render tick that would have requested a save.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.desks.iter().any(|(_, desk)| desk.unsaved)
+    }
+
     /// Let each screen choose a fresh spot on its next frame, including after reconnecting.
     pub fn reset_tree_positions(&mut self) {
         self.forget_removal();

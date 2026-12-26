@@ -605,6 +605,16 @@ impl DesktopStore {
 
     /// Drains queued writes, stops the `"mistle-objects"` thread, and joins it.
     pub fn shutdown(&self) {
+        if self
+            .inner
+            .desktop
+            .lock()
+            .unwrap()
+            .desks
+            .has_unsaved_changes()
+        {
+            self.save_async();
+        }
         let handle = self.writer.lock().unwrap().take();
         if let Some(WriterHandle { tx, thread }) = handle {
             drop(tx);
@@ -1133,6 +1143,24 @@ mod tests {
             }),
             "Remove 1 snowball and 4 snowmen from this display?"
         );
+    }
+
+    #[test]
+    fn shutdown_saves_a_box_released_after_the_last_frame() {
+        let dir = TempDir::new("last-release");
+        let store =
+            DesktopStore::open(Some(dir.path().join("settings.json")), true, None, 1, || {});
+        store.desk("A", [800., 500.], |desk, _, _, _| {
+            desk.set_cozy_box(true);
+            desk.step_on_desktop(1. / 30., None, &[]);
+            let [x, y] = desk.cozy_box_base().unwrap();
+            assert!(desk.grab([x, y - 12.], 0.));
+            desk.drag([300., y - 12.], 0.1);
+            desk.release(0.2);
+        });
+        store.shutdown();
+        let saved = Objects::load(&dir.path().join("objects.json"));
+        assert_eq!(saved.cozy_box_x.get("A"), Some(&300.));
     }
 
     #[test]

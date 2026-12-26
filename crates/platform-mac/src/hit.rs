@@ -176,6 +176,9 @@ pub(crate) fn save() {
 
 /// Waits for every queued write.
 pub(crate) fn flush() {
+    if DESKTOP.lock().unwrap().desks.has_unsaved_changes() {
+        save();
+    }
     WRITES.exec_sync(|| {});
 }
 
