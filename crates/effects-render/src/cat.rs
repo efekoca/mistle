@@ -495,13 +495,14 @@ struct Landing {
 }
 
 impl Landing {
-    fn at(&self, target: [f32; 2]) -> [f32; 2] {
+    fn at(&self, target: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
         let across = if self.leaping {
             self.progress.sqrt()
         } else {
             self.progress
         };
-        let [x, y] = self.from;
+        // The last frame may have been on a larger display before a DPI change.
+        let [x, y] = [0, 1].map(|i| self.from[i].min(screen[i]));
         [
             x + (target[0] - x) * across,
             y + (target[1] - y) * self.progress,
@@ -1042,7 +1043,8 @@ impl Cat {
         let anchor = if carried {
             from
         } else {
-            self.landing.map_or(target, |land| land.at(target))
+            self.landing
+                .map_or(target, |land| land.at(target, p.screen))
         };
         // The lift pose gradually sheds its coat. Keep the coverage uniform alive
         // until it finishes. A quick drag can skip straight to Land.

@@ -20,6 +20,22 @@ pub(super) struct Scene {
 }
 
 #[test]
+fn the_new_display_bounds_a_fall_from_the_right_edge() {
+    let mut s = Scene::new(30, 1090., None);
+    s.cling();
+    let (width, height) = (756., 491.);
+    s.plow.cancel();
+    s.g.cat.rebind_display(SCREEN[0], width);
+    s.g.snow = Snow::new(width as f32, height as f32, DENSITIES[0].1, 30.);
+    s.g.desk.fit(width, height);
+    for _ in 0..100 {
+        let state = s.step();
+        let [x, y] = s.g.cat.drawing.uniforms.anchor.map(f64::from);
+        assert!(x <= width && y <= height, "{state:?} {x} {y}");
+    }
+}
+
+#[test]
 fn a_resize_during_the_run_does_not_send_her_off_the_new_screen() {
     let mut s = Scene::new(30, 600., None);
     s.start();
