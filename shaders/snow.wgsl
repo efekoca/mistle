@@ -625,6 +625,10 @@ fn torn(slot: u32, c: u32) -> bool {
 // clumps this frame. Snow hidden behind a window in front goes unseen.
 fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: vec4f) {
     let surf = params.surface[slot];
+    // Too much fell at once for all of it to be seen.
+    if surf.debris == DEBRIS {
+        return;
+    }
     var s = pcg(slot * COLS + clump) ^ pcg(bitcast<u32>(params.time));
     var p: Particle;
     p.pos.x = surf.x0 + (f32(c) + rand(&s)) * surf.col_w;
