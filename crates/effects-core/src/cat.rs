@@ -812,7 +812,7 @@ impl CatSchedule {
                 || state == Land && matches!(self.state, Startled | Pounce)
                 || state == Carried && self.catching_fall()
                 || state == Land && matches!(self.state, Hop | HopOut)
-                || state == Startled && self.nap.inside && matches!(self.state, Alarm | Spin)
+                || state == Startled && matches!(self.state, Alarm | Spin | Dash | Hop | HopOut)
                 || matches!(state, Land | Carried) && self.fleeing(),
             "{:?} -> {state:?}",
             self.state
@@ -1323,6 +1323,11 @@ impl CatSchedule {
             }
         }
         self.turn_margin = input.surface.turn_margin;
+        if self.misses_leap() {
+            self.nap.inside = self.state != Hop;
+            self.enter(Startled);
+            self.flinch_in_place = true;
+        }
         let mut x = self.x + self.walk_offset();
         if !self.dock
             && !self.nap.inside

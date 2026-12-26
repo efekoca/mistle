@@ -453,7 +453,7 @@ fn source(
         timing.beats.iter_mut().for_each(|b| b.states = &[]);
     }
     let mut cat = CatSchedule::new(percent, 720., timing);
-    cat.set_box(napping.then_some(832.));
+    cat.set_box(napping.then_some(832.), true);
     let mut now = 0;
     if (state == Turn && matches!(percent, 12 | 60)) || (state == Crouch && percent <= 40) {
         cat.update(0, input, &[Event::SupportLowered]);

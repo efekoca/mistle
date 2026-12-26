@@ -314,6 +314,75 @@ fn she_goes_along_with_the_box() {
 }
 
 #[test]
+fn the_hand_can_take_the_box_at_any_moment_of_a_leap() {
+    let fps = 60;
+    // Milliseconds into it, and whether she is in the box in the end.
+    for (i, (state, ms, inside)) in [
+        (Hop, 300, false),
+        (Hop, 1030, false),
+        (Hop, 1100, true),
+        (Hop, 1450, true),
+        (Hop, 1700, true),
+        (HopOut, 300, true),
+        (HopOut, 2250, true),
+        (HopOut, 2350, false),
+        (HopOut, 2600, false),
+        (Alarm, 300, true),
+        (Dash, 100, true),
+        (Dash, 250, false),
+        (Dash, 450, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dock = DOCKS[i % 2];
+        let lane = dock.map_or(SCREEN[1], |d| d.y);
+        let mut s = Scene::drowsy(Facing::Right, fps, 828., dock);
+        if matches!(state, Alarm | Dash) {
+            s.until(Settle);
+            s.until(Sleep);
+            s.tree([1282., 982.]);
+            s.start();
+        } else {
+            s.until(Hop);
+        }
+        s.until(state);
+        for _ in 0..ms * fps / 1000 {
+            s.snowy_step();
+        }
+        assert_eq!(s.g.cat.state, state, "{ms}");
+        let mut last = s.at();
+        // Up and away with it at 1,000 pt/s, or let go of again right after that.
+        let held = if i % 3 == 0 { 6 } else { 90 };
+        for i in 0..90 {
+            let t = i.min(24) as f64 / fps as f64;
+            let to = [BOX - 600. * t, lane - 800. * t];
+            match i {
+                0 => s.hold_box(to),
+                _ if i < held => s.g.desk.drag([to[0], to[1] - 15.], 1. + t),
+                _ if i == held => s.g.desk.release(1. + t),
+                _ => {}
+            }
+            let now_state = s.snowy_step();
+            let now = s.at();
+            // Hers is the speed of the leap, the hand's and that of the falling box.
+            let moved = distance(now, last);
+            assert!(
+                moved < 1600. / fps as f64,
+                "{state:?} {ms}: {now_state:?} {last:?} -> {now:?}"
+            );
+            last = now;
+        }
+        assert_eq!(s.g.cat.schedule.in_box(), inside, "{state:?} {ms}");
+        if inside {
+            assert!(distance(last, s.seat()) < 1e-3, "{state:?} {ms}");
+        } else if state != Dash {
+            assert!((lane - last[1] - 7.).abs() < 0.1, "{state:?} {ms} {last:?}");
+        }
+    }
+}
+
+#[test]
 fn without_the_box_she_comes_down_on_the_ground() {
     // Milliseconds into that part of the nap. Hers is the air in the leaps.
     for (i, (state, ms)) in [

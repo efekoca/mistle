@@ -30,7 +30,7 @@ fn drowsy(seed: u64, x: f64, facing: Facing) -> CatSchedule {
     }
     let mut cat = CatSchedule::new(seed, x, timing);
     cat.facing = facing;
-    cat.set_box(Some(BOX));
+    cat.set_box(Some(BOX), true);
     cat
 }
 
@@ -197,7 +197,7 @@ fn she_lies_down_where_she_is_if_the_box_is_no_use() {
     ] {
         for seed in 0..12 {
             let mut cat = drowsy(seed, x, Facing::Right);
-            cat.set_box(near);
+            cat.set_box(near, true);
             cat.set_limits(limits);
             let mut now = 0;
             until(&mut cat, &mut now, 50, input, LieDown);
@@ -228,7 +228,7 @@ fn a_box_that_moves_before_her_eyes_startles_her() {
     for x in [None, Some(BOX + 60.)] {
         let (mut cat, mut now) = sleepy(BOX - 200., Facing::Right);
         until(&mut cat, &mut now, 20, IDLE, Peer);
-        cat.set_box(x);
+        cat.set_box(x, true);
         let seen = until(&mut cat, &mut now, 20, IDLE, Sit);
         assert_eq!(seen, [Peer, Startled, Sit]);
         assert!(!cat.in_box() && !cat.nap.sleepy);
@@ -239,7 +239,7 @@ fn a_box_that_moves_before_her_eyes_startles_her() {
 fn she_rides_along_in_the_box() {
     let (mut cat, now) = asleep();
     for (i, x) in [BOX + 1., BOX + 300., 80.].into_iter().enumerate() {
-        cat.set_box(Some(x));
+        cat.set_box(Some(x), true);
         let f = cat.update(now + i as Ms, IDLE, &[Event::SupportLowered]);
         assert_eq!((f.state, f.x), (Sleep, x + SEAT[0]));
     }
@@ -303,16 +303,21 @@ fn a_box_without_a_way_out_keeps_her() {
     until(&mut cat, &mut now, 50, IDLE, HopOut);
 }
 
-/// Off to an edge that far from her seat, and how long she said that takes.
-fn flee(cat: &mut CatSchedule, now: Ms, way: f64) -> [Ms; 2] {
-    let refuge = Refuge {
+/// An edge that far from her seat.
+fn refuge(way: f64) -> Refuge {
+    Refuge {
         leap: BOX + SEAT[0] + way,
         reach: 90.,
         side: Facing::Right,
         strokes: 2,
         drop: None,
         boxed: true,
-    };
+    }
+}
+
+/// Off to it, and how long she said that takes.
+fn flee(cat: &mut CatSchedule, now: Ms, way: f64) -> [Ms; 2] {
+    let refuge = refuge(way);
     let ms = cat.escape_ms(refuge).unwrap();
     let f = cat.update(now, IDLE, &[Event::PlowPassing(true), Event::Flee(refuge)]);
     assert_eq!((f.state, f.x), (Alarm, BOX + SEAT[0]));
@@ -389,13 +394,72 @@ fn her_run_crosses_the_front_of_the_box_in_the_air_and_never_stops() {
 fn a_box_that_is_moved_under_her_paws_keeps_her() {
     let (mut cat, now) = asleep();
     let [alarm, _] = flee(&mut cat, now, 160.);
-    cat.set_box(Some(BOX + 300.));
+    cat.set_box(Some(BOX + 300.), true);
     let f = cat.update(now + alarm, IDLE, &[]);
     assert_eq!(
         (f.state, f.x, f.root_scale),
         (Startled, BOX + 300. + SEAT[0], 0.)
     );
     assert!(cat.in_box());
+}
+
+#[test]
+fn she_stays_in_a_box_that_is_held() {
+    let (mut cat, mut now) = asleep();
+    cat.set_box(Some(BOX), false);
+    assert_eq!(cat.escape_ms(refuge(160.)), None);
+    until(&mut cat, &mut now, 20, IDLE, Yawn);
+    let seen = until(&mut cat, &mut now, 20, IDLE, Sleep);
+    assert_eq!(seen, [Yawn, Sit, Loaf, LieDown, Sleep]);
+    cat.set_box(Some(BOX), true);
+    assert!(cat.escape_ms(refuge(160.)).is_some());
+    until(&mut cat, &mut now, 20, IDLE, HopOut);
+}
+
+/// A cat that many milliseconds into a leap over the rim, or into getting ready for it.
+fn leaping(state: State, ms: Ms) -> (CatSchedule, Ms) {
+    let (mut cat, mut now) = if state == Hop {
+        sleepy(BOX - 200., Facing::Right)
+    } else {
+        asleep()
+    };
+    if matches!(state, Alarm | Dash) {
+        flee(&mut cat, now, 160.);
+    }
+    until(&mut cat, &mut now, 1, IDLE, state);
+    cat.update(now + ms, IDLE, &[]);
+    assert_eq!(cat.state, state);
+    (cat, now + ms)
+}
+
+#[test]
+fn taken_up_before_she_leaps_the_box_startles_her() {
+    for (state, ms) in [(Hop, 1000), (HopOut, 2200), (Alarm, 300), (Dash, 150)] {
+        let (mut cat, now) = leaping(state, ms);
+        let x = cat.x;
+        cat.set_box(Some(BOX), false);
+        let f = cat.update(now + 1, IDLE, &[]);
+        assert_eq!((f.state, f.x, f.root_scale), (Startled, x, 0.), "{state:?}");
+        assert_eq!(cat.in_box(), state != Hop);
+        let seen = until(&mut cat, &mut (now + 1), 20, IDLE, Sit);
+        assert_eq!(seen, [Startled, Sit]);
+    }
+}
+
+#[test]
+fn in_the_air_she_carries_on_without_the_box() {
+    for (state, ms, next) in [
+        (Hop, 1070, Settle),
+        (HopOut, 2300, Stand),
+        (Dash, 200, Leap),
+    ] {
+        let (mut cat, mut now) = leaping(state, ms);
+        assert!(cat.over_rim());
+        cat.set_box(Some(BOX), false);
+        let seen = until(&mut cat, &mut now, 20, IDLE, next);
+        assert_eq!(seen, [state, next]);
+        assert_eq!(cat.in_box(), state == Hop);
+    }
 }
 
 #[test]

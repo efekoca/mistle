@@ -14,7 +14,10 @@ const RIM: f64 = 28.;
 pub(super) struct Nest {
     base: [f64; 2],
     /// It is neither held nor on its way.
-    rests: bool,
+    pub(super) rests: bool,
+    /// How far the hand has taken it since she was in the middle of her leap over its rim. `base`
+    /// stays behind then.
+    taken: [f64; 2],
 }
 
 impl Nest {
@@ -22,7 +25,19 @@ impl Nest {
         desk.cozy_box_base().map(|base| Self {
             base,
             rests: desk.resting_cozy_box().is_some(),
+            taken: [0.; 2],
         })
+    }
+
+    /// Both ends of a leap keep to their places, on the lane and in the box. The further she is
+    /// `within`, the more she goes along with it.
+    pub(super) fn drift(&self, within: f64) -> [f64; 2] {
+        self.taken.map(|d| within * d)
+    }
+
+    fn foot(&self, within: f64) -> [f64; 2] {
+        let drift = self.drift(within);
+        [0, 1].map(|i| self.base[i] + drift[i])
     }
 
     pub(super) fn x(&self) -> f64 {
@@ -46,7 +61,14 @@ impl Cat {
     }
 
     pub(super) fn see_box(&mut self, desk: &Desk) {
-        self.nest = Nest::new(desk);
+        let was = std::mem::replace(&mut self.nest, Nest::new(desk));
+        if self.schedule.over_rim()
+            && let (Some(was), Some(now)) = (was, &mut self.nest)
+            && (desk.dragging_cozy_box() || was.taken != [0.; 2])
+        {
+            now.taken = [0, 1].map(|i| now.base[i] - was.base[i]);
+            now.base = was.base;
+        }
     }
 
     /// The box as the schedule may use it: on her lane, or anywhere once she is in it.
@@ -83,9 +105,10 @@ impl Cat {
         let Some((was, now)) = was.zip(self.nest).filter(|_| self.schedule.in_box()) else {
             return;
         };
-        self.schedule.set_box(Some(now.base[0]));
+        self.schedule.set_box(Some(now.base[0]), now.rests);
+        let [was, now] = [was, now].map(|nest| nest.foot(self.within_box));
         for i in 0..2 {
-            let by = (now.base[i] - was.base[i]) as f32;
+            let by = (now[i] - was[i]) as f32;
             self.drawing.uniforms.anchor[i] += by;
             if let Some(land) = &mut self.landing {
                 land.from[i] += by;

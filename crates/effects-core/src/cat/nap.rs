@@ -63,6 +63,8 @@ impl Flight {
 pub(super) struct Nap {
     /// The middle of the box.
     x: Option<f64>,
+    /// It is neither held nor on its way.
+    pub(super) rests: bool,
     pub(super) inside: bool,
     /// She is on her way to sleep in it.
     pub(super) sleepy: bool,
@@ -73,8 +75,9 @@ pub(super) struct Nap {
 
 impl CatSchedule {
     /// The middle of the Cozy Box: while it stands on her lane, or wherever it goes with her in it.
-    pub fn set_box(&mut self, x: Option<f64>) {
-        self.nap.x = x;
+    /// It `rests` unless it is held or on its way.
+    pub fn set_box(&mut self, x: Option<f64>, rests: bool) {
+        (self.nap.x, self.nap.rests) = (x, rests);
         if let Some(x) = x.filter(|_| self.nap.inside) {
             let left = if self.state == Hop { self.nap.leap } else { 0. };
             self.x = x + SEAT[0] - left;
@@ -91,19 +94,41 @@ impl CatSchedule {
         self.nap.inside
     }
 
+    /// The leap over the rim that she is in, and whether it takes her into the box.
+    fn flight(&self) -> Option<(Flight, bool)> {
+        match self.state {
+            _ if !self.nap.inside => None,
+            Hop => Some((IN, true)),
+            HopOut => Some((OUT, false)),
+            Dash => Some((BURST, false)),
+            _ => None,
+        }
+    }
+
+    /// Only a part of her is in the box, or none yet.
+    pub fn over_rim(&self) -> bool {
+        self.boxed().is_some_and(|boxed| boxed.within < 1.)
+    }
+
+    /// The box is taken away under her paws or before her eyes, and she isn't in the air yet.
+    pub(super) fn misses_leap(&self) -> bool {
+        let waits = match self.flight() {
+            Some((flight, _)) => flight.flown(self.local_ms()) == 0.,
+            None => matches!(self.state, Alarm | Spin),
+        };
+        self.nap.inside && !self.nap.rests && waits
+    }
+
     pub(super) fn boxed(&self) -> Option<Boxed> {
-        let (flight, into) = match self.state {
-            _ if !self.nap.inside => return None,
-            Hop => (IN, true),
-            HopOut => (OUT, false),
-            Dash => (BURST, false),
-            _ => {
-                return Some(Boxed {
-                    rise: SEAT[1],
-                    behind: true,
-                    within: 1.,
-                });
-            }
+        if !self.nap.inside {
+            return None;
+        }
+        let Some((flight, into)) = self.flight() else {
+            return Some(Boxed {
+                rise: SEAT[1],
+                behind: true,
+                within: 1.,
+            });
         };
         let ms = self.local_ms();
         let flown = flight.flown(ms);
@@ -147,7 +172,7 @@ impl CatSchedule {
     fn way_out(&self) -> Option<f64> {
         let last = (self.span[1] - self.timing.edge_margin).min(self.limits[1] - NOSE);
         let out = LEAP[1].min(last - self.nap.x?);
-        (out >= CLEAR && !self.reduced).then_some(out)
+        (out >= CLEAR && self.nap.rests && !self.reduced).then_some(out)
     }
 
     /// Points to the spot she leaps in from, if she can get there.

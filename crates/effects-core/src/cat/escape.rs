@@ -391,6 +391,7 @@ impl CatSchedule {
         let [a, b] = self.span;
         if self.reduced
             || self.plow_reacted
+            || self.nap.inside && !self.nap.rests
             || x < a
             || refuge.drop.is_none() && !(a..=b).contains(&refuge.leap)
             || !GROUNDED.contains(&self.state)

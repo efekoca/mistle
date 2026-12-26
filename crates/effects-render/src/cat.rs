@@ -523,6 +523,7 @@ pub struct Cat {
     nest: Option<nest::Nest>,
     over_box: bool,
     behind_box: bool,
+    within_box: f64,
     pub drawing: Drawing,
     bed: Bed,
     needs_bed: bool,
@@ -567,6 +568,7 @@ impl Cat {
             nest: None,
             over_box: false,
             behind_box: false,
+            within_box: 0.,
             bed: Bed::default(),
             needs_bed: false,
             pendulum: carry::Pendulum::default(),
@@ -833,7 +835,8 @@ impl Cat {
         let p = snow.params();
         let [width, bottom] = p.screen.map(f64::from);
         let nest = self.nest(bottom);
-        self.schedule.set_box(nest.map(|nest| nest.x()));
+        self.schedule
+            .set_box(nest.map(|nest| nest.x()), nest.is_some_and(|n| n.rests));
         self.schedule.hold_over_box(self.over_box);
         let boxed = self.schedule.in_box();
         let mut lost = false;
@@ -957,8 +960,10 @@ impl Cat {
             attention,
         );
         let dive = self.flight.and_then(|flight| flight.diving(&frame));
+        self.within_box = frame.boxed.map_or(0., |boxed| boxed.within);
+        let drift = nest.map_or([0.; 2], |nest| nest.drift(self.within_box));
         let target_y = match (dive, frame.boxed.zip(nest)) {
-            (_, Some((boxed, nest))) => nest.y(boxed.rise),
+            (_, Some((boxed, nest))) => nest.y(boxed.rise) + drift[1],
             (Some(fall), _) => floor - fall.height,
             _ => d.filter(|_| frame.on_dock).map_or(floor, |d| d.y),
         } as f32;
@@ -1003,7 +1008,7 @@ impl Cat {
         } else {
             self.dock_y = None;
         }
-        let target = [frame.x as f32, target_y];
+        let target = [(frame.x + drift[0]) as f32, target_y];
         let anchor = if carried {
             from
         } else {
