@@ -75,25 +75,27 @@ fn silhouette_and_diff(pixels: &[u8], neutral: &[u8]) -> (usize, u64) {
     (area, diff)
 }
 
-/// A click reaches the cat wherever it is drawn, and nowhere else.
+/// A click reaches the cat wherever it is drawn, and nowhere else but close beside it.
 fn assert_body_hit(stage: &Stage, pixels: &[u8], coat: CatCoat, beat: Beat, n: usize) {
     stage.scene.with_cat(|cat| {
         cat.unwrap().set_bed(&[[0; COLS]; 2], (&stage.snow).into());
     });
     let target = stage.cat_target();
     let mut hits = 0;
-    for (x, y) in (2..WIDTH - 2)
+    for (x, y) in (4..WIDTH - 4)
         .step_by(3)
-        .flat_map(|x| (2..HEIGHT - 2).step_by(3).map(move |y| (x, y)))
+        .flat_map(|x| (4..HEIGHT - 4).step_by(3).map(move |y| (x, y)))
     {
-        let around = (SCALE * y - 3..=SCALE * y + 3).flat_map(|y| {
-            let row = OUT_WIDTH * y + SCALE * x;
-            pixels[4 * (row - 3)..4 * (row + 4)].chunks_exact(4)
-        });
-        let (low, high) = around.fold((255, 0), |(low, high), p| (p[3].min(low), p[3].max(high)));
+        let alpha = |x: usize, y: usize| pixels[4 * (OUT_WIDTH * y + x) + 3];
+        let near = SCALE * (y - 4)..=SCALE * (y + 4);
+        let near = near.flat_map(|y| (SCALE * (x - 4)..=SCALE * (x + 4)).map(move |x| (x, y)));
         let hit = target.hit_rect([x as f64, y as f64]).is_some();
-        assert!(hit || low < 250, "{coat:?} {beat:?} {n}: missed ({x}, {y})");
-        assert!(!hit || high > 0, "{coat:?} {beat:?} {n}: hit ({x}, {y})");
+        let drawn = alpha(SCALE * x, SCALE * y) >= 250;
+        assert!(hit || !drawn, "{coat:?} {beat:?} {n}: missed ({x}, {y})");
+        assert!(
+            !hit || near.into_iter().any(|(x, y)| alpha(x, y) > 0),
+            "{coat:?} {beat:?} {n}: hit ({x}, {y})"
+        );
         hits += usize::from(hit);
     }
     assert!(hits > 80, "{coat:?} {beat:?} {n}: {hits}");

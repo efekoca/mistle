@@ -4,6 +4,8 @@ use super::{Desk, Hold, Rect};
 pub const CAT_DRAG_THRESHOLD: f64 = 4.0;
 /// Cap the shared hit panel to a small square around the pointer.
 const MAX_HIT_HALF: f64 = 6.0;
+/// As much room around the fur as around a ball: a click just beside her is meant for her.
+const SLACK: usize = 2;
 /// Velocity window and stillness cutoff for the carried pendulum, in seconds.
 const VEL_SPAN: f64 = 0.06;
 const VEL_STILL: f64 = 0.05;
@@ -35,6 +37,14 @@ impl Outline {
             && self.rows[y as usize] >> x as usize & 1 == 1
     }
 
+    /// Takes in the points next to those it covers.
+    fn grow(&mut self) {
+        let wide = self.rows.map(|row| row | row << 1 | row >> 1);
+        let last = wide.len() - 1;
+        self.rows =
+            std::array::from_fn(|y| wide[y.saturating_sub(1)] | wide[y] | wide[last.min(y + 1)]);
+    }
+
     fn bounds(&self) -> Rect {
         let [right, down] = [0, 1].map(|i| self.axes[i].map(|n| n * PICTURE[i] as f64));
         let [x, y] = [0, 1].map(|i| self.corner[i] + right[i].min(0.) + down[i].min(0.));
@@ -62,7 +72,10 @@ pub struct CatTarget {
 }
 
 impl CatTarget {
-    pub fn new(anchor: [f64; 2], screen: [f64; 2], outline: Outline) -> Self {
+    pub fn new(anchor: [f64; 2], screen: [f64; 2], mut outline: Outline) -> Self {
+        for _ in 0..SLACK {
+            outline.grow();
+        }
         Self {
             anchor,
             screen,
@@ -127,10 +140,10 @@ impl CatTarget {
             && steps(top, bottom).all(|y| steps(left, right).all(|x| self.outline.covers([x, y])))
     }
 
-    /// A small rectangle around `at` that shows nothing but the cat.
+    /// A small rectangle around `at`, on whole points, that shows nothing but the cat.
     pub fn hit_rect(&self, at: [f64; 2]) -> Option<Rect> {
-        let [x, y] = at;
-        let mut edges = [x - 0.5, y - 0.5, x + 0.5, y + 0.5];
+        let [x, y] = at.map(f64::floor);
+        let mut edges = [x, y, x + 1., y + 1.];
         if self.fully_occluded || !self.shows(edges) {
             return None;
         }
@@ -364,17 +377,20 @@ pub(super) mod tests {
         screen: [f64; 2],
         shape: impl Fn(f64, f64) -> bool,
     ) -> CatTarget {
+        CatTarget::new(anchor, screen, outline(anchor, shape))
+    }
+
+    fn outline(anchor: [f64; 2], shape: impl Fn(f64, f64) -> bool) -> Outline {
         let rows = std::array::from_fn(|y| {
             (0..PICTURE[0]).fold(0, |row, x| {
                 row | u128::from(shape(x as f64 - 55.5, y as f64 - 54.5)) << x
             })
         });
-        let outline = Outline {
+        Outline {
             rows,
             corner: [anchor[0] - 56., anchor[1] - 55.],
             axes: [[1., 0.], [0., 1.]],
-        };
-        CatTarget::new(anchor, screen, outline)
+        }
     }
 
     fn sample_target(anchor: [f64; 2]) -> CatTarget {
@@ -418,35 +434,51 @@ pub(super) mod tests {
             (x + 2.).hypot(y + 15.) < 12. || x < -16. && x > -40. && (y + 5.).abs() < 3.
         };
         let anchor = [300., 480.];
-        let upright = target(anchor, [800., 500.], shape);
+        let upright = outline(anchor, shape);
         for (mirror, angle) in [(1., 0f64), (-1., 0.), (1., 0.4), (-1., -0.7)] {
             let (sin, cos) = angle.sin_cos();
             let place = |x: f64, y: f64| {
                 let x = x * mirror;
                 [anchor[0] + cos * x - sin * y, anchor[1] + sin * x + cos * y]
             };
-            let outline = Outline {
+            let turned = Outline {
                 corner: place(-56., -55.),
                 axes: [[cos * mirror, sin * mirror], [-sin, cos]],
-                ..upright.outline
+                ..upright
             };
-            let cat = CatTarget::new(anchor, [800., 500.], outline);
+            let cat = CatTarget::new(anchor, [800., 500.], turned);
             for (x, y) in (-55..56).flat_map(|x| (-54..17).map(move |y| (x, y))) {
                 let [x, y] = [x, y].map(f64::from);
-                let inside = |r: f64| {
-                    (-1..=1).all(|i| {
-                        (-1..=1).all(|j| shape(x + r * f64::from(i), y + r * f64::from(j)))
-                    })
+                let near = |r: i32| {
+                    (-r..=r).any(|i| (-r..=r).any(|j| shape(x + f64::from(i), y + f64::from(j))))
                 };
                 let hit = cat.hit_rect(place(x, y));
-                if inside(2.) {
+                if shape(x, y) {
                     let rect = hit.unwrap_or_else(|| panic!("{x} {y} at {angle}"));
                     assert!(rect.contains(place(x, y)));
                 }
-                assert!(
-                    hit.is_none() || shape(x, y) || inside(-1.),
-                    "{x} {y} at {angle}"
-                );
+                assert!(hit.is_none() || near(4), "{x} {y} at {angle}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_very_edge_of_the_cat_is_for_her() {
+        // The top of a back, as while she lies down under a resting pointer.
+        let cat = target([300., 480.], [800., 500.], |x, y| x.abs() < 20. && y > -18.);
+        let edge = 480. - 18.;
+        for (out, there) in [(-0.4, true), (0.1, true), (1.4, true), (3.1, false)] {
+            for x in [292., 292.07, 292.5, 292.93] {
+                let hit = cat.hit_rect([x, edge - out]);
+                assert_eq!(hit.is_some(), there, "{x} {out}");
+                if let Some(r) = hit {
+                    assert!(r.contains([x, edge - out]));
+                    assert!(
+                        [r.x, r.y, r.width, r.height]
+                            .iter()
+                            .all(|n| n.fract() == 0.)
+                    );
+                }
             }
         }
     }
