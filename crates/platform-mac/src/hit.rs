@@ -474,14 +474,7 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
                     CGWindowLevelForKey(CGWindowLevelKey::DesktopIconWindowLevelKey) + 2
                 };
                 hit.panel.setLevel(level as isize);
-                let main_height = main_height(hit.panel.mtm());
-                let frame = CGRect::new(
-                    CGPoint::new(
-                        screen.x + area.x,
-                        main_height - (screen.y + area.y + area.height),
-                    ),
-                    CGSize::new(area.width, area.height),
-                );
+                let frame = cover(screen, area, main_height(hit.panel.mtm()));
                 hit.panel.setFrame_display(frame, false);
                 if hit.target.as_ref().map(|t| t.kind) != Some(kind) {
                     let cat = kind == HitKind::Cat;
@@ -571,6 +564,18 @@ fn hide(hit: &mut Hit) {
     hit.panel.setIgnoresMouseEvents(true);
     hit.panel.orderOut(None);
     HIDDEN_AT.store(CACurrentMediaTime().to_bits(), Relaxed);
+}
+
+/// The panel's frame over `area` of `screen`. The window server lets a click through a row that is
+/// only partly covered, so it ends on whole points.
+fn cover(screen: Rect, area: Rect, main_height: f64) -> CGRect {
+    let [left, top] = [screen.x + area.x, screen.y + area.y];
+    let [right, bottom] = [left + area.width, top + area.height].map(f64::ceil);
+    let [left, top] = [left, top].map(f64::floor);
+    CGRect::new(
+        CGPoint::new(left, main_height - bottom),
+        CGSize::new(right - left, bottom - top),
+    )
 }
 
 fn main_height(mtm: MainThreadMarker) -> f64 {
@@ -669,6 +674,20 @@ mod tests {
     fn saved() {
         save();
         flush();
+    }
+
+    #[test]
+    fn the_panel_covers_every_point_of_its_area_whole() {
+        let area = Rect::new(290.57, 690.14, 7., 6.);
+        let frame = cover(Rect::new(0., 0., 1024., 768.), area, 768.);
+        assert_eq!(frame, rect(290., 71., 8., 7.));
+        let left = Rect::new(-1440., 100., 1440., 900.);
+        let frame = cover(left, Rect::new(10., 20., 12., 12.), 768.);
+        assert_eq!(frame, rect(-1430., 636., 12., 12.));
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
+        CGRect::new(CGPoint::new(x, y), CGSize::new(width, height))
     }
 
     #[test]
