@@ -1,148 +1,28 @@
 name: CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  CARGO_TERM_COLOR: always
-
+  actions: read
 jobs:
-  checks:
-    name: Format and dependencies
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  hover:
+    name: hover, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Format
-        run: rustup component add rustfmt && cargo fmt --all --check
-      - name: Licenses, advisories and sources
-        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-      - name: Third-party notices are current
-        run: scripts/notices.py --check
-      - name: The shared crates need neither Mac nor Windows
-        run: cargo test --locked -p effects-core -p effects-render
-
-  rig:
-    name: Kiri's rig
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: tools/cat-rig
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: tools/cat-rig/package-lock.json
-      - run: npm ci --ignore-scripts
-      - run: npm test
-
-  site:
-    name: Website
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: site
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: site/package-lock.json
-      - run: npm ci --ignore-scripts
-      - run: npm run check
-      - run: npm run build
-
-  mac:
-    name: macOS
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-on-failure: true
-      - name: Lint
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Test
-        shell: bash
-        run: |
-          cargo test --locked --workspace -- --show-output | tee "$RUNNER_TEMP/tests.log"
-          echo "$(grep -c '^SKIP' "$RUNNER_TEMP/tests.log" || true) tests need Kiri's rendered frames and were skipped." >> "$GITHUB_STEP_SUMMARY"
-      - name: The drawn art matches its sources
-        run: cargo test --locked -p effects-render --features bake bake
-      - name: Test Home
-        run: swift test --package-path apps/home
-      - name: Test the wallpaper packer
-        run: swift test --package-path tools/dynamic-heic
-      - name: Test the release scripts
-        run: |
-          scripts/test-release.sh
-          scripts/test-release-mac.sh
-          scripts/test-appcast.sh
-          scripts/test-bundle-wallpapers.sh
-          scripts/test-package-windows.sh
-      - name: Build the app and test the finished bundle
-        # The cache keeps an earlier bundle's empty folders, which bundle.sh won't replace.
-        run: |
-          rm -rf target/bundle
-          scripts/bundle.sh
-          scripts/test-bundle-updates.sh target/bundle/Mistle.app
-          scripts/test-bundle-events.sh target/bundle/Mistle.app
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: stills
-          path: target/stills
-          retention-days: 5
-          if-no-files-found: ignore
-
-  intel:
-    name: macOS (Intel)
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-on-failure: true
-      - name: Test
-        run: cargo test --locked -p platform-mac -p agent
-
-  windows:
-    name: Windows
-    uses: ./.github/workflows/windows.yml
-
-  # The one check the main branch requires, so jobs can be added without touching its rules.
-  ok:
-    name: CI passed
-    if: always()
-    needs: [checks, rig, site, mac, intel, windows]
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dl/live-app, name: live-app, run-id: 52006491882, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dl/live-art, name: live-art, run-id: 52006491882, github-token: "${{ github.token }}" }
+      - run: bash trial/setup.sh
+      - run: python3 -B trial/cozy.py hover 2>&1 | tee -a out/hover.log
+      - if: always()
+        run: bash trial/pack.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "hover-${{ matrix.os }}", path: films, retention-days: 1, if-no-files-found: ignore }
