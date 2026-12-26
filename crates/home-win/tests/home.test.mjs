@@ -131,3 +131,17 @@ test("the tour drops a snowball on the display it names and respects older agent
   assert.deepEqual(make(screens, "Desk"), [{ type: "make_snowball", screen: "left" }]);
   assert.deepEqual(make([], "the display under the pointer"), [{ type: "make_snowball" }]);
 });
+
+test("minimizing Home ends the tour flurry once and restoring does not restart it", () => {
+  host({ type: "host_info", start_tour: true });
+  state({ paused: false, previewing: false, recipe_trial: null, applied: null });
+  tick();
+  const before = sent.length;
+  button("tour-try-flurry").listeners.click();
+  tick();
+  assert.equal(button("tour-try-flurry").attributes["aria-pressed"], "true");
+  for (const visible of [false, false, true]) host({ type: "window_visibility", visible });
+  tick();
+  assert.deepEqual(sent.slice(before).map((msg) => msg.command.type), ["preview", "end_preview"]);
+  assert.equal(button("tour-try-flurry").attributes["aria-pressed"], "false");
+});

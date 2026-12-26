@@ -932,6 +932,10 @@ onHostMessage((msg) => {
       syncDocumentSignals();
       if (!store.visible) {
         postcard.stopAnimation();
+        if (store.uiState.tourPreviewing) {
+          endTourPreviewIfNeeded();
+          scheduleRender();
+        }
       } else if (store.state && store.activeTab === "objects") {
         postcard.syncPreview({
           state: store.state,
