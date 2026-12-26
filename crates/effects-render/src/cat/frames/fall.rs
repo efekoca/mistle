@@ -89,12 +89,12 @@ impl FrameSet {
             "start" | "stop" => "reachStep",
             "turn" | "turnOut" => "reachTurn",
             "sitTurn" | "sitTurnOut" | "front" => "reachPivot",
-            "wash" | "scratch" | "preen" | "watch" | "shove" | "shoveNear" => "reachLife",
+            // Both forepaws can be well above every entry row. Let the original arc finish.
+            "shy" | "shove" | "shoveNear" => return,
+            "wash" | "scratch" | "preen" | "watch" => "reachLife",
             "loaf" | "curl" | "sleep" | "wake" => "reachRest",
             "absorb" | "softLand" | "cushion" | "land" | "flinch" | "quietFlinch" | "spring"
-            | "miss" | "shy" | "alarm" | "alarmStand" | "spin" | "spinOut" | "alightOut" => {
-                "reachBody"
-            }
+            | "miss" | "alarm" | "alarmStand" | "spin" | "spinOut" | "alightOut" => "reachBody",
             "bolt" | "dash" => "reachDash",
             "leap" => "reachWall",
             track if upright(track) => "reachWall",

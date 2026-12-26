@@ -169,12 +169,13 @@ fn check_pixels(set: &mut FrameSet) {
 
 /// Played by the escapes from the plow, which need the plow and an edge to climb.
 fn fleeing(track: &str) -> bool {
-    running(track) || matches!(track, "alarm" | "alarmStand" | "reachDash" | "reachWall")
+    running(track) && track != "shy"
+        || matches!(track, "alarm" | "alarmStand" | "reachDash" | "reachWall")
 }
 
 #[derive(Default)]
 struct Stats {
-    states: [usize; State::Alight as usize + 1],
+    states: Vec<usize>,
     tracks: BTreeMap<&'static str, usize>,
     transitions: usize,
     joins: usize,
@@ -185,6 +186,7 @@ struct Stats {
 
 impl Stats {
     fn reset(&mut self, set: &mut FrameSet) {
+        self.states.resize(TIMING.clips.len(), 0);
         set.motion = Motion::default();
         self.last = None;
     }
@@ -460,12 +462,31 @@ fn source(
             now = 3250;
             cat.update(now, input, &[Event::FallingSnow]);
         }
+        (Shove, _, _) => {
+            let mut b = Ball {
+                id: 7,
+                x: 720. + if percent < 50 { 49. } else { 57. },
+                speed: 80.,
+                radius: 24.,
+                user_thrown: true,
+            };
+            cat.update(0, input, &[Event::BallNear(b)]);
+            now = 100;
+            b.speed = 0.;
+            cat.update(now, input, &[Event::BallNear(b)]);
+        }
         (Pounce | Hug, _, _) | (Bat | Crouch, None, 41..) => {
             throw(&mut cat, input);
             now = 300;
         }
         _ => {
             let first = match state {
+                Shy => Some(Event::Shattered {
+                    x: 773.,
+                    dock: true,
+                    radius: 100.,
+                    ago: 0,
+                }),
                 SitFront => Some(Event::HesperStart),
                 Turn => Some(ball(600.)),
                 Crouch => Some(ball(840.)),
@@ -512,7 +533,7 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
             .iter()
             .copied()
             .chain([Pounce])
-            .filter(|s| !reduced || !matches!(s, Shake | Hug | Pounce))
+            .filter(|s| !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy))
             .map(|s| (s, None));
         let beats = TIMING
             .beats
@@ -524,7 +545,12 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
             .chain(beats)
             .chain(extra.into_iter().filter(|_| !reduced))
         {
-            for percent in [12, 40, 60, 88] {
+            let cuts: &[Ms] = if state == Shy {
+                &[0, 3, 5, 6, 8, 10, 12, 14, 16, 19, 40, 60, 88]
+            } else {
+                &[12, 40, 60, 88]
+            };
+            for &percent in cuts {
                 let mut actions = match state {
                     Dangle => vec![(Some(Event::Dropped { x: 720. }), Land)],
                     Pounce => vec![(Some(Event::BallGone(7)), Pounce)],
