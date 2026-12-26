@@ -813,6 +813,29 @@ impl<B: Backend> Manager<B> {
         previous: &mut Previous,
         mut persist: impl FnMut(&Previous) -> Result<(), String>,
     ) -> Result<Option<NextChange>, String> {
+        self.apply_with_commit(
+            scene,
+            monitors,
+            now,
+            mode,
+            turning_on,
+            previous,
+            |prev, commit| if commit { Ok(()) } else { persist(prev) },
+        )
+    }
+
+    /// The final settings write must succeed while the old pictures can still be rolled back.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_with_commit(
+        &mut self,
+        scene: &str,
+        monitors: &[MonitorTarget],
+        now: TimeOfDay,
+        mode: WallpaperTime,
+        turning_on: bool,
+        previous: &mut Previous,
+        mut persist: impl FnMut(&Previous, bool) -> Result<(), String>,
+    ) -> Result<Option<NextChange>, String> {
         if !self.library.scenes().iter().any(|id| id == scene) {
             return Err("The selected scene is missing from this build.".into());
         }
@@ -835,7 +858,8 @@ impl<B: Backend> Manager<B> {
         by_hand
             .0
             .retain(|(key, _)| !turning_on && !put_back.contains(key));
-        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(&by_hand))?;
+        let (writes, next_due) =
+            self.plan_writes(&m, monitors, scene, now, mode, Some(&by_hand))?;
         for w in &writes {
             if let Some(orig) = &w.remember {
                 checkpoint.push(&w.key, orig);
@@ -852,7 +876,7 @@ impl<B: Backend> Manager<B> {
         if cleared_all && !checkpoint.0.is_empty() && checkpoint.1.is_none() {
             checkpoint.1 = self.current_position();
         }
-        self.save_previous(previous, checkpoint, &mut persist)?;
+        self.save_previous(previous, checkpoint, |prev| persist(prev, false))?;
 
         let mut applied = 0;
         let mut first_err = None;
@@ -868,6 +892,9 @@ impl<B: Backend> Manager<B> {
             applied += 1;
         }
 
+        if first_err.is_none() {
+            first_err = persist(previous, true).err();
+        }
         if let Some(err) = first_err {
             let mut failed_rollback = Vec::new();
             for w in writes[..applied].iter().rev() {
@@ -885,7 +912,9 @@ impl<B: Backend> Manager<B> {
                     rollback.take(&w.key);
                 }
             }
-            if let Err(save_err) = self.save_previous(previous, rollback, persist) {
+            if let Err(save_err) =
+                self.save_previous(previous, rollback, |prev| persist(prev, false))
+            {
                 eprintln!("Failed to persist wallpaper rollback cleanup: {save_err}");
             }
             return Err(err);

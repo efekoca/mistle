@@ -1084,30 +1084,6 @@ fn persist_wallpaper_before(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn apply_wallpaper_scene<B: wallpaper::Backend>(
-    manager: &mut wallpaper::Manager<B>,
-    settings: &mut Settings,
-    scene: &str,
-    targets: &[MonitorTarget],
-    now: TimeOfDay,
-    mode: WallpaperTime,
-    turning_on: bool,
-    persist: &mut impl FnMut(&Settings) -> Result<(), String>,
-) -> Result<(Previous, Option<NextChange>), String> {
-    let mut previous = settings.wallpaper_before.clone();
-    let next_due = manager.apply_for_mode(
-        scene,
-        targets,
-        now,
-        mode,
-        turning_on,
-        &mut previous,
-        |prev| persist_wallpaper_before(settings, prev, None, persist),
-    )?;
-    Ok((previous, next_due))
-}
-
 fn commit_wallpaper(
     settings: &mut Settings,
     next: Settings,
@@ -1134,19 +1110,13 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
     }
     if settings.wallpaper {
         let scene = settings.scene().to_owned();
-        let result = apply_wallpaper_scene(
-            manager,
-            settings,
-            &scene,
-            targets,
-            now,
-            mode,
-            false,
-            &mut persist,
-        );
+        let mut previous = settings.wallpaper_before.clone();
+        let result =
+            manager.apply_for_mode(&scene, targets, now, mode, false, &mut previous, |prev| {
+                persist_wallpaper_before(settings, prev, None, &mut persist)
+            });
         manager.retry_sync = result.is_err();
-        let (_, next_due) = result?;
-        return Ok(plan_wallpaper_timer(next_due));
+        return result.map(plan_wallpaper_timer);
     }
     if !settings.wallpaper_before.0.is_empty() {
         restore_wallpaper_on_quit_with(manager, settings, targets, is_restorable, persist)?;
@@ -1302,19 +1272,22 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
             return Err(DIFFERENT.into());
         }
         let scene = next.scene().to_owned();
-        let turning_on = !settings.wallpaper;
-        let (previous, next_due) = apply_wallpaper_scene(
-            manager,
-            settings,
+        let mut previous = settings.wallpaper_before.clone();
+        let next_due = manager.apply_with_commit(
             &scene,
             targets,
             now,
             mode,
-            turning_on,
-            &mut persist,
+            !settings.wallpaper,
+            &mut previous,
+            |prev, commit| {
+                if !commit {
+                    return persist_wallpaper_before(settings, prev, None, &mut persist);
+                }
+                next.wallpaper_before.clone_from(prev);
+                commit_wallpaper(settings, next.clone(), &mut persist)
+            },
         )?;
-        next.wallpaper_before = previous;
-        commit_wallpaper(settings, next, &mut persist)?;
         manager.retry_sync = false;
         return Ok(plan_wallpaper_timer(next_due));
     }
@@ -5582,6 +5555,33 @@ mod tests {
         assert!(settings.wallpaper_before.0.is_empty());
         assert!(manager.backend().writes.borrow().is_empty());
 
+        // The checkpoint was durable, but the second write could not publish the switch.
+        let mut disk = settings.clone();
+        let failed = apply_wallpaper_command_with(
+            &mut manager,
+            &mut settings,
+            &Command::SetWallpaper { on: true },
+            std::slice::from_ref(&target_a),
+            morning,
+            WallpaperTime::Auto,
+            |_| true,
+            |s| {
+                if s.wallpaper {
+                    return Err("disk full".into());
+                }
+                disk.clone_from(s);
+                Ok(())
+            },
+        );
+        assert_eq!(failed, Err("disk full".into()));
+        assert_eq!(
+            manager.backend().wallpaper_of("dev-a").as_deref(),
+            Some(r"C:\orig-a.jpg")
+        );
+        assert_eq!(*manager.backend().position.borrow(), 0);
+        assert_eq!(disk, Settings::default());
+        assert_eq!(settings, disk);
+
         let save_file = |s: &Settings| s.save(&settings_path).map_err(|e| e.to_string());
         // 3. Turning wallpaper on persists `wallpaper_before` BEFORE `SetWallpaper`, then saves
         // `wallpaper = true` and returns the next scheduled switch delay (09:00 -> 17:30 = 8.5h).
@@ -5680,12 +5680,28 @@ mod tests {
             )
             .is_err()
         );
+        // A failed scene switch must return to the last frame on both monitors.
+        let pine = Command::SetWallpaperScene {
+            scene: "pine-valley".into(),
+        };
+        let before = manager.backend().desktop.borrow().clone();
+        let failed = apply_wallpaper_command_with(
+            &mut manager,
+            &mut settings,
+            &pine,
+            &[target_a.clone(), target_b.clone()],
+            evening,
+            WallpaperTime::Auto,
+            |_| true,
+            |_| Err("disk full".into()),
+        );
+        assert_eq!(failed, Err("disk full".into()));
+        assert_eq!(*manager.backend().desktop.borrow(), before);
+        assert_eq!(settings.scene(), "aurora-fjord");
         let timer = apply_wallpaper_command_with(
             &mut manager,
             &mut settings,
-            &Command::SetWallpaperScene {
-                scene: "pine-valley".into(),
-            },
+            &pine,
             &[target_a.clone(), target_b.clone()],
             evening,
             WallpaperTime::Auto,
@@ -7881,7 +7897,10 @@ mod tests {
             |_| true,
             |_| Err("disk busy".into()),
         );
-        assert_eq!(resolve_wallpaper_timer(&first, true), Some(WALLPAPER_RETRY_MS));
+        assert_eq!(
+            resolve_wallpaper_timer(&first, true),
+            Some(WALLPAPER_RETRY_MS)
+        );
         let retry = advance_wallpaper_with(
             &mut manager,
             &mut startup,
@@ -7891,7 +7910,10 @@ mod tests {
             |_| Ok(()),
         );
         assert_eq!(retry, Ok(Some(5 * 3_600_000)));
-        assert_eq!(startup.wallpaper_before.get("mon-a"), Some(r"C:\orig-a.jpg"));
+        assert_eq!(
+            startup.wallpaper_before.get("mon-a"),
+            Some(r"C:\orig-a.jpg")
+        );
         assert_eq!(manager.active_ownership(targets), [true]);
         restore_wallpaper_on_quit_with(&mut manager, &mut startup, targets, |_| true, |_| Ok(()))
             .unwrap();
