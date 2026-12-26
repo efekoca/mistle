@@ -968,13 +968,14 @@ fn gather() {
     let last = params.gather_columns.y;
     let step = select(-1, 1, b.x > a.x);
     let offset = slot * COLS;
+    let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     for (var c = first; ; c += step) {
         let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
         let pt = mix(a, b, saturate((x - a.x) / (b.x - a.x)));
         let h = f32(atomicLoad(&relaxed[offset + u32(c)])) / FIXED;
         let top = surf.y - h * floor_end(slot, x).x;
         if pt.y <= top || (c == first && a.y <= top) || (c == last && b.y <= top)
-            || snow_hidden(pt, surf.order) || object_visibility(pt, params.foreground_balls == 0xffffffffu, 0.0) == 0.0 {
+            || snow_hidden(pt, surf.order) || object_visibility(pt, front, 0.0) == 0.0 {
             return;
         }
         if c == last { break; }
