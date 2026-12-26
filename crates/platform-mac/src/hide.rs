@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
+use effects_core::panel::Action;
 use objc2::rc::Retained;
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
@@ -27,8 +28,8 @@ const ESCAPE: u16 = 53;
 /// How long to wait for an app to come to the front or to show its windows.
 const PATIENCE: Duration = Duration::from_millis(250);
 const STEP: Duration = Duration::from_millis(10);
-/// How long the hint about the way back stays.
-const HINT: Duration = Duration::from_millis(3500);
+/// How long the bar stays after the pointer has left it.
+const STAY: Duration = Duration::from_secs(4);
 /// How long, and how often, to try to get the menu bar back for an app that launches.
 const LAUNCH: Duration = Duration::from_secs(30);
 const TRIES: u32 = 3;
@@ -56,7 +57,7 @@ define_class!(
         fn send_event(&self, event: &NSEvent) {
             if event.r#type() == NSEventType::LeftMouseDown {
                 self.take_keys();
-                remind();
+                show_bar();
             }
             let _: () = unsafe { msg_send![super(self), sendEvent: event] };
         }
@@ -96,9 +97,9 @@ struct Away {
     /// The app in use before.
     front: Option<i32>,
     curtains: Vec<Retained<Curtain>>,
-    hint: Retained<NSPanel>,
-    /// When the hint was last shown.
-    reminded: Cell<Instant>,
+    bar: menu::Bar,
+    /// When the bar was last asked for.
+    asked: Cell<Instant>,
     _follow: [Observers; 3],
 }
 
@@ -159,14 +160,12 @@ fn begin(since: Instant) {
         after(STEP, move || begin(since));
         return;
     }
-    let hint = menu::hint(mtm);
-    hint.setAlphaValue(0.0);
     AWAY.set(Some(Away {
         apps: None,
         front: in_front(),
         curtains: Vec::new(),
-        hint,
-        reminded: Cell::new(Instant::now()),
+        bar: menu::Bar::new(mtm, choose),
+        asked: Cell::new(Instant::now()),
         _follow: [
             observe(
                 NSNotificationCenter::defaultCenter(),
@@ -257,7 +256,7 @@ fn clear(since: Instant) {
     hide_apps(LEFT.take());
     hide_items(&desktop(), &own);
     dock::hide(mtm, true);
-    remind();
+    show_bar();
 }
 
 /// Hides the apps of the Space that came up, such as the desktop behind a full-screen app. macOS
@@ -294,23 +293,59 @@ fn clear_strip(own: &NSUserDefaults) {
     unsafe { own.registerDefaults(&NSDictionary::from_slices(&[shield], &[off.as_ref()])) };
 }
 
-/// Says how to get back, when the mode starts and on a click on the wallpaper.
-fn remind() {
+/// Offers what still works and tells how to get back, when the mode starts and on a click on the
+/// wallpaper.
+fn show_bar() {
     AWAY.with_borrow(|away| {
-        let Some(away) = away else { return };
-        away.reminded.set(Instant::now());
-        menu::place_hint(&away.hint);
-        away.hint.orderFrontRegardless();
-        pause::set_alpha(&away.hint, 1.0, 0.4, None);
+        if let Some(away) = away {
+            away.bar.show();
+        }
     });
-    after(HINT, || {
+    stay();
+}
+
+/// Leaves the bar there until the pointer has been away from it for a while.
+fn stay() {
+    AWAY.with_borrow(|away| {
+        if let Some(away) = away {
+            away.asked.set(Instant::now());
+        }
+    });
+    after(STAY, || {
+        let stays = AWAY.with_borrow(|away| {
+            let away = away.as_ref().filter(|a| a.asked.get().elapsed() >= STAY)?;
+            let stays = away.bar.has_pointer();
+            if !stays {
+                away.bar.fade();
+            }
+            Some(stays)
+        });
+        if stays == Some(true) {
+            stay();
+        }
+    });
+}
+
+/// A tile on the bar. Whoever is called gets the whole stage.
+fn choose(action: Action) {
+    if action == Action::Make {
+        stay();
+    } else {
         AWAY.with_borrow(|away| {
-            if let Some(away) = away
-                && away.reminded.get().elapsed() >= HINT
-            {
-                pause::set_alpha(&away.hint, 0.0, 0.8, None);
+            if let Some(away) = away {
+                away.bar.fade();
             }
         });
+    }
+    menu::run(main_thread(), action);
+    focus();
+}
+
+pub(crate) fn refresh() {
+    AWAY.with_borrow(|away| {
+        if let Some(away) = away {
+            away.bar.update();
+        }
     });
 }
 
@@ -319,7 +354,7 @@ pub(crate) fn end() {
     let Some(away) = AWAY.take() else { return };
     let mtm = main_thread();
     let app = NSApplication::sharedApplication(mtm);
-    away.hint.orderOut(None);
+    away.bar.close();
     let mut left = LEFT.take();
     left.splice(..0, away.apps.unwrap_or_default());
     let taken = !app.isActive();
