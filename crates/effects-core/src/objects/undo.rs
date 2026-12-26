@@ -194,6 +194,7 @@ impl Desks {
                     desk.before_drag = None;
                 }
                 desk.last_dock = None;
+                desk.box_after_dock(desk.cozy_box_base());
                 desk.snowballs_edited = false;
             });
             self.removed.insert(key, Removed::default());

@@ -413,6 +413,11 @@ pub struct Settings {
         deserialize_with = "saved_preference",
         skip_serializing_if = "Option::is_none"
     )]
+    pub cozy_box: Option<bool>,
+    #[serde(
+        deserialize_with = "saved_preference",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub cat_coat: Option<CatCoat>,
     #[serde(
         deserialize_with = "saved_preference",
@@ -505,6 +510,10 @@ impl Settings {
 
     pub fn cat_enabled(&self) -> bool {
         self.cat_enabled.unwrap_or(true)
+    }
+
+    pub fn cozy_box(&self) -> bool {
+        self.cozy_box.unwrap_or(false)
     }
 
     pub fn cat_coat(&self) -> CatCoat {

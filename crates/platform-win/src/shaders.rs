@@ -188,6 +188,7 @@ mod tests {
         ("path_fs", Stage::Fragment),
         ("tree_vs", Stage::Vertex),
         ("tree_fs", Stage::Fragment),
+        ("cozy_box_fs", Stage::Fragment),
         ("snowman_vs", Stage::Vertex),
         ("snowman_fs", Stage::Fragment),
         // Wallpaper motion

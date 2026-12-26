@@ -66,7 +66,8 @@ fn main() {
     write_atlas("flakes", &effects_render::flake_atlas::bake());
 
     type Baker = fn(&Path, TargetColorSpace) -> bake::Result<Vec<u8>>;
-    let sheets: [(&str, &str, Baker); 4] = [
+    let sheets: [(&str, &str, Baker); 5] = [
+        ("CozyBox.png", "cozybox", bake::cozy_box_in),
         ("Tree.png", "tree", bake::tree_in),
         ("Plow.png", "plow", bake::plow_in),
         ("Visitor.png", "visitor", bake::visitor_in),

@@ -1,8 +1,10 @@
-//! Desktop objects: snowballs, snowmen and a movable tree.
+//! Desktop objects: snowballs, snowmen, tree and Cozy Box.
 //! Coordinates are a screen's points, origin top-left, y down; the floor is the screen's bottom edge.
 
 mod cat;
+mod cozy_box;
 mod packing;
+mod placement;
 pub mod play;
 mod plow;
 mod rock;
@@ -490,6 +492,7 @@ enum Hold {
         trail: VecDeque<(f64, [f64; 2])>,
     },
     Tree(tree::Drag),
+    CozyBox(cozy_box::Drag),
     Cat(cat::Drag),
 }
 
@@ -516,6 +519,11 @@ pub struct Objects {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub tree_y: BTreeMap<String, f64>,
+    #[serde(
+        deserialize_with = "cozy_box::saved_x",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub cozy_box_x: BTreeMap<String, f64>,
 }
 
 impl Objects {
@@ -538,6 +546,7 @@ impl Objects {
 pub struct Desk {
     objects: Vec<Object>,
     tree: tree::Placement,
+    cozy_box: cozy_box::Placement,
     cat: cat::Placement,
     width: f64,
     floor: f64,
@@ -580,6 +589,7 @@ impl Desk {
         let mut desk = Self {
             objects: Vec::new(),
             tree: tree::Placement::default(),
+            cozy_box: cozy_box::Placement::default(),
             cat: cat::Placement::default(),
             width,
             floor: height,
@@ -712,6 +722,7 @@ impl Desk {
         self.unsaved |= interrupted;
         self.cancel_cat();
         self.hold = None;
+        self.box_after_dock(None);
         self.scoop = None;
         self.dock_scoop = None;
         self.roller = None;
@@ -793,38 +804,15 @@ impl Desk {
             if height > y {
                 return None;
             }
-            let mut blocked = Vec::new();
-            for r in dock.iter().chain(windows.iter().map(|w| &w.frame)) {
-                if r.y < y && r.y + r.height > y - height {
-                    blocked.push((r.x, r.x + r.width));
-                }
-            }
-            for o in self.objects.iter().filter(|o| Some(o.id) != skip) {
-                let (x, r) = (o.bottom().x, o.widest());
-                blocked.push((x - r, x + r));
-            }
-            blocked.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-            // Prefer separation but still allow an exact fit on a crowded desktop.
-            for pad in [16.0, 0.0] {
-                let mut start = left + pad + radius;
-                let mut best = None;
-                for &(lo, hi) in blocked.iter().chain(&[(right, right)]) {
-                    let end = lo.min(right) - pad - radius;
-                    if start <= end {
-                        let x = preferred.clamp(start, end);
-                        if best
-                            .is_none_or(|was: f64| (x - preferred).abs() < (was - preferred).abs())
-                        {
-                            best = Some(x);
-                        }
-                    }
-                    start = start.max(hi + pad + radius);
-                }
-                if let Some(x) = best {
-                    return Some([x, y]);
-                }
-            }
-            None
+            let blocked = self.blocked(y, height, skip, dock, windows);
+            let free = |blocked| {
+                placement::free_x(preferred, [left, right], [radius; 2], blocked).map(|x| [x, y])
+            };
+            // What is new keeps clear of the box if it can.
+            let cozy_box = self.box_span(y).filter(|_| skip.is_none());
+            cozy_box
+                .and_then(|span| free([blocked.as_slice(), &[span]].concat()))
+                .or_else(|| free(blocked))
         };
         let on_dock = || {
             let d = ledge?;
@@ -891,8 +879,10 @@ impl Desk {
     ) {
         if self.last_dock != dock {
             let tree = self.tree_base();
+            let cozy_box = self.cozy_box_base();
             let was = std::mem::replace(&mut self.last_dock, dock);
             self.tree_after_dock(tree, was);
+            self.box_after_dock(cozy_box);
             let was = shelf(was, self.floor);
             if let Some(d) = shelf(dock, self.floor) {
                 self.yield_to(d, was);
@@ -1394,7 +1384,7 @@ impl Desk {
             }
         } else {
             HitArea {
-                rect: self.tree_hit(at)?,
+                rect: self.cozy_box_hit(at).or_else(|| self.tree_hit(at))?,
                 kind: HitKind::Object { front },
             }
         };
@@ -1424,13 +1414,13 @@ impl Desk {
         }
     }
 
-    /// The cat takes priority over the balls behind her, and both over the tree behind them.
+    /// The cat takes priority over the balls behind her, and those over the box and the tree.
     pub fn grab(&mut self, at: [f64; 2], seen: f64) -> bool {
         if !self.before_cat(at) && self.grab_cat(at, seen) {
             return true;
         }
         let Some((i, j)) = self.under(at) else {
-            return self.grab_tree(at);
+            return self.grab_box(at) || self.grab_tree(at);
         };
         if self.before_drag.is_none() {
             self.before_drag = Some(self.saved());
@@ -1475,6 +1465,7 @@ impl Desk {
                 id, offset, trail, ..
             }) => (*id, *offset, trail),
             Some(Hold::Tree(_)) => return self.drag_tree(at),
+            Some(Hold::CozyBox(_)) => return self.drag_box(at),
             Some(Hold::Cat(_)) => return self.drag_cat(at, seen),
             None => return,
         };
@@ -1546,6 +1537,7 @@ impl Desk {
                 ..
             }) => (id, trail, source, origin_x),
             Some(Hold::Tree(drag)) => return self.release_tree(drag),
+            Some(Hold::CozyBox(drag)) => return self.release_box(drag),
             Some(Hold::Cat(drag)) => return self.finish_cat(drag, user),
             None => return,
         };
@@ -1691,6 +1683,7 @@ impl Desk {
         }
         self.settle_tree(dt);
         self.place_tree(windows);
+        self.step_box(dt, windows);
     }
 
     /// The earliest contact with a surface during `[0, dt]` that is hard enough to break `object`.
@@ -2270,6 +2263,7 @@ impl Desks {
             None => {
                 let kept = self.kept.screens.remove(key).unwrap_or_default();
                 let mut desk = Desk::new(size[0], size[1], &kept);
+                desk.cozy_box.saved_x = self.kept.cozy_box_x.remove(key);
                 desk.tree.saved_x = self.kept.tree_x.remove(key);
                 desk.tree.saved_y = desk.tree.saved_x.and(self.kept.tree_y.remove(key));
                 self.desks.push((key.to_owned(), desk));
@@ -2299,6 +2293,9 @@ impl Desks {
         for (key, desk) in &self.desks {
             let balls = desk.before_drag.clone().unwrap_or_else(|| desk.saved());
             objects.screens.insert(key.clone(), balls);
+            if let Some(x) = desk.cozy_box.saved_x {
+                objects.cozy_box_x.insert(key.clone(), x);
+            }
             if let Some(x) = desk.tree.saved_x {
                 objects.tree_x.insert(key.clone(), x);
                 if let Some(y) = desk.tree.saved_y {

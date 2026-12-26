@@ -1,4 +1,8 @@
-use super::{BTreeMap, Deserialize, Desk, Hold, Rect, Window, settle, shelf};
+use super::{
+    BTreeMap, Desk, Hold, Rect, Window,
+    placement::{Motion, saved_positions},
+    shelf,
+};
 use crate::tree::{TreeGift, TreeGifts};
 
 // assets/art/tree.svg is anchored at (65, 200).
@@ -9,8 +13,6 @@ const TOPPER: f64 = 19.0;
 const MIN_SCALE: f64 = 0.60;
 const MAX_SCALE: f64 = 1.50;
 const SNAP: f64 = 8.0;
-/// The tree glides to a new place like a critically damped spring that pulls this hard.
-const PULL: f64 = 12.0;
 /// Where the lowest branches end, above the base.
 const SKIRT: f64 = 38.0;
 
@@ -38,15 +40,7 @@ pub(super) struct Placement {
     pub(super) saved_y: Option<f64>,
     /// Where a Dock that has left had pushed it to: it doesn't jump back.
     left_at: Option<f64>,
-    /// None until it is first shown.
-    astray: Option<Astray>,
-}
-
-/// How far to the right of its place and below it the tree still is, and how fast it moves.
-#[derive(Clone, Copy, Default)]
-struct Astray {
-    by: [f64; 2],
-    speed: [f64; 2],
+    motion: Motion,
 }
 
 impl Default for Placement {
@@ -61,15 +55,8 @@ impl Default for Placement {
             saved_x: None,
             saved_y: None,
             left_at: None,
-            astray: None,
+            motion: Motion::default(),
         }
-    }
-}
-
-impl Placement {
-    fn shown(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        let [aside, below] = self.astray.unwrap_or_default().by;
-        [x + aside, y + below]
     }
 }
 
@@ -97,15 +84,6 @@ fn foot(gifts: &[TreeGift]) -> [f64; 2] {
     })
 }
 
-fn glide(off: &mut f64, speed: &mut f64, dt: f64) {
-    let pulled = (*speed + PULL * *off) * dt;
-    let left = (-PULL * dt).exp();
-    (*off, *speed) = ((*off + pulled) * left, (*speed - PULL * pulled) * left);
-    if off.abs() < 0.1 && speed.abs() < 1.0 {
-        (*off, *speed) = (0.0, 0.0);
-    }
-}
-
 fn fit(available: f64, length: f64) -> f64 {
     let scale = available / length;
     // Rounding the quotient up can make an exact fit fail a bounds check.
@@ -114,23 +92,6 @@ fn fit(available: f64, length: f64) -> f64 {
     } else {
         scale
     }
-}
-
-// Ignore a bad position without losing the balls or other screens' trees.
-fn saved_positions<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-    minimum: f64,
-) -> Result<BTreeMap<String, f64>, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    let mut positions = BTreeMap::new();
-    if let Some(map) = value.as_object() {
-        for (key, value) in map {
-            if let Some(coord) = value.as_f64().filter(|&v| v >= minimum) {
-                positions.insert(key.clone(), coord);
-            }
-        }
-    }
-    Ok(positions)
 }
 
 pub(super) fn saved_x<'de, D: serde::Deserializer<'de>>(
@@ -205,7 +166,7 @@ impl Desk {
         self.tree.initial_x = None;
         self.unsaved |= self.tree.saved_x.take().is_some();
         self.tree.saved_y = None;
-        (self.tree.left_at, self.tree.astray) = (None, None);
+        (self.tree.left_at, self.tree.motion) = (None, Motion::default());
         if matches!(self.hold, Some(Hold::Tree(_))) {
             self.hold = None;
         }
@@ -256,42 +217,24 @@ impl Desk {
         self.tree_moved(stood, [aside, up.max(0.0)]);
     }
 
-    /// The place of a tree shown at `from` has changed. What moved it by up to `push` takes the
-    /// tree along. It glides to a place farther off, and falls to a lower one.
     fn tree_moved(&mut self, from: Option<[f64; 2]>, push: [f64; 2]) {
-        let Some(((from, to), Astray { by, speed })) =
-            from.zip(self.tree_place()).zip(self.tree.astray.take())
-        else {
-            return;
-        };
-        let by = std::array::from_fn(|i| {
-            let (off, was) = (from[i] - to[i], by[i].abs());
-            if off.abs() > was + push[i] {
-                off
-            } else {
-                off.clamp(-was, was)
-            }
-        });
-        let speed = std::array::from_fn(|i| if by[i] == 0.0 { 0.0 } else { speed[i] });
-        self.tree.astray = Some(Astray { by, speed });
+        self.tree.motion.moved(from, self.tree_place(), push);
     }
 
     pub(super) fn settle_tree(&mut self, dt: f64) {
-        let Astray {
-            by: [aside, below],
-            speed: [across, down],
-        } = self.tree.astray.get_or_insert_default();
-        glide(aside, across, dt);
-        if *below < 0.0 {
-            *below = settle(*below, down, 0.0, dt);
-        } else {
-            glide(below, down, dt);
-        }
+        self.tree.motion.step(dt);
+    }
+
+    pub(super) fn tree_bounds(&self) -> Option<Rect> {
+        let [x, y] = self.tree_base()?;
+        let [left, right] = self.tree_reach();
+        let height = self.art_height() * self.tree_scale();
+        Some(Rect::new(x - left, y - height, left + right, height))
     }
 
     /// Bottom centre in screen points.
     pub fn tree_base(&self) -> Option<[f64; 2]> {
-        self.tree_place().map(|place| self.tree.shown(place))
+        self.tree_place().map(|place| self.tree.motion.shown(place))
     }
 
     /// Where it belongs. Apply temporary constraints only to what is shown.
@@ -459,7 +402,7 @@ impl Desk {
         };
         if drag.target.is_none() {
             // It was grabbed where it was shown.
-            self.tree.astray = Some(Astray::default());
+            self.tree.motion = Motion::at_rest();
         }
         let was = drag.target.or(shown);
         drag.move_to(at);
@@ -474,7 +417,7 @@ impl Desk {
         let Some([x, y]) = base.filter(|_| base != self.tree_place()) else {
             return;
         };
-        let shown = self.tree.shown([x, y]);
+        let shown = self.tree.motion.shown([x, y]);
         // It floats where it was let go, but doesn't hang at the end of a Dock at the bottom.
         let [left, right] = self.tree_reach();
         let hangs = shelf(self.last_dock, self.floor).is_some_and(|d| {

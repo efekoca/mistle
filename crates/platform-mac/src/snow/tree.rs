@@ -1,8 +1,11 @@
-//! One back-to-front batch in the desktop pass. Only a visible tree needs the atlas.
+//! Desktop sprite batches. The tree and Cozy Box load their own atlases on first draw.
 
 use super::*;
 use effects_core::tree::{Lights, MAX_GIFTS, Tree, TreeGifts};
-use effects_render::{atlas::gift_sprite_spec, lights};
+use effects_render::{
+    atlas::{TreeSprite as Sprite, gift_sprite_spec},
+    lights,
+};
 
 #[cfg(test)]
 mod tests;
@@ -113,15 +116,10 @@ const BULBS: usize = lights::BULBS.len();
 // Base, gifts, wire, star, the bulbs with their light and an ornament/foreground branch pair per
 // slot.
 const CAPACITY: usize = 3 + MAX_GIFTS + 2 * BULBS + 2 * SLOTS.len();
-// Mirrors TreeSprite in tree.wgsl.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Sprite {
-    origin: [f32; 2],
-    size: [f32; 2],
-    tile: [f32; 2],
-    glow: f32,
-    scale: f32,
+
+pub(super) struct BoxResources {
+    pipeline: Render,
+    atlas: Texture,
 }
 
 impl Layout {
@@ -245,20 +243,55 @@ impl Scene {
         for i in 0..sprites.len() / 2 {
             [sprites[i].glow, sprites[i + BULBS].glow] = lights::glow(&tree, reduced, i, frame.now);
         }
-        enc.setRenderPipelineState(&gpu.pipeline);
-        unsafe {
-            enc.setVertexBytes_length_atIndex(
-                NonNull::from(&batch.sprites).cast(),
-                size_of_val(&batch.sprites),
-                8,
-            );
-            enc.setFragmentTexture_atIndex(Some(atlas), 0);
-            enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                batch.count,
-            );
+        draw_sprites(enc, &gpu.pipeline, atlas, &batch.sprites, batch.count);
+    }
+
+    pub fn set_cozy_box(&self, base: Option<[f64; 2]>, inside: bool, foreground: bool) {
+        if base.is_none() && self.cozy_box.get().is_some() {
+            self.cozy_box_gpu.borrow_mut().take();
         }
+        self.cozy_box
+            .set(base.map(|at| atlas::CozyBox::new(at, inside, foreground)));
+    }
+
+    pub(super) fn draw_box(
+        &self,
+        enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        frame: atlas::CozyBox,
+        after_cat: bool,
+    ) {
+        let mut slot = self.cozy_box_gpu.borrow_mut();
+        let gpu = slot.get_or_insert_with(|| {
+            let [w, h] = atlas::COZY_BOX_SIZE;
+            let data = include_bytes!(concat!(env!("OUT_DIR"), "/cozybox.deflate"));
+            BoxResources {
+                pipeline: render_pipeline(&self.library, "tree_vs", "cozy_box_fs"),
+                atlas: atlas_texture(&self.library, w, h, data),
+            }
+        });
+        let layers = frame.layers(after_cat);
+        let mut sprites = [Sprite::default(); CAPACITY];
+        sprites[..layers.len()].copy_from_slice(layers);
+        draw_sprites(enc, &gpu.pipeline, &gpu.atlas, &sprites, layers.len());
+    }
+}
+
+fn draw_sprites(
+    enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    pipeline: &Render,
+    atlas: &Texture,
+    sprites: &[Sprite; CAPACITY],
+    count: usize,
+) {
+    enc.setRenderPipelineState(pipeline);
+    unsafe {
+        enc.setVertexBytes_length_atIndex(NonNull::from(sprites).cast(), size_of_val(sprites), 8);
+        enc.setFragmentTexture_atIndex(Some(atlas), 0);
+        enc.drawPrimitives_vertexStart_vertexCount_instanceCount(
+            MTLPrimitiveType::TriangleStrip,
+            0,
+            4,
+            count,
+        );
     }
 }

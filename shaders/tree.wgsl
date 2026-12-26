@@ -69,6 +69,13 @@ fn tree_sample(at: vec2f, width: f32) -> vec4f {
     return sum / (width * width);
 }
 
+// The two unlit box sprites use the glow channel for their own window layer.
+@fragment
+fn cozy_box_fs(in: TreeOut) -> @location(0) vec4f {
+    let shown = object_visibility(in.world, in.glow > 0.0, fwidth(in.world.y));
+    return tree_sample(in.atlas, fwidth(in.atlas.y) * 3.0) * shown;
+}
+
 // How much the light brightens the branches instead of veiling them.
 const LIT: f32 = 0.6;
 

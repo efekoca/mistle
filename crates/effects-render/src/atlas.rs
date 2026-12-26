@@ -1,10 +1,54 @@
 //! Lossless storage for embedded texture atlases.
 
+pub const COZY_BOX_SIZE: [usize; 2] = [324, 246];
 pub const TREE_SIZE: [usize; 2] = [1200, 732];
 pub const PLOW_SIZE: [usize; 2] = [660, 309];
 pub const VISITOR_SIZE: [usize; 2] = [468, 240];
 pub const SNOWMAN_SIZE: [usize; 2] = [960, 576];
 pub const STAR_FIR_SIZE: [usize; 2] = [480, 348];
+
+/// Mirrors `TreeSprite` in `shaders/tree.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TreeSprite {
+    pub origin: [f32; 2],
+    pub size: [f32; 2],
+    pub tile: [f32; 2],
+    pub glow: f32,
+    pub scale: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct CozyBox {
+    pub inside: bool,
+    sprites: [TreeSprite; 2],
+}
+
+impl CozyBox {
+    pub fn new([x, y]: [f64; 2], inside: bool, foreground: bool) -> Self {
+        let [width, height] = COZY_BOX_SIZE.map(|n| n as f32 / 3.);
+        Self {
+            inside,
+            sprites: [0., height / 2.].map(|v| TreeSprite {
+                origin: [x as f32 - 52., y as f32 - 38.],
+                size: [width, height / 2.],
+                tile: [0., v],
+                glow: f32::from(foreground),
+                scale: 1.,
+            }),
+        }
+    }
+
+    /// An empty box is one batch. Only a resident between the layers splits it.
+    pub fn layers(&self, after_cat: bool) -> &[TreeSprite] {
+        let split = if self.inside { 1 } else { 2 };
+        if after_cat {
+            &self.sprites[split..]
+        } else {
+            &self.sprites[..split]
+        }
+    }
+}
 
 /// Encode the finished pixels at build time as a raw DEFLATE stream.
 pub fn compress(pixels: &[u8]) -> Vec<u8> {

@@ -500,6 +500,10 @@ impl DesktopStore {
         self.inner.desktop.lock().unwrap().desks.holding()
     }
 
+    pub fn hide_cozy_box(&self) -> bool {
+        self.inner.desktop.lock().unwrap().desks.hide_cozy_box()
+    }
+
     pub fn cancel_cat(&self, key: Option<&str>) -> bool {
         self.inner.desktop.lock().unwrap().desks.cancel_cat(key)
     }

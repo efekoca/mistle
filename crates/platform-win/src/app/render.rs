@@ -814,6 +814,12 @@ impl RenderState {
                 RenderCommand::UpdateConfig(next) => {
                     if self.config.cat_enabled && !next.cat_enabled {
                         self.remove_cat_from_all();
+                    } else if self.config.cozy_box && !next.cozy_box {
+                        for mon in &mut self.monitors {
+                            if let Some(scene) = &mut mon.scene {
+                                scene.set_cozy_box(None, false, false);
+                            }
+                        }
                     }
                     if self.clock.fps() != next.fps {
                         self.clock.set_fps(next.fps);
@@ -1584,6 +1590,12 @@ impl RenderState {
                 let (tree, base, tree_scale, changed_event) =
                     self.desktop
                         .desk(&mon.key, desk_size, |desk, tree, layer, style| {
+                            desk.set_cozy_box(
+                                self.config.cozy_box
+                                    && cat_enabled
+                                    && cat_owner == Some(screen_index)
+                                    && scene.has_cat(),
+                            );
                             mon.snow.set_snowman_style(style);
                             let scooped = scene.try_scooped();
                             let changed = scene.with_cat(|resident| {
@@ -1629,6 +1641,11 @@ impl RenderState {
                                     formed_snowman,
                                 }
                             });
+                            scene.set_cozy_box(
+                                desk.cozy_box_base(),
+                                false,
+                                desk.cozy_box_front(layer),
+                            );
                             scene.set_snowmen(desk.snowman_heads(), style);
                             (tree, desk.tree_base(), desk.tree_scale(), changed_event)
                         });

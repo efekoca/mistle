@@ -1924,6 +1924,27 @@ function renderCatCard({ cat, uiState, send }) {
     ),
   ];
 
+  if (cat.cozyBox != null) {
+    const note = createNote(`A gift box with a soft blanket. ${cat.name ?? "The cat"} naps in it now and then. Drag it to where you want it.`);
+    note.id = "cozy-box-note";
+    children.push(
+      h(
+        "div",
+        { className: "col top-rule", style: { gap: "4px" } },
+        createSwitch({
+          label: "Cozy Box",
+          checked: cat.cozyBox,
+          disabled: !cat.enabled,
+          ariaLabel: "Cozy Box",
+          ariaDescribedBy: note.id,
+          focusId: "cozy-box",
+          onChange: (on) => send({ type: "set_cozy_box", on }),
+        }),
+        note
+      )
+    );
+  }
+
   return createCard("gap-8", ...children);
 }
 

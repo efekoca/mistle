@@ -171,6 +171,7 @@ public enum Command: Codable, Equatable, Sendable {
     case resetTreePositions
     case runSnowplow
     case setCatEnabled(Bool)
+    case setCozyBox(Bool)
     case setCatCoat(CatCoat)
     case setCatName(String)
     case inviteHesper
@@ -236,6 +237,7 @@ public enum Command: Codable, Equatable, Sendable {
         case "set_object_layer": self = .setObjectLayer(try c.decode(ObjectLayer.self, forKey: .layer))
         case "set_snowman_style": self = .setSnowmanStyle(try c.decode(SnowmanStyle.self, forKey: .style))
         case "reset_tree_positions": self = .resetTreePositions
+        case "set_cozy_box": self = .setCozyBox(try c.decode(Bool.self, forKey: .on))
         case "set_cat_enabled": self = .setCatEnabled(try c.decode(Bool.self, forKey: .enabled))
         case "set_cat_name": self = .setCatName(try c.decode(String.self, forKey: .name))
         case "set_cat_coat": self = .setCatCoat(try c.decode(CatCoat.self, forKey: .coat))
@@ -347,6 +349,9 @@ public enum Command: Codable, Equatable, Sendable {
             try c.encode(style, forKey: .style)
         case .resetTreePositions:
             try c.encode("reset_tree_positions", forKey: .type)
+        case .setCozyBox(let on):
+            try c.encode("set_cozy_box", forKey: .type)
+            try c.encode(on, forKey: .on)
         case .setCatEnabled(let enabled):
             try c.encode("set_cat_enabled", forKey: .type)
             try c.encode(enabled, forKey: .enabled)
@@ -478,6 +483,7 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var snowplowRunning: Bool?
     public var snowplowAvailable: Bool?
     public var catEnabled: Bool?
+    public var cozyBox: Bool?
     public var catCoat: CatCoat?
     public var catName: String?
     public var catDefaultName: String?
