@@ -70,6 +70,7 @@ impl Scene {
     }
 
     pub(crate) fn remove_cat(&self) {
+        self.set_cozy_box(None, false, false);
         self.cat.take();
     }
 

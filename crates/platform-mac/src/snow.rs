@@ -79,6 +79,8 @@ pub(crate) struct Scene {
     shatter: RefCell<shatter::FrameData>,
     shatter_gpu: OnceCell<shatter::Resources>,
     pending_shatter_deposits: Cell<Option<Box<effects_render::shatter::ShatterDeposits>>>,
+    cozy_box: Cell<Option<atlas::CozyBox>>,
+    cozy_box_gpu: RefCell<Option<tree::BoxResources>>,
     tree: Cell<Option<tree::Frame>>,
     tree_gifts: Cell<effects_core::tree::TreeGifts>,
     tree_gpu: OnceCell<tree::Resources>,
@@ -156,6 +158,8 @@ impl Scene {
             shatter: RefCell::default(),
             shatter_gpu: OnceCell::new(),
             pending_shatter_deposits: Cell::default(),
+            cozy_box: Cell::default(),
+            cozy_box_gpu: RefCell::default(),
             tree: Cell::default(),
             tree_gifts: Cell::default(),
             tree_gpu: OnceCell::new(),
@@ -476,6 +480,16 @@ impl Scene {
             self.granular().draw(&enc);
         }
         self.draw_tree(&enc);
+        let cozy_box = self.cozy_box.get();
+        let inside = cozy_box.is_some_and(|frame| frame.inside);
+        let mut drew_cat = false;
+        if let Some(frame) = cozy_box {
+            self.draw_box(&enc, frame, false);
+            if inside {
+                drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
+                self.draw_box(&enc, frame, true);
+            }
+        }
         // Draw above the pile so a fresh ball is visible even in deep snow.
         let draw_balls = |mask: u32| {
             for range in ball_runs(params.ball_count, mask) {
@@ -508,7 +522,9 @@ impl Scene {
         }
         self.draw_visitor_behind(&enc, &self.heights[1 - current], params);
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
-        let drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
+        if !inside {
+            drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
+        }
         draw_balls(params.held_balls & !grasp);
         if let Some(clumps) = &shatter.clumps {
             self.shatter_gpu().draw_clumps(&enc, clumps);

@@ -1,7 +1,7 @@
 //! Win32 interactive hit-target window and Windows input helpers for desktop objects.
 //!
 //! One tiny non-activating layered popup window (`MistleHitWindow`) follows the tight bounding box
-//! of the desktop object under the pointer (Christmas tree, snowballs, snowmen, or resident cat) so
+//! of the desktop object under the pointer (tree, Cozy Box, snowballs, snowmen, or cat) so
 //! clicks and drags reach Mistle without stealing focus or appearing in Alt-Tab or the taskbar.
 
 use std::cell::RefCell;
@@ -359,29 +359,29 @@ impl HitWindow {
     /// Cancels any active cat interaction or hover on `key` (or every display when `None`).
     pub fn cancel_cat(&mut self, key: Option<&str>) {
         self.context.store.cancel_cat(key);
-        let cleared = {
-            let mut state = self.context.state.borrow_mut();
-            let matches = state
-                .target
-                .as_ref()
-                .is_some_and(|t| t.kind == HitKind::Cat && key.is_none_or(|k| t.key.as_ref() == k));
-            if matches {
-                state.pressed = false;
-                state.target = None;
-                true
-            } else {
-                false
-            }
-        };
-        if cleared {
-            // SAFETY: `RefCell` borrow is dropped before `ReleaseCapture`, which synchronously
-            // sends `WM_CAPTURECHANGED`.
-            if unsafe { GetCapture() } == self.hwnd {
-                let _ = unsafe { ReleaseCapture() };
-            }
-            // SAFETY: `self.hwnd` is owned by this UI thread; `RefCell` borrow is dropped.
-            let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        let cat = self
+            .context
+            .state
+            .borrow()
+            .target
+            .as_ref()
+            .is_some_and(|t| t.kind == HitKind::Cat && key.is_none_or(|k| t.key.as_ref() == k));
+        if cat {
+            self.cancel_hold();
         }
+    }
+
+    pub fn cancel_hold(&mut self) {
+        {
+            let mut state = self.context.state.borrow_mut();
+            state.pressed = false;
+            state.target = None;
+        }
+        // SAFETY: Drop the borrow before ReleaseCapture synchronously sends WM_CAPTURECHANGED.
+        if unsafe { GetCapture() } == self.hwnd {
+            let _ = unsafe { ReleaseCapture() };
+        }
+        let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
     }
 
     /// Cancels any active drag or hover targeting monitor `key` when that monitor stops drawing.

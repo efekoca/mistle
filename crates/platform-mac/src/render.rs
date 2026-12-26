@@ -291,6 +291,9 @@ impl Ticker {
             }
             let (tree, base, tree_scale, layer) =
                 crate::hit::desk(&s.key, size, |desk, tree, layer, style| {
+                    desk.set_cozy_box(
+                        cat_enabled && crate::control::COZY_BOX.load(Relaxed) && s.scene.has_cat(),
+                    );
                     snow.set_snowman_style(style);
                     let changed = s.scene.with_cat(|resident| {
                         let visit = s.visit.borrow();
@@ -329,6 +332,8 @@ impl Ticker {
                             }
                         });
                     }
+                    s.scene
+                        .set_cozy_box(desk.cozy_box_base(), false, desk.cozy_box_front(layer));
                     s.scene.set_snowmen(desk.snowman_heads(), style);
                     (tree, desk.tree_base(), desk.tree_scale(), layer)
                 });
@@ -475,13 +480,7 @@ pub(crate) fn frame_rate(fps: f32) -> CAFrameRateRange {
 }
 
 pub(crate) fn set_tree_gifts(gifts: effects_core::tree::TreeGifts) {
-    on_render_thread(move || {
-        LINKS.with_borrow(|links| {
-            for (_, ticker) in links {
-                ticker.ivars().scene.set_tree_gifts(gifts);
-            }
-        });
-    });
+    for_each_scene(move |scene| scene.set_tree_gifts(gifts));
 }
 
 pub(crate) fn set_flakes(mode: FlakeMode, size: FlakeSize) {
@@ -573,14 +572,22 @@ pub(crate) fn event() -> Event {
 }
 
 pub(crate) fn remove_cat() {
+    for_each_scene(Scene::remove_cat);
+}
+
+pub(crate) fn remove_cozy_box() {
+    for_each_scene(|scene| scene.set_cozy_box(None, false, false));
+}
+
+fn for_each_scene(f: impl Fn(&Scene) + 'static) {
     // Nothing is drawn before the render thread starts.
     if RUN_LOOP.get().is_none() {
         return;
     }
-    on_render_thread(|| {
+    on_render_thread(move || {
         LINKS.with_borrow(|links| {
             for (_, t) in links {
-                t.ivars().scene.remove_cat();
+                f(&t.ivars().scene);
             }
         });
     });

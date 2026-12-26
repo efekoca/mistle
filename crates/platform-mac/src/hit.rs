@@ -487,6 +487,17 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
     });
 }
 
+pub(crate) fn hide_cozy_box() {
+    if DESKTOP.lock().unwrap().desks.hide_cozy_box() {
+        HIT.with_borrow_mut(|slot| {
+            if let Some(hit) = slot {
+                hit.pressed = false;
+                hide(hit);
+            }
+        });
+    }
+}
+
 /// Cancels any active cat hold or hover on `key` (or every display when `None`).
 pub(crate) fn cancel_cat(key: Option<&str>) {
     DESKTOP.lock().unwrap().desks.cancel_cat(key);

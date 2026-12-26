@@ -542,6 +542,8 @@ pub struct Scene {
     snowman_gpu: LazyPass<snowman::Pass>,
     shatter: shatter::FrameData,
     shatter_gpu: LazyPass<shatter::Pass>,
+    cozy_box: Option<effects_render::atlas::CozyBox>,
+    cozy_box_gpu: LazyPass<tree::SpritePass>,
     tree: Option<tree::Frame>,
     tree_gpu: LazyPass<tree::Pass>,
     scoop_staging: [ID3D11Buffer; SCOOP_RING],
@@ -648,6 +650,8 @@ impl Scene {
             snowman_gpu: LazyPass::default(),
             shatter: shatter::FrameData::default(),
             shatter_gpu: LazyPass::default(),
+            cozy_box: None,
+            cozy_box_gpu: LazyPass::default(),
             tree: None,
             tree_gpu: LazyPass::default(),
             scoop_staging,
@@ -731,6 +735,7 @@ impl Scene {
 
     /// Removes the resident cat from this display's scene.
     pub fn remove_cat(&mut self) {
+        self.set_cozy_box(None, false, false);
         self.cat = None;
         if let LazyPass::Ready(pass) = &mut self.cat_gpu {
             pass.discard_pending_beds();
@@ -871,6 +876,13 @@ impl Scene {
             return;
         }
         self.shatter = shatter::FrameData::from_frame(frame);
+    }
+
+    pub fn set_cozy_box(&mut self, base: Option<[f64; 2]>, inside: bool, foreground: bool) {
+        if base.is_none() && self.cozy_box.is_some() {
+            self.cozy_box_gpu = LazyPass::Empty;
+        }
+        self.cozy_box = base.map(|at| effects_render::atlas::CozyBox::new(at, inside, foreground));
     }
 
     /// Sets the decorated desktop tree for subsequent frames. Scale is about the bottom centre in
@@ -1225,6 +1237,16 @@ impl Scene {
         ran_granular
     }
 
+    fn draw_box(&mut self, frame: effects_render::atlas::CozyBox, after_cat: bool) {
+        if let Some(pass) = self.cozy_box_gpu.get_or_init("cozy box", || {
+            tree::SpritePass::cozy_box(&self.shared.device, &self.shared.context)
+        }) {
+            let (uavs, vs_srvs, ps_srvs) = pass.slot_counts();
+            self.shared.widen_unbind_slots(uavs, vs_srvs, ps_srvs);
+            pass.draw(&self.shared, frame.layers(after_cat));
+        }
+    }
+
     fn draw_cat(&mut self, next: usize, plan: cat::DrawPlan) -> bool {
         let Some(resident) = self.cat.as_mut() else {
             return false;
@@ -1387,6 +1409,15 @@ impl Scene {
             .as_ref()
             .and_then(|r| cat::plan_drawing(r.cat.visible()?));
         let grasp = cat.and_then(cat::DrawPlan::grasp).map_or(0, |i| 1 << i);
+        let inside = self.cozy_box.is_some_and(|frame| frame.inside);
+        let mut drew_cat = false;
+        if let Some(frame) = self.cozy_box {
+            self.draw_box(frame, false);
+            if inside {
+                drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
+                self.draw_box(frame, true);
+            }
+        }
         self.draw_balls(params, next, dressed, !(params.held_balls | grasp));
         if self.shatter.has_draws()
             && let Some(pass) = self
@@ -1415,7 +1446,9 @@ impl Scene {
             self.draw_visitor(params, next, sleeve, stage.is_some());
         }
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
-        let drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
+        if !inside {
+            drew_cat = cat.is_some_and(|plan| self.draw_cat(next, plan));
+        }
         let in_paws = if drew_cat { grasp } else { 0 };
         self.draw_balls(
             params,

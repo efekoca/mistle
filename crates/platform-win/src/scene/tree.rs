@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use effects_core::tree::{Lights, Tree, TreeGifts};
 #[cfg(test)]
 use effects_core::tree::{MIN_GIFT_X, TreeGift};
+pub use effects_render::atlas::TreeSprite as Sprite;
 use effects_render::atlas::{TREE_SIZE, gift_sprite_spec};
 use effects_render::lights;
 
@@ -56,6 +57,8 @@ pub const UNIFORM_BUFFER_BYTES: usize = CAPACITY * SPRITE_BYTES;
 
 #[cfg(any(windows, test))]
 static ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tree.deflate"));
+#[cfg(any(windows, test))]
+static COZY_BOX_ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cozybox.deflate"));
 #[cfg(any(windows, test))]
 static GIFTS_ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/gifts.deflate"));
 
@@ -165,17 +168,6 @@ pub fn save_tree_gifts(data_dir: &Path, gifts: &TreeGifts) -> io::Result<()> {
         return Err(err);
     }
     Ok(())
-}
-
-/// Mirrors `TreeSprite` in `shaders/tree.wgsl`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Sprite {
-    pub origin: [f32; 2],
-    pub size: [f32; 2],
-    pub tile: [f32; 2],
-    pub glow: f32,
-    pub scale: f32,
 }
 
 /// Compile-time check that `TreeSprite` satisfies D3D11 constant-buffer array packing rules.
@@ -403,13 +395,17 @@ pub struct BindPlan {
 
 impl BindPlan {
     pub fn build() -> Result<Self, String> {
+        Self::with_fragment("tree_fs")
+    }
+
+    fn with_fragment(fragment: &str) -> Result<Self, String> {
         let stage = |name: &str, expected: Stage| {
             stage_bindings(name, expected, |g, b, class| {
                 tree_resource(g, b).filter(|res| res.supports(class))
             })
         };
         let tree_vs = stage("tree_vs", Stage::Vertex)?;
-        let tree_fs = stage("tree_fs", Stage::Fragment)?;
+        let tree_fs = stage(fragment, Stage::Fragment)?;
         Ok(Self {
             vs_srv_slots: tree_vs.srv_slots(),
             ps_srv_slots: tree_fs.srv_slots(),
@@ -423,7 +419,7 @@ impl BindPlan {
 mod sys {
     use windows::Win32::Graphics::Direct3D11::{
         ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11SamplerState,
-        ID3D11ShaderResourceView, ID3D11Texture2D,
+        ID3D11ShaderResourceView,
     };
 
     use super::{
@@ -437,14 +433,16 @@ mod sys {
     };
 
     pub(crate) struct Pass {
+        sprites: SpritePass,
+        gifts: ID3D11ShaderResourceView,
+        cache: BatchCache,
+    }
+
+    pub(crate) struct SpritePass {
         plan: BindPlan,
         pipeline: GraphicsPipeline,
-        _atlas: ID3D11Texture2D,
-        atlas_srv: ID3D11ShaderResourceView,
-        _gifts_atlas: ID3D11Texture2D,
-        gifts_atlas_srv: ID3D11ShaderResourceView,
+        atlas: ID3D11ShaderResourceView,
         uniforms: ID3D11Buffer,
-        cache: BatchCache,
     }
 
     struct TreeFrame<'a> {
@@ -477,24 +475,94 @@ mod sys {
         }
     }
 
+    impl SpritePass {
+        fn new(
+            device: &ID3D11Device,
+            context: &ID3D11DeviceContext,
+            [width, height]: [usize; 2],
+            data: &[u8],
+            name: &str,
+            fragment: &str,
+        ) -> Result<Self, String> {
+            const { assert_tree_layout() };
+            let plan = BindPlan::with_fragment(fragment)?;
+            let pipeline = compile_graphics(device, "tree_vs", fragment)?;
+            let (_, atlas) =
+                create_bgra_atlas(device, context, width, height, data, ATLAS_MIP_LEVELS, name)?;
+            let uniforms = create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES)?;
+            Ok(Self {
+                plan,
+                pipeline,
+                atlas,
+                uniforms,
+            })
+        }
+
+        pub(crate) fn cozy_box(
+            device: &ID3D11Device,
+            context: &ID3D11DeviceContext,
+        ) -> Result<Self, String> {
+            Self::new(
+                device,
+                context,
+                effects_render::atlas::COZY_BOX_SIZE,
+                super::COZY_BOX_ATLAS,
+                "cozy box",
+                "cozy_box_fs",
+            )
+        }
+
+        pub(crate) fn slot_counts(&self) -> (usize, usize, usize) {
+            (0, self.plan.vs_srv_slots, self.plan.ps_srv_slots)
+        }
+
+        fn batch(
+            &self,
+            shared: &Shared,
+            atlas_srv: &ID3D11ShaderResourceView,
+            sprites: &[Sprite; CAPACITY],
+            count: usize,
+        ) -> bool {
+            if !upload_cbuffer(&shared.context, &self.uniforms, sprites, "TreeSprite") {
+                return false;
+            }
+            let bindings = TreeFrame {
+                shared,
+                uniforms: &self.uniforms,
+                atlas_srv,
+            };
+            shared.draw_strips(
+                &self.pipeline,
+                &self.plan.tree_vs,
+                &self.plan.tree_fs,
+                &bindings,
+                DRAW_VERTICES,
+                count as u32,
+            );
+            true
+        }
+
+        pub(crate) fn draw(&self, shared: &Shared, sprites: &[Sprite]) {
+            let mut padded = [Sprite::default(); CAPACITY];
+            padded[..sprites.len()].copy_from_slice(sprites);
+            self.batch(shared, &self.atlas, &padded, sprites.len());
+        }
+    }
+
     impl Pass {
         pub(crate) fn new(
             device: &ID3D11Device,
             context: &ID3D11DeviceContext,
         ) -> Result<Self, String> {
-            const { assert_tree_layout() };
-            let plan = BindPlan::build()?;
-            let pipeline = compile_graphics(device, "tree_vs", "tree_fs")?;
-            let (atlas, atlas_srv) = create_bgra_atlas(
+            let sprites = SpritePass::new(
                 device,
                 context,
-                ATLAS_WIDTH,
-                ATLAS_HEIGHT,
+                [ATLAS_WIDTH, ATLAS_HEIGHT],
                 ATLAS,
-                ATLAS_MIP_LEVELS,
                 "tree",
+                "tree_fs",
             )?;
-            let (gifts_atlas, gifts_atlas_srv) = create_bgra_atlas(
+            let (_, gifts) = create_bgra_atlas(
                 device,
                 context,
                 GIFTS_ATLAS_WIDTH,
@@ -503,109 +571,31 @@ mod sys {
                 ATLAS_MIP_LEVELS,
                 "gifts",
             )?;
-            let uniforms = create_dynamic_cbuffer(device, UNIFORM_BUFFER_BYTES)?;
             Ok(Self {
-                plan,
-                pipeline,
-                _atlas: atlas,
-                atlas_srv,
-                _gifts_atlas: gifts_atlas,
-                gifts_atlas_srv,
-                uniforms,
+                sprites,
+                gifts,
                 cache: BatchCache::default(),
             })
         }
 
         pub(crate) fn slot_counts(&self) -> (usize, usize, usize) {
-            (0, self.plan.vs_srv_slots, self.plan.ps_srv_slots)
+            self.sprites.slot_counts()
         }
 
         pub(crate) fn draw(&mut self, shared: &Shared, frame: Frame) {
-            let gift_batch = frame.layout.build_gifts();
+            let gifts = frame.layout.build_gifts();
             let (batch, _) = self.cache.prepare(frame);
-            let tree_bindings = TreeFrame {
-                shared,
-                uniforms: &self.uniforms,
-                atlas_srv: &self.atlas_srv,
-            };
-
-            if gift_batch.count == 0 {
-                if !upload_cbuffer(
-                    &shared.context,
-                    &self.uniforms,
-                    &batch.sprites,
-                    "TreeSprite",
-                ) {
-                    return;
-                }
-                shared.draw_strips(
-                    &self.pipeline,
-                    &self.plan.tree_vs,
-                    &self.plan.tree_fs,
-                    &tree_bindings,
-                    DRAW_VERTICES,
-                    batch.count as u32,
-                );
+            let pass = &self.sprites;
+            if gifts.count == 0 {
+                pass.batch(shared, &pass.atlas, &batch.sprites, batch.count);
                 return;
             }
-
-            // Preserve original paint order: base -> gifts -> lights + ornaments + star.
-            if batch.count > 0 {
-                if !upload_cbuffer(
-                    &shared.context,
-                    &self.uniforms,
-                    &batch.sprites,
-                    "TreeSprite",
-                ) {
-                    return;
-                }
-                shared.draw_strips(
-                    &self.pipeline,
-                    &self.plan.tree_vs,
-                    &self.plan.tree_fs,
-                    &tree_bindings,
-                    DRAW_VERTICES,
-                    1,
-                );
-            }
-
-            if !upload_cbuffer(
-                &shared.context,
-                &self.uniforms,
-                &gift_batch.sprites,
-                "GiftSprite",
-            ) {
-                return;
-            }
-            let gift_bindings = TreeFrame {
-                shared,
-                uniforms: &self.uniforms,
-                atlas_srv: &self.gifts_atlas_srv,
-            };
-            shared.draw_strips(
-                &self.pipeline,
-                &self.plan.tree_vs,
-                &self.plan.tree_fs,
-                &gift_bindings,
-                DRAW_VERTICES,
-                gift_batch.count as u32,
-            );
-
-            if batch.count > 1 {
-                let decor_count = batch.count - 1;
-                let mut decor = [Sprite::default(); CAPACITY];
-                decor[..decor_count].copy_from_slice(&batch.sprites[1..batch.count]);
-                if !upload_cbuffer(&shared.context, &self.uniforms, &decor, "TreeSprite") {
-                    return;
-                }
-                shared.draw_strips(
-                    &self.pipeline,
-                    &self.plan.tree_vs,
-                    &self.plan.tree_fs,
-                    &tree_bindings,
-                    DRAW_VERTICES,
-                    decor_count as u32,
-                );
+            // The gifts go between the base and the decorations.
+            if pass.batch(shared, &pass.atlas, &batch.sprites, 1)
+                && pass.batch(shared, &self.gifts, &gifts.sprites, gifts.count)
+                && batch.count > 1
+            {
+                pass.draw(shared, &batch.sprites[1..batch.count]);
             }
         }
     }
@@ -716,12 +706,31 @@ mod sys {
             let cleared =
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
             assert_eq!(cleared, blank);
+
+            scene.set_cozy_box(Some([96., 232.]), false, false);
+            assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
+            let empty_box =
+                readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
+            assert_ne!(empty_box, blank);
+            assert_eq!(effects_render::premultiplied_check(&empty_box).1, 0);
+            scene.set_cozy_box(Some([96., 232.]), true, false);
+            assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
+            assert_eq!(
+                readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize),
+                empty_box
+            );
+            scene.set_cozy_box(None, false, false);
+            assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
+            assert_eq!(
+                readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize),
+                blank
+            );
         }
     }
 }
 
 #[cfg(windows)]
-pub(super) use sys::Pass;
+pub(super) use sys::{Pass, SpritePass};
 
 #[cfg(test)]
 mod tests {
@@ -730,6 +739,34 @@ mod tests {
     use super::*;
     use crate::shaders;
     use effects_core::tree::LightMode;
+
+    #[test]
+    fn cozy_box_layers_use_the_same_ground_and_their_own_window_mask() {
+        use effects_render::atlas::{COZY_BOX_SIZE, CozyBox, decompress};
+        let [w, h] = COZY_BOX_SIZE;
+        let pixels = decompress(COZY_BOX_ATLAS, w * h * 4);
+        let plan = BindPlan::with_fragment("cozy_box_fs").unwrap();
+        assert_eq!(
+            plan.tree_fs.srv_slots(),
+            BindPlan::build().unwrap().tree_fs.srv_slots()
+        );
+        for layer in pixels.chunks_exact(w * h * 2) {
+            assert!(layer.chunks_exact(4).any(|p| p[3] == 255));
+            assert_eq!(effects_render::premultiplied_check(layer).1, 0);
+        }
+        for front in [false, true] {
+            let empty = CozyBox::new([300.5, 478.], false, front);
+            let nested = CozyBox::new([300.5, 478.], true, front);
+            assert!(empty.layers(true).is_empty());
+            for (i, sprite) in empty.layers(false).iter().enumerate() {
+                assert_eq!(sprite.origin, [248.5, 440.]);
+                assert_eq!(sprite.size, [108., 41.]);
+                assert_eq!(sprite.tile, [0., 41. * i as f32]);
+                assert_eq!(sprite.glow, f32::from(front));
+                assert_eq!(nested.layers(i == 1), &[*sprite]);
+            }
+        }
+    }
 
     const FULL: Tree = Tree {
         enabled: true,

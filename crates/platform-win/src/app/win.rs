@@ -826,6 +826,13 @@ impl App {
         }
         self.sync_desktop_objects();
         let config = self.current_config();
+        if previous_config.cozy_box
+            && !config.cozy_box
+            && self.desktop.hide_cozy_box()
+            && let Some(hit) = self.hit.as_mut()
+        {
+            hit.cancel_hold();
+        }
         if config != previous_config {
             self.render.send(RenderCommand::UpdateConfig(config));
             self.sync_ambient(false);
