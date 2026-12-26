@@ -21,6 +21,7 @@ const suites = [
   'tests/desktop-walk.mjs --subframes',
   'tests/pounce-pose.mjs --subframes',
   'tests/desktop-snow.mjs',
+  'tests/desktop-codec.mjs',
   'tests/yawn-pose.mjs --subframes',
   'tests/desktop-contact.mjs',
   'tests/walk.mjs',

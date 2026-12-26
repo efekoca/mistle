@@ -24,7 +24,10 @@ export function recorded(data) {
     const id = data.toString('ascii', offset, offset + 12).replace(/\0+$/, '');
     const count = data.readUInt32LE(offset + 12);
     offset += 16;
-    for (let i = 0; i < count; i++) offset += 104 + data.readUInt32LE(offset + 100);
+    for (let i = 0; i < count; i++) {
+      offset += 104 + data.readUInt32LE(offset + 100);
+      if (offset > data.length) throw Error('Truncated frame ' + id + '/' + i);
+    }
     found.set(id, { count, bytes: data.subarray(start, offset) });
   }
   return found;
