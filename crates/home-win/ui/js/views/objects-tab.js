@@ -62,10 +62,8 @@ import {
 } from "../postcard-render.js";
 import { openTreeEditorModal, renderTreeThumbnail } from "../tree-render.js";
 
-function looksLikeRecipeCodeFormat(raw) {
-  let cleaned = String(raw || "")
-    .replace(/[\s-]+/g, "")
-    .toUpperCase();
+function looksLikeRecipeCodeFormat(code) {
+  let cleaned = code.toUpperCase();
   if (cleaned.length === 20 && cleaned.startsWith("MIST")) {
     cleaned = cleaned.slice(4);
   }
@@ -1685,7 +1683,8 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
   const tryInput = () => {
     const trimmed = String(uiState.recipeInput || "").trim();
     if (!trimmed) return;
-    if (!looksLikeRecipeCodeFormat(trimmed)) {
+    const code = trimmed.replace(/[\s-]+/g, "");
+    if (!looksLikeRecipeCodeFormat(code)) {
       uiState.recipeFeedback = {
         text: "That isn’t a Mistle recipe code. Check it and try again.",
         isError: true,
@@ -1697,7 +1696,7 @@ function renderRecipeCard({ state, treeGifts, uiState, send, requestRender }) {
     uiState.recipeFeedback = null;
     renderRecipeFeedback();
     uiState.pendingRecipeTryUntil = Date.now() + 5000;
-    send({ type: "preview_recipe", code: trimmed });
+    send({ type: "preview_recipe", code });
   };
 
   const tryBtn = createButton("Try", {

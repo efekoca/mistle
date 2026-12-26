@@ -40,6 +40,17 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(kinds.count, 57, "one or more examples of each kind")
     }
 
+    func testLongRecipePastesStayWithinOneLineAndNeverTruncateToAValidCode() {
+        let code = "MIST7MZV0VZN0JNDS5CS"
+        let paste = "MIST" + String(repeating: " -", count: 40_000) + code.dropFirst(4)
+        let compact = RecipeSection.previewCode(paste)
+        XCTAssertLessThan(Wire.line(.previewRecipe(compact)).count, 64 * 1024)
+        XCTAssertTrue(compact == code)
+        let tooLong = RecipeSection.previewCode(paste + String(repeating: "X", count: 70_000))
+        XCTAssertGreaterThan(tooLong.count, code.count)
+        XCTAssertLessThan(Wire.line(.previewRecipe(tooLong)).count, 64 * 1024)
+    }
+
     func testUpdatesAreOptionalInV3() throws {
         let state = try Wire.decoder().decode(AgentState.self, from: stateExample())
         XCTAssertEqual(state.updates, Updates(automatic: true, canCheck: true,

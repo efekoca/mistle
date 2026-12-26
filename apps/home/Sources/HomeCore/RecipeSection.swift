@@ -84,9 +84,15 @@ struct RecipeSection: View {
         .frame(minHeight: 48)
     }
 
+    nonisolated static func previewCode(_ text: String) -> String {
+        // At most 20 symbols including MIST. Keep one extra so the agent rejects a longer code.
+        let symbols = text.unicodeScalars.lazy.filter { !$0.properties.isWhitespace && $0 != "-" }
+        return String(String.UnicodeScalarView(symbols.prefix(21)))
+    }
+
     private func tryPasted() {
         guard !pastedCode.isEmpty else { return }
-        send(.previewRecipe(pastedCode))
+        send(.previewRecipe(Self.previewCode(pastedCode)))
     }
 }
 

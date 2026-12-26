@@ -107,6 +107,24 @@ test("changing postcard aspect while a clip frame is queued keeps the preview mo
   assert.equal(frames.size, 0);
 });
 
+test("pasting a recipe with many separators still sends a single short command", async () => {
+  const { renderObjectsTab, PostcardController } = await import("../ui/js/views/objects-tab.js");
+  const recipe = "MIST7MZV0VZN0JNDS5CS";
+  const recipeInput = "MIST" + " -".repeat(40000) + recipe.slice(4);
+  const commands = [];
+  const nodes = renderObjectsTab({
+    state: { recipe },
+    uiState: { recipeInput },
+    postcard: new PostcardController(() => {}),
+    send: (command) => commands.push(command),
+    visible: false,
+  });
+  button("recipe-try-btn", nodes.at(-1)).listeners.click();
+  assert.equal(commands.length, 1);
+  assert.ok(JSON.stringify(commands[0]).length < 65536);
+  assert.deepEqual(commands[0], { type: "preview_recipe", code: recipe });
+});
+
 test("the tour drops a snowball on the display it names and respects older agents", async () => {
   const { renderTourBanner } = await import("../ui/js/views/tour.js");
   const make = (screens, target) => {
