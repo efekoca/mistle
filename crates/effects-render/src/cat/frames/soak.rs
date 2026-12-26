@@ -1308,3 +1308,48 @@ fn closing_a_window_during_attention_flinch_or_play_keeps_the_visible_pose() {
         }
     }
 }
+
+#[test]
+fn a_fast_drop_lowers_the_gaze_before_takeoff_and_joins_cleanly_at_both_ends() {
+    let dir = testing::require_cat_frames!();
+    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Ginger);
+    for hz in [15, 30, 60, 144] {
+        let mut cat = CatSchedule::new(17, 720., CatTiming::desktop());
+        let mut motion = Motion::default();
+        let mut prev = ("rest", 0.);
+        let (paw_limit, center_limit, pixels) = jump_limits(hz);
+        for tick in 0..=6 * hz {
+            let now = tick * 1000 / hz;
+            let event = if tick <= 2 * hz {
+                Some(Event::Lifted {
+                    x: 773.,
+                    height: 230.,
+                })
+            } else if tick == 2 * hz + 1 {
+                Some(Event::Shattered {
+                    x: 773.,
+                    dock: true,
+                    radius: 100.,
+                    ago: 0,
+                })
+            } else {
+                None
+            };
+            let f = cat.update(now, IDLE, event.as_slice());
+            let pose = advance(&mut motion, &f).0;
+            if pose.0 != prev.0 {
+                let (paw, center) = pose_step(&set, prev, pose);
+                let px = pixel_delta(&mut set, prev, pose);
+                assert!(
+                    paw <= paw_limit && center <= center_limit && px <= pixels,
+                    "{hz}Hz {prev:?} -> {pose:?}: paw={paw} center={center} pixels={px}"
+                );
+            }
+            prev = pose;
+            if now >= 5000 {
+                assert_eq!(f.state, Stand);
+                break;
+            }
+        }
+    }
+}

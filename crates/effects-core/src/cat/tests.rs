@@ -1541,6 +1541,7 @@ mod attention;
 mod behavior;
 mod escape;
 mod motion;
+mod retreat;
 
 #[test]
 fn desktop_stroll_reserves_takeoff_and_braking_room_and_keeps_position() {
