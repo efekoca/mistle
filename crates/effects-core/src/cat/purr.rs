@@ -21,7 +21,7 @@ const INHALE: f64 = 0.4375;
 /// How long she purrs after a stroke and as she falls asleep, at least, and how long it fades.
 const STROKED: [Ms; 2] = [4000, 1500];
 const DRIFTING: [Ms; 2] = [18_000, 8000];
-/// The breath she falls asleep on has gone out by then.
+/// The breath she falls asleep on, or settles on after a sigh, has gone out by then.
 const SETTLED: Ms = 1483;
 const RISE: Ms = 1500;
 const CUT: Ms = 150;
@@ -39,6 +39,8 @@ pub struct Sample {
 #[derive(Default)]
 pub(super) struct Purr {
     on: bool,
+    /// How much of the breath she is drawn in is over.
+    drawn: f64,
     first: usize,
     since: Ms,
     until: Ms,
@@ -94,8 +96,16 @@ impl Purr {
         at + end(BREATHS.partition_point(|b| b[0] <= ms) - 1) - ms
     }
 
-    fn begin(&mut self, at: Ms, first: usize) {
-        (self.first, self.since, self.until) = (first, at, 0);
+    /// Begins with so much of a breath already over.
+    fn begin(&mut self, at: Ms, first: usize, over: f64) {
+        let [start, turn] = BREATHS[first];
+        let [goes_in, goes_out] = [turn - start, end(first) - turn].map(|ms| ms as f64);
+        let ms = if over < INHALE {
+            goes_in * over / INHALE
+        } else {
+            goes_in + goes_out * (over - INHALE) / (1. - INHALE)
+        };
+        (self.first, self.since, self.until) = (first, at - ms as Ms, 0);
     }
 
     /// Go on for this long at least, up to the end of a breath.
@@ -128,6 +138,11 @@ impl CatSchedule {
         if !on {
             self.hush();
         }
+    }
+
+    /// How much of the breath she is drawn in is over. Stroked asleep she purrs from there.
+    pub fn set_breath(&mut self, over: f64) {
+        self.purr.drawn = over;
     }
 
     pub fn purr(&self) -> Sample {
@@ -164,14 +179,14 @@ impl CatSchedule {
 
     /// Petted in her seat, with her eyes closed, she purrs until this hold is over.
     pub(super) fn purr_in_seat(&mut self) {
-        self.purr_from(self.now, 1., STROKED);
+        self.purr_from(self.now, 0., 1., STROKED);
         self.stage = Stage::Hold;
         self.clock.reset(self.purr.until - self.now);
     }
 
     pub(super) fn drift_off(&mut self) {
         if self.state == Sleep && self.purrs() {
-            self.purr_from(self.now + SETTLED, ASLEEP, DRIFTING);
+            self.purr_from(self.now + SETTLED, 0., ASLEEP, DRIFTING);
             self.sleep_on();
         }
     }
@@ -190,13 +205,12 @@ impl CatSchedule {
                 self.clock.duration = self.clock.elapsed as Ms + left;
             }
             (Sleep, _) => {
-                let sighs = self.beats.current().is_some();
-                let from = if sighs {
-                    self.beats.next(self.now)
+                let (from, over) = if self.beats.current().is_some() {
+                    (self.beats.next(self.now) + SETTLED, 0.)
                 } else {
-                    self.now
+                    (self.now, self.purr.drawn)
                 };
-                self.purr_from(from, ASLEEP, STROKED);
+                self.purr_from(from, over, ASLEEP, STROKED);
                 self.sleep_on();
             }
             _ => return false,
@@ -204,10 +218,10 @@ impl CatSchedule {
         true
     }
 
-    fn purr_from(&mut self, at: Ms, level: f32, long: [Ms; 2]) {
+    fn purr_from(&mut self, at: Ms, over: f64, level: f32, long: [Ms; 2]) {
         if !self.purr.lasts(self.now) {
             let first = self.rng.draw([0, BREATHS.len() as Ms - 1]);
-            self.purr.begin(at, first as usize);
+            self.purr.begin(at, first as usize, over);
         }
         self.purr.go_on(self.now, level, long);
     }
@@ -426,13 +440,31 @@ mod tests {
                 now += 1;
                 step(&mut cat, now, &[]);
             }
-            let from = if sighs { cat.beats.next(now) } else { now };
+            let from = if sighs {
+                cat.beats.next(now) + SETTLED
+            } else {
+                now
+            };
             let mut shown = vec![step(&mut cat, now, &[Event::Petted])];
-            shown.extend((now + 1..now + 12_000).map(|t| step(&mut cat, t, &[])));
+            shown.extend((now + 1..now + 14_000).map(|t| step(&mut cat, t, &[])));
             assert!(shown.iter().all(|s| s.pose.0 == Sleep));
             let [start, over] = whole_breaths(&shown);
             assert_eq!(start, from + 1);
             assert!((STROKED[0]..STROKED[0] + 2000).contains(&(over - from)));
+        }
+    }
+
+    #[test]
+    fn a_stroke_joins_the_breath_that_is_under_way() {
+        for over in (0..100).map(|i| f64::from(i) / 100.) {
+            let mut cat = sleeper();
+            cat.timing.sleep_to_wake = [60_000; 2];
+            until(&mut cat, 0, Sleep);
+            let now = cat.purr.until + STILL / 2;
+            step(&mut cat, now, &[]);
+            cat.set_breath(over);
+            let breath = step(&mut cat, now, &[Event::Petted]).breath.unwrap();
+            assert!((over - 0.002..=over).contains(&breath), "{over} {breath}");
         }
     }
 

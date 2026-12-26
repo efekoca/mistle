@@ -1999,6 +1999,12 @@ impl Drawing {
         frames.map_or(0., |frames| frames.poses[frames.index(pose)].travel)
     }
 
+    /// How much of the breath that she is drawn in is over, if she sleeps.
+    pub(super) fn breath(&self) -> f64 {
+        let last = self.frames.as_ref().and_then(|frames| frames.motion.last);
+        last.map_or(0., |(.., pose)| breath::over(pose))
+    }
+
     fn clear(&mut self) {
         self.count = 0;
         self.contact = play::Contact::default();

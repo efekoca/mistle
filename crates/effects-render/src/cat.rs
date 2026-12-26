@@ -967,6 +967,7 @@ impl Cat {
             self.schedule.leave_edge(x, surface, distances);
         }
         let attention = self.check_attention(now, snow, (visit, plow), &events[..n], view, d);
+        self.schedule.set_breath(self.drawing.breath());
         let frame = self.schedule.update_with_attention(
             now,
             input,

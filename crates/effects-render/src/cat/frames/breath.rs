@@ -24,8 +24,14 @@ pub(super) fn plain((track, at): Pose) -> f64 {
     }
 }
 
-/// Asleep she goes on at her own pace until the recording, which is faster, has caught up. Only
-/// with empty lungs does the plain breath turn into that of a purr, and back.
+/// How much of a breath of the sleeping cat is over.
+pub(super) fn over(pose: Pose) -> f64 {
+    (START + plain(pose)).fract()
+}
+
+/// Asleep she goes along with the recording, which begins in the breath under way. After Reduce
+/// Motion they are apart: she goes on at her own pace until it, being faster, has caught up.
+/// Only with empty lungs does the plain breath turn into that of a purr, and back.
 pub(super) fn asleep(last: Pose, own: f64, ms: f64, purr: Option<f64>) -> Pose {
     let mut phase = (START + own).fract();
     if let Some(heard) = purr.map(f64::fract)
@@ -33,7 +39,7 @@ pub(super) fn asleep(last: Pose, own: f64, ms: f64, purr: Option<f64>) -> Pose {
     {
         phase = heard;
     }
-    let emptied = phase + 0.5 < (START + plain(last)).fract();
+    let emptied = phase + 0.5 < over(last);
     let purrs = if emptied {
         purr.is_some()
     } else {
@@ -49,7 +55,7 @@ pub(super) fn asleep(last: Pose, own: f64, ms: f64, purr: Option<f64>) -> Pose {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use super::{PERIOD_MS, START, plain};
+    use super::{PERIOD_MS, over};
     use effects_core::cat::Ms;
 
     const INPUT: Input = Input {
@@ -85,13 +91,8 @@ mod tests {
         unreachable!()
     }
 
-    /// The breath since the lungs were empty.
-    fn phase(pose: Pose) -> f64 {
-        (START + plain(pose)).fract()
-    }
-
     #[test]
-    fn a_sleeping_breath_never_jumps_and_falls_in_with_the_recording() {
+    fn a_sleeping_breath_never_jumps_and_goes_along_with_the_recording() {
         let events = [Event::Petted, Event::PlowPassing(true)];
         for (hz, case, i) in [15, 30, 60, 120]
             .into_iter()
@@ -110,6 +111,7 @@ mod tests {
                     cat.set_purr(false);
                 }
                 let event = events.get(case).filter(|_| due);
+                cat.set_breath(over(last));
                 let f = cat.update(now, INPUT, event.map_or(&[], std::slice::from_ref));
                 let (pose, _) = motion.advance(&f, 0.);
                 let ms = (now - then) as f64;
@@ -117,19 +119,19 @@ mod tests {
                     .iter()
                     .all(|t| ["sleep", "purrAsleep"].contains(t))
                 {
-                    let moved = (phase(pose) - phase(last)).rem_euclid(1.);
+                    let moved = (over(pose) - over(last)).rem_euclid(1.);
                     let pace = moved * PERIOD_MS / ms;
                     assert!((0.99..4.21).contains(&pace), "{hz} {case} {now} {pace}");
-                    assert!(
-                        pose.0 == last.0 || phase(pose) <= moved,
-                        "{hz} {case} {now}"
-                    );
+                    assert!(pose.0 == last.0 || over(pose) <= moved, "{hz} {case} {now}");
                 }
                 // Two purrs can follow each other between two frames.
                 let goes_on = f.purr > heard;
                 (heard, purring) = (f.purr, if goes_on { purring + now - then } else { 0 });
-                if let Some(taken) = f.purr.filter(|_| purring > 4800) {
-                    assert_eq!(pose, ("purrAsleep", taken.fract()), "{hz} {case} {now}");
+                if let Some(taken) = f.purr.filter(|_| purring > 3 * 1000 / hz) {
+                    let apart = (over(pose) - taken.fract()).abs();
+                    assert!(apart < 1e-9, "{hz} {case} {now} {apart}");
+                    // The longest breath is over by then.
+                    assert!(purring < 1900 || pose.0 == "purrAsleep");
                     in_step += 1;
                 }
                 last = pose;

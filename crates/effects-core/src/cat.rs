@@ -245,7 +245,7 @@ pub struct Frame<'a> {
     pub boxed: Option<Boxed>,
     pub reduced: bool,
     pub beat: Option<(Beat, f64)>,
-    /// How many breaths she has taken since a purr began.
+    /// How many breaths are over, counted from the one in which a purr began.
     pub purr: Option<f64>,
     pub next_change_ms: Option<Ms>,
     pub events: &'a [OneShot],
