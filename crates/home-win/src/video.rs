@@ -274,6 +274,26 @@ mod job_sync {
             self.queue.lock().map(|q| q.cancelled).unwrap_or(true)
         }
 
+        pub(super) fn save_finalized(
+            &self,
+            mut rename: impl FnMut() -> std::io::Result<()>,
+            mut wait: impl FnMut(),
+        ) -> Result<(), (bool, String)> {
+            let mut retries = 4;
+            loop {
+                // A cancellation can arrive during Finalize or a retry delay.
+                if self.done_already_emitted() || self.is_cancelled() {
+                    return Err((true, String::new()));
+                }
+                let Err(err) = rename() else { return Ok(()) };
+                if retries == 0 {
+                    return Err((false, format!("Could not save finalized clip: {err}")));
+                }
+                retries -= 1;
+                wait();
+            }
+        }
+
         pub(crate) fn is_inactive(&self) -> bool {
             self.worker_done.load(Ordering::Acquire)
                 || self.done_emitted.load(Ordering::Acquire)
@@ -960,29 +980,16 @@ mod win {
         // and before `_mf` (`MFShutdown`) / `_com` (`CoUninitialize`) drop.
         drop(writer);
 
-        match outcome {
-            Ok(()) => {
-                let mut moved = Err(std::io::Error::other("rename not attempted"));
-                for attempt in 0..5 {
-                    moved = fs::rename(temp_path, target_path);
-                    if moved.is_ok() {
-                        break;
-                    }
-                    if attempt < 4 {
-                        thread::sleep(std::time::Duration::from_millis(50));
-                    }
-                }
-                if let Err(err) = moved {
-                    let _ = fs::remove_file(temp_path);
-                    return Err((false, format!("Could not save finalized clip: {err}")));
-                }
-                Ok(())
-            }
-            Err(err) => {
-                let _ = fs::remove_file(temp_path);
-                Err(err)
-            }
+        let result = outcome.and_then(|()| {
+            shared.save_finalized(
+                || fs::rename(temp_path, target_path),
+                || thread::sleep(std::time::Duration::from_millis(50)),
+            )
+        });
+        if result.is_err() {
+            let _ = fs::remove_file(temp_path);
         }
+        result
     }
 
     fn run_encoder_worker(
@@ -1110,6 +1117,61 @@ mod tests {
                 .bottom_up_default_stride_u32() as i32,
             -(2560 * 4)
         );
+    }
+
+    #[test]
+    fn mp4_finish_honors_cancel_during_finalize_and_each_retry_delay() {
+        use super::job_sync::{JobShared, NextWork};
+
+        for cancel_after in 0..5 {
+            let shared = JobShared::new();
+            shared.mark_finished();
+            assert!(matches!(shared.next_work(), NextWork::Finish));
+            if cancel_after == 0 {
+                shared.mark_cancelled();
+            }
+            let mut attempts = 0;
+            let mut waits = 0;
+            let result = shared.save_finalized(
+                || {
+                    attempts += 1;
+                    if attempts > cancel_after {
+                        return Ok(()); // This attempt would replace the user's file.
+                    }
+                    Err(std::io::Error::other("busy"))
+                },
+                || {
+                    waits += 1;
+                    if waits == cancel_after {
+                        shared.mark_cancelled();
+                    }
+                },
+            );
+            assert_eq!(result, Err((true, String::new())));
+            assert_eq!(attempts, cancel_after);
+        }
+    }
+
+    #[test]
+    fn mp4_finish_retries_a_busy_destination_up_to_five_attempts() {
+        use super::job_sync::JobShared;
+
+        for ready in [1, 5, 6] {
+            let mut attempts = 0;
+            let result = JobShared::new().save_finalized(
+                || {
+                    attempts += 1;
+                    if attempts == ready {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::other("busy"))
+                    }
+                },
+                || {},
+            );
+            assert_eq!(attempts, ready.min(5));
+            assert_eq!(result.is_ok(), ready <= 5);
+        }
     }
 
     #[test]
