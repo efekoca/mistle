@@ -380,6 +380,7 @@ impl Flight {
 }
 
 /// A roller can join a stack before the frame consumes its path.
+#[derive(Clone, Copy)]
 struct Scoop {
     path: [f64; 2],
     radius: f64,
@@ -560,7 +561,7 @@ pub struct Desk {
     /// A drag can cross from one surface to the other between frames.
     scoop: Option<Scoop>,
     dock_scoop: Option<Scoop>,
-    roller: Option<u64>,
+    roller: Option<Scoop>,
     grooves: Vec<Groove>,
     splats: Vec<Splat>,
     /// Something changed that is kept and has come to rest since `saved` was last taken.
@@ -1408,7 +1409,12 @@ impl Desk {
     }
 
     fn transfer_scoops(&mut self, from: u64, start: usize, to: u64, offset: usize) {
-        for scoop in self.scoop.iter_mut().chain(&mut self.dock_scoop) {
+        for scoop in self
+            .scoop
+            .iter_mut()
+            .chain(&mut self.dock_scoop)
+            .chain(&mut self.roller)
+        {
             if scoop.id == from && scoop.ball >= start {
                 scoop.id = to;
                 scoop.ball = scoop.ball - start + offset;
@@ -1516,7 +1522,7 @@ impl Desk {
                 id,
                 ball: 0,
             });
-            self.roller = Some(id);
+            self.roller = *scoop;
         }
         object.stack();
     }
@@ -1615,14 +1621,21 @@ impl Desk {
         if area <= 0.0 {
             return;
         }
-        let Some(object) = self.objects.iter_mut().find(|o| Some(o.id) == self.roller) else {
+        let Some(roller) = self.roller else { return };
+        let Some(object) = self.objects.iter_mut().find(|o| o.id == roller.id) else {
             return;
         };
         if self.grasp.is_some_and(|g| g.id == object.id) {
             return;
         }
-        let b = &mut object.balls[0];
-        let r = packed_radius(b.r, area);
+        let Some((below, [b, ..])) = object.balls.split_at_mut_checked(roller.ball) else {
+            return;
+        };
+        let limit = below.last().map_or(MAX_RADIUS, |base| base.r);
+        let r = packed_radius(b.r, area).min(limit);
+        if r <= b.r {
+            return;
+        }
         b.y -= r - b.r;
         b.r = r;
         b.x = b.x.clamp(r, (self.width - r).max(r));
@@ -2540,6 +2553,26 @@ mod tests {
             desk.gain(100.0);
             assert!(desk.balls().last().unwrap().r > NEW_RADIUS);
         }
+    }
+
+    #[test]
+    fn a_late_scoop_grows_the_roller_even_after_it_joins_a_stack() {
+        let mut desk = Desk::new(
+            800.,
+            500.,
+            &[(100., 8.), (150., 16.)].map(|(x, r)| Saved { x, radii: vec![r] }),
+        );
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([130., 492.], 0.1);
+        assert!(desk.take_scoop().is_some());
+        desk.drag([150., 463.], 0.2);
+        desk.release(0.5);
+        assert!(desk.step(DT));
+        assert_eq!(desk.saved()[0].radii, [16., 8.]);
+        desk.gain(100.);
+        assert_eq!(desk.saved()[0].radii, [16., packed_radius(8., 100.)]);
+        desk.gain(1e6);
+        assert_eq!(desk.saved()[0].radii, [16., 16.]);
     }
 
     #[test]
