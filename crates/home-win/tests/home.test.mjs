@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+// Drive the real WebView message listener and buttons without a browser.
+class FakeNode {
+  children = [];
+  dataset = {};
+  attributes = {};
+  listeners = {};
+  style = { removeProperty() {} };
+  classList = { toggle() {} };
+  get textContent() { return this.text ?? this.children.map((c) => c.textContent).join(""); }
+  set textContent(text) { this.text = text; }
+  get firstChild() { return this.children[0]; }
+  appendChild(child) { this.children.push(child); }
+  removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  removeAttribute(key) { delete this.attributes[key]; }
+  addEventListener(type, listener) { this.listeners[type] = listener; }
+  querySelector() {}
+  querySelectorAll() { return []; }
+  focus() {}
+  *[Symbol.iterator]() {
+    yield this;
+    for (const child of this.children) yield* child;
+  }
+}
+
+const app = new FakeNode();
+const modal = new FakeNode();
+const sent = [];
+const frames = new Set();
+const webview = new FakeNode();
+webview.postMessage = (msg) => sent.push(msg);
+globalThis.Node = globalThis.Element = FakeNode;
+globalThis.window = { chrome: { webview }, addEventListener() {} };
+globalThis.document = {
+  documentElement: new FakeNode(),
+  createElement: () => new FakeNode(),
+  createElementNS: () => new FakeNode(),
+  createTextNode: (text) => Object.assign(new FakeNode(), { textContent: text }),
+  getElementById: (id) => ({ app, "modal-root": modal })[id],
+  addEventListener() {},
+  removeEventListener() {},
+};
+globalThis.CSS = { escape: String };
+globalThis.fetch = async () => ({ ok: false });
+globalThis.requestAnimationFrame = (fn) => {
+  frames.add(fn);
+  return fn;
+};
+globalThis.cancelAnimationFrame = (fn) => frames.delete(fn);
+await import("../ui/app.js");
+
+const example = JSON.parse(
+  readFileSync(new URL("../../effects-core/protocol.jsonl", import.meta.url), "utf8")
+    .split("\n").find((line) => line.startsWith('{"type":"state"'))
+);
+const host = (data) => webview.listeners.message({ data });
+const state = (fields) => host({ type: "agent_message", message: { ...example, ...fields } });
+const button = (id, root = app) => [...root].find((el) => el.dataset.focusId === id);
+function tick(ms = 100) {
+  for (const fn of [...frames]) {
+    if (frames.delete(fn)) fn(ms);
+  }
+}
+
+test("a second wallpaper restore gets its own identical acknowledgement", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const restored = { wallpaper_restore_keys: [], applied: { type: "set_wallpaper", on: false } };
+  state({ ...restored, applied: null });
+  tick();
+  state({ ...restored, applied: null });
+  assert.equal(frames.size, 0);
+  button("tab:general").listeners.click();
+  tick();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    button("general-prepare-uninstall").listeners.click();
+    button("removal-primary", modal).listeners.click();
+    assert.deepEqual(sent.at(-1).command, restored.applied);
+    state(restored);
+    const next = button("removal-primary", modal);
+    assert.equal(next.textContent, "Pause Effects", "restore " + (attempt + 1));
+    button("removal-close", modal).listeners.click();
+    tick();
+  }
+});

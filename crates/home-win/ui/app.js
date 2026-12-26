@@ -878,7 +878,8 @@ onHostMessage((msg) => {
         const stateJson = JSON.stringify(inner);
         const wasStarting = store.startingAgent;
         store.startingAgent = false;
-        if (stateJson === lastStateJson && !wasStarting) {
+        // Each applied command acknowledges a request, even when no setting changed.
+        if (stateJson === lastStateJson && !wasStarting && !inner.applied) {
           break;
         }
         const prevChanging = Boolean(store.state && store.state.wallpaper_changing);
