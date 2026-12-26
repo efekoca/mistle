@@ -101,6 +101,17 @@ impl TargetPath {
         {
             return;
         }
+        // A failed target-name query also omits which member of a clone is the panel.
+        if self.monitor_device_path.is_empty()
+            && self.edid_ids.is_none()
+            && self.friendly_name.is_empty()
+            && !self.internal
+            && !self.name_from_edid
+        {
+            self.internal = old.internal;
+            self.name_from_edid = old.name_from_edid;
+            self.friendly_name.clone_from(&old.friendly_name);
+        }
         self.edid.clone_from(&old.edid);
         self.edid_ids = self.edid_ids.or(old.edid_ids);
         if self.monitor_device_path.is_empty() {
@@ -664,6 +675,22 @@ mod tests {
         // Internal panel beats external projector despite higher target_id.
         assert_eq!(m_a.display, solo.display);
         assert_eq!(m_b.display, solo.display);
+
+        // A failed target-name query leaves only the source, adapter and target ID.
+        let mut active = order_a.to_vec();
+        let mut next = active.clone();
+        next[0] = TargetPath {
+            adapter: active[0].adapter,
+            target_id: active[0].target_id,
+            gdi_device_name: active[0].gdi_device_name.clone(),
+            ..Default::default()
+        };
+        update_targets(&mut active, Some(next));
+        assert_eq!(
+            mon(1, 0, 1920, 1080, r"\\.\DISPLAY1", &active).display,
+            solo.display
+        );
+
         let r_solo = resolve(None, &[solo]);
         let r_a = resolve(Some(&r_solo), &[m_a, m_side]);
         let r_b = resolve(Some(&r_solo), &[m_b, m_side]);
