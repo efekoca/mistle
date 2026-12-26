@@ -475,6 +475,7 @@ export function computeCatControls(state) {
   return {
     enabled,
     coat: state.cat_coat,
+    cozyBox: state.cozy_box,
     name: state.cat_name,
     placeholder: state.cat_default_name,
     limit: state.cat_name_limit,

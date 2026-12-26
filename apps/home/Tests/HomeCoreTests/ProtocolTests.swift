@@ -37,7 +37,7 @@ final class ProtocolTests: XCTestCase {
             }
             XCTAssertEqual(try json(back), value, String(decoding: line, as: UTF8.self))
         }
-        XCTAssertEqual(kinds.count, 55, "one or more examples of each kind")
+        XCTAssertEqual(kinds.count, 56, "one or more examples of each kind")
     }
 
     func testUpdatesAreOptionalInV3() throws {
@@ -310,6 +310,7 @@ final class ProtocolTests: XCTestCase {
     func testCatCommandsAndOptionalState() throws {
         let state = try Wire.decoder().decode(AgentState.self, from: stateExample())
         XCTAssertEqual(state.catEnabled, false)
+        XCTAssertEqual(state.cozyBox, false)
         XCTAssertEqual(state.catCoat, .ginger)
         XCTAssertEqual(state.catName, state.catDefaultName)
         XCTAssertEqual(state.catNameLimit, 24)
@@ -321,11 +322,15 @@ final class ProtocolTests: XCTestCase {
         let old = try XCTUnwrap(Self.examples.first { try json($0)["break_until_ms"] != nil })
         let legacy = try Wire.decoder().decode(AgentState.self, from: old)
         XCTAssertNil(legacy.catEnabled)
+        XCTAssertNil(legacy.cozyBox)
         XCTAssertNil(legacy.catCoat)
         XCTAssertNil(legacy.catName)
         XCTAssertNil(legacy.catDefaultName)
         XCTAssertNil(legacy.catNameLimit)
         for enabled in [true, false] {
+            let box = Wire.line(.setCozyBox(enabled))
+            XCTAssertEqual(try json(box), ["type": "set_cozy_box", "on": enabled])
+            XCTAssertEqual(try Wire.decoder().decode(Command.self, from: box), .setCozyBox(enabled))
             let line = Wire.line(.setCatEnabled(enabled))
             XCTAssertEqual(try json(line), ["type": "set_cat_enabled", "enabled": enabled])
             XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setCatEnabled(enabled))
@@ -336,7 +341,7 @@ final class ProtocolTests: XCTestCase {
             XCTAssertEqual(try json(line), ["type": "set_cat_coat", "coat": coat.rawValue])
             XCTAssertEqual(try Wire.decoder().decode(Command.self, from: line), .setCatCoat(coat))
         }
-        for bad in [#"{"type":"set_cat_name","name":1}"#, #"{"type":"set_cat_enabled","enabled":1}"#, #"{"type":"set_cat_coat","coat":"gray"}"#] {
+        for bad in [#"{"type":"set_cozy_box","on":1}"#, #"{"type":"set_cat_name","name":1}"#, #"{"type":"set_cat_enabled","enabled":1}"#, #"{"type":"set_cat_coat","coat":"gray"}"#] {
             XCTAssertThrowsError(try Wire.decoder().decode(Command.self, from: Data(bad.utf8)))
         }
         var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]

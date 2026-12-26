@@ -377,6 +377,23 @@ mod tests {
     }
 
     #[test]
+    fn cozy_box_switch_sends_a_boolean() {
+        for on in [false, true] {
+            let value = serde_json::json!({"type":"set_cozy_box","on":on});
+            let request = serde_json::json!({"type":"send_command","command":value});
+            let UiToHost::SendCommand { command } = parse_ui_message(&request.to_string()).unwrap()
+            else {
+                panic!("expected command")
+            };
+            let line = format_command_line(&command).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&line).unwrap(),
+                value
+            );
+        }
+    }
+
+    #[test]
     fn cat_name_commands_use_agent_validation() {
         for (input, expected) in [
             (" Patik 🐈‍⬛ ", "Patik 🐈‍⬛"),
@@ -783,6 +800,7 @@ mod tests {
         }
         assert!(
             emitted_commands.contains("set_cat_enabled")
+                && emitted_commands.contains("set_cozy_box")
                 && emitted_commands.contains("set_cat_coat")
                 && emitted_commands.contains("set_cat_name")
         );

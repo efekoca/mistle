@@ -1821,6 +1821,7 @@ impl StateInputs<'_> {
             snowplow_running: Some(self.event == Event::Plow),
             snowplow_available: Some(self.event_available && self.event != Event::Hesper),
             cat_enabled: cat_available.then(|| s.cat_enabled()),
+            cozy_box: cat_available.then(|| s.cozy_box()),
             cat_coat: cat_available.then(|| s.cat_coat()),
             cat_name: cat_available.then(|| s.cat_name().to_owned()),
             cat_default_name: cat_available.then(|| effects_core::cat::DEFAULT_CAT_NAME.to_owned()),
