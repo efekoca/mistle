@@ -1134,7 +1134,7 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
     }
     if settings.wallpaper {
         let scene = settings.scene().to_owned();
-        let (_, next_due) = apply_wallpaper_scene(
+        let result = apply_wallpaper_scene(
             manager,
             settings,
             &scene,
@@ -1143,7 +1143,9 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
             mode,
             false,
             &mut persist,
-        )?;
+        );
+        manager.retry_sync = result.is_err();
+        let (_, next_due) = result?;
         return Ok(plan_wallpaper_timer(next_due));
     }
     if !settings.wallpaper_before.0.is_empty() {
@@ -1154,13 +1156,26 @@ fn sync_wallpaper_with<B: wallpaper::Backend>(
 
 fn advance_wallpaper_with<B: wallpaper::Backend>(
     manager: &mut wallpaper::Manager<B>,
-    settings: &Settings,
+    settings: &mut Settings,
     targets: &[MonitorTarget],
     now: TimeOfDay,
     mode: WallpaperTime,
+    persist: impl FnMut(&Settings) -> Result<(), String>,
 ) -> Result<Option<u32>, String> {
     if !settings.wallpaper || targets.is_empty() {
         return Ok(None);
+    }
+    // A failed sync may still need to capture originals before any monitor is ours.
+    if manager.retry_sync {
+        return sync_wallpaper_with(
+            manager,
+            settings,
+            targets,
+            now,
+            mode,
+            wallpaper::is_restorable_file,
+            persist,
+        );
     }
     let next_due = manager.advance_due_for_mode(
         settings.scene(),
@@ -1300,6 +1315,7 @@ fn apply_wallpaper_command_with<B: wallpaper::Backend>(
         )?;
         next.wallpaper_before = previous;
         commit_wallpaper(settings, next, &mut persist)?;
+        manager.retry_sync = false;
         return Ok(plan_wallpaper_timer(next_due));
     }
     let mut previous = settings.wallpaper_before.clone();
@@ -5602,10 +5618,11 @@ mod tests {
         // 4. Scheduled timer fire at 17:30 switches monitor A to night and re-arms for 06:30 (13h).
         let timer = advance_wallpaper_with(
             &mut manager,
-            &settings,
+            &mut settings,
             std::slice::from_ref(&target_a),
             evening,
             WallpaperTime::Auto,
+            |_| unreachable!(),
         )
         .unwrap();
         assert_eq!(timer, Some(46_800_000));
@@ -7849,6 +7866,36 @@ mod tests {
         let noon = TimeOfDay::from_hm(12, 30).unwrap();
         let late_night = TimeOfDay::from_hm(23, 30).unwrap();
 
+        // A startup retry still needs to capture the original before it can advance the scene.
+        let mut startup = Settings {
+            wallpaper: true,
+            ..Settings::default()
+        };
+        let targets = std::slice::from_ref(&target);
+        let first = sync_wallpaper_with(
+            &mut manager,
+            &mut startup,
+            targets,
+            noon,
+            WallpaperTime::Auto,
+            |_| true,
+            |_| Err("disk busy".into()),
+        );
+        assert_eq!(resolve_wallpaper_timer(&first, true), Some(WALLPAPER_RETRY_MS));
+        let retry = advance_wallpaper_with(
+            &mut manager,
+            &mut startup,
+            targets,
+            noon,
+            WallpaperTime::Auto,
+            |_| Ok(()),
+        );
+        assert_eq!(retry, Ok(Some(5 * 3_600_000)));
+        assert_eq!(startup.wallpaper_before.get("mon-a"), Some(r"C:\orig-a.jpg"));
+        assert_eq!(manager.active_ownership(targets), [true]);
+        restore_wallpaper_on_quit_with(&mut manager, &mut startup, targets, |_| true, |_| Ok(()))
+            .unwrap();
+
         // Enable wallpaper under Night mode at 12:30 -> selects `-3.jpg` and returns Ok(None).
         let timer = apply_wallpaper_command_with(
             &mut manager,
@@ -7893,10 +7940,11 @@ mod tests {
         // Advance under Night mode at 12:30 -> switches to `-3.jpg` and returns Ok(None).
         let timer = advance_wallpaper_with(
             &mut manager,
-            &settings,
+            &mut settings,
             std::slice::from_ref(&target),
             noon,
             WallpaperTime::Night,
+            |_| unreachable!(),
         )
         .unwrap();
         assert_eq!(timer, None);

@@ -1624,10 +1624,11 @@ fn advance_wallpaper_due() {
     };
     let result = advance_wallpaper_with(
         &mut job.manager,
-        &job.settings,
+        &mut job.settings,
         &job.targets,
         wallpaper::local_time_now(),
         job.wallpaper_time,
+        persist_wallpaper_from_checkout,
     );
     let ownership = query_job_ownership(&job);
     return_wallpaper(

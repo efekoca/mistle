@@ -618,11 +618,16 @@ struct Write {
 pub struct Manager<B> {
     library: Library,
     backend: B,
+    pub(crate) retry_sync: bool,
 }
 
 impl<B: Backend> Manager<B> {
     pub fn new(library: Library, backend: B) -> Self {
-        Self { library, backend }
+        Self {
+            library,
+            backend,
+            retry_sync: false,
+        }
     }
 
     pub fn library(&self) -> &Library {
