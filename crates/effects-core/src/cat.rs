@@ -974,6 +974,11 @@ impl CatSchedule {
 
     pub fn resize_floor(&mut self, previous_width: f64, width: f64) {
         let margin = self.timing.edge_margin.min(width * 0.5);
+        if self.state == HopOut && self.nap.inside && self.x + self.nap.leap > width - margin {
+            // The box will move inside the screen, but there is no longer room beyond it.
+            self.enter(Startled);
+            self.flinch_in_place = true;
+        }
         let dx = self.walk_offset();
         let x = (self.x + dx) * width / previous_width;
         let left = if self.arrival.is_some() {

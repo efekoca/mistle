@@ -70,7 +70,7 @@ pub(super) struct Nap {
     pub(super) sleepy: bool,
     /// Let go of now, she comes down in it.
     over: bool,
-    leap: f64,
+    pub(super) leap: f64,
 }
 
 impl CatSchedule {

@@ -108,6 +108,25 @@ fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
 }
 
 #[test]
+fn a_narrower_display_during_hop_out_keeps_the_landing_on_screen() {
+    for steps in [0, 60, 74, 78, 90] {
+        let mut s = Scene::boxed(30, None, HopOut);
+        for _ in 0..steps {
+            s.step();
+        }
+        let width = 756.;
+        s.g.cat.rebind_display(SCREEN[0], width);
+        s.g.snow = Snow::new(width as f32, SCREEN[1] as f32, DENSITIES[0].1, 30.);
+        s.g.desk.fit(width, SCREEN[1]);
+        for _ in 0..200 {
+            let state = s.step();
+            let [x, y] = s.at();
+            assert!(x <= width, "at {steps} frames in {state:?} {x} {y}");
+        }
+    }
+}
+
+#[test]
 fn a_nap_in_the_box_is_one_smooth_movement() {
     let starts = [
         (828., Facing::Right),
