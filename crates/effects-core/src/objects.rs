@@ -1432,10 +1432,11 @@ impl Desk {
             id: object.id,
             balls: object.balls.drain(..j).collect(),
             flight: object.flight.take(),
-            displaced: object.displaced.take(),
+            displaced: object.displaced,
             near: object.near,
         };
         if !rest.balls.is_empty() {
+            object.displaced = None;
             self.snowballs_edited = true;
             object.id = self.next_id;
             self.next_id += 1;
@@ -3192,6 +3193,18 @@ mod tests {
         assert_eq!(Objects::load(&path), objects);
         std::fs::remove_file(path.with_extension("bak")).unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_click_without_movement_keeps_a_displaced_balls_place() {
+        let mut desk = Desk::new(800., 500., &[]);
+        desk.add(700.);
+        desk.fit(400., 500.);
+        assert!(desk.grab([392., 492.], 0.));
+        desk.release(1.);
+        desk.step_on_desktop(1. / 30., None, &[]);
+        desk.fit(800., 500.);
+        assert_eq!(desk.balls().next().unwrap().x, 700.);
     }
 
     #[test]
