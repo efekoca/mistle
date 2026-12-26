@@ -225,7 +225,7 @@ export function renderGeneralTab({
       createButton(showTour ? "Restart Tour" : "Take the Tour Again", {
         compact: true,
         focusId: "general-tour-again",
-        title: "Shows the four-step introduction at the top of Settings.",
+        title: "Shows the introduction at the top of Settings.",
         onClick: onOpenTour,
       })
     )

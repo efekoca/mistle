@@ -829,6 +829,7 @@ onHostMessage((msg) => {
         store.uiState.treePositionReset = false;
         store.uiState.treeSizeDraft = null;
         store.uiState.windowSnowDraft = null;
+        store.uiState.catNameDraft = null;
         store.uiState.pendingRecipeTryUntil = 0;
         store.uiState.pendingGalleryFocusId = null;
       }
