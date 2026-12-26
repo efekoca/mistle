@@ -606,7 +606,7 @@ impl Desk {
             snowballs_edited: false,
             new_snowman: 0,
             last_dock: None,
-            check_support: false,
+            check_support: true,
             reduced_motion: false,
             clean_windows: false,
             panels: Vec::new(),
@@ -710,6 +710,7 @@ impl Desk {
             || self.objects.iter().any(|o| o.flight.is_some());
         self.grasp = None;
         self.last_dock = None;
+        self.check_support = true;
         self.tree_after_dock(None, None);
         self.cleared_shatters = true;
         let mut objects = std::mem::take(&mut self.objects);
@@ -875,7 +876,8 @@ impl Desk {
         windows: &[Window],
         cat: Option<&mut CatBody>,
     ) {
-        if std::mem::take(&mut self.check_support) || self.last_dock != dock {
+        if self.last_dock != dock {
+            self.check_support = true;
             let tree = self.tree_base();
             let cozy_box = self.cozy_box_base();
             let was = std::mem::replace(&mut self.last_dock, dock);
@@ -885,6 +887,8 @@ impl Desk {
             if let Some(d) = shelf(dock, self.floor) {
                 self.yield_to(d, was);
             }
+        }
+        if std::mem::take(&mut self.check_support) {
             // Neighbours make room for what a narrower screen moved, and get their place back too.
             let squeezed = self.objects.iter().any(|o| o.kept_x() != o.bottom().x);
             for i in 0..self.objects.len() {
@@ -895,18 +899,22 @@ impl Desk {
                 let b = o.bottom();
                 let y = surface_at(shelf(dock, self.floor), self.floor, b.x);
                 let gap = y - (b.y + b.r);
+                let free = || {
+                    let radius = o.widest();
+                    self.objects.iter().all(|other| {
+                        other.id == o.id
+                            || (other.bottom().x - b.x).abs() >= radius + other.widest()
+                    })
+                };
                 if gap > 0.01 && y == self.floor {
                     self.objects[i].flight = Some(Flight::default());
-                } else if gap.abs() > 0.01 || dock.is_some_and(|d| d.contains([b.x, b.y])) {
+                } else if gap.abs() > 0.01
+                    || dock.is_some_and(|d| d.contains([b.x, b.y]))
+                    || o.kept_x() != b.x && !free()
+                {
                     // A window covering a saved spot must not move the stack sideways
                     // when the Dock moves up or down.
-                    let radius = o.widest();
-                    if y < self.floor
-                        && self.objects.iter().all(|other| {
-                            other.id == o.id
-                                || (other.bottom().x - b.x).abs() >= radius + other.widest()
-                        })
-                    {
+                    if y < self.floor && free() {
                         let o = &mut self.objects[i];
                         o.balls[0].y = y - b.r;
                         o.stack();
@@ -3184,6 +3192,22 @@ mod tests {
         assert_eq!(Objects::load(&path), objects);
         std::fs::remove_file(path.with_extension("bak")).unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_narrower_floor_keeps_displaced_balls_separate() {
+        let mut desk = Desk::new(800., 500., &[]);
+        desk.add(700.);
+        desk.add(750.);
+        let saved = desk.saved();
+        desk.fit(400., 500.);
+        for mut narrow in [desk, Desk::new(400., 500., &saved)] {
+            narrow.step_on_desktop(1. / 30., None, &[]);
+            let mut balls = narrow.balls();
+            let (a, b) = (balls.next().unwrap(), balls.next().unwrap());
+            assert!((a.x - b.x).abs() >= a.r + b.r);
+            assert_eq!(narrow.saved(), saved);
+        }
     }
 
     #[test]
