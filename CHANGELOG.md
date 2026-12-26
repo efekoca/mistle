@@ -13,6 +13,7 @@ Hesper pets Kiri, Hide Everything Else has a small bar, and Kiri gets away from 
 - Kiri stays in sight when you put the cat down beside Hesper, and finishes a leap at a snowball when Hesper or the snowplow comes along.
 - On the Mac, turning Winter Wallpaper off brings your own picture back the way it was placed, for example centered or fitted to the screen. Before, it always filled the screen. With several desktops, each gets its own picture back.
 - Undo after the snowplow brings back only what its last run broke, also with more than one display.
+- When many very wide windows drop their snow at once, all of it falls. Before, part of it went missing.
 
 ## 1.0.2
 
