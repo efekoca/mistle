@@ -679,9 +679,11 @@ impl<B: Backend> Manager<B> {
         now: TimeOfDay,
         mode: WallpaperTime,
         enable_previous: Option<&Previous>,
-    ) -> (Vec<Write>, Option<NextChange>) {
+    ) -> Result<(Vec<Write>, Option<NextChange>), String> {
         let mut writes = Vec::new();
         let mut changes = Vec::new();
+        let mut unreadable = false;
+        let mut readable = false;
         let effective_now = mode.effective_time(now);
 
         for &(ti, di) in &m.pairs {
@@ -696,9 +698,11 @@ impl<B: Backend> Manager<B> {
                 continue;
             }
             let Some(current) = desk.wallpaper.as_deref() else {
+                unreadable = true;
                 continue;
             };
             let ours = is_our_wallpaper(current, &m.folder);
+            readable |= ours || enable_previous.is_some();
             let remember = match (ours, enable_previous) {
                 (true, _) => None,
                 (false, None) => continue,
@@ -730,7 +734,11 @@ impl<B: Backend> Manager<B> {
             }
         }
 
-        (writes, earliest_change(changes))
+        // An unreadable picture may still be ours. Keep the retry timer in that case.
+        if unreadable && !readable {
+            return Err("No active monitor matched IDesktopWallpaper.".into());
+        }
+        Ok((writes, earliest_change(changes)))
     }
 
     fn fill(&self, previous: &Previous) {
@@ -822,7 +830,7 @@ impl<B: Backend> Manager<B> {
         by_hand
             .0
             .retain(|(key, _)| !turning_on && !put_back.contains(key));
-        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(&by_hand));
+        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, Some(&by_hand))?;
         for w in &writes {
             if let Some(orig) = &w.remember {
                 checkpoint.push(&w.key, orig);
@@ -909,7 +917,7 @@ impl<B: Backend> Manager<B> {
             return Ok(None);
         }
         let m = self.query_matches(monitors)?;
-        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, None);
+        let (writes, next_due) = self.plan_writes(&m, monitors, scene, now, mode, None)?;
 
         if !writes.is_empty() {
             self.fill(previous);
@@ -1618,6 +1626,37 @@ mod tests {
         }
         assert!(mgr.backend().writes.borrow().is_empty());
         assert!(mgr.backend().positions_set.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_monitor_cannot_confirm_enable_or_disarm_the_schedule() {
+        let dir = TempDir::new("unreadable");
+        write_scheduled(&dir.0, "aurora-fjord", 1920, 1080, &["06:30", "12:00"]);
+        let frame = rect(0, 1920, 1080);
+        let targets = [MonitorTarget::new("a", frame)];
+        let backend = MockBackend::new(vec![desk("a", Some(frame), None)], 2);
+        let mut mgr = Manager::new(Library::load(dir.0.clone()), backend);
+        let mut prev = Previous::default();
+        let scene = "aurora-fjord";
+        let now = hm(9, 0);
+        let enable = mgr.apply_for_mode(
+            scene,
+            &targets,
+            now,
+            WallpaperTime::Auto,
+            true,
+            &mut prev,
+            |_| Ok(()),
+        );
+        let tick = mgr.advance_due(scene, &targets, now, &prev);
+        assert!(enable.is_err() && tick.is_err(), "{enable:?}, {tick:?}");
+        assert_eq!(prev, Previous::default());
+        assert!(mgr.backend().writes.borrow().is_empty());
+        assert!(mgr.backend().positions_set.borrow().is_empty());
+
+        mgr.backend().desktop.borrow_mut()[0].wallpaper = Some(r"C:\manual.jpg".into());
+        assert_eq!(mgr.advance_due(scene, &targets, now, &prev), Ok(None));
+        assert!(mgr.backend().writes.borrow().is_empty());
     }
 
     #[test]
