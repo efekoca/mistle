@@ -27,8 +27,8 @@ use objc2_core_graphics::{
     kCGWindowLayer, kCGWindowOwnerPID,
 };
 use objc2_foundation::{
-    NSArray, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
-    NSObjectNSKeyValueCoding, NSObjectProtocol, NSString, NSUserDefaults, ns_string,
+    NSArray, NSDictionary, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
+    NSObjectProtocol, NSString, NSUserDefaults, ns_string,
 };
 
 /// The screen edge the Dock stands on.
@@ -133,6 +133,17 @@ fn span(width: i32, hit: impl Fn(i32) -> bool) -> Option<(f64, f64)> {
         .then_some((left as f64, (right - left) as f64))
 }
 
+fn tile_strings(list: &NSArray, path: &[&NSString]) -> Vec<String> {
+    list.iter()
+        .filter_map(|tile| {
+            let value = path.iter().try_fold(tile, |value, key| {
+                value.downcast_ref::<NSDictionary>()?.objectForKey(key)
+            })?;
+            value.downcast_ref::<NSString>().map(ToString::to_string)
+        })
+        .collect()
+}
+
 /// Reads the Dock's settings and counts Finder, the kept apps that aren't spacers, other running
 /// apps, kept folders and the Trash.
 pub(crate) fn tiles() -> Tiles {
@@ -141,27 +152,20 @@ pub(crate) fn tiles() -> Tiles {
         Some(ns_string!("com.apple.dock")),
     )
     .expect("Dock settings");
-    let strings = |key: &str, path: &NSString| -> Vec<String> {
-        let Some(list) = prefs.arrayForKey(&NSString::from_str(key)) else {
-            return Vec::new();
-        };
-        let values = list.valueForKeyPath(path);
-        values
-            .and_then(|v| v.downcast::<NSArray>().ok())
-            .map(|v| {
-                v.iter()
-                    .map(|s| {
-                        s.downcast::<NSString>()
-                            .map_or_else(|_| String::new(), |s| s.to_string())
-                    })
-                    .collect()
-            })
+    let strings = |key: &NSString, path: &[&NSString]| {
+        prefs
+            .arrayForKey(key)
+            .map(|list| tile_strings(&list, path))
             .unwrap_or_default()
     };
-    let types = strings("persistent-apps", ns_string!("tile-type"));
-    let kept = strings("persistent-apps", ns_string!("tile-data.bundle-identifier"));
+    let pinned = ns_string!("persistent-apps");
+    let types = strings(pinned, &[ns_string!("tile-type")]);
+    let kept = strings(
+        pinned,
+        &[ns_string!("tile-data"), ns_string!("bundle-identifier")],
+    );
     let apps = types.iter().filter(|t| !t.contains("spacer")).count();
-    let others = strings("persistent-others", ns_string!("tile-type")).len();
+    let others = strings(ns_string!("persistent-others"), &[ns_string!("tile-type")]).len();
     let running = NSWorkspace::sharedWorkspace()
         .runningApplications()
         .iter()
@@ -663,6 +667,27 @@ pub(crate) fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_dock_tiles_do_not_count_as_apps() {
+        use objc2::runtime::AnyObject;
+        use objc2_foundation::NSNumber;
+        let key = ns_string!("tile-type");
+        let data = ns_string!("tile-data");
+        let id = ns_string!("bundle-identifier");
+        let info = NSDictionary::from_slices(&[id], &[ns_string!("com.example.app")]);
+        let app = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[key, data],
+            &[ns_string!("file-tile"), &info],
+        );
+        let bad = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[key, data],
+            &[&*NSNumber::new_i32(7), ns_string!("bad")],
+        );
+        let tiles = NSArray::<AnyObject>::from_slice(&[ns_string!("bad"), &app, &bad]);
+        assert_eq!(tile_strings(&tiles, &[key]), ["file-tile"]);
+        assert_eq!(tile_strings(&tiles, &[data, id]), ["com.example.app"]);
+    }
 
     #[test]
     fn the_glass_is_as_round_as_on_screen() {
