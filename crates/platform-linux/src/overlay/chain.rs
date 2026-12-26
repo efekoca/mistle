@@ -13,6 +13,9 @@ use crate::vulkan::{Gpu, Presenter, Result, check, extent};
 /// How long to wait for a page, in nanoseconds. One is free once the compositor has asked for the
 /// next picture, so this only keeps a stuck driver from holding up everything else.
 const PATIENCE: u64 = 50_000_000;
+/// How many pictures in a row may fail to get to the screen. A resized or waking screen loses a few;
+/// a driver that loses more would leave a still picture over the desktop.
+const MISSES: u32 = 60;
 
 pub struct Chain {
     gpu: Rc<Gpu>,
@@ -26,6 +29,8 @@ pub struct Chain {
     taken: Option<u32>,
     /// The compositor or the driver wants other images.
     stale: bool,
+    /// Pictures lost since the last one that was shown.
+    missed: u32,
     /// The driver says nothing about the colours, so that we can.
     silent: bool,
 }
@@ -78,6 +83,7 @@ impl Chain {
             free: vk::Semaphore::null(),
             taken: None,
             stale: false,
+            missed: 0,
             silent,
         };
         chain.free = free?;
@@ -228,10 +234,12 @@ impl Chain {
         let index = match next {
             // A chain that is only less than ideal still shows its pictures right.
             Ok((index, _)) => index,
-            Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => return Ok(None),
+            Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => {
+                return self.miss().map(|()| None);
+            }
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                 self.stale = true;
-                return Ok(None);
+                return self.miss().map(|()| None);
             }
             Err(e) => return Err(format!("take the screen's next image: {e}")),
         };
@@ -259,13 +267,25 @@ impl Chain {
             .image_indices(&indices);
         // SAFETY: the arrays outlive the call, and drawing the page signals `drawn`.
         match unsafe { presenter(&gpu)?.chains.queue_present(gpu.queue, &info) } {
-            Ok(_) => Ok(true),
+            Ok(_) => {
+                self.missed = 0;
+                Ok(true)
+            }
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                 self.stale = true;
-                Ok(false)
+                self.miss().map(|()| false)
             }
             Err(e) => Err(format!("show a picture: {e}")),
         }
+    }
+
+    /// Counts a picture that didn't get to the screen; an error once there are too many.
+    fn miss(&mut self) -> Result<()> {
+        self.missed += 1;
+        if self.missed < MISSES {
+            return Ok(());
+        }
+        Err("the driver doesn't take our pictures any more".into())
     }
 }
 

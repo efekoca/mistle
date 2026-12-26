@@ -109,8 +109,8 @@ struct Cover {
     /// One of these brings the pictures.
     chain: Option<chain::Chain>,
     sheets: Option<shm::Sheets>,
-    /// Where it takes the pointer: a rectangle, then those cut out of it.
-    reach: Vec<[i32; 4]>,
+    /// Where it takes the pointer.
+    reach: hand::Reach,
     /// While it says what colours the pictures have.
     told: Option<WpColorManagementSurfaceV1>,
 }
@@ -399,7 +399,7 @@ impl Overlay {
             waiting: false,
             chain: None,
             sheets: None,
-            reach: Vec::new(),
+            reach: hand::Reach::default(),
             told: None,
         });
     }

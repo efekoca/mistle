@@ -289,7 +289,10 @@ impl Gpu {
         })?;
         // SAFETY: `buffer` was made by this device.
         let needs = unsafe { self.device.get_buffer_memory_requirements(buffer) };
-        let memory = self.allocate(needs, wanted)?;
+        let memory = self.allocate(needs, wanted).inspect_err(|_| {
+            // SAFETY: nothing uses `buffer` yet. The caller may ask again for other memory.
+            unsafe { self.device.destroy_buffer(buffer, None) };
+        })?;
         // SAFETY: `memory` is fresh and fits what `buffer` needs.
         check("bind a buffer", unsafe {
             self.device.bind_buffer_memory(buffer, memory, 0)

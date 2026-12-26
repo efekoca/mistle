@@ -34,7 +34,7 @@ use effects_render::{Snow, has_heap, object_windows, plow as vehicle, tree};
 
 use crate::cat::{self, Resident};
 use crate::control::Control;
-use crate::desktop::{Counts, Desktop, Room, Wish};
+use crate::desktop::{self, Counts, Desktop, Room, Wish};
 use crate::hesper::Hesper;
 use crate::hide::Curtain;
 use crate::ipc::Said;
@@ -1492,15 +1492,19 @@ impl App {
                 .filter(|_| *stays);
         }
         let pointer = pointer.map(|[x, y]| [x - frame.x, y - frame.y]);
-        let area = self.desktop.on(name, *room, |desk| {
+        let cat = grip.and(resident.as_ref()).map(|r| r.middle());
+        let areas = self.desktop.on(name, *room, |desk| {
             desk.set_cat(grip);
             let params = snow.params();
-            params.desktop_hover(desk, pointer?, &local.windows, panel, layer)
+            let hover = |at| params.desktop_hover(desk, at, &local.windows, panel, layer);
+            let mut areas = desktop::grips(desk, cat, layer);
+            areas.extend(pointer.and_then(hover).map(|area| area.rect));
+            areas
         });
         if !self.desktop.holding() {
             let windows = object_windows(layer, &local.windows);
             let covers = windows.iter().map(|w| w.frame).chain(panel);
-            self.overlay.reach(id, area.map(|a| a.rect), covers);
+            self.overlay.reach(id, &areas, covers);
         }
         let cat = resident.as_ref().map(|r| &r.cat);
         let drawing = cat.and_then(|cat| cat.visible());

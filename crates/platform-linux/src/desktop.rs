@@ -91,6 +91,20 @@ pub enum Wish {
     Separate,
 }
 
+/// Where a press takes hold of what lies on `desk`: every ball, the whole tree, and Kiri with her
+/// middle at `cat`. Known before the pointer gets there, as a quick hand presses at once.
+pub fn grips(desk: &Desk, cat: Option<[f64; 2]>, layer: ObjectLayer) -> Vec<Rect> {
+    let hit = |at| Some(desk.hit_area(at, &[], None, layer, false)?.rect);
+    let balls = desk.balls().map(|b| [b.x, b.center_y()]);
+    let mut grips: Vec<Rect> = balls.chain(cat).filter_map(hit).collect();
+    if let Some([x, base]) = desk.tree_base() {
+        // Its shape is known in bands, here from the ground up.
+        let next = |band: &Rect| hit([x, band.y - 0.5]);
+        grips.extend(std::iter::successors(hit([x, base - 0.5]), next));
+    }
+    grips
+}
+
 pub struct Desktop {
     /// By the screen's key.
     desks: Desks,
@@ -394,6 +408,37 @@ mod tests {
             assert_eq!(desktop.counts(&keys).undo, None);
             drop(desktop);
             assert_eq!(load(&path, &Settings::default()).counts(&keys).all, two);
+        });
+    }
+
+    #[test]
+    fn what_lies_there_can_be_taken_before_the_pointer_comes() {
+        in_folder("grips", |path| {
+            let mut settings = Settings::default();
+            let tree = Tree {
+                enabled: true,
+                ..settings.tree()
+            };
+            settings.apply(&Command::SetTree { tree }).unwrap();
+            let mut desktop = load(&path, &settings);
+            for layer in [ObjectLayer::Behind, ObjectLayer::Front] {
+                let wish = Wish::Snowball(500.0);
+                desktop.grant(wish, "A", ROOM, None, &[], true).unwrap();
+                step(&mut desktop, 60);
+                desktop.on("A", ROOM, |desk| {
+                    let grips = grips(desk, None, layer);
+                    let takes = |at| grips.iter().any(|r| r.contains(at));
+                    for ball in desk.balls() {
+                        assert!(takes([ball.x, ball.center_y()]), "{layer:?}");
+                    }
+                    let [x, base] = desk.tree_base().unwrap();
+                    let tip = desk.tree_scale() * 200.0;
+                    for up in 1..tip as i32 {
+                        assert!(takes([x, base - f64::from(up)]), "{up} of {tip}, {layer:?}");
+                    }
+                    assert!(!takes([x, base - tip - 2.0]) && !takes([650.0, 490.0]));
+                });
+            }
         });
     }
 
