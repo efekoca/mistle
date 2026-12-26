@@ -375,7 +375,7 @@ impl CatSchedule {
             (Loaf, Stage::Exit) => COIL + UNFOLD * (1. - phase),
             (Loaf, _) => COIL + UNFOLD * phase,
             (WakeUp, _) => COIL + WAKE * (1. - phase),
-            (Stand, _) => return 0.,
+            (Stand | Rub, _) => return 0.,
             (Sit, _) if self.beats.current().is_none() => return 0.,
             (Hug, _) => return 1.6,
             (SitFront | Turn | Crouch | Stretch | Shove, _) => return 0.8,

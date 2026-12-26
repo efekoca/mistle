@@ -422,7 +422,7 @@ impl FrameSet {
             }
             "front" | "turn" | "turnOut" | "sitTurn" | "sitTurnOut" | "rise" | "sit"
             | "stretch" | "loaf" | "curl" | "wake" | "dream" | "scoop" | "land" | "alarm"
-            | "alarmStand" | "peer" | "jolt" | "perk" => {
+            | "alarmStand" | "peer" | "jolt" | "perk" | "rub" => {
                 let range = &self.tracks[track];
                 (&self.poses[range.start], &self.poses[range.end - 1], t)
             }
@@ -749,9 +749,8 @@ fn gather_step(source: Pose, target: Pose) -> Pose {
             }
         }
         "sit" => seated = at,
-        "stretch" => {
-            // The paws reach their furthest point in the middle of the
-            // stretch. Return to the nearer of its two standing endpoints.
+        "stretch" | "rub" => {
+            // Both ends of the take are standing. Return to the nearer one.
             let end = if at < 0.5 { 0. } else { 1. };
             lead = 0.76 * (end - at).abs();
             if t < lead {
@@ -1081,7 +1080,7 @@ impl Motion {
                     (State::SitFront, Stage::Hold, _) => ("front", 1.),
                     (State::Crouch, Stage::Hold, _) => ("stalk", 1.),
                     (State::Sleep, Stage::Hold, _) if pose.0 != "curl" => ("sleep", 0.),
-                    (State::Stand, Stage::Hold, _) => ("stand", 0.),
+                    (State::Stand, Stage::Hold, "standRest") => ("stand", 0.),
                     _ if f.state == State::Carried => fall::grabbed(pose),
                     _ => pose,
                 });
@@ -1318,7 +1317,7 @@ impl Motion {
                     source @ (
                         "stand" | "standRest" | "start" | "walk" | "stop" | "plantStart"
                         | "plantWalk" | "plantStop" | "sit" | "stretch" | "land" | "cushion"
-                        | "absorb" | "softLand" | "alarmStand" | "shy" | "peer",
+                        | "absorb" | "softLand" | "alarmStand" | "shy" | "peer" | "rub",
                         _,
                     ),
                 ),
@@ -1739,6 +1738,7 @@ fn sample(f: &Frame<'_>) -> Pose {
         }
         Shy => ("shy", t),
         Peer => ("peer", t),
+        Rub => ("rub", t),
         Hop => ("hop", leap_phase(f.local_ms, 800., clip.duration[0])),
         Settle => ("settle", t),
         HopOut => ("hopOut", leap_phase(f.local_ms, 2000., clip.duration[0])),
@@ -2427,6 +2427,7 @@ pub(super) mod tests {
             (Stretch, "stretch"),
             (Shy, "shy"),
             (Peer, "peer"),
+            (Rub, "rub"),
             (Settle, "settle"),
         ] {
             for mode in 0..2 {

@@ -191,6 +191,10 @@ impl Beats {
         }
     }
 
+    pub fn blink_once(&mut self, at: Ms) {
+        self.due[Beat::SlowBlink as usize] = at;
+    }
+
     pub fn request(&mut self, beat: Beat, now: Ms) {
         let i = beat as usize;
         if self.active != Some(beat) && self.intervals[i].is_some() {

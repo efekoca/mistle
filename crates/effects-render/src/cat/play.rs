@@ -289,6 +289,22 @@ impl Play<'_> {
             dock: snow.dock(),
             fade: fade.filter(|_| layer != ObjectLayer::Front),
         };
+        let man = if let Some(x) = cat.schedule.snowman_from()
+            && cat.perch.is_none()
+            && !cat.covered
+            && !visit.running()
+            && !plow.running()
+            && cat.dock_y.is_none_or(|y| {
+                cat.dock_span == dock_surface(snow) && view.dock.is_some_and(|d| d.y == y)
+            })
+            && cat.drawing.contact.lift <= 7.5
+        {
+            let ground = cat.dock_y.unwrap_or(f64::from(p.screen[1]));
+            desk.snowman([x, ground], view)
+        } else {
+            None
+        };
+        cat.schedule.set_snowman(man);
         let mut cursor = cat.elapsed_ms;
         let end = cursor + f64::from(p.dt) * 1000.;
         let input = cat.pointer_input(desk, snow, view, now);

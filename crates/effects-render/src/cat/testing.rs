@@ -22,8 +22,8 @@ pub fn fixture() -> Vec<u8> {
             "rest" => 3,
             "spring" => 2,
             "climb" | "clingIn" | "clingOut" | "passIn" | "passOut" | "alight" | "alightOut" => 16,
-            "start" | "stop" => 20,
-            "walk" => 40,
+            "start" | "stop" => 41,
+            "walk" => 81,
             _ => frames::fall::steps(track).unwrap_or(1) as u32,
         };
         data.extend(count.to_le_bytes());

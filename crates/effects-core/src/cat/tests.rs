@@ -111,16 +111,16 @@ fn transitions_match_every_from_list_and_reach_all_states() {
         (SitFront, &[Sit, Petted]), (Loaf, &[Sit, LieDown, Petted]),
         (LieDown, &[Sleep]), (Sleep, &[WakeUp]), (WakeUp, &[Sit]),
         (Yawn, &[SitToStand, Sit, HopOut]), (SitToStand, &[Stand]),
-        (Stand, &[Stretch, Start, StandToSit, Turn, Crouch, Peer]), (Stretch, &[Stand]),
+        (Stand, &[Stretch, Start, StandToSit, Turn, Crouch, Peer, Rub]), (Stretch, &[Stand]),
         (Start, &[Walk, Stand]), (Walk, &[Stop, Stand]), (Stop, &[Stand]), (StandToSit, &[Sit]),
         (Turn, &[Sit, Stand, Crouch]), (Crouch, &[Sit, Bat, Pounce]), (Bat, &[Sit]),
         (Pounce, &[Hug, Sit]), (Hug, &[Sit]), (Shake, &[Sit]), (Petted, &[Loaf, Sit]),
         (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
         (Alarm, &[Spin, Dash, Leap]), (Spin, &[Dash, Leap]), (Dash, &[Leap]), (Leap, &[Climb]),
         (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]), (Shy, &[Stand]),
-        (Peer, &[Hop]), (Hop, &[Settle]), (Settle, &[Sit]), (HopOut, &[Stand]),
+        (Peer, &[Hop]), (Hop, &[Settle]), (Settle, &[Sit]), (HopOut, &[Stand]), (Rub, &[Stand]),
     ];
-    assert_eq!(GROUNDED.len(), 24);
+    assert_eq!(GROUNDED.len(), 25);
     let mut seen = vec![Sit];
     let mut i = 0;
     while i < seen.len() {
@@ -1543,6 +1543,7 @@ mod behavior;
 mod escape;
 mod motion;
 mod retreat;
+mod rub;
 
 #[test]
 fn desktop_stroll_reserves_takeoff_and_braking_room_and_keeps_position() {

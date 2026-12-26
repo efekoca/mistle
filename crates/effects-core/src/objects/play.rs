@@ -201,6 +201,45 @@ impl CatBody<'_> {
 }
 
 impl Desk {
+    /// The first object on either side has to be the snowman itself. No rolling a
+    /// loose ball into the stack to make room for the last step.
+    pub fn snowman(&self, [x, ground]: [f64; 2], view: View<'_>) -> Option<cat::Snowman> {
+        let distance = |o: &Object| (o.bottom().x - x).abs();
+        [-1., 1.]
+            .into_iter()
+            .filter_map(|sign| {
+                self.objects
+                    .iter()
+                    .filter(|o| {
+                        let b = o.bottom();
+                        (b.y + b.r - ground).abs() < 0.5 && (b.x - x) * sign > 0.
+                    })
+                    .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            })
+            .filter(|o| {
+                o.balls.len() >= 2
+                    && o.widest() == o.bottom().r
+                    // A wall can pinch off the spread, a hard landing can flatten the base.
+                    && (0.35..=0.85).contains(&o.bottom().spread)
+                    && !o.near
+                    && o.flight.is_none()
+                    && !self.holding_balls(o.id)
+                    && !view.windows.iter().any(|w| o.meets(&w.frame))
+                    && !view.fade.is_some_and(|r| o.meets(&r))
+            })
+            .map(|o| {
+                let b = o.bottom();
+                cat::Snowman {
+                    id: o.id,
+                    x: b.x,
+                    radius: b.r,
+                    ground,
+                }
+            })
+            .filter(|m| m.fits(x))
+            .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
+    }
+
     pub fn held_snowman(&self) -> Option<Ball> {
         let Hold::Balls { id, .. } = self.hold.as_ref()? else {
             return None;
