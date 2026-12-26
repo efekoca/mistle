@@ -573,6 +573,7 @@ impl Exact {
         areas: &[Area],
         pointer: Option<(f64, f64)>,
         windows_changed: bool,
+        current: impl FnOnce() -> bool,
     ) -> Pace {
         let now = Instant::now();
         let edge = match EDGE.load(Relaxed) {
@@ -597,16 +598,25 @@ impl Exact {
         if away(AUTOHIDE.load(Relaxed), placed.iter().map(Option::is_some)) {
             placed.clear();
         }
-        for (dock, at) in DOCKS.lock().unwrap().iter().zip(placed) {
+        // The display list, support or the hidden Dock can change while AX is answering.
+        let docks = DOCKS.lock().unwrap();
+        Self::publish(&docks, placed, crate::ax::on() && current() && !returning());
+        match self.settle.pace(now) {
+            Pace::Moving => Pace::Moving,
+            _ => Pace::Settling,
+        }
+    }
+
+    fn publish(docks: &[Dock], placed: Vec<Option<Rect>>, current: bool) {
+        if !current {
+            return;
+        }
+        for (dock, at) in docks.iter().zip(placed) {
             let mut previous = dock.lock().unwrap();
             if *previous != at {
                 *previous = at;
                 crate::render::check_visit_path();
             }
-        }
-        match self.settle.pace(now) {
-            Pace::Moving => Pace::Moving,
-            _ => Pace::Settling,
         }
     }
 
@@ -874,6 +884,29 @@ mod tests {
         let lower = place(&stacked, Some(Rect::new(254.0, 1976.0, 1004.0, 76.0)));
         assert_eq!(lower, [None, Some(Rect::new(254.0, 999.0, 1004.0, 81.0))]);
         assert_eq!(place(&screens, None), [None, None]);
+    }
+
+    #[test]
+    fn a_late_ax_reply_cannot_restore_a_side_dock_after_support_is_off() {
+        let docks = [Arc::new(Mutex::new(None))];
+        let screens = [area(0., 0., 1512., 982.)];
+        let side = place(&screens, Some(Rect::new(4., 200., 76., 600.)));
+        Exact::publish(&docks, side.clone(), true);
+        assert!(docks[0].lock().unwrap().is_some());
+
+        // Disabling support clears a side Dock while the next AX read is in flight.
+        *docks[0].lock().unwrap() = None;
+        Exact::publish(&docks, side, false);
+        assert_eq!(*docks[0].lock().unwrap(), None);
+    }
+
+    #[test]
+    fn a_late_ax_reply_cannot_move_the_dock_to_a_replacement_screen() {
+        let new = [Arc::new(Mutex::new(None))];
+        let old = [area(0., 0., 1512., 982.)];
+        let placed = place(&old, Some(Rect::new(254., 896., 1004., 76.)));
+        Exact::publish(&new, placed, false);
+        assert_eq!(*new[0].lock().unwrap(), None);
     }
 
     #[test]

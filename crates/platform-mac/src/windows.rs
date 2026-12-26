@@ -716,7 +716,7 @@ pub(crate) fn poll(
                     }
                     if fast && current() {
                         let changed = !ids.iter().copied().eq(last_ids.iter().map(|w| w.0));
-                        pace = exact.follow(&areas, pointer(), changed);
+                        pace = exact.follow(&areas, pointer(), changed, current);
                     }
                 } else {
                     departures.0.clear();
