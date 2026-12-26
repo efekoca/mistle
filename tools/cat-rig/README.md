@@ -38,7 +38,7 @@ The first one is where most mistakes show up. It walks through the movements and
 
 ## The file format
 
-A `.mcat` file starts with the eight bytes `MCAT3D18`. After that come 128 tracks in a fixed order, 8,655 frames in total. All numbers are little-endian.
+A `.mcat` file starts with the eight bytes `MCAT3D19`. After that come 130 tracks in a fixed order, 8,769 frames in total. All numbers are little-endian.
 
 Each track has a 12-byte name and a frame count. Each frame has 25 floats and a compressed picture. The floats say where the paws are and how much weight each one carries, where you can grab the cat, how far the frame has travelled and where the snowball sits.
 

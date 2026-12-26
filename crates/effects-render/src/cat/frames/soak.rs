@@ -323,6 +323,7 @@ fn day(set: &mut FrameSet, hz: Ms) -> (Stats, Vec<OneShot>, Vec<Checkpoint>) {
         let hour = (now / 3_600_000) as u8;
         let sec = now / 1000 % 3600;
         cat.set_local_hour(hour);
+        cat.set_purr(hour % 2 == 1);
         let work = matches!(hour, 8..=11 | 13..=17 | 20..=21);
         let idle_ms = if work && sec < 2100 {
             now % 8000
@@ -427,6 +428,7 @@ fn source(
     input: Input,
     state: State,
     beat: Option<Beat>,
+    purrs: bool,
     percent: Ms,
 ) -> (CatSchedule, Ms) {
     let mode = input.reduced as usize;
@@ -453,6 +455,7 @@ fn source(
         timing.beats.iter_mut().for_each(|b| b.states = &[]);
     }
     let mut cat = CatSchedule::new(percent, 720., timing);
+    cat.set_purr(purrs);
     cat.set_box(napping.then_some(832.), true);
     if state == Rub {
         cat.set_snowman(Some(effects_core::cat::Snowman {
@@ -519,6 +522,8 @@ fn source(
             let clip = TIMING.clip(state).for_posture(f.seated_turn);
             let length = match beat {
                 Some(b) => TIMING.beats[b as usize].duration[mode],
+                None if purrs && state == Sleep => 12_000,
+                None if purrs => 4300,
                 None if f.stage == Stage::Hold => 300,
                 None if state == Crouch && percent <= 40 => clip.exit[mode],
                 None => clip.duration[mode] - f.local_ms as Ms,
@@ -550,15 +555,20 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
             .filter(|s| {
                 !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy | Peer | Settle | Rub)
             })
-            .map(|s| (s, None));
+            .map(|s| (s, None, false));
         let beats = TIMING
             .beats
             .iter()
             .filter(|b| b.duration[mode] > 0)
-            .flat_map(|b| b.states.iter().map(move |&s| (s, Some(b.beat))));
-        let extra = [(Sit, Some(Beat::CatchFlake)), (Crouch, Some(Beat::TailTip))];
-        for (state, beat) in clips
+            .flat_map(|b| b.states.iter().map(move |&s| (s, Some(b.beat), false)));
+        let purrs = [(Petted, None, true), (Sleep, None, true)];
+        let extra = [
+            (Sit, Some(Beat::CatchFlake), false),
+            (Crouch, Some(Beat::TailTip), false),
+        ];
+        for (state, beat, purrs) in clips
             .chain(beats)
+            .chain(purrs)
             .chain(extra.into_iter().filter(|_| !reduced))
         {
             let cuts: &[Ms] = if state == Rub {
@@ -632,7 +642,7 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                 actions.push((Some(Event::Flee(refuge(0.))), Alarm));
                 for (mut action, expected) in actions {
                     stats.reset(set);
-                    let (mut cat, at) = source(&mut set.motion, input, state, beat, percent);
+                    let (mut cat, at) = source(&mut set.motion, input, state, beat, purrs, percent);
                     let from = cat.update(at, input, &[]);
                     assert_eq!(from.state, state);
                     if let Some(b) = beat {
@@ -666,7 +676,8 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                     } else {
                         input
                     };
-                    for tick in 0..=4 * hz {
+                    let settled = if purrs { 7 } else { 4 } * hz;
+                    for tick in 0..=settled {
                         let elapsed = tick * 1000 / hz;
                         let event = if tick == 0 {
                             action
@@ -707,7 +718,7 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                         if f.state == Dash {
                             break;
                         }
-                        if tick == 4 * hz {
+                        if tick == settled {
                             assert!(
                                 !matches!(
                                     f.state,
@@ -1108,7 +1119,7 @@ fn rapid_overlapping_seated_interactions_stay_continuous_at_15_30_60_hz() {
         for &(name, st, bt, pct, script) in &cases {
             let mut input = IDLE;
             set.motion = Motion::default();
-            let (mut cat, at) = source(&mut set.motion, input, st, bt, pct);
+            let (mut cat, at) = source(&mut set.motion, input, st, bt, false, pct);
             let first = cat.update(at, input, &[]);
             let (mut prev_pose, angle) = advance(&mut set.motion, &first);
             let (mut prev_feet, mut prev_ctr, mut prev_lifts) =
@@ -1254,7 +1265,7 @@ fn closing_a_window_keeps_short_drops_and_reaches_from_the_visible_pose() {
         ] {
             let set = drawing.frames.as_mut().unwrap();
             set.motion = Motion::default();
-            let (mut cat, now) = source(&mut set.motion, IDLE, state, beat, percent);
+            let (mut cat, now) = source(&mut set.motion, IDLE, state, beat, false, percent);
             let mut before = cat.update(now, IDLE, &[]);
             before.facing = facing;
             assert_eq!(before.state, state);

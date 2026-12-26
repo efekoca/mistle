@@ -71,7 +71,13 @@ impl Scene {
 
     pub(crate) fn remove_cat(&self) {
         self.set_cozy_box(None, false, false);
-        self.cat.take();
+        if self.cat.take().is_some() {
+            crate::purr::OUTPUT.stop();
+        }
+    }
+
+    pub(crate) fn cat_purr(&self) -> Option<effects_core::cat::purr::Sample> {
+        self.cat.borrow().as_ref().map(|r| r.cat.purr())
     }
 
     pub(crate) fn cat_in_box(&self) -> bool {

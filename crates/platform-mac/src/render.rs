@@ -304,6 +304,7 @@ impl Ticker {
                                 return None;
                             }
                             cat.limit_window_perches(s.work_area.get(), panels);
+                            cat.set_purr(crate::control::CAT_PURR.load(Relaxed));
                             Some(cat::Play {
                                 cat,
                                 idle,
@@ -378,6 +379,13 @@ impl Ticker {
         }
         if s.paused.load(Relaxed) {
             COUNTERS.paused_frames.fetch_add(1, Relaxed);
+        }
+        if let Some(sample) = s.scene.cat_purr() {
+            if s.can_start() {
+                crate::purr::OUTPUT.update::<crate::purr::Mac>(sample);
+            } else {
+                crate::purr::OUTPUT.stop();
+            }
         }
         COUNTERS.frames.fetch_add(1, Relaxed);
         let now = CACurrentMediaTime();
@@ -908,6 +916,7 @@ impl ScreenRender {
     pub(crate) fn stop(&self, concealed: bool) {
         self.snow.borrow_mut().hide_pointer();
         if self.scene.has_cat() {
+            crate::purr::OUTPUT.stop();
             let size = self.snow.borrow().params().screen.map(f64::from);
             crate::hit::desk(&self.key, size, |desk, _, _, _| {
                 self.scene.with_cat(|resident| {

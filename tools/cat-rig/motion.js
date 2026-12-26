@@ -260,14 +260,17 @@ export function pose(cat, frame) {
 }
 
 // All clips solve in model space and finish with the same parent-relative pose.
-export function syncBones(cat) {
+// A bone of another size leaves the ones on it as they are.
+export function syncBones(cat, sizes = new Map()) {
   for (const b of cat.bones) {
+    const size = sizes.get(b) ?? 1, base = sizes.get(b.parent) ?? 1;
+    b.scale.setScalar(size / base);
     if (!b.parent.isBone) {
       b.position.copy(b.p);
       b.quaternion.copy(b.q);
     } else {
       const inv = b.parent.q.clone().invert();
-      b.position.subVectors(b.p, b.parent.p).applyQuaternion(inv);
+      b.position.subVectors(b.p, b.parent.p).applyQuaternion(inv).divideScalar(base);
       b.quaternion.multiplyQuaternions(inv, b.q).normalize();
     }
   }

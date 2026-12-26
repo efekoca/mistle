@@ -177,6 +177,7 @@ struct SnowConfig {
     snowplow_auto: bool,
     cat_enabled: bool,
     cozy_box: bool,
+    cat_purr: bool,
     cat_coat: CatCoat,
     surprises: bool,
     pub tree_gifts: TreeGifts,
@@ -1575,6 +1576,7 @@ impl SettingsStore {
             snowplow_auto: self.is_saving() && settings.snowplow_auto.unwrap_or(false),
             cat_enabled,
             cozy_box: cat_enabled && settings.cozy_box(),
+            cat_purr: cat_enabled && settings.cat_purr(),
             cat_coat: settings.cat_coat(),
             surprises: self.is_saving() && system.power.flake_scale() >= 1.0,
             tree_gifts: self.tree_gifts,
@@ -1824,6 +1826,7 @@ impl StateInputs<'_> {
             snowplow_available: Some(self.event_available && self.event != Event::Hesper),
             cat_enabled: cat_available.then(|| s.cat_enabled()),
             cozy_box: cat_available.then(|| s.cozy_box()),
+            cat_purr: cat_available.then(|| s.cat_purr()),
             cat_coat: cat_available.then(|| s.cat_coat()),
             cat_name: cat_available.then(|| s.cat_name().to_owned()),
             cat_default_name: cat_available.then(|| effects_core::cat::DEFAULT_CAT_NAME.to_owned()),
@@ -8199,6 +8202,7 @@ mod tests {
             snowplow_auto: Some(true),
             cat_enabled: Some(true),
             cozy_box: Some(true),
+            cat_purr: Some(true),
             cat_coat: Some(CatCoat::Black),
             ..Settings::default()
         };
@@ -8222,7 +8226,7 @@ mod tests {
         saving.path = Some("settings.json".into());
         let ac_cfg = saving.snow_config_with_cat(normal, true);
         assert!(ac_cfg.snowplow_auto);
-        assert!(ac_cfg.cat_enabled && ac_cfg.cozy_box);
+        assert!(ac_cfg.cat_enabled && ac_cfg.cozy_box && ac_cfg.cat_purr);
         assert_eq!(ac_cfg.cat_coat, CatCoat::Black);
         assert!(ac_cfg.surprises);
         assert!(!saving.snow_config_with_cat(normal, false).cat_enabled);
@@ -8241,7 +8245,7 @@ mod tests {
         saving.settings = settings;
         let off_cfg = saving.snow_config_with_cat(normal, true);
         assert!(!off_cfg.snowplow_auto);
-        assert!(!off_cfg.cat_enabled && !off_cfg.cozy_box);
+        assert!(!off_cfg.cat_enabled && !off_cfg.cozy_box && !off_cfg.cat_purr);
         assert!(off_cfg.surprises);
     }
 
@@ -8465,6 +8469,7 @@ mod tests {
         let settings = Settings {
             cat_enabled: Some(true),
             cozy_box: Some(true),
+            cat_purr: Some(true),
             cat_coat: Some(CatCoat::Black),
             ..Settings::default()
         };
@@ -8472,10 +8477,12 @@ mod tests {
         let state = state_inputs(&store).build_with_cat(false);
         let line = Message::State(Box::new(state)).line();
         assert!(!line.contains("cozy_box"));
+        assert!(!line.contains("cat_purr"));
         assert!(!line.contains("cat_enabled") && !line.contains("cat_coat"));
         assert!(!line.contains("cat_name") && !line.contains("cat_default_name"));
         let state = state_inputs(&store).build_with_cat(true);
         assert_eq!(state.cozy_box, Some(true));
+        assert_eq!(state.cat_purr, Some(true));
         assert_eq!(state.cat_enabled, Some(true));
         assert_eq!(state.cat_coat, Some(CatCoat::Black));
         assert_eq!(

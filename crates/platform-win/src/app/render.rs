@@ -1247,6 +1247,7 @@ impl RenderState {
                         scene.notify_cat_snowfall_stopped();
                     }
                     if scene.has_cat() {
+                        crate::purr::OUTPUT.stop();
                         self.desktop
                             .desk(&mon.key, mon.monitor.size_points(), |desk, _, _, _| {
                                 scene.with_cat(|resident| {
@@ -1608,6 +1609,7 @@ impl RenderState {
                                         crate::wallpaper::local_time_now().hour()
                                     });
                                     resident_cat.set_local_hour(hour);
+                                    resident_cat.set_purr(self.config.cat_purr);
                                     resident_cat.limit_window_perches(
                                         mon.monitor.perch_area(),
                                         &self.global_snapshot.no_perch,
@@ -1789,7 +1791,17 @@ impl RenderState {
             }
 
             match frame.present() {
-                Ok(PresentStatus::Presented | PresentStatus::Occluded) => {
+                Ok(status @ (PresentStatus::Presented | PresentStatus::Occluded)) => {
+                    if cat_owner == Some(screen_index) {
+                        if status == PresentStatus::Presented
+                            && mon.active_gate.load(Acquire)
+                            && let Some(resident) = &scene.cat
+                        {
+                            crate::purr::OUTPUT.update::<crate::purr::Windows>(resident.cat.purr());
+                        } else {
+                            crate::purr::OUTPUT.stop();
+                        }
+                    }
                     if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
                         != GateDecision::Proceed
                     {

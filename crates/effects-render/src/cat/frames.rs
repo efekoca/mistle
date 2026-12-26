@@ -11,6 +11,7 @@ use std::{
     sync::LazyLock,
 };
 
+mod breath;
 pub(super) mod codec;
 pub(super) mod fall;
 #[cfg(test)]
@@ -154,6 +155,8 @@ pub(super) const TRACKS: &[&str] = &[
     "perk",
     "burst",
     "rub",
+    "purr",
+    "purrAsleep",
 ];
 
 /// Tracks in which all four paws can be off the ground.
@@ -259,7 +262,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D18";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D19";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -892,6 +895,13 @@ fn leap_phase(ms: f64, quick: f64, duration: u64) -> f64 {
     pose(ms) / pose(duration as f64)
 }
 
+/// The rest of a breath in the seat, over within the first part of the time.
+fn breathe_out((track, at): Pose, t: f64) -> Option<Pose> {
+    let end = breath::seated_end(at);
+    let lead = 1.2 * (at - end).abs();
+    (t < lead).then_some((track, at + (end - at) * t / lead))
+}
+
 // Retract a gesture from its last displayed sample. Each optional second
 // clip starts at a matching pose, including the quiet ones of the hug.
 fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
@@ -931,6 +941,9 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
     if track == "pet" && next == "pet" {
         return Some(("pet", at + (1. - at) * t.clamp(0., 1.)));
     }
+    if track == "purr" && next == "pet" {
+        return Some(breathe_out(source, t).unwrap_or(("pet", 1.)));
+    }
     if track == "swat" && next == "swat" {
         if t <= 0. {
             return Some(source);
@@ -955,6 +968,7 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
         "alarm" => (0., 0.3, None, 0.),
         "pet" => (0., 0.27, None, 0.),
         "petLean" => (nearest, 0.23, Some(("pet", 1.)), 0.27),
+        "purr" => (breath::seated_end(at), 0.46, Some(("pet", 1.)), 0.27),
         "shake" | "yawn" | "quietYawn" => (nearest, 0.66, None, 0.),
         "stalk" => (0., 0.55, None, 0.),
         "ready" => (0., 0.21, Some(("stalk", 1.)), 0.52),
@@ -1262,6 +1276,11 @@ impl Motion {
             ) if track == pose.0 => {
                 pose.1 *= amount;
             }
+            (State::Petted, Stage::Exit, Some(source @ ("purr", at))) => {
+                let t = 1. - pose.1;
+                let lead = 1.2 * (at - breath::seated_end(at)).abs();
+                pose = breathe_out(source, t).unwrap_or(("pet", 1. - (t - lead) / (1. - lead)));
+            }
             (State::Crouch, Stage::Exit, Some(("standStalk", amount))) if amount < 0.82 => {
                 let t = 1. - pose.1;
                 let split = 0.45 * amount;
@@ -1503,12 +1522,22 @@ impl Motion {
             )
             && !f.reduced
         {
-            if self.last.is_some_and(|(state, stage, previous)| {
-                state == f.state && stage == f.stage && previous.0 != pose.0
-            }) {
+            const PERIOD: f64 = breath::PERIOD_MS;
+            let last = self
+                .last
+                .filter(|last| (last.0, last.1) == (f.state, f.stage));
+            let breathing = last
+                .map(|(_, _, pose)| pose)
+                .filter(|last| last.0 == pose.0 || last.0 == "purrAsleep");
+            if last.is_some() && breathing.is_none() {
                 self.breath_origin = f.local_ms;
             }
-            pose.1 = ((f.local_ms - self.breath_origin).max(0.) % 3200.) / 3200.;
+            pose.1 = ((f.local_ms - self.breath_origin).max(0.) % PERIOD) / PERIOD;
+            if let ("sleep", Some(last)) = (pose.0, breathing) {
+                let ms = raw_ms - self.last_ms.unwrap_or(raw_ms);
+                pose = breath::asleep(last, pose.1, ms, f.purr);
+                self.breath_origin = f.local_ms - breath::plain(pose) * PERIOD;
+            }
         }
         if matches!(pose.0, "start" | "walk" | "stop") {
             self.last_stride = Some(pose);
@@ -1648,9 +1677,10 @@ fn sample(f: &Frame<'_>) -> Pose {
         Sit => ("rest", 0.),
         SitFront if f.stage == Stage::Hold => ("frontRest", 0.),
         SitFront => ("front", envelope()),
-        Petted if f.stage == Stage::Hold && !f.reduced => {
-            ("petLean", (f.local_ms / TIMING.pet_sway as f64) % 1.)
-        }
+        Petted if f.stage == Stage::Hold && !f.reduced => f.purr.map_or(
+            ("petLean", (f.local_ms / TIMING.pet_sway as f64) % 1.),
+            breath::seated,
+        ),
         Petted => ("pet", envelope()),
         Loaf if f.stage == Stage::Hold => ("loafRest", 0.),
         Loaf => ("loaf", envelope()),
@@ -1969,6 +1999,12 @@ impl Drawing {
         frames.map_or(0., |frames| frames.poses[frames.index(pose)].travel)
     }
 
+    /// How much of the breath that she is drawn in is over, if she sleeps.
+    pub(super) fn breath(&self) -> f64 {
+        let last = self.frames.as_ref().and_then(|frames| frames.motion.last);
+        last.map_or(0., |(.., pose)| breath::over(pose))
+    }
+
     fn clear(&mut self) {
         self.count = 0;
         self.contact = play::Contact::default();
@@ -2150,6 +2186,7 @@ pub(super) mod tests {
             boxed: None,
             reduced: false,
             beat: None,
+            purr: None,
             next_change_ms: None,
             events: &[],
         }
