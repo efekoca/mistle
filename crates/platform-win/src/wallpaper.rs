@@ -841,10 +841,6 @@ impl<B: Backend> Manager<B> {
         }
         self.save_previous(previous, checkpoint, &mut persist)?;
 
-        if !writes.is_empty() {
-            self.fill(previous);
-        }
-
         let mut applied = 0;
         let mut first_err = None;
         for w in &writes {
@@ -867,6 +863,9 @@ impl<B: Backend> Manager<B> {
                     failed_rollback.push(w.key.as_str());
                 }
             }
+            if !failed_rollback.is_empty() {
+                self.fill(previous);
+            }
             let mut rollback = previous.clone();
             for w in &writes {
                 if w.remember.is_some() && !failed_rollback.contains(&w.key.as_str()) {
@@ -879,6 +878,10 @@ impl<B: Backend> Manager<B> {
             return Err(err);
         }
 
+        // Fill affects the whole desktop, even if the first picture failed to change.
+        if !writes.is_empty() {
+            self.fill(previous);
+        }
         Ok(next_due)
     }
 
@@ -1725,7 +1728,7 @@ mod tests {
         assert!(turn_on(&mut mgr, &mut prev).is_err());
         assert_eq!(prev.0, [("a".to_owned(), r"C:\old.jpg".to_owned())]);
         mgr.backend().fail_rules.borrow_mut().clear();
-        *mgr.backend().position.borrow_mut() = 2;
+        assert_eq!(*mgr.backend().position.borrow(), 2);
 
         turn_on(&mut mgr, &mut prev).unwrap();
         assert_eq!(mgr.active_ownership(&targets), [true]);
