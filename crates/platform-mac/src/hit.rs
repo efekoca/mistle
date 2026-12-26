@@ -390,6 +390,18 @@ struct Target {
     front: bool,
 }
 
+impl Target {
+    fn press(&self, desk: &mut Desk, at: [f64; 2], layer: ObjectLayer, now: f64) -> bool {
+        // A new press may beat the check for a lost mouse-up.
+        desk.cancel_drag(now);
+        self.front == (layer == ObjectLayer::Front)
+            && desk
+                .hit_area(at, &[], None, layer, false)
+                .is_some_and(|area| area.kind == self.kind)
+            && desk.grab(at, now)
+    }
+}
+
 struct Hit {
     panel: Retained<NSPanel>,
     view: Retained<HitView>,
@@ -601,10 +613,7 @@ fn pointer(phase: Phase) {
             [s.width, s.height],
             |d, _, layer, _| match phase {
                 Phase::Down => {
-                    hit.pressed = target.front == (layer == ObjectLayer::Front)
-                        && d.hit_area(local, &[], None, layer, false)
-                            .is_some_and(|area| area.kind == target.kind)
-                        && d.grab(local, now);
+                    hit.pressed = target.press(d, local, layer, now);
                     check_undo = hit.pressed && d.holding_ball();
                 }
                 Phase::Drag if hit.pressed => {
@@ -649,6 +658,26 @@ mod tests {
     fn saved() {
         save();
         flush();
+    }
+
+    #[test]
+    fn a_second_press_before_the_lost_release_check_can_let_go() {
+        let mut desk = Desk::new(800., 500., &[]);
+        assert!(desk.add(100.));
+        let at = [100., 492.];
+        let layer = ObjectLayer::Behind;
+        let target = Target {
+            key: "A".into(),
+            screen: Rect::new(0., 0., 800., 500.),
+            kind: HitKind::Object { front: false },
+            front: false,
+        };
+        assert!(target.press(&mut desk, at, layer, 0.));
+        if target.press(&mut desk, at, layer, 0.2) {
+            desk.release(0.3);
+        }
+        assert!(!desk.holding());
+        assert!(desk.hit_area(at, &[], None, layer, false).is_some());
     }
 
     #[test]
