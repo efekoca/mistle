@@ -27,6 +27,8 @@ case $# in
 esac
 
 cd "$(dirname "$0")/.."
+while [[ "$output" == */ ]]; do output=${output%/}; done
+[[ -n "$output" ]] || { echo "Choose a wallpaper output directory." >&2; exit 1; }
 [[ "$output" = /* ]] || output="$PWD/$output"
 quality=${QUALITY:-0.92}
 
@@ -37,9 +39,8 @@ trap 'rm -rf "$stage"' EXIT
 swift run --package-path tools/dynamic-heic -c release dynamic-heic \
     export assets/art/wallpapers/winter "$stage" --quality "$quality"
 
-chmod 0755 "$stage"
-rm -rf "$output"
-mv "$stage" "$output"
+mkdir -p "$output"
+mv -f "$stage"/* "$output/"
 
 size=$(du -sh "$output" | awk '{print $1}')
 echo "Exported Windows wallpapers to $output ($size)"
