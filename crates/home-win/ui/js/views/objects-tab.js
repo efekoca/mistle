@@ -147,6 +147,7 @@ export class PostcardController {
     this.lastSavedKind = null;
     this.previewRenderer = null;
     this.previewRendererKey = null;
+    this.stopAnimation();
     this.onChange();
   }
 

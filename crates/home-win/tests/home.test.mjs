@@ -86,3 +86,23 @@ test("a second wallpaper restore gets its own identical acknowledgement", (t) =>
     tick();
   }
 });
+
+test("changing postcard aspect while a clip frame is queued keeps the preview moving", async () => {
+  const { PostcardController } = await import("../ui/js/views/objects-tab.js");
+  const drawn = [];
+  const renderer = { renderTo: () => drawn.push(postcard.aspect) };
+  const postcard = new PostcardController(() => requestAnimationFrame(() => {
+    postcard.previewRenderer = renderer;
+    postcard.drawStaticOrAnimate(true);
+  }));
+  postcard.format = "clip";
+  postcard.previewRenderer = renderer;
+  postcard.startAnimation();
+  postcard.setAspect("portrait");
+  tick();
+  tick(200);
+  tick(300);
+  postcard.stopAnimation();
+  assert.deepEqual(drawn, ["portrait", "portrait"]);
+  assert.equal(frames.size, 0);
+});
