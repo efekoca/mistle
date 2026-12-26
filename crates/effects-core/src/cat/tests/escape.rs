@@ -22,6 +22,7 @@ fn at(from: f64, leap: f64, strokes: u8) -> Refuge {
         },
         strokes,
         drop: None,
+        boxed: false,
     }
 }
 
@@ -127,6 +128,7 @@ fn dive(ahead: f64, beyond: f64, height: f64) -> (Input, CatSchedule, Refuge) {
         side: Facing::Right,
         strokes: 2,
         drop: Some(Drop { end: 900., height }),
+        boxed: false,
     };
     let mut cat = CatSchedule::new(17, 900. - ahead, CatTiming::default());
     assert!(cat.update(0, docked, &[]).on_dock);
@@ -370,19 +372,23 @@ fn a_cat_that_was_asleep_takes_longer_to_get_going() {
     };
     let mut cat = CatSchedule::new(17, 400., timing);
     cat.update(0, WORK, &[]);
-    assert_eq!(alarm(&cat), Some(500));
-    let mut now = 0;
+    let (mut now, mut last) = (0, 500);
+    assert_eq!(alarm(&cat), Some(last));
     while cat.state != Sleep {
         now += 10;
         cat.update(now, WORK, &[]);
+        let ms = alarm(&cat).unwrap();
+        assert!(ms.abs_diff(last) <= 80, "{:?} {last} -> {ms}", cat.state);
+        assert!((cat.state, cat.stage) != (Loaf, Stage::Hold) || ms == 650);
+        last = ms;
     }
-    assert_eq!(alarm(&cat), Some(500 + 1056));
+    assert_eq!(last, 1000);
     let f = cat.update(now + 10, WORK, &[Event::Flee(refuge)]);
     assert_eq!((f.state, f.local_ms), (Alarm, 0.));
     // The pose keeps its place in the clip however long that takes.
-    let f = cat.update(now + 10 + 778, WORK, &[]);
+    let f = cat.update(now + 10 + 500, WORK, &[]);
     assert_eq!((f.state, f.local_ms), (Alarm, 250.));
-    assert_eq!(cat.update(now + 10 + 1556, WORK, &[]).state, Dash);
+    assert_eq!(cat.update(now + 10 + 1000, WORK, &[]).state, Dash);
 }
 
 #[test]

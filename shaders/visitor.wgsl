@@ -280,6 +280,10 @@ fn in_snow(color: vec4f, world: vec2f, px: f32, piles: u32) -> vec4f {
 
 // One bit for each pile that can reach her, so that a pixel doesn't have to test them all.
 fn piles_near_cat() -> u32 {
+    // SLOTS + 2 is the Cozy Box, the front of which is before her there.
+    if cat.slot == SLOTS + 2u {
+        return 0u;
+    }
     let front = (params.foreground_balls & FRONT_LAYER) != 0u;
     let at = cat.anchor;
     var piles = 0u;

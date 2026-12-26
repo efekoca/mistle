@@ -4,7 +4,8 @@ use crate::{ObjectLayer, Rect};
 
 const HALF: f64 = 46.0;
 const HEIGHT: f64 = 35.5;
-const LEAP: [f64; 2] = [112., 98.];
+/// How far from its middle the cat leaps in from on the left and lands again on the right.
+pub(crate) const LEAP: [f64; 2] = [112., 98.];
 
 #[derive(Default)]
 pub(super) struct Placement {
@@ -54,10 +55,11 @@ impl Desk {
         }
     }
 
-    pub fn cozy_box_front(&self, layer: ObjectLayer) -> bool {
+    /// Whether it is before the windows. In the hand it stays behind them if the cat is `inside`.
+    pub fn cozy_box_front(&self, layer: ObjectLayer, inside: bool) -> bool {
         match layer {
             ObjectLayer::Front => true,
-            ObjectLayer::Moving => self.dragging_cozy_box(),
+            ObjectLayer::Moving => self.dragging_cozy_box() && !inside,
             ObjectLayer::Behind => false,
         }
     }
@@ -69,6 +71,26 @@ impl Desk {
     /// Bottom centre of cozy-box.svg in screen points.
     pub fn cozy_box_base(&self) -> Option<[f64; 2]> {
         Some(self.cozy_box.motion.shown(self.cozy_box.target?))
+    }
+
+    /// The same while it is neither held nor on its way.
+    pub fn resting_cozy_box(&self) -> Option<[f64; 2]> {
+        let rests = !self.dragging_cozy_box() && self.cozy_box.motion.is_over();
+        self.cozy_box_base().filter(|_| rests)
+    }
+
+    /// Whether the front of the box hides a cat in it at `at`.
+    pub(super) fn behind_box(&self, at: [f64; 2]) -> bool {
+        self.cozy_box_base().is_some_and(|[x, y]| {
+            let (across, up) = (at[0] - x, y - at[1]);
+            // Its foot rises from the corner in front to both sides.
+            let foot = if across < 14.5 {
+                (14.5 - across) * 8.5 / 60.5
+            } else {
+                (across - 14.5) * 8.5 / 31.5
+            };
+            across.abs() <= HALF && (foot..foot + 19.).contains(&up)
+        })
     }
 
     /// Its left and right end if it stands at height `y`.

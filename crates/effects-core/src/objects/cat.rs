@@ -98,6 +98,8 @@ pub struct CatTarget {
     pub anchor: [f64; 2],
     pub screen: [f64; 2],
     pub falling: bool,
+    /// She is in the Cozy Box.
+    pub boxed: bool,
     parts: [CatPart; 3],
     part_count: u8,
     bounds: Rect,
@@ -120,6 +122,7 @@ impl CatTarget {
             anchor,
             screen,
             falling: false,
+            boxed: false,
             parts: [empty_part; 3],
             part_count: 0,
             bounds: Rect::new(anchor[0], anchor[1], 0.0, 0.0),
@@ -368,6 +371,12 @@ pub(super) struct Placement {
 impl Desk {
     pub fn set_cat(&mut self, target: Option<CatTarget>) {
         self.cat.target = target;
+    }
+
+    /// Whether something else is before the cat at `at`.
+    pub(super) fn before_cat(&self, at: [f64; 2]) -> bool {
+        self.under(at).is_some_and(|(i, _)| self.objects[i].near)
+            || self.cat.target.is_some_and(|cat| cat.boxed) && self.behind_box(at)
     }
 
     pub fn cat_hit(&self, at: [f64; 2]) -> Option<Rect> {

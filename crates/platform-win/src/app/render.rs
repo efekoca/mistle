@@ -1641,11 +1641,9 @@ impl RenderState {
                                     formed_snowman,
                                 }
                             });
-                            scene.set_cozy_box(
-                                desk.cozy_box_base(),
-                                false,
-                                desk.cozy_box_front(layer),
-                            );
+                            let inside = scene.cat_in_box();
+                            let front = desk.cozy_box_front(layer, inside);
+                            scene.set_cozy_box(desk.cozy_box_base(), inside, front);
                             scene.set_snowmen(desk.snowman_heads(), style);
                             (tree, desk.tree_base(), desk.tree_scale(), changed_event)
                         });

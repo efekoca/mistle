@@ -332,8 +332,9 @@ impl Ticker {
                             }
                         });
                     }
-                    s.scene
-                        .set_cozy_box(desk.cozy_box_base(), false, desk.cozy_box_front(layer));
+                    let inside = s.scene.cat_in_box();
+                    let front = desk.cozy_box_front(layer, inside);
+                    s.scene.set_cozy_box(desk.cozy_box_base(), inside, front);
                     s.scene.set_snowmen(desk.snowman_heads(), style);
                     (tree, desk.tree_base(), desk.tree_scale(), layer)
                 });

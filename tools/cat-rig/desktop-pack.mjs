@@ -107,7 +107,7 @@ if (!stale.every((id) => Object.hasOwn(tracks, id))) throw Error('Unknown track 
 await mkdir(dest, { recursive: true });
 for (const coat of Object.keys(coats)) {
   if (only && only !== coat) continue;
-  const parts = [Buffer.from('MCAT3D15')];
+  const parts = [Buffer.from('MCAT3D17')];
   const ready = base ? recorded(await readFile(resolve(base, coat + '.mcat'))) : new Map();
   for (const id of stale) ready.delete(id);
   await withCanvas(async (page, load) => {

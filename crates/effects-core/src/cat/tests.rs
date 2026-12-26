@@ -107,19 +107,20 @@ fn transitions_match_every_from_list_and_reach_all_states() {
     let timing = CatTiming::default();
     #[rustfmt::skip]
     let edges: &[(State, &[State])] = &[
-        (Sit, &[SitFront, Loaf, Yawn, SitToStand, Turn, Crouch, Bat, Shake, Petted, Shove, Shy]),
+        (Sit, &[SitFront, Loaf, Yawn, SitToStand, Turn, Crouch, Bat, Shake, Petted, Shove, Shy, HopOut]),
         (SitFront, &[Sit, Petted]), (Loaf, &[Sit, LieDown, Petted]),
         (LieDown, &[Sleep]), (Sleep, &[WakeUp]), (WakeUp, &[Sit]),
-        (Yawn, &[SitToStand, Sit]), (SitToStand, &[Stand]),
-        (Stand, &[Stretch, Start, StandToSit, Turn, Crouch]), (Stretch, &[Stand]),
+        (Yawn, &[SitToStand, Sit, HopOut]), (SitToStand, &[Stand]),
+        (Stand, &[Stretch, Start, StandToSit, Turn, Crouch, Peer]), (Stretch, &[Stand]),
         (Start, &[Walk, Stand]), (Walk, &[Stop, Stand]), (Stop, &[Stand]), (StandToSit, &[Sit]),
         (Turn, &[Sit, Stand, Crouch]), (Crouch, &[Sit, Bat, Pounce]), (Bat, &[Sit]),
         (Pounce, &[Hug, Sit]), (Hug, &[Sit]), (Shake, &[Sit]), (Petted, &[Loaf, Sit]),
         (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
         (Alarm, &[Spin, Dash, Leap]), (Spin, &[Dash, Leap]), (Dash, &[Leap]), (Leap, &[Climb]),
         (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]), (Shy, &[Stand]),
+        (Peer, &[Hop]), (Hop, &[Settle]), (Settle, &[Sit]), (HopOut, &[Stand]),
     ];
-    assert_eq!(GROUNDED.len(), 22);
+    assert_eq!(GROUNDED.len(), 24);
     let mut seen = vec![Sit];
     let mut i = 0;
     while i < seen.len() {

@@ -56,6 +56,7 @@ impl Cat {
         }
         let flakes = snow.falling();
         if flakes == 0
+            || self.schedule.in_box()
             || d.amount == d.full
             || self.stage != Stage::Hold
             || !matches!(
@@ -108,6 +109,7 @@ fn shed_ms(state: State) -> Option<u64> {
         State::Start | State::Walk | State::Stop => Some(SHED_MS),
         State::Hug => Some(HUG_SHED_MS),
         State::Spin | State::Dash | State::Leap | State::Climb | State::Alight => Some(RUN_SHED_MS),
+        State::Hop | State::HopOut => Some(RUN_SHED_MS),
         _ => None,
     }
 }

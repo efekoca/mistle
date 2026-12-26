@@ -2,7 +2,7 @@
 //! clock, selects the pose. Each capture includes its own support and hit data.
 use super::*;
 use effects_core::{
-    cat::{BOUND_MS, Beat, Cue, STROKE_MS, bolt_phase},
+    cat::{BOUND_MS, BURST_MS, Beat, Cue, STROKE_MS, bolt_phase, rouse},
     objects::CatPart,
 };
 use std::{
@@ -146,11 +146,21 @@ pub(super) const TRACKS: &[&str] = &[
     "shove",
     "shoveNear",
     "shy",
+    "peer",
+    "settle",
+    "hop",
+    "hopOut",
+    "jolt",
+    "perk",
+    "burst",
 ];
 
 /// Tracks in which all four paws can be off the ground.
 fn running(id: &str) -> bool {
-    matches!(id, "spin" | "spinOut" | "bolt" | "dash" | "leap" | "shy") || upright(id)
+    matches!(
+        id,
+        "spin" | "spinOut" | "bolt" | "burst" | "dash" | "leap" | "shy" | "hop" | "hopOut"
+    ) || upright(id)
 }
 
 /// Tracks up on an edge and off it again.
@@ -248,7 +258,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D15";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D17";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -371,8 +381,9 @@ impl FrameSet {
                     t,
                 )
             }
-            "spin" | "spinOut" => {
-                let coil = &self.poses[self.tracks["alarm"].end - 1];
+            "spin" | "spinOut" | "hop" => {
+                let coil = if track == "hop" { "peer" } else { "alarm" };
+                let coil = &self.poses[self.tracks[coil].end - 1];
                 return Some((coil.feet.map(|p| p[0] - coil.shift), coil.weights));
             }
             _ if fall::airborne(track)
@@ -409,7 +420,7 @@ impl FrameSet {
             }
             "front" | "turn" | "turnOut" | "sitTurn" | "sitTurnOut" | "rise" | "sit"
             | "stretch" | "loaf" | "curl" | "wake" | "dream" | "scoop" | "land" | "alarm"
-            | "alarmStand" => {
+            | "alarmStand" | "peer" | "jolt" | "perk" => {
                 let range = &self.tracks[track];
                 (&self.poses[range.start], &self.poses[range.end - 1], t)
             }
@@ -729,7 +740,7 @@ fn gather_step(source: Pose, target: Pose) -> Pose {
                 return (track, (ms + 9. * (ms - 620.).clamp(0., 108.)) / 2600.);
             }
         }
-        "alarmStand" => {
+        "alarmStand" | "peer" => {
             lead = 0.25 * at;
             if t < lead {
                 return (track, at * (1. - t / lead));
@@ -797,6 +808,53 @@ fn unfold((track, at): Pose, target: Pose) -> Pose {
     }
 }
 
+// From a nap into the coil, each part at a pace of its own. The schedule leaves as long for it.
+fn spring_up((track, at): Pose, (_, t): Pose) -> Pose {
+    use rouse::*;
+    let at = at.clamp(0., 1.);
+    let (lead, last, next, length) = match track {
+        "sleep" => (0., 0., "jolt", JOLT),
+        "curl" => (UNCURL * at, 0., "perk", PERK),
+        "loaf" if at == 1. => (0., 0., "perk", PERK),
+        "loaf" => (UNFOLD * at, 0., "alarm", COIL),
+        "wake" => (WAKE * (1. - at), 1., "alarm", COIL),
+        _ => unreachable!(),
+    };
+    let ms = t * (lead + length);
+    if ms < lead {
+        (track, at + (last - at) * ms / lead)
+    } else {
+        (next, (ms - lead) / length)
+    }
+}
+
+// All the way into the coil, and from that up to sitting.
+fn uncoil((track, at): Pose, target: Pose) -> Pose {
+    const COIL: f64 = 0.25;
+    const SIT: f64 = 0.3;
+    let (next, t) = grounded_target(target);
+    let lead = COIL * (1. - at);
+    let end = lead + SIT;
+    if t < lead {
+        (track, at + (1. - at) * t / lead)
+    } else if t < end {
+        ("alarm", 1. - (t - lead) / SIT)
+    } else {
+        (next, (t - end) / (1. - end))
+    }
+}
+
+// Up from the low crouch in the box before anything else.
+fn sit_up((track, at): Pose, target: Pose) -> Pose {
+    let (next, t) = grounded_target(target);
+    let lead = 0.5 * (1. - at);
+    if t < lead {
+        (track, at + (1. - at) * t / lead)
+    } else {
+        (next, (t - lead) / (1. - lead))
+    }
+}
+
 fn life_duration(track: &str) -> Option<f64> {
     let beat = match track {
         "wash" => Beat::Wash,
@@ -825,6 +883,12 @@ fn startle_phase(ms: f64, duration: f64) -> f64 {
     } else {
         RECOIL + (1. - RECOIL) * (ms - REFLEX_MS) / (duration - REFLEX_MS)
     }
+}
+
+// The leaps over the rim of the Cozy Box hold 40 poses a second, and 60 in the quick one.
+fn leap_phase(ms: f64, quick: f64, duration: u64) -> f64 {
+    let pose = |ms: f64| 2. * ms + (ms - quick).clamp(0., 1000.);
+    pose(ms) / pose(duration as f64)
 }
 
 // Retract a gesture from its last displayed sample. Each optional second
@@ -1252,19 +1316,36 @@ impl Motion {
                     source @ (
                         "stand" | "standRest" | "start" | "walk" | "stop" | "plantStart"
                         | "plantWalk" | "plantStop" | "sit" | "stretch" | "land" | "cushion"
-                        | "absorb" | "softLand" | "alarmStand" | "shy",
+                        | "absorb" | "softLand" | "alarmStand" | "shy" | "peer",
                         _,
                     ),
                 ),
             ) => {
                 pose = gather_step(source, pose);
             }
+            (State::Alarm, Stage::Clip, Some(source @ ("loaf" | "curl" | "sleep" | "wake", _))) => {
+                pose = spring_up(source, pose);
+            }
             (
-                State::Startled | State::Alarm | State::Carried | State::Petted | State::Land,
+                State::Startled | State::Carried | State::Petted | State::Land,
                 Stage::Clip,
                 Some(source @ ("loaf" | "curl" | "sleep" | "wake", _)),
             ) => {
                 pose = unfold(source, pose);
+            }
+            (
+                State::Startled | State::Carried | State::Land,
+                Stage::Clip,
+                Some(source @ ("jolt" | "perk", _)),
+            ) => {
+                pose = uncoil(source, pose);
+            }
+            (
+                State::Startled | State::Alarm | State::Carried | State::Petted | State::Land,
+                Stage::Clip,
+                Some(source @ ("settle", _)),
+            ) => {
+                pose = sit_up(source, pose);
             }
             (State::Sit, Stage::Hold, Some(source)) if f.local_ms < 1280. => {
                 // Mouse-down cancels play before the drag threshold. Restore
@@ -1655,6 +1736,10 @@ fn sample(f: &Frame<'_>) -> Pose {
             }
         }
         Shy => ("shy", t),
+        Peer => ("peer", t),
+        Hop => ("hop", leap_phase(f.local_ms, 800., clip.duration[0])),
+        Settle => ("settle", t),
+        HopOut => ("hopOut", leap_phase(f.local_ms, 2000., clip.duration[0])),
         Startled if f.reduced => ("quietFlinch", t),
         Startled => ("flinch", startle_phase(f.local_ms, clip.duration[0] as f64)),
         Alarm => ("alarm", t),
@@ -1666,6 +1751,7 @@ fn sample(f: &Frame<'_>) -> Pose {
                 ("spinOut", 2. - f.local_ms / swap)
             }
         }
+        Dash if f.bursts => ("burst", f.local_ms / BURST_MS as f64),
         Dash if f.stage == Stage::Clip => ("bolt", bolt_phase(t)),
         Dash => ("dash", f.local_ms / BOUND_MS as f64),
         Leap if f.close => ("leap", spring_phase(t)),
@@ -1977,7 +2063,10 @@ impl Drawing {
         }
         if self.uniforms.slot < SLOTS as u32
             && landing.is_none()
-            && matches!(pose.0, "start" | "walk" | "stop" | "bolt" | "dash")
+            && matches!(
+                pose.0,
+                "start" | "walk" | "stop" | "bolt" | "burst" | "dash"
+            )
         {
             self.footfalls
                 .sample(frame.facing, self.uniforms.anchor[0], paws, c.weights);
@@ -2052,9 +2141,11 @@ pub(super) mod tests {
             stride: 0.,
             root_scale: 1.,
             close: false,
+            bursts: false,
             glance: 1.,
             x: 96.,
             on_dock: false,
+            boxed: None,
             reduced: false,
             beat: None,
             next_change_ms: None,
@@ -2333,6 +2424,8 @@ pub(super) mod tests {
             (StandToSit, "sit"),
             (Stretch, "stretch"),
             (Shy, "shy"),
+            (Peer, "peer"),
+            (Settle, "settle"),
         ] {
             for mode in 0..2 {
                 for at in [0.01, 0.23, 0.5, 0.73, 0.99] {

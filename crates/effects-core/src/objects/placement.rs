@@ -33,6 +33,10 @@ impl Motion {
         }
     }
 
+    pub(super) fn is_over(&self) -> bool {
+        self.by == [0.0; 2]
+    }
+
     pub(super) fn shown(&self, [x, y]: [f64; 2]) -> [f64; 2] {
         [x + self.by[0], y + self.by[1]]
     }
@@ -58,7 +62,7 @@ impl Motion {
 
     pub(super) fn step(&mut self, dt: f64) {
         self.started = true;
-        if self.by == [0.0; 2] {
+        if self.is_over() {
             return;
         }
         let [aside, below] = &mut self.by;

@@ -6,6 +6,7 @@ use effects_core::{
 };
 
 mod escape;
+mod nap;
 mod retreat;
 mod snowball;
 mod windows;

@@ -1,7 +1,7 @@
 //! CPU-only playback. The day uses the shipping odds, the cuts force specific branches.
 use super::*;
 use State::*;
-use effects_core::cat::{Ball, Ms, OneShot};
+use effects_core::cat::{Ball, Ms, OneShot, Refuge};
 
 const IDLE: Input = Input {
     surface: Surface {
@@ -167,10 +167,10 @@ fn check_pixels(set: &mut FrameSet) {
     );
 }
 
-/// Played by the escapes from the plow, which need the plow and an edge to climb.
+/// Played by the escapes from the plow and the leaps over the rim of the Cozy Box, which need more
+/// than a cat.
 fn fleeing(track: &str) -> bool {
-    running(track) && track != "shy"
-        || matches!(track, "alarm" | "alarmStand" | "reachDash" | "reachWall")
+    running(track) && track != "shy" || matches!(track, "reachDash" | "reachWall")
 }
 
 #[derive(Default)]
@@ -447,7 +447,13 @@ fn source(
             }
         }
     }
+    let napping = matches!(state, Peer | Settle);
+    if napping {
+        // Not every nap is in the box. Nothing holds up the next one.
+        timing.beats.iter_mut().for_each(|b| b.states = &[]);
+    }
     let mut cat = CatSchedule::new(percent, 720., timing);
+    cat.set_box(napping.then_some(832.), true);
     let mut now = 0;
     if (state == Turn && matches!(percent, 12 | 60)) || (state == Crouch && percent <= 40) {
         cat.update(0, input, &[Event::SupportLowered]);
@@ -533,7 +539,9 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
             .iter()
             .copied()
             .chain([Pounce])
-            .filter(|s| !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy))
+            .filter(|s| {
+                !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy | Peer | Settle)
+            })
             .map(|s| (s, None));
         let beats = TIMING
             .beats
@@ -564,7 +572,11 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                                 Petted
                             },
                         ),
-                        (Some(Event::SupportLowered), Land),
+                        (
+                            Some(Event::SupportLowered),
+                            // The box holds her.
+                            if state == Settle { Settle } else { Land },
+                        ),
                         (
                             Some(Event::BallContact {
                                 id: 7,
@@ -591,7 +603,24 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                         (Some(ball(840.)), Crouch),
                     ]);
                 }
-                for (action, expected) in actions {
+                // Off she goes from the plow, half of the time with a turn before that.
+                let refuge = |x: f64| {
+                    let side = if state == Settle || percent <= 40 {
+                        Facing::Right
+                    } else {
+                        Facing::Left
+                    };
+                    Refuge {
+                        leap: x + 250. * side.sign(),
+                        reach: 90.,
+                        side,
+                        strokes: 2,
+                        drop: None,
+                        boxed: state == Settle,
+                    }
+                };
+                actions.push((Some(Event::Flee(refuge(0.))), Alarm));
+                for (mut action, expected) in actions {
                     stats.reset(set);
                     let (mut cat, at) = source(&mut set.motion, input, state, beat, percent);
                     let from = cat.update(at, input, &[]);
@@ -604,6 +633,14 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                         && from.local_ms < TIMING.clip(Hug).markers.last().unwrap().0[0] as f64;
                     let mut releases = 0;
                     stats.observe(set, at, &from);
+                    if expected == Alarm {
+                        let refuge = refuge(x);
+                        if cat.escape_ms(refuge).is_none() {
+                            assert!(reduced || matches!(state, Dangle | Pounce), "{state:?}");
+                            continue;
+                        }
+                        action = Some(Event::Flee(refuge));
+                    }
                     let release = match percent {
                         12 => 100,
                         40 => 480,
@@ -657,11 +694,21 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                             }
                         }
                         stats.observe(set, at + elapsed, &f);
+                        if f.state == Dash {
+                            break;
+                        }
                         if tick == 4 * hz {
                             assert!(
                                 !matches!(
                                     f.state,
-                                    Carried | Dangle | Land | Startled | Petted | Pounce
+                                    Carried
+                                        | Dangle
+                                        | Land
+                                        | Startled
+                                        | Petted
+                                        | Pounce
+                                        | Alarm
+                                        | Spin
                                 ),
                                 "did not settle {state:?} {action:?} {f:?}"
                             );

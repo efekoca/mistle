@@ -33,7 +33,7 @@ pub(super) fn grabbed(pose: Pose) -> Pose {
         ("passOut", t) => ("reachWall", 3. - (2. * t).round(), 4.),
         ("settleOut" | "clingOut" | "slideOut" | "slideIn", _) => ("reachWall", 1., 4.),
         ("slideIn45" | "slideIn62" | "slideIn79" | "slideOut86", _) => ("reachWall", 2., 4.),
-        ("bolt" | "dash" | "leap", t) => ("reachDash", (5. * t).floor().min(4.), 5.),
+        ("bolt" | "burst" | "dash" | "leap", t) => ("reachDash", (5. * t).floor().min(4.), 5.),
         ("spin" | "spinOut" | "alight" | "alightOut", _) => return ("alarm", 1.),
         _ => return pose,
     };
@@ -90,12 +90,12 @@ impl FrameSet {
             "turn" | "turnOut" => "reachTurn",
             "sitTurn" | "sitTurnOut" | "front" => "reachPivot",
             // Both forepaws can be well above every entry row. Let the original arc finish.
-            "shy" | "shove" | "shoveNear" => return,
+            "shy" | "shove" | "shoveNear" | "peer" | "hop" | "settle" | "hopOut" => return,
             "wash" | "scratch" | "preen" | "watch" => "reachLife",
-            "loaf" | "curl" | "sleep" | "wake" => "reachRest",
+            "loaf" | "curl" | "sleep" | "wake" | "jolt" | "perk" => "reachRest",
             "absorb" | "softLand" | "cushion" | "land" | "flinch" | "quietFlinch" | "spring"
             | "miss" | "alarm" | "alarmStand" | "spin" | "spinOut" | "alightOut" => "reachBody",
-            "bolt" | "dash" => "reachDash",
+            "bolt" | "burst" | "dash" => "reachDash",
             "leap" => "reachWall",
             track if upright(track) => "reachWall",
             _ => match state {

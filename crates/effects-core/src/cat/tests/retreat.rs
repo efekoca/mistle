@@ -190,6 +190,7 @@ fn the_hand_a_ball_the_plow_and_hesper_take_priority() {
             side: Facing::Right,
             strokes: 3,
             drop: None,
+            boxed: false,
         };
         let f = c.update(ms, WORK, &[Event::PlowPassing(true), Event::Flee(to)]);
         assert_eq!((f.state, f.x), (Alarm, before));

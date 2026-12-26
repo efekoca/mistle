@@ -243,10 +243,11 @@ impl CatSchedule {
 
     pub(super) fn place(&mut self, x: f64, surface: Surface) {
         let margin = self.timing.edge_margin;
-        self.x = surface.anchor(x, margin);
+        let boxed = self.drop_into_box();
+        self.x = boxed.unwrap_or_else(|| surface.anchor(x, margin));
         (self.span, self.dock) = surface.span(self.x, margin);
         let [a, b] = self.span;
-        if b - a >= 2. * margin {
+        if boxed.is_none() && b - a >= 2. * margin {
             self.x = self.x.clamp(a + margin, b - margin);
         }
         // Where it comes down it meets the plow anew.
@@ -379,7 +380,12 @@ impl CatSchedule {
     }
 
     fn notice(&mut self, b: Ball) {
-        if self.visiting || self.plow || self.struck || (self.working && !b.user_thrown) {
+        if self.nap.inside
+            || self.visiting
+            || self.plow
+            || self.struck
+            || (self.working && !b.user_thrown)
+        {
             return;
         }
         let tracking = self.ball.is_some_and(|ball| ball.id == b.id);

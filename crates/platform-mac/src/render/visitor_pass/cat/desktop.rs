@@ -8,6 +8,7 @@ mod depth;
 mod displays;
 mod drops;
 mod life;
+mod nap;
 mod paw_prints;
 mod play;
 mod reactions;

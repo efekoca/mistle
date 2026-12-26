@@ -10,6 +10,8 @@ const suites = [
   'tests/stretch.mjs --subframes',
   'tests/desktop-startle.mjs',
   'tests/desktop-shy.mjs --subframes',
+  'tests/desktop-box.mjs',
+  'tests/desktop-rouse.mjs',
   'test.mjs',
   'tests/shake.mjs --subframes',
   'tests/coats.mjs',

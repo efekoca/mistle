@@ -1,0 +1,234 @@
+//! A nap in the Cozy Box: to its left side, a look at it, a leap over the rim, and in the end
+//! another one out to the right.
+use super::*;
+use crate::objects::LEAP;
+
+/// Where she sits in the box, from its middle on the ground.
+pub const SEAT: [f64; 2] = [5.5, 16.9];
+/// The box is worth a walk from this far.
+const NEAR: f64 = 600.;
+/// How far from the usual spot she may leap from. Whole steps end no closer to it.
+const SLACK: f64 = 18.;
+/// The least distance from the middle of the box at which she lands clear of it.
+const CLEAR: f64 = 70.;
+/// Points per second squared.
+const PULL: f64 = 1130.;
+
+/// In the Cozy Box, or on the way over its rim.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Boxed {
+    /// Points over the ground of the box.
+    pub rise: f64,
+    /// The front of the box is before her.
+    pub behind: bool,
+    /// From 0 on the lane to 1 in the box.
+    pub within: f64,
+}
+
+/// A leap within its clip, in milliseconds.
+pub(super) struct Flight {
+    pub(super) air: [f64; 2],
+    /// When she crosses the front of the box. All of her is over it then.
+    crosses: f64,
+}
+
+const IN: Flight = Flight {
+    air: [1060., 1510.],
+    crosses: 1260.,
+};
+const OUT: Flight = Flight {
+    air: [2290., 2710.],
+    crosses: 2460.,
+};
+/// Out on the run from the plow, which it is the first bound of.
+pub(super) const BURST: Flight = Flight {
+    air: [185., 535.],
+    crosses: 285.,
+};
+
+impl Flight {
+    pub(super) fn flown(&self, ms: f64) -> f64 {
+        let [off, on] = self.air;
+        ((ms - off) / (on - off)).clamp(0., 1.)
+    }
+
+    /// How far she is above the straight way across.
+    fn arc(&self, flown: f64) -> f64 {
+        let seconds = (self.air[1] - self.air[0]) / 1000.;
+        0.5 * PULL * seconds.powi(2) * flown * (1. - flown)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Nap {
+    /// The middle of the box.
+    x: Option<f64>,
+    /// It is neither held nor on its way.
+    pub(super) rests: bool,
+    pub(super) inside: bool,
+    /// She is on her way to sleep in it.
+    pub(super) sleepy: bool,
+    /// Let go of now, she comes down in it.
+    over: bool,
+    leap: f64,
+}
+
+impl CatSchedule {
+    /// The middle of the Cozy Box: while it stands on her lane, or wherever it goes with her in it.
+    /// It `rests` unless it is held or on its way.
+    pub fn set_box(&mut self, x: Option<f64>, rests: bool) {
+        (self.nap.x, self.nap.rests) = (x, rests);
+        if let Some(x) = x.filter(|_| self.nap.inside) {
+            let left = if self.state == Hop { self.nap.leap } else { 0. };
+            self.x = x + SEAT[0] - left;
+        }
+    }
+
+    /// Whether the user holds her over the box.
+    pub fn hold_over_box(&mut self, over: bool) {
+        self.nap.over = over;
+    }
+
+    /// In the box, on the way into it or out again.
+    pub fn in_box(&self) -> bool {
+        self.nap.inside
+    }
+
+    /// The leap over the rim that she is in, and whether it takes her into the box.
+    fn flight(&self) -> Option<(Flight, bool)> {
+        match self.state {
+            _ if !self.nap.inside => None,
+            Hop => Some((IN, true)),
+            HopOut => Some((OUT, false)),
+            Dash => Some((BURST, false)),
+            _ => None,
+        }
+    }
+
+    /// Only a part of her is in the box, or none yet.
+    pub fn over_rim(&self) -> bool {
+        self.boxed().is_some_and(|boxed| boxed.within < 1.)
+    }
+
+    /// The box is taken away under her paws or before her eyes, and she isn't in the air yet.
+    pub(super) fn misses_leap(&self) -> bool {
+        let waits = match self.flight() {
+            Some((flight, _)) => flight.flown(self.local_ms()) == 0.,
+            None => matches!(self.state, Alarm | Spin),
+        };
+        self.nap.inside && !self.nap.rests && waits
+    }
+
+    pub(super) fn boxed(&self) -> Option<Boxed> {
+        if !self.nap.inside {
+            return None;
+        }
+        let Some((flight, into)) = self.flight() else {
+            return Some(Boxed {
+                rise: SEAT[1],
+                behind: true,
+                within: 1.,
+            });
+        };
+        let ms = self.local_ms();
+        let flown = flight.flown(ms);
+        let within = if into { flown } else { 1. - flown };
+        Some(Boxed {
+            rise: SEAT[1] * within + flight.arc(flown),
+            behind: (ms >= flight.crosses) == into,
+            within,
+        })
+    }
+
+    pub(super) fn leap_distance(&self) -> f64 {
+        let flight = if self.state == Hop { IN } else { OUT };
+        self.nap.leap * flight.flown(self.local_ms())
+    }
+
+    pub(super) fn leap_into_box(&mut self) {
+        self.nap.leap = self.nap.x.map_or(0., |x| x + SEAT[0] - self.x);
+        self.nap.inside = true;
+    }
+
+    pub(super) fn leap_out_of_box(&mut self) {
+        self.nap.leap = self.way_out().unwrap_or(LEAP[1]) - SEAT[0];
+    }
+
+    /// Where she comes down if she was held over the box.
+    pub(super) fn drop_into_box(&mut self) -> Option<f64> {
+        self.nap.inside = false;
+        let over = std::mem::take(&mut self.nap.over);
+        let x = self.nap.x.filter(|_| over)?;
+        self.nap.inside = true;
+        Some(x + SEAT[0])
+    }
+
+    /// Whether she can leap out of the box that she is in.
+    pub(super) fn can_leave_box(&self) -> bool {
+        self.nap.inside && self.way_out().is_some()
+    }
+
+    /// How far from the middle of the box she lands on the way out, if there is room.
+    fn way_out(&self) -> Option<f64> {
+        let last = (self.span[1] - self.timing.edge_margin).min(self.limits[1] - NOSE);
+        let out = LEAP[1].min(last - self.nap.x?);
+        (out >= CLEAR && self.nap.rests && !self.reduced).then_some(out)
+    }
+
+    /// Points to the spot she leaps in from, if she can get there.
+    fn to_spot(&self) -> Option<f64> {
+        let spot = self.nap.x? - LEAP[0];
+        let way = spot - self.x;
+        if way.abs() <= SLACK {
+            return Some(way);
+        }
+        let [left, right] = self.limits;
+        let clear = if way < 0. {
+            left <= spot - SLACK - NOSE
+        } else {
+            spot + SLACK + NOSE <= right
+        };
+        let near = (self.timing.cycle_distance..NEAR).contains(&way.abs());
+        (clear && near && fits(self.span, spot, SLACK + self.timing.edge_margin)).then_some(way)
+    }
+
+    /// About every third nap is in the box, if she can get in and out again.
+    pub(super) fn prefers_box(&mut self) -> bool {
+        !self.nap.inside
+            && !self.blocked()
+            && !self.snow
+            && self.can_turn()
+            && self.to_spot().is_some()
+            && self.way_out().is_some()
+            && self.rng.draw([0, 2]) == 0
+    }
+
+    /// On to the box from a standstill.
+    pub(super) fn approach_box(&mut self) {
+        let way = self.to_spot().filter(|_| self.way_out().is_some());
+        let there = way.is_some_and(|way| way.abs() <= SLACK);
+        self.enter(match way {
+            None => StandToSit,
+            Some(way) if (there || way > 0.) != (self.facing == Facing::Right) => Turn,
+            _ if there => Peer,
+            _ => Start,
+        });
+    }
+
+    /// Whether she has to stop to come to a stand at that spot.
+    pub(super) fn nears_box(&self) -> bool {
+        let Some(x) = self.nap.x.filter(|_| self.nap.sleepy) else {
+            return false;
+        };
+        let ahead = (x - LEAP[0] - self.x) * self.facing.sign();
+        ahead < 1.5 * self.timing.cycle_distance + self.timing.ramp_distance
+    }
+
+    /// The box moved or went away while she looked at it.
+    pub(super) fn lost_box(&self) -> bool {
+        self.to_spot().is_none_or(|way| way.abs() > SLACK)
+    }
+}
+
+#[cfg(test)]
+mod tests;
