@@ -39,7 +39,7 @@ impl Refuge {
         match self.drop {
             _ if self.boxed && self.leap < from => None,
             Some(drop) => Route::over(first, way, (drop.end - from).abs(), drop.height),
-            None if way <= THERE => Some((0., Route::default())),
+            None if !self.boxed && way <= THERE => Some((0., Route::default())),
             None => {
                 let route = Route::new(first, way);
                 STRETCH

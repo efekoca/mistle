@@ -487,6 +487,18 @@ fn she_is_out_of_the_box_and_up_in_time_for_the_plow() {
 }
 
 #[test]
+fn the_box_needs_room_for_a_run_even_with_an_edge_in_reach() {
+    let mut s = Scene::boxed(30, None, Sleep);
+    s.windows.push(Window {
+        id: 5,
+        frame: Rect::new(s.seat()[0] + 85., 500., 200., 482.),
+        seen: 0.,
+    });
+    let seen = pass(&mut s, 30);
+    assert!(seen.contains(&Climb), "{seen:?}");
+}
+
+#[test]
 fn without_a_way_up_she_stays_in_the_box_as_the_plow_goes_by() {
     for (state, next) in [(Sit, Startled), (Loaf, Startled), (Sleep, WakeUp)] {
         let mut s = Scene::boxed(30, Some(DOCK_RECT), state);
