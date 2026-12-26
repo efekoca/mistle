@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use effects_core::effects_break::Clock;
 use effects_core::hesper_schedule::{self, Activity, Calendar};
-use effects_core::ipc::server::{Client, Event as ServerEvent, Server};
+use effects_core::ipc::server::{Client, Event as ServerEvent, MAX_QUEUED, Server};
 use effects_core::ipc::{Command, Message, Snowballs, State};
 use effects_core::panel::{Action, Event, Panel, State as PanelState, Status};
 use effects_core::{Rect, Settings};
@@ -269,14 +269,16 @@ struct Home {
 
 impl Home {
     fn listen(ui: UiWindow, initial_time: WallpaperTime) -> Option<Self> {
-        let (sender, events) = mpsc::channel();
+        let (sender, events) = mpsc::sync_channel(MAX_QUEUED);
         let window = Arc::new(Mutex::new(Some(ui)));
         let target = Arc::clone(&window);
         let listener = ipc::listen_ext(initial_time, move |_, event| {
+            // A reader waiting for space must leave the window lock free for shutdown.
+            if sender.send(event).is_err() {
+                return;
+            }
             let window = target.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(ui) = *window
-                && sender.send(event).is_ok()
-            {
+            if let Some(ui) = *window {
                 ui.post(WM_APP_IPC, 0);
             }
         })
@@ -1816,7 +1818,8 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
 }
 
 fn drain_ipc() {
-    loop {
+    // Yield to the message loop even if readers keep filling the queue.
+    for _ in 0..MAX_QUEUED {
         match next_ipc_event() {
             BorrowApp::Ran(Some((server, event))) => {
                 if matches!(event, IpcEvent::Core(ServerEvent::Said(_, Command::Quit))) {

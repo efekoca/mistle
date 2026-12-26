@@ -170,7 +170,8 @@ pub(crate) fn install(settings: Settings, path: Option<PathBuf>) -> std::io::Res
         .as_deref()
         .map(|path| {
             let socket = path.with_file_name("agent.sock");
-            let heard = |_: &Server, event| DispatchQueue::main().exec_async(move || heard(event));
+            // Each client has its own reader. Let it wait here while the main queue is busy.
+            let heard = |_: &Server, event| DispatchQueue::main().exec_sync(move || heard(event));
             crate::ipc::listen(&socket, heard)
         })
         .transpose()?;
