@@ -1,4 +1,4 @@
-// Offline MCAT3D14 writer. The 25 floats are independent of the pixel codec.
+// Offline MCAT3D15 writer. The 25 floats are independent of the pixel codec.
 // Each payload names a track-local key (itself for an independent frame),
 // then four interleaved prefix streams. Deltas never refer to another delta.
 import { width } from './desktop.js';

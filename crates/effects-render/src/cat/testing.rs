@@ -9,7 +9,7 @@ const COATS: [CatCoat; 4] = [
     CatCoat::White,
 ];
 
-/// Synthetic MCAT3D14 frame set with all 119 tracks for tests that do not inspect real renders.
+/// Synthetic MCAT3D15 frame set with all 120 tracks for tests that do not inspect real renders.
 pub fn fixture() -> Vec<u8> {
     let mut data = FrameSet::SIGNATURE.to_vec();
     for &track in frames::TRACKS {

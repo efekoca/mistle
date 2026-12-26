@@ -107,9 +107,29 @@ impl CatSchedule {
         let mut near = None;
         let mut plow_near = false;
         let mut refuge = None;
+        let mut burst = None;
         for &event in events {
             match event {
+                Event::Lifted { x, height }
+                    if self.state == Sit
+                        && self.stage == Stage::Hold
+                        && !self.reduced
+                        && !self.passed()
+                        && !self.retreating() =>
+                {
+                    let ahead = (x - self.x) * self.facing.sign();
+                    if (0. ..=self.timing.notice_radius).contains(&ahead) && height > 0. {
+                        self.beats.follow(height / ahead.max(NOSE));
+                    }
+                }
+                Event::Shattered {
+                    x,
+                    dock,
+                    radius,
+                    ago,
+                } => burst = Some((x, dock, radius, ago)),
                 Event::Pressed => {
+                    self.interrupt_retreat();
                     self.cancel_play();
                     self.beats.stop_snow_watch(self.now, &self.timing);
                     self.beats.stop_seated(self.now, &self.timing);
@@ -182,6 +202,8 @@ impl CatSchedule {
             self.pet();
         } else if let Some(b) = near {
             self.notice(b);
+        } else if let Some((x, dock, radius, ago)) = burst {
+            self.burst(x, dock, radius, ago);
         }
         fell
     }
@@ -362,7 +384,7 @@ impl CatSchedule {
         }
         let tracking = self.ball.is_some_and(|ball| ball.id == b.id);
         match self.state {
-            Sit | SitFront | Loaf | Stand | Start | Walk | Stop | Turn | Crouch => {}
+            Sit | SitFront | Loaf | Stand | Start | Walk | Stop | Turn | Crouch | Shy => {}
             SitToStand | StandToSit if tracking => {}
             // It gave way.
             Shove if tracking && b.speed > 0. => return self.cancel_play(),
@@ -374,6 +396,7 @@ impl CatSchedule {
         if b.speed < self.timing.impact_speed
             && (b.x - self.x - self.walk_offset()).abs() <= self.timing.notice_radius
         {
+            self.interrupt_retreat();
             self.ball = Some(b);
         } else if tracking {
             self.cancel_play();

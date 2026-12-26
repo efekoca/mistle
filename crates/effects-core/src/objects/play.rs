@@ -10,7 +10,7 @@ pub(crate) const TOY: f64 = 10.;
 /// How far a paw's toes reach past its socket to touch a larger one.
 pub(crate) const TOES: f64 = 3.5;
 /// From this radius up a ball doesn't roll along ahead of her, and never touches her face.
-pub(crate) const HEAVY: f64 = 13.;
+pub const HEAVY: f64 = 13.;
 /// The room she leaves between her face and a ball she walks up to.
 pub(crate) const CLEAR: f64 = 7.;
 
@@ -196,6 +196,27 @@ impl CatBody<'_> {
 }
 
 impl Desk {
+    pub fn held_snowman(&self) -> Option<Ball> {
+        let Hold::Balls { id, .. } = self.hold.as_ref()? else {
+            return None;
+        };
+        self.objects
+            .iter()
+            .find(|o| o.id == *id && o.balls.len() > 1)
+            .map(Object::bottom)
+    }
+
+    /// A large ball that will break on this lane is no toy to spring at on its way down.
+    pub fn breaking_landing(&self, id: u64, view: View<'_>) -> Option<(f64, ShatterSurface)> {
+        let i = self.objects.iter().position(|o| o.id == id)?;
+        let flight = self.objects[i]
+            .flight
+            .filter(|f| f.user_released && !f.rolling)?;
+        let ledge = shelf(view.dock, self.floor);
+        let impact = self.breaking_impact(i, f64::INFINITY, flight, ledge, view.windows)?;
+        Some((impact.x, impact.surface))
+    }
+
     /// Impacts on the cat since the last call.
     pub fn take_splats(&mut self) -> Vec<Splat> {
         std::mem::take(&mut self.splats)

@@ -64,7 +64,7 @@ if [[ -d assets/art/cat-3d ]]; then
     mkdir "$app/Contents/Resources/Cat3D"
     for coat in ginger grey black white; do
         file="assets/art/cat-3d/$coat.mcat"
-        [[ "$(head -c 8 "$file")" == MCAT3D14 ]] || { echo "Invalid cat capture: $file" >&2; exit 1; }
+        [[ "$(head -c 8 "$file")" == MCAT3D15 ]] || { echo "Invalid cat capture: $file" >&2; exit 1; }
         cp "$file" "$app/Contents/Resources/Cat3D/"
     done
 fi

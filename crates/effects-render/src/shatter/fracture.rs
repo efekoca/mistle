@@ -72,8 +72,7 @@ impl Burst {
                 ^ (e.impact_x * 16.).round() as u64
                 ^ e.balls[0].seed.to_bits(),
         );
-        let mass = e.balls.iter().map(|b| ball_snow_area(b.r)).sum::<f64>();
-        let radius = (mass / 0.32).sqrt();
+        let (mass, radius) = heap_size(&e);
         let force = ((e.impact_speed - SHATTER_SPEED) / 650.).clamp(0., 1.);
         let push = if e.plowed { e.velocity[0] } else { 0. };
         let carry = (e.velocity[0] - push).clamp(-650., 650.) * 0.23;
