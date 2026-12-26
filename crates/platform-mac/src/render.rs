@@ -436,7 +436,7 @@ fn desktop_hover(
 }
 
 fn tell_hover(s: &ScreenRender, area: Option<Area>, screen: Rect, now: f64) {
-    if hover_due(s.hover.get(), area, now) {
+    if hover_due(s.hover.get(), area, now, crate::hit::hidden_at()) {
         s.hover.set(area.map(|b| (b, now)));
         let key = s.key.clone();
         let paused = s.paused.clone();
@@ -453,12 +453,11 @@ fn tell_hover(s: &ScreenRender, area: Option<Area>, screen: Rect, now: f64) {
     }
 }
 
-/// When the object under the pointer changes, and again every second while there is one: a screen
-/// stopped in between hid the panel.
-fn hover_due(last: Option<(Area, f64)>, area: Option<Area>, now: f64) -> bool {
+/// A click can hide the panel between frames without changing the object under the pointer.
+fn hover_due(last: Option<(Area, f64)>, area: Option<Area>, now: f64, hidden_at: f64) -> bool {
     match (last, area) {
         (None, None) => false,
-        (Some((was, at)), Some(area)) => was != area || now - at > 1.0,
+        (Some((was, at)), Some(area)) => was != area || at <= hidden_at || now - at > 1.0,
         _ => true,
     }
 }
@@ -1281,7 +1280,21 @@ mod tests {
     }
 
     #[test]
+    fn a_click_between_frames_rearms_the_same_hit_area() {
+        let area = Area {
+            rect: Rect::new(10., 10., 20., 20.),
+            kind: HitKind::Object { front: false },
+            front: false,
+        };
+        let last = Some((area, 5.));
+        assert!(hover_due(last, Some(area), 5.06, 5.04));
+        assert!(!hover_due(Some((area, 5.06)), Some(area), 5.12, 5.04));
+        assert!(hover_due(last, None, 5.06, 5.04));
+    }
+
+    #[test]
     fn hover_is_told_on_change_and_every_second_while_on_a_ball() {
+        let hover_due = |last, area, now| hover_due(last, area, now, 0.);
         let ball = Area {
             rect: Rect::new(10.0, 10.0, 20.0, 20.0),
             kind: HitKind::Object { front: false },

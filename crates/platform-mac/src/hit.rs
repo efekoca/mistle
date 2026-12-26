@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -554,12 +555,19 @@ pub(crate) fn stopped(key: &str) {
     });
 }
 
+static HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn hidden_at() -> f64 {
+    f64::from_bits(HIDDEN_AT.load(Relaxed))
+}
+
 fn hide(hit: &mut Hit) {
     hit.target = None;
     hit.view.setAccessibilityElement(false);
     hit.view.setAccessibilityLabel(None);
     hit.panel.setIgnoresMouseEvents(true);
     hit.panel.orderOut(None);
+    HIDDEN_AT.store(CACurrentMediaTime().to_bits(), Relaxed);
 }
 
 fn main_height(mtm: MainThreadMarker) -> f64 {
