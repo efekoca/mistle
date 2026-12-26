@@ -8,6 +8,8 @@ pub struct Display {
     pub key: String,
     pub current: Option<String>,
     pub ours: bool,
+    /// The [`mark`] that our picture carries here.
+    pub mark: Option<u8>,
     pub target: Option<String>,
 }
 
@@ -17,6 +19,7 @@ struct Change {
     from: String,
     was_ours: bool,
     to: String,
+    original: String,
 }
 
 pub struct Plan {
@@ -28,6 +31,12 @@ const NO_ORIGINAL: &str = "Mistle can’t reopen your current wallpaper. Choose 
 const NO_BACKUP: &str = "Mistle can’t find your previous wallpaper. Choose a picture in System Settings, then return here.";
 pub const DIFFERENT: &str =
     "This desktop shows another picture. To use Winter Wallpaper here, turn it off and on again.";
+
+/// Tells the Spaces of one display apart: what our picture carries in place of `original`.
+pub fn mark(original: &str) -> u8 {
+    let mix = |hash: u32, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+    original.bytes().fold(0x811c_9dc5, mix).to_be_bytes()[0]
+}
 
 impl Plan {
     /// URLs are opaque to the common layer. The platform checks that a picture can be reopened.
@@ -49,7 +58,7 @@ impl Plan {
                         .into(),
                 );
             }
-            let previous = next.wallpaper_before.get(&d.key);
+            let previous = next.wallpaper_before.find(&d.key, d.mark);
             // The same display can show the same file in more than one Space.
             // Only our picture identifies a desktop that we can restore or update.
             if !next.wallpaper && (!d.ours || previous.is_none()) {
@@ -61,15 +70,17 @@ impl Plan {
                 return Err(DIFFERENT.into());
             }
             let current = d.current.as_deref().ok_or(NO_ORIGINAL)?;
+            let missing = if d.ours { NO_BACKUP } else { NO_ORIGINAL };
+            let original = if d.ours {
+                let i = previous.ok_or(missing)?;
+                next.wallpaper_before.0[i].1.clone()
+            } else {
+                current.to_owned()
+            };
+            if !readable(&original) {
+                return Err(missing.into());
+            }
             let to = if next.wallpaper {
-                let original = if d.ours {
-                    previous.ok_or(NO_BACKUP)?
-                } else {
-                    current
-                };
-                if !readable(original) {
-                    return Err(if d.ours { NO_BACKUP } else { NO_ORIGINAL }.into());
-                }
                 let target = d
                     .target
                     .as_deref()
@@ -80,11 +91,8 @@ impl Plan {
                 }
                 target.to_owned()
             } else {
-                let original = next.wallpaper_before.take(&d.key).expect("checked above");
-                if !readable(&original) {
-                    return Err(NO_BACKUP.into());
-                }
-                original
+                next.wallpaper_before.forget(&d.key, &original);
+                original.clone()
             };
             if current != to {
                 changes.push(Change {
@@ -93,6 +101,7 @@ impl Plan {
                     from: current.to_owned(),
                     was_ours: d.ours,
                     to,
+                    original,
                 });
             }
         }
@@ -100,13 +109,14 @@ impl Plan {
     }
 
     /// Save new originals before touching the desktop. Publish the switch, scene and
-    /// removal of restored originals only after every display accepts the change.
+    /// removal of restored originals only after every display accepts the change. `set` also gets
+    /// the original that a picture of ours stands in for.
     pub fn execute(
         self,
         old: &Settings,
         current: impl Fn(usize) -> Option<String>,
         mut persist: impl FnMut(&Settings) -> Result<(), String>,
-        mut set: impl FnMut(usize, &str, bool) -> Result<(), String>,
+        mut set: impl FnMut(usize, &str, Option<&str>) -> Result<(), String>,
     ) -> Result<(), String> {
         let on = self.next.wallpaper;
         let mut checkpoint = old.clone();
@@ -123,7 +133,8 @@ impl Plan {
                 if current(change.display).as_ref() != Some(&change.from) {
                     return Err(DIFFERENT.into());
                 }
-                set(change.display, &change.to, on)?;
+                let original = on.then_some(change.original.as_str());
+                set(change.display, &change.to, original)?;
                 applied += 1;
             }
             if self.next != checkpoint {
@@ -140,7 +151,8 @@ impl Plan {
             // The getter may still report the old picture while the write is in flight.
             let expected =
                 current(change.display).is_some_and(|url| url == change.from || url == change.to);
-            if !expected || set(change.display, &change.from, change.was_ours).is_err() {
+            let original = change.was_ours.then_some(change.original.as_str());
+            if !expected || set(change.display, &change.from, original).is_err() {
                 failed.push(&change.key);
             }
         }
@@ -176,10 +188,24 @@ impl Previous {
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
+        self.find(key, None).map(|i| self.0[i].1.as_str())
+    }
+
+    /// The latest picture recorded for `key`, if possible the one with this `mark`.
+    fn find(&self, key: &str, mark: Option<u8>) -> Option<usize> {
+        let of_key = |r: &(String, String)| r.0 == key;
+        let marked = |r: &(String, String)| of_key(r) && Some(self::mark(&r.1)) == mark;
         self.0
             .iter()
-            .rfind(|(k, _)| k == key)
-            .map(|(_, url)| url.as_str())
+            .rposition(marked)
+            .or_else(|| self.0.iter().rposition(of_key))
+    }
+
+    /// Drops the record of `url` for `key`.
+    pub fn forget(&mut self, key: &str, url: &str) {
+        if let Some(i) = self.0.iter().rposition(|(k, u)| k == key && u == url) {
+            self.0.remove(i);
+        }
     }
 }
 
@@ -193,6 +219,7 @@ mod tests {
             key: key.into(),
             current: Some(url.into()),
             ours: url.starts_with("winter"),
+            mark: None,
             target: Some(format!("winter-{key}")),
         }
     }
@@ -311,7 +338,8 @@ mod tests {
                         Ok(())
                     }
                 },
-                |_, url, ours| {
+                |_, url, original| {
+                    let ours = original.is_some();
                     assert_eq!(url, if ours { "winter-a" } else { "first" });
                     applied.set(ours);
                     Ok(())
@@ -352,8 +380,8 @@ mod tests {
                     .push(format!("saved {}", s.wallpaper_before.0.len()));
                 Ok(())
             },
-            |i, url, ours| {
-                assert_eq!(ours, url.starts_with("winter"));
+            |i, url, original| {
+                assert_eq!(original.is_some(), url.starts_with("winter"));
                 events.borrow_mut().push(url.into());
                 if i == 2 {
                     Err("rejected".into())
@@ -393,7 +421,7 @@ mod tests {
                     disk = s.clone();
                     Ok(())
                 },
-                |i, _, on| if i == 1 || !on {
+                |i, _, original| if i == 1 || original.is_none() {
                     Err("OS failure".into())
                 } else {
                     Ok(())
@@ -427,8 +455,8 @@ mod tests {
                 assert_eq!(*current.borrow(), "winter-a");
                 Err("disk full".into())
             },
-            |_, url, ours| {
-                assert!(ours);
+            |_, url, original| {
+                assert_eq!(original, Some("first"));
                 current.replace(url.to_owned());
                 Ok(())
             },
@@ -454,8 +482,8 @@ mod tests {
                 disk = s.clone();
                 Ok(())
             },
-            |i, url, on| {
-                assert_eq!((i, url, on), (0, "winter-a", true));
+            |i, url, before| {
+                assert_eq!((i, url, before), (0, "winter-a", Some("first")));
                 Ok(())
             },
         )
@@ -481,8 +509,8 @@ mod tests {
                     disk = s.clone();
                     Ok(())
                 },
-                |_, url, on| {
-                    assert_eq!((url, on), (original, false));
+                |_, url, before| {
+                    assert_eq!((url, before), (original, None));
                     restored.set(true);
                     Ok(())
                 },
@@ -579,8 +607,8 @@ mod tests {
                     disk = s.clone();
                     Ok(())
                 },
-                |i, url, ours| {
-                    restored.push((i, url.to_owned(), ours));
+                |i, url, original| {
+                    restored.push((i, url.to_owned(), original.is_some()));
                     Ok(())
                 },
             )
@@ -611,8 +639,8 @@ mod tests {
                         disk = s.clone();
                         Ok(())
                     },
-                    |i, url, ours| {
-                        restored.push((i, url.to_owned(), ours));
+                    |i, url, original| {
+                        restored.push((i, url.to_owned(), original.is_some()));
                         Ok(())
                     },
                 )
@@ -649,8 +677,8 @@ mod tests {
                 disk.clone_from(s);
                 Ok(())
             },
-            |i, url, ours| {
-                restored.push((i, url.to_owned(), ours));
+            |i, url, original| {
+                restored.push((i, url.to_owned(), original.is_some()));
                 Ok(())
             },
         )
@@ -732,6 +760,50 @@ mod tests {
                     .unwrap();
             }
             assert!(disk.wallpaper_before.0.is_empty());
+        }
+    }
+
+    #[test]
+    fn each_space_of_a_display_gets_its_own_picture_back_in_any_order() {
+        let mut disk = Settings::default();
+        let mut turn = |on, was_on, shown: Display| {
+            let (from, mut set) = (shown.current.clone(), None);
+            let (old, mut next) = (disk.clone(), disk.clone());
+            next.wallpaper = on;
+            let plan = Plan::prepare(next, was_on, &[shown], |_| true).unwrap();
+            plan.execute(
+                &old,
+                |_| from.clone(),
+                |s| {
+                    disk = s.clone();
+                    Ok(())
+                },
+                |_, url, original| {
+                    set = Some((url.to_owned(), original.map(str::to_owned)));
+                    Ok(())
+                },
+            )
+            .unwrap();
+            (set, disk.wallpaper_before.0.len())
+        };
+        let winter = |original| Display {
+            mark: Some(mark(original)),
+            ..screen("a", "winter-old")
+        };
+        for order in [["first", "second"], ["second", "first"]] {
+            let ours = |original: &str| Some(("winter-a".into(), Some(original.into())));
+            // In the second Space it takes turning off and on again.
+            for (i, original) in ["first", "second"].into_iter().enumerate() {
+                let set = turn(true, false, screen("a", original));
+                assert_eq!(set, (ours(original), i + 1));
+            }
+            for original in order {
+                assert_eq!(turn(true, true, winter(original)), (ours(original), 2));
+            }
+            for (i, original) in order.into_iter().enumerate() {
+                let set = turn(false, i == 0, winter(original));
+                assert_eq!(set, (Some((original.into(), None)), 1 - i));
+            }
         }
     }
 
