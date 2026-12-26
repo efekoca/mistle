@@ -13,19 +13,18 @@ stub() { # <path> <body>, which fails while a file called fail-<name> exists
     printf '#!/bin/bash\nset -e\nname=%s\n[[ ! -e "$HOME/fail-$name" ]] || exit 9\n%s\n' "$(basename "$1")" "$2" > "$1"
     chmod +x "$1"
 }
-step='echo "$name $1" >> "$STEPS"'
 
 cd "$tmp/repo"
 cp "$scripts/release.sh" scripts/
-stub "$tmp/bin/cargo" "$step"
+stub "$tmp/bin/cargo" '[[ -z "${MISTLE_CAT_CAPTURES-}" ]] || exit 1; echo "$name $1" >> "$STEPS"'
 stub "$tmp/bin/gh" '[[ "$2" != view ]] || { [[ -e "$HOME/draft" ]]; exit; }
 echo "gh $2" >> "$STEPS"; touch "$HOME/draft"; [[ ! -e "$HOME/fail-upload" ]] || exit 1
 for f in "$@"; do [[ "$f" != /* || -f "$f" ]] || exit 1; done
 printf "%s\n" "${@##*/}" > "$HOME/sent"; cp "${@: -1}" "$HOME/sums"'
 stub scripts/notices.py :
-stub scripts/bundle.sh 'mkdir -p "$2"; echo bundle >> "$STEPS"'
+stub scripts/bundle.sh '[[ "$VERSION" == 0.1.0 ]] || exit 1; mkdir -p "$2"; echo bundle >> "$STEPS"'
 stub scripts/test-bundle-updates.sh 'echo updates >> "$STEPS"'
-stub scripts/test-bundle-events.sh 'echo events >> "$STEPS"'
+stub scripts/test-bundle-events.sh '[[ -z "${MISTLE_CAT_CAPTURES-}" ]] || exit 1; echo events >> "$STEPS"'
 stub scripts/release-mac.sh 'if [[ "$1" == notarize ]]; then
     echo "notarize ${2%/*}" | sed "s| /.*||" >> "$STEPS"
     dmg=${@: -2:1}; touch "$dmg.notary-id"; [[ ! -e "$HOME/fail-notary" ]] || exit 1
@@ -39,7 +38,10 @@ echo target > .gitignore
 git init -qb main && git add . && git commit -qm t
 git clone -q --bare . "$tmp/origin.git" && git remote add origin "$tmp/origin.git"
 
-release() { PATH="$tmp/bin:$PATH" scripts/release.sh 0.1.0 "Developer ID Application: T" profile; }
+release() {
+    MISTLE_CAT_CAPTURES=other VERSION=9.9.9 PATH="$tmp/bin:$PATH" \
+        scripts/release.sh 0.1.0 "Developer ID Application: T" profile
+}
 expect() { # <what> <steps since the last call>
     local got; got=$(tr '\n' ',' < "$STEPS"); : > "$STEPS"
     [[ "$got" == "$2" ]] || { echo "FAIL: $1: $got" >&2; exit 1; }

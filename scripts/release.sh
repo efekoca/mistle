@@ -45,9 +45,11 @@ signed="$work/signed/Mistle.dmg"
 [[ ! -e "$dmg" || "$dmg" -ef "$signed" ]] || fail "$dmg already exists."
 
 if [[ ! -f "$signed" ]]; then
+    # Test the captures going into this bundle, including in the event smoke test.
+    unset MISTLE_CAT_CAPTURES
     MISTLE_REQUIRE_CAT=1 cargo test --workspace --locked
     rm -rf "$work"
-    scripts/bundle.sh --output "$work/build/Mistle.app"
+    VERSION="$version" scripts/bundle.sh --output "$work/build/Mistle.app"
     scripts/test-bundle-updates.sh "$work/build/Mistle.app"
     scripts/test-bundle-events.sh "$work/build/Mistle.app"
     SIGN="$identity" scripts/release-mac.sh "$work/build/Mistle.app" "$work/signed"
