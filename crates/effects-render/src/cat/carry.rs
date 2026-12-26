@@ -204,12 +204,11 @@ impl Cat {
         match command {
             Some(CatCommand::Drop { anchor }) => {
                 let grounded = self.carry_to(snow, anchor, false);
-                self.perch = if grounded || self.behind_box {
+                self.perch = if grounded || self.over_box {
                     None
                 } else {
                     self.drop_edge(snow, view, anchor)
                 };
-                self.over_box &= self.perch.is_none();
                 Some(Event::Dropped { x: anchor[0] })
             }
             Some(CatCommand::Pet) => Some(Event::Petted),

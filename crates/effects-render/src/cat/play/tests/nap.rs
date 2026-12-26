@@ -204,6 +204,25 @@ fn let_go_over_the_box_from_above_she_comes_down_in_it() {
 }
 
 #[test]
+fn a_drop_beside_the_box_finds_the_window_even_between_frames() {
+    let mut s = Scene::drowsy(Facing::Right, 30, 800., None);
+    s.idle = None;
+    s.windows.push(Window {
+        id: 5,
+        frame: Rect::new(800., 500., 400., 300.),
+        seen: 0.,
+    });
+    let offset = s.g.press();
+    s.g.drag(offset, BOX, 481.);
+    s.until(Dangle);
+    assert!(s.g.cat.behind_box());
+    s.g.drag(offset, BOX - 60., 481.);
+    s.g.desk.release(5.);
+    s.step();
+    assert!(s.g.cat.perch.is_some());
+}
+
+#[test]
 fn she_can_be_lifted_out_of_the_box_in_any_part_of_the_nap() {
     for state in [Settle, Sit, Loaf, LieDown, Sleep, WakeUp, Yawn] {
         let mut s = Scene::boxed(30, Some(DOCK_RECT), state);
