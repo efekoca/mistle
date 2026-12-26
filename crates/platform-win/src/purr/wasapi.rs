@@ -97,8 +97,11 @@ struct Stream {
 }
 
 /// Long enough for a worker that a busy computer wakes late.
-const BUFFER: Duration = Duration::from_millis(100);
-const CAPACITY: usize = RATE * BUFFER.as_millis() as usize / 1000;
+const CAPACITY: usize = RATE / 5;
+fn buffer() -> Duration {
+    let ms = std::env::var("MISTLE_BUFFER").ok().and_then(|s| s.parse().ok());
+    Duration::from_millis(ms.unwrap_or(100))
+}
 
 impl Stream {
     fn open(device: &IMMDevice) -> Result<Self> {
@@ -120,7 +123,7 @@ impl Stream {
                 AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                     | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
                     | AUDCLNT_STREAMFLAGS_NOPERSIST,
-                BUFFER.as_nanos() as i64 / 100,
+                buffer().as_nanos() as i64 / 100,
                 0,
                 &format,
                 None,
@@ -163,7 +166,7 @@ impl Drop for Stream {
                 break;
             }
             if self.voice.gain == 0. {
-                thread::sleep(BUFFER);
+                thread::sleep(buffer());
                 break;
             }
             thread::sleep(Windows::REFILL);
