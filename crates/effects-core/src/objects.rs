@@ -1721,13 +1721,15 @@ impl Desk {
                 (raw_x, flight.vel[0])
             };
             let speed = vy.hypot(0.45 * vx);
-            // A ball thrown sideways is there to be played with, so only its fall counts.
-            let breaks = if single {
+            Some((t, x, vx, vy, speed))
+        };
+        // A ball thrown sideways is there to be played with, so only its fall counts.
+        let breaks = |vy: f64, speed: f64| {
+            if single {
                 vy >= BALL_SHATTER_SPEED
             } else {
                 speed >= SHATTER_SPEED
-            };
-            breaks.then_some((t, x, vx, vy, speed))
+            }
         };
 
         let mut best: Option<ShatterImpact> = None;
@@ -1789,7 +1791,7 @@ impl Desk {
                 let Some((t, x, vx, vy, speed)) = cross_y(f.y, false) else {
                     continue;
                 };
-                if x < f.x || x >= f.x + f.width {
+                if x < f.x || x >= f.x + f.width || !breaks(vy, speed) {
                     continue;
                 }
                 let hit_pt = [x, f.y];
@@ -1812,7 +1814,8 @@ impl Desk {
                 });
             }
         }
-        best
+        // A soft landing on the Dock still stops the fall before the floor.
+        best.filter(|hit| breaks(hit.vy, hit.speed))
     }
 
     /// The impact that breaks object `i` in this step, unless a ball that can carry it is in the way.
@@ -4216,6 +4219,12 @@ mod tests {
             assert_eq!(event.surface, ShatterSurface::Floor);
             assert_eq!(event.balls.len(), 1);
             assert!((event.impact_speed - (2.0 * GRAVITY * 285.0).sqrt()).abs() < 0.1);
+
+            // A single frame can cross both the Dock and the floor below it.
+            let dock = Some(Rect::new(150., 660., 500., 40.));
+            let (desk, events) = drop_ball(260., true, dock, fps);
+            assert!(events.is_empty(), "{fps} fps");
+            assert_eq!(desk.balls().next().unwrap().y, 660. - 26.);
 
             let dock = Some(Rect::new(150.0, 640.0, 500.0, 60.0));
             let (_, events) = drop_ball(330.0, true, dock, fps);
