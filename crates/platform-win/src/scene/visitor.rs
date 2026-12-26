@@ -109,7 +109,7 @@ pub fn sprites(frame: Frame, has_stage: bool, params: &Params) -> [Sprite; PARTS
     let edge = feather(has_stage, params, frame.anchor, frame.clip);
     frame
         .pose
-        .parts
+        .paint()
         .map(|part| Sprite::new(part, &TILES, frame.anchor, scale, frame.clip, edge))
 }
 

@@ -1748,7 +1748,7 @@ fn only_a_guest_wakes_the_cat() {
     // Once stroked, the cat goes back to its own ways.
     let (mut cat, now) = asleep(WORK);
     let (_, _) = receive(&mut cat, now, WORK, false);
-    let x = cat.x - 53.;
+    let x = cat.x - crate::visit::GAP;
     let stroke = Event::HesperNear { x, strokes: true };
     let mut at = cat.now;
     for _ in 0..60 {

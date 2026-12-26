@@ -37,7 +37,7 @@ pub(super) const HEAD: usize = 14;
 pub(super) const HAT: usize = 15;
 pub(super) const SNOW: usize = 16;
 pub(super) const GLINT: usize = 17;
-const SCARF: usize = 18;
+pub(super) const SCARF: usize = 18;
 
 // Parents must be posed first, even when their children paint behind them.
 pub(super) const ORDER: [usize; PARTS] = [

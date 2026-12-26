@@ -6,7 +6,7 @@ mod meeting;
 use crate::lane::{Lane, Track};
 use crate::objects::{Desk, shelf};
 use crate::star_path::{self, Stage};
-use crate::visitor::petting::LANTERN_AT;
+use crate::visitor::petting::{self, LANTERN_AT};
 use crate::visitor::{Motion, Pose, sample};
 use crate::{ObjectLayer, Rect, Window};
 use meeting::{LOOKED, Meeting};
@@ -20,7 +20,7 @@ pub const HEIGHT: f64 = 68. * SCALE;
 // Decimal screen coordinates and scaled art can differ by a few ulps at a flush edge.
 const FIT_EPSILON: f64 = 1e-9;
 const MIN_WIDTH: f64 = 96. * SCALE;
-const STEP: f64 = 15. * SCALE;
+const STEP: f64 = petting::STEP as f64 * SCALE;
 const CYCLE: f64 = 2. * STEP;
 const SPEED: f64 = 35.2;
 const REDUCED_SPEED: f64 = 40. / 1.5;
@@ -35,7 +35,7 @@ const FADE: f64 = 0.45;
 // A surprise in front of windows leaves once the pointer moves this far.
 const NOTICED: f64 = 3.;
 /// How far ahead of the greeting the cat sits that Hesper strokes.
-pub(crate) const GAP: f64 = 53.;
+pub(crate) const GAP: f64 = 72.32;
 /// Hesper needs this much way to change step for a cat that has moved.
 const AHEAD: f64 = 3. * CYCLE;
 
@@ -128,6 +128,15 @@ impl Lane {
     /// Whether Hesper can stand there with the cat ahead.
     fn meets(&self, stop: f64) -> bool {
         stop - BACK >= self.left && stop + GAP <= self.right
+    }
+
+    fn room_for_cat(&self, stop: f64, windows: &[Window]) -> bool {
+        let space = Rect {
+            x: stop - BACK,
+            width: BACK + GAP,
+            ..self.band()
+        };
+        self.meets(stop) && !windows.iter().any(|w| w.frame.intersects(&space))
     }
 
     fn clear(&self, windows: &[Window]) -> bool {
@@ -238,6 +247,8 @@ struct Trip {
     stop: f64,
     /// Signed screen points from the greeting, independent of animation time.
     distance: f64,
+    /// Hesper walks back through the same prints after stroking a cat.
+    last_print: f32,
     /// Greeting and blink progress in authored seconds.
     pause: f64,
     blink: Option<f64>,
@@ -264,6 +275,10 @@ impl Trip {
     /// How far Hesper has stepped up to the cat.
     fn stepped(&self) -> f64 {
         self.meeting.as_ref().map_or(0., Meeting::stepped) * STEP
+    }
+
+    fn x(&self) -> f64 {
+        self.stop + self.distance + self.stepped()
     }
 
     /// Goes where the cat has moved to, as long as there is way enough left.
@@ -410,16 +425,8 @@ impl Plan {
     /// Goes to a cat that can wait on the lane, and keeps out of the way of any other.
     pub fn meet(mut self, cat: CatPlace, windows: &[Window], dock: Option<Rect>) -> Self {
         let level = (cat.space.y + cat.space.height - self.lane.y).abs() < 1.;
-        let open = |stop: f64| {
-            let space = Rect {
-                x: stop - BACK,
-                width: BACK + GAP,
-                ..self.lane.band()
-            };
-            !windows.iter().any(|w| w.frame.intersects(&space))
-        };
         let stop = cat.seat.map(|x| x - GAP);
-        if let Some(stop) = stop.filter(|&x| level && self.lane.meets(x) && open(x)) {
+        if let Some(stop) = stop.filter(|&x| level && self.lane.room_for_cat(x, windows)) {
             (self.stop, self.destination) = (stop, Destination::Cat);
             return self;
         }
@@ -474,6 +481,7 @@ impl Plan {
             track: Track::new(lane),
             stop,
             distance: -distance,
+            last_print: f32::NEG_INFINITY,
             pause: 0.,
             blink: None,
             elapsed: 0.,
@@ -524,7 +532,7 @@ impl Visit {
         if trip.departure.is_some() {
             return None;
         }
-        let x = trip.stop + trip.distance;
+        let x = trip.x();
         let lane = trip.track.lane;
         let x0 = (x - BACK).max(lane.left);
         let x1 = (x + FRONT).min(lane.right);
@@ -541,7 +549,7 @@ impl Visit {
     /// Where Hesper is, if the visit is for the cat.
     pub fn guest(&self) -> Option<f64> {
         let t = self.0.as_ref()?;
-        t.meeting.as_ref().map(|_| t.stop + t.distance)
+        t.meeting.as_ref().map(|_| t.x())
     }
 
     /// Where Hesper sets the lantern down for the cat.
@@ -553,9 +561,10 @@ impl Visit {
     }
 
     /// The cat that Hesper has come for, for the next step.
-    pub fn welcome(&self, cat: Option<Host>) {
+    pub fn welcome(&self, cat: Option<Host>, windows: &[Window]) {
         if let Some(t) = &self.0 {
-            t.host.set(cat);
+            t.host
+                .set(cat.filter(|c| t.track.lane.room_for_cat(c.seat - GAP, windows)));
         }
     }
 
@@ -704,8 +713,16 @@ impl Visit {
         let contact = (feet + (step + 0.5) * STEP - gait) as f32;
         let landed = step > (previous / STEP + 1e-8).floor();
         let inside = (clip[0]..clip[1]).contains(&contact);
-        let footprint = (landed && inside && trip.track.landed()).then_some(contact);
+        let footprint = if landed && inside && trip.track.landed() && contact > trip.last_print {
+            trip.last_print = contact;
+            Some(contact)
+        } else {
+            None
+        };
         let mut pose = sample(trip.motion(stretch), reduced);
+        if trip.meeting.is_some() {
+            pose.tuck((trip.distance / SCALE) as f32);
+        }
         if trip.blink.is_some_and(|phase| phase < BLINK_DURATION) {
             pose.blink();
         }
