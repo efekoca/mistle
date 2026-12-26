@@ -2,7 +2,11 @@
 //! clock, selects the pose. Each capture includes its own support and hit data.
 use super::*;
 use effects_core::{
-    cat::{BOUND_MS, BURST_MS, Beat, Cue, STROKE_MS, bolt_phase, rouse},
+    cat::{
+        BOUND_MS, BURST_MS, Beat, Cue, STROKE_MS, bolt_phase,
+        purr::{BREATH, Sample},
+        rouse,
+    },
     objects::CatPart,
 };
 use std::{
@@ -1508,7 +1512,8 @@ impl Motion {
             }) {
                 self.breath_origin = f.local_ms;
             }
-            pose.1 = ((f.local_ms - self.breath_origin).max(0.) % 3200.) / 3200.;
+            let period = BREATH * 1000.;
+            pose.1 = ((f.local_ms - self.breath_origin).max(0.) % period) / period;
         }
         if matches!(pose.0, "start" | "walk" | "stop") {
             self.last_stride = Some(pose);
@@ -1780,7 +1785,36 @@ pub(super) fn jump(ms: f64) -> Pose {
     }
 }
 
+// The curl starts on rig frame 110 and joins sleep on 282. The flank
+// uses a 13-frame offset, including after a local gesture.
+fn breath((track, u): Pose) -> f64 {
+    let seconds = match track {
+        "curl" => (110. + 172. * u + 13.) / 60.,
+        "sleep" => (282. + 13.) / 60. + BREATH * u,
+        "sleepSigh" | "quietSleep" => BREATH * u,
+        "rest" | "loafRest" | "frontRest" | "standRest" => 0.7 + BREATH * u,
+        // A stroke holds the seated pose half way through an inhale.
+        _ => 0.7,
+    };
+    seconds % BREATH
+}
+
 impl Cat {
+    pub fn purr(&self) -> Sample {
+        let gain = self.schedule.purr_gain();
+        if gain > 0.
+            && !self.covered
+            && self.visible().is_some()
+            && let Some((_, _, pose)) = self.drawing.frames.as_ref().and_then(|f| f.motion.last)
+        {
+            return Sample {
+                gain,
+                position: breath(pose),
+            };
+        }
+        Sample::default()
+    }
+
     pub fn set_frames(&mut self, mut frames: Option<FrameSet>) {
         if let (Some(old), Some(new)) = (&mut self.drawing.frames, &mut frames) {
             // A coat can finish loading halfway through a gesture. Transfer
@@ -2153,6 +2187,24 @@ pub(super) mod tests {
             next_change_ms: None,
             events: &[],
         }
+    }
+
+    #[test]
+    fn purr_starts_on_the_drawn_breath_even_after_a_sigh() {
+        assert!((breath(("curl", 0.)) - 2.05).abs() < 1e-6);
+        assert_eq!(breath(("curl", 1.)), breath(("sleep", 0.)));
+        let mut motion = Motion::default();
+        let mut frame = held(State::Sleep);
+        for ms in [0., 1100., 3200., 5300.] {
+            frame.local_ms = ms;
+            let pose = motion.advance(&frame, 0.).0;
+            assert!((breath(pose) - (103. / 60. + ms / 1000.) % BREATH).abs() < 1e-6);
+        }
+        frame.beat = Some((Beat::SleepSigh, 1100.));
+        motion.advance(&frame, 0.);
+        frame.local_ms = 7400.;
+        frame.beat = None;
+        assert_eq!(breath(motion.advance(&frame, 0.).0), breath(("sleep", 0.)));
     }
 
     #[test]

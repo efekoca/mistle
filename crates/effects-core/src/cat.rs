@@ -6,6 +6,7 @@ mod escape;
 mod interaction;
 mod name;
 mod nap;
+pub mod purr;
 mod retreat;
 mod rub;
 mod shove;
@@ -303,6 +304,7 @@ pub struct CatSchedule {
     rng: Random,
     local_hour: u8,
     mood: Mood,
+    purr: purr::Purr,
     last: Option<Ms>,
     now: Ms,
     paused: bool,
@@ -372,6 +374,7 @@ impl CatSchedule {
             rng: Random(seed),
             local_hour: 12,
             mood: Mood::default(),
+            purr: purr::Purr::default(),
             last: None,
             now: 0,
             paused: false,
@@ -901,6 +904,7 @@ impl CatSchedule {
         };
         self.state = state;
         self.mood.enter(state, self.now);
+        self.purr.enter(state, self.now);
         self.stage = Stage::Clip;
         self.marker = 0;
         self.clock
