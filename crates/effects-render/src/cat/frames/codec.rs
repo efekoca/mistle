@@ -1,4 +1,4 @@
-//! MCAT3D18 pixel streams, produced by desktop-codec.mjs.
+//! MCAT3D19 pixel streams, produced by desktop-codec.mjs.
 use super::{Capture, WIDTH, WITH_FOREGROUND, take, uint};
 
 // Reference byte, four lengths, four padded lanes, Adler-32.

@@ -145,8 +145,8 @@ impl Player for Mac {
 
     fn play(&mut self, sample: Sample) -> Result<()> {
         let player = self.audio.as_ref().ok_or("no player")?;
-        // SAFETY: Only this worker can change the prepared player. The pose
-        // supplies a time within the first breath of the loop.
+        // SAFETY: Only this worker can change the prepared player. The drawn
+        // breath supplies a time within the recording.
         audio(|| unsafe {
             if self.gain.is_none() {
                 player.setCurrentTime(sample.position);
@@ -157,7 +157,8 @@ impl Player for Mac {
                 return Err("output stopped");
             }
             if self.gain != Some(sample.gain) {
-                player.setVolume_fadeDuration(sample.gain, 0.016);
+                // As long as a frame, so that a fade has no steps.
+                player.setVolume_fadeDuration(sample.gain, 0.033);
                 self.gain = Some(sample.gain);
             }
             Ok(())

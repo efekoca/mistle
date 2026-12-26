@@ -812,9 +812,6 @@ impl RenderState {
         {
             match cmd {
                 RenderCommand::UpdateConfig(next) => {
-                    if self.config.cat_purr && !next.cat_purr {
-                        crate::purr::OUTPUT.stop();
-                    }
                     if self.config.cat_enabled && !next.cat_enabled {
                         self.remove_cat_from_all();
                     } else if self.config.cozy_box && !next.cozy_box {
@@ -1612,6 +1609,7 @@ impl RenderState {
                                         crate::wallpaper::local_time_now().hour()
                                     });
                                     resident_cat.set_local_hour(hour);
+                                    resident_cat.set_purr(self.config.cat_purr);
                                     resident_cat.limit_window_perches(
                                         mon.monitor.perch_area(),
                                         &self.global_snapshot.no_perch,
@@ -1794,7 +1792,7 @@ impl RenderState {
 
             match frame.present() {
                 Ok(status @ (PresentStatus::Presented | PresentStatus::Occluded)) => {
-                    if self.config.cat_purr && cat_owner == Some(screen_index) {
+                    if cat_owner == Some(screen_index) {
                         if status == PresentStatus::Presented
                             && mon.active_gate.load(Acquire)
                             && let Some(resident) = &scene.cat

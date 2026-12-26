@@ -245,6 +245,7 @@ pub struct Frame<'a> {
     pub boxed: Option<Boxed>,
     pub reduced: bool,
     pub beat: Option<(Beat, f64)>,
+    pub purr: Option<purr::Breath>,
     pub next_change_ms: Option<Ms>,
     pub events: &'a [OneShot],
 }
@@ -593,6 +594,7 @@ impl CatSchedule {
                     && self.clock.elapsed < TAIL_TIP as f64)
                     .then_some((Beat::TailTip, self.clock.elapsed))
             }),
+            purr: self.breath(),
             next_change_ms: (!self.paused && next != Ms::MAX).then(|| now_ms + (next - self.now)),
             events: &self.events,
         }
@@ -820,6 +822,7 @@ impl CatSchedule {
 
     fn exit(&mut self) {
         self.beats.cancel(self.now, &self.timing);
+        self.purr.cut(self.now);
         self.stage = Stage::Exit;
         self.marker = 0;
         self.clock
@@ -904,7 +907,7 @@ impl CatSchedule {
         };
         self.state = state;
         self.mood.enter(state, self.now);
-        self.purr.enter(state, self.now);
+        self.purr.cut(self.now);
         self.stage = Stage::Clip;
         self.marker = 0;
         self.clock
@@ -919,6 +922,7 @@ impl CatSchedule {
             Sit | Sleep => {
                 self.walk_until = 0;
                 self.hold();
+                self.drift_off();
             }
             Walk => {
                 if self.walk_until == 0 {
@@ -1084,7 +1088,7 @@ impl CatSchedule {
             (SitFront | Loaf | Crouch, Stage::Exit) => self.enter(Sit),
             (Petted, Stage::Exit) => {
                 // The cat looks after a guest who leaves.
-                let settles = self.arrival.is_none() && self.guest.is_none();
+                let settles = self.arrival.is_none() && self.guest.is_none() && self.ball.is_none();
                 let loaf = settles && self.choose(Loaf);
                 self.enter(if loaf { Loaf } else { Sit });
             }
@@ -1103,6 +1107,7 @@ impl CatSchedule {
                 self.enter(Pounce)
             }
             (SitFront | Loaf | Crouch, Stage::Clip) | (Dangle, _) => self.hold(),
+            (Petted, Stage::Clip) if self.purrs() => self.purr_in_seat(),
             (Petted, Stage::Clip) if self.pet_until > self.now => {
                 self.stage = Stage::Hold;
                 self.clock.reset(self.pet_until - self.now);

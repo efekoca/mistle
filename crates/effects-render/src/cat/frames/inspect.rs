@@ -1,4 +1,4 @@
-//! 4-coat × 128-track (34,620-frame) visual & metadata audit for MCAT3D18.
+//! 4-coat × 130-track (35,076-frame) visual & metadata audit for MCAT3D19.
 use super::*;
 use std::{cmp::Reverse, fs, path::PathBuf};
 
@@ -208,7 +208,7 @@ fn the_joint_between_chest_and_hips_stays_inside_the_fur() {
 }
 
 #[test]
-#[ignore = "decodes all 4 coats x 128 tracks (34620 frames) for artistic & polish invariants"]
+#[ignore = "decodes all 4 coats x 130 tracks (35076 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = testing::require_cat_frames!(true);
     let mut sets =

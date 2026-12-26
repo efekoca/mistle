@@ -654,25 +654,58 @@ impl Game {
 
 #[test]
 fn only_a_visible_resident_can_purr() {
-    let mut g = Game::with_frames(30, CatTiming::default(), testing::fixture_frames());
-    g.step();
-    g.press();
-    g.desk.release(0.1);
-    for _ in 0..45 {
-        g.step();
-    }
+    let mut g = purring(testing::fixture_frames());
     assert_eq!(g.cat.purr().gain, 1.);
-    let wall = Window {
+    let wall = [Window {
         id: 1,
         frame: Rect::new(0., 0., 576., 324.),
         seen: 0.,
-    };
-    g.tick(&[wall], None);
-    assert_eq!(g.cat.purr().gain, 0.);
-    g.step();
-    assert_eq!(g.cat.purr().gain, 1.);
+    }];
+    // A window that comes or goes takes a moment to muffle her.
+    for (windows, end) in [(&wall[..], 0.), (&[], 1.)] {
+        let mut last = g.cat.purr().gain;
+        for _ in 0..5 {
+            g.tick(windows, None);
+            let gain = g.cat.purr().gain;
+            assert!((gain - last).abs() < 0.23);
+            last = gain;
+        }
+        assert_eq!(last, end);
+    }
     g.cat.set_frames(None);
     assert_eq!(g.cat.purr().gain, 0.);
+}
+
+/// A cat that has been stroked and purrs in full voice.
+fn purring(frames: FrameSet) -> Game {
+    let mut g = Game::with_frames(30, CatTiming::default(), frames);
+    g.cat.set_purr(true);
+    g.step();
+    g.press();
+    g.desk.release(0.1);
+    for _ in 0..60 {
+        g.step();
+        let drawn = g.cat.drawing.current_track() == Some("purr");
+        assert!(drawn || g.cat.purr().gain == 0.);
+    }
+    g
+}
+
+#[test]
+fn a_purring_cat_still_plays_and_flinches() {
+    for (dx, height, vx, answer) in [
+        (150., 10., -60., [State::Crouch, State::Bat]),
+        (90., 30., -420., [State::Startled; 2]),
+    ] {
+        let mut g = purring(testing::ginger_or_fixture());
+        g.throw(dx, height, vx, 0.);
+        let answers = (0..60).any(|_| answer.contains(&g.step()));
+        assert!(answers, "{vx} {:?}", g.cat.state);
+        for _ in 0..5 {
+            g.step();
+        }
+        assert_eq!(g.cat.purr().gain, 0.);
+    }
 }
 
 #[test]

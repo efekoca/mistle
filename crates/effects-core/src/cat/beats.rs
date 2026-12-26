@@ -22,6 +22,8 @@ pub(super) struct Beats {
     snow_watch_ready: Ms,
     clock: Clock,
     ready: Ms,
+    /// Nothing new begins before this while she stays in the pose.
+    pub quiet: Ms,
     flake_ready: Ms,
     seated_due: Ms,
     recent_seated: [Option<(Beat, Ms)>; 2],
@@ -43,6 +45,7 @@ impl Default for Beats {
             snow_watch_ready: 0,
             clock: Clock::default(),
             ready: 0,
+            quiet: 0,
             flake_ready: 0,
             seated_due: Ms::MAX,
             recent_seated: [None; 2],
@@ -72,6 +75,7 @@ impl Beats {
             self.finish_seated(beat, now);
             self.ready = now + timing.beat_gap;
         }
+        self.quiet = 0;
         self.attention = false;
         self.snow_watch = false;
         self.snow_watch_due = Ms::MAX;
@@ -289,6 +293,7 @@ impl Beats {
         (*self.due[..Beat::CatchFlake as usize].iter().min().unwrap())
             .min(self.seated_due)
             .max(self.ready)
+            .max(self.quiet)
             .max(now)
     }
 

@@ -24,6 +24,7 @@ import { desktopRouse, rouseTracks } from './desktop-rouse.js';
 import { burstTracks, desktopBurst } from './desktop-burst.js';
 import { desktopShove, shoveTracks } from './desktop-shove.js';
 import { desktopRub, rubTracks } from './desktop-rub.js';
+import { desktopPurr, purrTracks } from './desktop-purr.js';
 import { desktopShy, shyTracks } from './desktop-shy.js';
 import { lapBall } from './lap-ball.js';
 import { desktopStartle } from './desktop-startle.js';
@@ -54,6 +55,7 @@ export const tracks = {
   ...rouseTracks,
   ...burstTracks,
   ...rubTracks,
+  ...purrTracks,
 };
 export const flightTracks = { ...fleeTracks, ...wallTracks, ...shyTracks, ...boxTracks, ...burstTracks };
 export const width = 224, height = 144, floor = 110;
@@ -112,13 +114,14 @@ export function captureStage(stage) {
     jaw();
     const f = {
       loaf: 110 * u, curl: 110 + (asleepAt - 110) * u,
-      sleep: asleepAt, dream: asleepAt, wake: wakeAt + (curlFrames - wakeAt) * u,
+      sleep: asleepAt, dream: asleepAt, purrAsleep: asleepAt, wake: wakeAt + (curlFrames - wakeAt) * u,
     }[id];
     if (f !== undefined) {
       // A seamless 192-frame breath. A twitch is a separate scheduled beat.
       const restTime = id === 'sleep' ? 192 * (1 + u) : id === 'wake' ? 90 * curve(0.76, 0, u) : 0;
       const dreamTime = id === 'dream' ? 386 + 36 * u : undefined;
-      curlPose(cat, f, { nesting: true, restTime, dreamTime });
+      if (id === 'purrAsleep') desktopPurr(cat, id, u);
+      else curlPose(cat, f, { nesting: true, restTime, dreamTime });
       // The original curl tucks the root a little closer to the hips.
       // Ease it out of the shared seated pose at both ends of the take.
       const seated = 1 - curve(0, 27, f) * curve(curlFrames, 810, f);
@@ -170,6 +173,7 @@ export function captureStage(stage) {
           break;
         case 'shove': case 'shoveNear': desktopShove(cat, id, u); break;
         case 'rub': desktopRub(cat, u); break;
+        case 'purr': desktopPurr(cat, id, u); break;
         case 'shy': desktopShy(cat, u); flight = {}; break;
         case 'pet': affectionPose(cat, { pet: curve(0, 1, u), side: -0.4 }); break;
         default:

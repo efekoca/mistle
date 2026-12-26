@@ -5,7 +5,8 @@ mod wasapi;
 #[cfg(windows)]
 pub(crate) use wasapi::{OUTPUT, Windows};
 
-const RAMP: usize = RATE * 16 / 1000;
+/// As long as a frame, so that a fade has no steps.
+const RAMP: usize = RATE * 33 / 1000;
 
 #[derive(Default)]
 struct Loop {
@@ -48,10 +49,11 @@ mod tests {
 
     #[test]
     fn ramps_cross_short_buffers_and_the_loop_wraps_without_a_gap() {
-        let mut voice = Loop::new(12.8 - (RAMP + 1) as f64 / RATE as f64);
+        let count = WAV[44..].len() / 2;
+        let mut voice = Loop::new((count - RAMP - 1) as f64 / RATE as f64);
         let mut data = [0; RAMP + 2];
         voice.fill(&mut data[..RAMP / 2], 1.);
-        assert_eq!(voice.gain, 0.5);
+        assert!((voice.gain - 0.5).abs() < 1e-4, "{}", voice.gain);
         voice.fill(&mut data[RAMP / 2..], 1.);
         assert_eq!(voice.gain, 1.);
         assert_eq!(voice.cursor, 1);

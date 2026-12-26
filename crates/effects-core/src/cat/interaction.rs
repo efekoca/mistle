@@ -170,8 +170,8 @@ impl CatSchedule {
                 _ => {}
             }
         }
-        if self.plow || plow_near || near.is_some() || hit.is_some() || pickup || drop.is_some() {
-            self.purr.interrupt(self.now);
+        if self.plow {
+            self.hush();
         }
         if pickup && (GROUNDED.contains(&self.state) || self.catching_fall() || self.fleeing()) {
             self.enter(Carried);
@@ -214,9 +214,9 @@ impl CatSchedule {
     fn pet(&mut self) {
         if GROUNDED.contains(&self.state) {
             self.mood.pet(self.now);
-            if !self.plow {
-                self.purr.stroke(self.now);
-            }
+        }
+        if self.purr_on() {
+            return;
         }
         if self.state == Petted && self.stage != Stage::Exit {
             self.pet_until = self.now + self.timing.pet_sway;
@@ -400,6 +400,8 @@ impl CatSchedule {
             SitToStand | StandToSit if tracking => {}
             // It gave way.
             Shove if tracking && b.speed > 0. => return self.cancel_play(),
+            // She breaks off a purr for it.
+            Petted if tracking || self.purr.lasts(self.now) => {}
             _ => return,
         }
         if !tracking && b.speed < self.timing.notice_speed {
@@ -409,6 +411,7 @@ impl CatSchedule {
             && (b.x - self.x - self.walk_offset()).abs() <= self.timing.notice_radius
         {
             self.interrupt_retreat();
+            self.hush();
             self.ball = Some(b);
         } else if tracking {
             self.cancel_play();

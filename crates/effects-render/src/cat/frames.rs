@@ -2,11 +2,7 @@
 //! clock, selects the pose. Each capture includes its own support and hit data.
 use super::*;
 use effects_core::{
-    cat::{
-        BOUND_MS, BURST_MS, Beat, Cue, STROKE_MS, bolt_phase,
-        purr::{BREATH, Sample},
-        rouse,
-    },
+    cat::{BOUND_MS, BURST_MS, Beat, Cue, STROKE_MS, bolt_phase, rouse},
     objects::CatPart,
 };
 use std::{
@@ -15,6 +11,7 @@ use std::{
     sync::LazyLock,
 };
 
+mod breath;
 pub(super) mod codec;
 pub(super) mod fall;
 #[cfg(test)]
@@ -158,6 +155,8 @@ pub(super) const TRACKS: &[&str] = &[
     "perk",
     "burst",
     "rub",
+    "purr",
+    "purrAsleep",
 ];
 
 /// Tracks in which all four paws can be off the ground.
@@ -263,7 +262,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D18";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D19";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -896,6 +895,13 @@ fn leap_phase(ms: f64, quick: f64, duration: u64) -> f64 {
     pose(ms) / pose(duration as f64)
 }
 
+/// The rest of a breath in the seat, over within the first part of the time.
+fn breathe_out((track, at): Pose, t: f64) -> Option<Pose> {
+    let end = breath::seated_end(at);
+    let lead = 1.2 * (at - end).abs();
+    (t < lead).then_some((track, at + (end - at) * t / lead))
+}
+
 // Retract a gesture from its last displayed sample. Each optional second
 // clip starts at a matching pose, including the quiet ones of the hug.
 fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
@@ -935,6 +941,9 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
     if track == "pet" && next == "pet" {
         return Some(("pet", at + (1. - at) * t.clamp(0., 1.)));
     }
+    if track == "purr" && next == "pet" {
+        return Some(breathe_out(source, t).unwrap_or(("pet", 1.)));
+    }
     if track == "swat" && next == "swat" {
         if t <= 0. {
             return Some(source);
@@ -959,6 +968,7 @@ fn settle_gesture(source: Pose, target: Pose) -> Option<Pose> {
         "alarm" => (0., 0.3, None, 0.),
         "pet" => (0., 0.27, None, 0.),
         "petLean" => (nearest, 0.23, Some(("pet", 1.)), 0.27),
+        "purr" => (breath::seated_end(at), 0.46, Some(("pet", 1.)), 0.27),
         "shake" | "yawn" | "quietYawn" => (nearest, 0.66, None, 0.),
         "stalk" => (0., 0.55, None, 0.),
         "ready" => (0., 0.21, Some(("stalk", 1.)), 0.52),
@@ -1058,7 +1068,7 @@ impl Motion {
             self.breath_origin = 0.;
             self.seated_unwind = None;
             self.interrupted_look = self.last.and_then(|(_, _, pose)| match pose.0 {
-                "lookLeft" | "lookRight" | "frontLeft" | "frontRight" => Some(pose),
+                "lookLeft" | "lookRight" | "frontLeft" | "frontRight" | "purrAsleep" => Some(pose),
                 _ => None,
             });
             // A local gesture changes neither the support pose nor the
@@ -1099,7 +1109,10 @@ impl Motion {
                     && f.stage == Stage::Hold
                     && matches!(look, "lookLeft" | "lookRight"))
         {
+            let asleep = look == "purrAsleep";
+            let rest = if asleep { breath::plain().1 } else { 0. };
             let end = match f.state {
+                State::WakeUp => 1200.,
                 State::Turn => {
                     TIMING.clip(f.state).for_posture(f.seated_turn).duration[f.reduced as usize]
                         as f64
@@ -1109,9 +1122,10 @@ impl Motion {
                 State::Sit if f.stage == Stage::ClearSnow => TIMING.snow_clear as f64,
                 _ => 320.,
             };
-            let settle = (end * 0.36).min(118.) * amount;
+            let longest = if asleep { 432. } else { 118. };
+            let settle = (end * 0.36).min(longest) * (amount - rest).abs();
             if f.local_ms < settle {
-                let pose = (look, amount * (1. - f.local_ms / settle));
+                let pose = (look, rest + (amount - rest) * (1. - f.local_ms / settle));
                 self.last = Some((f.state, f.stage, pose));
                 self.last_ms = Some(f.local_ms);
                 let angle = if f.state == State::Land {
@@ -1265,6 +1279,11 @@ impl Motion {
                 Some((track, amount)),
             ) if track == pose.0 => {
                 pose.1 *= amount;
+            }
+            (State::Petted, Stage::Exit, Some(source @ ("purr", at))) => {
+                let t = 1. - pose.1;
+                let lead = 1.2 * (at - breath::seated_end(at)).abs();
+                pose = breathe_out(source, t).unwrap_or(("pet", 1. - (t - lead) / (1. - lead)));
             }
             (State::Crouch, Stage::Exit, Some(("standStalk", amount))) if amount < 0.82 => {
                 let t = 1. - pose.1;
@@ -1507,13 +1526,22 @@ impl Motion {
             )
             && !f.reduced
         {
-            if self.last.is_some_and(|(state, stage, previous)| {
-                state == f.state && stage == f.stage && previous.0 != pose.0
-            }) {
-                self.breath_origin = f.local_ms;
+            const PERIOD: f64 = breath::PERIOD_MS;
+            if let Some((state, stage, previous)) = self.last
+                && state == f.state
+                && stage == f.stage
+                && previous.0 != pose.0
+            {
+                self.breath_origin = f.local_ms - breath::resume(previous) * PERIOD;
             }
-            let period = BREATH * 1000.;
-            pose.1 = ((f.local_ms - self.breath_origin).max(0.) % period) / period;
+            pose.1 = ((f.local_ms - self.breath_origin).max(0.) % PERIOD) / PERIOD;
+        }
+        if let Some((State::Sleep, _, last)) = self.last
+            && f.state == State::Sleep
+            && !f.reduced
+        {
+            let ms = raw_ms - self.last_ms.unwrap_or(raw_ms);
+            pose = breath::follow(last, pose, ms, f.purr);
         }
         if matches!(pose.0, "start" | "walk" | "stop") {
             self.last_stride = Some(pose);
@@ -1653,13 +1681,15 @@ fn sample(f: &Frame<'_>) -> Pose {
         Sit => ("rest", 0.),
         SitFront if f.stage == Stage::Hold => ("frontRest", 0.),
         SitFront => ("front", envelope()),
-        Petted if f.stage == Stage::Hold && !f.reduced => {
-            ("petLean", (f.local_ms / TIMING.pet_sway as f64) % 1.)
-        }
+        Petted if f.stage == Stage::Hold && !f.reduced => f.purr.map_or(
+            ("petLean", (f.local_ms / TIMING.pet_sway as f64) % 1.),
+            breath::seated,
+        ),
         Petted => ("pet", envelope()),
         Loaf if f.stage == Stage::Hold => ("loafRest", 0.),
         Loaf => ("loaf", envelope()),
         LieDown => ("curl", t),
+        Sleep if !f.reduced => f.purr.map_or(("sleep", 0.), breath::asleep),
         Sleep => ("sleep", 0.),
         WakeUp => ("wake", t),
         Yawn => (if f.reduced { "quietYawn" } else { "yawn" }, t),
@@ -1785,36 +1815,7 @@ pub(super) fn jump(ms: f64) -> Pose {
     }
 }
 
-// The curl starts on rig frame 110 and joins sleep on 282. The flank
-// uses a 13-frame offset, including after a local gesture.
-fn breath((track, u): Pose) -> f64 {
-    let seconds = match track {
-        "curl" => (110. + 172. * u + 13.) / 60.,
-        "sleep" => (282. + 13.) / 60. + BREATH * u,
-        "sleepSigh" | "quietSleep" => BREATH * u,
-        "rest" | "loafRest" | "frontRest" | "standRest" => 0.7 + BREATH * u,
-        // A stroke holds the seated pose half way through an inhale.
-        _ => 0.7,
-    };
-    seconds % BREATH
-}
-
 impl Cat {
-    pub fn purr(&self) -> Sample {
-        let gain = self.schedule.purr_gain();
-        if gain > 0.
-            && !self.covered
-            && self.visible().is_some()
-            && let Some((_, _, pose)) = self.drawing.frames.as_ref().and_then(|f| f.motion.last)
-        {
-            return Sample {
-                gain,
-                position: breath(pose),
-            };
-        }
-        Sample::default()
-    }
-
     pub fn set_frames(&mut self, mut frames: Option<FrameSet>) {
         if let (Some(old), Some(new)) = (&mut self.drawing.frames, &mut frames) {
             // A coat can finish loading halfway through a gesture. Transfer
@@ -2184,27 +2185,10 @@ pub(super) mod tests {
             boxed: None,
             reduced: false,
             beat: None,
+            purr: None,
             next_change_ms: None,
             events: &[],
         }
-    }
-
-    #[test]
-    fn purr_starts_on_the_drawn_breath_even_after_a_sigh() {
-        assert!((breath(("curl", 0.)) - 2.05).abs() < 1e-6);
-        assert_eq!(breath(("curl", 1.)), breath(("sleep", 0.)));
-        let mut motion = Motion::default();
-        let mut frame = held(State::Sleep);
-        for ms in [0., 1100., 3200., 5300.] {
-            frame.local_ms = ms;
-            let pose = motion.advance(&frame, 0.).0;
-            assert!((breath(pose) - (103. / 60. + ms / 1000.) % BREATH).abs() < 1e-6);
-        }
-        frame.beat = Some((Beat::SleepSigh, 1100.));
-        motion.advance(&frame, 0.);
-        frame.local_ms = 7400.;
-        frame.beat = None;
-        assert_eq!(breath(motion.advance(&frame, 0.).0), breath(("sleep", 0.)));
     }
 
     #[test]

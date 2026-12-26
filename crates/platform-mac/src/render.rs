@@ -304,6 +304,7 @@ impl Ticker {
                                 return None;
                             }
                             cat.limit_window_perches(s.work_area.get(), panels);
+                            cat.set_purr(crate::control::CAT_PURR.load(Relaxed));
                             Some(cat::Play {
                                 cat,
                                 idle,
@@ -379,9 +380,7 @@ impl Ticker {
         if s.paused.load(Relaxed) {
             COUNTERS.paused_frames.fetch_add(1, Relaxed);
         }
-        if crate::control::CAT_PURR.load(Relaxed)
-            && let Some(sample) = s.scene.cat_purr()
-        {
+        if let Some(sample) = s.scene.cat_purr() {
             if s.can_start() {
                 crate::purr::OUTPUT.update::<crate::purr::Mac>(sample);
             } else {

@@ -96,7 +96,9 @@ struct Stream {
     started: bool,
 }
 
-const CAPACITY: usize = RATE * 40 / 1000;
+/// Long enough for a worker that a busy computer wakes late.
+const BUFFER: Duration = Duration::from_millis(100);
+const CAPACITY: usize = RATE * BUFFER.as_millis() as usize / 1000;
 
 impl Stream {
     fn open(device: &IMMDevice) -> Result<Self> {
@@ -118,7 +120,7 @@ impl Stream {
                 AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                     | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
                     | AUDCLNT_STREAMFLAGS_NOPERSIST,
-                400_000,
+                BUFFER.as_nanos() as i64 / 100,
                 0,
                 &format,
                 None,
@@ -156,12 +158,12 @@ impl Drop for Stream {
             return;
         }
         // Only the audio worker waits for the short ramp to clear the endpoint.
-        for _ in 0..4 {
+        for _ in 0..8 {
             if self.voice.gain == 0. || self.fill(0.).is_err() {
                 break;
             }
             if self.voice.gain == 0. {
-                thread::sleep(Duration::from_millis(40));
+                thread::sleep(BUFFER);
                 break;
             }
             thread::sleep(Windows::REFILL);

@@ -65,7 +65,6 @@ pub(crate) fn cat_unavailable() {
     if CAT_ENABLED.swap(false, Relaxed) {
         COZY_BOX.store(false, Relaxed);
         CAT_PURR.store(false, Relaxed);
-        crate::purr::OUTPUT.stop();
         crate::hit::hide_cozy_box();
         crate::hit::cancel_cat(None);
         crate::render::remove_cat();
@@ -906,10 +905,7 @@ fn show() {
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
     let enabled = settings.cat_enabled() && crate::snow::cat_available();
-    let purr = enabled && settings.cat_purr();
-    if CAT_PURR.swap(purr, Relaxed) && !purr {
-        crate::purr::OUTPUT.stop();
-    }
+    CAT_PURR.store(enabled && settings.cat_purr(), Relaxed);
     let show_box = enabled && settings.cozy_box();
     if COZY_BOX.swap(show_box, Relaxed) && !show_box {
         crate::hit::hide_cozy_box();

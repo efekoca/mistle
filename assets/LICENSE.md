@@ -22,4 +22,4 @@ To ask, open an issue.
 
 ## Kiri's Purr
 
-[purr.wav](purr.wav) is adapted from [6_Cat, purr.wav](https://freesound.org/people/16GPanskaZlochova_Eliska/sounds/496275/) by 16GPanskaZlochova_Eliska on Freesound. The recording is available under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
+[purr.wav](purr.wav) is adapted from [British Shorthair Cat Purring](https://freesound.org/people/AppleCorey/sounds/639255/) by AppleCorey on Freesound. The recording is available under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
