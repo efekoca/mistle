@@ -736,7 +736,9 @@ impl Scene {
     /// Removes the resident cat from this display's scene.
     pub fn remove_cat(&mut self) {
         self.set_cozy_box(None, false, false);
-        self.cat = None;
+        if self.cat.take().is_some() {
+            crate::purr::OUTPUT.stop();
+        }
         if let LazyPass::Ready(pass) = &mut self.cat_gpu {
             pass.discard_pending_beds();
             pass.clear_texture();

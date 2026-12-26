@@ -15,6 +15,8 @@ pub mod ipc;
 pub mod login;
 pub(crate) mod objects;
 pub mod overlay;
+#[cfg(any(windows, test))]
+mod purr;
 pub mod scene;
 pub mod shaders;
 pub mod stats;

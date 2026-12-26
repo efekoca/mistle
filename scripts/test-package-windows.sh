@@ -38,7 +38,7 @@ holds() { grep -qF "$2" "$1/AppxManifest.xml" || fail "$1 lacks $2"; }
 version 1.2.3
 refuses "Missing 3D cat assets" -Store
 mkdir "$tmp/assets/art/cat-3d"
-for coat in ginger grey black white; do echo MCAT3D18 > "$tmp/assets/art/cat-3d/$coat.mcat"; done
+for coat in ginger grey black white; do echo MCAT3D19 > "$tmp/assets/art/cat-3d/$coat.mcat"; done
 for argument in -NoWallpapers -SelfSign "-Version 2.0.0.0" "-TargetArch x64" "-IdentityName Other"; do
     refuses "Cannot combine -Store" -Store $argument
 done

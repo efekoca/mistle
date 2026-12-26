@@ -17,6 +17,7 @@ mod menu;
 mod overlay;
 mod pause;
 mod power;
+mod purr;
 mod render;
 mod snow;
 pub mod stats;

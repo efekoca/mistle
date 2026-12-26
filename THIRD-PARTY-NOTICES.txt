@@ -97,7 +97,9 @@ block2 0.6.2
 dispatch2 0.3.1
 objc2 0.6.5
 objc2-app-kit 0.3.2
+objc2-avf-audio 0.3.2
 objc2-cloud-kit 0.3.2
+objc2-core-audio 0.3.2
 objc2-core-data 0.3.2
 objc2-core-foundation 0.3.2
 objc2-core-graphics 0.3.2
@@ -105,6 +107,7 @@ objc2-core-image 0.3.2
 objc2-core-text 0.3.2
 objc2-core-video 0.3.2
 objc2-encode 4.1.0
+objc2-exception-helper 0.1.1
 objc2-foundation 0.3.2
 objc2-io-surface 0.3.2
 objc2-metal 0.3.2

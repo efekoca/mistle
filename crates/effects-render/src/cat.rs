@@ -6,7 +6,7 @@ use effects_core::{
     Rect,
     cat::{
         CatSchedule, CatTiming, Event, Facing, Frame, IdleSample, Input, REACH, Stage, State,
-        Surface,
+        Surface, purr::Sample,
     },
     objects::{play::View, shelf, support_moved},
     plow::Plow,
@@ -408,6 +408,8 @@ struct Passing {
 
 /// The cat turns to a guest who is this close, and looks after one until then.
 const GUEST: f64 = 340.;
+/// Seconds until nothing of a purr comes past a window.
+const MUFFLED: f32 = 0.15;
 /// From the middle of the cat's head to the top of it, between the ears.
 const CROWN: f64 = 8.8;
 
@@ -520,6 +522,8 @@ pub struct Cat {
     dusting: dusting::Dusting,
     /// A window is in front of her.
     covered: bool,
+    /// How much of her purr comes past it.
+    heard: f32,
     nest: Option<nest::Nest>,
     over_box: bool,
     behind_box: bool,
@@ -565,6 +569,7 @@ impl Cat {
             state: State::Sit,
             stage: Stage::Hold,
             covered: false,
+            heard: 0.,
             nest: None,
             over_box: false,
             behind_box: false,
@@ -626,6 +631,16 @@ impl Cat {
 
     pub fn set_local_hour(&mut self, hour: u8) {
         self.schedule.set_local_hour(hour);
+    }
+
+    pub fn set_purr(&mut self, on: bool) {
+        self.schedule.set_purr(on);
+    }
+
+    pub fn purr(&self) -> Sample {
+        let mut sample = self.schedule.purr();
+        sample.gain *= self.visible().map_or(0., |_| self.heard);
+        sample
     }
 
     pub fn visible(&self) -> Option<&Drawing> {
@@ -952,6 +967,7 @@ impl Cat {
             self.schedule.leave_edge(x, surface, distances);
         }
         let attention = self.check_attention(now, snow, (visit, plow), &events[..n], view, d);
+        self.schedule.set_breath(self.drawing.breath());
         let frame = self.schedule.update_with_attention(
             now,
             input,
@@ -1052,9 +1068,11 @@ impl Cat {
                 None
             }
         };
-        self.petting = frame.state == State::Petted
-            || (self.petting || signals.iter().any(|e| matches!(e, Event::Petted)))
-                && matches!(frame.beat, Some((effects_core::cat::Beat::SleepSigh, _)));
+        // The purr goes on for longer, and she notices a ball in the middle of it.
+        self.petting = frame.purr.is_none()
+            && (frame.state == State::Petted
+                || (self.petting || signals.iter().any(|e| matches!(e, Event::Petted)))
+                    && matches!(frame.beat, Some((effects_core::cat::Beat::SleepSigh, _))));
         let swing = if carried {
             self.pendulum.angle_deg() as f32
         } else {
@@ -1084,6 +1102,8 @@ impl Cat {
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
         self.covered = self.drawing.sheltered(view, &self.bed, snow);
+        let louder = if self.covered { -p.dt } else { p.dt };
+        self.heard = (self.heard + louder / MUFFLED).clamp(0., 1.);
         if lost || self.drawing.count() == 0 {
             self.rest = None;
         } else {

@@ -56,14 +56,17 @@ function twitch(cat, u) {
   cat.joint.ears[0].q.multiply(q(-0.15 * flick, -0.17 * flick, 0.18 * flick));
 }
 
-function breathe(cat, u, base) {
+// How the body rises with the air in the lungs. A plain breath goes from -1 to 1.
+export function fill(cat, air, lift = 0.009) {
   const { lumbar, ribs, chest, neck, bell, head, ears } = cat.joint;
-  const breath = Math.sin(tau * u + 0.16 * Math.sin(tau * u));
-  lumbar.p.y += 0.009 * breath;
-  ribs.p.y += 0.016 * breath;
-  chest.p.y += 0.012 * breath;
-  const lift = base === 'loaf' ? 0.005 : 0.009;
-  for (const b of [neck, bell, head, ...ears]) b.p.y += lift * breath;
+  lumbar.p.y += 0.009 * air;
+  ribs.p.y += 0.016 * air;
+  chest.p.y += 0.012 * air;
+  for (const b of [neck, bell, head, ...ears]) b.p.y += lift * air;
+}
+
+function breathe(cat, u, base) {
+  fill(cat, Math.sin(tau * u + 0.16 * Math.sin(tau * u)), base === 'loaf' ? 0.005 : 0.009);
 }
 
 function lean(cat, u) {
