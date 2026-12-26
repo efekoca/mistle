@@ -1,0 +1,313 @@
+//! Hesper's time with the cat, in authored seconds within a visit.
+
+use super::{GAP, Host, SCALE};
+use crate::visitor::petting::{Petting, STROKES, TOUCH, stepped};
+use crate::visitor::{BREATH_PERIOD, Motion};
+
+/// How long Hesper has stood there before turning to the cat.
+pub(super) const LOOKED: f64 = 0.3;
+/// How long Hesper waits for a cat that is still getting ready: a whole breath.
+const PATIENCE: f64 = BREATH_PERIOD as f64;
+/// How long it takes Hesper to turn around when the cat leaves.
+const TURN: f64 = 0.2;
+/// The cat closes its eyes this long before the hand is there.
+const FORESEEN: f64 = 0.15;
+/// Hesper holds its breath within this time.
+const CALM: f64 = 0.3;
+/// The top of the head of a cat in its seat, and how far it may be off.
+const CROWN: [f64; 2] = [(GAP - 8.5) / SCALE, -39.];
+const OFF: [f64; 2] = [6., 9.];
+
+#[derive(Debug, Default)]
+pub(super) struct Meeting {
+    waited: f64,
+    /// The way to the cat's head, then the strokes, then the same way back.
+    approach: f64,
+    stroke: f64,
+    /// From 1 on the way there to -1 on the way back.
+    pace: f64,
+    /// Since the cat was ready.
+    since: f64,
+    crown: Option<[f64; 2]>,
+    ground: f64,
+    leaving: bool,
+    over: bool,
+}
+
+impl Meeting {
+    /// Takes the cat in art units from the ground anchor. Returns the time left over at the end.
+    pub fn step(&mut self, dt: f64, cat: Option<Host>) -> f64 {
+        let near = |at: &[f64; 2]| (0..2).all(|i| (at[i] - CROWN[i]).abs() <= OFF[i]);
+        let crown = cat.and_then(|cat| cat.crown).filter(near);
+        if !self.began() && crown.is_none() {
+            let wait = cat.map_or(0., |_| PATIENCE - self.waited);
+            self.over = dt >= wait;
+            self.waited += dt.min(wait);
+            return (dt - wait).max(0.);
+        }
+        self.since += dt;
+        self.ground = cat.and_then(|cat| cat.ground).unwrap_or(self.ground);
+        self.leaving |= crown.is_none() || self.stroke >= f64::from(STROKES);
+        if let Some(crown) = crown.filter(|_| !self.leaving) {
+            let at = self.crown.get_or_insert(crown);
+            let t = 1. - (-dt / 0.1).exp();
+            *at = std::array::from_fn(|i| at[i] + (crown[i] - at[i]) * t);
+        }
+        if !self.leaving && self.approach == f64::from(TOUCH) {
+            self.pace = 0.;
+            self.stroke = (self.stroke + dt).min(STROKES.into());
+            return 0.;
+        }
+        let pace = self.pace;
+        self.pace = if self.leaving {
+            (pace - dt / TURN).max(-1.)
+        } else {
+            1.
+        };
+        self.approach += if self.leaving {
+            0.5 * (pace + self.pace) * dt
+        } else {
+            dt
+        };
+        let beyond = self.approach - f64::from(TOUCH);
+        if beyond > 0. {
+            self.approach = TOUCH.into();
+            if !self.leaving {
+                self.stroke = beyond;
+            }
+        }
+        self.over = self.leaving && self.approach <= 0.;
+        if self.over { -self.approach } else { 0. }
+    }
+
+    pub fn began(&self) -> bool {
+        self.crown.is_some()
+    }
+
+    pub fn over(&self) -> bool {
+        self.over
+    }
+
+    /// The hand is on the cat's head, or almost.
+    pub fn strokes(&self) -> bool {
+        !self.leaving && self.approach >= f64::from(TOUCH) - FORESEEN
+    }
+
+    /// How much of a step Hesper stands ahead of the greeting.
+    pub fn stepped(&self) -> f64 {
+        stepped(self.approach as f32).into()
+    }
+
+    pub fn motion(&self) -> Motion {
+        let seconds = LOOKED + self.waited;
+        match self.crown {
+            Some(crown) => Motion::Pet(Petting {
+                approach: self.approach as f32,
+                stroke: self.stroke as f32,
+                crown: crown.map(|v| v as f32),
+                ground: self.ground as f32,
+                breath: (seconds * (1. - self.since / CALM).max(0.)) as f32,
+            }),
+            None => Motion::Stand {
+                seconds: seconds as f32,
+                blink: false,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use super::*;
+
+    const SIZE: [f64; 2] = [1000., 300.];
+    const DOCK: Option<Rect> = Some(Rect::new(60., 240., 880., 60.));
+
+    /// A cat that sits at `seat`, and is ready for Hesper or not yet.
+    fn cat(visit: &Visit, seat: f64, ready: bool) -> Option<Host> {
+        let floor = visit.0.as_ref()?.track.lane.y;
+        Some(Host {
+            seat,
+            crown: ready.then_some([seat - 8.5, floor - 36.]),
+            ground: Some(0.),
+        })
+    }
+
+    fn plan(dock: Option<Rect>, seat: Option<f64>) -> Plan {
+        let floor = dock.map_or(SIZE[1], |d| d.y);
+        let space = Rect::new(seat.unwrap_or(500.) - 48., floor - 52., 96., 52.);
+        Plan::new(SIZE, dock, &[], None, Arrival::Invited)
+            .unwrap()
+            .meet(CatPlace { space, seat }, &[], dock)
+    }
+
+    #[derive(Debug, Default)]
+    struct Story {
+        /// How long Hesper stood still and how long the hand was on the cat.
+        stood: f64,
+        stroked: f64,
+        stop: f32,
+        prints: Vec<f32>,
+        smiled: bool,
+    }
+
+    fn play(
+        mut visit: Visit,
+        dock: Option<Rect>,
+        fps: usize,
+        reduced: bool,
+        mut cat: impl FnMut(&Visit, f64) -> Option<Host>,
+    ) -> Story {
+        let dt = 1. / fps as f64;
+        let mut story = Story::default();
+        let mut last = f32::MIN;
+        for i in 0.. {
+            assert!(i < 90 * fps);
+            visit.welcome(cat(&visit, i as f64 * dt));
+            let frame = visit.step(dt, SIZE, dock, reduced);
+            // The star path outlasts Hesper.
+            let Some(frame) = frame else {
+                if visit.running() {
+                    continue;
+                }
+                break;
+            };
+            let x = frame.anchor[0];
+            assert!(x >= last, "{x} {last}");
+            if x == last {
+                story.stood += dt;
+                story.stop = x;
+            }
+            last = x;
+            if visit.strokes() {
+                story.stroked += dt;
+            }
+            story.smiled |= frame.pose.behind().is_some();
+            story.prints.extend(frame.footprint);
+        }
+        story
+    }
+
+    #[test]
+    fn hesper_strokes_the_cat_from_the_same_place_at_every_speed() {
+        for (dock, seat) in [(None, 300.4), (None, 903.), (DOCK, 562.996)] {
+            for (fps, reduced) in [(15, false), (30, false), (60, true), (144, false)] {
+                let visit = plan(dock, Some(seat)).start();
+                let story = play(visit, dock, fps, reduced, |v, _| cat(v, seat, true));
+                let stretch = if reduced { 1.5 } else { 1. };
+                let tick = 2.5 / fps as f64;
+                assert_eq!(story.stop, (seat - GAP) as f32);
+                assert!(story.smiled);
+                let stroked = (f64::from(STROKES) + FORESEEN) * stretch;
+                assert!((story.stroked - stroked).abs() < tick, "{story:?}");
+                let way = 2. * f64::from(TOUCH) + TURN / 2. + f64::from(STROKES);
+                let stood = (PAUSE - (SETTLE - LOOKED) + way) * stretch;
+                assert!(
+                    (story.stood - stood).abs() < tick,
+                    "{fps} {reduced} {story:?}"
+                );
+
+                // The step up to the cat leaves a print, and the walk goes on from it.
+                let step = |pair: &[f32]| f64::from(pair[1] - pair[0]);
+                let up = (seat - GAP + 1.5 * STEP) as f32;
+                let twice = story.prints.windows(2).filter(|pair| step(pair) == 0.);
+                assert_eq!(twice.map(|pair| pair[0]).collect::<Vec<_>>(), [up]);
+                assert!(
+                    (story.prints.windows(2))
+                        .all(|pair| step(pair) == 0. || (step(pair) - STEP).abs() < 0.001)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hesper_waits_a_breath_for_a_cat_that_is_not_ready() {
+        for reduced in [false, true] {
+            let stretch = if reduced { 1.5 } else { 1. };
+            for (there, wait) in [(true, PATIENCE), (false, 0.)] {
+                let visit = plan(None, Some(500.)).start();
+                let story = play(visit, None, 60, reduced, |v, _| {
+                    cat(v, 500., false).filter(|_| there)
+                });
+                assert!(
+                    (story.stood - (PAUSE + wait) * stretch).abs() < 0.05,
+                    "{story:?}"
+                );
+                assert_eq!((story.stroked, story.smiled), (0., false));
+            }
+        }
+    }
+
+    #[test]
+    fn a_cat_that_leaves_turns_hesper_around() {
+        // On the way to it, before the first stroke, in the middle of one, and in the last.
+        for (after, stroked) in [
+            (0.2, false),
+            (1.6, false),
+            (2.3, true),
+            (3.1, true),
+            (4.7, true),
+        ] {
+            let mut met = None;
+            let visit = plan(DOCK, Some(500.)).start();
+            let story = play(visit, DOCK, 60, false, |v, now| {
+                let trip = v.0.as_ref()?;
+                if trip.pause >= BLEND + LOOKED {
+                    met.get_or_insert(now);
+                }
+                // Dropped where Hesper could walk on to it.
+                let gone = met.is_some_and(|at| now > at + after);
+                cat(v, if gone { 700. } else { 500. }, !gone)
+            });
+            assert_eq!(story.stop, 447.);
+            assert_eq!(story.stroked > 0., stroked, "{after}");
+            assert!(story.stood < PAUSE + 2. * after + 1., "{after} {story:?}");
+        }
+    }
+
+    #[test]
+    fn hesper_changes_step_for_a_cat_that_has_moved() {
+        for (moved, stop) in [(720., 667.), (420., 367.), (260., 447.), (1010., 447.)] {
+            let visit = plan(None, Some(500.)).start();
+            let story = play(visit, None, 60, false, |v, now| {
+                cat(v, if now < 7. { 500. } else { moved }, true)
+            });
+            assert_eq!(story.stop, stop as f32, "{moved}");
+            assert_eq!(story.stroked > 0., stop == moved - GAP);
+            for pair in story.prints.windows(2) {
+                let step = f64::from(pair[1] - pair[0]) / STEP;
+                assert!(step == 0. || (0.8..1.2).contains(&step), "{moved} {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cat_comes_first_as_long_as_there_is_room_for_hesper() {
+        for (dock, seat) in [(None, 100.), (DOCK, 160.), (DOCK, 939.)] {
+            let cat = plan(dock, Some(seat));
+            assert!(cat.destination == Destination::Cat && cat.stop == seat - GAP);
+            assert!(cat.priority() > plan(dock, None).priority());
+        }
+        for (dock, seat) in [(None, 90.), (DOCK, 140.), (DOCK, 941.)] {
+            let away = plan(dock, Some(seat));
+            assert!(away.destination != Destination::Cat);
+            assert!(away.start().guest().is_none());
+        }
+        // Neither a cat on the floor beside the Dock nor a place behind a window will do.
+        let window = |x| Window {
+            id: 1,
+            frame: Rect::new(x, 0., 40., 240.),
+            seen: 0.,
+        };
+        for (floor, x, met) in [(240., 0., true), (300., 0., false), (240., 380., false)] {
+            let space = Rect::new(400., floor - 52., 96., 52.);
+            let seat = Some(448.);
+            let windows = [window(x)];
+            let plan = Plan::new(SIZE, DOCK, &windows, None, Arrival::Invited)
+                .unwrap()
+                .meet(CatPlace { space, seat }, &windows, DOCK);
+            assert_eq!(plan.destination == Destination::Cat, met, "{floor} {x}");
+        }
+    }
+}

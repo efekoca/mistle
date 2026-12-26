@@ -97,9 +97,32 @@ impl Scene {
         bed: &Buffer,
         params: &Params,
     ) {
-        let Some(frame) = self.visitor.get() else {
-            return;
-        };
+        if let Some(frame) = self.visitor.get() {
+            self.draw_visitor_frame(enc, bed, params, frame);
+        }
+    }
+
+    /// Comes before the cat.
+    pub(super) fn draw_visitor_behind(
+        &self,
+        enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        bed: &Buffer,
+        params: &Params,
+    ) {
+        if let Some(frame) = self.visitor.get()
+            && let Some(pose) = frame.pose.behind()
+        {
+            self.draw_visitor_frame(enc, bed, params, Frame { pose, ..frame });
+        }
+    }
+
+    fn draw_visitor_frame(
+        &self,
+        enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+        bed: &Buffer,
+        params: &Params,
+        frame: Frame,
+    ) {
         let opacity = self.visitor_opacity.get();
         if opacity == 0.
             || frame.hidden(params)

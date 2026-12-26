@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use effects_core::objects::{BALLS, CatTarget};
 use effects_core::plow::Plow;
 use effects_core::star_path::Stage as PathStage;
-use effects_core::visit::Visit;
-use effects_core::{CatCoat, Rect, Window};
+use effects_core::visit::{CatPlace, Visit};
+use effects_core::{CatCoat, Window};
 use effects_render::cat::{BedFrame, Cat, Drawing, Uniforms};
 use effects_render::cat::{CAT_MAX_INDICES, CAT_MAX_VERTICES, Captures, Vertex};
 use effects_render::{COLS, Snow};
@@ -151,8 +151,8 @@ impl Resident {
         }
     }
 
-    pub fn space(&self) -> Rect {
-        self.cat.space()
+    pub fn place(&self) -> CatPlace {
+        self.cat.place()
     }
 
     /// Clickable hit target when the pointer is near the resident, matching macOS `Scene`.
@@ -884,7 +884,7 @@ mod sys {
 
             scene.remove_cat();
             assert!(!scene.has_cat());
-            assert!(scene.cat_space().is_none());
+            assert!(scene.cat_place().is_none());
             assert!(scene.render(&rtv, WIDTH, HEIGHT, &params, &[]));
             let cleared =
                 readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
@@ -901,7 +901,7 @@ mod sys {
                 },
             );
             let mut desk = Desk::new(f64::from(WIDTH), f64::from(HEIGHT), &[]);
-            let space = scene.cat_space().expect("cat space");
+            let space = scene.cat_place().expect("the cat's place").space;
             snow.set_pointer(0.1, [space.x + space.width * 0.5, space.y + 30.0]);
             let scooped = scene.try_scooped();
             scene.with_cat(|resident| {
@@ -1180,7 +1180,7 @@ mod tests {
                 .hit_target(&snow, &[], &visit, &plow, None)
                 .is_none()
         );
-        let space = resident.space();
+        let space = resident.place().space;
         snow.set_pointer(0.1, [space.x + space.width * 0.5, space.y + 30.0]);
         assert!(
             resident

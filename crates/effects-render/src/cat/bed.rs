@@ -181,6 +181,19 @@ impl Bed {
         }
     }
 
+    /// How far the snow lifts a visitor, as the shader does it, and how far it would at `x`.
+    pub(super) fn visitor_lifts(&self, snow: &Snow, x: f32) -> Option<[f32; 2]> {
+        let p = snow.params();
+        let [left, right, weight, slot] = p.boots;
+        let slot = (slot as usize).checked_sub(1)?;
+        if !self.fresh(snow, slot) {
+            return None;
+        }
+        let row = self.row(slot, p.surface[slot], p);
+        let [left, right, there] = [left, right, x].map(|x| row.sole_height(x));
+        Some([left + (right - left) * weight, there].map(|h| (h - 0.35).max(0.)))
+    }
+
     pub(super) fn snow_top(&self, p: &Params, slot: usize, x: f32) -> f32 {
         self.row(slot, p.surface[slot], p).snow_top(x)
     }

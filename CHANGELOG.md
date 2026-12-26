@@ -6,6 +6,7 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 
 - Kiri gets away from the snowplow even right where it drives in. Before, the cat sometimes only flinched there.
 - On the Mac, a small bar in **Hide Everything Else** makes a snowball, runs the snowplow or invites Hesper. It shows at the start and when you click the wallpaper.
+- When Hesper comes by and Kiri is on the way, Hesper puts the lantern down and pets the cat. If Kiri is asleep, the cat wakes up for the visit.
 
 ## 1.0.2
 

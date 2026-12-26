@@ -278,6 +278,8 @@ impl CatTiming {
 }
 
 pub const REACH: f64 = 48.;
+/// How far past the cat a guest walks before it turns to look on.
+pub(super) const PASSING: f64 = 40.;
 /// How far ahead of its root the cat's face is on a walk.
 pub(super) const NOSE: f64 = 26.;
 pub(super) const JUMP: f64 = 28.;

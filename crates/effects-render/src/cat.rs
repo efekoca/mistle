@@ -10,7 +10,7 @@ use effects_core::{
     },
     objects::{play::View, shelf, support_moved},
     plow::Plow,
-    visit::Visit,
+    visit::{CatPlace, Host, Visit},
 };
 
 mod assets;
@@ -397,9 +397,15 @@ impl Drawing {
 #[derive(Default)]
 struct Passing {
     visit: bool,
+    guest: bool,
     raised: bool,
     plow: bool,
 }
+
+/// The cat turns to a guest who is this close, and looks after one until then.
+const GUEST: f64 = 340.;
+/// From the middle of the cat's head to the top of it, between the ears.
+const CROWN: f64 = 8.8;
 
 /// Lead distance in points ahead of the cat at which an approaching snowplow triggers a reaction.
 const PLOW_NOTICE_LEAD: f64 = 95.0;
@@ -427,6 +433,17 @@ impl Passing {
             };
             n += 1;
         }
+        let guest = visit
+            .guest()
+            .filter(|x| visiting && (x - cat_x).abs() < GUEST);
+        if let Some(x) = guest {
+            out[n] = Event::HesperNear { x };
+            n += 1;
+            if visit.strokes() {
+                out[n] = Event::Petted;
+                n += 1;
+            }
+        }
         if raised && !self.raised {
             out[n] = Event::LanternRaised;
             n += 1;
@@ -443,6 +460,7 @@ impl Passing {
             }
         }
         self.visit = visiting;
+        self.guest = guest.is_some();
         self.raised = raised;
         self.plow = plowing;
         n
@@ -498,6 +516,8 @@ pub struct Cat {
     stage: Stage,
     dusting: dusting::Dusting,
     hidden: bool,
+    /// A window is in front of her.
+    covered: bool,
     pub drawing: Drawing,
     bed: Bed,
     needs_bed: bool,
@@ -539,6 +559,7 @@ impl Cat {
             state: State::Sit,
             stage: Stage::Hold,
             hidden: false,
+            covered: false,
             bed: Bed::default(),
             needs_bed: false,
             pendulum: carry::Pendulum::default(),
@@ -602,8 +623,35 @@ impl Cat {
         (!self.hidden && self.drawing.count() != 0).then_some(&self.drawing)
     }
 
+    /// Where a visitor finds her.
+    pub fn place(&self) -> CatPlace {
+        CatPlace {
+            space: self.space(),
+            seat: self.seat(),
+        }
+    }
+
+    fn seat(&self) -> Option<f64> {
+        let there = self.visible().is_some() && self.perch.is_none() && !self.covered;
+        self.schedule.seat().filter(|_| there)
+    }
+
+    /// What a visitor who has come for the cat sees of it.
+    fn host(&self, snow: &Snow, visit: &Visit) -> Option<Host> {
+        let seat = self.seat()?;
+        let lifts = self.bed.visitor_lifts(snow, visit.lantern()? as f32);
+        let lifts = lifts.map(|lifts| lifts.map(f64::from));
+        let ready = self.schedule.receives();
+        let head = self.drawing.head_center(&self.bed, snow).filter(|_| ready);
+        Some(Host {
+            seat,
+            crown: head.map(|[x, y]| [x, y - CROWN + lifts.map_or(0., |[boots, _]| boots)]),
+            ground: lifts.map(|[boots, lantern]| lantern - boots),
+        })
+    }
+
     /// Where she is, with room for the steps she is taking.
-    pub fn space(&self) -> Rect {
+    fn space(&self) -> Rect {
         let timing = self.schedule.timing();
         let step = match self.state {
             State::Walk => timing.cycle_distance,
@@ -804,6 +852,9 @@ impl Cat {
         let cat_x = f64::from(self.drawing.uniforms.anchor[0]);
         let lane = self.perch.is_none().then_some(self.dock_y.is_some());
         let mut n = self.passing.events(lane, cat_x, visit, plow, &mut events);
+        if self.passing.visit {
+            visit.welcome(self.host(snow, visit));
+        }
         let now_snowing = p.count > 0;
         let was_snowing = self.snowing.replace(now_snowing);
         let stopped = std::mem::take(&mut self.snowfall_stopped);
@@ -1009,6 +1060,7 @@ impl Cat {
         self.drawing.dive = dive.map(|fall| (fall, self.dock_span));
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
+        self.covered = self.drawing.sheltered(view, &self.bed, snow);
         if lost || self.hidden || self.drawing.count() == 0 {
             self.rest = None;
         } else {

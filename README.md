@@ -17,7 +17,7 @@ It's free, it needs no account and it never asks to record your screen.
 - **Snow you can work under.** It fades in front of your windows, so text stays easy to read. A slider sets how much of it shows.
 - **Things to build.** Roll a snowball and it grows. Stack two or three for a snowman. Drop either from high up and it falls apart.
 - **A tree to decorate.** Twelve ornaments, a star, gift boxes and a string of lights that can twinkle, fade or chase down the branches.
-- **A visitor.** Now and then Hesper walks by with a lantern.
+- **A visitor.** Now and then Hesper walks by with a lantern and stops to pet the cat.
 - **A minute to yourself.** Hide Everything Else leaves only the wallpaper and the snow. Press Esc and your windows are back where they were.
 - **Postcards.** Save a picture or a short clip of your scene. Your windows are never in it.
 

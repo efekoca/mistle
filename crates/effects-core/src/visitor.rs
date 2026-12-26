@@ -1,11 +1,13 @@
 //! Hesper's winter pose in points relative to the ground anchor. The caller supplies travel.
 
+pub(crate) mod petting;
 mod rig;
 
 pub use crate::rig::Part;
 use crate::rig::lerp;
-pub(crate) use rig::RIG;
+pub use petting::Petting;
 use rig::*;
+pub(crate) use rig::{BREATH_PERIOD, RIG};
 use std::f32::consts::TAU;
 
 pub const PARTS: usize = 19;
@@ -23,15 +25,33 @@ pub enum Motion {
     Lift { seconds: f32 },
     /// Weight of the first walk pose, from 0 (standing) to 1 (walking).
     Blend { walk: f32 },
+    /// With a cat ahead.
+    Pet(Petting),
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
     /// Back to front, including the brim snow and the normally hidden glint.
     pub parts: [Part; PARTS],
+    /// The far sleeve while it reaches around the cat.
+    around: Option<Part>,
 }
 
 impl Pose {
+    /// What the cat is drawn over: the sleeve that reaches around it.
+    pub fn behind(&self) -> Option<Self> {
+        let around = self.around?;
+        let mut parts = self.parts.map(|part| Part {
+            opacity: 0.,
+            ..part
+        });
+        parts[ARM_FAR] = around;
+        Some(Self {
+            parts,
+            around: None,
+        })
+    }
+
     pub(crate) fn blink(&mut self) {
         if self.parts[HEAD].tile == HEAD {
             self.parts[HEAD].tile = BLINK;
@@ -43,17 +63,18 @@ impl Pose {
 pub fn sample(motion: Motion, reduced: bool) -> Pose {
     let mut face = HEAD;
     let mut glint = 0.;
-    let channels = match motion {
-        Motion::Walk { distance } => RIG.walk(distance),
-        Motion::Blend { walk } => RIG.blend(walk),
+    let mut around = false;
+    let solve = |channels| RIG.solve(channels, reduced.then_some(LANTERN));
+    let mut parts = match motion {
+        Motion::Walk { distance } => solve(RIG.walk(distance)),
+        Motion::Blend { walk } => solve(RIG.blend(walk)),
         Motion::Stand { seconds, blink } => {
             let mut stand = RIG.stand();
-            stand.angles[TORSO] +=
-                BREATH_DEG * (TAU * (seconds % BREATH_PERIOD) / BREATH_PERIOD).sin();
+            stand.angles[TORSO] += breath(seconds);
             if blink {
                 face = BLINK;
             }
-            stand
+            solve(stand)
         }
         Motion::Lift { seconds } => {
             let mut lift = RIG.stand();
@@ -70,17 +91,32 @@ pub fn sample(motion: Motion, reduced: bool) -> Pose {
                     face = HAPPY;
                 }
             }
-            lift
+            solve(lift)
+        }
+        Motion::Pet(petting) => {
+            if petting.smiles() {
+                face = HAPPY;
+            }
+            around = petting.reaches();
+            petting.solve(reduced)
         }
     };
 
-    let mut parts = RIG.solve(channels, reduced.then_some(LANTERN));
     parts[HEAD].tile = face;
     parts[GLINT].opacity = if reduced { 0. } else { glint };
     if reduced {
         parts[LIGHT].tile = STEADY;
     }
-    Pose { parts }
+    let around = around.then_some(parts[ARM_FAR]);
+    if around.is_some() {
+        parts[ARM_FAR].opacity = 0.;
+    }
+    Pose { parts, around }
+}
+
+/// The turn of the torso, breathing for this long.
+fn breath(seconds: f32) -> f32 {
+    BREATH_DEG * (TAU * (seconds % BREATH_PERIOD) / BREATH_PERIOD).sin()
 }
 
 #[cfg(test)]

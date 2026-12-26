@@ -506,6 +506,7 @@ impl Scene {
             self.shatter_gpu()
                 .draw_accessories(&enc, accessories, snowman_gpu.atlas());
         }
+        self.draw_visitor_behind(&enc, &self.heights[1 - current], params);
         // Nothing that stands on the snow hides the cat. What the user holds or throws can.
         let drew_cat = self.draw_cat(&enc, &self.heights[1 - current]);
         draw_balls(params.held_balls & !grasp);
