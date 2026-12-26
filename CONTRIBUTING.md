@@ -11,7 +11,7 @@ Bug reports with a short recording are as useful as code, and small fixes are we
 
 ### Kiri's frames
 
-The cat is rendered ahead of time. Those files are around 50 MB per coat, so they're not in Git. Without them everything builds and only the cat is missing. Tests that need the frames say `SKIP` in their output. To render them yourself you need Node 22 or later and Chrome:
+The cat is rendered ahead of time. Those files are 60 to 75 MB per coat, so they're not in Git. Without them everything builds and only the cat is missing. Tests that need the frames say `SKIP` in their output. To render them yourself you need Node 22 or later and Chrome:
 
 ```sh
 cd tools/cat-rig
@@ -19,7 +19,7 @@ npm ci
 npm run build:desktop -- ../../assets/art/cat-3d
 ```
 
-This renders all four coats, and Mistle wants all four. With one missing it leaves the cat out.
+This renders all four coats, and Mistle wants all four. With one missing it leaves the cat out, and `scripts/bundle.sh` stops until the folder is complete or gone.
 
 ## Before you open a pull request
 
@@ -61,9 +61,9 @@ A few rules keep the code easy to maintain:
 - Behavior goes in `effects-core` or `effects-render`, so both platforms get it. System calls and `unsafe` stay in `platform-mac`, `platform-win` and `home-win`. [ARCHITECTURE.md](ARCHITECTURE.md) shows how the crates fit together.
 - AppKit runs on the main thread, and the main thread never waits for the GPU.
 - The overlay never takes a click. Objects you can drag have a small panel of their own.
-- Mistle never asks for Screen Recording. Accessibility is optional and only for the Dock.
+- Mistle never asks for Screen Recording. Accessibility is optional, and only turning Dock Support on asks for it.
 - When you add something to the protocol, add an example line to `crates/effects-core/protocol.jsonl`. The Rust and Swift tests both read it.
-- With Reduce Motion on, nothing blinks, drifts or jumps.
+- With Reduce Motion on, no light blinks and nothing drifts or jumps.
 - Comments say why, not what. Shorter code wins.
 
 Commit messages are one plain English sentence about what changed for the person using it, such as "Keep Kiri's eyes shut through the turn while preening".

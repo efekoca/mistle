@@ -27,7 +27,7 @@ flowchart LR
 
 ## Two processes
 
-The agent is a Rust binary and owns every setting. Home is a separate app that you open to change something and close again, and its memory goes with it. They talk over a Unix socket on the Mac and a named pipe on Windows, one JSON object per line.
+The agent is a Rust binary and owns the settings. Home is a separate app that you open to change something and close again, and its memory goes with it. They talk over a Unix socket on the Mac and a named pipe on Windows, one JSON object per line.
 
 Home keeps no copy of its own. It sends a command, the agent applies it and sends back the whole state. A setting is sent as its new value and never as a toggle, so a second copy of the command stores the same thing. It may still ask the system again, and actions such as making a snowball happen every time. [`protocol.jsonl`](crates/effects-core/protocol.jsonl) holds an example of every line, and the Rust, Swift and Windows tests all read that same file.
 
@@ -57,8 +57,8 @@ On the Mac, each display has its own display link on one render thread:
 
 1. The link fires at vsync. A paused display returns here and does nothing else.
 2. The thread waits for a fixed moment after vsync. Committing right at vsync races the compositor, and some frames land early or late.
-3. It takes the newest window positions, moves the objects and Kiri, and fills in the parameters for the GPU.
-4. It picks a free surface from a ring of three. If the compositor still holds all of them, this frame is skipped. Nothing waits.
+3. It picks a free surface from a ring of three. If the compositor still holds all of them, this frame is skipped. Nothing waits.
+4. It takes the newest window positions, moves the objects and Kiri, and fills in the parameters for the GPU.
 5. Compute passes move the flakes, let them land and settle the piles. Render passes draw the result. All of it goes to the GPU in one submission. A wallpaper with moving parts adds a second, smaller one, and a flock of geese a third while it crosses the sky.
 6. The surface becomes the contents of a plain layer.
 
@@ -72,7 +72,7 @@ The CPU gets back only what the rules need, such as the highest point of each pi
 
 ## Windows
 
-Mistle reads where windows are, and that needs no permission. A thread polls the window list ten times a second and does less when nothing has changed. While you hold the mouse button on a window, only that window is followed, at display speed, because it may be about to move.
+Mistle reads where windows are, and that needs no permission. On the Mac, a thread polls the window list ten times a second and does less when nothing has changed. While you hold the mouse button on a window, that window is followed about sixty times a second, because it may be about to move. Windows tells Mistle when a window moves.
 
 There's a single overlay above the app windows and the Dock. Whatever should be behind a window, a far flake or the pile on another window, is masked by its rectangle. On the Mac, the menu bar, menus and popovers lie above the overlay, so they cover the snow by themselves. Panels that float lower, such as a player's controls, are masked like windows, but no snow settles on them.
 
@@ -80,7 +80,7 @@ The overlay never takes a click. Objects you can grab use one small separate pan
 
 ## When it stops
 
-Full screen, Mission Control, Show Desktop, sleep, a running game, critical heat and the Pause button all stop a display. A stopped display takes no surface and submits nothing to the GPU. The window list is still read twice a second, because that's how Mistle notices that full screen is over. If you paused it yourself, that stops too. Snow continues from where it was.
+Full screen, Mission Control, Show Desktop, sleep, a running game, critical heat and the Pause button all stop a display. A stopped display takes no surface and submits nothing to the GPU. On the Mac, the window list is still read twice a second in full screen, because that's how Mistle notices that it is over. If you paused it yourself, that stops too. Snow continues from where it was.
 
 On battery there are half as many flakes. Reduce Motion calms the wind, the large flakes and the lights.
 

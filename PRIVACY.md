@@ -12,13 +12,13 @@ It checks which app is in front so that it can pause for games and full-screen a
 
 On the Mac, Dock Support is optional and needs the Accessibility permission. macOS asks for it only when you turn Dock Support on. Mistle uses it to find the Dock, to see when a window is minimized and to put away menu bar apps while Hide Everything Else is on. It uses it for nothing else.
 
-With Kiri's Purr on, Mistle asks the system whether a microphone is in use so the cat stays quiet during calls. Mistle never listens to the microphone and saves nothing from this check.
+With Kiri's Purr on, Mistle asks the system whether an app uses a microphone, so that the cat goes quiet during calls. Mistle never listens to the microphone and saves nothing from this check.
 
-None of this leaves your computer, and Mistle doesn't save any of it.
+None of this leaves your computer. Mistle keeps only what the next part lists.
 
 ## What it saves
 
-Your settings, your snowmen and decorations, where your previous wallpaper is and any crash reports. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
+Mistle saves your settings, your snowmen and decorations, the memory of your latest snowman and the one you keep, when Hesper last came by, where your previous wallpaper is and any crash reports. While Hide Everything Else is on, it also notes which apps, icons and bars it put away, so that it can bring them back after a crash. All of it stays on your computer. Crash reports leave out your user name, and nobody sees one unless you send it yourself.
 
 ## What goes over the internet
 

@@ -4,16 +4,24 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 
 ## 1.1.0
 
-Hesper pets Kiri, Hide Everything Else has a small bar, and Kiri gets away from the snowplow in more places.
+Kiri gets a box to nap in and can purr, Hesper stops to pet the cat, and Hide Everything Else has a small bar.
 
-- When Hesper comes by and Kiri is on the way, Hesper puts the lantern down and pets the cat. If Kiri is asleep, the cat wakes up for the visit.
+- **Cozy Box.** Turn it on with the cat under Objects, and a gift box with a soft blanket stands on your desktop. Drag it where you like. Kiri climbs in for a nap now and then, and you can put the cat in yourself. When the snowplow comes, Kiri leaps out and runs.
+- **Kiri's Purr.** Turn it on and Kiri purrs when you or Hesper pet the cat, and quietly while falling asleep. It is a recording of a real cat. The purr is off until you turn it on, and it goes quiet when an app uses the microphone.
+- When Hesper comes by and Kiri is on the way, Hesper puts the lantern down and pets the cat. A sleeping cat wakes up for the visit, but a nap in the box goes on.
+- On a walk, Kiri stops at a snowman now and then and rubs a cheek on it. When a snowman breaks close by, the cat hops back and looks.
 - On the Mac, a small bar in **Hide Everything Else** makes a snowball, runs the snowplow or invites Hesper. It shows at the start and when you click the wallpaper.
+- Clicks on Kiri's back, tail and paws now reach the cat. Before, they went to the desktop, and macOS moved your windows away.
 - Kiri gets away from the snowplow even right where it drives in. Before, the cat sometimes only flinched there.
 - Kiri also gets away when the Dock is almost as wide as the screen and there is no tree or window to climb. The cat leaps from the end of the Dock at the side of the screen.
 - Kiri stays in sight when you put the cat down beside Hesper, and finishes a leap at a snowball when Hesper or the snowplow comes along.
+- Kiri's back is smoother, sitting and lying down.
+- Snowballs come to rest at the very end of the Dock and in narrow gaps beside it, and a flick after a short stop keeps its speed.
 - On the Mac, turning Winter Wallpaper off brings your own picture back the way it was placed, for example centered or fitted to the screen. Before, it always filled the screen. With several desktops, each gets its own picture back.
-- Undo after the snowplow brings back only what its last run broke, also with more than one display.
+- Undo after the snowplow brings back only what its last run broke, also with more than one display and while effects are paused.
 - When many very wide windows drop their snow at once, all of it falls. Before, part of it went missing.
+- When the Mac runs short of memory for a moment, snow and Kiri come back by themselves. Before, they could stay away until you opened Mistle again.
+- Many small fixes from a review of the whole app.
 
 ## 1.0.2
 

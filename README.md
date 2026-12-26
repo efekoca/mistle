@@ -25,7 +25,7 @@ Clicks go straight through the snow to the app underneath. Mistle stops drawing 
 
 ## Kiri
 
-Kiri is a 3D cat who walks along your windows and the Dock, naps, plays with snowballs and shakes the snow off. When the plow comes, Kiri runs for the nearest tree or window and watches it go by. You can pick Kiri up, choose one of four coats and change the name.
+Kiri is a 3D cat who walks along your windows and the Dock, naps, plays with snowballs and shakes the snow off. When the plow comes, Kiri runs up a tree or a window nearby and watches it go by. You can pick Kiri up, choose one of four coats and change the name. Put out a gift box and Kiri naps in it now and then. Turn on the purr and you hear a real cat while you pet Kiri.
 
 ![Kiri in ginger, black, white and gray](.github/media/kiri.webp)
 
@@ -47,7 +47,7 @@ If you ever want to remove Mistle, open the General tab in Settings and choose P
 
 There are two processes and no game engine.
 
-- **The agent** is written in Rust. It draws the overlay, tracks windows, runs the simulation and owns every setting.
+- **The agent** is written in Rust. It draws the overlay, tracks windows, runs the simulation and owns the settings.
 - **Home** is the settings window, in SwiftUI on the Mac and WebView2 on Windows. It works like a remote control. It sends the agent one JSON object per line and never changes a setting itself.
 
 The snow is simulated and drawn on the GPU, with Metal on the Mac and Direct3D 11 on Windows, from the same WGSL shaders. Behavior lives in two shared crates that know nothing about either platform, so a snowball weighs the same on both. The compiler keeps unsafe code out of them and a test keeps them free of system libraries.
