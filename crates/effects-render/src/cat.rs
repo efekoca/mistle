@@ -847,7 +847,7 @@ impl Cat {
         let lane = self.perch.is_none().then_some(self.dock_y.is_some());
         let mut n = self.passing.events(lane, cat_x, visit, plow, &mut events);
         if self.passing.visit {
-            visit.welcome(self.host(snow, visit));
+            visit.welcome(self.host(snow, visit), view.windows);
         }
         let now_snowing = p.count > 0;
         let was_snowing = self.snowing.replace(now_snowing);

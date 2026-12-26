@@ -93,7 +93,7 @@ impl Meeting {
         !self.leaving && self.approach >= f64::from(TOUCH) - FORESEEN
     }
 
-    /// How much of a step Hesper stands ahead of the greeting.
+    /// How many steps Hesper stands ahead of the greeting.
     pub fn stepped(&self) -> f64 {
         stepped(self.approach as f32).into()
     }
@@ -149,6 +149,7 @@ mod tests {
         stroked: f64,
         stop: f32,
         prints: Vec<f32>,
+        approach: Vec<f32>,
         smiled: bool,
     }
 
@@ -164,7 +165,7 @@ mod tests {
         let mut last = f32::MIN;
         for i in 0.. {
             assert!(i < 90 * fps);
-            visit.welcome(cat(&visit, i as f64 * dt));
+            visit.welcome(cat(&visit, i as f64 * dt), &[]);
             let frame = visit.step(dt, SIZE, dock, reduced);
             // The star path outlasts Hesper.
             let Some(frame) = frame else {
@@ -178,6 +179,7 @@ mod tests {
             if x == last {
                 story.stood += dt;
                 story.stop = x;
+                story.approach.extend(frame.footprint);
             }
             last = x;
             if visit.strokes() {
@@ -208,15 +210,18 @@ mod tests {
                     "{fps} {reduced} {story:?}"
                 );
 
-                // The step up to the cat leaves a print, and the walk goes on from it.
-                let step = |pair: &[f32]| f64::from(pair[1] - pair[0]);
-                let up = (seat - GAP + 1.5 * STEP) as f32;
-                let twice = story.prints.windows(2).filter(|pair| step(pair) == 0.);
-                assert_eq!(twice.map(|pair| pair[0]).collect::<Vec<_>>(), [up]);
+                // Both steps leave prints. The walk goes on through them.
+                let print = |step: f64| (seat - GAP + step * STEP) as f32;
+                assert_eq!(story.approach, [print(1.5), print(2.5)]);
                 assert!(
-                    (story.prints.windows(2))
-                        .all(|pair| step(pair) == 0. || (step(pair) - STEP).abs() < 0.001)
+                    story
+                        .prints
+                        .windows(3)
+                        .any(|p| p == [print(1.5), print(2.5), print(3.5)])
                 );
+                for pair in story.prints.windows(2) {
+                    assert!((f64::from(pair[1] - pair[0]) - STEP).abs() < 0.001);
+                }
             }
         }
     }
@@ -245,9 +250,10 @@ mod tests {
         for (after, stroked) in [
             (0.2, false),
             (1.6, false),
-            (2.3, true),
-            (3.1, true),
-            (4.7, true),
+            (2.4, false),
+            (3., true),
+            (3.5, true),
+            (5.4, true),
         ] {
             let mut met = None;
             let visit = plan(DOCK, Some(500.)).start();
@@ -260,7 +266,7 @@ mod tests {
                 let gone = met.is_some_and(|at| now > at + after);
                 cat(v, if gone { 700. } else { 500. }, !gone)
             });
-            assert_eq!(story.stop, 447.);
+            assert_eq!(story.stop, (500. - GAP) as f32);
             assert_eq!(story.stroked > 0., stroked, "{after}");
             assert!(story.stood < PAUSE + 2. * after + 1., "{after} {story:?}");
         }
@@ -268,17 +274,55 @@ mod tests {
 
     #[test]
     fn hesper_changes_step_for_a_cat_that_has_moved() {
-        for (moved, stop) in [(720., 667.), (420., 367.), (260., 447.), (1010., 447.)] {
+        for (moved, seat) in [(720., 720.), (420., 420.), (260., 500.), (1010., 500.)] {
             let visit = plan(None, Some(500.)).start();
             let story = play(visit, None, 60, false, |v, now| {
                 cat(v, if now < 7. { 500. } else { moved }, true)
             });
-            assert_eq!(story.stop, stop as f32, "{moved}");
-            assert_eq!(story.stroked > 0., stop == moved - GAP);
+            assert_eq!(story.stop, (seat - GAP) as f32, "{moved}");
+            assert_eq!(story.stroked > 0., seat == moved);
             for pair in story.prints.windows(2) {
                 let step = f64::from(pair[1] - pair[0]) / STEP;
-                assert!(step == 0. || (0.8..1.2).contains(&step), "{moved} {step}");
+                assert!((0.8..1.2).contains(&step), "{moved} {step}");
             }
+        }
+    }
+
+    #[test]
+    fn hesper_needs_room_at_a_new_seat_too() {
+        let mut visit = plan(None, Some(500.)).start();
+        let window = Window {
+            id: 1,
+            frame: Rect::new(611., 230., 8., 70.),
+            seen: 0.,
+        };
+        visit.welcome(cat(&visit, 720., true), &[window]);
+        visit.step(0.1, SIZE, None, false);
+        assert_eq!(visit.0.as_ref().unwrap().stop, 500. - GAP);
+        visit.welcome(cat(&visit, 720., true), &[]);
+        visit.step(0.1, SIZE, None, false);
+        assert_eq!(visit.0.as_ref().unwrap().stop, 720. - GAP);
+    }
+
+    #[test]
+    fn a_dock_that_loses_the_cats_place_only_turns_hesper_around() {
+        let narrow = Some(Rect::new(80., 240., 840., 60.));
+        for after in [0, 120, 240] {
+            let mut visit = plan(DOCK, Some(930.)).start();
+            let (mut last, mut met, mut stroked) = (f32::MIN, 0, 0);
+            loop {
+                let dock = if met > after { narrow } else { DOCK };
+                visit.welcome(cat(&visit, 930., true), &[]);
+                let Some(frame) = visit.step(1. / 60., SIZE, dock, false) else {
+                    break;
+                };
+                met += usize::from(frame.anchor[0] == last);
+                stroked += usize::from(visit.strokes());
+                last = frame.anchor[0];
+            }
+            // Hesper goes on to the end of the lane, and no hand is left on the cat.
+            assert!(f64::from(last) > 920. - FRONT, "{after} {last}");
+            assert!(stroked <= after, "{after} {stroked}");
         }
     }
 
@@ -289,7 +333,7 @@ mod tests {
         let mut visit = plan(DOCK, Some(seat)).start();
         let mut gates = [0f32; 2];
         while visit.running() {
-            visit.welcome(cat(&visit, seat, true));
+            visit.welcome(cat(&visit, seat, true), &[]);
             visit.step(1. / 60., SIZE, DOCK, false);
             let gate = visit.stage().map_or(0., |s| s.gates[0]);
             gates[0] = gates[0].max(gate);
@@ -305,12 +349,12 @@ mod tests {
 
     #[test]
     fn the_cat_comes_first_as_long_as_there_is_room_for_hesper() {
-        for (dock, seat) in [(None, 100.), (DOCK, 160.), (DOCK, 939.)] {
+        for (dock, seat) in [(None, 111.), (DOCK, 171.), (DOCK, 939.)] {
             let cat = plan(dock, Some(seat));
             assert!(cat.destination == Destination::Cat && cat.stop == seat - GAP);
             assert!(cat.priority() > plan(dock, None).priority());
         }
-        for (dock, seat) in [(None, 90.), (DOCK, 140.), (DOCK, 941.)] {
+        for (dock, seat) in [(None, 110.), (DOCK, 170.), (DOCK, 941.)] {
             let away = plan(dock, Some(seat));
             assert!(away.destination != Destination::Cat);
             assert!(away.start().guest().is_none());
@@ -321,7 +365,13 @@ mod tests {
             frame: Rect::new(x, 0., 40., 240.),
             seen: 0.,
         };
-        for (floor, x, met) in [(240., 0., true), (300., 0., false), (240., 380., false)] {
+        for (floor, x, met) in [
+            (240., 0., true),
+            (300., 0., false),
+            (240., 290., true),
+            (240., 300., false),
+            (240., 380., false),
+        ] {
             let space = Rect::new(400., floor - 52., 96., 52.);
             let seat = Some(448.);
             let windows = [window(x)];

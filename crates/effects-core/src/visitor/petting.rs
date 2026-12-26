@@ -2,29 +2,30 @@
 //! back is the same one, so a cat that leaves only turns Hesper around.
 
 use super::rig::*;
-use super::{PARTS, breath};
+use super::{PARTS, Pose, breath};
 use crate::rig::{Part, delta, lerp, transform};
 use std::f32::consts::PI;
 
 /// Seconds from the stand to the hand on the cat's head.
-pub(crate) const TOUCH: f32 = 2.35;
+pub(crate) const TOUCH: f32 = 3.1;
 /// Three strokes, each with the hand on the fur for the first part of it.
 pub(crate) const STROKES: f32 = 2. * STROKE + DOWN;
 const STROKE: f32 = 0.95;
 const DOWN: f32 = 0.6;
 /// When the face lights up, and when the hand has let go of the lantern.
-const SMILE: f32 = 1.8;
+const SMILE: f32 = 2.35;
 const LET_GO: f32 = 1.1;
 /// The raised hand is clear of the cat, on its way behind its head.
-const REACH: f32 = 1.55;
-/// When the far foot takes its step.
-const STRIDE: [f32; 2] = [1.4, 2.];
+const REACH: f32 = 1.75;
+/// The far boot goes first, then the near one.
+const START: f32 = 1.55;
+const STRIDE: f32 = 0.6;
 
 /// Where the lantern stands, and how high its handle is over the ground there.
-pub(crate) const LANTERN_AT: f32 = 32.;
+pub(crate) const LANTERN_AT: f32 = 20.;
 const HANDLE: f32 = 21.7;
 /// One step of the walk, and the middle of the near sole before it.
-const STEP: f32 = CYCLE / 2.;
+pub(crate) const STEP: f32 = CYCLE / 2.;
 const NEAR: f32 = 6.8;
 /// From the shoulder of the lantern arm to its hand.
 const ARM: [f32; 2] = [21., -2.];
@@ -80,7 +81,8 @@ fn ankle(at: [f32; 2], sole: [f32; 2], tilt: f32) -> [f32; 2] {
 /// The angles from the hip to an ankle, with the knee ahead, and to a boot turned by `tilt`.
 fn leg(hip: [f32; 2], ankle: [f32; 2], tilt: f32) -> [f32; 3] {
     let [dx, dy] = delta(ankle, hip);
-    let long = dx.hypot(dy).min(THIGH + SHIN);
+    let long = dx.hypot(dy);
+    debug_assert!(long <= THIGH + SHIN, "{hip:?} {ankle:?} {long}");
     let bend = (THIGH * THIGH + long * long - SHIN * SHIN) / (2. * THIGH * long);
     let thigh = (-dx).atan2(dy) - bend.min(1.).acos();
     let knee = [hip[0] - thigh.sin() * THIGH, hip[1] + thigh.cos() * THIGH];
@@ -104,10 +106,35 @@ fn mix([a, b]: [f32; 2], [c, d]: [f32; 2], t: f32) -> [f32; 2] {
     [lerp(a, c, t), lerp(b, d, t)]
 }
 
-/// How much of the step up to the cat is done.
+/// The hips keep moving as the weight passes from one foot to the other.
 pub(crate) fn stepped(approach: f32) -> f32 {
-    let [from, to] = STRIDE;
-    smooth((approach - from) / (to - from))
+    2. * smooth((approach - START) / (2. * STRIDE))
+}
+
+/// Roll off the toe and land on the heel. The rear heel lifts again for the reach.
+fn boot(hip: [f32; 2], phase: f32, from: f32, to: f32, heel: f32) -> [f32; 3] {
+    let step = smooth(phase);
+    let swing = PI * phase.clamp(0., 1.);
+    let roll = swing.sin().powi(2) * swing.cos();
+    let tilt = (41. + 11. * swing.cos()) * roll + heel;
+    let pivot = if heel > 0. { TOE } else { mix(TOE, HEEL, step) };
+    let at = [
+        lerp(from, to, step) - SOLE[0] + pivot[0],
+        -2.4 * (PI * step).sin(),
+    ];
+    leg(hip, ankle(at, pivot, tilt), tilt)
+}
+
+impl Pose {
+    /// Draw the lantern arm in a little near the cat, until the lantern is set down.
+    pub(crate) fn tuck(&mut self, distance: f32) {
+        let joint = &JOINTS[LANTERN];
+        let [x, _] = self.parts[LANTERN].point(joint, joint.pivot);
+        let tuck = 3.5 * smooth((x - LANTERN_AT) / 9.) * (1. - smooth(distance.abs() / CYCLE));
+        for part in [ARM_FAR, HAND, LANTERN, LIGHT] {
+            self.parts[part].origin[0] -= tuck;
+        }
+    }
 }
 
 impl Petting {
@@ -115,26 +142,22 @@ impl Petting {
         self.approach > SMILE
     }
 
-    /// The sleeve goes around behind the cat's head, and the hand comes over the top.
-    pub(super) fn reaches(&self) -> bool {
-        self.approach > REACH
-    }
-
-    pub(super) fn solve(self, reduced: bool) -> [Part; PARTS] {
+    pub(super) fn solve(self, reduced: bool) -> ([Part; PARTS], Option<Part>) {
         let along = |from: f32, to: f32| smooth((self.approach - from) / (to - from));
         let lower = along(0.25, 1.);
         let rise = along(1.15, 1.7);
+        let phase = (self.approach - START) / STRIDE;
         let step = stepped(self.approach);
-        let touch = along(1.9, TOUCH);
+        let touch = along(2.65, TOUCH);
         let bend = lower * (1. - rise);
-        let stride = (PI * step).sin();
+        let stride = (PI * smooth(phase.clamp(0., 2.).fract())).sin();
         let [s, press, clear] = stroke(self.stroke);
 
-        let torso = breath(self.breath) + 7. * bend + (1. + 1.2 * s) * touch;
+        let torso = breath(self.breath) + 7. * bend + (13. + 3. * s) * touch;
         let mut pose = RIG.stand();
         pose.root = [
-            STEP * step + 1.4 * bend + (1.8 + 2.4 * s) * touch,
-            1.2 * bend + 0.5 * step + 0.3 * stride + (0.7 + 0.3 * s) * touch,
+            STEP * step + 1.4 * bend + (0.6 + 1.5 * s) * touch,
+            1.2 * lower - 0.2 * rise - 0.85 * stride + (0.5 + 0.4 * s) * touch,
         ];
         let [root_x, root_y] = pose.root;
         let from_root = |at| {
@@ -143,23 +166,9 @@ impl Petting {
         };
 
         let hip = from_root(JOINTS[THIGH_NEAR].pivot);
-        // The near toes stay where they are and the heel comes up as Hesper leans over.
         let heel = (16. + 6. * s) * touch;
-        let toes = [NEAR - SOLE[0] + TOE[0], 0.];
-        let near = leg(hip, ankle(toes, TOE, heel), heel);
-        // The far foot rolls off its toes and comes down on its heel, where the walk goes on.
-        let [from, to] = STRIDE;
-        let swing = PI * ((self.approach - from) / (to - from)).clamp(0., 1.);
-        let roll = swing.sin().powi(2) * swing.cos();
-        let tilt = (41. + 11. * swing.cos()) * roll;
-        let from = -NEAR - SOLE[0] + TOE[0];
-        let to = 1.5 * STEP - SOLE[0] + HEEL[0];
-        let foot = ankle(
-            [lerp(from, to, step), -2.4 * stride],
-            mix(TOE, HEEL, step),
-            tilt,
-        );
-        let far = leg(hip, foot, tilt);
+        let far = boot(hip, phase, -NEAR, 1.5 * STEP, heel);
+        let near = boot(hip, phase - 1., NEAR, 2.5 * STEP, 0.);
         for (joints, angles) in [
             ([THIGH_NEAR, SHIN_NEAR, BOOT_NEAR], near),
             ([THIGH_FAR, SHIN_FAR, BOOT_FAR], far),
@@ -178,17 +187,17 @@ impl Petting {
         ];
         let handle = [LANTERN_AT, -HANDLE - self.ground];
         let arm = mix([torso, 0.], aim(shoulder, handle), lower);
-        let arm = mix(arm, [-36., 1.5], rise);
+        let arm = mix(arm, [-10. - 15. * step, 0.], rise);
         let [arm, out] = mix(arm, aim(shoulder, on_head), touch);
         let hand = lerp(arm, 8. + 18. * s, touch);
         let sway = if reduced { 0. } else { 2.5 };
 
         pose.angles[TORSO] = torso;
-        pose.angles[HEAD] = 4. * bend + (3. + 2. * s) * touch;
-        pose.angles[HAT] = -1.5 * stride - 1.5 * bend;
+        pose.angles[HEAD] = 4. * bend - 9. * touch;
+        pose.angles[HAT] = -1.5 * stride - 1.5 * bend - 7. * touch;
         pose.angles[CLOAK] = 3. * stride;
         pose.angles[SCARF_TAIL] = 5. * stride + 3. * bend;
-        pose.angles[ARM_NEAR] = -14. * step - 3. * s * touch;
+        pose.angles[ARM_NEAR] = -12. * (PI * step).sin() - (14. + 3. * s) * touch;
         pose.angles[ARM_FAR] = arm - torso;
         pose.angles[HAND] = hand - arm;
         pose.angles[LANTERN] = sway * (2. * PI * lower).sin() - arm;
@@ -199,6 +208,13 @@ impl Petting {
             let [x, y] = parts[part].origin;
             parts[part].origin = [x + out * cos, y + out * sin];
         }
+        let sleeve = (self.approach > REACH).then(|| {
+            let mut sleeve = parts[ARM_FAR];
+            let [x, y] = sleeve.origin;
+            let back = 0.65 * out;
+            sleeve.origin = [x - back * cos, y - back * sin];
+            sleeve
+        });
         if self.approach > LET_GO {
             let held = parts[LANTERN].point(&JOINTS[LANTERN], JOINTS[LANTERN].pivot);
             let [dx, dy] = delta(handle, held);
@@ -207,16 +223,17 @@ impl Petting {
                 parts[part].origin = [x + dx, y + dy];
             }
         }
-        parts
+        (parts, sleeve)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::visitor::{Motion, Pose, sample};
+    use crate::visit::{GAP, SCALE};
+    use crate::visitor::{Motion, sample};
 
-    const CROWN: [f32; 2] = [48.4, -39.];
+    const CROWN: [f32; 2] = [((GAP - 8.5) / SCALE) as f32, -39.];
     const FPS: usize = 240;
 
     fn pose(approach: f32, stroke: f32, ground: f32) -> Pose {
@@ -256,24 +273,34 @@ mod tests {
         };
         let stand = sample(stand, false);
         for (i, joint) in JOINTS.iter().enumerate() {
-            let same = |p| close(at(&pose(0., 0., 3.), i, p), at(&stand, i, p));
+            let same = |p| {
+                for stroke in [0., STROKES] {
+                    close(at(&pose(0., stroke, 3.), i, p), at(&stand, i, p));
+                }
+            };
             same(joint.origin);
             same([joint.origin[0] + 20., joint.origin[1] + 20.]);
         }
     }
 
     #[test]
-    fn boots_leave_the_ground_only_to_take_the_step() {
-        let from = [-NEAR, 0.];
-        let to = [1.5 * STEP, 0.];
+    fn boots_leave_the_ground_only_to_take_their_step() {
+        let middle = START + STRIDE;
         let mut poses: Vec<_> = times(0., TOUCH).map(|t| (t, pose(t, 0., 0.))).collect();
         poses.extend(times(0., STROKES).map(|s| (TOUCH, pose(TOUCH, s, 0.))));
         for (t, pose) in &poses {
-            close(sole(pose, BOOT_NEAR, TOE), [NEAR - SOLE[0] + TOE[0], 0.]);
-            if *t <= STRIDE[0] {
-                close(sole(pose, BOOT_FAR, SOLE), from);
-            } else if *t >= STRIDE[1] {
-                close(sole(pose, BOOT_FAR, SOLE), to);
+            if *t <= middle {
+                close(sole(pose, BOOT_NEAR, SOLE), [NEAR, 0.]);
+            } else if *t >= middle + STRIDE {
+                close(sole(pose, BOOT_NEAR, SOLE), [2.5 * STEP, 0.]);
+            }
+            if *t <= START {
+                close(sole(pose, BOOT_FAR, SOLE), [-NEAR, 0.]);
+            } else if *t >= middle {
+                close(
+                    sole(pose, BOOT_FAR, TOE),
+                    [1.5 * STEP - SOLE[0] + TOE[0], 0.],
+                );
             }
             for boot in [BOOT_NEAR, BOOT_FAR] {
                 for part in [HEEL, TOE] {
@@ -282,6 +309,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_near_foot_leads_as_in_the_walk_and_the_lantern_stays_behind() {
+        let end = pose(TOUCH, 0., 0.);
+        let walk = sample(Motion::Walk { distance: CYCLE }, false);
+        let lead = |p: &Pose| sole(p, BOOT_NEAR, SOLE)[0] - sole(p, BOOT_FAR, SOLE)[0];
+        assert!(lead(&walk) > 0. && lead(&end) > 0.);
+        let lantern = at(&end, LANTERN, JOINTS[LANTERN].pivot);
+        assert!(lantern[0] <= sole(&end, BOOT_FAR, SOLE)[0]);
+        assert_eq!(end.paint()[PARTS - 1].tile, LANTERN);
     }
 
     #[test]
@@ -295,6 +333,48 @@ mod tests {
             }
             let hand = at(&pose(LET_GO, 0., ground), HAND, JOINTS[HAND].pivot);
             close(hand, [LANTERN_AT, -HANDLE - ground]);
+        }
+    }
+
+    #[test]
+    fn the_lantern_and_the_cloak_stay_clear_of_the_cat() {
+        let room = |pose: &Pose, part, point| GAP - SCALE * f64::from(at(pose, part, point)[0]);
+        let lantern = |mut pose: Pose| {
+            pose.tuck(0.);
+            // The lip of the cap and the widest point of the glass, without the glow.
+            for point in [[77.5, 42.5], [76., 48.], [75., 51.5]] {
+                let clear = room(&pose, LANTERN, point) - 26.;
+                assert!(clear >= 14., "{point:?} {clear}");
+            }
+        };
+        for reduced in [false, true] {
+            for seconds in times(0., 2.22) {
+                lantern(sample(Motion::Lift { seconds }, reduced));
+            }
+            for walk in times(0., 1.) {
+                lantern(sample(Motion::Blend { walk }, reduced));
+            }
+        }
+        for t in times(0., TOUCH) {
+            lantern(pose(t, 0., 0.));
+        }
+        for s in times(0., STROKES) {
+            let pose = pose(TOUCH, s, 0.);
+            // The cheek comes out further than the temple and ear.
+            for (part, point, fur) in [
+                (CLOAK, [55., 44.], 26.),
+                (CLOAK, [53., 37.], 26.),
+                (SCARF, [54., 24.5], 26.),
+                (SCARF, [55., 29.], 26.),
+                (HEAD, [54., 26.], 26.),
+                (HEAD, [57.5, 22.], 22.),
+                (HEAD, [57.5, 17.], 22.),
+            ] {
+                let clear = room(&pose, part, point) - fur;
+                assert!(clear >= 2., "{s} {part} {point:?} {clear}");
+            }
+            let brim = at(&pose, HAT, [62., 16.]);
+            assert!(-f64::from(brim[1]) * SCALE > 40.);
         }
     }
 
@@ -326,8 +406,10 @@ mod tests {
             assert_eq!(behind.is_some(), t > REACH);
             assert_eq!(pose.parts[ARM_FAR].opacity, f32::from(u8::from(t <= REACH)));
             if let Some(behind) = behind {
-                let shown = |i: &usize| behind.parts[*i].opacity > 0.;
-                assert_eq!((0..PARTS).filter(shown).collect::<Vec<_>>(), [ARM_FAR]);
+                assert_eq!(behind.parts[ARM_FAR].opacity, 1.);
+                for part in behind.parts.iter().filter(|p| p.opacity > 0.) {
+                    assert_eq!(part.tile, ARM_FAR);
+                }
                 assert!(behind.behind().is_none());
             }
         }
@@ -341,12 +423,16 @@ mod tests {
     }
 
     #[test]
-    fn nothing_jumps_on_the_way_there_or_during_the_strokes() {
+    fn nothing_jumps_on_the_way_there_the_strokes_or_the_way_back() {
         let step = |a: [f32; 2], b| delta(a, b).map(|v| v * FPS as f32);
         for ground in [-4., 0., 5.] {
             let there = times(0., TOUCH).map(|t| pose(t, 0., ground));
             let strokes = times(0., STROKES).map(|s| pose(TOUCH, s, ground));
-            let poses: Vec<_> = there.chain(strokes.skip(1)).collect();
+            let back = times(0., TOUCH).rev().map(|t| pose(t, STROKES, ground));
+            let mut poses: Vec<_> = there.chain(strokes.skip(1)).chain(back.skip(1)).collect();
+            for pose in &mut poses {
+                pose.tuck(0.);
+            }
             for (i, joint) in JOINTS.iter().enumerate() {
                 let [x, y] = joint.origin;
                 for corner in [[x, y], [x + 24., y + 16.]] {

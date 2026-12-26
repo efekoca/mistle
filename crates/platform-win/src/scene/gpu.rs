@@ -2393,6 +2393,59 @@ mod tests {
     }
 
     #[test]
+    fn warp_drops_every_wide_pile_that_falls_in_one_frame() {
+        const WIDTH: u32 = 2100;
+        const HEIGHT: u32 = 1500;
+        const COUNT: u32 = effects_render::DOCK as u32 - 1;
+
+        let (device, context, _debug) = create_warp_device();
+        let (target, rtv, staging) = create_offscreen_target(&device, WIDTH, HEIGHT);
+        let mut scene = Scene::new(&device, &context).expect("create D3D11 scene");
+        let mut snow = Snow::new(WIDTH as f32, HEIGHT as f32, DENSITIES[0].1, 30.0);
+        snow.set_power_scale(0.0);
+        let top = |id: u32| 100 * id;
+        let windows: Vec<Window> = (1..=COUNT)
+            .map(|id| Window {
+                id,
+                frame: Rect::new(20.0, f64::from(top(id)), 2048.0, 80.0),
+                seen: 0.0,
+            })
+            .collect();
+
+        for w in &windows {
+            snow.adopt(w.id);
+        }
+        let first = *snow.step(&windows, &[]);
+        let seed = create_seed_pile_buffer(&device, 4 * 256);
+        let copies: Vec<_> = snow
+            .adopted()
+            .iter()
+            .map(|&(_, slot)| (seed.clone(), 0usize, slot))
+            .collect();
+        assert_eq!(copies.len(), COUNT as usize);
+        assert!(PileCopy::with_ledger(&copies, |copies| {
+            scene.render(&rtv, WIDTH, HEIGHT, &first, copies)
+        }));
+        snow.set_clean_windows(true);
+        for _ in 0..6 {
+            let falling = *snow.step(&windows, &[]);
+            assert_eq!(falling.debris, COUNT * effects_render::COLS as u32);
+            assert!(scene.render(&rtv, WIDTH, HEIGHT, &falling, &[]));
+        }
+
+        let pixels = readback_bgra(&context, &target, &staging, WIDTH as usize, HEIGHT as usize);
+        for id in 1..=COUNT {
+            // Only what is on its way down lies below a window's edge.
+            let below = (top(id) + 5) as usize * WIDTH as usize * 4;
+            let lit = pixels[below..][..60 * WIDTH as usize * 4]
+                .chunks_exact(4)
+                .filter(|p| p[3] > 60)
+                .count();
+            assert!(lit > 500, "window {id} drops {lit} px");
+        }
+    }
+
+    #[test]
     fn warp_compute_only_resume_seeds_replays_copies_and_scoops_without_drawing() {
         const WIDTH: u32 = 256;
         const HEIGHT: u32 = 160;

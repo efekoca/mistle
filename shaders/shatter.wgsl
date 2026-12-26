@@ -239,7 +239,10 @@ fn shatter_powder_fs(in: ShatterPowderOut) -> @location(0) vec4f {
     if r <= 0.0 || alpha <= 0.0 {
         return vec4f(0.0);
     }
+    // Neighbouring pixels have to take these together, also where a window hides some of them.
+    let d = length(in.local) - r;
     let px = max(fwidth(in.world.y), 1e-3);
+    let width = max(soft * r, max(fwidth(d), 1e-3));
     let shown = shatter_visibility(in.world, in.flags.x, in.flags.y != 0u, px);
     if shown <= 0.0 {
         return vec4f(0.0);
@@ -252,8 +255,6 @@ fn shatter_powder_fs(in: ShatterPowderOut) -> @location(0) vec4f {
         a = gauss * saturate(alpha) * shown;
         color = mix(vec3f(1.0), SKY, saturate(in.info.w + 0.30 * u));
     } else {
-        let d = length(in.local) - r;
-        let width = max(soft * r, max(fwidth(d), 1e-3));
         a = clamp(0.5 - d / width, 0.0, 1.0) * saturate(alpha) * shown;
         color = mix(vec3f(1.0), SKY, saturate(in.info.w * 0.55));
     }
@@ -305,7 +306,9 @@ fn shatter_acc_fs(in: ShatterAccOut) -> @location(0) vec4f {
     if in.alpha <= 0.0 {
         return vec4f(0.0);
     }
+    // As above.
     let px = max(fwidth(in.world.y), 1e-3);
+    let color = textureSample(tree_atlas, tree_linear, in.uv);
     let shown = shatter_visibility(in.world, in.flags.x, in.flags.y != 0u, px) * saturate(in.alpha);
     if shown <= 0.0 {
         return vec4f(0.0);
@@ -313,5 +316,5 @@ fn shatter_acc_fs(in: ShatterAccOut) -> @location(0) vec4f {
     let base = params.surface[in.flags.x].y;
     let depth = in.world.y - base + pile_height(in.flags.x, in.world.x).x;
     let exposed = 1.0 - smoothstep(0.0, 0.9, depth);
-    return textureSample(tree_atlas, tree_linear, in.uv) * shown * exposed;
+    return color * shown * exposed;
 }
