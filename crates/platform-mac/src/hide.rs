@@ -252,8 +252,7 @@ fn clear(since: Instant) {
             away.apps = Some(Vec::new());
         }
     });
-    hide_apps(windows::owners().concat());
-    hide_apps(LEFT.take());
+    hide_apps([windows::owners().concat(), LEFT.take()].concat());
     hide_items(&desktop(), &own);
     dock::hide(mtm, true);
     show_bar();
@@ -272,16 +271,17 @@ fn follow_space() {
 fn hide_apps(more: Vec<i32>) {
     let apps = AWAY.with_borrow_mut(|away| {
         let apps = away.as_mut()?.apps.as_mut()?;
-        for pid in more {
-            set_hidden(&pid, true);
-            if !apps.contains(&pid) {
-                apps.push(pid);
+        for pid in &more {
+            if !apps.contains(pid) {
+                apps.push(*pid);
             }
         }
         Some(apps.clone())
     });
-    if let Some(apps) = apps {
-        note(&apps);
+    let Some(apps) = apps else { return };
+    note(&apps);
+    for pid in &more {
+        set_hidden(pid, true);
     }
 }
 

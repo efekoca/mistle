@@ -284,7 +284,8 @@ pub(crate) fn animated_wallpaper() -> Option<(Rc<crate::wallpaper::Library>, Set
     .flatten()
 }
 
-/// Carries out `command`, from the panel or from Home's client `from`.
+/// Carries out `command`, from the panel or from Home's client `from`. [`heard`] sees to the login
+/// item itself.
 pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String> {
     let mtm = MainThreadMarker::new().expect("main thread");
     let command = match command {
@@ -433,7 +434,6 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         | Command::ResetEffects => {
             crate::render::set_flakes(settings.flake_mode(), settings.flake_size());
         }
-        Command::SetLaunchAtLogin { on } => crate::login::set(*on)?,
         Command::SetPaused { .. } | Command::StartBreak { .. } | Command::EndBreak => {
             crate::pause::set_by_user(&settings);
         }
@@ -453,7 +453,6 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         Command::Preview { .. }
             | Command::EndPreview
             | Command::PreviewRecipe { .. }
-            | Command::SetLaunchAtLogin { .. }
             | Command::ResetTreePositions
             | Command::Refresh
     ) {
@@ -1162,23 +1161,13 @@ fn heard(event: Event) {
                 server.send(client, &Message::State(Box::new(state)));
             }
         }
+        // The answer can take macOS seconds.
+        Event::Said(client, command @ Command::SetLaunchAtLogin { on }) => {
+            crate::login::set(on, move |result| answer(client, command, result));
+        }
         Event::Said(client, command) => {
-            let step = matches!(
-                command,
-                Command::SetLaunchAtLogin { on: false }
-                    | Command::SetWallpaper { on: false }
-                    | Command::SetPaused { paused: true }
-            )
-            .then(|| command.clone());
-            if let Err(message) = apply(command, Some(client)) {
-                server.send(client, &Message::Error { message });
-            } else if let Some(step) = step
-                && let Some(mut reply) = with(state)
-            {
-                // A broadcast can precede a failed save. Only acknowledge after apply returns.
-                reply.applied = Some(step);
-                server.send(client, &Message::State(Box::new(reply)));
-            }
+            let result = apply(command.clone(), Some(client));
+            answer(client, command, result);
         }
         Event::Left(client) => {
             let ended = with(|c| c.preview.take_if(|p| p.client == client).is_some());
@@ -1187,6 +1176,29 @@ fn heard(event: Event) {
                 publish();
             }
         }
+    }
+}
+
+/// Tells `client` what went wrong with its `command`, or that a step of the removal guide is over.
+/// A broadcast can precede a failed save, so only this acknowledges it.
+fn answer(client: Client, command: Command, result: Result<(), String>) {
+    let step = matches!(
+        command,
+        Command::SetLaunchAtLogin { on: false }
+            | Command::SetWallpaper { on: false }
+            | Command::SetPaused { paused: true }
+    );
+    let message = match result {
+        Err(message) => Message::Error { message },
+        Ok(()) if step => {
+            let Some(mut state) = with(state) else { return };
+            state.applied = Some(command);
+            Message::State(Box::new(state))
+        }
+        Ok(()) => return,
+    };
+    if let Some(server) = with(|c| c.server.clone()).flatten() {
+        server.send(client, &message);
     }
 }
 

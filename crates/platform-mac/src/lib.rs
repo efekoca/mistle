@@ -192,6 +192,8 @@ pub fn run(options: Options) {
     }
     // Only the process holding the socket lock owns the crash marker.
     control::start_reports();
+    // Menu bar apps come back only through Accessibility.
+    dock::support(mtm, settings.dock_support, false);
     if options.path.is_some() {
         hide::repair();
     }
@@ -208,7 +210,6 @@ pub fn run(options: Options) {
         eprintln!("Cannot start Mistle: Metal device or command queue unavailable.");
         return;
     };
-    dock::support(mtm, settings.dock_support, false);
     hit::load(options.path.clone());
     hit::install(mtm);
     let _menu = menu::install(mtm);
