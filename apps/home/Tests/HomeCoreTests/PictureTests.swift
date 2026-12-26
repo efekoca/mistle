@@ -93,6 +93,7 @@ final class PictureTests: XCTestCase {
         for enabled in [true, false] {
             state.catEnabled = enabled
             state.cozyBox = true
+            state.catPurr = true
             if !enabled { state.catName = "Pati 🐾" }
             let view = CatSection(state: state, send: { _ in XCTFail() })
                 .padding(16).frame(width: 520).homeStyle()
@@ -137,6 +138,7 @@ final class PictureTests: XCTestCase {
             try Self.addCatName(to: &state, name: dark ? "Pati 🐾" : nil)
             state.catEnabled = true
             state.cozyBox = dark
+            state.catPurr = dark
             state.catCoat = dark ? .grey : .ginger
             state.hesperRunning = dark
             state.hesperAvailable = true

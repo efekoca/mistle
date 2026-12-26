@@ -1092,6 +1092,7 @@ fn state(c: &mut Control) -> State {
         snowplow_available: Some(available && event != DesktopEvent::Hesper),
         cat_enabled: cat_available.then(|| s.cat_enabled()),
         cozy_box: cat_available.then(|| s.cozy_box()),
+        cat_purr: cat_available.then(|| s.cat_purr()),
         cat_coat: cat_available.then(|| s.cat_coat()),
         cat_name: cat_available.then(|| s.cat_name().to_owned()),
         cat_default_name: cat_available.then(|| effects_core::cat::DEFAULT_CAT_NAME.to_owned()),

@@ -1824,6 +1824,7 @@ impl StateInputs<'_> {
             snowplow_available: Some(self.event_available && self.event != Event::Hesper),
             cat_enabled: cat_available.then(|| s.cat_enabled()),
             cozy_box: cat_available.then(|| s.cozy_box()),
+            cat_purr: cat_available.then(|| s.cat_purr()),
             cat_coat: cat_available.then(|| s.cat_coat()),
             cat_name: cat_available.then(|| s.cat_name().to_owned()),
             cat_default_name: cat_available.then(|| effects_core::cat::DEFAULT_CAT_NAME.to_owned()),
@@ -8199,6 +8200,7 @@ mod tests {
             snowplow_auto: Some(true),
             cat_enabled: Some(true),
             cozy_box: Some(true),
+            cat_purr: Some(true),
             cat_coat: Some(CatCoat::Black),
             ..Settings::default()
         };
@@ -8465,6 +8467,7 @@ mod tests {
         let settings = Settings {
             cat_enabled: Some(true),
             cozy_box: Some(true),
+            cat_purr: Some(true),
             cat_coat: Some(CatCoat::Black),
             ..Settings::default()
         };
@@ -8472,10 +8475,12 @@ mod tests {
         let state = state_inputs(&store).build_with_cat(false);
         let line = Message::State(Box::new(state)).line();
         assert!(!line.contains("cozy_box"));
+        assert!(!line.contains("cat_purr"));
         assert!(!line.contains("cat_enabled") && !line.contains("cat_coat"));
         assert!(!line.contains("cat_name") && !line.contains("cat_default_name"));
         let state = state_inputs(&store).build_with_cat(true);
         assert_eq!(state.cozy_box, Some(true));
+        assert_eq!(state.cat_purr, Some(true));
         assert_eq!(state.cat_enabled, Some(true));
         assert_eq!(state.cat_coat, Some(CatCoat::Black));
         assert_eq!(

@@ -100,6 +100,9 @@ pub enum Command {
     SetCozyBox {
         on: bool,
     },
+    SetCatPurr {
+        on: bool,
+    },
     SetCatCoat {
         coat: CatCoat,
     },
@@ -270,6 +273,8 @@ pub struct State {
     pub cat_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cozy_box: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_purr: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_coat: Option<CatCoat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -544,6 +549,7 @@ impl Settings {
             Command::SetFlakeSize { size } => self.flake_size = Some(*size),
             Command::SetCatEnabled { enabled } => self.cat_enabled = Some(*enabled),
             Command::SetCozyBox { on } => self.cozy_box = Some(*on),
+            Command::SetCatPurr { on } => self.cat_purr = Some(*on),
             Command::SetCatCoat { coat } => self.cat_coat = Some(*coat),
             Command::SetCatName { name } => self.cat_name = Some(name.clone()),
             Command::SetHesperAuto { enabled } => self.hesper_auto = Some(*enabled),
@@ -664,6 +670,7 @@ mod tests {
             "end_hesper_visit",
             "set_cat_enabled",
             "set_cozy_box",
+            "set_cat_purr",
             "set_cat_coat",
             "set_cat_name",
             "set_hesper_auto",
@@ -799,6 +806,7 @@ mod tests {
         assert_eq!(state.snowplow_available, Some(true));
         assert_eq!(state.cat_enabled, Some(false));
         assert_eq!(state.cozy_box, Some(false));
+        assert_eq!(state.cat_purr, Some(false));
         assert_eq!(state.cat_coat, Some(CatCoat::Ginger));
         assert_eq!(
             state.cat_name.as_deref(),
@@ -846,6 +854,7 @@ mod tests {
             "snowplow_available",
             "cat_enabled",
             "cozy_box",
+            "cat_purr",
             "cat_coat",
             "cat_name",
             "cat_default_name",
@@ -1010,22 +1019,29 @@ mod tests {
     }
 
     #[test]
-    fn cozy_box_is_optional_and_independent_of_the_cat_switch() {
-        for disk in [r#"{"fps":20}"#, r#"{"fps":20,"cozy_box":"yes"}"#] {
+    fn box_and_purr_are_optional_and_independent_of_the_cat_switch() {
+        for disk in [
+            r#"{"fps":20}"#,
+            r#"{"fps":20,"cozy_box":"yes","cat_purr":1}"#,
+        ] {
             let mut settings: Settings = serde_json::from_str(disk).unwrap();
             assert!(!settings.cozy_box());
+            assert!(!settings.cat_purr());
             assert_eq!(settings.fps(), 20);
             settings
                 .apply(&Command::SetCatEnabled { enabled: false })
                 .unwrap();
             for on in [true, false] {
                 settings.apply(&Command::SetCozyBox { on }).unwrap();
+                settings.apply(&Command::SetCatPurr { on }).unwrap();
                 settings = serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
                 assert_eq!(settings.cozy_box(), on);
+                assert_eq!(settings.cat_purr(), on);
                 assert!(!settings.cat_enabled());
             }
         }
         assert!(Command::parse(r#"{"type":"set_cozy_box","on":1}"#).is_err());
+        assert!(Command::parse(r#"{"type":"set_cat_purr","on":1}"#).is_err());
     }
 
     #[test]
