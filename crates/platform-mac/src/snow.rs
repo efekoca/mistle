@@ -1092,6 +1092,8 @@ mod tests {
             clump(224., 31.5), // crosses the tapered surface, short of the bare arc
             clump(26., 25.),   // too steep to catch snow
             clump(128., 25.),  // flat centre
+            // Clears the floor and the offscreen margin in one frame.
+            [12., 126., 0., 900., 0.45, 1., 0., 0., 0., 0.],
         ];
         let bytes = size_of_val(&probes);
         assert_eq!(bytes, probes.len() * PARTICLE_BYTES);
@@ -1119,8 +1121,9 @@ mod tests {
         assert!(target.present(|tex| scene.render(&queue, tex, &step, &[])));
         transfer(true);
         // fly sets size to zero on contact.
-        let result = unsafe { buffer.contents().cast::<[[f32; 10]; 4]>().read() };
-        assert_eq!(result.map(|p| p[5]), [1., 0., 1., 0.]);
+        let result = unsafe { buffer.contents().cast::<[[f32; 10]; 5]>().read() };
+        assert_eq!(result.map(|p| p[5]), [1., 0., 1., 0., 0.]);
+        assert_eq!(scene.test_heights(&queue)[0].iter().sum::<u32>(), 400);
     }
 
     #[test]

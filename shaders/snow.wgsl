@@ -607,8 +607,8 @@ fn fly(i: u32) {
     p.vel.y += GRAVITY * params.dt;
     let prev = p.pos;
     p.pos += p.vel * params.dt;
-    let gone = p.pos.y > params.screen.y + 12.0 || abs(p.pos.x - 0.5 * params.screen.x) > 0.5 * params.screen.x + WRAP;
-    if gone || land(prev, p, PI * p.size * p.size) {
+    let outside = abs(p.pos.x - 0.5 * params.screen.x) > 0.5 * params.screen.x + WRAP;
+    if outside || land(prev, p, PI * p.size * p.size) || p.pos.y > params.screen.y + 12.0 {
         p.size = 0.0;
     }
     particles[i] = p;
