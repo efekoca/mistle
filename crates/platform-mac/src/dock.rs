@@ -283,23 +283,33 @@ fn returning() -> bool {
 
 /// The Dock starts to hide, as if set to, or comes back to where it was.
 pub(crate) fn hide(mtm: MainThreadMarker, on: bool) {
-    thread_local! { static WAS: RefCell<Vec<Option<Rect>>> = const { RefCell::new(Vec::new()) } }
     HIDDEN.store(on, Relaxed);
     *LET_IN.lock().unwrap() = (!on).then(Instant::now);
-    let docks = DOCKS.lock().unwrap();
-    if on {
-        WAS.set(docks.iter().map(|dock| *dock.lock().unwrap()).collect());
-    } else {
-        for (dock, was) in docks.iter().zip(WAS.take()) {
-            *dock.lock().unwrap() = was;
-        }
+    remember_strips(&DOCKS.lock().unwrap(), on);
+    if !on {
         let when = DispatchTime::try_from(RETURN).expect("short delay");
         let _ = DispatchQueue::main().after(when, || {
             update(MainThreadMarker::new().expect("main queue"));
         });
     }
-    drop(docks);
     update(mtm);
+}
+
+fn remember_strips(docks: &[Dock], on: bool) {
+    // A screen may leave or change position in the list before the Dock comes back.
+    thread_local! { static WAS: RefCell<Vec<(Dock, Option<Rect>)>> = const { RefCell::new(Vec::new()) } }
+    if on {
+        WAS.set(
+            docks
+                .iter()
+                .map(|dock| (dock.clone(), *dock.lock().unwrap()))
+                .collect(),
+        );
+    } else {
+        for (dock, was) in WAS.take() {
+            *dock.lock().unwrap() = was;
+        }
+    }
 }
 
 fn read_bottom(mtm: MainThreadMarker, pid: i32, tiles: Tiles) {
@@ -884,6 +894,19 @@ mod tests {
         let lower = place(&stacked, Some(Rect::new(254.0, 1976.0, 1004.0, 76.0)));
         assert_eq!(lower, [None, Some(Rect::new(254.0, 999.0, 1004.0, 81.0))]);
         assert_eq!(place(&screens, None), [None, None]);
+    }
+
+    #[test]
+    fn a_dock_hidden_when_a_display_leaves_returns_to_its_own_screen() {
+        let strip = Some(Rect::new(300., 900., 800., 82.));
+        let kept = Arc::new(Mutex::new(strip));
+        let other = Arc::new(Mutex::new(None));
+        remember_strips(&[other, kept.clone()], true);
+        *kept.lock().unwrap() = None;
+        let new = Arc::new(Mutex::new(None));
+        remember_strips(&[kept.clone(), new.clone()], false);
+        assert_eq!(*kept.lock().unwrap(), strip);
+        assert_eq!(*new.lock().unwrap(), None);
     }
 
     #[test]
