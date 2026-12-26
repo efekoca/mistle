@@ -14,8 +14,9 @@ pub type Result<T> = std::result::Result<T, String>;
 /// How the error starts that says the GPU has stopped working on what it was given. Nothing it was
 /// given may be let go of then, as that waits for it too.
 pub const STUCK: &str = "the GPU doesn't finish";
-/// How long it gets for one picture, in nanoseconds. A driver that resets it has done so by then.
-const LIMIT: u64 = 10_000_000_000;
+/// What it gets for one picture. A driver that resets it has done so by then. A software one gets
+/// all the time it takes: it builds a shader when it first draws with it.
+const LIMIT: u64 = 30_000_000_000;
 
 pub fn check<T>(what: &str, result: std::result::Result<T, vk::Result>) -> Result<T> {
     result.map_err(|e| format!("{what}: {e}"))
@@ -25,6 +26,8 @@ pub struct Gpu {
     // Kept so the loader stays mapped while `instance` uses it.
     _entry: ash::Entry,
     instance: ash::Instance,
+    /// How long one picture may take, in nanoseconds.
+    limit: u64,
     memory: vk::PhysicalDeviceMemoryProperties,
     pub name: String,
     pub device: ash::Device,
@@ -262,9 +265,11 @@ impl Gpu {
             physical,
             family,
         });
+        let software = properties.device_type == vk::PhysicalDeviceType::CPU;
         Ok(Self {
             _entry: entry,
             instance,
+            limit: if software { u64::MAX } else { LIMIT },
             memory,
             name,
             device,
@@ -854,12 +859,12 @@ impl Gpu {
                 "submit",
                 self.device.queue_submit(self.queue, &submit, fence),
             )
-            .and_then(
-                |()| match self.device.wait_for_fences(&[fence], true, LIMIT) {
+            .and_then(|()| {
+                match self.device.wait_for_fences(&[fence], true, self.limit) {
                     Err(vk::Result::TIMEOUT) => Err(STUCK.to_owned()),
                     waited => check("wait for the GPU", waited),
-                },
-            );
+                }
+            });
             if done.as_ref().is_err_and(|e| e == STUCK) {
                 return done;
             }
