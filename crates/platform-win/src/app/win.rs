@@ -350,7 +350,6 @@ struct App {
     motion_cover_paused: Vec<bool>,
     login: LoginState,
     login_slot: Arc<LoginSlot>,
-    login_client: Option<Client>,
     reports: ReportSession,
     home: Option<Home>,
     updates: StateUpdates,
@@ -676,7 +675,7 @@ impl App {
         if outcome.seq != self.login.next_seq {
             return true;
         }
-        let client = self.login_client.take();
+        let client = self.login.client.take();
         let requested = outcome.change;
         if let Err(err) = self.login.finish(outcome) {
             eprintln!("{err}");
@@ -713,9 +712,7 @@ impl App {
         match command {
             Command::DismissCrashReport { report_ms } => return self.reports.dismiss(*report_ms),
             Command::SetLaunchAtLogin { on } => {
-                if let Some(client) = from {
-                    self.login_client = Some(client);
-                }
+                self.login.reserve_change(from)?;
                 self.request_login(Some(*on));
                 return Ok(());
             }
@@ -1760,7 +1757,7 @@ fn handle_ipc_event(server: &Server, event: IpcEvent) {
         IpcEvent::Core(ServerEvent::Joined(client))
         | IpcEvent::Core(ServerEvent::Said(client, Command::Refresh)) => {
             let _ = try_with_app(|app| {
-                if app.login_client.is_none() {
+                if app.login.client.is_none() {
                     app.request_login(None);
                 }
                 let time = app.store.wallpaper_time();
@@ -2686,7 +2683,6 @@ fn run_inner(options: Options) -> Result<(), String> {
             motion_cover_paused: Vec::new(),
             login: LoginState::default(),
             login_slot: Arc::new(LoginSlot::new()),
-            login_client: None,
             reports,
             home,
             updates: StateUpdates::default(),

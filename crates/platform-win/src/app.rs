@@ -1953,6 +1953,7 @@ impl LoginSlot {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LoginState {
+    client: Option<Client>,
     ipc: ProtocolStatus,
     next_seq: u64,
     applied_seq: u64,
@@ -1961,6 +1962,7 @@ struct LoginState {
 impl Default for LoginState {
     fn default() -> Self {
         Self {
+            client: None,
             ipc: ProtocolStatus::from_login(None),
             next_seq: 0,
             applied_seq: 0,
@@ -1971,6 +1973,15 @@ impl Default for LoginState {
 impl LoginState {
     fn protocol_status(&self) -> ProtocolStatus {
         self.ipc
+    }
+
+    fn reserve_change(&mut self, from: Option<Client>) -> Result<(), String> {
+        // Ignoring an old reply cannot undo a change Windows has already begun.
+        if self.client.is_some() {
+            return Err("UI state is busy.".into());
+        }
+        self.client = from;
+        Ok(())
     }
 
     fn begin(&mut self, saving: bool) -> Option<u64> {
@@ -6448,6 +6459,15 @@ mod tests {
                 restore_stderr: false,
             }
         );
+    }
+
+    #[test]
+    fn a_pending_startup_task_change_keeps_its_client_until_windows_replies() {
+        let mut state = LoginState::default();
+        state.reserve_change(Some(1)).unwrap();
+        assert!(state.reserve_change(Some(2)).is_err());
+        assert_eq!(state.client.take(), Some(1));
+        state.reserve_change(Some(2)).unwrap();
     }
 
     #[test]
