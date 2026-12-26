@@ -61,7 +61,7 @@ fn perched(hz: usize, timing: CatTiming) -> (Stage, Desk, [Window; 1]) {
     tick(&mut stage, &mut desk, &[], 0.);
     draw(&stage, &[]);
     let target = stage.cat_target();
-    let head = target.parts()[0].center;
+    let [head, ..] = stage.cat_parts(&target);
     desk.set_cat(Some(target));
     assert!(desk.grab(head, 0.));
     desk.drag([head[0] + 160. - target.anchor[0], head[1] - 144.], 0.1);
@@ -118,7 +118,7 @@ fn closing_a_dragged_window_keeps_the_black_cat_visible_throughout_the_fall() {
             );
             if i == hz / 15 {
                 let target = stage.cat_target();
-                let head = target.parts()[0].center;
+                let [head, ..] = stage.cat_parts(&target);
                 assert!(faded_at(stage.snow.params(), head));
                 assert!(target.hit_rect(head).is_some());
             }
@@ -152,7 +152,7 @@ fn another_window_still_masks_and_fades_the_falling_cat() {
     draw(&stage, &[]);
     assert!(stage.target.front_pixels().1.iter().all(|&v| v == 0));
     let target = stage.cat_target();
-    let head = target.parts()[0].center;
+    let [head, ..] = stage.cat_parts(&target);
     assert!(faded_at(stage.snow.params(), head));
     assert!(target.hit_rect(head).is_none());
     let mut reference = *stage.snow.params();
@@ -201,7 +201,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
     tick(&mut stage, &mut desk, &[], 0.);
     draw(&stage, &[]);
     let target = stage.cat_target();
-    let head = target.parts()[0].center;
+    let [head, ..] = stage.cat_parts(&target);
     desk.set_cat(Some(target));
     assert!(desk.grab(head, 0.));
     desk.drag([head[0] + 210. - target.anchor[0], head[1] - 92.], 0.1);
@@ -245,7 +245,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
     tick(&mut stage, &mut desk, &windows, 3.17);
     let lifted = stage.cat_target();
     assert_eq!(lifted.anchor, [210., 97.]);
-    assert!(lifted.hit_rect(lifted.parts()[0].center).is_some());
+    assert!(lifted.hit_rect(stage.cat_parts(&lifted)[0]).is_some());
 
     for i in 1..=5 {
         windows[1].frame.x += 18.;
@@ -256,7 +256,7 @@ fn window_pile_lifts_the_captured_cat_and_its_hit_region_through_a_drag() {
     stage.snow.set_pointer(3.35, [300., 72.]);
     let moved = stage.cat_target();
     assert_eq!(moved.anchor[0], 300.);
-    let head = moved.parts()[0].center;
+    let [head, ..] = stage.cat_parts(&moved);
     assert!(faded_at(stage.snow.params(), head));
     assert!(moved.hit_rect(head).is_some());
     desk.set_cat(Some(moved));

@@ -816,7 +816,7 @@ mod tests {
 
     use effects_core::hesper_schedule::Activity;
     use effects_core::ipc::Light;
-    use effects_core::objects::{CatPart, CatTarget, Saved};
+    use effects_core::objects::{CatTarget, Outline, PICTURE, Saved};
     use effects_core::screens::Display;
     use effects_core::tree::TreeGift;
     use effects_core::{DENSITIES, WINDS};
@@ -1418,12 +1418,12 @@ mod tests {
         let scale_b = store.desk("B", [800.0, 250.0], |desk, _, _, _| desk.tree_scale());
         assert_eq!(scale_b, 1.25);
 
-        let mut target = CatTarget::new([300.0, 480.0], [800.0, 500.0]);
-        target.push_part(CatPart {
-            center: [300.0, 448.0],
-            axes: [12.0, 12.0],
-            rotation: [1.0, 0.0],
-        });
+        let outline = Outline {
+            rows: [u128::MAX; PICTURE[1]],
+            corner: [244.0, 425.0],
+            axes: [[1.0, 0.0], [0.0, 1.0]],
+        };
+        let target = CatTarget::new([300.0, 480.0], [800.0, 500.0], outline);
         store.desk("A", [800.0, 500.0], |desk, _, _, _| {
             desk.set_cat(Some(target));
             assert!(desk.grab([300.0, 448.0], 1.0));

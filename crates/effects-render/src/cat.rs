@@ -323,7 +323,14 @@ pub struct Drawing {
     grip: Option<refuge::Grip>,
     /// Off the end of a Dock with this `[x0, width]`.
     dive: Option<(effects_core::cat::Fall, [f32; 2])>,
-    parts: [Option<effects_core::objects::CatPart>; 3],
+    parts: [Option<Part>; 3],
+}
+
+/// The head, the chest or the hips as drawn, inside the fur.
+#[derive(Clone, Copy)]
+struct Part {
+    center: [f64; 2],
+    axes: [f64; 2],
 }
 
 impl Drawing {

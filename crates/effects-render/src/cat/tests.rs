@@ -431,7 +431,7 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     let clear = cat
         .hit_target(&snow, &[], &visit, &plow, None)
         .expect("visible cat has target");
-    let head = clear.parts()[0].center;
+    let [head, ..] = testing::parts(&cat, &clear);
     assert!(clear.hit_rect(head).is_some());
 
     // Window covering the cat blocks clicks.
@@ -469,19 +469,14 @@ fn hit_target_occluded_by_window_dock_snow_and_drag_fade_but_in_front_of_hesper_
     );
     cat.set_bed(&rows(12), (&snow).into());
     let lifted = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
-    assert!(lifted.parts()[0].center[1] < clear.parts()[0].center[1] - 5.0);
+    assert!(lifted.anchor[1] < clear.anchor[1] - 5.0);
 
-    // Unreliable snow sample shrinks hit parts and trims the bottom 6 pt.
-    for _ in 0..3 {
+    // A copy of the snow that comes late changes nothing under the pointer.
+    for _ in 0..30 {
         snow.step(&[], &[]);
+        let late = cat.hit_target(&snow, &[], &visit, &plow, None);
+        assert_eq!(late, Some(lifted));
     }
-    let cautious = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
-    assert!(cautious.parts()[0].axes[0] < clear.parts()[0].axes[0]);
-    assert!(
-        cautious
-            .hit_rect([clear.anchor[0], clear.anchor[1] - 2.0])
-            .is_none()
-    );
 
     // Window-drag fade >= 1.0 over the cat blocks clicks.
     cat.set_bed(&rows(0), (&snow).into());
@@ -774,7 +769,7 @@ fn paw_lifts_emit_one_print_per_pair_across_15_30_60_hz_and_none_in_air_or_resti
     let target = cat_air
         .hit_target(&snow_air, &[], &visit, &plow, None)
         .unwrap();
-    let head = target.parts()[0].center;
+    let [head, ..] = testing::parts(&cat_air, &target);
     desk.set_cat(Some(target));
     assert!(desk.grab(head, 0.0));
     desk.drag([head[0] + 40., head[1] - 60.], 0.1);

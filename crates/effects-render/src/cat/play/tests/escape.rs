@@ -157,7 +157,7 @@ impl Scene {
             "passOut" => (220., 90.),
             _ => return None,
         };
-        let [cos, sin] = d.parts[1]?.rotation;
+        let [cos, sin] = turn(d);
         let lean = sin.atan2(cos) - upright.to_radians();
         Some(((420. * phase - before) / 107.).atan() - lean)
     }
@@ -166,10 +166,17 @@ impl Scene {
     fn claws(&self) -> [f64; 2] {
         let d = &self.g.cat.drawing;
         let chest = d.parts[1].unwrap();
-        let ([x, y], [cos, sin]) = (chest.center, chest.rotation);
+        let ([x, y], [cos, sin]) = (chest.center, turn(d));
         let [ax, ay] = d.uniforms.anchor.map(f64::from);
         [ax + x - cos * x + sin * y, ay + y - sin * x - cos * y]
     }
+}
+
+/// The cosine and the sine of the angle the picture is turned by.
+fn turn(d: &Drawing) -> [f64; 2] {
+    let [top, bottom] = [0, 2].map(|i| d.vertices()[i].world.map(f64::from));
+    let [x, y] = [0, 1].map(|i| (bottom[i] - top[i]) / 72.);
+    [y, -x]
 }
 
 /// Runs one pass of the plow and returns the states the cat went through.
@@ -948,16 +955,17 @@ fn a_hand_can_take_it_off_the_edge_but_not_out_of_the_run() {
         assert_eq!(target(&s).is_some(), there, "{state:?}");
     }
     let target = target(&s).unwrap();
-    for part in target.parts() {
-        // The hosts only ask for the target while the pointer is this close.
-        s.g.snow.set_pointer(0., part.center);
-        assert!(s.g.cat.pointer_near(&s.g.snow));
-        let space = s.g.cat.space();
-        let [x, y] = part.center;
-        let [r, _] = part.axes;
-        assert!(space.contains([x - r, y - r]) && space.contains([x + r, y + r]));
-    }
-    let head = target.parts()[0].center;
+    // The hosts only ask for the target while the pointer is this close.
+    let space = s.g.cat.space();
+    let points = (0..1000).flat_map(|x| (0..600).map(move |y| [f64::from(x), f64::from(y)]));
+    assert!(
+        points
+            .filter(|&at| target.hit_rect(at).is_some())
+            .all(|at| space.contains(at))
+    );
+    let [head, ..] = testing::parts(&s.g.cat, &target);
+    s.g.snow.set_pointer(0., head);
+    assert!(s.g.cat.pointer_near(&s.g.snow));
     assert!((head[0] - s.parts()[0][0]).hypot(head[1] - s.parts()[0][1]) < 1.);
     assert!(target.hit_rect(head).is_some());
     s.g.desk.set_cat(Some(target));
@@ -1091,7 +1099,7 @@ fn it_gets_away_from_whatever_it_was_doing() {
                     s.g.cat
                         .hit_target(&s.g.snow, &[], &Visit::default(), &s.plow, None);
                 if let Some(target) = target {
-                    let at = target.parts()[1].center;
+                    let [_, at, _] = testing::parts(&s.g.cat, &target);
                     s.g.desk.set_cat(Some(target));
                     held = s.g.desk.grab(at, now);
                     if held {

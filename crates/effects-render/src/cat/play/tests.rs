@@ -86,6 +86,7 @@ impl Game {
 
     fn throw(&mut self, dx: f64, height: f64, vx: f64, vy: f64) {
         let x = self.cat.drawing.uniforms.anchor[0] as f64 + dx;
+        self.desk.set_cat(None);
         self.desk.add(x);
         assert!(self.desk.grab([x, 316.], 0.));
         let y = 316. - height;
@@ -617,7 +618,7 @@ impl Game {
             .cat
             .hit_target(&self.snow, &[], &Visit::default(), &Plow::default(), None)
             .unwrap();
-        let head = target.parts()[0].center;
+        let [head, ..] = testing::parts(&self.cat, &target);
         self.desk.set_cat(Some(target));
         assert!(self.desk.grab(head, self.cat.elapsed_ms / 1000.));
         assert!(self.desk.holding_cat());

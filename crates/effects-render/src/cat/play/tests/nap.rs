@@ -248,7 +248,7 @@ fn a_click_on_the_front_of_the_box_does_not_reach_her() {
         };
         let cat = target(&s).unwrap();
         let [x, y] = s.g.desk.cozy_box_base().unwrap();
-        let head = cat.parts()[0].center;
+        let [head, ..] = testing::parts(&s.g.cat, &cat);
         for (at, on_box) in [([x + 6., y - 12.], true), (head, false)] {
             s.g.desk.set_cat(Some(cat));
             assert!(s.g.desk.grab(at, 1.));
