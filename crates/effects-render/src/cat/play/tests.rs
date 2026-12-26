@@ -653,6 +653,29 @@ impl Game {
 }
 
 #[test]
+fn only_a_visible_resident_can_purr() {
+    let mut g = Game::with_frames(30, CatTiming::default(), testing::fixture_frames());
+    g.step();
+    g.press();
+    g.desk.release(0.1);
+    for _ in 0..45 {
+        g.step();
+    }
+    assert_eq!(g.cat.purr().gain, 1.);
+    let wall = Window {
+        id: 1,
+        frame: Rect::new(0., 0., 576., 324.),
+        seen: 0.,
+    };
+    g.tick(&[wall], None);
+    assert_eq!(g.cat.purr().gain, 0.);
+    g.step();
+    assert_eq!(g.cat.purr().gain, 1.);
+    g.cat.set_frames(None);
+    assert_eq!(g.cat.purr().gain, 0.);
+}
+
+#[test]
 fn petting_awake_and_asleep_cat() {
     let mut awake = Game::new(
         30,

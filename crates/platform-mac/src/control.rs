@@ -43,6 +43,7 @@ pub(crate) static CLEAN: AtomicBool = AtomicBool::new(false);
 pub(crate) static WINDOW_SNOW: AtomicU8 = AtomicU8::new(DEFAULT_WINDOW_SNOW);
 pub(crate) static PLOW_AUTO: AtomicBool = AtomicBool::new(false);
 pub(crate) static COZY_BOX: AtomicBool = AtomicBool::new(false);
+pub(crate) static CAT_PURR: AtomicBool = AtomicBool::new(false);
 static CAT_ENABLED: AtomicBool = AtomicBool::new(false);
 static CAT_COAT: AtomicU8 = AtomicU8::new(CatCoat::Ginger as u8);
 /// The saved profile never picked a wind, so the default breeze rests over the day.
@@ -63,6 +64,8 @@ pub(crate) fn cat_settings() -> (bool, CatCoat) {
 pub(crate) fn cat_unavailable() {
     if CAT_ENABLED.swap(false, Relaxed) {
         COZY_BOX.store(false, Relaxed);
+        CAT_PURR.store(false, Relaxed);
+        crate::purr::OUTPUT.stop();
         crate::hit::hide_cozy_box();
         crate::hit::cancel_cat(None);
         crate::render::remove_cat();
@@ -903,6 +906,10 @@ fn show() {
     PLOW_AUTO.store(settings.snowplow_auto.unwrap_or(false), Relaxed);
     CAT_COAT.store(settings.cat_coat() as u8, Relaxed);
     let enabled = settings.cat_enabled() && crate::snow::cat_available();
+    let purr = enabled && settings.cat_purr();
+    if CAT_PURR.swap(purr, Relaxed) && !purr {
+        crate::purr::OUTPUT.stop();
+    }
     let show_box = enabled && settings.cozy_box();
     if COZY_BOX.swap(show_box, Relaxed) && !show_box {
         crate::hit::hide_cozy_box();

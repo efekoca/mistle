@@ -1,6 +1,9 @@
 //! All deadlines use the same active milliseconds as the cat's gestures.
 use super::{CatSchedule, Ms, State};
 
+mod output;
+pub use output::{Output, Player};
+
 pub const WAV: &[u8] = include_bytes!("../../../../assets/purr.wav");
 pub const RATE: usize = 8000;
 pub const BREATH: f64 = 3.2;
@@ -132,7 +135,7 @@ mod tests {
 
     #[test]
     fn strokes_and_naps_follow_the_active_clock() {
-        for fps in [15, 30, 60, 120, 0] {
+        for fps in [Some(15), Some(30), Some(60), Some(120), None] {
             let mut stroked = CatSchedule::new(1, 500., CatTiming::default());
             let mut asleep = CatSchedule::new(
                 1,
@@ -146,10 +149,9 @@ mod tests {
             );
             let (mut last, mut pet, mut nap) = (0, 0_f32, 0_f32);
             for i in 0.. {
-                let t = if fps == 0 {
-                    [0, 3, 47, 59][i % 4] as u64 + (i / 4) as u64 * 100
-                } else {
-                    i as u64 * 1000 / fps
+                let t = match fps {
+                    Some(hz) => i as u64 * 1000 / hz,
+                    None => [0, 3, 47, 59][i % 4] as u64 + (i / 4) as u64 * 100,
                 };
                 let events: &[_] = match t {
                     0 | 3000 => &[Event::Petted],

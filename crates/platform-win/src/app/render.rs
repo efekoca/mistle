@@ -812,6 +812,9 @@ impl RenderState {
         {
             match cmd {
                 RenderCommand::UpdateConfig(next) => {
+                    if self.config.cat_purr && !next.cat_purr {
+                        crate::purr::OUTPUT.stop();
+                    }
                     if self.config.cat_enabled && !next.cat_enabled {
                         self.remove_cat_from_all();
                     } else if self.config.cozy_box && !next.cozy_box {
@@ -1247,6 +1250,7 @@ impl RenderState {
                         scene.notify_cat_snowfall_stopped();
                     }
                     if scene.has_cat() {
+                        crate::purr::OUTPUT.stop();
                         self.desktop
                             .desk(&mon.key, mon.monitor.size_points(), |desk, _, _, _| {
                                 scene.with_cat(|resident| {
@@ -1789,7 +1793,17 @@ impl RenderState {
             }
 
             match frame.present() {
-                Ok(PresentStatus::Presented | PresentStatus::Occluded) => {
+                Ok(status @ (PresentStatus::Presented | PresentStatus::Occluded)) => {
+                    if self.config.cat_purr && cat_owner == Some(screen_index) {
+                        if status == PresentStatus::Presented
+                            && mon.active_gate.load(Acquire)
+                            && let Some(resident) = &scene.cat
+                        {
+                            crate::purr::OUTPUT.update::<crate::purr::Windows>(resident.cat.purr());
+                        } else {
+                            crate::purr::OUTPUT.stop();
+                        }
+                    }
                     if evaluate_frame_gate(mon.active, mon.active_gate.load(Acquire))
                         != GateDecision::Proceed
                     {

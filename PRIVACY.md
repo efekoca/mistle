@@ -12,6 +12,8 @@ It checks which app is in front so that it can pause for games and full-screen a
 
 On the Mac, Dock Support is optional and needs the Accessibility permission. macOS asks for it only when you turn Dock Support on. Mistle uses it to find the Dock, to see when a window is minimized and to put away menu bar apps while Hide Everything Else is on. It uses it for nothing else.
 
+With Kiri's Purr on, Mistle asks the system whether a microphone is in use so the cat stays quiet during calls. Mistle never listens to the microphone and saves nothing from this check.
+
 None of this leaves your computer, and Mistle doesn't save any of it.
 
 ## What it saves

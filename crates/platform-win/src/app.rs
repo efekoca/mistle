@@ -177,6 +177,7 @@ struct SnowConfig {
     snowplow_auto: bool,
     cat_enabled: bool,
     cozy_box: bool,
+    cat_purr: bool,
     cat_coat: CatCoat,
     surprises: bool,
     pub tree_gifts: TreeGifts,
@@ -1575,6 +1576,7 @@ impl SettingsStore {
             snowplow_auto: self.is_saving() && settings.snowplow_auto.unwrap_or(false),
             cat_enabled,
             cozy_box: cat_enabled && settings.cozy_box(),
+            cat_purr: cat_enabled && settings.cat_purr(),
             cat_coat: settings.cat_coat(),
             surprises: self.is_saving() && system.power.flake_scale() >= 1.0,
             tree_gifts: self.tree_gifts,
@@ -8224,7 +8226,7 @@ mod tests {
         saving.path = Some("settings.json".into());
         let ac_cfg = saving.snow_config_with_cat(normal, true);
         assert!(ac_cfg.snowplow_auto);
-        assert!(ac_cfg.cat_enabled && ac_cfg.cozy_box);
+        assert!(ac_cfg.cat_enabled && ac_cfg.cozy_box && ac_cfg.cat_purr);
         assert_eq!(ac_cfg.cat_coat, CatCoat::Black);
         assert!(ac_cfg.surprises);
         assert!(!saving.snow_config_with_cat(normal, false).cat_enabled);
@@ -8243,7 +8245,7 @@ mod tests {
         saving.settings = settings;
         let off_cfg = saving.snow_config_with_cat(normal, true);
         assert!(!off_cfg.snowplow_auto);
-        assert!(!off_cfg.cat_enabled && !off_cfg.cozy_box);
+        assert!(!off_cfg.cat_enabled && !off_cfg.cozy_box && !off_cfg.cat_purr);
         assert!(off_cfg.surprises);
     }
 
