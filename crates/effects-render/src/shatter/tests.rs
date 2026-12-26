@@ -550,6 +550,75 @@ fn dry_outfit_stays_put_and_snowfall_resumes_without_a_jump() {
 }
 
 #[test]
+fn turning_off_snowfall_stops_burying_the_outfit() {
+    let (mut snow, _, _, _, _) = run_shatter(
+        800.,
+        500.,
+        400.,
+        &[26., 18.],
+        250.,
+        None,
+        &[],
+        SnowmanStyle::Beanie,
+        false,
+        30,
+    );
+    snow.set_power_scale(1.);
+    let dry = effects_core::weather::Chosen {
+        snowfall: false,
+        ..Default::default()
+    };
+    snow.follow(&dry.at(0., 1.));
+    for _ in 0..9 * 30 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.falling(), 0);
+    assert!(snow.params().count > 0);
+    let before = *snow.shatter_frame().accessories.unwrap();
+    for _ in 0..60 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.shatter_frame().accessories, Some(&before));
+}
+
+#[test]
+fn an_outfit_landing_after_snowfall_stops_stays_dry() {
+    let mut snow = Snow::new(800., 500., DENSITIES[1].1, 30.);
+    snow.set_snowman_style(SnowmanStyle::TopHat);
+    let dry = effects_core::weather::Chosen {
+        snowfall: false,
+        ..Default::default()
+    };
+    snow.follow(&dry.at(0., 1.));
+    for _ in 0..9 * 30 {
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.falling(), 0);
+    assert!(snow.params().count > 0);
+    let mut desk = Desk::new(
+        800.,
+        500.,
+        &[Saved {
+            x: 400.,
+            radii: vec![26., 18., 12.],
+        }],
+    );
+    let b = desk.balls().next().unwrap();
+    assert!(desk.grab([b.x, b.y], 0.));
+    desk.drag([400., b.y - 250.], 0.1);
+    desk.release(0.5);
+    for i in 1..=90 {
+        let now = 0.5 + f64::from(i) / 30.;
+        snow.step_objects(&mut desk, ObjectLayer::Moving, &[], now, None);
+        snow.step(&[], &[]);
+    }
+    assert_eq!(snow.shatter_settled_accessory_count(), 8);
+    for item in &snow.shatter_frame().accessories.unwrap().items[..8] {
+        assert_eq!(item.pose[3], 1.);
+    }
+}
+
+#[test]
 fn plow_and_roller_clear_settled_outfits_without_snowfall() {
     for roller in [true, false] {
         let (mut snow, _, _, _, _) = run_shatter(

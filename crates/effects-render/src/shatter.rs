@@ -327,7 +327,7 @@ impl ShatterState {
         surfaces_changed: bool,
     ) {
         let dt = f64::from(params.dt).min(0.1);
-        let snow = f64::from(params.count) * f64::from(params.deposit) * dt;
+        let snow = f64::from(params.supply[0]) * f64::from(params.deposit) * dt;
         let floor_scoop =
             (params.scoop[0] < params.scoop[1]).then_some(params.scoop.map(f64::from));
         let dock_scoop = (params.dock_scoop[0] < params.dock_scoop[1])

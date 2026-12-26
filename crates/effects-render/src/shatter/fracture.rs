@@ -227,7 +227,7 @@ impl Burst {
             }
             for a in acc.iter_mut().filter(|a| a.id == self.id) {
                 if a.resting.is_some() {
-                    a.cover(f64::from(bed.params.count) * f64::from(bed.params.deposit) * STEP);
+                    a.cover(f64::from(bed.params.supply[0]) * f64::from(bed.params.deposit) * STEP);
                 }
                 if self.reduced && support.is_some() {
                     a.slump(
