@@ -126,7 +126,7 @@ function flankPaint(main, thighs, tail) {
   return weight;
 }
 
-// Sculpt the pose in model space, then undo the two spine weights at
+// Sculpt the pose in model space, then undo the spine's weights at
 // each ring once. Three applies the ordinary bone transforms afterwards,
 // so the same vertices, stripes and snow seeds follow every breath.
 function corrective(coat, turn) {
@@ -149,10 +149,12 @@ function corrective(coat, turn) {
   }
   for (let i = 0; i < position.count; i++) {
     if (i % cols === 0) {
-      const a = skinIndex.getX(i) * 16,
-        b = skinIndex.getY(i) * 16,
-        blend = skinWeight.getY(i);
-      for (let j = 0; j < 16; j++) m.elements[j] = mix(matrices[a + j], matrices[b + j], blend);
+      m.elements.fill(0);
+      for (let k = 0; k < 4; k++) {
+        const bone = skinIndex.getComponent(i, k) * 16,
+          weight = skinWeight.getComponent(i, k);
+        for (let j = 0; j < 16; j++) m.elements[j] += weight * matrices[bone + j];
+      }
       m.invert();
     }
     p.fromBufferAttribute(position, i).applyMatrix4(m);

@@ -14,6 +14,7 @@ import {
   torus,
   add,
   skin,
+  among,
   tau,
   pi,
 } from './shape.js';
@@ -162,7 +163,7 @@ export function createKitten(coat = 'ginger') {
   }
   const rig = new T.Skeleton(bones, inverse);
   const joint = { hips, lumbar, ribs, chest, neck, head, ears, bell, legs, tail };
-  const skinChain = (name, m, chain, g) =>
+  const skinChain = (name, m, chain, g, follow) =>
     skin(
       root,
       rig,
@@ -170,6 +171,7 @@ export function createKitten(coat = 'ginger') {
       m,
       chain.map((o) => o.ref),
       g,
+      follow,
     );
   const spine = surface(
     72,
@@ -191,6 +193,7 @@ export function createKitten(coat = 'ginger') {
     fur('Saddle', 1024, 768, (u, t) => spineCoat(u, t, colors), coatFlow),
     [hips, lumbar, ribs, chest],
     spine,
+    among,
   );
   const hinds = fur('Flank', 768, 512, (u, t) => hindCoat(u, t, colors), legFlow);
   const stockings = fur(
