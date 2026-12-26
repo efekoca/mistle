@@ -57,6 +57,7 @@ struct Stroke {
     end: [f64; 2],
     progress_at: f64,
     last_in_band: f64,
+    unit_area: f64,
     units: u32,
     ball: Option<Ball>,
     contacted: bool,
@@ -68,8 +69,8 @@ struct Stroke {
 /// A clump let go too early. Its snow goes back to the pile over a few frames.
 struct Crumble {
     slot: usize,
-    units: u32,
-    returned: u32,
+    area: f64,
+    returned: f64,
     ball: Ball,
     ride: f64,
     age: f64,
@@ -130,6 +131,10 @@ impl Gather {
 }
 
 impl Stroke {
+    fn area(&self) -> f64 {
+        f64::from(self.units) * self.unit_area
+    }
+
     fn progress(&self) -> f64 {
         ((self.end[0] - self.start[0]) / MIN_TIME)
             .min((self.end[1] - self.start[1]).abs() / MIN_TRAVEL)
@@ -370,9 +375,8 @@ impl Snow {
                     s.contacted = true;
                     s.progress_at = s.end[0];
                     s.units += cut;
-                    let area = f64::from(s.units) * f64::from(p.surface[s.slot].col_w) / FIXED;
                     if s.units > 0 {
-                        s.ball = Some(desk.clump(s.tip(), s.direction, area, s.ball));
+                        s.ball = Some(desk.clump(s.tip(), s.direction, s.area(), s.ball));
                     }
                     landed = true;
                 } else if !s.contacted {
@@ -386,7 +390,7 @@ impl Snow {
             };
             s.cancelled |= timed_out;
             if landed && !s.cancelled && !s.finished && s.progress() >= 1. {
-                let area = f64::from(s.units) * f64::from(p.surface[s.slot].col_w) / FIXED;
+                let area = s.area();
                 if area >= SNOWBALL_AREA {
                     let push = path.map_or(0., |((t, a), (seen, b))| {
                         ((b[0] - a[0]) * s.direction / (seen - t)).clamp(0., PUSH_MAX)
@@ -508,6 +512,8 @@ impl Snow {
             end: [t, a[0]],
             progress_at: seen,
             last_in_band: now,
+            // The Dock can change width before the counter comes back.
+            unit_area: f64::from(surf.col_w) / FIXED,
             units: 0,
             ball: None,
             contacted: false,
@@ -544,8 +550,8 @@ impl Snow {
         let Some(ball) = s.ball else { return };
         self.gather.crumble = Some(Crumble {
             slot: s.slot,
-            units: s.units,
-            returned: 0,
+            area: s.area(),
+            returned: 0.,
             ball,
             ride: s.ride(),
             age: 0.,
@@ -559,28 +565,27 @@ impl Snow {
         };
         let p = &mut self.params;
         c.age += f64::from(p.dt);
-        let returned = (f64::from(c.units) * c.gone()).round() as u32;
-        let units = returned - c.returned;
-        c.returned = returned;
-        let slot = if c.slot == DOCK
-            && shelf(self.dock, f64::from(p.screen[1]))
-                .is_some_and(|d| (d.x..d.x + d.width).contains(&c.ball.x))
-        {
-            DOCK
+        let dock = shelf(self.dock, f64::from(p.screen[1]))
+            .filter(|d| c.slot == DOCK && (d.x..d.x + d.width).contains(&c.ball.x));
+        let (slot, width) = if let Some(d) = dock {
+            // The surface in Params is still last frame's.
+            let [left, right, ..] = p.dock_glass;
+            (
+                DOCK,
+                Surface::with_width(d.width as f32 - left - right).col_w,
+            )
         } else {
-            0
+            (0, p.surface[0].col_w)
         };
+        let unit_area = f64::from(width) / FIXED;
+        let units = ((c.area * c.gone() - c.returned) / unit_area).round() as u32;
+        c.returned += f64::from(units) * unit_area;
         self.gather.quiet = true;
         if units > 0 {
             p.gather_slot = slot as u32;
             p.return_x = c.ball.x as f32;
             p.return_radius = (2.8 * c.ball.r) as f32;
-            p.return_units = if slot == c.slot {
-                units
-            } else {
-                let scale = p.surface[c.slot].col_w / p.surface[slot].col_w;
-                ((units as f32 * scale).round() as u32).max(1)
-            };
+            p.return_units = units;
         }
         if c.age >= CRUMBLE {
             self.gather.crumble = None;
@@ -720,6 +725,37 @@ mod tests {
         }
         let p = *snow.params();
         assert_eq!(crumbled(&mut snow, &mut desk, &p), 1024);
+    }
+
+    #[test]
+    fn a_crumbling_clump_keeps_its_area_when_the_dock_changes() {
+        let narrow = Rect::new(0., 430., 1800., 70.);
+        for (next, delay) in [(None, 0), (None, 7), (Some(narrow), 0)] {
+            let mut snow = Snow::new(3840., 500., DENSITIES[0].1, 30.);
+            let mut desk = Desk::new(3840., 500., &[]);
+            let dock = snow.dock_towards(Some(Rect::new(0., 430., 3840., 70.)));
+            snow.set_dock(dock);
+            snow.set_pointer(0., [100., 429.]);
+            snow.step(&[], &[]);
+            let cut = sample(&mut snow, &mut desk, 0.1, 120., 429., Some(0));
+            assert_eq!(cut.gather_slot, DOCK as u32);
+            assert!(cut.gather_limit >= 2700);
+            let mut returned = 0.;
+            for i in 0..delay + 12 {
+                let dock = snow.dock_towards(next);
+                snow.set_dock(dock);
+                let delta = (i >= delay).then_some(if i == delay { 2701 } else { 0 });
+                let t = 0.2 + f64::from(i) / 30.;
+                let p = sample(&mut snow, &mut desk, t, 120., 429., delta);
+                if p.return_units > 0 {
+                    let slot = if next.is_some() { DOCK } else { 0 };
+                    assert_eq!(p.gather_slot, slot as u32);
+                    returned += f64::from(p.return_units) * f64::from(p.surface[slot].col_w);
+                }
+            }
+            let taken = 2700. * f64::from(cut.surface[DOCK].col_w);
+            assert!((returned - taken).abs() <= 2., "{returned} of {taken}");
+        }
     }
 
     #[test]
