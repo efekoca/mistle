@@ -243,6 +243,21 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try json(Wire.encoder().encode(Message.state(legacy))), try json(data))
     }
 
+    func testExtremePercentagesDoNotReachTheControls() throws {
+        var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
+        fields["tree_size"] = Int.min
+        fields["window_snow"] = Int.max
+        fields["snowballs"] = ["loose": 1, "snowmen": Int.max]
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        guard case .state(let state) = try Wire.decoder().decode(Message.self, from: data) else {
+            return XCTFail("a state")
+        }
+        XCTAssertNil(state.treeSize)
+        XCTAssertNil(state.windowSnow)
+        XCTAssertNil(state.snowballs)
+        XCTAssertEqual(state.fps, 30)
+    }
+
     func testWindowSnowCommandsAndLegacyState() throws {
         var fields = try JSONSerialization.jsonObject(with: stateExample()) as! [String: Any]
         for percent in [100, 30, 0, nil] {

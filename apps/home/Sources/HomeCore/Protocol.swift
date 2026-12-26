@@ -627,7 +627,10 @@ public enum Message: Codable, Equatable, Sendable {
                 throw DecodingError.dataCorruptedError(forKey: .version, in: c, debugDescription: "invalid version")
             }
             guard version == protocolVersion else { throw IncompatibleVersion(version: Int(version)) }
-            self = .state(try AgentState(from: decoder))
+            var state = try AgentState(from: decoder)
+            if let size = state.treeSize, !(60...150).contains(size) { state.treeSize = nil }
+            if let snow = state.windowSnow, !(0...100).contains(snow) { state.windowSnow = nil }
+            self = .state(state)
         case "error": self = .error(try c.decode(String.self, forKey: .message))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(other)")
