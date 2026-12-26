@@ -473,6 +473,7 @@ pub(crate) fn hover(key: Arc<str>, screen: Rect, area: Option<Area>) {
                 if hit.target.is_none() {
                     hit.panel.setIgnoresMouseEvents(false);
                     hit.panel.orderFrontRegardless();
+                    note(&format!("panel shown at {area:?}"));
                 }
                 hit.target = Some(Target {
                     key,
@@ -538,7 +539,16 @@ pub(crate) fn stopped(key: &str) {
     });
 }
 
+pub(crate) fn note(line: &str) {
+    use std::io::Write;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/mistle-hover.log") {
+        let _ = writeln!(f, "{at:.3} {line}");
+    }
+}
+
 fn hide(hit: &mut Hit) {
+    note("panel hidden");
     hit.target = None;
     hit.view.setAccessibilityElement(false);
     hit.view.setAccessibilityLabel(None);

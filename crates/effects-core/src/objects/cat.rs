@@ -127,6 +127,19 @@ impl CatTarget {
             && steps(top, bottom).all(|y| steps(left, right).all(|x| self.outline.covers([x, y])))
     }
 
+    pub fn why(&self, [x, y]: [f64; 2]) -> String {
+        let covered = [-0.5, 0.5].map(|d| [-0.5, 0.5].map(|e| self.outline.covers([x + d, y + e])));
+        format!(
+            "full {} covered {covered:?} snow {:.1} occluders {:?} bounds {:?} anchor {:?} snow_top {:?}",
+            self.fully_occluded,
+            self.snow_top_over(x - 0.5, x + 0.5),
+            &self.occluders[..usize::from(self.occluder_count)],
+            self.outline.bounds(),
+            self.anchor,
+            self.snow_top.map(|y| y.round()),
+        )
+    }
+
     /// A small rectangle around `at` that shows nothing but the cat.
     pub fn hit_rect(&self, at: [f64; 2]) -> Option<Rect> {
         let [x, y] = at;

@@ -362,6 +362,18 @@ impl Ticker {
                 desk.set_cat(cat_target);
                 pointer.and_then(|at| desktop_hover(desk, at, windows, dock, layer, snow.params()))
             });
+            if let Some(at) = pointer {
+                thread_local!(static WAS: Cell<bool> = const { Cell::new(false) });
+                let on = under.is_some();
+                let near = cat_target.as_ref().is_none_or(|t| (t.anchor[0] - at[0]).hypot(t.anchor[1] - at[1]) < 60.);
+                if WAS.replace(on) != on || !on && near {
+                    crate::hit::note(&format!(
+                        "frame on {on} at {at:?} pausing {} enabled {cat_enabled} foreground {:#x} fade {} {:?} windows {windows:?} why {}",
+                        s.pausing.load(Relaxed), snow.params().foreground_balls, snow.params().fade, snow.params().fade_rect,
+                        cat_target.as_ref().map_or("no target".into(), |t| t.why(at)),
+                    ));
+                }
+            }
             tell_hover(s, under, frame, now);
             if shared {
                 let now = CACurrentMediaTime();
