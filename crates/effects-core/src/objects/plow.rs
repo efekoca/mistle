@@ -12,9 +12,8 @@ pub struct Blade {
 }
 
 impl Desk {
-    /// Moves the blade for `dt` seconds. `None` once the snowplow has gone.
+    /// Moves the blade for `dt` seconds. `None` while it is off the ground.
     pub fn plow(&mut self, blade: Option<Blade>, dt: f64) {
-        self.plowing = blade.is_some();
         let Some(Blade { path, on_dock }) = blade else {
             return;
         };
@@ -170,6 +169,7 @@ mod tests {
                 });
             }
         }
+        desks.finish_plow();
     }
 
     #[test]
@@ -207,6 +207,29 @@ mod tests {
     }
 
     #[test]
+    fn unplugging_the_only_display_mid_pass_ends_its_run() {
+        let mut desks = Desks::default();
+        let size = [800., 460.];
+        desks.desk("A", size, |d| {
+            d.add(100.);
+            d.plow(
+                Some(Blade {
+                    path: [90., 110.],
+                    on_dock: false,
+                }),
+                DT,
+            );
+        });
+        assert_eq!(desks.undo_counts()["A"].loose, 1);
+        desks.finish_plow();
+        desks.desk("B", size, |d| d.add(400.));
+        run(&mut desks, &[("B".into(), size)]);
+        let left = desks.undo_counts();
+        assert_eq!(left["B"].loose, 1);
+        assert!(!left.contains_key("A"));
+    }
+
+    #[test]
     fn undo_leaves_out_what_an_earlier_run_broke_on_another_display() {
         let mut desks = Desks {
             path: Some("objects.json".into()),
@@ -225,6 +248,7 @@ mod tests {
             on_dock: false,
         };
         desks.desk("A", size, |d| d.plow(Some(blade), DT));
+        desks.finish_plow();
         for _ in 0..2 {
             assert!(desks.desk("B", size, |d| d.add(400.)));
             run(&mut desks, &displays[1..]);

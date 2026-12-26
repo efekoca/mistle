@@ -976,6 +976,37 @@ fn overlapping_coat_throws_keep_splats_and_fit_beside_a_burst() {
 }
 
 #[test]
+fn a_pass_that_falls_from_the_dock_to_the_floor_has_one_undo() {
+    const SIZE: [f64; 2] = [800., 460.];
+    let mut dock = Some(Rect::new(200., 400., 500., 60.));
+    let mut snow = Snow::new(800., 460., DENSITIES[0].1, 30.);
+    let mut desks = Desks::default();
+    desks.desk("A", SIZE, |desk| {
+        desk.add(300.);
+        desk.add(600.);
+        desk.step_on_desktop(0., dock, &[]);
+    });
+    let mut plow = effects_core::plow::Plow::default();
+    plow.start(SIZE, dock);
+    for frame in 0.. {
+        let Some(pass) = plow.step(1. / 30., SIZE, dock, false, false) else {
+            break;
+        };
+        snow.set_dock(dock);
+        snow.set_plow_frame(Some(&pass));
+        desks.desk("A", SIZE, |desk| {
+            snow.step_objects(desk, ObjectLayer::Moving, &[], f64::from(frame) / 30., None);
+        });
+        snow.step(&[], &[]);
+        if pass.sweep.is_some_and(|path| path[1] > 400.) {
+            dock = None;
+        }
+    }
+    assert_eq!(desks.desk("A", SIZE, |desk| desk.count()), 0);
+    assert_eq!(desks.undo_counts()["A"].loose, 2);
+}
+
+#[test]
 fn the_plow_pushes_a_broken_snowman_on_and_leaves_nothing_behind() {
     use effects_core::plow::Plow;
     const SIZE: [f64; 2] = [1200., 500.];

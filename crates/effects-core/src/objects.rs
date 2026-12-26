@@ -577,9 +577,6 @@ pub struct Desk {
     shatter_windows: Option<Vec<Window>>,
     pending_shatters: Vec<ShatterEvent>,
     pending_shatter_undo: Vec<ShatterUndo>,
-    /// The snowplow is on its way, in this run of it.
-    plowing: bool,
-    run: u64,
     undone_shatters: Vec<u64>,
     cleared_shatters: bool,
 }
@@ -615,8 +612,6 @@ impl Desk {
             shatter_windows: None,
             pending_shatters: Vec::new(),
             pending_shatter_undo: Vec::new(),
-            plowing: false,
-            run: 0,
             undone_shatters: Vec::new(),
             cleared_shatters: false,
         };
@@ -2116,8 +2111,6 @@ pub struct Desks {
     kept: Objects,
     desks: Vec<(String, Desk)>,
     removed: BTreeMap<String, undo::Removed>,
-    /// Runs of the snowplow so far.
-    runs: u64,
 }
 
 /// Resolve one display and a preferred local x before queuing a desktop action.
@@ -2271,16 +2264,11 @@ impl Desks {
         };
         let desk = &mut self.desks[i].1;
         desk.fit(size[0], size[1]);
-        let plowing = desk.plowing;
         let out = f(desk);
         let shatters = std::mem::take(&mut desk.pending_shatter_undo);
         desk.snowballs_edited &= shatters.is_empty();
-        if desk.plowing && !plowing {
-            self.join_run(i);
-        }
-        let run = self.desks[i].1.run;
         for shatter in shatters {
-            self.record_shatter_undo(key, shatter, run);
+            self.record_shatter_undo(key, shatter);
         }
         out
     }

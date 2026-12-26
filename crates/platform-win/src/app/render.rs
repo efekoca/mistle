@@ -658,6 +658,9 @@ impl RenderState {
                 .monitors
                 .iter()
                 .any(|m| m.visit.running() && m.visit.covered());
+        if self.current_event == Event::Plow && next_event != Event::Plow {
+            self.desktop.finish_plow();
+        }
         if next_event != self.current_event || covered != self.covered_visit {
             self.current_event = next_event;
             self.covered_visit = covered;

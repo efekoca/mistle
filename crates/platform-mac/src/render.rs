@@ -721,7 +721,11 @@ fn update_event_status() {
     if now == Event::Idle {
         COVERED.store(false, Relaxed);
     }
-    if EVENT.swap(now as u8, Relaxed) != now as u8 {
+    let previous = EVENT.swap(now as u8, Relaxed);
+    if previous != now as u8 {
+        if previous == Event::Plow as u8 {
+            crate::hit::finish_plow();
+        }
         DispatchQueue::main().exec_async(crate::control::event_changed);
     }
 }

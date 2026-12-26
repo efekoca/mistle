@@ -496,6 +496,10 @@ impl DesktopStore {
         })
     }
 
+    pub fn finish_plow(&self) {
+        self.inner.desktop.lock().unwrap().desks.finish_plow();
+    }
+
     pub fn holding(&self) -> bool {
         self.inner.desktop.lock().unwrap().desks.holding()
     }

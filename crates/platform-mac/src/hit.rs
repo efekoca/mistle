@@ -102,6 +102,10 @@ pub(crate) fn undo_counts() -> BTreeMap<String, Snowballs> {
     DESKTOP.lock().unwrap().desks.undo_counts()
 }
 
+pub(crate) fn finish_plow() {
+    DESKTOP.lock().unwrap().desks.finish_plow();
+}
+
 pub(crate) fn forget_removal() {
     DESKTOP.lock().unwrap().desks.forget_removal();
 }
