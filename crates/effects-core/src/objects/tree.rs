@@ -309,6 +309,17 @@ impl Desk {
         self.tree_position(x, tree.saved_y)
     }
 
+    pub fn trunk(&self) -> Option<Rect> {
+        let [x, y] = self.tree_base()?;
+        let scale = self.tree_scale();
+        Some(Rect::new(
+            x - TRUNK * scale,
+            y - HEIGHT * scale,
+            2. * TRUNK * scale,
+            HEIGHT * scale,
+        ))
+    }
+
     pub fn tree_flank(&self) -> Option<Flank> {
         let scale = self.tree_scale();
         Some(Flank {

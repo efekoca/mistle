@@ -674,6 +674,10 @@ impl Desk {
         self.shatter_windows = windows.map(|w| w.to_vec());
     }
 
+    pub fn shatters(&self) -> &[ShatterEvent] {
+        &self.pending_shatters
+    }
+
     pub fn take_shatters(&mut self) -> Vec<ShatterEvent> {
         std::mem::take(&mut self.pending_shatters)
     }

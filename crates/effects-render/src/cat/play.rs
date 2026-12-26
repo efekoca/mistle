@@ -2,10 +2,10 @@ use super::*;
 use crate::gather::object_windows;
 use effects_core::{
     ObjectLayer, Window,
-    cat::{Ball, Cue},
+    cat::{Ball, Cue, NOSE},
     objects::{
-        Body, Desk,
-        play::{CatBody, View},
+        Body, Desk, ShatterEvent, ShatterSurface,
+        play::{CatBody, HEAVY, View},
     },
 };
 
@@ -121,6 +121,67 @@ impl Cat {
         self.schedule.set_limits(limits);
     }
 
+    // Only a retreat needs a clear path past loose toys, the trunk and foreground windows.
+    fn retreat_limits(&mut self, desk: &Desk, view: View<'_>) {
+        let [x, ground] = self.drawing.uniforms.anchor.map(f64::from);
+        let mut limits = [f64::NEG_INFINITY, f64::INFINITY];
+        let mut avoid = |left: f64, right: f64| {
+            if left <= x {
+                limits[0] = limits[0].max(right);
+            }
+            if right >= x {
+                limits[1] = limits[1].min(left);
+            }
+        };
+        for ball in desk.balls() {
+            let [rx, ry] = ball.axes();
+            if ball.center_y() + ry > ground - 52. && ball.center_y() - ry < ground {
+                avoid(ball.x - rx, ball.x + rx);
+            }
+        }
+        for r in view
+            .windows
+            .iter()
+            .map(|w| w.frame)
+            .chain(view.fade)
+            .chain(desk.trunk())
+        {
+            if r.y < ground && r.y + r.height > ground - 52. {
+                // Leave the tail visible too.
+                let tail = REACH - NOSE;
+                avoid(r.x - tail, r.x + r.width + tail);
+            }
+        }
+        self.schedule.set_limits(limits);
+    }
+
+    fn sees_burst(&self, x: f64, surface: ShatterSurface) -> bool {
+        let dock = match surface {
+            ShatterSurface::Floor => false,
+            ShatterSurface::Dock => true,
+            ShatterSurface::Window(_) => return false,
+        };
+        !self.covered && self.perch.is_none() && self.schedule.can_startle(x, dock)
+    }
+
+    fn shatter(&self, event: &ShatterEvent, view: View<'_>) -> Option<Event> {
+        let x = event.impact_x;
+        if event.plowed
+            || event.balls.len() == 1 && event.balls[0].r < HEAVY
+            || !self.sees_burst(x, event.surface)
+            || !view.visible([x, event.surface_y - 1.])
+        {
+            return None;
+        }
+        let (_, radius) = crate::shatter::heap_size(event);
+        Some(Event::Shattered {
+            x,
+            dock: event.surface == ShatterSurface::Dock,
+            radius,
+            ago: (event.remaining_dt * 1000.).round() as u64,
+        })
+    }
+
     fn snow_contacts(&mut self, tracked: u32) -> PawPrints {
         let mut contacts = self.take_paw_prints();
         if tracked != 0 || !contacts.is_empty() {
@@ -171,6 +232,11 @@ impl Cat {
                     && (b.user_thrown || !working)
                     && !other_level(b, *by)
                     && (b.x - x).hypot(by - y + b.radius) <= timing.notice_radius
+                    && !(b.radius >= HEAVY
+                        && self.state == State::Sit
+                        && desk
+                            .breaking_landing(b.id, view)
+                            .is_some_and(|(x, surface)| self.sees_burst(x, surface)))
             })
             .min_by(|(a, _), (b, _)| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
             .map(|(b, _)| Event::BallNear(b))
@@ -217,6 +283,16 @@ impl Play<'_> {
         let mut cursor = cat.elapsed_ms;
         let end = cursor + f64::from(p.dt) * 1000.;
         let input = cat.pointer_input(desk, snow, view, now);
+        let lifted = if desk.holding_ball() && cat.perch.is_none() && !cat.covered {
+            desk.held_snowman()
+                .filter(|b| view.visible([b.x, b.center_y()]))
+                .map(|b| Event::Lifted {
+                    x: b.x,
+                    height: f64::from(cat.drawing.uniforms.anchor[1]) - b.center_y(),
+                })
+        } else {
+            None
+        };
         let playing = input.is_none()
             && !cat.petting
             && (desk.has_flights()
@@ -225,6 +301,7 @@ impl Play<'_> {
         if !playing {
             // A complete drag may fit between two frames. Preserve its final position.
             let drop;
+            let input = input.or(lifted);
             let signals = match input {
                 Some(e @ Event::Dropped { .. }) => {
                     drop = [Event::PickedUp, e];
@@ -239,6 +316,9 @@ impl Play<'_> {
             if caught {
                 cat.landing = None;
             }
+            if cat.schedule.retreating() {
+                cat.retreat_limits(desk, view);
+            }
             cat.step_at(snow, idle, (visit, plow), at.floor() as u64, signals, view);
             cat.elapsed_ms = at;
             cat.finish_frame(snow, desk.holding_cat() || desk.holding_ball());
@@ -247,10 +327,11 @@ impl Play<'_> {
             cat.make_way(snow, desk);
             return (changed, paws);
         }
+        let mut burst = None;
         let mut hit = None;
         let mut caught = None;
         loop {
-            let mut signals = [Event::HesperEnd; 4];
+            let mut signals = [Event::HesperEnd; 6];
             let mut n = 0;
             let body = CatBody {
                 spine: cat.drawing.contact.spine.map(|s| cat.drawing.world(s)),
@@ -268,7 +349,12 @@ impl Play<'_> {
                 signals[n] = Event::BallGone(id);
                 n += 1;
             }
+            if burst.is_some() || cat.schedule.retreating() {
+                cat.retreat_limits(desk, view);
+            }
             for e in [
+                burst.take(),
+                lifted,
                 hit.take(),
                 caught.take(),
                 cat.observe(desk, play_view, idle),
@@ -371,12 +457,16 @@ impl Play<'_> {
                 hit: None,
                 splat: None,
             };
+            let before = desk.shatters().len();
             desk.step_with_cat(
                 (until - cursor) / 1000.,
                 snow.dock(),
                 obstacles,
                 captured.then_some(&mut body),
             );
+            burst = desk.shatters()[before..]
+                .iter()
+                .find_map(|e| cat.shatter(e, view));
             hit = body.hit;
             cursor = until;
         }

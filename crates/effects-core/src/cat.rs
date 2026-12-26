@@ -5,6 +5,7 @@ mod behavior;
 mod escape;
 mod interaction;
 mod name;
+mod retreat;
 mod shove;
 #[cfg(test)]
 mod tests;
@@ -152,6 +153,18 @@ pub enum Event {
     },
     /// Only single, free balls qualify. Never report a snowman segment.
     BallNear(Ball),
+    /// Centre of a carried snowman's base, measured up from the cat's lane.
+    Lifted {
+        x: f64,
+        height: f64,
+    },
+    /// A heap forming on the floor or Dock. Contact was `ago` milliseconds before this sample.
+    Shattered {
+        x: f64,
+        dock: bool,
+        radius: f64,
+        ago: Ms,
+    },
     /// `rear` is a hit from behind, out of the cat's sight.
     BallContact {
         id: u64,
@@ -324,6 +337,8 @@ pub struct CatSchedule {
     plow_reacted: bool,
     plow_watch: bool,
     run: Run,
+    retreat: retreat::Retreat,
+    flinch_in_place: bool,
     snow: bool,
     /// A snowball hit the cat, from behind if `rear`. It shakes itself even beside a busy user,
     /// who has just thrown it.
@@ -384,6 +399,8 @@ impl CatSchedule {
             plow_reacted: false,
             plow_watch: false,
             run: Run::default(),
+            retreat: retreat::Retreat::default(),
+            flinch_in_place: false,
             snow: false,
             struck: false,
             rear: false,
@@ -545,7 +562,7 @@ impl CatSchedule {
             glance: self.beats.glance,
             root_scale: match self.state {
                 Pounce => self.jump_scale() as f32,
-                Startled if !self.room(self.startle_dx()) => 0.,
+                Startled if self.flinch_in_place || !self.room(self.startle_dx()) => 0.,
                 Startled if self.rear => -1.,
                 _ => 1.,
             },
@@ -721,6 +738,12 @@ impl CatSchedule {
                 Some(AfterSnow::Sit(left)) => left,
                 _ => self.rest_duration(self.timing.sit_to_loaf),
             },
+            Stand if self.retreating() => match self.stand_from {
+                Shy => 350,
+                Turn if self.retreat.toward != Some(self.facing) => 0,
+                Turn => 200,
+                _ => 300,
+            },
             Stand => self.rng.draw(match self.stand_from {
                 Stop => self.timing.after_stop,
                 Turn => self.timing.after_turn,
@@ -771,12 +794,20 @@ impl CatSchedule {
             "{:?} -> {state:?}",
             self.state
         );
+        if self.retreating()
+            && matches!(
+                state,
+                Land | Carried | Petted | Alarm | Crouch | Bat | Shove | Shake | Startled
+            )
+        {
+            self.interrupt_retreat();
+        }
         let rouse = self.rouse();
         self.beats.cancel(self.now, &self.timing);
         if self.attached {
             self.fire(Cue::BallRelease);
         }
-        if matches!(self.state, Start | Walk | Stop | Dash) {
+        if matches!(self.state, Start | Walk | Stop | Dash | Shy) {
             self.move_by(self.walk_offset());
         } else if self.state == Pounce && state == Land {
             let cut = self.timing.clip(Pounce).markers.last().unwrap().0[0] as f64;
@@ -813,7 +844,7 @@ impl CatSchedule {
             _ if state == Alarm => rouse,
             _ if !matches!(state, Petted | Carried) => 0.,
             SitToStand | Stand | StandToSit | Stretch | Start | Walk | Stop | Turn | SitFront
-            | Hug | Shove => 1.,
+            | Hug | Shove | Shy => 1.,
             // Most of the way is over by half time, then a stroke needs less and less.
             _ => (self.rising_until.saturating_sub(self.now) as f64 * 2. / RISE_MS as f64).min(1.),
         };
@@ -839,6 +870,7 @@ impl CatSchedule {
                 }
                 self.stopping = false;
             }
+            Startled => self.flinch_in_place = false,
             Crouch => self.clock.reset(CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
             Dash => self.clock.reset(self.bound_ms()),
@@ -858,6 +890,7 @@ impl CatSchedule {
         let distance = match self.state {
             Start | Walk | Stop => self.timing.gait_distance(self.state, phase),
             Dash => self.bound_at().1,
+            Shy => self.hop_distance(),
             _ => return 0.,
         };
         self.facing.sign() * distance
@@ -959,7 +992,7 @@ impl CatSchedule {
     /// Where she waits for Hesper. `None` while she is held, in the air or on the run.
     pub fn seat(&self) -> Option<f64> {
         let further = match self.state {
-            Carried | Dangle | Startled | Pounce => return None,
+            Carried | Dangle | Startled | Pounce | Shy => return None,
             Alarm | Spin | Dash | Leap | Climb | Alight => return None,
             Start => 2. * self.timing.ramp_distance,
             Walk => self.timing.cycle_distance + self.timing.ramp_distance,
@@ -990,6 +1023,7 @@ impl CatSchedule {
                 let loaf = settles && self.choose(Loaf);
                 self.enter(if loaf { Loaf } else { Sit });
             }
+            (Sit, _) if self.retreating() => self.recoil(),
             (Sit, _) => self.enter(Loaf),
             (Crouch, Stage::Clip) if self.clock.duration > CROUCH_HOLD[self.reduced as usize] => {
                 self.enter(Pounce)
@@ -1015,7 +1049,8 @@ impl CatSchedule {
                 let rise = !self.blocked() && self.choose(SitToStand);
                 self.enter(if rise { SitToStand } else { Sit });
             }
-            (SitToStand | Stretch | Stop | Land | Alight, _) => self.enter(Stand),
+            (SitToStand | Stretch | Stop | Land | Alight | Shy, _) => self.enter(Stand),
+            (Stand, _) if self.retreating() => self.turn_away(),
             (Stand, _) if self.blocked() || self.snow || self.ball.is_some() => {
                 self.enter(StandToSit)
             }
@@ -1076,7 +1111,7 @@ impl CatSchedule {
             (Carried, _) => self.enter(Dangle),
             (Startled, _) => {
                 let dx = self.startle_dx();
-                if !self.reduced && self.room(dx) {
+                if !self.flinch_in_place && !self.reduced && self.room(dx) {
                     self.move_by(self.facing.sign() * dx);
                 }
                 self.enter(Sit);
@@ -1086,7 +1121,18 @@ impl CatSchedule {
                     self.shake_off();
                 }
             }
-            (StandToSit, _) => self.enter(Sit),
+            (StandToSit, _) => {
+                self.enter(Sit);
+                if self.retreat.toward.take() == Some(self.facing) {
+                    self.beats.attention(
+                        Beat::LookBack,
+                        None,
+                        self.now,
+                        &self.timing,
+                        self.state_delay(),
+                    );
+                }
+            }
             (Alarm | Spin, _) => self.run_off(),
             (Dash, _) => self.bound(),
             (Leap, _) => self.enter(Climb),
@@ -1220,6 +1266,9 @@ impl CatSchedule {
             && !events.iter().any(|e| matches!(e, Event::PickedUp))
             && !self.diving()
             && self.fall();
+        if self.retreating() && self.dock != dock {
+            self.interrupt_retreat();
+        }
         self.dock = dock;
         if fell {
             self.x = input.surface.clear_of_dock(self.x);
@@ -1232,6 +1281,13 @@ impl CatSchedule {
         let strolls = self.arrival.is_none() && matches!(self.state, Start | Walk | Stop);
         if strolls && ahead < NOSE {
             self.enter(Stand);
+        }
+        if self.retreating() {
+            if self.passed() || self.guest.is_some() || self.reduced && self.state != Sit {
+                self.interrupt_retreat();
+            } else {
+                self.check_retreat();
+            }
         }
         if self.passed() || self.working && self.ball.is_some_and(|b| !b.user_thrown) {
             self.lose_ball();
@@ -1299,7 +1355,7 @@ impl CatSchedule {
             self.stopping |= if self.chasing() {
                 self.within_leap(self.timing.ramp_distance)
             } else {
-                self.blocked() || self.snow || self.ball.is_some()
+                self.blocked() && !self.retreating() || self.snow || self.ball.is_some()
             };
             if self.clock.elapsed == 0.
                 && (self.stopping

@@ -107,7 +107,7 @@ fn transitions_match_every_from_list_and_reach_all_states() {
     let timing = CatTiming::default();
     #[rustfmt::skip]
     let edges: &[(State, &[State])] = &[
-        (Sit, &[SitFront, Loaf, Yawn, SitToStand, Turn, Crouch, Bat, Shake, Petted, Shove]),
+        (Sit, &[SitFront, Loaf, Yawn, SitToStand, Turn, Crouch, Bat, Shake, Petted, Shove, Shy]),
         (SitFront, &[Sit, Petted]), (Loaf, &[Sit, LieDown, Petted]),
         (LieDown, &[Sleep]), (Sleep, &[WakeUp]), (WakeUp, &[Sit]),
         (Yawn, &[SitToStand, Sit]), (SitToStand, &[Stand]),
@@ -117,9 +117,9 @@ fn transitions_match_every_from_list_and_reach_all_states() {
         (Pounce, &[Hug, Sit]), (Hug, &[Sit]), (Shake, &[Sit]), (Petted, &[Loaf, Sit]),
         (Carried, &[Dangle]), (Dangle, &[Land]), (Land, &[Stand]), (Startled, &[Shake, Sit]),
         (Alarm, &[Spin, Dash, Leap]), (Spin, &[Dash, Leap]), (Dash, &[Leap]), (Leap, &[Climb]),
-        (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]),
+        (Climb, &[Alight]), (Alight, &[Stand]), (Shove, &[Sit]), (Shy, &[Stand]),
     ];
-    assert_eq!(GROUNDED.len(), 21);
+    assert_eq!(GROUNDED.len(), 22);
     let mut seen = vec![Sit];
     let mut i = 0;
     while i < seen.len() {

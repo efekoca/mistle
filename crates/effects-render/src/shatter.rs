@@ -18,6 +18,11 @@ use effects_core::{ObjectLayer, Rect, SnowmanStyle};
 
 use crate::{DOCK, FIXED, Owner, Params, SLOTS};
 
+pub(crate) fn heap_size(event: &ShatterEvent) -> (f64, f64) {
+    let mass = event.balls.iter().map(|b| ball_snow_area(b.r)).sum::<f64>();
+    (mass, (mass / 0.32).sqrt())
+}
+
 const MAX_BURSTS: usize = 3;
 const MAX_PUFFS: usize = 3;
 const REDUCE_COLLAPSE_SECS: f64 = 0.38;

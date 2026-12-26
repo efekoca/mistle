@@ -355,6 +355,14 @@ impl FrameSet {
     // Sort in ground order so a crossing leg cannot drag a probe back.
     fn support(&self, (track, t): Pose) -> Option<([f32; 4], [f32; 4])> {
         let (from, to, t) = match track {
+            "shy" => {
+                let range = &self.tracks[track];
+                (
+                    &self.poses[range.start],
+                    &self.poses[range.end - 1],
+                    (t * 2600. - 130.) / 290.,
+                )
+            }
             "bolt" => {
                 let alarm = &self.tracks["alarm"];
                 (
@@ -701,6 +709,17 @@ fn gather_step(source: Pose, target: Pose) -> Pose {
             lead = 0.25 * (1. - at);
             if t < lead {
                 return (track, at + (1. - at) * t / lead);
+            }
+        }
+        "shy" => {
+            // Compress the long crouch tenfold without skipping a pose on pickup.
+            let shorten = |ms: f64| ms - 0.9 * (ms - 620.).clamp(0., 1080.);
+            let start = shorten(at * 2600.);
+            let speed = shorten(2600.) / 0.55;
+            lead = (shorten(2600.) - start) / speed;
+            if t < lead {
+                let ms = start + t * speed;
+                return (track, (ms + 9. * (ms - 620.).clamp(0., 108.)) / 2600.);
             }
         }
         "alarmStand" => {
@@ -1226,7 +1245,7 @@ impl Motion {
                     source @ (
                         "stand" | "standRest" | "start" | "walk" | "stop" | "plantStart"
                         | "plantWalk" | "plantStop" | "sit" | "stretch" | "land" | "cushion"
-                        | "absorb" | "softLand" | "alarmStand",
+                        | "absorb" | "softLand" | "alarmStand" | "shy",
                         _,
                     ),
                 ),
@@ -1441,6 +1460,12 @@ fn reaction(f: &Frame<'_>) -> Option<Pose> {
         (Sit, Beat::Scratch) if !f.reduced => "scratch",
         (Sit, Beat::Preen) if !f.reduced => "preen",
         (Sit, Beat::Watch) if !f.reduced => "watch",
+        (Sit, Beat::LookBack) if ms < 600. => return Some(("rest", 0.)),
+        (Sit, Beat::LookBack) if ms < 1900. => {
+            let turn = ((ms - 600.) / 400.).min((1900. - ms) / 400.);
+            return Some(("lookRight", turn.min(1.)));
+        }
+        (Sit, Beat::LookBack) => return Some(("slowBlink", (ms - 1900.) / 1050.)),
         (Sit, Beat::Blink) => "blink",
         (Sit, Beat::SlowBlink) => "slowBlink",
         (Sit, Beat::EarTwitch) => "twitch",
@@ -1622,6 +1647,7 @@ fn sample(f: &Frame<'_>) -> Pose {
                 (after, (f.local_ms - cut) / (clip.duration[0] as f64 - cut))
             }
         }
+        Shy => ("shy", t),
         Startled if f.reduced => ("quietFlinch", t),
         Startled => ("flinch", startle_phase(f.local_ms, clip.duration[0] as f64)),
         Alarm => ("alarm", t),
@@ -2299,6 +2325,7 @@ pub(super) mod tests {
             (Stop, "plantStop"),
             (StandToSit, "sit"),
             (Stretch, "stretch"),
+            (Shy, "shy"),
         ] {
             for mode in 0..2 {
                 for at in [0.01, 0.23, 0.5, 0.73, 0.99] {

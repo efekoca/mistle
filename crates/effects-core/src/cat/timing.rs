@@ -6,7 +6,7 @@ use State::*;
 pub enum State {
     Sit, SitFront, Loaf, LieDown, Sleep, WakeUp, Yawn, SitToStand, Stand, StandToSit,
     Stretch, Start, Walk, Stop, Turn, Crouch, Bat, Pounce, Hug, Shake, Petted, Carried,
-    Dangle, Land, Startled, Alarm, Spin, Dash, Leap, Climb, Alight, Shove,
+    Dangle, Land, Startled, Alarm, Spin, Dash, Leap, Climb, Alight, Shove, Shy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub enum Beat {
     Scratch,
     Preen,
     Watch,
+    Follow,
+    LookBack,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +100,7 @@ impl BeatTiming {
     }
 }
 
-pub(super) const BEAT_COUNT: usize = Beat::Watch as usize + 1;
+pub(super) const BEAT_COUNT: usize = Beat::LookBack as usize + 1;
 
 pub(super) const SEATED_BEATS: [(Beat, Ms); 4] = [
     (Beat::Wash, 7600),
@@ -109,9 +111,10 @@ pub(super) const SEATED_BEATS: [(Beat, Ms); 4] = [
 
 /// Longest retreat back to rest when a seated life gesture is cancelled in place.
 pub const SEATED_RETREAT_MS: Ms = 650;
+pub(super) const LOWER_GAZE: Ms = 570;
 
 pub struct CatTiming {
-    pub clips: [Clip; 32],
+    pub clips: [Clip; 33],
     pub beats: [BeatTiming; BEAT_COUNT],
     pub quiet_ms: Ms,
     pub beat_gap: Ms,
@@ -183,7 +186,7 @@ impl CatTiming {
 #[rustfmt::skip]
 const LAND_FROM: &[State] = &[
     Dangle, Sit, SitFront, Loaf, LieDown, Sleep, WakeUp, Yawn, SitToStand, Stand,
-    StandToSit, Stretch, Start, Walk, Stop, Turn, Crouch, Bat, Hug, Shake, Petted, Shove,
+    StandToSit, Stretch, Start, Walk, Stop, Turn, Crouch, Bat, Hug, Shake, Petted, Shove, Shy,
 ];
 pub(super) const GROUNDED: &[State] = LAND_FROM.split_at(1).1;
 
@@ -199,7 +202,7 @@ const fn clip(state: State, from: &'static [State], duration: Times) -> Clip {
 }
 
 #[rustfmt::skip]
-const CLIPS: [Clip; 32] = [
+const CLIPS: [Clip; 33] = [
     clip(Sit, &[SitFront, Loaf, WakeUp, Yawn, StandToSit, Turn, Crouch, Bat, Pounce,
         Hug, Startled, Shake, Petted, Shove], [0, 0]),
     Clip {
@@ -214,7 +217,7 @@ const CLIPS: [Clip; 32] = [
     Clip { markers: &[Marker([2400, 3000], Cue::TuckedTile)], ..clip(WakeUp, &[Sleep], [4400, 5500]) },
     clip(Yawn, &[Sit], [2100, 2600]),
     clip(SitToStand, &[Sit, Yawn], [700, 924]),
-    clip(Stand, &[SitToStand, Stretch, Start, Walk, Stop, Turn, Land, Alight], [0; 2]),
+    clip(Stand, &[SitToStand, Stretch, Start, Walk, Stop, Turn, Land, Alight, Shy], [0; 2]),
     clip(StandToSit, &[Stand], [1000, 1320]),
     clip(Stretch, &[Stand], [3550, 2300]),
     clip(Start, &[Stand], START),
@@ -252,6 +255,7 @@ const CLIPS: [Clip; 32] = [
     clip(Climb, &[Leap], [0; 2]),
     Clip { markers: &[Marker([230; 2], SwapFacing)], ..clip(Alight, &[Climb], [920; 2]) },
     clip(Shove, &[Sit], [5400, 0]),
+    clip(Shy, &[Sit], [2600; 2]),
 ];
 
 impl CatTiming {
@@ -281,7 +285,7 @@ pub const REACH: f64 = 48.;
 /// How far past the cat a guest walks before it turns to look on.
 pub(super) const PASSING: f64 = 40.;
 /// How far ahead of its root the cat's face is on a walk.
-pub(super) const NOSE: f64 = 26.;
+pub const NOSE: f64 = 26.;
 pub(super) const JUMP: f64 = 28.;
 pub(super) const TAIL_TIP: Ms = 480;
 pub(super) const CROUCH_HOLD: Times = [420, 650];
@@ -390,6 +394,13 @@ impl Default for CatTiming {
             reduced: None,
             duration: [8550, 0],
         };
+        for (beat, duration) in [(Beat::Follow, LOWER_GAZE), (Beat::LookBack, 2950)] {
+            beats[beat as usize] = BeatTiming {
+                beat,
+                duration: [duration, 0],
+                ..beats[Beat::CatchFlake as usize]
+            };
+        }
         for (beat, duration) in SEATED_BEATS {
             beats[beat as usize] = BeatTiming {
                 beat,
