@@ -145,7 +145,7 @@ impl Scene {
             0.
         };
         let parts = pose
-            .parts
+            .paint()
             .map(|part| Sprite::new(part, &TILES, anchor, scale, clip, feather));
         let gpu = self
             .visitor_gpu

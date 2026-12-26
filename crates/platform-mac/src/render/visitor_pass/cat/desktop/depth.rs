@@ -155,12 +155,12 @@ fn hesper_reaches_around_the_cat() {
     let _ = testing::require_cat_frames!();
     for scale in [1, 2] {
         let scene = Scene::new(scale, None);
-        let anchor = [scene.x as f32 - 40., scene.base as f32];
+        let anchor = [scene.x as f32 - 55., scene.base as f32];
         let clip = [0., W as f32];
         let petting = Petting {
             approach: 5.,
             stroke: 0.5,
-            crown: [48., -30.],
+            crown: [63., -30.],
             ground: 0.,
             breath: 0.,
         };

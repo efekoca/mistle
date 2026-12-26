@@ -31,13 +31,21 @@ pub enum Motion {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
-    /// Back to front, including the brim snow and the normally hidden glint.
+    /// In joint order, including the brim snow and the normally hidden glint.
     pub parts: [Part; PARTS],
     /// The far sleeve while it reaches around the cat.
     around: Option<Part>,
 }
 
 impl Pose {
+    /// Hesper walks behind the lantern once it is on the ground.
+    pub fn paint(mut self) -> [Part; PARTS] {
+        if self.around.is_some() {
+            self.parts[LIGHT..].rotate_left(2);
+        }
+        self.parts
+    }
+
     /// What the cat is drawn over: the sleeve that reaches around it.
     pub fn behind(&self) -> Option<Self> {
         let around = self.around?;
@@ -46,6 +54,9 @@ impl Pose {
             ..part
         });
         parts[ARM_FAR] = around;
+        // The cuff follows the hand, overlapping the sleeve at the shoulder.
+        parts[HAND] = self.parts[ARM_FAR];
+        parts[HAND].opacity = 1.;
         Some(Self {
             parts,
             around: None,
@@ -63,7 +74,7 @@ impl Pose {
 pub fn sample(motion: Motion, reduced: bool) -> Pose {
     let mut face = HEAD;
     let mut glint = 0.;
-    let mut around = false;
+    let mut around = None;
     let solve = |channels| RIG.solve(channels, reduced.then_some(LANTERN));
     let mut parts = match motion {
         Motion::Walk { distance } => solve(RIG.walk(distance)),
@@ -97,8 +108,9 @@ pub fn sample(motion: Motion, reduced: bool) -> Pose {
             if petting.smiles() {
                 face = HAPPY;
             }
-            around = petting.reaches();
-            petting.solve(reduced)
+            let (parts, sleeve) = petting.solve(reduced);
+            around = sleeve;
+            parts
         }
     };
 
@@ -107,7 +119,6 @@ pub fn sample(motion: Motion, reduced: bool) -> Pose {
     if reduced {
         parts[LIGHT].tile = STEADY;
     }
-    let around = around.then_some(parts[ARM_FAR]);
     if around.is_some() {
         parts[ARM_FAR].opacity = 0.;
     }
