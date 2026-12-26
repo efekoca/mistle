@@ -18,7 +18,7 @@ cat.root.traverse((o) => {
   const { normal, skinWeight: weights } = o.geometry.attributes;
   for (let i = 0; i < normal.count; i++) {
     assert(Math.abs(vertex.fromBufferAttribute(normal, i).length() - 1) < 1e-4, o.name);
-    if (weights) assert(Math.abs(weights.getX(i) + weights.getY(i) - 1) < 1e-6);
+    if (weights) assert(Math.abs([0, 1, 2, 3].reduce((sum, k) => sum + weights.getComponent(i, k), -1)) < 1e-6);
   }
 });
 
