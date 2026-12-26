@@ -185,9 +185,11 @@ struct SnowballRemoval: Equatable {
     let empty: Bool
     let offerHere: Bool
     let offerAll: Bool
+    let total: Snowballs?
 
     init?(_ state: AgentState, screen: Screen? = nil) {
         self.screen = screen
+        total = state.snowballs
         let none = Snowballs(loose: 0, snowmen: 0)
         if state.hasScreenCounts {
             // Screens turned off in Snow and disconnected displays can't be chosen, so only
@@ -249,11 +251,14 @@ private struct RemoveSnowballsSection: View {
         ) {
             if removal.offerHere {
                 Button("Remove from This Screen", role: .destructive) {
-                    send(.removeSnowballs(all: false, screen: removal.screen?.key))
+                    send(.removeSnowballs(all: false, screen: removal.screen?.key,
+                                          confirmed: removal.screen?.snowballs))
                 }
             }
             if removal.offerAll {
-                Button("Remove from All Screens", role: .destructive) { send(.removeSnowballs(all: true)) }
+                Button("Remove from All Screens", role: .destructive) {
+                    send(.removeSnowballs(all: true, confirmed: removal.total))
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {

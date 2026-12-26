@@ -136,6 +136,8 @@ pub enum Command {
         all: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmed: Option<Snowballs>,
     },
     /// Saves the offered memory card, replacing the kept one.
     KeepMemory,

@@ -761,12 +761,16 @@ impl App {
                 });
                 return Ok(());
             }
-            Command::RemoveSnowballs { all, screen } => {
+            Command::RemoveSnowballs {
+                all,
+                screen,
+                confirmed,
+            } => {
                 if *all {
                     if screen.is_some() {
                         return Err("Choose one display or all displays.".into());
                     }
-                    return self.desktop.clear(SnowballScope::All, None);
+                    return self.desktop.clear(SnowballScope::All, *confirmed);
                 }
                 let (key, _) = objects::snowball_screen_for_monitors(
                     &self.resolved_monitors.monitors,
@@ -774,7 +778,7 @@ impl App {
                     &self.store.settings.screens_off,
                     read_cursor_pos(),
                 )?;
-                return self.desktop.clear(SnowballScope::Screen(&key), None);
+                return self.desktop.clear(SnowballScope::Screen(&key), *confirmed);
             }
             Command::UndoRemoveSnowballs => {
                 let enabled: Vec<(String, [f64; 2])> = self

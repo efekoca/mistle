@@ -812,7 +812,10 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
                 destructive: true,
                 onClick: () => {
                   const cmd = { type: "remove_snowballs" };
-                  if (removal.screen) cmd.screen = removal.screen.key;
+                  if (removal.screen) {
+                    cmd.screen = removal.screen.key;
+                    cmd.confirmed = removal.screen.snowballs;
+                  }
                   send(cmd);
                 },
               });
@@ -821,7 +824,7 @@ function renderSnowballsCard({ state, controls, removal, uiState, send, requestR
               buttons.push({
                 label: "Remove from All Displays",
                 destructive: true,
-                onClick: () => send({ type: "remove_snowballs", all: true }),
+                onClick: () => send({ type: "remove_snowballs", all: true, confirmed: state.snowballs }),
               });
             }
             openConfirmDialog({

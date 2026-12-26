@@ -184,7 +184,7 @@ public enum Command: Codable, Equatable, Sendable {
     case stackSnowballs(screen: String?)
     case separateSnowman(screen: String?)
     /// Send only after the user confirms.
-    case removeSnowballs(all: Bool, screen: String? = nil)
+    case removeSnowballs(all: Bool, screen: String? = nil, confirmed: Snowballs? = nil)
     case keepMemory
     case forgetMemory
     case setWallpaperMotion(Bool)
@@ -208,7 +208,7 @@ public enum Command: Codable, Equatable, Sendable {
 
     private enum Key: String, CodingKey {
         case type, name, fps, paused, minutes, on, enabled, key, density, mode, size, wind, scene, level
-        case tree, gifts, percent, layer, style, coat, all, screen, code, reportMs
+        case tree, gifts, percent, layer, style, coat, all, screen, code, reportMs, confirmed
     }
 
     public init(from decoder: Decoder) throws {
@@ -254,7 +254,8 @@ public enum Command: Codable, Equatable, Sendable {
         case "remove_snowballs":
             self = .removeSnowballs(
                 all: try c.decodeIfPresent(Bool.self, forKey: .all) ?? false,
-                screen: try c.decodeIfPresent(String.self, forKey: .screen))
+                screen: try c.decodeIfPresent(String.self, forKey: .screen),
+                confirmed: c.decodeIfPresent(Snowballs.self, forKey: .confirmed))
         case "keep_memory": self = .keepMemory
         case "forget_memory": self = .forgetMemory
         case "set_wallpaper": self = .setWallpaper(try c.decode(Bool.self, forKey: .on))
@@ -387,9 +388,10 @@ public enum Command: Codable, Equatable, Sendable {
         case .separateSnowman(let screen):
             try c.encode("separate_snowman", forKey: .type)
             try c.encodeIfPresent(screen, forKey: .screen)
-        case .removeSnowballs(let all, let screen):
+        case .removeSnowballs(let all, let screen, let confirmed):
             try c.encode("remove_snowballs", forKey: .type)
             if all { try c.encode(all, forKey: .all) }
+            try c.encodeIfPresent(confirmed, forKey: .confirmed)
             try c.encodeIfPresent(screen, forKey: .screen)
         case .keepMemory:
             try c.encode("keep_memory", forKey: .type)

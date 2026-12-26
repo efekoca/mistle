@@ -344,15 +344,19 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
             crate::render::separate_snowman(key, from);
             return Ok(());
         }
-        Command::RemoveSnowballs { all, screen } => {
+        Command::RemoveSnowballs {
+            all,
+            screen,
+            confirmed,
+        } => {
             if all {
                 if screen.is_some() {
                     return Err("Choose one display or all displays.".into());
                 }
-                return crate::hit::clear(SnowballScope::All, None);
+                return crate::hit::clear(SnowballScope::All, confirmed);
             }
             let (key, _) = target(screen)?;
-            return crate::hit::clear(SnowballScope::Screen(&key), None);
+            return crate::hit::clear(SnowballScope::Screen(&key), confirmed);
         }
         Command::UndoRemoveSnowballs => {
             let enabled = crate::hit::enabled_screens(mtm, &settings().screens_off);

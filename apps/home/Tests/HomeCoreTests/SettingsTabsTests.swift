@@ -303,6 +303,9 @@ final class SettingsTabsTests: XCTestCase {
         XCTAssertTrue(elsewhere.offerAll)
         XCTAssertEqual(elsewhere.buttonTitle, "Remove Snowballs…")
         XCTAssertFalse(elsewhere.message.contains("This Screen"))
+        var changed = state
+        changed.snowballs?.loose += 1
+        XCTAssertNotEqual(elsewhere, SnowballRemoval(changed, screen: left.screen))
 
         let right = try XCTUnwrap(SnowballControls(state, selected: "right"))
         XCTAssertTrue(right.canStack)

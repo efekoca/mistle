@@ -40,6 +40,8 @@
 {"type":"stack_snowballs","screen":"610-a050-0"}
 {"type":"separate_snowman","screen":"610-a050-0"}
 {"type":"remove_snowballs","screen":"610-a050-0"}
+{"type":"remove_snowballs","screen":"610-a050-0","confirmed":{"loose":1,"snowmen":1}}
+{"type":"remove_snowballs","all":true,"confirmed":{"loose":2,"snowmen":1}}
 {"type":"keep_memory"}
 {"type":"forget_memory"}
 {"type":"set_snowplow_auto","on":true}
