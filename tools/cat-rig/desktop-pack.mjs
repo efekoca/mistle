@@ -107,7 +107,7 @@ if (!stale.every((id) => Object.hasOwn(tracks, id))) throw Error('Unknown track 
 await mkdir(dest, { recursive: true });
 for (const coat of Object.keys(coats)) {
   if (only && only !== coat) continue;
-  const parts = [Buffer.from('MCAT3D17')];
+  const parts = [Buffer.from('MCAT3D18')];
   const ready = base ? recorded(await readFile(resolve(base, coat + '.mcat'))) : new Map();
   for (const id of stale) ready.delete(id);
   await withCanvas(async (page, load) => {
@@ -121,13 +121,15 @@ for (const coat of Object.keys(coats)) {
         continue;
       }
       parts.push(trackHeader(id, count));
-      for (let start = 0; start < count; start += groupSize) {
+      for (let start = 0; start < count;) {
         const group = [];
-        for (let i = start; i < Math.min(count, start + groupSize); i++) {
+        const end = Math.min(count, start + groupSize, start + 256 - start % 256);
+        for (let i = start; i < end; i++) {
           const frame = await page.evaluate(([id, i]) => window.capture(id, i), [id, i]);
           group.push(packFrame(frame, coat + '/' + id + '/' + i, id));
         }
         parts.push(...encodeGroup(group, start));
+        start = end;
       }
       console.log(coat, id, count);
     }

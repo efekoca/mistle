@@ -60,12 +60,12 @@ fn the_hop_and_two_strides_keep_the_same_clock_even_beside_a_busy_hand() {
 }
 
 #[test]
-fn only_an_awake_seated_cat_on_the_same_lane_can_react() {
+fn she_reacts_on_the_same_lane_while_seated_or_rubbing() {
     let mut c = cat();
     c.update(0, WORK, &[]);
     for clip in c.timing.clips {
         c.state = clip.state;
-        assert_eq!(c.can_startle(550., false), clip.state == Sit);
+        assert_eq!(c.can_startle(550., false), matches!(clip.state, Sit | Rub));
     }
     c.state = Sit;
     for event in [

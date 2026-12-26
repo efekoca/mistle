@@ -9,7 +9,7 @@ const COATS: [CatCoat; 4] = [
     CatCoat::White,
 ];
 
-/// Synthetic MCAT3D17 frame set with all 127 tracks for tests that do not inspect real renders.
+/// Synthetic MCAT3D18 frame set with all 128 tracks for tests that do not inspect real renders.
 pub fn fixture() -> Vec<u8> {
     let mut data = FrameSet::SIGNATURE.to_vec();
     for &track in frames::TRACKS {
@@ -22,8 +22,8 @@ pub fn fixture() -> Vec<u8> {
             "rest" => 3,
             "spring" => 2,
             "climb" | "clingIn" | "clingOut" | "passIn" | "passOut" | "alight" | "alightOut" => 16,
-            "start" | "stop" => 20,
-            "walk" => 40,
+            "start" | "stop" => 41,
+            "walk" => 81,
             _ => frames::fall::steps(track).unwrap_or(1) as u32,
         };
         data.extend(count.to_le_bytes());

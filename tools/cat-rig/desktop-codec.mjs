@@ -1,12 +1,12 @@
-// Offline MCAT3D17 writer. The 25 floats are independent of the pixel codec.
-// Each payload names a track-local key (itself for an independent frame),
+// Offline MCAT3D18 writer. The 25 floats are independent of the pixel codec.
+// Each payload names a key within a block of 256 frames (itself for an independent frame),
 // then four interleaved prefix streams. Deltas never refer to another delta.
 import { width } from './desktop.js';
 
 export const groupSize = 5;
 
 export function trackHeader(id, count) {
-  if (Buffer.byteLength(id) > 12 || !Number.isInteger(count) || count < 1 || count > 256)
+  if (Buffer.byteLength(id) > 12 || !Number.isInteger(count) || count < 1 || count > 512)
     throw Error('Invalid desktop track ' + id);
   const header = Buffer.alloc(16);
   header.write(id);
@@ -144,7 +144,7 @@ export function encodeGroup(frames, first) {
         reference = mid;
       }
     }
-    stream[0] = first + reference;
+    stream[0] = (first + reference) % 256;
     const header = Buffer.alloc(104);
     metadata.copy(header);
     header.writeUInt32LE(stream.length + 4, 100);

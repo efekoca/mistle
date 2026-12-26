@@ -7,7 +7,7 @@ pub enum State {
     Sit, SitFront, Loaf, LieDown, Sleep, WakeUp, Yawn, SitToStand, Stand, StandToSit,
     Stretch, Start, Walk, Stop, Turn, Crouch, Bat, Pounce, Hug, Shake, Petted, Carried,
     Dangle, Land, Startled, Alarm, Spin, Dash, Leap, Climb, Alight, Shove, Shy, Peer, Hop,
-    Settle, HopOut,
+    Settle, HopOut, Rub,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +115,7 @@ pub const SEATED_RETREAT_MS: Ms = 650;
 pub(super) const LOWER_GAZE: Ms = 570;
 
 pub struct CatTiming {
-    pub clips: [Clip; 37],
+    pub clips: [Clip; 38],
     pub beats: [BeatTiming; BEAT_COUNT],
     pub quiet_ms: Ms,
     pub beat_gap: Ms,
@@ -188,7 +188,7 @@ impl CatTiming {
 const LAND_FROM: &[State] = &[
     Dangle, Sit, SitFront, Loaf, LieDown, Sleep, WakeUp, Yawn, SitToStand, Stand,
     StandToSit, Stretch, Start, Walk, Stop, Turn, Crouch, Bat, Hug, Shake, Petted, Shove, Shy,
-    Peer, Settle,
+    Peer, Settle, Rub,
 ];
 pub(super) const GROUNDED: &[State] = LAND_FROM.split_at(1).1;
 
@@ -204,7 +204,7 @@ const fn clip(state: State, from: &'static [State], duration: Times) -> Clip {
 }
 
 #[rustfmt::skip]
-const CLIPS: [Clip; 37] = [
+const CLIPS: [Clip; 38] = [
     clip(Sit, &[SitFront, Loaf, WakeUp, Yawn, StandToSit, Turn, Crouch, Bat, Pounce,
         Hug, Startled, Shake, Petted, Shove, Settle], [0, 0]),
     Clip {
@@ -219,7 +219,7 @@ const CLIPS: [Clip; 37] = [
     Clip { markers: &[Marker([2400, 3000], Cue::TuckedTile)], ..clip(WakeUp, &[Sleep], [4400, 5500]) },
     clip(Yawn, &[Sit], [2100, 2600]),
     clip(SitToStand, &[Sit, Yawn], [700, 924]),
-    clip(Stand, &[SitToStand, Stretch, Start, Walk, Stop, Turn, Land, Alight, Shy, HopOut], [0; 2]),
+    clip(Stand, &[SitToStand, Stretch, Start, Walk, Stop, Turn, Land, Alight, Shy, HopOut, Rub], [0; 2]),
     clip(StandToSit, &[Stand], [1000, 1320]),
     clip(Stretch, &[Stand], [3550, 2300]),
     clip(Start, &[Stand], START),
@@ -265,6 +265,7 @@ const CLIPS: [Clip; 37] = [
         markers: &[Marker([2710; 2], Cue::LandFore)],
         ..clip(HopOut, &[Sit, Yawn], [3850; 2])
     },
+    clip(Rub, &[Stand], [8800; 2]),
 ];
 
 impl CatTiming {

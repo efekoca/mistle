@@ -12,6 +12,7 @@ const suites = [
   'tests/desktop-shy.mjs --subframes',
   'tests/desktop-box.mjs',
   'tests/desktop-rouse.mjs',
+  'tests/desktop-rub.mjs',
   'test.mjs',
   'tests/shake.mjs --subframes',
   'tests/coats.mjs',

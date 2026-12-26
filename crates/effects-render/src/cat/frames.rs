@@ -153,6 +153,7 @@ pub(super) const TRACKS: &[&str] = &[
     "jolt",
     "perk",
     "burst",
+    "rub",
 ];
 
 /// Tracks in which all four paws can be off the ground.
@@ -258,7 +259,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D17";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D18";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -278,7 +279,7 @@ impl FrameSet {
             let count = uint(&mut input)?;
             if !label.starts_with(name.as_bytes())
                 || label[name.len()..].iter().any(|&b| b != 0)
-                || !(1..=256).contains(&count)
+                || !(1..=512).contains(&count)
             {
                 return None;
             }
@@ -308,7 +309,8 @@ impl FrameSet {
                     return None;
                 }
                 let start = bytes.len() - input.len();
-                let reference = usize::from(take(&mut input, n)?[0]);
+                // The reference byte addresses the current block of 256 frames.
+                let reference = index / 256 * 256 + usize::from(take(&mut input, n)?[0]);
                 if reference >= count {
                     return None;
                 }
@@ -420,7 +422,7 @@ impl FrameSet {
             }
             "front" | "turn" | "turnOut" | "sitTurn" | "sitTurnOut" | "rise" | "sit"
             | "stretch" | "loaf" | "curl" | "wake" | "dream" | "scoop" | "land" | "alarm"
-            | "alarmStand" | "peer" | "jolt" | "perk" => {
+            | "alarmStand" | "peer" | "jolt" | "perk" | "rub" => {
                 let range = &self.tracks[track];
                 (&self.poses[range.start], &self.poses[range.end - 1], t)
             }
@@ -747,9 +749,8 @@ fn gather_step(source: Pose, target: Pose) -> Pose {
             }
         }
         "sit" => seated = at,
-        "stretch" => {
-            // The paws reach their furthest point in the middle of the
-            // stretch. Return to the nearer of its two standing endpoints.
+        "stretch" | "rub" => {
+            // Both ends of the take are standing. Return to the nearer one.
             let end = if at < 0.5 { 0. } else { 1. };
             lead = 0.76 * (end - at).abs();
             if t < lead {
@@ -1079,7 +1080,7 @@ impl Motion {
                     (State::SitFront, Stage::Hold, _) => ("front", 1.),
                     (State::Crouch, Stage::Hold, _) => ("stalk", 1.),
                     (State::Sleep, Stage::Hold, _) if pose.0 != "curl" => ("sleep", 0.),
-                    (State::Stand, Stage::Hold, _) => ("stand", 0.),
+                    (State::Stand, Stage::Hold, "standRest") => ("stand", 0.),
                     _ if f.state == State::Carried => fall::grabbed(pose),
                     _ => pose,
                 });
@@ -1316,7 +1317,7 @@ impl Motion {
                     source @ (
                         "stand" | "standRest" | "start" | "walk" | "stop" | "plantStart"
                         | "plantWalk" | "plantStop" | "sit" | "stretch" | "land" | "cushion"
-                        | "absorb" | "softLand" | "alarmStand" | "shy" | "peer",
+                        | "absorb" | "softLand" | "alarmStand" | "shy" | "peer" | "rub",
                         _,
                     ),
                 ),
@@ -1737,6 +1738,7 @@ fn sample(f: &Frame<'_>) -> Pose {
         }
         Shy => ("shy", t),
         Peer => ("peer", t),
+        Rub => ("rub", t),
         Hop => ("hop", leap_phase(f.local_ms, 800., clip.duration[0])),
         Settle => ("settle", t),
         HopOut => ("hopOut", leap_phase(f.local_ms, 2000., clip.duration[0])),
@@ -2425,6 +2427,7 @@ pub(super) mod tests {
             (Stretch, "stretch"),
             (Shy, "shy"),
             (Peer, "peer"),
+            (Rub, "rub"),
             (Settle, "settle"),
         ] {
             for mode in 0..2 {

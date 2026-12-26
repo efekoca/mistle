@@ -21,8 +21,10 @@ impl CatSchedule {
 
     pub fn can_startle(&self, x: f64, dock: bool) -> bool {
         let ahead = (x - self.x) * self.facing.sign();
-        self.state == Sit
-            && self.stage == Stage::Hold
+        (self.state == Sit && self.stage == Stage::Hold
+            || self.state == Rub
+            || self.rub.look
+            || matches!(self.state, Stand | StandToSit) && self.now < self.rub.alert_until)
             && !self.nap.inside
             && self.dock == dock
             && ahead > 0.
@@ -38,6 +40,11 @@ impl CatSchedule {
 
     pub(super) fn burst(&mut self, x: f64, dock: bool, radius: f64, ago: Ms) {
         if !self.can_startle(x, dock) {
+            return;
+        }
+        if self.state != Sit || self.rub.look || self.now < self.rub.alert_until {
+            self.enter(Startled);
+            self.flinch_in_place = true;
             return;
         }
         let ahead = (x - self.x).abs();

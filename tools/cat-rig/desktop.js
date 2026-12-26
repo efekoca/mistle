@@ -23,6 +23,7 @@ import { boxTracks, desktopBox } from './desktop-box.js';
 import { desktopRouse, rouseTracks } from './desktop-rouse.js';
 import { burstTracks, desktopBurst } from './desktop-burst.js';
 import { desktopShove, shoveTracks } from './desktop-shove.js';
+import { desktopRub, rubTracks } from './desktop-rub.js';
 import { desktopShy, shyTracks } from './desktop-shy.js';
 import { lapBall } from './lap-ball.js';
 import { desktopStartle } from './desktop-startle.js';
@@ -52,6 +53,7 @@ export const tracks = {
   ...boxTracks,
   ...rouseTracks,
   ...burstTracks,
+  ...rubTracks,
 };
 export const flightTracks = { ...fleeTracks, ...wallTracks, ...shyTracks, ...boxTracks, ...burstTracks };
 export const width = 224, height = 144, floor = 110;
@@ -167,6 +169,7 @@ export function captureStage(stage) {
           breatheSeated(cat, u);
           break;
         case 'shove': case 'shoveNear': desktopShove(cat, id, u); break;
+        case 'rub': desktopRub(cat, u); break;
         case 'shy': desktopShy(cat, u); flight = {}; break;
         case 'pet': affectionPose(cat, { pet: curve(0, 1, u), side: -0.4 }); break;
         default:
