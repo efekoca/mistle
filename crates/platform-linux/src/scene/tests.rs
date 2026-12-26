@@ -17,7 +17,7 @@ const FPS: f32 = 30.0;
 
 /// `None` skips the test on a machine without Vulkan, unless it has to have it.
 fn painter(test: &str) -> Option<Rc<Painter>> {
-    match Painter::new(None) {
+    match Painter::new(None, None) {
         Ok(painter) => {
             println!("{test} draws on {}", painter.gpu.name);
             Some(painter)

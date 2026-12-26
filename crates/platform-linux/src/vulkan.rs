@@ -11,6 +11,12 @@ use crate::shaders::{self, Binding, Kind, Stage};
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// How the error starts that says the GPU has stopped working on what it was given. Nothing it was
+/// given may be let go of then, as that waits for it too.
+pub const STUCK: &str = "the GPU doesn't finish";
+/// How long it gets for one picture, in nanoseconds. A driver that resets it has done so by then.
+const LIMIT: u64 = 10_000_000_000;
+
 pub fn check<T>(what: &str, result: std::result::Result<T, vk::Result>) -> Result<T> {
     result.map_err(|e| format!("{what}: {e}"))
 }
@@ -87,6 +93,47 @@ fn family(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Option<u32>
     Some(found as u32)
 }
 
+/// Whether `physical` is the card with the device number `card`, or draws for it.
+fn is_card(instance: &ash::Instance, physical: vk::PhysicalDevice, card: u64) -> bool {
+    // SAFETY: `physical` came from this instance, and what it is asked for outlives the calls.
+    unsafe {
+        let offered = instance.enumerate_device_extension_properties(physical);
+        if !offered.is_ok_and(|o| offers(&o, &[ext::physical_device_drm::NAME])) {
+            return false;
+        }
+        let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+        instance.get_physical_device_properties2(physical, &mut properties);
+        let is = |has, major: i64, minor: i64| {
+            has == vk::TRUE && libc::makedev(major as u32, minor as u32) == card
+        };
+        is(drm.has_primary, drm.primary_major, drm.primary_minor)
+            || is(drm.has_render, drm.render_major, drm.render_minor)
+    }
+}
+
+/// Whether the shaders run on a device like this. Vulkan promises less than some of them need.
+fn suffices(properties: &vk::PhysicalDeviceProperties) -> bool {
+    let limits = &properties.limits;
+    properties.api_version >= vk::API_VERSION_1_1
+        && limits.max_per_stage_descriptor_storage_buffers >= shaders::STORAGE_BUFFERS
+        && limits.max_compute_work_group_size[0] >= shaders::WORKGROUP
+        && limits.max_compute_work_group_invocations >= shaders::WORKGROUP
+}
+
+/// The better a device, the lower. A software one comes last, and one that can't show its pictures
+/// itself before it. The compositor's own card is awake anyway and surely takes its own pictures,
+/// which another one's may not be; else the one that needs the least power is best.
+fn rank(kind: vk::PhysicalDeviceType, presents: bool, home: bool) -> impl Ord {
+    let software = kind == vk::PhysicalDeviceType::CPU;
+    let power = match kind {
+        vk::PhysicalDeviceType::INTEGRATED_GPU => 0,
+        vk::PhysicalDeviceType::DISCRETE_GPU => 1,
+        _ => 2,
+    };
+    (software, !presents, !home, power)
+}
+
 /// Whether `named` are all among what is `offered`.
 fn offers(offered: &[vk::ExtensionProperties], named: &[&CStr]) -> bool {
     named.iter().all(|name| {
@@ -97,10 +144,9 @@ fn offers(offered: &[vk::ExtensionProperties], named: &[&CStr]) -> bool {
 }
 
 impl Gpu {
-    /// The device that draws and computes for the least power: a second, faster GPU would stay
-    /// awake for as long as snow falls. A software one comes last. With a `connection`, one that
-    /// can show its pictures there itself is preferred, and gets a `presenter`.
-    pub fn new(connection: Option<&Connection>) -> Result<Self> {
+    /// The best device that opens. With a `connection`, it gets a `presenter` if it can show its
+    /// pictures there itself. `card` is the device number of the one the compositor draws with.
+    pub fn new(connection: Option<&Connection>, card: Option<u64>) -> Result<Self> {
         // SAFETY: the system's Vulkan loader is sound to load, and `Gpu` keeps it loaded. Doing it
         // at run time gives a machine without one an error instead of a program that won't start.
         let entry = unsafe { ash::Entry::load() }.map_err(|e| format!("Vulkan: {e}"))?;
@@ -151,46 +197,51 @@ impl Gpu {
         let devices = check("list GPUs", unsafe {
             instance.enumerate_physical_devices()
         })?;
-        let candidates = devices.iter().filter_map(|&physical| {
-            let family = family(&instance, physical)?;
-            // SAFETY: `physical` came from this instance.
-            let properties = unsafe { instance.get_physical_device_properties(physical) };
-            Some((physical, family, properties, presents(physical, family)))
-        });
-        let Some((physical, family, properties, presents)) =
-            candidates.min_by_key(|(_, _, properties, presents)| {
-                let software = properties.device_type == vk::PhysicalDeviceType::CPU;
-                let power = match properties.device_type {
-                    vk::PhysicalDeviceType::INTEGRATED_GPU => 0,
-                    vk::PhysicalDeviceType::DISCRETE_GPU => 1,
-                    _ => 2,
-                };
-                (software, !presents, power)
+        let mut candidates: Vec<_> = devices
+            .iter()
+            .filter_map(|&physical| {
+                let family = family(&instance, physical)?;
+                // SAFETY: `physical` came from this instance.
+                let properties = unsafe { instance.get_physical_device_properties(physical) };
+                suffices(&properties).then(|| {
+                    let presents = presents(physical, family);
+                    let home = card.is_some_and(|card| is_card(&instance, physical, card));
+                    (physical, family, properties, presents, home)
+                })
             })
-        else {
-            // SAFETY: nothing was made from `instance`.
+            .collect();
+        candidates.sort_by_key(|&(_, _, p, presents, home)| rank(p.device_type, presents, home));
+        let mut why = "no GPU that draws and computes".to_owned();
+        let opened = candidates
+            .into_iter()
+            .find_map(|(physical, family, p, presents, _)| {
+                let queues = [vk::DeviceQueueCreateInfo::default()
+                    .queue_family_index(family)
+                    .queue_priorities(&[1.0])];
+                let names = [khr::swapchain::NAME.as_ptr()];
+                let names = if presents { &names[..] } else { &[] };
+                // SAFETY: the create info outlives the call; `physical` belongs to `instance`.
+                let device = check("open the GPU", unsafe {
+                    instance.create_device(
+                        physical,
+                        &vk::DeviceCreateInfo::default()
+                            .queue_create_infos(&queues)
+                            .enabled_extension_names(names),
+                        None,
+                    )
+                });
+                let device = device.map_err(|e| why = e).ok()?;
+                Some((physical, family, p, presents, device))
+            });
+        let Some((physical, family, properties, presents, device)) = opened else {
+            // SAFETY: nothing made from `instance` is left.
             unsafe { instance.destroy_instance(None) };
-            return Err("no GPU that draws and computes".into());
+            return Err(why);
         };
         let name = properties.device_name_as_c_str().map_or_else(
             |_| "unnamed GPU".into(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let queues = [vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(family)
-            .queue_priorities(&[1.0])];
-        let names = [khr::swapchain::NAME.as_ptr()];
-        let names = if presents { &names[..] } else { &[] };
-        // SAFETY: the create info outlives the call; `physical` belongs to `instance`.
-        let device = check("open the GPU", unsafe {
-            instance.create_device(
-                physical,
-                &vk::DeviceCreateInfo::default()
-                    .queue_create_infos(&queues)
-                    .enabled_extension_names(names),
-                None,
-            )
-        })?;
         // SAFETY: the device was made with one queue in `family`.
         let queue = unsafe { device.get_device_queue(family, 0) };
         // SAFETY: as above.
@@ -803,12 +854,15 @@ impl Gpu {
                 "submit",
                 self.device.queue_submit(self.queue, &submit, fence),
             )
-            .and_then(|()| {
-                check(
-                    "wait for the GPU",
-                    self.device.wait_for_fences(&[fence], true, u64::MAX),
-                )
-            });
+            .and_then(
+                |()| match self.device.wait_for_fences(&[fence], true, LIMIT) {
+                    Err(vk::Result::TIMEOUT) => Err(STUCK.to_owned()),
+                    waited => check("wait for the GPU", waited),
+                },
+            );
+            if done.as_ref().is_err_and(|e| e == STUCK) {
+                return done;
+            }
             self.device.destroy_fence(fence, None);
             self.device.free_command_buffers(self.commands, &buffers);
             done
@@ -949,5 +1003,28 @@ pub fn barrier(device: &ash::Device, commands: vk::CommandBuffer, before: Work, 
             &[],
             &[],
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_compositors_card_comes_before_the_one_that_needs_least_power() {
+        use vk::PhysicalDeviceType as Kind;
+        let best = |mut cards: Vec<(Kind, bool, bool)>| {
+            cards.sort_by_key(|&(kind, presents, home)| rank(kind, presents, home));
+            cards[0]
+        };
+        let (saving, fast) = (Kind::INTEGRATED_GPU, Kind::DISCRETE_GPU);
+        let home = (fast, true, true);
+        assert_eq!(best(vec![(saving, true, false), home]), home);
+        let unknown = (saving, true, false);
+        assert_eq!(best(vec![(fast, true, false), unknown]), unknown);
+        let shows = (fast, true, false);
+        assert_eq!(best(vec![(saving, false, true), shows]), shows);
+        let real = (saving, false, false);
+        assert_eq!(best(vec![(Kind::CPU, true, true), real]), real);
     }
 }
