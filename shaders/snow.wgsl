@@ -16,7 +16,7 @@ const REPOSE: f32 = 0.25;
 const PACKED_REPOSE: f32 = 0.72;
 const MAX_PARTICLES: u32 = 20000u;
 // Clumps of thrown snow follow the flakes in the particle buffer, used in turn.
-const DEBRIS: u32 = 4096u;
+const DEBRIS: u32 = SLOTS * COLS;
 const PARTICLES: u32 = MAX_PARTICLES + DEBRIS;
 const DEBRIS_LIFE: f32 = 4.0;
 // Points per second squared, pulling clumps down.

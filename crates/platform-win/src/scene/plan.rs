@@ -1043,14 +1043,14 @@ mod tests {
     #[test]
     fn buffer_and_dispatch_arithmetic_matches_effects_render() {
         assert_params_layout();
-        assert_eq!(PARTICLE_BUFFER_BYTES, 24_096 * 40);
+        assert_eq!(PARTICLE_BUFFER_BYTES, 36_384 * 40);
         assert_eq!(HEIGHT_BUFFER_BYTES, (32 * 1024 + SLOTS) * 4);
         assert_eq!(TRACK_BUFFER_BYTES, SLOTS * 1024 * 4);
         assert_eq!(SCOOPED_BUFFER_BYTES, 4);
         assert_eq!(PEAK_BUFFER_BYTES, SLOTS * 4);
         assert_eq!(PILE_SLOT_BYTES, 4096);
 
-        assert_eq!(raw_buffer_elements(PARTICLE_BUFFER_BYTES), 240_960);
+        assert_eq!(raw_buffer_elements(PARTICLE_BUFFER_BYTES), 363_840);
         assert_eq!(raw_buffer_elements(HEIGHT_BUFFER_BYTES), 32_784);
         assert_eq!(raw_buffer_elements(TRACK_BUFFER_BYTES), SLOTS as u32 * 1024);
         assert_eq!(raw_buffer_elements(SCOOPED_BUFFER_BYTES), 1);
@@ -1059,8 +1059,8 @@ mod tests {
         assert_eq!(dispatch_groups(1), 1);
         assert_eq!(dispatch_groups(WORKGROUP), 1);
         assert_eq!(dispatch_groups(WORKGROUP + 1), 2);
-        assert_eq!(init_threads(), BED_SIZE);
-        assert_eq!(dispatch_groups(init_threads()), 513);
+        assert_eq!(init_threads(), MAX_PARTICLES + DEBRIS);
+        assert_eq!(dispatch_groups(init_threads()), 569);
         assert_eq!(relax_threads(), SLOTS * COLS);
         assert_eq!(dispatch_groups(relax_threads()), 256);
 

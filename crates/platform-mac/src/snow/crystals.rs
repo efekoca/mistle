@@ -403,7 +403,7 @@ fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
     stage.draw(snow.step(&win, &[]));
     // Close window to enable params.debris for DEBRIS_LIFE across the wrap.
     let p = *snow.step(&[], &[]);
-    assert_eq!(p.debris, DEBRIS as u32);
+    assert_eq!(p.debris, 150);
     stage.draw(&p);
     // Seed clump 0 high enough that gravity cannot bring it on-screen within 4 s.
     let high_clump: [f32; 10] = [300.0, -20_000.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0, 0.0, 0.0];
@@ -438,12 +438,11 @@ fn clock_wrap_and_30_day_uptime_keep_particles_crystals_and_clumps_smooth() {
     }
     let mid = read_particles(&stage, MAX_PARTICLES, 1)[0];
     assert!(mid[5] > 0.0 && mid[6] > 1.9 && mid[6] < 2.1, "mid: {mid:?}");
-    // Keep debris running past DEBRIS_LIFE = 4.0 s: clump must expire and clear size to 0.
+    // Past DEBRIS_LIFE = 4.0 s: clump must expire and clear size to 0 before clumps stop running.
     for _ in 0..65 {
-        let mut p = *snow.step(&[], &[]);
-        p.debris = DEBRIS as u32;
-        stage.draw(&p);
+        stage.draw(snow.step(&[], &[]));
     }
+    assert_eq!(snow.params().debris, 0);
     let expired = read_particles(&stage, MAX_PARTICLES, 1)[0];
     assert_eq!(
         expired[5], 0.0,
