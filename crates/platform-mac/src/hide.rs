@@ -611,11 +611,14 @@ fn desktop() -> Retained<NSUserDefaults> {
         .expect("WindowManager settings")
 }
 
+const STAGE_ITEMS: [&str; 2] = ["HideDesktop", "StageManagerHideWidgets"];
+const STANDARD_ITEMS: [&str; 2] = ["StandardHideDesktopIcons", "StandardHideWidgets"];
+
 fn hide_items(desktop: &NSUserDefaults, own: &NSUserDefaults) {
     let keys = if desktop.boolForKey(ns_string!("GloballyEnabled")) {
-        ["HideDesktop", "StageManagerHideWidgets"]
+        STAGE_ITEMS
     } else {
-        ["StandardHideDesktopIcons", "StandardHideWidgets"]
+        STANDARD_ITEMS
     };
     let touched = NSMutableDictionary::<NSString, NSNumber>::new();
     for key in keys.map(NSString::from_str) {
@@ -638,14 +641,26 @@ fn show_items() {
     restore_items(&desktop(), &NSUserDefaults::standardUserDefaults());
 }
 
+fn saved_items(
+    touched: &NSDictionary<NSString, objc2::runtime::AnyObject>,
+) -> impl Iterator<Item = (Retained<NSString>, bool)> {
+    STAGE_ITEMS
+        .into_iter()
+        .chain(STANDARD_ITEMS)
+        .filter_map(|name| {
+            let key = NSString::from_str(name);
+            let value = touched.objectForKey(&key)?;
+            Some((key, value.downcast_ref::<NSNumber>()?.as_bool()))
+        })
+}
+
 fn restore_items(desktop: &NSUserDefaults, own: &NSUserDefaults) {
     let marker = NSString::from_str(TOUCHED);
     let Some(touched) = own.dictionaryForKey(&marker) else {
         return;
     };
-    let touched: &NSDictionary<NSString, NSNumber> = unsafe { touched.cast_unchecked() };
-    for key in touched.keys() {
-        if touched.objectForKey(&key).is_some_and(|set| set.as_bool()) {
+    for (key, set) in saved_items(&touched) {
+        if set {
             desktop.setBool_forKey(false, &key);
         } else {
             desktop.removeObjectForKey(&key);
@@ -660,6 +675,19 @@ fn restore_items(desktop: &NSUserDefaults, own: &NSUserDefaults) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repair_only_touches_settings_that_hiding_can_change() {
+        let saved = NSMutableDictionary::<NSString, objc2::runtime::AnyObject>::new();
+        saved.insert(ns_string!("GloballyEnabled"), &*NSNumber::new_bool(true));
+        saved.insert(ns_string!("HideDesktop"), &*NSNumber::new_bool(false));
+        saved.insert(
+            ns_string!("StandardHideWidgets"),
+            &*NSArray::<NSNumber>::new(),
+        );
+        let items: Vec<_> = saved_items(&saved).collect();
+        assert_eq!(items, [(NSString::from_str("HideDesktop"), false)]);
+    }
 
     /// Each window that comes back goes right behind the front one.
     #[test]
