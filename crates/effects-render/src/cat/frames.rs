@@ -437,6 +437,13 @@ impl FrameSet {
         range.start + ((range.len() - 1) as f64 * t.clamp(0., 1.)).round() as usize
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn still(&mut self, track: &'static str, phase: f64) -> (&[u8], [usize; 2], [f32; 2]) {
+        let shift = self.select((track, phase), false).unwrap().shift;
+        let origin = [WIDTH as f32 / 2. + 2. * shift, 2. * BASE];
+        (&self.pixels[..WIDTH * HEIGHT * 4], [WIDTH, HEIGHT], origin)
+    }
+
     fn select(&mut self, pose @ (track, _): Pose, raised: bool) -> Option<&Capture> {
         let index = self.index(pose);
         let capture = &self.poses[index];

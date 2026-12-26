@@ -1,3 +1,5 @@
+mod cozy_box;
+
 use super::*;
 use crate::overlay::Target;
 use crate::still::off_glass;
