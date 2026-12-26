@@ -293,6 +293,11 @@ pub(crate) fn animated_wallpaper() -> Option<(Rc<crate::wallpaper::Library>, Set
 /// item itself.
 pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String> {
     let mtm = MainThreadMarker::new().expect("main thread");
+    command.check_screen(|key| {
+        NSScreen::screens(mtm)
+            .iter()
+            .any(|s| crate::screen_key(&s) == key)
+    })?;
     let command = match command {
         Command::HoldWind { share: None } => Command::HoldWind {
             share: Some(crate::render::shown_share()),

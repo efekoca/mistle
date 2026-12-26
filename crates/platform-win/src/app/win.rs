@@ -710,6 +710,7 @@ impl App {
         now: Clock,
         from: Option<Client>,
     ) -> Result<(), String> {
+        command.check_screen(|key| self.resolved_monitors.monitors.iter().any(|m| m.key == key))?;
         match command {
             Command::DismissCrashReport { report_ms } => return self.reports.dismiss(*report_ms),
             Command::SetLaunchAtLogin { on } => {

@@ -433,6 +433,16 @@ impl Command {
         serde_json::from_str(line).map_err(|e| format!("bad command: {e}"))
     }
 
+    /// Only a connected display can add an entry to the persistent list of disabled screens.
+    pub fn check_screen(&self, connected: impl FnOnce(&str) -> bool) -> Result<(), String> {
+        if let Self::SetScreen { key, on: false } = self
+            && !connected(key)
+        {
+            return Err("The selected display is no longer connected.".into());
+        }
+        Ok(())
+    }
+
     pub fn invalidates_snowball_undo(&self) -> bool {
         matches!(
             self,
@@ -1323,6 +1333,20 @@ mod tests {
             );
             assert_eq!(settings, before);
         }
+    }
+
+    #[test]
+    fn invented_screen_keys_never_fill_the_settings_file() {
+        let mut settings = Settings::default();
+        let mut send = |key: String| {
+            let cmd = Command::SetScreen { key, on: false };
+            cmd.check_screen(|key| key == "1-2-3")?;
+            settings.apply(&cmd)
+        };
+        assert!(send("4-5-6".into()).is_err());
+        assert!(send("a".repeat(62_000)).is_err());
+        send("1-2-3".into()).unwrap();
+        assert_eq!(settings.screens_off, ["1-2-3"]);
     }
 
     #[test]
