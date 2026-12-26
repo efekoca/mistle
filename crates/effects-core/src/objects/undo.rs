@@ -188,8 +188,7 @@ impl Desks {
                     desk.undone_shatters.extend(shatters);
                     desk.before_drag = None;
                 }
-                desk.last_dock = None;
-                desk.box_after_dock(desk.cozy_box_base());
+                desk.check_support = true;
                 desk.snowballs_edited = false;
             });
             self.removed.insert(key, Removed::default());
@@ -229,6 +228,28 @@ mod tests {
         desks
             .undo_removal(&[(key.into(), SIZE)], |_| Ok(()))
             .unwrap()
+    }
+
+    #[test]
+    fn undo_while_paused_does_not_leave_a_survivor_on_a_missing_dock() {
+        let mut desks = desks();
+        desks.desk("A", SIZE, |d| {
+            d.step_on_desktop(0., Some(Rect::new(200., 420., 500., 80.)), &[]);
+            d.plow(
+                Some(Blade {
+                    path: [288., 303.],
+                    on_dock: true,
+                }),
+                1. / 30.,
+            );
+        });
+        assert_eq!(undo(&mut desks, "A").loose, 1);
+        desks.desk("A", SIZE, |d| {
+            for _ in 0..60 {
+                d.step_on_desktop(1. / 30., None, &[]);
+            }
+            assert_eq!(d.balls().find(|b| b.x == 500.).unwrap().y, 488.);
+        });
     }
 
     #[test]

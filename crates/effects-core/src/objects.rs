@@ -570,6 +570,7 @@ pub struct Desk {
     new_snowman: usize,
     /// Recheck resting objects when the Dock moves, including the first frame after loading.
     last_dock: Option<Rect>,
+    check_support: bool,
     reduced_motion: bool,
     clean_windows: bool,
     panels: Vec<u32>,
@@ -605,6 +606,7 @@ impl Desk {
             snowballs_edited: false,
             new_snowman: 0,
             last_dock: None,
+            check_support: false,
             reduced_motion: false,
             clean_windows: false,
             panels: Vec::new(),
@@ -873,7 +875,7 @@ impl Desk {
         windows: &[Window],
         cat: Option<&mut CatBody>,
     ) {
-        if self.last_dock != dock {
+        if std::mem::take(&mut self.check_support) || self.last_dock != dock {
             let tree = self.tree_base();
             let cozy_box = self.cozy_box_base();
             let was = std::mem::replace(&mut self.last_dock, dock);
