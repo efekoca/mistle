@@ -7,27 +7,31 @@ pub(super) struct Removed {
     /// True for a whole-screen `clear()`, false to add back what broke.
     replace: bool,
     shatters: Vec<u64>,
-    /// The pass of the snowplow that broke them.
-    pass: Option<u64>,
+    /// The run of the snowplow that broke them.
+    run: Option<u64>,
 }
 
 impl Desks {
-    /// Only what one run of the snowplow breaks comes back together. It crosses every display,
-    /// and each counts its own passes.
-    pub(super) fn record_shatter_undo(&mut self, key: &str, shatter: ShatterUndo) {
-        self.removed.retain(|k, removed| {
-            shatter.pass.is_some()
-                && if k == key {
-                    removed.pass == shatter.pass
-                } else {
-                    removed.pass.is_some()
-                }
-        });
+    /// The snowplow has come to desk `i`. One run of it crosses every display, but one that was
+    /// unplugged meanwhile never sees the end of it.
+    pub(super) fn join_run(&mut self, i: usize) {
+        let last = self.desks[i].1.run;
+        let mut under_way = self.desks.iter().filter(|(_, d)| d.plowing && d.run > last);
+        let run = under_way.next().map_or(self.runs + 1, |(_, d)| d.run);
+        self.runs = self.runs.max(run);
+        self.desks[i].1.run = run;
+    }
+
+    /// Only what one `run` of the snowplow breaks comes back together.
+    pub(super) fn record_shatter_undo(&mut self, key: &str, shatter: ShatterUndo, run: u64) {
+        let run = shatter.plowed.then_some(run);
+        self.removed
+            .retain(|_, removed| run.is_some() && removed.run == run);
         let removed = self.removed.entry(key.to_owned()).or_default();
         removed.saved.push(shatter.saved);
         removed.material.extend(shatter.material);
         removed.shatters.push(shatter.shatter_id);
-        removed.pass = shatter.pass;
+        removed.run = run;
     }
 
     /// Apply a removal that has already been saved, without queuing a second write.

@@ -14,8 +14,6 @@ pub struct Blade {
 impl Desk {
     /// Moves the blade for `dt` seconds. `None` once the snowplow has gone.
     pub fn plow(&mut self, blade: Option<Blade>, dt: f64) {
-        let starts = blade.is_some() && !self.plowing;
-        self.passes += u64::from(starts);
         self.plowing = blade.is_some();
         let Some(Blade { path, on_dock }) = blade else {
             return;
@@ -156,8 +154,26 @@ mod tests {
         assert!(e.balls.iter().all(|b| b.x == 422.));
     }
 
+    /// One run over every one of `displays`, the second a moment behind the first.
+    fn run(desks: &mut Desks, displays: &[(String, [f64; 2])]) {
+        for step in 0..=90 {
+            for (i, (key, size)) in displays.iter().enumerate() {
+                let path = [0., 10.].map(|x| x + 10. * f64::from(step - 5 * i as i32));
+                let blade = (0. ..800.).contains(&path[0]).then_some(Blade {
+                    path,
+                    on_dock: false,
+                });
+                desks.desk(key, *size, |d| {
+                    d.plow(blade, DT);
+                    d.step_on_desktop(DT, None, &[]);
+                    d.take_shatters();
+                });
+            }
+        }
+    }
+
     #[test]
-    fn undo_brings_back_all_that_one_pass_broke() {
+    fn undo_brings_back_all_that_one_run_broke() {
         let objects = [
             saved(150., &[20., 14., 9.]),
             saved(300., &[9.]),
@@ -168,17 +184,14 @@ mod tests {
             ..Desks::default()
         };
         let size = [800., 460.];
-        let lane = [0., 800.];
         let displays = ["A", "B"].map(|key| (key.to_owned(), size));
         for (key, _) in &displays {
             desks.kept.screens.insert(key.clone(), objects.to_vec());
         }
         for _ in 0..2 {
-            // A pass over an empty lane leaves the last one's undo alone.
+            // A run over empty lanes leaves the last one's undo alone.
             for _ in 0..2 {
-                for (key, _) in &displays {
-                    desks.desk(key, size, |d| pass(d, false, lane));
-                }
+                run(&mut desks, &displays);
             }
             assert_eq!(desks.to_save().unwrap().1.screens.len(), 0);
             for (key, _) in &displays {
@@ -190,6 +203,32 @@ mod tests {
                 assert_eq!(desks.desk(key, size, |d| d.take_undone_shatters().len()), 3);
                 assert_eq!(desks.to_save().unwrap().1.screens[key], objects);
             }
+        }
+    }
+
+    #[test]
+    fn undo_leaves_out_what_an_earlier_run_broke_on_another_display() {
+        let mut desks = Desks {
+            path: Some("objects.json".into()),
+            ..Desks::default()
+        };
+        let size = [800., 460.];
+        let displays = ["A", "B"].map(|key| (key.to_owned(), size));
+        for (key, _) in &displays {
+            assert!(desks.desk(key, size, |d| d.add(400.)));
+            run(&mut desks, &displays);
+            assert_eq!(desks.undo_counts().keys().collect::<Vec<_>>(), [key]);
+        }
+        // One display is unplugged while the snowplow is on it.
+        let blade = Blade {
+            path: [0., 10.],
+            on_dock: false,
+        };
+        desks.desk("A", size, |d| d.plow(Some(blade), DT));
+        for _ in 0..2 {
+            assert!(desks.desk("B", size, |d| d.add(400.)));
+            run(&mut desks, &displays[1..]);
+            assert_eq!(desks.undo_counts()["B"].loose, 1);
         }
     }
 }
