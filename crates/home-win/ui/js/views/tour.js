@@ -337,7 +337,10 @@ function renderTryButtons(
           focusId: "tour-try-snowball",
           title: snowballControls.makeHint,
           onClick: () => {
-            if (onSendCommand) onSendCommand({ type: "make_snowball" });
+            if (!onSendCommand) return;
+            const command = { type: "make_snowball" };
+            if (snowballControls.screen) command.screen = snowballControls.screen.key;
+            onSendCommand(command);
           },
         })
       );

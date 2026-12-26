@@ -106,3 +106,28 @@ test("changing postcard aspect while a clip frame is queued keeps the preview mo
   assert.deepEqual(drawn, ["portrait", "portrait"]);
   assert.equal(frames.size, 0);
 });
+
+test("the tour drops a snowball on the display it names and respects older agents", async () => {
+  const { renderTourBanner } = await import("../ui/js/views/tour.js");
+  const make = (screens, target) => {
+    const commands = [];
+    const banner = renderTourBanner({
+      page: 2,
+      state: { ...example, screens },
+      onSendCommand: (command) => commands.push(command),
+    });
+    const drop = button("tour-try-snowball", banner);
+    assert.equal(drop.attributes.title, "Drops a snowball on " + target + ".");
+    assert.equal(drop.attributes.disabled, undefined);
+    drop.listeners.click();
+    return commands;
+  };
+  const snowballs = { loose: 0, snowmen: 0 };
+  const screens = [
+    { key: "off", name: "TV", on: false, snowballs },
+    { key: "left", name: "Desk", on: true, snowballs },
+    { key: "right", name: "Laptop", on: true, snowballs },
+  ];
+  assert.deepEqual(make(screens, "Desk"), [{ type: "make_snowball", screen: "left" }]);
+  assert.deepEqual(make([], "the display under the pointer"), [{ type: "make_snowball" }]);
+});
