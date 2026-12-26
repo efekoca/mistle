@@ -526,14 +526,15 @@ $outputPath = Join-Path $resolvedOut $outputName
 
 Push-Location $RepoRoot
 try {
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
     foreach ($t in $targets) {
         $rustTarget = $t.RustTarget
         $arch = $t.Arch
 
         Write-Output "[...] Building agent and home-win ($rustTarget)..."
-        Invoke-Checked "cargo" @("build", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target", $rustTarget)
+        Invoke-Checked "cargo" @("build", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target-dir", $targetDir, "--target", $rustTarget)
 
-        $releaseDir = Join-Path (Join-Path (Join-Path $RepoRoot "target") $rustTarget) "release"
+        $releaseDir = Join-Path (Join-Path $targetDir $rustTarget) "release"
         $agentExePath = Join-Path $releaseDir "agent.exe"
         if (-not (Test-Path -LiteralPath $agentExePath -PathType Leaf)) {
             throw "Expected release binary at $agentExePath"

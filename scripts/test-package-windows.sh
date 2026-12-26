@@ -20,7 +20,8 @@ echo '{"frames":[{"file":"day.jpg","from":"06:00"}]}' > "$tmp/target/windows-wal
 echo jpg > "$tmp/target/windows-wallpapers/day.jpg"
 
 stub() { printf '#!/bin/bash\nset -e\n%s\n' "$2" > "$tmp/bin/$1"; chmod +x "$tmp/bin/$1"; }
-stub cargo 'dir="target/${@: -1}/release"; mkdir -p "$dir"; echo agent > "$dir/agent.exe"; echo home > "$dir/home-win.exe"'
+export CARGO_TARGET_DIR="$tmp/build cache"
+stub cargo 'dir="$CARGO_TARGET_DIR/${@: -1}/release"; mkdir -p "$dir"; echo agent > "$dir/agent.exe"; echo home > "$dir/home-win.exe"'
 stub makepri.exe 'if [[ "$1" == createconfig ]]; then echo "<resources><packaging/></resources>" > "$3"; else echo pri > "$9"; fi'
 # A package is a folder here, and a bundle is a folder of packages.
 stub makeappx.exe 'cp -R "$3" "$5"'
@@ -46,6 +47,12 @@ version 0.1.0
 refuses "refuses versions below 1.0.0" -Store
 
 version 1.2.3
+for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+    dir="$tmp/target/$target/release"
+    mkdir -p "$dir"
+    echo stale > "$dir/agent.exe"
+    echo stale > "$dir/home-win.exe"
+done
 package -Store || { cat "$tmp/log" >&2; fail "the Store package"; }
 for arch in x64 arm64; do
     msix="$tmp/target/msix/Mistle_1.2.3.0_x64_arm64.msixbundle/Mistle_1.2.3.0_$arch.msix"
@@ -54,7 +61,9 @@ for arch in x64 arm64; do
     holds "$msix" '<PublisherDisplayName>Efe Koca</PublisherDisplayName>'
     holds "$msix" 'Version="1.2.3.0"'
     holds "$msix" "ProcessorArchitecture=\"$arch\""
-    for file in Mistle.exe Helpers/Home.exe Helpers/Home/ui/index.html Cat3D/white.mcat Wallpapers/day.jpg LICENSE; do
+    grep -qx agent "$msix/Mistle.exe" || fail "$arch packaged a stale agent"
+    grep -qx home "$msix/Helpers/Home.exe" || fail "$arch packaged a stale Home"
+    for file in Helpers/Home/ui/index.html Cat3D/white.mcat Wallpapers/day.jpg LICENSE; do
         [[ -s "$msix/$file" ]] || fail "$arch lacks $file"
     done
 done

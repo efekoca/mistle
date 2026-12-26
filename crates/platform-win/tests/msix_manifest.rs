@@ -425,10 +425,11 @@ fn package_script_builds_and_stages_home_assets_after_makepri() {
 
     assert!(
         ps1.contains(
-            r#"Invoke-Checked "cargo" @("build", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target", $rustTarget)"#
+            r#"Invoke-Checked "cargo" @("build", "--release", "-p", "agent", "--bin", "agent", "-p", "home-win", "--bin", "home-win", "--target-dir", $targetDir, "--target", $rustTarget)"#
         ),
         "expected release build of both agent and home-win per target"
     );
+    assert!(ps1.contains(r#"Join-Path (Join-Path $targetDir $rustTarget) "release""#));
     assert!(ps1.contains(r#""agent.exe""#));
     assert!(ps1.contains(r#""home-win.exe""#));
 
