@@ -94,13 +94,29 @@ impl Trip {
 }
 
 /// Per-display clock. Only active simulation frames advance it; sleep never builds up a queue.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Plow {
     idle: f64,
     trip: Option<Trip>,
+    tire_behind_tip: f64,
+}
+
+impl Default for Plow {
+    fn default() -> Self {
+        Self::with_scale(1.)
+    }
 }
 
 impl Plow {
+    /// The vehicle scales about the blade tip. Locate the tire before clipping its track.
+    pub fn with_scale(scale: f32) -> Self {
+        Self {
+            idle: 0.,
+            trip: None,
+            tire_behind_tip: (TIP + REAR_AXLE) * f64::from(scale),
+        }
+    }
+
     pub fn running(&self) -> bool {
         self.trip.is_some()
     }
@@ -310,7 +326,7 @@ impl Plow {
                 reduced,
             },
             sweep: contact(0.0, blade_end).filter(|_| !trip.unseen(tip)),
-            tire: contact(TIP + REAR_AXLE, right),
+            tire: contact(self.tire_behind_tip, right),
             on_dock: lane.dock,
         })
     }
@@ -374,6 +390,30 @@ mod tests {
             assert!((samples as f64 - duration).abs() <= 1.001);
             assert_eq!(on_lane, 10 * fps as usize);
             assert!(!plow.running());
+        }
+    }
+
+    #[test]
+    fn the_scaled_rear_wheel_leaves_a_track_from_the_start_of_the_lane() {
+        const SCALE: f32 = 0.58;
+        for dock in [None, DOCK] {
+            let mut plow = Plow::with_scale(SCALE);
+            plow.start(SIZE, dock);
+            let lane = lane(SIZE, dock);
+            let mut end = lane.left as f32;
+            while let Some(f) = plow.step(1. / 30., SIZE, dock, false, false) {
+                let [left, right] = f.pose.clip;
+                if let Some([from, to]) = f.tire {
+                    assert_eq!(from, end);
+                    end = to;
+                }
+                let axle = f.pose.anchor[0] + 100. - 133. * SCALE;
+                assert!(
+                    (end - axle.clamp(left, right)).abs() < 0.001,
+                    "{end} vs {axle}"
+                );
+            }
+            assert_eq!(end, lane.right as f32);
         }
     }
 

@@ -1203,7 +1203,7 @@ impl RenderState {
                 scene: None,
                 scene_retry: RetryBackoff::scene_default(),
                 snow,
-                plow: Plow::default(),
+                plow: Plow::with_scale(plow::SCALE),
                 visit: Visit::default(),
                 hover: None,
                 last_layer: self.desktop.layer(),
@@ -1908,22 +1908,7 @@ fn clear_monitor_hover(
 }
 
 /// Always clear both paths on the first frame without a vehicle.
-fn apply_plow(scene: &mut Scene, snow: &mut Snow, mut pass: Option<effects_core::plow::Frame>) {
-    if let Some(frame) = pass.as_mut()
-        && let Some([t0, t1]) = frame.tire
-    {
-        // Align rear tire tracks with the Windows-scaled rear axle (`tip - 133 * plow::SCALE` vs
-        // unscaled `tip - 133`).
-        const TIRE_SHIFT: f32 = 133.0 * (1.0 - plow::SCALE);
-        let [left, right] = frame.pose.clip;
-        frame.tire = if left < right {
-            let a = (t0 + TIRE_SHIFT).clamp(left, right);
-            let b = (t1 + TIRE_SHIFT).clamp(left, right);
-            (a < b).then_some([a, b])
-        } else {
-            None
-        };
-    }
+fn apply_plow(scene: &mut Scene, snow: &mut Snow, pass: Option<effects_core::plow::Frame>) {
     scene.transition(snow, pass.and_then(|f| f.stage));
     scene.set_plow(pass.map(|f| f.pose));
     snow.set_plow_frame(pass.as_ref());
