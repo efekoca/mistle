@@ -437,12 +437,9 @@ impl Passing {
             .guest()
             .filter(|x| visiting && (x - cat_x).abs() < GUEST);
         if let Some(x) = guest {
-            out[n] = Event::HesperNear { x };
+            let strokes = visit.strokes();
+            out[n] = Event::HesperNear { x, strokes };
             n += 1;
-            if visit.strokes() {
-                out[n] = Event::Petted;
-                n += 1;
-            }
         }
         if raised && !self.raised {
             out[n] = Event::LanternRaised;
@@ -515,7 +512,6 @@ pub struct Cat {
     state: State,
     stage: Stage,
     dusting: dusting::Dusting,
-    hidden: bool,
     /// A window is in front of her.
     covered: bool,
     pub drawing: Drawing,
@@ -558,7 +554,6 @@ impl Cat {
             landing: None,
             state: State::Sit,
             stage: Stage::Hold,
-            hidden: false,
             covered: false,
             bed: Bed::default(),
             needs_bed: false,
@@ -620,7 +615,7 @@ impl Cat {
     }
 
     pub fn visible(&self) -> Option<&Drawing> {
-        (!self.hidden && self.drawing.count() != 0).then_some(&self.drawing)
+        (self.drawing.count() != 0).then_some(&self.drawing)
     }
 
     /// Where a visitor finds her.
@@ -771,7 +766,6 @@ impl Cat {
         };
         if self.drawing.frames.is_none()
             || snow.reduce_motion
-            || self.hidden
             || blocked_lane
             || support_changed()
             || interrupted()
@@ -885,6 +879,7 @@ impl Cat {
             refuge::Lane {
                 span,
                 y: d.filter(|_| dock).map_or(floor, |d| d.y),
+                round: if dock { f64::from(p.dock_glass[3]) } else { 0. },
                 dock,
                 plowed: plow.on_dock() == Some(dock),
             }
@@ -989,12 +984,6 @@ impl Cat {
         } else {
             self.landing.map_or(target, |land| land.at(target))
         };
-        let reach = REACH;
-        self.hidden = !carried
-            && self.passing.visit
-            && visit
-                .greeting_span()
-                .is_some_and(|[a, b]| frame.x + reach > a && frame.x - reach < b);
         // The lift pose gradually sheds its coat. Keep the coverage uniform alive
         // until it finishes. A quick drag can skip straight to Land.
         let finished_lift = frame.state != State::Carried
@@ -1050,8 +1039,7 @@ impl Cat {
             PawSlot::Floor
         };
         let flying = grip.is_some() || dive.is_some_and(|fall| fall.flying);
-        let support =
-            (!carried && !self.hidden && self.landing.is_none() && !flying).then_some(slot);
+        let support = (!carried && self.landing.is_none() && !flying).then_some(slot);
         if support != self.footfall_support {
             self.drawing.clear_footfalls();
             self.footfall_support = support;
@@ -1061,7 +1049,7 @@ impl Cat {
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
         self.covered = self.drawing.sheltered(view, &self.bed, snow);
-        if lost || self.hidden || self.drawing.count() == 0 {
+        if lost || self.drawing.count() == 0 {
             self.rest = None;
         } else {
             rest::update(

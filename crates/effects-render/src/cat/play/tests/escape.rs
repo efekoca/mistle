@@ -74,6 +74,22 @@ impl Scene {
         }];
     }
 
+    /// Covers the side of the screen with a panel that is nothing to climb itself.
+    fn cover_side(&mut self) {
+        self.layer = ObjectLayer::Behind;
+        self.windows.push(Window {
+            id: 9,
+            frame: Rect::new(1440., 0., 72., SCREEN[1]),
+            seen: 0.,
+        });
+        self.no_perch(&[9]);
+    }
+
+    fn no_perch(&mut self, panels: &[u32]) {
+        let screen = Rect::new(0., 0., SCREEN[0], SCREEN[1]);
+        self.g.cat.limit_window_perches(screen, panels);
+    }
+
     fn step(&mut self) -> State {
         let dt = f64::from(self.g.snow.params().dt);
         let dock = self.g.snow.dock();
@@ -192,6 +208,14 @@ const ESCAPE: [State; 6] = [
     State::Climb,
     State::Alight,
 ];
+/// Without a run.
+const UP: [State; 5] = [
+    State::Sit,
+    State::Alarm,
+    State::Leap,
+    State::Climb,
+    State::Alight,
+];
 
 #[test]
 fn the_cat_waits_up_the_tree_until_the_plow_has_gone() {
@@ -230,6 +254,45 @@ fn from_the_dock_it_gets_to_the_edge_of_the_screen_too() {
             assert_eq!(pass(&mut s, fps)[..6], ESCAPE, "{fps} fps from {x}");
             let [x, y] = s.g.cat.drawing.uniforms.anchor;
             assert!(x > 1400. && y == 982., "{x}");
+        }
+    }
+}
+
+#[test]
+fn from_a_long_dock_it_leaps_right_at_the_edge_of_the_screen() {
+    let mut rates = RATES.into_iter().cycle();
+    for (gap, height) in [(12., 66.), (60., 85.), (126., 85.), (160., 66.)] {
+        let dock = Rect::new(gap, 982. - height, 1512. - 2. * gap, height);
+        let end = dock.x + dock.width;
+        for from in [50., 58., 90., 210., 400., 700., dock.width - 60.] {
+            let fps = rates.next().unwrap();
+            let mut s = Scene::new(fps, end - from, Some(dock));
+            s.g.snow.set_dock_glass([0.; 3], 27.5);
+            let name = format!("{gap} pt beside the Dock, {from} from its end at {fps} fps");
+            s.start();
+            s.until(State::Leap);
+            let leap = f64::from(s.g.cat.drawing.uniforms.anchor[0]);
+            if s.g.cat.drawing.uniforms.anchor[1] as f64 == dock.y {
+                // Off the flat part of the Dock, as long as there is room to run.
+                assert!(from < 120. || leap <= end - 28., "{name}: {leap}");
+            } else {
+                assert!(gap == 160. && leap > end, "{name}: {leap}");
+            }
+            s.plow.cancel();
+
+            let mut s = Scene::new(fps, end - from, Some(dock));
+            let states = pass(&mut s, fps);
+            // Close to the edge, or to the end of the Dock, it does without a run-up.
+            let close = from < 76. || gap + from < 118.;
+            assert!(
+                states[..6] == ESCAPE || close && states[..5] == UP,
+                "{name}: {states:?}"
+            );
+            let [x, y] = s.g.cat.drawing.uniforms.anchor.map(f64::from);
+            assert!(
+                y == 982. || (x, y) == (end - 48., dock.y),
+                "{name}: {x} {y}"
+            );
         }
     }
 }
@@ -701,6 +764,38 @@ fn a_dock_that_grows_on_the_way_to_its_end_stops_the_run() {
 }
 
 #[test]
+fn a_dock_that_goes_away_before_the_leap_drops_the_cat() {
+    // In every frame up to the leap, from a run and from standing.
+    for x in [600., 830.] {
+        for fps in [30, 60] {
+            for frames in 0.. {
+                let mut s = Scene::new(fps, x, Some(DOCK_RECT));
+                s.window(Rect::new(900., 300., 500., 590.));
+                s.start();
+                s.until(State::Alarm);
+                for _ in 0..frames {
+                    s.step();
+                }
+                if s.g.cat.state == State::Leap {
+                    break;
+                }
+                let last = s.parts();
+                s.g.snow.set_dock(None);
+                assert_eq!(
+                    s.step(),
+                    State::Land,
+                    "{frames} frames from {x} at {fps} fps"
+                );
+                for (now, then) in s.parts().iter().zip(last) {
+                    let moved = (now[0] - then[0]).hypot(now[1] - then[1]);
+                    assert!(moved < 21., "{moved:.1} pt: {then:?} -> {now:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_dock_that_goes_away_under_the_leap_does_not_shift_it() {
     let mut s = Scene::new(60, 600., Some(DOCK_RECT));
     s.window(Rect::new(900., 300., 500., 590.));
@@ -724,10 +819,12 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
     let flinch = [State::Sit, State::Startled];
     // Nothing to climb beside this Dock.
     let mut s = Scene::new(60, 700., Some(LONG_DOCK));
+    s.cover_side();
     assert_eq!(pass_through(&mut s), flinch);
     // The window hangs too high.
     let mut s = Scene::new(60, 600., Some(LONG_DOCK));
     s.window(Rect::new(900., 100., 500., 500.));
+    s.cover_side();
     assert_eq!(pass_through(&mut s), flinch);
     // Another window covers its side.
     let mut s = Scene::new(60, 600., Some(LONG_DOCK));
@@ -740,9 +837,10 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
             seen: 0.,
         },
     );
+    s.cover_side();
     assert_eq!(pass_through(&mut s), flinch);
     // A panel floats across its side, and is nothing to climb itself.
-    for (panels, states) in [(&[6][..], flinch), (&[], [State::Sit, State::Alarm])] {
+    for (panels, states) in [(&[9, 6][..], flinch), (&[9], [State::Sit, State::Alarm])] {
         let mut s = Scene::new(60, 600., Some(LONG_DOCK));
         s.window(Rect::new(900., 300., 500., 590.));
         s.windows.insert(
@@ -753,8 +851,8 @@ fn without_time_or_a_way_up_it_flinches_and_stays() {
                 seen: 0.,
             },
         );
-        let screen = Rect::new(0., 0., SCREEN[0], SCREEN[1]);
-        s.g.cat.limit_window_perches(screen, panels);
+        s.cover_side();
+        s.no_perch(panels);
         assert_eq!(pass_through(&mut s), states);
     }
     // Behind the windows this one would hide the cat on the tree.
@@ -802,13 +900,6 @@ fn it_gets_away_from_right_where_the_plow_comes_in() {
 
 #[test]
 fn from_the_foot_of_an_edge_it_leaps_right_up() {
-    let up = [
-        State::Sit,
-        State::Alarm,
-        State::Leap,
-        State::Climb,
-        State::Alight,
-    ];
     // Beside the tree and under it, where there is nowhere to run on so long a Dock.
     for (x, fps) in (1060..=1340).step_by(28).zip(RATES.into_iter().cycle()) {
         let side = if x <= 1200 {
@@ -819,13 +910,13 @@ fn from_the_foot_of_an_edge_it_leaps_right_up() {
         let x = f64::from(x);
         let mut s = Scene::facing(side, fps, x, Some(LONG_DOCK), CatTiming::default);
         s.tree([1200., 916.]);
-        assert_eq!(pass(&mut s, fps)[..5], up, "{fps} fps from {x}");
+        assert_eq!(pass(&mut s, fps)[..5], UP, "{fps} fps from {x}");
         assert_eq!(s.g.cat.drawing.uniforms.anchor[1], 916.);
     }
     // And at the end of the floor.
     for (x, fps) in (1396..=1464).step_by(17).zip(RATES.into_iter().cycle()) {
         let mut s = Scene::new(fps, f64::from(x), None);
-        assert_eq!(pass(&mut s, fps)[..5], up, "{fps} fps from {x}");
+        assert_eq!(pass(&mut s, fps)[..5], UP, "{fps} fps from {x}");
     }
 }
 
@@ -926,6 +1017,8 @@ fn a_cat_that_lost_its_edge_still_minds_the_plow() {
         if let Some(frame) = other {
             s.window(frame);
             s.windows[0].id = 6;
+        } else {
+            s.cover_side();
         }
         run_over(&mut s)
     };

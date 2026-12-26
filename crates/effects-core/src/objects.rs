@@ -336,8 +336,7 @@ pub(super) struct ShatterUndo {
     pub shatter_id: u64,
     pub saved: Saved,
     pub material: Vec<(f64, f64)>,
-    /// The pass of the snowplow that broke it.
-    pub pass: Option<u64>,
+    pub plowed: bool,
 }
 
 struct ShatterImpact {
@@ -568,9 +567,9 @@ pub struct Desk {
     shatter_windows: Option<Vec<Window>>,
     pending_shatters: Vec<ShatterEvent>,
     pending_shatter_undo: Vec<ShatterUndo>,
-    /// The snowplow is on its way; passes so far.
+    /// The snowplow is on its way, in this run of it.
     plowing: bool,
-    passes: u64,
+    run: u64,
     undone_shatters: Vec<u64>,
     cleared_shatters: bool,
 }
@@ -606,7 +605,7 @@ impl Desk {
             pending_shatters: Vec::new(),
             pending_shatter_undo: Vec::new(),
             plowing: false,
-            passes: 0,
+            run: 0,
             undone_shatters: Vec::new(),
             cleared_shatters: false,
         };
@@ -1896,7 +1895,7 @@ impl Desk {
                 radii,
             },
             material,
-            pass: impact.plowed.then_some(self.passes),
+            plowed: impact.plowed,
         });
         self.unsaved = true;
         if !self.holding() && self.objects.iter().all(|o| o.flight.is_none()) {
@@ -2121,6 +2120,8 @@ pub struct Desks {
     kept: Objects,
     desks: Vec<(String, Desk)>,
     removed: BTreeMap<String, undo::Removed>,
+    /// Runs of the snowplow so far.
+    runs: u64,
 }
 
 /// Resolve one display and a preferred local x before queuing a desktop action.
@@ -2273,11 +2274,16 @@ impl Desks {
         };
         let desk = &mut self.desks[i].1;
         desk.fit(size[0], size[1]);
+        let plowing = desk.plowing;
         let out = f(desk);
         let shatters = std::mem::take(&mut desk.pending_shatter_undo);
         desk.snowballs_edited &= shatters.is_empty();
+        if desk.plowing && !plowing {
+            self.join_run(i);
+        }
+        let run = self.desks[i].1.run;
         for shatter in shatters {
-            self.record_shatter_undo(key, shatter);
+            self.record_shatter_undo(key, shatter, run);
         }
         out
     }

@@ -1,18 +1,20 @@
 //! Puts our wallpaper on every screen and the previous ones back. `setDesktopImageURL` changes only
 //! the current Space; no public API reaches the others.
 
+use std::array;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
 use effects_core::Settings;
-use effects_core::wallpaper::change::{Display, Plan};
+use effects_core::wallpaper::change::{self, Display, Plan};
 use effects_core::wallpaper::{self, Variant};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
-    NSImageScaling, NSScreen, NSWorkspace, NSWorkspaceDesktopImageAllowClippingKey,
+    NSColor, NSColorSpace, NSImageScaling, NSScreen, NSWorkspace,
+    NSWorkspaceDesktopImageAllowClippingKey, NSWorkspaceDesktopImageFillColorKey,
     NSWorkspaceDesktopImageOptionKey, NSWorkspaceDesktopImageScalingKey,
 };
 use objc2_core_foundation::{CFDictionary, CFRetained, CFType, CFURL};
@@ -20,6 +22,11 @@ use objc2_core_graphics::{CGDisplayCopyDisplayMode, CGDisplayMode};
 use objc2_foundation::{NSBundle, NSDictionary, NSFileManager, NSNumber, NSString, NSURL};
 
 type Options = Retained<NSDictionary<NSWorkspaceDesktopImageOptionKey, AnyObject>>;
+
+/// The address of a picture without its placement, and that.
+fn split(address: &str) -> (&str, &str) {
+    address.split_at(address.find('#').unwrap_or(address.len()))
+}
 
 fn current_url(workspace: &NSWorkspace, screen: &NSScreen) -> Option<String> {
     workspace
@@ -47,7 +54,7 @@ impl Pending {
         restoring: bool,
         current: impl Fn(usize) -> Option<String>,
         mut persist: impl FnMut(&Settings) -> Result<(), String>,
-        mut set: impl FnMut(usize, &str, bool) -> Result<String, String>,
+        mut set: impl FnMut(usize, &str, Option<&str>) -> Result<String, String>,
     ) -> Result<(), String> {
         // A failed switch can also request a restore. Keep those originals through
         // the plan's cleanup, just as we do when the user switches the wallpaper off.
@@ -67,9 +74,9 @@ impl Pending {
             }
             persist(&checkpoint)
         };
-        let result = plan.execute(old, current, save, |index, text, ours| {
-            let key = set(index, text, ours)?;
-            if !restoring && !ours {
+        let result = plan.execute(old, current, save, |index, text, original| {
+            let key = set(index, text, original)?;
+            if !restoring && original.is_none() {
                 rollbacks.borrow_mut().push((key, text.to_owned()));
             } else {
                 self.targets.push((key, text.to_owned()));
@@ -83,7 +90,8 @@ impl Pending {
         result
     }
 
-    pub fn check(&self, mtm: MainThreadMarker, next: &mut Settings) -> bool {
+    /// Drops the originals that are back from `next`, and returns what macOS has yet to confirm.
+    pub fn check(&self, mtm: MainThreadMarker, next: &mut Settings) -> Self {
         let screens = NSScreen::screens(mtm);
         let workspace = NSWorkspace::sharedWorkspace();
         self.reconcile(next, |key| {
@@ -92,16 +100,19 @@ impl Pending {
         })
     }
 
-    fn reconcile(&self, next: &mut Settings, current: impl Fn(&str) -> Option<String>) -> bool {
-        let mut complete = true;
-        for (key, target) in &self.targets {
-            if current(key).as_ref() != Some(target) {
-                complete = false;
-            } else if self.restoring && next.wallpaper_before.get(key) == Some(target) {
-                next.wallpaper_before.take(key);
+    fn reconcile(&self, next: &mut Settings, current: impl Fn(&str) -> Option<String>) -> Self {
+        let arrived =
+            |(key, target): &&(String, String)| current(key).as_deref() == Some(split(target).0);
+        let (arrived, targets): (Vec<_>, Vec<_>) = self.targets.iter().partition(arrived);
+        if self.restoring {
+            for (key, target) in arrived {
+                next.wallpaper_before.forget(key, target);
             }
         }
-        complete
+        Self {
+            targets: targets.into_iter().cloned().collect(),
+            restoring: self.restoring,
+        }
     }
 }
 
@@ -165,13 +176,24 @@ impl Library {
         let path = picture.to_file_path()?;
         let size = self.scene_size(&path, scene)?;
         // A manual switch to Fit or Stretch would place the light off its source.
-        let options = workspace.desktopImageOptionsForScreen(screen)?;
-        let option = |key| options.objectForKey(key)?.downcast::<NSNumber>().ok();
-        let scale = option(unsafe { NSWorkspaceDesktopImageScalingKey })?;
-        let clip = option(unsafe { NSWorkspaceDesktopImageAllowClippingKey })?;
-        (scale.unsignedIntegerValue() == NSImageScaling::ScaleProportionallyUpOrDown.0
-            && clip.boolValue())
-        .then_some(size)
+        placement(&workspace, screen)?.is_empty().then_some(size)
+    }
+
+    /// The address of the picture in this Space, with its placement if it is the user's.
+    fn address(&self, workspace: &NSWorkspace, screen: &NSScreen) -> Option<String> {
+        let mut address = current_url(workspace, screen)?;
+        if !self.shown(workspace, screen) {
+            address.push_str(placement(workspace, screen).unwrap_or_default());
+        }
+        Some(address)
+    }
+
+    /// Whether this Space shows a picture of ours.
+    fn shown(&self, workspace: &NSWorkspace, screen: &NSScreen) -> bool {
+        let url = workspace.desktopImageURLForScreen(screen);
+        url.filter(|url| url.isFileURL())
+            .and_then(|url| url.to_file_path())
+            .is_some_and(|path| self.ours(&path))
     }
 
     fn scene_size(&self, path: &Path, scene: &str) -> Option<(u32, u32)> {
@@ -197,12 +219,6 @@ impl Library {
         let displays = screens
             .iter()
             .map(|screen| {
-                let current = workspace.desktopImageURLForScreen(screen);
-                let ours = current
-                    .as_ref()
-                    .filter(|url| url.isFileURL())
-                    .and_then(|url| url.to_file_path())
-                    .is_some_and(|p| self.ours(&p));
                 let target = pixels(screen)
                     .and_then(|(w, h)| wallpaper::pick(w, h, &variants))
                     .and_then(|v| NSURL::from_file_path(self.folder.join(&v.file)))
@@ -210,10 +226,9 @@ impl Library {
                     .map(|s| s.to_string());
                 Display {
                     key: crate::screen_key(screen),
-                    current: current
-                        .and_then(|url| url.absoluteString())
-                        .map(|s| s.to_string()),
-                    ours,
+                    current: self.address(&workspace, screen),
+                    ours: self.shown(&workspace, screen),
+                    mark: Some(mark_in(behind(&workspace, screen))),
                     target,
                 }
             })
@@ -243,23 +258,23 @@ impl Library {
         let restoring = !next.wallpaper;
         let plan = self.plan(&screens, next, old.wallpaper, valid_picture)?;
         let workspace = NSWorkspace::sharedWorkspace();
-        let fill = fill();
-        let defaults: Options = NSDictionary::new();
-        let current = |index: usize| current_url(&workspace, &screens[index]);
-        let set = |index: usize, text: &str, ours: bool| {
+        let current = |index: usize| self.address(&workspace, &screens[index]);
+        let set = |index: usize, address: &str, original: Option<&str>| {
+            let (url, placement) = split(address);
             let url =
-                NSURL::URLWithString(&NSString::from_str(text)).ok_or("Invalid wallpaper URL.")?;
-            let options = if ours { &fill } else { &defaults };
-            unsafe {
-                workspace.setDesktopImageURL_forScreen_options_error(&url, &screens[index], options)
-            }
-            .map_err(|e| {
-                format!(
-                    "Couldn't change the wallpaper. {}",
-                    e.localizedDescription()
-                )
-            })?;
-            Ok(crate::screen_key(&screens[index]))
+                NSURL::URLWithString(&NSString::from_str(url)).ok_or("Invalid wallpaper URL.")?;
+            let screen = &screens[index];
+            let color =
+                original.map(|address| marked(behind(&workspace, screen), change::mark(address)));
+            let options = options(placement, color);
+            unsafe { workspace.setDesktopImageURL_forScreen_options_error(&url, screen, &options) }
+                .map_err(|e| {
+                    format!(
+                        "Couldn't change the wallpaper. {}",
+                        e.localizedDescription()
+                    )
+                })?;
+            Ok(crate::screen_key(screen))
         };
         pending.submit(plan, old, restoring, current, persist, set)
     }
@@ -269,8 +284,9 @@ fn readable(text: &str) -> bool {
     readable_url(text).is_some()
 }
 
-fn readable_url(text: &str) -> Option<Retained<NSURL>> {
-    let url = NSURL::URLWithString(&NSString::from_str(text)).filter(|url| url.isFileURL())?;
+fn readable_url(address: &str) -> Option<Retained<NSURL>> {
+    let url = NSString::from_str(split(address).0);
+    let url = NSURL::URLWithString(&url).filter(|url| url.isFileURL())?;
     let path = url.to_file_path()?;
     (path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
         && url
@@ -316,31 +332,121 @@ fn pixels(screen: &NSScreen) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
-/// Fills the screen, cropping what is over rather than leaving bars.
-fn fill() -> Options {
-    let scaling =
-        NSNumber::numberWithUnsignedInteger(NSImageScaling::ScaleProportionallyUpOrDown.0);
-    let clipping = NSNumber::numberWithBool(true);
+/// How the picture in this Space is placed: what follows the address of one of the user's. One
+/// that fills the screen needs nothing.
+fn placement(workspace: &NSWorkspace, screen: &NSScreen) -> Option<&'static str> {
+    let options = workspace.desktopImageOptionsForScreen(screen)?;
+    placed(&options)
+}
+
+fn placed(
+    options: &NSDictionary<NSWorkspaceDesktopImageOptionKey, AnyObject>,
+) -> Option<&'static str> {
+    let option = |key| options.objectForKey(key)?.downcast::<NSNumber>().ok();
+    let scaling = option(unsafe { NSWorkspaceDesktopImageScalingKey })?;
+    let crops = option(unsafe { NSWorkspaceDesktopImageAllowClippingKey });
+    Some(match NSImageScaling(scaling.unsignedIntegerValue()) {
+        NSImageScaling::ScaleAxesIndependently => "#stretch",
+        NSImageScaling::ScaleNone => "#center",
+        _ if crops.is_some_and(|crops| crops.boolValue()) => "",
+        _ => "#fit",
+    })
+}
+
+/// Asks for a `placement`, with `color` behind the picture. Without one macOS leaves the last.
+fn options(placement: &str, color: Option<[f64; 3]>) -> Options {
+    let (scaling, crops) = match placement {
+        "#stretch" => (NSImageScaling::ScaleAxesIndependently, false),
+        "#center" => (NSImageScaling::ScaleNone, false),
+        "#fit" => (NSImageScaling::ScaleProportionallyUpOrDown, false),
+        _ => (NSImageScaling::ScaleProportionallyUpOrDown, true),
+    };
+    let scaling = NSNumber::numberWithUnsignedInteger(scaling.0);
+    let crops = NSNumber::numberWithBool(crops);
+    let color = color
+        .map(|[red, green, blue]| NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.));
     let keys = unsafe {
         [
             NSWorkspaceDesktopImageScalingKey,
             NSWorkspaceDesktopImageAllowClippingKey,
+            NSWorkspaceDesktopImageFillColorKey,
         ]
     };
-    NSDictionary::from_slices(&keys, &[&*scaling, &*clipping])
+    let mut values: Vec<&AnyObject> = vec![&scaling, &crops];
+    if let Some(color) = &color {
+        values.push(color);
+    }
+    NSDictionary::from_slices(&keys[..values.len()], &values)
+}
+
+/// The colour behind the picture in this Space, which one that fills the screen hides.
+fn behind(workspace: &NSWorkspace, screen: &NSScreen) -> [f64; 3] {
+    let color = || {
+        let options = workspace.desktopImageOptionsForScreen(screen)?;
+        let color = options.objectForKey(unsafe { NSWorkspaceDesktopImageFillColorKey })?;
+        let color = color.downcast::<NSColor>().ok()?;
+        color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+    };
+    // What macOS starts with.
+    color().map_or([0.3186, 0.4949, 0.7241], |c| {
+        [c.redComponent(), c.greenComponent(), c.blueComponent()]
+    })
+}
+
+/// macOS keeps nothing else with a picture that could tell two Spaces apart, so a mark goes into
+/// this colour, below what the eight bits of a channel show.
+fn marked(color: [f64; 3], mark: u8) -> [f64; 3] {
+    let digits = [mark >> 6, mark >> 3 & 7, mark & 7];
+    array::from_fn(|i| {
+        let shown = (color[i].clamp(0., 1.) * 255.).round();
+        let below = (f64::from(digits[i]) + 0.5) / 16.;
+        (shown + if shown < 255. { below } else { -below }) / 255.
+    })
+}
+
+fn mark_in(color: [f64; 3]) -> u8 {
+    let digit = |channel: f64| {
+        let channel = channel * 255.;
+        ((channel - channel.round()).abs() * 16.) as u8 & 7
+    };
+    color
+        .map(digit)
+        .into_iter()
+        .fold(0, |mark, d| mark << 3 | d)
+}
+
+/// A change of one display that macOS has not confirmed.
+#[cfg(test)]
+pub(crate) fn late() -> Pending {
+    Pending {
+        targets: vec![("A".into(), "winter".into())],
+        restoring: false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     struct Screen {
         key: &'static str,
         pixels: (u32, u32),
         picture: RefCell<String>,
+        behind: Cell<[f64; 3]>,
     }
 
     impl Screen {
+        fn new(key: &'static str, pixels: (u32, u32), picture: &str) -> Self {
+            Self {
+                key,
+                pixels,
+                picture: RefCell::new(picture.into()),
+                behind: Cell::new([0.; 3]),
+            }
+        }
+
         fn picture(&self) -> String {
             self.picture.borrow().clone()
         }
@@ -372,6 +478,7 @@ mod tests {
                 key: s.key.into(),
                 current: Some(s.picture()),
                 ours: s.picture.borrow().starts_with("/bundle/"),
+                mark: Some(mark_in(s.behind.get())),
                 target: wallpaper::pick(s.pixels.0, s.pixels.1, &variants)
                     .map(|v| format!("/bundle/{}", v.file)),
             })
@@ -387,28 +494,33 @@ mod tests {
                 disk.clone_from(s);
                 Ok(())
             },
-            |i, url, ours| {
-                assert_eq!(ours, url.starts_with("/bundle/"));
-                screens[i].picture.replace(url.into());
-                Ok(screens[i].key.into())
+            |i, url, original| {
+                assert_eq!(original.is_some(), url.starts_with("/bundle/"));
+                let screen = screens[i];
+                screen.picture.replace(url.into());
+                if let Some(original) = original {
+                    let behind = marked(screen.behind.get(), change::mark(original));
+                    screen.behind.set(behind);
+                }
+                Ok(screen.key.into())
             },
         )?;
         Ok(pending)
     }
 
+    fn confirmed(
+        pending: &Pending,
+        next: &mut Settings,
+        current: impl Fn(&str) -> Option<String>,
+    ) -> bool {
+        pending.reconcile(next, current).is_empty()
+    }
+
     #[test]
     fn a_reconnected_ultrawide_follows_the_scene_and_restores_only_in_its_own_space() {
         let mut disk = Settings::default();
-        let laptop = Screen {
-            key: "laptop",
-            pixels: (3024, 1964),
-            picture: RefCell::new("lake.jpg".into()),
-        };
-        let wide = Screen {
-            key: "wide",
-            pixels: (3440, 1440),
-            picture: RefCell::new("forest.jpg".into()),
-        };
+        let laptop = Screen::new("laptop", (3024, 1964), "lake.jpg");
+        let wide = Screen::new("wide", (3440, 1440), "forest.jpg");
         let fjord = Some("aurora-fjord");
         let pine = Some("pine-valley");
         change(&mut disk, &[&laptop, &wide], fjord).unwrap();
@@ -423,7 +535,8 @@ mod tests {
         assert_eq!(pending.targets, [("wide".into(), wide.picture())]);
 
         let winter = wide.picture.replace("manual.jpg".into());
-        assert!(!pending.reconcile(&mut disk, |_| Some(wide.picture())));
+        let elsewhere = wide.behind.get();
+        assert!(!confirmed(&pending, &mut disk, |_| Some(wide.picture())));
         let before = disk.clone();
         assert!(change(&mut disk, &[&laptop, &wide], fjord).is_err());
         assert_eq!(disk, before);
@@ -432,26 +545,103 @@ mod tests {
         assert!(!disk.wallpaper);
         assert_eq!(disk.wallpaper_before, before.wallpaper_before);
         assert_eq!(laptop.picture(), "lake.jpg");
-        assert!(off.reconcile(&mut disk, |key| (key == "laptop").then(|| laptop.picture())));
+        assert!(confirmed(&off, &mut disk, |key| (key == "laptop")
+            .then(|| laptop.picture())));
         assert_eq!(disk.wallpaper_before.get("laptop"), None);
         assert!(change(&mut disk, &[&wide], None).unwrap().is_empty());
         assert_eq!(wide.picture(), "manual.jpg");
         assert_eq!(disk.wallpaper_before.get("wide"), Some("forest.jpg"));
 
         let again = change(&mut disk, &[&wide], fjord).unwrap();
-        assert!(again.reconcile(&mut disk, |_| Some(wide.picture())));
+        assert!(confirmed(&again, &mut disk, |_| Some(wide.picture())));
         assert_eq!(wide.picture(), "/bundle/aurora-fjord-5120x2160.heic");
         let off = change(&mut disk, &[&wide], None).unwrap();
-        assert!(off.reconcile(&mut disk, |_| Some(wide.picture())));
+        assert!(confirmed(&off, &mut disk, |_| Some(wide.picture())));
         assert_eq!(wide.picture(), "manual.jpg");
 
         wide.picture.replace(winter);
+        wide.behind.set(elsewhere);
         let retry = change(&mut disk, &[&wide], None).unwrap();
         assert_eq!(wide.picture(), "forest.jpg");
-        assert!(!retry.reconcile(&mut disk, |_| None));
+        assert!(!confirmed(&retry, &mut disk, |_| None));
         assert_eq!(disk.wallpaper_before.get("wide"), Some("forest.jpg"));
-        assert!(retry.reconcile(&mut disk, |_| Some(wide.picture())));
+        assert!(confirmed(&retry, &mut disk, |_| Some(wide.picture())));
         assert!(disk.wallpaper_before.0.is_empty());
+    }
+
+    #[test]
+    fn two_spaces_of_a_display_keep_their_own_pictures() {
+        let mut disk = Settings::default();
+        // Turned on in the first Space, and off and on again in the second.
+        let spaces = ["lake.jpg", "forest.jpg"].map(|own| Screen::new("laptop", (3024, 1964), own));
+        for space in &spaces {
+            disk.wallpaper = false;
+            change(&mut disk, &[space], Some("aurora-fjord")).unwrap();
+        }
+        for space in &spaces {
+            change(&mut disk, &[space], Some("pine-valley")).unwrap();
+            assert_eq!(space.picture(), "/bundle/pine-valley-3840x2400.heic");
+        }
+        for (space, own) in spaces.iter().zip(["lake.jpg", "forest.jpg"]) {
+            let off = change(&mut disk, &[space], None).unwrap();
+            assert!(confirmed(&off, &mut disk, |_| Some(space.picture())));
+            assert_eq!(space.picture(), own);
+        }
+        assert!(disk.wallpaper_before.0.is_empty());
+    }
+
+    #[test]
+    fn the_mark_is_read_from_the_colour_behind_the_picture_and_does_not_show() {
+        let shown = |color: [f64; 3]| color.map(|channel| (channel * 255.).round());
+        for behind in [[0.3186, 0.4949, 0.7241], [0.; 3], [1.; 3], [0.9, 0.3, 0.55]] {
+            for mark in 0..=255 {
+                let color = marked(behind, mark);
+                assert_eq!((mark_in(color), shown(color)), (mark, shown(behind)));
+                assert_eq!(marked(color, mark), color);
+                let options = options("", Some(color));
+                let key = unsafe { NSWorkspaceDesktopImageFillColorKey };
+                let kept = options.objectForKey(key).unwrap().downcast::<NSColor>();
+                // macOS keeps it in this space.
+                let generic = kept
+                    .unwrap()
+                    .colorUsingColorSpace(&NSColorSpace::genericRGBColorSpace());
+                let read = generic
+                    .unwrap()
+                    .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+                    .unwrap();
+                let read = [
+                    read.redComponent(),
+                    read.greenComponent(),
+                    read.blueComponent(),
+                ];
+                assert_eq!(mark_in(read), mark, "{color:?} {read:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_of_the_users_comes_back_as_it_was_placed() {
+        for name in ["", "#fit", "#stretch", "#center"] {
+            assert_eq!(placed(&options(name, None)), Some(name));
+            assert_eq!(options(name, None).count(), 2);
+            assert_eq!(split(&format!("a%231.jpg{name}")), ("a%231.jpg", name));
+        }
+
+        let mut next = Settings::default();
+        for _ in 0..2 {
+            next.wallpaper_before.push("A", "photo#fit");
+        }
+        let targets = [("A", "photo#fit"), ("B", "other")].map(|(k, t)| (k.into(), t.into()));
+        let pending = Pending {
+            targets: targets.to_vec(),
+            restoring: true,
+        };
+        // Each confirmation gives back one record: another Space may have the same picture.
+        let left = pending.reconcile(&mut next, |key| (key == "A").then(|| "photo".into()));
+        assert_eq!(left.targets, targets[1..]);
+        assert_eq!(next.wallpaper_before.0.len(), 1);
+        assert!(confirmed(&left, &mut next, |_| Some("other".into())));
+        assert_eq!(next.wallpaper_before.get("A"), Some("photo#fit"));
     }
 
     #[test]
@@ -507,9 +697,9 @@ mod tests {
             restoring: false,
         };
         for old in ["photo", "fjord"] {
-            assert!(!pending.reconcile(&mut next, |_| Some(old.into())));
+            assert!(!confirmed(&pending, &mut next, |_| Some(old.into())));
         }
-        assert!(pending.reconcile(&mut next, |_| Some("pine".into())));
+        assert!(confirmed(&pending, &mut next, |_| Some("pine".into())));
         assert_eq!(next.wallpaper_before.get("A"), Some("photo"));
     }
 
@@ -527,6 +717,7 @@ mod tests {
                 key: key.into(),
                 current: Some(format!("{key}.jpg")),
                 ours: false,
+                mark: None,
                 target: Some("winter".into()),
             });
             let plan = Plan::prepare(next, old.wallpaper, &screens, |_| true).unwrap();
@@ -562,10 +753,10 @@ mod tests {
             assert_eq!(disk.wallpaper, already_on);
             assert_eq!(disk.wallpaper_before.get("B"), None);
             assert_eq!(disk.wallpaper_before.get("A"), Some("A.jpg"));
-            assert!(!pending.reconcile(&mut disk, |_| None));
-            assert!(!pending.reconcile(&mut disk, |_| Some("winter".into())));
+            assert!(!confirmed(&pending, &mut disk, |_| None));
+            assert!(!confirmed(&pending, &mut disk, |_| Some("winter".into())));
             assert_eq!(disk.wallpaper_before.get("A"), Some("A.jpg"));
-            assert!(pending.reconcile(&mut disk, |_| Some("A.jpg".into())));
+            assert!(confirmed(&pending, &mut disk, |_| Some("A.jpg".into())));
             assert_eq!(disk, old);
         }
     }
@@ -584,6 +775,7 @@ mod tests {
             key: key.into(),
             current: Some("pine".into()),
             ours: true,
+            mark: None,
             target: None,
         });
         let plan = Plan::prepare(next.clone(), true, &screens, |_| true).unwrap();
@@ -602,12 +794,16 @@ mod tests {
             )
             .unwrap();
         let before = next.clone();
-        assert!(!pending.reconcile(&mut next, |_| Some("pine".into())));
+        assert!(!confirmed(&pending, &mut next, |_| Some("pine".into())));
         assert_eq!(next, before);
-        assert!(!pending.reconcile(&mut next, |key| (key == "A").then(|| "a.jpg".into())));
+        assert!(!confirmed(&pending, &mut next, |key| (key == "A")
+            .then(|| "a.jpg".into())));
         assert_eq!(next.wallpaper_before.get("A"), None);
         assert_eq!(next.wallpaper_before.get("B"), Some("b.jpg"));
-        assert!(pending.reconcile(&mut next, |key| Some(format!("{}.jpg", key.to_lowercase()))));
+        assert!(confirmed(&pending, &mut next, |key| Some(format!(
+            "{}.jpg",
+            key.to_lowercase()
+        ))));
         assert!(next.wallpaper_before.0.is_empty());
     }
 

@@ -74,7 +74,7 @@ impl CatSchedule {
                     self.watch = false;
                     self.lantern = false;
                 }
-                Event::HesperNear { x } => {
+                Event::HesperNear { x, .. } => {
                     self.guest = Some(x);
                     self.watch = false;
                 }
@@ -123,6 +123,7 @@ impl CatSchedule {
                 Event::Dropped { x } => drop = Some(x),
                 Event::SupportLowered => lowered = true,
                 Event::Petted => pet = true,
+                Event::HesperNear { strokes: true, .. } => (pet, self.greeted) = (true, true),
                 Event::SnowAccumulated => self.snow = true,
                 Event::PlowNear => plow_near = true,
                 Event::Flee(to) => refuge = Some(to),
@@ -137,13 +138,7 @@ impl CatSchedule {
                         self.impact = None;
                     }
                     if self.ball.is_some_and(|b| b.id == id) {
-                        match self.state {
-                            Bat | Pounce => {
-                                self.ball = None;
-                                self.caught = false;
-                            }
-                            _ => self.cancel_play(),
-                        }
+                        self.lose_ball();
                     }
                 }
                 Event::Caught(id)
@@ -192,7 +187,6 @@ impl CatSchedule {
     }
 
     fn pet(&mut self) {
-        self.greeted |= self.guest.is_some();
         if GROUNDED.contains(&self.state) {
             self.mood.pet(self.now);
         }
@@ -248,6 +242,16 @@ impl CatSchedule {
         self.place(x, surface);
         self.fall_ms = CatTiming::fall_ms(distances[self.dock as usize]);
         self.clock.reset(self.land_duration());
+    }
+
+    /// The game is over, but she finishes a swat or a leap that is under way.
+    pub(super) fn lose_ball(&mut self) {
+        if matches!(self.state, Bat | Pounce) {
+            self.ball = None;
+            self.caught = false;
+        } else {
+            self.cancel_play();
+        }
     }
 
     pub(super) fn cancel_play(&mut self) {

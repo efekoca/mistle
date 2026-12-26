@@ -2628,7 +2628,7 @@ mod tests {
         let dock = Some(Rect::new(126., 897., 1260., 85.));
         snow.set_dock(dock);
         plow.start(size, dock);
-        let mut frame = plow.step(0.8, size, dock, false, false).unwrap();
+        let mut frame = plow.step(0.9, size, dock, false, false).unwrap();
         for (sweep, slot, reset) in [(frame.sweep, DOCK, 1), (Some([120., 125.]), SLOTS, 0)] {
             frame.sweep = sweep;
             snow.set_plow_frame(Some(&frame));

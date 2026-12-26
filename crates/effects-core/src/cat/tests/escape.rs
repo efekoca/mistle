@@ -14,6 +14,7 @@ const SCREEN: Input = Input {
 fn at(from: f64, leap: f64, strokes: u8) -> Refuge {
     Refuge {
         leap,
+        reach: 90.,
         side: if leap < from {
             Facing::Left
         } else {
@@ -122,6 +123,7 @@ fn dive(ahead: f64, beyond: f64, height: f64) -> (Input, CatSchedule, Refuge) {
     docked.surface.dock = Some([100., 900.]);
     let refuge = Refuge {
         leap: 900. + beyond,
+        reach: 90.,
         side: Facing::Right,
         strokes: 2,
         drop: Some(Drop { end: 900., height }),
@@ -261,26 +263,60 @@ fn it_slides_down_and_lands_on_its_feet_facing_away_from_the_edge() {
     }
 }
 
+/// How long after the start of its state the cat gets to these points of the clip.
+fn reaches<const N: usize>(cat: &mut CatSchedule, now: &mut Ms, clip: [Ms; N]) -> [Ms; N] {
+    let (state, start) = (cat.state, *now);
+    clip.map(|ms| {
+        while cat.state == state && cat.local_ms() < ms as f64 {
+            *now += 1;
+            cat.update(*now, SCREEN, &[]);
+        }
+        *now - start
+    })
+}
+
+#[test]
+fn a_leap_at_an_edge_further_off_takes_longer_in_the_air_only() {
+    for reach in [24., 85., 99., 112., 140., 180., 220.] {
+        let refuge = Refuge {
+            reach,
+            ..at(400., 800., 1)
+        };
+        let mut cat = alarmed(400., refuge);
+        let mut now = 100;
+        until(&mut cat, &mut now, Leap);
+        let start = now;
+        let [push, grab, end] = reaches(&mut cat, &mut now, [120, 300, 400]);
+        assert_eq!((push, cat.state), (120, Climb));
+        let air = 180. * leap_airtime(reach);
+        assert!((grab as f64 - 120. - air).abs() < 1.5, "{reach}: {grab}");
+        assert!((end - grab).abs_diff(100) < 2, "{reach}: {grab} {end}");
+        // Never faster than a cat leaps, and no slower than before to an edge close by.
+        let speed = (reach - PUSH) / air * 1000.;
+        assert!(speed < 450.1 && (reach > 99. || air == 180.), "{reach}");
+        assert!(reach < 99. || speed > 449.9, "{reach}: {speed}");
+
+        // It knows that before it runs.
+        let mut probe = CatSchedule::new(17, 400., CatTiming::default());
+        probe.update(0, SCREEN, &[]);
+        let [alarm, run] = probe.escape_ms(refuge).unwrap();
+        let run_up = start - 100 - alarm;
+        assert_eq!(run, run_up + end + STROKE_MS, "{reach}");
+    }
+}
+
 #[test]
 fn a_jump_to_a_lane_further_off_takes_longer_in_the_air_only() {
     let refuge = at(400., 800., 1);
-    for far in [20., 52., 80., 116., 146.] {
+    for far in [20., 52., 80., 116., 146., 208.] {
         let mut cat = alarmed(400., refuge);
         let mut now = 100;
         let edge = descending(&mut cat, &mut now, refuge);
         cat.climb_down(edge, edge - far, SCREEN.surface);
         until(&mut cat, &mut now, Alight);
-        let start = now;
-        let mut at = |phase: f64| {
-            while cat.state == Alight && cat.local_ms() < phase {
-                now += 1;
-                cat.update(now, SCREEN, &[]);
-            }
-            now - start
-        };
-        let [push, land, end] = [150., 420., 920.].map(&mut at);
+        let [push, land, end] = reaches(&mut cat, &mut now, [150, 420, 920]);
         assert_eq!(push, 150);
-        let air = 270. * airtime(far);
+        let air = 270. * jump_airtime(far);
         assert!((land as f64 - 150. - air).abs() < 1.5, "{far}: {land}");
         assert!((end - land).abs_diff(500) < 2, "{far}: {land} {end}");
         // Never faster than a cat jumps: 450 points are four metres to this one.

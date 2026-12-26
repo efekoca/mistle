@@ -1316,6 +1316,36 @@ fn a_dock_that_grows_beside_the_cat_pushes_her_along() {
 }
 
 #[test]
+fn a_dock_that_comes_up_in_her_way_stops_her() {
+    for end in [530., 545., 560., 600.] {
+        let mut c = stroll(500., IDLE);
+        let at = walk_at() + 200;
+        let f = c.update(at, IDLE, &[]);
+        assert_eq!(f.state, Walk);
+        let far = f.x.max(end - NOSE);
+        let mut input = IDLE;
+        input.surface.dock = Some([end, 1000.]);
+        for i in 1..200 {
+            let f = c.update(at + i * 33, input, &[]);
+            assert!(!f.on_dock && f.x < far + 1.5, "{end} {f:?}");
+        }
+    }
+}
+
+#[test]
+fn a_cat_that_loses_the_end_of_the_dock_comes_down_clear_of_it() {
+    for (dock, x) in [([510., 900.], 484.), ([100., 490.], 516.)] {
+        let mut input = IDLE;
+        input.surface.dock = Some([300., 700.]);
+        let mut c = cat();
+        assert!(c.update(0, input, &[]).on_dock);
+        input.surface.dock = Some(dock);
+        let f = c.update(16, input, &[]);
+        assert_eq!((f.state, f.on_dock, f.x), (Land, false, x));
+    }
+}
+
+#[test]
 fn a_scaled_jump_transfers_once_in_either_direction() {
     for facing in [Facing::Left, Facing::Right] {
         for catch in [false, true] {
@@ -1666,7 +1696,7 @@ fn receive(cat: &mut CatSchedule, from: Ms, input: Input, snowy: bool) -> (Vec<S
         let away = 340. - speed * i as f64 / 30.;
         assert!(away > -100., "{states:?}");
         let x = cat.x - away.max(crate::visit::GAP);
-        events.push(Event::HesperNear { x });
+        events.push(Event::HesperNear { x, strokes: false });
         let state = cat.update(from + i * 1000 / 30, input, &events).state;
         events.clear();
         if states.last() != Some(&state) {
@@ -1718,11 +1748,12 @@ fn only_a_guest_wakes_the_cat() {
     // Once stroked, the cat goes back to its own ways.
     let (mut cat, now) = asleep(WORK);
     let (_, _) = receive(&mut cat, now, WORK, false);
-    let near = Event::HesperNear { x: cat.x - 53. };
+    let x = cat.x - 53.;
+    let stroke = Event::HesperNear { x, strokes: true };
     let mut at = cat.now;
     for _ in 0..60 {
         at += 33;
-        assert_eq!(cat.update(at, WORK, &[near, Event::Petted]).state, Petted);
+        assert_eq!(cat.update(at, WORK, &[stroke]).state, Petted);
     }
     let mut event = Event::HesperEnd;
     while cat.update(at, WORK, &[event]).state != Loaf {
@@ -1730,6 +1761,21 @@ fn only_a_guest_wakes_the_cat() {
         event = Event::LanternRaised;
         assert!(at < now + 120_000);
     }
+}
+
+#[test]
+fn the_users_hand_does_not_stand_in_for_the_guest() {
+    let (mut cat, now) = asleep(WORK);
+    let x = cat.x - 330.;
+    let near = Event::HesperNear { x, strokes: false };
+    cat.update(now, WORK, &[Event::HesperStart, near, Event::Petted]);
+    let mut at = now;
+    while cat.state == Sleep {
+        at += 33;
+        cat.update(at, WORK, &[near]);
+        assert!(at < now + 5000);
+    }
+    assert_eq!(cat.state, WakeUp);
 }
 
 #[test]

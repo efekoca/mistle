@@ -9,6 +9,8 @@ use crate::objects::GRAVITY;
 pub struct Refuge {
     /// Where on the lane the leap starts. A cat that is there already springs from its coil.
     pub leap: f64,
+    /// Points from there to the edge.
+    pub reach: f64,
     /// The way it faces the edge.
     pub side: Facing,
     /// Strokes up the edge after the forepaws have caught hold of it.
@@ -60,6 +62,11 @@ impl Refuge {
         })
     }
 
+    /// When the leap gets to this point of its clip.
+    fn leap_ms(self, ms: Ms) -> Ms {
+        later(LEAP_MS, leap_airtime(self.reach), ms)
+    }
+
     fn climb_ms(self) -> Ms {
         STROKE_MS * Ms::from(self.strokes)
     }
@@ -73,8 +80,14 @@ pub const STROKE_MS: Ms = 260;
 pub const BOUND_MS: Ms = 300;
 /// The slide's `local_ms` runs up to this from any height.
 pub const SLIDE_MS: Ms = 800;
-/// The jump off an edge is in the air between these milliseconds, or longer if it goes far.
+/// The leap at an edge and the jump off it are in the air between these milliseconds of their
+/// clips, or longer if they go far.
+pub const LEAP_MS: Range = [120, 300];
 pub const JUMP_MS: Range = [150, 420];
+/// Points that the leap covers before the hind paws have left the lane.
+pub const PUSH: f64 = 18.;
+/// Points per second. The cat leaps no faster than that, some four metres a second to its size.
+const FASTEST: f64 = 450.;
 /// Points covered by the first bound out of the coil, and by each one after it.
 const BOLT: f64 = 86.;
 const BOUND: f64 = 90.;
@@ -105,7 +118,7 @@ pub(super) struct Run {
     route: Route,
     /// The bound it is in, from 0.
     bound: u32,
-    /// See `airtime`.
+    /// Of the jump off the edge, see `jump_airtime`.
     airtime: f64,
 }
 
@@ -319,7 +332,8 @@ impl CatSchedule {
         if refuge.side != self.facing {
             alarm += ms(Spin);
         }
-        Some([alarm, route.total() + ms(Leap) + refuge.climb_ms()])
+        let run = route.total() + refuge.leap_ms(ms(Leap)) + refuge.climb_ms();
+        Some([alarm, run])
     }
 
     pub(super) fn flee(&mut self, refuge: Refuge) {
@@ -375,6 +389,16 @@ impl CatSchedule {
         self.state == Dash && dive.is_some_and(|(i, _)| i <= self.run.bound)
     }
 
+    pub(super) fn leap_ms(&self, ms: Ms) -> Ms {
+        self.run.refuge.map_or(ms, |refuge| refuge.leap_ms(ms))
+    }
+
+    /// The point of its clip that the leap has got to.
+    pub(super) fn leap_phase(&self) -> f64 {
+        let reach = self.run.refuge.map_or(0., |refuge| refuge.reach);
+        phase(LEAP_MS, leap_airtime(reach), self.clock.elapsed)
+    }
+
     pub(super) fn climb_ms(&self) -> Ms {
         self.run.refuge.map_or(0, Refuge::climb_ms)
     }
@@ -391,22 +415,17 @@ impl CatSchedule {
                 .reset(self.run.refuge.map_or(SLIDE_MS, Refuge::slide_ms));
         }
         self.place(x, surface);
-        self.run.airtime = airtime(self.x - edge);
+        self.run.airtime = jump_airtime(self.x - edge);
     }
 
     /// When the jump off the edge gets to this point of its clip.
     pub(super) fn jump_ms(&self, ms: Ms) -> Ms {
-        let [push, land] = JUMP_MS;
-        let air = ms.clamp(push, land) - push;
-        ms + (air as f64 * (self.run.airtime - 1.)) as Ms
+        later(JUMP_MS, self.run.airtime, ms)
     }
 
     /// The point of the clip it has got to, on the same side of the turn as the way it faces.
     pub(super) fn jump_phase(&self) -> f64 {
-        let elapsed = self.clock.elapsed;
-        let [push, land] = JUMP_MS.map(|ms| ms as f64);
-        let air = (elapsed - push).clamp(0., (land - push) * self.run.airtime);
-        let phase = elapsed - air * (1. - 1. / self.run.airtime);
+        let phase = phase(JUMP_MS, self.run.airtime, self.clock.elapsed);
         let turn = self.timing.clip(Alight).markers[0].0[0] as f64;
         if self.marker == 0 {
             phase.min(turn * (1. - f64::EPSILON))
@@ -416,9 +435,27 @@ impl CatSchedule {
     }
 }
 
-/// How much longer than `JUMP_MS` a jump over this distance takes.
-pub fn airtime(distance: f64) -> f64 {
-    (distance.abs() / 52.).clamp(1., 3.).powf(0.4)
+/// How much longer than in `LEAP_MS` the cat is in the air on a leap over this distance.
+pub fn leap_airtime(reach: f64) -> f64 {
+    let [off, on] = LEAP_MS.map(|ms| ms as f64 / 1000.);
+    ((reach - PUSH) / (FASTEST * (on - off))).max(1.)
+}
+
+/// How much longer than in `JUMP_MS` it is there on a jump over this distance.
+pub fn jump_airtime(distance: f64) -> f64 {
+    (distance.abs() / 52.).clamp(1., 4.).powf(0.4)
+}
+
+/// When a clip gets to `ms` if the cat is in the air for that many times as long.
+fn later([off, on]: Range, airtime: f64, ms: Ms) -> Ms {
+    ms + ((ms.clamp(off, on) - off) as f64 * (airtime - 1.)) as Ms
+}
+
+/// The point that such a clip has got to by then.
+fn phase(air: Range, airtime: f64, elapsed: f64) -> f64 {
+    let [off, on] = air.map(|ms| ms as f64);
+    let flown = (elapsed - off).clamp(0., (on - off) * airtime);
+    elapsed - flown * (1. - 1. / airtime)
 }
 
 /// The share of the first bound covered by this share of its time.

@@ -1142,9 +1142,9 @@ mod tests {
         }
 
         // Real Resident lifecycle: unstepped cat is skipped; stepped cat produces valid mesh;
-        // pointer-near guard gates hit_target; Hesper greeting hides the cat.
+        // pointer-near guard gates hit_target.
         let mut snow = base_snow(None);
-        let mut visit = Visit::default();
+        let visit = Visit::default();
         let plow = Plow::default();
         let mut resident =
             Resident::new(CatCoat::Ginger, Cat::new(17, &snow, CatTiming::default()));
@@ -1186,25 +1186,6 @@ mod tests {
             resident
                 .hit_target(&snow, &[], &visit, &plow, None)
                 .is_some()
-        );
-
-        // Move Hesper to greet across the cat's position so `Cat::visible()` hides the cat.
-        let size = [256.0, 144.0];
-        visit.start(size, None, &[]);
-        let mut saw_hidden = false;
-        for _ in 0..900 {
-            if visit.step(1.0 / 30.0, size, None, false).is_none() {
-                break;
-            }
-            resident.cat.step(&snow, IDLE, &visit, &plow);
-            if resident.cat.visible().is_none() {
-                saw_hidden = true;
-                break;
-            }
-        }
-        assert!(
-            saw_hidden,
-            "expected Hesper greeting overlap to hide the cat"
         );
     }
 

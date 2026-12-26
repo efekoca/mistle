@@ -283,6 +283,27 @@ mod tests {
     }
 
     #[test]
+    fn the_gate_closes_behind_hesper_beside_a_cat_near_it() {
+        // The cat goes to the end of the Dock while Hesper comes in there.
+        let mut seat = 500.;
+        let mut visit = plan(DOCK, Some(seat)).start();
+        let mut gates = [0f32; 2];
+        while visit.running() {
+            visit.welcome(cat(&visit, seat, true));
+            visit.step(1. / 60., SIZE, DOCK, false);
+            let gate = visit.stage().map_or(0., |s| s.gates[0]);
+            gates[0] = gates[0].max(gate);
+            if gate > 0. {
+                seat = 60. + BACK + GAP;
+            }
+            if visit.strokes() {
+                gates[1] = gates[1].max(gate);
+            }
+        }
+        assert_eq!(gates, [1., 0.]);
+    }
+
+    #[test]
     fn the_cat_comes_first_as_long_as_there_is_room_for_hesper() {
         for (dock, seat) in [(None, 100.), (DOCK, 160.), (DOCK, 939.)] {
             let cat = plan(dock, Some(seat));

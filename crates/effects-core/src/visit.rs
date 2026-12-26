@@ -243,6 +243,8 @@ struct Trip {
     blink: Option<f64>,
     elapsed: f64,
     staged: bool,
+    /// When Hesper had passed the left end of the lane, and the right one.
+    arrival: Option<f64>,
     departure: Option<f64>,
     stage: Option<Stage>,
     meeting: Option<Meeting>,
@@ -481,6 +483,7 @@ impl Plan {
                 && star_path::fits(lane.length(), lane.y)
                 && stop - lane.left >= BACK + SPEED
                 && lane.right - stop >= FRONT + SPEED,
+            arrival: None,
             departure: None,
             stage: None,
             meeting: (destination == Destination::Cat).then(Meeting::default),
@@ -560,12 +563,6 @@ impl Visit {
     pub fn strokes(&self) -> bool {
         let meeting = self.0.as_ref().and_then(|t| t.meeting.as_ref());
         meeting.is_some_and(Meeting::strokes)
-    }
-
-    /// Only very short lanes can leave no separate place for the cat.
-    pub fn greeting_span(&self) -> Option<[f64; 2]> {
-        let t = self.0.as_ref()?;
-        (t.distance == 0. && t.meeting.is_none()).then_some([t.stop - BACK, t.stop + FRONT])
     }
 
     pub fn automatic(&self) -> bool {
@@ -672,21 +669,23 @@ impl Visit {
         let gait = trip.gait() + ahead;
         let x = trip.stop + trip.distance;
         let clip = [lane.left as f32, lane.right as f32];
-        let past = (x - BACK - lane.right) / speed;
-        if past >= 0. {
-            trip.departure.get_or_insert(trip.elapsed - past);
-        }
-        let departed = trip.departure.map_or(past, |start| trip.elapsed - start);
+        // The gates go on in their own time when Hesper stops beside one.
+        let since = |end: f64, at: &mut Option<f64>| {
+            let past = (x - BACK - end) / speed;
+            if past >= 0. {
+                at.get_or_insert(trip.elapsed - past);
+            }
+            at.map_or(past, |at| trip.elapsed - at)
+        };
+        let entered = since(lane.left, &mut trip.arrival);
+        let departed = since(lane.right, &mut trip.departure);
         trip.stage = if trip.staged {
             Stage::visit(
                 clip,
                 lane.y as f32,
                 trip.track.began.y as f32,
                 trip.elapsed,
-                [
-                    (x - BACK - lane.left) / speed,
-                    (lane.right - x - FRONT) / speed,
-                ],
+                [entered, (lane.right - x - FRONT) / speed],
                 departed,
                 star_path::flight_duration(width),
             )

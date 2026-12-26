@@ -16,7 +16,8 @@ pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
 use behavior::Mood;
 use escape::Run;
 pub use escape::{
-    BOUND_MS, Dive, Drop, Fall, JUMP_MS, Refuge, SLIDE_MS, STROKE_MS, airtime, bolt_phase,
+    BOUND_MS, Dive, Drop, Fall, JUMP_MS, LEAP_MS, PUSH, Refuge, SLIDE_MS, STROKE_MS, bolt_phase,
+    jump_airtime, leap_airtime,
 };
 use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
@@ -96,6 +97,16 @@ impl Surface {
             _ => x,
         }
     }
+
+    /// Where a cat that comes down to the floor at `x` is clear of the Dock, if there is room.
+    fn clear_of_dock(self, x: f64) -> f64 {
+        let [left, right] = self.floor;
+        match self.dock_span() {
+            Some([_, b]) if x > b && right - b >= 2. * NOSE => x.max(b + NOSE),
+            Some([a, _]) if x < a && a - left >= 2. * NOSE => x.min(a - NOSE),
+            _ => x,
+        }
+    }
 }
 
 fn fits([a, b]: [f64; 2], x: f64, margin: f64) -> bool {
@@ -151,9 +162,10 @@ pub enum Event {
     Caught(u64),
     BallGone(u64),
     HesperStart,
-    /// Hesper has come for the cat, and is this near.
+    /// Hesper has come for the cat, is this near and strokes it or not.
     HesperNear {
         x: f64,
+        strokes: bool,
     },
     LanternRaised,
     HesperEnd,
@@ -631,8 +643,9 @@ impl CatSchedule {
             return elapsed * SLIDE_MS as f64 / self.clock.duration as f64;
         }
         match self.state {
-            Alight => return self.jump_phase(),
             Dash => return self.bound_at().0,
+            Leap => return self.leap_phase(),
+            Alight => return self.jump_phase(),
             _ => {}
         }
         // Only stretch the airborne interval. Recovery keeps its cue spacing.
@@ -829,6 +842,7 @@ impl CatSchedule {
             Crouch => self.clock.reset(CROUCH_HOLD[self.reduced as usize]),
             Pounce => self.caught = false,
             Dash => self.clock.reset(self.bound_ms()),
+            Leap => self.clock.reset(self.leap_ms(clip.duration[0])),
             Climb => self.clock.reset(self.climb_ms()),
             Alight => self.clock.reset(self.jump_ms(clip.duration[0])),
             _ => {}
@@ -1207,8 +1221,20 @@ impl CatSchedule {
             && !self.diving()
             && self.fall();
         self.dock = dock;
-        if self.plow || self.visiting || self.working && self.ball.is_some_and(|b| !b.user_thrown) {
-            self.cancel_play();
+        if fell {
+            self.x = input.surface.clear_of_dock(self.x);
+        }
+        let ahead = match self.facing {
+            Facing::Left => x - span[0],
+            Facing::Right => span[1] - x,
+        };
+        // An end of the Dock that has come up in her way stops her.
+        let strolls = self.arrival.is_none() && matches!(self.state, Start | Walk | Stop);
+        if strolls && ahead < NOSE {
+            self.enter(Stand);
+        }
+        if self.passed() || self.working && self.ball.is_some_and(|b| !b.user_thrown) {
+            self.lose_ball();
         }
         fell
     }

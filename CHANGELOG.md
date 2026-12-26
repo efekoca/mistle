@@ -5,8 +5,13 @@ What changed for people using Mistle, newest first. Versions follow [semantic ve
 ## Unreleased
 
 - Kiri gets away from the snowplow even right where it drives in. Before, the cat sometimes only flinched there.
+- Kiri also gets away when the Dock is almost as wide as the screen and there is no tree or window to climb. The cat leaps from the end of the Dock at the side of the screen.
 - On the Mac, a small bar in **Hide Everything Else** makes a snowball, runs the snowplow or invites Hesper. It shows at the start and when you click the wallpaper.
 - When Hesper comes by and Kiri is on the way, Hesper puts the lantern down and pets the cat. If Kiri is asleep, the cat wakes up for the visit.
+- Kiri stays in sight when you put the cat down beside Hesper, and finishes a leap at a snowball when Hesper or the snowplow comes along.
+- On the Mac, turning Winter Wallpaper off brings your own picture back the way it was placed, for example centered or fitted to the screen. Before, it always filled the screen. With several desktops, each gets its own picture back.
+- On Windows, the window you switch to out of **Hide Everything Else** keeps the keyboard. Sometimes another window that came back took it.
+- Undo after the snowplow brings back only what its last run broke, also with more than one display.
 
 ## 1.0.2
 

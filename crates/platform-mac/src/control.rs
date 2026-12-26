@@ -284,7 +284,8 @@ pub(crate) fn animated_wallpaper() -> Option<(Rc<crate::wallpaper::Library>, Set
     .flatten()
 }
 
-/// Carries out `command`, from the panel or from Home's client `from`.
+/// Carries out `command`, from the panel or from Home's client `from`. [`heard`] sees to the login
+/// item itself.
 pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String> {
     let mtm = MainThreadMarker::new().expect("main thread");
     let command = match command {
@@ -433,7 +434,6 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         | Command::ResetEffects => {
             crate::render::set_flakes(settings.flake_mode(), settings.flake_size());
         }
-        Command::SetLaunchAtLogin { on } => crate::login::set(*on)?,
         Command::SetPaused { .. } | Command::StartBreak { .. } | Command::EndBreak => {
             crate::pause::set_by_user(&settings);
         }
@@ -453,7 +453,6 @@ pub(crate) fn apply(command: Command, from: Option<Client>) -> Result<(), String
         Command::Preview { .. }
             | Command::EndPreview
             | Command::PreviewRecipe { .. }
-            | Command::SetLaunchAtLogin { .. }
             | Command::ResetTreePositions
             | Command::Refresh
     ) {
@@ -584,7 +583,7 @@ enum AfterWallpaper {
     Idle,
 }
 
-fn finish_wallpaper_wait(complete: bool, pending: crate::wallpaper::Pending) -> AfterWallpaper {
+fn finish_wallpaper_wait(left: crate::wallpaper::Pending) -> AfterWallpaper {
     with(|c| {
         c.wallpaper_changing = false;
         if c.quit_after_wallpaper {
@@ -595,7 +594,7 @@ fn finish_wallpaper_wait(complete: bool, pending: crate::wallpaper::Pending) -> 
         }
         let deferred = c.deferred_desktop.take();
         // Only retry a late confirmation while still on the same Space.
-        c.unconfirmed_wallpaper = (!complete && deferred.is_none()).then_some(pending);
+        c.unconfirmed_wallpaper = (!left.is_empty() && deferred.is_none()).then_some(left);
         match deferred {
             Some(screens_changed) => AfterWallpaper::Sync(screens_changed),
             None => AfterWallpaper::Idle,
@@ -611,14 +610,14 @@ fn reconcile_unconfirmed(mtm: MainThreadMarker) {
         return;
     };
     let mut next = settings();
-    let complete = pending.check(mtm, &mut next);
+    let left = pending.check(mtm, &mut next);
     if next.wallpaper_before != settings().wallpaper_before
         && let Err(message) = persist_wallpaper(&next)
     {
         wallpaper_error(message);
     }
-    if !complete {
-        with(|c| c.unconfirmed_wallpaper = Some(pending));
+    if !left.is_empty() {
+        with(|c| c.unconfirmed_wallpaper = Some(left));
     }
 }
 
@@ -657,8 +656,8 @@ fn wait_for_wallpaper(pending: crate::wallpaper::Pending, checks: u32) {
     let _ = DispatchQueue::main().after(when, move || {
         let mtm = MainThreadMarker::new().expect("main queue");
         let mut next = settings();
-        let complete = pending.check(mtm, &mut next);
-        if !complete && checks > 1 {
+        let left = pending.check(mtm, &mut next);
+        if !left.is_empty() && checks > 1 {
             wait_for_wallpaper(pending, checks - 1);
             return;
         }
@@ -668,7 +667,7 @@ fn wait_for_wallpaper(pending: crate::wallpaper::Pending, checks: u32) {
             wallpaper_error(message);
         }
         let quitting = with(|c| c.quit_after_wallpaper) == Some(true);
-        if !complete {
+        if !left.is_empty() {
             let message = "macOS couldn’t confirm the wallpaper change. Check your desktop.";
             if quitting {
                 eprintln!("{message}");
@@ -676,7 +675,7 @@ fn wait_for_wallpaper(pending: crate::wallpaper::Pending, checks: u32) {
                 wallpaper_error(message.into());
             }
         }
-        match finish_wallpaper_wait(complete, pending) {
+        match finish_wallpaper_wait(left) {
             AfterWallpaper::Quit => NSApplication::sharedApplication(mtm).terminate(None),
             AfterWallpaper::Sync(screens_changed) => sync_wallpaper(mtm, screens_changed),
             AfterWallpaper::Idle => {
@@ -1162,23 +1161,13 @@ fn heard(event: Event) {
                 server.send(client, &Message::State(Box::new(state)));
             }
         }
+        // The answer can take macOS seconds.
+        Event::Said(client, command @ Command::SetLaunchAtLogin { on }) => {
+            crate::login::set(on, move |result| answer(client, command, result));
+        }
         Event::Said(client, command) => {
-            let step = matches!(
-                command,
-                Command::SetLaunchAtLogin { on: false }
-                    | Command::SetWallpaper { on: false }
-                    | Command::SetPaused { paused: true }
-            )
-            .then(|| command.clone());
-            if let Err(message) = apply(command, Some(client)) {
-                server.send(client, &Message::Error { message });
-            } else if let Some(step) = step
-                && let Some(mut reply) = with(state)
-            {
-                // A broadcast can precede a failed save. Only acknowledge after apply returns.
-                reply.applied = Some(step);
-                server.send(client, &Message::State(Box::new(reply)));
-            }
+            let result = apply(command.clone(), Some(client));
+            answer(client, command, result);
         }
         Event::Left(client) => {
             let ended = with(|c| c.preview.take_if(|p| p.client == client).is_some());
@@ -1187,6 +1176,29 @@ fn heard(event: Event) {
                 publish();
             }
         }
+    }
+}
+
+/// Tells `client` what went wrong with its `command`, or that a step of the removal guide is over.
+/// A broadcast can precede a failed save, so only this acknowledges it.
+fn answer(client: Client, command: Command, result: Result<(), String>) {
+    let step = matches!(
+        command,
+        Command::SetLaunchAtLogin { on: false }
+            | Command::SetWallpaper { on: false }
+            | Command::SetPaused { paused: true }
+    );
+    let message = match result {
+        Err(message) => Message::Error { message },
+        Ok(()) if step => {
+            let Some(mut state) = with(state) else { return };
+            state.applied = Some(command);
+            Message::State(Box::new(state))
+        }
+        Ok(()) => return,
+    };
+    if let Some(server) = with(|c| c.server.clone()).flatten() {
+        server.send(client, &message);
     }
 }
 
@@ -1503,6 +1515,7 @@ mod tests {
 
     #[test]
     fn menu_quit_waits_for_an_in_flight_wallpaper_change_and_skips_deferred_sync() {
+        use crate::wallpaper::{Pending, late};
         install(Settings::default(), None).unwrap();
         assert!(!defer_quit());
 
@@ -1512,7 +1525,7 @@ mod tests {
         });
         assert!(defer_quit());
         assert_eq!(
-            finish_wallpaper_wait(true, crate::wallpaper::Pending::default()),
+            finish_wallpaper_wait(Pending::default()),
             AfterWallpaper::Quit
         );
         with(|c| {
@@ -1527,26 +1540,17 @@ mod tests {
         // quitting and no Space change intervened.
         with(|c| c.wallpaper_changing = true);
         assert!(defer_quit());
-        assert_eq!(
-            finish_wallpaper_wait(false, crate::wallpaper::Pending::default()),
-            AfterWallpaper::Quit
-        );
+        assert_eq!(finish_wallpaper_wait(late()), AfterWallpaper::Quit);
 
         with(|c| c.wallpaper_changing = true);
-        assert_eq!(
-            finish_wallpaper_wait(false, crate::wallpaper::Pending::default()),
-            AfterWallpaper::Idle
-        );
+        assert_eq!(finish_wallpaper_wait(late()), AfterWallpaper::Idle);
         assert_eq!(with(|c| c.unconfirmed_wallpaper.is_some()), Some(true));
 
         with(|c| {
             c.wallpaper_changing = true;
             c.deferred_desktop = Some(false);
         });
-        assert_eq!(
-            finish_wallpaper_wait(false, crate::wallpaper::Pending::default()),
-            AfterWallpaper::Sync(false)
-        );
+        assert_eq!(finish_wallpaper_wait(late()), AfterWallpaper::Sync(false));
         assert_eq!(with(|c| c.unconfirmed_wallpaper.is_some()), Some(false));
     }
 

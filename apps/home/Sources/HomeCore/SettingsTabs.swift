@@ -165,7 +165,7 @@ struct SettingsTabs: View {
                 Heading("Tour")
                 Spacer()
                 Button(showTour ? "Restart Tour" : "Take the Tour Again", action: openTour)
-                    .accessibilityHint("Shows the three-step introduction at the top of Settings.")
+                    .accessibilityHint("Shows the introduction at the top of Settings.")
             }
             .padding(8).padding(.trailing, 8)
             .headerWash().clipShape(.rect(cornerRadius: 12)).raisedCard()
