@@ -16,7 +16,7 @@ const REPOSE: f32 = 0.25;
 const PACKED_REPOSE: f32 = 0.72;
 const MAX_PARTICLES: u32 = 20000u;
 // Clumps of thrown snow follow the flakes in the particle buffer, used in turn.
-const DEBRIS: u32 = 4096u;
+const DEBRIS: u32 = SLOTS * COLS;
 const PARTICLES: u32 = MAX_PARTICLES + DEBRIS;
 const DEBRIS_LIFE: f32 = 4.0;
 // Points per second squared, pulling clumps down.
@@ -625,10 +625,6 @@ fn torn(slot: u32, c: u32) -> bool {
 // clumps this frame. Snow hidden behind a window in front goes unseen.
 fn toss(slot: u32, c: i32, clump: u32, base: f32, h: f32, vel: vec2f, spread: vec4f) {
     let surf = params.surface[slot];
-    // Too much fell at once for all of it to be seen.
-    if surf.debris == DEBRIS {
-        return;
-    }
     var s = pcg(slot * COLS + clump) ^ pcg(bitcast<u32>(params.time));
     var p: Particle;
     p.pos.x = surf.x0 + (f32(c) + rand(&s)) * surf.col_w;
