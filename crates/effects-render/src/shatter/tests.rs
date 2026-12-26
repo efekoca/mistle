@@ -486,6 +486,13 @@ fn a_sweep_across_ambient_snow_clears_the_coal_and_carrot_but_empty_air_stays_id
         snow.step(&[], &[]);
         assert_eq!(snow.shatter.airborne_time, before);
         assert_eq!(snow.shatter_accessory_count(), 8);
+        snow.set_pointer(5.1, [40., y]);
+        snow.step(&[], &[]);
+        assert_eq!(
+            snow.shatter_accessory_count(),
+            8,
+            "diagonal misses the outfit"
+        );
         snow.hide_pointer();
         let height = y - f64::from(crate::max_height(slot));
         snow.set_pointer(5.2, [760., height]);
