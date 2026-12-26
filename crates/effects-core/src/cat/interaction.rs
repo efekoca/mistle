@@ -263,6 +263,16 @@ impl CatSchedule {
     /// Fall from the last displayed position, even if the edge disappeared
     /// during the previous landing's descent or recovery.
     pub fn leave_edge(&mut self, x: f64, surface: Surface, distances: [f64; 2]) {
+        if self.nap.inside
+            && self.nap.x.is_some()
+            && !self.over_rim()
+            && matches!(self.state, Alarm | Spin | Dash)
+        {
+            // The destination vanished, but she hasn't left the box yet.
+            self.enter(Startled);
+            self.flinch_in_place = true;
+            return;
+        }
         if self.state == Land {
             self.marker = 0;
         } else {

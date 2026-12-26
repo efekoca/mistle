@@ -62,7 +62,7 @@ impl Flight {
 #[derive(Default)]
 pub(super) struct Nap {
     /// The middle of the box.
-    x: Option<f64>,
+    pub(super) x: Option<f64>,
     /// It is neither held nor on its way.
     pub(super) rests: bool,
     pub(super) inside: bool,

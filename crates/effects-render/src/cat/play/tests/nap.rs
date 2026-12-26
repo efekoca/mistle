@@ -517,6 +517,17 @@ fn she_is_out_of_the_box_and_up_in_time_for_the_plow() {
 }
 
 #[test]
+fn an_escape_cancelled_before_takeoff_keeps_her_in_the_box() {
+    let mut s = Scene::boxed(30, None, Sleep);
+    s.tree([1282., 982.]);
+    s.start();
+    s.until(Alarm);
+    s.g.desk.set_tree(false, true);
+    s.step();
+    assert!(s.in_box());
+}
+
+#[test]
 fn the_box_needs_room_for_a_run_even_with_an_edge_in_reach() {
     let mut s = Scene::boxed(30, None, Sleep);
     s.windows.push(Window {
