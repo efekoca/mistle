@@ -77,7 +77,7 @@ impl Cat {
         let held = matches!(self.state, State::Carried | State::Dangle);
         self.nest.filter(|nest| {
             let there = nest.rests && self.perch.is_none() && (nest.base[1] - lane).abs() < 0.5;
-            self.schedule.in_box() || held || there
+            self.schedule.in_box() || self.over_box || held || there
         })
     }
 

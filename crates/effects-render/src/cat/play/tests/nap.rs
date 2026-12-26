@@ -204,6 +204,17 @@ fn let_go_over_the_box_from_above_she_comes_down_in_it() {
 }
 
 #[test]
+fn a_quick_drop_from_the_floor_can_reach_the_box_on_the_dock() {
+    let mut s = Scene::drowsy(Facing::Right, 30, 160., Some(DOCK_RECT));
+    s.idle = None;
+    let offset = s.g.press();
+    s.g.drag(offset, BOX, 700.);
+    s.g.desk.release(0.2);
+    assert_eq!(s.step(), Land);
+    assert!(s.g.cat.schedule.in_box());
+}
+
+#[test]
 fn a_drop_beside_the_box_finds_the_window_even_between_frames() {
     let mut s = Scene::drowsy(Facing::Right, 30, 800., None);
     s.idle = None;
