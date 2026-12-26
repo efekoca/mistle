@@ -90,7 +90,7 @@ impl FrameSet {
             "turn" | "turnOut" => "reachTurn",
             "sitTurn" | "sitTurnOut" | "front" => "reachPivot",
             // Both forepaws can be well above every entry row. Let the original arc finish.
-            "shy" | "shove" | "shoveNear" => return,
+            "shy" | "shove" | "shoveNear" | "peer" | "hop" | "settle" | "hopOut" => return,
             "wash" | "scratch" | "preen" | "watch" => "reachLife",
             "loaf" | "curl" | "sleep" | "wake" => "reachRest",
             "absorb" | "softLand" | "cushion" | "land" | "flinch" | "quietFlinch" | "spring"

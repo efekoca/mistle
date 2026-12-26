@@ -253,11 +253,11 @@ fn bands_follow_the_box_and_balls_win_overlaps() {
     for outside in [[x + 40., y - 32.], [x - 42., y - 2.], [x, y]] {
         assert!(d.cozy_box_hit(outside).is_none());
     }
-    assert!(!d.cozy_box_front(ObjectLayer::Moving));
-    assert!(d.cozy_box_front(ObjectLayer::Front));
+    assert!(!d.cozy_box_front(ObjectLayer::Moving, false));
+    assert!(d.cozy_box_front(ObjectLayer::Front, false));
     lift(&mut d, [-230., -50.]);
-    assert!(d.cozy_box_front(ObjectLayer::Moving));
-    assert!(!d.cozy_box_front(ObjectLayer::Behind));
+    assert!(d.cozy_box_front(ObjectLayer::Moving, false));
+    assert!(!d.cozy_box_front(ObjectLayer::Behind, false));
     assert_eq!(d.cozy_box_base(), Some([HALF, HEIGHT]));
     d.drag([1500., 100.], 0.2);
     assert_eq!(d.cozy_box_base(), Some([800. - HALF, 112.]));

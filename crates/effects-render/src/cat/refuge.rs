@@ -480,14 +480,15 @@ impl Flight {
 type Found = (f64, Option<f64>, Refuge, Flight);
 
 impl Cat {
-    /// The best edge to run for, once it is time to run, and how long the plow has to hold off.
+    /// The best edge to run for from that spot, in `wait` seconds at the soonest, once it is time to
+    /// go. And how long the plow has to hold off.
     pub(super) fn find_refuge(
         &self,
         snow: &Snow,
         view: View<'_>,
         plow: &Plow,
         [lane, beyond]: [Lane; 2],
-        from: f64,
+        (from, wait): (f64, f64),
     ) -> Option<(Refuge, Flight, f64)> {
         self.drawing.preview_frame()?;
         let [tip, speed] = plow.approach()?;
@@ -525,8 +526,8 @@ impl Cat {
                     ok.then_some((away, now.then_some(held / speed)))
                 }
             };
-            // It takes less than three seconds to get going.
-            let close = from - tip <= 3. * speed + NOTICE;
+            // It takes less than three seconds more to get going.
+            let close = from - tip <= (wait + 3.) * speed + NOTICE;
             let down = Off::Down(Drop {
                 end: lane.span[1],
                 height: beyond.y - lane.y,

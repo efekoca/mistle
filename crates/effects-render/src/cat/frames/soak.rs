@@ -167,7 +167,8 @@ fn check_pixels(set: &mut FrameSet) {
     );
 }
 
-/// Played by the escapes from the plow, which need the plow and an edge to climb.
+/// Played by the escapes from the plow and the leaps over the rim of the Cozy Box, which need more
+/// than a cat.
 fn fleeing(track: &str) -> bool {
     running(track) && track != "shy"
         || matches!(track, "alarm" | "alarmStand" | "reachDash" | "reachWall")
@@ -447,7 +448,13 @@ fn source(
             }
         }
     }
+    let napping = matches!(state, Peer | Settle);
+    if napping {
+        // Not every nap is in the box. Nothing holds up the next one.
+        timing.beats.iter_mut().for_each(|b| b.states = &[]);
+    }
     let mut cat = CatSchedule::new(percent, 720., timing);
+    cat.set_box(napping.then_some(832.));
     let mut now = 0;
     if (state == Turn && matches!(percent, 12 | 60)) || (state == Crouch && percent <= 40) {
         cat.update(0, input, &[Event::SupportLowered]);
@@ -533,7 +540,9 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
             .iter()
             .copied()
             .chain([Pounce])
-            .filter(|s| !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy))
+            .filter(|s| {
+                !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy | Peer | Settle)
+            })
             .map(|s| (s, None));
         let beats = TIMING
             .beats
@@ -564,7 +573,11 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
                                 Petted
                             },
                         ),
-                        (Some(Event::SupportLowered), Land),
+                        (
+                            Some(Event::SupportLowered),
+                            // The box holds her.
+                            if state == Settle { Settle } else { Land },
+                        ),
                         (
                             Some(Event::BallContact {
                                 id: 7,
@@ -753,6 +766,25 @@ fn pose_step(set: &FrameSet, a: Pose, b: Pose) -> (f32, f32) {
             .fold(0., f32::max)
     };
     (step(&from.feet, &to.feet), step(&from.centers, &to.centers))
+}
+
+#[test]
+fn a_hurried_leap_out_of_the_box_leaves_out_the_wiggle_unseen() {
+    let dir = testing::require_cat_frames!();
+    use effects_core::CatCoat::*;
+    for coat in [Ginger, Grey, Black, White] {
+        let mut set = testing::load_coat(&dir, coat);
+        let at = |ms| {
+            (
+                "hopOut",
+                leap_phase(ms, 2000., TIMING.clip(HopOut).duration[0]),
+            )
+        };
+        let (lowered, wiggled) = (at(1250.), at(2000.));
+        assert!(pose_step(&set, lowered, wiggled).0 < 0.1);
+        let changed = pixel_delta(&mut set, lowered, wiggled);
+        assert!(changed < jump_limits(60).2 / 3, "{coat:?} {changed}");
+    }
 }
 
 #[test]

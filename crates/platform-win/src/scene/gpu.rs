@@ -810,6 +810,11 @@ impl Scene {
         }
     }
 
+    pub fn cat_in_box(&self) -> bool {
+        let resident = self.cat.as_ref();
+        resident.is_some_and(|resident| resident.cat.behind_box())
+    }
+
     /// Polls any completed snow-bed readback into the resident cat and passes it to `f`.
     pub fn with_cat<R>(&mut self, f: impl FnOnce(Option<&mut effects_render::cat::Cat>) -> R) -> R {
         let Some(resident) = self.cat.as_mut() else {

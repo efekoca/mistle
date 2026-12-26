@@ -49,6 +49,8 @@ pub struct CatBody<'a> {
     /// Captures have a head socket and can rebound a fast incoming ball.
     /// Vector art only has spine sockets and keeps its original hit response.
     pub rebound_speed: Option<f64>,
+    /// In the Cozy Box, the front of which keeps off what rolls past.
+    pub boxed: bool,
     pub view: View<'a>,
     pub hit: Option<Event>,
     pub splat: Option<Splat>,
@@ -89,6 +91,9 @@ impl CatBody<'_> {
         let id = object.id;
         let next = object.flight.as_mut().unwrap();
         next.touching_cat = false;
+        if self.boxed && flight.rolling {
+            return false;
+        }
         let [vx, vy] = flight.vel;
         let position = |t: f64| {
             if flight.rolling {

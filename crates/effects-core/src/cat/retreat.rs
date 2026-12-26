@@ -23,6 +23,7 @@ impl CatSchedule {
         let ahead = (x - self.x) * self.facing.sign();
         self.state == Sit
             && self.stage == Stage::Hold
+            && !self.nap.inside
             && self.dock == dock
             && ahead > 0.
             && ahead <= 90.

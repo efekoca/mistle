@@ -16,6 +16,7 @@ mod tree;
 mod undo;
 
 pub use cat::{CAT_DRAG_THRESHOLD, CatCarry, CatCommand, CatPart, CatTarget, SNOW_BINS};
+pub(crate) use cozy_box::LEAP;
 use packing::{Joint, Packing};
 use play::CatBody;
 pub use play::Splat;
@@ -1319,11 +1320,6 @@ impl Desk {
                 .find_map(|(i, o)| o.balls.iter().rposition(|b| b.contains(at)).map(|j| (i, j)))
         };
         found(true).or_else(|| found(false))
-    }
-
-    /// Whether a ball hides the cat at `at`.
-    fn before_cat(&self, at: [f64; 2]) -> bool {
-        self.under(at).is_some_and(|(i, _)| self.objects[i].near)
     }
 
     /// The ball under `at`.

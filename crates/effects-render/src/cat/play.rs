@@ -11,6 +11,7 @@ use effects_core::{
 
 /// Points between a ball's foot and the cat's within which they stand on the same surface.
 const LEVEL: f64 = 4.;
+const FREE: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
 /// When the paws let go of the hugged ball.
 const HUG_RELEASE_MS: f64 = 6_440.;
 /// The head, chest and hips as a ball on the ground touches them.
@@ -91,12 +92,19 @@ impl Cat {
     /// Loose balls roll out of her way while she is on the ground. A run passes in front of them.
     fn make_way(&mut self, snow: &Snow, desk: &mut Desk) {
         let grounded = self.perch.is_none()
+            && !self.schedule.in_box()
             && !matches!(
                 self.state,
                 State::Carried | State::Dangle | State::Dash | State::Leap | State::Climb
             );
+        if self.schedule.in_box() {
+            // What stands in the way when she wants out.
+            let base = self.nest.map(|nest| [nest.x(), nest.y(0.)]);
+            let limits = base.map(|at| desk.limits(at, self.schedule.strength(), None));
+            return self.schedule.set_limits(limits.unwrap_or(FREE));
+        }
         if !grounded {
-            return self.schedule.set_limits([f64::NEG_INFINITY, f64::INFINITY]);
+            return self.schedule.set_limits(FREE);
         }
         self.drawing.ground(&self.bed, snow);
         let drawing = &self.drawing;
@@ -124,7 +132,7 @@ impl Cat {
     // Only a retreat needs a clear path past loose toys, the trunk and foreground windows.
     fn retreat_limits(&mut self, desk: &Desk, view: View<'_>) {
         let [x, ground] = self.drawing.uniforms.anchor.map(f64::from);
-        let mut limits = [f64::NEG_INFINITY, f64::INFINITY];
+        let mut limits = FREE;
         let mut avoid = |left: f64, right: f64| {
             if left <= x {
                 limits[0] = limits[0].max(right);
@@ -191,8 +199,8 @@ impl Cat {
     }
 
     fn observe(&mut self, desk: &Desk, view: View<'_>, idle: Option<IdleSample>) -> Option<Event> {
-        if self.perch.is_some() {
-            // Balls never rest on a window, so there is nothing up there to play with.
+        if self.perch.is_some() || self.schedule.in_box() {
+            // Balls never rest on a window or in the box, so there is nothing to play with.
             return self.schedule.target().map(|b| Event::BallGone(b.id));
         }
         let [x, y] = self.drawing.uniforms.anchor.map(f64::from);
@@ -260,6 +268,7 @@ impl Play<'_> {
         } = *self;
         let p = snow.params();
         cat.tree = desk.tree_flank();
+        cat.see_box(desk);
         // Front objects, unlike the cat, are never behind a window or its drag fade.
         let obstacles = object_windows(layer, windows);
         if cat.drawing.frames.is_none() {
@@ -324,6 +333,7 @@ impl Play<'_> {
             cat.finish_frame(snow, desk.holding_cat() || desk.holding_ball());
             let paws = cat.snow_contacts(p.track_mask);
             let changed = desk.step_on_desktop(f64::from(p.dt), snow.dock(), obstacles);
+            cat.ride_along(desk);
             cat.make_way(snow, desk);
             return (changed, paws);
         }
@@ -339,6 +349,7 @@ impl Play<'_> {
                     .drawing
                     .preview_frame()
                     .map(|_| cat.schedule.timing().impact_speed),
+                boxed: cat.schedule.in_box(),
                 view: play_view,
                 hit: None,
                 splat: None,
@@ -453,6 +464,7 @@ impl Play<'_> {
             let mut body = CatBody {
                 spine: drawing.contact.spine.map(|s| drawing.world(s)),
                 rebound_speed: captured.then_some(cat.schedule.timing().impact_speed),
+                boxed: cat.schedule.in_box(),
                 view: play_view,
                 hit: None,
                 splat: None,
@@ -473,6 +485,7 @@ impl Play<'_> {
         cat.elapsed_ms = end;
         cat.finish_frame(snow, true);
         let paws = cat.snow_contacts(p.track_mask);
+        cat.ride_along(desk);
         cat.make_way(snow, desk);
         (desk.take_saved(), paws)
     }

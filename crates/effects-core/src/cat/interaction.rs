@@ -107,6 +107,7 @@ impl CatSchedule {
         let mut near = None;
         let mut plow_near = false;
         let mut refuge = None;
+        let mut leave_box = false;
         let mut burst = None;
         for &event in events {
             match event {
@@ -147,6 +148,7 @@ impl CatSchedule {
                 Event::SnowAccumulated => self.snow = true,
                 Event::PlowNear => plow_near = true,
                 Event::Flee(to) => refuge = Some(to),
+                Event::LeaveBox => leave_box = true,
                 Event::BallNear(b) => near = Some(b),
                 Event::BallContact { id, speed, rear } => {
                     if speed >= self.timing.impact_speed && self.impact != Some(id) {
@@ -185,7 +187,9 @@ impl CatSchedule {
             self.ball = None;
         } else if let Some(to) = refuge.filter(|&to| self.escape_ms(to).is_some()) {
             self.flee(to);
-        } else if plow_near && !self.plow_reacted {
+        } else if leave_box {
+            self.rush_out();
+        } else if plow_near && !self.plow_reacted && !self.nap.hurry {
             if matches!(self.state, Sleep | LieDown) {
                 self.plow_reacted = true;
                 if self.state == Sleep && self.stage == Stage::Hold {
@@ -243,10 +247,11 @@ impl CatSchedule {
 
     pub(super) fn place(&mut self, x: f64, surface: Surface) {
         let margin = self.timing.edge_margin;
-        self.x = surface.anchor(x, margin);
+        let boxed = self.drop_into_box();
+        self.x = boxed.unwrap_or_else(|| surface.anchor(x, margin));
         (self.span, self.dock) = surface.span(self.x, margin);
         let [a, b] = self.span;
-        if b - a >= 2. * margin {
+        if boxed.is_none() && b - a >= 2. * margin {
             self.x = self.x.clamp(a + margin, b - margin);
         }
         // Where it comes down it meets the plow anew.
@@ -379,7 +384,12 @@ impl CatSchedule {
     }
 
     fn notice(&mut self, b: Ball) {
-        if self.visiting || self.plow || self.struck || (self.working && !b.user_thrown) {
+        if self.nap.inside
+            || self.visiting
+            || self.plow
+            || self.struck
+            || (self.working && !b.user_thrown)
+        {
             return;
         }
         let tracking = self.ball.is_some_and(|ball| ball.id == b.id);

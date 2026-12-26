@@ -139,8 +139,12 @@ impl Cat {
         let [width, floor] = snow.params().screen.map(f64::from);
         let margin = self.schedule.timing().edge_margin.min(width * 0.5);
         let x = anchor[0].clamp(margin, width - margin);
+        self.hold_over_box([x, anchor[1]]);
         let dock = ledge(snow).filter(|d| (d.x..=d.x + d.width).contains(&x));
-        let (slot, base) = dock.map_or((0, floor), |d| (DOCK, d.y));
+        let (slot, base) = match self.nest.filter(|_| self.over_box) {
+            Some(nest) => (SLOTS, nest.seat()),
+            None => dock.map_or((0, floor), |d| (DOCK, d.y)),
+        };
         let fresh = self.bed.fresh(snow, slot);
         let touches = |[dx, dy]: [f32; 2]| {
             let support = if fresh {
@@ -203,11 +207,12 @@ impl Cat {
         match command {
             Some(CatCommand::Drop { anchor }) => {
                 let grounded = self.carry_to(snow, anchor, false);
-                self.perch = if grounded {
+                self.perch = if grounded || self.behind_box {
                     None
                 } else {
                     self.drop_edge(snow, view, anchor)
                 };
+                self.over_box &= self.perch.is_none();
                 Some(Event::Dropped { x: anchor[0] })
             }
             Some(CatCommand::Pet) => Some(Event::Petted),
@@ -247,6 +252,7 @@ impl Cat {
         let drawing = self.visible()?;
         let out_of_reach = match self.state {
             State::Pounce | State::Carried | State::Dangle | State::Startled => true,
+            State::Hop | State::HopOut => true,
             State::Alarm | State::Spin | State::Dash | State::Leap | State::Alight => true,
             State::Climb => self.stage != Stage::Hold,
             State::Land => !(drawing.uniforms.land_t < 1. && self.schedule.catching_fall()),
@@ -258,7 +264,8 @@ impl Cat {
         let params = snow.params();
         let u = &drawing.uniforms;
         let clinging = self.state == State::Climb;
-        let reliable = clinging || self.bed.fresh(snow, u.slot as usize);
+        let boxed = self.schedule.in_box();
+        let reliable = clinging || boxed || self.bed.fresh(snow, u.slot as usize);
         let lift = if reliable {
             self.bed.cat_lift(u, snow)
         } else {
@@ -267,6 +274,7 @@ impl Cat {
         let anchor = [u.anchor[0], u.anchor[1] - lift].map(f64::from);
         let mut target = CatTarget::new(anchor, params.screen.map(f64::from));
         target.falling = self.state == State::Land;
+        target.boxed = self.behind_box;
         for mut part in drawing.parts.iter().flatten().copied() {
             part.center[0] += anchor[0];
             part.center[1] += anchor[1];
@@ -296,7 +304,9 @@ impl Cat {
         }
         let x0 = anchor[0] - REACH;
         let width = 2. * REACH;
-        let tops = if reliable {
+        let tops = if boxed {
+            [f64::INFINITY; SNOW_BINS]
+        } else if reliable {
             self.bed.crests(snow, x0, width)
         } else {
             [anchor[1] - UNRELIABLE_BURIAL; SNOW_BINS]

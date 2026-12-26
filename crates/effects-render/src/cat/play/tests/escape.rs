@@ -1,7 +1,7 @@
 use super::*;
 
-const SCREEN: [f64; 2] = [1512., 982.];
-const DOCK_RECT: Rect = Rect::new(340., 916., 832., 66.);
+pub(super) const SCREEN: [f64; 2] = [1512., 982.];
+pub(super) const DOCK_RECT: Rect = Rect::new(340., 916., 832., 66.);
 /// Leaves too little of the floor to jump down to.
 const LONG_DOCK: Rect = Rect::new(120., 916., 1272., 66.);
 /// Leaves a good part of the floor on both sides.
@@ -10,12 +10,13 @@ const SHORT_DOCK: Rect = Rect::new(436., 916., 640., 66.);
 /// Sets a scene up or takes it to some moment.
 type Act<'a> = &'a dyn Fn(&mut Scene);
 
-struct Scene {
-    g: Game,
-    plow: Plow,
-    windows: Vec<Window>,
+pub(super) struct Scene {
+    pub(super) g: Game,
+    pub(super) plow: Plow,
+    pub(super) visit: Visit,
+    pub(super) windows: Vec<Window>,
     layer: ObjectLayer,
-    idle: Option<IdleSample>,
+    pub(super) idle: Option<IdleSample>,
 }
 
 impl Scene {
@@ -23,7 +24,7 @@ impl Scene {
         Self::facing(Facing::Right, fps, x, dock, CatTiming::default)
     }
 
-    fn facing(
+    pub(super) fn facing(
         facing: Facing,
         fps: usize,
         x: f64,
@@ -44,6 +45,7 @@ impl Scene {
         let mut scene = Self {
             g,
             plow: Plow::default(),
+            visit: Visit::default(),
             windows: vec![],
             layer: ObjectLayer::Front,
             idle: None,
@@ -54,7 +56,7 @@ impl Scene {
         scene
     }
 
-    fn tree(&mut self, at: [f64; 2]) {
+    pub(super) fn tree(&mut self, at: [f64; 2]) {
         let desk = &mut self.g.desk;
         desk.set_tree(true, true);
         desk.set_tree_layout(1., 0.);
@@ -75,7 +77,7 @@ impl Scene {
     }
 
     /// Covers the side of the screen with a panel that is nothing to climb itself.
-    fn cover_side(&mut self) {
+    pub(super) fn cover_side(&mut self) {
         self.layer = ObjectLayer::Behind;
         self.windows.push(Window {
             id: 9,
@@ -90,10 +92,11 @@ impl Scene {
         self.g.cat.limit_window_perches(screen, panels);
     }
 
-    fn step(&mut self) -> State {
+    pub(super) fn step(&mut self) -> State {
         let dt = f64::from(self.g.snow.params().dt);
         let dock = self.g.snow.dock();
         self.plow.step(dt, SCREEN, dock, false, false);
+        self.visit.step(dt, SCREEN, dock, false);
         self.g.snow.step_objects_with_cat(
             &mut self.g.desk,
             self.layer,
@@ -103,7 +106,7 @@ impl Scene {
             Some(Play {
                 cat: &mut self.g.cat,
                 idle: self.idle,
-                visit: &Visit::default(),
+                visit: &self.visit,
                 plow: &self.plow,
             }),
         );
@@ -111,13 +114,13 @@ impl Scene {
         self.g.cat.state
     }
 
-    fn start(&mut self) {
+    pub(super) fn start(&mut self) {
         self.plow.start(SCREEN, self.g.snow.dock());
         assert!(self.plow.running());
     }
 
     /// Steps until the cat is in `state`.
-    fn until(&mut self, state: State) {
+    pub(super) fn until(&mut self, state: State) {
         for _ in 0..4000 {
             if self.step() == state {
                 return;
@@ -136,7 +139,7 @@ impl Scene {
     }
 
     /// The head and the body on the screen.
-    fn parts(&self) -> [[f64; 2]; 2] {
+    pub(super) fn parts(&self) -> [[f64; 2]; 2] {
         let d = &self.g.cat.drawing;
         let [x, y] = d.uniforms.anchor.map(f64::from);
         std::array::from_fn(|i| {
@@ -170,7 +173,7 @@ impl Scene {
 }
 
 /// Runs one pass of the plow and returns the states the cat went through.
-fn pass(s: &mut Scene, fps: usize) -> Vec<State> {
+pub(super) fn pass(s: &mut Scene, fps: usize) -> Vec<State> {
     let mut states = vec![s.g.cat.state];
     let mut last = s.parts();
     s.start();

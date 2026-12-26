@@ -20,6 +20,7 @@ mod bed;
 mod carry;
 mod dusting;
 mod frames;
+mod nest;
 mod perch;
 mod refuge;
 mod rest;
@@ -390,6 +391,9 @@ impl Drawing {
             u.land_t = fall.down as f32;
             [u.from_dock_x0, u.from_dock_width] = dock;
         }
+        if let Some(boxed) = frame.boxed {
+            u.boxed(boxed.within, landing.is_some());
+        }
         self.sample_frame(frame, swing, landing);
     }
 }
@@ -416,12 +420,14 @@ impl Passing {
     fn events(
         &mut self,
         lane: Option<bool>,
+        boxed: bool,
         cat_x: f64,
         visit: &Visit,
         plow: &Plow,
         out: &mut [Event],
     ) -> usize {
-        let visiting = lane.is_some() && visit.on_dock() == lane;
+        // A visitor leaves the cat in the box alone.
+        let visiting = lane.is_some() && !boxed && visit.on_dock() == lane;
         let raised = visiting && visit.lantern_raised();
         let plowing = lane.is_some() && plow.on_dock() == lane;
         let mut n = 0;
@@ -514,6 +520,9 @@ pub struct Cat {
     dusting: dusting::Dusting,
     /// A window is in front of her.
     covered: bool,
+    nest: Option<nest::Nest>,
+    over_box: bool,
+    behind_box: bool,
     pub drawing: Drawing,
     bed: Bed,
     needs_bed: bool,
@@ -555,6 +564,9 @@ impl Cat {
             state: State::Sit,
             stage: Stage::Hold,
             covered: false,
+            nest: None,
+            over_box: false,
+            behind_box: false,
             bed: Bed::default(),
             needs_bed: false,
             pendulum: carry::Pendulum::default(),
@@ -820,6 +832,10 @@ impl Cat {
     ) -> Frame<'_> {
         let p = snow.params();
         let [width, bottom] = p.screen.map(f64::from);
+        let nest = self.nest(bottom);
+        self.schedule.set_box(nest.map(|nest| nest.x()));
+        self.schedule.hold_over_box(self.over_box);
+        let boxed = self.schedule.in_box();
         let mut lost = false;
         if let Some(edge) = self.perch
             && !signals.iter().any(|e| matches!(e, Event::Dropped { .. }))
@@ -845,7 +861,9 @@ impl Cat {
         let mut events = [Event::HesperEnd; 16];
         let cat_x = f64::from(self.drawing.uniforms.anchor[0]);
         let lane = self.perch.is_none().then_some(self.dock_y.is_some());
-        let mut n = self.passing.events(lane, cat_x, visit, plow, &mut events);
+        let mut n = self
+            .passing
+            .events(lane, boxed, cat_x, visit, plow, &mut events);
         if self.passing.visit {
             visit.welcome(self.host(snow, visit), view.windows);
         }
@@ -887,7 +905,8 @@ impl Cat {
         let held = signals
             .iter()
             .any(|e| matches!(e, Event::Pressed | Event::PickedUp | Event::Dropped { .. }));
-        let mut leave = lost.then_some(cat_x);
+        let emptied = boxed && nest.is_none();
+        let mut leave = (lost || emptied).then_some(cat_x);
         if held {
             // The hand decides.
         } else if self.flight.is_some() || matches!(self.state, State::Leap | State::Climb) {
@@ -897,16 +916,21 @@ impl Cat {
                 None => {}
             }
         } else if plow.running()
-            && lane == Some(lane_at(cat_x).dock)
+            && let Some(from) = self.schedule.runs_from(cat_x)
+            && lane == Some(lane_at(from.0).dock)
             && let Some((refuge, flight, held)) = {
-                let under = lane_at(cat_x);
+                let under = lane_at(from.0);
                 let lanes = [under, lane_at(under.span[1] + 1.)];
-                self.find_refuge(snow, view, plow, lanes, cat_x)
+                self.find_refuge(snow, view, plow, lanes, from)
             }
         {
-            events[n] = Event::Flee(refuge);
+            if boxed {
+                events[n] = Event::LeaveBox;
+            } else {
+                events[n] = Event::Flee(refuge);
+                self.flight = Some(flight);
+            }
             n += 1;
-            self.flight = Some(flight);
             plow.hold_off(held);
         }
         let mut from = self.drawing.uniforms.anchor;
@@ -920,7 +944,11 @@ impl Cat {
         }
         let prev_dock = self.dock_span;
         let clip = *self.schedule.timing().clip(State::Land);
-        let distances = [floor, d.map_or(floor, |d| d.y)].map(|y| y - f64::from(from[1]));
+        let ground = match self.seat_in_box().filter(|_| leave.is_none()) {
+            Some(seat) => [seat; 2],
+            None => [floor, d.map_or(floor, |d| d.y)],
+        };
+        let distances = ground.map(|y| y - f64::from(from[1]));
         let leaping = matches!(self.state, State::Dash | State::Leap | State::Climb);
         if let Some(x) = leave {
             self.schedule.leave_edge(x, surface, distances);
@@ -934,9 +962,10 @@ impl Cat {
             attention,
         );
         let dive = self.flight.and_then(|flight| flight.diving(&frame));
-        let target_y = match dive {
-            Some(fall) => floor - fall.height,
-            None => d.filter(|_| frame.on_dock).map_or(floor, |d| d.y),
+        let target_y = match (dive, frame.boxed.zip(nest)) {
+            (_, Some((boxed, nest))) => nest.y(boxed.rise),
+            (Some(fall), _) => floor - fall.height,
+            _ => d.filter(|_| frame.on_dock).map_or(floor, |d| d.y),
         } as f32;
         let carried = matches!(frame.state, State::Carried | State::Dangle);
         if frame.state == State::Land {
@@ -972,7 +1001,8 @@ impl Cat {
         }
         if let Some(d) = d.filter(|_| frame.on_dock && !carried) {
             self.dock_span = dock_surface(snow);
-            if frame.state == State::Land || self.dock_y.is_none_or(|y| d.y < y) {
+            let along = frame.state == State::Land || frame.boxed.is_some();
+            if along || self.dock_y.is_none_or(|y| d.y < y) {
                 self.dock_y = Some(d.y);
             }
         } else {
@@ -1039,11 +1069,16 @@ impl Cat {
             PawSlot::Floor
         };
         let flying = grip.is_some() || dive.is_some_and(|fall| fall.flying);
-        let support = (!carried && self.landing.is_none() && !flying).then_some(slot);
+        let grounded = !carried && self.landing.is_none() && !flying && frame.boxed.is_none();
+        let support = grounded.then_some(slot);
         if support != self.footfall_support {
             self.drawing.clear_footfalls();
             self.footfall_support = support;
         }
+        self.behind_box = frame
+            .boxed
+            .map_or(carried && self.over_box, |boxed| boxed.behind);
+        self.over_box &= carried;
         self.drawing.grip = grip;
         self.drawing.dive = dive.map(|fall| (fall, self.dock_span));
         self.drawing
@@ -1079,7 +1114,10 @@ impl Cat {
             } else {
                 d.filter(|_| frame.on_dock)
             };
-            let (slot, base) = edge.map_or((window_slot.unwrap_or(0), floor), |d| (DOCK, d.y));
+            let (slot, base) = match self.nest.filter(|_| self.behind_box) {
+                Some(nest) => (SLOTS, nest.seat()),
+                None => edge.map_or((window_slot.unwrap_or(0), floor), |d| (DOCK, d.y)),
+            };
             let u = &self.drawing.uniforms;
             // Metal already takes over a share of the bed lift during Land.
             let remaining = if self.bed.fresh(snow, slot) {

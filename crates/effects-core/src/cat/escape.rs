@@ -316,7 +316,13 @@ impl CatSchedule {
 
     /// Milliseconds until the cat runs, and from there until it is up the edge.
     pub fn escape_ms(&self, refuge: Refuge) -> Option<[Ms; 2]> {
-        let x = self.x + self.walk_offset();
+        let (x, wait, facing) = if self.nap.inside {
+            let (x, wait) = self.hurry_out()?;
+            (x, wait, Facing::Right)
+        } else {
+            let gather = self.timing.gather[0] as f64 * self.rouse();
+            (self.x + self.walk_offset(), gather as Ms, self.facing)
+        };
         let [a, b] = self.span;
         if self.reduced
             || self.plow_reacted
@@ -328,8 +334,8 @@ impl CatSchedule {
         }
         let ms = |state| self.timing.clip(state).duration[0];
         let (_, route) = refuge.route(x)?;
-        let mut alarm = ms(Alarm) + (self.timing.gather[0] as f64 * self.rouse()) as Ms;
-        if refuge.side != self.facing {
+        let mut alarm = ms(Alarm) + wait;
+        if refuge.side != facing {
             alarm += ms(Spin);
         }
         let run = route.total() + refuge.leap_ms(ms(Leap)) + refuge.climb_ms();

@@ -74,6 +74,11 @@ impl Scene {
         self.cat.take();
     }
 
+    pub(crate) fn cat_in_box(&self) -> bool {
+        let resident = self.cat.borrow();
+        resident.as_ref().is_some_and(|r| r.cat.behind_box())
+    }
+
     pub(crate) fn cat_place(&self) -> Option<CatPlace> {
         self.cat.borrow().as_ref().map(|r| r.cat.place())
     }
