@@ -266,12 +266,7 @@ fn bands_follow_the_box_and_balls_win_overlaps() {
     d.release(0.3);
     assert_eq!(show(&mut d, None), [x, y]);
     d.add(x);
-    let mut cat = crate::objects::CatTarget::new([x, y], SIZE);
-    cat.push_part(crate::objects::CatPart {
-        center: at,
-        axes: [12.; 2],
-        rotation: [1., 0.],
-    });
+    let cat = crate::objects::cat::tests::target([x, y], SIZE, |_, _| true);
     d.set_cat(Some(cat));
     assert!(d.grab(at, 0.35) && d.holding_cat());
     d.cancel_cat();

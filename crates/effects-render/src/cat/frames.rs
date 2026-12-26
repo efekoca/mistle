@@ -3,7 +3,7 @@
 use super::*;
 use effects_core::{
     cat::{BOUND_MS, BURST_MS, Beat, Cue, STROKE_MS, bolt_phase, rouse},
-    objects::CatPart,
+    objects::{Outline, PICTURE},
 };
 use std::{
     collections::BTreeMap,
@@ -204,12 +204,11 @@ struct Capture {
 }
 
 impl Capture {
-    /// The head, chest and hips a click can land on, for where their centers are drawn.
-    fn parts(&self, centers: [[f32; 2]; 3], rotation: [f32; 2]) -> [CatPart; 3] {
-        std::array::from_fn(|i| CatPart {
+    /// The head, chest and hips for where their centers are drawn.
+    fn parts(&self, centers: [[f32; 2]; 3]) -> [Part; 3] {
+        std::array::from_fn(|i| Part {
             center: centers[i].map(f64::from),
             axes: [[12., 9.], [7., 7.], [8., 7.]][i].map(|r| r * f64::from(self.fit[i])),
-            rotation: rotation.map(f64::from),
         })
     }
 
@@ -1993,6 +1992,31 @@ impl Drawing {
             .map(|(&name, _)| (name, frames.poses[index].phase))
     }
 
+    /// The solid points of the picture as it is drawn at `anchor`.
+    pub(super) fn outline(&self, anchor: [f64; 2]) -> Option<Outline> {
+        const _: () = assert!(WIDTH == 2 * PICTURE[0] && HEIGHT == 2 * PICTURE[1]);
+        let (_, pixels) = self.preview_frame()?;
+        // The shadow under the paws is fainter than this.
+        let solid = |x: usize, y: usize| pixels[4 * (y * WIDTH + x) + 3] >= 192;
+        let rows = std::array::from_fn(|y| {
+            (0..PICTURE[0]).fold(0, |row, x| {
+                let [x2, y2] = [2 * x, 2 * y];
+                let whole = solid(x2, y2)
+                    && solid(x2 + 1, y2)
+                    && solid(x2, y2 + 1)
+                    && solid(x2 + 1, y2 + 1);
+                row | u128::from(whole) << x
+            })
+        });
+        let [corner, right, down] = [0, 1, 2].map(|i| self.vertices[i].world.map(f64::from));
+        let axis = |end: [f64; 2], n: usize| [0, 1].map(|i| (end[i] - corner[i]) / n as f64);
+        Some(Outline {
+            rows,
+            corner: [0, 1].map(|i| anchor[i] + corner[i]),
+            axes: [axis(right, PICTURE[0]), axis(down, PICTURE[1])],
+        })
+    }
+
     /// How far the paws have come in a pose, in the unit of its track.
     pub(super) fn travel(&self, pose: Pose) -> f32 {
         let frames = self.frames.as_ref();
@@ -2081,7 +2105,7 @@ impl Drawing {
             ]
         };
         let centers = c.centers.map(world);
-        self.parts = c.parts(centers, [cos, sin]).map(Some);
+        self.parts = c.parts(centers).map(Some);
         self.contact = play::Contact::from_centers(centers);
         if matches!(
             pose.0,

@@ -331,7 +331,7 @@ fn walking_cat_leaves_prints_on_floor_dock_and_window_and_closing_window_clears_
     stage.snow.set_pointer(0.0, [148.0, 216.0]);
     tick_cat(&mut stage, &mut desk, &[], 0.0, &[]);
     let target = stage.cat_target();
-    let head = target.parts()[0].center;
+    let [head, ..] = stage.cat_parts(&target);
     desk.set_cat(Some(target));
     assert!(desk.grab(head, 0.0));
     desk.drag([head[0] + 150.0 - target.anchor[0], head[1] - 132.0], 0.1);

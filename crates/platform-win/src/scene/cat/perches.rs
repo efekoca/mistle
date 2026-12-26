@@ -86,7 +86,7 @@ impl Desktop {
             .cat
             .hit_target(&self.snow, &[], &Visit::default(), &Plow::default(), None)
             .unwrap();
-        let [x, y] = target.parts()[0].center;
+        let [x, y] = [target.anchor[0] + 9., target.anchor[1] - 27.];
         self.desk.set_cat(Some(target));
         assert!(self.desk.grab([x, y], 0.));
         self.desk.drag(
@@ -125,7 +125,7 @@ impl Desktop {
             )
             .unwrap();
         assert_eq!(target.anchor, anchor);
-        let head = target.parts()[0].center;
+        let head = [anchor[0] + 9., anchor[1] - 27.];
         self.desk.set_cat(Some(target));
         let area = self
             .snow

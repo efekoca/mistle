@@ -56,9 +56,8 @@ fn coats_share_the_live_snow_bed_hit_regions_and_window_mask() {
         let (width, pixels) = stage.target.front_pixels();
         assert_eq!(effects_render::premultiplied_check(&pixels).1, 0);
         let target = stage.cat_target();
-        assert_eq!(target.parts().len(), 3);
-        for part in target.parts() {
-            let [x, y] = part.center.map(|p| (p * scale as f64) as usize);
+        for part in stage.cat_parts(&target) {
+            let [x, y] = part.map(|p| (p * scale as f64) as usize);
             assert!(pixels[(y * width + x) * 4 + 3] > 200, "{coat:?} {x} {y}");
         }
         stage.step_cat(&mut desk, 0.13);
@@ -83,7 +82,7 @@ fn coats_share_the_live_snow_bed_hit_regions_and_window_mask() {
             lifted.anchor
         );
         desk.set_cat(Some(lifted));
-        let point = lifted.parts()[0].center;
+        let [point, ..] = stage.cat_parts(&lifted);
         assert!(desk.grab(point, 0.2));
         desk.drag([point[0] + 10., point[1] - 38.], 0.3);
         for i in 0..48 {

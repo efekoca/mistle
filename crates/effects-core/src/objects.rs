@@ -15,7 +15,7 @@ mod soft_tests;
 mod tree;
 mod undo;
 
-pub use cat::{CAT_DRAG_THRESHOLD, CatCarry, CatCommand, CatPart, CatTarget, SNOW_BINS};
+pub use cat::{CAT_DRAG_THRESHOLD, CatCarry, CatCommand, CatTarget, Outline, PICTURE, SNOW_BINS};
 pub(crate) use cozy_box::LEAP;
 use packing::{Joint, Packing};
 use play::CatBody;

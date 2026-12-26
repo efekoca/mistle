@@ -227,12 +227,7 @@ fn a_ball_changes_sides_only_clear_of_her() {
 fn a_ball_before_the_cat_is_the_one_under_the_pointer() {
     let at = [320., 480.];
     let mut desk = desk(&[(700., &[20.])]);
-    let mut target = CatTarget::new([320., FLOOR], [1000., FLOOR]);
-    target.push_part(CatPart {
-        center: at,
-        axes: [14., 14.],
-        rotation: [1., 0.],
-    });
+    let target = crate::objects::cat::tests::target([320., FLOOR], [1000., FLOOR], |_, _| true);
     let kind = |desk: &Desk| {
         desk.hit_area(at, &[], None, ObjectLayer::Front, false)
             .unwrap()

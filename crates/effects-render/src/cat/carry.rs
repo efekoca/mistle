@@ -1,13 +1,10 @@
 use super::*;
 use effects_core::{
     Window,
-    objects::{CatCommand, CatTarget, Desk, SNOW_BINS},
+    objects::{CatCommand, CatTarget, Desk},
     star_path::Stage as PathStage,
 };
 
-/// Maximum snow burial in points when snow height readback is unavailable.
-const UNRELIABLE_BURIAL: f64 = 6.0;
-const UNRELIABLE_SCALE: f64 = 0.75;
 /// Cursor speed in pt/s that reaches full pendulum deflection.
 const PENDULUM_VEL_SCALE: f64 = 600.0;
 /// Maximum deflection in degrees (`maxVelocityDeflectionDeg.hips` / `reduceMotion.maxDeflectionDeg`).
@@ -263,26 +260,11 @@ impl Cat {
         }
         let params = snow.params();
         let u = &drawing.uniforms;
-        let clinging = self.state == State::Climb;
-        let boxed = self.schedule.in_box();
-        let reliable = clinging || boxed || self.bed.fresh(snow, u.slot as usize);
-        let lift = if reliable {
-            self.bed.cat_lift(u, snow)
-        } else {
-            0.
-        };
-        let anchor = [u.anchor[0], u.anchor[1] - lift].map(f64::from);
-        let mut target = CatTarget::new(anchor, params.screen.map(f64::from));
+        let anchor = [u.anchor[0], u.anchor[1] - self.bed.cat_lift(u, snow)].map(f64::from);
+        let outline = drawing.outline(anchor)?;
+        let mut target = CatTarget::new(anchor, params.screen.map(f64::from), outline);
         target.falling = self.state == State::Land;
         target.boxed = self.behind_box;
-        for mut part in drawing.parts.iter().flatten().copied() {
-            part.center[0] += anchor[0];
-            part.center[1] += anchor[1];
-            if !reliable {
-                part.axes = part.axes.map(|a| a * UNRELIABLE_SCALE);
-            }
-            target.push_part(part);
-        }
         if let Some(d) = snow.dock() {
             target.push_occluder(d);
         }
@@ -304,14 +286,9 @@ impl Cat {
         }
         let x0 = anchor[0] - REACH;
         let width = 2. * REACH;
-        let tops = if boxed {
-            [f64::INFINITY; SNOW_BINS]
-        } else if reliable {
-            self.bed.crests(snow, x0, width)
-        } else {
-            [anchor[1] - UNRELIABLE_BURIAL; SNOW_BINS]
-        };
-        target.set_snow(x0, width, tops);
+        if !self.schedule.in_box() {
+            target.set_snow(x0, width, self.bed.crests(snow, x0, width));
+        }
         Some(target)
     }
 }
@@ -371,7 +348,7 @@ mod tests {
                 .cat
                 .hit_target(&self.snow, &[], &Visit::default(), &Plow::default(), None)
                 .unwrap();
-            let head = target.parts()[0].center;
+            let [head, ..] = testing::parts(&self.cat, &target);
             self.desk.set_cat(Some(target));
             assert!(self.desk.grab(head, self.cat.elapsed_ms / 1000.));
             (

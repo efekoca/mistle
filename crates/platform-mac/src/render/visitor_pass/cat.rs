@@ -1,7 +1,7 @@
 use super::*;
 use effects_core::cat::{Beat, CatTiming, Facing, Frame as CatFrame, IdleSample, State};
-use effects_core::{CatCoat, plow::Plow};
-use effects_render::cat::Cat;
+use effects_core::{CatCoat, objects::CatTarget, plow::Plow};
+use effects_render::cat::{Cat, testing};
 
 mod desktop;
 mod three;
@@ -177,9 +177,15 @@ impl Stage {
         })
     }
 
-    fn cat_target(&self) -> effects_core::objects::CatTarget {
+    fn cat_target(&self) -> CatTarget {
         self.scene
             .cat_hit_target(&self.snow, &[], &self.visit, &Plow::default())
             .unwrap()
+    }
+
+    /// The head, the chest and the hips on the screen.
+    fn cat_parts(&self, target: &CatTarget) -> [[f64; 2]; 3] {
+        self.scene
+            .with_cat(|cat| testing::parts(cat.unwrap(), target))
     }
 }

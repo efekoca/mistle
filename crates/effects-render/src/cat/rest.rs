@@ -21,7 +21,7 @@ pub(super) struct Rest {
 impl Rest {
     fn capture(drawing: &Drawing, slot: PawSlot, posture: Posture, since: u64) -> Option<Self> {
         let u = &drawing.uniforms;
-        let bounds = |part: effects_core::objects::CatPart| {
+        let bounds = |part: Part| {
             let x = part.center[0] as f32;
             let r = part.axes[0] as f32;
             [x - r, x + r]

@@ -1,6 +1,8 @@
-use super::{FrameSet, assets, frames};
-use effects_core::CatCoat;
+use super::{Cat, FrameSet, assets, frames};
+use effects_core::{CatCoat, objects::CatTarget};
+use std::iter::{once, repeat_n};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 const COATS: [CatCoat; 4] = [
     CatCoat::Ginger,
@@ -11,6 +13,11 @@ const COATS: [CatCoat; 4] = [
 
 /// Synthetic MCAT3D19 frame set with all 130 tracks for tests that do not inspect real renders.
 pub fn fixture() -> Vec<u8> {
+    static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(synthetic);
+    FIXTURE.clone()
+}
+
+fn synthetic() -> Vec<u8> {
     let mut data = FrameSet::SIGNATURE.to_vec();
     for &track in frames::TRACKS {
         let mut id = [0; 12];
@@ -68,15 +75,30 @@ pub fn fixture() -> Vec<u8> {
             raw[1] = 1;
             let reference = if track == "rest" { 1 } else { i };
             if i == reference {
-                // One grey pixel, a black contact shadow, and four crown snow-mask texels
-                // with staggered arrival thresholds so dusting and shedding run without real coats.
+                // One grey pixel, a body around the head, chest and hips, a black contact shadow,
+                // and four crown snow-mask texels with staggered arrival thresholds so dusting and
+                // shedding run without real coats.
+                const BODY: usize = 60;
+                let rows = 46..94;
+                for row in rows.clone() {
+                    raw[2 * row] = 84;
+                    raw[2 * row + 1] = BODY as u8;
+                }
                 raw[2 * (frames::BASE as usize * 2) + 1] = 1;
                 let snow_row = 2 * (frames::HEIGHT + 40);
                 raw[snow_row] = 120;
                 raw[snow_row + 1] = 4;
-                raw.extend([
-                    0, 0, 0, 0, 0, 0, 93, 0, 0, 0, 0, 0, 0, 0, 0, 50, 50, 50, 93, 80, 255, 0, 0, 0,
-                ]);
+                for (grey, body, rest) in [
+                    (0, 0, [0; 5]),
+                    (93, 120, [0; 5]),
+                    (0, 0, [0, 0, 50, 50, 50]),
+                    (93, 255, [80, 255, 0, 0, 0]),
+                ] {
+                    let fur = rows
+                        .clone()
+                        .flat_map(|_| once(body).chain(repeat_n(0, BODY - 1)));
+                    raw.extend(once(grey).chain(fur).chain(rest));
+                }
             } else {
                 let delta = if i == 0 { 0 } else { 255 };
                 raw.extend([0, delta, 0, delta]);
@@ -87,6 +109,14 @@ pub fn fixture() -> Vec<u8> {
         }
     }
     data
+}
+
+/// Where the head, the chest and the hips are on the screen.
+pub fn parts(cat: &Cat, target: &CatTarget) -> [[f64; 2]; 3] {
+    cat.drawing.parts.map(|part| {
+        let [x, y] = part.expect("a drawn cat").center;
+        [target.anchor[0] + x, target.anchor[1] + y]
+    })
 }
 
 pub fn fixture_frames() -> FrameSet {

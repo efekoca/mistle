@@ -882,7 +882,7 @@ mod tests {
         step_play(&mut snow, &mut desk, &mut cat, &[]);
         cat.set_bed(&[[0; COLS]; 2], (&snow).into());
         let hit = cat.hit_target(&snow, &[], &visit, &plow, None).unwrap();
-        let press_at = hit.parts()[0].center;
+        let [press_at, ..] = testing::parts(&cat, &hit);
         desk.set_cat(Some(hit));
         assert!(desk.grab(press_at, cat.elapsed_ms / 1000.0));
         snow.set_pointer(8.1, press_at);
