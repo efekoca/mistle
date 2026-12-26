@@ -12,6 +12,7 @@ mod nap;
 mod paw_prints;
 mod play;
 mod reactions;
+mod rub;
 mod shedding;
 mod turns;
 mod windows;

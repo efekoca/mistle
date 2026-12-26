@@ -454,6 +454,14 @@ fn source(
     }
     let mut cat = CatSchedule::new(percent, 720., timing);
     cat.set_box(napping.then_some(832.), true);
+    if state == Rub {
+        cat.set_snowman(Some(effects_core::cat::Snowman {
+            id: 1,
+            x: 858.,
+            radius: 26.,
+            ground: 916.,
+        }));
+    }
     let mut now = 0;
     if (state == Turn && matches!(percent, 12 | 60)) || (state == Crouch && percent <= 40) {
         cat.update(0, input, &[Event::SupportLowered]);
@@ -540,7 +548,7 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
             .copied()
             .chain([Pounce])
             .filter(|s| {
-                !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy | Peer | Settle)
+                !reduced || !matches!(s, Shake | Hug | Pounce | Shove | Shy | Peer | Settle | Rub)
             })
             .map(|s| (s, None));
         let beats = TIMING
@@ -553,7 +561,9 @@ fn interruptions(set: &mut FrameSet, hz: Ms) -> Stats {
             .chain(beats)
             .chain(extra.into_iter().filter(|_| !reduced))
         {
-            let cuts: &[Ms] = if state == Shy {
+            let cuts: &[Ms] = if state == Rub {
+                &[1, 12, 32, 49, 50, 57, 72, 88, 99]
+            } else if state == Shy {
                 &[0, 3, 5, 6, 8, 10, 12, 14, 16, 19, 40, 60, 88]
             } else {
                 &[12, 40, 60, 88]

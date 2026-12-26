@@ -436,3 +436,66 @@ fn inspect_all_four_coats() {
         &seams[..seams.len().min(6)]
     );
 }
+
+#[test]
+fn the_cheek_reaches_the_snow_without_burying_the_face_or_ear() {
+    use effects_core::objects::{Desk, Saved};
+    let dir = testing::require_cat_frames!();
+    let mut set = testing::load_coat(&dir, effects_core::CatCoat::Ginger);
+    let mut stacks = Vec::new();
+    for r in 24..=30 {
+        let r = f64::from(r);
+        for radii in [vec![r, 1.], vec![r, r, r]] {
+            let mut desk = Desk::new(600., 300., &[Saved { x: 300., radii }]);
+            desk.step(2.);
+            let man = desk
+                .snowman(
+                    [100., 300.],
+                    effects_core::objects::play::View {
+                        windows: &[],
+                        dock: None,
+                        fade: None,
+                    },
+                )
+                .unwrap();
+            stacks.push((man.distance(), desk.balls().take(2).collect::<Vec<_>>()));
+        }
+    }
+    for (n, idx) in set.tracks["rub"].clone().enumerate() {
+        let c = set.select(("rub", set.poses[idx].phase), false).unwrap();
+        let [hx, hy] = c.centers[0];
+        // The outside of the opaque fur, including the ear. Mirroring reverses both x axes.
+        let edge: Vec<_> = set.pixels[..LAYER]
+            .chunks_exact(4 * WIDTH)
+            .enumerate()
+            .filter_map(|(row, pixels)| {
+                let y = f64::from(BASE) - (row as f64 + 0.5) / 2.;
+                let last = pixels.chunks_exact(4).rposition(|p| p[3] >= 192)?;
+                let x = (last as f64 + 0.5) / 2. - WIDTH as f64 / 4.;
+                (x > f64::from(hx) && (y + f64::from(hy)).abs() < 17.).then_some([x, y])
+            })
+            .collect();
+        for (distance, balls) in &stacks {
+            for lift in [0., 4., 7.5] {
+                for (j, b) in balls.iter().enumerate() {
+                    let [rx, ry] = b.axes();
+                    let gap = edge
+                        .iter()
+                        .map(|[x, y]| {
+                            let dx = (distance - x) / rx;
+                            let dy = (300. - b.center_y() - lift - y) / ry;
+                            (dx.hypot(dy) - 1.) * rx
+                        })
+                        .fold(f64::INFINITY, f64::min);
+                    let touches = j == 0 && (87..=157).contains(&n);
+                    // Allow another 0.21 pt either way for the last walking sample.
+                    assert!(
+                        gap >= -2.29 && (!touches || gap <= 0.29),
+                        "frame {n} base {} ball {j} lift {lift} gap {gap:.2}",
+                        balls[0].r
+                    );
+                }
+            }
+        }
+    }
+}
