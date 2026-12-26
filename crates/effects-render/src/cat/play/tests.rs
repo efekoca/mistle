@@ -657,6 +657,8 @@ impl Game {
 fn only_a_visible_resident_can_purr() {
     let mut g = purring(testing::fixture_frames());
     assert_eq!(g.cat.purr().gain, 1.);
+    // A moving ball can split one frame into several steps.
+    g.throw(180., 100., 0., 0.);
     let wall = [Window {
         id: 1,
         frame: Rect::new(0., 0., 576., 324.),

@@ -531,6 +531,7 @@ pub struct Cat {
     covered: bool,
     /// How much of her purr comes past it.
     heard: f32,
+    heard_at: u64,
     nest: Option<nest::Nest>,
     over_box: bool,
     behind_box: bool,
@@ -577,6 +578,7 @@ impl Cat {
             stage: Stage::Hold,
             covered: false,
             heard: 0.,
+            heard_at: 0,
             nest: None,
             over_box: false,
             behind_box: false,
@@ -1114,7 +1116,10 @@ impl Cat {
         self.drawing
             .update_with(&frame, anchor, self.landing, swing, self.dusting.fraction());
         self.covered = self.drawing.sheltered(view, &self.bed, snow);
-        let louder = if self.covered { -p.dt } else { p.dt };
+        // Ball contact can split a frame into several steps at different times.
+        let dt = now.saturating_sub(self.heard_at) as f32 / 1000.;
+        self.heard_at = now;
+        let louder = if self.covered { -dt } else { dt };
         self.heard = (self.heard + louder / MUFFLED).clamp(0., 1.);
         if lost || self.drawing.count() == 0 {
             self.rest = None;
