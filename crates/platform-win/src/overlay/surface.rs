@@ -131,11 +131,12 @@ impl CompositionSwapChain {
                 "swap chain returned an invalid latency waitable handle",
             ));
         }
+        let waitable = OwnedWaitable(waitable);
         let back_buffer = create_back_buffer(&swap_chain, device, None)?;
         Ok(Self {
             back_buffer: Some(back_buffer),
             swap_chain,
-            waitable: OwnedWaitable(waitable),
+            waitable,
             size,
             gate: LatencyGate::new(),
             _not_sync: PhantomData,
