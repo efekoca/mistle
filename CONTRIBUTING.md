@@ -30,6 +30,7 @@ cargo test --workspace
 swift test --package-path apps/home             # if you touched Home
 swift test --package-path tools/dynamic-heic    # if you touched the wallpaper packer
 npm test --prefix tools/cat-rig                 # if you touched Kiri's rig, after npm ci
+node --test crates/home-win/tests/*.test.mjs    # if you touched the page of Home on Windows
 npm run check --prefix site                     # if you touched the website, after npm ci
 ```
 

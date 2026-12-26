@@ -33,6 +33,8 @@ jobs:
         run: scripts/notices.py --check
       - name: The shared crates need neither Mac nor Windows
         run: cargo test --locked -p effects-core -p effects-render
+      - name: The page of Home on Windows
+        run: node --test crates/home-win/tests/*.test.mjs
 
   rig:
     name: Kiri's rig
