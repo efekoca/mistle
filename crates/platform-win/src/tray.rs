@@ -474,7 +474,12 @@ pub fn add_with_guid_recovery(
         return (true, true);
     }
     // `NIF_GUID` also fails if registered under another exe path (e.g. debug vs release).
-    (try_add(false), false)
+    if try_add(false) {
+        (true, false)
+    } else {
+        // Explorer may not have started yet. Retry the normal identity when it does.
+        (false, true)
+    }
 }
 
 /// Handles `TaskbarCreated`: modifies the existing icon in place when Explorer still tracks it,
@@ -1008,6 +1013,26 @@ mod tests {
             (false, false)
         );
         assert_eq!(*calls.borrow(), [("add", false)]);
+    }
+
+    #[test]
+    fn a_late_explorer_can_add_the_icon_with_its_usual_guid() {
+        let (added, guid) = add_with_guid_recovery(true, |_| false, || {});
+        assert!(!added);
+        let mut adds = 0;
+        let mut registered = false;
+        for _ in 0..2 {
+            assert!(readd_or_modify(
+                &mut registered,
+                |added| *added,
+                |added| {
+                    adds += 1;
+                    *added = add_with_guid_recovery(guid, |guid| guid, || {}).0;
+                    *added
+                },
+            ));
+        }
+        assert_eq!(adds, 1);
     }
 
     #[test]

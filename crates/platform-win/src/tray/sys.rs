@@ -493,7 +493,8 @@ impl Tray {
             on_action: Box::new(on_action),
         });
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(inner.clone()) as isize) };
-        if !inner.icon.borrow_mut().add(hwnd) {
+        // Keep listening for TaskbarCreated when we start before Explorer.
+        if !inner.icon.borrow_mut().add(hwnd) && taskbar_created == 0 {
             let _ = unsafe { DestroyWindow(hwnd) };
             return Err(io::Error::other("Shell_NotifyIconW(NIM_ADD) failed"));
         }
