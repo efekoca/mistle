@@ -1543,8 +1543,15 @@ impl Desk {
             Some(Hold::Cat(drag)) => return self.finish_cat(drag, user),
             None => return,
         };
-        let (t0, a) = trail[0];
+        let (mut t0, mut a) = trail[0];
         let (t1, b) = trail[trail.len() - 1];
+        if t1 - t0 > THROW_SPAN {
+            // The first sample can precede a long pause. Cut that segment at the measuring window.
+            let (next, p) = trail[1];
+            let fraction = (t1 - THROW_SPAN - t0) / (next - t0);
+            a = [0, 1].map(|i| a[i] + (p[i] - a[i]) * fraction);
+            t0 = t1 - THROW_SPAN;
+        }
         let vel = if seen - t1 > THROW_STILL || t1 <= t0 {
             [0.0; 2]
         } else {
@@ -4138,6 +4145,21 @@ mod tests {
                 "lift={lift} must be bit-for-bit identical"
             );
         }
+    }
+
+    #[test]
+    fn a_fast_flick_after_a_pause_uses_only_the_end_of_the_drag() {
+        let mut desk = Desk::new(800., 500., &[]);
+        assert!(desk.add(100.));
+        assert!(desk.grab([100., 492.], 0.));
+        desk.drag([100., 304.], 0.2);
+        desk.drag([100., 305.], 1.2);
+        desk.drag([100., 360.], 1.24);
+        desk.release(1.24);
+        for _ in 0..30 {
+            desk.step_on_desktop(1. / 30., None, &[]);
+        }
+        assert_eq!(desk.take_shatters().len(), 1);
     }
 
     #[test]
