@@ -1,9 +1,10 @@
-//! The user's pointer where a surface takes it: on what lies on the desktop.
+//! The user's pointer or finger where a surface takes it: on what lies on the desktop.
 
 use effects_core::Rect;
 use wayland_client::protocol::wl_pointer::{self, ButtonState, WlPointer};
 use wayland_client::protocol::wl_seat::{self, Capability, WlSeat};
 use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::protocol::wl_touch::{self, WlTouch};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
     Shape, WpCursorShapeDeviceV1,
@@ -25,6 +26,9 @@ pub(super) struct Hand {
     over: Option<(u32, [f64; 2])>,
     down: bool,
     entered: u32,
+    screen: Option<WlTouch>,
+    /// The one finger that counts, by its number, with the output it came down on and where it is.
+    finger: Option<(i32, u32, [f64; 2])>,
     touches: Vec<(u32, Touch)>,
 }
 
@@ -37,6 +41,8 @@ impl Hand {
             over: None,
             down: false,
             entered: 0,
+            screen: None,
+            finger: None,
             touches: Vec::new(),
         }
     }
@@ -64,6 +70,40 @@ impl Hand {
     pub(super) fn surface_gone(&mut self, output: u32) {
         if self.over.is_some_and(|(o, _)| o == output) {
             self.lift();
+        }
+        if self.finger.is_some_and(|(_, o, _)| o == output) {
+            self.lift_finger();
+        }
+    }
+
+    fn lift_finger(&mut self) {
+        if let Some((_, output, at)) = self.finger.take() {
+            self.touches.push((output, Touch::Up(at)));
+        }
+    }
+
+    fn feel(&mut self, output: impl Fn(&WlSurface) -> Option<u32>, event: wl_touch::Event) {
+        match event {
+            wl_touch::Event::Down {
+                surface, id, x, y, ..
+            } if !self.down && self.finger.is_none() => {
+                if let Some(output) = output(&surface) {
+                    self.finger = Some((id, output, [x, y]));
+                    self.touches.push((output, Touch::Down([x, y])));
+                }
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                if let Some((_, output, at)) = self.finger.as_mut().filter(|f| f.0 == id) {
+                    *at = [x, y];
+                    self.touches.push((*output, Touch::Drag(*at)));
+                }
+            }
+            wl_touch::Event::Up { id, .. } if self.finger.is_some_and(|f| f.0 == id) => {
+                self.lift_finger();
+            }
+            // The compositor makes something else of it.
+            wl_touch::Event::Cancel => self.lift_finger(),
+            _ => {}
         }
     }
 
@@ -101,7 +141,7 @@ impl Hand {
                 state: WEnum::Value(state),
                 ..
             } => {
-                let down = state == ButtonState::Pressed;
+                let down = state == ButtonState::Pressed && self.finger.is_none();
                 if down != std::mem::replace(&mut self.down, down) {
                     self.show(if down { Shape::Grabbing } else { Shape::Grab });
                     self.tell(if down { Touch::Down } else { Touch::Up });
@@ -120,30 +160,37 @@ impl Overlay {
             .unwrap_or_default()
     }
 
-    /// From its next picture on, output `id`'s surface takes the pointer inside `area` but not
-    /// where one of `covers` is; everything else goes to what is under it.
-    pub fn reach(&mut self, id: u32, area: Option<Rect>, covers: impl Iterator<Item = Rect>) {
-        let reach: Vec<[i32; 4]> = area.map_or_else(Vec::new, |area| {
-            let covers = covers.filter(|c| c.intersects(&area));
-            std::iter::once(area).chain(covers).map(whole).collect()
-        });
+    /// From its next picture on, output `id`'s surface takes the pointer and fingers inside `areas`
+    /// but not where one of `covers` is; everything else goes to what is under it.
+    pub fn reach(&mut self, id: u32, areas: &[Rect], covers: impl Iterator<Item = Rect>) {
+        let covers = covers.filter(|c| areas.iter().any(|a| c.intersects(a)));
+        let reach = Reach {
+            inside: areas.iter().copied().map(whole).collect(),
+            outside: covers.map(whole).collect(),
+        };
         let handle = self.queue.handle();
         let compositor = self.state.compositor.clone();
         let Some(cover) = self.cover(id, Place::Front).filter(|c| c.reach != reach) else {
             return;
         };
         let region = compositor.create_region(&handle, ());
-        for (i, &[x, y, w, h]) in reach.iter().enumerate() {
-            if i == 0 {
-                region.add(x, y, w, h);
-            } else {
-                region.subtract(x, y, w, h);
-            }
+        for &[x, y, w, h] in &reach.inside {
+            region.add(x, y, w, h);
+        }
+        for &[x, y, w, h] in &reach.outside {
+            region.subtract(x, y, w, h);
         }
         cover.surface.set_input_region(Some(&region));
         region.destroy();
         cover.reach = reach;
     }
+}
+
+/// The rectangles in which a surface takes the pointer, and those cut out of them.
+#[derive(Default, PartialEq)]
+pub(super) struct Reach {
+    inside: Vec<[i32; 4]>,
+    outside: Vec<[i32; 4]>,
 }
 
 /// The whole points that `r` touches.
@@ -167,10 +214,19 @@ impl Dispatch<WlSeat, ()> for State {
         };
         let has = |what| matches!(capabilities, WEnum::Value(c) if c.contains(what));
         state.keyboard(seat, has(Capability::Keyboard));
+        let fingers = has(Capability::Touch);
         let has = has(Capability::Pointer);
         let Some(hand) = &mut state.hand else {
             return;
         };
+        if fingers && hand.screen.is_none() {
+            hand.screen = Some(seat.get_touch(handle, ()));
+        } else if !fingers && let Some(screen) = hand.screen.take() {
+            hand.lift_finger();
+            if screen.version() >= 3 {
+                screen.release();
+            }
+        }
         if has && hand.pointer.is_none() {
             let pointer = seat.get_pointer(handle, ());
             let device = hand.shapes.as_ref();
@@ -188,6 +244,14 @@ impl Dispatch<WlSeat, ()> for State {
     }
 }
 
+impl State {
+    /// The output that `surface` lies on, when it is one of ours.
+    fn output_of(outputs: &[super::Output], surface: &WlSurface) -> Option<u32> {
+        let covers = |o: &&super::Output| o.covers.iter().flatten().any(|c| c.surface == *surface);
+        outputs.iter().find(covers).map(|o| o.id)
+    }
+}
+
 impl Dispatch<WlPointer, ()> for State {
     fn event(
         state: &mut Self,
@@ -197,14 +261,23 @@ impl Dispatch<WlPointer, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let outputs = &state.outputs;
-        let output = |surface: &WlSurface| {
-            let covers =
-                |o: &&super::Output| o.covers.iter().flatten().any(|c| c.surface == *surface);
-            outputs.iter().find(covers).map(|o| o.id)
-        };
         if let Some(hand) = &mut state.hand {
-            hand.hear(output, event);
+            hand.hear(|surface| Self::output_of(&state.outputs, surface), event);
+        }
+    }
+}
+
+impl Dispatch<WlTouch, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let Some(hand) = &mut state.hand {
+            hand.feel(|surface| Self::output_of(&state.outputs, surface), event);
         }
     }
 }
