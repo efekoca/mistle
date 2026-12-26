@@ -796,6 +796,10 @@ const SOLE_RADIUS: f32 = 4.5 * VISITOR_SCALE;
 
 fn press_track(s: u32, c: u32, height: u32) {
     let j = track_index(s, c);
+    if (params.clear_mask & (1u << (SLOTS + s))) != 0u {
+        tracks[j] = 0u;
+        return;
+    }
     let surf = params.surface[s];
     let x = surf.x0 + (f32(c) + 0.5) * surf.col_w;
     if s == params.tire_slot && x >= params.tire.x && x < params.tire.y {

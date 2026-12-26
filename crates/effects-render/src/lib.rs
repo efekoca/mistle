@@ -276,6 +276,7 @@ pub struct Params {
     pub count: u32,
     pub rects: u32,
     pub seed: u32,
+    /// Low bits clear entire piles. High bits clear only tracks when a pile changes screens.
     pub clear_mask: u32,
     /// The wind's swirl strength.
     pub wind: f32,
@@ -1171,6 +1172,9 @@ impl Snow {
         p.rects = order;
         p.surface[0].order = order;
         p.clear_mask = clear;
+        for &(_, slot) in &self.adopted {
+            p.clear_mask |= (p.track_mask & (1 << slot)) << SLOTS;
+        }
         let mut reset = clear;
         while reset != 0 {
             let i = reset.trailing_zeros() as usize;
