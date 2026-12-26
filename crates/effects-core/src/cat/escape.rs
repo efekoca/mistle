@@ -17,6 +17,8 @@ pub struct Refuge {
     pub strokes: u8,
     /// The end of the Dock, if the leap starts from the floor beyond it.
     pub drop: Option<Drop>,
+    /// The run starts in the Cozy Box. That is open to the right only.
+    pub boxed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,11 +31,17 @@ pub struct Drop {
 impl Refuge {
     fn route(self, from: f64) -> Option<(f64, Route)> {
         let way = (self.leap - from).abs();
+        let first = if self.boxed {
+            First::Burst
+        } else {
+            First::Bolt
+        };
         match self.drop {
-            Some(drop) => Route::over(way, (drop.end - from).abs(), drop.height),
+            _ if self.boxed && self.leap < from => None,
+            Some(drop) => Route::over(first, way, (drop.end - from).abs(), drop.height),
             None if way <= THERE => Some((0., Route::default())),
             None => {
-                let route = Route::new(way);
+                let route = Route::new(first, way);
                 STRETCH
                     .contains(&route.stretch)
                     .then_some(((route.stretch - 1.).abs(), route))
@@ -92,6 +100,22 @@ const FASTEST: f64 = 450.;
 const BOLT: f64 = 86.;
 const BOUND: f64 = 90.;
 const BOLT_MS: Ms = 460;
+/// The same out of the Cozy Box: the points to where its forepaws land and to the next bound.
+const BURST: [f64; 2] = [108.7, 160.];
+pub const BURST_MS: Ms = 721;
+
+/// Milliseconds until a cat at rest is ready to run.
+pub mod rouse {
+    /// Into the coil from its sleep, from a loaf and from sitting.
+    pub const JOLT: f64 = 1000.;
+    pub const PERK: f64 = 650.;
+    pub const COIL: f64 = 500.;
+    /// From the end of a curl back to the loaf, of a loaf back to sitting, and from the start of a
+    /// wake up to that.
+    pub const UNCURL: f64 = 400.;
+    pub const UNFOLD: f64 = 230.;
+    pub const WAKE: f64 = 1050.;
+}
 /// This close to its leap the cat doesn't run. It may still have been walking.
 const THERE: f64 = 6.;
 /// How much shorter or longer than usual the bounds may be.
@@ -122,9 +146,44 @@ pub(super) struct Run {
     airtime: f64,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum First {
+    #[default]
+    Bolt,
+    Burst,
+}
+
+impl First {
+    fn points(self) -> f64 {
+        match self {
+            Self::Bolt => BOLT,
+            Self::Burst => BURST[1],
+        }
+    }
+
+    fn ms(self) -> Ms {
+        match self {
+            Self::Bolt => BOLT_MS,
+            Self::Burst => BURST_MS,
+        }
+    }
+
+    fn at(self, ms: f64) -> f64 {
+        match self {
+            Self::Bolt => BOLT * bolt_phase(ms / BOLT_MS as f64),
+            Self::Burst => {
+                let [_, lands] = nap::BURST.air;
+                let run = ((ms - lands) / (BURST_MS as f64 - lands)).clamp(0., 1.);
+                BURST[0] * nap::BURST.flown(ms) + (BURST[1] - BURST[0]) * run
+            }
+        }
+    }
+}
+
 /// Whole bounds that end exactly at the leap. None at all have no `stretch`.
 #[derive(Clone, Copy, Default)]
 struct Route {
+    first: First,
     /// After the first one out of the coil.
     bounds: u32,
     /// How much longer than usual they are.
@@ -134,26 +193,28 @@ struct Route {
 }
 
 impl Route {
-    fn new(way: f64) -> Self {
-        let bounds = ((way - BOLT) / BOUND).round().max(0.);
+    fn new(first: First, way: f64) -> Self {
+        let bounds = ((way - first.points()) / BOUND).round().max(0.);
         Self {
+            first,
             bounds: bounds as u32,
-            stretch: way / (BOLT + BOUND * bounds),
+            stretch: way / (first.points() + BOUND * bounds),
             dive: None,
         }
     }
 
     /// The way over the end of a Dock this far `ahead` that is closest to the natural stride, and
     /// how far from it that is.
-    fn over(way: f64, ahead: f64, height: f64) -> Option<(f64, Self)> {
+    fn over(first: First, way: f64, ahead: f64, height: f64) -> Option<(f64, Self)> {
         let near = |points: f64| (points / BOUND) as u32;
         let all = near(way).saturating_sub(3)..=near(way) + 1;
         let before = near(ahead).saturating_sub(2)..=near(ahead) + 1;
         all.flat_map(|bounds| before.clone().map(move |i| (bounds, i)))
-            .filter(|(bounds, i)| i <= bounds)
+            .filter(|(bounds, i)| i <= bounds && (*i > 0 || first == First::Bolt))
             .filter_map(|(bounds, i)| {
                 let mut hop = 0.;
                 let mut route = Self {
+                    first,
                     bounds,
                     stretch: 1.,
                     dive: Some((i, 0)),
@@ -178,7 +239,7 @@ impl Route {
     /// Points a second in the air.
     fn speed(&self, i: u32) -> f64 {
         let [a, b] = AIR[usize::from(i > 0)].map(|ms| ms as f64);
-        1000. * self.stretch * (usual(i, b) - usual(i, a)) / (b - a)
+        1000. * self.stretch * (self.usual(i, b) - self.usual(i, a)) / (b - a)
     }
 
     /// Where a bound starts.
@@ -193,7 +254,7 @@ impl Route {
             }
             _ => 0.,
         };
-        self.stretch * (BOLT + BOUND * f64::from(before)) + farther
+        self.stretch * (self.first.points() + BOUND * f64::from(before)) + farther
     }
 
     fn total(&self) -> Ms {
@@ -209,7 +270,7 @@ impl Route {
     }
 
     fn duration(&self, i: u32) -> Ms {
-        let ms = if i == 0 { BOLT_MS } else { BOUND_MS };
+        let ms = if i == 0 { self.first.ms() } else { BOUND_MS };
         match self.dive {
             Some((dive, air)) if dive == i => {
                 let [a, b] = AIR[usize::from(i > 0)];
@@ -230,20 +291,20 @@ impl Route {
                 let ms = elapsed - longer;
                 (
                     ms,
-                    self.stretch * usual(i, ms) + self.speed(i) * longer / 1000.,
+                    self.stretch * self.usual(i, ms) + self.speed(i) * longer / 1000.,
                 )
             }
-            _ => (elapsed, self.stretch * usual(i, elapsed)),
+            _ => (elapsed, self.stretch * self.usual(i, elapsed)),
         }
     }
-}
 
-/// How far a bound of the usual length has got.
-fn usual(i: u32, ms: f64) -> f64 {
-    if i == 0 {
-        BOLT * bolt_phase(ms / BOLT_MS as f64)
-    } else {
-        BOUND * ms / BOUND_MS as f64
+    /// How far a bound of the usual length has got.
+    fn usual(&self, i: u32, ms: f64) -> f64 {
+        if i == 0 {
+            self.first.at(ms)
+        } else {
+            BOUND * ms / BOUND_MS as f64
+        }
     }
 }
 
@@ -305,24 +366,28 @@ impl CatSchedule {
 
     /// The share of `gather` it takes to get up on all four paws from here.
     pub(super) fn rouse(&self) -> f64 {
-        match self.state {
-            Stand => 0.,
-            Sit if self.beats.current().is_none() => 0.,
-            Sleep | LieDown | WakeUp | Hug => 1.6,
-            SitFront | Turn | Loaf | Crouch | Stretch | Shove => 0.8,
-            _ => 0.45,
-        }
+        use rouse::*;
+        let phase = self.clock.elapsed / self.clock.duration.max(1) as f64;
+        let ms = match (self.state, self.stage) {
+            (Sleep, _) => JOLT,
+            (LieDown, _) => PERK + UNCURL * phase,
+            (Loaf, Stage::Hold) => PERK,
+            (Loaf, Stage::Exit) => COIL + UNFOLD * (1. - phase),
+            (Loaf, _) => COIL + UNFOLD * phase,
+            (WakeUp, _) => COIL + WAKE * (1. - phase),
+            (Stand, _) => return 0.,
+            (Sit, _) if self.beats.current().is_none() => return 0.,
+            (Hug, _) => return 1.6,
+            (SitFront | Turn | Crouch | Stretch | Shove, _) => return 0.8,
+            _ => return 0.45,
+        };
+        (ms - COIL) / self.timing.gather[0] as f64
     }
 
     /// Milliseconds until the cat runs, and from there until it is up the edge.
     pub fn escape_ms(&self, refuge: Refuge) -> Option<[Ms; 2]> {
-        let (x, wait, facing) = if self.nap.inside {
-            let (x, wait) = self.hurry_out()?;
-            (x, wait, Facing::Right)
-        } else {
-            let gather = self.timing.gather[0] as f64 * self.rouse();
-            (self.x + self.walk_offset(), gather as Ms, self.facing)
-        };
+        let x = self.x + self.walk_offset();
+        let gather = self.timing.gather[0] as f64 * self.rouse();
         let [a, b] = self.span;
         if self.reduced
             || self.plow_reacted
@@ -334,8 +399,8 @@ impl CatSchedule {
         }
         let ms = |state| self.timing.clip(state).duration[0];
         let (_, route) = refuge.route(x)?;
-        let mut alarm = ms(Alarm) + wait;
-        if refuge.side != facing {
+        let mut alarm = ms(Alarm) + gather as Ms;
+        if refuge.side != self.facing {
             alarm += ms(Spin);
         }
         let run = route.total() + refuge.leap_ms(ms(Leap)) + refuge.climb_ms();
@@ -360,8 +425,20 @@ impl CatSchedule {
             let route = refuge.and_then(|refuge| refuge.route(self.x));
             self.run.route = route.map_or_else(Route::default, |(_, route)| route);
             self.run.bound = 0;
-            self.enter(if self.springs() { Leap } else { Dash });
+            if !self.springs() {
+                self.enter(Dash);
+            } else if !self.nap.inside {
+                self.enter(Leap);
+            } else {
+                // Somebody has moved the box, and the way out no longer leads there.
+                self.enter(Startled);
+                self.flinch_in_place = true;
+            }
         }
+    }
+
+    pub(super) fn bursts(&self) -> bool {
+        self.state == Dash && self.run.bound == 0 && self.run.route.first == First::Burst
     }
 
     /// Leaps from where it is.

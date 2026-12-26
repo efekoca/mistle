@@ -1,4 +1,4 @@
-//! 4-coat × 124-track (32,980-frame) visual & metadata audit for MCAT3D16.
+//! 4-coat × 127-track (33,560-frame) visual & metadata audit for MCAT3D17.
 use super::*;
 use std::{cmp::Reverse, fs, path::PathBuf};
 
@@ -66,6 +66,12 @@ const SEAMS: &[(&str, isize, &str, isize, bool)] = &[
     ("alarm", -1, "spinOut", 0, false),
     ("alarm", -1, "bolt", 0, false),
     ("bolt", -1, "dash", 0, false),
+    ("sleep", 0, "jolt", 0, false),
+    ("jolt", -1, "alarm", -1, false),
+    ("loaf", -1, "perk", 0, false),
+    ("perk", -1, "alarm", -1, false),
+    ("alarm", -1, "burst", 0, false),
+    ("burst", -1, "dash", 0, false),
     ("dash", -1, "dash", 0, false),
     ("dash", 0, "leap", 0, false),
     ("leap", -1, "climb", 0, false),
@@ -200,7 +206,7 @@ fn the_joint_between_chest_and_hips_stays_inside_the_fur() {
 }
 
 #[test]
-#[ignore = "decodes all 4 coats x 124 tracks (32980 frames) for artistic & polish invariants"]
+#[ignore = "decodes all 4 coats x 127 tracks (33560 frames) for artistic & polish invariants"]
 fn inspect_all_four_coats() {
     let dir = testing::require_cat_frames!(true);
     let mut sets =
@@ -310,7 +316,7 @@ fn inspect_all_four_coats() {
                     solid_n += usize::from(solid[i]);
                 }
             }
-            let flying = matches!(track, "leap" | "alightOut" | "hop" | "hopOut");
+            let flying = matches!(track, "leap" | "alightOut" | "hop" | "hopOut" | "burst");
             assert!(solid_n >= 100 && (air || flying || sh_n > 0));
             empty_snow += usize::from(sn_n == 0);
             fg_zero += usize::from(fg.is_some() && fg_n == 0);

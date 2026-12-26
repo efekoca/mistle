@@ -13,10 +13,6 @@ const SLACK: f64 = 18.;
 const CLEAR: f64 = 70.;
 /// Points per second squared.
 const PULL: f64 = 1130.;
-/// In a hurry she lowers herself twice as fast and leaves out the wiggle after that.
-const LOWERED: Ms = 1250;
-const WIGGLED: Ms = 2000;
-const SAVED: Ms = WIGGLED - LOWERED / 2;
 
 /// In the Cozy Box, or on the way over its rim.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,8 +26,8 @@ pub struct Boxed {
 }
 
 /// A leap within its clip, in milliseconds.
-struct Flight {
-    air: [f64; 2],
+pub(super) struct Flight {
+    pub(super) air: [f64; 2],
     /// When she crosses the front of the box. All of her is over it then.
     crosses: f64,
 }
@@ -44,9 +40,14 @@ const OUT: Flight = Flight {
     air: [2290., 2710.],
     crosses: 2460.,
 };
+/// Out on the run from the plow, which it is the first bound of.
+pub(super) const BURST: Flight = Flight {
+    air: [185., 535.],
+    crosses: 285.,
+};
 
 impl Flight {
-    fn flown(&self, ms: f64) -> f64 {
+    pub(super) fn flown(&self, ms: f64) -> f64 {
         let [off, on] = self.air;
         ((ms - off) / (on - off)).clamp(0., 1.)
     }
@@ -65,8 +66,6 @@ pub(super) struct Nap {
     pub(super) inside: bool,
     /// She is on her way to sleep in it.
     pub(super) sleepy: bool,
-    /// She wants out at once.
-    pub(super) hurry: bool,
     /// Let go of now, she comes down in it.
     over: bool,
     leap: f64,
@@ -97,6 +96,7 @@ impl CatSchedule {
             _ if !self.nap.inside => return None,
             Hop => (IN, true),
             HopOut => (OUT, false),
+            Dash => (BURST, false),
             _ => {
                 return Some(Boxed {
                     rise: SEAT[1],
@@ -127,33 +127,11 @@ impl CatSchedule {
 
     pub(super) fn leap_out_of_box(&mut self) {
         self.nap.leap = self.way_out().unwrap_or(LEAP[1]) - SEAT[0];
-        self.clock.duration = self.hurried_ms(self.clock.duration);
-    }
-
-    /// The point of the usual clip that a hurried leap out has got to.
-    pub(super) fn hurried(&self, elapsed: f64) -> f64 {
-        if !self.nap.hurry {
-            elapsed
-        } else if 2. * elapsed < LOWERED as f64 {
-            2. * elapsed
-        } else {
-            elapsed + SAVED as f64
-        }
-    }
-
-    /// When it gets to `ms` of the usual clip, once she is over the wiggle.
-    pub(super) fn hurried_ms(&self, ms: Ms) -> Ms {
-        if self.nap.hurry { ms - SAVED } else { ms }
-    }
-
-    pub(super) fn leave_box(&mut self) {
-        self.nap.inside = false;
-        self.nap.hurry = false;
     }
 
     /// Where she comes down if she was held over the box.
     pub(super) fn drop_into_box(&mut self) -> Option<f64> {
-        self.leave_box();
+        self.nap.inside = false;
         let over = std::mem::take(&mut self.nap.over);
         let x = self.nap.x.filter(|_| over)?;
         self.nap.inside = true;
@@ -224,50 +202,6 @@ impl CatSchedule {
     /// The box moved or went away while she looked at it.
     pub(super) fn lost_box(&self) -> bool {
         self.to_spot().is_none_or(|way| way.abs() > SLACK)
-    }
-
-    /// Where a run from the plow starts, and the seconds until then: where she is, or beside the
-    /// box that she is in.
-    pub fn runs_from(&self, x: f64) -> Option<(f64, f64)> {
-        if self.nap.inside {
-            self.hurry_out().map(|(x, ms)| (x, ms as f64 / 1000.))
-        } else {
-            Some((x, 0.))
-        }
-    }
-
-    /// Where she stands once she is out of the box in a hurry, and when.
-    pub(super) fn hurry_out(&self) -> Option<(f64, Ms)> {
-        if self.nap.hurry || !timing::GROUNDED.contains(&self.state) {
-            return None;
-        }
-        let x = self.nap.x? + self.way_out()?;
-        let ms = |state| self.timing.clip(state).duration[0];
-        let mut wait = ms(HopOut) - SAVED;
-        if !self.sits_still() {
-            wait += ms(Startled);
-        }
-        if self.facing == Facing::Left {
-            wait += 2 * SEATED_TURN_SWAP[0];
-        }
-        Some((x, wait))
-    }
-
-    fn sits_still(&self) -> bool {
-        (self.state, self.stage) == (Sit, Stage::Hold) && self.beats.current().is_none()
-    }
-
-    /// The plow is coming, and she can still get out and away.
-    pub(super) fn rush_out(&mut self) {
-        if self.hurry_out().is_none() {
-            return;
-        }
-        if !self.sits_still() {
-            self.enter(Startled);
-            self.flinch_in_place = true;
-        }
-        (self.struck, self.rear, self.snow) = (false, false, false);
-        self.nap.hurry = true;
     }
 }
 

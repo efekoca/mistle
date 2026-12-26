@@ -45,12 +45,13 @@ const TAKEOFF: f64 = 14.;
 const RUN: f64 = 900.;
 const TOWARDS: f64 = 540.;
 const BACK: f64 = 175.;
-/// The plow's distance when a cat that is up on its paws at last starts to run.
-const NOTICE: f64 = 140.;
+/// The plow's distance when a cat that is up on its paws at last starts to run, and when one in the
+/// Cozy Box does.
+const NOTICE: [f64; 2] = [140., 250.];
 /// How closely the plow may miss the cat, and the room that is worth holding it off for. The cat
 /// needs `COIL` more at the start of its run, before it gets up speed.
 const NARROW: f64 = 20.;
-const ROOM: f64 = 60.;
+const ROOM: [f64; 2] = [60., 150.];
 const COIL: f64 = 10.;
 /// From the floor beside the Dock the cat runs when the plow on that is this close, or later so
 /// that it still sees it for this many seconds from up there.
@@ -480,15 +481,15 @@ impl Flight {
 type Found = (f64, Option<f64>, Refuge, Flight);
 
 impl Cat {
-    /// The best edge to run for from that spot, in `wait` seconds at the soonest, once it is time to
-    /// go. And how long the plow has to hold off.
+    /// The best edge to run for from that spot once it is time to go, and how long the plow has to
+    /// hold off.
     pub(super) fn find_refuge(
         &self,
         snow: &Snow,
         view: View<'_>,
         plow: &Plow,
         [lane, beyond]: [Lane; 2],
-        (from, wait): (f64, f64),
+        from: f64,
     ) -> Option<(Refuge, Flight, f64)> {
         self.drawing.preview_frame()?;
         let [tip, speed] = plow.approach()?;
@@ -508,6 +509,8 @@ impl Cat {
                 ok.then_some((away, (near[0] > 0. || left <= WATCH).then_some(0.)))
             })
         } else {
+            let boxed = usize::from(self.schedule.in_box());
+            let (notice, room) = (NOTICE[boxed], ROOM[boxed]);
             let reserve = speed * plow.patience();
             let time = |lane: Lane| {
                 move |wall: Wall, leap: f64, [alarm, run]: [f64; 2]| {
@@ -520,14 +523,14 @@ impl Cat {
                     let left = from - tip - speed * alarm;
                     let far = !away && from - leap > TOWARDS;
                     let miss = if away { spare.min(left - COIL) } else { spare };
-                    let held = (ROOM - miss).clamp(0., reserve);
-                    let now = !away || left <= NOTICE || spare < ROOM;
+                    let held = (room - miss).clamp(0., reserve);
+                    let now = !away || left <= notice || spare < room;
                     let ok = !far && miss + held >= NARROW;
                     ok.then_some((away, now.then_some(held / speed)))
                 }
             };
             // It takes less than three seconds more to get going.
-            let close = from - tip <= (wait + 3.) * speed + NOTICE;
+            let close = from - tip <= 3. * speed + notice;
             let down = Off::Down(Drop {
                 end: lane.span[1],
                 height: beyond.y - lane.y,
@@ -554,11 +557,12 @@ impl Cat {
         from: f64,
         time: impl Fn(Wall, f64, [f64; 2]) -> Option<(bool, Option<f64>)>,
     ) -> Option<Found> {
+        let boxed = self.schedule.in_box();
         let mut best: Option<Found> = None;
         let mut consider = |holds: &mut dyn Iterator<Item = Wall>| {
             let Some((wall, refuge)) = holds
                 .filter(|&wall| self.in_sight(snow, view, wall))
-                .find_map(|wall| Some((wall, leap(wall, lane, off, from)?)))
+                .find_map(|wall| Some((wall, leap(wall, lane, off, from, boxed)?)))
             else {
                 return;
             };
@@ -742,7 +746,7 @@ impl Cat {
 }
 
 /// Where to leap from: right here, or for whole bounds as close as possible to the natural stride.
-fn leap(wall: Wall, lane: Lane, off: Option<Off>, from: f64) -> Option<Refuge> {
+fn leap(wall: Wall, lane: Lane, off: Option<Off>, from: f64, boxed: bool) -> Option<Refuge> {
     let sign = wall.side.sign();
     let [a, b] = lane.span;
     let (drop, far) = match off {
@@ -758,10 +762,11 @@ fn leap(wall: Wall, lane: Lane, off: Option<Off>, from: f64) -> Option<Refuge> {
             side: wall.side,
             strokes: wall.strokes,
             drop,
+            boxed,
         })
     };
     let ahead = (wall.hold[0] - from) * sign;
-    if drop.is_none() && SPRING.contains(&ahead) {
+    if drop.is_none() && !boxed && SPRING.contains(&ahead) {
         return to(from);
     }
     // The way along a taskbar or off a Dock to the edge of the screen may be long. The cat is
@@ -791,7 +796,7 @@ fn leap(wall: Wall, lane: Lane, off: Option<Off>, from: f64) -> Option<Refuge> {
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, refuge)| refuge)
         // Too close to the end of the Dock to get up speed.
-        .or_else(|| to(from).filter(|_| ahead > *SPRING.end() && ahead <= far))
+        .or_else(|| to(from).filter(|_| !boxed && ahead > *SPRING.end() && ahead <= far))
 }
 
 fn smooth(t: f64) -> f64 {

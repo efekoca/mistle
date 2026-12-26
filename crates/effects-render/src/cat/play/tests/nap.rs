@@ -391,26 +391,27 @@ fn a_ball_rolls_past_the_box_but_one_thrown_at_her_makes_her_jump() {
 #[test]
 fn she_is_out_of_the_box_and_up_in_time_for_the_plow() {
     let parts = [
-        (15, Sit, Sit),
-        (20, Settle, Startled),
-        (30, Loaf, Startled),
-        (30, LieDown, Startled),
-        (60, Sleep, Startled),
-        (30, WakeUp, Startled),
-        (120, Yawn, Sit),
+        (15, Sit),
+        (20, Settle),
+        (30, Loaf),
+        (30, LieDown),
+        (60, Sleep),
+        (30, WakeUp),
+        (120, Yawn),
     ];
-    for (i, (fps, state, next)) in parts.into_iter().enumerate() {
+    for (i, (fps, state)) in parts.into_iter().enumerate() {
         for dock in DOCKS {
             let mut s = Scene::boxed(fps, dock, state);
             s.tree([1282., 982.]);
             for _ in 0..i * fps / 7 {
                 s.step();
             }
-            let mut states = vec![state, next, HopOut, Stand, Alarm, Dash, Leap, Climb, Alight];
-            states.dedup();
             let seen = pass(&mut s, fps);
-            assert_eq!(seen[..states.len()], states, "{fps} fps, {dock:?}");
-            assert_eq!(s.at()[1], SCREEN[1]);
+            // Settling and yawning can come to an end before the plow is close.
+            let heard = seen.iter().position(|&s| s == Alarm).unwrap();
+            assert!(!seen[..heard].contains(&HopOut) && heard < 3, "{seen:?}");
+            assert_eq!(seen[heard..heard + 5], [Alarm, Dash, Leap, Climb, Alight]);
+            assert_eq!(s.at()[1], dock.map_or(SCREEN[1], |d| d.y));
             assert!(!s.g.cat.schedule.in_box());
         }
     }

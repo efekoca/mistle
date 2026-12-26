@@ -107,7 +107,6 @@ impl CatSchedule {
         let mut near = None;
         let mut plow_near = false;
         let mut refuge = None;
-        let mut leave_box = false;
         let mut burst = None;
         for &event in events {
             match event {
@@ -148,7 +147,6 @@ impl CatSchedule {
                 Event::SnowAccumulated => self.snow = true,
                 Event::PlowNear => plow_near = true,
                 Event::Flee(to) => refuge = Some(to),
-                Event::LeaveBox => leave_box = true,
                 Event::BallNear(b) => near = Some(b),
                 Event::BallContact { id, speed, rear } => {
                     if speed >= self.timing.impact_speed && self.impact != Some(id) {
@@ -187,9 +185,7 @@ impl CatSchedule {
             self.ball = None;
         } else if let Some(to) = refuge.filter(|&to| self.escape_ms(to).is_some()) {
             self.flee(to);
-        } else if leave_box {
-            self.rush_out();
-        } else if plow_near && !self.plow_reacted && !self.nap.hurry {
+        } else if plow_near && !self.plow_reacted {
             if matches!(self.state, Sleep | LieDown) {
                 self.plow_reacted = true;
                 if self.state == Sleep && self.stage == Stage::Hold {

@@ -20,6 +20,8 @@ import { brace, openInAir } from './desktop-landing.js';
 import { stockings, unfolded } from './carry-fur.js';
 import { desktopPlay, playTracks } from './desktop-play.js';
 import { boxTracks, desktopBox } from './desktop-box.js';
+import { desktopRouse, rouseTracks } from './desktop-rouse.js';
+import { burstTracks, desktopBurst } from './desktop-burst.js';
 import { desktopShove, shoveTracks } from './desktop-shove.js';
 import { desktopShy, shyTracks } from './desktop-shy.js';
 import { lapBall } from './lap-ball.js';
@@ -48,8 +50,10 @@ export const tracks = {
   ...shoveTracks,
   ...shyTracks,
   ...boxTracks,
+  ...rouseTracks,
+  ...burstTracks,
 };
-export const flightTracks = { ...fleeTracks, ...wallTracks, ...shyTracks, ...boxTracks };
+export const flightTracks = { ...fleeTracks, ...wallTracks, ...shyTracks, ...boxTracks, ...burstTracks };
 export const width = 224, height = 144, floor = 110;
 const scale = 36;
 
@@ -169,6 +173,11 @@ export function captureStage(stage) {
           if (Object.hasOwn(fleeTracks, id)) flight = desktopFlee(cat, id, u);
           else if (Object.hasOwn(wallTracks, id)) flight = desktopWall(cat, id, u);
           else if (Object.hasOwn(boxTracks, id)) flight = desktopBox(cat, id, u);
+          else if (id === 'burst') flight = desktopBurst(cat, u);
+          else if (Object.hasOwn(rouseTracks, id)) {
+            flight = desktopRouse(cat, id, u);
+            contact(flight.fold);
+          }
           if (flight) break;
           if (!Object.hasOwn(playTracks, id)) throw Error('Unknown capture ' + id);
           play = desktopPlay(cat, id, u);

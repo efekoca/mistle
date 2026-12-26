@@ -1132,6 +1132,8 @@ fn it_gets_away_from_whatever_it_was_doing() {
     for track in [
         "alarm",
         "alarmStand",
+        "jolt",
+        "perk",
         "spin",
         "spinOut",
         "bolt",

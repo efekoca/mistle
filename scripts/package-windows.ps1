@@ -356,7 +356,7 @@ function Get-ValidatedCat3D {
         throw "Incomplete 3D cat asset set in '$Dir': missing $($missing -join ', '). Expected all four coats ($($expectedFiles -join ', ')), or remove '$Dir' to package without the cat."
     }
 
-    $expectedMagic = "MCAT3D16"
+    $expectedMagic = "MCAT3D17"
     $magicLength = $expectedMagic.Length
     $files = @()
     foreach ($fileName in $expectedFiles) {

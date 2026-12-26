@@ -18,8 +18,8 @@ pub use beats::{SNOW_START_COOLDOWN_MS, SNOW_START_DELAY};
 use behavior::Mood;
 use escape::Run;
 pub use escape::{
-    BOUND_MS, Dive, Drop, Fall, JUMP_MS, LEAP_MS, PUSH, Refuge, SLIDE_MS, STROKE_MS, bolt_phase,
-    jump_airtime, leap_airtime,
+    BOUND_MS, BURST_MS, Dive, Drop, Fall, JUMP_MS, LEAP_MS, PUSH, Refuge, SLIDE_MS, STROKE_MS,
+    bolt_phase, jump_airtime, leap_airtime, rouse,
 };
 use interaction::RISE_MS;
 pub use name::{CAT_NAME_LIMIT, CatName, DEFAULT_CAT_NAME};
@@ -189,8 +189,6 @@ pub enum Event {
     PlowNear,
     /// The snowplow is coming and there is somewhere to get out of its way.
     Flee(Refuge),
-    /// The same with the cat in the Cozy Box.
-    LeaveBox,
     SnowAccumulated,
     /// Unobstructed snowfall at the seated cat's position.
     FallingSnow,
@@ -235,6 +233,8 @@ pub struct Frame<'a> {
     pub root_scale: f32,
     /// The ball she pushes is right before her face, or the edge that she leaps at.
     pub close: bool,
+    /// The run starts out of the Cozy Box, and this is its first bound.
+    pub bursts: bool,
     /// One signed fraction of the authored head range per glance.
     pub glance: f32,
     pub x: f64,
@@ -575,6 +575,7 @@ impl CatSchedule {
                 _ => 1.,
             },
             close: self.close || self.state == Leap && self.springs(),
+            bursts: self.bursts(),
             on_dock: self.dock,
             boxed: self.boxed(),
             reduced: self.reduced,
@@ -672,7 +673,6 @@ impl CatSchedule {
             Dash => return self.bound_at().0,
             Leap => return self.leap_phase(),
             Alight => return self.jump_phase(),
-            HopOut => return self.hurried(elapsed),
             _ => {}
         }
         // Only stretch the airborne interval. Recovery keeps its cue spacing.
@@ -689,6 +689,11 @@ impl CatSchedule {
     }
 
     fn next_marker(&self) -> Option<Marker> {
+        if self.state == Dash {
+            // Only the bound out of the Cozy Box has one.
+            let lands = [nap::BURST.air[1] as Ms; 2];
+            return self.nap.inside.then_some(Marker(lands, Cue::LandFore));
+        }
         let clip = self
             .timing
             .clip(self.state)
@@ -703,8 +708,6 @@ impl CatSchedule {
             marker.0[0] = self.fall_ms + (marker.0[0] - clip.markers[0].0[0]);
         } else if self.state == Alight {
             marker.0 = marker.0.map(|ms| self.jump_ms(ms));
-        } else if self.state == HopOut {
-            marker.0 = marker.0.map(|ms| self.hurried_ms(ms));
         }
         Some(marker)
     }
@@ -809,6 +812,7 @@ impl CatSchedule {
                 || state == Land && matches!(self.state, Startled | Pounce)
                 || state == Carried && self.catching_fall()
                 || state == Land && matches!(self.state, Hop | HopOut)
+                || state == Startled && self.nap.inside && matches!(self.state, Alarm | Spin)
                 || matches!(state, Land | Carried) && self.fleeing(),
             "{:?} -> {state:?}",
             self.state
@@ -864,7 +868,7 @@ impl CatSchedule {
             SitToStand | Stand | Start | Walk | Stop | Turn | Peer | Hop | Settle | Sit | Loaf
         );
         if state == Carried {
-            self.leave_box();
+            self.nap.inside = false;
         }
         self.gathering = match self.state {
             _ if state == Alarm => rouse,
@@ -1106,7 +1110,7 @@ impl CatSchedule {
             (Settle, _) => self.enter(Sit),
             (HopOut, _) => {
                 self.enter(Stand);
-                self.leave_box();
+                self.nap.inside = false;
             }
             (Stand, _) if self.retreating() => self.turn_away(),
             (Stand, _) if self.nap.inside => self.enter(match self.facing {
@@ -1257,7 +1261,7 @@ impl CatSchedule {
             Cue::BallAttach => self.attached = true,
             Cue::BallRelease => self.attached = false,
             // From here on the box can go its own way.
-            Cue::LandFore if self.state == HopOut => self.nap.inside = false,
+            Cue::LandFore if matches!(self.state, HopOut | Dash) => self.nap.inside = false,
             Cue::HugBranch => {
                 let dx = self.timing.branch_dx * self.jump_scale();
                 self.move_by(self.facing.sign() * dx);
@@ -1453,11 +1457,9 @@ impl CatSchedule {
             && self.stage == Stage::Hold
             && !self.beats.finishing_sit_action()
         {
-            if self.nap.inside && self.facing == Facing::Left {
-                self.enter(Turn);
-            } else if self.nap.hurry {
-                self.enter(HopOut);
-            } else if self.guest.is_some_and(|x| self.behind(x)) && self.can_turn() {
+            if self.nap.inside && self.facing == Facing::Left
+                || self.guest.is_some_and(|x| self.behind(x)) && self.can_turn()
+            {
                 self.enter(Turn);
             } else if self.watch && !self.plow && !self.working {
                 self.watch = false;

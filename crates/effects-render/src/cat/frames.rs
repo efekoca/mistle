@@ -2,7 +2,7 @@
 //! clock, selects the pose. Each capture includes its own support and hit data.
 use super::*;
 use effects_core::{
-    cat::{BOUND_MS, Beat, Cue, STROKE_MS, bolt_phase},
+    cat::{BOUND_MS, BURST_MS, Beat, Cue, STROKE_MS, bolt_phase, rouse},
     objects::CatPart,
 };
 use std::{
@@ -150,13 +150,16 @@ pub(super) const TRACKS: &[&str] = &[
     "settle",
     "hop",
     "hopOut",
+    "jolt",
+    "perk",
+    "burst",
 ];
 
 /// Tracks in which all four paws can be off the ground.
 fn running(id: &str) -> bool {
     matches!(
         id,
-        "spin" | "spinOut" | "bolt" | "dash" | "leap" | "shy" | "hop" | "hopOut"
+        "spin" | "spinOut" | "bolt" | "burst" | "dash" | "leap" | "shy" | "hop" | "hopOut"
     ) || upright(id)
 }
 
@@ -255,7 +258,7 @@ impl FrameSet {
     pub(super) const MIN_BYTES: usize =
         Self::SIGNATURE.len() + TRACKS.len() * (16 + 104 + codec::MIN_STREAM);
     pub const SIZE: [usize; 2] = [WIDTH, HEIGHT * 3];
-    pub const SIGNATURE: &[u8; 8] = b"MCAT3D16";
+    pub const SIGNATURE: &[u8; 8] = b"MCAT3D17";
 
     /// Index one coat without inflating it. Each seek needs at most one
     /// independent reference and one delta, even when playing backwards.
@@ -417,7 +420,7 @@ impl FrameSet {
             }
             "front" | "turn" | "turnOut" | "sitTurn" | "sitTurnOut" | "rise" | "sit"
             | "stretch" | "loaf" | "curl" | "wake" | "dream" | "scoop" | "land" | "alarm"
-            | "alarmStand" | "peer" => {
+            | "alarmStand" | "peer" | "jolt" | "perk" => {
                 let range = &self.tracks[track];
                 (&self.poses[range.start], &self.poses[range.end - 1], t)
             }
@@ -800,6 +803,42 @@ fn unfold((track, at): Pose, target: Pose) -> Pose {
         ("loaf", fold - (t - lead) / FOLD)
     } else if t < end {
         ("wake", start + t / WAKE)
+    } else {
+        (next, (t - end) / (1. - end))
+    }
+}
+
+// From a nap into the coil, each part at a pace of its own. The schedule leaves as long for it.
+fn spring_up((track, at): Pose, (_, t): Pose) -> Pose {
+    use rouse::*;
+    let at = at.clamp(0., 1.);
+    let (lead, last, next, length) = match track {
+        "sleep" => (0., 0., "jolt", JOLT),
+        "curl" => (UNCURL * at, 0., "perk", PERK),
+        "loaf" if at == 1. => (0., 0., "perk", PERK),
+        "loaf" => (UNFOLD * at, 0., "alarm", COIL),
+        "wake" => (WAKE * (1. - at), 1., "alarm", COIL),
+        _ => unreachable!(),
+    };
+    let ms = t * (lead + length);
+    if ms < lead {
+        (track, at + (last - at) * ms / lead)
+    } else {
+        (next, (ms - lead) / length)
+    }
+}
+
+// All the way into the coil, and from that up to sitting.
+fn uncoil((track, at): Pose, target: Pose) -> Pose {
+    const COIL: f64 = 0.25;
+    const SIT: f64 = 0.3;
+    let (next, t) = grounded_target(target);
+    let lead = COIL * (1. - at);
+    let end = lead + SIT;
+    if t < lead {
+        (track, at + (1. - at) * t / lead)
+    } else if t < end {
+        ("alarm", 1. - (t - lead) / SIT)
     } else {
         (next, (t - end) / (1. - end))
     }
@@ -1284,15 +1323,25 @@ impl Motion {
             ) => {
                 pose = gather_step(source, pose);
             }
+            (State::Alarm, Stage::Clip, Some(source @ ("loaf" | "curl" | "sleep" | "wake", _))) => {
+                pose = spring_up(source, pose);
+            }
             (
-                State::Startled | State::Alarm | State::Carried | State::Petted | State::Land,
+                State::Startled | State::Carried | State::Petted | State::Land,
                 Stage::Clip,
                 Some(source @ ("loaf" | "curl" | "sleep" | "wake", _)),
             ) => {
                 pose = unfold(source, pose);
             }
             (
-                State::Startled | State::Carried | State::Petted | State::Land,
+                State::Startled | State::Carried | State::Land,
+                Stage::Clip,
+                Some(source @ ("jolt" | "perk", _)),
+            ) => {
+                pose = uncoil(source, pose);
+            }
+            (
+                State::Startled | State::Alarm | State::Carried | State::Petted | State::Land,
                 Stage::Clip,
                 Some(source @ ("settle", _)),
             ) => {
@@ -1702,6 +1751,7 @@ fn sample(f: &Frame<'_>) -> Pose {
                 ("spinOut", 2. - f.local_ms / swap)
             }
         }
+        Dash if f.bursts => ("burst", f.local_ms / BURST_MS as f64),
         Dash if f.stage == Stage::Clip => ("bolt", bolt_phase(t)),
         Dash => ("dash", f.local_ms / BOUND_MS as f64),
         Leap if f.close => ("leap", spring_phase(t)),
@@ -2013,7 +2063,10 @@ impl Drawing {
         }
         if self.uniforms.slot < SLOTS as u32
             && landing.is_none()
-            && matches!(pose.0, "start" | "walk" | "stop" | "bolt" | "dash")
+            && matches!(
+                pose.0,
+                "start" | "walk" | "stop" | "bolt" | "burst" | "dash"
+            )
         {
             self.footfalls
                 .sample(frame.facing, self.uniforms.anchor[0], paws, c.weights);
@@ -2088,6 +2141,7 @@ pub(super) mod tests {
             stride: 0.,
             root_scale: 1.,
             close: false,
+            bursts: false,
             glance: 1.,
             x: 96.,
             on_dock: false,

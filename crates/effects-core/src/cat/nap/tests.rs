@@ -299,58 +299,103 @@ fn a_box_without_a_way_out_keeps_her() {
         until(&mut cat, &mut now, 50, narrow, Yawn);
         let seen = until(&mut cat, &mut now, 50, narrow, Sleep);
         assert_eq!(seen, [Yawn, Sit, Loaf, LieDown, Sleep]);
-        assert!(cat.hurry_out().is_none());
-        cat.update(now, narrow, &[Event::LeaveBox]);
-        assert_eq!(cat.state, Sleep);
     }
     until(&mut cat, &mut now, 50, IDLE, HopOut);
 }
 
+/// Off to an edge that far from her seat, and how long she said that takes.
+fn flee(cat: &mut CatSchedule, now: Ms, way: f64) -> [Ms; 2] {
+    let refuge = Refuge {
+        leap: BOX + SEAT[0] + way,
+        reach: 90.,
+        side: Facing::Right,
+        strokes: 2,
+        drop: None,
+        boxed: true,
+    };
+    let ms = cat.escape_ms(refuge).unwrap();
+    let f = cat.update(now, IDLE, &[Event::PlowPassing(true), Event::Flee(refuge)]);
+    assert_eq!((f.state, f.x), (Alarm, BOX + SEAT[0]));
+    ms
+}
+
 #[test]
-fn before_the_plow_she_is_out_as_soon_as_promised() {
-    let plow = [Event::PlowPassing(true), Event::LeaveBox];
+fn before_the_plow_she_leaps_out_into_her_run_as_soon_as_promised() {
     for from in [Settle, Sit, Loaf, LieDown, Sleep, WakeUp, Yawn, Petted] {
         for facing in [Facing::Right, Facing::Left] {
-            let (mut cat, mut now) = sleepy(BOX - 200., Facing::Right);
-            until(&mut cat, &mut now, 20, IDLE, Settle);
-            if from == Petted {
-                until(&mut cat, &mut now, 20, IDLE, Loaf);
-                cat.update(now, IDLE, &[Event::Petted]);
-            } else {
-                until(&mut cat, &mut now, 20, IDLE, from);
+            for way in [116., 160., 208., 250., 520.] {
+                let (mut cat, mut now) = sleepy(BOX - 200., Facing::Right);
+                until(&mut cat, &mut now, 20, IDLE, Settle);
+                if from == Petted {
+                    until(&mut cat, &mut now, 20, IDLE, Loaf);
+                    cat.update(now, IDLE, &[Event::Petted]);
+                } else {
+                    until(&mut cat, &mut now, 20, IDLE, from);
+                }
+                now += 120;
+                cat.update(now, IDLE, &[]);
+                cat.facing = facing;
+                let [alarm, run] = flee(&mut cat, now, way);
+                now += alarm;
+                assert!(!cat.update(now - 1, IDLE, &[]).bursts);
+                let f = cat.update(now, IDLE, &[]);
+                assert_eq!((f.state, f.bursts, f.x), (Dash, true, BOX + SEAT[0]));
+                assert_eq!(f.boxed.map(|b| (b.rise, b.behind)), Some((SEAT[1], true)));
+                let f = cat.update(now + run, IDLE, &[]);
+                assert_eq!((f.state, f.stage, f.boxed), (Climb, Stage::Hold, None));
+                assert!((f.x - BOX - SEAT[0] - way).abs() < 1e-9, "{from:?} {way}");
             }
-            now += 120;
-            cat.update(now, IDLE, &[]);
-            cat.facing = facing;
-            let (x, ms) = cat.hurry_out().unwrap();
-            assert_eq!(x, BOX + LEAP[1]);
-            cat.update(now, IDLE, &plow);
-            assert_eq!(cat.hurry_out(), None);
-            let before = cat.update(now + ms - 1, IDLE, &[Event::PlowNear]);
-            assert_eq!(before.state, HopOut, "{from:?} {facing:?}");
-            let f = cat.update(now + ms, IDLE, &[]);
-            assert_eq!((f.state, f.boxed), (Stand, None), "{from:?} {facing:?}");
-            assert!((f.x - x).abs() < 1e-9);
         }
     }
 }
 
 #[test]
-fn a_hurried_leap_shows_every_pose_but_the_wiggle() {
-    let (mut cat, mut now) = sleepy(BOX - 200., Facing::Right);
-    until(&mut cat, &mut now, 20, IDLE, Settle);
-    until(&mut cat, &mut now, 20, IDLE, Sit);
-    cat.update(now, IDLE, &[Event::LeaveBox]);
-    let mut last = 0.;
-    while cat.state == HopOut {
-        let ms = cat.update(now, IDLE, &[]).local_ms;
-        let cut = last < LOWERED as f64 && ms >= WIGGLED as f64;
-        assert!((0. ..=2.).contains(&(ms - last)) || cut, "{last} -> {ms}");
-        last = ms;
-        now += 1;
-        cat.update(now, IDLE, &[]);
+fn her_run_crosses_the_front_of_the_box_in_the_air_and_never_stops() {
+    for way in [116., 160., 208., 520.] {
+        let (mut cat, mut now) = asleep();
+        now += flee(&mut cat, now, way)[0];
+        let (mut x, mut rise) = (BOX + SEAT[0], SEAT[1]);
+        let (mut sides, mut landed) = (vec![], None);
+        for ms in 0.. {
+            let f = cat.update(now + ms, IDLE, &[]);
+            if f.state != Dash {
+                break;
+            }
+            let (by, up) = (f.x - x, f.boxed.map_or(0., |b| b.rise) - rise);
+            // She gets off the cushion first, and from there on every bit takes her on.
+            assert!(
+                by == 0. && ms <= 185 || (0.19..0.42).contains(&by),
+                "{ms} {by}"
+            );
+            assert!(up.abs() < 0.25, "{ms} {up}");
+            (x, rise) = (x + by, rise + up);
+            match f.boxed {
+                Some(b) if sides.last().is_none_or(|&(behind, _)| behind != b.behind) => {
+                    sides.push((b.behind, rise));
+                }
+                None if landed.is_none() => landed = Some(ms),
+                _ => {}
+            }
+        }
+        assert_eq!(landed, Some(535));
+        let [(true, _), (false, over)] = sides[..] else {
+            panic!("{sides:?}");
+        };
+        assert!(over > 25., "{over}");
     }
-    assert!(last > 3840.);
+}
+
+#[test]
+fn a_box_that_is_moved_under_her_paws_keeps_her() {
+    let (mut cat, now) = asleep();
+    let [alarm, _] = flee(&mut cat, now, 160.);
+    cat.set_box(Some(BOX + 300.));
+    let f = cat.update(now + alarm, IDLE, &[]);
+    assert_eq!(
+        (f.state, f.x, f.root_scale),
+        (Startled, BOX + 300. + SEAT[0], 0.)
+    );
+    assert!(cat.in_box());
 }
 
 #[test]

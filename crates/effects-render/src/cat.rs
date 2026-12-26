@@ -916,20 +916,15 @@ impl Cat {
                 None => {}
             }
         } else if plow.running()
-            && let Some(from) = self.schedule.runs_from(cat_x)
-            && lane == Some(lane_at(from.0).dock)
+            && lane == Some(lane_at(cat_x).dock)
             && let Some((refuge, flight, held)) = {
-                let under = lane_at(from.0);
+                let under = lane_at(cat_x);
                 let lanes = [under, lane_at(under.span[1] + 1.)];
-                self.find_refuge(snow, view, plow, lanes, from)
+                self.find_refuge(snow, view, plow, lanes, cat_x)
             }
         {
-            if boxed {
-                events[n] = Event::LeaveBox;
-            } else {
-                events[n] = Event::Flee(refuge);
-                self.flight = Some(flight);
-            }
+            events[n] = Event::Flee(refuge);
+            self.flight = Some(flight);
             n += 1;
             plow.hold_off(held);
         }

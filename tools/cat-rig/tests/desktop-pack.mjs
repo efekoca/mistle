@@ -22,7 +22,7 @@ const chains = [
   'stand turn', 'stand turnOut', 'rest sitTurn', 'rest sitTurnOut',
   'rest stalk ready spring miss rest swat rest flinch rest quietFlinch rest',
   'stand standStalk lowSwat rest', 'stalk lowSwat', 'standStalk ready', 'spring cradle follow rest',
-  'alarm spin', 'alarm bolt', 'alarmStand bolt', 'dash dash leap climb climb settleOut clingOut clingOut passIn slideIn alight',
+  'alarm spin', 'alarm bolt', 'alarmStand bolt', 'sleep jolt spin', 'loaf perk bolt', 'jolt burst dash', 'dash dash leap climb climb settleOut clingOut clingOut passIn slideIn alight',
   'climb settleIn clingIn clingIn passOut slideOut alight', 'settleOut passIn', 'settleIn passOut', 'clingOut slideOut', 'clingIn slideIn',
   'alightOut stand',
 ];
@@ -336,7 +336,7 @@ function checkFrame(pixels, values, coat, track, index) {
   }
 }
 
-assert.equal(Object.keys(tracks).length, 124);
+assert.equal(Object.keys(tracks).length, 127);
 assert.deepEqual(Object.keys(tracks).slice(81, 85), gestures);
 assert.deepEqual(gestures.map((id) => [id, tracks[id]]), gestureCounts);
 assert.equal(gestures.reduce((n, id) => n + tracks[id], 0), 664);
@@ -344,7 +344,7 @@ for (const coat of Object.keys(coats)) {
   const data = await readFile(resolve(dir, coat + '.mcat'));
   // The resident hides the preview if even one coat exceeds its per-file limit.
   assert(data.length <= 80 * 1024 * 1024, coat + ' exceeds the Mac preview limit');
-  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D16');
+  assert.equal(data.toString('ascii', 0, 8), 'MCAT3D17');
   let offset = 8, total = 0;
   const edges = {};
   const support = {};
@@ -411,7 +411,7 @@ for (const coat of Object.keys(coats)) {
     else if (track === 'preen' || track === 'watch') checkPlantedSupport(gestureSamples, coat + '/' + track);
   }
   assert.equal(offset, data.length);
-  assert.equal(total, 8245);
+  assert.equal(total, 8390);
   assert(edges.brace[0].subarray(0, width * height * 4).equals(
     edges.lower.at(-1).subarray(0, width * height * 4)), coat + ' airborne contact');
   for (const [a, b, start = -1] of turnSwaps) {
