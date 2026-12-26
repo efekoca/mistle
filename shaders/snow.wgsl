@@ -859,6 +859,10 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
     if (params.hold_mask & (1u << s)) != 0u {
         let height = atomicLoad(&heights[idx]);
         atomicStore(&relaxed[idx], height);
+        if s == DOCK || params.heap[s / 4u][s % 4u] > 0.0 {
+            let slope = SLOTS * COLS + idx;
+            atomicStore(&relaxed[slope], atomicLoad(&heights[slope]));
+        }
         record_peak(s, height);
         return;
     }

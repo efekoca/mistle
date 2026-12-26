@@ -1016,6 +1016,45 @@ mod tests {
     }
 
     #[test]
+    fn a_held_window_keeps_its_packed_slopes() {
+        let device = MTLCreateSystemDefaultDevice().unwrap();
+        let queue = device.newCommandQueue().unwrap();
+        let target = Target::new(&device, CGSize::new(256., 128.), 1.);
+        let scene = Scene::new(&device);
+        let mut snow = Snow::new(256., 128., DENSITIES[0].1, 30.);
+        snow.set_power_scale(0.);
+        let window = effects_core::Window {
+            id: 7,
+            frame: effects_core::Rect::new(24., 32., 208., 80.),
+            seen: 0.,
+        };
+        snow.adopt(7);
+        let mut step = *snow.step(&[window], &[]);
+        let slot = snow.adopted()[0].1;
+        step.heap[slot / 4][slot % 4] = 20.;
+        step.hold_mask = 1 << slot;
+        let mut bed = vec![0u32; (SLOTS + 1) * COLS];
+        bed[..104].fill(14 * 256);
+        bed[64] = 15 * 256;
+        for edge in [64, 65] {
+            bed[SLOTS * COLS + edge] = 256;
+        }
+        let seed = unsafe {
+            device
+                .newBufferWithBytes_length_options(
+                    NonNull::from(bed.as_slice()).cast(),
+                    size_of_val(bed.as_slice()),
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap()
+        };
+        assert!(target.present(|tex| scene.render(&queue, tex, &step, &[(seed, 0, slot)])));
+        step.hold_mask = 0;
+        assert!(target.present(|tex| scene.render(&queue, tex, &step, &[])));
+        assert_eq!(scene.test_heights(&queue)[slot][64], 15 * 256);
+    }
+
+    #[test]
     fn clumps_land_at_the_draped_snow_line() {
         let device = MTLCreateSystemDefaultDevice().unwrap();
         let queue = device.newCommandQueue().unwrap();
