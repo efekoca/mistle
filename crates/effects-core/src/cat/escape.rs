@@ -412,7 +412,7 @@ impl CatSchedule {
         self.enter(Alarm);
         self.plow_reacted = true;
         self.plow_watch = false;
-        (self.struck, self.rear, self.snow) = (false, false, false);
+        (self.struck, self.rear) = (false, false);
         self.ball = None;
         self.chase = None;
         self.run.refuge = Some(refuge);
@@ -435,6 +435,9 @@ impl CatSchedule {
                 self.enter(Startled);
                 self.flinch_in_place = true;
             }
+        }
+        if matches!(self.state, Spin | Dash | Leap) {
+            self.snow = false;
         }
     }
 

@@ -26,6 +26,18 @@ fn at(from: f64, leap: f64, strokes: u8) -> Refuge {
     }
 }
 
+#[test]
+fn a_full_coat_still_needs_a_shake_if_the_edge_goes_before_she_runs() {
+    let mut c = CatSchedule::new(17, 400., CatTiming::default());
+    c.update(0, WORK, &[Event::SnowAccumulated]);
+    let plow = [Event::PlowPassing(true), Event::Flee(at(400., 700., 2))];
+    assert_eq!(c.update(100, SCREEN, &plow).state, Alarm);
+    c.leave_edge(400., SCREEN.surface, [0.; 2]);
+    c.update(120, SCREEN, &[Event::PlowPassing(false)]);
+    let mut now = 120;
+    until(&mut c, &mut now, Shake);
+}
+
 /// A cat at `x` that has just heard the plow.
 fn alarmed(x: f64, refuge: Refuge) -> CatSchedule {
     let mut cat = CatSchedule::new(17, x, CatTiming::default());
